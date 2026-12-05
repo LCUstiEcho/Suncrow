@@ -13,6 +13,8 @@ export interface ProviderPreset {
   id: string;
   /** Brand name, shown as-is in every locale. */
   name: string;
+  /** Extra search terms that are not part of the display name. */
+  aliases?: string;
   group: ProviderGroup;
   format: ProfileFormat;
   baseUrl: string;
@@ -67,7 +69,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "volcengine",
-    name: "Volcengine Ark",
+    name: "Volcengine",
+    aliases: "Ark Doubao",
     group: "vendor",
     format: "openai",
     baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
@@ -115,7 +118,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "google",
-    name: "Google Gemini",
+    name: "Gemini",
+    aliases: "Google",
     group: "vendor",
     format: "openai",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -186,7 +190,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "qianfan",
-    name: "Baidu Qianfan",
+    name: "Qianfan",
+    aliases: "Baidu",
     group: "relay",
     format: "openai",
     baseUrl: "https://qianfan.baidubce.com/v2",
@@ -214,7 +219,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "nvidia",
-    name: "NVIDIA NIM",
+    name: "NVIDIA",
+    aliases: "NIM",
     group: "relay",
     format: "openai",
     baseUrl: "https://integrate.api.nvidia.com/v1",
@@ -234,7 +240,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "bedrock",
-    name: "Amazon Bedrock",
+    name: "Bedrock",
+    aliases: "Amazon AWS",
     group: "vendor",
     format: "bedrock-gateway",
     baseUrl: "",

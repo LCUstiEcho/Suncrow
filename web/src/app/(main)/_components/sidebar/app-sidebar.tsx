@@ -44,7 +44,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               asChild
               size="lg"
               tooltip={APP_CONFIG.name}
-              className="h-12 gap-2.5 rounded-lg px-2 py-1.5"
+              className="h-12 gap-2.5 rounded-lg px-2 py-1.5 group-data-[collapsible=icon]:justify-center"
             >
               <Link prefetch={false} href="/function/tasks" className="min-w-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -55,13 +55,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     alt="Suncrow"
                     width={34}
                     height={34}
-                    className="size-[34px] shrink-0 object-contain group-data-[collapsible=icon]:size-4"
+                    className="size-[34px] shrink-0 object-contain group-data-[collapsible=icon]:size-6"
                   />
                 </picture>
-                <span className="grid min-w-0 leading-none">
+                <span className="grid min-w-0 leading-none group-data-[collapsible=icon]:hidden">
                   <span className="truncate font-semibold text-[15px] tracking-[-0.02em]">{APP_CONFIG.name}</span>
                   <span className="mt-1 truncate font-medium text-[9px] text-sidebar-foreground/45 uppercase tracking-[0.16em]">
-                    Autonomous pentest
+                    {APP_CONFIG.tagline}
                   </span>
                 </span>
               </Link>

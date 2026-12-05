@@ -189,9 +189,9 @@ function PoolDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl flex-col gap-0 overflow-hidden p-0">
+      <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
         <DialogHeader className="border-b px-6 py-4 pr-12 text-left">
-          <DialogTitle className="flex items-center gap-2">
+          <DialogTitle className="flex items-center gap-2 text-lg">
             <ZapIcon className="size-4" /> {t("LLM Pool · Failover")}
           </DialogTitle>
           <DialogDescription>
@@ -617,9 +617,9 @@ function ProfileDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0">
+      <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
         <DialogHeader className="border-b px-6 py-4 pr-12 text-left">
-          <DialogTitle className="flex items-center gap-2">
+          <DialogTitle className="flex items-center gap-2 text-lg">
             {dialogTitle}
             {profile?.is_default && (
               <Badge variant="outline" className="border-amber-400/50 text-amber-500">
@@ -638,9 +638,14 @@ function ProfileDialog({
           <>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
           {isNew && (
-            <div className="flex items-center gap-2 rounded-lg border bg-muted/30 p-2">
-              <ProviderIcon preset={preset} className="size-7" />
-              <span className="font-medium text-sm">{preset?.name ?? t("Custom")}</span>
+            <div className="flex items-center gap-3 rounded-lg border bg-muted/20 p-3">
+              <ProviderIcon preset={preset} className="size-9" />
+              <div className="min-w-0">
+                <div className="font-medium text-sm">{preset?.name ?? t("Custom")}</div>
+                <div className="truncate font-mono text-muted-foreground text-xs">
+                  {baseUrl || OPENAI_COMPATIBLE_BASE_PLACEHOLDER}
+                </div>
+              </div>
               <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setStep("pick")}>
                 {t("Change provider")}
               </Button>

@@ -67,7 +67,11 @@ export function ProviderPicker({ onPick }: { onPick: (preset: ProviderPreset | n
   const q = query.trim().toLowerCase();
   const matches = q
     ? PROVIDER_PRESETS.filter(
-        (p) => p.name.toLowerCase().includes(q) || p.id.includes(q) || (p.keyHint ?? "").toLowerCase().includes(q),
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.id.includes(q) ||
+          (p.aliases ?? "").toLowerCase().includes(q) ||
+          (p.keyHint ?? "").toLowerCase().includes(q),
       )
     : PROVIDER_PRESETS;
 
@@ -90,17 +94,20 @@ export function ProviderPicker({ onPick }: { onPick: (preset: ProviderPreset | n
           if (rows.length === 0) return null;
           return (
             <section key={group} className="grid gap-2">
-              <h3 className="text-muted-foreground text-xs uppercase tracking-wide">{groupLabel(group)}</h3>
+              <h3 className="font-medium text-[11px] text-muted-foreground uppercase tracking-wider">
+                {groupLabel(group)}
+              </h3>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {rows.map((preset) => (
                   <button
                     key={preset.id}
                     type="button"
                     onClick={() => onPick(preset)}
-                    className="flex min-w-0 items-center gap-2 rounded-lg border bg-card p-2 text-left transition-colors hover:border-foreground/30 hover:bg-accent/40"
+                    title={preset.name}
+                    className="flex min-w-0 items-center gap-2.5 rounded-lg border bg-card p-2.5 text-left transition-colors hover:border-foreground/30 hover:bg-accent/40"
                   >
-                    <ProviderIcon preset={preset} />
-                    <span className="truncate font-medium text-sm">{preset.name}</span>
+                    <ProviderIcon preset={preset} className="size-7" />
+                    <span className="truncate font-medium text-[13px]">{preset.name}</span>
                   </button>
                 ))}
               </div>

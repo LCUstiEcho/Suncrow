@@ -6,6 +6,7 @@ const currentYear = new Date().getFullYear();
 
 export const APP_CONFIG = {
   name: "Suncrow",
+  tagline: "Autonomous pentest",
   version: packageJson.version,
   copyright: `© ${currentYear}, Suncrow.`,
   meta: {
