@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="web/public/logo.png" alt="Suncrow" width="132" height="132">
+  <picture>
+    <source srcset="web/public/logo.svg" type="image/svg+xml">
+    <img src="web/public/logo.png" alt="Suncrow" width="132" height="132">
+  </picture>
 </p>
 
 <h1 align="center">Suncrow · 金乌</h1>
