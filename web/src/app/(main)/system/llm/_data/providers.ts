@@ -751,8 +751,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "opencode-console",
-    name: "OpenCode Console",
-    aliases: "OpenCode pay as you go API",
+    name: "OpenCode Console · Chat",
+    aliases: "OpenCode pay as you go API chat completions",
     group: "relay",
     format: "openai",
     baseUrl: "https://opencode.ai/inference/openai/v1",
@@ -762,8 +762,40 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     keysUrl: "https://opencode.ai/console",
     sessionHeaderKey: "x-opencode-session",
     userAgent: OPENCODE_USER_AGENT,
-    hint: "Use a Console personal or service-account API key (oc_sk_…).",
-    models: ["glm-5.4", "deepseek-v4-pro", "kimi-k3.1-pro", "minimax-m4", "gpt-6.1-sol"],
+    hint: "Use a Console personal or service-account API key (oc_sk_…). This preset speaks Chat Completions.",
+    models: ["glm-5.4", "deepseek-v4-pro", "kimi-k3.1-pro", "minimax-m4", "qwen3.8-max", "step-5"],
+  },
+  {
+    id: "opencode-console-responses",
+    name: "OpenCode Console · Responses",
+    aliases: "OpenCode pay as you go API GPT Grok Muse responses",
+    group: "relay",
+    format: "openai-responses",
+    baseUrl: "https://opencode.ai/inference/openai/v1",
+    icon: "opencode",
+    mono: true,
+    keyHint: "oc_sk_…",
+    keysUrl: "https://opencode.ai/console",
+    sessionHeaderKey: "x-opencode-session",
+    userAgent: OPENCODE_USER_AGENT,
+    hint: "Use the same Console key. This preset speaks the Responses API for GPT, Grok and Muse models.",
+    models: ["gpt-6.1-sol", "grok-4.7", "muse-spark-1.3"],
+  },
+  {
+    id: "opencode-console-anthropic",
+    name: "OpenCode Console · Messages",
+    aliases: "OpenCode pay as you go API Claude Qwen anthropic messages",
+    group: "relay",
+    format: "anthropic",
+    baseUrl: "https://opencode.ai/inference/anthropic",
+    icon: "opencode",
+    mono: true,
+    keyHint: "oc_sk_…",
+    keysUrl: "https://opencode.ai/console",
+    sessionHeaderKey: "x-opencode-session",
+    userAgent: OPENCODE_USER_AGENT,
+    hint: "Use the same Console key. This preset speaks Anthropic Messages for Claude and Qwen Flash models.",
+    models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "qwen3.8-flash"],
   },
   {
     id: "vercel",
@@ -1128,11 +1160,18 @@ function hostOf(raw: string): string {
  * resolved endpoint, so the match is by host, then by full base URL for
  * presets that share a host (or have none).
  */
-export function presetForProfile(profile: Pick<LLMProfile, "base_url">): ProviderPreset | undefined {
+export function presetForProfile(profile: Pick<LLMProfile, "base_url" | "format">): ProviderPreset | undefined {
   const base = (profile.base_url ?? "").trim().replace(/\/+$/, "");
   if (!base) return undefined;
   const host = hostOf(base);
-  const exact = PROVIDER_PRESETS.find((p) => p.baseUrl && p.baseUrl.replace(/\/+$/, "") === base);
+  // Several presets can share a base URL while speaking different protocols
+  // (OpenCode Console's Chat and Responses). Prefer the one whose format also
+  // matches, so editing a saved profile reopens the right entry.
+  const exact = PROVIDER_PRESETS.find(
+    (p) => p.baseUrl && p.baseUrl.replace(/\/+$/, "") === base && p.format === profile.format,
+  );
   if (exact) return exact;
+  const sameBase = PROVIDER_PRESETS.find((p) => p.baseUrl && p.baseUrl.replace(/\/+$/, "") === base);
+  if (sameBase) return sameBase;
   return PROVIDER_PRESETS.find((p) => p.baseUrl && hostOf(p.baseUrl) === host);
 }
