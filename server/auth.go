@@ -22,7 +22,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/Autumn-27/artex/config"
+	"github.com/LCUstiEcho/suncrow/config"
 )
 
 const (
@@ -68,12 +68,12 @@ func validatePassword(pw string) string {
 }
 
 // jwtLegacyBaseDir is the second legacy key location (the executable's directory,
-// where releases before ARTEX_JWT_KEY_DIR wrote the key). A var so tests can point it
+// where releases before SUNCROW_JWT_KEY_DIR wrote the key). A var so tests can point it
 // at a temp dir.
 var jwtLegacyBaseDir = config.BaseDir
 
 // loadOrCreateJWTKey reads the 32-byte signing key from keyDir/jwt.key. keyDir is
-// ARTEX_JWT_KEY_DIR (the /app/keys volume in Docker) or the project base dir, NOT
+// SUNCROW_JWT_KEY_DIR (the /app/keys volume in Docker) or the project base dir, NOT
 // the browsable workspace root (dataDir) — the signing key must never be
 // listable/downloadable via the file manager. When keyDir/jwt.key is missing, a key
 // at dataDir/jwt.key, then at BaseDir()/jwt.key, is migrated (key preserved, so
@@ -179,8 +179,8 @@ func samePath(a, b string) bool {
 // jwtIssuer and jwtAudience go into every new session token. Tokens issued
 // before they were added carry neither claim and are still accepted.
 const (
-	jwtIssuer   = "artex"
-	jwtAudience = "artex-api"
+	jwtIssuer   = "suncrow"
+	jwtAudience = "suncrow-api"
 )
 
 // sessionClaims carries the password version the token was signed under.
@@ -191,7 +191,7 @@ type sessionClaims struct {
 	jwt.RegisteredClaims
 }
 
-// signJWT issues a 7-day HS256 token for user ARTEX at password version 0.
+// signJWT issues a 7-day HS256 token for user Suncrow at password version 0.
 func signJWT(key []byte) (string, error) {
 	return signJWTVersion(key, 0)
 }
@@ -203,7 +203,7 @@ func signJWTVersion(key []byte, version int64) (string, error) {
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    jwtIssuer,
 			Audience:  jwt.ClaimStrings{jwtAudience},
-			Subject:   "ARTEX",
+			Subject:   "Suncrow",
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
@@ -299,7 +299,7 @@ func (s *Server) approver(r *http.Request) string {
 // carry reusable session credentials, including for SSE. A cookie is never a
 // session either: the browser attaches cookies to requests a foreign page makes,
 // while a bearer token is put there by the caller. The console sends the bearer
-// header on every API call; its artex_token cookie only tells the Next.js
+// header on every API call; its suncrow_token cookie only tells the Next.js
 // route guard (web/src/proxy.ts) that a login happened.
 func extractToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
@@ -673,7 +673,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 400, "Invalid request format")
 		return
 	}
-	if req.Username != "ARTEX" {
+	if req.Username != "Suncrow" {
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}

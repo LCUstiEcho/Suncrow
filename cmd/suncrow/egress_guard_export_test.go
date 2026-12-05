@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 const (
@@ -21,7 +21,7 @@ const (
 )
 
 // runExportScopeScript runs egress-guard/export-scope.sh against a lists
-// directory seeded with the "old" lists. The artex binary is replaced by a
+// directory seeded with the "old" lists. The suncrow binary is replaced by a
 // stub that prints exportOutput and exits with exportExit.
 func runExportScopeScript(t *testing.T, exportOutput string, exportExit int, extraArgs ...string) (listsDir, output string, err error) {
 	t.Helper()
@@ -43,7 +43,7 @@ func runExportScopeScript(t *testing.T, exportOutput string, exportExit int, ext
 		t.Fatal(wErr)
 	}
 	argsLog := filepath.Join(tmp, "args.log")
-	stub := filepath.Join(tmp, "artex-stub")
+	stub := filepath.Join(tmp, "suncrow-stub")
 	stubBody := "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" > '" + argsLog + "'\ncat '" + payload + "'\nexit " + strconv.Itoa(exportExit) + "\n"
 	if wErr := os.WriteFile(stub, []byte(stubBody), 0o755); wErr != nil {
 		t.Fatal(wErr)
@@ -106,7 +106,7 @@ func assertNoStagedEgressFiles(t *testing.T, listsDir string) {
 }
 
 func TestExportScopeScriptReplacesLists(t *testing.T) {
-	export := "# artex egress-guard scope export v1\n# tasks: 3,7\n" +
+	export := "# suncrow egress-guard scope export v1\n# tasks: 3,7\n" +
 		"domain app.example.org\ndomain example.net\ncidr 198.51.100.0/24\n" +
 		"# skipped \"2001:db8::/32\": IPv6, egress-guard is IPv4-only\n" +
 		"# end domains=2 cidrs=1\n"
@@ -121,7 +121,7 @@ func TestExportScopeScriptReplacesLists(t *testing.T) {
 		t.Fatalf("scope-cidrs.txt entries = %v", got)
 	}
 	if !strings.Contains(out, "stub args: -export-egress-guard-scope -export-egress-guard-tasks 3,7\n") {
-		t.Fatalf("artex was not called with the export flags:\n%s", out)
+		t.Fatalf("suncrow was not called with the export flags:\n%s", out)
 	}
 	if !strings.Contains(out, "not exported: \"2001:db8::/32\"") {
 		t.Fatalf("skipped entry was not reported:\n%s", out)
@@ -138,7 +138,7 @@ func TestExportScopeScriptReplacesLists(t *testing.T) {
 // A failed or damaged export must leave both lists byte-for-byte as they were:
 // a partial list would silently widen or narrow what the overlay enforces.
 func TestExportScopeScriptLeavesListsOnFailure(t *testing.T) {
-	good := "# artex egress-guard scope export v1\n# tasks: 3\ndomain new.example.org\ncidr 198.51.100.0/24\n"
+	good := "# suncrow egress-guard scope export v1\n# tasks: 3\ndomain new.example.org\ncidr 198.51.100.0/24\n"
 	cases := []struct {
 		name   string
 		export string
@@ -150,10 +150,10 @@ func TestExportScopeScriptLeavesListsOnFailure(t *testing.T) {
 		{"trailer count mismatch", good + "# end domains=2 cidrs=1\n", 0, "truncated or inconsistent"},
 		{"no output", "", 0, "truncated or inconsistent"},
 		{"data after trailer", good + "# end domains=1 cidrs=1\ndomain late.example.org\n", 0, "data after the export trailer"},
-		{"domain with dnsmasq syntax", "domain evil.test/artex_allow\n# end domains=1 cidrs=0\n", 0, "malformed domain entry"},
+		{"domain with dnsmasq syntax", "domain evil.test/suncrow_allow\n# end domains=1 cidrs=0\n", 0, "malformed domain entry"},
 		{"cidr that is not IPv4", "cidr 2001:db8::/32\n# end domains=0 cidrs=1\n", 0, "malformed cidr entry"},
 		{"unknown line", "allow everything\n# end domains=0 cidrs=0\n", 0, "unexpected line"},
-		{"empty export", "# artex egress-guard scope export v1\n# tasks: \n# end domains=0 cidrs=0\n", 0, "fall back to monitor"},
+		{"empty export", "# suncrow egress-guard scope export v1\n# tasks: \n# end domains=0 cidrs=0\n", 0, "fall back to monitor"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -185,7 +185,7 @@ func TestExportScopeScriptRefusesDirectoryTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := filepath.Join(tmp, "ran")
-	stub := filepath.Join(tmp, "artex-stub")
+	stub := filepath.Join(tmp, "suncrow-stub")
 	stubBody := "#!/usr/bin/env bash\n: > '" + ran + "'\nprintf 'domain new.example.com\\ncidr 198.51.100.0/24\\n# end domains=1 cidrs=1\\n'\n"
 	if err := os.WriteFile(stub, []byte(stubBody), 0o755); err != nil {
 		t.Fatal(err)
@@ -214,7 +214,7 @@ func TestExportScopeScriptRefusesDirectoryTarget(t *testing.T) {
 }
 
 func TestExportScopeScriptAllowEmpty(t *testing.T) {
-	export := "# artex egress-guard scope export v1\n# tasks: \n# end domains=0 cidrs=0\n"
+	export := "# suncrow egress-guard scope export v1\n# tasks: \n# end domains=0 cidrs=0\n"
 	listsDir, out, err := runExportScopeScript(t, export, 0, "--allow-empty")
 	if err != nil {
 		t.Fatalf("export-scope.sh --allow-empty failed: %v\n%s", err, out)
@@ -230,9 +230,9 @@ func TestExportScopeScriptAllowEmpty(t *testing.T) {
 // End to end without Docker: the output of -export-egress-guard-scope, read
 // from PostgreSQL, goes through export-scope.sh into the two lists.
 func TestExportEgressGuardScopeToLists(t *testing.T) {
-	dsn := strings.TrimSpace(os.Getenv("ARTEX_PG_DSN"))
+	dsn := strings.TrimSpace(os.Getenv("SUNCROW_PG_DSN"))
 	if dsn == "" {
-		t.Skip("ARTEX_PG_DSN not set")
+		t.Skip("SUNCROW_PG_DSN not set")
 	}
 	pg, err := db.Open(dsn)
 	if err != nil {

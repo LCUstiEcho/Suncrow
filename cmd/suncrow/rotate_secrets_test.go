@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 func TestRotateSecretsScriptAtomicFilesAndPermissions(t *testing.T) {

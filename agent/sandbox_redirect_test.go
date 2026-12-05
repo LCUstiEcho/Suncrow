@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/LCUstiEcho/suncrow/intercept"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 func TestSandboxRedirectCheck(t *testing.T) {

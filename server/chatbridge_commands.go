@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/chatbridge"
-	"github.com/Autumn-27/artex/db"
+	"github.com/LCUstiEcho/suncrow/agent"
+	"github.com/LCUstiEcho/suncrow/chatbridge"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 // Task commands of the chat bridges (issue #5, part 2). Each command calls the
@@ -37,7 +37,7 @@ const (
 	// chatBridgeTitleRunes caps a task or finding title in a list.
 	chatBridgeTitleRunes = 80
 	// chatBridgeAnswerRunes caps a relayed main-agent answer. The full answer
-	// stays in ARTEX; the reply links to it.
+	// stays in Suncrow; the reply links to it.
 	chatBridgeAnswerRunes = 1500
 )
 

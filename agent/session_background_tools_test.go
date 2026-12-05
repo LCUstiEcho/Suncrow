@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/agentcore"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 // Norma's background-task tools run commands in the panel process, outside
@@ -19,11 +19,11 @@ import (
 // them to the model.
 var backgroundTaskTools = []string{"Monitor", "TaskOutput", "TaskStop", "TaskList"}
 
-// requireSandboxForTest puts the process in ARTEX_SANDBOX=required mode, with
+// requireSandboxForTest puts the process in SUNCROW_SANDBOX=required mode, with
 // no tool augmentation or catalogue, for the duration of the test.
 func requireSandboxForTest(t *testing.T) {
 	t.Helper()
-	t.Setenv("ARTEX_SANDBOX", sandbox.ModeRequired)
+	t.Setenv("SUNCROW_SANDBOX", sandbox.ModeRequired)
 	t.Setenv("AGENT_CORE_DISABLE_BACKGROUND_TASKS", "")
 	oldEx, oldAug, oldRes := CurrentSandboxExecutor(), ToolAugment(), ToolResolve()
 	t.Cleanup(func() {
@@ -39,11 +39,11 @@ func requireSandboxForTest(t *testing.T) {
 	}
 }
 
-// requireSandboxOffForTest puts the process in ARTEX_SANDBOX=off mode, with no
+// requireSandboxOffForTest puts the process in SUNCROW_SANDBOX=off mode, with no
 // tool augmentation or catalogue, for the duration of the test.
 func requireSandboxOffForTest(t *testing.T) {
 	t.Helper()
-	t.Setenv("ARTEX_SANDBOX", sandbox.ModeOff)
+	t.Setenv("SUNCROW_SANDBOX", sandbox.ModeOff)
 	t.Setenv("AGENT_CORE_DISABLE_BACKGROUND_TASKS", "")
 	oldEx, oldAug, oldRes := CurrentSandboxExecutor(), ToolAugment(), ToolResolve()
 	t.Cleanup(func() {

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 // Input bundles what the report needs.

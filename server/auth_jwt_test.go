@@ -14,7 +14,7 @@ func testJWTClaims(iss string, aud []string, pwd int64) sessionClaims {
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    iss,
 			Audience:  aud,
-			Subject:   "ARTEX",
+			Subject:   "Suncrow",
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
@@ -44,7 +44,7 @@ func TestSignJWTSetsIssuerAndAudience(t *testing.T) {
 	if claims.Issuer != jwtIssuer || !slices.Equal(claims.Audience, jwt.ClaimStrings{jwtAudience}) {
 		t.Errorf("iss=%q aud=%v, want %q and [%q]", claims.Issuer, claims.Audience, jwtIssuer, jwtAudience)
 	}
-	if !verifyJWT(tok, key, 3) || jwtSubject(tok, key) != "ARTEX" {
+	if !verifyJWT(tok, key, 3) || jwtSubject(tok, key) != "Suncrow" {
 		t.Error("new token not accepted by verifyJWT or jwtSubject")
 	}
 }
@@ -73,7 +73,7 @@ func TestVerifyJWTClaimsAndAlgorithm(t *testing.T) {
 		if got := verifyJWT(tc.tok, key, 0); got != tc.accept {
 			t.Errorf("%s: verifyJWT=%v, want %v", tc.name, got, tc.accept)
 		}
-		if got := jwtSubject(tc.tok, key) == "ARTEX"; got != tc.accept {
+		if got := jwtSubject(tc.tok, key) == "Suncrow"; got != tc.accept {
 			t.Errorf("%s: jwtSubject accepted=%v, want %v", tc.name, got, tc.accept)
 		}
 	}

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 // The HTTP clients the platform owns (WebFetch and the custom http tool)
@@ -58,7 +58,7 @@ func PinnedDialer(toolName string, scoped bool) func(ctx context.Context, networ
 	}
 }
 
-// PinnedDialerDirect is PinnedDialer for a connection ARTEX opens itself to a
+// PinnedDialerDirect is PinnedDialer for a connection Suncrow opens itself to a
 // named hop, such as a custom HTTP tool's own proxy. The hop is not behind the
 // proxy: the dial is checked and opened on the addresses the decision compared,
 // so a pin for its name cannot be satisfied by a name that later rebinds.
@@ -210,7 +210,7 @@ type dialError struct {
 }
 
 func (e *dialError) Error() string {
-	msg := "[ARTEX platform control, not target defense] " + e.code + ": the connection to " + e.target + " was not opened: " + e.reason + "."
+	msg := "[Suncrow platform control, not target defense] " + e.code + ": the connection to " + e.target + " was not opened: " + e.reason + "."
 	if e.code == TargetApprovalPending {
 		msg += " An approval was requested. Retry the same call after the approval."
 	}

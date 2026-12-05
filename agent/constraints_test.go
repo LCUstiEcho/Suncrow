@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 func TestConstraintBlockEmpty(t *testing.T) {
@@ -35,7 +35,7 @@ func TestConstraintBlockEmpty(t *testing.T) {
 // the real request assembly so a prompt fix cannot silently miss one role or
 // bypass the task's existing constraint-injection switch.
 func TestConstraintBlockReachesPlannerAndWorker(t *testing.T) {
-	t.Setenv("ARTEX_SANDBOX", "off")
+	t.Setenv("SUNCROW_SANDBOX", "off")
 	for _, scopeCase := range []struct {
 		name  string
 		allow []string

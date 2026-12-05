@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 // These use the real Planner and tool handlers with a scripted provider, and
-// need PostgreSQL (ARTEX_PG_DSN); they skip without it.
+// need PostgreSQL (SUNCROW_PG_DSN); they skip without it.
 
 // retryBackoff is the schedule after the 1st, 2nd and 3rd provider failure.
 var retryBackoff = []time.Duration{30 * time.Second, 5 * time.Minute, 30 * time.Minute}

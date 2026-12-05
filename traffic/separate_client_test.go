@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Autumn-27/artex/egress"
+	"github.com/LCUstiEcho/suncrow/egress"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 )
 

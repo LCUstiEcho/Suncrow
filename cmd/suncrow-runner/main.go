@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 var version = "dev"
@@ -25,7 +25,7 @@ func envOr(k, def string) string {
 	return def
 }
 
-// parseDNSList splits ARTEX_TASK_DNS (comma, space, tab or newline separated
+// parseDNSList splits SUNCROW_TASK_DNS (comma, space, tab or newline separated
 // IPv4/IPv6 addresses) into the DockerConfig.TaskDNS slice. Invalid entries
 // are dropped with a warning rather than failing the runner: DNS placement
 // is a performance tuning knob, not a security control.
@@ -37,7 +37,7 @@ func parseDNSList(v string) []string {
 			continue
 		}
 		if net.ParseIP(f) == nil {
-			log.Printf("[runner] ARTEX_TASK_DNS: ignoring invalid address %q", f)
+			log.Printf("[runner] SUNCROW_TASK_DNS: ignoring invalid address %q", f)
 			continue
 		}
 		out = append(out, f)
@@ -45,7 +45,7 @@ func parseDNSList(v string) []string {
 	return out
 }
 
-// buildBackend selects the container backend from ARTEX_RUNNER_BACKEND
+// buildBackend selects the container backend from SUNCROW_RUNNER_BACKEND
 // ("docker", the default, or "kubernetes").
 func buildBackend() (sandbox.Backend, error) {
 	wsRoot := envOr(sandbox.EnvWorkspaceRoot, sandbox.DefaultWorkspaceRoot)
@@ -65,12 +65,12 @@ func buildBackend() (sandbox.Backend, error) {
 			WorkerImage:       workerImage,
 			ProxyImage:        proxyImage,
 			WorkspaceRoot:     wsRoot,
-			HostWorkspaceRoot: envOr("ARTEX_HOST_WORKSPACE_ROOT", wsRoot),
+			HostWorkspaceRoot: envOr("SUNCROW_HOST_WORKSPACE_ROOT", wsRoot),
 			AuditRoot:         auditRoot,
-			HostAuditRoot:     envOr("ARTEX_HOST_AUDIT_ROOT", auditRoot),
+			HostAuditRoot:     envOr("SUNCROW_HOST_AUDIT_ROOT", auditRoot),
 			TaskNetPrefix:     envOr(sandbox.EnvTaskNetPrefix, sandbox.DefaultTaskNetPrefix),
 			EgressNet:         envOr(sandbox.EnvEgressNet, sandbox.DefaultEgressNet),
-			TaskDNS:           parseDNSList(os.Getenv("ARTEX_TASK_DNS")),
+			TaskDNS:           parseDNSList(os.Getenv("SUNCROW_TASK_DNS")),
 		}), nil
 	case sandbox.BackendKubernetes:
 		cfg, err := sandbox.KubeConfigFromEnv()
@@ -95,7 +95,7 @@ func main() {
 	if token == "" {
 		log.Fatalf("[runner] %s is required (refusing to start unauthenticated)", sandbox.EnvRunnerToken)
 	}
-	addr := envOr("ARTEX_RUNNER_ADDR", sandbox.DefaultRunnerAddr)
+	addr := envOr("SUNCROW_RUNNER_ADDR", sandbox.DefaultRunnerAddr)
 	backend, err := buildBackend()
 	if err != nil {
 		log.Fatalf("[runner] %v", err)

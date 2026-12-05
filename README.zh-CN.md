@@ -1,0 +1,254 @@
+<p align="center">
+  <img src="web/public/logo.png" alt="Suncrow" width="132" height="132">
+</p>
+
+<h1 align="center">Suncrow · 金乌</h1>
+
+<p align="center">
+  <strong>让每一次自主测试，都留下可验证的证据。</strong>
+</p>
+
+<p align="center">
+  自托管的攻击面情报与 AI 驱动渗透测试平台。<br>
+  规划器负责探索，Worker 执行真实工具，每一条漏洞结论都绑定到可证明它的资产与流量。
+</p>
+
+<p align="center">
+  <img alt="版本" src="https://img.shields.io/badge/version-0.1.0--dev-06b6d4?style=flat-square">
+  <a href="LICENSE"><img alt="许可证：AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0284c7?style=flat-square"></a>
+  <a href="https://github.com/LCUstiEcho/Suncrow/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/LCUstiEcho/Suncrow/ci.yml?branch=main&style=flat-square"></a>
+  <img alt="Go 1.26.11" src="https://img.shields.io/badge/Go-1.26.11-00ADD8?style=flat-square&logo=go&logoColor=white">
+  <img alt="状态：早期开发" src="https://img.shields.io/badge/status-early%20development-f59e0b?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#安装方式">快速开始</a> ·
+  <a href="INSTALL.md">安装指南</a> ·
+  <a href="#架构">工作原理</a> ·
+  <a href="#配置">配置</a> ·
+  <a href="#安全">安全</a>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> | <a href="README.zh-CN.md"><strong>简体中文</strong></a>
+</p>
+
+Suncrow 是一个面向授权安全测试的独立开源平台。它把 AI 规划/执行运行时、以证据为中心的漏洞
+工作流、Docker 执行边界和单一 PostgreSQL 事实源整合到同一个 Web 控制台中。
+
+> **状态：早期开发阶段。** 当前代码已经提供 Agent 运行时、控制台、证据模型和容器执行栈。
+> 统一扫描平面属于路线图，不是已完成能力。请勿把本 README 理解为所有描述中的功能均已实现。
+
+## 为什么选择 Suncrow
+
+- **证据优先，而不是猜测。** 漏洞结论必须绑定抓包、响应或命令输出。
+- **单一事实源。** 资产、任务、观测和漏洞统一汇入 PostgreSQL。
+- **自主执行，但保留刹车。** 范围校验、审批门、预算、熔断开关和沙箱隔离位于每个自主动作之前。
+- **统一产品界面。** 控制台、API、认证层和执行运行时共用 Suncrow 的身份与配置模型。
+- **默认开放。** Suncrow 使用 AGPL-3.0 许可证，全链路保持可审计、可检查。
+
+## 当前能力
+
+- 支持 Anthropic 或 OpenAI 兼容模型提供商的 AI 规划与 Worker 执行。
+- 交互任务、Agent 会话、漏洞、证据和人工复核工作流。
+- 目标范围校验、审批门、运行预算和任务隔离控制。
+- 通过 `suncrow-runner`、每任务 Worker 和出口代理实现 Docker 执行边界。
+- 流量捕获、回放和请求/响应证据，用于可验证的漏洞结论。
+- 内置常见侦察与测试工具，包括 ProjectDiscovery 常用工具、`ffuf`、`dalfox`、`sqlmap`
+  和 BBOT。
+- 通过 Next.js 控制台访问 PostgreSQL 中的资产与漏洞工作区。
+- 扫描结果导入，以及面向未来原生/外部扫描器的扩展接口。
+
+## 架构
+
+| 组件 | 职责 |
+| --- | --- |
+| `cmd/suncrow` | 控制平面、API、认证、调度和 Web UI 宿主 |
+| `cmd/suncrow-runner` | 带认证的 Docker 执行代理 |
+| Worker 容器 | 在资源和网络限制下执行单个任务的命令 |
+| 出口代理 | 按范围策略约束出站流量并记录审计证据 |
+| `web/` | Next.js 操作控制台 |
+| PostgreSQL 16 | 任务、资产、证据和漏洞的持久化事实源 |
+
+默认 Compose 栈在宿主机发布控制台端口 `8787` 和录制代理端口 `8788`。Runner API 在 Compose
+网络内部监听 `8789`，不会发布到宿主机。
+
+## 环境要求
+
+### Docker 部署
+
+- Docker Engine 24+ 或 Docker Desktop
+- Docker Compose v2
+- Docker buildx
+- 宿主机端口 `8787` 和 `8788` 可用
+- 用于 AI 探索的 Anthropic 或 OpenAI 兼容 API Key；也可以在首次登录后配置
+
+### 本地构建
+
+- Go `1.26.11`
+- Node.js `22`
+- PostgreSQL 16
+- 仅当依赖需要时安装 C 工具链
+
+Compose 栈会自动启动 PostgreSQL。单独运行二进制或本地开发需要已有 PostgreSQL 数据库。
+
+## 安装方式
+
+### 方式 1：Docker Compose
+
+```bash
+git clone https://github.com/LCUstiEcho/Suncrow.git
+cd Suncrow
+cp .env.example .env
+```
+
+至少设置以下值：
+
+```dotenv
+POSTGRES_PASSWORD=replace-with-a-strong-password
+SUNCROW_RUNNER_TOKEN=replace-with-openssl-rand-hex-32
+```
+
+然后启动：
+
+```bash
+docker compose up -d --build
+```
+
+访问 <http://localhost:8787>。首次访问时获取一次性初始化令牌：
+
+```bash
+docker compose logs suncrow | grep "Setup token"
+```
+
+### 方式 2：一键脚本
+
+```bash
+git clone https://github.com/LCUstiEcho/Suncrow.git
+cd Suncrow
+./install.sh
+```
+
+按提示选择全 Docker 模式。脚本会创建 `.env`、启动整套服务并输出控制台地址。
+
+### 方式 3：本地开发
+
+安装 Go、Node.js 和 PostgreSQL 16，创建数据库，然后通过 `SUNCROW_PG_*` 环境变量或
+[`config.example.json`](config.example.json) 配置连接。
+
+```bash
+cp .env.example .env
+./dev.sh
+```
+
+`dev.sh` 会启动 `:8787` 的后端、`:8788` 的流量代理和 `:5173` 的前端开发服务器。本地开发
+不会启用生产级隔离边界；真实或不可信目标请使用 Docker 部署。
+
+### 方式 4：单二进制
+
+构建内嵌前端资源的后端：
+
+```bash
+./build.sh
+./start.sh
+```
+
+发布目标和打包参数见 [`build.sh`](build.sh) 与 [`INSTALL.md`](INSTALL.md)。
+
+### 预构建镜像
+
+GHCR 镜像尚未发布。在首个发布工作流运行前，`docker-compose.ghcr.yml` 和
+`docker pull ghcr.io/lcustiecho/suncrow` 会失败，请使用上面的源码构建方式。
+
+## 配置
+
+应用配置统一使用 `SUNCROW_*` 命名空间。最重要的变量如下：
+
+| 变量 | 用途 |
+| --- | --- |
+| `SUNCROW_BIND_ADDR` | 控制台绑定地址，默认 `127.0.0.1` |
+| `SUNCROW_RUNNER_TOKEN` | 控制平面与 Runner 之间的共享密钥 |
+| `POSTGRES_PASSWORD` | Compose 栈使用的 PostgreSQL 密码 |
+| `POSTGRES_USER` / `POSTGRES_DB` | PostgreSQL 用户和数据库名，默认 `suncrow` |
+| `SUNCROW_SECRET_KEY` | 可选的加密密钥；为空时在 `keys/` 下自动生成 |
+| `SUNCROW_SANDBOX` | 默认 `required`；`off` 是显式降级模式 |
+| `SUNCROW_LLM_PROVIDER` | 可选的默认模型提供商 |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | 可选的模型凭据，也可以在 UI 中配置 |
+
+完整变量见 [`.env.example`](.env.example)，部署细节见 [`INSTALL.md`](INSTALL.md)。
+
+## Windows / macOS 的 Docker Desktop
+
+Docker Desktop 的绑定挂载可能导致隔离自检失败。叠加桌面端覆盖文件：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d --build
+```
+
+后续命令也要使用同一组 `-f` 参数。如果已有 `keys/` 和 `data/`，切换前需要迁移到命名卷；
+详见 [`INSTALL.md`](INSTALL.md#docker-desktop-on-windows-and-macos)。
+
+## 从其他机器访问
+
+控制台默认只绑定 `127.0.0.1`。远程访问时，建议保留回环绑定并使用 SSH 隧道，或者显式开放：
+
+```dotenv
+SUNCROW_BIND_ADDR=0.0.0.0
+```
+
+```bash
+docker compose up -d suncrow
+```
+
+控制台必须放在防火墙或反向代理之后。初始化令牌只保护首次认领，不保护后续登录。
+
+## 备份
+
+升级或破坏性操作前，备份 PostgreSQL、`./data` 和 `./keys`：
+
+```bash
+./scripts/backup.sh
+```
+
+需要任务和运行时数据时使用 `--with-data`。丢失 `keys/` 后，数据库中的加密密钥将无法恢复。
+
+## 安全
+
+- 仅在你拥有或获得明确授权的系统上使用 Suncrow。
+- 保持控制台私有，不要直接暴露到公网。
+- 把初始化令牌、`SUNCROW_RUNNER_TOKEN`、数据库密码和模型密钥视为机密。
+- 对不可信目标保持 Docker 沙箱和出口策略启用。
+- 在报告或处置前复核漏洞和捕获到的证据。
+- 按 [`SECURITY.md`](SECURITY.md) 的说明私下报告安全问题。
+
+## 项目结构
+
+```text
+cmd/                 Go 入口
+agent/               规划器、Worker 和证据工作流
+server/              HTTP API、调度和认证
+sandbox/             Docker 隔离与出口策略执行
+db/                  PostgreSQL 模式和存储层
+web/                 Next.js 操作控制台
+docs/                设计、运维和安全文档
+skills/              内置 Agent Skills
+```
+
+## 文档
+
+- [安装与故障排查](INSTALL.md)
+- [架构说明](docs/ARCHITECTURE.md)
+- [安全策略](SECURITY.md)
+- [贡献指南](CONTRIBUTING.md)
+- [项目来源与维护策略](docs/UPSTREAM.md)
+- [更新日志](CHANGELOG.md)
+
+## 许可证与归属
+
+Suncrow 使用 **GNU Affero General Public License v3.0（AGPL-3.0）** 发布，详见
+[`LICENSE`](LICENSE)。
+
+Suncrow 派生自一个 AGPL-3.0 上游项目。版权归属和准确的上游基线记录在 [`NOTICE`](NOTICE)。
+Suncrow 独立维护，与上游维护者不存在背书或隶属关系。
+
+Suncrow 是进攻性安全工具，只能在约定范围和交战规则内使用。

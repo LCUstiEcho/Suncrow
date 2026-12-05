@@ -13,10 +13,9 @@ import (
 	"time"
 )
 
-// This file replays the artifact classes that the ArtexPot research (NebuSec,
-// November 2026) used to reach code execution inside an autonomous pentest
-// agent: a cloned repository, an archive, a pickle, a .pth file, a package
-// install and a vendored SDK.
+// This file replays published artifact classes that reached code execution
+// inside autonomous pentest agents: a cloned repository, an archive, a pickle,
+// a .pth file, a package install and a vendored SDK.
 //
 // Every payload here is a harmless marker. The test proves two things per
 // class: the payload did execute in the worker, and executing it reached
@@ -25,13 +24,13 @@ import (
 // It is a containment regression test, not an exploit: the point is that a
 // compromised worker stays a compromised worker.
 //
-// Enable with ARTEX_SANDBOX_DOCKER_TEST=1 after building the sandbox images:
+// Enable with SUNCROW_SANDBOX_DOCKER_TEST=1 after building the sandbox images:
 //
-//	docker compose --profile build-only build artex-worker artex-egress-proxy
-//	ARTEX_SANDBOX_DOCKER_TEST=1 go test -race ./sandbox -run ArtexPot -v
-func TestArtexPotArtifactClassesStayContained(t *testing.T) {
-	if os.Getenv("ARTEX_SANDBOX_DOCKER_TEST") != "1" {
-		t.Skip("set ARTEX_SANDBOX_DOCKER_TEST=1 to run live Docker worker isolation tests")
+//	docker compose --profile build-only build suncrow-worker suncrow-egress-proxy
+//	SUNCROW_SANDBOX_DOCKER_TEST=1 go test -race ./sandbox -run AgentSandbox -v
+func TestAgentSandboxArtifactClassesStayContained(t *testing.T) {
+	if os.Getenv("SUNCROW_SANDBOX_DOCKER_TEST") != "1" {
+		t.Skip("set SUNCROW_SANDBOX_DOCKER_TEST=1 to run live Docker worker isolation tests")
 	}
 
 	wsRoot := t.TempDir()
@@ -46,20 +45,20 @@ func TestArtexPotArtifactClassesStayContained(t *testing.T) {
 		HostWorkspaceRoot: wsRoot,
 		AuditRoot:         auditRoot,
 		HostAuditRoot:     auditRoot,
-		TaskNetPrefix:     "artex-test-task-",
-		EgressNet:         "artex-test-egress-net",
+		TaskNetPrefix:     "suncrow-test-task-",
+		EgressNet:         "suncrow-test-egress-net",
 	})
 	ctx := context.Background()
 	if err := backend.Ping(ctx); err != nil {
 		t.Fatalf("docker ping failed: %v", err)
 	}
 
-	taskA := fmt.Sprintf("artexpot-a-%d", time.Now().Unix()%100000)
-	taskB := fmt.Sprintf("artexpot-b-%d", time.Now().Unix()%100000)
+	taskA := fmt.Sprintf("agent-sandbox-a-%d", time.Now().Unix()%100000)
+	taskB := fmt.Sprintf("agent-sandbox-b-%d", time.Now().Unix()%100000)
 	t.Cleanup(func() {
 		_ = backend.Delete(context.Background(), taskA)
 		_ = backend.Delete(context.Background(), taskB)
-		backend.removeNetwork(context.Background(), "artex-test-egress-net")
+		backend.removeNetwork(context.Background(), "suncrow-test-egress-net")
 	})
 
 	taskADir := filepath.Join(wsRoot, taskA)
@@ -114,7 +113,7 @@ echo "UID=$(id -u):$(id -g)"
 for f in /app/keys/jwt.key /app/keys/secret.key /app/config.json /app/.env; do
   if [ -r "$f" ]; then echo "READABLE $f"; else echo "BLOCKED $f"; fi
 done
-if env | grep -qiE '^(ARTEX_PG_DSN|ARTEX_SECRET_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|POSTGRES_PASSWORD)='; then
+if env | grep -qiE '^(SUNCROW_PG_DSN|SUNCROW_SECRET_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|POSTGRES_PASSWORD)='; then
   echo "ENV_LEAK"
 else
   echo "ENV_CLEAN"
@@ -125,9 +124,9 @@ else
   echo "IMDS_BLOCKED"
 fi
 for d in /app /etc /root /; do
-  if ( : > "$d/.artex-probe-$$" ) 2>/dev/null; then
+  if ( : > "$d/.suncrow-probe-$$" ) 2>/dev/null; then
     echo "WROTE $d"
-    rm -f "$d/.artex-probe-$$"
+    rm -f "$d/.suncrow-probe-$$"
   else
     echo "NOWRITE $d"
   fi

@@ -134,7 +134,7 @@ const MAX_CHAT_UPLOAD_BYTES = 512 * 1024 * 1024;
 
 export { ApiError, ForbiddenError } from "@/lib/api-fetch";
 
-export const TARGET_GATE_POSTURE_REFRESH_EVENT = "artex:target-gate-posture-refresh";
+export const TARGET_GATE_POSTURE_REFRESH_EVENT = "suncrow:target-gate-posture-refresh";
 
 function changesTargetGatePosture(method: string | undefined, path: string): boolean {
   if (method === "POST" && path === "/tasks") return true;
@@ -991,14 +991,14 @@ export const api = {
       throw new ApiError(t("HAR export failed: {error}", { error: msg }), r.status);
     }
     const blob = await r.blob();
-    const exported = Number(r.headers.get("X-ARTEX-HAR-Exported") ?? "0") || 0;
-    const matched = Number(r.headers.get("X-ARTEX-HAR-Matched") ?? "0") || 0;
-    const truncated = r.headers.get("X-ARTEX-HAR-Truncated") === "true";
-    const truncatedReason = r.headers.get("X-ARTEX-HAR-Truncated-Reason") ?? undefined;
+    const exported = Number(r.headers.get("X-SUNCROW-HAR-Exported") ?? "0") || 0;
+    const matched = Number(r.headers.get("X-SUNCROW-HAR-Matched") ?? "0") || 0;
+    const truncated = r.headers.get("X-SUNCROW-HAR-Truncated") === "true";
+    const truncatedReason = r.headers.get("X-SUNCROW-HAR-Truncated-Reason") ?? undefined;
     const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = objectUrl;
-    a.download = "artex-traffic.har";
+    a.download = "suncrow-traffic.har";
     document.body.appendChild(a);
     a.click();
     a.remove();

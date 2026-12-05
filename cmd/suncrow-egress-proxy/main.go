@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/Autumn-27/artex/sandbox"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 func envInt(name string, def int) int {
@@ -24,12 +24,12 @@ func envInt(name string, def int) int {
 }
 
 func main() {
-	taskID := strings.TrimSpace(os.Getenv("ARTEX_TASK_ID"))
-	domains := sandbox.ParseCSV(os.Getenv("ARTEX_SCOPE_DOMAINS"))
-	cidrs := sandbox.ParseCSV(os.Getenv("ARTEX_SCOPE_CIDRS"))
-	httpPort := envInt("ARTEX_PROXY_PORT", sandbox.DefaultProxyPort)
-	socksPort := envInt("ARTEX_SOCKS_PORT", sandbox.DefaultSocksPort)
-	logPath := strings.TrimSpace(os.Getenv("ARTEX_EGRESS_LOG_PATH"))
+	taskID := strings.TrimSpace(os.Getenv("SUNCROW_TASK_ID"))
+	domains := sandbox.ParseCSV(os.Getenv("SUNCROW_SCOPE_DOMAINS"))
+	cidrs := sandbox.ParseCSV(os.Getenv("SUNCROW_SCOPE_CIDRS"))
+	httpPort := envInt("SUNCROW_PROXY_PORT", sandbox.DefaultProxyPort)
+	socksPort := envInt("SUNCROW_SOCKS_PORT", sandbox.DefaultSocksPort)
+	logPath := strings.TrimSpace(os.Getenv("SUNCROW_EGRESS_LOG_PATH"))
 	if logPath == "" && taskID != "" {
 		logPath = fmt.Sprintf("/app/data/tasks/%s/egress.jsonl", taskID)
 	}
@@ -43,10 +43,10 @@ func main() {
 	}
 	// Ranges no scope may open (set by the Kubernetes backend: cluster networks,
 	// API server, metadata).
-	for _, c := range sandbox.ParseCSV(os.Getenv("ARTEX_NEVER_CIDRS")) {
+	for _, c := range sandbox.ParseCSV(os.Getenv("SUNCROW_NEVER_CIDRS")) {
 		pfx, err := netip.ParsePrefix(c)
 		if err != nil {
-			log.Fatalf("[egress-proxy] invalid ARTEX_NEVER_CIDRS entry %q: %v", c, err)
+			log.Fatalf("[egress-proxy] invalid SUNCROW_NEVER_CIDRS entry %q: %v", c, err)
 		}
 		policy.Never = append(policy.Never, pfx.Masked())
 	}

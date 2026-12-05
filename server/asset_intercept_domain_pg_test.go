@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/intercept"
 )
 
-// PG test: needs a PostgreSQL database (ARTEX_PG_DSN); skipped without one.
+// PG test: needs a PostgreSQL database (SUNCROW_PG_DSN); skipped without one.
 // A malformed domain pattern is answered 400 on the asset rule API and on the
 // task rule API, and nothing is stored; a valid one is stored canonical.
 func TestAssetInterceptRuleAPIRefusesMalformedDomainsPG(t *testing.T) {

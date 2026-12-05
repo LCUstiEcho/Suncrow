@@ -3,7 +3,7 @@ package server
 import (
 	"testing"
 
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/LCUstiEcho/suncrow/intercept"
 )
 
 func TestValidateArgvRuleReq(t *testing.T) {

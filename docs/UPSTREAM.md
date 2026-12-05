@@ -1,42 +1,20 @@
-# Upstream relationship
+# Project provenance
 
-Suncrow is an independent project derived from ARTEX. The current source tree was imported from
-ARTEX commit:
+Suncrow is independently maintained. Its Git history starts with the initial Suncrow import and
+does not include the upstream project's commit history.
 
-```
-8f2fd634be17e58995043159813642654e3c22c5
-```
+Copyright attribution and the exact upstream baseline are recorded in [`NOTICE`](../NOTICE).
+Preserve that file, `LICENSE` and any copyright headers when distributing Suncrow or providing it
+over a network.
 
-The ARTEX commit history is **not** included in this repository. Suncrow's own history starts from
-the initial import, which keeps the repository small and the project identity independent.
+`NOTICE` is the only project file that retains the upstream product name. Do not reintroduce
+upstream branding, module paths, service names, environment-variable prefixes or account defaults
+elsewhere in the repository.
 
-## Local upstream remote
+## Maintenance policy
 
-The development checkout keeps a read-only reference remote:
-
-```bash
-git remote add upstream https://github.com/BaaRai/ARTEX.git
-git fetch upstream main
-```
-
-Use it to inspect or diff upstream changes:
-
-```bash
-git diff upstream/main --stat
-git diff upstream/main -- path/to/file
-```
-
-## Sync policy
-
-- Do not merge `upstream/main` into Suncrow: the histories are unrelated by design.
-- If an upstream fix is needed, apply the change manually on a branch, keep the original copyright
-  notice, and record the upstream commit in the commit message.
-- User-facing branding is Suncrow. Internal identifiers that are expensive to rename
-  (`ARTEX_*` environment variables, the `artex` compose services, the Go module path, the
-  single-operator account name and database defaults) are retained during the soft-rebrand phase.
-  They can be renamed later behind compatibility aliases.
-
-## License
-
-Both the imported code and Suncrow are AGPL-3.0. Preserve `LICENSE`, `NOTICE` and any copyright
-headers when distributing or providing the software over a network.
+- Do not merge the upstream reference remote into Suncrow; the histories are unrelated by design.
+- Apply upstream fixes manually so each change can be reviewed against Suncrow's architecture.
+- Record the upstream commit in the commit message when an upstream fix is carried over.
+- Product names, module paths, binaries, environment variables, database defaults and container
+  identities are owned by Suncrow and are not compatibility aliases for the upstream project.

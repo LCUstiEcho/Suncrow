@@ -36,13 +36,13 @@ function isFullBleed(pathname: string) {
 }
 
 const RELEASES_URL = "https://github.com/LCUstiEcho/Suncrow/releases";
-const UPDATE_DISMISSED_KEY = "artex-update-dismissed";
+const UPDATE_DISMISSED_KEY = "suncrow-update-dismissed";
 
 export function MainContent({ children }: { children: ReactNode }) {
   const currentUser = useCurrentUser();
   const pathname = usePathname();
   const [version, setVersion] = useState("");
-  // Only set when the backend has the opt-in update check on (ARTEX_UPDATE_CHECK) and found a newer release.
+  // Only set when the backend has the opt-in update check on (SUNCROW_UPDATE_CHECK) and found a newer release.
   const [latest, setLatest] = useState("");
   // Set when the server started with agent isolation degraded (server/isolation.go): the self-test failure.
   const [degraded, setDegraded] = useState<string | null>(null);

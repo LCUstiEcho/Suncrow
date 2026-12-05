@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/chatbridge"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/LCUstiEcho/suncrow/chatbridge"
+	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/intercept"
 )
 
 // Remote approvals of the chat bridges (issue #5, part 3). A pending
@@ -28,7 +28,7 @@ import (
 // chat and message the buttons were sent to, before they expire, and only
 // for a sender the Router let through (an allowed chat, and in a group an
 // allowed user). The nonce is spent in the same statement that checks it, so
-// two presses, or a press and the request being decided in ARTEX, cannot
+// two presses, or a press and the request being decided in Suncrow, cannot
 // both act. Buttons whose request was decided elsewhere, or that expired, are
 // removed from the message by the same loop that pushes.
 

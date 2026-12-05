@@ -69,7 +69,7 @@ export default function LoginPage() {
     dispatch({ type: "submitStarted" });
     try {
       // Internal single-operator account name is retained for upstream compatibility.
-      const { token } = await api.login("ARTEX", password);
+      const { token } = await api.login("Suncrow", password);
       auth.setToken(token);
       window.location.replace("/function/tasks");
     } catch {

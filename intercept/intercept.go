@@ -25,8 +25,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
+	"github.com/LCUstiEcho/suncrow/config"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 // ctxKey is the unexported context key type to avoid collisions.
