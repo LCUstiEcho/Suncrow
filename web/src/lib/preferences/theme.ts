@@ -54,6 +54,14 @@ export const THEME_PRESET_OPTIONS = [
     },
   },
   {
+    label: "Suncrow Gold",
+    value: "suncrow-gold",
+    primary: {
+      light: "#9a5a08",
+      dark: "#e8ad58",
+    },
+  },
+  {
     label: "Tangerine",
     value: "tangerine",
     primary: {
