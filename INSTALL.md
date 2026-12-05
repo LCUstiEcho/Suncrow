@@ -1,8 +1,11 @@
-# Install ARTEX
+# Install Suncrow
 
-ARTEX is self-hosted. The supported setup is Docker Compose, which starts ARTEX and PostgreSQL
+Suncrow is self-hosted. The supported setup is Docker Compose, which starts Suncrow and PostgreSQL
 together. You need an LLM API key for exploration, but the console starts without one and you can
 add it later in the UI.
+
+> During the soft-rebrand phase, internal service and environment names still use `artex` and
+> `ARTEX_*` so the upstream reference stays usable. The commands below reflect those names.
 
 | Path | Needs | Use it when |
 | --- | --- | --- |
@@ -29,8 +32,8 @@ add it later in the UI.
 ## Option 1: one-click script, recommended
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone https://github.com/LCUstiEcho/Suncrow.git
+cd Suncrow
 ./install.sh
 ```
 
@@ -47,8 +50,8 @@ docker compose logs artex | grep "Setup token"
 ## Option 2: Docker Compose manual
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone https://github.com/LCUstiEcho/Suncrow.git
+cd Suncrow
 cp .env.example .env            # set POSTGRES_PASSWORD, optionally an LLM key
 # set ARTEX_RUNNER_TOKEN too: Compose refuses to start while it is empty
 # (openssl rand -hex 32)

@@ -2810,5 +2810,12 @@
   "Allow rules do not apply to this gate: they set asset scope and the sandbox egress list. The gate asks for every target until an approval pins it.": "允许规则不作用于该门禁：它们只设定资产范围和沙盒出站清单。在获得审批固定之前，门禁会对每个目标发起请求。",
   "The gate is off and this task has block rules: they will be stored but never evaluated for network targets.": "门禁已关闭，但该任务带有阻止规则：这些规则会被保存，但不会针对网络目标进行评估。",
   "Target approvals are off for {count} unfinished tasks ({optOut} explicit opt-outs). Other network controls apply separately.": "有 {count} 个未完成任务关闭了目标审批（其中 {optOut} 个为明确关闭）。其他网络控制仍单独生效。",
-  "Target-gate status is unavailable. Check task settings before proceeding.": "目标审批状态暂时不可用。继续之前请检查任务设置。"
+  "Target-gate status is unavailable. Check task settings before proceeding.": "目标审批状态暂时不可用。继续之前请检查任务设置。",
+  "Version v0.1 · Effective 2026-12-05 · Please read all the following terms in full before signing in": "版本 v0.1 · 生效日期 2026-12-05 · 请在登录前完整阅读以下条款",
+  "Suncrow Terms of Use and Disclaimer": "Suncrow 使用条款与免责声明",
+  "This Terms of Use and Disclaimer is the agreement between you and the Suncrow project authors and contributors. Read it carefully, especially the disclaimer, limitation-of-liability, and prohibition clauses.": "本《使用条款与免责声明》是您与 Suncrow 项目作者和贡献者之间的协议。请仔细阅读，尤其是免责声明、责任限制和禁止事项。",
+  "Suncrow is open-source software licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). Any derivative work, including a network service, must also be open-sourced under AGPL-3.0 with its complete corresponding source. See the LICENSE and NOTICE files.": "Suncrow 是依据 GNU Affero General Public License v3.0（AGPL-3.0）发布的开源软件。任何衍生作品（包括通过网络提供的服务）也必须依据 AGPL-3.0 开源，并提供完整对应源代码。详见 LICENSE 和 NOTICE 文件。",
+  "Welcome back — enter your password to continue using Suncrow": "欢迎回来，请输入密码以继续使用 Suncrow",
+  "First time using Suncrow? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)": "第一次使用 Suncrow？请输入服务器日志中的初始化令牌，然后为账户设置登录密码（至少 12 个字符）",
+  "Suncrow {version} is available. See the release notes.": "Suncrow {version} 已发布，查看更新说明。"
 }
