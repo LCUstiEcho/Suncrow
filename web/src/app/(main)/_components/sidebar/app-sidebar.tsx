@@ -40,14 +40,30 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild>
-              <Link prefetch={false} href="/function/tasks">
+            <SidebarMenuButton
+              asChild
+              size="lg"
+              tooltip={APP_CONFIG.name}
+              className="h-12 gap-2.5 rounded-lg px-2 py-1.5"
+            >
+              <Link prefetch={false} href="/function/tasks" className="min-w-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <picture className="contents">
                   <source srcSet="/logo.webp" type="image/webp" />
-                  <img src="/logo.png" alt="Suncrow" width={40} height={40} className="shrink-0" />
+                  <img
+                    src="/logo.png"
+                    alt="Suncrow"
+                    width={34}
+                    height={34}
+                    className="size-[34px] shrink-0 object-contain group-data-[collapsible=icon]:size-4"
+                  />
                 </picture>
-                <span className="font-semibold text-base">{APP_CONFIG.name}</span>
+                <span className="grid min-w-0 leading-none">
+                  <span className="truncate font-semibold text-[15px] tracking-[-0.02em]">{APP_CONFIG.name}</span>
+                  <span className="mt-1 truncate font-medium text-[9px] text-sidebar-foreground/45 uppercase tracking-[0.16em]">
+                    Autonomous pentest
+                  </span>
+                </span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

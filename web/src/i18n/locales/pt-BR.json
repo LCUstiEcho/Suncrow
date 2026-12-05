@@ -1026,7 +1026,7 @@
   "Findings": "Achados",
   "Fingerprint": "Impressão digital",
   "Fingerprints": "Impressões digitais",
-  "First time using Suncrow? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)": "Primeira vez usando a Suncrow? Insira o token de configuração do log do servidor e defina uma senha de login para a conta (pelo menos 12 caracteres)",
+  "First time using Suncrow? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)": "Primeira vez usando o Suncrow? Insira o token de configuração do log do servidor e defina uma senha de login para a conta (pelo menos 12 caracteres)",
   "Fixed": "Corrigido",
   "Fixed {value}": "Fixo {value}",
   "Fixed 3s": "Fixo 3 s",
@@ -2812,10 +2812,15 @@
   "Target approvals are off for {count} unfinished tasks ({optOut} explicit opt-outs). Other network controls apply separately.": "A aprovação de alvos está desativada em {count} tarefas não concluídas ({optOut} desativações explícitas). Outros controles de rede se aplicam separadamente.",
   "Target-gate status is unavailable. Check task settings before proceeding.": "O status da aprovação de alvos está indisponível. Verifique as configurações das tarefas antes de continuar.",
   "Version v0.1 · Effective 2026-12-05 · Please read all the following terms in full before signing in": "Versão v0.1 · Vigência 2026-12-05 · Leia todos os termos abaixo antes de entrar",
-  "Suncrow Terms of Use and Disclaimer": "Termos de Uso e Isenção de Responsabilidade do Suncrow",
   "This Terms of Use and Disclaimer is the agreement between you and the Suncrow project authors and contributors. Read it carefully, especially the disclaimer, limitation-of-liability, and prohibition clauses.": "This Terms of Use and Disclaimer is the agreement between you and the Suncrow project authors and contributors. Read it carefully, especially the disclaimer, limitation-of-liability, and prohibition clauses.",
   "Suncrow is open-source software licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). Any derivative work, including a network service, must also be open-sourced under AGPL-3.0 with its complete corresponding source. See the LICENSE and NOTICE files.": "Suncrow is open-source software licensed under the GNU Affero General Public License v3.0 (AGPL-3.0). Any derivative work, including a network service, must also be open-sourced under AGPL-3.0 with its complete corresponding source. See the LICENSE and NOTICE files.",
-  "Welcome back — enter your password to continue using Suncrow": "Bem-vindo de volta — digite sua senha para continuar usando o Suncrow",
-  "First time using Suncrow? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)": "Primeira vez usando o Suncrow? Insira o token de configuração do log do servidor e defina uma senha de login para a conta (pelo menos 12 caracteres)",
-  "Suncrow {version} is available. See the release notes.": "Suncrow {version} está disponível. Veja as notas de versão."
+  "Add provider": "Adicionar provedor",
+  "Choose a provider": "Escolher um provedor",
+  "Model vendors": "Fornecedores de modelos",
+  "Aggregators": "Agregadores",
+  "Local": "Local",
+  "Change provider": "Trocar provedor",
+  "Search providers": "Pesquisar provedores",
+  "Custom OpenAI-compatible": "Compatível com OpenAI personalizado",
+  "Any endpoint that speaks the OpenAI API": "Qualquer endpoint compatível com a API OpenAI"
 }

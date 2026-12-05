@@ -18,12 +18,12 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useQueryState } from "@/hooks/use-query-state";
@@ -39,7 +39,9 @@ import { setVisibleInterval } from "@/lib/polling";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { ProviderIcon, ProviderPicker } from "./_components/provider-picker";
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
+import { PROVIDER_PRESETS, presetForProfile, type ProviderPreset } from "./_data/providers";
 import { initialLLMPageState, llmPageReducer } from "./_state/llm-page.reducer";
 import {
   createProfileSheetState,
@@ -128,10 +130,10 @@ function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Pool settings drawer
+// Pool settings dialog
 // ─────────────────────────────────────────────────────────────────────────────
 
-function PoolSheet({
+function PoolDialog({
   open,
   onOpenChange,
   pool,
@@ -144,7 +146,7 @@ function PoolSheet({
 }) {
   const [busy, setBusy] = React.useState(false);
 
-  // The cooldown countdown is the remaining seconds computed by the backend — fetched on a timer only while the drawer is open and some profile is unhealthy, to keep it ticking.
+  // The cooldown countdown is the remaining seconds computed by the backend — fetched on a timer only while the dialog is open and some profile is unhealthy, to keep it ticking.
   React.useEffect(() => {
     if (!open || !pool?.enabled || !pool.chain.some((m) => m.state !== "ok")) return;
     const stopPolling = setVisibleInterval(() => void onReload(), 10_000);
@@ -186,22 +188,22 @@ function PoolSheet({
   const tripped = chain.filter((m) => m.state === "tripped");
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex flex-col gap-0 p-0 data-[side=right]:sm:max-w-lg">
-        <SheetHeader className="px-4">
-          <SheetTitle className="flex items-center gap-2">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="border-b px-6 py-4 pr-12 text-left">
+          <DialogTitle className="flex items-center gap-2">
             <ZapIcon className="size-4" /> {t("LLM Pool · Failover")}
-          </SheetTitle>
-          <SheetDescription>
+          </DialogTitle>
+          <DialogDescription>
             {rich(
               t(
                 "When enabled, an Agent <b>without a pinned model</b> automatically fails over to the next config when the current one is unusable (insufficient balance / dead Key / rate limiting / service error).",
               ),
             )}
-          </SheetDescription>
-        </SheetHeader>
+          </DialogDescription>
+        </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
           <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
             <div className="grid gap-0.5">
               <Label className="text-sm">{t("Enable pool")}</Label>
@@ -330,13 +332,13 @@ function PoolSheet({
             </>
           )}
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Model profile drawer (create / edit share the same form)
+// Model profile dialog (create / edit share the same form)
 // ─────────────────────────────────────────────────────────────────────────────
 
 function profileFormOf(profile: LLMProfile | null): ProfileForm {
@@ -379,7 +381,7 @@ function profileFormOf(profile: LLMProfile | null): ProfileForm {
   };
 }
 
-function ProfileSheet({
+function ProfileDialog({
   profile,
   open,
   onOpenChange,
@@ -391,6 +393,9 @@ function ProfileSheet({
   onSaved: (id: string) => void;
 }) {
   const isNew = !profile;
+  const [step, setStep] = React.useState<"pick" | "form">("form");
+  const [presetId, setPresetId] = React.useState<string | null>(null);
+  const preset = React.useMemo(() => PROVIDER_PRESETS.find((p) => p.id === presetId), [presetId]);
   const [state, dispatch] = React.useReducer(profileSheetReducer, null, () =>
     createProfileSheetState(profileFormOf(null), ""),
   );
@@ -428,11 +433,44 @@ function ProfileSheet({
     dispatch({ type: "formFieldChanged", patch });
 
   // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating). Closing and reopening
-  // the drawer is a clean start, leaving no leftovers from the previous profile.
+  // the dialog is a clean start, leaving no leftovers from the previous profile.
   React.useEffect(() => {
     if (!open) return;
     dispatch({ type: "opened", form: profileFormOf(profile), keyHint: profile?.api_key_hint ?? "" });
+    const matched = profile ? presetForProfile(profile) : undefined;
+    setPresetId(matched?.id ?? null);
+    setStep(profile ? "form" : "pick");
   }, [open, profile]);
+
+  function choosePreset(next: ProviderPreset | null) {
+    setPresetId(next?.id ?? null);
+    setStep("form");
+    if (next) {
+      setField({
+        name: next.name,
+        format: next.format,
+        baseUrl: next.baseUrl,
+        compatPreset: false,
+      });
+    }
+  }
+
+  let dialogTitle: string;
+  if (profile) {
+    dialogTitle = t("Edit: {name}", { name: profile.name });
+  } else {
+    dialogTitle = step === "pick" ? t("Add provider") : t("New model profile");
+  }
+  let dialogDescription: string;
+  if (isNew && step === "pick") {
+    dialogDescription = t("Choose a provider");
+  } else if (isNew) {
+    dialogDescription = t("New profiles are not activated automatically; use 'Set as active' on its card to enable it.");
+  } else {
+    dialogDescription = t(
+      "Click save after editing; saving the active profile takes effect immediately for all agents.",
+    );
+  }
 
   const profileId = profile ? Number(profile.id) : undefined;
 
@@ -578,28 +616,36 @@ function ProfileSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="flex flex-col gap-0 p-0 data-[side=right]:min-w-[420px] data-[side=right]:sm:max-w-xl"
-      >
-        <SheetHeader className="px-4">
-          <SheetTitle className="flex items-center gap-2">
-            {isNew ? t("New model profile") : t("Edit: {name}", { name: profile?.name ?? "" })}
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="border-b px-6 py-4 pr-12 text-left">
+          <DialogTitle className="flex items-center gap-2">
+            {dialogTitle}
             {profile?.is_default && (
               <Badge variant="outline" className="border-amber-400/50 text-amber-500">
                 {t("Active")}
               </Badge>
             )}
-          </SheetTitle>
-          <SheetDescription>
-            {isNew
-              ? t("New profiles are not activated automatically; use 'Set as active' on its card to enable it.")
-              : t("Click save after editing; saving the active profile takes effect immediately for all agents.")}
-          </SheetDescription>
-        </SheetHeader>
+          </DialogTitle>
+          <DialogDescription>{dialogDescription}</DialogDescription>
+        </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+        {isNew && step === "pick" ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-4">
+            <ProviderPicker onPick={choosePreset} />
+          </div>
+        ) : (
+          <>
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
+          {isNew && (
+            <div className="flex items-center gap-2 rounded-lg border bg-muted/30 p-2">
+              <ProviderIcon preset={preset} className="size-7" />
+              <span className="font-medium text-sm">{preset?.name ?? t("Custom")}</span>
+              <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setStep("pick")}>
+                {t("Change provider")}
+              </Button>
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <Label htmlFor="p-name">{t("Name")}</Label>
@@ -646,7 +692,7 @@ function ProfileSheet({
                 value={model}
                 onChange={(e) => setField({ model: e.target.value })}
               />
-              {/* modal: this Popover's content is portaled to <body>, outside the Sheet's scroll lock,
+              {/* modal: this Popover's content is portaled to <body>, outside the Dialog's scroll lock,
                   so without modal the list renders but cannot scroll. modal lets it hold the topmost scroll lock itself. */}
               <Popover open={modelsOpen} onOpenChange={(o) => dispatch({ type: "modelsOpenChanged", open: o })} modal>
                 <PopoverTrigger asChild>
@@ -1019,7 +1065,7 @@ function ProfileSheet({
           <ProfileRetryFields value={retry} onChange={(r) => setField({ retry: r })} />
         </div>
 
-        <div className="flex gap-2 border-t px-4 py-3">
+        <div className="flex gap-2 border-t px-6 py-3">
           <Button variant="outline" onClick={testConnection} disabled={testing}>
             {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
             {testing ? t("Testing…") : t("Test connection")}
@@ -1030,8 +1076,10 @@ function ProfileSheet({
             {isNew ? t("Create") : t("Save")}
           </Button>
         </div>
-      </SheetContent>
-    </Sheet>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1042,7 +1090,7 @@ export default function LLMPage() {
   const [state, dispatch] = React.useReducer(llmPageReducer, initialLLMPageState);
   const { profiles, pool } = state.data;
   const { poolOpen } = state;
-  // The drawer's open flag and its content are stored separately (see LLMProfileEditor). editing = null means create.
+  // The dialog's open flag and its content are stored separately. editing = null means create.
   const { open: editOpen, profile: editing } = state.editor;
   const openEditor = React.useCallback((p: LLMProfile | null) => dispatch({ type: "editorOpened", profile: p }), []);
   const setEditOpen = React.useCallback((open: boolean) => dispatch({ type: "editorOpenChanged", open }), []);
@@ -1158,12 +1206,12 @@ export default function LLMPage() {
                 >
                   <CardContent className="grid gap-2 px-4">
                     <div className="flex items-start gap-2">
-                      <StarIcon
-                        className={cn(
-                          "mt-0.5 size-4 shrink-0",
-                          p.is_default ? "fill-amber-400 text-amber-400" : "text-muted-foreground",
+                      <div className="relative mt-0.5 shrink-0">
+                        <ProviderIcon preset={presetForProfile(p)} className="size-8 p-1" />
+                        {p.is_default && (
+                          <StarIcon className="absolute -top-1 -right-1 size-3 fill-amber-400 text-amber-400" />
                         )}
-                      />
+                      </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate font-medium text-sm">{p.name}</span>
@@ -1178,7 +1226,7 @@ export default function LLMPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-muted-foreground text-xs">
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-10 text-muted-foreground text-xs">
                       {p.api_key_hint && <span>{p.api_key_hint}</span>}
                       <span>{t("{rps}/s · {rpm}/min", { rps: p.rate_per_second, rpm: p.rate_per_minute })}</span>
                       {p.proxy && <span className="truncate">{t("Proxy {proxy}", { proxy: p.proxy })}</span>}
@@ -1241,8 +1289,8 @@ export default function LLMPage() {
         </TabsContent>
       </Tabs>
 
-      <ProfileSheet profile={editing} open={editOpen} onOpenChange={setEditOpen} onSaved={() => void load()} />
-      <PoolSheet open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />
+      <ProfileDialog profile={editing} open={editOpen} onOpenChange={setEditOpen} onSaved={() => void load()} />
+      <PoolDialog open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />
     </div>
   );
 }
