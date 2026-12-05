@@ -2372,6 +2372,15 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (path === "/llm/profiles" && m === "GET") return { profiles: D.llmProfiles };
   if (path === "/llm/profiles" && m === "POST") return { id: Number(b.id) || 3 };
   if (path === "/llm/profiles/active") return { ok: true };
+  if (path === "/llm/checks" && m === "GET") return { checks: D.llmChecks };
+  if (path === "/llm/checks" && m === "POST") {
+    const ids = Array.isArray(b.ids) ? b.ids.map(Number) : [];
+    return {
+      checks: ids.length
+        ? D.llmChecks.filter((check) => ids.includes(Number(check.profile_id)))
+        : D.llmChecks,
+    };
+  }
   if (path === "/llm/pool" && m === "GET") return D.llmPool;
   if (path === "/llm/pool/reset")
     return { ...D.llmPool, chain: D.llmPool.chain.map((c) => ({ ...c, state: "ok", fails: 0, cooldown_secs: 0 })) };

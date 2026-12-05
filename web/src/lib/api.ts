@@ -61,8 +61,10 @@ import type {
   InterceptRule,
   JudgeConfig,
   JudgeUsage,
+  LLMCheckMode,
   LLMPoolStatus,
   LLMProfile,
+  LLMProviderCheck,
   LLMRecordDetail,
   LLMRecordItem,
   LLMRetryOverride,
@@ -1229,6 +1231,16 @@ export const api = {
   llmPool: () => get<LLMPoolStatus>("/llm/pool"),
   // Clear the breaker so the next call retries this profile immediately; no id = clear all.
   resetLLMPool: (id?: string) => post<LLMPoolStatus>("/llm/pool/reset", { id: id ? Number(id) : 0 }),
+  // Last persisted connection and quota observations. A profile with no row is
+  // still returned by the UI as unchecked.
+  llmChecks: () => get<{ checks: LLMProviderCheck[] }>("/llm/checks").then((r) => arr(r.checks)),
+  // Omit ids to check every profile. The backend caps one request at 100
+  // profiles and fans out internally with bounded concurrency.
+  runLLMChecks: (ids?: string[], mode: LLMCheckMode = "both") =>
+    post<{ checks: LLMProviderCheck[] }>("/llm/checks", {
+      ids: ids ? ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) : [],
+      mode,
+    }).then((r) => arr(r.checks)),
   // Global retry policy (count + interval for each of the five layers). All zeros = built-in defaults everywhere.
   llmRetryPolicy: () => get<LLMRetryPolicy>("/llm/retry-policy"),
   saveLLMRetryPolicy: (p: LLMRetryPolicy) => post<LLMRetryPolicy>("/llm/retry-policy", p),

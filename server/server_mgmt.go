@@ -2278,6 +2278,9 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	if err := pg.DeleteLLMProviderCheck(id); err != nil {
+		log.Printf("[llm] clear stale provider check for profile %d: %v", id, err)
+	}
 	// Editing a profile rebuilds any task pinned to it on its next round. Reapply
 	// the active profile too: the global fallback and explicit task chains must
 	// repopulate the same provider-cache entry and therefore share one limiter.

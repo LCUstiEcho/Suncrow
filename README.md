@@ -58,6 +58,8 @@ single PostgreSQL source of truth behind one web console.
 ## Current capabilities
 
 - AI planning and worker execution with Anthropic or OpenAI-compatible model providers.
+- Provider presets with one-screen key setup, live connection tests and persisted balance / usage
+  cards, including rolling 5-hour, weekly and monthly windows where the vendor exposes them.
 - Interactive tasks, agent sessions, findings, evidence and operator review workflows.
 - Target scope enforcement, approval gates, run budgets and task isolation controls.
 - Docker-backed execution through `suncrow-runner`, per-task workers and an egress proxy.
@@ -195,6 +197,17 @@ All application settings use the `SUNCROW_*` namespace. The most important varia
 See [`.env.example`](.env.example) for the complete list and [`INSTALL.md`](INSTALL.md) for
 deployment details. `SUNCROW_LLM_TRUST_FAKE_IP` does not allow IP-literal endpoints or plain
 HTTP. Leave it unset when the server does not use a transparent fake-IP proxy.
+
+### LLM providers
+
+Configure model profiles in **System → LLM**. Select a provider, paste its key and use
+**Test & add**; fixed hosted presets keep the rest of the form out of the way unless you open
+advanced settings. Configured cards show the last connection test, remaining balance and any
+5-hour, weekly or monthly usage windows the provider exposes. The page checks all profiles every
+five minutes while visible and also provides one-click connection and quota refreshes.
+
+See [`docs/llm-providers.md`](docs/llm-providers.md) for the provider matrix, API contract,
+OpenCode Go setup and troubleshooting.
 
 ## Docker Desktop on Windows and macOS
 

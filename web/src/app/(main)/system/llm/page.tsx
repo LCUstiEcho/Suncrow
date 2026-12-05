@@ -40,9 +40,10 @@ import {
   openAICompatiblePresetSelected,
 } from "@/lib/openai-compatible";
 import { setVisibleInterval } from "@/lib/polling";
-import type { LLMPoolMember, LLMPoolStatus, LLMProfile } from "@/lib/types";
+import type { LLMCheckMode, LLMPoolMember, LLMPoolStatus, LLMProfile, LLMProviderCheck } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { ProviderHealth } from "./_components/provider-health";
 import { ProviderIcon, ProviderPicker } from "./_components/provider-picker";
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
 import { PROVIDER_PRESETS, type ProviderPreset, presetForProfile } from "./_data/providers";
@@ -132,6 +133,17 @@ function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
     };
   }
   return { label: t("Healthy"), cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
+}
+
+function summarizeChecks(checks: LLMProviderCheck[]) {
+  return {
+    total: checks.length,
+    connected: checks.filter((check) => check.connection.status === "ok").length,
+    connectionErrors: checks.filter((check) => check.connection.status === "error").length,
+    quotaSources: checks.filter((check) => check.quota.status === "ok").length,
+    quotaErrors: checks.filter((check) => check.quota.status === "error").length,
+    unsupported: checks.filter((check) => check.quota.status === "unsupported").length,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1312,8 +1324,11 @@ function ProfileDialog({
 export default function LLMPage() {
   const [tab, setTab] = useQueryState("tab", "profiles", ["profiles", "retry"]);
   const [state, dispatch] = React.useReducer(llmPageReducer, initialLLMPageState);
-  const { profiles, pool } = state.data;
+  const { profiles, pool, checks } = state.data;
   const { poolOpen } = state;
+  const [now, setNow] = React.useState(() => Date.now());
+  const [checking, setChecking] = React.useState<{ mode: LLMCheckMode; profileId?: string } | null>(null);
+  const checkingRef = React.useRef(false);
   // The dialog's open flag and its content are stored separately. editing = null means create.
   const { open: editOpen, profile: editing } = state.editor;
   const openEditor = React.useCallback((p: LLMProfile | null) => dispatch({ type: "editorOpened", profile: p }), []);
@@ -1334,6 +1349,11 @@ export default function LLMPage() {
     } catch {
       /* ignore */
     }
+    try {
+      dispatch({ type: "checksLoaded", checks: await api.llmChecks() });
+    } catch {
+      /* ignore: older databases without the checks table still load profiles */
+    }
     await loadPool();
   }, [loadPool]);
 
@@ -1341,12 +1361,61 @@ export default function LLMPage() {
     void load();
   }, [load]);
 
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   // The health badge on each card reads pool state by profile id.
   const health = React.useMemo(() => {
     const m = new Map<string, LLMPoolMember>();
     for (const c of pool?.chain ?? []) m.set(c.profile_id, c);
     return m;
   }, [pool]);
+
+  const checkByProfile = React.useMemo(() => {
+    const m = new Map<string, LLMProviderCheck>();
+    for (const check of checks) m.set(check.profile_id, check);
+    return m;
+  }, [checks]);
+
+  const runChecks = React.useCallback(
+    async (ids: string[] | undefined, mode: LLMCheckMode, notify: boolean) => {
+      if (checkingRef.current || (ids === undefined && profiles.length === 0)) return;
+      checkingRef.current = true;
+      setChecking({ mode, ...(ids?.length === 1 ? { profileId: ids[0] } : {}) });
+      try {
+        const result = await api.runLLMChecks(ids, mode);
+        dispatch({ type: "checksMerged", checks: result });
+        if (notify) {
+          const summary = summarizeChecks(result);
+          let title = t("Provider checks complete");
+          if (mode === "connection") title = t("Connection check complete");
+          else if (mode === "quota") title = t("Quota refresh complete");
+          toast.success(title, {
+            description: t(
+              "{connected}/{total} connected · {connectionErrors} connection errors · {quotaSources} quota sources · {quotaErrors} quota errors · {unsupported} unavailable",
+              summary,
+            ),
+          });
+        }
+      } catch (e) {
+        if (notify) toast.error(t("Provider check failed: {error}", { error: (e as Error).message }));
+      } finally {
+        checkingRef.current = false;
+        setChecking(null);
+      }
+    },
+    [profiles.length],
+  );
+
+  // Visible-tab refresh keeps balances and 5-hour / weekly / monthly windows
+  // current without spending requests from a hidden page. A slow batch must
+  // finish before the next tick starts.
+  React.useEffect(() => {
+    if (profiles.length === 0) return;
+    return setVisibleInterval(() => runChecks(undefined, "both", false), 5 * 60_000);
+  }, [profiles.length, runChecks]);
 
   async function activate(id: string, name: string) {
     try {
@@ -1385,18 +1454,49 @@ export default function LLMPage() {
             )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
-            <ZapIcon /> {t("Pool settings")}
-            {poolOn && (
-              <Badge variant="outline" className="ml-1 border-emerald-500/50 text-emerald-600 dark:text-emerald-400">
-                {t("On")}
-              </Badge>
-            )}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
-            <PlusIcon /> {t("Create")}
-          </Button>
+        <div className="flex flex-col items-end gap-1.5">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={profiles.length === 0 || checking !== null}
+              onClick={() => void runChecks(undefined, "connection", true)}
+            >
+              {checking?.mode === "connection" && !checking.profileId ? (
+                <Loader2Icon className="animate-spin" />
+              ) : (
+                <CircleCheckIcon />
+              )}
+              {t("Check all connections")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={profiles.length === 0 || checking !== null}
+              onClick={() => void runChecks(undefined, "quota", true)}
+            >
+              {checking?.mode === "quota" && !checking.profileId ? (
+                <Loader2Icon className="animate-spin" />
+              ) : (
+                <RefreshCwIcon />
+              )}
+              {t("Refresh all quotas")}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
+              <ZapIcon /> {t("Pool settings")}
+              {poolOn && (
+                <Badge variant="outline" className="ml-1 border-emerald-500/50 text-emerald-600 dark:text-emerald-400">
+                  {t("On")}
+                </Badge>
+              )}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
+              <PlusIcon /> {t("Create")}
+            </Button>
+          </div>
+          <span className="text-[11px] text-muted-foreground">
+            {t("Auto-check every 5 minutes while this page is visible")}
+          </span>
         </div>
       </div>
 
@@ -1471,6 +1571,14 @@ export default function LLMPage() {
                         ))}
                     </div>
 
+                    <ProviderHealth
+                      check={checkByProfile.get(p.id)}
+                      busy={checking !== null}
+                      refreshing={checking?.profileId === p.id}
+                      now={now}
+                      onRefresh={() => void runChecks([p.id], "both", false)}
+                    />
+
                     <div className="mt-1 flex gap-2">
                       <Button
                         size="sm"
@@ -1513,7 +1621,14 @@ export default function LLMPage() {
         </TabsContent>
       </Tabs>
 
-      <ProfileDialog profile={editing} open={editOpen} onOpenChange={setEditOpen} onSaved={() => void load()} />
+      <ProfileDialog
+        profile={editing}
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        onSaved={(id) => {
+          void load().then(() => runChecks([id], "both", false));
+        }}
+      />
       <PoolDialog open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />
     </div>
   );

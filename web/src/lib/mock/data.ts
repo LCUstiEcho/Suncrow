@@ -22,6 +22,7 @@ import type {
   InterceptRule,
   LLMPoolStatus,
   LLMProfile,
+  LLMProviderCheck,
   LLMTask,
   MCPServer,
   MCPTool,
@@ -3197,6 +3198,39 @@ export const llmProfiles: LLMProfile[] = [
     // openai format + reasoning models: the limit goes through max_completion_tokens.
     max_tokens: 8192,
     max_tokens_field: "max_completion_tokens",
+  },
+];
+
+export const llmChecks: LLMProviderCheck[] = [
+  {
+    profile_id: "1",
+    connection: {
+      status: "ok",
+      checked_at: T("2026-12-06T03:45:00Z"),
+      latency_ms: 184,
+    },
+    quota: {
+      status: "unsupported",
+      checked_at: T("2026-12-06T03:45:00Z"),
+      note: "This provider does not expose a public balance or quota endpoint.",
+    },
+  },
+  {
+    profile_id: "2",
+    connection: {
+      status: "ok",
+      checked_at: T("2026-12-06T03:44:30Z"),
+      latency_ms: 96,
+    },
+    quota: {
+      status: "ok",
+      checked_at: T("2026-12-06T03:44:30Z"),
+      balance: {
+        amount: 42.18,
+        currency: "CNY",
+        display: "¥42.18",
+      },
+    },
   },
 ];
 

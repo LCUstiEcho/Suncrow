@@ -1,8 +1,9 @@
-import type { LLMPoolStatus, LLMProfile } from "@/lib/types";
+import type { LLMPoolStatus, LLMProfile, LLMProviderCheck } from "@/lib/types";
 
 export type LLMPageData = {
   profiles: LLMProfile[];
   pool: LLMPoolStatus | null;
+  checks: LLMProviderCheck[];
 };
 
 /**
@@ -24,12 +25,14 @@ export type LLMPageState = {
 export type LLMPageAction =
   | { type: "profilesLoaded"; profiles: LLMProfile[] }
   | { type: "poolLoaded"; pool: LLMPoolStatus }
+  | { type: "checksLoaded"; checks: LLMProviderCheck[] }
+  | { type: "checksMerged"; checks: LLMProviderCheck[] }
   | { type: "poolOpenChanged"; open: boolean }
   | { type: "editorOpened"; profile: LLMProfile | null }
   | { type: "editorOpenChanged"; open: boolean };
 
 export const initialLLMPageState: LLMPageState = {
-  data: { profiles: [], pool: null },
+  data: { profiles: [], pool: null, checks: [] },
   poolOpen: false,
   editor: { open: false, profile: null },
 };
@@ -40,6 +43,13 @@ export function llmPageReducer(state: LLMPageState, action: LLMPageAction): LLMP
       return { ...state, data: { ...state.data, profiles: action.profiles } };
     case "poolLoaded":
       return { ...state, data: { ...state.data, pool: action.pool } };
+    case "checksLoaded":
+      return { ...state, data: { ...state.data, checks: action.checks } };
+    case "checksMerged": {
+      const byId = new Map(state.data.checks.map((check) => [check.profile_id, check]));
+      for (const check of action.checks) byId.set(check.profile_id, check);
+      return { ...state, data: { ...state.data, checks: [...byId.values()] } };
+    }
     case "poolOpenChanged":
       return action.open === state.poolOpen ? state : { ...state, poolOpen: action.open };
     case "editorOpened":

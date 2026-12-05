@@ -53,6 +53,8 @@ Suncrow 是一个面向授权安全测试的独立开源平台。它把 AI 规�
 ## 当前能力
 
 - 支持 Anthropic 或 OpenAI 兼容模型提供商的 AI 规划与 Worker 执行。
+- 服务商预设支持单屏 Key 配置、实时连接检测和余额/用量卡片；厂商公开时显示滚动 5 小时、
+  周与月额度。
 - 交互任务、Agent 会话、漏洞、证据和人工复核工作流。
 - 目标范围校验、审批门、运行预算和任务隔离控制。
 - 通过 `suncrow-runner`、每任务 Worker 和出口代理实现 Docker 执行边界。
@@ -184,6 +186,15 @@ GHCR 镜像尚未发布。在首个发布工作流运行前，`docker-compose.gh
 完整变量见 [`.env.example`](.env.example)，部署细节见 [`INSTALL.md`](INSTALL.md)。
 `SUNCROW_LLM_TRUST_FAKE_IP` 不会放开 IP 直连或明文 HTTP；服务器未使用 fake-IP
 透明代理时应保持关闭。
+
+### LLM 服务商
+
+在 **系统 → LLM** 中配置模型。选择服务商、填入 Key 并点击 **测试并添加**；固定托管预设默认
+只显示必要字段，需要时再展开高级设置。已配置卡片显示最近连接测试、剩余余额，以及厂商公开的
+5 小时、周和月用量窗口。页面可见时每 5 分钟检测全部配置，也支持一键检测连接和刷新额度。
+
+服务商支持矩阵、API 约定、OpenCode Go 配置与排查方法见
+[`docs/llm-providers.zh-CN.md`](docs/llm-providers.zh-CN.md)。
 
 ## Windows / macOS 的 Docker Desktop
 
