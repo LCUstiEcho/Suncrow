@@ -74,6 +74,8 @@ interface NavCollapsibleItemProps {
   readonly isSubItemActive: (url: string) => boolean;
 }
 
+const NAV_ICON_CLASS = "nav-icon";
+
 function CollapsedIconFallback({ title }: { title: string }) {
   return (
     <span className="flex size-4 shrink-0 items-center justify-center rounded-xs font-medium text-[10px] outline">
@@ -86,31 +88,45 @@ function hasSubItems(item: NavMainItem): item is NavMainParentItem {
   return Boolean(item.subItems?.length);
 }
 
+function normalizePathname(value: string): string {
+  if (value.length <= 1) return value;
+  return value.replace(/\/+$/, "");
+}
+
+function isPathMatch(path: string, url: string): boolean {
+  return path === normalizePathname(url);
+}
+
+function isPathWithin(path: string, url: string): boolean {
+  const base = normalizePathname(url);
+  return path === base || path.startsWith(`${base}/`);
+}
+
 export function NavMain({ items }: NavMainProps) {
   const rawPath = usePathname();
   // Route segments contain Chinese, so the pathname may be percent-encoded; decode it before comparing against nav urls so highlighting hits.
   const path = (() => {
     try {
-      return decodeURIComponent(rawPath);
+      return normalizePathname(decodeURIComponent(rawPath));
     } catch {
-      return rawPath;
+      return normalizePathname(rawPath);
     }
   })();
 
   const isItemActive = (item: NavMainItem) => {
     if (hasSubItems(item)) {
-      return item.subItems.some((sub) => path.startsWith(sub.url));
+      return item.subItems.some((sub) => isPathWithin(path, sub.url));
     }
 
-    return path === item.url;
+    return isPathMatch(path, item.url);
   };
 
   const isSubItemActive = (url: string) => {
-    return path === url;
+    return isPathMatch(path, url);
   };
 
   const isSubmenuOpen = (item: NavMainParentItem) => {
-    return item.subItems.some((sub) => path.startsWith(sub.url));
+    return item.subItems.some((sub) => isPathWithin(path, sub.url));
   };
 
   return (
@@ -215,7 +231,7 @@ function NavLinkIcon({ item, showFallback }: NavLinkIconProps) {
   const Icon = item.icon;
 
   if (Icon) {
-    return <Icon />;
+    return <Icon className={NAV_ICON_CLASS} strokeWidth={1.7} />;
   }
 
   if (showFallback) {
@@ -233,7 +249,11 @@ function NavDropdownItem({ item, isActive, isSubItemActive }: NavDropdownItemPro
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <SidebarMenuButton tooltip={item.title} isActive={isActive} disabled={item.disabled}>
-            {Icon ? <Icon /> : <CollapsedIconFallback title={item.title} />}
+            {Icon ? (
+              <Icon className={NAV_ICON_CLASS} strokeWidth={1.7} />
+            ) : (
+              <CollapsedIconFallback title={item.title} />
+            )}
             <span>{item.title}</span>
           </SidebarMenuButton>
         </DropdownMenuTrigger>
@@ -253,7 +273,7 @@ function NavDropdownItem({ item, isActive, isSubItemActive }: NavDropdownItemPro
                     aria-current={isSubItemActive(subItem.url) ? "page" : undefined}
                     className="flex items-center gap-2"
                   >
-                    {SubIcon && <SubIcon />}
+                    {SubIcon && <SubIcon className="size-4 shrink-0 opacity-70" strokeWidth={1.7} />}
                     <span>{subItem.title}</span>
                   </Link>
                 </DropdownMenuItem>
@@ -274,7 +294,7 @@ function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive }: Na
       <SidebarMenuItem>
         <CollapsibleTrigger asChild>
           <SidebarMenuButton tooltip={item.title} isActive={isActive} disabled={item.disabled}>
-            {Icon && <Icon />}
+            {Icon && <Icon className={NAV_ICON_CLASS} strokeWidth={1.7} />}
             <span>{item.title}</span>
             <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
           </SidebarMenuButton>
@@ -299,7 +319,7 @@ function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive }: Na
                       target={subItem.newTab ? "_blank" : undefined}
                       rel={subItem.newTab ? "noreferrer" : undefined}
                     >
-                      {SubIcon && <SubIcon />}
+                      {SubIcon && <SubIcon className="size-4 shrink-0 opacity-70" strokeWidth={1.7} />}
                       <span>{subItem.title}</span>
                     </Link>
                   </SidebarMenuSubButton>

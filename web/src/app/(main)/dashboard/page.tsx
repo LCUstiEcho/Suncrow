@@ -34,9 +34,9 @@ import { dashboardPageReducer, initialDashboardPageState } from "./_state/dashbo
 // ── chart constants ───────────────────────────────────────────────────────────
 
 const dailyTrendConfig = {
-  input: { label: t("Input"), color: "hsl(217 91% 60%)" },
-  output: { label: t("Output"), color: "hsl(263 70% 60%)" },
-  cacheRead: { label: t("Cache read"), color: "hsl(160 60% 45%)" },
+  input: { label: t("Input"), color: "var(--chart-2)" },
+  output: { label: t("Output"), color: "var(--chart-3)" },
+  cacheRead: { label: t("Cache read"), color: "var(--chart-5)" },
 } satisfies ChartConfig;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -692,19 +692,19 @@ export default function DashboardPage() {
                   {
                     label: t("Input (uncached)"),
                     value: displayedTokens.input - displayedTokens.cacheRead,
-                    barColor: dailyTrendConfig.input.color!,
+                    barColor: dailyTrendConfig.input.color,
                     text: "text-blue-400",
                   },
                   {
                     label: t("Cache hits"),
                     value: displayedTokens.cacheRead,
-                    barColor: dailyTrendConfig.cacheRead.color!,
+                    barColor: dailyTrendConfig.cacheRead.color,
                     text: "text-emerald-400",
                   },
                   {
                     label: t("Output"),
                     value: displayedTokens.output,
-                    barColor: dailyTrendConfig.output.color!,
+                    barColor: dailyTrendConfig.output.color,
                     text: "text-violet-400",
                   },
                 ].map(({ label, value, barColor, text }) => {

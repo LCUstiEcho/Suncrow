@@ -46,7 +46,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               tooltip={APP_CONFIG.name}
               className="h-12 gap-2.5 rounded-lg px-2 py-1.5 group-data-[collapsible=icon]:justify-center"
             >
-              <Link prefetch={false} href="/function/tasks" className="min-w-0">
+              <Link prefetch={false} href="/dashboard" className="min-w-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <picture className="contents">
                   <source srcSet="/logo.webp" type="image/webp" />
@@ -60,7 +60,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 </picture>
                 <span className="grid min-w-0 leading-none group-data-[collapsible=icon]:hidden">
                   <span className="truncate font-semibold text-[15px] tracking-[-0.02em]">{APP_CONFIG.name}</span>
-                  <span className="mt-1 truncate font-medium text-[9px] text-sidebar-foreground/45 uppercase tracking-[0.16em]">
+                  <span className="mt-1 truncate font-medium text-[9.5px] text-sidebar-foreground/55 uppercase tracking-[0.16em]">
                     {APP_CONFIG.tagline}
                   </span>
                 </span>
