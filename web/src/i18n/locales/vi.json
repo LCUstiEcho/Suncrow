@@ -2861,5 +2861,14 @@
   "Allowance": "Hạn mức",
   "Unlimited": "Không giới hạn",
   "Used {percent}%": "Đã dùng {percent}%",
-  "Resets {time}": "Đặt lại {time}"
+  "Resets {time}": "Đặt lại {time}",
+  "Custom settings": "Cài đặt tùy chỉnh",
+  "Custom setup": "Cấu hình tùy chỉnh",
+  "Configured": "Đã cấu hình",
+  "Network & headers": "Mạng và tiêu đề",
+  "Proxy, session header, User-Agent and gateway headers": "Proxy, tiêu đề phiên, User-Agent và tiêu đề gateway",
+  "Limits & pricing": "Giới hạn và giá",
+  "Rate limits, context window and optional token pricing": "Giới hạn tốc độ, cửa sổ ngữ cảnh và giá token tùy chọn",
+  "Routing & model behavior": "Định tuyến và hành vi mô hình",
+  "Pool priority, exclusions, streaming, output cap, thinking and retries": "Ưu tiên pool, loại trừ, streaming, giới hạn đầu ra, suy luận và thử lại"
 }

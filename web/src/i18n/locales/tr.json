@@ -2861,5 +2861,14 @@
   "Allowance": "Kullanım hakkı",
   "Unlimited": "Sınırsız",
   "Used {percent}%": "%{percent} kullanıldı",
-  "Resets {time}": "{time} sıfırlanır"
+  "Resets {time}": "{time} sıfırlanır",
+  "Custom settings": "Özel ayarlar",
+  "Custom setup": "Özel kurulum",
+  "Configured": "Yapılandırıldı",
+  "Network & headers": "Ağ ve başlıklar",
+  "Proxy, session header, User-Agent and gateway headers": "Proxy, oturum başlığı, User-Agent ve ağ geçidi başlıkları",
+  "Limits & pricing": "Sınırlar ve fiyatlandırma",
+  "Rate limits, context window and optional token pricing": "Hız sınırları, bağlam penceresi ve isteğe bağlı token fiyatlandırması",
+  "Routing & model behavior": "Yönlendirme ve model davranışı",
+  "Pool priority, exclusions, streaming, output cap, thinking and retries": "Havuz önceliği, hariç tutmalar, akış, çıkış sınırı, düşünme ve yeniden denemeler"
 }

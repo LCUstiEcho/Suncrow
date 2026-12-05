@@ -90,6 +90,20 @@ export function ProviderPicker({ onPick }: { onPick: (preset: ProviderPreset | n
         />
       </div>
 
+      <button
+        type="button"
+        onClick={() => onPick(null)}
+        className="flex items-center gap-2 rounded-lg border border-dashed p-3 text-left text-sm transition-colors hover:border-foreground/30 hover:bg-accent/40"
+      >
+        <ProviderIcon className="bg-muted text-muted-foreground" />
+        <span className="min-w-0">
+          <span className="block font-medium">{t("Custom OpenAI-compatible")}</span>
+          <span className="block truncate text-muted-foreground text-xs">
+            {t("Any endpoint that speaks the OpenAI API")}
+          </span>
+        </span>
+      </button>
+
       <div className="flex max-h-[52vh] min-h-0 flex-col gap-4 overflow-y-auto pr-1">
         {GROUP_ORDER.map((group) => {
           const rows = matches
@@ -118,22 +132,6 @@ export function ProviderPicker({ onPick }: { onPick: (preset: ProviderPreset | n
             </section>
           );
         })}
-
-        {!q && (
-          <button
-            type="button"
-            onClick={() => onPick(null)}
-            className="flex items-center gap-2 rounded-lg border border-dashed p-3 text-left text-sm transition-colors hover:border-foreground/30 hover:bg-accent/40"
-          >
-            <ProviderIcon className="bg-muted text-muted-foreground" />
-            <span className="min-w-0">
-              <span className="block font-medium">{t("Custom OpenAI-compatible")}</span>
-              <span className="block truncate text-muted-foreground text-xs">
-                {t("Any endpoint that speaks the OpenAI API")}
-              </span>
-            </span>
-          </button>
-        )}
       </div>
     </div>
   );

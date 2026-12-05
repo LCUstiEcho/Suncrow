@@ -2861,5 +2861,14 @@
   "Allowance": "Franquia",
   "Unlimited": "Ilimitado",
   "Used {percent}%": "Usado: {percent}%",
-  "Resets {time}": "Reinicia {time}"
+  "Resets {time}": "Reinicia {time}",
+  "Custom settings": "Configurações personalizadas",
+  "Custom setup": "Configuração personalizada",
+  "Configured": "Configurado",
+  "Network & headers": "Rede e cabeçalhos",
+  "Proxy, session header, User-Agent and gateway headers": "Proxy, cabeçalho de sessão, User-Agent e cabeçalhos do gateway",
+  "Limits & pricing": "Limites e preços",
+  "Rate limits, context window and optional token pricing": "Limites de taxa, janela de contexto e preços opcionais de tokens",
+  "Routing & model behavior": "Roteamento e comportamento do modelo",
+  "Pool priority, exclusions, streaming, output cap, thinking and retries": "Prioridade do pool, exclusões, streaming, limite de saída, raciocínio e novas tentativas"
 }

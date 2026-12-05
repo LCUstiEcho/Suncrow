@@ -2861,5 +2861,14 @@
   "Allowance": "套餐额度",
   "Unlimited": "不限量",
   "Used {percent}%": "已用 {percent}%",
-  "Resets {time}": "{time}重置"
+  "Resets {time}": "{time}重置",
+  "Custom settings": "自定义设置",
+  "Custom setup": "自定义配置",
+  "Configured": "已配置",
+  "Network & headers": "网络与请求头",
+  "Proxy, session header, User-Agent and gateway headers": "代理、会话头、User-Agent 与网关请求头",
+  "Limits & pricing": "限制与计费",
+  "Rate limits, context window and optional token pricing": "速率限制、上下文窗口与可选的 Token 计费",
+  "Routing & model behavior": "路由与模型行为",
+  "Pool priority, exclusions, streaming, output cap, thinking and retries": "池优先级、排除、流式输出、输出上限、思考与重试"
 }

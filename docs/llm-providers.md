@@ -15,13 +15,29 @@ hosted providers can be configured without opening the full advanced form.
    the API key and choose **Test & add**.
 3. The test uses the same endpoint validation, proxy and streaming settings as a real Agent call.
    A profile is only created after the test succeeds.
-4. Use **Advanced settings** when you need another model, a custom endpoint, a proxy, custom
-   headers, retry policy or pool priority.
+4. Use **Advanced settings** when you need another model. This opens the full profile form.
 5. New profiles are not activated automatically. Use **Set as active** on the card when the
    profile should become the default.
 
-Custom OpenAI-compatible endpoints, local Ollama, Bedrock gateways and presets with an incomplete
-URL intentionally open the full form.
+Use **Custom setup** in the page toolbar to skip the provider list and open an OpenAI-compatible
+custom endpoint immediately. The same option is pinned directly below the provider search field, so
+it is always visible without scrolling through the provider catalogue. Local Ollama, Bedrock
+gateways and presets with an incomplete URL intentionally open the full form.
+
+## Full profile form
+
+The first screen keeps only the fields needed to identify and connect the model: name, format,
+model, base URL and API key. Less frequently changed options are grouped into three collapsed
+sections:
+
+- **Network & headers** — proxy, session header, User-Agent and Bedrock gateway headers.
+- **Limits & pricing** — RPS/RPM limits, context window and optional token prices.
+- **Routing & model behavior** — pool priority, exclusions, streaming, output cap, thinking,
+  reasoning effort and per-profile retry overrides.
+
+A section shows a **Configured** badge when it contains non-default values. Open individual
+sections as needed, or use **Custom settings** in the dialog title bar to expand or collapse all
+three at once. This keeps routine credential changes short while preserving every advanced option.
 
 ## What a configured card shows
 

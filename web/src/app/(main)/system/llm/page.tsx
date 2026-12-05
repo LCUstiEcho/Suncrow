@@ -4,6 +4,7 @@ import * as React from "react";
 
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   Loader2Icon,
@@ -22,6 +23,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -58,6 +60,53 @@ import {
 // Renders a translated string, turning <b>…</b> spans into bold elements, so a sentence with emphasis stays one key.
 function rich(s: string): React.ReactNode[] {
   return s.split(/<b>(.*?)<\/b>/).map((part, i) => (i % 2 === 1 ? <b key={i}>{part}</b> : part));
+}
+
+function SettingsSection({
+  title,
+  description,
+  configured,
+  open,
+  onOpenChange,
+  children,
+}: {
+  title: string;
+  description: string;
+  configured: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Collapsible open={open} onOpenChange={onOpenChange}>
+      <div className="overflow-hidden rounded-lg border">
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/30"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-sm">{title}</span>
+                {configured && (
+                  <Badge variant="outline" className="px-1.5 py-0 font-normal text-[10px]">
+                    {t("Configured")}
+                  </Badge>
+                )}
+              </span>
+              <span className="mt-0.5 block text-muted-foreground text-xs">{description}</span>
+            </span>
+            <ChevronDownIcon
+              className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
+            />
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="grid gap-4 border-t px-4 py-4">{children}</div>
+        </CollapsibleContent>
+      </div>
+    </Collapsible>
+  );
 }
 
 // The thinking switch (thinking.type) and the thinking effort (reasoning_effort) are two [independent] fields,
@@ -398,14 +447,24 @@ function profileFormOf(profile: LLMProfile | null): ProfileForm {
   };
 }
 
+type ProfileSettingsSection = "network" | "limits" | "routing";
+
+const CLOSED_PROFILE_SETTINGS: Record<ProfileSettingsSection, boolean> = {
+  network: false,
+  limits: false,
+  routing: false,
+};
+
 function ProfileDialog({
   profile,
   open,
+  startCustom,
   onOpenChange,
   onSaved,
 }: {
   profile: LLMProfile | null; // null = create
   open: boolean;
+  startCustom: boolean;
   onOpenChange: (o: boolean) => void;
   onSaved: (id: string) => void;
 }) {
@@ -413,6 +472,8 @@ function ProfileDialog({
   const [step, setStep] = React.useState<"pick" | "form">("form");
   const [presetId, setPresetId] = React.useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = React.useState(false);
+  const [openSections, setOpenSections] =
+    React.useState<Record<ProfileSettingsSection, boolean>>(CLOSED_PROFILE_SETTINGS);
   const [testResult, setTestResult] = React.useState<TestResult | null>(null);
   const preset = React.useMemo(() => PROVIDER_PRESETS.find((p) => p.id === presetId), [presetId]);
   const [state, dispatch] = React.useReducer(profileSheetReducer, null, () =>
@@ -469,13 +530,19 @@ function ProfileDialog({
   // the dialog is a clean start, leaving no leftovers from the previous profile.
   React.useEffect(() => {
     if (!open) return;
-    dispatch({ type: "opened", form: profileFormOf(profile), keyHint: profile?.api_key_hint ?? "" });
+    const nextForm = profileFormOf(profile);
+    if (!profile && startCustom) {
+      nextForm.format = "openai";
+      nextForm.compatPreset = true;
+    }
+    dispatch({ type: "opened", form: nextForm, keyHint: profile?.api_key_hint ?? "" });
     const matched = profile ? presetForProfile(profile) : undefined;
     setPresetId(matched ? matched.id : null);
     setShowAdvanced(false);
+    setOpenSections(CLOSED_PROFILE_SETTINGS);
     setTestResult(null);
-    setStep(profile ? "form" : "pick");
-  }, [open, profile]);
+    setStep(profile || startCustom ? "form" : "pick");
+  }, [open, profile, startCustom]);
 
   function choosePreset(next: ProviderPreset | null) {
     setPresetId(next?.id ?? null);
@@ -537,6 +604,30 @@ function ProfileDialog({
       !preset.baseUrl.includes("{"),
   );
   const quickSetup = canQuickSetup && !showAdvanced;
+  const allSectionsOpen = Object.values(openSections).every(Boolean);
+  const networkConfigured = Boolean(
+    proxy.trim() || sessionHeaderKey.trim() || userAgent.trim() || profile?.custom_headers_set || clearCustomHeaders,
+  );
+  const limitsConfigured =
+    Number(rps) !== 0 || Number(rpm) !== 0 || Number(cw) !== 0 || Object.values(prices).some((price) => Number(price) !== 0);
+  const routingConfigured =
+    Number(priority) !== 0 ||
+    poolExclude ||
+    Number(maxTokens) !== 0 ||
+    thinkingType !== NONE ||
+    effort !== NONE ||
+    !streaming ||
+    Object.values(retry).some((rule) => rule.attempts !== 0 || rule.interval_ms !== 0);
+
+  function toggleAllSettings() {
+    if (quickSetup) {
+      setShowAdvanced(true);
+      setOpenSections((current) => ({ ...current, network: true }));
+      return;
+    }
+    const next = !allSectionsOpen;
+    setOpenSections({ network: next, limits: next, routing: next });
+  }
 
   // Case-insensitive substring filter, so a provider prefix ("deepseek/") or a
   // fragment ("flash") is enough to narrow a 400-entry list.
@@ -723,6 +814,19 @@ function ProfileDialog({
               <Badge variant="outline" className="border-amber-400/50 text-amber-500">
                 {t("Active")}
               </Badge>
+            )}
+            {!(isNew && step === "pick") && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="ml-auto"
+                onClick={toggleAllSettings}
+                title={t("Custom settings")}
+              >
+                <Settings2Icon />
+                <span className="hidden sm:inline">{t("Custom settings")}</span>
+              </Button>
             )}
           </DialogTitle>
           <DialogDescription>{dialogDescription}</DialogDescription>
@@ -963,8 +1067,33 @@ function ProfileDialog({
             )}
           </div>
 
-          {format === "bedrock-gateway" && (
-            <div className="grid gap-2">
+          <div className="grid gap-2">
+            <Label htmlFor="p-api-key">{keyLabel}</Label>
+            <Input
+              id="p-api-key"
+              type="password"
+              placeholder={keyPlaceholder}
+              value={apiKey}
+              onChange={(e) => setField({ apiKey: e.target.value })}
+              // A masked field with no autocomplete hint looks like this site's
+              // login password: password managers fill it and Save persists the
+              // wrong secret over the stored key. new-password keeps them out.
+              autoComplete="new-password"
+              spellCheck={false}
+              data-1p-ignore="true"
+              data-lpignore="true"
+            />
+          </div>
+
+          <SettingsSection
+            title={t("Network & headers")}
+            description={t("Proxy, session header, User-Agent and gateway headers")}
+            configured={networkConfigured}
+            open={openSections.network}
+            onOpenChange={(open) => setOpenSections((current) => ({ ...current, network: open }))}
+          >
+            {format === "bedrock-gateway" && (
+              <div className="grid gap-2">
               <Label htmlFor="p-custom-headers">Custom gateway headers (optional)</Label>
               <textarea
                 id="p-custom-headers"
@@ -989,78 +1118,68 @@ function ProfileDialog({
                 </label>
               )}
             </div>
-          )}
+            )}
 
-          <div className="grid gap-2">
-            <Label htmlFor="p-proxy">{t("Proxy (optional)")}</Label>
-            <Input
-              id="p-proxy"
-              className="font-mono"
-              placeholder="socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
-              value={proxy}
-              onChange={(e) => setField({ proxy: e.target.value })}
-            />
-            <p className="text-muted-foreground text-xs">
-              {t(
-                "Only outbound LLM requests go through this proxy; http/https/socks5 are supported, optionally with credentials (e.g. socks5://user:pass@host:port — URL-encode the password if it contains special characters). Leave empty for no proxy (direct connection).",
-              )}
-            </p>
-          </div>
+            <div className="grid gap-2">
+              <Label htmlFor="p-proxy">{t("Proxy (optional)")}</Label>
+              <Input
+                id="p-proxy"
+                className="font-mono"
+                placeholder="socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
+                value={proxy}
+                onChange={(e) => setField({ proxy: e.target.value })}
+              />
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "Only outbound LLM requests go through this proxy; http/https/socks5 are supported, optionally with credentials (e.g. socks5://user:pass@host:port — URL-encode the password if it contains special characters). Leave empty for no proxy (direct connection).",
+                )}
+              </p>
+            </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="p-session-header">{t("Custom session header (optional)")}</Label>
-            <Input
-              id="p-session-header"
-              className="font-mono"
-              placeholder={t("e.g. x-session-id (empty = not sent)")}
-              value={sessionHeaderKey}
-              onChange={(e) => setField({ sessionHeaderKey: e.target.value })}
-            />
-            <p className="text-muted-foreground text-xs">
-              {rich(
-                t(
-                  "Once a header name is set, every request carries this HTTP header, with the value filled in automatically as the <b>current session's session id</b> (chat sessions like conv-12, workers like exp3-worker-i87). Meant for gateways that do prompt caching / sticky routing on a session-id header; stable across turns of one session, distinct across sessions. Leave empty to not send it.",
-                ),
-              )}
-            </p>
-          </div>
+            <div className="grid gap-2">
+              <Label htmlFor="p-session-header">{t("Custom session header (optional)")}</Label>
+              <Input
+                id="p-session-header"
+                className="font-mono"
+                placeholder={t("e.g. x-session-id (empty = not sent)")}
+                value={sessionHeaderKey}
+                onChange={(e) => setField({ sessionHeaderKey: e.target.value })}
+              />
+              <p className="text-muted-foreground text-xs">
+                {rich(
+                  t(
+                    "Once a header name is set, every request carries this HTTP header, with the value filled in automatically as the <b>current session's session id</b> (chat sessions like conv-12, workers like exp3-worker-i87). Meant for gateways that do prompt caching / sticky routing on a session-id header; stable across turns of one session, distinct across sessions. Leave empty to not send it.",
+                  ),
+                )}
+              </p>
+            </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="p-user-agent">{t("Custom User-Agent (optional)")}</Label>
-            <Input
-              id="p-user-agent"
-              className="font-mono"
-              placeholder={t("e.g. my-app/1.0 (empty = default UA)")}
-              value={userAgent}
-              onChange={(e) => setField({ userAgent: e.target.value })}
-            />
-            <p className="text-muted-foreground text-xs">
-              {rich(
-                t(
-                  "Overrides the <b>User-Agent</b> header on every outbound LLM request. Useful for gateways that route or allow-list by User-Agent. Leave empty to keep the default User-Agent unchanged.",
-                ),
-              )}
-            </p>
-          </div>
+            <div className="grid gap-2">
+              <Label htmlFor="p-user-agent">{t("Custom User-Agent (optional)")}</Label>
+              <Input
+                id="p-user-agent"
+                className="font-mono"
+                placeholder={t("e.g. my-app/1.0 (empty = default UA)")}
+                value={userAgent}
+                onChange={(e) => setField({ userAgent: e.target.value })}
+              />
+              <p className="text-muted-foreground text-xs">
+                {rich(
+                  t(
+                    "Overrides the <b>User-Agent</b> header on every outbound LLM request. Useful for gateways that route or allow-list by User-Agent. Leave empty to keep the default User-Agent unchanged.",
+                  ),
+                )}
+              </p>
+            </div>
+          </SettingsSection>
 
-          <div className="grid gap-2">
-            <Label htmlFor="p-api-key">{keyLabel}</Label>
-            <Input
-              id="p-api-key"
-              type="password"
-              placeholder={keyPlaceholder}
-              value={apiKey}
-              onChange={(e) => setField({ apiKey: e.target.value })}
-              // A masked field with no autocomplete hint looks like this site's
-              // login password: password managers fill it and Save persists the
-              // wrong secret over the stored key. new-password keeps them out.
-              autoComplete="new-password"
-              spellCheck={false}
-              data-1p-ignore="true"
-              data-lpignore="true"
-            />
-          </div>
-
+          <SettingsSection
+            title={t("Limits & pricing")}
+            description={t("Rate limits, context window and optional token pricing")}
+            configured={limitsConfigured}
+            open={openSections.limits}
+            onOpenChange={(open) => setOpenSections((current) => ({ ...current, limits: open }))}
+          >
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="grid gap-2">
               <Label htmlFor="p-rps">{t("Rate limit per second")}</Label>
@@ -1114,7 +1233,15 @@ function ProfileDialog({
           <p className="-mt-2 text-muted-foreground text-xs">
             {t("Optional. EUR per 1M tokens, used to compute the cost of this profile's token usage. 0 = not priced.")}
           </p>
+          </SettingsSection>
 
+          <SettingsSection
+            title={t("Routing & model behavior")}
+            description={t("Pool priority, exclusions, streaming, output cap, thinking and retries")}
+            configured={routingConfigured}
+            open={openSections.routing}
+            onOpenChange={(open) => setOpenSections((current) => ({ ...current, routing: open }))}
+          >
           <div className="grid gap-3 rounded-lg border p-3">
             <div className="flex items-center justify-between gap-4">
               <div className="grid gap-0.5">
@@ -1261,6 +1388,7 @@ function ProfileDialog({
           </div>
 
           <ProfileRetryFields value={retry} onChange={(r) => setField({ retry: r })} />
+          </SettingsSection>
             </>
           )}
 
@@ -1328,10 +1456,14 @@ export default function LLMPage() {
   const { poolOpen } = state;
   const [now, setNow] = React.useState(() => Date.now());
   const [checking, setChecking] = React.useState<{ mode: LLMCheckMode; profileId?: string } | null>(null);
+  const [createMode, setCreateMode] = React.useState<"pick" | "custom">("pick");
   const checkingRef = React.useRef(false);
   // The dialog's open flag and its content are stored separately. editing = null means create.
   const { open: editOpen, profile: editing } = state.editor;
-  const openEditor = React.useCallback((p: LLMProfile | null) => dispatch({ type: "editorOpened", profile: p }), []);
+  const openEditor = React.useCallback((p: LLMProfile | null, mode: "pick" | "custom" = "pick") => {
+    setCreateMode(mode);
+    dispatch({ type: "editorOpened", profile: p });
+  }, []);
   const setEditOpen = React.useCallback((open: boolean) => dispatch({ type: "editorOpenChanged", open }), []);
   const setPoolOpen = React.useCallback((open: boolean) => dispatch({ type: "poolOpenChanged", open }), []);
 
@@ -1490,6 +1622,9 @@ export default function LLMPage() {
                 </Badge>
               )}
             </Button>
+            <Button size="sm" variant="outline" onClick={() => openEditor(null, "custom")}>
+              <Settings2Icon /> {t("Custom setup")}
+            </Button>
             <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
               <PlusIcon /> {t("Create")}
             </Button>
@@ -1624,6 +1759,7 @@ export default function LLMPage() {
       <ProfileDialog
         profile={editing}
         open={editOpen}
+        startCustom={createMode === "custom"}
         onOpenChange={setEditOpen}
         onSaved={(id) => {
           void load().then(() => runChecks([id], "both", false));
