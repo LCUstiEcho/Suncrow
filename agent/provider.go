@@ -12,6 +12,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -550,7 +551,22 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// a session-keyed prompt cache wants. Skipped when no session id is present.
 	if t.sessionHeaderKey != "" {
 		if sid := transcript.SessionIDFrom(req.Context()); sid != "" {
-			req.Header.Set(t.sessionHeaderKey, sid)
+			value := sid
+			if strings.EqualFold(t.sessionHeaderKey, "x-opencode-session") {
+				// OpenCode's gateway accepts its own session-id shape, not an
+				// arbitrary conversation id. Map every Suncrow conversation to
+				// one stable ses_… id and carry the affinity headers OpenCode 2
+				// sends, so cache routing and sub-requests stay on one session.
+				value = openCodeSessionID(sid)
+				for _, key := range []string{"x-opencode-session-id", "x-session-affinity", "x-session-id"} {
+					req.Header.Set(key, value)
+				}
+				req.Header.Set("x-opencode-client", "cli")
+				if req.Header.Get("Accept") == "" {
+					req.Header.Set("Accept", "*/*")
+				}
+			}
+			req.Header.Set(t.sessionHeaderKey, value)
 		}
 	}
 	// Custom User-Agent: override only when configured, so an empty value keeps the
@@ -589,6 +605,28 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 		resp.Status = "402 Payment Required"
 	}
 	return resp, nil
+}
+
+const openCodeSessionAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+var openCodeSessionPattern = regexp.MustCompile(`^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`)
+
+// openCodeSessionID returns id when it already has OpenCode's session shape.
+// Otherwise it derives a stable id of that shape from seed. Hashing keeps a
+// conversation's header identical across turns and processes, while the last
+// three digits of the time field use OpenCode's descending marker (fff) so the
+// gateway sees a session it could have generated itself.
+func openCodeSessionID(seed string) string {
+	if openCodeSessionPattern.MatchString(seed) {
+		return seed
+	}
+	sum := sha256.Sum256([]byte(seed))
+	head := fmt.Sprintf("%x", sum[:6])
+	tail := make([]byte, 14)
+	for i := range tail {
+		tail[i] = openCodeSessionAlphabet[int(sum[6+i])%len(openCodeSessionAlphabet)]
+	}
+	return "ses_" + head[:9] + "fff" + string(tail)
 }
 
 // requestBodySnapshot copies an outgoing request body without consuming it.
@@ -766,7 +804,7 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 			}
 			return lat, "", fmt.Errorf("Bedrock gateway connection failed")
 		}
-		return lat, "", err
+		return lat, "", withCapturedHTTPError(err, capt)
 	}
 	// Reject tool-call replies (#526): the connection test asks for plain text
 	// with no tools; a model answering with a tool call or tool_calls/tool_use
@@ -784,6 +822,37 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 		return lat, "", emptyReplyError(probe)
 	}
 	return lat, reply, nil
+}
+
+// withCapturedHTTPError keeps the provider's error and appends the gateway's
+// status and response body when the call failed on an HTTP response. The SDK
+// usually collapses a 4xx into a short message; for a connection test the
+// gateway's own reason ("Invalid credential", "missing x-opencode-session",
+// "model not included") is the actionable part. Bodies are clipped and
+// newlines flattened so one failed test stays readable in the dialog.
+func withCapturedHTTPError(err error, capt *llmrec.Capture) error {
+	attempts := capt.Attempts()
+	if len(attempts) == 0 {
+		return err
+	}
+	last := attempts[len(attempts)-1]
+	if last.Status < 400 {
+		return err
+	}
+	body := strings.TrimSpace(last.Body)
+	body = strings.ReplaceAll(body, "\r\n", " ")
+	body = strings.ReplaceAll(body, "\n", " ")
+	body = strings.ReplaceAll(body, "\r", " ")
+	if len(body) > 1200 {
+		body = body[:1200] + "…"
+	}
+	if body == "" {
+		return fmt.Errorf("%w (HTTP %d)", err, last.Status)
+	}
+	if strings.Contains(err.Error(), body) {
+		return err
+	}
+	return fmt.Errorf("%w (HTTP %d: %s)", err, last.Status, body)
 }
 
 // emptyReplyError explains a completed call whose visible text was empty.

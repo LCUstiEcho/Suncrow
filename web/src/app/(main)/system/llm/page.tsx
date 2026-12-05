@@ -3,12 +3,16 @@
 import * as React from "react";
 
 import {
+  ArrowLeftIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
   Loader2Icon,
   PlugZapIcon,
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   SaveIcon,
+  Settings2Icon,
   StarIcon,
   Trash2Icon,
   ZapIcon,
@@ -103,6 +107,7 @@ function cooldownText(secs: number) {
 // the exception is Ollama, a keyless local server that IS callable without a key. The other states come from the pool's breaker
 // records (with polling off no new records appear, so "healthy" = no known failure).
 type Health = { label: string; cls: string; hint?: string };
+type TestResult = { ok: boolean; text: string; detail?: string };
 function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
   if (!p.api_key_hint && p.format !== "ollama") {
     return {
@@ -395,6 +400,8 @@ function ProfileDialog({
   const isNew = !profile;
   const [step, setStep] = React.useState<"pick" | "form">("form");
   const [presetId, setPresetId] = React.useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = React.useState(false);
+  const [testResult, setTestResult] = React.useState<TestResult | null>(null);
   const preset = React.useMemo(() => PROVIDER_PRESETS.find((p) => p.id === presetId), [presetId]);
   const [state, dispatch] = React.useReducer(profileSheetReducer, null, () =>
     createProfileSheetState(profileFormOf(null), ""),
@@ -429,8 +436,22 @@ function ProfileDialog({
   const testing = state.requests.test.pending;
   const saving = state.requests.save.pending;
   const loadingModels = state.requests.models.pending;
-  const setField = (patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders">>) =>
+  const setField = (patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders">>) => {
+    // A test result describes the exact fields that were sent; any edit makes
+    // it stale, so clear it instead of leaving an old "Connected" badge behind.
+    if (
+      "apiKey" in patch ||
+      "model" in patch ||
+      "baseUrl" in patch ||
+      "format" in patch ||
+      "proxy" in patch ||
+      "sessionHeaderKey" in patch ||
+      "userAgent" in patch
+    ) {
+      setTestResult(null);
+    }
     dispatch({ type: "formFieldChanged", patch });
+  };
 
   // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating). Closing and reopening
   // the dialog is a clean start, leaving no leftovers from the previous profile.
@@ -438,22 +459,38 @@ function ProfileDialog({
     if (!open) return;
     dispatch({ type: "opened", form: profileFormOf(profile), keyHint: profile?.api_key_hint ?? "" });
     const matched = profile ? presetForProfile(profile) : undefined;
-    setPresetId(matched?.id ?? null);
+    setPresetId(matched ? matched.id : null);
+    setShowAdvanced(false);
+    setTestResult(null);
     setStep(profile ? "form" : "pick");
   }, [open, profile]);
 
   function choosePreset(next: ProviderPreset | null) {
     setPresetId(next?.id ?? null);
+    setShowAdvanced(false);
+    setTestResult(null);
     setStep("form");
-    if (next) {
+    if (!next) {
       setField({
-        name: next.name,
-        format: next.format,
-        baseUrl: next.baseUrl,
-        model: next.models?.[0] ?? "",
-        compatPreset: false,
+        name: "",
+        format: "openai",
+        baseUrl: "",
+        model: "",
+        compatPreset: true,
+        sessionHeaderKey: "",
+        userAgent: "",
       });
+      return;
     }
+    setField({
+      name: next.name,
+      format: next.format,
+      baseUrl: next.baseUrl,
+      model: next.models?.[0] ?? "",
+      compatPreset: false,
+      sessionHeaderKey: next.sessionHeaderKey ?? "",
+      userAgent: next.userAgent ?? "",
+    });
   }
 
   let dialogTitle: string;
@@ -475,6 +512,19 @@ function ProfileDialog({
 
   const profileId = profile ? Number(profile.id) : undefined;
   const effectiveApiKey = apiKey.trim() || (isNew ? (preset?.anonymousKey ?? "") : "");
+  // A fixed cloud preset is a one-screen setup: paste the key and let the
+  // recommended model test itself. Custom URLs, local servers, Azure/Bedrock
+  // and endpoints with a placeholder still need the full form. Editing always
+  // opens the full form so saved details remain visible.
+  const canQuickSetup = Boolean(
+    isNew &&
+      preset &&
+      preset.group !== "local" &&
+      preset.format !== "bedrock-gateway" &&
+      preset.baseUrl.trim() &&
+      !preset.baseUrl.includes("{"),
+  );
+  const quickSetup = canQuickSetup && !showAdvanced;
 
   // Case-insensitive substring filter, so a provider prefix ("deepseek/") or a
   // fragment ("flash") is enough to narrow a 400-entry list.
@@ -502,8 +552,13 @@ function ProfileDialog({
     }
   }
 
-  async function testConnection() {
-    if (testing) return;
+  async function testConnection(): Promise<boolean> {
+    if (testing) return false;
+    if (!model.trim()) {
+      toast.error(t("Please fill in a name and a model"));
+      return false;
+    }
+    setTestResult(null);
     dispatch({ type: "request/started", key: "test" });
     try {
       // Test with the thinking parameters the profile would actually run, so a model that does not support the field fails here,
@@ -533,11 +588,26 @@ function ProfileDialog({
           },
         );
       else toast.error(t("Connection failed: {error}", { error: r.error ?? t("unknown") }));
+      setTestResult({
+        ok: r.ok,
+        text: r.ok
+          ? t("Connected · {latency}ms · {model}", { latency: r.latency_ms ?? "?", model: r.model ?? model })
+          : t("Connection failed: {error}", { error: r.error ?? t("unknown") }),
+        detail: r.ok && r.reply ? t("Reply: {reply}", { reply: r.reply }) : undefined,
+      });
+      return r.ok;
     } catch (e) {
       toast.error(t("Test error: {error}", { error: (e as Error).message }));
+      setTestResult({ ok: false, text: t("Test error: {error}", { error: (e as Error).message }) });
+      return false;
     } finally {
       dispatch({ type: "request/finished", key: "test" });
     }
+  }
+
+  async function testAndCreate() {
+    if (testing || saving) return;
+    if (await testConnection()) await save();
   }
 
   async function save() {
@@ -619,6 +689,9 @@ function ProfileDialog({
     // as an empty base URL.
     basePlaceholder = OPENAI_COMPATIBLE_BASE_PLACEHOLDER;
   }
+  let quickActionLabel = t("Test & add");
+  if (testing) quickActionLabel = t("Testing…");
+  else if (saving) quickActionLabel = t("Saving…");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -656,6 +729,72 @@ function ProfileDialog({
               </Button>
             </div>
           )}
+          {quickSetup ? (
+            <div className="grid gap-5">
+              {preset?.hint && (
+                <p className="rounded-lg border bg-muted/20 px-3 py-2 text-muted-foreground text-xs">
+                  {t(preset.hint)}
+                </p>
+              )}
+              <div className="grid gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="p-api-key-quick">{keyLabel}</Label>
+                  {preset?.keysUrl && (
+                    <a
+                      href={preset.keysUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-muted-foreground text-xs underline underline-offset-4 hover:text-foreground"
+                    >
+                      {t("Get API key")}
+                    </a>
+                  )}
+                </div>
+                <Input
+                  id="p-api-key-quick"
+                  type="password"
+                  placeholder={keyPlaceholder}
+                  value={apiKey}
+                  onChange={(e) => setField({ apiKey: e.target.value })}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void testAndCreate();
+                  }}
+                />
+                {preset?.keyHint && <p className="font-mono text-muted-foreground text-xs">{preset.keyHint}</p>}
+              </div>
+              {/* Presets with a recommended model need no visible choice:
+                  the first one is used and can be changed under Advanced. */}
+              {!preset?.models?.length && (
+                <div className="grid gap-2">
+                  <Label htmlFor="p-model-quick">{t("Model")}</Label>
+                  <Input
+                    id="p-model-quick"
+                    className="font-mono"
+                    placeholder={format === "ollama" ? "llama3.2" : "model-id"}
+                    value={model}
+                    onChange={(e) => setField({ model: e.target.value })}
+                  />
+                </div>
+              )}
+              <div className="flex justify-end">
+                <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(true)}>
+                  <Settings2Icon /> {t("Advanced settings")}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {canQuickSetup && (
+                <div className="flex justify-end">
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(false)}>
+                    <ArrowLeftIcon /> {t("Back")}
+                  </Button>
+                </div>
+              )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <Label htmlFor="p-name">{t("Name")}</Label>
@@ -1091,18 +1230,56 @@ function ProfileDialog({
           </div>
 
           <ProfileRetryFields value={retry} onChange={(r) => setField({ retry: r })} />
+            </>
+          )}
+
+          {testResult && (
+            <div
+              className={cn(
+                "rounded-lg border px-3 py-2",
+                testResult.ok
+                  ? "border-emerald-500/40 bg-emerald-500/5"
+                  : "border-destructive/40 bg-destructive/5",
+              )}
+            >
+              <div className="flex items-start gap-2">
+                {testResult.ok ? (
+                  <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-sm">{testResult.text}</p>
+                  {testResult.detail && (
+                    <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-muted-foreground text-xs">
+                      {testResult.detail}
+                    </pre>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex gap-2 border-t px-6 py-3">
-          <Button variant="outline" onClick={testConnection} disabled={testing}>
-            {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
-            {testing ? t("Testing…") : t("Test connection")}
-          </Button>
-          <Button onClick={save} disabled={saving} className="flex-1">
-            {saving && <Loader2Icon className="animate-spin" />}
-            {!saving && (isNew ? <PlusIcon /> : <SaveIcon />)}
-            {isNew ? t("Create") : t("Save")}
-          </Button>
+          {quickSetup ? (
+            <Button onClick={testAndCreate} disabled={testing || saving} className="flex-1">
+              {testing || saving ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
+              {quickActionLabel}
+            </Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => void testConnection()} disabled={testing}>
+                {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
+                {testing ? t("Testing…") : t("Test connection")}
+              </Button>
+              <Button onClick={save} disabled={saving} className="flex-1">
+                {saving && <Loader2Icon className="animate-spin" />}
+                {!saving && (isNew ? <PlusIcon /> : <SaveIcon />)}
+                {isNew ? t("Create") : t("Save")}
+              </Button>
+            </>
+          )}
         </div>
           </>
         )}

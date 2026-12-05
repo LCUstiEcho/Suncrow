@@ -28,11 +28,21 @@ export interface ProviderPreset {
   keyOptional?: boolean;
   /** Public anonymous token some keyless cloud APIs still expect in Authorization. */
   anonymousKey?: string;
+  /** Session header this gateway requires or recommends, e.g. OpenCode's x-opencode-session. */
+  sessionHeaderKey?: string;
+  /** User-Agent this gateway expects clients to identify themselves with. */
+  userAgent?: string;
+  /** Short provider-specific setup note shown by the quick setup form. */
+  hint?: string;
   /** Pinned to the top of the picker. The first model is the default. */
   featured?: boolean;
   /** Suggested model ids, newest/most useful first. */
   models?: string[];
 }
+
+// OpenCode asks API clients to identify themselves with their own product UA
+// instead of a generic SDK/HTTP-library name. Keep this stable across requests.
+const OPENCODE_USER_AGENT = "Suncrow/0.1";
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   // ── Model vendors ─────────────────────────────────────────────────────────
@@ -470,26 +480,13 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: "https://opencode.ai/inference/go/openai/v1",
     icon: "opencode",
     mono: true,
-    keyHint: "OpenCode account key",
-    keysUrl: "https://opencode.ai/auth",
+    keyHint: "oc_sk_…",
+    keysUrl: "https://opencode.ai/console",
+    sessionHeaderKey: "x-opencode-session",
+    userAgent: OPENCODE_USER_AGENT,
+    hint: "Use a Console personal API key (oc_sk_…) from a workspace with an active OpenCode Go subscription.",
     featured: true,
-    models: ["glm-5.3", "minimax-m4", "kimi-k3.1-pro", "deepseek-v4-pro", "step-5"],
-  },
-  {
-    id: "opencode-zen",
-    name: "OpenCode Zen",
-    aliases: "OpenCode free models zen 免费",
-    group: "relay",
-    format: "openai",
-    baseUrl: "https://opencode.ai/zen/v1",
-    icon: "opencode",
-    mono: true,
-    keyOptional: true,
-    anonymousKey: "public",
-    keyHint: "optional: free models need no key",
-    keysUrl: "https://opencode.ai/auth",
-    featured: true,
-    models: ["big-pickle", "deepseek-v4.1-flash-free", "glm-5-free", "minimax-m3.1-flash-free"],
+    models: ["glm-5.3", "glm-5.4", "minimax-m4", "kimi-k3.1-pro", "deepseek-v4-pro", "step-5"],
   },
   {
     id: "kimi-code",
@@ -761,8 +758,12 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: "https://opencode.ai/inference/openai/v1",
     icon: "opencode",
     mono: true,
-    keysUrl: "https://opencode.ai/auth",
-    models: ["gpt-6.1-sol", "claude-opus-5-5", "gemini-3.8-flash", "kimi-k3"],
+    keyHint: "oc_sk_…",
+    keysUrl: "https://opencode.ai/console",
+    sessionHeaderKey: "x-opencode-session",
+    userAgent: OPENCODE_USER_AGENT,
+    hint: "Use a Console personal or service-account API key (oc_sk_…).",
+    models: ["glm-5.4", "deepseek-v4-pro", "kimi-k3.1-pro", "minimax-m4", "gpt-6.1-sol"],
   },
   {
     id: "vercel",
