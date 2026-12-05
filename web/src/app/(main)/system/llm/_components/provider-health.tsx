@@ -44,6 +44,12 @@ function progressTone(used: number): string {
   return "bg-amber-500";
 }
 
+function progressLevel(used: number): "normal" | "high" | "critical" {
+  if (used >= 90) return "critical";
+  if (used >= 70) return "high";
+  return "normal";
+}
+
 function QuotaWindow({ window: item, now }: { window: LLMQuotaWindow; now: number }) {
   const used = Math.max(0, Math.min(100, Number.isFinite(item.used) ? item.used : 0));
   const reset = relativeTime(item.resets_at, now);
@@ -57,8 +63,10 @@ function QuotaWindow({ window: item, now }: { window: LLMQuotaWindow; now: numbe
         </span>
       </div>
       {!item.unlimited && !item.text && (
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+        <div data-slot="quota-track" className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
           <div
+            data-slot="quota-bar"
+            data-level={progressLevel(used)}
             className={cn("h-full rounded-full transition-[width]", progressTone(used))}
             style={{ width: `${used}%` }}
           />
