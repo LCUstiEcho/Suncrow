@@ -14,11 +14,11 @@ export type ResolvedThemeMode = "light" | "dark";
 
 export const THEME_PRESET_OPTIONS = [
   {
-    label: "Suncrow",
+    label: "Default",
     value: "default",
     primary: {
-      light: "#0e7490",
-      dark: "#2dd4e8",
+      light: "oklch(0.205 0 0)",
+      dark: "oklch(0.922 0 0)",
     },
   },
   {
@@ -43,6 +43,14 @@ export const THEME_PRESET_OPTIONS = [
     primary: {
       light: "oklch(0.5106 0.2301 276.9656)",
       dark: "oklch(0.6801 0.1583 276.9349)",
+    },
+  },
+  {
+    label: "Suncrow Cyan",
+    value: "suncrow-cyan",
+    primary: {
+      light: "#0e7490",
+      dark: "#2dd4e8",
     },
   },
   {
