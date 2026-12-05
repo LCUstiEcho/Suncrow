@@ -26,7 +26,8 @@ The service, binary and environment names all use the `suncrow` / `SUNCROW_*` na
   existing database.
 - An Anthropic or OpenAI compatible API key for exploration. It can be set in `.env` or later in
   **System, LLM**.
-- Ports 8787 (console) and 8788 (recording proxy) free on the host.
+- Host ports 8787 (console) and 8788 (recording proxy) free, or different values in
+  `SUNCROW_PUBLISH_PORT` and `SUNCROW_PROXY_PUBLISH_PORT`.
 
 ### Kali / Debian quick setup
 
@@ -204,8 +205,9 @@ gone, the image ID and build date are the only remaining identifiers.
 
 ### Port 8787 or 8788 is already allocated
 
-Stop the process using the port (`ss -ltnp | grep 8787`) or change the host side of the mapping in
-`docker-compose.yml`. The container side stays 8787.
+Stop the process using the port (`ss -ltnp | grep 8787`), or set
+`SUNCROW_PUBLISH_PORT` / `SUNCROW_PROXY_PUBLISH_PORT` in `.env` and run `docker compose up -d`.
+The container side stays 8787/8788; only the host side changes.
 
 ### I lost the setup token
 

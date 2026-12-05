@@ -76,7 +76,9 @@ single PostgreSQL source of truth behind one web console.
 | PostgreSQL 16 | Persistent source of truth for tasks, assets, evidence and findings |
 
 The default Compose stack publishes the console on port `8787` and the recording proxy on `8788`.
-The runner API listens on `8789` inside the Compose network and is not published to the host.
+Override the host side with `SUNCROW_PUBLISH_PORT` and `SUNCROW_PROXY_PUBLISH_PORT` in `.env`;
+the container-side ports stay `8787` and `8788`. The runner API listens on `8789` inside the
+Compose network and is not published to the host.
 
 ## Requirements
 
@@ -85,7 +87,8 @@ The runner API listens on `8789` inside the Compose network and is not published
 - Docker Engine 24+ or Docker Desktop
 - Docker Compose v2
 - Docker buildx
-- Ports `8787` and `8788` available on the host
+- Host ports `8787` and `8788` (or whatever you set in `SUNCROW_PUBLISH_PORT` and
+  `SUNCROW_PROXY_PUBLISH_PORT`)
 - An Anthropic or OpenAI-compatible API key for AI exploration; it can be added after first login
 
 ### Local build

@@ -70,8 +70,9 @@ Suncrow 是一个面向授权安全测试的独立开源平台。它把 AI 规�
 | `web/` | Next.js 操作控制台 |
 | PostgreSQL 16 | 任务、资产、证据和漏洞的持久化事实源 |
 
-默认 Compose 栈在宿主机发布控制台端口 `8787` 和录制代理端口 `8788`。Runner API 在 Compose
-网络内部监听 `8789`，不会发布到宿主机。
+默认 Compose 栈在宿主机发布控制台端口 `8787` 和录制代理端口 `8788`。可在 `.env` 中用
+`SUNCROW_PUBLISH_PORT` 和 `SUNCROW_PROXY_PUBLISH_PORT` 覆盖宿主机端口，容器内端口始终是
+`8787` 和 `8788`。Runner API 在 Compose 网络内部监听 `8789`，不会发布到宿主机。
 
 ## 环境要求
 
@@ -80,7 +81,8 @@ Suncrow 是一个面向授权安全测试的独立开源平台。它把 AI 规�
 - Docker Engine 24+ 或 Docker Desktop
 - Docker Compose v2
 - Docker buildx
-- 宿主机端口 `8787` 和 `8788` 可用
+- 宿主机端口 `8787` 和 `8788` 可用（或你为 `SUNCROW_PUBLISH_PORT` 和
+  `SUNCROW_PROXY_PUBLISH_PORT` 指定的端口）
 - 用于 AI 探索的 Anthropic 或 OpenAI 兼容 API Key；也可以在首次登录后配置
 
 ### 本地构建
