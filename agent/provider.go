@@ -551,22 +551,7 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// a session-keyed prompt cache wants. Skipped when no session id is present.
 	if t.sessionHeaderKey != "" {
 		if sid := transcript.SessionIDFrom(req.Context()); sid != "" {
-			value := sid
-			if strings.EqualFold(t.sessionHeaderKey, "x-opencode-session") {
-				// OpenCode's gateway accepts its own session-id shape, not an
-				// arbitrary conversation id. Map every Suncrow conversation to
-				// one stable ses_… id and carry the affinity headers OpenCode 2
-				// sends, so cache routing and sub-requests stay on one session.
-				value = openCodeSessionID(sid)
-				for _, key := range []string{"x-opencode-session-id", "x-session-affinity", "x-session-id"} {
-					req.Header.Set(key, value)
-				}
-				req.Header.Set("x-opencode-client", "cli")
-				if req.Header.Get("Accept") == "" {
-					req.Header.Set("Accept", "*/*")
-				}
-			}
-			req.Header.Set(t.sessionHeaderKey, value)
+			ApplySessionHeaders(req.Header, t.sessionHeaderKey, sid)
 		}
 	}
 	// Custom User-Agent: override only when configured, so an empty value keeps the
@@ -610,6 +595,28 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 const openCodeSessionAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 var openCodeSessionPattern = regexp.MustCompile(`^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`)
+
+// ApplySessionHeaders sets a gateway's session header to sessionID. OpenCode's
+// gateway accepts its own session-id shape, not an arbitrary conversation id,
+// so its primary header and the affinity headers OpenCode 2 sends are mapped to
+// one stable ses_… id. Other gateways receive the session id unchanged.
+func ApplySessionHeaders(h http.Header, sessionHeaderKey, sessionID string) {
+	if strings.TrimSpace(sessionHeaderKey) == "" || sessionID == "" {
+		return
+	}
+	value := sessionID
+	if strings.EqualFold(sessionHeaderKey, "x-opencode-session") {
+		value = openCodeSessionID(sessionID)
+		for _, key := range []string{"x-opencode-session-id", "x-session-affinity", "x-session-id"} {
+			h.Set(key, value)
+		}
+		h.Set("x-opencode-client", "cli")
+		if h.Get("Accept") == "" {
+			h.Set("Accept", "*/*")
+		}
+	}
+	h.Set(sessionHeaderKey, value)
+}
 
 // openCodeSessionID returns id when it already has OpenCode's session shape.
 // Otherwise it derives a stable id of that shape from seed. Hashing keeps a

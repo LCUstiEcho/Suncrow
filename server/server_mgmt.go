@@ -2853,11 +2853,13 @@ func (p sameOriginModelRedirects) CheckRedirect(req *http.Request, via []*http.R
 // the OpenAI path, it falls back to the OpenAI endpoint at the stripped root.
 func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Provider  string `json:"provider"` // "openai" | "anthropic" | "ollama"
-		BaseURL   string `json:"base_url"`
-		APIKey    string `json:"api_key"`
-		Proxy     string `json:"proxy"`
-		ProfileID *int64 `json:"profile_id"` // fallback: use stored key from this profile
+		Provider         string `json:"provider"` // "openai" | "anthropic" | "ollama"
+		BaseURL          string `json:"base_url"`
+		APIKey           string `json:"api_key"`
+		Proxy            string `json:"proxy"`
+		ProfileID        *int64 `json:"profile_id"`         // fallback: use stored key from this profile
+		SessionHeaderKey string `json:"session_header_key"` // mirror the profile's custom session header
+		UserAgent        string `json:"user_agent"`         // mirror the profile's custom User-Agent
 	}
 	if err := decode(w, r, &req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -2873,6 +2875,20 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 			storedProfile = p
 		}
 	}
+	if storedProfile != nil {
+		if strings.TrimSpace(req.SessionHeaderKey) == "" {
+			req.SessionHeaderKey = storedProfile.SessionHeaderKey
+		}
+		if strings.TrimSpace(req.UserAgent) == "" {
+			req.UserAgent = storedProfile.UserAgent
+		}
+	}
+	userAgent, err := agent.ValidateUserAgent(req.UserAgent)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	req.UserAgent = userAgent
 	if isMaskedSecret(req.Proxy) { // the form echoes the masked proxy: use the stored one
 		req.Proxy = ""
 		if storedProfile != nil {
@@ -2913,16 +2929,24 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		url string
 		hdr http.Header
 	}
+	modelSessionID := fmt.Sprintf("models-%d", time.Now().UnixNano())
+	withProfileHeaders := func(h http.Header) http.Header {
+		if req.UserAgent != "" {
+			h.Set("User-Agent", req.UserAgent)
+		}
+		agent.ApplySessionHeaders(h, strings.TrimSpace(req.SessionHeaderKey), modelSessionID)
+		return h
+	}
 	bearerHdr := func() http.Header {
 		h := http.Header{}
 		h.Set("Authorization", "Bearer "+apiKey)
-		return h
+		return withProfileHeaders(h)
 	}
 	anthropicHdr := func() http.Header {
 		h := http.Header{}
 		h.Set("x-api-key", apiKey)
 		h.Set("anthropic-version", "2023-06-01")
-		return h
+		return withProfileHeaders(h)
 	}
 
 	var candidates []candidate
@@ -2950,7 +2974,7 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		if apiKey != "" {
 			hdr.Set("Authorization", "Bearer "+apiKey)
 		}
-		candidates = append(candidates, candidate{b + "/models", hdr})
+		candidates = append(candidates, candidate{b + "/models", withProfileHeaders(hdr)})
 	default: // anthropic
 		if baseURL == "" {
 			baseURL = "https://api.anthropic.com"

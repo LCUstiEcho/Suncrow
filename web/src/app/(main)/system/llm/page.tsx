@@ -538,7 +538,15 @@ function ProfileDialog({
     if (loadingModels) return;
     dispatch({ type: "modelsLoadStarted" });
     try {
-      const r = await api.fetchLLMModels(format, baseUrl, effectiveApiKey, proxy, profileId);
+      const r = await api.fetchLLMModels(
+        format,
+        baseUrl,
+        effectiveApiKey,
+        proxy,
+        profileId,
+        sessionHeaderKey.trim(),
+        userAgent.trim(),
+      );
       if (r.ok && r.models && r.models.length > 0) {
         dispatch({ type: "modelsLoaded", models: r.models });
         toast.success(t("Loaded {count} models", { count: r.models.length }));
@@ -766,9 +774,20 @@ function ProfileDialog({
                 />
                 {preset?.keyHint && <p className="font-mono text-muted-foreground text-xs">{preset.keyHint}</p>}
               </div>
-              {/* Presets with a recommended model need no visible choice:
-                  the first one is used and can be changed under Advanced. */}
-              {!preset?.models?.length && (
+              {/* Presets with a recommended model keep the screen key-only,
+                  but still show which model will be tested. Changing it opens
+                  the full form instead of exposing every parameter here. */}
+              {preset?.models?.length ? (
+                <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="text-muted-foreground text-xs">{t("Model")}</div>
+                    <div className="truncate font-mono text-xs">{model}</div>
+                  </div>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(true)}>
+                    {t("Change")}
+                  </Button>
+                </div>
+              ) : (
                 <div className="grid gap-2">
                   <Label htmlFor="p-model-quick">{t("Model")}</Label>
                   <Input
