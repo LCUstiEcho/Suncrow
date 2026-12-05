@@ -175,9 +175,12 @@ GHCR 镜像尚未发布。在首个发布工作流运行前，`docker-compose.gh
 | `SUNCROW_SECRET_KEY` | 可选的加密密钥；为空时在 `keys/` 下自动生成 |
 | `SUNCROW_SANDBOX` | 默认 `required`；`off` 是显式降级模式 |
 | `SUNCROW_LLM_PROVIDER` | 可选的默认模型提供商 |
+| `SUNCROW_LLM_TRUST_FAKE_IP` | 仅在使用 Clash/Mihomo fake-IP DNS 时设为 `1`，允许 HTTPS 域名解析到 `198.18.0.0/15` |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | 可选的模型凭据，也可以在 UI 中配置 |
 
 完整变量见 [`.env.example`](.env.example)，部署细节见 [`INSTALL.md`](INSTALL.md)。
+`SUNCROW_LLM_TRUST_FAKE_IP` 不会放开 IP 直连或明文 HTTP；服务器未使用 fake-IP
+透明代理时应保持关闭。
 
 ## Windows / macOS 的 Docker Desktop
 

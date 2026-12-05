@@ -186,10 +186,12 @@ All application settings use the `SUNCROW_*` namespace. The most important varia
 | `SUNCROW_SECRET_KEY` | Optional key for encrypted secrets; generated under `keys/` when empty |
 | `SUNCROW_SANDBOX` | `required` by default; `off` is an explicit degraded mode |
 | `SUNCROW_LLM_PROVIDER` | Optional default model provider |
+| `SUNCROW_LLM_TRUST_FAKE_IP` | Set to `1` only behind Clash/Mihomo fake-IP DNS; allows HTTPS hostnames resolving to `198.18.0.0/15` |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Optional model credentials; can also be set in the UI |
 
 See [`.env.example`](.env.example) for the complete list and [`INSTALL.md`](INSTALL.md) for
-deployment details.
+deployment details. `SUNCROW_LLM_TRUST_FAKE_IP` does not allow IP-literal endpoints or plain
+HTTP. Leave it unset when the server does not use a transparent fake-IP proxy.
 
 ## Docker Desktop on Windows and macOS
 
