@@ -104,8 +104,8 @@ value: suncrow-gold
 
 :root[data-theme-preset="suncrow-gold"].dark [data-slot="sidebar-inset"] {
   background-image:
-    radial-gradient(900px 520px at 82% -18%, rgb(232 173 88 / 13%), transparent 62%),
-    radial-gradient(520px 360px at -12% 108%, rgb(249 115 22 / 5%), transparent 70%),
+    radial-gradient(900px 520px at 82% -18%, rgb(232 173 88 / 16%), transparent 62%),
+    radial-gradient(520px 360px at -12% 108%, rgb(249 115 22 / 6%), transparent 70%),
     linear-gradient(180deg, #0d0a07 0%, #080706 100%);
 }
 
@@ -117,6 +117,12 @@ value: suncrow-gold
 :root[data-theme-preset="suncrow-gold"].dark [data-slot="sidebar-inner"] {
   background-image: linear-gradient(180deg, #110d09 0%, #0a0806 100%);
   box-shadow: inset -1px 0 0 rgb(255 206 138 / 7%);
+}
+
+:root[data-theme-preset="suncrow-gold"] [data-slot="card"] {
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
 }
 
 :root[data-theme-preset="suncrow-gold"]:not(.dark) [data-slot="card"] {
@@ -135,6 +141,10 @@ value: suncrow-gold
   box-shadow:
     0 1px 2px rgb(0 0 0 / 30%),
     inset 0 1px 0 rgb(255 225 180 / 3%);
+}
+
+:root[data-theme-preset="suncrow-gold"] [data-slot="card"]:hover {
+  border-color: color-mix(in srgb, var(--primary) 32%, transparent);
 }
 
 :root[data-theme-preset="suncrow-gold"] [data-slot="sidebar-menu-button"][data-active="true"] {
@@ -321,15 +331,23 @@ value: suncrow-gold
 
 :root[data-theme-preset="suncrow-gold"] [data-slot="quota-bar"] {
   background-image: linear-gradient(90deg, #c47a14 0%, #9a5a08 100%);
-  box-shadow: 0 0 8px rgb(154 90 8 / 18%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 20%),
+    0 0 8px rgb(154 90 8 / 18%);
 }
 
 :root[data-theme-preset="suncrow-gold"] [data-slot="quota-bar"][data-level="high"] {
-  background-image: linear-gradient(90deg, #d97706 0%, #b45309 100%);
+  background-image: linear-gradient(90deg, #e8a340 0%, #b96b12 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 20%),
+    0 0 8px rgb(185 107 18 / 18%);
 }
 
 :root[data-theme-preset="suncrow-gold"] [data-slot="quota-bar"][data-level="critical"] {
   background-image: linear-gradient(90deg, #dc4f2c 0%, #b42318 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 18%),
+    0 0 8px rgb(180 35 24 / 18%);
 }
 
 :root[data-theme-preset="suncrow-gold"].dark [data-slot="quota-track"] {
@@ -339,17 +357,23 @@ value: suncrow-gold
 
 :root[data-theme-preset="suncrow-gold"].dark [data-slot="quota-bar"] {
   background-image: linear-gradient(90deg, #f2c170 0%, #c98224 100%);
-  box-shadow: 0 0 12px rgb(232 173 88 / 22%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%),
+    0 0 12px rgb(232 173 88 / 22%);
 }
 
 :root[data-theme-preset="suncrow-gold"].dark [data-slot="quota-bar"][data-level="high"] {
-  background-image: linear-gradient(90deg, #f59e56 0%, #cf6a22 100%);
-  box-shadow: 0 0 12px rgb(232 143 76 / 20%);
+  background-image: linear-gradient(90deg, #e8a340 0%, #b96b12 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%),
+    0 0 12px rgb(232 173 88 / 20%);
 }
 
 :root[data-theme-preset="suncrow-gold"].dark [data-slot="quota-bar"][data-level="critical"] {
   background-image: linear-gradient(90deg, #fb7185 0%, #c2413a 100%);
-  box-shadow: 0 0 12px rgb(248 113 113 / 20%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%),
+    0 0 12px rgb(248 113 113 / 20%);
 }
 
 :root[data-theme-preset="suncrow-gold"] ::selection {
