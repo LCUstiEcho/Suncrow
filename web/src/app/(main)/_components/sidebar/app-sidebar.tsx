@@ -49,6 +49,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               <Link prefetch={false} href="/dashboard" className="min-w-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <picture className="contents">
+                  <source srcSet="/logo.svg" type="image/svg+xml" />
                   <source srcSet="/logo.webp" type="image/webp" />
                   <img
                     src="/logo.png"

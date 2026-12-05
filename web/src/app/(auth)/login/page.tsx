@@ -105,6 +105,7 @@ export default function LoginPage() {
           <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <picture className="contents">
+            <source srcSet="/logo.svg" type="image/svg+xml" />
             <source srcSet="/logo.webp" type="image/webp" />
             <img src="/logo.png" alt="Suncrow" width={160} height={160} className="relative" />
           </picture>
