@@ -195,7 +195,6 @@ These serve as the fallback; there is no separate default.css file. */
 
 :root[data-theme-preset="default"] [data-slot="sidebar-menu-button"][data-active="true"] .nav-icon {
   color: var(--sidebar-primary);
-  opacity: 1;
   filter: drop-shadow(0 0 7px color-mix(in srgb, var(--sidebar-primary) 38%, transparent));
 }
 
@@ -226,7 +225,7 @@ These serve as the fallback; there is no separate default.css file. */
 
 :root[data-theme-preset="default"]
   [data-slot="sidebar-content"]
-  [data-slot="sidebar-menu-button"]:hover
+  [data-slot="sidebar-menu-button"]:not([data-active="true"]):hover
   .nav-icon {
   opacity: 0.95;
   color: var(--sidebar-foreground);
@@ -239,6 +238,13 @@ These serve as the fallback; there is no separate default.css file. */
   .nav-icon {
   width: 16px;
   height: 16px;
+}
+
+:root[data-theme-preset="default"]
+  [data-slot="sidebar-content"]
+  [data-slot="sidebar-menu-button"][data-active="true"]
+  .nav-icon {
+  opacity: 1;
 }
 
 :root[data-theme-preset="default"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-button"] > span {
