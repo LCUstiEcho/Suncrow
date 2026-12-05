@@ -2822,5 +2822,10 @@
   "Change provider": "Changer de fournisseur",
   "Search providers": "Rechercher des fournisseurs",
   "Custom OpenAI-compatible": "Compatible OpenAI personnalisé",
-  "Any endpoint that speaks the OpenAI API": "Tout point de terminaison compatible avec l'API OpenAI"
+  "Any endpoint that speaks the OpenAI API": "Tout point de terminaison compatible avec l'API OpenAI",
+  "Subscription plans": "Forfaits d'abonnement",
+  "Suggested models": "Modèles suggérés",
+  "API Key (optional for local servers)": "Clé API (facultatif pour les serveurs locaux)",
+  "optional — local servers can run without a key": "facultatif — les serveurs locaux peuvent fonctionner sans clé",
+  "optional for free models": "facultatif pour les modèles gratuits"
 }

@@ -41,7 +41,7 @@ import { cn } from "@/lib/utils";
 
 import { ProviderIcon, ProviderPicker } from "./_components/provider-picker";
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
-import { PROVIDER_PRESETS, presetForProfile, type ProviderPreset } from "./_data/providers";
+import { PROVIDER_PRESETS, type ProviderPreset, presetForProfile } from "./_data/providers";
 import { initialLLMPageState, llmPageReducer } from "./_state/llm-page.reducer";
 import {
   createProfileSheetState,
@@ -450,6 +450,7 @@ function ProfileDialog({
         name: next.name,
         format: next.format,
         baseUrl: next.baseUrl,
+        model: next.models?.[0] ?? "",
         compatPreset: false,
       });
     }
@@ -473,6 +474,7 @@ function ProfileDialog({
   }
 
   const profileId = profile ? Number(profile.id) : undefined;
+  const effectiveApiKey = apiKey.trim() || (isNew ? (preset?.anonymousKey ?? "") : "");
 
   // Case-insensitive substring filter, so a provider prefix ("deepseek/") or a
   // fragment ("flash") is enough to narrow a 400-entry list.
@@ -486,7 +488,7 @@ function ProfileDialog({
     if (loadingModels) return;
     dispatch({ type: "modelsLoadStarted" });
     try {
-      const r = await api.fetchLLMModels(format, baseUrl, apiKey, proxy, profileId);
+      const r = await api.fetchLLMModels(format, baseUrl, effectiveApiKey, proxy, profileId);
       if (r.ok && r.models && r.models.length > 0) {
         dispatch({ type: "modelsLoaded", models: r.models });
         toast.success(t("Loaded {count} models", { count: r.models.length }));
@@ -510,7 +512,7 @@ function ProfileDialog({
         format,
         model,
         baseUrl,
-        apiKey,
+        effectiveApiKey,
         proxy,
         toStore(thinkingType),
         toStore(effort),
@@ -557,7 +559,7 @@ function ProfileDialog({
         model: model.trim(),
         base_url: baseUrl.trim(),
         proxy: proxy.trim(),
-        api_key: apiKey,
+        api_key: effectiveApiKey,
         rate_per_second: Number(rps) || 0,
         rate_per_minute: Number(rpm) || 0,
         context_window_k: Number(cw) || 0,
@@ -595,12 +597,12 @@ function ProfileDialog({
     }
   }
 
-  let keyPlaceholder = "sk-…";
+  let keyPlaceholder = preset?.keyHint ?? "sk-…";
   let keyLabel = "API Key";
   let basePlaceholder = "https://api.openai.com/v1";
   if (format === "ollama") {
-    keyPlaceholder = t("optional — a local Ollama server runs keyless");
-    keyLabel = t("API Key (optional for Ollama)");
+    keyPlaceholder = t("optional — local servers can run without a key");
+    keyLabel = t("API Key (optional for local servers)");
     basePlaceholder = OLLAMA_DEFAULT_BASE_URL;
   } else if (format === "bedrock-gateway") {
     keyLabel = "Bearer token";
@@ -608,6 +610,9 @@ function ProfileDialog({
     if (keyHint) keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
   } else if (keyHint) {
     keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
+  }
+  if (preset?.keyOptional && format !== "ollama") {
+    keyPlaceholder = t("optional for free models");
   }
   if (compatPreset) {
     // Shape only — no vendor host is prefilled, and an empty field still saves
@@ -748,6 +753,24 @@ function ProfileDialog({
                 )}
               </Popover>
             </div>
+            {preset?.models && preset.models.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-muted-foreground text-xs">{t("Suggested models")}</span>
+                {preset.models.slice(0, 6).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setField({ model: m })}
+                    className={cn(
+                      "rounded-md border px-2 py-1 font-mono text-xs transition-colors hover:border-foreground/30 hover:bg-accent/40",
+                      model === m && "border-foreground/30 bg-accent/40",
+                    )}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid gap-2">

@@ -2822,5 +2822,10 @@
   "Change provider": "Đổi nhà cung cấp",
   "Search providers": "Tìm nhà cung cấp",
   "Custom OpenAI-compatible": "Tương thích OpenAI tùy chỉnh",
-  "Any endpoint that speaks the OpenAI API": "Bất kỳ endpoint nào tương thích API OpenAI"
+  "Any endpoint that speaks the OpenAI API": "Bất kỳ endpoint nào tương thích API OpenAI",
+  "Subscription plans": "Gói đăng ký",
+  "Suggested models": "Mô hình gợi ý",
+  "API Key (optional for local servers)": "API Key (tùy chọn cho máy chủ cục bộ)",
+  "optional — local servers can run without a key": "tùy chọn — máy chủ cục bộ có thể chạy không cần khóa",
+  "optional for free models": "tùy chọn cho mô hình miễn phí"
 }

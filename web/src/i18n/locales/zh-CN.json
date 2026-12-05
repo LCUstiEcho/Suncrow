@@ -2822,5 +2822,10 @@
   "Change provider": "更换提供商",
   "Search providers": "搜索提供商",
   "Custom OpenAI-compatible": "自定义 OpenAI 兼容",
-  "Any endpoint that speaks the OpenAI API": "任何兼容 OpenAI API 的端点"
+  "Any endpoint that speaks the OpenAI API": "任何兼容 OpenAI API 的端点",
+  "Subscription plans": "订阅套餐",
+  "Suggested models": "推荐模型",
+  "API Key (optional for local servers)": "API Key（本地服务可选）",
+  "optional — local servers can run without a key": "可选 — 本地服务可无需 Key 运行",
+  "optional for free models": "免费模型可留空"
 }

@@ -2822,5 +2822,10 @@
   "Change provider": "Sağlayıcıyı değiştir",
   "Search providers": "Sağlayıcı ara",
   "Custom OpenAI-compatible": "Özel OpenAI uyumlu",
-  "Any endpoint that speaks the OpenAI API": "OpenAI API'siyle uyumlu herhangi bir uç nokta"
+  "Any endpoint that speaks the OpenAI API": "OpenAI API'siyle uyumlu herhangi bir uç nokta",
+  "Subscription plans": "Abonelik planları",
+  "Suggested models": "Önerilen modeller",
+  "API Key (optional for local servers)": "API Key (yerel sunucular için isteğe bağlı)",
+  "optional — local servers can run without a key": "isteğe bağlı — yerel sunucular anahtarsız çalışabilir",
+  "optional for free models": "ücretsiz modeller için isteğe bağlı"
 }

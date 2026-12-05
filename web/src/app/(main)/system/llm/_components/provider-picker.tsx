@@ -10,10 +10,12 @@ import { cn } from "@/lib/utils";
 
 import { PROVIDER_PRESETS, type ProviderGroup, type ProviderPreset, presetIconSrc } from "../_data/providers";
 
-const GROUP_ORDER: ProviderGroup[] = ["vendor", "relay", "local"];
+const GROUP_ORDER: ProviderGroup[] = ["plan", "vendor", "relay", "local"];
 
 function groupLabel(group: ProviderGroup): string {
   switch (group) {
+    case "plan":
+      return t("Subscription plans");
     case "relay":
       return t("Aggregators");
     case "local":
@@ -90,7 +92,9 @@ export function ProviderPicker({ onPick }: { onPick: (preset: ProviderPreset | n
 
       <div className="flex max-h-[52vh] min-h-0 flex-col gap-4 overflow-y-auto pr-1">
         {GROUP_ORDER.map((group) => {
-          const rows = matches.filter((p) => p.group === group);
+          const rows = matches
+            .filter((p) => p.group === group)
+            .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
           if (rows.length === 0) return null;
           return (
             <section key={group} className="grid gap-2">
