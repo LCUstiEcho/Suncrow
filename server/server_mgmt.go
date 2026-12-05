@@ -2435,6 +2435,13 @@ const maxModelRedirects = 5
 // Unset or empty enforces the strict public-only policy.
 const LLMPrivateEndpointsEnv = "SUNCROW_LLM_PRIVATE_ENDPOINTS"
 
+// LLMTrustFakeIPEnv opts into Clash/Mihomo fake-IP DNS. When enabled, an HTTPS
+// endpoint whose hostname resolves to 198.18.0.0/15 is allowed and the resolved
+// address is marked for dialing. IP-literal URLs and plain HTTP stay blocked:
+// a domain is required, so a request cannot name a fake-IP address directly and
+// reach a service that happens to sit there.
+const LLMTrustFakeIPEnv = "SUNCROW_LLM_TRUST_FAKE_IP"
+
 type modelURLRefusalError struct {
 	msg string
 }
@@ -2498,6 +2505,14 @@ func parsePrivateModelEndpoints(raw string) map[string]bool {
 	return out
 }
 
+func trustFakeIPEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(LLMTrustFakeIPEnv))) {
+	case "1", "true", "on", "yes":
+		return true
+	}
+	return false
+}
+
 func sameRedirectHost(a, b *url.URL) bool {
 	ha := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(a.Hostname())), ".")
 	hb := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(b.Hostname())), ".")
@@ -2513,6 +2528,10 @@ var (
 		netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT (RFC 6598)
 		netip.MustParsePrefix("198.18.0.0/15"), // benchmarking (RFC 2544)
 	}
+	// Clash/Mihomo's fake-IP pool. A name resolving here is not a real
+	// destination: the host's transparent proxy routes it. Only the explicit
+	// SUNCROW_LLM_TRUST_FAKE_IP switch lets a domain endpoint use it.
+	modelFakeIPPrefix     = netip.MustParsePrefix("198.18.0.0/15")
 	modelReservedPrefixes = []netip.Prefix{
 		netip.MustParsePrefix("192.0.0.0/24"), // IETF protocol assignments (RFC 6890)
 		netip.MustParsePrefix("240.0.0.0/4"),  // reserved, and the limited broadcast address
@@ -2585,6 +2604,7 @@ func (s *Server) lookupModelIPs(ctx context.Context, host string) ([]netip.Addr,
 type modelURLGuard struct {
 	s                *Server
 	privateEndpoints map[string]bool
+	trustFakeIP      bool
 	mu               sync.Mutex
 	allowedDialAddrs map[string]bool
 }
@@ -2593,6 +2613,7 @@ func newModelURLGuard(s *Server) *modelURLGuard {
 	return &modelURLGuard{
 		s:                s,
 		privateEndpoints: parsePrivateModelEndpoints(os.Getenv(LLMPrivateEndpointsEnv)),
+		trustFakeIP:      trustFakeIPEnabled(),
 	}
 }
 
@@ -2678,6 +2699,11 @@ func (g *modelURLGuard) validateURL(ctx context.Context, rawURL, role string) (*
 		return nil, &modelURLRefusalError{msg: fmt.Sprintf("failed to resolve %s host", role)}
 	}
 	for _, addr := range addrs {
+		addr = addr.Unmap().WithZone("")
+		if g.trustFakeIP && scheme == "https" && kind != intercept.TargetIP && modelFakeIPPrefix.Contains(addr) {
+			g.allowDialAddr(addr, port)
+			continue
+		}
 		if g.s.isBlockedModelAddr(addr, allowPrivate) {
 			return nil, &modelURLRefusalError{msg: fmt.Sprintf("%s URL host is not allowed", role)}
 		}
