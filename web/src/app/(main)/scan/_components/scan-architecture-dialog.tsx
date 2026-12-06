@@ -7,12 +7,15 @@ import {
   ArrowRightIcon,
   BoxesIcon,
   ContainerIcon,
+  GlobeIcon,
   NetworkIcon,
+  PlusIcon,
   ServerIcon,
   ShieldCheckIcon,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { t } from "@/i18n";
 import type { ScanNode, ScanNodeStatus } from "@/lib/types";
@@ -69,17 +72,22 @@ export function ScanArchitectureDialog({
   open,
   onOpenChange,
   nodes,
+  engines,
+  onDeploy,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   nodes: ScanNode[];
+  engines?: string[];
+  onDeploy?: () => void;
 }) {
   const online = nodes.filter((node) => node.status === "online").length;
   const engineCount = nodes.reduce((sum, node) => sum + (capabilitiesOf(node).engines?.length ?? 0), 0);
+  const hasRemote = nodes.some((node) => node.kind === "remote");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[88dvh] max-h-[88dvh] flex-col gap-0 overflow-hidden p-0 sm:w-[94vw] sm:max-w-[1280px]">
+      <DialogContent className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0 sm:w-[94vw] sm:max-w-[1280px]">
         <DialogHeader className="border-b px-5 py-4">
           <DialogTitle className="flex items-center gap-2">
             <NetworkIcon className="size-4 text-primary" />
@@ -147,26 +155,29 @@ export function ScanArchitectureDialog({
             </section>
           </aside>
 
-          <div className="min-h-0 min-w-0 flex-1 overflow-auto bg-[radial-gradient(circle,rgba(120,120,120,0.16)_1px,transparent_1px)] bg-[size:16px_16px] p-5">
-            <div className="flex min-w-[840px] items-stretch">
-              <div className="flex w-[180px] shrink-0 items-center">
-                <ServerCard nodeCount={nodes.length} engineCount={engineCount} />
-              </div>
+          <div className="min-h-0 min-w-0 flex-1 overflow-auto bg-[radial-gradient(circle,rgba(120,120,120,0.16)_1px,transparent_1px)] bg-[size:16px_16px]">
+            <div className="flex min-h-[360px] min-w-[840px] items-center p-5">
+              <div className="flex w-full items-stretch">
+                <div className="flex w-[180px] shrink-0 items-center">
+                  <ServerCard nodeCount={nodes.length} engineCount={engineCount} />
+                </div>
 
-              <div className="relative w-11 shrink-0">
-                <div className="absolute inset-y-10 left-1/2 border-emerald-500/50 border-l border-dashed" />
-                <div className="absolute top-1/2 left-0 w-1/2 border-emerald-500/50 border-t border-dashed" />
-                <span className="absolute top-1/2 left-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-500" />
-              </div>
+                <div className="relative w-11 shrink-0">
+                  <div className="absolute inset-y-10 left-1/2 border-emerald-500/50 border-l border-dashed" />
+                  <div className="absolute top-1/2 left-0 w-1/2 border-emerald-500/50 border-t border-dashed" />
+                  <span className="absolute top-1/2 left-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-500" />
+                </div>
 
-              <div className="min-w-0 flex-1 space-y-4">
-                {nodes.length === 0 ? (
-                  <div className="flex min-h-[260px] items-center justify-center rounded-xl border border-dashed text-muted-foreground text-sm">
-                    {t("No scan nodes registered.")}
-                  </div>
-                ) : (
-                  nodes.map((node) => <NodeGroup key={node.id} node={node} />)
-                )}
+                <div className="min-w-0 flex-1 space-y-4">
+                  {nodes.length === 0 ? (
+                    <div className="flex min-h-[260px] items-center justify-center rounded-xl border border-dashed text-muted-foreground text-sm">
+                      {t("No scan nodes registered.")}
+                    </div>
+                  ) : (
+                    nodes.map((node) => <NodeGroup key={node.id} node={node} />)
+                  )}
+                  {!hasRemote && <RemoteNodeExample engines={engines ?? []} onDeploy={onDeploy} />}
+                </div>
               </div>
             </div>
           </div>
@@ -289,6 +300,82 @@ function NodeGroup({ node }: { node: ScanNode }) {
           <Badge variant="outline" className="font-mono text-[9px]">
             egress={caps.egress_mode}
           </Badge>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RemoteNodeExample({ engines, onDeploy }: { engines: string[]; onDeploy?: () => void }) {
+  const samples = (engines.length > 0 ? engines : ["subfinder", "httpx", "nuclei"]).slice(0, 3);
+
+  return (
+    <div className="relative rounded-xl border border-border/60 border-dashed bg-muted/[0.04] p-3 before:absolute before:top-1/2 before:-left-6 before:w-6 before:border-emerald-500/30 before:border-t before:border-dashed">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium text-xs">{t("Remote node")}</span>
+          <Badge variant="outline" className="border-dashed text-[9px] text-muted-foreground">
+            {t("Example")}
+          </Badge>
+        </div>
+        <span className="text-[9px] text-muted-foreground">{t("Pending enrollment")}</span>
+      </div>
+
+      <div className="mt-3 grid grid-cols-[190px_52px_1fr] items-center">
+        <div className="rounded-lg border border-border/60 border-dashed bg-background/45 p-2.5">
+          <div className="flex items-center gap-2">
+            <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+              <GlobeIcon className="size-3.5" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate font-medium text-xs">{t("Remote Agent")}</p>
+              <p className="truncate text-[9px] text-muted-foreground">edge-scan-02 · linux/amd64</p>
+            </div>
+          </div>
+          <p className="mt-2 truncate text-[9px] text-muted-foreground">{t("Pulls work through an outbound link")}</p>
+        </div>
+
+        <div className="relative h-12">
+          <div className="absolute top-[35%] left-0 w-full border-sky-500/40 border-t border-dashed" />
+          <ArrowRightIcon className="absolute top-[35%] right-0 size-3 -translate-y-1/2 text-sky-500/60" />
+          <div className="absolute top-[70%] left-0 w-full border-muted-foreground/30 border-t" />
+          <ArrowLeftIcon className="absolute top-[70%] left-0 size-3 -translate-y-1/2 text-muted-foreground/60" />
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5">
+          {samples.map((engine) => (
+            <div
+              key={engine}
+              className="flex min-w-0 items-center gap-2 rounded-md border border-border/60 border-dashed bg-background/45 px-2 py-1.5 opacity-80"
+            >
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                <ContainerIcon className="size-3.5" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate font-medium font-mono text-[10px]">{engine}</p>
+                <p className="truncate text-[8px] text-muted-foreground">{t("Example container")}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant="outline" className="border-dashed text-[9px] text-muted-foreground">
+            remote
+          </Badge>
+          <Badge variant="outline" className="border-dashed text-[9px] text-muted-foreground">
+            pull
+          </Badge>
+          <Badge variant="outline" className="border-dashed font-mono text-[9px] text-muted-foreground">
+            HTTPS 443
+          </Badge>
+        </div>
+        {onDeploy && (
+          <Button variant="outline" size="xs" className="h-6 text-[10px]" onClick={onDeploy}>
+            <PlusIcon className="size-3" /> {t("Deploy remote node")}
+          </Button>
         )}
       </div>
     </div>

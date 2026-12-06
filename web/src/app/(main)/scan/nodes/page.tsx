@@ -409,7 +409,16 @@ export default function ScanNodesPage() {
         }}
       />
 
-      <ScanArchitectureDialog open={architectureOpen} onOpenChange={setArchitectureOpen} nodes={nodes} />
+      <ScanArchitectureDialog
+        open={architectureOpen}
+        onOpenChange={setArchitectureOpen}
+        nodes={nodes}
+        engines={engines}
+        onDeploy={() => {
+          setArchitectureOpen(false);
+          setDeployOpen(true);
+        }}
+      />
 
       <NodeEventsDialog node={eventNode} onOpenChange={(open) => !open && setEventNode(null)} />
 
