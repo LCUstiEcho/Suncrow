@@ -12,9 +12,9 @@ export function LocaleSwitcher() {
 
   return (
     <Button
-      size="sm"
+      size="icon"
       variant="outline"
-      className="h-9 min-w-10 px-2.5 font-medium text-xs"
+      className="font-medium text-xs"
       onClick={() => setLocale(next)}
       aria-label={`${t("Language")}: ${nextLabel}`}
       title={nextLabel}
