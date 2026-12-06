@@ -36,14 +36,24 @@ value: brutalist
   --sidebar-ring: oklch(0.6489 0.237 26.9728);
   --background: oklch(1 0 0);
   --foreground: oklch(0 0 0);
-  --shadow-2xs: 4px 4px 0px 0px hsl(0 0% 0% / 0.5);
-  --shadow-xs: 4px 4px 0px 0px hsl(0 0% 0% / 0.5);
-  --shadow-sm: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 1px 2px -1px hsl(0 0% 0% / 1);
-  --shadow: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 1px 2px -1px hsl(0 0% 0% / 1);
-  --shadow-md: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 2px 4px -1px hsl(0 0% 0% / 1);
-  --shadow-lg: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 4px 6px -1px hsl(0 0% 0% / 1);
-  --shadow-xl: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 8px 10px -1px hsl(0 0% 0% / 1);
-  --shadow-2xl: 4px 4px 0px 0px hsl(0 0% 0% / 0.35);
+  --shadow-2xs: 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent);
+  --shadow-xs: 0 1px 3px color-mix(in srgb, var(--foreground) 6%, transparent);
+  --shadow-sm:
+    0 1px 3px color-mix(in srgb, var(--foreground) 6%, transparent),
+    0 1px 2px -1px color-mix(in srgb, var(--foreground) 5%, transparent);
+  --shadow:
+    0 1px 3px color-mix(in srgb, var(--foreground) 6%, transparent),
+    0 2px 4px -1px color-mix(in srgb, var(--foreground) 5%, transparent);
+  --shadow-md:
+    0 2px 5px color-mix(in srgb, var(--foreground) 7%, transparent),
+    0 4px 8px -2px color-mix(in srgb, var(--foreground) 6%, transparent);
+  --shadow-lg:
+    0 4px 10px color-mix(in srgb, var(--foreground) 8%, transparent),
+    0 8px 16px -4px color-mix(in srgb, var(--foreground) 7%, transparent);
+  --shadow-xl:
+    0 8px 18px color-mix(in srgb, var(--foreground) 9%, transparent),
+    0 14px 28px -6px color-mix(in srgb, var(--foreground) 8%, transparent);
+  --shadow-2xl: 0 16px 40px color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 
 .dark:root[data-theme-preset="brutalist"] {
@@ -78,12 +88,12 @@ value: brutalist
   --sidebar-accent-foreground: oklch(0 0 0);
   --sidebar-border: oklch(1 0 0);
   --sidebar-ring: oklch(0.7044 0.1872 23.1858);
-  --shadow-2xs: 4px 4px 0px 0px hsl(0 0% 0% / 0.5);
-  --shadow-xs: 4px 4px 0px 0px hsl(0 0% 0% / 0.5);
-  --shadow-sm: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 1px 2px -1px hsl(0 0% 0% / 1);
-  --shadow: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 1px 2px -1px hsl(0 0% 0% / 1);
-  --shadow-md: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 2px 4px -1px hsl(0 0% 0% / 1);
-  --shadow-lg: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 4px 6px -1px hsl(0 0% 0% / 1);
-  --shadow-xl: 4px 4px 0px 0px hsl(0 0% 0% / 1), 4px 8px 10px -1px hsl(0 0% 0% / 1);
-  --shadow-2xl: 4px 4px 0px 0px hsl(0 0% 0% / 0.35);
+  --shadow-2xs: 0 1px 2px rgb(0 0 0 / 28%);
+  --shadow-xs: 0 1px 3px rgb(0 0 0 / 32%);
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 36%), 0 1px 2px -1px rgb(0 0 0 / 30%);
+  --shadow: 0 1px 3px rgb(0 0 0 / 36%), 0 2px 4px -1px rgb(0 0 0 / 30%);
+  --shadow-md: 0 2px 5px rgb(0 0 0 / 38%), 0 4px 8px -2px rgb(0 0 0 / 32%);
+  --shadow-lg: 0 4px 10px rgb(0 0 0 / 40%), 0 8px 16px -4px rgb(0 0 0 / 34%);
+  --shadow-xl: 0 8px 18px rgb(0 0 0 / 44%), 0 14px 28px -6px rgb(0 0 0 / 38%);
+  --shadow-2xl: 0 16px 40px rgb(0 0 0 / 52%);
 }

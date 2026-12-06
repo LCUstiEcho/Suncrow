@@ -16,13 +16,13 @@
   --login-card-shadow: 0 28px 90px -36px rgb(0 0 0 / 0.78);
 }
 
-/* Suncrow Signal keeps the hard-offset geometry of the preset. */
+/* Suncrow Signal uses a warm primary-tinted glow like the other presets. */
 :root[data-theme-preset="brutalist"] {
-  --login-card-shadow: 8px 8px 0 0 var(--foreground);
+  --login-card-shadow: 0 24px 70px -30px color-mix(in srgb, var(--primary) 38%, transparent);
 }
 
 .dark:root[data-theme-preset="brutalist"] {
-  --login-card-shadow: 7px 7px 0 0 color-mix(in srgb, var(--primary) 62%, transparent);
+  --login-card-shadow: 0 28px 80px -32px color-mix(in srgb, var(--primary) 42%, transparent);
 }
 
 :root[data-theme-preset="brutalist"] [data-slot="login-brand-glow"] {
