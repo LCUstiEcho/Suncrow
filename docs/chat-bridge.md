@@ -5,8 +5,8 @@ first transport. This page covers connecting a bot, who may use it, the task com
 main-agent conversation and remote approvals
 (imported issue #5).
 
-Outbound notifications (pushing findings to a chat) are a separate feature under
-**System → Notifications** and keep working without the bot.
+Outbound notifications (pushing findings to a chat) live in the same **Message center**
+(`/system/notify`), on the **Push channels** tab; they keep working without the bot.
 
 ---
 
@@ -15,7 +15,7 @@ Outbound notifications (pushing findings to a chat) are a separate feature under
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token. Give Suncrow a bot of
    its own: Telegram allows one consumer per token, so a token already used by another poller or by
    a webhook fails with a conflict error.
-2. Open **System → Chat bot**, paste the token, switch the bot on and save. **Test connection** asks
+2. Open **System → Message center → Chat bot**, paste the token, switch the bot on and save. **Test connection** asks
    Telegram which bot the token belongs to; it sends no message. The status card shows **Online**
    and the bot's username once it is polling.
 3. With the allowlist still empty the bot serves no chat. From each chat you want to use (a private
@@ -51,7 +51,8 @@ web message, and when the turn ends the chat is told that it answered, with a li
 answering, a new message is refused; send it again after the answer arrives. Pausing the task stops
 the turn in progress, and the chat is told so.
 
-Replies link back to Suncrow when **Link-back URL** is set under **System → Notifications**.
+Replies link back to Suncrow when **Link-back URL** is set under **System → Message center →
+Global settings**.
 
 ## Approvals
 

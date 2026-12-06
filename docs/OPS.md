@@ -44,7 +44,7 @@ boundary and trusted proxies. No password or token value is ever logged there.
 | Live model judge test | `SUNCROW_REVIEW_LIVE_CONFIG` (opt-in integration test only) | `server/intercept_live_test.go` |
 
 Agent profiles, providers, notifications and other runtime settings live in the database
-and are edited in **System → LLM / Settings / Notify**, not in `config.json`.
+and are edited in **System → Model / Settings / Message center**, not in `config.json`.
 
 ## 3. Backup and restore
 

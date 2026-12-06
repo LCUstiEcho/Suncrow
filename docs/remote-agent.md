@@ -1318,28 +1318,41 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 
 ### 21.1 信息架构
 
-现有 `资产与风险 → 企业`（`/function/companies`）是唯一组织入口，不再新增
+现有 `资产 → 企业`（`/function/companies`）是唯一组织入口，不再新增
 “子公司”或“独立网段管理”菜单。`内网代理` 是跨公司运维入口，不替代企业页。
 
 ```text
 功能
-├── 任务
-├── 流量
-├── 浏览器
+├── 总览 /overview
+├── 对话 /chat
+├── 任务 /function/tasks
+├── 发现 /function/findings
 └── ...（现有功能）
 
-资产与风险
-├── 资产
-├── 企业                      ← 唯一组织入口
-│   ├── 列表（卡片带代理覆盖徽标）
-│   └── 详情 /function/companies/[id]
-│       ├── 概览
-│       ├── 资产
-│       ├── 授权范围
-│       ├── 代理节点
-│       ├── 网络覆盖
-│       └── 任务
-└── 发现
+资产
+├── 资产 /function/assets
+└── 企业 /function/companies      ← 唯一组织入口
+    ├── 列表（卡片带代理覆盖徽标）
+    └── 详情 /function/companies/[id]
+        ├── 概览
+        ├── 资产
+        ├── 授权范围
+        ├── 代理节点
+        ├── 网络覆盖
+        └── 任务
+
+扫描
+├── 作业 /scan/jobs
+├── 计划 /scan/schedules
+├── 节点 /scan/nodes
+└── 工作流 /scan/workflows
+
+运行时
+├── 工作空间 /function/workspace
+├── 浏览器 /function/browser
+├── 流量 /function/traffic
+├── 工具执行 /function/commands
+└── LLM 录制 /function/llm-records
 
 内网代理
 ├── 代理节点 /proxy/nodes（跨公司运维）
@@ -3953,7 +3966,7 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 /proxy/coverage                           跨公司网络覆盖矩阵
 ```
 
-新增一级分组“内网代理”，放在“资产与风险”之后、“系统”之前：
+新增一级分组“内网代理”，放在“运行时”之后、“系统”之前：
 
 | 菜单 | 路由 | 图标 | 作用 |
 | --- | --- | --- | --- |
@@ -4060,7 +4073,7 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 }
 ```
 
-放在 `Assets & Risk` 之后、`System` 之前；`System` 分组顺延 id，不改变现有菜单顺序。
+放在 `Runtime` 之后、`System` 之前。
 
 组件拆分：
 

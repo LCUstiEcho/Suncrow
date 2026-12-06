@@ -84,6 +84,22 @@ circling one solar core.
 - Native scan jobs, cron schedules, isolated scan-engine images and local/remote scan nodes, plus
   scan-result ingestion for external scanners.
 
+## Web UI
+
+The sidebar is ordered from work → objects → automation → tools → infrastructure → settings:
+
+- **Functions**: Overview, Chat, Tasks, Findings
+- **Assets**: Assets, Companies
+- **Scan**: Jobs, Schedules, Nodes, Workflows
+- **Runtime**: Workspace, Browser, Traffic, Tool Execution, LLM Recording
+- **Internal proxy**: Proxy nodes, Network coverage
+- **System**: Model, Agent, MCP, Skill, Tools, Interception, Message center, Approval Records,
+  System logs, System settings
+
+The overview page lives at `/overview`; the old `/dashboard` path redirects there. Outbound
+notifications and the inbound chat bot now share **Message center** (`/system/notify`), split into
+channels, chat bot, delivery records and global settings tabs.
+
 ## Architecture
 
 | Component | Responsibility |
@@ -215,7 +231,7 @@ HTTP. Leave it unset when the server does not use a transparent fake-IP proxy.
 
 ### LLM providers
 
-Configure model profiles in **System → LLM**. Select a provider, paste its key and use
+Configure model profiles in **System → Model**. Select a provider, paste its key and use
 **Test agent & add**; the probe proves a tool call, its result and model continuation, then records
 both Chat and Tools status. Fixed hosted presets keep the rest of the form out of the way unless
 you open advanced settings. Configured cards show the last Chat and Agent-tool tests, remaining

@@ -1,6 +1,6 @@
 # LLM providers, connection checks and quota
 
-Suncrow manages model profiles in **System → LLM**. A profile stores the wire format, endpoint,
+Suncrow manages model profiles in **System → Model**. A profile stores the wire format, endpoint,
 model, credentials, proxy, request limits and failover policy used by Agents and tasks. API keys are
 encrypted on the server and are never returned to the browser.
 
@@ -10,7 +10,7 @@ hosted providers can be configured without opening the full advanced form.
 
 ## Quick setup
 
-1. Open **System → LLM** and choose **Create**.
+1. Open **System → Model** and choose **Create**.
 2. Pick a provider. Fixed hosted endpoints with a recommended model open a one-screen setup: paste
    the API key and choose **Test agent & add**.
 3. The test uses the same endpoint validation, proxy and streaming settings as a real Agent call. It
