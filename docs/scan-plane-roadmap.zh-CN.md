@@ -1994,7 +1994,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 | 分组 | item id | 菜单 i18n key | 中文标题 | URL | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| `Functions` | `dashboard` | `Dashboard` | 控制台 | `/dashboard` | 现有 |
+| `Functions` | `dashboard` | `Dashboard` | 总览 | `/dashboard` | 现有 |
 | `Functions` | `chat` | `Chat` | 对话 | `/chat` | 现有 |
 | `Functions` | `tasks` | `Tasks` | 任务 | `/function/tasks` | 现有 |
 | `Functions` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
@@ -2028,7 +2028,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 ```text
 功能 (Functions)
-  ├─ 控制台                 [Dashboard]              /dashboard
+  ├─ 总览                   [Dashboard]              /dashboard
   ├─ 对话                   [Chat]                   /chat
   ├─ 任务                   [Tasks]                  /function/tasks
   └─ 发现                   [Findings]               /function/findings
@@ -2069,7 +2069,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 几个最容易写错的点：
 
-- `Dashboard` 的中文是“控制台”，不是“总览”；
+- `Dashboard` 的中文是“总览”，不是“控制台”；
 - `Tasks` 的中文是“任务”，不是“AI 任务”；
 - `Findings` 的中文是“发现”，不是“漏洞”；
 - `Traffic` 的中文是“流量”，不是“流量证据”；
@@ -2099,18 +2099,18 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 原因：
 
-- 平台已经有一个跨对象的 `Dashboard`（控制台）；
+- 平台已经有一个跨对象的 `Dashboard`（总览）；
 - 扫描作业列表本身已经能展示运行中、排队、失败和最近完成；
-- 再做一个“扫描总览”会和 `Dashboard`（控制台）、作业列表三处重复；
+- 再做一个“扫描总览”会和 `Dashboard`（总览）、作业列表三处重复；
 - 以后每个对象都做总览页，侧边栏会退化成功能堆砌。
 
-扫描作业和待执行计划的全局态势放在 `Dashboard`（控制台）的一个卡片里，点击卡片进入 `/scan/jobs` 或 `/scan/schedules`。控制台只显示摘要，不在控制台里展开工作项。
+扫描作业和待执行计划的全局态势放在 `Dashboard`（总览）的一个卡片里，点击卡片进入 `/scan/jobs` 或 `/scan/schedules`。总览只显示摘要，不在总览里展开工作项。
 
 ### 9.3 页面职责边界
 
 | 页面 | 应该展示 | 不应该展示 |
 | --- | --- | --- |
-| `Dashboard`（控制台） | 任务、扫描作业、节点健康、最近发现的跨对象摘要 | 扫描工作项明细、原始扫描输出 |
+| `Dashboard`（总览） | 任务、扫描作业、节点健康、最近发现的跨对象摘要 | 扫描工作项明细、原始扫描输出 |
 | `Tasks`（任务） | Planner/Worker 对话、意图、事实、任务范围 | 扫描引擎容器日志、节点租约 |
 | `Scan jobs`（扫描作业） | ScanJob、阶段、工作项、重试、artifact | 对话和完整发现报告 |
 | `Scan schedules`（扫描计划） | cron、时区、下次运行、暂停/恢复、执行历史 | 单次作业的工作项明细 |
