@@ -63,7 +63,8 @@ COPY --from=tools /usr/local/bin/subfinder /usr/local/bin/httpx /usr/local/bin/n
      /usr/local/bin/katana /usr/local/bin/nuclei /usr/local/bin/
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 COPY --from=nodebuild /out/suncrow-scan-node /usr/local/bin/suncrow-scan-node
-ENV NUCLEI_TEMPLATES=/opt/nuclei-templates
+ENV NUCLEI_TEMPLATES=/opt/nuclei-templates \
+    HOME=/tmp
 WORKDIR /work
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/suncrow-scan-node"]
