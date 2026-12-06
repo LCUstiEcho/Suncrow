@@ -65,6 +65,13 @@ func TestRotateSecretKeyAtomicallyReencryptsAndInvalidatesSessions(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.DeleteProxyPoolEntry(poolEntry.ID) })
+	if _, err := d.AssetSources().SaveConfig(AssetSourceFOFAKey, AssetSourceConfigInput{
+		Enabled: true, BaseURL: "https://fofa.info", Email: "rotate-fofa@example.test",
+		APIKey: "rotate-fofa-key", UpdatedBy: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM asset_source_configs WHERE source='fofa'`) })
 
 	rotated, newVer, err := d.RotateSecretKey(context.Background(), keyA, keyB, true)
 	if err != nil {
@@ -104,6 +111,13 @@ func TestRotateSecretKeyAtomicallyReencryptsAndInvalidatesSessions(t *testing.T)
 	}
 	if _, err := d.CreateProxyPoolEntry("rotate-pool-dup", poolEntry.Address, true); !errors.Is(err, ErrProxyPoolDuplicate) {
 		t.Fatalf("duplicate pool address after rotation: %v", err)
+	}
+	fofaCfg, err := d.AssetSources().GetConfig(AssetSourceFOFAKey)
+	if err != nil || !fofaCfg.Configured || fofaCfg.Email != "rotate-fofa@example.test" {
+		t.Fatalf("FOFA config after rotation = %+v err=%v", fofaCfg, err)
+	}
+	if _, key, _, err := d.AssetSources().Credentials(AssetSourceFOFAKey); err != nil || key != "rotate-fofa-key" {
+		t.Fatalf("FOFA credentials after rotation err=%v key=%q", err, key)
 	}
 }
 

@@ -68,6 +68,17 @@ func (s *ScanStore) CreateScanJob(req CreateScanJobReq) (*scan.Job, error) {
 	if err != nil {
 		return nil, err
 	}
+	if req.TargetSource == scan.TargetSourceFOFA {
+		var ref struct {
+			RunID int64 `json:"run_id"`
+		}
+		if err := json.Unmarshal(rawJSONOrObject(req.TargetSourceRef), &ref); err != nil {
+			return nil, fmt.Errorf("invalid FOFA target_source_ref: %w", err)
+		}
+		if err := s.db.AssetSources().ValidateFOFAScanScope(ref.RunID, req.CompanyID, scope); err != nil {
+			return nil, err
+		}
+	}
 	if req.CompanyID > 0 {
 		var exists bool
 		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM companies WHERE id=$1)`, req.CompanyID).Scan(&exists); err != nil {
