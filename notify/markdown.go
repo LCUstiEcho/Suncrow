@@ -94,6 +94,9 @@ func markdownTitle(m Message) string {
 		return "Vulnerability notification"
 	}
 	it := m.Items[0]
+	if it.IsAlert() {
+		return it.Title()
+	}
 	return fmt.Sprintf("[%s] %s", SeverityLabel(it.Severity), OneLine(it.Title(), 0))
 }
 
@@ -192,6 +195,17 @@ func markdownBatchIntro(m Message, items []Item, total int) string {
 // admin-configured public_base_url, is not untrusted content, and must be a
 // clickable link, so it is emitted as-is.
 func writeItem(b *strings.Builder, it Item, prefix string, single bool, lim Limits) {
+	if it.IsAlert() {
+		fmt.Fprintf(b, "%s**%s**", prefix, markdownText(it.Title(), 0))
+		if it.Summary != "" {
+			fmt.Fprintf(b, "\n%s", markdownText(it.Summary, lim.SummaryRunes))
+		}
+		if it.DetailURL != "" {
+			fmt.Fprintf(b, "\n[View details](%s)", it.DetailURL)
+		}
+		b.WriteString("\n")
+		return
+	}
 	line := fmt.Sprintf("%s**%s · %s**", prefix, SeverityLabel(it.Severity), markdownText(it.Title(), 0))
 	if !single {
 		// Digest mode: single-line presentation, with assets and summary

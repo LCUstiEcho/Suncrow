@@ -30,6 +30,9 @@ type Filter struct {
 	// OnStatusChange decides whether the channel receives vulnerability
 	// status-change events (only meaningful in realtime mode).
 	OnStatusChange bool `json:"on_status_change"`
+	// OnQuotaAlert opts this channel into LLM quota/balance alerts. It is off by
+	// default, like status-change pushes, so existing finding channels stay quiet.
+	OnQuotaAlert bool `json:"on_quota_alert"`
 }
 
 // ParseFilter parses a channel's filter configuration.
@@ -89,6 +92,9 @@ func (f Filter) Validate() error {
 // anomaly is treated as "match". Order of checks: event kind → severity
 // threshold → task/asset scope → vulnerability class keywords.
 func Match(f Filter, s Snapshot) bool {
+	if s.Kind == EventLLMQuotaAlert {
+		return f.OnQuotaAlert
+	}
 	// Status-change events are only received by channels that explicitly opted
 	// in. Default is off, because the vast majority of users expect "push" to
 	// mean "a new vulnerability was found", not a running log of every status

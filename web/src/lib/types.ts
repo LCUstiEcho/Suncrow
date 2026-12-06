@@ -40,6 +40,8 @@ export interface Task {
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
   coverage_enabled?: boolean; // asset coverage feature switch (fixed at creation, on by default); false = do not compute/show coverage
+  budget_tokens?: number; // per-task override: 0=inherit, -1=unlimited, >0=cap
+  budget_turns?: number;
   planning?: TaskPlanning; // planner recovery state; task detail only, absent without a planner_progress row
   target_gate?: boolean; // target approval gate (opt-in; defaults on for scoped tasks); off = no network-target approval and no target rule enforcement
 }
@@ -849,23 +851,55 @@ export interface ProfileUsage {
   output_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
-  // EUR cost from the profile's stored prices; absent when the profile has no price set.
-  cost_eur?: number | null;
+  // Cost from the profile's stored prices, in the configured accounting currency;
+  // absent when the profile has no price set.
+  cost?: number | null;
 }
 
 // One (profile, UTC day) token bucket for the dashboard's daily chart (new source).
 export interface ProfileDayUsage {
   profile_name: string;
   date: string; // YYYY-MM-DD
+  calls: number;
+  tasks: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost?: number | null;
 }
 
 // Response of GET /api/tokens/usage — the dashboard's "new" (llm_usage) token view.
 export interface UsageStats {
+  days?: number;
+  price_currency?: "CNY" | "USD" | "EUR" | string;
   by_profile: ProfileUsage[];
   daily: ProfileDayUsage[];
+}
+
+// GET /api/tasks/{id}/budget — live task-level LLM run budget.
+export interface TaskBudgetSpend {
+  tokens: number;
+  turns: number;
+}
+
+export interface TaskBudgetStatus {
+  configured: boolean;
+  state: "unlimited" | "healthy" | "at_margin" | "exhausted";
+  task: {
+    configured: boolean;
+    tokens: number | null;
+    turns: number | null;
+    remaining?: { tokens: number | null; turns: number | null } | null;
+  };
+  spent: TaskBudgetSpend;
+  worker_estimate: TaskBudgetSpend;
+  planner_estimate: TaskBudgetSpend;
+  wrapup: boolean;
+  override_tokens: number;
+  override_turns: number;
+  default_tokens: number;
+  default_turns: number;
 }
 
 // Per-model token usage for one task (GET /api/llm/records/by-model), from the
@@ -1065,6 +1099,13 @@ export interface Settings {
   llm_pool_enabled?: boolean; // false by default
   // Whether agents/tasks bound to a specific profile also fall back to the pool chain on failure. Default false = binding is exclusive.
   llm_pool_bind_fallback?: boolean;
+  // Accounting currency for the four per-profile price fields; no FX conversion is performed.
+  llm_price_currency?: "CNY" | "USD" | "EUR";
+  // Global default per-task run budget; task override 0 inherits these, -1 means unlimited.
+  task_budget_tokens?: number;
+  task_budget_turns?: number;
+  // Background quota/balance check. Channels still need their own on_quota_alert filter enabled.
+  llm_quota_alerts_enabled?: boolean;
   // Operation constraint injection scope (both on by default): splice the task's allow/deny constraints into the matching agent's system prompt.
   constraints_inject_planner?: boolean;
   constraints_inject_worker?: boolean;
@@ -1109,6 +1150,7 @@ export interface NotificationFilter {
   vulnclass_include?: string[]; // empty = accept all; non-empty requires the vulnerability type to match any keyword (case-insensitive substring)
   vulnclass_exclude?: string[]; // matching any keyword excludes (exclusion wins over inclusion)
   on_status_change?: boolean; // whether to also receive vulnerability status change events
+  on_quota_alert?: boolean; // whether to also receive LLM quota / balance alerts (realtime channels only)
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and

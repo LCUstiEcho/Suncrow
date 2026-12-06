@@ -29,6 +29,8 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		Pinned        *bool   `json:"pinned"`
 		PlanQuietMode *bool   `json:"plan_quiet_mode"`
 		TargetGate    *bool   `json:"target_gate"`
+		BudgetTokens  *int64  `json:"budget_tokens"`
+		BudgetTurns   *int64  `json:"budget_turns"`
 	}
 	if err := decode(w, r, &request); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -39,8 +41,9 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if request.Name == nil && request.Pinned == nil && request.PlanQuietMode == nil && request.TargetGate == nil {
-		writeErr(w, http.StatusBadRequest, "at least one of name, pinned, plan_quiet_mode or target_gate must be provided")
+	if request.Name == nil && request.Pinned == nil && request.PlanQuietMode == nil && request.TargetGate == nil &&
+		request.BudgetTokens == nil && request.BudgetTurns == nil {
+		writeErr(w, http.StatusBadRequest, "at least one of name, pinned, plan_quiet_mode, target_gate, budget_tokens or budget_turns must be provided")
 		return
 	}
 	if request.Name != nil {
@@ -55,7 +58,17 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		}
 		request.Name = &name
 	}
-	patch := db.TaskPatch{Name: request.Name, Pinned: request.Pinned, PlanQuietMode: request.PlanQuietMode, TargetGate: request.TargetGate}
+	for _, budget := range []struct {
+		name  string
+		value *int64
+	}{{"budget_tokens", request.BudgetTokens}, {"budget_turns", request.BudgetTurns}} {
+		if budget.value != nil && *budget.value < -1 {
+			writeErr(w, http.StatusBadRequest, budget.name+" must be -1 (unlimited), 0 (inherit) or a positive cap")
+			return
+		}
+	}
+	patch := db.TaskPatch{Name: request.Name, Pinned: request.Pinned, PlanQuietMode: request.PlanQuietMode,
+		TargetGate: request.TargetGate, BudgetTokens: request.BudgetTokens, BudgetTurns: request.BudgetTurns}
 	if patch.TargetGate != nil {
 		patch.ChangedBy = s.approver(r)
 		patch.ClientIP = clientIP(r, s.trustedProxies)
@@ -68,6 +81,9 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 	if task == nil {
 		writeErr(w, http.StatusNotFound, "task not found")
 		return
+	}
+	if request.BudgetTokens != nil || request.BudgetTurns != nil {
+		s.engine.RefreshTaskBudget(taskID)
 	}
 	writeJSON(w, http.StatusOK, taskDTO(task, s.resolvedTaskStatus(task)))
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"log"
+	"strconv"
 
 	"github.com/LCUstiEcho/suncrow/agent"
 	"github.com/LCUstiEcho/suncrow/llmrec"
@@ -15,15 +16,79 @@ import (
 // nil when no budget is configured (passthrough).
 func (e *Engine) budgetFor(taskID string) *agent.BudgetLedger {
 	if v, ok := e.budgets.Load(taskID); ok {
-		return v.(*agent.BudgetLedger)
+		ledger, _ := v.(*agent.BudgetLedger)
+		return ledger
 	}
-	created := agent.NewBudgetLedger(agent.BudgetsFromEnv())
+	taskBudget, intentBudget := e.budgetCaps(taskID)
+	created := agent.NewBudgetLedger(taskBudget, intentBudget)
+	if created == nil {
+		return nil
+	}
 	e.seedBudget(taskID, created)
 	v, loaded := e.budgets.LoadOrStore(taskID, created)
 	if loaded {
-		return v.(*agent.BudgetLedger)
+		ledger, _ := v.(*agent.BudgetLedger)
+		return ledger
 	}
 	return created
+}
+
+// budgetCaps resolves a task's effective caps: per-task override over the
+// global default, with the env-only intent budget as the inner worker cap.
+func (e *Engine) budgetCaps(taskID string) (task, intent agent.Budget) {
+	task, intent = agent.BudgetsFromEnv()
+	if e == nil || e.m == nil || e.m.pg == nil {
+		return task, intent
+	}
+	id, err := strconv.ParseInt(taskID, 10, 64)
+	if err != nil || id <= 0 {
+		return task, intent
+	}
+	cfg, err := e.m.pg.TaskBudgetConfigFor(id)
+	if err != nil {
+		return task, intent
+	}
+	tokens, turns := cfg.EffectiveTaskBudget()
+	// An empty DB configuration keeps the env budget, so existing env-based
+	// deployments and tests behave exactly as before the settings existed.
+	if tokens == 0 && turns == 0 && cfg.OverrideTokens != -1 && cfg.OverrideTurns != -1 {
+		return task, intent
+	}
+	return agent.NewBudget(tokens, turns), intent
+}
+
+// RefreshTaskBudget applies a budget edit to the live ledger, if one exists.
+// A task with no ledger will pick up the new caps on its next budget check.
+func (e *Engine) RefreshTaskBudget(taskID string) {
+	if e == nil {
+		return
+	}
+	task, intent := e.budgetCaps(taskID)
+	if v, ok := e.budgets.Load(taskID); ok {
+		if ledger, _ := v.(*agent.BudgetLedger); ledger != nil {
+			ledger.SetCaps(task, intent)
+		}
+	}
+}
+
+// RefreshAllTaskBudgets applies a changed global default to every live ledger.
+// Tasks that already ended keep their ledger until it is removed by the engine;
+// applying the new caps there is harmless and keeps their budget card accurate.
+func (e *Engine) RefreshAllTaskBudgets() {
+	if e == nil {
+		return
+	}
+	e.budgets.Range(func(key, value any) bool {
+		taskID, ok := key.(string)
+		if !ok {
+			return true
+		}
+		task, intent := e.budgetCaps(taskID)
+		if ledger, _ := value.(*agent.BudgetLedger); ledger != nil {
+			ledger.SetCaps(task, intent)
+		}
+		return true
+	})
 }
 
 // seedBudget rebuilds spent tokens and turns from llm_usage for every new

@@ -49,7 +49,9 @@ const webhookDefaultTemplate = `{
 {{- range $i, $it := .Items}}
 {{- if $i}},{{end}}
     {
+      "kind": {{json $it.Kind}},
       "finding_id": {{$it.FindingID}},
+      "title": {{json $it.Title}},
       "name": {{json $it.Name}},
       "vulnclass": {{json $it.VulnClass}},
       "severity": {{json $it.Severity}},
@@ -75,6 +77,8 @@ type webhookTemplateData struct {
 
 type webhookItem struct {
 	FindingID     int64
+	Kind          string
+	Title         string
 	Name          string
 	VulnClass     string
 	Severity      string
@@ -224,6 +228,8 @@ func newWebhookTemplateData(m Message) webhookTemplateData {
 	for _, it := range m.Items {
 		wi := webhookItem{
 			FindingID:     it.FindingID,
+			Kind:          it.Kind,
+			Title:         it.Title(),
 			Name:          it.Name,
 			VulnClass:     it.VulnClass,
 			Severity:      it.Severity,

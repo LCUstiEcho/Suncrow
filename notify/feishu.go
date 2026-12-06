@@ -146,7 +146,9 @@ func feishuCard(m Message) (map[string]any, int) {
 		"header": map[string]any{"title": map[string]any{"tag": "plain_text", "content": markdownTitle(m)}},
 	}
 	if len(m.Items) > 0 {
-		card["header"].(map[string]any)["template"] = feishuSeverityTemplate(m.Items[0].Severity)
+		if !m.Items[0].IsAlert() {
+			card["header"].(map[string]any)["template"] = feishuSeverityTemplate(m.Items[0].Severity)
+		}
 	}
 	elements := []any{}
 	kept := 0
@@ -228,6 +230,13 @@ func feishuButton(label, url string) map[string]any {
 // (single-lining + escaping) — otherwise a single vulnerability title could turn
 // into a clickable external link inside Feishu.
 func feishuItemLines(it Item, lim Limits) string {
+	if it.IsAlert() {
+		out := fmt.Sprintf("**%s**", markdownText(it.Title(), 0))
+		if it.Summary != "" {
+			out += fmt.Sprintf("\n%s", markdownText(it.Summary, lim.SummaryRunes))
+		}
+		return out
+	}
 	out := fmt.Sprintf("**%s · %s**", SeverityLabel(it.Severity), markdownText(it.Title(), 0))
 	if it.IsStatusChange() {
 		out += fmt.Sprintf("\n**Status change**: %s → %s",

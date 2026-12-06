@@ -46,6 +46,10 @@ type Task struct {
 	TimeoutSeconds int        `json:"timeout_seconds"`        // 0=no time limit
 	FirstRunAt     *time.Time `json:"first_run_at,omitempty"` // when it first actually started running (not created_at); nil=not yet run
 	DeadlineAt     *time.Time `json:"deadline_at,omitempty"`  // = first_run_at + timeout_seconds, shifted forward by paused intervals on resume; nil=unlimited or not yet run
+	// Per-task LLM run budget overrides. 0 = inherit the global default,
+	// -1 = explicitly unlimited, >0 = cap in tokens or metered turns.
+	BudgetTokens int64 `json:"budget_tokens"`
+	BudgetTurns  int64 `json:"budget_turns"`
 	// planner heartbeat trigger interval (seconds): when this much time has passed since the
 	// last plan round ended / the task started, with no trigger in between → trigger a round.
 	// Floor = default = 300 (5min); anything lower is raised to 300 (normalized in CreateTask). See docs/planner-trigger-impl-plan.md
@@ -491,11 +495,11 @@ func insertTaskLLMProfiles(tx *sql.Tx, taskID int64, profileIDs []int64) error {
 
 const taskCols = `id, COALESCE(name,''), category_id,
 COALESCE((SELECT category.name FROM task_categories category WHERE category.id=tasks.category_id),''),
-description, goal, exploration_id, status, paused, queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(plan_quiet_mode,true), COALESCE(coverage_enabled,true), COALESCE(llm_rotate,false), first_run_at, deadline_at, target_gate`
+description, goal, exploration_id, status, paused, queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(plan_quiet_mode,true), COALESCE(coverage_enabled,true), COALESCE(llm_rotate,false), first_run_at, deadline_at, target_gate, COALESCE(budget_tokens,0), COALESCE(budget_turns,0)`
 
 func scanTask(sc interface{ Scan(...any) error }) (*Task, error) {
 	var t Task
-	if err := sc.Scan(&t.ID, &t.Name, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.PlanQuietMode, &t.CoverageEnabled, &t.LLMRotate, &t.FirstRunAt, &t.DeadlineAt, &t.TargetGate); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.PlanQuietMode, &t.CoverageEnabled, &t.LLMRotate, &t.FirstRunAt, &t.DeadlineAt, &t.TargetGate, &t.BudgetTokens, &t.BudgetTurns); err != nil {
 		return nil, err
 	}
 	t.Pinned = t.PinnedAt != nil
@@ -543,8 +547,12 @@ type TaskPatch struct {
 	PlanQuietMode *bool
 	// TargetGate flips the per-task target-gate opt-in; nil = leave unchanged.
 	TargetGate *bool
-	ChangedBy  string
-	ClientIP   string
+	// Per-task budget overrides; nil = leave unchanged. 0 = inherit the global
+	// default, -1 = unlimited, >0 = cap.
+	BudgetTokens *int64
+	BudgetTurns  *int64
+	ChangedBy    string
+	ClientIP     string
 }
 
 // UpdateTask applies a metadata patch and records target gate changes in task activity.
@@ -605,9 +613,13 @@ func updateTask(q queryRower, id int64, patch TaskPatch) (*Task, error) {
 	END,
 	plan_quiet_mode = CASE WHEN $5::boolean THEN $6 ELSE plan_quiet_mode END,
 	target_gate = CASE WHEN $7::boolean THEN $8 ELSE target_gate END,
-	target_gate_opt_out = CASE WHEN $7::boolean THEN (NOT $8) ELSE target_gate_opt_out END
+	target_gate_opt_out = CASE WHEN $7::boolean THEN (NOT $8) ELSE target_gate_opt_out END,
+	budget_tokens = CASE WHEN $9::boolean THEN $10 ELSE budget_tokens END,
+	budget_turns = CASE WHEN $11::boolean THEN $12 ELSE budget_turns END
 WHERE id=$1 AND deleted_at IS NULL
-RETURNING `+taskCols, id, patch.Name != nil, patch.Name, patch.Pinned, patch.PlanQuietMode != nil, patch.PlanQuietMode, patch.TargetGate != nil, patch.TargetGate))
+RETURNING `+taskCols, id, patch.Name != nil, patch.Name, patch.Pinned, patch.PlanQuietMode != nil, patch.PlanQuietMode,
+		patch.TargetGate != nil, patch.TargetGate, patch.BudgetTokens != nil, patch.BudgetTokens,
+		patch.BudgetTurns != nil, patch.BudgetTurns))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

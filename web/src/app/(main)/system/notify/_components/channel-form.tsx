@@ -151,6 +151,7 @@ export function FilterSummary({ filter }: { filter: NotificationFilter }) {
   if (filter.task_ids?.length) parts.push(t("{count} tasks", { count: filter.task_ids.length }));
   if (filter.asset_ids?.length) parts.push(t("{count} assets", { count: filter.asset_ids.length }));
   if (filter.on_status_change) parts.push(t("includes status changes"));
+  if (filter.on_quota_alert) parts.push(t("includes LLM quota alerts"));
   if (parts.length === 0) {
     return <p className="text-muted-foreground text-sm">{t("All vulnerabilities")}</p>;
   }

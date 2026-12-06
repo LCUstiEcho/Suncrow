@@ -152,6 +152,15 @@ func slackText(m Message) (string, int) {
 		return b.String(), 0
 	}
 	it := m.Items[0]
+	if it.IsAlert() {
+		if it.Summary != "" {
+			b.WriteString("\n" + slackEscape(OneLine(it.Summary, lim.SummaryRunes)))
+		}
+		if it.DetailURL != "" {
+			b.WriteString("\n\n" + slackLink(it.DetailURL, "View details"))
+		}
+		return b.String(), 1
+	}
 	if it.IsStatusChange() {
 		b.WriteString("\n*Status change*: " + slackEscape(StatusLabel(it.FromStatus)) + " → " + slackEscape(StatusLabel(it.ToStatus)))
 	}

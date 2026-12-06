@@ -102,6 +102,7 @@ import type {
   TaskArchivePage,
   TaskAssetMutation,
   TaskAssetScopeMutation,
+  TaskBudgetStatus,
   TaskCategory,
   TaskConstraint,
   TaskCredential,
@@ -354,6 +355,9 @@ export const api = {
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   setTaskTargetGate: (id: string, targetGate: boolean) => patch<Task>(`/tasks/${id}`, { target_gate: targetGate }),
+  taskBudget: (id: string) => get<TaskBudgetStatus>(`/tasks/${id}/budget`),
+  setTaskBudget: (id: string, patchBody: { budget_tokens?: number; budget_turns?: number }) =>
+    patch<Task>(`/tasks/${id}`, patchBody),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
   pinTask: (id: string, pinned: boolean) => patch<Task>(`/tasks/${id}`, { pinned }),
   createTaskCategory: (name: string) => post<TaskCategory>("/task-categories", { name }),

@@ -64,12 +64,12 @@ func TestCostSeparatesFreshReadAndWriteBuckets(t *testing.T) {
 				{ProfileName: unpriced, InputTokens: tc.in, CacheReadTokens: tc.read, CacheWriteTokens: tc.write, OutputTokens: 100_000},
 				{ProfileName: "t-cost-unknown-profile", InputTokens: tc.in, OutputTokens: 100_000},
 			}
-			if err := applyCostEur(d, out); err != nil {
+			if err := d.applyCost(out); err != nil {
 				t.Fatal(err)
 			}
-			assertCost(t, out[0].CostEur, tc.want)
-			if out[1].CostEur != nil || out[2].CostEur != nil {
-				t.Fatalf("unpriced usage got a cost: %v %v", out[1].CostEur, out[2].CostEur)
+			assertCost(t, out[0].Cost, tc.want)
+			if out[1].Cost != nil || out[2].Cost != nil {
+				t.Fatalf("unpriced usage got a cost: %v %v", out[1].Cost, out[2].Cost)
 			}
 		})
 	}
@@ -111,10 +111,10 @@ func TestUsageByProfileCostAggregatesRows(t *testing.T) {
 			if p.Calls != 2 || p.InputTokens != 1_000_000 || p.CacheReadTokens != 200_000 || p.CacheWriteTokens != 300_000 || p.OutputTokens != 100_000 {
 				t.Fatalf("aggregate %+v", p)
 			}
-			assertCost(t, p.CostEur, 2.19) // = 1.00 + 1.19, the mixed case
+			assertCost(t, p.Cost, 2.19) // = 1.00 + 1.19, the mixed case
 		case unpriced:
 			found++
-			if p.Calls != 2 || p.CostEur != nil {
+			if p.Calls != 2 || p.Cost != nil {
 				t.Fatalf("unpriced aggregate %+v", p)
 			}
 		}

@@ -84,6 +84,7 @@ func scanNotificationDelivery(sc interface{ Scan(...any) error }) (*Notification
 		lastErr   sql.NullString
 		batchID   sql.NullInt64
 		sentAt    sql.NullTime
+		findingID sql.NullInt64
 		snapshot  []byte
 		eventKind string
 		channel   NotificationChannel
@@ -91,7 +92,7 @@ func scanNotificationDelivery(sc interface{ Scan(...any) error }) (*Notification
 	)
 	if err := sc.Scan(&dl.ID, &dl.EventID, &dl.ChannelID, &dl.State, &dl.Attempts, &dl.NextAttemptAt,
 		&lastErr, &batchID, &dl.CreatedAt, &sentAt,
-		&snapshot, &eventKind, &dl.FindingID,
+		&snapshot, &eventKind, &findingID,
 		&channel.ID, &channel.Name, &channel.Kind, &chEnabled, &channel.Config, &channel.Mode, &channel.Filter, &channel.RatePerMin); err != nil {
 		return nil, err
 	}
@@ -101,6 +102,7 @@ func scanNotificationDelivery(sc interface{ Scan(...any) error }) (*Notification
 	}
 	channel.Config = json.RawMessage(cfg)
 	dl.LastError = lastErr.String
+	dl.FindingID = findingID.Int64
 	if batchID.Valid {
 		dl.BatchID = &batchID.Int64
 	}

@@ -15,6 +15,7 @@ const form = (kind) => ({
   taskIDsText: "",
   assetIDsText: "",
   onStatusChange: false,
+  onQuotaAlert: false,
 });
 const initial = initNotifyPageState(form("dingtalk"));
 const reduce = (actions, state = initial) => actions.reduce(notifyPageReducer, state);

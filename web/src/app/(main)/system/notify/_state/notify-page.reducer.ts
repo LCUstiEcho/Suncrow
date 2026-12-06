@@ -76,6 +76,7 @@ function formFromChannel(ch: NotificationChannel): ChannelForm {
     taskIDsText: (f.task_ids ?? []).join(","),
     assetIDsText: (f.asset_ids ?? []).join(","),
     onStatusChange: f.on_status_change ?? false,
+    onQuotaAlert: f.on_quota_alert ?? false,
   };
 }
 

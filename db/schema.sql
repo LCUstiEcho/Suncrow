@@ -589,6 +589,9 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS active_llm_profile_id BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS llm_chain_revision BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+-- Per-task LLM run budget override. 0 = inherit the global default, -1 = unlimited, >0 = cap.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS budget_tokens BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS budget_turns  BIGINT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_tasks_category ON tasks(category_id, created_at DESC)
     WHERE deleted_at IS NULL AND category_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_pinned ON tasks(pinned_at DESC)
@@ -1505,15 +1508,20 @@ CREATE TABLE IF NOT EXISTS notification_events (
     id         BIGSERIAL PRIMARY KEY,
     -- finding_created | finding_status_changed
     kind       TEXT NOT NULL,
-    finding_id BIGINT NOT NULL,
+    finding_id BIGINT,
     snapshot   JSONB NOT NULL,
+    dedupe_key TEXT,
     -- fan-out idempotence marker: the dispatcher picks undispatched events by this column and sets it true when done.
     -- A column instead of row deletion, so delivery history can trace back to the event.
     fanned_out BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE notification_events ALTER COLUMN finding_id DROP NOT NULL;
+ALTER TABLE notification_events ADD COLUMN IF NOT EXISTS dedupe_key TEXT;
 CREATE INDEX IF NOT EXISTS idx_notification_events_pending
     ON notification_events(id) WHERE NOT fanned_out;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_events_dedupe
+    ON notification_events(dedupe_key) WHERE dedupe_key IS NOT NULL;
 
 -- Delivery job: one event × one enabled channel = one row. Fan-out happens outside the transaction, so a channel
 -- enabled later does not backfill history (same semantics as agent_triggers' "late-enabled triggers do not backfill

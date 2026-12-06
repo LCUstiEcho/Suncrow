@@ -144,6 +144,15 @@ func telegramHTML(m Message) (string, int) {
 		return b.String(), 0
 	}
 	it := m.Items[0]
+	if it.IsAlert() {
+		if it.Summary != "" {
+			b.WriteString("\n" + telegramEscape(OneLine(it.Summary, lim.SummaryRunes)))
+		}
+		if it.DetailURL != "" {
+			b.WriteString(fmt.Sprintf("\n\n<a href=\"%s\">View details</a>", telegramEscapeAttr(it.DetailURL)))
+		}
+		return TruncateHTML(b.String(), telegramTextLimit), 1
+	}
 	if it.IsStatusChange() {
 		b.WriteString(fmt.Sprintf("\n<b>Status change</b>: %s → %s",
 			telegramEscape(StatusLabel(it.FromStatus)), telegramEscape(StatusLabel(it.ToStatus))))

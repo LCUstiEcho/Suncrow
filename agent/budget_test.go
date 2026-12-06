@@ -82,6 +82,26 @@ func TestWrapupMarginTriggersOnceAndStopsDispatch(t *testing.T) {
 	}
 }
 
+func TestSetCapsKeepsSpendAndClearsWrapup(t *testing.T) {
+	l := NewBudgetLedger(NewBudget(100_000, 10), NewBudget(0, 0))
+	spend(l, 30_000)
+	finishWorker(l, 5_000)
+	if !l.BeginWrapup() || !l.WrappedUp() {
+		t.Fatal("BeginWrapup should latch the wrap-up state")
+	}
+	l.SetCaps(NewBudget(200_000, 20), NewBudget(0, 0))
+	if l.WrappedUp() {
+		t.Fatal("raising a cap should clear the wrap-up latch")
+	}
+	if state := l.State(); state.Spent.Tokens != 35_000 || state.Task.Tokens != 200_000 {
+		t.Fatalf("state after SetCaps = %+v, want spend 35000 and cap 200000", state)
+	}
+	l.SetCaps(NewBudget(0, 0), NewBudget(0, 0))
+	if state := l.State(); state.Task.Tokens != Unlimited || !state.Dispatch {
+		t.Fatalf("state after removing the cap = %+v, want unlimited and dispatch", state)
+	}
+}
+
 func TestDispatchStopsUnderOneWorkerEstimate(t *testing.T) {
 	// No worker finished yet: the default estimate applies.
 	l := NewBudgetLedger(NewBudget(200_000, 0), NewBudget(0, 0))

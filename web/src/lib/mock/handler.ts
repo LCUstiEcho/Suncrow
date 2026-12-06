@@ -1606,12 +1606,16 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       return {
         profile_name: "default",
         date: date.toISOString().slice(0, 10),
+        calls: Math.round(60 * weight),
+        tasks: 4,
         input_tokens: Math.round((1_570_000 * weight) / weightSum),
         output_tokens: Math.round((110_000 * weight) / weightSum),
         cache_read_tokens: Math.round((1_120_000 * weight) / weightSum),
+        cache_write_tokens: Math.round((140_000 * weight) / weightSum),
       };
     });
     return {
+      price_currency: "EUR",
       by_profile: [
         {
           profile_name: "default",
@@ -1621,7 +1625,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
           output_tokens: 110000,
           cache_read_tokens: 1120000,
           cache_write_tokens: 140000,
-          cost_eur: 3.65,
+          cost: 3.65,
         },
       ],
       daily,

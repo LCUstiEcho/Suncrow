@@ -53,6 +53,12 @@ function fmtRel(ts?: string | number): string {
   return t("{n}d ago", { n: Math.floor(h / 24) });
 }
 
+function currencySymbol(code?: string): string {
+  if (code === "CNY") return "¥";
+  if (code === "USD") return "$";
+  return "€";
+}
+
 const ASSET_TYPE_LABELS: Record<string, string> = {
   root_domain: t("Root domain"),
   ip: "IP",
@@ -326,7 +332,7 @@ export default function DashboardPage() {
     input: number;
     output: number;
     cacheRead: number;
-    costEur: number | null;
+    cost: number | null;
   };
 
   // One row per profile in the ledger. A renamed or deleted profile still
@@ -344,7 +350,7 @@ export default function DashboardPage() {
           input: p.input_tokens,
           output: p.output_tokens,
           cacheRead: p.cache_read_tokens,
-          costEur: p.cost_eur ?? null,
+          cost: p.cost ?? null,
         };
       })
       .sort((a, b) => b.input + b.output - (a.input + a.output));
@@ -714,7 +720,10 @@ export default function DashboardPage() {
                 </BarChart>
               </ChartContainer>
             ) : (
-              <div className="flex flex-1 items-center justify-center rounded-lg border bg-muted/10 text-xs text-muted-foreground" style={{ minHeight: 180 }}>
+              <div
+                className="flex flex-1 items-center justify-center rounded-lg border bg-muted/10 text-xs text-muted-foreground"
+                style={{ minHeight: 180 }}
+              >
                 {t("No data")}
               </div>
             )}
@@ -726,7 +735,9 @@ export default function DashboardPage() {
               <div className="text-[10px] font-medium text-muted-foreground">{t("By profile")}</div>
             </div>
             {profileTokenRows.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center text-[10px] text-muted-foreground">{t("No data")}</div>
+              <div className="flex flex-1 items-center justify-center text-[10px] text-muted-foreground">
+                {t("No data")}
+              </div>
             ) : (
               <div className="-mr-1 flex max-h-[258px] flex-col gap-1 overflow-y-auto pr-1">
                 {profileTokenRows.map((row) => {
@@ -764,15 +775,15 @@ export default function DashboardPage() {
                             )}
                           </div>
                           <div className="text-[9px] text-muted-foreground">
-                            {t("{count} calls", { count: row.calls })} ·{" "}
-                            {t("{count} tasks", { count: row.tasks })}
+                            {t("{count} calls", { count: row.calls })} · {t("{count} tasks", { count: row.tasks })}
                           </div>
                         </div>
                         <div className="shrink-0 text-right">
                           <div className="font-mono text-[11px] font-semibold tabular-nums">{formatTokens(total)}</div>
-                          {row.costEur != null && (
+                          {row.cost != null && (
                             <div className="text-[9px] tabular-nums text-muted-foreground">
-                              €{row.costEur.toFixed(2)}
+                              {currencySymbol(usageStats?.price_currency)}
+                              {row.cost.toFixed(2)}
                             </div>
                           )}
                         </div>

@@ -327,6 +327,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
 		go newNotifier(s).Run(s.ctx)
+		go newLLMQuotaMonitor(s).Run(s.ctx)
 		// Inbound chat bridges: an operator drives Suncrow from a chat app. Off until a bridge is enabled,
 		// and only allowlisted chats are served; long polling only, so no inbound port is opened.
 		s.chatBridges = newChatBridgeRunner(m.pg)
@@ -846,6 +847,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/tasks/{id}", perm.Authenticated, s.getTask)
 	s.handle(mux, "GET /api/tasks/{id}/outcome", perm.Authenticated, s.taskOutcome)
 	s.handle(mux, "GET /api/tasks/{id}/lessons", perm.Authenticated, s.taskLessons)
+	s.handle(mux, "GET /api/tasks/{id}/budget", perm.Authenticated, s.taskBudgetStatus)
 	s.handle(mux, "POST /api/tasks/{id}/lessons/extract", perm.Authenticated, s.extractTaskLessons)
 	s.handle(mux, "PATCH /api/tasks/{id}", perm.Authenticated, s.updateTaskMetadata)
 	s.handle(mux, "PATCH /api/tasks/{id}/category", perm.Authenticated, s.updateTaskCategory)
@@ -4100,6 +4102,7 @@ func (s *Server) settingsPayload() map[string]any {
 		concLimit = defaultConcurrencyLimit // when off, still echo a sane default to the UI
 	}
 	limits := notifyLimits(s.m.pg)
+	budgetTokens, budgetTurns := s.m.pg.GlobalTaskBudget()
 	return map[string]any{
 		"traffic_capture":          s.m.TrafficEnabled(),
 		"agent_traffic_binding":    s.m.pg.GetBool(settingAgentTrafficBinding, false),
@@ -4123,6 +4126,14 @@ func (s *Server) settingsPayload() map[string]any {
 		// switch to the next profile when the current one is unavailable. bind_fallback only matters when the pool is on (default off).
 		"llm_pool_enabled":       s.m.LLMPoolEnabled(),
 		"llm_pool_bind_fallback": s.m.LLMPoolBindFallback(),
+		// Accounting currency for profile prices; no FX conversion is performed.
+		"llm_price_currency": llmPriceCurrency(s.m.pg),
+		// Default per-task run budget; a task override of 0 inherits these.
+		"task_budget_tokens": budgetTokens,
+		"task_budget_turns":  budgetTurns,
+		// Background quota monitor. Alerts are still delivered only to channels
+		// whose filter has on_quota_alert enabled.
+		"llm_quota_alerts_enabled": s.m.pg.GetBool(settingLLMQuotaAlertsEnabled, true),
 		// operation-constraint injection scope (default both on): splices this task's allow/deny constraints into the matching agents' system prompts.
 		"constraints_inject_planner": s.constraintInjectPlanner(),
 		"constraints_inject_worker":  s.constraintInjectWorker(),
@@ -4203,6 +4214,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// provider chain rebuilt to take effect, via the changed → applyLLM path below.
 		LLMPoolEnabled      *bool `json:"llm_pool_enabled"`
 		LLMPoolBindFallback *bool `json:"llm_pool_bind_fallback"`
+		// Accounting currency for profile prices (CNY/USD/EUR), and the global
+		// default task run budget. A task override of 0 inherits these values.
+		LLMPriceCurrency      *string `json:"llm_price_currency"`
+		TaskBudgetTokens      *int64  `json:"task_budget_tokens"`
+		TaskBudgetTurns       *int64  `json:"task_budget_turns"`
+		LLMQuotaAlertsEnabled *bool   `json:"llm_quota_alerts_enabled"`
 		// operation-constraint injection scope switches (default both on); take effect immediately (planner/worker read them every round), no agent rebuild needed.
 		ConstraintsInjectPlanner *bool `json:"constraints_inject_planner"`
 		ConstraintsInjectWorker  *bool `json:"constraints_inject_worker"`
@@ -4264,6 +4281,45 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if req.TriageMinConfidence != nil && (*req.TriageMinConfidence < 0 || *req.TriageMinConfidence > 1) {
 		writeErr(w, 400, "triage_min_confidence must be between 0 and 1")
 		return
+	}
+	if req.LLMPriceCurrency != nil {
+		currency := strings.ToUpper(strings.TrimSpace(*req.LLMPriceCurrency))
+		if !validLLMPriceCurrency(currency) {
+			writeErr(w, 400, "llm_price_currency must be CNY, USD or EUR")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingLLMPriceCurrency, currency); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.TaskBudgetTokens != nil || req.TaskBudgetTurns != nil {
+		tokens, turns := s.m.pg.GlobalTaskBudget()
+		if req.TaskBudgetTokens != nil {
+			if *req.TaskBudgetTokens < 0 {
+				writeErr(w, 400, "task_budget_tokens must be >= 0 (0 = unlimited)")
+				return
+			}
+			tokens = *req.TaskBudgetTokens
+		}
+		if req.TaskBudgetTurns != nil {
+			if *req.TaskBudgetTurns < 0 {
+				writeErr(w, 400, "task_budget_turns must be >= 0 (0 = unlimited)")
+				return
+			}
+			turns = *req.TaskBudgetTurns
+		}
+		if err := s.m.pg.SetGlobalTaskBudget(tokens, turns); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		s.engine.RefreshAllTaskBudgets()
+	}
+	if req.LLMQuotaAlertsEnabled != nil {
+		if err := s.m.pg.SetBool(settingLLMQuotaAlertsEnabled, *req.LLMQuotaAlertsEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 	}
 	// A masked placeholder echoed back keeps the stored secret, like null.
 	req.BraveKey, req.TavilyKey, req.KeenableKey = keepIfMasked(req.BraveKey), keepIfMasked(req.TavilyKey), keepIfMasked(req.KeenableKey)

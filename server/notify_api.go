@@ -105,7 +105,9 @@ func toNotifyDeliveryDTO(dl *db.NotificationDelivery) notifyDeliveryDTO {
 		NextAttempt: dl.NextAttemptAt,
 		Severity:    snap.Severity,
 	}
-	if snap.Name != "" {
+	if snap.Headline != "" {
+		dto.Title = snap.Headline
+	} else if snap.Name != "" {
 		dto.Title = snap.Name
 	} else {
 		dto.Title = snap.VulnClass

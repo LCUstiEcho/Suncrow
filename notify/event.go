@@ -13,18 +13,28 @@ package notify
 // low" content. As a bonus, fan-out and rendering do not need to JOIN the
 // findings/tasks/assets tables.
 type Snapshot struct {
-	// Event kind: finding_created / finding_status_changed
+	// Event kind: finding_created / finding_status_changed / llm_quota_alert
 	Kind      string  `json:"kind"`
-	FindingID int64   `json:"finding_id"`
-	TaskID    int64   `json:"task_id"`
-	VulnClass string  `json:"vulnclass"`
-	Name      string  `json:"name"`
-	Severity  string  `json:"severity"`
-	Summary   string  `json:"summary"`
-	AssetIDs  []int64 `json:"asset_ids"`
+	FindingID int64   `json:"finding_id,omitempty"`
+	TaskID    int64   `json:"task_id,omitempty"`
+	VulnClass string  `json:"vulnclass,omitempty"`
+	Name      string  `json:"name,omitempty"`
+	Severity  string  `json:"severity,omitempty"`
+	Summary   string  `json:"summary,omitempty"`
+	AssetIDs  []int64 `json:"asset_ids,omitempty"`
 	// Non-empty only when kind=finding_status_changed.
 	FromStatus string `json:"from_status,omitempty"`
 	ToStatus   string `json:"to_status,omitempty"`
+	// Generic alert fields. Quota alerts reuse the same delivery pipeline but
+	// carry no finding severity, assets, or task scope.
+	Headline    string  `json:"headline,omitempty"`
+	DetailURL   string  `json:"detail_url,omitempty"`
+	ProfileName string  `json:"profile_name,omitempty"`
+	Window      string  `json:"window,omitempty"`
+	Threshold   int     `json:"threshold,omitempty"`
+	Used        float64 `json:"used,omitempty"`
+	ResetsAt    string  `json:"resets_at,omitempty"`
+	Balance     string  `json:"balance,omitempty"`
 }
 
 // Item is a single vulnerability to be pushed, rendered by channels.
@@ -45,6 +55,9 @@ type Item struct {
 	// "Pending → Fixed".
 	FromStatus string
 	ToStatus   string
+	// Alert events use these instead of finding fields.
+	Kind     string
+	Headline string
 }
 
 // IsStatusChange reports whether this item is a status-change event.
@@ -54,6 +67,9 @@ func (i Item) IsStatusChange() bool { return i.FromStatus != "" || i.ToStatus !=
 // fall back to the vulnerability class vulnclass, and use a placeholder when both
 // are empty — never emit an empty title.
 func (i Item) Title() string {
+	if i.Headline != "" {
+		return i.Headline
+	}
 	if i.Name != "" {
 		return i.Name
 	}
@@ -61,6 +77,11 @@ func (i Item) Title() string {
 		return i.VulnClass
 	}
 	return "(unnamed vulnerability)"
+}
+
+// IsAlert reports whether this item is a non-finding alert.
+func (i Item) IsAlert() bool {
+	return i.Kind != "" && i.Kind != EventFindingCreated && i.Kind != EventFindingStatusChanged
 }
 
 // Message is the complete content of one channel send.

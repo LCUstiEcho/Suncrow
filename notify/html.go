@@ -80,6 +80,19 @@ func htmlBatchIntro(m Message) string {
 // htmlItem renders a single vulnerability. full=true includes the summary and
 // backlink (single push); false compresses it into one line (digest list).
 func htmlItem(it Item, full bool, lim Limits) string {
+	if it.IsAlert() {
+		var b strings.Builder
+		b.WriteString(`<div style="margin:10px 0;padding:10px 12px;border-left:4px solid #d97706;background:#fffbeb;">`)
+		fmt.Fprintf(&b, `<div style="font-weight:600;">%s</div>`, htmlEscape(it.Title()))
+		if it.Summary != "" {
+			fmt.Fprintf(&b, `<div style="margin-top:4px;">%s</div>`, htmlEscape(it.Summary))
+		}
+		if it.DetailURL != "" {
+			fmt.Fprintf(&b, `<div style="margin-top:6px;"><a href="%s" style="color:#1677ff;">View details</a></div>`, htmlEscapeAttr(it.DetailURL))
+		}
+		b.WriteString(`</div>`)
+		return b.String()
+	}
 	color := htmlSeverityColor(it.Severity)
 	var b strings.Builder
 	if full {

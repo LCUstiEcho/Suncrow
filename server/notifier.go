@@ -493,6 +493,14 @@ func (n *Notifier) renderBatch(ctx context.Context, deliveries []*db.Notificatio
 // itemFor renders an event snapshot into a notification item, also resolving
 // asset names and the detail back-link.
 func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL string) (notify.Item, error) {
+	if snap.Kind == notify.EventLLMQuotaAlert {
+		return notify.Item{
+			Kind:      snap.Kind,
+			Headline:  snap.Headline,
+			Summary:   snap.Summary,
+			DetailURL: snap.DetailURL,
+		}, nil
+	}
 	assets, err := n.pg.NotificationAssetNames(ctx, snap.AssetIDs)
 	if err != nil {
 		// Failing to resolve asset names must not block delivery: missing names is
@@ -502,6 +510,7 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 	}
 	item := notify.Item{
 		FindingID:  snap.FindingID,
+		Kind:       snap.Kind,
 		Name:       snap.Name,
 		VulnClass:  snap.VulnClass,
 		Severity:   snap.Severity,

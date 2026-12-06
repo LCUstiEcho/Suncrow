@@ -160,6 +160,7 @@ export default function NotifyPage() {
       task_ids: parseIDs(form.taskIDsText),
       asset_ids: parseIDs(form.assetIDsText),
       on_status_change: form.onStatusChange,
+      on_quota_alert: form.onQuotaAlert,
     };
   }
 
@@ -650,6 +651,14 @@ export default function NotifyPage() {
                       aria-label={t("Include status changes")}
                     />
                     {t("Also push when a finding's status changes (realtime mode only)")}
+                  </div>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Switch
+                      checked={form.onQuotaAlert}
+                      onCheckedChange={(v) => setF({ onQuotaAlert: v })}
+                      aria-label={t("Include LLM quota alerts")}
+                    />
+                    {t("Also push LLM quota / balance alerts (realtime mode only)")}
                   </div>
                 </div>
               </div>

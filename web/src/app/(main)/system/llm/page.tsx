@@ -4,9 +4,11 @@ import * as React from "react";
 
 import {
   ArrowLeftIcon,
+  BellRingIcon,
   ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
+  CoinsIcon,
   Loader2Icon,
   PlugZapIcon,
   PlusIcon,
@@ -42,7 +44,7 @@ import {
   openAICompatiblePresetSelected,
 } from "@/lib/openai-compatible";
 import { setVisibleInterval } from "@/lib/polling";
-import type { LLMCheckMode, LLMPoolMember, LLMPoolStatus, LLMProfile, LLMProviderCheck } from "@/lib/types";
+import type { LLMCheckMode, LLMPoolMember, LLMPoolStatus, LLMProfile, LLMProviderCheck, Settings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { ProviderHealth } from "./_components/provider-health";
@@ -430,6 +432,176 @@ function PoolDialog({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Cost accounting & task-budget defaults
+// ─────────────────────────────────────────────────────────────────────────────
+
+function CostBudgetDialog({
+  open,
+  onOpenChange,
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved: (settings: Settings) => void;
+}) {
+  const [currency, setCurrency] = React.useState<"CNY" | "USD" | "EUR">("EUR");
+  const [tokens, setTokens] = React.useState("0");
+  const [turns, setTurns] = React.useState("0");
+  const [alerts, setAlerts] = React.useState(true);
+  const [loading, setLoading] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    api
+      .settings()
+      .then((settings) => {
+        if (cancelled) return;
+        const next = settings.llm_price_currency;
+        setCurrency(next === "CNY" || next === "USD" || next === "EUR" ? next : "EUR");
+        setTokens(String(settings.task_budget_tokens ?? 0));
+        setTurns(String(settings.task_budget_turns ?? 0));
+        setAlerts(settings.llm_quota_alerts_enabled !== false);
+      })
+      .catch((e) => {
+        if (!cancelled) toast.error(t("Failed to load settings: {error}", { error: (e as Error).message }));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  async function save() {
+    const budgetTokens = Number(tokens) || 0;
+    const budgetTurns = Number(turns) || 0;
+    if (!Number.isInteger(budgetTokens) || budgetTokens < 0 || !Number.isInteger(budgetTurns) || budgetTurns < 0) {
+      toast.error(t("Budgets must be whole numbers; 0 means unlimited."));
+      return;
+    }
+    setSaving(true);
+    try {
+      const settings = await api.setSettings({
+        llm_price_currency: currency,
+        task_budget_tokens: budgetTokens,
+        task_budget_turns: budgetTurns,
+        llm_quota_alerts_enabled: alerts,
+      });
+      onSaved(settings);
+      toast.success(t("Saved"));
+      onOpenChange(false);
+    } catch (e) {
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+        <DialogHeader className="border-b px-6 py-4 pr-12 text-left">
+          <DialogTitle className="flex items-center gap-2 text-lg">
+            <CoinsIcon className="size-4" /> {t("Cost & budgets")}
+          </DialogTitle>
+          <DialogDescription>
+            {t(
+              "Set the accounting currency for profile prices, the default per-task run budget, and background quota alerts.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
+          <div className="grid gap-2">
+            <Label htmlFor="llm-price-currency">{t("Accounting currency")}</Label>
+            <Select value={currency} onValueChange={(value) => setCurrency(value as typeof currency)}>
+              <SelectTrigger id="llm-price-currency">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="CNY">CNY · ¥</SelectItem>
+                <SelectItem value="USD">USD · $</SelectItem>
+                <SelectItem value="EUR">EUR · €</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-muted-foreground text-xs">
+              {t(
+                "Prices are labels, not converted. Changing the currency relabels existing profile prices and cost totals.",
+              )}
+            </p>
+          </div>
+
+          <Separator />
+
+          <div className="grid gap-2">
+            <Label>{t("Default task budget")}</Label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5">
+                <Label htmlFor="task-budget-tokens" className="text-muted-foreground text-xs">
+                  {t("Tokens")}
+                </Label>
+                <Input
+                  id="task-budget-tokens"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={tokens}
+                  onChange={(e) => setTokens(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="task-budget-turns" className="text-muted-foreground text-xs">
+                  {t("Turns")}
+                </Label>
+                <Input
+                  id="task-budget-turns"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={turns}
+                  onChange={(e) => setTurns(e.target.value)}
+                />
+              </div>
+            </div>
+            <p className="text-muted-foreground text-xs">
+              {t("0 = unlimited. A task can inherit, override, or opt out of these defaults from its detail page.")}
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+            <div className="grid gap-0.5">
+              <Label className="flex items-center gap-1.5 text-sm">
+                <BellRingIcon className="size-3.5" /> {t("LLM quota alerts")}
+              </Label>
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "Check enabled profiles every 30 minutes. A notification channel also needs its own quota-alert switch enabled.",
+                )}
+              </p>
+            </div>
+            <Switch checked={alerts} onCheckedChange={setAlerts} aria-label={t("LLM quota alerts")} />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 border-t px-6 py-3">
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            {t("Cancel")}
+          </Button>
+          <Button onClick={() => void save()} disabled={loading || saving}>
+            {saving && <Loader2Icon className="animate-spin" />}
+            {t("Save")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Model profile dialog (create / edit share the same form)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -485,12 +657,14 @@ function ProfileDialog({
   profile,
   open,
   startCustom,
+  priceCurrency,
   onOpenChange,
   onSaved,
 }: {
   profile: LLMProfile | null; // null = create
   open: boolean;
   startCustom: boolean;
+  priceCurrency: "CNY" | "USD" | "EUR";
   onOpenChange: (o: boolean) => void;
   onSaved: (id: string) => void;
 }) {
@@ -608,7 +782,9 @@ function ProfileDialog({
   if (isNew && step === "pick") {
     dialogDescription = t("Choose a provider");
   } else if (isNew) {
-    dialogDescription = t("New profiles are not activated automatically; use 'Set as active' on its card to enable it.");
+    dialogDescription = t(
+      "New profiles are not activated automatically; use 'Set as active' on its card to enable it.",
+    );
   } else {
     dialogDescription = t(
       "Click save after editing; saving the active profile takes effect immediately for all agents.",
@@ -635,7 +811,10 @@ function ProfileDialog({
     proxy.trim() || sessionHeaderKey.trim() || userAgent.trim() || profile?.custom_headers_set || clearCustomHeaders,
   );
   const limitsConfigured =
-    Number(rps) !== 0 || Number(rpm) !== 0 || Number(cw) !== 0 || Object.values(prices).some((price) => Number(price) !== 0);
+    Number(rps) !== 0 ||
+    Number(rpm) !== 0 ||
+    Number(cw) !== 0 ||
+    Object.values(prices).some((price) => Number(price) !== 0);
   const routingConfigured =
     Number(priority) !== 0 ||
     poolExclude ||
@@ -871,608 +1050,625 @@ function ProfileDialog({
           </div>
         ) : (
           <>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
-          {isNew && (
-            <div className="flex items-center gap-3 rounded-lg border bg-muted/20 p-3">
-              <ProviderIcon preset={preset} className="size-9" />
-              <div className="min-w-0">
-                <div className="font-medium text-sm">{preset?.name ?? t("Custom")}</div>
-                <div className="truncate font-mono text-muted-foreground text-xs">
-                  {baseUrl || OPENAI_COMPATIBLE_BASE_PLACEHOLDER}
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
+              {isNew && (
+                <div className="flex items-center gap-3 rounded-lg border bg-muted/20 p-3">
+                  <ProviderIcon preset={preset} className="size-9" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-sm">{preset?.name ?? t("Custom")}</div>
+                    <div className="truncate font-mono text-muted-foreground text-xs">
+                      {baseUrl || OPENAI_COMPATIBLE_BASE_PLACEHOLDER}
+                    </div>
+                  </div>
+                  <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setStep("pick")}>
+                    {t("Change provider")}
+                  </Button>
                 </div>
-              </div>
-              <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setStep("pick")}>
-                {t("Change provider")}
-              </Button>
-            </div>
-          )}
-          {quickSetup ? (
-            <div className="grid gap-5">
-              {preset?.hint && (
-                <p className="rounded-lg border bg-muted/20 px-3 py-2 text-muted-foreground text-xs">
-                  {t(preset.hint)}
-                </p>
               )}
-              <div className="grid gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <Label htmlFor="p-api-key-quick">{keyLabel}</Label>
-                  {preset?.keysUrl && (
-                    <a
-                      href={preset.keysUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-muted-foreground text-xs underline underline-offset-4 hover:text-foreground"
-                    >
-                      {t("Get API key")}
-                    </a>
+              {quickSetup ? (
+                <div className="grid gap-5">
+                  {preset?.hint && (
+                    <p className="rounded-lg border bg-muted/20 px-3 py-2 text-muted-foreground text-xs">
+                      {t(preset.hint)}
+                    </p>
                   )}
-                </div>
-                <Input
-                  id="p-api-key-quick"
-                  type="password"
-                  placeholder={keyPlaceholder}
-                  value={apiKey}
-                  onChange={(e) => setField({ apiKey: e.target.value })}
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  data-1p-ignore="true"
-                  data-lpignore="true"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void testAndCreate();
-                  }}
-                />
-                {preset?.keyHint && <p className="font-mono text-muted-foreground text-xs">{preset.keyHint}</p>}
-              </div>
-              {/* Presets with a recommended model keep the screen key-only,
+                  <div className="grid gap-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <Label htmlFor="p-api-key-quick">{keyLabel}</Label>
+                      {preset?.keysUrl && (
+                        <a
+                          href={preset.keysUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-muted-foreground text-xs underline underline-offset-4 hover:text-foreground"
+                        >
+                          {t("Get API key")}
+                        </a>
+                      )}
+                    </div>
+                    <Input
+                      id="p-api-key-quick"
+                      type="password"
+                      placeholder={keyPlaceholder}
+                      value={apiKey}
+                      onChange={(e) => setField({ apiKey: e.target.value })}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      data-1p-ignore="true"
+                      data-lpignore="true"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void testAndCreate();
+                      }}
+                    />
+                    {preset?.keyHint && <p className="font-mono text-muted-foreground text-xs">{preset.keyHint}</p>}
+                  </div>
+                  {/* Presets with a recommended model keep the screen key-only,
                   but still show which model will be tested. Changing it opens
                   the full form instead of exposing every parameter here. */}
-              {preset?.models?.length ? (
-                <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2">
-                  <div className="min-w-0">
-                    <div className="text-muted-foreground text-xs">{t("Model")}</div>
-                    <div className="truncate font-mono text-xs">{model}</div>
-                  </div>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(true)}>
-                    {t("Change")}
-                  </Button>
-                </div>
-              ) : (
-                <div className="grid gap-2">
-                  <Label htmlFor="p-model-quick">{t("Model")}</Label>
-                  <Input
-                    id="p-model-quick"
-                    className="font-mono"
-                    placeholder={format === "ollama" ? "llama3.2" : "model-id"}
-                    value={model}
-                    onChange={(e) => setField({ model: e.target.value })}
-                  />
-                </div>
-              )}
-              <div className="flex justify-end">
-                <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(true)}>
-                  <Settings2Icon /> {t("Advanced settings")}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <>
-              {canQuickSetup && (
-                <div className="flex justify-end">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(false)}>
-                    <ArrowLeftIcon /> {t("Back")}
-                  </Button>
-                </div>
-              )}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="grid gap-2">
-              <Label htmlFor="p-name">{t("Name")}</Label>
-              <Input
-                id="p-name"
-                placeholder={t("e.g. OpenAI production")}
-                value={name}
-                onChange={(e) => setField({ name: e.target.value })}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label>{t("Format")}</Label>
-              <Select
-                value={compatPreset ? OPENAI_COMPATIBLE_PRESET : format}
-                onValueChange={(v) => {
-                  // The preset is not a wire format: it selects openai and is
-                  // remembered only for the placeholder and the hint below.
-                  const preset = v === OPENAI_COMPATIBLE_PRESET;
-                  setField({ compatPreset: preset, format: preset ? "openai" : (v as ProfileFormat) });
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={t("Select a format")} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="anthropic">Anthropic</SelectItem>
-                  <SelectItem value="openai">OpenAI (Chat Completions)</SelectItem>
-                  <SelectItem value="openai-responses">OpenAI (Responses API)</SelectItem>
-                  <SelectItem value={OPENAI_COMPATIBLE_PRESET}>Custom OpenAI-compatible</SelectItem>
-                  <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
-                  <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="p-model">{t("Model")}</Label>
-            <div className="flex gap-2">
-              <Input
-                id="p-model"
-                className="font-mono"
-                placeholder={format === "ollama" ? "llama3.2" : "claude-opus-4-8"}
-                value={model}
-                onChange={(e) => setField({ model: e.target.value })}
-              />
-              {/* modal: this Popover's content is portaled to <body>, outside the Dialog's scroll lock,
-                  so without modal the list renders but cannot scroll. modal lets it hold the topmost scroll lock itself. */}
-              <Popover open={modelsOpen} onOpenChange={(o) => dispatch({ type: "modelsOpenChanged", open: o })} modal>
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    className="shrink-0"
-                    disabled={loadingModels || format === "bedrock-gateway"}
-                    onClick={loadModels}
-                    title={t("Load available models from the API")}
-                  >
-                    {loadingModels ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
-                  </Button>
-                </PopoverTrigger>
-                {models.length > 0 && (
-                  <PopoverContent className="w-80 gap-0 p-0" align="end">
-                    <div className="border-b p-1">
+                  {preset?.models?.length ? (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="text-muted-foreground text-xs">{t("Model")}</div>
+                        <div className="truncate font-mono text-xs">{model}</div>
+                      </div>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(true)}>
+                        {t("Change")}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="grid gap-2">
+                      <Label htmlFor="p-model-quick">{t("Model")}</Label>
                       <Input
-                        autoFocus
-                        className="h-8 border-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
-                        placeholder={t("Search {count} models…", { count: models.length })}
-                        value={modelQuery}
-                        onChange={(e) => dispatch({ type: "modelQueryChanged", query: e.target.value })}
-                        spellCheck={false}
-                        aria-label={t("Search models")}
+                        id="p-model-quick"
+                        className="font-mono"
+                        placeholder={format === "ollama" ? "llama3.2" : "model-id"}
+                        value={model}
+                        onChange={(e) => setField({ model: e.target.value })}
                       />
                     </div>
-                    <div className="max-h-64 overflow-y-auto overscroll-contain p-1">
-                      {filteredModels.length === 0 ? (
-                        <p className="px-2 py-6 text-center text-muted-foreground text-xs">
-                          {t("No model matches “{query}”", { query: modelQuery.trim() })}
-                        </p>
-                      ) : (
-                        filteredModels.map((m) => (
+                  )}
+                  <div className="flex justify-end">
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(true)}>
+                      <Settings2Icon /> {t("Advanced settings")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {canQuickSetup && (
+                    <div className="flex justify-end">
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(false)}>
+                        <ArrowLeftIcon /> {t("Back")}
+                      </Button>
+                    </div>
+                  )}
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-2">
+                      <Label htmlFor="p-name">{t("Name")}</Label>
+                      <Input
+                        id="p-name"
+                        placeholder={t("e.g. OpenAI production")}
+                        value={name}
+                        onChange={(e) => setField({ name: e.target.value })}
+                      />
+                    </div>
+                    <div className="grid gap-2">
+                      <Label>{t("Format")}</Label>
+                      <Select
+                        value={compatPreset ? OPENAI_COMPATIBLE_PRESET : format}
+                        onValueChange={(v) => {
+                          // The preset is not a wire format: it selects openai and is
+                          // remembered only for the placeholder and the hint below.
+                          const preset = v === OPENAI_COMPATIBLE_PRESET;
+                          setField({ compatPreset: preset, format: preset ? "openai" : (v as ProfileFormat) });
+                        }}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder={t("Select a format")} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="anthropic">Anthropic</SelectItem>
+                          <SelectItem value="openai">OpenAI (Chat Completions)</SelectItem>
+                          <SelectItem value="openai-responses">OpenAI (Responses API)</SelectItem>
+                          <SelectItem value={OPENAI_COMPATIBLE_PRESET}>Custom OpenAI-compatible</SelectItem>
+                          <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
+                          <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-2">
+                    <Label htmlFor="p-model">{t("Model")}</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        id="p-model"
+                        className="font-mono"
+                        placeholder={format === "ollama" ? "llama3.2" : "claude-opus-4-8"}
+                        value={model}
+                        onChange={(e) => setField({ model: e.target.value })}
+                      />
+                      {/* modal: this Popover's content is portaled to <body>, outside the Dialog's scroll lock,
+                  so without modal the list renders but cannot scroll. modal lets it hold the topmost scroll lock itself. */}
+                      <Popover
+                        open={modelsOpen}
+                        onOpenChange={(o) => dispatch({ type: "modelsOpenChanged", open: o })}
+                        modal
+                      >
+                        <PopoverTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            className="shrink-0"
+                            disabled={loadingModels || format === "bedrock-gateway"}
+                            onClick={loadModels}
+                            title={t("Load available models from the API")}
+                          >
+                            {loadingModels ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+                          </Button>
+                        </PopoverTrigger>
+                        {models.length > 0 && (
+                          <PopoverContent className="w-80 gap-0 p-0" align="end">
+                            <div className="border-b p-1">
+                              <Input
+                                autoFocus
+                                className="h-8 border-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
+                                placeholder={t("Search {count} models…", { count: models.length })}
+                                value={modelQuery}
+                                onChange={(e) => dispatch({ type: "modelQueryChanged", query: e.target.value })}
+                                spellCheck={false}
+                                aria-label={t("Search models")}
+                              />
+                            </div>
+                            <div className="max-h-64 overflow-y-auto overscroll-contain p-1">
+                              {filteredModels.length === 0 ? (
+                                <p className="px-2 py-6 text-center text-muted-foreground text-xs">
+                                  {t("No model matches “{query}”", { query: modelQuery.trim() })}
+                                </p>
+                              ) : (
+                                filteredModels.map((m) => (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
+                                    onClick={() => dispatch({ type: "modelPicked", model: m })}
+                                  >
+                                    {m}
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          </PopoverContent>
+                        )}
+                      </Popover>
+                    </div>
+                    {preset?.models && preset.models.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="mr-1 text-muted-foreground text-xs">{t("Suggested models")}</span>
+                        {preset.models.slice(0, 6).map((m) => (
                           <button
                             key={m}
                             type="button"
-                            className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
-                            onClick={() => dispatch({ type: "modelPicked", model: m })}
+                            onClick={() => setField({ model: m })}
+                            className={cn(
+                              "rounded-md border px-2 py-1 font-mono text-xs transition-colors hover:border-foreground/30 hover:bg-accent/40",
+                              model === m && "border-foreground/30 bg-accent/40",
+                            )}
                           >
                             {m}
                           </button>
-                        ))
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid gap-2">
+                    <Label htmlFor="p-base-url">
+                      {format === "bedrock-gateway" ? "Gateway base URL (required)" : t("Base URL (optional)")}
+                    </Label>
+                    <Input
+                      id="p-base-url"
+                      className="font-mono"
+                      placeholder={basePlaceholder}
+                      value={baseUrl}
+                      onChange={(e) => setField({ baseUrl: e.target.value })}
+                    />
+                    {compatPreset && (
+                      <p className="text-muted-foreground text-xs">
+                        End the base URL at <code className="font-mono">/v1</code> — the provider appends{" "}
+                        <code className="font-mono">/chat/completions</code> itself. A full endpoint URL is accepted and
+                        trimmed. Left empty, this profile uses OpenAI&apos;s public endpoint rather than your own.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid gap-2">
+                    <Label htmlFor="p-api-key">{keyLabel}</Label>
+                    <Input
+                      id="p-api-key"
+                      type="password"
+                      placeholder={keyPlaceholder}
+                      value={apiKey}
+                      onChange={(e) => setField({ apiKey: e.target.value })}
+                      // A masked field with no autocomplete hint looks like this site's
+                      // login password: password managers fill it and Save persists the
+                      // wrong secret over the stored key. new-password keeps them out.
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      data-1p-ignore="true"
+                      data-lpignore="true"
+                    />
+                  </div>
+
+                  <SettingsSection
+                    title={t("Network & headers")}
+                    description={t("Proxy, session header, User-Agent and gateway headers")}
+                    configured={networkConfigured}
+                    open={openSections.network}
+                    onOpenChange={(open) => setOpenSections((current) => ({ ...current, network: open }))}
+                  >
+                    {format === "bedrock-gateway" && (
+                      <div className="grid gap-2">
+                        <Label htmlFor="p-custom-headers">Custom gateway headers (optional)</Label>
+                        <textarea
+                          id="p-custom-headers"
+                          className="min-h-20 w-full rounded-md border bg-background px-3 py-2 font-mono text-sm"
+                          placeholder="X-Example-Route: demo"
+                          value={customHeaders}
+                          onChange={(e) => dispatch({ type: "customHeadersChanged", customHeaders: e.target.value })}
+                          spellCheck={false}
+                        />
+                        <p className="text-muted-foreground text-xs">
+                          One Name: Value per line. Values are encrypted and cannot be viewed after saving. Leave blank
+                          to keep saved headers.
+                        </p>
+                        {profile?.custom_headers_set && (
+                          <label className="flex items-center gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              checked={clearCustomHeaders}
+                              onChange={(e) => dispatch({ type: "clearCustomHeadersChanged", clear: e.target.checked })}
+                            />
+                            Clear saved custom headers
+                          </label>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="grid gap-2">
+                      <Label htmlFor="p-proxy">{t("Proxy (optional)")}</Label>
+                      <Input
+                        id="p-proxy"
+                        className="font-mono"
+                        placeholder="socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
+                        value={proxy}
+                        onChange={(e) => setField({ proxy: e.target.value })}
+                      />
+                      <p className="text-muted-foreground text-xs">
+                        {t(
+                          "Only outbound LLM requests go through this proxy; http/https/socks5 are supported, optionally with credentials (e.g. socks5://user:pass@host:port — URL-encode the password if it contains special characters). Leave empty for no proxy (direct connection).",
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="grid gap-2">
+                      <Label htmlFor="p-session-header">{t("Custom session header (optional)")}</Label>
+                      <Input
+                        id="p-session-header"
+                        className="font-mono"
+                        placeholder={t("e.g. x-session-id (empty = not sent)")}
+                        value={sessionHeaderKey}
+                        onChange={(e) => setField({ sessionHeaderKey: e.target.value })}
+                      />
+                      <p className="text-muted-foreground text-xs">
+                        {rich(
+                          t(
+                            "Once a header name is set, every request carries this HTTP header, with the value filled in automatically as the <b>current session's session id</b> (chat sessions like conv-12, workers like exp3-worker-i87). Meant for gateways that do prompt caching / sticky routing on a session-id header; stable across turns of one session, distinct across sessions. Leave empty to not send it.",
+                          ),
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="grid gap-2">
+                      <Label htmlFor="p-user-agent">{t("Custom User-Agent (optional)")}</Label>
+                      <Input
+                        id="p-user-agent"
+                        className="font-mono"
+                        placeholder={t("e.g. my-app/1.0 (empty = default UA)")}
+                        value={userAgent}
+                        onChange={(e) => setField({ userAgent: e.target.value })}
+                      />
+                      <p className="text-muted-foreground text-xs">
+                        {rich(
+                          t(
+                            "Overrides the <b>User-Agent</b> header on every outbound LLM request. Useful for gateways that route or allow-list by User-Agent. Leave empty to keep the default User-Agent unchanged.",
+                          ),
+                        )}
+                      </p>
+                    </div>
+                  </SettingsSection>
+
+                  <SettingsSection
+                    title={t("Limits & pricing")}
+                    description={t("Rate limits, context window and optional token pricing")}
+                    configured={limitsConfigured}
+                    open={openSections.limits}
+                    onOpenChange={(open) => setOpenSections((current) => ({ ...current, limits: open }))}
+                  >
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <div className="grid gap-2">
+                        <Label htmlFor="p-rps">{t("Rate limit per second")}</Label>
+                        <Input
+                          id="p-rps"
+                          type="number"
+                          min={0}
+                          value={rps}
+                          onChange={(e) => setField({ rps: e.target.value })}
+                        />
+                      </div>
+                      <div className="grid gap-2">
+                        <Label htmlFor="p-rpm">{t("Rate limit per minute")}</Label>
+                        <Input
+                          id="p-rpm"
+                          type="number"
+                          min={0}
+                          value={rpm}
+                          onChange={(e) => setField({ rpm: e.target.value })}
+                        />
+                      </div>
+                      <div className="grid gap-2">
+                        <Label htmlFor="p-cw">{t("Context window (K)")}</Label>
+                        <Input
+                          id="p-cw"
+                          type="number"
+                          min={0}
+                          max={1000}
+                          value={cw}
+                          onChange={(e) => setField({ cw: e.target.value })}
+                          placeholder="200"
+                        />
+                      </div>
+                    </div>
+                    <p className="-mt-2 text-muted-foreground text-xs">
+                      {t(
+                        "Rate limits of 0 mean unlimited, shared across all agents. The context window is in K (thousand tokens); 0 = the 200K default, capped at 1000 (i.e. 1M). Setting it too high keeps compression from ever triggering.",
+                      )}
+                    </p>
+
+                    <div className="grid gap-4 sm:grid-cols-4">
+                      {(
+                        [
+                          ["input", t("Input price")],
+                          ["output", t("Output price")],
+                          ["cacheRead", t("Cache read price")],
+                          ["cacheWrite", t("Cache write price")],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <div key={key} className="grid gap-2">
+                          <Label htmlFor={`p-price-${key}`}>{label}</Label>
+                          <Input
+                            id={`p-price-${key}`}
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={prices[key]}
+                            onChange={(e) => setField({ prices: { ...prices, [key]: e.target.value } })}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <p className="-mt-2 text-muted-foreground text-xs">
+                      {t(
+                        "Optional. {currency} per 1M tokens, used to compute the cost of this profile's token usage. 0 = not priced.",
+                        { currency: priceCurrency },
+                      )}
+                    </p>
+                  </SettingsSection>
+
+                  <SettingsSection
+                    title={t("Routing & model behavior")}
+                    description={t("Pool priority, exclusions, streaming, output cap, thinking and retries")}
+                    configured={routingConfigured}
+                    open={openSections.routing}
+                    onOpenChange={(open) => setOpenSections((current) => ({ ...current, routing: open }))}
+                  >
+                    <div className="grid gap-3 rounded-lg border p-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="grid gap-0.5">
+                          <Label htmlFor="p-priority" className="text-sm">
+                            {t("Pool priority")}
+                          </Label>
+                          <p className="text-muted-foreground text-xs">
+                            {t(
+                              "Higher numbers are picked first; the active profile is always first regardless of this value. Profiles with equal priority take turns leading, spreading quota naturally.",
+                            )}
+                          </p>
+                        </div>
+                        <Input
+                          id="p-priority"
+                          type="number"
+                          className="w-24 shrink-0"
+                          value={priority}
+                          onChange={(e) => setField({ priority: e.target.value })}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-4 border-t pt-3">
+                        <div className="grid gap-0.5">
+                          <Label className="text-sm">{t("Excluded from pool")}</Label>
+                          <p className="text-muted-foreground text-xs">
+                            {t(
+                              "When enabled, this profile is never used as a failover target (Agents / tasks can still pin it explicitly). Suited to expensive profiles reserved for one specific Agent that should not be burned through by other agents' failures.",
+                            )}
+                          </p>
+                        </div>
+                        <Switch
+                          checked={poolExclude}
+                          onCheckedChange={(v) => setField({ poolExclude: v })}
+                          aria-label={t("Excluded from pool")}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-4 border-t pt-3">
+                        <div className="grid gap-0.5">
+                          <Label className="text-sm">{t("Streaming output")}</Label>
+                          <p className="text-muted-foreground text-xs">
+                            {t(
+                              "On (default) streams over SSE, with live in-flight progress and real-time token counting. Off uses true non-streaming (stream:false, returning the full response in one shot) — a way around gateways with broken SSE implementations (empty frames / dropped thinking-field frames), at the cost of losing live in-flight progress.",
+                            )}
+                          </p>
+                        </div>
+                        <Switch
+                          checked={streaming}
+                          onCheckedChange={(v) => setField({ streaming: v })}
+                          aria-label={t("Streaming output")}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 rounded-lg border p-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="grid gap-0.5">
+                          <Label htmlFor="p-max-tokens" className="text-sm">
+                            {t("Output cap · max tokens")}
+                          </Label>
+                          <p className="text-muted-foreground text-xs">
+                            {t(
+                              'How many tokens a single reply may generate at most; sent with every request. 0 (default) = the field is not sent, leaving it to the server default. This is not the same thing as the "context window" above: that is the model\'s total capacity, used only locally to compute the compression threshold. Set it too low and a reasoning model gets truncated mid-thinking, unable to emit even a one-word answer.',
+                            )}
+                          </p>
+                        </div>
+                        <Input
+                          id="p-max-tokens"
+                          type="number"
+                          min={0}
+                          className="w-28 shrink-0"
+                          value={maxTokens}
+                          onChange={(e) => setField({ maxTokens: e.target.value })}
+                          placeholder="0"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-4 border-t pt-3">
+                        <div className="grid gap-0.5">
+                          <Label className="text-sm">{t("Cap field name")}</Label>
+                          <p className="text-muted-foreground text-xs">{MAX_TOKENS_FIELD_HINTS[format]}</p>
+                        </div>
+                        <Select
+                          value={format === "openai" ? maxTokensField : NONE}
+                          onValueChange={(v) => setField({ maxTokensField: v })}
+                          disabled={format !== "openai"}
+                        >
+                          <SelectTrigger className="w-56 shrink-0">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {MAX_TOKENS_FIELDS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>
+                                {o.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 rounded-lg border p-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="grid gap-0.5">
+                          <Label className="text-sm">{t("Thinking switch · thinking.type")}</Label>
+                          <p className="text-muted-foreground text-xs">
+                            {t(
+                              "Controls whether the thinking field is sent. Not sent = the field is omitted (compatible with models like MiniMax that lack support); Disabled = send disabled; Enabled = send enabled. Independent of the effort below.",
+                            )}
+                          </p>
+                        </div>
+                        <Select value={thinkingType} onValueChange={(v) => setField({ thinkingType: v })}>
+                          <SelectTrigger className="w-32 shrink-0">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {THINKING_TYPES.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>
+                                {o.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="flex items-center justify-between gap-4 border-t pt-3">
+                        <div className="grid gap-0.5">
+                          <Label className="text-sm">{t("Thinking effort · reasoning_effort")}</Label>
+                          <p className="text-muted-foreground text-xs">
+                            {t(
+                              "A separate effort knob (OpenAI reasoning_effort / Anthropic output_config.effort). Some APIs have no thinking field and activate thinking via effort alone, so it can be set on its own without sending the thinking switch.",
+                            )}
+                          </p>
+                        </div>
+                        <Select value={effort} onValueChange={(v) => setField({ effort: v })}>
+                          <SelectTrigger className="w-32 shrink-0">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {EFFORT_LEVELS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>
+                                {o.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <ProfileRetryFields value={retry} onChange={(r) => setField({ retry: r })} />
+                  </SettingsSection>
+                </>
+              )}
+
+              {testResult && (
+                <div
+                  className={cn(
+                    "rounded-lg border px-3 py-2",
+                    testResult.ok ? "border-emerald-500/40 bg-emerald-500/5" : "border-destructive/40 bg-destructive/5",
+                  )}
+                >
+                  <div className="flex items-start gap-2">
+                    {testResult.ok ? (
+                      <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium text-sm">{testResult.text}</p>
+                      {testResult.detail && (
+                        <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-muted-foreground text-xs">
+                          {testResult.detail}
+                        </pre>
                       )}
                     </div>
-                  </PopoverContent>
-                )}
-              </Popover>
-            </div>
-            {preset?.models && preset.models.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-muted-foreground text-xs">{t("Suggested models")}</span>
-                {preset.models.slice(0, 6).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setField({ model: m })}
-                    className={cn(
-                      "rounded-md border px-2 py-1 font-mono text-xs transition-colors hover:border-foreground/30 hover:bg-accent/40",
-                      model === m && "border-foreground/30 bg-accent/40",
-                    )}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="p-base-url">
-              {format === "bedrock-gateway" ? "Gateway base URL (required)" : t("Base URL (optional)")}
-            </Label>
-            <Input
-              id="p-base-url"
-              className="font-mono"
-              placeholder={basePlaceholder}
-              value={baseUrl}
-              onChange={(e) => setField({ baseUrl: e.target.value })}
-            />
-            {compatPreset && (
-              <p className="text-muted-foreground text-xs">
-                End the base URL at <code className="font-mono">/v1</code> — the provider appends{" "}
-                <code className="font-mono">/chat/completions</code> itself. A full endpoint URL is accepted and
-                trimmed. Left empty, this profile uses OpenAI&apos;s public endpoint rather than your own.
-              </p>
-            )}
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="p-api-key">{keyLabel}</Label>
-            <Input
-              id="p-api-key"
-              type="password"
-              placeholder={keyPlaceholder}
-              value={apiKey}
-              onChange={(e) => setField({ apiKey: e.target.value })}
-              // A masked field with no autocomplete hint looks like this site's
-              // login password: password managers fill it and Save persists the
-              // wrong secret over the stored key. new-password keeps them out.
-              autoComplete="new-password"
-              spellCheck={false}
-              data-1p-ignore="true"
-              data-lpignore="true"
-            />
-          </div>
-
-          <SettingsSection
-            title={t("Network & headers")}
-            description={t("Proxy, session header, User-Agent and gateway headers")}
-            configured={networkConfigured}
-            open={openSections.network}
-            onOpenChange={(open) => setOpenSections((current) => ({ ...current, network: open }))}
-          >
-            {format === "bedrock-gateway" && (
-              <div className="grid gap-2">
-              <Label htmlFor="p-custom-headers">Custom gateway headers (optional)</Label>
-              <textarea
-                id="p-custom-headers"
-                className="min-h-20 w-full rounded-md border bg-background px-3 py-2 font-mono text-sm"
-                placeholder="X-Example-Route: demo"
-                value={customHeaders}
-                onChange={(e) => dispatch({ type: "customHeadersChanged", customHeaders: e.target.value })}
-                spellCheck={false}
-              />
-              <p className="text-muted-foreground text-xs">
-                One Name: Value per line. Values are encrypted and cannot be viewed after saving. Leave blank to keep
-                saved headers.
-              </p>
-              {profile?.custom_headers_set && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={clearCustomHeaders}
-                    onChange={(e) => dispatch({ type: "clearCustomHeadersChanged", clear: e.target.checked })}
-                  />
-                  Clear saved custom headers
-                </label>
-              )}
-            </div>
-            )}
-
-            <div className="grid gap-2">
-              <Label htmlFor="p-proxy">{t("Proxy (optional)")}</Label>
-              <Input
-                id="p-proxy"
-                className="font-mono"
-                placeholder="socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
-                value={proxy}
-                onChange={(e) => setField({ proxy: e.target.value })}
-              />
-              <p className="text-muted-foreground text-xs">
-                {t(
-                  "Only outbound LLM requests go through this proxy; http/https/socks5 are supported, optionally with credentials (e.g. socks5://user:pass@host:port — URL-encode the password if it contains special characters). Leave empty for no proxy (direct connection).",
-                )}
-              </p>
-            </div>
-
-            <div className="grid gap-2">
-              <Label htmlFor="p-session-header">{t("Custom session header (optional)")}</Label>
-              <Input
-                id="p-session-header"
-                className="font-mono"
-                placeholder={t("e.g. x-session-id (empty = not sent)")}
-                value={sessionHeaderKey}
-                onChange={(e) => setField({ sessionHeaderKey: e.target.value })}
-              />
-              <p className="text-muted-foreground text-xs">
-                {rich(
-                  t(
-                    "Once a header name is set, every request carries this HTTP header, with the value filled in automatically as the <b>current session's session id</b> (chat sessions like conv-12, workers like exp3-worker-i87). Meant for gateways that do prompt caching / sticky routing on a session-id header; stable across turns of one session, distinct across sessions. Leave empty to not send it.",
-                  ),
-                )}
-              </p>
-            </div>
-
-            <div className="grid gap-2">
-              <Label htmlFor="p-user-agent">{t("Custom User-Agent (optional)")}</Label>
-              <Input
-                id="p-user-agent"
-                className="font-mono"
-                placeholder={t("e.g. my-app/1.0 (empty = default UA)")}
-                value={userAgent}
-                onChange={(e) => setField({ userAgent: e.target.value })}
-              />
-              <p className="text-muted-foreground text-xs">
-                {rich(
-                  t(
-                    "Overrides the <b>User-Agent</b> header on every outbound LLM request. Useful for gateways that route or allow-list by User-Agent. Leave empty to keep the default User-Agent unchanged.",
-                  ),
-                )}
-              </p>
-            </div>
-          </SettingsSection>
-
-          <SettingsSection
-            title={t("Limits & pricing")}
-            description={t("Rate limits, context window and optional token pricing")}
-            configured={limitsConfigured}
-            open={openSections.limits}
-            onOpenChange={(open) => setOpenSections((current) => ({ ...current, limits: open }))}
-          >
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="grid gap-2">
-              <Label htmlFor="p-rps">{t("Rate limit per second")}</Label>
-              <Input id="p-rps" type="number" min={0} value={rps} onChange={(e) => setField({ rps: e.target.value })} />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="p-rpm">{t("Rate limit per minute")}</Label>
-              <Input id="p-rpm" type="number" min={0} value={rpm} onChange={(e) => setField({ rpm: e.target.value })} />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="p-cw">{t("Context window (K)")}</Label>
-              <Input
-                id="p-cw"
-                type="number"
-                min={0}
-                max={1000}
-                value={cw}
-                onChange={(e) => setField({ cw: e.target.value })}
-                placeholder="200"
-              />
-            </div>
-          </div>
-          <p className="-mt-2 text-muted-foreground text-xs">
-            {t(
-              "Rate limits of 0 mean unlimited, shared across all agents. The context window is in K (thousand tokens); 0 = the 200K default, capped at 1000 (i.e. 1M). Setting it too high keeps compression from ever triggering.",
-            )}
-          </p>
-
-          <div className="grid gap-4 sm:grid-cols-4">
-            {(
-              [
-                ["input", t("Input price")],
-                ["output", t("Output price")],
-                ["cacheRead", t("Cache read price")],
-                ["cacheWrite", t("Cache write price")],
-              ] as const
-            ).map(([key, label]) => (
-              <div key={key} className="grid gap-2">
-                <Label htmlFor={`p-price-${key}`}>{label}</Label>
-                <Input
-                  id={`p-price-${key}`}
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={prices[key]}
-                  onChange={(e) => setField({ prices: { ...prices, [key]: e.target.value } })}
-                />
-              </div>
-            ))}
-          </div>
-          <p className="-mt-2 text-muted-foreground text-xs">
-            {t("Optional. EUR per 1M tokens, used to compute the cost of this profile's token usage. 0 = not priced.")}
-          </p>
-          </SettingsSection>
-
-          <SettingsSection
-            title={t("Routing & model behavior")}
-            description={t("Pool priority, exclusions, streaming, output cap, thinking and retries")}
-            configured={routingConfigured}
-            open={openSections.routing}
-            onOpenChange={(open) => setOpenSections((current) => ({ ...current, routing: open }))}
-          >
-          <div className="grid gap-3 rounded-lg border p-3">
-            <div className="flex items-center justify-between gap-4">
-              <div className="grid gap-0.5">
-                <Label htmlFor="p-priority" className="text-sm">
-                  {t("Pool priority")}
-                </Label>
-                <p className="text-muted-foreground text-xs">
-                  {t(
-                    "Higher numbers are picked first; the active profile is always first regardless of this value. Profiles with equal priority take turns leading, spreading quota naturally.",
-                  )}
-                </p>
-              </div>
-              <Input
-                id="p-priority"
-                type="number"
-                className="w-24 shrink-0"
-                value={priority}
-                onChange={(e) => setField({ priority: e.target.value })}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-4 border-t pt-3">
-              <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Excluded from pool")}</Label>
-                <p className="text-muted-foreground text-xs">
-                  {t(
-                    "When enabled, this profile is never used as a failover target (Agents / tasks can still pin it explicitly). Suited to expensive profiles reserved for one specific Agent that should not be burned through by other agents' failures.",
-                  )}
-                </p>
-              </div>
-              <Switch
-                checked={poolExclude}
-                onCheckedChange={(v) => setField({ poolExclude: v })}
-                aria-label={t("Excluded from pool")}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-4 border-t pt-3">
-              <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Streaming output")}</Label>
-                <p className="text-muted-foreground text-xs">
-                  {t(
-                    "On (default) streams over SSE, with live in-flight progress and real-time token counting. Off uses true non-streaming (stream:false, returning the full response in one shot) — a way around gateways with broken SSE implementations (empty frames / dropped thinking-field frames), at the cost of losing live in-flight progress.",
-                  )}
-                </p>
-              </div>
-              <Switch
-                checked={streaming}
-                onCheckedChange={(v) => setField({ streaming: v })}
-                aria-label={t("Streaming output")}
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-3 rounded-lg border p-3">
-            <div className="flex items-center justify-between gap-4">
-              <div className="grid gap-0.5">
-                <Label htmlFor="p-max-tokens" className="text-sm">
-                  {t("Output cap · max tokens")}
-                </Label>
-                <p className="text-muted-foreground text-xs">
-                  {t(
-                    'How many tokens a single reply may generate at most; sent with every request. 0 (default) = the field is not sent, leaving it to the server default. This is not the same thing as the "context window" above: that is the model\'s total capacity, used only locally to compute the compression threshold. Set it too low and a reasoning model gets truncated mid-thinking, unable to emit even a one-word answer.',
-                  )}
-                </p>
-              </div>
-              <Input
-                id="p-max-tokens"
-                type="number"
-                min={0}
-                className="w-28 shrink-0"
-                value={maxTokens}
-                onChange={(e) => setField({ maxTokens: e.target.value })}
-                placeholder="0"
-              />
-            </div>
-            <div className="flex items-center justify-between gap-4 border-t pt-3">
-              <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Cap field name")}</Label>
-                <p className="text-muted-foreground text-xs">{MAX_TOKENS_FIELD_HINTS[format]}</p>
-              </div>
-              <Select
-                value={format === "openai" ? maxTokensField : NONE}
-                onValueChange={(v) => setField({ maxTokensField: v })}
-                disabled={format !== "openai"}
-              >
-                <SelectTrigger className="w-56 shrink-0">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MAX_TOKENS_FIELDS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="grid gap-3 rounded-lg border p-3">
-            <div className="flex items-center justify-between gap-4">
-              <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Thinking switch · thinking.type")}</Label>
-                <p className="text-muted-foreground text-xs">
-                  {t(
-                    "Controls whether the thinking field is sent. Not sent = the field is omitted (compatible with models like MiniMax that lack support); Disabled = send disabled; Enabled = send enabled. Independent of the effort below.",
-                  )}
-                </p>
-              </div>
-              <Select value={thinkingType} onValueChange={(v) => setField({ thinkingType: v })}>
-                <SelectTrigger className="w-32 shrink-0">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {THINKING_TYPES.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center justify-between gap-4 border-t pt-3">
-              <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Thinking effort · reasoning_effort")}</Label>
-                <p className="text-muted-foreground text-xs">
-                  {t(
-                    "A separate effort knob (OpenAI reasoning_effort / Anthropic output_config.effort). Some APIs have no thinking field and activate thinking via effort alone, so it can be set on its own without sending the thinking switch.",
-                  )}
-                </p>
-              </div>
-              <Select value={effort} onValueChange={(v) => setField({ effort: v })}>
-                <SelectTrigger className="w-32 shrink-0">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {EFFORT_LEVELS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <ProfileRetryFields value={retry} onChange={(r) => setField({ retry: r })} />
-          </SettingsSection>
-            </>
-          )}
-
-          {testResult && (
-            <div
-              className={cn(
-                "rounded-lg border px-3 py-2",
-                testResult.ok
-                  ? "border-emerald-500/40 bg-emerald-500/5"
-                  : "border-destructive/40 bg-destructive/5",
-              )}
-            >
-              <div className="flex items-start gap-2">
-                {testResult.ok ? (
-                  <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                ) : (
-                  <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium text-sm">{testResult.text}</p>
-                  {testResult.detail && (
-                    <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-muted-foreground text-xs">
-                      {testResult.detail}
-                    </pre>
-                  )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
-          )}
-        </div>
 
-        <div className="flex gap-2 border-t px-6 py-3">
-          {quickSetup ? (
-            <Button onClick={testAndCreate} disabled={testing || saving} className="flex-1">
-              {testing || saving ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
-              {quickActionLabel}
-            </Button>
-          ) : (
-            <>
-              <Button variant="outline" onClick={() => void testConnection()} disabled={testing}>
-                {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
-                {testing ? t("Testing…") : t("Test agent")}
-              </Button>
-              <Button onClick={save} disabled={saving} className="flex-1">
-                {saving && <Loader2Icon className="animate-spin" />}
-                {!saving && (isNew ? <PlusIcon /> : <SaveIcon />)}
-                {isNew ? t("Create") : t("Save")}
-              </Button>
-            </>
-          )}
-        </div>
+            <div className="flex gap-2 border-t px-6 py-3">
+              {quickSetup ? (
+                <Button onClick={testAndCreate} disabled={testing || saving} className="flex-1">
+                  {testing || saving ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
+                  {quickActionLabel}
+                </Button>
+              ) : (
+                <>
+                  <Button variant="outline" onClick={() => void testConnection()} disabled={testing}>
+                    {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
+                    {testing ? t("Testing…") : t("Test agent")}
+                  </Button>
+                  <Button onClick={save} disabled={saving} className="flex-1">
+                    {saving && <Loader2Icon className="animate-spin" />}
+                    {!saving && (isNew ? <PlusIcon /> : <SaveIcon />)}
+                    {isNew ? t("Create") : t("Save")}
+                  </Button>
+                </>
+              )}
+            </div>
           </>
         )}
       </DialogContent>
@@ -1491,6 +1687,8 @@ export default function LLMPage() {
   const [checkingIds, setCheckingIds] = React.useState<Record<string, LLMCheckMode>>({});
   const [batch, setBatch] = React.useState<{ mode: LLMCheckMode; done: number; total: number } | null>(null);
   const [createMode, setCreateMode] = React.useState<"pick" | "custom">("pick");
+  const [costOpen, setCostOpen] = React.useState(false);
+  const [settings, setSettings] = React.useState<Settings | null>(null);
   const pendingRef = React.useRef(new Set<string>());
   const batchBusyRef = React.useRef(false);
   // The dialog's open flag and its content are stored separately. editing = null means create.
@@ -1529,6 +1727,13 @@ export default function LLMPage() {
   }, [load]);
 
   React.useEffect(() => {
+    api
+      .settings()
+      .then(setSettings)
+      .catch(() => undefined);
+  }, []);
+
+  React.useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
@@ -1547,7 +1752,12 @@ export default function LLMPage() {
   }, [checks]);
 
   const runCheck = React.useCallback(
-    async (id: string, mode: LLMCheckMode, notifyError: boolean, refreshPool = true): Promise<LLMProviderCheck | null> => {
+    async (
+      id: string,
+      mode: LLMCheckMode,
+      notifyError: boolean,
+      refreshPool = true,
+    ): Promise<LLMProviderCheck | null> => {
       if (pendingRef.current.has(id)) return null;
       pendingRef.current.add(id);
       setCheckingIds((current) => ({ ...current, [id]: mode }));
@@ -1590,9 +1800,7 @@ export default function LLMPage() {
         for (let index = cursor++; index < targets.length; index = cursor++) {
           const result = await runCheck(targets[index], mode, false, false);
           if (result) results.push(result);
-          setBatch((current) =>
-            current ? { ...current, done: Math.min(current.total, current.done + 1) } : current,
-          );
+          setBatch((current) => (current ? { ...current, done: Math.min(current.total, current.done + 1) } : current));
         }
       };
       try {
@@ -1679,11 +1887,7 @@ export default function LLMPage() {
               disabled={profiles.length === 0 || batch !== null}
               onClick={() => void runBatch(undefined, "connection", true)}
             >
-              {batch?.mode === "connection" ? (
-                <Loader2Icon className="animate-spin" />
-              ) : (
-                <CircleCheckIcon />
-              )}
+              {batch?.mode === "connection" ? <Loader2Icon className="animate-spin" /> : <CircleCheckIcon />}
               {t("Check all connections")}
               {batch?.mode === "connection" && (
                 <span className="font-mono text-[11px]">
@@ -1697,11 +1901,7 @@ export default function LLMPage() {
               disabled={profiles.length === 0 || batch !== null}
               onClick={() => void runBatch(undefined, "quota", true)}
             >
-              {batch?.mode === "quota" ? (
-                <Loader2Icon className="animate-spin" />
-              ) : (
-                <RefreshCwIcon />
-              )}
+              {batch?.mode === "quota" ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
               {t("Refresh all quotas")}
               {batch?.mode === "quota" && (
                 <span className="font-mono text-[11px]">
@@ -1716,6 +1916,9 @@ export default function LLMPage() {
                   {t("On")}
                 </Badge>
               )}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setCostOpen(true)}>
+              <CoinsIcon /> {t("Cost & budgets")}
             </Button>
             <Button size="sm" variant="outline" onClick={() => openEditor(null, "custom")}>
               <Settings2Icon /> {t("Custom setup")}
@@ -1855,6 +2058,7 @@ export default function LLMPage() {
         profile={editing}
         open={editOpen}
         startCustom={createMode === "custom"}
+        priceCurrency={settings?.llm_price_currency ?? "EUR"}
         onOpenChange={setEditOpen}
         onSaved={(id) => {
           void load().then(async () => {
@@ -1864,6 +2068,7 @@ export default function LLMPage() {
         }}
       />
       <PoolDialog open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />
+      <CostBudgetDialog open={costOpen} onOpenChange={setCostOpen} onSaved={setSettings} />
     </div>
   );
 }

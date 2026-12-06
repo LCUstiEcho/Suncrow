@@ -54,15 +54,15 @@ func TestCostLedgerEurOnUsage(t *testing.T) {
 	var got *float64
 	for _, p := range profiles {
 		if p.ProfileName == "cost-test" {
-			got = p.CostEur
+			got = p.Cost
 		}
 	}
 	if got == nil {
-		t.Fatal("priced profile has no cost_eur")
+		t.Fatal("priced profile has no cost")
 	}
 	want := 1.0*1.5 + 0.5*4.0 + 1.0*0.15 // fresh input 1M (2M incl. 1M cached) + 0.5M out + 1M cache-read = 3.65
 	if d := *got - want; d > 0.001 || d < -0.001 {
-		t.Fatalf("cost_eur = %v, want %v", *got, want)
+		t.Fatalf("cost = %v, want %v", *got, want)
 	}
 }
 

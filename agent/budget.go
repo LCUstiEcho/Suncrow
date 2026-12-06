@@ -122,6 +122,22 @@ func NewBudgetLedger(task, intent Budget) *BudgetLedger {
 	return &BudgetLedger{task: task, intent: intent}
 }
 
+// SetCaps replaces the ledger's caps in place. The accumulated spend and the
+// per-worker/planner averages are kept, so raising a task's budget after it was
+// edit does not forget what the task already cost. A changed cap clears the
+// wrap-up latch, allowing work to continue when the operator raises the limit.
+func (l *BudgetLedger) SetCaps(task, intent Budget) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	if task != l.task || intent != l.intent {
+		l.wrapup = false
+	}
+	l.task, l.intent = task, intent
+	l.mu.Unlock()
+}
+
 // RestoreSpend adds usage that was already recorded before this ledger existed.
 // It only adds to the task total. Per-worker averages stay at the defaults
 // until a worker finishes against this ledger, because llm_usage rows do not
@@ -206,6 +222,16 @@ func (l *BudgetLedger) BeginWrapup() bool {
 	first := !l.wrapup
 	l.wrapup = true
 	return first
+}
+
+// WrappedUp reports whether the forced wrap-up has started.
+func (l *BudgetLedger) WrappedUp() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.wrapup
 }
 
 // Line is the one-line remaining budget shown to the planner and logged.

@@ -94,18 +94,47 @@ func (s *Server) pgTokenByModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"models": models})
 }
 
-// pgUsageStats returns global llm_usage aggregates for the dashboard's "new" token
-// view: per-profile totals (all-time) + per-(profile, day) buckets for the daily
-// chart. Sourced from the always-on metering ledger, so it is accurate across
-// per-agent bindings, pool rotation, and interrupted runs.
+type usageTotalsDTO struct {
+	Calls            int      `json:"calls"`
+	Tasks            int      `json:"tasks"`
+	InputTokens      int      `json:"input_tokens"`
+	OutputTokens     int      `json:"output_tokens"`
+	CacheReadTokens  int      `json:"cache_read_tokens"`
+	CacheWriteTokens int      `json:"cache_write_tokens"`
+	Cost             *float64 `json:"cost,omitempty"`
+}
+
+// pgUsageStats returns global llm_usage aggregates for the dashboard. Every
+// dimension is scoped to the same requested day window.
 func (s *Server) pgUsageStats(w http.ResponseWriter, r *http.Request) {
 	pg := s.m.PG()
 	if pg == nil {
-		writeJSON(w, 200, map[string]any{"by_profile": []db.ProfileUsage{}, "daily": []db.ProfileDayUsage{}})
+		writeJSON(w, 200, map[string]any{
+			"days": 365, "price_currency": llmPriceCurrencyDefault,
+			"totals": usageTotalsDTO{}, "by_profile": []db.ProfileUsage{},
+			"by_model": []db.ModelUsage{}, "by_task": []db.TaskUsage{},
+			"daily": []db.ProfileDayUsage{},
+		})
 		return
 	}
 	days := atoiDefault(r.URL.Query().Get("days"), 365)
-	byProfile, err := pg.UsageByProfile()
+	if days <= 0 {
+		days = 365
+	}
+	if days > 3650 {
+		days = 3650
+	}
+	byProfile, err := pg.UsageByProfileDays(days)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	byModel, err := pg.UsageByModel(days)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	byTask, err := pg.UsageByTask(days, 20)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -115,7 +144,29 @@ func (s *Server) pgUsageStats(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"by_profile": byProfile, "daily": daily})
+	totals := usageTotalsDTO{}
+	var cost float64
+	costSet := false
+	for _, p := range byProfile {
+		totals.Calls += p.Calls
+		totals.Tasks += p.Tasks
+		totals.InputTokens += p.InputTokens
+		totals.OutputTokens += p.OutputTokens
+		totals.CacheReadTokens += p.CacheReadTokens
+		totals.CacheWriteTokens += p.CacheWriteTokens
+		if p.Cost != nil {
+			cost += *p.Cost
+			costSet = true
+		}
+	}
+	if costSet {
+		totals.Cost = &cost
+	}
+	writeJSON(w, 200, map[string]any{
+		"days": days, "price_currency": llmPriceCurrency(s.m.pg),
+		"totals": totals, "by_profile": byProfile, "by_model": byModel,
+		"by_task": byTask, "daily": daily,
+	})
 }
 
 // pgLLMTasks returns distinct recorded tasks with counts, for the page's task

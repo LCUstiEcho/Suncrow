@@ -255,7 +255,7 @@ func RecordNotificationEventTx(ctx context.Context, tx *sql.Tx, kind string, fin
 		slog.Error("[notify] failed to create savepoint", "finding", findingID, "err", err)
 		return false
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,$2,$3)`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,NULLIF($2,0),$3)`,
 		kind, findingID, string(raw)); err != nil {
 		slog.Error("[notify] failed to write delivery event (finding record unaffected)", "finding", findingID, "err", err)
 		// Roll back to the savepoint, rescuing the transaction from the aborted state.
@@ -278,9 +278,35 @@ func (d *DB) AddNotificationEvent(ctx context.Context, kind string, findingID in
 		return 0, fmt.Errorf("failed to serialize notification event snapshot: %w", err)
 	}
 	var id int64
-	err = d.QueryRowContext(ctx, `INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,$2,$3) RETURNING id`,
+	err = d.QueryRowContext(ctx, `INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,NULLIF($2,0),$3) RETURNING id`,
 		kind, findingID, string(raw)).Scan(&id)
 	return id, err
+}
+
+// AddNotificationEventDeduped is AddNotificationEvent with a durable dedupe key.
+// It returns inserted=false when the same key already exists, so a restarted or
+// multi-process quota monitor cannot send the same alert twice.
+func (d *DB) AddNotificationEventDeduped(ctx context.Context, kind string, findingID int64, snap notify.Snapshot, dedupeKey string) (id int64, inserted bool, err error) {
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return 0, false, fmt.Errorf("failed to serialize notification event snapshot: %w", err)
+	}
+	dedupeKey = strings.TrimSpace(dedupeKey)
+	if dedupeKey == "" {
+		id, err = d.AddNotificationEvent(ctx, kind, findingID, snap)
+		return id, err == nil, err
+	}
+	err = d.QueryRowContext(ctx, `INSERT INTO notification_events(kind,finding_id,snapshot,dedupe_key)
+VALUES($1,NULLIF($2,0),$3,$4)
+ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+RETURNING id`, kind, findingID, string(raw), dedupeKey).Scan(&id)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
 }
 
 // FanOutPendingEvents expands not-yet-dispatched finding events into delivery jobs
@@ -323,10 +349,12 @@ WHERE NOT fanned_out ORDER BY id FOR UPDATE SKIP LOCKED LIMIT $1`, limit)
 	)
 	for rows.Next() {
 		var ev NotificationEvent
-		if err := rows.Scan(&ev.ID, &ev.Kind, &ev.FindingID, &ev.Snapshot); err != nil {
+		var findingID sql.NullInt64
+		if err := rows.Scan(&ev.ID, &ev.Kind, &findingID, &ev.Snapshot); err != nil {
 			rows.Close()
 			return 0, 0, err
 		}
+		ev.FindingID = findingID.Int64
 		var snap notify.Snapshot
 		// The snapshot was written by us, so it must parse in theory; a parse failure does not
 		// block the delivery flow, but this event will be skipped by every filtered channel
@@ -354,6 +382,9 @@ WHERE NOT fanned_out ORDER BY id FOR UPDATE SKIP LOCKED LIMIT $1`, limit)
 	var toInsert []pending
 	for i, snap := range parsedSnaps {
 		for _, ch := range channels {
+			if snap.Kind == notify.EventLLMQuotaAlert && ch.Mode != NotifyModeRealtime {
+				continue
+			}
 			if !notify.Match(notify.ParseFilter(ch.Filter), snap) {
 				continue
 			}
