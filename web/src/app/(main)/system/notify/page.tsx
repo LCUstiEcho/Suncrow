@@ -20,6 +20,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { NotificationChannel, NotificationFilter } from "@/lib/types";
 
+import { ChatBotPanel } from "../chat-bridge/_components/chat-bot-panel";
 import {
   CHANNEL_FIELDS,
   type ChannelForm,
@@ -54,7 +55,7 @@ function limitInvalid(raw: string, max: number): boolean {
 export default function NotifyPage() {
   const [state, dispatch] = React.useReducer(notifyPageReducer, emptyForm("dingtalk"), initNotifyPageState);
   const { meta, channels } = state;
-  const [tab, setTab] = useQueryState("tab", "channels", ["channels", "deliveries"]);
+  const [tab, setTab] = useQueryState("tab", "channels", ["channels", "bot", "deliveries", "settings"]);
 
   const { open, editing, form } = state.editor;
   const saving = state.requests.save.pending;
@@ -279,197 +280,206 @@ export default function NotifyPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">{t("Notifications")}</h1>
-          <p className="text-muted-foreground text-sm">
-            {t(
-              "Push findings to DingTalk / Feishu / WeCom and other channels · each channel has its own delivery timing and filter rules",
-            )}
-          </p>
-        </div>
-        {meta && (
-          // A div, not a label: the Switch carries its own aria-label, and wrapping it in a label
-          // would associate it with no native control while making the text look like it should toggle.
-          <div className="flex shrink-0 items-center gap-2 text-sm">
-            <span className="text-muted-foreground">{t("Master switch")}</span>
-            <Switch
-              checked={meta.enabled}
-              disabled={globalSaving}
-              onCheckedChange={toggleGlobal}
-              aria-label={t("Push master switch")}
-            />
-          </div>
-        )}
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight">{t("Message center")}</h1>
+        <p className="text-muted-foreground text-sm">
+          {t("Push findings to chat apps and talk to Suncrow in Telegram, from one place.")}
+        </p>
       </div>
-
-      {meta && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          <StatTile
-            label={t("Channels")}
-            value={`${meta.stats.channels_on} / ${meta.stats.channels}`}
-            hint={t("On / total")}
-          />
-          <StatTile label={t("Sent today")} value={String(meta.stats.sent_today)} />
-          <StatTile label={t("Pending")} value={String(meta.stats.pending)} />
-          <StatTile
-            label={t("Failed")}
-            value={String(meta.stats.failed)}
-            tone={meta.stats.failed > 0 ? "red" : undefined}
-          />
-          <StatTile
-            label={t("Oldest backlog")}
-            value={formatBacklog(meta.stats.backlog_age_ms)}
-            // Backlog age is far more useful than backlog count: 3 backlogged items could mean 3 seconds or 3 hours.
-            hint={meta.stats.backlog_age_ms > 5 * 60_000 ? t("Push may be stuck") : undefined}
-            tone={meta.stats.backlog_age_ms > 5 * 60_000 ? "red" : undefined}
-          />
-        </div>
-      )}
-
-      <Card className="gap-3">
-        <CardHeader>
-          <CardTitle className="text-base">{t("Global settings")}</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
-          <div className="grid gap-2">
-            <Label htmlFor="n-base">{t("Link-back URL")}</Label>
-            <Input
-              id="n-base"
-              placeholder="https://suncrow.example.com"
-              value={baseURL}
-              onChange={(e) => dispatch({ type: "globalsChanged", patch: { baseURL: e.target.value } })}
-            />
-            <p className="text-muted-foreground text-xs">
-              {t('The address the "View details" button in messages points to. Leave empty to omit the button.')}
-            </p>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="n-digest">{t("Digest interval (minutes)")}</Label>
-            <Input
-              id="n-digest"
-              type="number"
-              min={1}
-              max={1440}
-              placeholder="30"
-              value={digestMin}
-              onChange={(e) => dispatch({ type: "globalsChanged", patch: { digestMin: e.target.value } })}
-            />
-            <p className="text-muted-foreground text-xs">{t('Only applies to channels in "digest" mode.')}</p>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="n-summary-max">{t("Summary length (characters)")}</Label>
-            <Input
-              id="n-summary-max"
-              type="number"
-              min={0}
-              max={SUMMARY_LIMIT_MAX}
-              step={1}
-              placeholder="120"
-              value={summaryMax}
-              onChange={(e) => dispatch({ type: "globalsChanged", patch: { summaryMax: e.target.value } })}
-              aria-invalid={limitInvalid(summaryMax, SUMMARY_LIMIT_MAX)}
-            />
-            <p className="text-muted-foreground text-xs">
-              {t("Longest finding summary shown in a message, 0–{max}. 0 = no truncation.", { max: SUMMARY_LIMIT_MAX })}
-            </p>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="n-assets-max">{t("Assets listed per finding")}</Label>
-            <Input
-              id="n-assets-max"
-              type="number"
-              min={0}
-              max={ASSETS_LIMIT_MAX}
-              step={1}
-              placeholder="3"
-              value={assetsMax}
-              onChange={(e) => dispatch({ type: "globalsChanged", patch: { assetsMax: e.target.value } })}
-              aria-invalid={limitInvalid(assetsMax, ASSETS_LIMIT_MAX)}
-            />
-            <p className="text-muted-foreground text-xs">
-              {t("Most asset names listed for a finding, 0–{max}. 0 = no truncation (all assets listed).", {
-                max: ASSETS_LIMIT_MAX,
-              })}
-            </p>
-          </div>
-          <div className="sm:col-span-2">
-            <Button onClick={saveGlobal} disabled={globalSaving}>
-              {t("Save global settings")}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
 
       <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
         <TabsList>
-          <TabsTrigger value="channels">{t("Channels")}</TabsTrigger>
+          <TabsTrigger value="channels">{t("Push channels")}</TabsTrigger>
+          <TabsTrigger value="bot">{t("Chat bot")}</TabsTrigger>
           <TabsTrigger value="deliveries">{t("Delivery log")}</TabsTrigger>
+          <TabsTrigger value="settings">{t("Global settings")}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="channels">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <button
-              type="button"
-              onClick={openAdd}
-              className="text-foreground/70 border-foreground/70 hover:bg-muted/60 hover:shadow-sm flex min-h-[130px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed transition"
-            >
-              <PlusIcon className="size-6" />
-              <span className="text-sm">{t("Add channel")}</span>
-            </button>
+          <div className="grid gap-4">
+            {meta && (
+              // A div, not a label: the Switch carries its own aria-label, and wrapping it in a label
+              // would associate it with no native control while making the text look like it should toggle.
+              <div className="flex items-center justify-end gap-2 text-sm">
+                <span className="text-muted-foreground">{t("Master switch")}</span>
+                <Switch
+                  checked={meta.enabled}
+                  disabled={globalSaving}
+                  onCheckedChange={toggleGlobal}
+                  aria-label={t("Push master switch")}
+                />
+              </div>
+            )}
 
-            {channels.map((ch) => (
-              <Card
-                key={ch.id}
-                onClick={() => openEdit(ch)}
-                className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
+            {meta && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                <StatTile
+                  label={t("Channels")}
+                  value={`${meta.stats.channels_on} / ${meta.stats.channels}`}
+                  hint={t("On / total")}
+                />
+                <StatTile label={t("Sent today")} value={String(meta.stats.sent_today)} />
+                <StatTile label={t("Pending")} value={String(meta.stats.pending)} />
+                <StatTile
+                  label={t("Failed")}
+                  value={String(meta.stats.failed)}
+                  tone={meta.stats.failed > 0 ? "red" : undefined}
+                />
+                <StatTile
+                  label={t("Oldest backlog")}
+                  value={formatBacklog(meta.stats.backlog_age_ms)}
+                  // Backlog age is far more useful than backlog count: 3 backlogged items could mean 3 seconds or 3 hours.
+                  hint={meta.stats.backlog_age_ms > 5 * 60_000 ? t("Push may be stuck") : undefined}
+                  tone={meta.stats.backlog_age_ms > 5 * 60_000 ? "red" : undefined}
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <button
+                type="button"
+                onClick={openAdd}
+                className="text-foreground/70 border-foreground/70 hover:bg-muted/60 hover:shadow-sm flex min-h-[130px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed transition"
               >
-                <CardHeader>
-                  <div className="flex items-center gap-2">
-                    <BellIcon className="text-muted-foreground size-4 shrink-0" />
-                    <CardTitle className="truncate text-base">{ch.name}</CardTitle>
-                    {/* The whole card is clickable (opens the editor), so these two controls must each swallow the bubbling click,
+                <PlusIcon className="size-6" />
+                <span className="text-sm">{t("Add channel")}</span>
+              </button>
+
+              {channels.map((ch) => (
+                <Card
+                  key={ch.id}
+                  onClick={() => openEdit(ch)}
+                  className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
+                >
+                  <CardHeader>
+                    <div className="flex items-center gap-2">
+                      <BellIcon className="text-muted-foreground size-4 shrink-0" />
+                      <CardTitle className="truncate text-base">{ch.name}</CardTitle>
+                      {/* The whole card is clickable (opens the editor), so these two controls must each swallow the bubbling click,
                         otherwise toggling/deleting would also trigger editing. stopPropagation hangs off the controls themselves
                         rather than a wrapping div: a div wrapper would create a static element that "looks interactive but has no
                         role", tripping a11y warnings and making no semantic sense either. */}
-                    <div className="ml-auto flex items-center gap-2">
-                      <Switch
-                        checked={ch.enabled}
-                        onCheckedChange={() => toggleEnabled(ch)}
-                        onClick={(e) => e.stopPropagation()}
-                        aria-label={t("Enable")}
-                      />
-                      <Button
-                        size="icon"
-                        variant="outline"
-                        aria-label={t("Delete")}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          // void explicitly discards the Promise: removeChannel catches and toasts on its own,
-                          // so no await is needed here (onClick is not async).
-                          void removeChannel(ch);
-                        }}
-                      >
-                        <Trash2Icon className="text-destructive" />
-                      </Button>
+                      <div className="ml-auto flex items-center gap-2">
+                        <Switch
+                          checked={ch.enabled}
+                          onCheckedChange={() => toggleEnabled(ch)}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={t("Enable")}
+                        />
+                        <Button
+                          size="icon"
+                          variant="outline"
+                          aria-label={t("Delete")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            // void explicitly discards the Promise: removeChannel catches and toasts on its own,
+                            // so no await is needed here (onClick is not async).
+                            void removeChannel(ch);
+                          }}
+                        >
+                          <Trash2Icon className="text-destructive" />
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                </CardHeader>
-                <CardContent className="grid gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline">{KIND_LABEL[ch.kind] ?? ch.kind}</Badge>
-                    <Badge variant="outline">{ch.mode === "digest" ? t("Digest") : t("Realtime")}</Badge>
-                    {!ch.enabled && <Badge variant="outline">{t("Disabled")}</Badge>}
-                  </div>
-                  <FilterSummary filter={ch.filter} />
-                </CardContent>
-              </Card>
-            ))}
+                  </CardHeader>
+                  <CardContent className="grid gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline">{KIND_LABEL[ch.kind] ?? ch.kind}</Badge>
+                      <Badge variant="outline">{ch.mode === "digest" ? t("Digest") : t("Realtime")}</Badge>
+                      {!ch.enabled && <Badge variant="outline">{t("Disabled")}</Badge>}
+                    </div>
+                    <FilterSummary filter={ch.filter} />
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
           </div>
+        </TabsContent>
+
+        <TabsContent value="bot">
+          <ChatBotPanel />
         </TabsContent>
 
         <TabsContent value="deliveries">
           <DeliveryList channels={channels} />
+        </TabsContent>
+
+        <TabsContent value="settings">
+          <Card className="gap-3">
+            <CardHeader>
+              <CardTitle className="text-base">{t("Global settings")}</CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <Label htmlFor="n-base">{t("Link-back URL")}</Label>
+                <Input
+                  id="n-base"
+                  placeholder="https://suncrow.example.com"
+                  value={baseURL}
+                  onChange={(e) => dispatch({ type: "globalsChanged", patch: { baseURL: e.target.value } })}
+                />
+                <p className="text-muted-foreground text-xs">
+                  {t('The address the "View details" button in messages points to. Leave empty to omit the button.')}
+                </p>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="n-digest">{t("Digest interval (minutes)")}</Label>
+                <Input
+                  id="n-digest"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  placeholder="30"
+                  value={digestMin}
+                  onChange={(e) => dispatch({ type: "globalsChanged", patch: { digestMin: e.target.value } })}
+                />
+                <p className="text-muted-foreground text-xs">{t('Only applies to channels in "digest" mode.')}</p>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="n-summary-max">{t("Summary length (characters)")}</Label>
+                <Input
+                  id="n-summary-max"
+                  type="number"
+                  min={0}
+                  max={SUMMARY_LIMIT_MAX}
+                  step={1}
+                  placeholder="120"
+                  value={summaryMax}
+                  onChange={(e) => dispatch({ type: "globalsChanged", patch: { summaryMax: e.target.value } })}
+                  aria-invalid={limitInvalid(summaryMax, SUMMARY_LIMIT_MAX)}
+                />
+                <p className="text-muted-foreground text-xs">
+                  {t("Longest finding summary shown in a message, 0–{max}. 0 = no truncation.", {
+                    max: SUMMARY_LIMIT_MAX,
+                  })}
+                </p>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="n-assets-max">{t("Assets listed per finding")}</Label>
+                <Input
+                  id="n-assets-max"
+                  type="number"
+                  min={0}
+                  max={ASSETS_LIMIT_MAX}
+                  step={1}
+                  placeholder="3"
+                  value={assetsMax}
+                  onChange={(e) => dispatch({ type: "globalsChanged", patch: { assetsMax: e.target.value } })}
+                  aria-invalid={limitInvalid(assetsMax, ASSETS_LIMIT_MAX)}
+                />
+                <p className="text-muted-foreground text-xs">
+                  {t("Most asset names listed for a finding, 0–{max}. 0 = no truncation (all assets listed).", {
+                    max: ASSETS_LIMIT_MAX,
+                  })}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <Button onClick={saveGlobal} disabled={globalSaving}>
+                  {t("Save global settings")}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
 

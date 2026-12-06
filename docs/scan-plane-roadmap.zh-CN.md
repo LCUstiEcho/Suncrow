@@ -2010,16 +2010,15 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `mcp` | `MCP` | MCP | `/system/mcp` | 现有 |
 | `System` | `skills` | `Skill` | 技能 | `/system/skills` | 现有 |
 | `System` | `tools` | `Tools` | 工具 | `/system/tools` | 现有 |
-| `System` | `notify` | `Notifications` | 通知推送 | `/system/notify` | 现有 |
-| `System` | `chat-bridge` | `Chat bot` | 聊天机器人 | `/system/chat-bridge` | 现有 |
 | `System` | `intercept` | `Interception` | 拦截 | `/system/intercept` | 现有 |
+| `System` | `notify` | `Message center` | 消息中心 | `/system/notify` | 现有（合并通知推送与聊天机器人） |
 | `System` | `approvals` | `Approval Records` | 审批记录 | `/system/intercept/approvals` | 现有 |
-| `System` | `logs` | `Logs` | 日志 | `/system/logs` | 现有 |
+| `System` | `logs` | `System logs` | 系统日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
 上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `Assets & Risk` / `System` 四组。资产、企业和发现页归入 `Assets & Risk`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
 
-完整菜单预览（4 个分组，27 项）：
+完整菜单预览（4 个分组，26 项）：
 
 ```text
 功能 (Functions)
@@ -2049,11 +2048,10 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   ├─ MCP                    [MCP]                    /system/mcp
   ├─ 技能                   [Skill]                  /system/skills
   ├─ 工具                   [Tools]                  /system/tools
-  ├─ 通知推送               [Notifications]          /system/notify
-  ├─ 聊天机器人             [Chat bot]               /system/chat-bridge
   ├─ 拦截                   [Interception]           /system/intercept
+  ├─ 消息中心               [Message center]         /system/notify
   ├─ 审批记录               [Approval Records]       /system/intercept/approvals
-  ├─ 日志                   [Logs]                   /system/logs
+  ├─ 系统日志               [System logs]            /system/logs
   └─ 系统配置               [System Settings]        /system/settings
 ```
 
@@ -2067,7 +2065,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 - `LLM Recording` 的中文是“LLM 录制”，不是“LLM 记录”；
 - `Tools` 的中文是“工具”，不是“工具注册”；
 - `System Settings` 的中文是“系统配置”，不是“设置”；
-- `Notifications` 是“通知推送”，`Chat bot` 是“聊天机器人”；
+- `Message center` 是“消息中心”，下设“推送渠道 / 聊天机器人 / 投递记录 / 全局设置”四个 Tab；
 - `LLM` 是“大语言模型”，`Agent` 是“智能体”，`Skill` 是“技能”。
 
 如果产品决定把这些名称改成“总览 / AI 任务 / 漏洞 / 流量证据”，必须同步修改所有 locale、页面标题和搜索索引，不能只在侧边栏文档里换词。

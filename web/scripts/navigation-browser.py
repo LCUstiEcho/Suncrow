@@ -47,7 +47,7 @@ with sync_playwright() as p:
         ('/system/intercept','Tool call rules','Model config','tab=judge'),
         ('/system/intercept','Tool call rules','Asset interception','tab=assets'),
         ('/system/tools','System tools','Custom tools','tab=custom'),
-        ('/system/notify','Channels','Delivery log','tab=deliveries'),
+        ('/system/notify','Push channels','Delivery log','tab=deliveries'),
     ]:
         run(args[0],lambda args=args: roundtrip(*args))
     def task_finding():
