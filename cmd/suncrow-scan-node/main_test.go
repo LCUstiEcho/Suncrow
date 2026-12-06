@@ -35,7 +35,7 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 func TestDockerArgsApplyProxyOnlyForProxyEgress(t *testing.T) {
 	cfg := config{instanceID: "node-1", dockerNetwork: "bridge", egressProxy: "http://proxy:3128"}
 	direct := dockerArgs(cfg, "c1", "/tmp/work", "image", "httpx", "direct", []string{"-l", "x"})
-	if !slices.Contains(direct, "/tmp:rw,nosuid,nodev,size=256m") {
+	if !slices.Contains(direct, "/tmp:rw,exec,nosuid,nodev,size=256m") {
 		t.Fatalf("engine tmpfs must allow Chromium helper execution: %v", direct)
 	}
 	if slices.Contains(direct, "HTTP_PROXY=http://proxy:3128") {
