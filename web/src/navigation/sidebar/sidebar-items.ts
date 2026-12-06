@@ -74,7 +74,7 @@ export const sidebarItems: NavGroup[] = [
     id: 1,
     label: t("Functions"),
     items: [
-      { id: "dashboard", title: t("Overview"), url: "/dashboard", icon: LayoutDashboard },
+      { id: "overview", title: t("Overview"), url: "/overview", icon: LayoutDashboard },
       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
       { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },

@@ -46,7 +46,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               tooltip={APP_CONFIG.name}
               className="h-12 gap-2.5 rounded-lg px-2 py-1.5 group-data-[collapsible=icon]:justify-center"
             >
-              <Link prefetch={false} href="/dashboard" className="min-w-0">
+              <Link prefetch={false} href="/overview" className="min-w-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <picture className="contents">
                   <source srcSet="/logo.svg" type="image/svg+xml" />

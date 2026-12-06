@@ -1994,7 +1994,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 | 分组 | item id | 菜单 i18n key | 中文标题 | URL | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| `Functions` | `dashboard` | `Overview` | 总览 | `/dashboard` | 现有 |
+| `Functions` | `overview` | `Overview` | 总览 | `/overview` | 现有 |
 | `Functions` | `chat` | `Chat` | 对话 | `/chat` | 现有 |
 | `Functions` | `tasks` | `Tasks` | 任务 | `/function/tasks` | 现有 |
 | `Functions` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
@@ -2022,13 +2022,13 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `logs` | `System logs` | 系统日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Runtime` / `Scan` / `Assets` / `Internal proxy` / `System` 六组。发现页放在任务下面；浏览器、工具执行、LLM 录制、工作空间和流量归入 `Runtime`；资产和企业归入 `Assets`，不再单列“风险”；代理节点和网络覆盖归入 `Internal proxy`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
+上述页面均已落地，侧边栏实际为 `Functions` / `Runtime` / `Scan` / `Assets` / `Internal proxy` / `System` 六组。发现页放在任务下面；浏览器、工具执行、LLM 录制、工作空间和流量归入 `Runtime`；资产和企业归入 `Assets`，不再单列“风险”；代理节点和网络覆盖归入 `Internal proxy`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留；总览页路径为 `/overview`，`/dashboard` 保留为兼容跳转。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
 
 完整菜单预览（6 个分组，26 项）：
 
 ```text
 功能 (Functions)
-  ├─ 总览                   [Overview]               /dashboard
+  ├─ 总览                   [Overview]               /overview
   ├─ 对话                   [Chat]                   /chat
   ├─ 任务                   [Tasks]                  /function/tasks
   └─ 发现                   [Findings]               /function/findings
