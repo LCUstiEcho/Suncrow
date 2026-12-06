@@ -16,7 +16,7 @@
   --login-card-shadow: 0 28px 90px -36px rgb(0 0 0 / 0.78);
 }
 
-/* Suncrow Signal keeps the zero-radius, hard-offset geometry of the preset. */
+/* Suncrow Signal keeps the hard-offset geometry of the preset. */
 :root[data-theme-preset="brutalist"] {
   --login-card-shadow: 8px 8px 0 0 var(--foreground);
 }
