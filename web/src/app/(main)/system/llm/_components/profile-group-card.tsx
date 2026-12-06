@@ -92,10 +92,10 @@ function CompactQuota({ check }: { check?: LLMProviderCheck }) {
 
 /**
  * The group header already names the provider, so a key called
- * "OpenCode Go - 1" only needs to say "Backup Key 1". Custom labels survive:
+ * "OpenCode Go - 1" only needs a neutral number. Custom labels survive:
  * "OpenCode Go - 工作号" becomes "工作号".
  */
-function keyLabel(profile: LLMProfile, groupName: string, backupIndex: number): string {
+function keyLabel(profile: LLMProfile, groupName: string, index: number): string {
   const name = profile.name.trim();
   const provider = groupName.trim();
   let suffix = name;
@@ -105,12 +105,8 @@ function keyLabel(profile: LLMProfile, groupName: string, backupIndex: number): 
       .replace(/^[\s·•—–\-_|/]+/, "")
       .trim();
   }
-  const numbered = suffix.match(/^(?:key\s*)?(\d+)$/i);
-  if (numbered) {
-    return profile.is_default ? t("Primary Key") : t("Backup Key {n}", { n: Number(numbered[1]) });
-  }
-  if (suffix) return suffix;
-  return profile.is_default ? t("Primary Key") : t("Backup Key {n}", { n: backupIndex });
+  if (!suffix || /^(?:key\s*)?\d+$/i.test(suffix)) return t("Key {n}", { n: index + 1 });
+  return suffix;
 }
 
 function KeyRow({
@@ -370,7 +366,7 @@ export function ProfileGroupCard({
           <KeyRow
             key={profile.id}
             profile={profile}
-            label={keyLabel(profile, group.name, group.profiles[0]?.is_default ? Math.max(1, index) : index + 1)}
+            label={keyLabel(profile, group.name, index)}
             member={health.get(profile.id)}
             check={checks.get(profile.id)}
             checking={checkingIds[profile.id]}

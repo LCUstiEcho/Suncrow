@@ -2831,8 +2831,6 @@
   "API Key is required": "Cần nhập API Key",
   "Delete key": "Xóa khóa",
   "Key {n}": "Khóa {n}",
-  "Primary Key": "Khóa chính",
-  "Backup Key {n}": "Khóa dự phòng {n}",
   "Key added: {name}": "Đã thêm khóa: {name}",
   "Key name": "Tên khóa",
   "Key name is required": "Cần nhập tên khóa",
