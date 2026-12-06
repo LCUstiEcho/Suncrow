@@ -201,7 +201,7 @@ export default function LoginPage() {
             <div className="flex items-center gap-3 font-medium text-[9px] text-white/35 uppercase tracking-[0.18em]">
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-1.5 rounded-full bg-primary shadow-[0_0_10px_var(--primary)]" />
-                Self-hosted
+                {t("Self-hosted")}
               </span>
               <span className="h-3 w-px bg-white/15" />
               <span>AGPL-3.0</span>
