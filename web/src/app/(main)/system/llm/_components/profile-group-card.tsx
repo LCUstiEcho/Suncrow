@@ -101,6 +101,9 @@ function KeyRow({
   onActivate,
   onRemove,
   onCheck,
+  leading,
+  showStar = true,
+  subtitle,
 }: {
   profile: LLMProfile;
   member?: LLMPoolMember;
@@ -112,6 +115,9 @@ function KeyRow({
   onActivate: () => void;
   onRemove: () => void;
   onCheck: (mode: LLMCheckMode) => void;
+  leading?: React.ReactNode;
+  showStar?: boolean;
+  subtitle?: string;
 }) {
   const [open, setOpen] = React.useState(false);
   const health = healthOf(profile, member, now);
@@ -119,14 +125,17 @@ function KeyRow({
     <Collapsible open={open} onOpenChange={setOpen}>
       <div className={cn("px-4 py-3", profile.is_default && "bg-amber-400/5")}>
         <div className="flex items-start gap-2">
+          {leading}
           <CollapsibleTrigger asChild>
             <button type="button" className="flex min-w-0 flex-1 items-start gap-2 text-left">
-              <StarIcon
-                className={cn(
-                  "mt-0.5 size-3.5 shrink-0",
-                  profile.is_default ? "fill-amber-400 text-amber-400" : "text-muted-foreground/35",
-                )}
-              />
+              {showStar && (
+                <StarIcon
+                  className={cn(
+                    "mt-0.5 size-3.5 shrink-0",
+                    profile.is_default ? "fill-amber-400 text-amber-400" : "text-muted-foreground/35",
+                  )}
+                />
+              )}
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="truncate font-medium text-sm">{profile.name}</span>
@@ -145,6 +154,7 @@ function KeyRow({
                   )}
                 </span>
                 <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground text-xs">
+                  {subtitle && <span className="font-mono">{subtitle}</span>}
                   {profile.api_key_hint && <span className="font-mono">{profile.api_key_hint}</span>}
                   <CompactQuota check={check} />
                   {check?.quota.plan && (
@@ -255,6 +265,45 @@ export function ProfileGroupCard({
 }) {
   const active = group.profiles.some((profile) => profile.is_default);
   const busy = group.profiles.some((profile) => checkingIds[profile.id] !== undefined);
+
+  if (group.profiles.length === 1) {
+    const profile = group.profiles[0];
+    return (
+      <Card className={cn("gap-0 overflow-hidden py-0", active && "border-amber-400/50")}>
+        <CardContent className="p-0">
+          <KeyRow
+            profile={profile}
+            member={health.get(profile.id)}
+            check={checks.get(profile.id)}
+            checking={checkingIds[profile.id]}
+            now={now}
+            poolOn={poolOn}
+            onEdit={() => onEdit(profile)}
+            onActivate={() => onActivate(profile)}
+            onRemove={() => onRemove(profile)}
+            onCheck={(mode) => onCheck(profile.id, mode)}
+            leading={
+              <span className="relative mt-0.5 shrink-0">
+                <ProviderIcon preset={group.preset} className="size-8 p-1" />
+                {profile.is_default && (
+                  <StarIcon className="absolute -top-1 -right-1 size-3 fill-amber-400 text-amber-400" />
+                )}
+              </span>
+            }
+            showStar={false}
+            subtitle={profile.model}
+          />
+          <div className="border-t px-4 py-2">
+            <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onAddKey(group)}>
+              <PlusIcon className="size-3.5" />
+              {t("Add key")}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
     <Card className={cn("gap-0 overflow-hidden py-0", active && "border-amber-400/50")}>
       <div className="flex flex-wrap items-start gap-3 border-b px-4 py-3">
@@ -264,11 +313,6 @@ export function ProfileGroupCard({
             <span className="truncate font-medium text-sm">{group.name}</span>
             {group.profiles.length > 1 && (
               <Badge variant="outline">{t("{count} keys", { count: group.profiles.length })}</Badge>
-            )}
-            {active && (
-              <Badge variant="outline" className="border-amber-400/50 text-amber-600 dark:text-amber-400">
-                {t("Active")}
-              </Badge>
             )}
           </div>
           <code className="mt-0.5 block truncate font-mono text-muted-foreground text-xs">
