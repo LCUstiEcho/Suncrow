@@ -1142,9 +1142,9 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 │       ├── 执行节点
 │       ├── 覆盖视图
 │       └── 任务
-├── 执行
-│   ├── 执行节点 /execution/runners（跨公司运维）
-│   └── 出口覆盖 /execution/coverage（跨公司覆盖矩阵）
+├── 内网代理
+│   ├── 代理节点 /proxy/nodes（跨公司运维）
+│   └── 出口覆盖 /proxy/coverage（跨公司覆盖矩阵）
 ├── 任务
 └── 系统
 ```
