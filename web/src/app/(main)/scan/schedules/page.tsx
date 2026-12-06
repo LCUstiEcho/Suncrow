@@ -42,6 +42,54 @@ import type { ScanProfile, ScanSchedule, ScanScheduleRun } from "@/lib/types";
 
 import { ScanTime, scanTargets, scopeFromLines } from "../_components/scan-shared";
 
+type ScheduleMode = "interval" | "daily" | "weekly" | "monthly" | "custom";
+
+const INTERVAL_HOURS = ["1", "2", "3", "4", "6", "8", "12"];
+const MINUTE_STEPS = ["0", "15", "30", "45"];
+const WEEKDAYS = ["0", "1", "2", "3", "4", "5", "6"];
+const WEEKDAY_KEYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTH_DAYS = Array.from({ length: 31 }, (_, i) => String(i + 1));
+
+function timeParts(value: string): { hour: string; minute: string } {
+  const [hour = "2", minute = "0"] = value.split(":");
+  return { hour: String(Number(hour) || 0), minute: String(Number(minute) || 0) };
+}
+
+function timeValue(hour: string, minute: string): string {
+  return `${String(Number(hour) || 0).padStart(2, "0")}:${String(Number(minute) || 0).padStart(2, "0")}`;
+}
+
+function inferSchedule(expr: string): {
+  mode: ScheduleMode;
+  intervalHours?: string;
+  minute?: string;
+  time?: string;
+  weekday?: string;
+  monthDay?: string;
+} {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return { mode: "custom" };
+  const [minute, hour, day, month, weekday] = parts;
+  const isNumber = (value: string) => /^\d+$/.test(value);
+  if (isNumber(minute) && hour === "*" && day === "*" && month === "*" && weekday === "*") {
+    return { mode: "interval", intervalHours: "1", minute };
+  }
+  const interval = hour.match(/^\*\/(\d+)$/);
+  if (isNumber(minute) && interval && day === "*" && month === "*" && weekday === "*") {
+    return { mode: "interval", intervalHours: interval[1], minute };
+  }
+  if (isNumber(minute) && isNumber(hour) && day === "*" && month === "*" && weekday === "*") {
+    return { mode: "daily", time: timeValue(hour, minute) };
+  }
+  if (isNumber(minute) && isNumber(hour) && day === "*" && month === "*" && isNumber(weekday)) {
+    return { mode: "weekly", time: timeValue(hour, minute), weekday };
+  }
+  if (isNumber(minute) && isNumber(hour) && isNumber(day) && month === "*" && weekday === "*") {
+    return { mode: "monthly", time: timeValue(hour, minute), monthDay: day };
+  }
+  return { mode: "custom" };
+}
+
 export default function ScanSchedulesPage() {
   const [schedules, setSchedules] = React.useState<ScanSchedule[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -93,7 +141,9 @@ export default function ScanSchedulesPage() {
             <CalendarClockIcon className="size-5 text-primary" /> {t("Scan schedules")}
           </h1>
           <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
-            {t("Cron schedules create one-shot jobs from the same workflow. Missed and overlap policies are enforced per time slot; run-now does not move the next scheduled time.")}
+            {t(
+              "Cron schedules create one-shot jobs from the same workflow. Missed and overlap policies are enforced per time slot; run-now does not move the next scheduled time.",
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -108,7 +158,9 @@ export default function ScanSchedulesPage() {
 
       {loading ? (
         <div className="grid gap-3 lg:grid-cols-2">
-          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-44 rounded-xl" />)}
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-44 rounded-xl" />
+          ))}
         </div>
       ) : schedules.length === 0 ? (
         <Card>
@@ -116,7 +168,9 @@ export default function ScanSchedulesPage() {
             <CalendarClockIcon className="size-10 text-muted-foreground/50" />
             <div>
               <p className="font-medium">{t("No scan schedules yet")}</p>
-              <p className="mt-1 text-muted-foreground text-sm">{t("Create a cron schedule for recurring recon. The scheduler runs independently of agent triggers.")}</p>
+              <p className="mt-1 text-muted-foreground text-sm">
+                {t("Create a cron schedule for recurring recon. The scheduler runs independently of agent triggers.")}
+              </p>
             </div>
             <Button onClick={() => setDialog({ open: true })}>
               <PlusIcon className="size-4" /> {t("New schedule")}
@@ -181,9 +235,15 @@ function ScheduleCard({
               <Badge variant={schedule.enabled ? "default" : "secondary"} className="text-[10px]">
                 {schedule.enabled ? t("Enabled") : t("Paused")}
               </Badge>
-              <Badge variant="outline" className="font-mono text-[10px]">{schedule.cron_expr}</Badge>
-              <Badge variant="outline" className="text-[10px]">{schedule.timezone}</Badge>
-              <Badge variant="outline" className="text-[10px]">{schedule.node_placement}</Badge>
+              <Badge variant="outline" className="font-mono text-[10px]">
+                {schedule.cron_expr}
+              </Badge>
+              <Badge variant="outline" className="text-[10px]">
+                {schedule.timezone}
+              </Badge>
+              <Badge variant="outline" className="text-[10px]">
+                {schedule.node_placement}
+              </Badge>
             </div>
           </div>
           <span className="font-mono text-muted-foreground text-xs">#{schedule.id}</span>
@@ -206,12 +266,22 @@ function ScheduleCard({
               <span className="truncate">{target}</span>
             </Badge>
           ))}
-          {targets.length > 5 && <Badge variant="outline" className="text-[10px]">+{targets.length - 5}</Badge>}
+          {targets.length > 5 && (
+            <Badge variant="outline" className="text-[10px]">
+              +{targets.length - 5}
+            </Badge>
+          )}
         </div>
         <div className="flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-[10px] text-muted-foreground">
-          <span>{t("Missed")}: {schedule.missed_policy}</span>
-          <span>{t("Overlap")}: {schedule.overlap_policy}</span>
-          <span>{t("Grace")}: {schedule.grace_seconds}s</span>
+          <span>
+            {t("Missed")}: {schedule.missed_policy}
+          </span>
+          <span>
+            {t("Overlap")}: {schedule.overlap_policy}
+          </span>
+          <span>
+            {t("Grace")}: {schedule.grace_seconds}s
+          </span>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1">
           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onRun}>
@@ -251,7 +321,13 @@ function ScheduleDialog({
   const [name, setName] = React.useState("");
   const [targets, setTargets] = React.useState("");
   const [profileId, setProfileId] = React.useState("");
-  const [cron, setCron] = React.useState("0 2 * * *");
+  const [mode, setMode] = React.useState<ScheduleMode>("daily");
+  const [intervalHours, setIntervalHours] = React.useState("6");
+  const [minute, setMinute] = React.useState("0");
+  const [time, setTime] = React.useState("02:00");
+  const [weekday, setWeekday] = React.useState("1");
+  const [monthDay, setMonthDay] = React.useState("1");
+  const [customCron, setCustomCron] = React.useState("0 2 * * *");
   const [timezone, setTimezone] = React.useState("Asia/Shanghai");
   const [placement, setPlacement] = React.useState("local_only");
   const [overflow, setOverflow] = React.useState(false);
@@ -282,7 +358,14 @@ function ScheduleDialog({
       setName(edit.name);
       setTargets(scanTargets(edit.scope as Record<string, unknown>).join("\n"));
       setProfileId(String(edit.profile_id));
-      setCron(edit.cron_expr);
+      const inferred = inferSchedule(edit.cron_expr);
+      setMode(inferred.mode);
+      setCustomCron(edit.cron_expr);
+      if (inferred.intervalHours) setIntervalHours(inferred.intervalHours);
+      if (inferred.minute) setMinute(inferred.minute);
+      if (inferred.time) setTime(inferred.time);
+      if (inferred.weekday) setWeekday(inferred.weekday);
+      if (inferred.monthDay) setMonthDay(inferred.monthDay);
       setTimezone(edit.timezone);
       setPlacement(edit.node_placement);
       setOverflow(edit.allow_remote_overflow);
@@ -294,7 +377,13 @@ function ScheduleDialog({
     } else {
       setName("");
       setTargets("");
-      setCron("0 2 * * *");
+      setMode("daily");
+      setIntervalHours("6");
+      setMinute("0");
+      setTime("02:00");
+      setWeekday("1");
+      setMonthDay("1");
+      setCustomCron("0 2 * * *");
       setTimezone("Asia/Shanghai");
       setPlacement("local_only");
       setOverflow(false);
@@ -305,6 +394,51 @@ function ScheduleDialog({
       setEnabled(true);
     }
   }, [open, edit]);
+
+  const cron = React.useMemo(() => {
+    if (mode === "custom") return customCron.trim() || "0 2 * * *";
+    const { hour, minute: minuteOfHour } = timeParts(time);
+    if (mode === "interval") return `${minute} */${intervalHours} * * *`;
+    if (mode === "daily") return `${minuteOfHour} ${hour} * * *`;
+    if (mode === "weekly") return `${minuteOfHour} ${hour} * * ${weekday}`;
+    return `${minuteOfHour} ${hour} ${monthDay} * *`;
+  }, [mode, customCron, time, minute, intervalHours, weekday, monthDay]);
+
+  const summary = React.useMemo(() => {
+    if (mode === "custom") return t("Custom Cron");
+    if (mode === "interval") {
+      return t("Every {count} hours at minute {minute}", { count: intervalHours, minute });
+    }
+    if (mode === "daily") return t("Daily at {time}", { time });
+    if (mode === "weekly") {
+      return t("Weekly on {weekday} at {time}", {
+        weekday: t(WEEKDAY_KEYS[Number(weekday)] ?? "Monday"),
+        time,
+      });
+    }
+    return t("Monthly on day {day} at {time}", { day: monthDay, time });
+  }, [mode, intervalHours, minute, time, weekday, monthDay]);
+
+  const selectMode = (next: ScheduleMode) => {
+    if (next === "custom" && mode !== "custom") setCustomCron(cron);
+    setMode(next);
+  };
+
+  const applyPreset = (next: {
+    mode: ScheduleMode;
+    intervalHours?: string;
+    minute?: string;
+    time?: string;
+    weekday?: string;
+    monthDay?: string;
+  }) => {
+    setMode(next.mode);
+    if (next.intervalHours) setIntervalHours(next.intervalHours);
+    if (next.minute) setMinute(next.minute);
+    if (next.time) setTime(next.time);
+    if (next.weekday) setWeekday(next.weekday);
+    if (next.monthDay) setMonthDay(next.monthDay);
+  };
 
   const submit = async () => {
     const scope = scopeFromLines(targets);
@@ -344,13 +478,30 @@ function ScheduleDialog({
     }
   };
 
+  const modes: { value: ScheduleMode; label: string }[] = [
+    { value: "interval", label: t("Interval") },
+    { value: "daily", label: t("Daily") },
+    { value: "weekly", label: t("Weekly") },
+    { value: "monthly", label: t("Monthly") },
+    { value: "custom", label: t("Custom") },
+  ];
+  const presets: { label: string; value: Parameters<typeof applyPreset>[0] }[] = [
+    { label: t("Every hour"), value: { mode: "interval", intervalHours: "1", minute: "0" } },
+    { label: t("Every 6 hours"), value: { mode: "interval", intervalHours: "6", minute: "0" } },
+    { label: t("Daily at 02:00"), value: { mode: "daily", time: "02:00" } },
+    { label: t("Weekly on Monday at 09:00"), value: { mode: "weekly", weekday: "1", time: "09:00" } },
+    { label: t("Monthly on day 1 at 03:00"), value: { mode: "monthly", monthDay: "1", time: "03:00" } },
+  ];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{edit ? t("Edit scan schedule") : t("New scan schedule")}</DialogTitle>
           <DialogDescription>
-            {t("A five-field cron expression in an IANA timezone. The schedule creates jobs; execution still uses the same lease queue and node placement.")}
+            {t(
+              "Choose a recurring time or use advanced Cron in an IANA timezone. The schedule creates jobs; execution still uses the same lease queue and node placement.",
+            )}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
@@ -362,10 +513,14 @@ function ScheduleDialog({
             <div className="grid gap-1.5">
               <Label>{t("Workflow")}</Label>
               <Select value={profileId} onValueChange={setProfileId}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
                   {templates.map((p) => (
-                    <SelectItem key={p.id} value={String(p.id)}>{p.name} v{p.version}</SelectItem>
+                    <SelectItem key={p.id} value={String(p.id)}>
+                      {p.name} v{p.version}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -373,24 +528,164 @@ function ScheduleDialog({
           </div>
           <div className="grid gap-1.5">
             <Label>{t("Targets (one per line)")}</Label>
-            <Textarea value={targets} onChange={(e) => setTargets(e.target.value)} rows={6} className="font-mono text-xs" />
+            <Textarea
+              value={targets}
+              onChange={(e) => setTargets(e.target.value)}
+              rows={6}
+              className="font-mono text-xs"
+            />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid gap-1.5">
-              <Label>{t("Cron expression")}</Label>
-              <Input value={cron} onChange={(e) => setCron(e.target.value)} className="font-mono" placeholder="0 2 * * *" />
-              <p className="text-[10px] text-muted-foreground">{t("minute hour day-of-month month day-of-week")}</p>
+          <div className="rounded-xl border bg-muted/20 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarClockIcon className="size-4 text-primary" />
+                <span className="font-medium text-sm">{t("Run frequency")}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Quick presets")}</span>
+                {presets.map((preset) => (
+                  <Button
+                    key={preset.label}
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => applyPreset(preset.value)}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
             </div>
-            <div className="grid gap-1.5">
-              <Label>{t("Timezone")}</Label>
-              <Input value={timezone} onChange={(e) => setTimezone(e.target.value)} className="font-mono" placeholder="Asia/Shanghai" />
+
+            <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+              {modes.map((item) => (
+                <Button
+                  key={item.value}
+                  type="button"
+                  variant={mode === item.value ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => selectMode(item.value)}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+
+            <div className={["mt-3 grid gap-3", mode === "daily" ? "sm:grid-cols-2" : "sm:grid-cols-3"].join(" ")}>
+              {mode === "interval" && (
+                <>
+                  <div className="grid gap-1.5">
+                    <Label>{t("Every N hours")}</Label>
+                    <Select value={intervalHours} onValueChange={setIntervalHours}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {INTERVAL_HOURS.map((value) => (
+                          <SelectItem key={value} value={value}>
+                            {value}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label>{t("At minute")}</Label>
+                    <Select value={minute} onValueChange={setMinute}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MINUTE_STEPS.map((value) => (
+                          <SelectItem key={value} value={value}>
+                            {value}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </>
+              )}
+              {mode === "weekly" && (
+                <div className="grid gap-1.5">
+                  <Label>{t("Weekday")}</Label>
+                  <Select value={weekday} onValueChange={setWeekday}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {WEEKDAYS.map((value) => (
+                        <SelectItem key={value} value={value}>
+                          {t(WEEKDAY_KEYS[Number(value)] ?? "Monday")}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              {mode === "monthly" && (
+                <div className="grid gap-1.5">
+                  <Label>{t("Day of month")}</Label>
+                  <Select value={monthDay} onValueChange={setMonthDay}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {MONTH_DAYS.map((value) => (
+                        <SelectItem key={value} value={value}>
+                          {value}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              {(mode === "daily" || mode === "weekly" || mode === "monthly") && (
+                <div className="grid gap-1.5">
+                  <Label>{t("Time of day")}</Label>
+                  <Input type="time" value={time} onChange={(e) => setTime(e.target.value || "02:00")} />
+                </div>
+              )}
+              {mode === "custom" && (
+                <div className="grid gap-1.5 sm:col-span-2">
+                  <Label>{t("Cron expression")}</Label>
+                  <Input
+                    value={customCron}
+                    onChange={(e) => setCustomCron(e.target.value)}
+                    className="font-mono"
+                    placeholder="0 2 * * *"
+                  />
+                  <p className="text-[10px] text-muted-foreground">
+                    {t("Use five fields: minute hour day month weekday.")}
+                  </p>
+                </div>
+              )}
+              <div className="grid gap-1.5">
+                <Label>{t("Timezone")}</Label>
+                <Input
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                  className="font-mono"
+                  placeholder="Asia/Shanghai"
+                />
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/60 px-3 py-2">
+              <span className="flex items-center gap-1.5 text-xs">
+                <CalendarClockIcon className="size-3.5 text-primary" />
+                <span className="font-medium">{summary}</span>
+              </span>
+              <code className="font-mono text-[10px] text-muted-foreground">{cron}</code>
             </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid gap-1.5">
               <Label>{t("Node placement")}</Label>
               <Select value={placement} onValueChange={setPlacement}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="local_only">{t("Local node only")}</SelectItem>
                   <SelectItem value="local_first">{t("Local first")}</SelectItem>
@@ -413,7 +708,9 @@ function ScheduleDialog({
             <div className="grid gap-1.5">
               <Label>{t("Missed policy")}</Label>
               <Select value={missed} onValueChange={setMissed}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="skip">{t("Skip missed runs")}</SelectItem>
                   <SelectItem value="catch_up_once">{t("Catch up once")}</SelectItem>
@@ -423,7 +720,9 @@ function ScheduleDialog({
             <div className="grid gap-1.5">
               <Label>{t("Overlap policy")}</Label>
               <Select value={overlap} onValueChange={setOverlap}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="skip">{t("Skip while running")}</SelectItem>
                   <SelectItem value="queue_one">{t("Queue one")}</SelectItem>
@@ -441,15 +740,25 @@ function ScheduleDialog({
           </label>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>{t("Cancel")}</Button>
-          <Button onClick={() => void submit()} disabled={busy}>{busy ? t("Saving…") : t("Save")}</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+            {t("Cancel")}
+          </Button>
+          <Button onClick={() => void submit()} disabled={busy}>
+            {busy ? t("Saving…") : t("Save")}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-function HistoryDialog({ schedule, onOpenChange }: { schedule: ScanSchedule | null; onOpenChange: (open: boolean) => void }) {
+function HistoryDialog({
+  schedule,
+  onOpenChange,
+}: {
+  schedule: ScanSchedule | null;
+  onOpenChange: (open: boolean) => void;
+}) {
   const [runs, setRuns] = React.useState<ScanScheduleRun[]>([]);
   const [loading, setLoading] = React.useState(false);
   React.useEffect(() => {
@@ -466,7 +775,9 @@ function HistoryDialog({ schedule, onOpenChange }: { schedule: ScanSchedule | nu
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("Run history: {name}", { name: schedule?.name ?? "" })}</DialogTitle>
-          <DialogDescription>{t("Each occurrence is audited once, including skipped and blocked slots.")}</DialogDescription>
+          <DialogDescription>
+            {t("Each occurrence is audited once, including skipped and blocked slots.")}
+          </DialogDescription>
         </DialogHeader>
         <Table>
           <TableHeader>
@@ -480,26 +791,43 @@ function HistoryDialog({ schedule, onOpenChange }: { schedule: ScanSchedule | nu
           <TableBody>
             {runs.map((run) => (
               <TableRow key={run.id}>
-                <TableCell><ScanTime value={run.scheduled_for} className="text-xs text-foreground" /></TableCell>
-                <TableCell><Badge variant="outline" className="text-[10px]">{run.state}</Badge></TableCell>
+                <TableCell>
+                  <ScanTime value={run.scheduled_for} className="text-xs text-foreground" />
+                </TableCell>
+                <TableCell>
+                  <Badge variant="outline" className="text-[10px]">
+                    {run.state}
+                  </Badge>
+                </TableCell>
                 <TableCell>
                   {run.job_id ? (
-                    <Link href={`/scan/jobs/detail?id=${run.job_id}`} className="font-mono text-primary text-xs hover:underline">
+                    <Link
+                      href={`/scan/jobs/detail?id=${run.job_id}`}
+                      className="font-mono text-primary text-xs hover:underline"
+                    >
                       #{run.job_id}
                     </Link>
-                  ) : "—"}
+                  ) : (
+                    "—"
+                  )}
                 </TableCell>
-                <TableCell className="max-w-[260px] truncate text-xs text-muted-foreground" title={run.reason}>{run.reason || "—"}</TableCell>
+                <TableCell className="max-w-[260px] truncate text-xs text-muted-foreground" title={run.reason}>
+                  {run.reason || "—"}
+                </TableCell>
               </TableRow>
             ))}
             {!loading && runs.length === 0 && (
               <TableRow>
-                <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">{t("No runs yet.")}</TableCell>
+                <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">
+                  {t("No runs yet.")}
+                </TableCell>
               </TableRow>
             )}
             {loading && (
               <TableRow>
-                <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">{t("Loading…")}</TableCell>
+                <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">
+                  {t("Loading…")}
+                </TableCell>
               </TableRow>
             )}
           </TableBody>

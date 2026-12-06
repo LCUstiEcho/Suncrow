@@ -48,6 +48,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { formatShortDateTime } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import type { ScanEnginePack, ScanNode, ScanNodeDesiredState, ScanNodeEvent, ScanRegistrationToken } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -1173,66 +1174,265 @@ function NodeEventsDialog({ node, onOpenChange }: { node: ScanNode | null; onOpe
       .finally(() => setLoading(false));
   }, [node]);
 
+  const groups = React.useMemo(() => {
+    const out: { event: ScanNodeEvent; count: number; latestAt: string; oldestAt: string }[] = [];
+    for (const event of events) {
+      const last = out[out.length - 1];
+      if (last && last.event.event === event.event && last.event.reason === event.reason) {
+        last.count += 1;
+        last.oldestAt = event.created_at;
+      } else {
+        out.push({ event, count: 1, latestAt: event.created_at, oldestAt: event.created_at });
+      }
+    }
+    return out;
+  }, [events]);
+
+  const copyInstance = async () => {
+    if (!node?.instance_id) return;
+    try {
+      await navigator.clipboard.writeText(node.instance_id);
+      toast.success(t("Copied"));
+    } catch {
+      toast.error(t("Copy failed; select the text manually to copy"));
+    }
+  };
+
   return (
     <Dialog open={!!node} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] max-w-3xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{t("Node events: {name}", { name: node?.name ?? "" })}</DialogTitle>
+      <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="border-b px-5 py-4">
+          <DialogTitle className="flex flex-wrap items-center gap-2">
+            <ActivityIcon className="size-4 text-primary" />
+            {t("Node events: {name}", { name: node?.name ?? "" })}
+            {node && <ScanNodeStatusBadge status={node.status} />}
+          </DialogTitle>
           <DialogDescription>
             {t("Append-only lifecycle history, including stale results, instance replacement and lease recovery.")}
           </DialogDescription>
         </DialogHeader>
         {node && (
-          <div className="grid gap-2 rounded-lg border p-3 text-xs sm:grid-cols-2">
-            <div>
-              <span className="text-muted-foreground">{t("Instance")}: </span>
-              <span className="font-mono">{node.instance_id || "—"}</span>
-            </div>
-            <div>
-              <span className="text-muted-foreground">{t("Last heartbeat")}: </span>
-              <ScanTime value={node.last_heartbeat} />
-            </div>
-            <div>
-              <span className="text-muted-foreground">{t("Desired state")}: </span>
-              {node.desired_state}
-            </div>
-            <div>
-              <span className="text-muted-foreground">{t("Status")}: </span>
-              {node.status}
-            </div>
-          </div>
-        )}
-        <div className="space-y-2">
-          {loading && <p className="py-6 text-center text-muted-foreground text-sm">{t("Loading…")}</p>}
-          {!loading && events.length === 0 && (
-            <p className="py-6 text-center text-muted-foreground text-sm">{t("No node events yet.")}</p>
-          )}
-          {events.map((event) => (
-            <div key={event.id} className="flex gap-3 rounded-lg border p-3">
-              <span className={cn("mt-1 size-2 shrink-0 rounded-full", eventDot(event.event))} />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono font-medium text-xs">{event.event}</span>
-                  <ScanTime value={event.created_at} />
-                </div>
-                <p className="mt-1 text-muted-foreground text-xs">{event.reason || "—"}</p>
-                {event.payload && Object.keys(event.payload).length > 0 && (
-                  <JsonBlock value={event.payload} className="mt-2 max-h-40" />
+          <div className="grid gap-3 border-b bg-muted/20 px-5 py-4 sm:grid-cols-2">
+            <div className="min-w-0">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Instance")}</p>
+              <div className="mt-1 flex items-center gap-1">
+                <span className="truncate font-mono text-[11px]" title={node.instance_id || undefined}>
+                  {node.instance_id ? `${node.instance_id.slice(0, 18)}…` : "—"}
+                </span>
+                {node.instance_id && (
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="shrink-0 text-muted-foreground"
+                    onClick={() => void copyInstance()}
+                    title={t("Copy")}
+                  >
+                    <CopyIcon className="size-3" />
+                  </Button>
                 )}
               </div>
             </div>
-          ))}
+            <div>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Last heartbeat")}</p>
+              <ScanTime value={node.last_heartbeat} className="text-foreground" />
+            </div>
+            <div className="flex items-start gap-4">
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Status")}</p>
+                <ScanNodeStatusBadge status={node.status} />
+              </div>
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Desired state")}</p>
+                <DesiredStateBadge state={node.desired_state} />
+              </div>
+            </div>
+            <div>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Events")}</p>
+              <p className="mt-0.5 text-xs">{t("{count} events", { count: events.length })}</p>
+            </div>
+          </div>
+        )}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="space-y-2 p-5">
+            {loading && (
+              <div className="space-y-2">
+                <Skeleton className="h-16 rounded-lg" />
+                <Skeleton className="h-16 rounded-lg" />
+                <Skeleton className="h-16 rounded-lg" />
+              </div>
+            )}
+            {!loading && events.length === 0 && (
+              <div className="flex flex-col items-center gap-2 py-10 text-center">
+                <ActivityIcon className="size-8 text-muted-foreground/40" />
+                <p className="text-muted-foreground text-sm">{t("No node events yet.")}</p>
+              </div>
+            )}
+            {!loading &&
+              groups.map((group) => {
+                const meta = eventMeta(group.event.event);
+                return (
+                  <div key={group.event.id} className="rounded-lg border bg-card/60 p-3">
+                    <div className="flex items-start gap-2.5">
+                      <span className={meta.tone}>{meta.icon}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-xs">{meta.label}</span>
+                          {group.count > 1 && (
+                            <Badge variant="secondary" className="text-[9px]">
+                              ×{group.count}
+                            </Badge>
+                          )}
+                          <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+                            {formatShortDateTime(group.latestAt, { seconds: false })}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-muted-foreground text-xs">{eventReason(group.event.reason)}</p>
+                        {group.count > 1 && (
+                          <p className="mt-1 text-[10px] text-muted-foreground">
+                            {t("{count} occurrences", { count: group.count })} ·{" "}
+                            {t("Since {time}", { time: formatShortDateTime(group.oldestAt, { seconds: false }) })}
+                          </p>
+                        )}
+                        {group.event.payload && Object.keys(group.event.payload).length > 0 && (
+                          <details className="mt-2">
+                            <summary className="cursor-pointer select-none text-[10px] text-muted-foreground hover:text-foreground">
+                              {t("Details")}
+                            </summary>
+                            <JsonBlock value={group.event.payload} className="mt-1 max-h-32" />
+                          </details>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
         </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-function eventDot(event: string) {
-  if (event.includes("error") || event.includes("rejected") || event.includes("offline")) return "bg-destructive";
-  if (event.includes("superseded") || event.includes("maintenance") || event.includes("drain")) return "bg-amber-500";
-  if (event.includes("enabled") || event.includes("registered") || event.includes("finished")) return "bg-emerald-500";
-  return "bg-sky-500";
+function eventMeta(event: string): { label: string; icon: React.ReactNode; tone: string } {
+  const base = "flex size-7 shrink-0 items-center justify-center rounded-full";
+  switch (event) {
+    case "registered":
+      return {
+        label: t("Node registered"),
+        icon: <CheckIcon className="size-3.5" />,
+        tone: cn(base, "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"),
+      };
+    case "instance_superseded":
+      return {
+        label: t("Instance replaced"),
+        icon: <RefreshCwIcon className="size-3.5" />,
+        tone: cn(base, "bg-amber-500/10 text-amber-600 dark:text-amber-400"),
+      };
+    case "offline":
+      return {
+        label: t("Node offline"),
+        icon: <ServerOffIcon className="size-3.5" />,
+        tone: cn(base, "bg-destructive/10 text-destructive"),
+      };
+    case "online":
+      return {
+        label: t("Node online"),
+        icon: <ActivityIcon className="size-3.5" />,
+        tone: cn(base, "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"),
+      };
+    case "token_rotated":
+      return {
+        label: t("Token rotated"),
+        icon: <KeyRoundIcon className="size-3.5" />,
+        tone: cn(base, "bg-sky-500/10 text-sky-600 dark:text-sky-400"),
+      };
+    case "decommissioned":
+      return {
+        label: t("Node decommissioned"),
+        icon: <Trash2Icon className="size-3.5" />,
+        tone: cn(base, "bg-muted text-muted-foreground"),
+      };
+    case "labels_updated":
+      return {
+        label: t("Labels updated"),
+        icon: <Settings2Icon className="size-3.5" />,
+        tone: cn(base, "bg-sky-500/10 text-sky-600 dark:text-sky-400"),
+      };
+    case "lease_expired":
+      return {
+        label: t("Lease expired"),
+        icon: <ClockIcon className="size-3.5" />,
+        tone: cn(base, "bg-amber-500/10 text-amber-600 dark:text-amber-400"),
+      };
+    case "stale_result_rejected":
+      return {
+        label: t("Stale result rejected"),
+        icon: <CircleAlertIcon className="size-3.5" />,
+        tone: cn(base, "bg-destructive/10 text-destructive"),
+      };
+    case "disabled":
+      return {
+        label: t("Node disabled"),
+        icon: <PauseIcon className="size-3.5" />,
+        tone: cn(base, "bg-muted text-muted-foreground"),
+      };
+    case "enabled":
+      return {
+        label: t("Node enabled"),
+        icon: <PlayIcon className="size-3.5" />,
+        tone: cn(base, "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"),
+      };
+    case "drain_started":
+      return {
+        label: t("Drain started"),
+        icon: <WrenchIcon className="size-3.5" />,
+        tone: cn(base, "bg-amber-500/10 text-amber-600 dark:text-amber-400"),
+      };
+    case "maintenance_started":
+      return {
+        label: t("Maintenance started"),
+        icon: <WrenchIcon className="size-3.5" />,
+        tone: cn(base, "bg-amber-500/10 text-amber-600 dark:text-amber-400"),
+      };
+    case "maintenance_finished":
+      return {
+        label: t("Maintenance finished"),
+        icon: <CheckIcon className="size-3.5" />,
+        tone: cn(base, "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"),
+      };
+    default:
+      return {
+        label: humanizeEvent(event),
+        icon: <ActivityIcon className="size-3.5" />,
+        tone: cn(base, "bg-sky-500/10 text-sky-600 dark:text-sky-400"),
+      };
+  }
+}
+
+function humanizeEvent(event: string): string {
+  const text = event.replace(/[_-]+/g, " ").trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : event;
+}
+
+function eventReason(reason: string): string {
+  const reasons: Record<string, string> = {
+    "a new process instance replaced the old one": t("A new process instance replaced the old one"),
+    "heartbeat timeout": t("Heartbeat timeout"),
+    "late result did not match the current lease": t("Late result did not match the current lease"),
+    "remote node enrolled": t("Remote node enrolled"),
+    "work item lease expired": t("Work item lease expired"),
+    "operator disabled": t("Operator disabled"),
+    "operator enabled": t("Operator enabled"),
+    "operator drain_started": t("Operator drain started"),
+    "operator maintenance_started": t("Operator maintenance started"),
+    "operator maintenance_finished": t("Operator maintenance finished"),
+    "operator labels update": t("Operator labels update"),
+  };
+  if (reasons[reason]) return reasons[reason];
+  if (reason.startsWith("operator ")) {
+    return t("Operator: {action}", { action: humanizeEvent(reason.slice("operator ".length)) });
+  }
+  return reason || "—";
 }
 
 function DeployDialog({
