@@ -175,7 +175,7 @@ Company (companies)
 | 平面 | 职责 |
 | --- | --- |
 | 控制面 | 注册、心跳、任务下发、scope 更新、吊销、调度 |
-| 数据面 | exec RPC、文件、日志、大对象传输、tunnel proxy 流 |
+| 数据面 | exec RPC、文件、日志、大对象传输、worker `egress` 流、tunnel proxy 流 |
 | 采集面 | worker 模式在 worker 侧 MITM/PCAP；tunnel 模式正文在 panel EgressConnector 采集，tunnel 只记连接审计 |
 | pivot 面 | P1 只有任务绑定的受控 egress；P3 才做多跳 pivot |
 | 工具面 | 决定每个工具在 panel、Linux worker 还是 worker agent 执行；tunnel 不执行工具 |
@@ -188,7 +188,7 @@ Company (companies)
 | --- | --- | --- |
 | Bash | worker（Linux agent 或 panel 本地 worker） | `tunnel` 不执行命令 |
 | Read / Write / Edit / List | worker 工作区（经 TaskFS） | 必须和 Bash 读写同一份工作区；tunnel 无工作区 |
-| WebFetch | worker 侧 fetch；tunnel 模式下由 panel 侧 fetch 或 worker 的 `egress` 流汇入 panel connector | 取决于执行模式；正文采集只在 panel 侧 |
+| WebFetch | worker 侧 fetch；tunnel 模式下由 panel 侧 fetch 或 worker 的 `egress` 流汇入 panel connector | 取决于执行模式；tunnel 模式正文只在 panel 侧采集 |
 | custom HTTP tool | 同 WebFetch | 不允许绕过 tunnel scope |
 | Browser / Playwright MCP | worker agent 侧浏览器，P2 | tunnel 模式不支持，preflight 拒绝 |
 | stdio MCP | worker agent 侧 MCP supervisor，P2 | tunnel 模式不支持 |
@@ -298,7 +298,8 @@ sudo ./suncrow-runner enroll \
   --panel https://suncrow.hq.example:8443 \
   --ca-fingerprint sha256:... \
   --token-file /dev/stdin \
-  --data-dir /var/lib/suncrow/agent
+  --data-dir /var/lib/suncrow/agent \
+  --execution-mode worker
 ```
 
 agent 本地生成密钥对，私钥不出主机；发送 CSR 和 token。面板校验 token，
@@ -626,7 +627,7 @@ CREATE TABLE company_authorizations (
 
 空对象表示不额外限制，只受当前 `company_scope` 约束。
 `scope_snapshot.cidrs` 可以包含 `/32`，但不能再出现裸 IP；服务端对裸 IP 返回
-400 `authorization_invalid`，不做静默补齐。现有 `company_scope.kind=ip` 在冻结
+400 `invalid_scope_snapshot`，不做静默补齐。现有 `company_scope.kind=ip` 在冻结
 时转为 `/32`；`task_scope_egress.kind='cidr'` 的值必须是合法 CIDR，现有迁移里
 裸 IP 的写入要先规范化，否则新 `netpolicy` 会拒绝任务。
 
@@ -654,7 +655,8 @@ tunnel 模式（远程 worker）：
 - `worker` 模式：capture proxy 复用 `traffic` 的 MITM 能力，按任务下发 CA；
   HTTP(S) 正文归档，raw TCP 可选 PCAP，BPF 限制在任务 scope。证据由 worker
   签名 manifest，panel 校验入库。
-- `tunnel` 模式：HTTP(S) 正文由 **panel 侧 EgressConnector/capture proxy** 采集，
+- `tunnel` 模式（P2）：HTTP(S) 正文由 **panel 侧 EgressConnector/capture proxy**
+  采集，
   无论工具在 panel 本地 worker 还是远程 worker 执行，正文都不在 tunnel agent
   解密。远程 worker 的 task 通过 `egress` 流把 HTTP CONNECT/SOCKS5 字节送到
   panel，由 panel 做 CONNECT 应答、TLS MITM 和正文记录；worker 桥只转发字节，
@@ -701,7 +703,7 @@ EgressConnector 完成；tunnel 证书只签连接审计，不冒充正文来源
 - `tunnel` 模式：CA 私钥只留在 panel；panel 通过 `prepare` 把 CA 证书
   （`capture_ca_pem`）发给执行 worker，worker 只负责把它注入 task 容器的信任
   库。panel EgressConnector 用私钥做 MITM 和正文签名，tunnel agent 永远拿不到
-  CA 私钥或证书。
+  CA 私钥或证书。panel 本地 worker 不需要 `prepare`，由 panel 直接注入。
 - 注入方式：worker 生成“系统 CA bundle + 任务 CA”的只读合并文件，挂到容器的
   `/etc/ssl/certs/ca-certificates.crt`（Debian/Ubuntu）和
   `/etc/pki/tls/certs/ca-bundle.crt`（RHEL 系）；同时设置
@@ -834,8 +836,8 @@ Windows 的 P1 验收标准是“复制一个 exe、enroll、装服务、上线�
    运行库只承诺到 Go 1.20 支持的 Windows 版本，x86 与 2003 已超出可维护边界；
    现场确有这类主机时单独立项评估，不纳入 P1。
 
-Server 2016 属于 `modern` 通道；P1 以 Server 2019+ 为主验收，2016 做兼容性
-冒烟，不单独承诺 Server Core 全角色组合。
+Server 2016 属于 `modern` 通道；P1 要求 2016 完成基础 egress 验收，2019+ 做
+主验收矩阵，2016 不单独承诺 Server Core 全角色组合。
 
 `legacy` 通道使用 Go 1.20.x 的最后一个补丁版本构建（Go 1.21 起最低要求
 Windows 10/Server 2016），只保留 `tunnel` 模式，不提供 worker/native。它进入
@@ -966,7 +968,7 @@ Windows 10/Server 2016），只保留 `tunnel` 模式，不提供 worker/native�
 - 只出站；Windows Firewall 只需出站规则，不开入站。
 - 支持通过 Basic 认证的 HTTP CONNECT 企业代理连接 panel；NTLM 代理暂不支持。
 - `tunnel` 的 egress 只服务已绑定的 `task_id`，不是通用代理；scope 由 panel 的
-  `egress_prepare` 下发，agent 二次校验并记录拒绝原因。
+  `egress/prepare` HTTP 请求下发，agent 二次校验并记录拒绝原因。
 - 目标地址解析使用 DNS pinning；metadata、loopback、link-local、multicast 和
   未授权 CIDR 永远拒绝。
 - 二进制签名以减少 AV/EDR 误报；仍可能被拦截，提供 allowlist 指引。
@@ -1123,7 +1125,7 @@ CREATE INDEX idx_company_authorizations_active
 
 CREATE TABLE runner_quotas (
     runner_id        UUID PRIMARY KEY REFERENCES runners(id) ON DELETE CASCADE,
-    max_tasks        INT NOT NULL DEFAULT 1 CHECK (max_tasks >= 1),
+    max_tasks        INT CHECK (max_tasks >= 1),
     max_proxy_streams INT CHECK (max_proxy_streams >= 1),
     max_streams_per_task INT NOT NULL DEFAULT 16
                             CHECK (max_streams_per_task BETWEEN 1 AND 64),
@@ -1533,7 +1535,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 | ADR-003 | 一个 agent 一个公司，一个任务一个公司 | 防止 scope 和证据串环境 |
 | ADR-004 | 任务粘住 worker/tunnel，不自动迁移 | 容器、工作区和出口路径会丢状态 |
 | ADR-005 | 证据按模式采集 | worker 在 worker 采集；tunnel 的正文在 panel connector 采集，agent 只记连接元数据 |
-| ADR-006 | scope 在 worker 和 tunnel 强制执行 | 面板不是唯一信任边界，tunnel 也不能信任 proxy 流自报 |
+| ADR-006 | scope 在 worker、panel connector 和 tunnel 强制执行 | 面板不是唯一信任边界，tunnel 也不能信任 proxy 流自报 |
 | ADR-007 | 不做项目/评估层 | 当前场景以任务为唯一工作单元 |
 | ADR-008 | 原生 link，不用 chisel/gost/Stowaway 做底座 | 它们是隧道工具，不含注册、调度、证据语义 |
 | ADR-009 | 企业页是唯一组织入口 | 避免两套组织模型和两套权限 |
@@ -1728,8 +1730,8 @@ panel 用该 X25519 公钥做混合加密（X25519 + HKDF + AES-256-GCM），bun
 {
   "lease_id": "uuid",
   "task_id": "42",
-  "runner_id": "uuid",              // panel local worker 时为 null
-  "execution_plane": "runner",      // panel | runner
+  "runner_id": "uuid",
+  "execution_plane": "runner",
   "issued_at": "...",
   "expires_at": "...",
   "items": [
@@ -2300,12 +2302,12 @@ tunnel 模式依赖实时 mTLS link 打开 `proxy` 流；完全隔离网络不�
 | 类型 | 内容 |
 | --- | --- |
 | 单元 | 路径校验、manifest 验签、调度器、控制消息、secret 解密 |
-| 集成 | 两公司两 agent、断线重连、重复 exec、scope 收窄、文件工具、reachability/preflight |
+| 集成 | 两公司两 agent、panel/remote worker 经 tunnel、断线重连、重复 exec、scope 收窄、文件工具、域名/CIDR reachability、preflight |
 | Windows tunnel | modern/legacy 双通道、单 exe、Service、ACL、named pipe、proxy 流、scope/DNS、无 Docker/WSL2 |
-| Tunnel | HTTP CONNECT/SOCKS5、双绑定、断线暂停、越界拒绝、连接审计、并发/TTL |
+| Tunnel | HTTP CONNECT/SOCKS5、双绑定、worker `egress` 流、断线暂停、越界拒绝、连接审计、并发/TTL |
 | 混沌 | agent 中途崩溃、网络分区、时钟偏差、磁盘满、证书过期 |
 | 负载 | 50 agent / 500 任务 / GB 级证据 / link 吞吐 |
-| 安全 | token 重放、恶意 agent、跨公司访问、路径穿越、UNC/ADS、manifest 篡改 |
+| 安全 | token 重放、恶意 agent、跨公司访问、路径穿越、UNC/ADS、域名解析到私网越界、manifest 篡改、capture CA 注入/canary |
 | CI | Linux Docker e2e；windows-latest 跑 modern 单元/路径/服务测试；自建 2012 R2/2008 R2 VM 跑 legacy 冒烟；跨平台构建 |
 
 ## 40. 需求追踪矩阵
@@ -2318,7 +2320,7 @@ tunnel 模式依赖实时 mTLS link 打开 `proxy` 流；完全隔离网络不�
 | 任务不串公司 | 6、10、32 | 两公司两 agent 测试 |
 | 任务粘住 worker/tunnel | 10、33 | 断线暂停/重连恢复 |
 | scope 执行点强制 | 12、29 | scope 收窄测试 |
-| 证据按模式采集 | 13、31 | worker 正文/panel 正文/tunnel 连接元数据 |
+| 证据按模式采集 | 13、31 | P1：tunnel 连接元数据；P2：worker/panel 正文与哈希校验 |
 | 远端文件可用 | 30 | TaskFS 测试 |
 | 远端工具可用 | 28 | fetch/browser/MCP 测试 |
 | Linux/Windows 单文件 | 18、34、39 | Windows modern/legacy 均无 Docker tunnel 验收 |
@@ -2515,7 +2517,7 @@ HTTP，现有路由、状态码、JSON 解析和测试都可以复用。
 
 #### 41.5.1 proxy 流
 
-`proxy` 是 P1 唯一的 tunnel 数据面，不是通用代理：
+`proxy` 是 P1 panel→tunnel 的唯一数据面，不是通用代理：
 
 - 只能由 panel 的 EgressConnector 在已认证的 mTLS/yamux 会话中打开；
   tunnel agent 不接受本机或其他网络的代理连接。
@@ -2570,6 +2572,9 @@ HTTP，现有路由、状态码、JSON 解析和测试都可以复用。
 
 - 只能由 worker agent 在已认证的 mTLS/yamux 会话中打开；task 容器不能直接
   打开 yamux 流，也不能直接访问 panel。
+- panel 的 session accept loop 按 `SCRL` 前导分流：`kind=7` 交给
+  EgressConnector，不能交给 `http.ServeConn`；其他 worker 发起的未知流关闭并
+  记协议错误。
 - 流前导使用 `SCRL`，`kind=7`，JSON 至少包含：
 
 ```json
@@ -2713,8 +2718,7 @@ agent 回 ack：
 
 | `type` | body | 说明 |
 | --- | --- | --- |
-| `scope_update` | `task_id, scope_domains, scope_cidrs, revision` | 立即更新 worker/tunnel egress policy，关闭越界连接 |
-| `egress_prepare` | `task_id, scope_domains, scope_cidrs, revision, protocols, ports, ttl_seconds` | tunnel 预留出口容量并应用策略 |
+| `scope_update` | `task_id, scope_domains, scope_cidrs, revision` | 立即更新 worker/tunnel policy；扫活跃流并关闭越界连接后再 ack |
 | `egress_release` | `task_id, reason` | 任务结束、取消或暂停时释放 tunnel 出口 |
 | `drain` | `reason` | 停止接新任务，已有任务继续 |
 | `revoke` | `reason` | 立即关闭链路并拒绝重连 |
@@ -2724,12 +2728,29 @@ agent 回 ack：
 | `reachability_probe` | `targets, timeout_ms` | 重新探活并上报 |
 | `revoke_secrets` | `lease_ids` | 清除内存中的 secret |
 | `evidence_ack` | `task_id, sequence, manifest_hash` | panel 已验签入库，agent 可 GC |
-| `reconcile` | `task_ids, exec_ids, reservations, egress_reservations` | 断线后对齐容器、exec、egress reservation |
+| `reconcile` | `task_ids, exec_ids, reservations, egress_reservations, bridge_ids` | 断线后对齐容器、exec、egress reservation 和 worker 桥 |
 | `state_snapshot` | `tasks, scopes, reservations, egress_reservations, leases` | outbox 过期后的全量对齐 |
 
 `scope_update.revision` 每个任务单调递增。`ExecRequest` 带 `scope_revision`；
 worker 拒绝低于已应用 revision 的 exec；tunnel 拒绝低于已应用 revision 的
 `egress_token`，防止旧请求把 scope 改回去。
+
+`scope_update` 的 ack：
+
+```json
+{
+  "type": "ack",
+  "seq": 413,
+  "status": "applied",
+  "applied_seq": 413,
+  "closed_streams": 3,
+  "error": null
+}
+```
+
+`status=applied` 表示新 revision 已生效且活跃流扫描完成；`status=applying`
+表示扫描超过 2 秒上限，panel 必须继续等待后续 ack，不能把 revision 标成已生效。
+新连接从收到消息的第一刻起就按新 revision 拒绝，不等待扫描结束。
 
 `state_snapshot` 超过 64 KiB 时必须按 `snapshot_id + part/total` 分片，每片单独
 ack；agent 收齐后再应用，避免半截状态。
@@ -2774,16 +2795,18 @@ ack；agent 收齐后再应用，避免半截状态。
 3. panel 校验证书/状态/epoch；
 4. Welcome；
 5. 重放控制消息；
-6. `reconcile`：worker 对齐容器、reservation、exec 缓存；tunnel 对齐
-   `egress_prepare` reservation 和活跃 proxy 流；
+6. `reconcile`：worker 对齐容器、reservation、exec 缓存和 `bridge_id`；tunnel
+   对齐 HTTP `egress/prepare` reservation 和活跃 proxy 流；缺失的 reservation
+   由 panel 重新 `egress/prepare` 建立，不复用过期 token；
 7. 恢复暂停任务；tunnel 重连后必须先重新应用 scope/revision，再允许新 proxy 流。
 
 ### 41.10 限额与背压
 
 - 每会话最大流数默认 64；每任务最大并发流 16；tunnel 每任务最大 proxy 流 16。
 - 每 agent 最大并发 exec 由 `capacity` 和 `runner_quotas` 共同决定。
-- tunnel 的最大并发 proxy 流由 `capacity`/`runner_quotas.max_tasks` 决定；超过时
-  返回 429，不排队到无界内存。
+- tunnel 的最大并发 proxy 流由 `capacity`/`runner_quotas.max_proxy_streams`
+  决定；单任务预留由 `max_streams_per_task` 限制。超过时返回 `egress_capacity`
+  （HTTP 429），不排队到无界内存。
 - agent 磁盘水位低于 10% 时拒绝 `prepare`，返回 `runner_disk_low`。
 - panel 在 `prepare` 阶段做 admission，不在 exec 阶段才发现容量不足。
 - 大文件按 1 MiB 分块；HTTP body 流式传输，不整包进内存。
@@ -2815,8 +2838,8 @@ Agent                         Panel
   |---- 200 OK ------------------>|
   |<--- control scope_update -----|
   |---- ack --------------------->|
-  |<--- control egress_prepare ---|
-  |---- ack --------------------->|
+  |<--- HTTP egress/prepare -----|
+  |---- 200 + token ------------>|
   |<=== proxy stream (SCRL/HTTP CONNECT or SOCKS5) ===>|
 ```
 
@@ -2957,11 +2980,14 @@ suncrow-runner version
 ```text
 suncrow-runner doctor --mode worker  --check panel,egress,docker,clock,disk
 suncrow-runner doctor --mode worker  --check route --to 10.20.0.0/16
+suncrow-runner doctor --mode worker  --check dns --to www.example.com
 suncrow-runner doctor --mode tunnel  --check panel,egress,clock,route,proxy,os
 suncrow-runner doctor --mode tunnel  --check route --to 10.20.0.0/16
+suncrow-runner doctor --mode tunnel  --check dns --to www.example.com
 ```
 
-`route` 检查只验证到目标网段的连通性，不改变授权；没有
+`route`/`dns` 检查只验证到目标网段或域名的连通性，并把结果写入
+`runner_reachability`（CIDR 或具体 hostname），不改变授权；没有
 `company_authorization` 的任务仍然不能启动。`doctor` 退出码非 0 时，UI 的
 preflight 必须显示对应阻断原因，不能只显示“agent 在线”。
 
@@ -2979,7 +3005,7 @@ preflight 必须显示对应阻断原因，不能只显示“agent 在线”。
 | `--data-dir` | `SUNCROW_AGENT_DATA_DIR` | 全部 | agent 根目录 |
 | `--name` | `SUNCROW_AGENT_NAME` | enroll | 展示名，3–64 字符 |
 | `--label` | `SUNCROW_AGENT_LABELS` | enroll | 可重复，`k=v` |
-| `--capacity` | `SUNCROW_AGENT_CAPACITY` | enroll | 1–64，默认 1 |
+| `--capacity` | `SUNCROW_AGENT_CAPACITY` | enroll | 1–64，默认 1；worker 是任务数，tunnel 是并发 proxy 流数 |
 | `--execution-mode` | `SUNCROW_EXECUTION_MODE` | enroll | `worker` / `tunnel`，创建后不可改；`legacy` 通道只接受 `tunnel` |
 | `--transport` | `SUNCROW_LINK_TRANSPORT` | run | `https-upgrade`/`tls-yamux` |
 | `--proxy` | `HTTPS_PROXY` | run | HTTP CONNECT，Basic 认证 |
@@ -2995,8 +3021,8 @@ preflight 必须显示对应阻断原因，不能只显示“agent 在线”。
 | `--log-format` | `SUNCROW_LOG_FORMAT` | run | `json` / `text` |
 | `--service-name` | `SUNCROW_SERVICE_NAME` | service | 默认 `SuncrowRunner` |
 | `--mode` | — | doctor | `worker` / `tunnel`；默认读 `agent.json` |
-| `--check` | — | doctor | `panel,egress,docker,clock,disk,route,proxy,os` |
-| `--to` | — | doctor | `route` 检查的目标 CIDR |
+| `--check` | — | doctor | `panel,egress,docker,clock,disk,route,dns,proxy,os` |
+| `--to` | — | doctor | `route` 的 CIDR/IP 或 `dns` 的具体域名 |
 
 不支持 `--insecure` / `--skip-verify`。需要内网自签 CA 时，用
 `--ca-fingerprint` 固定，而不是关闭校验。
@@ -3132,6 +3158,8 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 ### 43.1 通用约定
 
 - 面板 API 沿用现有登录态/Token 中间件；新增接口只增加角色检查，不另建认证体系。
+- 公司级接口按 35.3 计算有效角色：全局 admin 放行全部公司；非 admin 必须同时
+  有 `user_company_access`，不能只看 `user_roles`。
 - agent 接口只接受 mTLS；`/v1/agent/enroll` 是唯一允许“有 token、无客户端证书”的入口。
 - 时间统一 RFC 3339 UTC；ID 统一字符串，UUID 不暴露数据库自增细节。
 - JSON 请求体上限 8 MiB；文件/证据走流式 body。
@@ -3169,7 +3197,7 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
   "capacity": 2,
   "running_tasks": 1,
   "active_proxy_streams": 3,
-  "quota": {"max_tasks": 2, "max_cpu_millis": 4000, "max_memory_bytes": 8589934592, "max_disk_bytes": 107374182400},
+  "quota": {"max_tasks": null, "max_proxy_streams": 32, "max_streams_per_task": 16, "max_cpu_millis": 4000, "max_memory_bytes": 8589934592, "max_disk_bytes": 107374182400},
   "version": "1.8.0",
   "execution_mode": "tunnel",
   "backend": "",
@@ -3177,7 +3205,7 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
   "build_channel": "modern",
   "os_build": "10.0.20348",
   "capabilities": ["proxy", "connect"],
-  "tunnel": {"protocols": ["http-connect", "socks5"], "max_streams_per_task": 16},
+  "tunnel": {"protocols": ["http-connect", "socks5"]},
   "cert_serial": "3a:...",
   "cert_fingerprint": "sha256:...",
   "cert_not_after": "2027-03-06T10:00:00Z",
@@ -3185,7 +3213,8 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
   "last_error": "",
   "last_epoch": 7,
   "reachability": [
-    {"cidr": "10.10.0.0/16", "source": "declared", "last_verified_at": "...", "latency_ms": 12}
+    {"kind": "cidr", "value": "10.10.0.0/16", "cidr": "10.10.0.0/16", "resolved_ips": [], "source": "declared", "last_verified_at": "...", "latency_ms": 12},
+    {"kind": "domain", "value": "www.example.com", "cidr": null, "resolved_ips": ["203.0.113.10"], "source": "probe", "last_verified_at": "...", "latency_ms": 18}
   ],
   "created_at": "2026-12-06T09:00:00Z"
 }
@@ -3214,9 +3243,12 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 - `execution_mode=worker` 的 `backend` 由 enroll 上报为 `docker`/`kubernetes`；
   `execution_mode=tunnel` 的 `backend` 必须为空，不能配置 worker image；
 - `labels` 最多 16 个键值，键/值各 1–64 字符；
-- `capacity` 1–64；
-- 未给 `quota` 时，`quota.max_tasks` 默认等于 `capacity`；其余资源上限为空表示
-  不额外限制；
+- `capacity` 1–64；worker 的单位是任务数，tunnel 的单位是并发 proxy 流数；
+- 未给 `quota` 时，worker 的 `quota.max_tasks` 默认等于 `capacity`，tunnel 的
+  `quota.max_proxy_streams` 默认等于 `capacity`；`max_streams_per_task` 默认
+  16。其余资源上限为空表示不额外限制；
+- worker 的 `max_tasks` 必须非空且 `>= capacity`；tunnel 的 `max_tasks` 必须
+  为空，不能同时用两套任务上限。
 - 创建后状态为 `pending`，不自动生成 token；token 由单独接口生成。
 
 ### 43.3 面板接口
@@ -3228,7 +3260,7 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 | `GET /api/proxy/summary` | `company_id?` | 代理汇总 | 菜单徽标、顶部 KPI；按权限过滤 |
 | `GET /api/proxy/coverage` | `q,company_id,status,kind,sort,limit,cursor` | `{summary,items,next_cursor}` | 跨公司网络覆盖矩阵 |
 | `GET /api/proxy/nodes/{id}` | — | ProxyNode DTO + `audit_tail` | 详情 |
-| `PATCH /api/proxy/nodes/{id}` | `{name?,labels?,capacity?,quota?}` | ProxyNode DTO | 运行中改容量只影响新任务 |
+| `PATCH /api/proxy/nodes/{id}` | `{name?,labels?,capacity?,quota?}` | ProxyNode DTO | admin 或该公司 operator；运行中改容量只影响新任务 |
 | `POST /api/proxy/nodes/{id}/enrollment-token` | `{}` | `{token,expires_at,command_linux,command_windows}` | admin 或该公司 operator；token 只显示一次 |
 | `POST /api/proxy/nodes/{id}/approve` | `{expected_cert_serial?,note?}` | ProxyNode DTO | admin；pending；approved/online 幂等 |
 | `POST /api/proxy/nodes/{id}/reject` | `{reason}` | ProxyNode DTO | admin；终态，作废 token/证书 |
@@ -3238,8 +3270,10 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 | `GET /api/proxy/nodes/{id}/audit` | `limit,cursor` | `{items,next_cursor}` | 审计事件 |
 
 `PATCH` 不允许改 `company_id`、`execution_mode`、`build_channel`；`capacity` 不能低于当前运行
-任务数；labels 变更只影响新调度，已绑定任务不重算；`quota.max_tasks` 必须
-`>= capacity`。
+任务数/活跃 proxy 流数；labels 变更只影响新调度，已绑定任务不重算；worker
+要求 `quota.max_tasks >= capacity`，tunnel 要求
+`quota.max_proxy_streams >= capacity` 且
+`quota.max_streams_per_task <= quota.max_proxy_streams`。
 
 `GET /api/proxy/nodes` 的过滤语义：`q` 匹配名称/公司名/标签键值，
 `mode=worker|tunnel`、`channel=modern|legacy`、
@@ -3283,10 +3317,23 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 }
 ```
 
-该接口只读，不提供 scope 写入；越界修复仍走企业授权 API。`kind` 为
-`cidr/domain/ip`，与现有 scope 类型一致，不新增“网段资产”。`q` 匹配 scope 文本
-或公司名；`status` 与页面一致，未知值返回 400；`sort=company|status|last_verified`
-默认 `status`，tie-breaker 为 `(company_id, scope)`。
+该接口只读，不提供 scope 写入；越界修复仍走企业授权 API。`items` 由两类行组成：
+
+- 授权 scope 行：`authorized=true`，状态为 `covered/gap/unverified`；
+- 越界可达 CIDR 行：`authorized=false`，状态只能是 `overreach`，`scope` 是
+  节点上报的可达网段，不是授权网段。
+
+`kind` 为 `cidr/domain/ip`，与现有 scope 类型一致；`ip` 在策略和匹配时按 `/32`
+处理，不新增“网段资产”。域名行只来自授权 scope，不做越界发现；域名的
+`covered` 必须有 24 小时内成功解析且满足 12.2 的探活记录，否则是
+`gap`/`unverified`，不能因为“域名写了”就算覆盖。`q` 匹配 scope 文本或公司名；
+`status` 与页面一致，未知值返回 400；`sort=company|status|last_verified` 默认
+`status`，tie-breaker 为 `(company_id, kind, scope)`。
+
+域名匹配规则固定为：`scope` 等于 `runner_reachability.value`，或
+`runner_reachability.value` 以 `.<scope>` 结尾；前者是精确域名，后者是后缀
+scope。匹配到多条时取 `last_verified_at` 最新的一条作为该行证据，不回传
+其他公司或未授权域名的探活记录。
 
 `drain` 写 `desired_state=draining` 并停止新任务；`revoke` 写
 `desired_state=revoked`，是终态，重连也不恢复。
@@ -3365,6 +3412,8 @@ POST /api/companies/{id}/authorizations/{authorization_id}/revoke
 
 - `ends_at > starts_at`；
 - 同一公司 `authorization_ref` 唯一；
+- `scope_snapshot` 只接受 `domains`/`cidrs`；裸 IP 写 `/32`，域名不接受通配符，
+  非法值返回 400 `invalid_scope_snapshot`；
 - 创建/撤销需要 admin 或该公司 operator；
 - 任务启动时只认 `active` 且 `now()` 在窗口内的记录；
 - 撤销写 `revoked_at/revoked_by`，不删除历史。
@@ -3385,15 +3434,20 @@ POST /api/tasks/{id}/execution/retry
   "company_id": 101,
   "runner_id": "0f4f7d9e-...",
   "egress_runner_id": "8a1c...",
-  "execution_plane": "panel",
+  "execution_plane": "runner",
   "egress": "tunnel",
   "execution_state": "running",
   "scope_revision": 17,
-  "required_capabilities": ["exec", "taskfs"],
+  "required_capabilities": ["exec", "taskfs", "egress"],
   "missing_capabilities": [],
   "last_error": null
 }
 ```
+
+`execution_plane` 只能是 `panel` 或 `runner`：前者 `runner_id` 必须为空，secret
+lease 和 capture CA 在 panel 进程内注入；后者 `runner_id` 非空，secret 走 X25519
+bundle，tunnel 任务要求 worker 具备 `egress` 能力。`egress` 字段只表示路径
+（`direct`/`tunnel`），不能拿来推断执行面。
 
 `POST preflight` 是只读检查，不写 `runner_id/egress_runner_id`，重复调用幂等：
 
@@ -3477,9 +3531,14 @@ POST /api/tasks/{id}/execution/retry
   "reservation_id": "uuid",
   "expires_at": "...",
   "capabilities": ["exec", "taskfs"],
+  "capture_mode": "metadata",
+  "capture_ca_pem": "",
   "reason": ""
 }
 ```
+
+P1 的 `capture_mode` 恒为 `metadata`，`capture_ca_pem` 为空；P2 才允许
+`body`，且只下发 CA 证书，绝不下发私钥。
 
 拒绝时按错误码返回 HTTP 400/409/429/507：`runner_scope_invalid`=400、
 `runner_busy`=429、`runner_disk_low`=507，其余=409。`release` 释放 reservation；
@@ -3508,7 +3567,8 @@ POST /api/tasks/{id}/execution/retry
 {
   "accepted": true,
   "egress_reservation_id": "uuid",
-  "egress_token_ttl_seconds": 60,
+  "egress_token": "<reservation-scoped-base64url>",
+  "egress_token_expires_at": "...",
   "expires_at": "...",
   "policy_revision": 17,
   "reason": ""
@@ -3520,8 +3580,14 @@ POST /api/tasks/{id}/execution/retry
 - tunnel 只接受 TCP；`protocols` 里出现 `udp` 直接 400。
 - `ports` 为空表示使用任务冻结的端口策略；P1 若未配置则按 `1-65535` 处理，但
   UI 必须显示“全端口扫描”；`ports` 非空时只允许列表内端口。
-- 同一 `task_id + scope_revision` 重复 prepare 返回同一个 reservation。
-- `egress_token` 不是任务凭据，只用于一条 proxy 流；默认 60 秒过期、一次性使用。
+- 同一 `task_id + scope_revision` 重复 prepare 返回同一个 reservation；token
+  可以轮换，旧 token 在轮换后立即失效。
+- `egress_token` 不是任务凭据，而是 reservation 级能力：绑定
+  `task_id + reservation_id + scope_revision`，在 `egress_token_expires_at` 前
+  可打开多条 proxy 流；每条流用唯一 `request_id` 防重放。默认有效期与 reservation
+  一致，不单独设 60 秒。
+- `max_streams` 不能超过 tunnel 的 `quota.max_streams_per_task`，也不能超过
+  当前剩余出口容量；否则返回 `egress_capacity`，不创建半成品 reservation。
 - tunnel 拒绝 `exec/fs/fetch/evidence` 路由，返回 409 `runner_mode_mismatch`。
 - tunnel 断线后 reservation 保留 15 秒用于重连；超时释放，任务进入
   `paused_runner_offline`。
@@ -3609,6 +3675,7 @@ panel 验签、验哈希、写库后，通过 `evidence_ack` 控制消息告诉 
 | `company_required` | 409 | 远程任务缺少 `company_id` | 否 |
 | `authorization_missing` | 403 | 无有效授权 | 否 |
 | `authorization_expired` | 403 | 授权过期/撤销 | 否 |
+| `invalid_scope_snapshot` | 400 | 授权快照含裸 IP、通配符或非法域名/CIDR | 否 |
 | `taskfs_path_invalid` | 400 | 路径穿越/非法路径 | 否 |
 | `taskfs_not_found` | 404 | 文件不存在 | 否 |
 | `taskfs_conflict` | 409 | ETag/并发写冲突 | 否 |
@@ -3618,6 +3685,9 @@ panel 验签、验哈希、写库后，通过 `evidence_ack` 控制消息告诉 
 | `stale_scope_revision` | 409 | scope revision 过期 | 否 |
 | `egress_target_denied` | 403 | tunnel 目标不在 scope 或属于禁止地址 | 否 |
 | `egress_policy_stale` | 409 | tunnel policy revision 落后 | 否 |
+| `egress_token_invalid` | 403 | token 与 reservation/task/revision 不匹配或已过期 | 否 |
+| `egress_binding_mismatch` | 409 | worker `egress` 流与 task/runner/tunnel 绑定不一致 | 否 |
+| `egress_request_replay` | 409 | 同一 `request_id` 重复打开 proxy 流 | 否 |
 | `egress_upstream_failed` | 502 | tunnel 拨号目标失败 | 是 |
 | `egress_capacity` | 429 | tunnel 并发 proxy 流已满 | 是 |
 | `manifest_replay` | 409 | 证据序号重放 | 否 |
@@ -3643,11 +3713,14 @@ UI/API: create task
   -> worker（远程时）: POST /v1/tasks/{id}/prepare
   -> panel: panel local worker admission（runner_id 为空时）
   -> tunnel: POST /v1/tasks/{id}/egress/prepare
+  -> tunnel: 返回 reservation + egress_token
   -> panel: execution_state=dispatched
   -> worker: POST /v1/tasks/{id}/exec (exec_id)
-  -> worker traffic -> panel EgressConnector -> proxy stream -> tunnel -> target
+  -> panel local worker: local proxy -> EgressConnector
+     or remote worker: task -> egress bridge -> egress stream -> EgressConnector
+  -> EgressConnector -> proxy stream -> tunnel -> target
   -> panel: execution_state=running
-  -> worker: result + evidence；tunnel: connection audit
+  -> worker: result（P2 时再加 evidence）；tunnel: connection audit
   -> panel: execution_state=done / paused_runner_offline / needs_attention
 ```
 
@@ -3842,11 +3915,11 @@ Sheet 的节点和覆盖数据统一取 `GET /api/proxy/nodes?company_id={id}` �
 | 后端 | 执行节点为 `docker/kubernetes`；出口节点显示 `—` | 只读 |
 | 平台 | `platform` + `os_build` | 只读；悬停显示 OS 构建号 |
 | 版本 | `version` | 低于最低版本标黄 |
-| 容量 | `running_tasks/capacity` | 进度条 |
+| 容量 | 执行节点 `running_tasks/capacity`；出口节点 `active_proxy_streams/capacity` | 进度条；单位随类型变化，不能混用 |
 | 心跳 | `last_seen_at` | 超过 15s 标黄，超过 60s 标红 |
 | 证书 | `cert_not_after` | <30 天标黄，过期标红 |
-| 可达 | `reachability` 数量 | 点开 CIDR 列表 |
-| 出口流 | 出口节点的 `active_proxy_streams/capacity` | 只对出口节点显示 |
+| 可达 | `reachability` 数量 | 点开 CIDR/域名列表；域名显示最近解析地址和验证时间 |
+| 出口流 | 出口节点的 `active_proxy_streams/capacity` | 只对出口节点显示；tooltip 显示 `max_streams_per_task` |
 | 操作 | 批准/排水/吊销/轮换 | 按状态和权限显示 |
 
 表格和筛选显示“执行/出口”“标准版/兼容版”，内部枚举放在 tooltip 和 API 文档里；
@@ -3880,7 +3953,7 @@ panel 本地 worker 不是已部署代理节点，不出现在代理节点表和
   Server 2012 R2/2012/2008 R2）；Linux 执行节点自动标准版；
 - 名称（必填，3–64）；
 - 标签键值（最多 16 个，预置 `network=office|factory|vpc` 建议）；
-- 容量（1–64，默认 1）；
+- 容量（1–64，默认 1；执行节点是并发任务数，出口节点是并发出口流数）；
 - 显示“该类型能做什么/不能做什么”的只读说明，避免把出口节点当执行点。
 
 步骤 2：安装命令
@@ -3903,21 +3976,24 @@ panel 本地 worker 不是已部署代理节点，不出现在代理节点表和
 ### 44.6 网络覆盖
 
 ```text
-网段              授权   可达代理节点      最近验证       状态
+范围              授权   可达代理节点      最近验证       状态
 10.10.0.0/16      是     a-office         2 分钟前       ● 已覆盖
 10.20.0.0/16      是     —                —              ▲ 缺口
 172.16.0.0/16     否     a-cloud          5 分钟前       ! 超出授权
 10.30.0.0/16      是     a-tunnel         26 小时前      ◐ 未验证
+www.example.com   是     b-tunnel         1 小时前       ● 已覆盖（域名）
 ```
 
 规则：
 
-- 网络覆盖是派生视图，不提供“网段 CRUD”；
+- 网络覆盖是派生视图，不提供“网段 CRUD”；行可以是 CIDR/IP，也可以是授权
+  域名，域名显示最近解析地址；
 - 缺口行操作“生成安装命令”，跳到新增向导并预填标签；
 - 越界行操作“去授权范围”，跳到 scope 编辑器；
 - `unverified`：有授权且有节点，但 `last_verified_at` 为空或超过 24 小时；标灰，
   提示“可达性可能已变化”，不并入 `gap`；
 - `status` 与全局网络覆盖页共用 `covered/gap/overreach/unverified` 四态；
+  `overreach` 只出现在未授权的可达 CIDR 行，域名行不做越界发现；
 - 不把“路由表里有”当成“已验证可达”，两者分开显示。
 
 ### 44.7 全局代理节点页
@@ -4010,7 +4086,7 @@ Tab：
 | Tab | 内容 |
 | --- | --- |
 | 概览 | 类型、安装通道、平台、`os_build`、版本、容量、`last_error`、创建/批准时间 |
-| 可达网络 | `reachability` CIDR 列表、来源、最近验证、延迟；`doctor route` 入口 |
+| 可达网络 | `reachability` 的 CIDR/域名列表、来源、最近验证、延迟、域名解析地址；`doctor route/dns` 入口 |
 | 证书 | serial、fingerprint、签发/到期、轮换历史；<30 天黄色提示 |
 | 出口流 | 出口节点活跃流、协议、目标、拒绝原因、并发/TTL；执行节点显示“不适用” |
 | 审计 | 注册、批准、排水、吊销、轮换、scope 拒绝等事件 |
@@ -4044,17 +4120,20 @@ Tab：
 │ A     10.10.0.0/16      a-office      2 分钟前   ● 已覆盖  查看          │
 │ A     10.20.0.0/16      —             —          ▲ 缺口    生成安装命令  │
 │ A     172.16.0.0/16     a-cloud       5 分钟前   ! 越界    去授权范围    │
-│ B     *.example.com     b-tunnel      1 小时前   ◐ 未验证  重新验证      │
+│ B     www.example.com   b-tunnel      1 小时前   ● 已覆盖  查看          │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
 规则：
 
-- 每行是一个授权 scope 项（CIDR/域名），不是“网段资产”；
+- 每行是一个授权 scope 项（CIDR/IP/域名），或一条未授权的可达 CIDR 越界行；
+  不是“网段资产”；
 - `已覆盖`：有在线出口节点或可达执行节点，且最近验证在 24 小时内；
 - `缺口`：有授权但无在线可达节点；CTA 打开新增向导并预填公司/标签；
-- `越界`：有节点可达但 scope 未授权；CTA 跳企业授权 tab，不允许直接加白名单；
-- `未验证`：有节点但 `last_verified_at` 为空或超过 24 小时；CTA 跑 `doctor route`；
+- `越界`：有节点可达的 CIDR 没有被授权 scope 完全覆盖；域名不做越界发现；
+  CTA 跳企业授权 tab，不允许直接加白名单；
+- `未验证`：有节点但 `last_verified_at` 为空或超过 24 小时；CTA 跑
+  `doctor route`（CIDR）或 `doctor dns`（域名）；
 - 抽屉展示“为什么不可达”：无节点、节点离线、证书过期、路由失败、DNS 失败、
   授权过期；每条都给可执行 CTA；
 - CTA 按 44.10 权限隐藏：reviewer/viewer 只看原因，不显示“生成安装命令/去授权”
@@ -4076,9 +4155,13 @@ Tab：
 执行路径：panel 本地执行 → a-office（出口节点）→ 10.10.0.0/16
 执行位置：panel 本地 worker
 出口节点：a-office
-需要能力：exec, taskfs, proxy
+需要能力：worker exec, taskfs；出口节点 proxy
 结果：可启动（HTTP CONNECT/SOCKS5）
 ```
+
+如果执行位置是远程 worker，需要能力要显示“worker `exec, taskfs, egress`；出口
+节点 `proxy`”，并明确“任务流量经 worker `egress` 流到 panel connector，再进
+tunnel”。不能只写 `proxy`，否则会误导用户以为 worker 直接连 tunnel。
 
 阻断状态：
 
@@ -4124,6 +4207,10 @@ Tab：
 | `operator` | 授权公司 | 授权公司 | 是 | 是 | 否 | 创建/控制 |
 | `reviewer` | 授权公司 | 授权公司，只读 | 否 | 否 | 否 | 只读 |
 | `viewer` | 授权公司 | 授权公司，只读 | 否 | 否 | 否 | 只读 |
+
+`admin` 是全局角色；`operator/reviewer/viewer` 的“授权公司”必须来自
+`user_company_access`，不能因为 `user_roles` 写了 operator 就默认所有公司可见。
+公司级有效角色按 35.3 的 `max(global_role, company_role)` 计算。
 
 ### 44.11 文案与可访问性
 
@@ -4212,6 +4299,16 @@ ALTER TABLE runners
 ALTER TABLE runners
     ADD CONSTRAINT runners_id_company_uq UNIQUE (id, company_id);
 
+-- capacity 的单位随 execution_mode 变化；配额表必须能表达 tunnel 的流上限。
+ALTER TABLE runner_quotas
+    ADD CONSTRAINT runner_quotas_tunnel_ck CHECK (
+        max_proxy_streams IS NULL OR max_proxy_streams >= 1
+    );
+ALTER TABLE runner_quotas
+    ADD CONSTRAINT runner_quotas_stream_task_ck CHECK (
+        max_streams_per_task BETWEEN 1 AND 64
+    );
+
 CREATE UNIQUE INDEX uq_runners_company_name
     ON runners (company_id, lower(name))
     WHERE status <> 'revoked';
@@ -4276,7 +4373,7 @@ CREATE TABLE evidence_blobs (
     size        BIGINT NOT NULL CHECK (size >= 0),
     media_type  TEXT NOT NULL DEFAULT '',
     storage     TEXT NOT NULL CHECK (storage IN ('panel','agent')),
-    runner_id   UUID REFERENCES runners(id) ON DELETE SET NULL,
+    runner_id   UUID REFERENCES runners(id) ON DELETE RESTRICT,
     agent_path  TEXT NOT NULL DEFAULT '',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     deleted_at  TIMESTAMPTZ,
@@ -4332,12 +4429,17 @@ CREATE INDEX idx_traffic_evidence_task
 CREATE TABLE secret_leases (
     id          UUID PRIMARY KEY,
     task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    runner_id   UUID NOT NULL REFERENCES runners(id) ON DELETE RESTRICT,
+    runner_id   UUID REFERENCES runners(id) ON DELETE RESTRICT,
+    execution_plane TEXT NOT NULL CHECK (execution_plane IN ('panel','runner')),
     secret_ids  JSONB NOT NULL,
     issued_at   TIMESTAMPTZ NOT NULL,
     expires_at  TIMESTAMPTZ NOT NULL,
     revoked_at  TIMESTAMPTZ,
-    CHECK (expires_at > issued_at)
+    CHECK (expires_at > issued_at),
+    CHECK (
+        (execution_plane = 'panel' AND runner_id IS NULL)
+        OR (execution_plane = 'runner' AND runner_id IS NOT NULL)
+    )
 );
 CREATE INDEX idx_secret_leases_task ON secret_leases (task_id, expires_at DESC);
 CREATE INDEX idx_secret_leases_live ON secret_leases (expires_at)
@@ -4401,6 +4503,11 @@ ON CONFLICT (user_id) DO NOTHING;
 - `runners.build_channel` 对旧部署和现有 Linux runner 默认 `modern`，
   `os_build` 为空；不根据 `platform` 猜测通道。`legacy` 只允许 `tunnel`，
   回填时若发现 `legacy + worker` 直接迁移失败，不做静默降级。
+- `task_scope_egress.kind='cidr'` 的现有数据必须先校验为合法 CIDR；`0024` 里有
+  把裸 `asset.ip` 直接写成 `cidr` 的路径，升级时要规范化为 `/32`，否则新
+  `netpolicy` 会把任务判为 `scope_empty`/非法。
+- `runner_reachability` 是新表，不需要回填；旧 runner 没有域名探活记录时按
+  `unverified` 展示，不能拿 `declared` 网段冒充已覆盖。
 
 ### 45.6 回滚策略
 
@@ -4442,6 +4549,15 @@ SELECT count(*) FROM runners
 WHERE build_channel NOT IN ('modern','legacy');
 SELECT count(*) FROM runners
 WHERE build_channel = 'legacy' AND execution_mode <> 'tunnel';
+SELECT count(*) FROM runner_quotas q
+JOIN runners r ON r.id = q.runner_id
+WHERE (r.execution_mode = 'worker' AND (q.max_tasks IS NULL OR q.max_tasks < r.capacity))
+   OR (r.execution_mode = 'tunnel' AND (q.max_proxy_streams IS NULL OR q.max_proxy_streams < r.capacity))
+   OR q.max_streams_per_task > q.max_proxy_streams;
+SELECT count(*) FROM runner_reachability
+WHERE kind NOT IN ('cidr','domain')
+   OR (kind = 'cidr' AND cidr IS NULL)
+   OR (kind = 'domain' AND (cidr IS NOT NULL OR source <> 'probe'));
 
 SELECT runner_id, seq, count(*)
 FROM runner_control_outbox
@@ -4453,11 +4569,13 @@ LEFT JOIN evidence_blobs b ON b.sha256 = m.item_sha256
 WHERE b.sha256 IS NULL;
 
 SELECT count(*) FROM traffic_evidence_snapshots WHERE origin NOT IN ('panel','agent');
+SELECT count(*) FROM task_scope_egress
+WHERE kind = 'cidr' AND value !~ '^[0-9a-fA-F:.]+/[0-9]{1,3}$';
 ```
 
 预期：无孤儿外键、无 worker/tunnel 错绑、无同一 runner 双绑、无 legacy
 worker、无重复 `(runner_id,seq)`、无悬空 evidence mapping、`origin` 只有
-`panel/agent`。
+`panel/agent`，且没有裸 IP 冒充 CIDR。正则只是筛查，最终以 `inet` 解析为准。
 
 ### 45.8 迁移测试
 
@@ -4467,6 +4585,10 @@ worker、无重复 `(runner_id,seq)`、无悬空 evidence mapping、`origin` 只
 - 在 `0038` 中途注入失败，确认只回滚该文件，`0037` 仍在。
 - 在 `tasks` 50 万行、`traffic_evidence_snapshots` 100 万行的数据集上测锁时间。
 - Windows PostgreSQL 客户端不是目标；迁移只在 panel 侧执行。
+- 插入 panel 本地 secret lease（`runner_id NULL`）和 remote lease（`runner_id`
+  非空）各一条，确认 check 约束、GC 和吊销都工作。
+- 插入 `runner_reachability` 的 cidr/domain 两种记录，确认 GIST/域名索引和
+  coverage 查询都能命中；`declared` 域名必须被约束拒绝。
 
 ## 46. P1 实施拆解与依赖顺序
 
@@ -4532,19 +4654,19 @@ P1-07 DB 迁移
 | P1-15 | TaskFS panel：接口、远端 adapter、filetools/上传/下载/截图 | P1-14 | 5 | Bash 与文件工具同一工作区；不再写 panel |
 | P1-16 | 授权：`company_authorizations`、检查、API、审计 | P1-08 | 3 | 缺失/过期/撤销拒绝启动 |
 | P1-17 | 最小 RBAC：当前登录账户映射 admin；落 `user_roles/user_company_access` | P1-08 | 4 | 特权 API 需 admin；公司级登录未启用时明确降级 |
-| P1-18 | tunnel `proxy` 流：HTTP CONNECT/SOCKS5 解析、`netpolicy` 抽取、scope/DNS/端口校验、审计、TTL/并发 | P1-06/12 | 5 | 越界/loopback/metadata 被拒绝；HTTP CONNECT 与 SOCKS5 通过；worker/tunnel 共用同一 `netpolicy` |
-| P1-19 | panel EgressConnector + worker upstream：任务鉴权、proxy 流、正文采集 | P1-18 | 5 | panel worker 经 tunnel 访问目标；不经 connector 的直连被阻断 |
+| P1-18 | tunnel `proxy` 流：HTTP CONNECT/SOCKS5 解析、`netpolicy` 抽取、scope/DNS/端口校验、审计、TTL/并发 | P1-06/12 | 5 | 越界/loopback/metadata 被拒绝；HTTP CONNECT 与 SOCKS5 通过；worker/tunnel 共用同一 `netpolicy`；capacity 按流计数 |
+| P1-19 | panel EgressConnector + worker upstream：任务鉴权、worker `egress` 流、proxy 流、连接审计（正文采集留 P2） | P1-18 | 6 | panel 本地 worker 和远程 worker 都能经 tunnel 访问目标；task 直连被 worker 网络策略阻断；不经 connector 的直连被阻断 |
 | P1-20 | 双绑定与 egress 生命周期：`egress_runner_id`、prepare/release、断线暂停 | P1-10/19 | 3 | worker/tunnel 同公司；断线 15 秒暂停；重连恢复 |
-| P1-21 | Windows 单 exe：Service/ACL/status/doctor tunnel、modern/legacy 双通道、无 Docker、升级回滚 | P1-05/19 | 6 | Server 2019+（modern）和 2012 R2/2008 R2 SP1（legacy）只装 exe 可上线；doctor 不检查 Docker；legacy 补丁集有明确维护人 |
+| P1-21 | Windows 单 exe：Service/ACL/status/doctor tunnel、modern/legacy 双通道、无 Docker、升级回滚 | P1-05/19 | 6 | Server 2016+（modern）和 2012 R2/2008 R2 SP1（legacy）只装 exe 可上线；doctor 不检查 Docker；legacy 补丁集有明确维护人 |
 | P1-22 | 企业代理 UI：卡片摘要、代理节点 Sheet、类型向导、网络覆盖 | P1-08/16/18 | 6 | 44.12 的 1–5 通过 |
 | P1-23 | 全局代理 UI：侧边栏“内网代理”分组、`/proxy/nodes`、`/proxy/coverage`、过滤/排水/审计入口 | P1-08/22 | 3 | 跨公司视图、网络覆盖矩阵与卡片数字一致；44.12 的 6–14 通过 |
 | P1-24 | 任务 preflight：worker/tunnel 可用性、能力、授权、协议、目标可达 | P1-10/21/22 | 3 | 无 tunnel/协议不支持/目标不可达不启动 |
 | P1-25 | 审计/观测/最小保留：audit_events、proxy 指标、日志、告警、GC | P1-08/17 | 4 | 注册/批准/连接/分配/排水/吊销可查；代理拒绝可追踪 |
-| P1-26 | secret lease：混合加密、env/文件注入、吊销、脱敏 | P1-08/10 | 4 | 值不落 agent 磁盘/日志/证据；任务结束即失效 |
-| P1-27 | 测试矩阵：两公司、worker/tunnel、断线、重复 exec、scope、Windows 双通道、安全 | 全部 | 6 | 24 节 19 条全部通过或有明确豁免 |
+| P1-26 | secret lease：panel 本地直注 / 远程混合加密、env/文件注入、吊销、脱敏 | P1-08/10 | 4 | panel 本地和 remote lease 都能签发/吊销；值不落 agent 磁盘/日志/证据；任务结束即失效 |
+| P1-27 | 测试矩阵：两公司、worker/tunnel、断线、重复 exec、scope、Windows 双通道、安全 | 全部 | 6 | 24 节 18 条全部通过或有明确豁免 |
 | P1-28 | 发布/文档：feature flag、迁移指南、临时节点 runbook、签名产物 | P1-27 | 3 | 可回滚发布；值班能完成安装、排空、吊销和清理 |
 
-合计约 120 人日；3 人并行约 8 周，含评审和缓冲约 8–9 周。Windows 双通道和
+合计约 121 人日；3 人并行约 8 周，含评审和缓冲约 8–9 周。Windows 双通道和
 reachability 现场验证若需要独立环境，按 +3–5 人日重估。
 
 P1-23 的 3 人日按“复用 P1-22 的 `NetworkCoverageMatrix` 和节点表组件”估算；如果实现时
@@ -4574,11 +4696,12 @@ P1-23 的 3 人日按“复用 P1-22 的 `NetworkCoverageMatrix` 和节点表组
 4. scope 收窄通过控制消息生效，不依赖下一次 exec。
 5. 文件工具与 Bash 看到同一工作区；远端不再写 panel 的 `TaskDir`。
 6. 授权缺失/过期/撤销时任务拒绝启动。
-7. Windows Server 2019+（modern）和 Server 2012 R2/2008 R2 SP1（legacy）都只装
+7. Windows Server 2016+（modern）和 Server 2012 R2/2008 R2 SP1（legacy）都只装
    一个 exe，无 Docker/WSL2/Python，完成 enroll、上线、egress、断线重连和
    服务重启。
-8. panel worker 通过 Windows tunnel 访问目标；HTTP CONNECT/SOCKS5 生效，越界
-   目标被拒绝并审计。
+8. panel 本地 worker 和远程 Linux worker 都能通过 Windows tunnel 访问目标；
+   远程 worker 经 `egress` 流到 panel connector，HTTP CONNECT/SOCKS5 生效，
+   越界目标被拒绝并审计。
 9. 面板和 agent 都没有向目标网络新增入站编排端口。
 10. 审计能回答“谁在什么时候批准/分配/收窄/吊销了什么”，以及 tunnel 拒绝了
     哪条目标连接。
@@ -4646,6 +4769,11 @@ P1-23 的 3 人日按“复用 P1-22 的 `NetworkCoverageMatrix` 和节点表组
   Server 2008（非 R2），不纳入 P1 支持矩阵，必须单独立项评估运行库、签名和
   安全边界。如果业务要求 Windows 本机执行 PowerShell/AD，不能只改验收，必须
   增加 P3 native 模式；P1 的 tunnel 仍只做 egress。
+- `legacy` 不是“交叉编译通过就算支持”。Go 1.20 已 EOL，2008 R2/2012 R2 的
+  真机/VM、SHA-2 签名和补丁维护人必须作为独立发布门禁；如果拿不到环境或没有
+  维护人，P1 只能对外声明 `modern`，`legacy` 单独立项，不能把未验收的 exe
+  发给客户。这也意味着“任意 Windows Server”在产品文案里必须写成“受支持矩阵
+  内的 Windows Server”，不能无限承诺。
 - 假设 5 不成立：Windows native 执行是独立沙箱、独立工具链、独立证据模型，
   不得复用 Linux worker 的验收结论。
 - 假设 6 不成立：证据链仍可验签，但 blob 留在 agent；panel 只能展示摘要，
@@ -4676,8 +4804,9 @@ P1-23 的 3 人日按“复用 P1-22 的 `NetworkCoverageMatrix` 和节点表组
 - [ ] 测试窗口 agent 有 enroll → approve → drain → revoke → purge 流程；
 - [ ] agent 只出站，mTLS + yamux，不开入站；
 - [ ] Linux/Windows 都是一等公民；Windows P1 是单 exe tunnel，modern/legacy
-      每台只装一个，无 Docker；
-- [ ] scope 在 worker 和 tunnel 双重强制；证据按执行模式采集；
+      每台只装一个，无 Docker；legacy 有真机/VM 和补丁维护人，否则不对外声明；
+- [ ] scope 在 worker、panel connector 和 tunnel 多层强制；证据按执行模式设计，
+      P1 只验连接审计，P2 再验正文；
 - [ ] TaskFS 是 P1 前置，不允许文件工具静默写 panel；
 - [ ] 授权与 scope 分离，任务启动检查授权；
 - [ ] 企业页唯一组织入口，`/proxy/nodes` 和 `/proxy/coverage` 只做跨公司运维；
@@ -4796,7 +4925,7 @@ agent 运行时或对外功能。
 | link 协议 | 新 `link/` | mTLS、`101` 升级、yamux、control/http/proxy 流、golden fixture、fuzz |
 | agent 连接循环 | 新 `agent/link/` | 连接、epoch、心跳、重连退避、spool 回放；只依赖 `link/`，不依赖 Docker |
 | tunnel 数据面 | 新 `agent/tunnel/` | HTTP CONNECT/SOCKS5 解析、DNS pin、端口/scope 校验、连接审计；不 import `agent` 工具层 |
-| panel 出口 | `server/egress_connector.go`（package server） | EgressConnector、任务鉴权、proxy 流、HTTP(S) 正文采集 |
+| panel 出口 | `server/egress_connector.go`（package server） | EgressConnector、任务鉴权、worker `egress` 流、proxy 流；HTTP(S) 正文采集在 P2 |
 | scope 判定 | `sandbox/policy.go` → 新 `netpolicy/` | 抽出 CIDR/域名/禁止地址判定，worker 和 tunnel 共用一份，禁止复制两套规则 |
 | Windows 兼容 | 新 `internal/wincompat/` | Service、ACL、named pipe、legacy 降级；业务代码不感知通道 |
 | 迁移 | `db/migrations/0038...` | 复用现有迁移机制，不引入第二套 schema 工具 |
@@ -4852,9 +4981,10 @@ chisel 的 SSH 层是它的核心，不是可替换的小模块。直接 fork �
   只做 P0 验证和设计参考，不 fork、不作为产品底座；
 - agent 只出站，mTLS + yamux；Linux/Windows 都是单文件，Windows P1 只做 tunnel；
 - 任务启动后粘住 worker/tunnel，断线暂停、不迁移、不本地降级；
-- scope 在 worker egress 和 tunnel policy 双重执行；
-- worker 模式证据在 worker 采集；tunnel 模式正文在 panel EgressConnector 采集，
-  tunnel agent 只记连接元数据；
+- scope 在 worker、panel EgressConnector 和 tunnel policy 多层执行；远程 worker
+  经 `egress` 流到 panel connector，不要求公司网络再开一个入站端口；
+- worker 模式正文在 worker 采集；tunnel 模式正文在 panel EgressConnector 采集
+  （P2），tunnel agent 只记连接元数据；P1 只验收连接审计；
 - 企业页是唯一组织入口，`/proxy/nodes` 和 `/proxy/coverage` 只做跨公司运维；
 - TaskFS 是 P1 前置，不能允许文件工具写 panel、Bash 写 agent。
 
@@ -4881,7 +5011,7 @@ chisel 的 SSH 层是它的核心，不是可替换的小模块。直接 fork �
    - 身份/CA/enroll；
    - 迁移与 runner 注册表。
 4. P1-01 通过后再写生产 link server/client；不要先写 UI。
-5. P1-27 的 19 条验收全部通过后，才允许把远端 agent 接入真实公司网络。
+5. P1-27 的 18 条验收全部通过后，才允许把远端 agent 接入真实公司网络。
 
 ## 50. 实施难度评估
 
@@ -4891,7 +5021,7 @@ chisel 的 SSH 层是它的核心，不是可替换的小模块。直接 fork �
 
 这套方案没有需要研究的新算法，绝大多数组件都有成熟做法；真正难的是把
 “身份、任务绑定、scope、证据、Windows 单文件、断线恢复”同时做对，并且任何
-一个环节都不能绕过。工作量约 120 人日，3 人并行 8–9 周；2 人约 12–13 周；
+一个环节都不能绕过。工作量约 121 人日，3 人并行 8–9 周；2 人约 12–13 周；
 1 人不建议。
 
 ### 50.2 分项难度
@@ -4900,14 +5030,14 @@ chisel 的 SSH 层是它的核心，不是可替换的小模块。直接 fork �
 | --- | --- | --- | --- | --- |
 | `link` + 身份 + Router/绑定/exec/控制/重连 | 8/10 | 51 | 101 后切换、半关闭、背压、流上限、重连/epoch、证书生命周期、调度一致性 | 难，需 1 名主程 |
 | TaskFS 与文件工具改造 | 8/10 | 11 | 路径穿越、UNC/ADS、符号链接、配额、并发写、Windows 路径 | 难，必须专人 |
-| tunnel proxy + EgressConnector + 双绑定 | 7/10 | 13 | 协议边界、DNS pin、禁止地址、TTL/并发、直连阻断、证据来源不混用 | 可，但需网络基础 |
+| tunnel proxy + EgressConnector + egress 流 + 双绑定 | 7/10 | 14 | 协议边界、DNS pin、禁止地址、TTL/并发、远程 worker 桥、直连阻断、证据来源不混用 | 可，但需网络基础 |
 | Windows 单 exe / Service / ACL / legacy | 7/10 | 6 | 无 PowerShell、服务账户、named pipe、2008 R2 真机 | 难，需 Windows 经验 |
 | DB 迁移/触发器/回滚 | 4/10 | 3 | expand/contract、复合外键、模式触发器 | 可 |
 | 授权/RBAC/UI/网络覆盖 | 4/10 | 19 | 状态多、错误原因要可执行，但不涉及底层协议 | 可并行 |
 | 观测/审计/secret/安全测试 | 6/10 | 8 | 证据链、脱敏、拒绝可追踪、绕过测试 | 可 |
-| 测试矩阵与发布/回滚 | 5/10 | 9 | 19 条验收、双通道、临时节点清理 | 可 |
+| 测试矩阵与发布/回滚 | 5/10 | 9 | 18 条 P1 验收、双通道、临时节点清理 | 可 |
 
-人日与 46.3 的 28 个任务一一对应，合计 120 人日；没有把同一任务重复计入
+人日与 46.3 的 28 个任务一一对应，合计 121 人日；没有把同一任务重复计入
 多个模块。
 
 ### 50.3 真正的五个高风险
@@ -4923,9 +5053,9 @@ chisel 的 SSH 层是它的核心，不是可替换的小模块。直接 fork �
    只能标“无正文证据”。这条如果实现时图省事，报告可信度会直接崩。
 4. **link 的边界条件比正常路径难。** Nginx/Envoy 的 101、缓冲、空闲超时、半关闭、
    yamux 流上限、重连后的 epoch 和 exec 幂等，都是“demo 能跑、生产会坏”的点。
-5. **scope 双执行容易做成两套规则。** worker 和 tunnel 必须共用 `netpolicy`；
-   否则一处修了 CIDR/域名判定，另一处仍有漏洞。panel EgressConnector 还必须
-   阻断 worker 直连，不能只靠环境变量。
+5. **scope 多层执行容易做成多套规则。** worker、panel EgressConnector 和 tunnel
+   必须共用 `netpolicy`；否则一处修了 CIDR/域名判定，另一处仍有漏洞。worker
+   网络策略还必须阻断 task 直连，不能只靠 `HTTP_PROXY` 环境变量。
 
 ### 50.4 工期置信度
 
@@ -4933,11 +5063,11 @@ chisel 的 SSH 层是它的核心，不是可替换的小模块。直接 fork �
 | --- | --- | --- | --- |
 | link + 身份 + Router/控制/重连 | 51 人日 | ±20% | 成熟技术，但边界条件多，主程不可替换 |
 | TaskFS + 文件工具改造 | 11 人日 | ±30% | 取决于现有文件工具耦合程度 |
-| tunnel + connector + 双绑定 | 13 人日 | ±25% | 协议边界和直连阻断是重点 |
+| tunnel + connector + egress 流 + 双绑定 | 14 人日 | ±25% | 协议边界、远程 worker 桥和直连阻断是重点 |
 | Windows modern + legacy | 6 人日 | ±50% | modern 较稳，legacy 取决于老系统环境 |
 | DB/API/UI/授权/观测 | 30 人日 | ±25% | 可并行，但 UI 状态多 |
 | 测试矩阵/发布/回滚 | 9 人日 | ±25% | 双通道会拉长验收 |
-| 总计 | 120 人日 | 110–135 | 46.3 的 120 人日落在中位 |
+| 总计 | 121 人日 | 111–136 | 46.3 的 121 人日落在中位 |
 
 “3 人 8–9 周”成立的前提是：1 名主程长期投入 link/tunnel，1 名后端负责 TaskFS/
 DB/API，1 名全栈/测试负责 UI、Windows 验收和安全测试；不是 3 个人都能随时互换。
@@ -4950,9 +5080,10 @@ DB/API，1 名全栈/测试负责 UI、Windows 验收和安全测试；不是 3 
 2. P1-14 的路径穿越、UNC/ADS、符号链接、并发写测试不能全绿；
 3. P1-19 不能证明“worker 不经 connector 就无法直连目标”；
 4. P1-21 没有 2012 R2/2008 R2 真机或虚拟机，且没有 legacy 补丁维护人；
-5. 授权、scope、证据三者仍有一处只靠 UI 或“约定”而不是代码强制。
+5. 授权、scope、审计三者仍有一处只靠 UI 或“约定”而不是代码强制。
 
-这五条是 P1 的“不可降级项”。功能可以砍，证据和 scope 不能降级；Windows 老系统
+这五条是 P1 的“不可降级项”。功能可以砍，scope 和审计不能降级；证据能力在 P2
+单独验收。Windows 老系统
 可以单独立项，但不能假装支持。
 
 
