@@ -2,15 +2,26 @@
 
 ## Git 提交与推送（Windows 本机）
 
-本仓库在 Windows 上 `core.hooksPath=web/.husky/_`，但该目录没有生成钩子，
-`git commit` / `git push` 会报 `cannot spawn web/.husky/_/pre-commit`
-（或 `prepare-commit-msg` / `pre-push`）。用下面的方式绕过缺失钩子：
+优先使用一键脚本，它已封装下面的全部细节（fetch、落后检查、明确路径暂存、
+缺失钩子绕过、GCM 凭据推送）：
+
+```powershell
+# 只推送已有提交
+./scripts/git-sync.ps1
+
+# 按明确路径提交并推送
+./scripts/git-sync.ps1 -Message "fix(scan): ..." `
+  -Paths "db/scan_nodes.go","web/src/app/(main)/scan/nodes/page.tsx"
+```
+
+脚本不会打印密码，也不会使用 `git add -A`；工作区的 CRLF 警告是
+`core.autocrlf=true` 的正常提示，不是真实改动。
+
+等价手工命令（脚本不可用时）：
 
 - 提交：`git -c core.hooksPath=.git/hooks commit --no-verify -m "..."`。
-- 只暂存明确路径，不要 `git add -A`（工作区有大量 CRLF 噪音）。
-
-推送凭据存放在 Windows 凭据管理器 `git:https://github.com`，用户名
-`LCUstiEcho`。直接 push 时 GCM 交互会拿到 401；改用显式 Basic 头：
+- 推送凭据在 Windows 凭据管理器 `git:https://github.com`，用户名
+  `LCUstiEcho`；直接 push 会因 GCM 交互拿到 401，需显式 Basic 头：
 
 ```powershell
 $env:GCM_INTERACTIVE="never"
