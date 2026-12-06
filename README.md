@@ -100,6 +100,14 @@ The overview page lives at `/overview`; the old `/dashboard` path redirects ther
 notifications and the inbound chat bot now share **Message center** (`/system/notify`), split into
 channels, chat bot, delivery records and global settings tabs.
 
+![Suncrow overview](screenshots/overview.png)
+
+*Overview: cross-object status, scan plane, assets and token usage.*
+
+![Message center](screenshots/message-center.png)
+
+*Message center: push channels, chat bot, delivery log and global settings.*
+
 ## Architecture
 
 | Component | Responsibility |

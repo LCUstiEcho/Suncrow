@@ -89,6 +89,14 @@ Suncrow 是一个面向授权安全测试的独立开源平台。它把 AI 规�
 总览页路径为 `/overview`，旧 `/dashboard` 自动跳转。通知推送与聊天机器人已合并为“消息中心”
 （`/system/notify`），页内分为推送渠道、聊天机器人、投递记录和全局设置四个 Tab。
 
+![Suncrow 总览](screenshots/overview.zh-CN.png)
+
+*总览：跨对象状态、扫描面、资产与 Token 消耗。*
+
+![消息中心](screenshots/message-center.zh-CN.png)
+
+*消息中心：推送渠道、聊天机器人、投递记录与全局设置。*
+
 ## 架构
 
 | 组件 | 职责 |
