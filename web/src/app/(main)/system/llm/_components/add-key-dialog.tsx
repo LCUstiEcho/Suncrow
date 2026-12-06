@@ -32,7 +32,7 @@ export function AddKeyDialog({
 
   React.useEffect(() => {
     if (!open || !group) return;
-    setName(`${group.name} · ${t("Key {n}", { n: group.profiles.length + 1 })}`);
+    setName(t("Key {n}", { n: group.profiles.length + 1 }));
     setApiKey("");
     setBusy(false);
   }, [open, group]);

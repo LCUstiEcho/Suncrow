@@ -2831,6 +2831,8 @@
   "API Key is required": "API anahtarı gerekli",
   "Delete key": "Anahtarı sil",
   "Key {n}": "Anahtar {n}",
+  "Primary Key": "Birincil anahtar",
+  "Backup Key {n}": "Yedek anahtar {n}",
   "Key added: {name}": "Anahtar eklendi: {name}",
   "Key name": "Anahtar adı",
   "Key name is required": "Anahtar adı gerekli",

@@ -2831,6 +2831,8 @@
   "API Key is required": "La clé API est requise",
   "Delete key": "Supprimer la clé",
   "Key {n}": "Clé {n}",
+  "Primary Key": "Clé principale",
+  "Backup Key {n}": "Clé de secours {n}",
   "Key added: {name}": "Clé ajoutée : {name}",
   "Key name": "Nom de la clé",
   "Key name is required": "Le nom de la clé est requis",

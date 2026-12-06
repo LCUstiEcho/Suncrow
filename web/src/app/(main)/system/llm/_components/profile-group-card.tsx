@@ -90,8 +90,32 @@ function CompactQuota({ check }: { check?: LLMProviderCheck }) {
   );
 }
 
+/**
+ * The group header already names the provider, so a key called
+ * "OpenCode Go - 1" only needs to say "Backup Key 1". Custom labels survive:
+ * "OpenCode Go - 工作号" becomes "工作号".
+ */
+function keyLabel(profile: LLMProfile, groupName: string, backupIndex: number): string {
+  const name = profile.name.trim();
+  const provider = groupName.trim();
+  let suffix = name;
+  if (provider && name.toLowerCase().startsWith(provider.toLowerCase())) {
+    suffix = name
+      .slice(provider.length)
+      .replace(/^[\s·•—–\-_|/]+/, "")
+      .trim();
+  }
+  const numbered = suffix.match(/^(?:key\s*)?(\d+)$/i);
+  if (numbered) {
+    return profile.is_default ? t("Primary Key") : t("Backup Key {n}", { n: Number(numbered[1]) });
+  }
+  if (suffix) return suffix;
+  return profile.is_default ? t("Primary Key") : t("Backup Key {n}", { n: backupIndex });
+}
+
 function KeyRow({
   profile,
+  label,
   member,
   check,
   checking,
@@ -106,6 +130,7 @@ function KeyRow({
   subtitle,
 }: {
   profile: LLMProfile;
+  label?: string;
   member?: LLMPoolMember;
   check?: LLMProviderCheck;
   checking?: LLMCheckMode;
@@ -138,7 +163,9 @@ function KeyRow({
               )}
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-2">
-                  <span className="truncate font-medium text-sm">{profile.name}</span>
+                  <span className="truncate font-medium text-sm" title={profile.name}>
+                    {label ?? profile.name}
+                  </span>
                   {profile.is_default && (
                     <Badge variant="outline" className="border-amber-400/50 text-amber-600 dark:text-amber-400">
                       {t("Active")}
@@ -339,10 +366,15 @@ export function ProfileGroupCard({
         </div>
       )}
       <CardContent className="divide-y p-0">
-        {group.profiles.map((profile) => (
+        {group.profiles.map((profile, index) => (
           <KeyRow
             key={profile.id}
             profile={profile}
+            label={keyLabel(
+              profile,
+              group.name,
+              group.profiles[0]?.is_default ? Math.max(1, index) : index + 1,
+            )}
             member={health.get(profile.id)}
             check={checks.get(profile.id)}
             checking={checkingIds[profile.id]}

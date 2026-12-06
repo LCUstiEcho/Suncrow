@@ -2831,6 +2831,8 @@
   "API Key is required": "请填写 API Key",
   "Delete key": "删除 Key",
   "Key {n}": "Key {n}",
+  "Primary Key": "主 Key",
+  "Backup Key {n}": "备用 Key {n}",
   "Key added: {name}": "已添加 Key：{name}",
   "Key name": "Key 名称",
   "Key name is required": "请填写 Key 名称",
