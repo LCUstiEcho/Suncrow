@@ -373,6 +373,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV6ShellTools(); err != nil {
 		return fmt.Errorf("seed intercept rules v6 shell tools: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV7(); err != nil {
+		return fmt.Errorf("seed intercept rules v7: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
@@ -947,6 +950,94 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		hostNamespaceShellRuleName, hostNamespaceControlPattern, hostNamespaceMessage,
 	); err != nil {
 		return fmt.Errorf("rule %q: %w", hostNamespaceShellRuleName, err)
+	}
+	return d.SetSetting(key, "done")
+}
+
+// V7 closes deterministic gaps that V5/V6 leave open without widening the
+// existing CLI patterns:
+//   - native recursive/system-path deletion inside interpreters (shutil.rmtree,
+//     fs.rmSync(recursive), FileUtils.rm_rf, os.RemoveAll, os.remove('/etc/...'));
+//   - inline code that decodes and executes a payload;
+//   - cloud SDK calls that delete/terminate resources or change IAM/policies;
+//   - destructive MCP tool names (mcp__server__delete_*, drop_*, revoke_*...).
+//
+// These are approval gates at priority 74, below V5 (75) and V6 (76), so when a
+// call also matches a more specific V5/V6 rule the operator sees that message.
+// They are deliberately not denies: an authorized pentest may legitimately need
+// to clean up a directory or manage test infrastructure.
+const (
+	interpreterRecursiveDeletePattern = `(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?(?:shutil\.rmtree\s*\(|\.(?:rmSync|rm)\s*\([^)]{0,200}?recursive\s*:\s*true|FileUtils\.rm_rf\s*\(|os\.RemoveAll\s*\()`
+
+	interpreterSystemPathDeletePattern = `(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?(?:os\.(?:remove|unlink|rmdir)\s*\(\s*\\?['"](?:/etc|/usr|/var|/boot|/root|/home|/app|/bin|/sbin|/lib|/sys|/proc|/dev)(?:/|\\?['"])|(?:pathlib\.)?Path\s*\(\s*\\?['"](?:/etc|/usr|/var|/boot|/root|/home|/app|/bin|/sbin|/lib|/sys|/proc|/dev)(?:/|\\?['"])[^)]{0,120}\)\.unlink\s*\()`
+
+	encodedInlineExecutionPattern = `(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?(?:\b(?:exec|eval)\s*\(\s*(?:base64\.b64decode|bytes\.fromhex|codecs\.decode|zlib\.decompress|marshal\.loads|pickle\.loads)\b|\b(?:pickle|marshal)\.loads\s*\(|\bexec\s*\(\s*(?:compile|__import__)\s*\(|\beval\s*\(\s*(?:Buffer\.from\s*\([^)]{0,80}['"]base64|atob\s*\())`
+
+	cloudSDKDestructivePattern = `(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?(?:(?:boto3|botocore)(?:[^"\\]|\\.){0,240}?\.(?:delete|terminate|deregister|revoke|remove|purge|disable|stop|put_(?:bucket|role|user)_policy|attach_(?:role|user)_policy|create_(?:access_key|user|role)|authorize_security_group_ingress|set_iam_policy)[a-z0-9_]*\s*\(|new\s+(?:Delete|Terminate|Deregister|Revoke|Remove|Purge|Disable|Stop)[A-Za-z0-9]*Command\s*\(|(?:google\.cloud|azure\.(?:mgmt|identity))(?:[^"\\]|\\.){0,240}?\.(?:delete|begin_delete|remove|purge|disable)[a-z0-9_]*\s*\()`
+
+	destructiveMCPToolPattern = `(?i)^mcp__.+?__(?:(?:bulk|batch|force)_)?(?:delete|destroy|drop|purge|wipe|terminate|revoke|remove|reset|uninstall|disable|kill|shutdown)[a-z0-9_.-]*$`
+)
+
+// seedDefaultInterceptRulesV7 adds the V7 approval gates once. Each rule is
+// inserted only when its name is absent, so a later operator edit or delete is
+// never resurrected on restart.
+func (d *DB) seedDefaultInterceptRulesV7() error {
+	const key = "intercept_default_rules_v7"
+	if v, _, _ := d.GetSetting(key); v == "done" {
+		return nil
+	}
+	rules := []struct {
+		name    string
+		target  string
+		typ     string
+		pattern string
+		message string
+	}{
+		{
+			name:    "[built-in] High-risk: interpreter recursive delete",
+			target:  "tool_input",
+			typ:     "regex",
+			pattern: interpreterRecursiveDeletePattern,
+			message: "Approval needed: recursive directory deletion inside an interpreter can wipe a real directory. Review the exact path before approving.",
+		},
+		{
+			name:    "[built-in] High-risk: interpreter system-path delete",
+			target:  "tool_input",
+			typ:     "regex",
+			pattern: interpreterSystemPathDeletePattern,
+			message: "Approval needed: deleting a system path from inside an interpreter can break the host or the agent sandbox.",
+		},
+		{
+			name:    "[built-in] High-risk: encoded inline code execution",
+			target:  "tool_input",
+			typ:     "regex",
+			pattern: encodedInlineExecutionPattern,
+			message: "Approval needed: decoding and executing inline code hides what will run. Review the decoded payload before approving.",
+		},
+		{
+			name:    "[built-in] High-risk: cloud SDK destructive call",
+			target:  "tool_input",
+			typ:     "regex",
+			pattern: cloudSDKDestructivePattern,
+			message: "Approval needed: a cloud SDK call that deletes, terminates, or changes IAM/policies can affect real infrastructure or credentials.",
+		},
+		{
+			name:    "[built-in] High-risk: destructive MCP tool",
+			target:  "tool_name",
+			typ:     "regex",
+			pattern: destructiveMCPToolPattern,
+			message: "Approval needed: this MCP tool name indicates a destructive operation. Review its parameters before approving.",
+		},
+	}
+	for _, r := range rules {
+		if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+SELECT $1, true, 74, $2, $3, $4, 'ask', $5, true, 600, 'deny'
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+			r.name, r.target, r.typ, r.pattern, r.message,
+		); err != nil {
+			return fmt.Errorf("rule %q: %w", r.name, err)
+		}
 	}
 	return d.SetSetting(key, "done")
 }

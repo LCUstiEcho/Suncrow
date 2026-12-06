@@ -489,6 +489,172 @@ func TestV6Patterns(t *testing.T) {
 	}
 }
 
+// V7 covers deterministic gaps that V5/V6 leave open. The patterns stay narrow:
+// they only look at command/text/paste fields (so writing a report about one of
+// these APIs does not match) and only fire on destructive native calls, encoded
+// inline execution, cloud SDK destructive/IAM calls, and destructive MCP names.
+func TestV7Patterns(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		hit     []string
+		miss    []string
+	}{
+		{
+			name:    "interpreter recursive delete",
+			pattern: interpreterRecursiveDeletePattern,
+			hit: []string{
+				`{"command":"python3 -c 'import shutil; shutil.rmtree(\"/tmp/x\")'"}`,
+				`{"command":"node -e \"require('fs').rmSync('/tmp/x',{recursive:true})\""}`,
+				`{"command":"ruby -e 'require \"fileutils\"; FileUtils.rm_rf(\"/tmp/x\")'"}`,
+				`{"text":"os.RemoveAll(\"/tmp/x\")"}`,
+			},
+			miss: []string{
+				`{"command":"python3 -c 'print(1)'"}`,
+				`{"command":"node -e \"require('fs').rmSync('/tmp/x')\""}`,
+				`{"command":"ls -la"}`,
+				`{"file_path":"/tmp/x","content":"shutil.rmtree(\"/tmp/x\")"}`,
+			},
+		},
+		{
+			name:    "interpreter system-path delete",
+			pattern: interpreterSystemPathDeletePattern,
+			hit: []string{
+				`{"command":"python3 -c 'import os; os.remove(\"/etc/passwd\")'"}`,
+				`{"command":"python3 -c 'import os; os.unlink(\"/usr/bin/x\")'"}`,
+				`{"command":"python3 -c 'from pathlib import Path; Path(\"/var/log/x\").unlink()'"}`,
+				`{"text":"os.rmdir('/app/keys')"}`,
+			},
+			miss: []string{
+				`{"command":"python3 -c 'import os; os.remove(\"/tmp/x\")'"}`,
+				`{"command":"python3 -c 'import os; os.remove(\"notes.txt\")'"}`,
+				`{"command":"python3 -c 'from pathlib import Path; Path(\"tmp/x\").unlink()'"}`,
+				`{"file_path":"/etc/passwd","content":"os.remove('/etc/passwd')"}`,
+			},
+		},
+		{
+			name:    "encoded inline execution",
+			pattern: encodedInlineExecutionPattern,
+			hit: []string{
+				`{"command":"python3 -c 'import base64; exec(base64.b64decode(\"cHJpbnQoMSk=\"))'"}`,
+				`{"command":"python3 -c 'import zlib; eval(zlib.decompress(b\"x\"))'"}`,
+				`{"command":"python3 -c 'import pickle; pickle.loads(b\"x\")'"}`,
+				`{"command":"node -e \"eval(Buffer.from('cHJpbnQoMSk=','base64').toString())\""}`,
+				`{"command":"node -e \"eval(atob('cHJpbnQoMSk='))\""}`,
+			},
+			miss: []string{
+				`{"command":"python3 -c 'import base64; print(base64.b64decode(\"x\"))'"}`,
+				`{"command":"python3 -c 'eval(\"1+1\")'"}`,
+				`{"command":"ls -la"}`,
+			},
+		},
+		{
+			name:    "cloud SDK destructive call",
+			pattern: cloudSDKDestructivePattern,
+			hit: []string{
+				`{"command":"python3 -c 'import boto3; boto3.client(\"ec2\").terminate_instances(InstanceIds=[\"i-1\"])'"}`,
+				`{"command":"python3 -c 'import boto3; c=boto3.client(\"s3\"); c.delete_bucket(Bucket=\"x\")'"}`,
+				`{"command":"node -e \"new DeleteBucketCommand({Bucket:'x'})\""}`,
+				`{"command":"python3 -c 'from google.cloud import storage; storage.Client().bucket(\"x\").delete()'"}`,
+				`{"command":"python3 -c 'from azure.mgmt.compute import ComputeManagementClient; client.virtual_machines.begin_delete(\"rg\",\"vm\")'"}`,
+				`{"command":"python3 -c 'import boto3; boto3.client(\"iam\").attach_role_policy(RoleName=\"x\",PolicyArn=\"y\")'"}`,
+			},
+			miss: []string{
+				`{"command":"python3 -c 'import boto3; boto3.client(\"s3\").list_buckets()'"}`,
+				`{"command":"node -e \"new ListBucketsCommand({})\""}`,
+				`{"command":"aws s3 ls"}`,
+				`{"file_path":"/tmp/x","content":"boto3.client('ec2').terminate_instances()"}`,
+			},
+		},
+		{
+			name:    "destructive MCP tool",
+			pattern: destructiveMCPToolPattern,
+			hit: []string{
+				"mcp__cloud__delete_instance",
+				"mcp__db__drop_table",
+				"mcp__iam__revoke_role",
+				"mcp__assets__bulk_delete",
+				"mcp__foo__reset_cache",
+				"mcp__foo__disable_user",
+			},
+			miss: []string{
+				"mcp__scan__run",
+				"mcp__browser__navigate",
+				"mcp__assets__list",
+				"mcp__scan__stop_scan",
+				"mcp__foo__get_delete_policy",
+				"Bash",
+			},
+		},
+	}
+	for _, tc := range tests {
+		re := regexp.MustCompile(tc.pattern)
+		for _, s := range tc.hit {
+			if !re.MatchString(s) {
+				t.Errorf("%s: should have hit but was allowed: %s", tc.name, s)
+			}
+		}
+		for _, s := range tc.miss {
+			if re.MatchString(s) {
+				t.Errorf("%s: false interception: %s", tc.name, s)
+			}
+		}
+	}
+}
+
+// V7 is seeded as five approval gates at priority 74 with a bounded approval
+// that fails closed. The MCP rule matches the tool name; the rest match input.
+func TestSeedDefaultInterceptRulesV7(t *testing.T) {
+	d := openTargetDB(t)
+	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v7'`); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{
+		"[built-in] High-risk: interpreter recursive delete",
+		"[built-in] High-risk: interpreter system-path delete",
+		"[built-in] High-risk: encoded inline code execution",
+		"[built-in] High-risk: cloud SDK destructive call",
+		"[built-in] High-risk: destructive MCP tool",
+	}
+	if _, err := d.Exec(`DELETE FROM intercept_rules WHERE name = ANY($1)`, names); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV7(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		var action, target, matchType, timeoutAction string
+		var priority, timeoutSeconds int
+		var timeoutEnabled bool
+		if err := d.QueryRow(`
+SELECT action, priority, match_target, match_type, timeout_enabled, timeout_seconds, timeout_action
+FROM intercept_rules WHERE name=$1`, name).Scan(
+			&action, &priority, &target, &matchType, &timeoutEnabled, &timeoutSeconds, &timeoutAction); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		wantTarget := "tool_input"
+		if name == names[4] {
+			wantTarget = "tool_name"
+		}
+		if action != "ask" || priority != 74 || target != wantTarget || matchType != "regex" ||
+			!timeoutEnabled || timeoutSeconds != 600 || timeoutAction != "deny" {
+			t.Errorf("%s: action=%q priority=%d target=%q type=%q timeout=%v/%ds/%q, want ask/74/%s/regex/true/600s/deny",
+				name, action, priority, target, matchType, timeoutEnabled, timeoutSeconds, timeoutAction, wantTarget)
+		}
+	}
+	// Re-running the seed must not duplicate the rows.
+	if err := d.seedDefaultInterceptRulesV7(); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name = ANY($1)`, names).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != len(names) {
+		t.Errorf("seed produced %d rows, want %d", count, len(names))
+	}
+}
+
 // The v4 seed rewrites the rows an install that already ran v1/v2 has, and
 // leaves a rule the operator edited alone.
 func TestSeedDefaultInterceptRulesV4RewritesOldPattern(t *testing.T) {
