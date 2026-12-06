@@ -1,6 +1,6 @@
 # Suncrow AI 执行护栏调研与加固基线
 
-本文回答两个问题：Suncrow 目前靠什么阻止 AI 执行危险操作，以及在生产环境中还应开启哪些配置。结论先行：系统已经具备“确定性规则 + 目标审批 + 沙箱/网络隔离 + 进程降权”的分层护栏；V5/V6 默认规则把账号、服务、磁盘、云控制面、容器特权、数据库权限和宿主 namespace 等高风险操作纳入审批，但未命中规则的调用仍会放行，LLM 法官也默认关闭。因此不能把规则匹配当成完整安全边界。
+本文回答两个问题：Suncrow 目前靠什么阻止 AI 执行危险操作，以及在生产环境中还应开启哪些配置。结论先行：系统已经具备“确定性规则 + 目标审批 + 沙箱/网络隔离 + 进程降权”的分层护栏；V5/V6/V7 默认规则把账号、服务、磁盘、云控制面、容器特权、数据库权限、宿主 namespace、解释器原生删除、编码执行和 MCP 破坏性工具等高风险操作纳入审批，但未命中规则的调用仍会放行，LLM 法官也默认关闭。因此不能把规则匹配当成完整安全边界。
 
 ## 1. 护栏分层
 
@@ -32,6 +32,16 @@ V6 默认规则进一步覆盖“不是 V5 四类、但同样能影响真实系�
 - 挂载控制：`mount -a`、`mount -o/-t`、`mount --bind/--rbind`、挂载 `/dev`、`/proc`、`/sys`，优先级 `76`。
 - 宿主 namespace 与内核控制：`nsenter`、`unshare`、`chroot`、`capsh`、`setpriv`、`systemd-run`、`pivot_root`、`modprobe`、`insmod`、`rmmod`、`setcap`。Bash 使用 11 条 `match_type=argv` 规则逐条解析复合命令；另有 1 条 `regex` 兜底覆盖 `shell_open`、`shell_send` 和 `Monitor`，优先级均为 `76`。
 
+V7 默认规则补齐 V5/V6 未覆盖的确定性缺口，共 5 条，全部为审批，优先级 `74`，超时 `600s` 后拒绝：
+
+- 解释器递归删除：`shutil.rmtree`、`fs.rmSync(..., {recursive:true})`、`FileUtils.rm_rf`、`os.RemoveAll`。
+- 解释器删除系统路径：`os.remove/unlink/rmdir` 和 `Path(...).unlink()` 指向 `/etc`、`/usr`、`/var`、`/boot`、`/root`、`/home`、`/app`、`/bin`、`/sbin`、`/lib`、`/sys`、`/proc`、`/dev`。
+- 编码后内联执行：`base64`/hex/`zlib`/`pickle`/`marshal` 解码后交给 `exec`/`eval`，以及 `eval(Buffer.from(...,'base64'))`、`eval(atob(...))`。
+- 云 SDK 破坏调用：`boto3`/`botocore`、AWS SDK v3 `*Command`、`google.cloud`、`azure.mgmt` 的 delete/terminate/revoke/IAM 策略变更。
+- 破坏性 MCP 工具名：`mcp__server__delete_*`、`drop_*`、`revoke_*`、`bulk_delete_*` 等，`match_target=tool_name`。
+
+V7 的优先级低于 V5（75）和 V6（76），同一调用同时命中更具体规则时显示 V5/V6 的消息；它只补缺口，不重复已有 CLI 规则，也不把审批升级为拒绝。
+
 ### 1.2 包装命令归一化
 
 Bash 命令只匹配原始 JSON 文本会被 `env FOO=1 useradd ...`、`sudo -u root ...`、`timeout 30 systemctl stop ...`、`nohup terraform destroy`、`xargs -n1 kubectl delete ...`、`sh -c '...'` 这类包装绕过。现在 `deny`/`ask` 文本规则除了原始输入，还会匹配：
@@ -58,7 +68,7 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 | 能力 | 默认状态 | 影响 |
 | --- | --- | --- |
 | LLM 法官 | 关闭（`llm_judge_enabled=false`） | 没有命中规则的动作直接放行；法官不是确定性边界 |
-| 第三方代码下载/安装审批 | 需手动运行 `hardening/apply-intercept-rules.sh` | 下载仓库、安装包、远程脚本管道执行默认不额外审批 |
+| 第三方代码下载/安装审批 | 已在 Kali 启用（`[hardening]` 5 条） | 下载仓库、安装包、远程脚本管道执行进入审批；读取服务端 key/DSN 仍是硬拒绝 |
 | 数据外传管道规则 | 内置但默认禁用 | 误报较高，需按战场环境评估后启用 |
 | 目标审批门 | 有 scope 的任务省略时默认开启，无 scope 任务默认关闭 | 显式 `target_gate=false` 可退出目标审批 |
 | 任务 scope/allowlist | 由操作员配置 | 没有 operator 批准的 scope 时，sandbox egress 默认拒绝 |
@@ -79,9 +89,9 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 1. 保持 `SUNCROW_SANDBOX=required`。仅在隔离的开发环境显式设置 `off`，并接受启动告警和任务事件中的 `sandbox=off` 标记。
 2. 为每个任务配置 operator 批准的 scope/allowlist；不要用扫描器 `output.json` 的 scope 结论替代平台侧授权。
 3. 对有 scope 的任务保持 target gate 开启；只有完成风险评审后才显式设置 `target_gate=false`。
-4. 运行 `hardening/apply-intercept-rules.sh`，把第三方代码下载、`git clone`、包安装和远程脚本执行纳入审批；其中读取服务端 key/DSN 的规则是硬拒绝。
+4. 保持 `[hardening]` 规则启用（Kali 已应用 5 条），把第三方代码下载、`git clone`、包安装和远程脚本执行纳入审批；其中读取服务端 key/DSN 的规则是硬拒绝。
 5. 在延迟和告警量可接受时启用 closed 模式 LLM 法官，保持失败动作 `ask`、审批超时 `deny`。不要把法官当作唯一控制。
-6. 确认 V6 seed 已执行（`intercept_default_rules_v6=done`），以及 shell 工具兜底迁移已执行（`intercept_default_rules_v6_shell_tools=done`）；检查 `[built-in] High-risk:` 规则数量。V6 只插入缺失规则，不会覆盖操作员改过的行。
+6. 确认 V6/V7 seed 已执行（`intercept_default_rules_v6=done`、`intercept_default_rules_v6_shell_tools=done`、`intercept_default_rules_v7=done`）；检查 `[built-in] High-risk:` 规则数量。seed 只插入缺失规则，不会覆盖操作员改过的行。
 7. 按业务补充任务级 `deny/ask`：生产账号、数据库、CI/CD、云控制面、容器编排、支付/权限接口等应默认审批。
 8. 定期检查 Intercept 历史和 pending 队列，确认没有长期未处理的高风险审批；保留超时拒绝。
 9. 规则变更、scope 扩容和 sandbox 关闭都应走变更审计，避免“临时放宽”长期遗留。
@@ -107,30 +117,31 @@ D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
 
 PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳过。
 
-## 6. 当前部署状态（Kali，2026-12-06 20:30 CST）
+## 6. 当前部署状态（Kali，2026-12-06 21:05 CST）
 
 以下状态来自实际运行环境，不是代码默认值：
 
 | 项 | 当前值 |
 | --- | --- |
-| Kali 源码 | `/home/kali/Projects/Suncrow`，HEAD `c5008b0`；工作区仅剩未跟踪的 `.scan-engine-digest` |
-| 与 Windows 关系 | Windows 与 Kali 已同步到同一 HEAD `c5008b0`，拦截页交互优化已推送 |
-| 运行镜像 | `suncrow:local`，镜像 ID `86006c590ac8`，构建于 2026-12-06 20:29 CST |
-| 镜像内护栏 | 已包含 `MatchBlocking`、V5、V6 16 条规则、`v6_shell_tools` 升级迁移及迁移 `0039_asset_screenshot.sql` |
+| Kali 源码 | 部署镜像从干净 worktree `/home/kali/Projects/Suncrow-v7` 构建，HEAD `1eccb0b`；主仓 `/home/kali/Projects/Suncrow` 同在 `1eccb0b`，但仍有未提交的资产源功能，其中 `0041_asset_sources.sql` 使用保留字 `full` 导致迁移失败，修复前不要从主仓构建 |
+| 与 Windows 关系 | Windows 与 Kali 已同步到同一 HEAD `1eccb0b`，V7 规则已推送 |
+| 运行镜像 | `suncrow:local`（别名 `suncrow:v7-20261206`），镜像 ID `33a98fb40daa`，构建于 2026-12-06 21:04 CST；已用 `-tags embedui` 构建，前端已嵌入 |
+| 镜像内护栏 | 已包含 `MatchBlocking`、V5、V6 16 条、V7 5 条规则和 `v6_shell_tools` 升级迁移 |
 | 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；已加删除确认、开关请求中反馈、规则名点击编辑、资产搜索/筛选/概览、模型配置未保存提示；旧深链 `/system/intercept/assets` 保留 |
-| 规则库 | 43 条，42 条启用；21 条 `deny`，22 条 `ask` |
+| 规则库 | 53 条，52 条启用；22 条 `deny`，31 条 `ask`，0 条 `allow` |
 | V5 高风险规则 | 4 条，`intercept_default_rules_v5=done` |
 | V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
-| `[built-in] High-risk:` | 19 条（V5 4 条 + V6 15 条） |
-| `[hardening]` 规则 | 0 条（未运行 `hardening/apply-intercept-rules.sh`） |
+| V7 规则 | 5 条（全部审批，`ask/74/600s/deny`）；`intercept_default_rules_v7=done` |
+| `[built-in] High-risk:` | 24 条（V5 4 条 + V6 15 条 + V7 5 条） |
+| `[hardening]` 规则 | 5 条（4 条审批 + 1 条硬拒绝）；已运行 `hardening/apply-intercept-rules.sh` |
 | LLM 法官 | `llm_judge_enabled` 未设置，按默认关闭 |
 | 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接，isolation self-test 通过；当前 `workers=0` |
 | 全局 egress | `EGRESS_MODE` 未启用，启动日志有 `EGRESS ENFORCEMENT IS OFF` 告警 |
 | 控制台监听 | `0.0.0.0:8787`；录制代理仅 `127.0.0.1:8788` |
-| scan-node | 运行中，重启计数 0；本次只重建 `suncrow`，未重建 scan-node |
-| 回滚点 | `suncrow:pre-ui-polish-20261206`（本次优化前）、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
+| scan-node | 运行中；重建 `suncrow` 期间因心跳失败自动重启，服务恢复后已重新上线 |
+| 回滚点 | `suncrow:pre-v7-20261206`（本次升级前镜像 `a45d116aba37`）、`suncrow:v7-20261206`（当前）、`suncrow:pre-ui-polish-20261206`、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
 
-结论：Kali 已上线 target-only guard、V5 和 V6。V6 的宿主 namespace/内核控制同时覆盖 Bash 的 argv 解析与 `shell_open`/`shell_send`/`Monitor` 的文本兜底；现有 15 条 V6 的部署通过独立迁移补上了第 16 条。仍未启用的是 `[hardening]` 规则、LLM 法官和全局 egress enforce；这些需要按业务风险单独确认。
+结论：Kali 已上线 target-only guard、V5、V6、V7 和 `[hardening]` 5 条规则，规则库共 53 条、52 条启用。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。仍未启用的是 LLM 法官和全局 egress enforce；这些需要按业务风险单独确认。
 
 ## 7. 选择性上线与回滚
 
