@@ -45,6 +45,13 @@ single PostgreSQL source of truth behind one web console.
 > model and container execution stack. The unified scan plane is a roadmap item, not a completed
 > feature. Do not treat this README as a claim that every capability described below is finished.
 
+## The name
+
+**Suncrow** joins *sun* and *crow*, a nod to 金乌, the solar crow of Chinese myth. The sun stands for
+the objective and the proof: clarity, exposure and one source of truth. The crow stands for the
+operator: watchful, adaptive and stronger as a flock. The mark carries the same idea — four birds
+circling one solar core.
+
 ## Why Suncrow
 
 - **Evidence over guesses.** Findings are tied to captured traffic, responses or command output.
