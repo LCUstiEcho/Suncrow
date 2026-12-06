@@ -42,7 +42,7 @@ RUN set -eux; \
     arch="$TARGETARCH"; \
     fetch() { url="$1"; name="$2"; sum="$3"; \
       curl -fsSLo "$name.zip" "$url"; echo "$sum  $name.zip" | sha256sum -c -; \
-      unzip -q "$name.zip" -d /usr/local/bin; rm "$name.zip"; }; \
+      unzip -oq "$name.zip" -d /usr/local/bin; rm "$name.zip"; }; \
     fetch "https://github.com/projectdiscovery/subfinder/releases/download/v${SUBFINDER_VERSION}/subfinder_${SUBFINDER_VERSION}_linux_${arch}.zip" subfinder "$SUBFINDER_SHA256"; \
     fetch "https://github.com/projectdiscovery/httpx/releases/download/v${HTTPX_VERSION}/httpx_${HTTPX_VERSION}_linux_${arch}.zip" httpx "$HTTPX_SHA256"; \
     fetch "https://github.com/projectdiscovery/naabu/releases/download/v${NAABU_VERSION}/naabu_${NAABU_VERSION}_linux_${arch}.zip" naabu "$NAABU_SHA256"; \

@@ -95,6 +95,12 @@ services:
       SUNCROW_SANDBOX: ${SUNCROW_SANDBOX:-required}
       SUNCROW_RUNNER_URL: ${SUNCROW_RUNNER_URL:-http://suncrow-runner:8789}
       SUNCROW_RUNNER_TOKEN: ${SUNCROW_RUNNER_TOKEN:?Please set SUNCROW_RUNNER_TOKEN in .env}
+      # Scan engine pack. Leave empty to keep packs disabled; a local deployment
+      # can set image=suncrow-scan-engine:local, digest=local-dev and
+      # SUNCROW_SCAN_ALLOW_UNPINNED=1.
+      SUNCROW_SCAN_ENGINE_IMAGE: ${SUNCROW_SCAN_ENGINE_IMAGE:-}
+      SUNCROW_SCAN_ENGINE_DIGEST: ${SUNCROW_SCAN_ENGINE_DIGEST:-}
+      SUNCROW_SCAN_ALLOW_UNPINNED: ${SUNCROW_SCAN_ALLOW_UNPINNED:-}
     ports:
       - "${SUNCROW_BIND_ADDR:-127.0.0.1}:${SUNCROW_PUBLISH_PORT:-8787}:8787"
       - "127.0.0.1:${SUNCROW_PROXY_PUBLISH_PORT:-8788}:8788"
@@ -142,6 +148,51 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    logging: *default-logging
+    restart: unless-stopped
+
+  suncrow-scan-node:
+    # Optional local scan executor. It has the Docker socket, so it is a
+    # high-privilege component and stays behind the "scan" profile instead of
+    # running on every deployment. Enable with:
+    #   docker compose --profile scan up -d suncrow-scan-node
+    # The token file is written by the control plane to ./data/scan-node-token;
+    # the work directory must be a host path because engine containers bind it.
+    build:
+      context: .
+      dockerfile: Dockerfile.scan-engine
+      args:
+        # Pinned ProjectDiscovery release checksums. Bump versions in the
+        # Dockerfile and replace these together.
+        SUBFINDER_SHA256: ${SUBFINDER_SHA256:-6fda32fe1f5750e63fa07c112b1b615d033e425c6dc6659ed8ec61035eb8eba2}
+        HTTPX_SHA256: ${HTTPX_SHA256:-c8d36461b5d736e88c3f9104fed15f2112eb7263dbda35fd08aa5a771bddfb5f}
+        NAABU_SHA256: ${NAABU_SHA256:-b9bdd64883b3f8e3962794889f234ec84e4a563b348ba757a715ee44500e39b5}
+        KATANA_SHA256: ${KATANA_SHA256:-710205030c3d07a23d86fe11dac595a3c681ab5fa8daad679c752cbfd4ee0425}
+        NUCLEI_SHA256: ${NUCLEI_SHA256:-725ef892fcffd1b03ad4f0874942fc4b623c0419b6b6c6c91fe4a5a65671f77c}
+        NUCLEI_TEMPLATES_SHA256: ${NUCLEI_TEMPLATES_SHA256:-80310b2128f83d1e367b2ac3086d115b0dd684e18e02b346ba32d13fb2497852}
+    image: suncrow-scan-engine:local
+    profiles: ["scan"]
+    # Host networking keeps the control plane on loopback, which the node
+    # requires for plain HTTP. Engine containers still use the bridge network.
+    network_mode: host
+    user: "65532:65532"
+    group_add:
+      # GID that owns /var/run/docker.sock on the host.
+      - "${SUNCROW_SCAN_DOCKER_GID:-968}"
+    depends_on:
+      suncrow:
+        condition: service_started
+    volumes:
+      - ${SUNCROW_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+      - ./data/scan-node-token:/run/suncrow/scan-node-token:ro
+      - ./scan-work:/var/lib/suncrow/scan-work
+    environment:
+      SUNCROW_SCAN_CONTROL_PLANE: ${SUNCROW_SCAN_CONTROL_PLANE:-http://127.0.0.1:8787}
+      SUNCROW_SCAN_ENGINE_IMAGE: ${SUNCROW_SCAN_ENGINE_IMAGE:-suncrow-scan-engine:local}
+      SUNCROW_SCAN_ALLOW_UNPINNED: ${SUNCROW_SCAN_ALLOW_UNPINNED:-}
+      SUNCROW_SCAN_NODE_TOKEN_FILE: /run/suncrow/scan-node-token
+      SUNCROW_SCAN_WORK_ROOT: /var/lib/suncrow/scan-work
+      SUNCROW_SCAN_DOCKER_NETWORK: ${SUNCROW_SCAN_DOCKER_NETWORK:-bridge}
     logging: *default-logging
     restart: unless-stopped
 

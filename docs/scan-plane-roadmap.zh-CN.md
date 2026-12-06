@@ -314,7 +314,8 @@ AI 需要批量侦察时调用 `create_scan_job`，不要在 Worker 里让模型
 第一阶段不要求用户先部署远程节点。控制面所在主机自带一个“本机默认扫描节点”：
 
 - 它和远程节点使用同一套 `ScanWorkItem`、租约、心跳和结果协议；
-- 它在控制面启动时自动注册节点记录和 token，不需要用户生成注册令牌；但本机节点进程/容器仍需由部署启动，当前默认 Compose 尚未内置该服务；
+- 它在控制面启动时自动注册节点记录和 token，不需要用户生成注册令牌；默认 Compose 已提供
+  `suncrow-scan-node` 服务（`scan` profile），启用时需设置扫描引擎镜像变量和 Docker Socket 的 GID；
 - 它在节点列表里固定排第一，标记为“本机”；
 - 默认扫描优先走本机节点，远程节点是后续扩容，不是前置条件；
 - 单机默认作业放置策略是 `local_only`；只有操作员显式开启后，远程节点才可能领取工作项；
@@ -3033,7 +3034,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 
 ### M1：常规扫描和单机执行（约 3 周）
 
-状态（2026-12）：核心链路已落地。本机节点记录、节点二进制、引擎镜像、`discovery -> websites -> nuclei`、作业创建/启动/取消、观测/候选/artifact 和扫描页面均可构建运行。默认 `docker-compose.yml` 尚未内置 `suncrow-scan-node` 服务，单机部署需按安装脚本或手动启动节点进程；Web Server / CDN / JARM / TLS / 截图的完整采集与资产列表筛选仍需逐项补齐。
+状态（2026-12）：核心链路已落地。本机节点记录、节点二进制、引擎镜像、`discovery -> websites -> nuclei`、作业创建/启动/取消、观测/候选/artifact 和扫描页面均可构建运行。默认 `docker-compose.yml` 已提供 `suncrow-scan-node` 服务（`scan` profile），单机部署需设置引擎镜像变量、`SUNCROW_SCAN_DOCKER_GID` 并准备 `./data/scan-node-token` 与 `./scan-work`；Web Server / CDN / JARM / TLS / 截图的完整采集与资产列表筛选仍需逐项补齐。
 
 目标：不依赖外部平台，完成一条真实扫描链路，并支持操作员立即发起常规扫描。
 
