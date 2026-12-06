@@ -126,66 +126,266 @@ func argvCompoundMatch(tokens []string, toolName string, input []byte) argvMatch
 	return argvNoMatch
 }
 
-// bashDecodedInput returns the input of a Bash call with its command replaced
-// by the commands the shell runs, joined by "; ", each word decoded as callWordOf
-// decodes it (backslash escapes, line continuations, single and double quotes,
-// $'...'), so a text rule written for "rm -rf" also meets r\m -rf. A word
-// that holds an expansion is kept as written. ok is false for another tool, or
-// when the command is empty or does not parse.
-func bashDecodedInput(toolName string, input []byte) (string, bool) {
+// argvMaxRuleViews bounds how many command views one Bash call contributes to
+// text-rule matching.
+const argvMaxRuleViews = 64
+
+// bashRuleViews returns the Bash call input with its command replaced by the
+// commands the shell runs, as JSON views for deny/ask text rules. The first
+// view is the command as written with quotes, backslashes, line continuations
+// and $'...' decoded, so a rule written for "rm -rf" also meets r\m -rf. A
+// later view strips known wrapper programs (env, sudo, timeout, nohup, xargs,
+// ...) and includes eval, shell -c, su -c, flock -c, env -S and find -exec
+// payloads, so a rule written for "useradd" also meets env FOO=1 useradd.
+//
+// A word that holds an expansion is kept as written. nil is returned for
+// another tool, or when the command is empty or does not parse.
+func bashRuleViews(toolName string, input []byte) []string {
 	if toolName != "Bash" {
-		return "", false
+		return nil
 	}
 	var in map[string]json.RawMessage
 	if json.Unmarshal(input, &in) != nil {
-		return "", false
+		return nil
 	}
 	var command string
 	if json.Unmarshal(in["command"], &command) != nil || strings.TrimSpace(command) == "" {
-		return "", false
+		return nil
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+
+	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
+	printer := syntax.NewPrinter()
+	var written, effective []string
+	seenWritten := map[string]bool{}
+	seenEffective := map[string]bool{}
+	add := func(dst *[]string, seen map[string]bool, text string) {
+		text = strings.TrimSpace(text)
+		if text == "" || seen[text] || len(*dst) >= argvMaxRuleViews {
+			return
+		}
+		seen[text] = true
+		*dst = append(*dst, text)
+	}
+
+	var collect func(text string, depth int)
+	collect = func(text string, depth int) {
+		if depth > argvMaxNestedPayloads {
+			return
+		}
+		f, err := parser.Parse(strings.NewReader(text), "")
+		if err != nil {
+			return
+		}
+		syntax.Walk(f, func(n syntax.Node) bool {
+			call, ok := n.(*syntax.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			words := make([]callWord, len(call.Args))
+			for i, w := range call.Args {
+				words[i] = callWordOf(w)
+				words[i].word = w
+			}
+			add(&written, seenWritten, renderCallWords(words, printer))
+			for _, payload := range payloadTexts(words) {
+				collect(payload, depth+1)
+			}
+			for _, cand := range effectiveCalls(words, depth) {
+				add(&effective, seenEffective, renderCallWords(cand, printer))
+				for _, payload := range payloadTexts(cand) {
+					collect(payload, depth+1)
+				}
+			}
+			return true
+		})
+	}
+	collect(command, 0)
+	if len(written) == 0 {
+		return nil
+	}
+	views := make([]string, 0, 2)
+	if v, ok := bashViewJSON(in, strings.Join(written, "; ")); ok {
+		views = append(views, v)
+	}
+	if len(effective) > 0 {
+		if v, ok := bashViewJSON(in, strings.Join(effective, "; ")); ok {
+			views = append(views, v)
+		}
+	}
+	return views
+}
+
+// bashViewJSON replaces the command field of in with command and encodes the
+// input without HTML escaping, so < > & read as they do in the input.
+func bashViewJSON(in map[string]json.RawMessage, command string) (string, bool) {
+	encoded, err := json.Marshal(command)
 	if err != nil {
 		return "", false
 	}
-	printer := syntax.NewPrinter()
-	var cmds []string
-	syntax.Walk(f, func(n syntax.Node) bool {
-		call, ok := n.(*syntax.CallExpr)
-		if !ok || len(call.Args) == 0 {
-			return true
-		}
-		words := make([]string, len(call.Args))
-		for i, w := range call.Args {
-			if cw := callWordOf(w); cw.Literal {
-				words[i] = cw.Value
-				continue
-			}
-			var sb strings.Builder
-			_ = printer.Print(&sb, w)
-			words[i] = sb.String()
-		}
-		cmds = append(cmds, strings.Join(words, " "))
-		return true
-	})
-	if len(cmds) == 0 {
-		return "", false
-	}
-	// "; " and not a newline: JSON writes a newline as \n, and its "n" would
-	// glue to the next word (no word boundary before "rm" in "\nrm"). No HTML
-	// escaping, so < > & read as they do in the input as written.
+	in["command"] = encoded
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if enc.Encode(strings.Join(cmds, "; ")) != nil {
-		return "", false
-	}
-	in["command"] = bytes.Clone(bytes.TrimSpace(buf.Bytes()))
-	buf.Reset()
 	if enc.Encode(in) != nil {
 		return "", false
 	}
 	return string(bytes.TrimSpace(buf.Bytes())), true
+}
+
+// renderCallWords joins call words as the shell runs them: literal words
+// decoded, words with expansions printed as written.
+func renderCallWords(words []callWord, printer *syntax.Printer) string {
+	parts := make([]string, len(words))
+	for i, w := range words {
+		if w.Literal {
+			parts[i] = w.Value
+			continue
+		}
+		var sb strings.Builder
+		if w.word != nil {
+			_ = printer.Print(&sb, w.word)
+		} else {
+			sb.WriteString(w.Value)
+		}
+		parts[i] = sb.String()
+	}
+	return strings.Join(parts, " ")
+}
+
+// effectiveCalls returns the commands a known wrapper runs after its options,
+// assignments and required positional arguments are stripped, including
+// stacked wrappers up to argvMaxNestedPayloads.
+func effectiveCalls(words []callWord, depth int) [][]callWord {
+	if depth >= argvMaxNestedPayloads || len(words) == 0 || !words[0].Literal {
+		return nil
+	}
+	prog := path.Base(words[0].Value)
+	candidates, _ := stripOneWrapperCandidates(prog, words[1:])
+	var out [][]callWord
+	for _, cand := range candidates {
+		if len(cand) == 0 {
+			continue
+		}
+		out = append(out, cand)
+		out = append(out, effectiveCalls(cand, depth+1)...)
+	}
+	return out
+}
+
+// payloadTexts returns the command strings a call runs from an option payload:
+// shell -c, eval, su/runuser/script -c, flock -c, env -S and find -exec.
+func payloadTexts(words []callWord) []string {
+	if len(words) == 0 || !words[0].Literal {
+		return nil
+	}
+	prog := path.Base(words[0].Value)
+	args := words[1:]
+	switch {
+	case isShellWrapper(prog):
+		return optionPayload(args, 'c', "command", "oO")
+	case prog == "eval":
+		if text, opaque := evalPayload(args); !opaque {
+			return []string{text}
+		}
+	case prog == "su" || prog == "runuser" || prog == "script":
+		return optionPayload(args, 'c', "command", "")
+	case prog == "flock":
+		return flockPayload(args)
+	case prog == "env":
+		return optionPayload(args, 'S', "split-string", "")
+	case prog == "find":
+		return findPayloads(args)
+	}
+	return nil
+}
+
+// flockPayload finds -c / --command after the lock-file operand, where flock
+// places it, as well as before it.
+func flockPayload(args []callWord) []string {
+	for i := 0; i < len(args); i++ {
+		if !args[i].Literal {
+			return nil
+		}
+		tok := args[i].Value
+		if tok == "-c" || tok == "--command" {
+			if i+1 < len(args) && args[i+1].Literal {
+				return []string{args[i+1].Value}
+			}
+			return nil
+		}
+		if strings.HasPrefix(tok, "--command=") {
+			return []string{strings.TrimPrefix(tok, "--command=")}
+		}
+	}
+	return nil
+}
+
+// optionPayload returns the literal argument of -<short> or --<long>. Options
+// listed in valueShort take a separate value and are skipped, so
+// "bash -o pipefail -c 'cmd'" still finds the payload. The scan stops at the
+// first operand, since the payload option of these programs precedes it.
+func optionPayload(args []callWord, short byte, long, valueShort string) []string {
+	for i := 0; i < len(args); i++ {
+		if !args[i].Literal {
+			return nil
+		}
+		tok := args[i].Value
+		if tok == "--" || tok == "-" || !strings.HasPrefix(tok, "-") {
+			return nil
+		}
+		if strings.HasPrefix(tok, "--") {
+			name, val, has := strings.Cut(tok[2:], "=")
+			if name != long {
+				continue
+			}
+			if has {
+				return []string{val}
+			}
+			if i+1 < len(args) && args[i+1].Literal {
+				return []string{args[i+1].Value}
+			}
+			return nil
+		}
+		flags := tok[1:]
+		if strings.ContainsRune(flags, rune(short)) {
+			if i+1 < len(args) && args[i+1].Literal {
+				return []string{args[i+1].Value}
+			}
+			return nil
+		}
+		if valueShort != "" && len(flags) > 0 && strings.ContainsRune(valueShort, rune(flags[0])) {
+			i++
+		}
+	}
+	return nil
+}
+
+// findPayloads returns the command words of every -exec, -execdir, -ok and
+// -okdir clause inside a find invocation.
+func findPayloads(args []callWord) []string {
+	printer := syntax.NewPrinter()
+	var out []string
+	for i := 0; i < len(args); i++ {
+		if !args[i].Literal {
+			continue
+		}
+		switch args[i].Value {
+		case "-exec", "-execdir", "-ok", "-okdir":
+			start := i + 1
+			end := start
+			for end < len(args) {
+				if args[end].Literal && (args[end].Value == ";" || args[end].Value == "+") {
+					break
+				}
+				end++
+			}
+			if end > start {
+				out = append(out, renderCallWords(args[start:end], printer))
+			}
+			i = end
+		}
+	}
+	return out
 }
 
 // bashCommandMatchesArgv parses command and matches every call in it. A

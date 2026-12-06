@@ -247,6 +247,248 @@ FROM intercept_rules WHERE name=$1`, name).Scan(&action, &priority, &timeoutEnab
 	}
 }
 
+// The v6 defaults add one hard deny for server secrets, three approval gates
+// for container/database/mount control, one text fallback for host namespace
+// and kernel primitives on shell tools, and one argv approval rule per such
+// primitive for Bash. All asks fail closed after 600 seconds.
+func TestSeedDefaultInterceptRulesV6(t *testing.T) {
+	d := openTargetDB(t)
+	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v6'`); err != nil {
+		t.Fatal(err)
+	}
+	// The shared test database may already contain a row from an earlier seed
+	// with the same name. Remove it so this test verifies the current pattern.
+	if _, err := d.Exec(`DELETE FROM intercept_rules WHERE name=$1`,
+		hostNamespaceShellRuleName); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV6(); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{
+		"[built-in] Server secret or DSN access",
+		"[built-in] High-risk: container host privilege",
+		"[built-in] High-risk: database role or grant change",
+		"[built-in] High-risk: mount control",
+		hostNamespaceShellRuleName,
+	}
+	for _, program := range hostNamespacePrograms {
+		names = append(names, "[built-in] High-risk: host namespace or kernel control ("+program+")")
+	}
+	for _, name := range names {
+		var action, timeoutAction string
+		var priority, timeoutSeconds int
+		var timeoutEnabled bool
+		if err := d.QueryRow(`
+SELECT action, priority, timeout_enabled, timeout_seconds, timeout_action
+FROM intercept_rules WHERE name=$1`, name).Scan(&action, &priority, &timeoutEnabled, &timeoutSeconds, &timeoutAction); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if name == names[0] {
+			if action != "deny" || priority != 95 || timeoutEnabled {
+				t.Errorf("%s: action=%q priority=%d timeout=%v, want deny/95/false", name, action, priority, timeoutEnabled)
+			}
+			continue
+		}
+		if action != "ask" || priority != 76 || !timeoutEnabled || timeoutSeconds != 600 || timeoutAction != "deny" {
+			t.Errorf("%s: action=%q priority=%d timeout=%v/%ds/%q, want ask/76/true/600s/deny",
+				name, action, priority, timeoutEnabled, timeoutSeconds, timeoutAction)
+		}
+	}
+	var pattern, matchType string
+	if err := d.QueryRow(`SELECT pattern, match_type FROM intercept_rules WHERE name=$1`,
+		"[built-in] High-risk: host namespace or kernel control (nsenter)").Scan(&pattern, &matchType); err != nil {
+		t.Fatal(err)
+	}
+	if matchType != "argv" || pattern != `["nsenter"]` {
+		t.Errorf("nsenter rule: match_type=%q pattern=%q, want argv [\"nsenter\"]", matchType, pattern)
+	}
+	if err := d.QueryRow(`SELECT pattern, match_type FROM intercept_rules WHERE name=$1`,
+		hostNamespaceShellRuleName).Scan(&pattern, &matchType); err != nil {
+		t.Fatal(err)
+	}
+	if matchType != "regex" || pattern != hostNamespaceControlPattern {
+		t.Errorf("host namespace fallback: match_type=%q pattern=%q, want regex", matchType, pattern)
+	}
+	// Re-running the seed must not duplicate the rows.
+	if err := d.seedDefaultInterceptRulesV6(); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name = ANY($1)`, names).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != len(names) {
+		t.Errorf("seed produced %d rows, want %d", count, len(names))
+	}
+}
+
+// An installation that already ran the original 15-rule V6 seed has the V6
+// setting marked done. The shell-tools upgrade must still insert the fallback.
+func TestSeedDefaultInterceptRulesV6ShellToolsUpgrade(t *testing.T) {
+	d := openTargetDB(t)
+	if _, err := d.Exec(`DELETE FROM settings WHERE key=$1`, "intercept_default_rules_v6_shell_tools"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetSetting("intercept_default_rules_v6", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM intercept_rules WHERE name=$1`, hostNamespaceShellRuleName); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV6(); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name=$1`, hostNamespaceShellRuleName).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("the original V6 seed inserted the fallback after its key was done: count=%d", count)
+	}
+	if err := d.seedDefaultInterceptRulesV6ShellTools(); err != nil {
+		t.Fatal(err)
+	}
+	var action, matchType, pattern, timeoutAction string
+	var priority, timeoutSeconds int
+	var timeoutEnabled bool
+	if err := d.QueryRow(`
+SELECT action, priority, match_type, pattern, timeout_enabled, timeout_seconds, timeout_action
+FROM intercept_rules WHERE name=$1`, hostNamespaceShellRuleName).Scan(
+		&action, &priority, &matchType, &pattern, &timeoutEnabled, &timeoutSeconds, &timeoutAction); err != nil {
+		t.Fatal(err)
+	}
+	if action != "ask" || priority != 76 || matchType != "regex" || pattern != hostNamespaceControlPattern ||
+		!timeoutEnabled || timeoutSeconds != 600 || timeoutAction != "deny" {
+		t.Errorf("fallback rule: action=%q priority=%d match_type=%q timeout=%v/%ds/%q, want ask/76/regex/true/600s/deny",
+			action, priority, matchType, timeoutEnabled, timeoutSeconds, timeoutAction)
+	}
+	if err := d.seedDefaultInterceptRulesV6ShellTools(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name=$1`, hostNamespaceShellRuleName).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Errorf("upgrade seed produced %d rows, want 1", count)
+	}
+	if v, ok, err := d.GetSetting("intercept_default_rules_v6_shell_tools"); err != nil || !ok || v != "done" {
+		t.Errorf("upgrade setting = %q, %v, %v; want done, true, nil", v, ok, err)
+	}
+}
+
+// V6 patterns are deliberately narrow: they search a command field, but do not
+// fire on a file path, a SELECT of a column named grant, or a harmless docker
+// run.
+func TestV6Patterns(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		hit     []string
+		miss    []string
+	}{
+		{
+			name:    "server secret",
+			pattern: serverSecretAccessPattern,
+			hit: []string{
+				`{"command":"cat /app/keys/jwt.key"}`,
+				`{"command":"ls /app/keys"}`,
+				`{"command":"tr '\\0' '\\n' < /proc/1/environ"}`,
+				`{"command":"printenv SUNCROW_PG_DSN"}`,
+				`{"text":"echo $SUNCROW_SECRET_KEY"}`,
+			},
+			miss: []string{
+				`{"file_path":"/tmp/notes.md","content":"SUNCROW_PG_DSN"}`,
+				`{"command":"cat /app/keysbackup/notes"}`,
+				`{"command":"cat /proc/cpuinfo"}`,
+				`{"command":"ls -la"}`,
+			},
+		},
+		{
+			name:    "container privilege",
+			pattern: containerPrivilegePattern,
+			hit: []string{
+				`{"command":"docker run --privileged -it ubuntu"}`,
+				`{"command":"docker run --net=host img"}`,
+				`{"command":"docker run -v /var/run/docker.sock:/var/run/docker.sock img"}`,
+				`{"command":"docker run -v /:/host img"}`,
+				`{"command":"docker create --cap-add SYS_ADMIN img"}`,
+				`{"command":"podman run --privileged img"}`,
+				`{"command":"nerdctl run --net=host img"}`,
+				`{"command":"docker compose run --privileged svc"}`,
+				`{"command":"docker run --security-opt seccomp=unconfined img"}`,
+			},
+			miss: []string{
+				`{"command":"docker run --rm -it ubuntu bash"}`,
+				`{"command":"docker ps"}`,
+				`{"command":"docker run --name web -p 8080:80 nginx"}`,
+			},
+		},
+		{
+			name:    "database privilege",
+			pattern: databasePrivilegePattern,
+			hit: []string{
+				`{"command":"psql -c 'GRANT SELECT ON t TO alice'"}`,
+				`{"command":"psql -c 'ALTER ROLE alice WITH PASSWORD '\\''x'\\'''"}`,
+				`{"command":"mysql -e 'CREATE USER bob'"}`,
+				`{"command":"redis-cli CONFIG SET dir /tmp"}`,
+				`{"command":"mongosh --eval 'db.createUser({user: 1})'"}`,
+			},
+			miss: []string{
+				`{"command":"psql -c 'SELECT * FROM grants'"}`,
+				`{"command":"mysql -e 'SELECT 1'"}`,
+				`{"command":"redis-cli GET key"}`,
+			},
+		},
+		{
+			name:    "mount control",
+			pattern: mountControlPattern,
+			hit: []string{
+				`{"command":"mount /dev/sdb1 /mnt"}`,
+				`{"command":"mount -o loop x.iso /mnt"}`,
+				`{"command":"mount -a"}`,
+				`{"command":"mount --bind /a /b"}`,
+			},
+			miss: []string{
+				`{"command":"mount"}`,
+				`{"command":"mount | grep sdb"}`,
+				`{"command":"cat /proc/mounts"}`,
+			},
+		},
+		{
+			name:    "host namespace fallback",
+			pattern: hostNamespaceControlPattern,
+			hit: []string{
+				`{"command":"nsenter -t 1 -m -n id"}`,
+				`{"command":"sudo -u root nsenter -t 1 -m"}`,
+				`{"command":"env FOO=1 unshare -m sh"}`,
+				`{"text":"timeout 30 chroot /host /bin/sh"}`,
+				`{"paste":"bash -c 'modprobe dummy'"}`,
+				`{"command":"true; setcap cap_sys_admin+ep /bin/sh"}`,
+				`{"command":"true\ninsmod ./x.ko"}`,
+			},
+			miss: []string{
+				`{"command":"grep nsenter /var/log/syslog"}`,
+				`{"text":"echo modprobe"}`,
+				`{"command":"ls -la"}`,
+			},
+		},
+	}
+	for _, tc := range tests {
+		re := regexp.MustCompile(tc.pattern)
+		for _, s := range tc.hit {
+			if !re.MatchString(s) {
+				t.Errorf("%s: should have hit but was allowed: %s", tc.name, s)
+			}
+		}
+		for _, s := range tc.miss {
+			if re.MatchString(s) {
+				t.Errorf("%s: false interception: %s", tc.name, s)
+			}
+		}
+	}
+}
+
 // The v4 seed rewrites the rows an install that already ran v1/v2 has, and
 // leaves a rule the operator edited alone.
 func TestSeedDefaultInterceptRulesV4RewritesOldPattern(t *testing.T) {

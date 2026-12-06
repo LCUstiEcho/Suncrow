@@ -1,6 +1,6 @@
 # Suncrow AI 执行护栏调研与加固基线
 
-本文回答两个问题：Suncrow 目前靠什么阻止 AI 执行危险操作，以及在生产环境中还应开启哪些配置。结论先行：系统已经具备“确定性规则 + 目标审批 + 沙箱/网络隔离 + 进程降权”的分层护栏，但默认策略主要拦截极端破坏操作；未命中规则的调用仍会放行，LLM 法官也默认关闭。因此不能把现有正则规则当成完整安全边界。
+本文回答两个问题：Suncrow 目前靠什么阻止 AI 执行危险操作，以及在生产环境中还应开启哪些配置。结论先行：系统已经具备“确定性规则 + 目标审批 + 沙箱/网络隔离 + 进程降权”的分层护栏；V5/V6 默认规则把账号、服务、磁盘、云控制面、容器特权、数据库权限和宿主 namespace 等高风险操作纳入审批，但未命中规则的调用仍会放行，LLM 法官也默认关闭。因此不能把规则匹配当成完整安全边界。
 
 ## 1. 护栏分层
 
@@ -24,7 +24,25 @@
 
 优先级低于内置破坏性 `deny`（80/90/100），因此同一命令既命中拒绝规则又命中 V5 审批规则时，仍然是拒绝，不会被降级成审批。
 
-### 1.2 planner 与 main agent
+V6 默认规则进一步覆盖“不是 V5 四类、但同样能影响真实系统”的操作，共 16 条（1 条硬拒绝 + 15 条审批）：
+
+- 硬拒绝读取服务端密钥和 DSN：`/app/keys/`、`/proc/<pid>/environ`、`SUNCROW_PG_DSN`、`SUNCROW_SECRET_KEY`，优先级 `95`。
+- 容器宿主特权：`docker/podman/nerdctl run/create --privileged`、`docker compose run --privileged`、`--pid/--net/--ipc/--uts=host`、`--cap-add`、`--device`、`--security-opt seccomp=unconfined`、挂载 Docker socket、`-v /:/...`，优先级 `76`，审批超时 `600s` 后拒绝。
+- 数据库角色/授权变更：`psql/mysql/mongosh/redis-cli` 中的 `ALTER ROLE/USER`、`GRANT`、`REVOKE`、`CREATE ROLE/USER`、`DROP ROLE/USER`、`CONFIG SET`、`ACL SETUSER`、`SHUTDOWN`，以及 Mongo 的 `createUser`/`grantRolesToUser` 等，优先级 `76`。
+- 挂载控制：`mount -a`、`mount -o/-t`、`mount --bind/--rbind`、挂载 `/dev`、`/proc`、`/sys`，优先级 `76`。
+- 宿主 namespace 与内核控制：`nsenter`、`unshare`、`chroot`、`capsh`、`setpriv`、`systemd-run`、`pivot_root`、`modprobe`、`insmod`、`rmmod`、`setcap`。Bash 使用 11 条 `match_type=argv` 规则逐条解析复合命令；另有 1 条 `regex` 兜底覆盖 `shell_open`、`shell_send` 和 `Monitor`，优先级均为 `76`。
+
+### 1.2 包装命令归一化
+
+Bash 命令只匹配原始 JSON 文本会被 `env FOO=1 useradd ...`、`sudo -u root ...`、`timeout 30 systemctl stop ...`、`nohup terraform destroy`、`xargs -n1 kubectl delete ...`、`sh -c '...'` 这类包装绕过。现在 `deny`/`ask` 文本规则除了原始输入，还会匹配：
+
+- 去掉引号、反斜杠、续行和 `$'...'` 后的命令。
+- 去掉 `env`、`sudo`、`timeout`、`nohup`、`xargs`、`command`、`exec`、`nice`、`ionice`、`stdbuf`、`setsid` 等已知包装后的真实命令。
+- `eval`、shell `-c`、`su/runuser/script -c`、`flock -c`、`env -S`、`find -exec` 的内层命令。
+
+`allow` 规则仍然只匹配原始文本，避免通过归一化视图扩大放行范围。V6 的宿主 namespace 规则在 Bash 上使用 `argv` 匹配，走的是同一套复合命令/包装解析；`shell_open`/`shell_send`/`Monitor` 则由同一组程序的文本规则兜底，不依赖 argv 解析。
+
+### 1.3 planner 与 main agent
 
 planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built-in]` 开头的内置拒绝规则，用户自定义的 `deny/ask` 不生效，可能绕过“禁止爆破”“禁止修改账号”等操作约束。
 
@@ -35,7 +53,7 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 - 同时检查 `ExecuteExtraTool` 包装层和实际分发的 MCP/延迟工具，内层 `deny/ask` 不会被包装层绕过。
 - `deny` 在任何目标审批之前直接阻止；`ask` 进入人工审批，超时按规则动作执行。
 
-### 1.3 尚未默认开启的能力
+### 1.4 尚未默认开启的能力
 
 | 能力 | 默认状态 | 影响 |
 | --- | --- | --- |
@@ -44,10 +62,12 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 | 数据外传管道规则 | 内置但默认禁用 | 误报较高，需按战场环境评估后启用 |
 | 目标审批门 | 有 scope 的任务省略时默认开启，无 scope 任务默认关闭 | 显式 `target_gate=false` 可退出目标审批 |
 | 任务 scope/allowlist | 由操作员配置 | 没有 operator 批准的 scope 时，sandbox egress 默认拒绝 |
+| 全局 egress 强制 | 需启用 `docker-compose.egress.yml` + `EGRESS_MODE=enforce` | 未启用时启动日志会告警，agent 命令的出站连接不受 egress-guard 限制 |
 
 ## 2. 残余风险
 
-- **正则是 tripwire，不是边界。** 通过解释器、云 SDK、自定义脚本、编码/拼接参数或 MCP 工具可以绕过文本匹配。真正的兜底是沙箱、egress allowlist、进程降权和人工审批。
+- **规则是 tripwire，不是边界。** 包装命令归一化覆盖了常见 shell 包装，但通过解释器、云 SDK、自定义脚本、编码/拼接参数或 MCP 工具仍可能绕过文本匹配。真正的兜底是沙箱、egress allowlist、进程降权和人工审批。
+- **归一化会带来审批噪声。** 去掉引号后，参数里的 `;`、`&&` 等字符可能被文本规则当成命令分隔符，产生误报；这类误报只会多一次审批，不会放行危险操作。
 - **未命中即放行。** 法官关闭时，规则没覆盖的业务操作不会被模型二次审查。应按目标环境补充 `deny/ask`，不要只依赖默认规则。
 - **间接操作不等于网络目标审批。** 目标门审批“访问哪个地址”，不证明“提交的动作经过授权”。例如访问合法 API 后执行删除、转账或改权限，仍需业务级规则审批。
 - **MCP、浏览器和远端执行器扩大攻击面。** 远程内容可能携带 prompt injection；现有非信任输出边界、审批和沙箱降低影响，但不能证明模型永不服从恶意内容。
@@ -61,13 +81,15 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 3. 对有 scope 的任务保持 target gate 开启；只有完成风险评审后才显式设置 `target_gate=false`。
 4. 运行 `hardening/apply-intercept-rules.sh`，把第三方代码下载、`git clone`、包安装和远程脚本执行纳入审批；其中读取服务端 key/DSN 的规则是硬拒绝。
 5. 在延迟和告警量可接受时启用 closed 模式 LLM 法官，保持失败动作 `ask`、审批超时 `deny`。不要把法官当作唯一控制。
-6. 按业务补充任务级 `deny/ask`：生产账号、数据库、CI/CD、云控制面、容器编排、支付/权限接口等应默认审批。
-7. 定期检查 Intercept 历史和 pending 队列，确认没有长期未处理的高风险审批；保留超时拒绝。
-8. 规则变更、scope 扩容和 sandbox 关闭都应走变更审计，避免“临时放宽”长期遗留。
+6. 确认 V6 seed 已执行（`intercept_default_rules_v6=done`），以及 shell 工具兜底迁移已执行（`intercept_default_rules_v6_shell_tools=done`）；检查 `[built-in] High-risk:` 规则数量。V6 只插入缺失规则，不会覆盖操作员改过的行。
+7. 按业务补充任务级 `deny/ask`：生产账号、数据库、CI/CD、云控制面、容器编排、支付/权限接口等应默认审批。
+8. 定期检查 Intercept 历史和 pending 队列，确认没有长期未处理的高风险审批；保留超时拒绝。
+9. 规则变更、scope 扩容和 sandbox 关闭都应走变更审计，避免“临时放宽”长期遗留。
 
 ## 4. 代码位置
 
 - 规则匹配和审批：`intercept/intercept.go`
+- 包装命令归一化：`intercept/argv_compound.go`
 - planner/main agent 钩子：`guard/guard.go`
 - 默认规则 seed：`db/db.go`
 - 沙箱策略：`sandbox/policy.go`、`sandbox/types.go`
@@ -77,9 +99,115 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 ## 5. 验证
 
 ```powershell
-D:\LC-CodeStudio\.tools\go\bin\gofmt.exe -w intercept\intercept.go intercept\blocking_test.go guard\guard.go guard\guard_test.go db\db.go db\intercept_seed_test.go
-D:\LC-CodeStudio\.tools\go\bin\go.exe test ./intercept ./guard ./db
+D:\LC-CodeStudio\.tools\go\bin\gofmt.exe -w intercept\intercept.go intercept\argv_compound.go intercept\persistence.go intercept\blocking_test.go intercept\wrapper_views_test.go guard\guard.go guard\guard_test.go db\db.go db\intercept_seed_test.go db\intercept_argv_test.go
+$env:SUNCROW_PG_DSN='postgres://postgres@localhost:55432/suncrow_db?sslmode=disable'
+D:\LC-CodeStudio\.tools\go\bin\go.exe test ./intercept ./guard ./db ./hardening
 D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
 ```
 
 PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳过。
+
+## 6. 当前部署状态（Kali，2026-12-06 19:18 CST）
+
+以下状态来自实际运行环境，不是代码默认值：
+
+| 项 | 当前值 |
+| --- | --- |
+| Kali 源码 | `/home/kali/Projects/Suncrow`，HEAD `e396cab`；护栏补丁已应用，未提交 |
+| 与 Windows 关系 | Kali 历史包含 Windows `407d32c1`；只同步护栏文件，未复制 Windows 工作区中未提交的 scan-plane 改动 |
+| 运行镜像 | `suncrow:local`，镜像 ID `ae1b89851c06`，构建于 2026-12-06 19:17 CST |
+| 镜像内护栏 | 已包含 `MatchBlocking`、V5、V6 16 条规则及 `v6_shell_tools` 升级迁移 |
+| 规则库 | 43 条，42 条启用；21 条 `deny`，22 条 `ask` |
+| V5 高风险规则 | 4 条，`intercept_default_rules_v5=done` |
+| V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
+| `[built-in] High-risk:` | 19 条（V5 4 条 + V6 15 条） |
+| `[hardening]` 规则 | 0 条（未运行 `hardening/apply-intercept-rules.sh`） |
+| LLM 法官 | `llm_judge_enabled` 未设置，按默认关闭 |
+| 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接，isolation self-test 通过；当前 `workers=0` |
+| 全局 egress | `EGRESS_MODE` 未启用，启动日志有 `EGRESS ENFORCEMENT IS OFF` 告警 |
+| 控制台监听 | `0.0.0.0:8787`；录制代理仅 `127.0.0.1:8788` |
+| 回滚点 | `suncrow:v6-15`（15 条 V6）、`suncrow:pre-v6`（无 V6）；数据库备份 `backups/db-2026-12-06-0616.sql` |
+
+结论：Kali 已上线 target-only guard、V5 和 V6。V6 的宿主 namespace/内核控制同时覆盖 Bash 的 argv 解析与 `shell_open`/`shell_send`/`Monitor` 的文本兜底；现有 15 条 V6 的部署通过独立迁移补上了第 16 条。仍未启用的是 `[hardening]` 规则、LLM 法官和全局 egress enforce；这些需要按业务风险单独确认。
+
+## 7. 选择性上线与回滚
+
+### 7.1 只同步护栏文件
+
+在 Windows 生成只包含护栏改动的补丁：
+
+```powershell
+git add -N intercept/wrapper_views_test.go
+git diff --output=guardrails-v6.patch -- db/db.go db/intercept_argv_test.go db/intercept_seed_test.go docs/ai-guardrails.zh-CN.md intercept/argv_compound.go intercept/intercept.go intercept/persistence.go intercept/wrapper_views_test.go
+git reset -q -- intercept/wrapper_views_test.go
+```
+
+用 `--output` 而不是 PowerShell 的 `>` 重定向：后者会把补丁写成 CRLF，`git apply` 在 Linux 上会因上下文行尾不匹配而失败。
+
+把 `guardrails-v6.patch` 传到 Kali 后先检查再应用：
+
+```bash
+cd /home/kali/Projects/Suncrow
+git apply --check guardrails-v6.patch
+git apply guardrails-v6.patch
+gofmt -w db/db.go db/intercept_argv_test.go db/intercept_seed_test.go intercept/argv_compound.go intercept/intercept.go intercept/persistence.go intercept/wrapper_views_test.go
+go test ./intercept ./guard ./db ./hardening
+go build ./...
+```
+
+如果 Kali 上没有 `go`，用容器的构建阶段或本机 Go 工具链执行测试；至少要在重建镜像前通过 `go build ./...`。
+
+### 7.2 备份、重建、重启
+
+```bash
+cd /home/kali/Projects/Suncrow
+mkdir -p backups
+docker exec suncrow-postgres-1 sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "backups/db-$(date +%F-%H%M).sql"
+tar czf "backups/data-$(date +%F-%H%M).tgz" data
+docker tag suncrow:local suncrow:pre-v6
+docker compose build suncrow
+docker compose up -d suncrow
+```
+
+### 7.3 上线后验证
+
+```bash
+docker exec -i suncrow-postgres-1 sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+select key || '=' || value from settings where key like 'intercept_default_rules%' order by key;
+select 'high-risk=' || count(*) from intercept_rules where name like '[built-in] High-risk%';
+select name, action, priority, match_type from intercept_rules where name in (
+  '[built-in] Server secret or DSN access',
+  '[built-in] High-risk: container host privilege',
+  '[built-in] High-risk: database role or grant change',
+  '[built-in] High-risk: mount control',
+  '[built-in] High-risk: host namespace or kernel control (shell tools)',
+  '[built-in] High-risk: host namespace or kernel control (nsenter)'
+) order by priority desc, name;
+SQL
+```
+
+预期：`intercept_default_rules_v6=done` 且 `intercept_default_rules_v6_shell_tools=done`；V6 共 16 条；`[built-in] High-risk:` 从 4 条增加到 19 条（V5 4 条 + V6 15 条）；密钥规则为 `deny/95/regex`；`nsenter` 的 Bash 规则为 `ask/76/argv`，shell 工具兜底规则为 `ask/76/regex`。再检查 `docker logs suncrow-suncrow-1` 没有规则编译错误或 seed 错误。
+
+### 7.4 回滚
+
+镜像回滚：
+
+```bash
+cd /home/kali/Projects/Suncrow
+docker tag suncrow:pre-v6 suncrow:local
+docker compose up -d --no-build suncrow
+```
+
+V6 规则回滚（旧镜像不会读取 V6 规则，但建议清理，避免以后升级时误以为已生效）：
+
+```sql
+delete from intercept_rules where name in (
+  '[built-in] Server secret or DSN access',
+  '[built-in] High-risk: container host privilege',
+  '[built-in] High-risk: database role or grant change',
+  '[built-in] High-risk: mount control'
+) or name like '[built-in] High-risk: host namespace or kernel control (%';
+delete from settings where key in ('intercept_default_rules_v6', 'intercept_default_rules_v6_shell_tools');
+```
+
+数据库整体回滚时使用 7.2 的 `pg_dump` 备份；`data/` 目录用同一时间点的 tar 包恢复。回滚后重启 `suncrow` 让规则缓存重新加载。

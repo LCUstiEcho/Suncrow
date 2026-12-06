@@ -731,9 +731,10 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 	if err != nil {
 		return storeUnreadableDecision(), true
 	}
+	mi := &matchInput{toolName: toolName, input: input}
 	var possible *Decision
 	for _, r := range rules {
-		m := ruleMatch(r, toolName, input)
+		m := ruleMatch(r, mi)
 		if m == argvPossible && possible == nil {
 			d := possibleArgvDecision(r)
 			possible = &d
@@ -782,12 +783,13 @@ func (i *Interceptor) MatchBlocking(toolName string, input []byte) (Decision, bo
 	if err != nil {
 		return storeUnreadableDecision(), true
 	}
+	mi := &matchInput{toolName: toolName, input: input}
 	var ask *Decision
 	for _, r := range rules {
 		if r.Action != "deny" && r.Action != "ask" {
 			continue
 		}
-		switch m := ruleMatch(r, toolName, input); m {
+		switch m := ruleMatch(r, mi); m {
 		case argvPossible:
 			if ask == nil {
 				d := possibleArgvDecision(r)
@@ -847,14 +849,14 @@ func possibleArgvDecision(r compiledRule) Decision {
 
 // ruleMatch is ruleMatches, keeping apart a deny or ask argv rule that may
 // match from one that matches.
-func ruleMatch(r compiledRule, toolName string, input []byte) argvMatch {
+func ruleMatch(r compiledRule, mi *matchInput) argvMatch {
 	if !r.bad && r.MatchType == "argv" && (r.Action == "deny" || r.Action == "ask") {
 		if r.MatchTarget != "tool_input" {
 			return argvNoMatch
 		}
-		return argvCompoundMatch(r.argv, toolName, input)
+		return argvCompoundMatch(r.argv, mi.toolName, mi.input)
 	}
-	if ruleMatches(r, toolName, input) {
+	if ruleMatches(r, mi) {
 		return argvMatched
 	}
 	return argvNoMatch
@@ -884,8 +886,9 @@ func (i *Interceptor) MatchBuiltin(toolName string, input []byte) (Decision, boo
 	if err != nil {
 		return storeUnreadableDecision(), true
 	}
+	mi := &matchInput{toolName: toolName, input: input}
 	for _, r := range rules {
-		if r.Action != "deny" || !strings.HasPrefix(r.Name, builtinRulePrefix) || !ruleMatches(r, toolName, input) {
+		if r.Action != "deny" || !strings.HasPrefix(r.Name, builtinRulePrefix) || !ruleMatches(r, mi) {
 			continue
 		}
 		msg := r.Message
@@ -928,7 +931,25 @@ func (i *Interceptor) SetRulesForTest(rules []db.InterceptRule) {
 	i.mu.Unlock()
 }
 
-func ruleMatches(r compiledRule, toolName string, input []byte) bool {
+// matchInput is one tool call shared by every rule in a Match pass. The
+// wrapper-aware Bash views are parsed once, lazily, and only when a deny or
+// ask text rule needs them.
+type matchInput struct {
+	toolName string
+	input    []byte
+	views    []string
+	viewsOK  bool
+}
+
+func (m *matchInput) bashViews() []string {
+	if !m.viewsOK {
+		m.views = bashRuleViews(m.toolName, m.input)
+		m.viewsOK = true
+	}
+	return m.views
+}
+
+func ruleMatches(r compiledRule, mi *matchInput) bool {
 	if r.bad {
 		return true
 	}
@@ -943,34 +964,39 @@ func ruleMatches(r compiledRule, toolName string, input []byte) bool {
 			if CheckArgvAllow(r.argv) != nil {
 				return false
 			}
-			return r.MatchTarget == "tool_input" && argvRuleMatches(r.argv, toolName, input)
+			return r.MatchTarget == "tool_input" && argvRuleMatches(r.argv, mi.toolName, mi.input)
 		}
 		if r.Action == "deny" || r.Action == "ask" {
-			return r.MatchTarget == "tool_input" && argvCompoundMatches(r.argv, toolName, input)
+			return r.MatchTarget == "tool_input" && argvCompoundMatches(r.argv, mi.toolName, mi.input)
 		}
 		return false
 	}
 	var subject string
 	switch r.MatchTarget {
 	case "tool_name":
-		subject = toolName
+		subject = mi.toolName
 	case "tool_input":
-		subject = string(input)
+		subject = string(mi.input)
 	default:
 		return false
 	}
 	if textRuleMatches(r, subject) {
 		return true
 	}
-	// Bash runs a command only after it removes quotes and backslashes and
-	// decodes $'...', so r\m -rf runs rm -rf. A deny or ask rule also meets
-	// the command decoded that way; an allow rule meets the text as written
-	// only, so decoding never widens what it allows.
+	// Bash runs a command only after it removes quotes and backslashes,
+	// decodes $'...', and strips wrappers such as env, sudo, timeout, nohup
+	// and xargs, so env FOO=1 useradd runs useradd. A deny or ask rule also
+	// meets each command decoded and unwrapped that way; an allow rule meets
+	// the text as written only, so decoding never widens what it allows.
 	if r.MatchTarget != "tool_input" || (r.Action != "deny" && r.Action != "ask") {
 		return false
 	}
-	decoded, ok := bashDecodedInput(toolName, input)
-	return ok && textRuleMatches(r, decoded)
+	for _, view := range mi.bashViews() {
+		if textRuleMatches(r, view) {
+			return true
+		}
+	}
+	return false
 }
 
 // textRuleMatches matches a regex or string rule against subject.

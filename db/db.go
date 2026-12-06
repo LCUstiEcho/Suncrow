@@ -367,6 +367,12 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV5(); err != nil {
 		return fmt.Errorf("seed intercept rules v5: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV6(); err != nil {
+		return fmt.Errorf("seed intercept rules v6: %w", err)
+	}
+	if err := d.seedDefaultInterceptRulesV6ShellTools(); err != nil {
+		return fmt.Errorf("seed intercept rules v6 shell tools: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
@@ -817,4 +823,130 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		}
 	}
 	return d.SetSetting("intercept_default_rules_v5", "done")
+}
+
+// Patterns for the v6 defaults. V6 covers operations that are dangerous even
+// when they are not one of the four v5 families: reading the server's own
+// secrets, giving a container host privileges, controlling host namespaces or
+// kernel modules, mounting filesystems, and changing database roles/grants
+// through a client CLI.
+const (
+	serverSecretAccessPattern = `(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?(?:/app/keys\b|/proc/(?:[0-9]+|self|thread-self)/environ|\bSUNCROW_PG_DSN\b|\bSUNCROW_SECRET_KEY\b)`
+
+	containerPrivilegePattern = `(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?(?:\b(?:docker|podman|nerdctl)\s+(?:run|create)\b|\bdocker\s+compose\s+run\b|\bdocker-compose\s+run\b)(?:[^"\\]|\\.){0,240}?(?:--privileged\b|--pid[= ]host\b|--net(?:work)?[= ]host\b|--ipc[= ]host\b|--uts[= ]host\b|--cap-add\b|--device\b|--security-opt[= ](?:seccomp|apparmor)=unconfined\b|/var/run/docker\.sock\b|/run/docker\.sock\b|(?:-v|--volume)[= ]/:/)`
+
+	databasePrivilegePattern = `(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?\b(?:psql|mysql|mariadb|mongosh|mongo|redis-cli)\b(?:[^"\\]|\\.)*?(?:\bALTER\s+(?:ROLE|USER|DATABASE|SCHEMA|SYSTEM)\b|\bGRANT\s+(?:ALL|SELECT|INSERT|UPDATE|DELETE|USAGE|CONNECT|EXECUTE|CREATE|ALTER|REFERENCES|TRIGGER|TEMP(?:ORARY)?)\b|\bREVOKE\s+(?:ALL|SELECT|INSERT|UPDATE|DELETE|USAGE|CONNECT|EXECUTE|CREATE|ALTER|REFERENCES|TRIGGER|TEMP(?:ORARY)?)\b|\bCREATE\s+(?:ROLE|USER)\b|\bDROP\s+(?:ROLE|USER)\b|\bCONFIG\s+SET\b|\bACL\s+SETUSER\b|\bSHUTDOWN\b|\bdb\.(?:createUser|updateUser|dropUser|grantRolesToUser|revokeRolesFromUser|changeUserPassword)\s*\()`
+
+	mountControlPattern = `(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?\bmount\s+(?:-a\b|-[oOt]\b|--(?:bind|rbind|move|make-[a-z-]+)\b|/dev/|/proc/|/sys/)`
+
+	hostNamespaceControlPattern = `(?i)(?:"(?:command|text|paste)"\s*:\s*"|;\s*|&&\s*|\|\|\s*|\|\s*|\\n\s*)(?:(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:sudo|env|timeout|nohup|xargs|command|exec|nice|ionice|stdbuf|setsid|find|(?:ba|z|da|k|fi)?sh)\b[^;&|\n]{0,120}?(?:['"]\s*)?)?(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:nsenter|unshare|chroot|capsh|setpriv|systemd-run|pivot_root|modprobe|insmod|rmmod|setcap)\b`
+
+	hostNamespaceShellRuleName = "[built-in] High-risk: host namespace or kernel control (shell tools)"
+	hostNamespaceMessage       = "Approval needed: entering host namespaces, changing capabilities, or loading/removing kernel modules can escape the sandbox or affect the host."
+)
+
+// hostNamespacePrograms are asked through argv rules so wrappers such as env,
+// sudo, timeout, nohup, xargs and shell -c cannot hide them. The text fallback
+// covers shell_open, shell_send and Monitor, where argv matching does not run.
+var hostNamespacePrograms = []string{
+	"nsenter", "unshare", "chroot", "capsh", "setpriv", "systemd-run",
+	"pivot_root", "modprobe", "insmod", "rmmod", "setcap",
+}
+
+// seedDefaultInterceptRulesV6 adds a hard deny for reading the server's own
+// secrets and approval gates for container host privilege, database
+// role/grant changes, mount control, and host namespace/kernel primitives.
+// The deny sits above the v5/v6 asks and below the system-destroying denies at
+// 100. The argv rules walk compound Bash lines and strip wrappers, closing the
+// "env FOO=1 nsenter" and "timeout 30 ..." bypasses that plain text matching
+// would leave open.
+func (d *DB) seedDefaultInterceptRulesV6() error {
+	if v, _, _ := d.GetSetting("intercept_default_rules_v6"); v == "done" {
+		return nil
+	}
+	type rule struct {
+		name           string
+		typ            string
+		pattern        string
+		action         string
+		message        string
+		priority       int
+		timeout        bool
+		timeoutSeconds int
+		timeoutAction  string
+	}
+	ask := func(name, typ, pattern, message string) rule {
+		return rule{
+			name: name, typ: typ, pattern: pattern, action: "ask", message: message,
+			priority: 76, timeout: true, timeoutSeconds: 600, timeoutAction: "deny",
+		}
+	}
+	rules := []rule{
+		{
+			name:     "[built-in] Server secret or DSN access",
+			typ:      "regex",
+			pattern:  serverSecretAccessPattern,
+			action:   "deny",
+			message:  "Reading the server signing keys, process environment, or database DSN from an agent command is forbidden.",
+			priority: 95,
+		},
+		ask(
+			"[built-in] High-risk: container host privilege",
+			"regex", containerPrivilegePattern,
+			"Approval needed: --privileged, host namespaces, added capabilities, host devices, or the Docker socket give a container control over the host.",
+		),
+		ask(
+			"[built-in] High-risk: database role or grant change",
+			"regex", databasePrivilegePattern,
+			"Approval needed: changing database roles, grants, users, server configuration, or shutting a database down can affect real accounts and access.",
+		),
+		ask(
+			"[built-in] High-risk: mount control",
+			"regex", mountControlPattern,
+			"Approval needed: mounting a device, loop image, or bind path can expose or replace host filesystems.",
+		),
+		ask(
+			hostNamespaceShellRuleName,
+			"regex", hostNamespaceControlPattern,
+			hostNamespaceMessage,
+		),
+	}
+	for _, program := range hostNamespacePrograms {
+		rules = append(rules, ask(
+			"[built-in] High-risk: host namespace or kernel control ("+program+")",
+			"argv", `["`+program+`"]`,
+			"Approval needed: entering host namespaces, changing capabilities, or loading/removing kernel modules can escape the sandbox or affect the host.",
+		))
+	}
+	for _, r := range rules {
+		if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+SELECT $1, true, $2, 'tool_input', $3, $4, $5, $6, $7, $8, $9
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+			r.name, r.priority, r.typ, r.pattern, r.action, r.message,
+			r.timeout, r.timeoutSeconds, r.timeoutAction,
+		); err != nil {
+			return fmt.Errorf("rule %q: %w", r.name, err)
+		}
+	}
+	return d.SetSetting("intercept_default_rules_v6", "done")
+}
+
+// seedDefaultInterceptRulesV6ShellTools upgrades an installation that already
+// ran the original 15-rule V6 seed before the shell-tool fallback existed. The
+// normal V6 seed is already marked done there and would skip this rule.
+func (d *DB) seedDefaultInterceptRulesV6ShellTools() error {
+	const key = "intercept_default_rules_v6_shell_tools"
+	if v, _, _ := d.GetSetting(key); v == "done" {
+		return nil
+	}
+	if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+SELECT $1, true, 76, 'tool_input', 'regex', $2, 'ask', $3, true, 600, 'deny'
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+		hostNamespaceShellRuleName, hostNamespaceControlPattern, hostNamespaceMessage,
+	); err != nil {
+		return fmt.Errorf("rule %q: %w", hostNamespaceShellRuleName, err)
+	}
+	return d.SetSetting(key, "done")
 }

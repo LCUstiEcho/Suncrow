@@ -36,10 +36,11 @@ func (i *Interceptor) MatchPersistence(toolName string, input []byte) (Decision,
 	if err != nil {
 		return storeUnreadableDecision(), true
 	}
+	mi := &matchInput{toolName: toolName, input: input}
 	var ask *compiledRule
 	for idx := range rules {
 		r := rules[idx]
-		if !ruleMatches(r, toolName, input) {
+		if !ruleMatches(r, mi) {
 			continue
 		}
 		if r.Action == "deny" {
