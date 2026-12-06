@@ -500,7 +500,7 @@ function ScheduleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>{edit ? t("Edit scan schedule") : t("New scan schedule")}</DialogTitle>
           <DialogDescription>
@@ -777,7 +777,7 @@ function HistoryDialog({
   }, [schedule]);
   return (
     <Dialog open={!!schedule} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("Run history: {name}", { name: schedule?.name ?? "" })}</DialogTitle>
           <DialogDescription>
