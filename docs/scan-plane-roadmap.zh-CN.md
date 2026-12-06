@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源、httpx 截图、外部扫描结果导入 API 和控制面高可用仍属后续或可选项。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；控制面高可用仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 ## 1. 先说结论
@@ -30,7 +30,7 @@ Suncrow 单一控制面
 
 ### 1.2 当前扫描能力到底在哪
 
-当前已经具备可运行的常规扫描、定时扫描、多节点执行、作业级资产差异和 AI 闭环；FOFA 资产源仍属后续能力。
+当前已经具备可运行的常规扫描、定时扫描、多节点执行、作业级资产差异、AI 闭环和 FOFA 资产源。
 
 已有：
 
@@ -55,17 +55,17 @@ Suncrow 单一控制面
 - `create_scan_job`、`get_scan_status`、`list_scan_results` 三个 AI 工具已落地；
 - `/scan/jobs`、`/scan/jobs/detail`、`/scan/schedules`、`/scan/nodes`、`/scan/workflows` 及独立 Scan 菜单已落地；
 - `scripts/restore-drill.sh` 可把备份恢复到临时库并校验 migration head 与核心表行数；Compose 提供可选的本地 `registry:2` profile；
+- `POST /api/scan/import` 支持 multipart 导入外部扫描结果，记录导入批次、items 和幂等结果，资产来源标记为 `import`；
+- 本机扫描节点 token 文件在控制面容器重建后仍保持 `65532:65532 0400`，节点可以继续读取；
 - `db/schema.sql` 已有资产、任务范围、漏洞、证据和任务图。
 
 仍未落地（后续或可选）：
 
-- FOFA 的凭据配置、查询、预览、导入和 `target_source = fofa`；
-- httpx 截图（需在 `Dockerfile.scan-engine` 补齐 Chromium 运行库）；
-- 可选的外部扫描结果导入 API；
 - 控制面高可用和多控制面协调；
+- FOFA 查询预算、缓存、定时刷新和多账户；
 - 子域接管、历史 URL、敏感信息、页面监控、被动扫描和插件市场等专项能力。
 
-README 已同步为当前状态：核心扫描面、资产差异、历史视图和运维演练已落地，FOFA、截图、外部导入 API 和控制面高可用仍属于路线图。
+README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API 和运维演练已落地，控制面高可用仍属于路线图。
 
 ### 1.3 推荐架构一句话
 
@@ -178,21 +178,19 @@ DELETE /v1/tasks/{id}
 - 不做 Suncrow -> ScopeSentry 的反向同步；
 - 不把 ScopeSentry 的可用性作为 Suncrow 扫描的前置条件。
 
-### 2.5 当前没有 FOFA 资产源
+### 2.5 FOFA 资产源
 
-当前代码没有 FOFA 配置、查询、导入或来源追踪。FOFA 应作为“外部资产索引”接入，而不是新增一个扫描引擎：
+FOFA 已作为“外部资产索引”接入，不是扫描引擎，也不是授权来源。当前已落地：
 
-- FOFA 查询本身不向目标发包，只读取第三方索引；
-- 查询结果必须经过 operator 的范围确认，才能成为扫描目标；
-- 导入的资产要保留 FOFA 查询、查询时间、来源时间和原始记录，不能伪装成 Suncrow 直接扫描结果；
-- FOFA 的 API Key、查询额度和商业条款由部署方自行提供和承担，不能内置公共 Key。
+- `0041_asset_sources.sql` 的 `asset_source_configs`、`asset_source_queries`、`asset_source_runs` 和 `asset_source_run_items`；
+- 控制面 `scan/fofa` 客户端，支持 `/api/v1/info/my`、`/api/v1/search/all`、服务端 `qbase64`、字段白名单、分页/条数上限和 `full`；
+- `db/asset_sources.go` 的加密凭据、查询 CRUD、预览批次、按 `run_id` 导入和累计导入计数；
+- `server/asset_sources_api.go` 的 status/config/test/search/import/queries/runs API；
+- 资产同步页 FOFA Tab，与 ScopeSentry 并列；导入后可创建 `target_source = fofa` 的 draft ScanJob；
+- 导入必须提交 `confirm_authorized=true`，不会自动写企业 scope、不会创建 finding、不会更新既有资产的 `last_seen`；
+- provenance 记录 `source_kind = fofa`、`source_ref = fofa:run:<id>`、FOFA 索引时间和查询元数据。
 
-建议同时支持两个入口：
-
-1. **资产同步页**：搜索、预览、选择、导入资产库；
-2. **新建扫描页**：选择“目标来源 = FOFA”，搜索并勾选目标后创建 ScanJob。
-
-两者共用同一个 `FofaClient`、查询归一化和来源记录，不写两套逻辑。
+当前不包含 FOFA 查询预算、缓存、定时刷新、多账户和自动范围批准；这些仍是后续能力。FOFA 的 API Key、查询额度和商业条款由部署方自行提供和承担，不能内置公共 Key。
 
 ### 2.6 当前容器镜像的真实差异
 
@@ -1072,7 +1070,7 @@ stages:
 - **设计覆盖但未实现**：本文档已经给出阶段、数据模型和执行契约，但代码中还没有对应能力；
 - **设计缺口**：当前流水线和数据模型都没有对应能力，需要补设计。
 
-当前 Suncrow 已经有扫描结果导入、扫描平面 schema、领域契约、完整作业 API、独立调度器、扫描节点执行器、引擎镜像和扫描控制台。`scan/ingest` 能解析 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`，ScopeSentry 仍作为可选的资产导入源。默认 `web-baseline` 工作流是 `subfinder -> httpx -> nuclei`；`naabu`、`nmap`、`katana`、`ffuf` 已接入节点命令契约，但默认工作流不启用。FOFA、资产快照差异和插件市场仍不在代码中。
+当前 Suncrow 已经有扫描结果导入、扫描平面 schema、领域契约、完整作业 API、独立调度器、扫描节点执行器、引擎镜像和扫描控制台。`scan/ingest` 能解析 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`，ScopeSentry 仍作为可选的资产导入源。默认 `web-baseline` 工作流是 `subfinder -> httpx -> nuclei`；`naabu`、`nmap`、`katana`、`ffuf` 已接入节点命令契约，但默认工作流不启用。FOFA 资产源、作业级资产差异、httpx 截图和外部扫描结果导入 API 已落地；插件市场仍不在代码中。
 
 #### ScopeSentry 的真实执行模型
 
@@ -1163,7 +1161,7 @@ TargetHandler
 
 | 层 | 放什么 | FOFA 是否属于 |
 | --- | --- | --- |
-| 资产源层 | 已落地 `asset_provenance`；后续 FOFA 接入增加 `FofaClient`、`asset_source_configs`、`asset_source_runs`、`asset_source_run_items` | 是 |
+| 资产源层 | 已落地 `asset_provenance`；FOFA 接入使用 `scan/fofa`、`asset_source_configs`、`asset_source_runs`、`asset_source_run_items` | 是 |
 | 扫描目标层 | `ScanJob.target_source = fofa`、`target_source_ref`、范围快照和授权确认 | 是，作为目标来源 |
 | 工作流层 | 可选的 `passive_assets` 阶段，调用资产源连接器并输出 typed results | 可选 |
 | 引擎层 | `scan_engine_packs`、镜像 digest、二进制、参数 schema | 否 |
@@ -1404,13 +1402,18 @@ artifact 读取必须经过鉴权，截图只允许以图片响应返回；HTML/
 - 资产来源徽章和 `GET /api/assets/{id}/provenance` 来源时间线；
 - 旧入口 `/function/assets?tab=company` 重定向到企业页。
 
-尚未落地（本节其余内容属于目标设计，不要当成现状）：
+已补齐：
 
-- “未归属”筛选：后端仍只处理 `company_id > 0`，不能用 `company_id=0` 假装过滤；
-- 企业详情子路由 `/function/companies/{id}`：当前用卡片上的弹窗编辑/追加范围；
-- 表格可选列、`first_seen` 列、标签编辑、截图缩略图；
-- DSL 扩展字段 `web_server`、`cdn`、`tag`、`jarm`、`favicon_mmh3`、`has_screenshot`、`first_seen`、`last_seen`、`scan_job_id`；
-- `/api/assets/{id}` 详情、观测、history 和 artifact 接口（来源接口已落地）。
+- “未归属”筛选 `unassigned=1`，并与 `company_id` 互斥；
+- 企业详情页 `/function/companies/detail`，展示资产计数、范围规则和最近扫描；
+- 资产详情、来源时间线、扫描历史、截图缩略图；
+- DSL 扩展字段 `web_server`、`cdn`、`tag`、`jarm`、`first_seen`、`last_seen`、`scan_job_id`。
+
+仍可完善：
+
+- 表格可选列和自定义列持久化；
+- DSL 字段 `favicon_mmh3`、`has_screenshot`；
+- 全量观测/artifact 的分页详情接口；当前资产详情只返回摘要，artifact 通过扫描 artifact 下载接口获取。
 
 #### 列表层
 
@@ -1679,7 +1682,7 @@ FOFA 是外部资产索引，不是扫描引擎，也不是授权来源。它负
   -> asset_provenance（明细，多来源）
   -> assets.primary_source_kind / primary_source_ref / source_count（列表冗余）
 
-[待实现] FOFA 配置
+[已落地] FOFA 配置（0041）
   -> 输入查询 / 选择已保存查询
   -> 服务端 qbase64 编码并调用 FOFA API
   -> 创建 asset_source_run + asset_source_run_items
@@ -1700,7 +1703,7 @@ FOFA 是外部资产索引，不是扫描引擎，也不是授权来源。它负
 
 #### 7.7.3 数据模型
 
-来源底座已经先落在 `0034_asset_provenance.sql`，当前实现的是“明细多来源 + 资产主来源冗余”，不是完整的 FOFA 查询和预览功能。FOFA 配置、查询运行记录和预览暂存仍属于后续工作。
+来源底座落在 `0034_asset_provenance.sql`，实现“明细多来源 + 资产主来源冗余”。FOFA 配置、查询运行记录和预览暂存已由 `0041_asset_sources.sql` 落地。
 
 当前已落地的核心表：
 
@@ -1744,9 +1747,9 @@ ALTER TABLE assets ADD COLUMN source_count INTEGER NOT NULL DEFAULT 1;
 manual 100 > scan 80 > agent 60 > fofa 40 > scopesentry 35 > import 30 > system 20 > legacy 0
 ```
 
-后续 FOFA 源实现仍建议增加独立的 `0038_asset_sources.sql`，放 `asset_source_configs`、`asset_source_queries`、`asset_source_runs` 和 `asset_source_run_items`。其中 run 是“查询预览批次”，provenance 是“资产来源事实”；两者通过 `source_ref` 或 `metadata.run_id` 关联，不再让 provenance 强依赖预览暂存表，避免删除 run 时破坏资产来源历史。
+FOFA 源使用独立的 `0041_asset_sources.sql`，包含 `asset_source_configs`、`asset_source_queries`、`asset_source_runs` 和 `asset_source_run_items`。其中 run 是“查询预览批次”，provenance 是“资产来源事实”；两者通过 `source_ref` 或 `metadata.run_id` 关联，不把 provenance 强绑定到预览暂存表，删除 run 不会破坏资产来源历史。
 
-`asset_source_runs.raw_uri` 应指向完整 FOFA 响应文件，`asset_source_run_items.raw` 只保存截断后的单条记录，避免一次查询把大量 Header/Body 写进 PostgreSQL。
+`asset_source_runs.raw_uri` 指向 `data/fofa/run-<id>.json` 完整响应文件，`asset_source_run_items.raw` 只保存截断后的单条记录，避免一次查询把大量 Header/Body 写进 PostgreSQL。
 
 #### 7.7.4 字段映射
 
@@ -1779,7 +1782,7 @@ FOFA 返回字段受账户套餐和当前 API 限制，后端必须使用字段�
 - 去掉 userinfo、fragment 和无关追踪参数；
 - IP、端口、协议非法时整条结果拒绝导入，并记录原因；
 - 根域无法可靠推导时留空，不用字符串截断猜测；
-- `external_id` 使用 FOFA 返回的稳定 ID；没有时用 `host + ip + port + protocol` 的 hash；
+- `external_id` 优先使用 FOFA 返回的 `fid`；没有时用 `host + domain + ip + port + protocol` 的稳定 hash；
 - 原始 Header/Body 只作为来源证据，不能参与模型指令。
 
 #### 7.7.5 授权、合并和来源
@@ -1788,9 +1791,10 @@ FOFA 是第三方索引，可能包含不属于当前公司的资产。导入策
 
 - 导入时必须选择目标公司；
 - FOFA 导入不会自动把新根域加入 operator-approved scope；
-- 扫描向导必须显示“FOFA 来源，尚未确认授权”，要求操作员勾选确认；
+- 资产同步页导入前必须显示“FOFA 来源，尚未确认授权”，要求操作员勾选确认；创建 FOFA ScanJob 只使用已确认并导入的目标；
 - 未确认的 FOFA 资产可以留在资产库，但不能进入扫描目标；
 - 扫描作业记录 `target_source = fofa` 和 `target_source_ref`，保留查询和 run 来源；
+- `POST /api/scan/jobs` 对 `target_source = fofa` 校验 `run_id` 已导入、企业一致，并要求 scope 中每个域名/IP/URL 都来自该 run 的 imported items；
 - 同一资产来自多个来源时，`asset_provenance` 保留多条记录，不覆盖历史；
 - 资产列表读取 `primary_source_kind`，详情页读取完整 provenance 时间线。
 
@@ -1817,13 +1821,12 @@ FOFA API 调用由控制面执行，不放进扫描容器：
 - `qbase64` 在服务端生成；
 - 查询语句长度、字段数量、页码和每页大小都有上限；
 - 默认 `full = false`，全文搜索必须由操作员显式开启；
-- 默认每页 100 条，硬上限由管理员配置；
-- 同一账户默认最多 1 个并发查询，429/5xx 指数退避；
+- 默认每页 100 条，硬上限 200 条；
+- 当前实现为单次查询、60 秒超时、16 MiB 响应上限；没有并发队列、月度预算或自动退避；
 - 记录 FOFA 返回的 `consumed_fpoint` 或等价配额字段；
-- 支持月度查询预算，超限后拒绝新查询而不是静默失败；
-- 查询结果可做短 TTL 缓存，但导入必须绑定具体 `run_id`；
-- FOFA 原始响应有保留期限和删除策略，避免长期堆积 Header/Body；
-- 密钥使用服务端主密钥加密存储，API 永远返回掩码；
+- 月度查询预算、短 TTL 缓存和定时刷新仍未实现；导入必须绑定具体 `run_id`；
+- FOFA 原始响应写入 `data/fofa/`；当前没有自动清理，部署方需按保留策略定期清理；
+- 凭据使用服务端主密钥加密存储；API 只返回 email 和 `configured` 状态，从不返回 API Key；
 - 日志中去除 email、key、完整查询结果和 Header/Body。
 
 FOFA 的免费/付费额度、可查数据范围和字段权限由 FOFA 当前套餐与条款决定，Suncrow 不承诺固定额度，也不内置公共账号。
@@ -1859,7 +1862,7 @@ FOFA 的免费/付费额度、可查数据范围和字段权限由 FOFA 当前�
 4. 显示授权确认；
 5. 创建 `target_source = fofa` 的 ScanJob。
 
-API 建议：
+API 已落地：
 
 ```text
 GET    /api/asset-sources/fofa/status
@@ -1873,9 +1876,10 @@ POST   /api/asset-sources/fofa/search
 POST   /api/asset-sources/fofa/import
 GET    /api/asset-sources/fofa/runs
 GET    /api/asset-sources/fofa/runs/{id}
+GET    /api/asset-sources/fofa/runs/{id}/items
 ```
 
-`search` 返回 `run_id`、分页结果和归一化摘要；`import` 接收 `run_id + selected_external_ids + company_id`，由服务端从 run items 读取并写入资产，不接受客户端直接提交任意资产 JSON。
+`search` 返回 `run`、`page/size` 和归一化结果；`import` 接收 `run_id + external_ids + company_id + confirm_authorized`，由服务端从 run items 读取并写入资产，不接受客户端直接提交任意资产 JSON。资产同步页的查询历史可以重新加载 `runs/{id}/items` 继续预览和导入。
 
 ---
 
@@ -2582,7 +2586,7 @@ POST   /api/scan-node/v1/work/{id}/artifact
 
 这些操作必须幂等并写 `scan_node_events`；`disable` 记录 `disabled_at`，`enable` 清空它但要求 token 仍然有效；`drain` 写 `drain_started` 事件，完成后写 `drained_at`，`resume` 清空排空标记。
 
-FOFA 的配置、查询和导入 API 见 7.7.7，但该节目前仍是设计，尚未实现。创建 FOFA 目标的扫描作业时，仍调用 `POST /api/scan/jobs`，并设置 `target_source = fofa` 和 `target_source_ref`；在此之前该目标源不可用。
+FOFA 的配置、查询和导入 API 见 7.7.7，已经落地。创建 FOFA 目标的扫描作业时调用 `POST /api/scan/jobs`，设置 `target_source = fofa` 和 `target_source_ref`；默认创建 draft 作业，由操作员复核后再启动。
 
 创建作业的最小请求体：
 
@@ -3036,7 +3040,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 
 ### M1：常规扫描和单机执行（约 3 周）
 
-状态（2026-12）：核心链路已落地。本机节点记录、节点二进制、引擎镜像、`discovery -> websites -> nuclei`、作业创建/启动/取消、观测/候选/artifact 和扫描页面均可构建运行。默认 `docker-compose.yml` 已提供 `suncrow-scan-node` 服务（`scan` profile），单机部署需设置引擎镜像变量与 `SUNCROW_SCAN_DOCKER_GID`，并让 `SUNCROW_SCAN_WORK_ROOT` 在宿主机和节点容器中是同一个绝对路径（引擎容器会按该路径 bind mount）。节点容器以 uid `65532` 运行，`./data/scan-node-token` 和 `SUNCROW_SCAN_WORK_ROOT` 必须对该 uid 可读/可写；token 轮换后要重新授权。Web Server / CDN / JARM / TLS / 截图的完整采集与资产列表筛选仍需逐项补齐。
+状态（2026-12）：核心链路已落地。本机节点记录、节点二进制、引擎镜像、`discovery -> websites -> nuclei`、作业创建/启动/取消、观测/候选/artifact 和扫描页面均可构建运行。默认 `docker-compose.yml` 已提供 `suncrow-scan-node` 服务（`scan` profile），单机部署需设置引擎镜像变量与 `SUNCROW_SCAN_DOCKER_GID`，并让 `SUNCROW_SCAN_WORK_ROOT` 在宿主机和节点容器中是同一个绝对路径（引擎容器会按该路径 bind mount）。节点容器以 uid `65532` 运行，`./data/scan-node-token` 和 `SUNCROW_SCAN_WORK_ROOT` 必须对该 uid 可读/可写；token 轮换后要重新授权。Web Server、CDN、JARM、TLS、httpx 截图和资产列表筛选已接入；后续仍需按引擎实际输出逐项校验字段覆盖。
 
 目标：不依赖外部平台，完成一条真实扫描链路，并支持操作员立即发起常规扫描。
 
@@ -3072,13 +3076,13 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 
 ### M1.5：FOFA 资产源（约 1 周）
 
-状态（2026-12）：未实现，属于后续可选项。当前只有 provenance 底座和 `target_source = fofa` 的数据模型预留，没有 FOFA 客户端、查询 API 或页面。
+状态（2026-12）：已落地。`0041_asset_sources.sql`、FOFA 客户端、加密凭据、查询 CRUD、分页预览、按 run_id 导入、资产同步页 FOFA Tab 和 `target_source = fofa` 的 draft ScanJob 均已实现。
 
 目标：FOFA 可以作为扫描目标来源，但不会被误当成扫描引擎或授权来源。
 
-- 来源底座已由 `0034_asset_provenance.sql` 落地；本阶段新增 `0038_asset_sources.sql`，补 FOFA 配置、查询和预览批次；
+- 来源底座已由 `0034_asset_provenance.sql` 落地；`0041_asset_sources.sql` 补 FOFA 配置、查询和预览批次；
 - 实现 `FofaClient`：配置、连通性测试、查询、分页、结果归一化；
-- 凭据加密存储，接口只返回掩码；
+- 凭据加密存储，接口只返回 email 和 `configured` 状态，不返回 API Key；
 - 查询创建 `asset_source_run` 和 `asset_source_run_items`；
 - 导入写入 `assets` 和 `asset_provenance`；
 - “资产同步”页新增 FOFA Tab；
@@ -3414,8 +3418,8 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 9. [已完成] 新增 `0037_asset_enrichment.sql` 和 `scan_artifacts`，先补齐 Web Server、CDN、JARM、TLS、标签、首次发现和截图引用；
 10. [部分完成] 在现有 Assets 页面上做详情 Drawer、标签和筛选，不另建第二套资产页；
 11. [已完成] 扫描列表和详情按 9.5 的信息层级实现，先保证状态、进度、产出和来源准确，再做视觉润色；
-12. [部分完成] 来源底座 `0034_asset_provenance.sql` 已落地；`0038_asset_sources.sql` 和 FOFA 数据源 Tab 尚未实现；
-13. [待实现] 新建扫描支持 `target_source = fofa`，但 FOFA 资产进入扫描前必须做范围确认；
+12. [已完成] 来源底座 `0034_asset_provenance.sql`、`0041_asset_sources.sql` 和资产同步页 FOFA Tab 已落地；
+13. [已完成] 支持用 FOFA 导入目标创建 `target_source = fofa` 的 draft ScanJob，进入扫描前必须由操作员确认授权；
 14. [已完成] 保留 ScopeSentry 导入作为过渡，不作为核心依赖。
 15. [已完成] 本机节点稳定后再做远程扩展节点的快速部署，不要让单机用户先配置注册令牌。
 
