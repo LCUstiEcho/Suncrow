@@ -77,6 +77,9 @@ CREATE TABLE IF NOT EXISTS assets (
     method          TEXT,
     params          JSONB[] NOT NULL DEFAULT '{}',
     extra           JSONB   NOT NULL DEFAULT '{}',
+    quality         TEXT    NOT NULL DEFAULT 'ok'
+                    CHECK (quality IN ('ok','suspicious')),
+    quality_reason  TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen       TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -106,9 +109,18 @@ ALTER TABLE assets ADD COLUMN IF NOT EXISTS company_source TEXT;
 UPDATE assets SET company_source = 'explicit' WHERE company_source IS NULL;
 ALTER TABLE assets ALTER COLUMN company_source SET DEFAULT 'explicit';
 ALTER TABLE assets ALTER COLUMN company_source SET NOT NULL;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS quality TEXT;
+UPDATE assets SET quality = 'ok' WHERE quality IS NULL;
+ALTER TABLE assets ALTER COLUMN quality SET DEFAULT 'ok';
+ALTER TABLE assets ALTER COLUMN quality SET NOT NULL;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS quality_reason TEXT;
 ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_company_source_check;
 ALTER TABLE assets ADD CONSTRAINT assets_company_source_check
     CHECK (company_source IN ('explicit','scope'));
+ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_quality_check;
+ALTER TABLE assets ADD CONSTRAINT assets_quality_check
+    CHECK (quality IN ('ok','suspicious'));
+CREATE INDEX IF NOT EXISTS idx_av2_quality_type ON assets(quality, type, last_seen DESC);
 DROP TRIGGER IF EXISTS trg_av2_upd ON assets;
 CREATE TRIGGER trg_av2_upd BEFORE UPDATE ON assets
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();

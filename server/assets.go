@@ -369,8 +369,20 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 	// total is the full match count ignoring limit/offset. Count first so an offset
 	// beyond the last row can return an empty page without an expensive scan.
 	total := 0
+	quality := q.Get("quality")
+	taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
+	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
 
-	if dsl := q.Get("dsl"); dsl != "" {
+	if quality != "" {
+		if quality != db.AssetQualityOK && quality != db.AssetQualitySuspicious {
+			writeErr(w, http.StatusBadRequest, "quality must be ok or suspicious")
+			return
+		}
+		total, err = as.CountByQuality(quality, typ, companyID, taskID)
+		if err == nil && offset < total {
+			assets, err = as.QueryByQuality(quality, typ, limit, offset, companyID, taskID)
+		}
+	} else if dsl := q.Get("dsl"); dsl != "" {
 		if err := db.ValidateDSL(dsl); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -379,15 +391,11 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 		// "test assets" search); 0 means the global asset view. company_id
 		// narrows it to one company (the sidebar switcher). Both are applied as
 		// SQL clauses next to the compiled DSL, never pasted into the DSL text.
-		taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
-		companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
 		total, err = as.CountDSLForCompany(dsl, typ, taskID, companyID)
 		if err == nil && offset < total {
 			assets, err = as.QueryDSLForCompany(dsl, typ, taskID, companyID, limit, offset)
 		}
 	} else {
-		companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
-		taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
 		switch {
 		case companyID > 0:
 			total, err = as.CountByCompany(companyID, typ)
@@ -421,6 +429,42 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// GET /api/assets/quality
+func (s *Server) assetQualityReport(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	companyID, _ := strconv.ParseInt(r.URL.Query().Get("company_id"), 10, 64)
+	report, err := as.QualityReport(companyID)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, report)
+}
+
+// GET /api/assets/{id}/provenance
+func (s *Server) assetProvenance(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "invalid asset id")
+		return
+	}
+	items, err := as.ListAssetProvenance(id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"asset_id": id, "provenance": items})
+}
+
 // =====================================================================
 // GET /api/assets/counts
 // =====================================================================
@@ -433,8 +477,11 @@ func (s *Server) assetCounts(w http.ResponseWriter, r *http.Request) {
 	}
 	var counts map[string]int
 	var err error
-	if taskID, _ := strconv.ParseInt(r.URL.Query().Get("task_id"), 10, 64); taskID > 0 {
+	q := r.URL.Query()
+	if taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64); taskID > 0 {
 		counts, err = as.CountsByTypeForTask(taskID)
+	} else if companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64); companyID > 0 {
+		counts, err = as.CountsByTypeForCompany(companyID)
 	} else {
 		counts, err = as.CountsByType()
 	}
@@ -443,6 +490,30 @@ func (s *Server) assetCounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, counts)
+}
+
+// =====================================================================
+// GET /api/assets/facets
+// =====================================================================
+
+// assetFacets returns the selectable values behind the assets page quick
+// filters. Values are aggregated inside the same type/company/quality scope as
+// the list, so clicking a value can only narrow what the operator can already see.
+func (s *Server) assetFacets(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	q := r.URL.Query()
+	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	facets, err := as.FacetCounts(q.Get("type"), companyID, limit)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, facets)
 }
 
 // =====================================================================
@@ -529,6 +600,11 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, "database unavailable")
 		return
 	}
+	as = as.WithSource(db.AssetProvenanceInput{
+		SourceKind: db.AssetSourceManual,
+		SourceRef:  "api",
+		Engine:     "asset_api",
+	})
 
 	type result struct {
 		Index int    `json:"index"`

@@ -1,0 +1,510 @@
+"use client";
+
+import * as React from "react";
+
+import Link from "next/link";
+
+import {
+  CalendarClockIcon,
+  HistoryIcon,
+  PauseIcon,
+  PencilIcon,
+  PlayIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+  ZapIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { t } from "@/i18n";
+import { api } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/polling";
+import type { ScanProfile, ScanSchedule, ScanScheduleRun } from "@/lib/types";
+
+import { ScanTime, scanTargets, scopeFromLines } from "../_components/scan-shared";
+
+export default function ScanSchedulesPage() {
+  const [schedules, setSchedules] = React.useState<ScanSchedule[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [dialog, setDialog] = React.useState<{ open: boolean; edit?: ScanSchedule }>({ open: false });
+  const [history, setHistory] = React.useState<ScanSchedule | null>(null);
+
+  const load = React.useCallback(async () => {
+    try {
+      const r = await api.scanSchedules();
+      setSchedules(r.schedules ?? []);
+    } catch (err) {
+      toast.error(t("Failed to load scan schedules: {error}", { error: (err as Error).message }));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    setLoading(true);
+    void load();
+  }, [load]);
+  React.useEffect(() => setVisibleInterval(load, 15000), [load]);
+
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn();
+      toast.success(ok);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  const remove = async (sc: ScanSchedule) => {
+    try {
+      await api.scanDeleteSchedule(sc.id);
+      toast.success(t("Schedule deleted"));
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  return (
+    <div className="p-4 md:p-6">
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 font-semibold text-xl">
+            <CalendarClockIcon className="size-5 text-primary" /> {t("Scan schedules")}
+          </h1>
+          <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
+            {t("Cron schedules create one-shot jobs from the same workflow. Missed and overlap policies are enforced per time slot; run-now does not move the next scheduled time.")}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
+          </Button>
+          <Button size="sm" onClick={() => setDialog({ open: true })}>
+            <PlusIcon className="size-4" /> {t("New schedule")}
+          </Button>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-44 rounded-xl" />)}
+        </div>
+      ) : schedules.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
+            <CalendarClockIcon className="size-10 text-muted-foreground/50" />
+            <div>
+              <p className="font-medium">{t("No scan schedules yet")}</p>
+              <p className="mt-1 text-muted-foreground text-sm">{t("Create a cron schedule for recurring recon. The scheduler runs independently of agent triggers.")}</p>
+            </div>
+            <Button onClick={() => setDialog({ open: true })}>
+              <PlusIcon className="size-4" /> {t("New schedule")}
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {schedules.map((sc) => (
+            <ScheduleCard
+              key={sc.id}
+              schedule={sc}
+              onEdit={() => setDialog({ open: true, edit: sc })}
+              onHistory={() => setHistory(sc)}
+              onRun={() => act(() => api.scanRunScheduleNow(sc.id), t("Run queued"))}
+              onToggle={() =>
+                act(
+                  () => (sc.enabled ? api.scanPauseSchedule(sc.id) : api.scanResumeSchedule(sc.id)),
+                  sc.enabled ? t("Schedule paused") : t("Schedule resumed"),
+                )
+              }
+              onDelete={() => void remove(sc)}
+            />
+          ))}
+        </div>
+      )}
+
+      <ScheduleDialog
+        open={dialog.open}
+        edit={dialog.edit}
+        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
+        onSaved={load}
+      />
+      <HistoryDialog schedule={history} onOpenChange={(open) => !open && setHistory(null)} />
+    </div>
+  );
+}
+
+function ScheduleCard({
+  schedule,
+  onEdit,
+  onHistory,
+  onRun,
+  onToggle,
+  onDelete,
+}: {
+  schedule: ScanSchedule;
+  onEdit: () => void;
+  onHistory: () => void;
+  onRun: () => void;
+  onToggle: () => void;
+  onDelete: () => void;
+}) {
+  const targets = scanTargets(schedule.scope as Record<string, unknown> | undefined);
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <CardTitle className="truncate text-base">{schedule.name}</CardTitle>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <Badge variant={schedule.enabled ? "default" : "secondary"} className="text-[10px]">
+                {schedule.enabled ? t("Enabled") : t("Paused")}
+              </Badge>
+              <Badge variant="outline" className="font-mono text-[10px]">{schedule.cron_expr}</Badge>
+              <Badge variant="outline" className="text-[10px]">{schedule.timezone}</Badge>
+              <Badge variant="outline" className="text-[10px]">{schedule.node_placement}</Badge>
+            </div>
+          </div>
+          <span className="font-mono text-muted-foreground text-xs">#{schedule.id}</span>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="grid gap-2 text-xs sm:grid-cols-2">
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Next run")}</p>
+            <ScanTime value={schedule.next_run_at} className="text-xs text-foreground" />
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Last run")}</p>
+            <ScanTime value={schedule.last_run_at} className="text-xs text-foreground" />
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {targets.slice(0, 5).map((target) => (
+            <Badge key={target} variant="secondary" className="max-w-full font-mono text-[10px]">
+              <span className="truncate">{target}</span>
+            </Badge>
+          ))}
+          {targets.length > 5 && <Badge variant="outline" className="text-[10px]">+{targets.length - 5}</Badge>}
+        </div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-[10px] text-muted-foreground">
+          <span>{t("Missed")}: {schedule.missed_policy}</span>
+          <span>{t("Overlap")}: {schedule.overlap_policy}</span>
+          <span>{t("Grace")}: {schedule.grace_seconds}s</span>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onRun}>
+            <ZapIcon className="size-3.5" /> {t("Run now")}
+          </Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onHistory}>
+            <HistoryIcon className="size-3.5" /> {t("History")}
+          </Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEdit}>
+            <PencilIcon className="size-3.5" /> {t("Edit")}
+          </Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onToggle}>
+            {schedule.enabled ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
+            {schedule.enabled ? t("Pause") : t("Resume")}
+          </Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-destructive text-xs" onClick={onDelete}>
+            <Trash2Icon className="size-3.5" /> {t("Delete")}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ScheduleDialog({
+  open,
+  edit,
+  onOpenChange,
+  onSaved,
+}: {
+  open: boolean;
+  edit?: ScanSchedule;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void | Promise<void>;
+}) {
+  const [templates, setTemplates] = React.useState<ScanProfile[]>([]);
+  const [name, setName] = React.useState("");
+  const [targets, setTargets] = React.useState("");
+  const [profileId, setProfileId] = React.useState("");
+  const [cron, setCron] = React.useState("0 2 * * *");
+  const [timezone, setTimezone] = React.useState("Asia/Shanghai");
+  const [placement, setPlacement] = React.useState("local_only");
+  const [overflow, setOverflow] = React.useState(false);
+  const [grace, setGrace] = React.useState("3600");
+  const [missed, setMissed] = React.useState("skip");
+  const [overlap, setOverlap] = React.useState("skip");
+  const [maxRuntime, setMaxRuntime] = React.useState("0");
+  const [enabled, setEnabled] = React.useState(true);
+  const [busy, setBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!open) return;
+    api
+      .scanTemplates()
+      .then((r) => {
+        setTemplates(r.templates ?? []);
+        if (!profileId) {
+          const baseline = (r.templates ?? []).find((p) => p.name === "web-baseline") ?? r.templates?.[0];
+          if (baseline) setProfileId(String(baseline.id));
+        }
+      })
+      .catch((err) => toast.error((err as Error).message));
+  }, [open, profileId]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    if (edit) {
+      setName(edit.name);
+      setTargets(scanTargets(edit.scope as Record<string, unknown>).join("\n"));
+      setProfileId(String(edit.profile_id));
+      setCron(edit.cron_expr);
+      setTimezone(edit.timezone);
+      setPlacement(edit.node_placement);
+      setOverflow(edit.allow_remote_overflow);
+      setGrace(String(edit.grace_seconds));
+      setMissed(edit.missed_policy);
+      setOverlap(edit.overlap_policy);
+      setMaxRuntime(String(edit.max_runtime_seconds));
+      setEnabled(edit.enabled);
+    } else {
+      setName("");
+      setTargets("");
+      setCron("0 2 * * *");
+      setTimezone("Asia/Shanghai");
+      setPlacement("local_only");
+      setOverflow(false);
+      setGrace("3600");
+      setMissed("skip");
+      setOverlap("skip");
+      setMaxRuntime("0");
+      setEnabled(true);
+    }
+  }, [open, edit]);
+
+  const submit = async () => {
+    const scope = scopeFromLines(targets);
+    if (!scope.root_domains.length && !scope.cidrs.length && !scope.ips.length && !scope.urls.length) {
+      toast.error(t("Enter at least one target"));
+      return;
+    }
+    if (!name.trim()) {
+      toast.error(t("Name is required"));
+      return;
+    }
+    const body = {
+      name: name.trim(),
+      profile_id: Number(profileId) || 0,
+      scope,
+      cron_expr: cron.trim(),
+      timezone: timezone.trim(),
+      node_placement: placement,
+      allow_remote_overflow: placement === "local_first" && overflow,
+      grace_seconds: Number(grace) || 0,
+      missed_policy: missed,
+      overlap_policy: overlap,
+      max_runtime_seconds: Number(maxRuntime) || 0,
+      enabled,
+    };
+    setBusy(true);
+    try {
+      if (edit) await api.scanUpdateSchedule(edit.id, body);
+      else await api.scanCreateSchedule(body);
+      toast.success(edit ? t("Schedule updated") : t("Schedule created"));
+      onOpenChange(false);
+      await onSaved();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{edit ? t("Edit scan schedule") : t("New scan schedule")}</DialogTitle>
+          <DialogDescription>
+            {t("A five-field cron expression in an IANA timezone. The schedule creates jobs; execution still uses the same lease queue and node placement.")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label>{t("Name")}</Label>
+              <Input value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div className="grid gap-1.5">
+              <Label>{t("Workflow")}</Label>
+              <Select value={profileId} onValueChange={setProfileId}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {templates.map((p) => (
+                    <SelectItem key={p.id} value={String(p.id)}>{p.name} v{p.version}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label>{t("Targets (one per line)")}</Label>
+            <Textarea value={targets} onChange={(e) => setTargets(e.target.value)} rows={6} className="font-mono text-xs" />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label>{t("Cron expression")}</Label>
+              <Input value={cron} onChange={(e) => setCron(e.target.value)} className="font-mono" placeholder="0 2 * * *" />
+              <p className="text-[10px] text-muted-foreground">{t("minute hour day-of-month month day-of-week")}</p>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>{t("Timezone")}</Label>
+              <Input value={timezone} onChange={(e) => setTimezone(e.target.value)} className="font-mono" placeholder="Asia/Shanghai" />
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label>{t("Node placement")}</Label>
+              <Select value={placement} onValueChange={setPlacement}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="local_only">{t("Local node only")}</SelectItem>
+                  <SelectItem value="local_first">{t("Local first")}</SelectItem>
+                  <SelectItem value="auto">{t("Any online node")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>{t("Grace seconds")}</Label>
+              <Input type="number" value={grace} onChange={(e) => setGrace(e.target.value)} />
+            </div>
+          </div>
+          {placement === "local_first" && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={overflow} onCheckedChange={(v) => setOverflow(v === true)} />
+              {t("Allow remote overflow when the local node is busy or offline")}
+            </label>
+          )}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-1.5">
+              <Label>{t("Missed policy")}</Label>
+              <Select value={missed} onValueChange={setMissed}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="skip">{t("Skip missed runs")}</SelectItem>
+                  <SelectItem value="catch_up_once">{t("Catch up once")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>{t("Overlap policy")}</Label>
+              <Select value={overlap} onValueChange={setOverlap}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="skip">{t("Skip while running")}</SelectItem>
+                  <SelectItem value="queue_one">{t("Queue one")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>{t("Max runtime seconds")}</Label>
+              <Input type="number" value={maxRuntime} onChange={(e) => setMaxRuntime(e.target.value)} />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
+            {t("Enabled")}
+          </label>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>{t("Cancel")}</Button>
+          <Button onClick={() => void submit()} disabled={busy}>{busy ? t("Saving…") : t("Save")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function HistoryDialog({ schedule, onOpenChange }: { schedule: ScanSchedule | null; onOpenChange: (open: boolean) => void }) {
+  const [runs, setRuns] = React.useState<ScanScheduleRun[]>([]);
+  const [loading, setLoading] = React.useState(false);
+  React.useEffect(() => {
+    if (!schedule) return;
+    setLoading(true);
+    api
+      .scanScheduleRuns(schedule.id)
+      .then((r) => setRuns(r.runs ?? []))
+      .catch((err) => toast.error((err as Error).message))
+      .finally(() => setLoading(false));
+  }, [schedule]);
+  return (
+    <Dialog open={!!schedule} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{t("Run history: {name}", { name: schedule?.name ?? "" })}</DialogTitle>
+          <DialogDescription>{t("Each occurrence is audited once, including skipped and blocked slots.")}</DialogDescription>
+        </DialogHeader>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("Scheduled for")}</TableHead>
+              <TableHead>{t("State")}</TableHead>
+              <TableHead>{t("Job")}</TableHead>
+              <TableHead>{t("Reason")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {runs.map((run) => (
+              <TableRow key={run.id}>
+                <TableCell><ScanTime value={run.scheduled_for} className="text-xs text-foreground" /></TableCell>
+                <TableCell><Badge variant="outline" className="text-[10px]">{run.state}</Badge></TableCell>
+                <TableCell>
+                  {run.job_id ? (
+                    <Link href={`/scan/jobs/detail?id=${run.job_id}`} className="font-mono text-primary text-xs hover:underline">
+                      #{run.job_id}
+                    </Link>
+                  ) : "—"}
+                </TableCell>
+                <TableCell className="max-w-[260px] truncate text-xs text-muted-foreground" title={run.reason}>{run.reason || "—"}</TableCell>
+              </TableRow>
+            ))}
+            {!loading && runs.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">{t("No runs yet.")}</TableCell>
+              </TableRow>
+            )}
+            {loading && (
+              <TableRow>
+                <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">{t("Loading…")}</TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </DialogContent>
+    </Dialog>
+  );
+}

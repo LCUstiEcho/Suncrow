@@ -26,6 +26,13 @@ var wantPublicRoutes = []string{
 	"POST /api/auth/change-password",
 	"GET /api/health",
 	"GET /api/ready",
+	"GET /api/scan-node/v1/install.sh",
+	"POST /api/scan-node/v1/register",
+	"POST /api/scan-node/v1/heartbeat",
+	"POST /api/scan-node/v1/claim",
+	"POST /api/scan-node/v1/work/{id}/heartbeat",
+	"POST /api/scan-node/v1/work/{id}/result",
+	"POST /api/scan-node/v1/work/{id}/artifact",
 }
 
 // Every API route is registered with a permission, and the public ones are

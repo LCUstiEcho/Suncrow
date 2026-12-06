@@ -1,0 +1,113 @@
+package scan
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestStatusWhitelists(t *testing.T) {
+	tests := []struct {
+		name  string
+		valid func(string) bool
+		ok    []string
+		bad   []string
+	}{
+		{"job", ValidJobStatus,
+			[]string{JobStatusDraft, JobStatusQueued, JobStatusRunning, JobStatusPaused, JobStatusCancelling, JobStatusCancelled, JobStatusCompleted, JobStatusPartial, JobStatusFailed},
+			[]string{"", "started", "blocked"}},
+		{"step", ValidStepStatus,
+			[]string{StepStatusPending, StepStatusReady, StepStatusRunning, StepStatusDone, StepStatusFailed, StepStatusSkipped},
+			[]string{"", "queued"}},
+		{"work item", ValidWorkItemStatus,
+			[]string{WorkItemStatusPending, WorkItemStatusLeased, WorkItemStatusRunning, WorkItemStatusSucceeded, WorkItemStatusFailed, WorkItemStatusExpired, WorkItemStatusCancelled},
+			[]string{"", "retrying"}},
+		{"run", ValidRunStatus,
+			[]string{RunStatusRunning, RunStatusSucceeded, RunStatusFailed, RunStatusLost, RunStatusCancelled},
+			[]string{"", "partial"}},
+		{"candidate", ValidCandidateState,
+			[]string{CandidateStateNew, CandidateStateTriaged, CandidateStateVerifying, CandidateStateConfirmed, CandidateStateRejected},
+			[]string{"", "open"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, v := range tt.ok {
+				if !tt.valid(v) {
+					t.Errorf("%q should be valid", v)
+				}
+			}
+			for _, v := range tt.bad {
+				if tt.valid(v) {
+					t.Errorf("%q should be invalid", v)
+				}
+			}
+		})
+	}
+}
+
+func TestScanResultBatchValidate(t *testing.T) {
+	valid := ScanResultBatch{
+		WorkItemID:     7,
+		LeaseEpoch:     3,
+		NodeInstanceID: "instance-a",
+		Engine:         "httpx",
+		Status:         RunStatusSucceeded,
+		Observations: []ScanObservation{{
+			Kind:       "service",
+			AssetKey:   "https://example.com",
+			ObservedAt: time.Now(),
+			Data:       []byte(`{"status":200}`),
+			RecordHash: "sha256:abc",
+		}},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid batch rejected: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		edit func(*ScanResultBatch)
+	}{
+		{"work item", func(b *ScanResultBatch) { b.WorkItemID = 0 }},
+		{"lease epoch", func(b *ScanResultBatch) { b.LeaseEpoch = 0 }},
+		{"node instance", func(b *ScanResultBatch) { b.NodeInstanceID = " " }},
+		{"engine", func(b *ScanResultBatch) { b.Engine = "" }},
+		{"status", func(b *ScanResultBatch) { b.Status = "done" }},
+		{"observation kind", func(b *ScanResultBatch) { b.Observations[0].Kind = "" }},
+		{"asset key", func(b *ScanResultBatch) { b.Observations[0].AssetKey = "" }},
+		{"observed at", func(b *ScanResultBatch) { b.Observations[0].ObservedAt = time.Time{} }},
+		{"record hash", func(b *ScanResultBatch) { b.Observations[0].RecordHash = "" }},
+		{"invalid json", func(b *ScanResultBatch) { b.Observations[0].Data = []byte(`{`) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			batch := valid
+			batch.Observations = append([]ScanObservation(nil), valid.Observations...)
+			tt.edit(&batch)
+			if err := batch.Validate(); err == nil {
+				t.Fatal("invalid batch accepted")
+			}
+		})
+	}
+}
+
+func TestWorkItemAcceptsFencesStaleLease(t *testing.T) {
+	item := WorkItem{ID: 1, LeaseEpoch: 4, LeaseInstanceID: "node-1"}
+	current := ScanResultBatch{WorkItemID: 1, LeaseEpoch: 4, NodeInstanceID: "node-1"}
+	if err := item.Accepts(current); err != nil {
+		t.Fatalf("current lease rejected: %v", err)
+	}
+	for name, batch := range map[string]ScanResultBatch{
+		"old epoch":    {WorkItemID: 1, LeaseEpoch: 3, NodeInstanceID: "node-1"},
+		"old instance": {WorkItemID: 1, LeaseEpoch: 4, NodeInstanceID: "node-0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := item.Accepts(batch); !errors.Is(err, ErrStaleLease) {
+				t.Fatalf("want ErrStaleLease, got %v", err)
+			}
+		})
+	}
+	if err := item.Accepts(ScanResultBatch{WorkItemID: 2, LeaseEpoch: 4, NodeInstanceID: "node-1"}); !errors.Is(err, ErrWorkItemMismatch) {
+		t.Fatalf("want ErrWorkItemMismatch, got %v", err)
+	}
+}

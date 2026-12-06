@@ -1,0 +1,456 @@
+"use client";
+
+import * as React from "react";
+
+import {
+  ChevronRightIcon,
+  CpuIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FileTextIcon,
+  Globe2Icon,
+  GlobeIcon,
+  HashIcon,
+  LayersIcon,
+  type LucideIcon,
+  NetworkIcon,
+  SearchIcon,
+  ServerIcon,
+  SlidersHorizontalIcon,
+  TagIcon,
+  XIcon,
+} from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { t } from "@/i18n";
+import { api } from "@/lib/api";
+import type { AssetFacetGroup, NewAssetType } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+export type FacetSelection = Record<string, string[]>;
+
+type GroupMeta = { label: string; icon: LucideIcon; mono?: boolean };
+
+// The panel is ordered like an internet-wide ranking: ports and protocols
+// first, then fingerprints and the remaining inventory dimensions.
+const GROUP_META: Record<string, GroupMeta> = {
+  port: { label: t("Port ranking"), icon: NetworkIcon, mono: true },
+  service_type: { label: t("Protocol ranking"), icon: LayersIcon },
+  technology: { label: t("Technology ranking"), icon: CpuIcon },
+  source_kind: { label: t("Source ranking"), icon: TagIcon },
+  status_code: { label: t("Status code ranking"), icon: HashIcon, mono: true },
+  service_name: { label: t("Service name ranking"), icon: ServerIcon },
+  record_type: { label: t("Record type ranking"), icon: FileTextIcon },
+  method: { label: t("Method ranking"), icon: SlidersHorizontalIcon },
+  category: { label: t("Category ranking"), icon: TagIcon },
+  c_segment: { label: t("C-segment ranking"), icon: GlobeIcon, mono: true },
+  icp: { label: t("ICP ranking"), icon: FileTextIcon },
+  app_icp: { label: t("App ICP ranking"), icon: FileTextIcon },
+};
+
+const GROUP_ORDER = Object.keys(GROUP_META);
+const NUMERIC_GROUPS = new Set(["port", "status_code"]);
+const SKELETON_ROWS = ["row-1", "row-2", "row-3", "row-4", "row-5", "row-6", "row-7", "row-8"];
+
+// Chips use the short dimension name; the ranking panel uses the longer title.
+const GROUP_SHORT_LABELS: Record<string, string> = {
+  port: t("Port"),
+  service_type: t("Service type"),
+  technology: t("Technology"),
+  source_kind: t("Source"),
+  status_code: t("Status code"),
+  service_name: t("Service name"),
+  record_type: t("Record type"),
+  method: t("Method"),
+  category: t("Category"),
+  c_segment: t("C segment"),
+  icp: t("ICP"),
+  app_icp: t("App ICP"),
+};
+
+const SOURCE_VALUE_LABELS: Record<string, string> = {
+  manual: t("Manual"),
+  scan: t("Scan"),
+  agent: t("Agent"),
+  fofa: "FOFA",
+  scopesentry: "ScopeSentry",
+  import: t("Import"),
+  system: t("System"),
+  legacy: t("Legacy"),
+};
+
+function facetValueLabel(key: string, value: string): string {
+  return key === "source_kind" ? (SOURCE_VALUE_LABELS[value] ?? value) : value;
+}
+
+function usableValue(key: string, value: string): boolean {
+  if (!value || value.includes('"')) return false;
+  return NUMERIC_GROUPS.has(key) ? /^\d+$/.test(value) : true;
+}
+
+// buildFacetDSL turns selected values into the same DSL the search box uses.
+// Values in one group are ORed (nginx OR apache); groups are ANDed, matching
+// the expectation that "nginx + 443" means both conditions hold.
+export function buildFacetDSL(selection: FacetSelection): string {
+  const clauses: string[] = [];
+  for (const key of GROUP_ORDER) {
+    const values = (selection[key] ?? []).filter((value) => usableValue(key, value));
+    if (!values.length) continue;
+    const parts = values.map((value) => (NUMERIC_GROUPS.has(key) ? `${key}==${value}` : `${key}=="${value}"`));
+    clauses.push(parts.length === 1 ? parts[0] : `(${parts.join(" OR ")})`);
+  }
+  return clauses.join(" AND ");
+}
+
+function selectionCount(selection: FacetSelection): number {
+  return Object.values(selection).reduce((sum, values) => sum + values.length, 0);
+}
+
+function useAssetFacets(type: NewAssetType, companyId: number | null) {
+  const [groups, setGroups] = React.useState<AssetFacetGroup[]>([]);
+  const [loading, setLoading] = React.useState(true);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    api
+      .assetFacets(type, companyId, 12)
+      .then((result) => {
+        if (!cancelled) setGroups(result?.groups ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setGroups([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [type, companyId]);
+
+  return { groups, loading };
+}
+
+type RankedValue = { value: string; count: number };
+
+// A value can stay selected after it falls out of the top-N payload (or after
+// the tab changes). Keep it visible with a zero count so it can be removed.
+function rankValues(group: AssetFacetGroup | undefined, selected: string[]): RankedValue[] {
+  const values: RankedValue[] = [...(group?.values ?? [])];
+  const known = new Set(values.map((item) => item.value));
+  const missing = selected.filter((value) => !known.has(value));
+  if (missing.length) values.unshift(...missing.map((value) => ({ value, count: 0 })));
+  return values;
+}
+
+type FacetPanelProps = {
+  type: NewAssetType;
+  companyId: number | null;
+  selection: FacetSelection;
+  onChange: (next: FacetSelection) => void;
+  onCollapse?: () => void;
+  onClose?: () => void;
+};
+
+function FacetPanel({ type, companyId, selection, onChange, onCollapse, onClose }: FacetPanelProps) {
+  const { groups, loading } = useAssetFacets(type, companyId);
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [term, setTerm] = React.useState("");
+  const activeCount = selectionCount(selection);
+  const normalizedTerm = term.trim().toLowerCase();
+
+  const ordered = React.useMemo(() => {
+    const byKey = new Map(groups.map((group) => [group.key, group]));
+    return GROUP_ORDER.flatMap((key) => {
+      const selected = selection[key] ?? [];
+      const group = byKey.get(key);
+      if (!group && selected.length === 0) return [];
+      return [{ key, values: rankValues(group, selected) }];
+    });
+  }, [groups, selection]);
+
+  const visible = React.useMemo(() => {
+    if (!normalizedTerm) return ordered;
+    return ordered
+      .map((group) => ({
+        ...group,
+        values: group.values.filter((item) => {
+          const label = facetValueLabel(group.key, item.value);
+          return item.value.toLowerCase().includes(normalizedTerm) || label.toLowerCase().includes(normalizedTerm);
+        }),
+      }))
+      .filter((group) => group.values.length > 0);
+  }, [ordered, normalizedTerm]);
+
+  const toggle = (key: string, value: string) => {
+    const current = selection[key] ?? [];
+    const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
+    const updated = { ...selection };
+    if (next.length) updated[key] = next;
+    else delete updated[key];
+    onChange(updated);
+  };
+
+  let body: React.ReactNode;
+  if (loading) {
+    body = (
+      <div className="space-y-2 py-1">
+        {SKELETON_ROWS.map((key) => (
+          <div key={key} className="h-5 animate-pulse rounded-md bg-muted" />
+        ))}
+      </div>
+    );
+  } else if (visible.length === 0) {
+    body = (
+      <div className="py-8 text-center text-muted-foreground text-xs">
+        {normalizedTerm ? t("No matching values.") : t("No filterable values in this view.")}
+      </div>
+    );
+  } else {
+    body = visible.map((group) => {
+      const meta = GROUP_META[group.key];
+      const Icon = meta?.icon ?? TagIcon;
+      return (
+        <section key={group.key}>
+          <h3 className="flex items-center gap-1.5 px-1 pb-1 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+            <Icon className="size-3" />
+            {meta?.label ?? group.key}
+          </h3>
+          <div className="space-y-px">
+            {group.values.map((item) => {
+              const selected = (selection[group.key] ?? []).includes(item.value);
+              const label = facetValueLabel(group.key, item.value);
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  aria-pressed={selected}
+                  title={item.value}
+                  onClick={() => toggle(group.key, item.value)}
+                  className={cn(
+                    "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors",
+                    selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
+                  )}
+                >
+                  <ChevronRightIcon
+                    className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
+                  />
+                  <span className={cn("min-w-0 flex-1 truncate", meta?.mono && "font-mono")}>{label}</span>
+                  <span className={cn("shrink-0 tabular-nums", selected ? "text-primary/70" : "text-muted-foreground")}>
+                    {item.count.toLocaleString()}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      );
+    });
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 text-muted-foreground"
+          aria-label={t("Search filters")}
+          aria-pressed={searchOpen}
+          onClick={() => {
+            setSearchOpen((value) => {
+              if (value) setTerm("");
+              return !value;
+            });
+          }}
+        >
+          <SearchIcon className="size-3.5" />
+        </Button>
+        <span className="min-w-0 flex-1 truncate font-medium text-xs">{t("Rankings")}</span>
+        {activeCount > 0 && (
+          <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
+            {activeCount}
+          </Badge>
+        )}
+        {onCollapse && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground"
+            aria-label={t("Collapse panel")}
+            onClick={onCollapse}
+          >
+            <EyeIcon className="size-3.5" />
+          </Button>
+        )}
+        {onClose && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground"
+            aria-label={t("Close")}
+            onClick={onClose}
+          >
+            <XIcon className="size-3.5" />
+          </Button>
+        )}
+      </div>
+
+      {searchOpen && (
+        <div className="shrink-0 border-b px-2 py-1.5">
+          <input
+            // biome-ignore lint/a11y/noAutofocus: the field is only rendered after the user asks to search.
+            autoFocus
+            value={term}
+            onChange={(event) => setTerm(event.target.value)}
+            placeholder={t("Search values…")}
+            aria-label={t("Search values…")}
+            className="h-7 w-full rounded-md border bg-background px-2 text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          />
+        </div>
+      )}
+
+      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-2">
+        {body}
+
+        {!normalizedTerm && (
+          <div className="rounded-lg border border-dashed px-2 py-1.5">
+            <div className="flex items-center gap-1.5 font-medium text-[11px] text-muted-foreground">
+              <Globe2Icon className="size-3" />
+              {t("Country / region ranking")}
+            </div>
+            <p className="mt-1 text-[10px] text-muted-foreground/80 leading-relaxed">
+              {t("GeoIP enrichment is not configured, so country ranking is unavailable.")}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {activeCount > 0 && (
+        <div className="shrink-0 border-t px-2 py-1.5">
+          <Button variant="ghost" size="sm" className="h-7 w-full text-xs" onClick={() => onChange({})}>
+            {t("Clear filters")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type AssetFacetProps = {
+  type: NewAssetType;
+  companyId: number | null;
+  selection: FacetSelection;
+  onChange: (next: FacetSelection) => void;
+};
+
+export function AssetFacetSidebar(props: AssetFacetProps) {
+  const [collapsed, setCollapsed] = React.useState(false);
+  const activeCount = selectionCount(props.selection);
+
+  if (collapsed) {
+    return (
+      <aside className="hidden w-10 shrink-0 flex-col items-center gap-2 rounded-xl border bg-card py-2 xl:flex">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 text-muted-foreground"
+          aria-label={t("Expand panel")}
+          onClick={() => setCollapsed(false)}
+        >
+          <EyeOffIcon className="size-3.5" />
+        </Button>
+        <span className="font-medium text-[10px] text-muted-foreground uppercase tracking-widest [writing-mode:vertical-rl]">
+          {t("Rankings")}
+        </span>
+        {activeCount > 0 && (
+          <Badge variant="secondary" className="h-5 px-1 text-[10px] tabular-nums">
+            {activeCount}
+          </Badge>
+        )}
+      </aside>
+    );
+  }
+
+  return (
+    <aside className="hidden w-[264px] shrink-0 flex-col overflow-hidden rounded-xl border bg-card xl:flex">
+      <FacetPanel {...props} onCollapse={() => setCollapsed(true)} />
+    </aside>
+  );
+}
+
+export function AssetFacetFilter({ type, companyId, selection, onChange }: AssetFacetProps) {
+  const [open, setOpen] = React.useState(false);
+  const active = React.useMemo(
+    () =>
+      GROUP_ORDER.flatMap((key) =>
+        (selection[key] ?? []).map((value) => ({
+          key,
+          value,
+          label: GROUP_SHORT_LABELS[key] ?? key,
+          valueLabel: facetValueLabel(key, value),
+        })),
+      ),
+    [selection],
+  );
+
+  const toggle = (key: string, value: string) => {
+    const current = selection[key] ?? [];
+    const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
+    const updated = { ...selection };
+    if (next.length) updated[key] = next;
+    else delete updated[key];
+    onChange(updated);
+  };
+
+  return (
+    <>
+      <Button
+        variant={active.length ? "secondary" : "outline"}
+        size="sm"
+        className="h-8 xl:hidden"
+        onClick={() => setOpen(true)}
+      >
+        <SlidersHorizontalIcon className="size-4" />
+        {t("Rankings")}
+        {active.length > 0 && (
+          <span className="rounded bg-primary/10 px-1.5 text-[10px] text-primary tabular-nums">{active.length}</span>
+        )}
+      </Button>
+
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="right" showCloseButton={false} className="w-[86vw]! max-w-[340px]! gap-0 p-0 sm:w-[340px]!">
+          <SheetHeader className="sr-only">
+            <SheetTitle>{t("Asset rankings")}</SheetTitle>
+            <SheetDescription>{t("Values are scoped to the current tab and company.")}</SheetDescription>
+          </SheetHeader>
+          <FacetPanel
+            type={type}
+            companyId={companyId}
+            selection={selection}
+            onChange={onChange}
+            onClose={() => setOpen(false)}
+          />
+        </SheetContent>
+      </Sheet>
+
+      {active.map((item) => (
+        <Badge key={`${item.key}:${item.value}`} variant="secondary" className="h-7 max-w-64 gap-1 font-normal">
+          <span className="shrink-0 text-[10px] text-muted-foreground">{item.label}</span>
+          <span className="truncate">{item.valueLabel}</span>
+          <button
+            type="button"
+            className="shrink-0 rounded-full p-0.5 hover:bg-foreground/10"
+            aria-label={t("Remove filter: {name}", { name: item.valueLabel })}
+            onClick={() => toggle(item.key, item.value)}
+          >
+            <XIcon className="size-3" />
+          </button>
+        </Badge>
+      ))}
+    </>
+  );
+}

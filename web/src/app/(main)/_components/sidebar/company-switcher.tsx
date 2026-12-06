@@ -92,7 +92,9 @@ export function CompanySwitcher() {
                 </div>
               )}
               <div className="grid flex-1 text-left leading-tight">
-                <span className="truncate font-medium text-sm">{companyName || t("All companies")}</span>
+                <span className="truncate font-medium text-sm">
+                  {companyName || active?.name || t("All companies")}
+                </span>
                 <span className="truncate text-muted-foreground text-xs">
                   {companyId === null
                     ? t("Every target in view")
@@ -139,7 +141,7 @@ export function CompanySwitcher() {
             </Command>
             <div className="border-t p-2">
               <Button variant="ghost" size="sm" className="w-full justify-start" asChild>
-                <Link prefetch={false} href="/function/assets">
+                <Link prefetch={false} href="/function/companies">
                   {t("Manage companies")}
                 </Link>
               </Button>

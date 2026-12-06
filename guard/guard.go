@@ -39,7 +39,7 @@ type Guard struct {
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
-	targetOnly  bool                   // planner / main agent: built-in deny rules and target gate only, no user rules, no judge, no audit ring
+	targetOnly  bool                   // planner / main agent: deny/ask rules and target gate only, no allow rules, no judge, no audit ring
 	gate        targetGate             // the target gate; nil without an interceptor
 }
 
@@ -51,10 +51,11 @@ func New() *Guard { return newGuard(nil) }
 func NewWithInterceptor(ic *intercept.Interceptor) *Guard { return newGuard(ic) }
 
 // NewTargetOnly creates the Guard for the planner and the main agent. Their tool
-// calls pass through the built-in deny rules and the target gate only: the user
-// intercept rules and the fallback judge are not extended to them, and their
-// calls that pass are not written to the audit ring (which keeps the worker
-// history of the task's main Guard).
+// calls pass through the blocking (deny/ask) rules and the target gate. Allow
+// rules and the fallback judge are not extended to them, so a caller cannot
+// lower the policy by adding an allow rule, and their calls that pass are not
+// written to the audit ring (which keeps the worker history of the task's main
+// Guard).
 func NewTargetOnly(ic *intercept.Interceptor) *Guard {
 	g := &Guard{attrib: map[string]int{}, interceptor: ic, targetOnly: true}
 	g.setGate(ic)
@@ -144,26 +145,16 @@ func (g *Guard) gateScope(ctx context.Context) (intercept.TargetScope, bool) {
 // tool input.
 //
 // The rules and the judge apply to the enabled tools of a full guard. A
-// target-only guard applies the built-in deny rules alone, whether its gate is
-// on or off. The target gate applies to every tool call of a session whose gate
-// is on: a deny blocks first, before any target request exists; an allow by a
-// rule or by the judge does not satisfy the gate; an ask and an unpinned target
-// share one approval request.
+// target-only guard applies the deny and ask rules alone (never allow rules or
+// the judge), whether its gate is on or off. The target gate applies to every
+// tool call of a session whose gate is on: a deny blocks first, before any
+// target request exists; an allow by a rule or by the judge does not satisfy
+// the gate; an ask and an unpinned target share one approval request.
 //
 // An ExecuteExtraTool call is decided on the tool it dispatches as well: the
 // hook never sees that tool's name, so the rules are evaluated on the inner
 // name and input, and the stricter of the wrapper and inner decisions applies.
 func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) hook.Result {
-	if g.targetOnly && g.interceptor != nil {
-		// The planner and the main agent run Bash too (#124, F11): the built-in
-		// deny rules apply to them, before the target gate. User rules and the
-		// judge stay with the full guard.
-		if dec, ok := g.interceptor.MatchBuiltin(ev.ToolName, ev.Input); ok {
-			ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
-			g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
-			return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
-		}
-	}
 	scope, gated := g.gateScope(ctx)
 	// The hook sees ExecuteExtraTool for every deferred custom tool and every MCP
 	// tool; the inner name is what actually runs. The rules and the persistence
@@ -178,14 +169,43 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 	// approval, in the target-only guard too; see intercept.MatchPersistence.
 	persist := g.interceptor != nil && intercept.IsPersistenceTool(ev.ToolName)
 	innerPersist := g.interceptor != nil && wrapped && intercept.IsPersistenceTool(innerTool)
-	if !rules && !innerRules && !gated && !persist && !innerPersist {
+	var d ruleDecision
+	if g.targetOnly && g.interceptor != nil && g.interceptor.HasRuleSource() {
+		// The planner runs Bash and file tools too (#124, F11). It gets the
+		// operator's deny and ask rules, but not allow rules and not the judge:
+		// this preserves the target-only guard's strictness while closing the
+		// gap where a user rule such as "no brute forcing" was ignored by the
+		// planner. Both the wrapper and the dispatched inner tool are checked.
+		blocking := g.interceptor.IsToolEnabled(ev.ToolName)
+		innerBlocking := wrapped && (blocking || g.interceptor.IsToolEnabled(innerTool))
+		if blocking {
+			if dec, ok := g.interceptor.MatchBlocking(ev.ToolName, ev.Input); ok {
+				ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
+				if dec.Action == "deny" {
+					g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
+					return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
+				}
+				d.consider(dec, ev.ToolName, ev.Input, true)
+			}
+		}
+		if innerBlocking {
+			if dec, ok := g.interceptor.MatchBlocking(innerTool, innerInput); ok {
+				ctx = intercept.WithCall(ctx, innerTool, innerInput)
+				if dec.Action == "deny" {
+					g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, innerTool, innerInput, "denied")
+					return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
+				}
+				d.consider(dec, innerTool, innerInput, true)
+			}
+		}
+	}
+	if !rules && !innerRules && !gated && !persist && !innerPersist && !d.ok {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
 	// The inner call is considered first; the wrapper's own rules follow. The
 	// stricter decision of the two wins, so a wrapper rule can never relax the
 	// decision on the tool it runs.
-	var d ruleDecision
 	if innerPersist {
 		dec, ok := g.interceptor.MatchPersistence(innerTool, innerInput)
 		d.consider(dec, innerTool, innerInput, ok)

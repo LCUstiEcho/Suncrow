@@ -34,8 +34,10 @@ path). Change the timeout or action in the console or in `intercept-rules.sql`.
 - **One enforced rule.** Reading `/app/keys/*`, `/proc/<pid>/environ`, or the DSN
   is a `deny` (not an approval). The SHA-256 blocklist and the rest are agent
   discipline.
-- **Target-only mode.** Where the run uses target-only tool mode, only the
-  built-in rules are consulted and these are not; the skill still binds the agent.
+- **Target-only mode.** The planner and main agent now apply operator `deny` and
+  `ask` rules, so these acquisition approvals and the key/DSN deny also apply
+  there. Their target-only guard still ignores `allow` rules and the judge; the
+  skill remains the behavioural layer.
 
 ## Tests
 

@@ -1,0 +1,69 @@
+# syntax=docker/dockerfile:1
+#
+# Pinned scan engine toolbox + scan node. Build with every *_SHA256 build arg
+# supplied; the image is expected to be referenced by digest in
+# scan_engine_packs so runtime never pulls "latest".
+#
+#   docker build -f Dockerfile.scan-engine \
+#     --build-arg SUBFINDER_SHA256=... --build-arg HTTPX_SHA256=... \
+#     --build-arg NAABU_SHA256=... --build-arg KATANA_SHA256=... \
+#     --build-arg NUCLEI_SHA256=... --build-arg NUCLEI_TEMPLATES_SHA256=... \
+#     -t ghcr.io/<org>/suncrow-scan-engine:<version> .
+
+ARG GO_IMAGE=golang:1.26.11-bookworm
+FROM ${GO_IMAGE} AS nodebuild
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o /out/suncrow-scan-node ./cmd/suncrow-scan-node
+
+FROM debian:bookworm-slim AS tools
+ARG TARGETARCH=amd64
+ARG SUBFINDER_VERSION=2.6.6
+ARG HTTPX_VERSION=1.6.9
+ARG NAABU_VERSION=2.3.5
+ARG KATANA_VERSION=1.1.2
+ARG NUCLEI_VERSION=3.3.7
+ARG NUCLEI_TEMPLATES_VERSION=v10.1.0
+ARG SUBFINDER_SHA256
+ARG HTTPX_SHA256
+ARG NAABU_SHA256
+ARG KATANA_SHA256
+ARG NUCLEI_SHA256
+ARG NUCLEI_TEMPLATES_SHA256
+RUN test -n "$SUBFINDER_SHA256" && test -n "$HTTPX_SHA256" && \
+    test -n "$NAABU_SHA256" && test -n "$KATANA_SHA256" && \
+    test -n "$NUCLEI_SHA256" && test -n "$NUCLEI_TEMPLATES_SHA256"
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl unzip nmap && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/pd
+RUN set -eux; \
+    arch="$TARGETARCH"; \
+    fetch() { url="$1"; name="$2"; sum="$3"; \
+      curl -fsSLo "$name.zip" "$url"; echo "$sum  $name.zip" | sha256sum -c -; \
+      unzip -q "$name.zip" -d /usr/local/bin; rm "$name.zip"; }; \
+    fetch "https://github.com/projectdiscovery/subfinder/releases/download/v${SUBFINDER_VERSION}/subfinder_${SUBFINDER_VERSION}_linux_${arch}.zip" subfinder "$SUBFINDER_SHA256"; \
+    fetch "https://github.com/projectdiscovery/httpx/releases/download/v${HTTPX_VERSION}/httpx_${HTTPX_VERSION}_linux_${arch}.zip" httpx "$HTTPX_SHA256"; \
+    fetch "https://github.com/projectdiscovery/naabu/releases/download/v${NAABU_VERSION}/naabu_${NAABU_VERSION}_linux_${arch}.zip" naabu "$NAABU_SHA256"; \
+    fetch "https://github.com/projectdiscovery/katana/releases/download/v${KATANA_VERSION}/katana_${KATANA_VERSION}_linux_${arch}.zip" katana "$KATANA_SHA256"; \
+    fetch "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_${arch}.zip" nuclei "$NUCLEI_SHA256"; \
+    curl -fsSLo templates.zip "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/${NUCLEI_TEMPLATES_VERSION}.zip"; \
+    echo "$NUCLEI_TEMPLATES_SHA256  templates.zip" | sha256sum -c -; \
+    unzip -q templates.zip -d /opt/nuclei && rm templates.zip; \
+    mv /opt/nuclei/nuclei-templates-* /opt/nuclei-templates
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates nmap docker.io && rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 65532 suncrow && \
+    useradd --uid 65532 --gid 65532 --home-dir /nonexistent --shell /usr/sbin/nologin suncrow && \
+    mkdir -p /var/lib/suncrow && chown 65532:65532 /var/lib/suncrow
+COPY --from=tools /usr/local/bin/subfinder /usr/local/bin/httpx /usr/local/bin/naabu \
+     /usr/local/bin/katana /usr/local/bin/nuclei /usr/local/bin/
+COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
+COPY --from=nodebuild /out/suncrow-scan-node /usr/local/bin/suncrow-scan-node
+ENV NUCLEI_TEMPLATES=/opt/nuclei-templates
+WORKDIR /work
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/suncrow-scan-node"]

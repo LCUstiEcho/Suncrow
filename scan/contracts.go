@@ -1,0 +1,870 @@
+// Package scan defines Suncrow's native scan-plane domain contract.
+//
+// The contract deliberately keeps scan jobs independent from agent tasks. A
+// job may reference a task, but the scan queue, leases and result batches are
+// owned by the scan plane. The types here mirror db/migrations/0036_scan_plane.sql
+// and are shared by the database store and the read-only HTTP API.
+package scan
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/LCUstiEcho/suncrow/scan/ingest"
+)
+
+const (
+	JobStatusDraft      = "draft"
+	JobStatusQueued     = "queued"
+	JobStatusRunning    = "running"
+	JobStatusPaused     = "paused"
+	JobStatusCancelling = "cancelling"
+	JobStatusCancelled  = "cancelled"
+	JobStatusCompleted  = "completed"
+	JobStatusPartial    = "partial"
+	JobStatusFailed     = "failed"
+)
+
+const (
+	StepStatusPending = "pending"
+	StepStatusReady   = "ready"
+	StepStatusRunning = "running"
+	StepStatusDone    = "done"
+	StepStatusFailed  = "failed"
+	StepStatusSkipped = "skipped"
+)
+
+const (
+	WorkItemStatusPending   = "pending"
+	WorkItemStatusLeased    = "leased"
+	WorkItemStatusRunning   = "running"
+	WorkItemStatusSucceeded = "succeeded"
+	WorkItemStatusFailed    = "failed"
+	WorkItemStatusExpired   = "expired"
+	WorkItemStatusCancelled = "cancelled"
+)
+
+const (
+	OriginManual   = "manual"
+	OriginSchedule = "schedule"
+)
+
+const (
+	TargetSourceManual       = "manual"
+	TargetSourceAssetLibrary = "asset_library"
+	TargetSourceFOFA         = "fofa"
+	TargetSourceScopeSentry  = "scopesentry"
+	TargetSourceAI           = "ai"
+)
+
+const (
+	NodePlacementLocalOnly  = "local_only"
+	NodePlacementLocalFirst = "local_first"
+	NodePlacementAuto       = "auto"
+	NodePlacementPinned     = "pinned"
+)
+
+const (
+	NodeKindLocal  = "local"
+	NodeKindRemote = "remote"
+)
+
+const (
+	NodeDesiredActive      = "active"
+	NodeDesiredDraining    = "draining"
+	NodeDesiredMaintenance = "maintenance"
+	NodeDesiredDisabled    = "disabled"
+)
+
+const (
+	NodeStatusUnknown  = "unknown"
+	NodeStatusOnline   = "online"
+	NodeStatusDegraded = "degraded"
+	NodeStatusOffline  = "offline"
+)
+
+const (
+	RunStatusRunning   = "running"
+	RunStatusSucceeded = "succeeded"
+	RunStatusFailed    = "failed"
+	RunStatusLost      = "lost"
+	RunStatusCancelled = "cancelled"
+)
+
+const (
+	CandidateStateNew       = "new"
+	CandidateStateTriaged   = "triaged"
+	CandidateStateVerifying = "verifying"
+	CandidateStateConfirmed = "confirmed"
+	CandidateStateRejected  = "rejected"
+)
+
+const (
+	ScheduleRunFired          = "fired"
+	ScheduleRunSkippedOverlap = "skipped_overlap"
+	ScheduleRunSkippedMissed  = "skipped_missed"
+	ScheduleRunBlockedScope   = "blocked_scope"
+	ScheduleRunFailed         = "failed"
+)
+
+// ErrStaleLease means a node returned work after its lease was superseded.
+// Callers must reject the whole batch instead of writing observations.
+var ErrStaleLease = errors.New("stale scan lease")
+
+// ErrWorkItemMismatch means a result batch was addressed to another work item.
+var ErrWorkItemMismatch = errors.New("scan result batch work item mismatch")
+
+// Profile is a versioned, structured scan pipeline definition. Definition is
+// data, never an executable shell string.
+type Profile struct {
+	ID          int64           `json:"id"`
+	Name        string          `json:"name"`
+	Version     int             `json:"version"`
+	Description string          `json:"description"`
+	Definition  json.RawMessage `json:"definition"`
+	Enabled     bool            `json:"enabled"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+}
+
+// Schedule creates jobs on a cron time slot. Scope is a target definition, not
+// a permanent authorization: job creation must re-check operator-approved
+// scope and snapshot the resolved scope on the job.
+type Schedule struct {
+	ID                  int64           `json:"id"`
+	Name                string          `json:"name"`
+	ProfileID           int64           `json:"profile_id"`
+	CompanyID           *int64          `json:"company_id,omitempty"`
+	Scope               json.RawMessage `json:"scope"`
+	NodePlacement       string          `json:"node_placement"`
+	PinnedNodeID        *int64          `json:"pinned_node_id,omitempty"`
+	AllowRemoteOverflow bool            `json:"allow_remote_overflow"`
+	CronExpr            string          `json:"cron_expr"`
+	Timezone            string          `json:"timezone"`
+	Enabled             bool            `json:"enabled"`
+	NextRunAt           *time.Time      `json:"next_run_at,omitempty"`
+	LastRunAt           *time.Time      `json:"last_run_at,omitempty"`
+	GraceSeconds        int             `json:"grace_seconds"`
+	MissedPolicy        string          `json:"missed_policy"`
+	OverlapPolicy       string          `json:"overlap_policy"`
+	MaxRuntimeSeconds   int             `json:"max_runtime_seconds"`
+	CreatedBy           string          `json:"created_by"`
+	UpdatedBy           string          `json:"updated_by"`
+	CreatedAt           time.Time       `json:"created_at"`
+	UpdatedAt           time.Time       `json:"updated_at"`
+	DeletedAt           *time.Time      `json:"deleted_at,omitempty"`
+}
+
+// Job is one scan execution. Origin and TargetSource are independent: a manual
+// job can target an imported asset set, and a scheduled job always has a
+// schedule_id plus scheduled_for.
+type Job struct {
+	ID                  int64           `json:"id"`
+	TaskID              *int64          `json:"task_id,omitempty"`
+	CompanyID           *int64          `json:"company_id,omitempty"`
+	Name                string          `json:"name"`
+	ProfileID           *int64          `json:"profile_id,omitempty"`
+	ProfileName         string          `json:"profile_name,omitempty"`
+	Status              string          `json:"status"`
+	Origin              string          `json:"origin"`
+	TargetSource        string          `json:"target_source"`
+	TargetSourceRef     json.RawMessage `json:"target_source_ref"`
+	ScheduleID          *int64          `json:"schedule_id,omitempty"`
+	ScheduledFor        *time.Time      `json:"scheduled_for,omitempty"`
+	ScopeSnapshot       json.RawMessage `json:"scope_snapshot"`
+	NodePlacement       string          `json:"node_placement"`
+	PinnedNodeID        *int64          `json:"pinned_node_id,omitempty"`
+	AllowRemoteOverflow bool            `json:"allow_remote_overflow"`
+	Options             json.RawMessage `json:"options"`
+	CreatedBy           string          `json:"created_by"`
+	CreatedAt           time.Time       `json:"created_at"`
+	StartedAt           *time.Time      `json:"started_at,omitempty"`
+	FinishedAt          *time.Time      `json:"finished_at,omitempty"`
+	Error               string          `json:"error"`
+}
+
+// JobFilter is the server-side filter for GET /api/scan/jobs.
+type JobFilter struct {
+	Status        string
+	Origin        string
+	TargetSource  string
+	NodePlacement string
+	NodeID        int64
+	ScheduleID    int64
+	CompanyID     int64
+	TaskID        int64
+	Limit         int
+	Offset        int
+}
+
+// JobProgress is the display rollup for a job list. It is computed from the
+// work-item, observation and candidate tables, not from a stored counter.
+type JobProgress struct {
+	WorkItems     int `json:"work_items"`
+	WorkDone      int `json:"work_done"`
+	WorkSucceeded int `json:"work_succeeded"`
+	WorkFailed    int `json:"work_failed"`
+	Observations  int `json:"observations"`
+	Candidates    int `json:"candidates"`
+	Engines       []string `json:"engines"`
+}
+
+// ScheduleRun is the audit record for one schedule time slot.
+type ScheduleRun struct {
+	ID           int64     `json:"id"`
+	ScheduleID   int64     `json:"schedule_id"`
+	ScheduledFor time.Time `json:"scheduled_for"`
+	State        string    `json:"state"`
+	JobID        *int64    `json:"job_id,omitempty"`
+	Reason       string    `json:"reason"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// Step is one stage of a job. DependsOn is the authoritative ordering; Stage is
+// a display and aggregation dimension.
+type Step struct {
+	ID        int64           `json:"id"`
+	JobID     int64           `json:"job_id"`
+	Stage     string          `json:"stage"`
+	Ordinal   int             `json:"ordinal"`
+	State     string          `json:"state"`
+	DependsOn []int64         `json:"depends_on"`
+	Config    json.RawMessage `json:"config"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+// WorkItem is the smallest retryable execution unit. A node claims one with a
+// lease; result uploads carry lease_epoch and node_instance_id so a late result
+// from an old instance is rejected.
+type WorkItem struct {
+	ID              int64           `json:"id"`
+	JobID           int64           `json:"job_id"`
+	StepID          int64           `json:"step_id"`
+	Engine          string          `json:"engine"`
+	InputKey        string          `json:"input_key"`
+	Inputs          json.RawMessage `json:"inputs"`
+	Params          json.RawMessage `json:"params"`
+	State           string          `json:"state"`
+	Priority        int             `json:"priority"`
+	Attempt         int             `json:"attempt"`
+	MaxAttempts     int             `json:"max_attempts"`
+	NotBefore       *time.Time      `json:"not_before,omitempty"`
+	LeaseNodeID     *int64          `json:"lease_node_id,omitempty"`
+	LeaseInstanceID string          `json:"lease_instance_id"`
+	LeaseEpoch      int64           `json:"lease_epoch"`
+	LeaseExpiresAt  *time.Time      `json:"lease_expires_at,omitempty"`
+	HeartbeatAt     *time.Time      `json:"heartbeat_at,omitempty"`
+	ResultSummary   json.RawMessage `json:"result_summary"`
+	Error           string          `json:"error"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+}
+
+// Accepts reports whether a result batch belongs to this work item's current
+// lease. It is the cheap in-process check; the durable write must still lock
+// the work-item row and repeat the comparison in the same transaction.
+func (w WorkItem) Accepts(batch ScanResultBatch) error {
+	if batch.WorkItemID != w.ID {
+		return ErrWorkItemMismatch
+	}
+	if batch.LeaseEpoch != w.LeaseEpoch || batch.NodeInstanceID != w.LeaseInstanceID {
+		return ErrStaleLease
+	}
+	return nil
+}
+
+// Node is a scan execution node. TokenHash is never serialized.
+type Node struct {
+	ID             int64           `json:"id"`
+	Name           string          `json:"name"`
+	Kind           string          `json:"kind"`
+	ManagedBy      string          `json:"managed_by"`
+	Deletable      bool            `json:"deletable"`
+	DesiredState   string          `json:"desired_state"`
+	Status         string          `json:"status"`
+	InstanceID     string          `json:"instance_id"`
+	Priority       int             `json:"priority"`
+	TokenHash      string          `json:"-"`
+	TokenRevokedAt *time.Time      `json:"token_revoked_at,omitempty"`
+	Capabilities   json.RawMessage `json:"capabilities"`
+	MaxConcurrency int             `json:"max_concurrency"`
+	Labels         json.RawMessage `json:"labels"`
+	Version        string          `json:"version"`
+	RegisteredAt   time.Time       `json:"registered_at"`
+	LastHeartbeat  *time.Time      `json:"last_heartbeat,omitempty"`
+	LastError      string          `json:"last_error"`
+	LastErrorAt    *time.Time      `json:"last_error_at,omitempty"`
+	DisabledAt     *time.Time      `json:"disabled_at,omitempty"`
+	DrainedAt      *time.Time      `json:"drained_at,omitempty"`
+	DeletedAt      *time.Time      `json:"deleted_at,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+// NodeEvent is append-only node lifecycle history.
+type NodeEvent struct {
+	ID        int64           `json:"id"`
+	NodeID    int64           `json:"node_id"`
+	Event     string          `json:"event"`
+	Reason    string          `json:"reason"`
+	Payload   json.RawMessage `json:"payload"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+// RegistrationToken is a short-lived, single-use enrollment token. Only its
+// hash is stored and TokenHash is never serialized.
+type RegistrationToken struct {
+	ID        int64           `json:"id"`
+	TokenHash string          `json:"-"`
+	NameHint  string          `json:"name_hint"`
+	Labels    json.RawMessage `json:"labels"`
+	MaxUses   int             `json:"max_uses"`
+	UsedCount int             `json:"used_count"`
+	ExpiresAt time.Time       `json:"expires_at"`
+	RevokedAt *time.Time      `json:"revoked_at,omitempty"`
+	CreatedBy *int64          `json:"created_by,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+// EnginePack pins an engine image by digest and its typed I/O contract.
+type EnginePack struct {
+	ID           int64           `json:"id"`
+	Engine       string          `json:"engine"`
+	Version      string          `json:"version"`
+	Image        string          `json:"image"`
+	ImageDigest  string          `json:"image_digest"`
+	InputSchema  json.RawMessage `json:"input_schema"`
+	OutputSchema json.RawMessage `json:"output_schema"`
+	Enabled      bool            `json:"enabled"`
+	CreatedAt    time.Time       `json:"created_at"`
+}
+
+// Run snapshots the node instance, lease epoch and egress of one engine run.
+type Run struct {
+	ID             int64           `json:"id"`
+	WorkItemID     int64           `json:"work_item_id"`
+	NodeID         *int64          `json:"node_id,omitempty"`
+	NodeInstanceID string          `json:"node_instance_id"`
+	LeaseEpoch     int64           `json:"lease_epoch"`
+	EgressLabel    string          `json:"egress_label"`
+	Engine         string          `json:"engine"`
+	EngineVersion  string          `json:"engine_version"`
+	ImageDigest    string          `json:"image_digest"`
+	Status         string          `json:"status"`
+	ExitCode       *int            `json:"exit_code,omitempty"`
+	StartedAt      time.Time       `json:"started_at"`
+	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
+	LostAt         *time.Time      `json:"lost_at,omitempty"`
+	Stats          json.RawMessage `json:"stats"`
+	ArtifactURI    string          `json:"artifact_uri"`
+	Error          string          `json:"error"`
+}
+
+// ScanObservation is one normalized observation. It is history; assets remain
+// the current-state table.
+type ScanObservation struct {
+	Kind       string          `json:"kind"`
+	AssetKey   string          `json:"asset_key"`
+	ObservedAt time.Time       `json:"observed_at"`
+	Data       json.RawMessage `json:"data"`
+	RecordHash string          `json:"record_hash"`
+}
+
+// Observation is a shorter alias for ScanObservation.
+type Observation = ScanObservation
+
+// ScanResultBatch is the typed result upload for one work item. The lease
+// fields fence out late results from a superseded node instance.
+type ScanResultBatch struct {
+	WorkItemID     int64             `json:"work_item_id"`
+	LeaseEpoch     int64             `json:"lease_epoch"`
+	NodeInstanceID string            `json:"node_instance_id"`
+	Engine         string            `json:"engine"`
+	EngineVersion  string            `json:"engine_version,omitempty"`
+	Status         string            `json:"status"`
+	ExitCode       *int              `json:"exit_code,omitempty"`
+	Error          string            `json:"error,omitempty"`
+	Observations   []ScanObservation `json:"observations"`
+}
+
+// ResultBatch is a shorter alias for ScanResultBatch.
+type ResultBatch = ScanResultBatch
+
+// Validate checks the parts a result upload can verify without the database.
+// The server must still verify the lease against the locked work-item row.
+func (b ScanResultBatch) Validate() error {
+	if b.WorkItemID <= 0 {
+		return errors.New("work_item_id must be positive")
+	}
+	if b.LeaseEpoch <= 0 {
+		return errors.New("lease_epoch must be positive")
+	}
+	if strings.TrimSpace(b.NodeInstanceID) == "" {
+		return errors.New("node_instance_id is required")
+	}
+	if strings.TrimSpace(b.Engine) == "" {
+		return errors.New("engine is required")
+	}
+	if b.Status != "" && !ValidRunStatus(b.Status) {
+		return fmt.Errorf("invalid result status %q", b.Status)
+	}
+	for i, observation := range b.Observations {
+		if strings.TrimSpace(observation.Kind) == "" {
+			return fmt.Errorf("observations[%d].kind is required", i)
+		}
+		if strings.TrimSpace(observation.AssetKey) == "" {
+			return fmt.Errorf("observations[%d].asset_key is required", i)
+		}
+		if observation.ObservedAt.IsZero() {
+			return fmt.Errorf("observations[%d].observed_at is required", i)
+		}
+		if strings.TrimSpace(observation.RecordHash) == "" {
+			return fmt.Errorf("observations[%d].record_hash is required", i)
+		}
+		if len(observation.Data) > 0 && !json.Valid(observation.Data) {
+			return fmt.Errorf("observations[%d].data is not valid JSON", i)
+		}
+	}
+	return nil
+}
+
+// Candidate is a scanner hint awaiting triage. It becomes a finding only after
+// the evidence workflow confirms it.
+type Candidate struct {
+	ID            int64           `json:"id"`
+	JobID         int64           `json:"job_id"`
+	RunID         int64           `json:"run_id"`
+	ObservationID *int64          `json:"observation_id,omitempty"`
+	FindingID     *int64          `json:"finding_id,omitempty"`
+	Engine        string          `json:"engine"`
+	Severity      string          `json:"severity"`
+	Title         string          `json:"title"`
+	AssetKey      string          `json:"asset_key"`
+	State         string          `json:"state"`
+	Data          json.RawMessage `json:"data"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+}
+
+func ValidJobStatus(v string) bool {
+	switch v {
+	case JobStatusDraft, JobStatusQueued, JobStatusRunning, JobStatusPaused,
+		JobStatusCancelling, JobStatusCancelled, JobStatusCompleted,
+		JobStatusPartial, JobStatusFailed:
+		return true
+	}
+	return false
+}
+
+func ValidStepStatus(v string) bool {
+	switch v {
+	case StepStatusPending, StepStatusReady, StepStatusRunning,
+		StepStatusDone, StepStatusFailed, StepStatusSkipped:
+		return true
+	}
+	return false
+}
+
+func ValidWorkItemStatus(v string) bool {
+	switch v {
+	case WorkItemStatusPending, WorkItemStatusLeased, WorkItemStatusRunning,
+		WorkItemStatusSucceeded, WorkItemStatusFailed, WorkItemStatusExpired,
+		WorkItemStatusCancelled:
+		return true
+	}
+	return false
+}
+
+func ValidOrigin(v string) bool {
+	return v == OriginManual || v == OriginSchedule
+}
+
+func ValidTargetSource(v string) bool {
+	switch v {
+	case TargetSourceManual, TargetSourceAssetLibrary, TargetSourceFOFA,
+		TargetSourceScopeSentry, TargetSourceAI:
+		return true
+	}
+	return false
+}
+
+func ValidNodePlacement(v string) bool {
+	switch v {
+	case NodePlacementLocalOnly, NodePlacementLocalFirst,
+		NodePlacementAuto, NodePlacementPinned:
+		return true
+	}
+	return false
+}
+
+func ValidNodeKind(v string) bool {
+	return v == NodeKindLocal || v == NodeKindRemote
+}
+
+func ValidNodeDesiredState(v string) bool {
+	switch v {
+	case NodeDesiredActive, NodeDesiredDraining,
+		NodeDesiredMaintenance, NodeDesiredDisabled:
+		return true
+	}
+	return false
+}
+
+func ValidNodeStatus(v string) bool {
+	switch v {
+	case NodeStatusUnknown, NodeStatusOnline, NodeStatusDegraded, NodeStatusOffline:
+		return true
+	}
+	return false
+}
+
+func ValidRunStatus(v string) bool {
+	switch v {
+	case RunStatusRunning, RunStatusSucceeded, RunStatusFailed,
+		RunStatusLost, RunStatusCancelled:
+		return true
+	}
+	return false
+}
+
+func ValidCandidateState(v string) bool {
+	switch v {
+	case CandidateStateNew, CandidateStateTriaged, CandidateStateVerifying,
+		CandidateStateConfirmed, CandidateStateRejected:
+		return true
+	}
+	return false
+}
+
+func ValidScheduleRunState(v string) bool {
+	switch v {
+	case ScheduleRunFired, ScheduleRunSkippedOverlap,
+		ScheduleRunSkippedMissed, ScheduleRunBlockedScope, ScheduleRunFailed:
+		return true
+	}
+	return false
+}
+
+// Scope is the typed target definition accepted by jobs and schedules. It is a
+// target definition, never a permanent authorization: callers must still check
+// it against operator-approved task or company scope and snapshot the resolved
+// result on the job.
+type Scope struct {
+	RootDomains []string `json:"root_domains,omitempty"`
+	Subdomains  []string `json:"subdomains,omitempty"`
+	IPs         []string `json:"ips,omitempty"`
+	CIDRs       []string `json:"cidrs,omitempty"`
+	URLs        []string `json:"urls,omitempty"`
+}
+
+// Empty reports whether the scope has no target.
+func (s Scope) Empty() bool {
+	return len(s.RootDomains) == 0 && len(s.Subdomains) == 0 &&
+		len(s.IPs) == 0 && len(s.CIDRs) == 0 && len(s.URLs) == 0
+}
+
+// ParseScope decodes and validates a JSON scope object.
+func ParseScope(raw json.RawMessage) (Scope, error) {
+	var s Scope
+	if len(raw) == 0 {
+		return s, errors.New("scope is required")
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return s, fmt.Errorf("scope: %w", err)
+	}
+	if err := s.Normalize(); err != nil {
+		return s, err
+	}
+	return s, nil
+}
+
+// Normalize trims, lowercases domain targets and rejects malformed values.
+func (s *Scope) Normalize() error {
+	if s.Empty() {
+		return errors.New("scope must contain at least one target")
+	}
+	var err error
+	if s.RootDomains, err = normalizeDomains(s.RootDomains); err != nil {
+		return fmt.Errorf("root_domains: %w", err)
+	}
+	if s.Subdomains, err = normalizeDomains(s.Subdomains); err != nil {
+		return fmt.Errorf("subdomains: %w", err)
+	}
+	var ips []string
+	for _, v := range s.IPs {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if netParseIP(v) == nil {
+			return fmt.Errorf("invalid ip %q", v)
+		}
+		ips = append(ips, v)
+	}
+	s.IPs = dedupe(ips)
+	var cidrs []string
+	for _, v := range s.CIDRs {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if !validCIDR(v) {
+			return fmt.Errorf("invalid cidr %q", v)
+		}
+		cidrs = append(cidrs, v)
+	}
+	s.CIDRs = dedupe(cidrs)
+	var urls []string
+	for _, v := range s.URLs {
+		u, host := ingest.URL(v)
+		if u == "" || host == "" {
+			return fmt.Errorf("invalid url %q", v)
+		}
+		urls = append(urls, u)
+	}
+	s.URLs = dedupe(urls)
+	if s.Empty() {
+		return errors.New("scope must contain at least one valid target")
+	}
+	return nil
+}
+
+func normalizeDomains(in []string) ([]string, error) {
+	var out []string
+	for _, v := range in {
+		v = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(v)), ".")
+		if v == "" {
+			continue
+		}
+		if !validHostname(v) {
+			return nil, fmt.Errorf("invalid domain %q", v)
+		}
+		out = append(out, v)
+	}
+	return dedupe(out), nil
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// StageDefinition is one structured pipeline stage. It never contains a shell
+// command: the node maps (engine, inputs, params) to a typed adapter.
+type StageDefinition struct {
+	ID        string         `json:"id"`
+	Stage     string         `json:"stage"`
+	Engine    string         `json:"engine"`
+	DependsOn []string       `json:"depends_on,omitempty"`
+	Input     string         `json:"input"`
+	BatchSize int            `json:"batch_size,omitempty"`
+	Params    map[string]any `json:"params,omitempty"`
+}
+
+// ProfileDefinition is the JSONB definition stored on scan_profiles.
+type ProfileDefinition struct {
+	Version int               `json:"version"`
+	Stages  []StageDefinition `json:"stages"`
+}
+
+// ParseProfileDefinition decodes and validates a profile definition.
+func ParseProfileDefinition(raw json.RawMessage) (ProfileDefinition, error) {
+	var def ProfileDefinition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		return def, fmt.Errorf("profile definition: %w", err)
+	}
+	if err := def.Validate(); err != nil {
+		return def, err
+	}
+	return def, nil
+}
+
+// Validate enforces unique ids, known dependencies, allowed input kinds and
+// acyclic ordering.
+func (d ProfileDefinition) Validate() error {
+	if len(d.Stages) == 0 {
+		return errors.New("profile must define at least one stage")
+	}
+	byID := map[string]StageDefinition{}
+	for i, st := range d.Stages {
+		if strings.TrimSpace(st.ID) == "" {
+			return fmt.Errorf("stages[%d].id is required", i)
+		}
+		if _, ok := byID[st.ID]; ok {
+			return fmt.Errorf("duplicate stage id %q", st.ID)
+		}
+		if strings.TrimSpace(st.Engine) == "" {
+			return fmt.Errorf("stage %q: engine is required", st.ID)
+		}
+		if !ValidStageInput(st.Input) {
+			return fmt.Errorf("stage %q: invalid input %q", st.ID, st.Input)
+		}
+		if st.BatchSize < 0 || st.BatchSize > 10000 {
+			return fmt.Errorf("stage %q: batch_size out of range", st.ID)
+		}
+		byID[st.ID] = st
+	}
+	for _, st := range d.Stages {
+		for _, dep := range st.DependsOn {
+			if _, ok := byID[dep]; !ok {
+				return fmt.Errorf("stage %q depends on unknown stage %q", st.ID, dep)
+			}
+			if dep == st.ID {
+				return fmt.Errorf("stage %q depends on itself", st.ID)
+			}
+		}
+	}
+	// Topological check via DFS colours.
+	const (
+		white = 0
+		grey  = 1
+		black = 2
+	)
+	colour := map[string]int{}
+	var visit func(id string) error
+	visit = func(id string) error {
+		switch colour[id] {
+		case grey:
+			return fmt.Errorf("profile has a dependency cycle at %q", id)
+		case black:
+			return nil
+		}
+		colour[id] = grey
+		for _, dep := range byID[id].DependsOn {
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		colour[id] = black
+		return nil
+	}
+	for id := range byID {
+		if err := visit(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidStageInput reports whether an input kind is supported by the planner.
+func ValidStageInput(v string) bool {
+	switch v {
+	case "root_domain", "subdomain", "host", "ip", "cidr", "url", "http_url", "service":
+		return true
+	}
+	return false
+}
+
+func netParseIP(v string) net.IP { return net.ParseIP(v) }
+
+func validCIDR(v string) bool {
+	_, _, err := net.ParseCIDR(v)
+	return err == nil
+}
+
+func validHostname(v string) bool {
+	if len(v) == 0 || len(v) > 253 || net.ParseIP(v) != nil {
+		return false
+	}
+	for _, label := range strings.Split(v, ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		for i, r := range label {
+			switch {
+			case r >= 'a' && r <= 'z':
+			case r >= '0' && r <= '9':
+			case r == '-' && i > 0 && i < len(label)-1:
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ObservationPayload is the typed body of one scan_observations.data object.
+// Asset is normalized through the same insert_assets rules as the legacy
+// importer; enrichment fields only attach to the resulting asset.
+type ObservationPayload struct {
+	Asset            *ingest.Asset     `json:"asset,omitempty"`
+	Candidate        *CandidatePayload `json:"candidate,omitempty"`
+	WebServer        string            `json:"web_server,omitempty"`
+	CDNName          string            `json:"cdn_name,omitempty"`
+	JARM             string            `json:"jarm,omitempty"`
+	Tags             []string          `json:"tags,omitempty"`
+	TLS              json.RawMessage   `json:"tls,omitempty"`
+	ResponseBodyHash string            `json:"response_body_hash,omitempty"`
+	FirstSeen        *time.Time        `json:"first_seen,omitempty"`
+	Artifacts        []ArtifactRef     `json:"artifacts,omitempty"`
+}
+
+// CandidatePayload is a scanner hint. It must not be written as a finding.
+type CandidatePayload struct {
+	TemplateID string          `json:"template_id,omitempty"`
+	Severity   string          `json:"severity,omitempty"`
+	Title      string          `json:"title,omitempty"`
+	Data       json.RawMessage `json:"data,omitempty"`
+}
+
+// ArtifactRef points at a stored artifact; the database stores metadata only.
+type ArtifactRef struct {
+	Kind        string `json:"kind"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type,omitempty"`
+	SizeBytes   int64  `json:"size_bytes,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+	StoragePath string `json:"storage_path,omitempty"`
+}
+
+// Artifact is a stored artifact row.
+type Artifact struct {
+	ID          int64     `json:"id"`
+	JobID       int64     `json:"job_id"`
+	RunID       int64     `json:"run_id"`
+	WorkItemID  int64     `json:"work_item_id"`
+	Kind        string    `json:"kind"`
+	Filename    string    `json:"filename"`
+	ContentType string    `json:"content_type"`
+	SizeBytes   int64     `json:"size_bytes"`
+	SHA256      string    `json:"sha256"`
+	StoragePath string    `json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// NodeRegisterRequest enrolls a remote node with a one-time registration token.
+type NodeRegisterRequest struct {
+	Name         string          `json:"name"`
+	InstanceID   string          `json:"instance_id"`
+	Version      string          `json:"version"`
+	Capabilities json.RawMessage `json:"capabilities"`
+}
+
+// NodeHeartbeatRequest reports liveness and capabilities.
+type NodeHeartbeatRequest struct {
+	InstanceID   string          `json:"instance_id"`
+	Status       string          `json:"status"`
+	Version      string          `json:"version"`
+	Capabilities json.RawMessage `json:"capabilities"`
+	LastError    string          `json:"last_error,omitempty"`
+}
+
+// WorkClaim is one leased work item plus the engine metadata the node needs.
+type WorkClaim struct {
+	WorkItem      WorkItem    `json:"work_item"`
+	Job           Job         `json:"job"`
+	Step          Step        `json:"step"`
+	EnginePack    *EnginePack `json:"engine_pack,omitempty"`
+	EgressLabel   string      `json:"egress_label"`
+	EgressExpires time.Time   `json:"egress_expires_at"`
+}

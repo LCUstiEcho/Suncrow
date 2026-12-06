@@ -1,0 +1,97 @@
+package db
+
+// AssetFacetValue is one selectable value inside a facet group.
+type AssetFacetValue struct {
+	Value string `json:"value"`
+	Count int    `json:"count"`
+}
+
+// AssetFacetGroup is a named dimension (technology, port, ...) and its most
+// common values. The caller decides how a selected value becomes a query.
+type AssetFacetGroup struct {
+	Key    string            `json:"key"`
+	Values []AssetFacetValue `json:"values"`
+}
+
+// AssetFacets is the quick-filter payload for one asset tab / company scope.
+type AssetFacets struct {
+	Groups []AssetFacetGroup `json:"groups"`
+}
+
+// assetFacetSQL collects every dimension in one pass over the filtered asset
+// set, then keeps the top N values per dimension. Values containing a double
+// quote are dropped because the DSL tokenizer has no escape sequence for it.
+const assetFacetSQL = `
+WITH base AS (
+    SELECT technologies, port, status_code, service_name, service_type, record_type, method, category, icp, app_icp, c_segment, primary_source_kind
+    FROM assets
+    WHERE COALESCE(quality, 'ok') = 'ok'
+      AND ($1 = '' OR type = $1)
+      AND ($2 = 0 OR company_id = $2)
+), dims AS (
+    SELECT 'technology' AS dim, v AS facet_value
+    FROM base, unnest(technologies) AS t(v)
+    UNION ALL SELECT 'c_segment', c_segment::text FROM base WHERE c_segment IS NOT NULL
+    UNION ALL SELECT 'port', port::text FROM base WHERE port IS NOT NULL
+    UNION ALL SELECT 'status_code', status_code::text FROM base WHERE status_code IS NOT NULL
+    UNION ALL SELECT 'service_name', service_name FROM base WHERE service_name IS NOT NULL
+    UNION ALL SELECT 'service_type', service_type FROM base WHERE service_type IS NOT NULL
+    UNION ALL SELECT 'record_type', record_type FROM base WHERE record_type IS NOT NULL
+    UNION ALL SELECT 'method', method FROM base WHERE method IS NOT NULL
+    UNION ALL SELECT 'category', category FROM base WHERE category IS NOT NULL
+    UNION ALL SELECT 'icp', icp FROM base WHERE icp IS NOT NULL
+    UNION ALL SELECT 'app_icp', app_icp FROM base WHERE app_icp IS NOT NULL
+    UNION ALL SELECT 'source_kind', primary_source_kind FROM base WHERE primary_source_kind IS NOT NULL
+), grouped AS (
+    SELECT dim, facet_value, count(*) AS n
+    FROM dims
+    WHERE facet_value <> ''
+      AND length(facet_value) <= 120
+      AND position('"' IN facet_value) = 0
+    GROUP BY dim, facet_value
+), counted AS (
+    SELECT dim, facet_value, n,
+           row_number() OVER (PARTITION BY dim ORDER BY n DESC, facet_value ASC) AS rn
+    FROM grouped
+)
+SELECT dim, facet_value, n
+FROM counted
+WHERE rn <= $3
+ORDER BY dim, rn`
+
+// FacetCounts returns the quick-filter dimensions for one asset type and
+// optional company. typ == "" covers every type; companyID == 0 covers every
+// company. limit caps the number of values per dimension (1..50).
+func (s *AssetStore) FacetCounts(typ string, companyID int64, limit int) (*AssetFacets, error) {
+	if limit <= 0 {
+		limit = 12
+	} else if limit > 50 {
+		limit = 50
+	}
+	rows, err := s.db.Query(assetFacetSQL, typ, companyID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := &AssetFacets{Groups: []AssetFacetGroup{}}
+	index := map[string]int{}
+	for rows.Next() {
+		var dim, value string
+		var count int
+		if err := rows.Scan(&dim, &value, &count); err != nil {
+			return nil, err
+		}
+		at, ok := index[dim]
+		if !ok {
+			at = len(out.Groups)
+			index[dim] = at
+			out.Groups = append(out.Groups, AssetFacetGroup{Key: dim, Values: []AssetFacetValue{}})
+		}
+		out.Groups[at].Values = append(out.Groups[at].Values, AssetFacetValue{Value: value, Count: count})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

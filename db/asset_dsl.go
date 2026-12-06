@@ -43,6 +43,8 @@ var knownStringFields = map[string]string{
 	"method":       "method",
 	"service_type": "service_type",
 	"record_type":  "record_type",
+	"c_segment":    "c_segment",
+	"source_kind":  "primary_source_kind",
 }
 
 // knownArrayFields maps DSL field name → SQL column name (array).
@@ -400,6 +402,20 @@ func (b *whereBuilder) buildLeaf(e Expr) (string, error) {
 
 	// string fields
 	if col, ok := knownStringFields[f]; ok {
+		// c_segment is CIDR; compare through text so a value such as
+		// "203.0.113.0/24" does not require an implicit text -> cidr cast.
+		if f == "c_segment" {
+			switch e.Op {
+			case "=":
+				return "c_segment::text ILIKE " + b.next("%"+e.Value+"%"), nil
+			case "==":
+				return "c_segment::text = " + b.next(e.Value), nil
+			case "!=":
+				return "(c_segment IS NULL OR c_segment::text NOT ILIKE " + b.next("%"+e.Value+"%") + ")", nil
+			default:
+				return "", fmt.Errorf("field %s does not support operator %s", f, e.Op)
+			}
+		}
 		switch e.Op {
 		case "=":
 			return col + " ILIKE " + b.next("%"+e.Value+"%"), nil
@@ -546,6 +562,7 @@ func (s *AssetStore) CountDSLForCompany(dsl, typ string, taskID, companyID int64
 		args = append(args, companyID)
 		where += fmt.Sprintf(" AND company_id = $%d", len(args))
 	}
+	where += " AND COALESCE(quality,'ok') = 'ok'"
 	var n int
 	err = s.db.QueryRow("SELECT count(*) FROM assets WHERE "+where, args...).Scan(&n)
 	return n, err
@@ -588,6 +605,7 @@ func (s *AssetStore) QueryDSLForCompany(dsl, typ string, taskID, companyID int64
 		args = append(args, companyID)
 		where += fmt.Sprintf(" AND company_id = $%d", len(args))
 	}
+	where += " AND COALESCE(quality,'ok') = 'ok'"
 	args = append(args, limit, offset)
 	q := assetSelectCols + " WHERE " + where +
 		fmt.Sprintf(" ORDER BY last_seen DESC, id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
@@ -640,7 +658,7 @@ func (s *AssetStore) QueryDSLInScope(dsl, typ string, taskID int64, limit, offse
 		args = append(args, typ)
 		where += fmt.Sprintf(" AND type = $%d", len(args))
 	}
-	where += " AND id IN (SELECT id FROM target)"
+	where += " AND COALESCE(quality,'ok') = 'ok' AND id IN (SELECT id FROM target)"
 	args = append(args, limit, offset)
 	q := `WITH ` + scopeTargetCTE + ` ` + assetSelectCols + " WHERE " + where +
 		fmt.Sprintf(" ORDER BY last_seen DESC, id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
@@ -679,6 +697,7 @@ func (s *AssetStore) GetByIDsInScope(taskID int64, ids []int64) ([]*Asset, error
 	}
 	q := `WITH ` + scopeTargetCTE + ` ` + assetSelectCols +
 		" WHERE id IN (" + strings.Join(placeholders, ",") + ")" +
+		" AND COALESCE(quality,'ok') = 'ok'" +
 		" AND id IN (SELECT id FROM target) ORDER BY last_seen DESC, id DESC"
 	rows, err := s.db.Query(q, args...)
 	if err != nil {

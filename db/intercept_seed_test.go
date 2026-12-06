@@ -115,6 +115,138 @@ func TestDestructiveSystemCommandsSeparateFlags(t *testing.T) {
 	}
 }
 
+// The v5 defaults are approval gates, not denies: an authorized test may need to
+// change an account or service, but the operator must see the exact call first.
+// They match a command only at the start of a shell field or after a separator,
+// including the literal \n JSON escape, so mentioning one of these words in a
+// file path or an argument does not trigger.
+func TestHighRiskOperationPatterns(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		hit     []string
+		miss    []string
+	}{
+		{
+			name:    "account",
+			pattern: accountMutationPattern,
+			hit: []string{
+				`{"command":"useradd -m alice"}`,
+				`{"command":"sudo /usr/sbin/visudo"}`,
+				`{"command":"true\npasswd root"}`,
+				`{"command":"true && usermod -aG sudo alice"}`,
+			},
+			miss: []string{
+				`{"command":"cat /etc/passwd"}`,
+				`{"command":"grep useradd /var/log/syslog"}`,
+				`{"command":"echo passwd"}`,
+			},
+		},
+		{
+			name:    "service",
+			pattern: serviceControlPattern,
+			hit: []string{
+				`{"command":"systemctl stop nginx"}`,
+				`{"command":"true\nkill -9 4242"}`,
+				`{"command":"crontab -e"}`,
+				`{"command":"pkill -f agent"}`,
+			},
+			miss: []string{
+				`{"command":"systemctl status nginx"}`,
+				`{"command":"kill 4242"}`,
+				`{"command":"crontab -l"}`,
+			},
+		},
+		{
+			name:    "disk",
+			pattern: diskControlPattern,
+			hit: []string{
+				`{"command":"wipefs -a /dev/sdb"}`,
+				`{"command":"true && umount /mnt/data"}`,
+				`{"command":"truncate -s 0 out.bin"}`,
+			},
+			miss: []string{
+				`{"command":"lsblk"}`,
+				`{"command":"df -h"}`,
+			},
+		},
+		{
+			name:    "cloud",
+			pattern: cloudControlPattern,
+			hit: []string{
+				`{"command":"kubectl delete pod web-0"}`,
+				`{"command":"terraform destroy -auto-approve"}`,
+				`{"command":"docker system prune -f"}`,
+				`{"command":"aws ec2 delete-volume --volume-id vol-1"}`,
+				`{"command":"gcloud compute instances delete web-1"}`,
+				`{"command":"true\ndocker compose down -v"}`,
+			},
+			miss: []string{
+				`{"command":"kubectl get pods"}`,
+				`{"command":"terraform plan"}`,
+				`{"command":"docker compose down"}`,
+				`{"command":"aws s3 ls"}`,
+			},
+		},
+	}
+	for _, tc := range tests {
+		re := regexp.MustCompile(tc.pattern)
+		for _, s := range tc.hit {
+			if !re.MatchString(s) {
+				t.Errorf("%s: should have hit but was allowed: %s", tc.name, s)
+			}
+		}
+		for _, s := range tc.miss {
+			if re.MatchString(s) {
+				t.Errorf("%s: false interception: %s", tc.name, s)
+			}
+		}
+	}
+}
+
+// V5 is seeded as an ask below the existing destructive denies and above
+// ordinary operator rules, with a bounded approval that fails closed.
+func TestSeedDefaultInterceptRulesV5(t *testing.T) {
+	d := openTargetDB(t)
+	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v5'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV5(); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{
+		"[built-in] High-risk: account or identity mutation",
+		"[built-in] High-risk: service or process lifecycle",
+		"[built-in] High-risk: disk or filesystem control",
+		"[built-in] High-risk: cloud or orchestrator destructive action",
+	}
+	for _, name := range names {
+		var action, timeoutAction string
+		var priority, timeoutSeconds int
+		var timeoutEnabled bool
+		if err := d.QueryRow(`
+SELECT action, priority, timeout_enabled, timeout_seconds, timeout_action
+FROM intercept_rules WHERE name=$1`, name).Scan(&action, &priority, &timeoutEnabled, &timeoutSeconds, &timeoutAction); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if action != "ask" || priority != 75 || !timeoutEnabled || timeoutSeconds != 600 || timeoutAction != "deny" {
+			t.Errorf("%s: action=%q priority=%d timeout=%v/%ds/%q, want ask/75/true/600s/deny",
+				name, action, priority, timeoutEnabled, timeoutSeconds, timeoutAction)
+		}
+	}
+	// Re-running the seed must not duplicate the rows.
+	if err := d.seedDefaultInterceptRulesV5(); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name = ANY($1)`, names).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != len(names) {
+		t.Errorf("seed produced %d rows, want %d", count, len(names))
+	}
+}
+
 // The v4 seed rewrites the rows an install that already ran v1/v2 has, and
 // leaves a rule the operator edited alone.
 func TestSeedDefaultInterceptRulesV4RewritesOldPattern(t *testing.T) {

@@ -232,6 +232,15 @@ export interface TaskAssetView {
 
 // ---- New unified asset model (new backend) ----
 export type NewAssetType = "root_domain" | "ip" | "subdomain" | "app" | "service" | "endpoint";
+export type AssetSourceKind =
+  | "manual"
+  | "scan"
+  | "agent"
+  | "fofa"
+  | "scopesentry"
+  | "import"
+  | "system"
+  | "legacy";
 
 export interface Asset {
   id: number;
@@ -266,9 +275,46 @@ export interface Asset {
   params?: Record<string, unknown>[];
   extra?: Record<string, unknown>;
   last_seen: string;
+  source_kind: AssetSourceKind;
+  source_ref?: string;
+  source_count: number;
   task_source?: string;
   task_source_summary?: string;
   task_source_node_id?: number;
+  quality?: "ok" | "suspicious";
+  quality_reason?: string;
+}
+
+export interface AssetProvenance {
+  id: number;
+  asset_id: number;
+  source_kind: AssetSourceKind;
+  source_ref?: string;
+  engine?: string;
+  external_id?: string;
+  source_observed_at?: string;
+  retrieved_at: string;
+  confidence: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AssetQualityReport {
+  suspicious: number;
+  reasons: Record<string, number>;
+}
+
+export interface AssetFacetValue {
+  value: string;
+  count: number;
+}
+
+export interface AssetFacetGroup {
+  key: string;
+  values: AssetFacetValue[];
+}
+
+export interface AssetFacets {
+  groups: AssetFacetGroup[];
 }
 
 export interface IntentAsset {
@@ -2083,4 +2129,235 @@ export interface SharedBrowserInput {
 export interface InterceptPendingSummary {
   total: number;
   agents: { agent_name: string; count: number }[];
+}
+
+// ---- Native scan plane (server/scan*.go, db/scan_*.go) ----
+export type ScanJobStatus =
+  | "draft"
+  | "queued"
+  | "running"
+  | "paused"
+  | "cancelling"
+  | "cancelled"
+  | "completed"
+  | "partial"
+  | "failed";
+
+export type ScanWorkItemStatus =
+  | "pending"
+  | "leased"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "expired"
+  | "cancelled";
+
+export type ScanNodePlacement = "local_only" | "local_first" | "auto" | "pinned";
+export type ScanTargetSource = "manual" | "asset_library" | "fofa" | "scopesentry" | "ai";
+export type ScanNodeKind = "local" | "remote";
+export type ScanNodeDesiredState = "active" | "draining" | "maintenance" | "disabled";
+export type ScanNodeStatus = "unknown" | "online" | "degraded" | "offline";
+
+export interface ScanJob {
+  id: number;
+  task_id?: number;
+  company_id?: number;
+  name: string;
+  profile_id?: number;
+  profile_name?: string;
+  status: ScanJobStatus;
+  origin: "manual" | "schedule";
+  target_source: ScanTargetSource;
+  target_source_ref?: Record<string, unknown>;
+  schedule_id?: number;
+  scheduled_for?: string;
+  scope_snapshot?: Record<string, unknown>;
+  node_placement: ScanNodePlacement;
+  pinned_node_id?: number;
+  allow_remote_overflow: boolean;
+  options?: Record<string, unknown>;
+  created_by: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+  error: string;
+}
+
+export interface ScanStep {
+  id: number;
+  job_id: number;
+  stage: string;
+  ordinal: number;
+  state: "pending" | "ready" | "running" | "done" | "failed" | "skipped";
+  depends_on: number[];
+  config?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ScanWorkItem {
+  id: number;
+  job_id: number;
+  step_id: number;
+  engine: string;
+  input_key: string;
+  inputs?: Record<string, unknown>;
+  params?: Record<string, unknown>;
+  state: ScanWorkItemStatus;
+  priority: number;
+  attempt: number;
+  max_attempts: number;
+  not_before?: string;
+  lease_node_id?: number;
+  lease_instance_id: string;
+  lease_epoch: number;
+  lease_expires_at?: string;
+  heartbeat_at?: string;
+  result_summary?: Record<string, unknown>;
+  error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScanObservation {
+  id: number;
+  run_id: number;
+  kind: string;
+  asset_key: string;
+  observed_at: string;
+  data?: Record<string, unknown>;
+  record_hash: string;
+}
+
+export interface ScanCandidate {
+  id: number;
+  job_id: number;
+  run_id: number;
+  observation_id?: number;
+  finding_id?: number;
+  engine: string;
+  severity: string;
+  title: string;
+  asset_key: string;
+  state: string;
+  data?: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScanArtifact {
+  id: number;
+  job_id: number;
+  run_id?: number;
+  work_item_id?: number;
+  node_id?: number;
+  kind: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  storage_path?: string;
+  created_at: string;
+}
+
+export interface ScanProfile {
+  id: number;
+  name: string;
+  version: number;
+  description: string;
+  definition: Record<string, unknown>;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScanEnginePack {
+  id: number;
+  engine: string;
+  version: string;
+  image: string;
+  image_digest: string;
+  input_schema?: Record<string, unknown>;
+  output_schema?: Record<string, unknown>;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface ScanSchedule {
+  id: number;
+  name: string;
+  profile_id: number;
+  company_id?: number;
+  scope: Record<string, unknown>;
+  node_placement: ScanNodePlacement;
+  pinned_node_id?: number;
+  allow_remote_overflow: boolean;
+  cron_expr: string;
+  timezone: string;
+  enabled: boolean;
+  next_run_at?: string;
+  last_run_at?: string;
+  grace_seconds: number;
+  missed_policy: "skip" | "catch_up_once";
+  overlap_policy: "skip" | "queue_one";
+  max_runtime_seconds: number;
+  created_by: string;
+  updated_by: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string;
+}
+
+export interface ScanScheduleRun {
+  id: number;
+  schedule_id: number;
+  scheduled_for: string;
+  state: "fired" | "skipped_overlap" | "skipped_missed" | "blocked_scope" | "failed";
+  job_id?: number;
+  reason: string;
+  created_at: string;
+}
+
+export interface ScanNode {
+  id: number;
+  name: string;
+  kind: ScanNodeKind;
+  managed_by: string;
+  deletable: boolean;
+  desired_state: ScanNodeDesiredState;
+  status: ScanNodeStatus;
+  instance_id: string;
+  priority: number;
+  capabilities?: Record<string, unknown>;
+  max_concurrency: number;
+  labels?: Record<string, unknown>;
+  version: string;
+  registered_at: string;
+  last_heartbeat?: string;
+  last_error: string;
+  last_error_at?: string;
+  disabled_at?: string;
+  drained_at?: string;
+  deleted_at?: string;
+  created_at: string;
+}
+
+export interface ScanNodeEvent {
+  id: number;
+  node_id: number;
+  event: string;
+  reason: string;
+  payload?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ScanRegistrationToken {
+  id: number;
+  name_hint: string;
+  labels?: Record<string, unknown>;
+  max_uses: number;
+  used_count: number;
+  expires_at: string;
+  revoked_at?: string;
+  created_by?: number;
+  created_at: string;
 }

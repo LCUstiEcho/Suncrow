@@ -1,0 +1,214 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/scan"
+)
+
+type scanAPIHarness struct {
+	t     *testing.T
+	s     *Server
+	h     http.Handler
+	token string
+}
+
+func newScanAPIHarness(t *testing.T) *scanAPIHarness {
+	t.Helper()
+	t.Setenv("SUNCROW_SCAN_ALLOW_UNPINNED", "1")
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		db.SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	td := t.TempDir()
+	s := New(ctx, m, td, td, td)
+	t.Cleanup(func() { stopTestServer(t, s, cancel) })
+	tok, err := signJWT(s.jwtKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &scanAPIHarness{t: t, s: s, h: s.Handler(), token: tok}
+}
+
+func (h *scanAPIHarness) do(method, path, token string, body any) (*httptest.ResponseRecorder, map[string]any) {
+	h.t.Helper()
+	var reader *bytes.Reader
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		reader = bytes.NewReader(raw)
+	} else {
+		reader = bytes.NewReader(nil)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	h.h.ServeHTTP(rec, req)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec, out
+}
+
+func TestScanJobAndNodeAPI(t *testing.T) {
+	h := newScanAPIHarness(t)
+	suffix := time.Now().UnixNano()
+	root := fmt.Sprintf("api-%d.example.com", suffix)
+	rec, out := h.do(http.MethodPost, "/api/scan/jobs", h.token, map[string]any{
+		"name": "api-mutation-test", "target_source": "manual",
+		"scope":          map[string]any{"root_domains": []string{root}},
+		"node_placement": "local_only",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create job: %d %s", rec.Code, rec.Body.String())
+	}
+	jobObj, _ := out["job"].(map[string]any)
+	jobID := int64(jobObj["id"].(float64))
+	t.Cleanup(func() { _, _ = h.s.m.pg.Exec(`DELETE FROM scan_jobs WHERE id=$1`, jobID) })
+	rec, _ = h.do(http.MethodPost, fmt.Sprintf("/api/scan/jobs/%d/start", jobID), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start job: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec, out = h.do(http.MethodGet, "/api/scan/nodes", h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list nodes: %d %s", rec.Code, rec.Body.String())
+	}
+	nodes, _ := out["nodes"].([]any)
+	if len(nodes) == 0 {
+		t.Fatalf("no nodes: %s", rec.Body.String())
+	}
+	var localID int64
+	for _, raw := range nodes {
+		node := raw.(map[string]any)
+		if node["kind"] == scan.NodeKindLocal {
+			localID = int64(node["id"].(float64))
+		}
+	}
+	if localID == 0 {
+		t.Fatal("local node missing")
+	}
+	instance := fmt.Sprintf("api-inst-%d", suffix)
+	rec, _ = h.do(http.MethodPost, "/api/scan-node/v1/heartbeat", "", nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("node heartbeat without node token = %d, want 401", rec.Code)
+	}
+	nodeToken := readLocalNodeToken(t, h.s.dataDir)
+	rec, _ = h.do(http.MethodPost, "/api/scan-node/v1/heartbeat", nodeToken, map[string]any{
+		"instance_id": instance, "status": "online", "version": "test",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("node heartbeat: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, out = h.do(http.MethodPost, "/api/scan-node/v1/claim", nodeToken, map[string]any{
+		"instance_id": instance, "limit": 1,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("claim: %d %s", rec.Code, rec.Body.String())
+	}
+	claims, _ := out["claims"].([]any)
+	if len(claims) != 1 {
+		t.Fatalf("claims = %s", rec.Body.String())
+	}
+	claim := claims[0].(map[string]any)
+	work := claim["work_item"].(map[string]any)
+	workID := int64(work["id"].(float64))
+	epoch := int64(work["lease_epoch"].(float64))
+	rec, _ = h.do(http.MethodPost, fmt.Sprintf("/api/scan-node/v1/work/%d/heartbeat", workID), nodeToken, map[string]any{
+		"instance_id": instance,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("work heartbeat: %d %s", rec.Code, rec.Body.String())
+	}
+	sub := "www." + root
+	rec, _ = h.do(http.MethodPost, fmt.Sprintf("/api/scan-node/v1/work/%d/result", workID), nodeToken, map[string]any{
+		"work_item_id": workID, "lease_epoch": epoch, "node_instance_id": instance,
+		"engine": "subfinder", "status": "succeeded",
+		"observations": []map[string]any{{
+			"kind": "subdomain", "asset_key": sub, "observed_at": time.Now().UTC(),
+			"data":        map[string]any{"asset": map[string]any{"type": "subdomain", "domain": sub}},
+			"record_hash": "api-hash-1",
+		}},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("result: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, out = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/observations", jobID), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("observations: %d %s", rec.Code, rec.Body.String())
+	}
+	if total, _ := out["total"].(float64); total != 1 {
+		t.Fatalf("observations total = %v", out["total"])
+	}
+	rec, _ = h.do(http.MethodPost, fmt.Sprintf("/api/scan-node/v1/work/%d/result", workID), nodeToken, map[string]any{
+		"work_item_id": workID, "lease_epoch": epoch + 1, "node_instance_id": instance,
+		"engine": "subfinder", "status": "succeeded",
+	})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale result = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestScanScheduleAPI(t *testing.T) {
+	h := newScanAPIHarness(t)
+	suffix := time.Now().UnixNano()
+	rec, out := h.do(http.MethodPost, "/api/scan/schedules", h.token, map[string]any{
+		"name": "api-schedule-test", "scope": map[string]any{"root_domains": []string{fmt.Sprintf("sched-api-%d.example.com", suffix)}},
+		"cron_expr": "0 2 * * *", "timezone": "Asia/Shanghai",
+		"node_placement": "local_only", "grace_seconds": 120,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create schedule: %d %s", rec.Code, rec.Body.String())
+	}
+	scObj, _ := out["schedule"].(map[string]any)
+	id := int64(scObj["id"].(float64))
+	t.Cleanup(func() { _, _ = h.s.m.pg.Exec(`DELETE FROM scan_schedules WHERE id=$1`, id) })
+	if _, ok := scObj["next_run_at"]; !ok {
+		t.Fatalf("schedule missing next_run_at: %v", scObj)
+	}
+	rec, out = h.do(http.MethodPost, fmt.Sprintf("/api/scan/schedules/%d/pause", id), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pause: %d %s", rec.Code, rec.Body.String())
+	}
+	if paused := out["schedule"].(map[string]any); paused["enabled"] != false {
+		t.Fatalf("pause did not disable: %v", paused)
+	}
+	rec, out = h.do(http.MethodPost, fmt.Sprintf("/api/scan/schedules/%d/resume", id), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resume: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, out = h.do(http.MethodPost, fmt.Sprintf("/api/scan/schedules/%d/run-now", id), h.token, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("run now: %d %s", rec.Code, rec.Body.String())
+	}
+	job := out["job"].(map[string]any)
+	t.Cleanup(func() { _, _ = h.s.m.pg.Exec(`DELETE FROM scan_jobs WHERE id=$1`, int64(job["id"].(float64))) })
+	rec, out = h.do(http.MethodGet, fmt.Sprintf("/api/scan/schedules/%d/runs", id), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("runs: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func readLocalNodeToken(t *testing.T, dataDir string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dataDir, "scan-node-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(bytes.TrimSpace(b))
+}

@@ -8,6 +8,7 @@ import type {
   Agent,
   AgentDetail,
   Asset,
+  AssetSourceKind,
   Audit,
   Company,
   Conversation,
@@ -268,7 +269,9 @@ export const companies: Company[] = [
   },
 ];
 
-export const assets: Asset[] = [
+type AssetSeed = Omit<Asset, "source_kind" | "source_ref" | "source_count">;
+
+const assetSeeds: AssetSeed[] = [
   {
     id: 1,
     type: "root_domain",
@@ -579,6 +582,38 @@ export const assets: Asset[] = [
     last_seen: T("2026-11-13T21:35:00Z"),
   },
 ];
+
+function mockSourceKind(asset: AssetSeed, index: number): AssetSourceKind {
+  if (asset.task_ids[0]) return index % 6 === 0 ? "scan" : "agent";
+  if (index % 3 === 0) return "fofa";
+  if (index % 3 === 1) return "scopesentry";
+  return "legacy";
+}
+
+function mockSourceRef(asset: AssetSeed, index: number, kind: AssetSourceKind): string {
+  switch (kind) {
+    case "agent":
+      return `task:${asset.task_ids[0]}`;
+    case "scan":
+      return `scan:job-${1200 + index}`;
+    case "fofa":
+      return `fofa:query:${asset.domain ?? asset.ip ?? asset.app_name ?? "asset"}`;
+    case "scopesentry":
+      return "scopesentry:project:acme";
+    default:
+      return "";
+  }
+}
+
+export const assets: Asset[] = assetSeeds.map((asset, index) => {
+  const sourceKind = mockSourceKind(asset, index);
+  return {
+    ...asset,
+    source_kind: sourceKind,
+    source_ref: mockSourceRef(asset, index, sourceKind),
+    source_count: asset.task_ids.length > 1 || index % 7 === 0 ? 2 : 1,
+  };
+});
 
 export const assetCounts: Record<string, number> = assets.reduce<Record<string, number>>((m, a) => {
   m[a.type] = (m[a.type] ?? 0) + 1;

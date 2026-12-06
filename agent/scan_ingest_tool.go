@@ -20,16 +20,10 @@ import (
 const scanMaxFileBytes = 256 << 20
 
 var scanReaders = map[string]func(io.Reader, *scanIngest) error{
-	"nmap-xml": readNmapXML,
-	"nuclei-jsonl": func(r io.Reader, s *scanIngest) (err error) {
-		s.Oversized, err = readJSONLines(r, s.addNuclei)
-		return err
-	},
-	"httpx-jsonl": func(r io.Reader, s *scanIngest) (err error) {
-		s.Oversized, err = readJSONLines(r, s.addHttpx)
-		return err
-	},
-	"ffuf-json": readFfufJSON,
+	"nmap-xml":     readNmapXML,
+	"nuclei-jsonl": func(r io.Reader, s *scanIngest) error { return readScanFormat("nuclei-jsonl", r, s) },
+	"httpx-jsonl":  func(r io.Reader, s *scanIngest) error { return readScanFormat("httpx-jsonl", r, s) },
+	"ffuf-json":    readFfufJSON,
 }
 
 // openScanOutputFromWorkRoot opens rel under w with the same confinement as

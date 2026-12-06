@@ -327,6 +327,14 @@ func (s *Server) syncSSRun(w http.ResponseWriter, r *http.Request) {
 		case "task":
 			filter["task"] = []string{target}
 		}
+		scoped := as.WithSource(db.AssetProvenanceInput{
+			SourceKind: db.AssetSourceScopeSentry,
+			SourceRef:  fmt.Sprintf("scopesentry:%s:%s", req.Dimension, target),
+			Metadata: map[string]any{
+				"dimension": req.Dimension,
+				"target":    target,
+			},
+		})
 
 		for _, at := range req.AssetTypes {
 			ssType, ok := map[string]string{"subdomain": "subdomain", "service": "asset", "app": "app"}[at]
@@ -343,7 +351,7 @@ func (s *Server) syncSSRun(w http.ResponseWriter, r *http.Request) {
 				warnings = append(warnings, fmt.Sprintf("%s(%s) hit the %d-entry cap, truncated", at, target, syncMaxPerType))
 			}
 			for _, raw := range items {
-				if e := s.ssIngest(as, at, raw, synced); e != "" {
+				if e := s.ssIngest(scoped, at, raw, synced); e != "" {
 					errs = append(errs, e)
 				}
 			}

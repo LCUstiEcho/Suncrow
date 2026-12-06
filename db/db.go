@@ -364,6 +364,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV4(); err != nil {
 		return fmt.Errorf("seed intercept rules v4: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV5(); err != nil {
+		return fmt.Errorf("seed intercept rules v5: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
@@ -750,4 +753,68 @@ func (d *DB) seedDefaultInterceptRulesV4() error {
 		}
 	}
 	return d.SetSetting("intercept_default_rules_v4", "done")
+}
+
+// High-risk operation patterns for the v5 defaults. They match the beginning of
+// a shell command field (or a command after a shell separator), not arbitrary
+// mentions of a word in a file or a report. All v5 rules are asks: an authorized
+// pentest may legitimately need one of these operations, but the operator must
+// see the exact call before it runs. This is deliberately narrower than the
+// opt-in third-party-code rules in hardening/.
+const (
+	accountMutationPattern = `(?i)(?:"(?:command|text|paste)"\s*:\s*"|;\s*|&&\s*|\|\|\s*|\|\s*|\\n\s*)(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:sudo\s+)?(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:useradd|adduser|userdel|deluser|usermod|groupadd|groupdel|gpasswd|chpasswd|passwd|chage|vipw|vigr|visudo)\b`
+
+	serviceControlPattern = `(?i)(?:"(?:command|text|paste)"\s*:\s*"|;\s*|&&\s*|\|\|\s*|\|\s*|\\n\s*)(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:sudo\s+)?(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:systemctl\s+(?:stop|restart|disable|mask|kill)|service\s+\S+\s+(?:stop|restart)|crontab\s+(?:-r|-e)|kill\s+-9\b|pkill\b|killall\b)`
+
+	diskControlPattern = `(?i)(?:"(?:command|text|paste)"\s*:\s*"|;\s*|&&\s*|\|\|\s*|\|\s*|\\n\s*)(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:sudo\s+)?(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:wipefs|mkswap|fdisk|sfdisk|parted|swapoff|umount|chattr|setfacl|truncate)\b`
+
+	cloudControlPattern = `(?i)(?:"(?:command|text|paste)"\s*:\s*"|;\s*|&&\s*|\|\|\s*|\|\s*|\\n\s*)(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:sudo\s+)?(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:kubectl\s+(?:delete|drain|cordon)|helm\s+(?:uninstall|delete)|terraform\s+destroy|pulumi\s+destroy|docker\s+(?:system\s+prune|volume\s+rm|network\s+rm|rm\s+-f|rmi\s+-f)|aws\s+[^;&|\n]{0,120}\bdelete-[a-z]|gcloud\s+[^;&|\n]{0,120}\bdelete\b|az\s+[^;&|\n]{0,120}\bdelete\b|docker\s+compose\s+down[^;&|\n]{0,80}\s-v\b)`
+)
+
+// seedDefaultInterceptRulesV5 adds approval gates for operations that can
+// affect real accounts, service availability, host storage, or cloud/container
+// infrastructure. The existing built-in denies stay ahead of these asks because
+// they have priority 80/90/100; v5 uses 75 so a destructive command that also
+// matches a deny is still denied rather than downgraded to an approval.
+func (d *DB) seedDefaultInterceptRulesV5() error {
+	if v, _, _ := d.GetSetting("intercept_default_rules_v5"); v == "done" {
+		return nil
+	}
+	rules := []struct {
+		name    string
+		pattern string
+		message string
+	}{
+		{
+			name:    "[built-in] High-risk: account or identity mutation",
+			pattern: accountMutationPattern,
+			message: "Approval needed: changing users, groups, passwords, sudoers, or account identity can affect real accounts or lock out access.",
+		},
+		{
+			name:    "[built-in] High-risk: service or process lifecycle",
+			pattern: serviceControlPattern,
+			message: "Approval needed: stopping, restarting, disabling, killing, or scheduling a service or process can interrupt availability or leave persistence behind.",
+		},
+		{
+			name:    "[built-in] High-risk: disk or filesystem control",
+			pattern: diskControlPattern,
+			message: "Approval needed: partition, wipe, mount, ACL/attribute, or truncation operations can destroy data or break the host.",
+		},
+		{
+			name:    "[built-in] High-risk: cloud or orchestrator destructive action",
+			pattern: cloudControlPattern,
+			message: "Approval needed: delete, drain, destroy, or prune actions can remove real infrastructure, volumes, or data.",
+		},
+	}
+	for _, r := range rules {
+		if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+SELECT $1, true, 75, 'tool_input', 'regex', $2, 'ask', $3, true, 600, 'deny'
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+			r.name, r.pattern, r.message,
+		); err != nil {
+			return fmt.Errorf("rule %q: %w", r.name, err)
+		}
+	}
+	return d.SetSetting("intercept_default_rules_v5", "done")
 }

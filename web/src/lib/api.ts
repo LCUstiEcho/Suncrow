@@ -18,8 +18,11 @@ import type {
   AgentTrigger,
   ArchiveBatchItem,
   Asset,
+  AssetFacets,
   AssetInterceptRule,
   AssetInterceptRuleInput,
+  AssetQualityReport,
+  AssetProvenance,
   Audit,
   BatchCategoryItem,
   BatchControlItem,
@@ -83,6 +86,19 @@ import type {
   SessionTokenUsage,
   Settings,
   Severity,
+  ScanArtifact,
+  ScanCandidate,
+  ScanEnginePack,
+  ScanJob,
+  ScanNode,
+  ScanNodeEvent,
+  ScanObservation,
+  ScanProfile,
+  ScanRegistrationToken,
+  ScanSchedule,
+  ScanScheduleRun,
+  ScanStep,
+  ScanWorkItem,
   SharedBrowserAction,
   SharedBrowserInput,
   SharedBrowserStatus,
@@ -582,8 +598,30 @@ export const api = {
     get<{ count: number; total: number; assets: Asset[] }>(
       `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
-  assetCounts: (taskId = "") =>
-    get<Record<string, number>>(`/assets/counts${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`),
+  assetCounts: (taskId = "", companyId: number | null = null) => {
+    const p = new URLSearchParams();
+    if (taskId) p.set("task_id", taskId);
+    if (companyId) p.set("company_id", String(companyId));
+    const qs = p.toString();
+    return get<Record<string, number>>(`/assets/counts${qs ? `?${qs}` : ""}`);
+  },
+  assetQuality: (companyId: number | null = null) =>
+    get<AssetQualityReport>(`/assets/quality${companyId ? `?company_id=${companyId}` : ""}`),
+  assetProvenance: (id: number) =>
+    get<{ asset_id: number; provenance: AssetProvenance[] }>(`/assets/${id}/provenance`).then(
+      (r) => r?.provenance ?? [],
+    ),
+  assetFacets: (type = "", companyId: number | null = null, limit = 12) => {
+    const p = new URLSearchParams();
+    if (type) p.set("type", type);
+    if (companyId) p.set("company_id", String(companyId));
+    p.set("limit", String(limit));
+    return get<AssetFacets>(`/assets/facets?${p.toString()}`);
+  },
+  suspiciousAssets: (type = "", limit = 50, offset = 0, companyId: number | null = null) =>
+    get<{ count: number; total: number; assets: Asset[] }>(
+      `/assets?quality=suspicious&type=${encodeURIComponent(type)}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}`,
+    ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   deleteAssets: (ids: number[]) =>
     http<{ deleted: number }>("/assets", { method: "DELETE", body: JSON.stringify({ ids }) }),
   // task-scoped view of the same endpoint — server-side paginated like `assets`
@@ -1557,6 +1595,117 @@ export const api = {
   interceptGetJudgeConfig: () => get<JudgeConfig>("/intercept/judge"),
   interceptSetJudgeConfig: (cfg: JudgeConfig) => put<{ ok: boolean }>("/intercept/judge", cfg),
   interceptJudgeUsage: (days = 30) => get<JudgeUsage>(`/intercept/judge/usage?days=${days}`),
+
+  // ---- native scan plane (jobs / schedules / nodes) ----
+  scanJobs: (params?: {
+    status?: string;
+    origin?: string;
+    target_source?: string;
+    node_placement?: string;
+    schedule_id?: number;
+    task_id?: number;
+    company_id?: number;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params) {
+      for (const [key, value] of Object.entries(params)) {
+        if (value !== undefined && value !== "") sp.set(key, String(value));
+      }
+    }
+    const q = sp.toString();
+    return get<{
+      jobs: ScanJob[];
+      count: number;
+      total: number;
+      progress: Record<
+        string,
+        {
+          work_items: number;
+          work_done: number;
+          work_succeeded: number;
+          work_failed: number;
+          observations: number;
+          candidates: number;
+          engines: string[];
+        }
+      >;
+    }>(`/scan/jobs${q ? `?${q}` : ""}`);
+  },
+  scanJob: (id: number) =>
+    get<{ job: ScanJob; steps: ScanStep[]; work_items: ScanWorkItem[] }>(`/scan/jobs/${id}`),
+  scanCreateJob: (body: {
+    name?: string;
+    profile_id?: number;
+    task_id?: number;
+    company_id?: number;
+    target_source?: string;
+    scope: Record<string, unknown>;
+    node_placement?: string;
+    pinned_node_id?: number;
+    allow_remote_overflow?: boolean;
+    start?: boolean;
+  }) => post<{ job: ScanJob }>("/scan/jobs", body),
+  scanStartJob: (id: number) => post<{ job: ScanJob }>(`/scan/jobs/${id}/start`),
+  scanPauseJob: (id: number) => post<{ job: ScanJob }>(`/scan/jobs/${id}/pause`),
+  scanResumeJob: (id: number) => post<{ job: ScanJob }>(`/scan/jobs/${id}/resume`),
+  scanCancelJob: (id: number) => post<{ job: ScanJob }>(`/scan/jobs/${id}/cancel`),
+  scanJobSteps: (id: number) => get<{ steps: ScanStep[] }>(`/scan/jobs/${id}/steps`),
+  scanJobWorkItems: (id: number) => get<{ work_items: ScanWorkItem[] }>(`/scan/jobs/${id}/work-items`),
+  scanJobObservations: (id: number, params?: { limit?: number; offset?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.limit !== undefined) sp.set("limit", String(params.limit));
+    if (params?.offset !== undefined) sp.set("offset", String(params.offset));
+    const q = sp.toString();
+    return get<{ observations: ScanObservation[]; count: number; total: number }>(
+      `/scan/jobs/${id}/observations${q ? `?${q}` : ""}`,
+    );
+  },
+  scanJobCandidates: (id: number, limit = 100) =>
+    get<{ candidates: ScanCandidate[]; count: number }>(`/scan/jobs/${id}/candidates?limit=${limit}`),
+  scanJobArtifacts: (id: number) => get<{ artifacts: ScanArtifact[]; count: number }>(`/scan/jobs/${id}/artifacts`),
+  scanArtifactUrl: (id: number) => `/api/scan/artifacts/${id}/download`,
+  scanTemplates: () => get<{ templates: ScanProfile[]; count: number }>("/scan/templates"),
+  scanCreateTemplate: (body: { name: string; description?: string; definition: Record<string, unknown>; enabled?: boolean }) =>
+    post<{ template: ScanProfile }>("/scan/templates", body),
+  scanEnginePacks: () => get<{ engine_packs: ScanEnginePack[]; count: number }>("/scan/engine-packs"),
+  scanSchedules: (companyId?: number) =>
+    get<{ schedules: ScanSchedule[]; count: number }>(
+      `/scan/schedules${companyId ? `?company_id=${companyId}` : ""}`,
+    ),
+  scanSchedule: (id: number) => get<{ schedule: ScanSchedule }>(`/scan/schedules/${id}`),
+  scanCreateSchedule: (body: Record<string, unknown>) =>
+    post<{ schedule: ScanSchedule }>("/scan/schedules", body),
+  scanUpdateSchedule: (id: number, body: Record<string, unknown>) =>
+    patch<{ schedule: ScanSchedule }>(`/scan/schedules/${id}`, body),
+  scanDeleteSchedule: (id: number) => del<{ deleted: boolean }>(`/scan/schedules/${id}`),
+  scanRunScheduleNow: (id: number) => post<{ job: ScanJob }>(`/scan/schedules/${id}/run-now`),
+  scanPauseSchedule: (id: number) => post<{ schedule: ScanSchedule }>(`/scan/schedules/${id}/pause`),
+  scanResumeSchedule: (id: number) => post<{ schedule: ScanSchedule }>(`/scan/schedules/${id}/resume`),
+  scanScheduleRuns: (id: number) => get<{ runs: ScanScheduleRun[]; count: number }>(`/scan/schedules/${id}/runs`),
+  scanNodes: () =>
+    get<{
+      nodes: ScanNode[];
+      count: number;
+      stats: { nodes: number; online: number; active_leases: number; running_runs: number };
+    }>("/scan/nodes"),
+  scanNode: (id: number) => get<{ node: ScanNode; events: ScanNodeEvent[] }>(`/scan/nodes/${id}`),
+  scanNodeEvents: (id: number) => get<{ events: ScanNodeEvent[]; count: number }>(`/scan/nodes/${id}/events`),
+  scanNodeAction: (id: number, action: "disable" | "enable" | "drain" | "maintenance" | "resume") =>
+    post<{ node: ScanNode }>(`/scan/nodes/${id}/${action}`),
+  scanDecommissionNode: (id: number) => post<{ deleted: boolean }>(`/scan/nodes/${id}/decommission`),
+  scanRegistrationTokens: () =>
+    get<{ tokens: ScanRegistrationToken[]; count: number }>("/scan/node-registration-tokens"),
+  scanCreateRegistrationToken: (body: {
+    name_hint?: string;
+    labels?: Record<string, string>;
+    ttl_seconds?: number;
+    max_uses?: number;
+  }) =>
+    post<{ token: string; registration_token: ScanRegistrationToken }>("/scan/node-registration-tokens", body),
+  scanRevokeRegistrationToken: (id: number) =>
+    post<{ revoked: boolean }>(`/scan/node-registration-tokens/${id}/revoke`),
 
   // ---- commands (tool execution history, any tool) ----
   commands: (params?: { task?: string; q?: string; page?: number; size?: number }) => {

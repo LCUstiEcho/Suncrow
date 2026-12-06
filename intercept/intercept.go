@@ -388,6 +388,16 @@ func (i *Interceptor) rules() ([]compiledRule, error) {
 	return i.cached, nil
 }
 
+// HasRuleSource reports whether the matcher can evaluate rules without a nil
+// database: a rule cache is loaded or a store is attached. It does not load
+// anything, so a guard can skip the rule path entirely for a store-less test
+// interceptor instead of panicking in IsToolEnabled.
+func (i *Interceptor) HasRuleSource() bool {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.cached != nil || i.db != nil
+}
+
 // IsToolEnabled returns true if the named tool is in the intercept-enabled set
 // (i.e. it should enter the rule-matching path). Uses the same double-check lock
 // pattern as rules(). When the set cannot be loaded it answers true for every
@@ -749,6 +759,73 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 		return *possible, true
 	}
 	return Decision{}, false
+}
+
+// MatchBlocking returns the strictest enabled deny or ask rule that matches the
+// call. Allow rules and the fallback judge are deliberately not consulted: a
+// caller that must not be able to relax the operator's safety rules (the
+// planner's target-only guard) gets only the blocking half of the policy. Like
+// Match, the caller decides which tools enter the rule path.
+//
+// A deny wins over every ask regardless of rule priority. Rule priority still
+// decides which ask is reported, and a rule that may match (argvPossible) is
+// treated as an ask unless a definite deny matches. When the rule store cannot
+// be read the call is denied, as in Match.
+func (i *Interceptor) MatchBlocking(toolName string, input []byte) (Decision, bool) {
+	i.mu.RLock()
+	loaded := i.cached != nil
+	i.mu.RUnlock()
+	if !loaded && i.db == nil {
+		return Decision{}, false
+	}
+	rules, err := i.rules()
+	if err != nil {
+		return storeUnreadableDecision(), true
+	}
+	var ask *Decision
+	for _, r := range rules {
+		if r.Action != "deny" && r.Action != "ask" {
+			continue
+		}
+		switch m := ruleMatch(r, toolName, input); m {
+		case argvPossible:
+			if ask == nil {
+				d := possibleArgvDecision(r)
+				ask = &d
+			}
+		case argvMatched:
+			if r.Action == "deny" {
+				return ruleDecisionFor(r), true
+			}
+			if ask == nil {
+				d := ruleDecisionFor(r)
+				ask = &d
+			}
+		}
+	}
+	if ask != nil {
+		return *ask, true
+	}
+	return Decision{}, false
+}
+
+// ruleDecisionFor builds the Decision for a matched rule.
+func ruleDecisionFor(r compiledRule) Decision {
+	msg := r.Message
+	if msg == "" {
+		msg = defaultMessage(r.Action, r.Name)
+	}
+	configJSON, _ := json.Marshal(r.InterceptRule)
+	return Decision{
+		RuleName:       r.Name,
+		ConfigDigest:   digestInput(configJSON),
+		Action:         r.Action,
+		Message:        msg,
+		RuleID:         r.ID,
+		TimeoutEnabled: r.TimeoutEnabled,
+		TimeoutSeconds: r.TimeoutSeconds,
+		TimeoutAction:  r.TimeoutAction,
+	}
 }
 
 // possibleArgvDecision answers a deny or ask argv rule that may match: a part

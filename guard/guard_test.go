@@ -70,14 +70,14 @@ func TestPreToolUseAuditIsFinalDecision(t *testing.T) {
 	}
 }
 
-// The target-only guard (planner, main agent) runs the built-in deny rules and
-// the target gate: no user intercept rule, no fallback judge, no audit-ring entry
-// for a call that passes (in production the built-in rules come from the store,
-// see TestTargetOnlyGuardAppliesBuiltinDenyRules). Here the gate is off (no
-// scope, or a scope without the flag). Its interceptor has no database behind it
-// and no loaded rules, so it matches no built-in rule, and any read or write
-// through it would panic — passing proves that with the gate off every call is
-// allowed without touching the store.
+// The target-only guard (planner, main agent) runs blocking (deny/ask) rules and
+// the target gate, but no allow rules, no fallback judge and no audit-ring entry
+// for a call that passes. In production those blocking rules come from the store,
+// see TestTargetOnlyGuardAppliesBlockingRules. Here the gate is off (no scope, or
+// a scope without the flag). Its interceptor has no database behind it and no
+// loaded rules, so nothing matches, and any read or write through it would panic
+// — passing proves that with the gate off every call is allowed without touching
+// the store.
 func TestTargetOnlyGuardSkipsRules(t *testing.T) {
 	calls := []struct {
 		tool  string
@@ -125,13 +125,17 @@ func TestTargetOnlyGuardSkipsRules(t *testing.T) {
 	}
 }
 
-// The target-only guard applies the built-in deny rules (#124, F11), and no user
-// rule. The rules are injected into a store-less interceptor through the
-// SetRulesForTest seam, so nothing is read from or logged to a database.
-func TestTargetOnlyGuardAppliesBuiltinDenyRules(t *testing.T) {
+// The target-only guard applies the operator's deny rules (built-in or custom,
+// #124, F11) and never accepts an allow rule that would relax them. The rules
+// are injected into a store-less interceptor through the SetRulesForTest seam,
+// so nothing is read from or logged to a database.
+func TestTargetOnlyGuardAppliesBlockingRules(t *testing.T) {
 	newIC := func() *intercept.Interceptor {
 		ic := intercept.New(nil)
 		ic.SetRulesForTest([]db.InterceptRule{
+			{ID: 3, Name: "Allow all Bash", Enabled: true, Priority: 500,
+				MatchTarget: "tool_name", MatchType: "regex", Action: "allow",
+				Pattern: `^Bash$`},
 			{ID: 1, Name: "[built-in] Destructive system commands", Enabled: true, Priority: 100,
 				MatchTarget: "tool_input", MatchType: "regex", Action: "deny",
 				Pattern: `(?i)\b(rm\s+-rf\s+/|mkfs|dd\s+if=|:\(\)\s*\{|shutdown|reboot|>\s*/dev/sd)`,
@@ -158,8 +162,9 @@ func TestTargetOnlyGuardAppliesBuiltinDenyRules(t *testing.T) {
 		if block, msg := pre(g, ctx, "Bash", `{"command":"ls -la"}`); block {
 			t.Errorf("%s: a benign command was blocked: %s", name, msg)
 		}
-		if block, msg := pre(g, ctx, "Bash", `{"command":"whoami"}`); block {
-			t.Errorf("%s: a user rule was applied to the target-only guard: %s", name, msg)
+		if block, msg := pre(g, ctx, "Bash", `{"command":"whoami"}`); !block ||
+			!strings.Contains(msg, "user rule: whoami is forbidden") {
+			t.Errorf("%s: whoami block=%v msg=%q, want the operator's deny despite the higher-priority allow", name, block, msg)
 		}
 		// A tool outside the rule system is not matched, even when its text names a
 		// destructive command (a hint or an intent that describes one).
@@ -167,14 +172,22 @@ func TestTargetOnlyGuardAppliesBuiltinDenyRules(t *testing.T) {
 			t.Errorf("%s: a tool outside the rule system was blocked: %s", name, msg)
 		}
 	}
-	// The built-in deny is decided before the gate: only the two passing Bash calls
-	// and add_hint of the gated round reached it.
-	if gate.checks != 3 || len(gate.asked) != 0 {
-		t.Errorf("gate checks=%d requests=%d, want 3 and 0", gate.checks, len(gate.asked))
+	// The denies are decided before the gate: only ls and add_hint of the gated
+	// round reached it.
+	if gate.checks != 2 || len(gate.asked) != 0 {
+		t.Errorf("gate checks=%d requests=%d, want 2 and 0", gate.checks, len(gate.asked))
 	}
 
-	// The full guard (workers) still applies the user rule.
-	full := NewWithInterceptor(newIC())
+	// The full guard (workers) still applies the user rule; an allow rule that
+	// has a higher priority does win there, which is why the target-only guard
+	// deliberately does not consult allow rules at all.
+	fullIC := intercept.New(nil)
+	fullIC.SetRulesForTest([]db.InterceptRule{{
+		ID: 2, Name: "No whoami", Enabled: true, Priority: 50,
+		MatchTarget: "tool_input", MatchType: "string", Action: "deny",
+		Pattern: "whoami", Message: "user rule: whoami is forbidden",
+	}})
+	full := NewWithInterceptor(fullIC)
 	if block, msg := pre(full, context.Background(), "Bash", `{"command":"whoami"}`); !block || !strings.Contains(msg, "user rule: whoami is forbidden") {
 		t.Errorf("full guard: whoami block=%v msg=%q, want the user rule", block, msg)
 	}
@@ -347,6 +360,26 @@ func TestExecuteExtraToolDenyAppliesToInnerTool(t *testing.T) {
 		if !block || !strings.Contains(msg, "the inner tool is forbidden") {
 			t.Errorf("%s: block=%v msg=%q, want the inner deny", name, block, msg)
 		}
+	}
+}
+
+// The planner and main agent also run MCP and deferred tools through
+// ExecuteExtraTool; their target-only guard must see the inner deny rather than
+// only the wrapper, and a wrapper allow must not relax it.
+func TestTargetOnlyGuardAppliesBlockingRulesToInnerTool(t *testing.T) {
+	ic := intercept.New(nil)
+	ic.SetRulesForTest([]db.InterceptRule{
+		{ID: 1, Name: "allow the wrapper", Enabled: true, Priority: 500,
+			MatchTarget: "tool_name", MatchType: "regex", Action: "allow", Pattern: `^ExecuteExtraTool$`},
+		{ID: 2, Name: "deny the inner tool", Enabled: true, Priority: 50,
+			MatchTarget: "tool_name", MatchType: "regex", Action: "deny",
+			Pattern: `^mcp__scan__run$`, Message: "the inner tool is forbidden"},
+	})
+	g := NewTargetOnly(ic)
+	block, msg := pre(g, context.Background(), "ExecuteExtraTool",
+		`{"tool_name":"mcp__scan__run","params":{"target":"203.0.113.7"}}`)
+	if !block || !strings.Contains(msg, "the inner tool is forbidden") {
+		t.Fatalf("block=%v msg=%q, want the inner deny", block, msg)
 	}
 }
 

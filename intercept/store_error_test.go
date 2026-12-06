@@ -41,6 +41,7 @@ func TestStoreErrorFailsClosed(t *testing.T) {
 	}
 	for name, match := range map[string]func(string, []byte) (Decision, bool){
 		"Match":            ic.Match,
+		"MatchBlocking":    ic.MatchBlocking,
 		"MatchBuiltin":     ic.MatchBuiltin,
 		"MatchPersistence": ic.MatchPersistence,
 	} {
@@ -112,6 +113,9 @@ func TestUncompilableRuleFailsClosed(t *testing.T) {
 	if dec, ok := New(d).Match("Bash", input); ok && dec.RuleID == allow.ID {
 		t.Fatalf("a broken allow rule matched: %+v", dec)
 	}
+	if dec, ok := New(d).MatchBlocking("Bash", input); ok {
+		t.Fatalf("MatchBlocking matched a broken allow rule: %+v", dec)
+	}
 	for n, tc := range []struct{ matchType, pattern, action string }{
 		{"regex", "(", "ask"},
 		{"regex", "[z-a]", "deny"},
@@ -122,6 +126,9 @@ func TestUncompilableRuleFailsClosed(t *testing.T) {
 		dec, ok := ic.Match("Bash", input)
 		if !ok || dec.Action != "deny" || dec.RuleID != r.ID || !strings.Contains(dec.Message, "does not compile") {
 			t.Errorf("%s %s rule %q: Match = %+v, %v; want a deny by rule %d", tc.matchType, tc.action, tc.pattern, dec, ok, r.ID)
+		}
+		if dec, ok := ic.MatchBlocking("Bash", input); !ok || dec.Action != "deny" || dec.RuleID != r.ID {
+			t.Errorf("%s %s rule %q: MatchBlocking = %+v, %v; want a deny by rule %d", tc.matchType, tc.action, tc.pattern, dec, ok, r.ID)
 		}
 		// A user rule, broken or not, is not a built-in rule.
 		if dec, ok := ic.MatchBuiltin("Bash", input); ok {

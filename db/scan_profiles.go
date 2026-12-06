@@ -1,0 +1,242 @@
+package db
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/LCUstiEcho/suncrow/scan"
+)
+
+// ErrScanProfileNotFound is returned when a profile id does not exist.
+var ErrScanProfileNotFound = errors.New("scan profile not found")
+
+// CreateScanProfileReq creates a new versioned profile. Definition must be a
+// structured scan.ProfileDefinition, never a shell command.
+type CreateScanProfileReq struct {
+	Name        string
+	Description string
+	Definition  json.RawMessage
+	Enabled     bool
+}
+
+// ListScanProfiles returns enabled and disabled profiles newest first.
+func (s *ScanStore) ListScanProfiles() ([]scan.Profile, error) {
+	rows, err := s.db.Query(`
+SELECT id, name, version, description, definition, enabled, created_at, updated_at
+FROM scan_profiles
+ORDER BY name, version DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []scan.Profile{}
+	for rows.Next() {
+		var (
+			p   scan.Profile
+			raw []byte
+		)
+		if err := rows.Scan(&p.ID, &p.Name, &p.Version, &p.Description, &raw, &p.Enabled, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		p.Definition = rawJSONOrObject(raw)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// GetScanProfile returns one profile or ErrScanProfileNotFound.
+func (s *ScanStore) GetScanProfile(id int64) (*scan.Profile, error) {
+	var (
+		p   scan.Profile
+		raw []byte
+	)
+	err := s.db.QueryRow(`
+SELECT id, name, version, description, definition, enabled, created_at, updated_at
+FROM scan_profiles WHERE id=$1`, id).
+		Scan(&p.ID, &p.Name, &p.Version, &p.Description, &raw, &p.Enabled, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrScanProfileNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.Definition = rawJSONOrObject(raw)
+	return &p, nil
+}
+
+// CreateScanProfile inserts the next version of a named profile. Updating a
+// template therefore never mutates the definition a running job snapshotted.
+func (s *ScanStore) CreateScanProfile(req CreateScanProfileReq) (*scan.Profile, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return nil, errors.New("profile name is required")
+	}
+	def, err := scan.ParseProfileDefinition(req.Definition)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(def)
+	if err != nil {
+		return nil, err
+	}
+	var version int
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(version),0)+1 FROM scan_profiles WHERE name=$1`, name).Scan(&version); err != nil {
+		return nil, err
+	}
+	var p scan.Profile
+	err = s.db.QueryRow(`
+INSERT INTO scan_profiles(name, version, description, definition, enabled)
+VALUES ($1,$2,$3,$4::jsonb,$5)
+RETURNING id, name, version, description, definition, enabled, created_at, updated_at`,
+		name, version, strings.TrimSpace(req.Description), raw, req.Enabled).
+		Scan(&p.ID, &p.Name, &p.Version, &p.Description, &raw, &p.Enabled, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	p.Definition = rawJSONOrObject(raw)
+	return &p, nil
+}
+
+// EnsureBuiltinProfiles seeds the default web baseline. Existing rows are left
+// untouched so an operator can edit or disable a profile.
+func (s *ScanStore) EnsureBuiltinProfiles() error {
+	def := scan.ProfileDefinition{
+		Version: 1,
+		Stages: []scan.StageDefinition{
+			{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+			{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+			{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50,
+				Params: map[string]any{"severity": []string{"low", "medium", "high", "critical"}}},
+		},
+	}
+	if err := def.Validate(); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(def)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`
+INSERT INTO scan_profiles(name, version, description, definition, enabled)
+VALUES ('web-baseline', 1, 'Discovery -> HTTP probe -> vulnerability candidates', $1::jsonb, true)
+ON CONFLICT (name, version) DO NOTHING`, raw)
+	return err
+}
+
+// ScanEngineConfig configures the built-in engine pack rows.
+type ScanEngineConfig struct {
+	Image         string
+	Digest        string
+	AllowUnpinned bool
+}
+
+// EnsureEnginePacks seeds one row per built-in engine. A pack is enabled only
+// when the configured digest is a real sha256 digest, unless the operator
+// explicitly allows an unpinned local image for development.
+func (s *ScanStore) EnsureEnginePacks(cfg ScanEngineConfig) error {
+	image := strings.TrimSpace(cfg.Image)
+	if image == "" {
+		image = "suncrow-scan-engine:dev"
+	}
+	digest := strings.TrimSpace(cfg.Digest)
+	pinned := validImageDigest(digest)
+	enabled := pinned || cfg.AllowUnpinned
+	if digest == "" {
+		digest = "local-dev"
+	}
+	for _, spec := range scan.Engines {
+		inSchema, _ := json.Marshal(map[string]any{"input": spec.Inputs})
+		outSchema, _ := json.Marshal(map[string]any{"format": spec.OutputFormat})
+		if _, err := s.db.Exec(`
+UPDATE scan_engine_packs SET enabled=false
+WHERE engine=$1 AND version=$2 AND image_digest<>$3`, spec.Engine, spec.Version, digest); err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`
+INSERT INTO scan_engine_packs(engine, version, image, image_digest, input_schema, output_schema, enabled)
+VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7)
+ON CONFLICT (engine, version, image_digest) DO UPDATE SET
+    image=EXCLUDED.image,
+    input_schema=EXCLUDED.input_schema,
+    output_schema=EXCLUDED.output_schema,
+    enabled=EXCLUDED.enabled`,
+			spec.Engine, spec.Version, image, digest, inSchema, outSchema, enabled); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validImageDigest(digest string) bool {
+	if !strings.HasPrefix(digest, "sha256:") {
+		return false
+	}
+	hex := strings.TrimPrefix(digest, "sha256:")
+	if len(hex) != 64 {
+		return false
+	}
+	for _, r := range hex {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// ListScanEnginePacks returns the configured engine rows for the workflow page.
+func (s *ScanStore) ListScanEnginePacks() ([]scan.EnginePack, error) {
+	rows, err := s.db.Query(`
+SELECT id, engine, version, image, image_digest, input_schema, output_schema, enabled, created_at
+FROM scan_engine_packs
+ORDER BY engine, version DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []scan.EnginePack{}
+	for rows.Next() {
+		var (
+			p   scan.EnginePack
+			in  []byte
+			outSchema []byte
+		)
+		if err := rows.Scan(&p.ID, &p.Engine, &p.Version, &p.Image, &p.ImageDigest,
+			&in, &outSchema, &p.Enabled, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		p.InputSchema = rawJSONOrObject(in)
+		p.OutputSchema = rawJSONOrObject(outSchema)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// EnginePackFor returns the enabled pack for engine, or ErrEnginePackNotReady.
+func (s *ScanStore) EnginePackFor(engine, version string) (*scan.EnginePack, error) {
+	var (
+		p   scan.EnginePack
+		in  []byte
+		out []byte
+	)
+	err := s.db.QueryRow(`
+SELECT id, engine, version, image, image_digest, input_schema, output_schema, enabled, created_at
+FROM scan_engine_packs
+WHERE engine=$1 AND ($2='' OR version=$2)
+ORDER BY enabled DESC, id DESC LIMIT 1`, engine, version).
+		Scan(&p.ID, &p.Engine, &p.Version, &p.Image, &p.ImageDigest, &in, &out, &p.Enabled, &p.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("engine pack %s not configured", engine)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !p.Enabled {
+		return nil, fmt.Errorf("engine pack %s %s is not enabled (pin an image digest or set SUNCROW_SCAN_ALLOW_UNPINNED=1)", p.Engine, p.Version)
+	}
+	p.InputSchema = rawJSONOrObject(in)
+	p.OutputSchema = rawJSONOrObject(out)
+	return &p, nil
+}

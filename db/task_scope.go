@@ -179,7 +179,7 @@ func (s *AssetStore) AddOperatorScope(taskID int64, kind, value, reason string) 
 		return TaskScope{TaskID: taskID, Kind: kind, Source: "manual", Reason: reason, ApprovedByOperator: true}, err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	scoped := &AssetStore{db: s.db, company: s.company, tx: tx}
+	scoped := &AssetStore{db: s.db, company: s.company, tx: tx, source: s.source}
 	ts, err := scoped.addScopeInternal(taskID, kind, value, reason, "manual", true)
 	if err != nil {
 		return ts, err

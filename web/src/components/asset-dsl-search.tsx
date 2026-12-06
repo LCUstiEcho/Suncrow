@@ -137,6 +137,14 @@ const DSL_FIELDS: { name: string; desc: string; ops: { op: string; desc: string 
     ],
   },
   {
+    name: "source_kind",
+    desc: t("Asset source channel: manual | scan | agent | fofa | scopesentry | import | system | legacy"),
+    ops: [
+      { op: "==", desc: t("exact match") },
+      { op: "!=", desc: t("exclude") },
+    ],
+  },
+  {
     name: "technology",
     desc: t("Technology fingerprint (array field)"),
     ops: [

@@ -1,0 +1,867 @@
+"use client";
+
+import * as React from "react";
+
+import {
+  ActivityIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  ClockIcon,
+  CopyIcon,
+  CpuIcon,
+  KeyRoundIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+  PowerIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  ServerIcon,
+  ServerOffIcon,
+  Settings2Icon,
+  ShieldCheckIcon,
+  TerminalIcon,
+  Trash2Icon,
+  WrenchIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { t } from "@/i18n";
+import { api } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/polling";
+import type {
+  ScanEnginePack,
+  ScanNode,
+  ScanNodeDesiredState,
+  ScanNodeEvent,
+  ScanNodeKind,
+  ScanNodeStatus,
+  ScanRegistrationToken,
+} from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+import { JsonBlock, ScanNodeStatusBadge, ScanTime } from "../_components/scan-shared";
+
+type NodeStats = {
+  nodes: number;
+  online: number;
+  active_leases: number;
+  running_runs: number;
+};
+
+type NodeCapabilities = {
+  arch?: string;
+  runtime?: string;
+  engines?: string[];
+  max_concurrency?: number;
+};
+
+const EMPTY_STATS: NodeStats = { nodes: 0, online: 0, active_leases: 0, running_runs: 0 };
+
+export default function ScanNodesPage() {
+  const [nodes, setNodes] = React.useState<ScanNode[]>([]);
+  const [tokens, setTokens] = React.useState<ScanRegistrationToken[]>([]);
+  const [enginePacks, setEnginePacks] = React.useState<ScanEnginePack[]>([]);
+  const [stats, setStats] = React.useState<NodeStats>(EMPTY_STATS);
+  const [loading, setLoading] = React.useState(true);
+  const [statusFilter, setStatusFilter] = React.useState("all");
+  const [kindFilter, setKindFilter] = React.useState("all");
+  const [desiredFilter, setDesiredFilter] = React.useState("all");
+  const [engineFilter, setEngineFilter] = React.useState("all");
+  const [deployOpen, setDeployOpen] = React.useState(false);
+  const [eventNode, setEventNode] = React.useState<ScanNode | null>(null);
+  const [decommissionNode, setDecommissionNode] = React.useState<ScanNode | null>(null);
+
+  const load = React.useCallback(async () => {
+    try {
+      const [nodeResp, tokenResp, packResp] = await Promise.all([
+        api.scanNodes(),
+        api.scanRegistrationTokens(),
+        api.scanEnginePacks(),
+      ]);
+      setNodes(nodeResp.nodes ?? []);
+      setStats(nodeResp.stats ?? EMPTY_STATS);
+      setTokens(tokenResp.tokens ?? []);
+      setEnginePacks(packResp.engine_packs ?? []);
+    } catch (err) {
+      toast.error(t("Failed to load scan nodes: {error}", { error: (err as Error).message }));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    setLoading(true);
+    void load();
+  }, [load]);
+  React.useEffect(() => setVisibleInterval(load, 5000), [load]);
+
+  const engines = React.useMemo(() => {
+    const out = new Set<string>();
+    for (const pack of enginePacks) out.add(pack.engine);
+    for (const node of nodes) {
+      for (const engine of capabilitiesOf(node).engines ?? []) out.add(engine);
+    }
+    return [...out].sort();
+  }, [enginePacks, nodes]);
+
+  const existingNodeIDs = React.useMemo(() => new Set(nodes.map((node) => node.id)), [nodes]);
+
+  const filtered = React.useMemo(
+    () =>
+      nodes.filter((node) => {
+        if (statusFilter !== "all" && node.status !== statusFilter) return false;
+        if (kindFilter !== "all" && node.kind !== kindFilter) return false;
+        if (desiredFilter !== "all" && node.desired_state !== desiredFilter) return false;
+        if (engineFilter !== "all" && !(capabilitiesOf(node).engines ?? []).includes(engineFilter)) return false;
+        return true;
+      }),
+    [nodes, statusFilter, kindFilter, desiredFilter, engineFilter],
+  );
+
+  const counts = React.useMemo(() => {
+    const out = { local: 0, remote: 0, degraded: 0, offline: 0, disabled: 0 };
+    for (const node of nodes) {
+      if (node.kind === "local") out.local++;
+      else out.remote++;
+      if (node.status === "degraded") out.degraded++;
+      if (node.status === "offline") out.offline++;
+      if (node.desired_state === "disabled") out.disabled++;
+    }
+    return out;
+  }, [nodes]);
+
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn();
+      toast.success(ok);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  return (
+    <div className="p-4 md:p-6">
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 font-semibold text-xl">
+            <ServerIcon className="size-5 text-primary" /> {t("Scan nodes")}
+          </h1>
+          <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
+            {t(
+              "The built-in local node is ready without enrollment. Remote nodes pull work with a short-lived, single-use token and never receive database credentials.",
+            )}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
+          </Button>
+          <Button size="sm" onClick={() => setDeployOpen(true)}>
+            <PlusIcon className="size-4" /> {t("Deploy remote node")}
+          </Button>
+        </div>
+      </div>
+
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <StatCard label={t("Nodes")} value={stats.nodes} detail={`${counts.local} ${t("local")} · ${counts.remote} ${t("remote")}`} icon={<ServerIcon className="size-4" />} />
+        <StatCard label={t("Online")} value={stats.online} detail={`${counts.degraded} ${t("degraded")}`} icon={<ActivityIcon className="size-4" />} />
+        <StatCard label={t("Active leases")} value={stats.active_leases} detail={`${stats.running_runs} ${t("running runs")}`} icon={<CpuIcon className="size-4" />} />
+        <StatCard label={t("Offline")} value={counts.offline} detail={t("heartbeat older than 30s")} icon={<ServerOffIcon className="size-4" />} />
+        <StatCard label={t("Disabled")} value={counts.disabled} detail={t("operator intent")} icon={<PowerIcon className="size-4" />} />
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <FilterSelect value={statusFilter} onChange={setStatusFilter} placeholder={t("Status")} options={[
+          ["all", t("All statuses")],
+          ["online", t("Online")],
+          ["degraded", t("Degraded")],
+          ["offline", t("Offline")],
+          ["unknown", t("Unknown")],
+        ]} />
+        <FilterSelect value={kindFilter} onChange={setKindFilter} placeholder={t("Node kind")} options={[
+          ["all", t("All node kinds")],
+          ["local", t("Local")],
+          ["remote", t("Remote")],
+        ]} />
+        <FilterSelect value={desiredFilter} onChange={setDesiredFilter} placeholder={t("Desired state")} options={[
+          ["all", t("All desired states")],
+          ["active", t("Active")],
+          ["draining", t("Draining")],
+          ["maintenance", t("Maintenance")],
+          ["disabled", t("Disabled")],
+        ]} />
+        <FilterSelect value={engineFilter} onChange={setEngineFilter} placeholder={t("Engine capability")} options={[
+          ["all", t("All engines")],
+          ...engines.map((engine) => [engine, engine] as [string, string]),
+        ]} />
+        <span className="text-muted-foreground text-xs">
+          {t("{count} nodes", { count: filtered.length })}
+        </span>
+      </div>
+
+      {loading ? (
+        <div className="grid gap-3 xl:grid-cols-2">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-56 rounded-xl" />)}
+        </div>
+      ) : filtered.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
+            <ServerIcon className="size-10 text-muted-foreground/50" />
+            <div>
+              <p className="font-medium">{t("No nodes match these filters")}</p>
+              <p className="mt-1 text-muted-foreground text-sm">
+                {t("Clear the filters, or deploy a remote extension node.")}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-3 xl:grid-cols-2">
+          {filtered.map((node) => (
+            <NodeCard
+              key={node.id}
+              node={node}
+              onEvents={() => setEventNode(node)}
+              onAction={(action, ok) => act(() => api.scanNodeAction(node.id, action), ok)}
+              onDecommission={() => setDecommissionNode(node)}
+            />
+          ))}
+        </div>
+      )}
+
+      <Card className="mt-5">
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <KeyRoundIcon className="size-4" /> {t("Registration tokens")}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="mb-3 text-muted-foreground text-xs">
+            {t("Tokens are hashed at rest, expire quickly, are single-use by default, and can be revoked before first use.")}
+          </p>
+          {tokens.length === 0 ? (
+            <p className="py-6 text-center text-muted-foreground text-sm">{t("No registration tokens yet.")}</p>
+          ) : (
+            <div className="space-y-2">
+              {tokens.map((token) => (
+                <div key={token.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-sm">{token.name_hint || t("Unnamed token")}</span>
+                      <TokenStatusBadge token={token} />
+                      <Badge variant="outline" className="text-[10px]">
+                        {token.used_count}/{token.max_uses} {t("uses")}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-[10px] text-muted-foreground">
+                      {t("Expires")} <ScanTime value={token.expires_at} /> · {t("Created")} <ScanTime value={token.created_at} />
+                    </p>
+                  </div>
+                  {tokenState(token) === "active" && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-destructive text-xs"
+                      onClick={() =>
+                        act(async () => {
+                          await api.scanRevokeRegistrationToken(token.id);
+                        }, t("Registration token revoked"))
+                      }
+                    >
+                      {t("Revoke")}
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <DeployDialog
+        open={deployOpen}
+        onOpenChange={setDeployOpen}
+        enginePacks={enginePacks}
+        existingNodeIDs={existingNodeIDs}
+        onEnrolled={async () => {
+          await load();
+        }}
+      />
+
+      <NodeEventsDialog node={eventNode} onOpenChange={(open) => !open && setEventNode(null)} />
+
+      <Dialog open={!!decommissionNode} onOpenChange={(open) => !open && setDecommissionNode(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("Decommission remote node")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "This removes the node registration and token. Historical jobs and artifacts remain. The built-in local node cannot be decommissioned.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <Alert variant="destructive">
+            <CircleAlertIcon />
+            <AlertTitle>{decommissionNode?.name}</AlertTitle>
+            <AlertDescription>
+              {t("The node must not be actively executing work. Drain it first when possible.")}
+            </AlertDescription>
+          </Alert>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDecommissionNode(null)}>{t("Cancel")}</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const node = decommissionNode;
+                setDecommissionNode(null);
+                if (node) void act(() => api.scanDecommissionNode(node.id), t("Node decommissioned"));
+              }}
+            >
+              <Trash2Icon className="size-4" /> {t("Decommission")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function StatCard({ label, value, detail, icon }: { label: string; value: number; detail: string; icon: React.ReactNode }) {
+  return (
+    <Card className="py-3">
+      <CardContent className="flex items-center justify-between px-4">
+        <div className="min-w-0">
+          <p className="text-muted-foreground text-xs">{label}</p>
+          <p className="mt-1 font-semibold text-2xl tabular-nums">{value}</p>
+          <p className="truncate text-[10px] text-muted-foreground">{detail}</p>
+        </div>
+        <div className="rounded-lg bg-muted p-2 text-muted-foreground">{icon}</div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function FilterSelect({
+  value,
+  onChange,
+  placeholder,
+  options,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  options: [string, string][];
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger className="h-8 w-[170px] text-xs">
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map(([optionValue, label]) => (
+          <SelectItem key={optionValue} value={optionValue}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function NodeCard({
+  node,
+  onEvents,
+  onAction,
+  onDecommission,
+}: {
+  node: ScanNode;
+  onEvents: () => void;
+  onAction: (action: "disable" | "enable" | "drain" | "maintenance" | "resume", ok: string) => void;
+  onDecommission: () => void;
+}) {
+  const caps = capabilitiesOf(node);
+  const labels = Object.entries((node.labels ?? {}) as Record<string, unknown>).filter(([, value]) => value !== "");
+  const lastHeartbeat = relativeTime(node.last_heartbeat);
+  const maxConcurrency = caps.max_concurrency ?? node.max_concurrency;
+
+  return (
+    <Card className={cn("overflow-hidden", node.kind === "local" && "border-primary/25")}>
+      <CardHeader className="gap-2 pb-2">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <CardTitle className="flex min-w-0 flex-wrap items-center gap-2 text-base">
+              <span className="truncate">{node.name}</span>
+              <span className="font-mono text-muted-foreground text-xs">#{node.id}</span>
+              <Badge variant={node.kind === "local" ? "default" : "outline"} className="text-[10px]">
+                {node.kind === "local" ? t("Local") : t("Remote")}
+              </Badge>
+              <ScanNodeStatusBadge status={node.status} />
+              <DesiredStateBadge state={node.desired_state} />
+            </CardTitle>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              {node.managed_by} · {node.version || t("version unknown")} · {t("instance")} {node.instance_id ? node.instance_id.slice(0, 12) : "—"}
+            </p>
+          </div>
+          <div className="text-right">
+            <p className="text-[10px] text-muted-foreground">{t("Last heartbeat")}</p>
+            <p className="text-xs">{lastHeartbeat}</p>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {node.kind === "local" && (
+          <div className="rounded-md bg-primary/5 px-2 py-1.5 text-[10px] text-muted-foreground">
+            {t("Runs on the control-plane host. It is built in, cannot be deleted, and shares CPU, memory and disk with Suncrow.")}
+          </div>
+        )}
+
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Field label={t("Architecture")} value={caps.arch || "—"} />
+          <Field label={t("Runtime")} value={caps.runtime || "—"} />
+          <Field label={t("Concurrency")} value={`${maxConcurrency} ${t("slots")}`} />
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
+            <span>{t("Configured capacity")}</span>
+            <span className="tabular-nums">{maxConcurrency}</span>
+          </div>
+          <Progress value={Math.min(100, maxConcurrency > 0 ? (maxConcurrency / 8) * 100 : 0)} className="h-1.5" />
+        </div>
+
+        <div className="flex flex-wrap gap-1">
+          {(caps.engines ?? []).map((engine) => (
+            <Badge key={engine} variant="secondary" className="font-mono text-[10px]">{engine}</Badge>
+          ))}
+          {(caps.engines ?? []).length === 0 && (
+            <span className="text-[10px] text-muted-foreground">{t("No engine capabilities reported")}</span>
+          )}
+        </div>
+
+        {labels.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {labels.map(([key, value]) => (
+              <Badge key={key} variant="outline" className="font-mono text-[10px]">
+                {key}={String(value)}
+              </Badge>
+            ))}
+          </div>
+        )}
+
+        {node.last_error && (
+          <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-destructive text-xs">
+            {node.last_error}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+            <ClockIcon className="size-3" />
+            {t("Registered")} <ScanTime value={node.registered_at} />
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            {node.desired_state === "active" ? (
+              <>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onAction("disable", t("Node disabled"))}>
+                  <PowerIcon className="size-3.5" /> {t("Disable")}
+                </Button>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onAction("drain", t("Node draining"))}>
+                  <PauseIcon className="size-3.5" /> {t("Drain")}
+                </Button>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onAction("maintenance", t("Node in maintenance"))}>
+                  <WrenchIcon className="size-3.5" /> {t("Maintenance")}
+                </Button>
+              </>
+            ) : (
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onAction(node.desired_state === "disabled" ? "enable" : "resume", t("Node resumed"))}>
+                {node.desired_state === "disabled" ? <PlayIcon className="size-3.5" /> : <RotateCcwIcon className="size-3.5" />}
+                {t("Resume")}
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEvents}>
+              <ActivityIcon className="size-3.5" /> {t("Events")}
+            </Button>
+            {node.deletable && node.kind === "remote" && (
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-destructive text-xs" onClick={onDecommission}>
+                <Trash2Icon className="size-3.5" /> {t("Decommission")}
+              </Button>
+            )}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border bg-muted/20 px-2 py-1.5">
+      <p className="text-[9px] text-muted-foreground uppercase tracking-wide">{label}</p>
+      <p className="mt-0.5 truncate font-mono text-[10px]">{value}</p>
+    </div>
+  );
+}
+
+function DesiredStateBadge({ state }: { state: ScanNodeDesiredState }) {
+  const label =
+    state === "active" ? t("Active") :
+    state === "draining" ? t("Draining") :
+    state === "maintenance" ? t("Maintenance") :
+    t("Disabled");
+  return <Badge variant="outline" className="text-[10px]">{label}</Badge>;
+}
+
+function TokenStatusBadge({ token }: { token: ScanRegistrationToken }) {
+  const state = tokenState(token);
+  const cls =
+    state === "active" ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" :
+    state === "expired" ? "bg-amber-500/10 text-amber-600 dark:text-amber-400" :
+    "bg-muted text-muted-foreground";
+  return <Badge variant="outline" className={cn("border-transparent text-[10px]", cls)}>{t(state[0].toUpperCase() + state.slice(1))}</Badge>;
+}
+
+function tokenState(token: ScanRegistrationToken): "active" | "used" | "expired" | "revoked" {
+  if (token.revoked_at) return "revoked";
+  if (token.used_count >= token.max_uses) return "used";
+  if (new Date(token.expires_at).getTime() <= Date.now()) return "expired";
+  return "active";
+}
+
+function NodeEventsDialog({ node, onOpenChange }: { node: ScanNode | null; onOpenChange: (open: boolean) => void }) {
+  const [events, setEvents] = React.useState<ScanNodeEvent[]>([]);
+  const [loading, setLoading] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!node) return;
+    setLoading(true);
+    api
+      .scanNode(node.id)
+      .then((resp) => setEvents(resp.events ?? []))
+      .catch((err) => toast.error((err as Error).message))
+      .finally(() => setLoading(false));
+  }, [node]);
+
+  return (
+    <Dialog open={!!node} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[88vh] max-w-3xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("Node events: {name}", { name: node?.name ?? "" })}</DialogTitle>
+          <DialogDescription>
+            {t("Append-only lifecycle history, including stale results, instance replacement and lease recovery.")}
+          </DialogDescription>
+        </DialogHeader>
+        {node && (
+          <div className="grid gap-2 rounded-lg border p-3 text-xs sm:grid-cols-2">
+            <div><span className="text-muted-foreground">{t("Instance")}: </span><span className="font-mono">{node.instance_id || "—"}</span></div>
+            <div><span className="text-muted-foreground">{t("Last heartbeat")}: </span><ScanTime value={node.last_heartbeat} /></div>
+            <div><span className="text-muted-foreground">{t("Desired state")}: </span>{node.desired_state}</div>
+            <div><span className="text-muted-foreground">{t("Status")}: </span>{node.status}</div>
+          </div>
+        )}
+        <div className="space-y-2">
+          {loading && <p className="py-6 text-center text-muted-foreground text-sm">{t("Loading…")}</p>}
+          {!loading && events.length === 0 && <p className="py-6 text-center text-muted-foreground text-sm">{t("No node events yet.")}</p>}
+          {events.map((event) => (
+            <div key={event.id} className="flex gap-3 rounded-lg border p-3">
+              <span className={cn("mt-1 size-2 shrink-0 rounded-full", eventDot(event.event))} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-medium text-xs">{event.event}</span>
+                  <ScanTime value={event.created_at} />
+                </div>
+                <p className="mt-1 text-muted-foreground text-xs">{event.reason || "—"}</p>
+                {event.payload && Object.keys(event.payload).length > 0 && <JsonBlock value={event.payload} className="mt-2 max-h-40" />}
+              </div>
+            </div>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function eventDot(event: string) {
+  if (event.includes("error") || event.includes("rejected") || event.includes("offline")) return "bg-destructive";
+  if (event.includes("superseded") || event.includes("maintenance") || event.includes("drain")) return "bg-amber-500";
+  if (event.includes("enabled") || event.includes("registered") || event.includes("finished")) return "bg-emerald-500";
+  return "bg-sky-500";
+}
+
+function DeployDialog({
+  open,
+  onOpenChange,
+  enginePacks,
+  existingNodeIDs,
+  onEnrolled,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  enginePacks: ScanEnginePack[];
+  existingNodeIDs: Set<number>;
+  onEnrolled: () => Promise<void>;
+}) {
+  const [nameHint, setNameHint] = React.useState("");
+  const [ttl, setTtl] = React.useState("900");
+  const [labels, setLabels] = React.useState("region=default,egress=direct");
+  const [busy, setBusy] = React.useState(false);
+  const [issued, setIssued] = React.useState<{ token: string; expires: string; issuedAt: number } | null>(null);
+  const [waiting, setWaiting] = React.useState(false);
+  const [enrolledNode, setEnrolledNode] = React.useState<ScanNode | null>(null);
+  const [copied, setCopied] = React.useState(false);
+
+  const pack = enginePacks.find((item) => item.enabled && item.image_digest.startsWith("sha256:")) ??
+    enginePacks.find((item) => item.enabled) ??
+    enginePacks[0];
+
+  React.useEffect(() => {
+    if (!open) {
+      setIssued(null);
+      setWaiting(false);
+      setEnrolledNode(null);
+      setCopied(false);
+      setNameHint("");
+      setTtl("900");
+      setLabels("region=default,egress=direct");
+    }
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!open || !issued || !waiting) return;
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const resp = await api.scanNodes();
+        const found = (resp.nodes ?? []).find(
+          (node) => node.kind === "remote" && !existingNodeIDs.has(node.id) && new Date(node.registered_at).getTime() >= issued.issuedAt,
+        );
+        if (found && !cancelled) {
+          setEnrolledNode(found);
+          setWaiting(false);
+          toast.success(t("Node {name} is online", { name: found.name }));
+          await onEnrolled();
+        }
+      } catch {
+        // Keep waiting; the page-level poll surfaces connection errors.
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [open, issued, waiting, existingNodeIDs, onEnrolled]);
+
+  const createToken = async () => {
+    setBusy(true);
+    try {
+      const resp = await api.scanCreateRegistrationToken({
+        name_hint: nameHint.trim() || undefined,
+        ttl_seconds: Number(ttl) || 900,
+        max_uses: 1,
+        labels: parseLabels(labels),
+      });
+      setIssued({ token: resp.token, expires: resp.registration_token.expires_at, issuedAt: Date.now() });
+      setWaiting(true);
+      await onEnrolled();
+    } catch (err) {
+      toast.error(t("Failed to create registration token: {error}", { error: (err as Error).message }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const installCommand = issued
+    ? buildInstallCommand(issued.token, pack?.image ?? "ghcr.io/example/suncrow-scan-engine", pack?.image_digest ?? "sha256:REPLACE_ME")
+    : "";
+
+  const copy = async (value: string, message: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      toast.success(message);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch (err) {
+      toast.error(t("Copy failed: {error}", { error: (err as Error).message }));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("Deploy remote scan node")}</DialogTitle>
+          <DialogDescription>
+            {t(
+              "Generate a short-lived token, run the command on a host with Docker, then wait for the first heartbeat. The token is shown only once.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+
+        {!issued ? (
+          <div className="grid gap-4">
+            <Alert>
+              <ShieldCheckIcon />
+              <AlertTitle>{t("Outbound-only enrollment")}</AlertTitle>
+              <AlertDescription>
+                {t("The node receives only work claims and scoped engine metadata. It never receives PostgreSQL credentials, the operator JWT or LLM keys.")}
+              </AlertDescription>
+            </Alert>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5">
+                <Label>{t("Node name hint")}</Label>
+                <Input value={nameHint} onChange={(event) => setNameHint(event.target.value)} placeholder="scan-hk-01" />
+              </div>
+              <div className="grid gap-1.5">
+                <Label>{t("Token lifetime")}</Label>
+                <Select value={ttl} onValueChange={setTtl}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="900">{t("15 minutes")}</SelectItem>
+                    <SelectItem value="1800">{t("30 minutes")}</SelectItem>
+                    <SelectItem value="3600">{t("60 minutes")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>{t("Labels")}</Label>
+              <Input value={labels} onChange={(event) => setLabels(event.target.value)} className="font-mono text-xs" placeholder="region=hk,egress=proxy-a" />
+              <p className="text-[10px] text-muted-foreground">
+                {t("Comma-separated key=value pairs. Labels are copied to the node when it registers.")}
+              </p>
+            </div>
+            {!pack?.image_digest.startsWith("sha256:") && (
+              <Alert variant="destructive">
+                <CircleAlertIcon />
+                <AlertTitle>{t("No pinned engine digest")}</AlertTitle>
+                <AlertDescription>
+                  {t("Configure SUNCROW_SCAN_ENGINE_DIGEST with a sha256 digest before using remote nodes in production.")}
+                </AlertDescription>
+              </Alert>
+            )}
+            <div className="rounded-lg border bg-muted/20 p-3 text-xs">
+              <p className="font-medium">{t("Engine image")}</p>
+              <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
+                {pack ? `${pack.image}@${pack.image_digest}` : t("No engine pack configured")}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-4">
+            <Alert>
+              <KeyRoundIcon />
+              <AlertTitle>{t("One-time token issued")}</AlertTitle>
+              <AlertDescription>
+                {t("Copy this command now. The plaintext token is not stored and cannot be shown again. It expires at {time}.", {
+                  time: new Date(issued.expires).toLocaleString(),
+                })}
+              </AlertDescription>
+            </Alert>
+            <div className="rounded-lg border bg-muted/20 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="font-medium text-xs">{t("Registration token")}</p>
+                <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => void copy(issued.token, t("Token copied"))}>
+                  {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+                  {t("Copy")}
+                </Button>
+              </div>
+              <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[10px]">{issued.token}</pre>
+            </div>
+            <div className="rounded-lg border bg-muted/20 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="font-medium text-xs">{t("Installation command")}</p>
+                <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => void copy(installCommand, t("Installation command copied"))}>
+                  <CopyIcon className="size-3.5" /> {t("Copy")}
+                </Button>
+              </div>
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md bg-background/60 p-2 font-mono text-[10px]">{installCommand}</pre>
+            </div>
+            <div className="flex items-center gap-2 rounded-lg border p-3 text-xs">
+              {enrolledNode ? (
+                <>
+                  <CheckIcon className="size-4 text-emerald-500" />
+                  <span>{t("Node {name} registered and sent its first heartbeat.", { name: enrolledNode.name })}</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCwIcon className="size-4 animate-spin text-muted-foreground" />
+                  <span>{t("Waiting for first heartbeat. This page refreshes automatically.")}</span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{issued ? t("Close") : t("Cancel")}</Button>
+          {!issued && (
+            <Button onClick={() => void createToken()} disabled={busy}>
+              {busy ? t("Generating…") : t("Generate token and command")}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function buildInstallCommand(token: string, engineImage: string, engineDigest: string) {
+  const base = typeof window === "undefined" ? "https://suncrow.example.com" : window.location.origin;
+  return [
+    `curl -fsSL \\`,
+    `  -H 'X-Scan-Registration-Token: ${token}' \\`,
+    `  ${base}/api/scan-node/v1/install.sh \\`,
+    `  -o /tmp/suncrow-scan-node-install.sh`,
+    ``,
+    `sudo SUNCROW_SCAN_CONTROL_PLANE='${base}' \\`,
+    `  SUNCROW_SCAN_REGISTRATION_TOKEN='${token}' \\`,
+    `  SUNCROW_SCAN_ENGINE_IMAGE='${engineImage}' \\`,
+    `  SUNCROW_SCAN_ENGINE_DIGEST='${engineDigest}' \\`,
+    `  sh /tmp/suncrow-scan-node-install.sh`,
+  ].join("\n");
+}
+
+function parseLabels(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of raw.split(",")) {
+    const [key, ...rest] = part.trim().split("=");
+    const value = rest.join("=").trim();
+    if (key?.trim() && value) out[key.trim()] = value;
+  }
+  return out;
+}
+
+function capabilitiesOf(node: ScanNode): NodeCapabilities {
+  return (node.capabilities ?? {}) as NodeCapabilities;
+}
+
+function relativeTime(value?: string): string {
+  if (!value) return t("Never");
+  const diff = Date.now() - new Date(value).getTime();
+  if (!Number.isFinite(diff)) return "—";
+  const abs = Math.abs(diff);
+  if (abs < 60_000) return t("{count}s ago", { count: Math.max(1, Math.round(abs / 1000)) });
+  if (abs < 3_600_000) return t("{count}m ago", { count: Math.round(abs / 60_000) });
+  if (abs < 86_400_000) return t("{count}h ago", { count: Math.round(abs / 3_600_000) });
+  return t("{count}d ago", { count: Math.round(abs / 86_400_000) });
+}

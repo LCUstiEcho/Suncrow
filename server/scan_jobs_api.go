@@ -1,0 +1,350 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/LCUstiEcho/suncrow/db"
+)
+
+// POST /api/scan/jobs
+func (s *Server) createScanJob(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	var req struct {
+		Name                string          `json:"name"`
+		ProfileID           int64           `json:"profile_id"`
+		CompanyID           int64           `json:"company_id"`
+		TaskID              int64           `json:"task_id"`
+		TargetSource        string          `json:"target_source"`
+		Scope               json.RawMessage `json:"scope"`
+		TargetSourceRef     json.RawMessage `json:"target_source_ref"`
+		Options             json.RawMessage `json:"options"`
+		NodePlacement       string          `json:"node_placement"`
+		PinnedNodeID        *int64          `json:"pinned_node_id"`
+		AllowRemoteOverflow bool            `json:"allow_remote_overflow"`
+		Start               bool            `json:"start"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	job, err := store.CreateScanJob(db.CreateScanJobReq{
+		TaskID:              req.TaskID,
+		CompanyID:           req.CompanyID,
+		ProfileID:           req.ProfileID,
+		Name:                req.Name,
+		TargetSource:        req.TargetSource,
+		Scope:               req.Scope,
+		TargetSourceRef:     req.TargetSourceRef,
+		Options:             req.Options,
+		NodePlacement:       req.NodePlacement,
+		PinnedNodeID:        req.PinnedNodeID,
+		AllowRemoteOverflow: req.AllowRemoteOverflow,
+		CreatedBy:           "operator",
+	})
+	if err != nil {
+		writeScanValidationErr(w, err)
+		return
+	}
+	if req.Start {
+		job, err = store.StartScanJob(job.ID)
+		if err != nil {
+			writeScanStateErr(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"job": job})
+}
+
+// POST /api/scan/jobs/{id}/start
+func (s *Server) startScanJob(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanJobID(w, r)
+	if !ok {
+		return
+	}
+	job, err := store.StartScanJob(id)
+	if err != nil {
+		writeScanStateErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
+}
+
+// POST /api/scan/jobs/{id}/pause
+func (s *Server) pauseScanJob(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanJobID(w, r)
+	if !ok {
+		return
+	}
+	if err := store.PauseScanJob(id); err != nil {
+		writeScanStateErr(w, err)
+		return
+	}
+	job, _ := store.GetScanJob(id)
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
+}
+
+// POST /api/scan/jobs/{id}/resume
+func (s *Server) resumeScanJob(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanJobID(w, r)
+	if !ok {
+		return
+	}
+	if err := store.ResumeScanJob(id); err != nil {
+		writeScanStateErr(w, err)
+		return
+	}
+	job, _ := store.GetScanJob(id)
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
+}
+
+// POST /api/scan/jobs/{id}/cancel
+func (s *Server) cancelScanJob(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanJobID(w, r)
+	if !ok {
+		return
+	}
+	if err := store.CancelScanJob(id); err != nil {
+		writeScanStateErr(w, err)
+		return
+	}
+	job, _ := store.GetScanJob(id)
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
+}
+
+// GET /api/scan/jobs/{id}/observations
+func (s *Server) listScanJobObservations(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanJobID(w, r)
+	if !ok {
+		return
+	}
+	if !scanJobExists(w, store, id) {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	items, total, err := store.ListScanJobObservations(id, limit, offset)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"observations": items, "count": len(items), "total": total})
+}
+
+// GET /api/scan/jobs/{id}/candidates
+func (s *Server) listScanJobCandidates(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanJobID(w, r)
+	if !ok {
+		return
+	}
+	if !scanJobExists(w, store, id) {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := store.ListScanJobCandidates(id, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"candidates": items, "count": len(items)})
+}
+
+// GET /api/scan/jobs/{id}/artifacts
+func (s *Server) listScanJobArtifacts(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanJobID(w, r)
+	if !ok {
+		return
+	}
+	if !scanJobExists(w, store, id) {
+		return
+	}
+	items, err := store.ListScanArtifacts(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"artifacts": items, "count": len(items)})
+}
+
+// GET /api/scan/artifacts/{id}/download
+func (s *Server) downloadScanArtifact(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid artifact id")
+		return
+	}
+	a, err := store.GetScanArtifact(id)
+	if errors.Is(err, db.ErrScanArtifactNotFound) {
+		writeErr(w, http.StatusNotFound, "artifact not found")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	path, err := s.confineScanArtifactPath(a.StoragePath)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "artifact file not found")
+		return
+	}
+	defer f.Close()
+	if a.ContentType != "" {
+		w.Header().Set("Content-Type", a.ContentType)
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", a.Filename))
+	w.Header().Set("X-Content-SHA256", a.SHA256)
+	http.ServeContent(w, r, a.Filename, a.CreatedAt, f)
+}
+
+func (s *Server) confineScanArtifactPath(p string) (string, error) {
+	root := filepath.Join(s.dataDir, "scan")
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(absRoot, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", errors.New("artifact path is outside the scan data directory")
+	}
+	return abs, nil
+}
+
+func writeScanValidationErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, db.ErrScanProfileNotFound):
+		writeErr(w, http.StatusBadRequest, "scan profile not found")
+	default:
+		writeErr(w, http.StatusBadRequest, err.Error())
+	}
+}
+
+func writeScanStateErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, db.ErrScanJobNotFound):
+		writeErr(w, http.StatusNotFound, "scan job not found")
+	case errors.Is(err, db.ErrScanJobState):
+		writeErr(w, http.StatusConflict, err.Error())
+	default:
+		writeErr(w, http.StatusConflict, err.Error())
+	}
+}
+
+// POST /api/scan/templates
+func (s *Server) createScanTemplate(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	var req struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Definition  json.RawMessage `json:"definition"`
+		Enabled     *bool           `json:"enabled"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	p, err := store.CreateScanProfile(db.CreateScanProfileReq{
+		Name: req.Name, Description: req.Description, Definition: req.Definition, Enabled: enabled,
+	})
+	if err != nil {
+		writeScanValidationErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"template": p})
+}
+
+// GET /api/scan/templates
+func (s *Server) listScanTemplates(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	items, err := store.ListScanProfiles()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"templates": items, "count": len(items)})
+}
+
+// GET /api/scan/engine-packs
+func (s *Server) listScanEnginePacks(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	items, err := store.ListScanEnginePacks()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"engine_packs": items, "count": len(items)})
+}

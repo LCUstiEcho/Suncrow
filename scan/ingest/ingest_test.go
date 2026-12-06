@@ -1,0 +1,154 @@
+package ingest
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestReadSubfinderSkipsCommentsAndInvalidLines(t *testing.T) {
+	res, err := Parse("subfinder-plain", strings.NewReader(`
+# comment
+WWW.Example.COM
+www.example.com.
+
+not a host!
+api.example.com
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 3 || len(res.Assets) != 3 || res.Skipped != 1 {
+		t.Fatalf("events=%d assets=%d skipped=%d", res.Events, len(res.Assets), res.Skipped)
+	}
+	if len(res.Facts) != 3 || res.Facts[0].Source != FactSourceToolOutput {
+		t.Fatalf("facts = %+v", res.Facts)
+	}
+	if !res.Hosts()["www.example.com"] || !res.Hosts()["api.example.com"] {
+		t.Fatalf("hosts = %v", res.Hosts())
+	}
+}
+
+func TestReadNaabuJSONL(t *testing.T) {
+	res, err := Parse("naabu-jsonl", strings.NewReader(`
+{"host":"app.example.com","ip":"198.51.100.10","port":443}
+{"host":"app.example.com","port":8443}
+{"host":"bad.example.com","port":0}
+not-json
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 2 || res.Ports != 2 || res.Skipped != 2 {
+		t.Fatalf("events=%d ports=%d skipped=%d", res.Events, res.Ports, res.Skipped)
+	}
+	if len(res.Assets) != 2 {
+		t.Fatalf("assets = %+v", res.Assets)
+	}
+	if res.Assets[0].Type != "service" || res.Assets[0].IP != "198.51.100.10" ||
+		res.Assets[0].Port != 443 || res.Assets[0].ServiceName != "unknown" {
+		t.Fatalf("first asset = %+v", res.Assets[0])
+	}
+}
+
+func TestReadKatanaJSONL(t *testing.T) {
+	res, err := Parse("katana-jsonl", strings.NewReader(`
+{"url":"https://user:pass@app.example.com/admin?x=1"}
+{"url":"javascript:alert(1)"}
+{"url":""}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 1 || len(res.Assets) != 1 || res.Skipped != 2 {
+		t.Fatalf("events=%d assets=%+v skipped=%d", res.Events, res.Assets, res.Skipped)
+	}
+	if res.Assets[0].URL != "https://app.example.com/admin?x=1" {
+		t.Fatalf("userinfo not stripped: %q", res.Assets[0].URL)
+	}
+	if !res.URLs()["https://app.example.com/admin?x=1"] {
+		t.Fatalf("urls = %v", res.URLs())
+	}
+}
+
+func TestReadHttpxJSONLEnrichmentAndSafety(t *testing.T) {
+	res, err := Parse("httpx-jsonl", strings.NewReader(`
+{"url":"https://user:pass@www.example.com/","status_code":200,"title":"Example","tech":["nginx","react"],"webserver":"nginx","cdn_name":"cdn-x","jarm_hash":"jarm-1","content_length":42,"ip":"198.51.100.20","tls":{"version":"TLSv1.3"}}
+{"url":"ftp://www.example.com/"}
+not-json
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 1 || len(res.Assets) != 1 || res.Skipped != 2 {
+		t.Fatalf("events=%d assets=%+v skipped=%d", res.Events, res.Assets, res.Skipped)
+	}
+	a := res.Assets[0]
+	if a.URL != "https://www.example.com/" || a.WebServer != "nginx" || a.CDNName != "cdn-x" ||
+		a.JARM != "jarm-1" || a.IP != "198.51.100.20" || a.StatusCode == nil || *a.StatusCode != 200 ||
+		a.ContentLength == nil || *a.ContentLength != 42 || len(a.Technologies) != 2 || len(a.TLS) == 0 {
+		t.Fatalf("asset = %+v", a)
+	}
+	if strings.Contains(res.Facts[0].Detail, "pass") {
+		t.Fatalf("fact leaked userinfo: %s", res.Facts[0].Detail)
+	}
+}
+
+func TestReadNucleiJSONLProducesCandidateNotFinding(t *testing.T) {
+	res, err := Parse("nuclei-jsonl", strings.NewReader(`
+{"template-id":"CVE-2026-0001","info":{"name":"Example RCE","severity":"HIGH"},"host":"https://user:pass@app.example.com","matched-at":"https://app.example.com/x","matcher-name":"body","extracted-results":["root"]}
+{"template-id":"","info":{"name":"bad"},"host":"app.example.com"}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 1 || len(res.Candidates) != 1 || res.Skipped != 1 {
+		t.Fatalf("events=%d candidates=%+v skipped=%d", res.Events, res.Candidates, res.Skipped)
+	}
+	c := res.Candidates[0]
+	if c.AssetKey != "app.example.com" || c.TemplateID != "CVE-2026-0001" || c.Severity != "high" ||
+		c.Title != "Example RCE" || len(c.Data) == 0 {
+		t.Fatalf("candidate = %+v", c)
+	}
+	if len(res.Assets) != 1 || res.Assets[0].URL != "https://app.example.com" {
+		t.Fatalf("assets = %+v", res.Assets)
+	}
+	if strings.Contains(string(c.Data), "pass") {
+		t.Fatalf("candidate data leaked userinfo: %s", c.Data)
+	}
+}
+
+func TestReadNmapAndFfuf(t *testing.T) {
+	nmap := `<nmaprun><host><status state="up"/><address addr="198.51.100.30" addrtype="ipv4"/>` +
+		`<hostnames><hostname name="www.example.com" type="user"/></hostnames>` +
+		`<ports><port protocol="tcp" portid="443"><state state="open"/>` +
+		`<service name="https" product="nginx" version="1.25"/></port></ports></host></nmaprun>`
+	res, err := Parse("nmap-xml", strings.NewReader(nmap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 1 || res.Ports != 1 || len(res.Assets) != 2 || len(res.Facts) != 1 {
+		t.Fatalf("nmap events=%d ports=%d assets=%+v facts=%+v", res.Events, res.Ports, res.Assets, res.Facts)
+	}
+	if !res.URLs()["https://198.51.100.30:443"] {
+		t.Fatalf("urls = %v", res.URLs())
+	}
+
+	ffuf := `{"results":[{"input":{"FUZZ":"admin"},"status":200,"length":12,"url":"http://example.com/admin"},` +
+		`{"input":{},"status":0,"url":"not-a-url"}]}`
+	res, err = Parse("ffuf-json", strings.NewReader(ffuf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 1 || len(res.Assets) != 1 || res.Skipped != 1 {
+		t.Fatalf("ffuf events=%d assets=%+v skipped=%d", res.Events, res.Assets, res.Skipped)
+	}
+	if res.Assets[0].URL != "http://example.com/admin" {
+		t.Fatalf("ffuf asset = %+v", res.Assets[0])
+	}
+}
+
+func TestParseRejectsUnknownFormat(t *testing.T) {
+	if _, err := Parse("made-up", strings.NewReader("")); err == nil {
+		t.Fatal("unknown format accepted")
+	}
+}

@@ -1,0 +1,718 @@
+// Package ingest normalizes scanner output into assets, facts and notable
+// items. It is deliberately independent from the agent package: the same
+// parsers serve the legacy ingest_scan_output tool and the native scan node.
+//
+// Safety rules from the original agent implementation are preserved. Only
+// typed fields are read, free text is kept as one Go-quoted fact detail, URL
+// userinfo is stripped, and no raw scanner output is returned to a model.
+package ingest
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// NotableMax caps the notable items returned per kind.
+const NotableMax = 20
+
+// MaxItems caps the assets and facts one file may yield.
+const MaxItems = 50000
+
+// MaxLineBytes caps one JSONL line, its newline included.
+const MaxLineBytes = 64 << 10
+
+const FactSourceToolOutput = "tool_output"
+
+var (
+	hostRe  = regexp.MustCompile(`^[a-z0-9_.-]{1,253}$`)
+	tokenRe = regexp.MustCompile(`^[A-Za-z0-9_.>-]{1,128}$`)
+)
+
+// PortService mirrors the insert_assets open_ports entry without importing db.
+type PortService struct {
+	Port    int    `json:"port"`
+	Service string `json:"service,omitempty"`
+}
+
+// Asset is one insert_assets item produced by a parser.
+type Asset struct {
+	Type string `json:"type,omitempty"`
+
+	Domain      string   `json:"domain,omitempty"`
+	ICP         string   `json:"icp,omitempty"`
+	RecordType  string   `json:"record_type,omitempty"`
+	RecordValue []string `json:"record_value,omitempty"`
+
+	IP           string        `json:"ip,omitempty"`
+	BoundDomains []string      `json:"bound_domains,omitempty"`
+	OpenPorts    []PortService `json:"open_ports,omitempty"`
+
+	AppName     string `json:"app_name,omitempty"`
+	BundleID    string `json:"bundle_id,omitempty"`
+	Category    string `json:"category,omitempty"`
+	Description string `json:"description,omitempty"`
+	AppICP      string `json:"app_icp,omitempty"`
+
+	URL           string           `json:"url,omitempty"`
+	Technologies  []string         `json:"technologies,omitempty"`
+	StatusCode    *int             `json:"status_code,omitempty"`
+	ContentLength *int64           `json:"content_length,omitempty"`
+	PageTitle     string           `json:"page_title,omitempty"`
+	FaviconMMH3   string           `json:"favicon_mmh3,omitempty"`
+	Auth          []map[string]any `json:"auth,omitempty"`
+	ServiceName   string           `json:"service_name,omitempty"`
+	ServiceIP     string           `json:"service_ip,omitempty"`
+	Port          int              `json:"port,omitempty"`
+	Proto         string           `json:"proto,omitempty"`
+
+	Method string           `json:"method,omitempty"`
+	Params []map[string]any `json:"params,omitempty"`
+
+	WebServer        string          `json:"web_server,omitempty"`
+	CDNName          string          `json:"cdn_name,omitempty"`
+	JARM             string          `json:"jarm,omitempty"`
+	Tags             []string        `json:"tags,omitempty"`
+	TLS              json.RawMessage `json:"tls,omitempty"`
+	ResponseBodyHash string          `json:"response_body_hash,omitempty"`
+}
+
+// Fact is one fact produced by a parser. Detail is already a Go-quoted string.
+type Fact struct {
+	Summary string `json:"summary"`
+	Detail  string `json:"detail"`
+	Source  string `json:"source"`
+}
+
+// Candidate is a scanner hint that must still pass evidence review.
+type Candidate struct {
+	AssetKey   string          `json:"asset_key"`
+	TemplateID string          `json:"template_id,omitempty"`
+	Severity   string          `json:"severity,omitempty"`
+	Title      string          `json:"title,omitempty"`
+	Data       json.RawMessage `json:"data,omitempty"`
+}
+
+// Result is everything one scanner file yields.
+type Result struct {
+	Events    int  `json:"events"`
+	Ports     int  `json:"ports"`
+	Skipped   int  `json:"skipped"`
+	Oversized int  `json:"oversized"`
+	OverCap   int  `json:"over_cap"`
+	Truncated bool `json:"truncated"`
+
+	Assets     []Asset             `json:"assets"`
+	Facts      []Fact              `json:"facts"`
+	Candidates []Candidate         `json:"candidates"`
+	Notable    map[string][]string `json:"notable"`
+
+	hosts map[string]bool
+	urls  map[string]bool
+}
+
+// NewResult returns an empty parser result.
+func NewResult() *Result {
+	return &Result{
+		Assets:     []Asset{},
+		Facts:      []Fact{},
+		Candidates: []Candidate{},
+		Notable:    map[string][]string{},
+		hosts:      map[string]bool{},
+		urls:       map[string]bool{},
+	}
+}
+
+func (s *Result) note(kind, item string) {
+	if len(s.Notable[kind]) < NotableMax {
+		s.Notable[kind] = append(s.Notable[kind], item)
+	}
+}
+
+// Hosts returns the distinct hosts seen by the parser.
+func (s *Result) Hosts() map[string]bool { return s.hosts }
+
+// URLs returns the distinct URLs seen by the parser.
+func (s *Result) URLs() map[string]bool { return s.urls }
+
+func (s *Result) full() bool {
+	if len(s.Assets)+len(s.Facts) < MaxItems {
+		return false
+	}
+	s.OverCap++
+	s.Truncated = true
+	return true
+}
+
+func (s *Result) fact(summary string, detail any) {
+	b, _ := json.Marshal(detail)
+	s.Facts = append(s.Facts, Fact{
+		Summary: summary,
+		Detail:  strconv.Quote(string(b)),
+		Source:  FactSourceToolOutput,
+	})
+}
+
+// Host returns h as a lower-case IP or hostname, "" when it is neither.
+func Host(h string) string {
+	h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.String()
+	}
+	if hostRe.MatchString(h) {
+		return h
+	}
+	return ""
+}
+
+// URL returns raw re-serialized without userinfo, and its host, when it is an
+// http(s) URL with a valid host.
+func URL(raw string) (string, string) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", ""
+	}
+	h := Host(u.Hostname())
+	if h == "" {
+		return "", ""
+	}
+	u.User = nil
+	return u.String(), h
+}
+
+// StripUserinfo removes userinfo from a URL or bare authority while keeping
+// every other byte. Unlike URL it never rejects a value.
+func StripUserinfo(raw string) string {
+	start := 0
+	if i := strings.Index(raw, "//"); i == 0 || i > 0 && raw[i-1] == ':' && !strings.ContainsAny(raw[:i-1], "/?#@") {
+		start = i + 2
+	} else if strings.ContainsAny(raw, "/?#") {
+		return raw
+	}
+	auth := raw[start:]
+	if j := strings.IndexAny(auth, "/?#"); j >= 0 {
+		auth = auth[:j]
+	}
+	if at := strings.LastIndex(auth, "@"); at >= 0 {
+		return raw[:start] + raw[start+at+1:]
+	}
+	return raw
+}
+
+// HostOf reads a host from a URL, host:port or bare host.
+func HostOf(s string) string {
+	if _, h := URL(s); h != "" {
+		return h
+	}
+	if h, _, err := net.SplitHostPort(strings.TrimSpace(s)); err == nil {
+		return Host(h)
+	}
+	return Host(s)
+}
+
+func token(s string) string {
+	if tokenRe.MatchString(s) {
+		return s
+	}
+	return ""
+}
+
+// Parse dispatches by format name.
+func Parse(format string, r io.Reader) (*Result, error) {
+	res := NewResult()
+	if err := Read(format, r, res); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// Read parses format into res, appending to any existing content.
+func Read(format string, r io.Reader, res *Result) error {
+	switch format {
+	case "nmap-xml":
+		return ReadNmapXML(r, res)
+	case "nuclei-jsonl":
+		oversized, err := readJSONLines(r, res.addNuclei)
+		res.Oversized += oversized
+		return err
+	case "httpx-jsonl":
+		oversized, err := readJSONLines(r, res.addHttpx)
+		res.Oversized += oversized
+		return err
+	case "ffuf-json":
+		return ReadFfufJSON(r, res)
+	case "subfinder-plain":
+		return ReadSubfinder(r, res)
+	case "naabu-jsonl":
+		oversized, err := readJSONLines(r, res.addNaabu)
+		res.Oversized += oversized
+		return err
+	case "katana-jsonl":
+		oversized, err := readJSONLines(r, res.addKatana)
+		res.Oversized += oversized
+		return err
+	}
+	return fmt.Errorf("unknown scan output format %q", format)
+}
+
+// ---- nmap -oX ----
+
+type nmapHost struct {
+	Status struct {
+		State string `xml:"state,attr"`
+	} `xml:"status"`
+	Addrs []struct {
+		Addr string `xml:"addr,attr"`
+		Type string `xml:"addrtype,attr"`
+	} `xml:"address"`
+	Names []struct {
+		Name string `xml:"name,attr"`
+		Type string `xml:"type,attr"`
+	} `xml:"hostnames>hostname"`
+	Ports []struct {
+		Proto string `xml:"protocol,attr"`
+		ID    string `xml:"portid,attr"`
+		State struct {
+			State string `xml:"state,attr"`
+		} `xml:"state"`
+		Svc struct {
+			Name    string   `xml:"name,attr"`
+			Product string   `xml:"product,attr"`
+			Version string   `xml:"version,attr"`
+			Tunnel  string   `xml:"tunnel,attr"`
+			CPE     []string `xml:"cpe"`
+		} `xml:"service"`
+	} `xml:"ports>port"`
+	OS []struct {
+		Name     string `xml:"name,attr"`
+		Accuracy string `xml:"accuracy,attr"`
+	} `xml:"os>osmatch"`
+}
+
+// ReadNmapXML streams one <host> element at a time.
+func ReadNmapXML(r io.Reader, s *Result) error {
+	dec := xml.NewDecoder(r)
+	root := false
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			if !root {
+				return errors.New("no nmaprun element")
+			}
+			return nil
+		}
+		if err == nil {
+			se, ok := tok.(xml.StartElement)
+			root = root || (ok && se.Name.Local == "nmaprun")
+			if !ok || se.Name.Local != "host" {
+				continue
+			}
+			var h nmapHost
+			if err = dec.DecodeElement(&h, &se); err == nil {
+				s.Events++
+				s.addNmapHost(h)
+				continue
+			}
+		}
+		if s.Events == 0 {
+			return err
+		}
+		s.Truncated = true
+		return nil
+	}
+}
+
+func nmapWebScheme(name, tunnel string) string {
+	switch name {
+	case "http", "http-alt", "http-proxy":
+		if tunnel == "ssl" {
+			return "https"
+		}
+		return "http"
+	case "https", "https-alt":
+		return "https"
+	}
+	return ""
+}
+
+func (s *Result) addNmapHost(h nmapHost) {
+	if h.Status.State != "up" || s.full() {
+		return
+	}
+	ip := ""
+	for _, a := range h.Addrs {
+		if ip == "" && (a.Type == "ipv4" || a.Type == "ipv6") && net.ParseIP(a.Addr) != nil {
+			ip = Host(a.Addr)
+		}
+	}
+	if ip == "" {
+		s.Skipped++
+		return
+	}
+	s.hosts[ip] = true
+	detail := map[string]any{"ip": ip, "hostnames": h.Names, "os": h.OS}
+	var bound []string
+	for _, n := range h.Names {
+		if hn := Host(n.Name); n.Type == "user" && hn != "" && net.ParseIP(hn) == nil {
+			bound = append(bound, hn)
+		}
+	}
+	var open []PortService
+	var list []string
+	var ports []map[string]any
+	for _, p := range h.Ports {
+		port, err := strconv.Atoi(p.ID)
+		if err != nil || port <= 0 || port > 65535 || p.State.State != "open" ||
+			(p.Proto != "tcp" && p.Proto != "udp" && p.Proto != "sctp") {
+			continue
+		}
+		name := token(p.Svc.Name)
+		if name == "" {
+			name = "unknown"
+		}
+		s.Ports++
+		pp := fmt.Sprintf("%d/%s", port, p.Proto)
+		list = append(list, pp)
+		open = append(open, PortService{Port: port, Service: name})
+		ports = append(ports, map[string]any{"port": pp, "service": p.Svc.Name, "product": p.Svc.Product,
+			"version": p.Svc.Version, "tunnel": p.Svc.Tunnel, "cpe": p.Svc.CPE})
+		s.note("ports", ip+" "+pp+" "+name)
+		if scheme := nmapWebScheme(name, p.Svc.Tunnel); scheme != "" && p.Proto == "tcp" {
+			u := scheme + "://" + net.JoinHostPort(ip, strconv.Itoa(port))
+			s.urls[u] = true
+			s.note("urls", u)
+			s.Assets = append(s.Assets, Asset{Type: "service", URL: u, IP: ip})
+		} else {
+			s.Assets = append(s.Assets, Asset{Type: "service", IP: ip, Port: port, ServiceName: name})
+		}
+	}
+	s.Assets = append(s.Assets, Asset{Type: "ip", IP: ip, BoundDomains: bound, OpenPorts: open})
+	s.note("hosts", fmt.Sprintf("%s (%d open ports)", ip, len(list)))
+	shown := list
+	if len(shown) > 50 {
+		shown = shown[:50]
+	}
+	summary := fmt.Sprintf("nmap: host %s has %d open ports: %s", ip, len(list), strings.Join(shown, ", "))
+	if len(list) > len(shown) {
+		summary += fmt.Sprintf(" and %d more", len(list)-len(shown))
+	}
+	detail["ports"] = ports
+	s.fact(summary, detail)
+}
+
+// ---- JSONL ----
+
+func readJSONLines(r io.Reader, fn func(line []byte)) (int, error) {
+	oversized := 0
+	br := bufio.NewReaderSize(r, MaxLineBytes)
+	for {
+		line, err := br.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			for errors.Is(err, bufio.ErrBufferFull) {
+				_, err = br.ReadSlice('\n')
+			}
+			oversized++
+			line = nil
+		}
+		if len(bytes.TrimSpace(line)) > 0 {
+			fn(line)
+		}
+		if errors.Is(err, io.EOF) {
+			return oversized, nil
+		}
+		if err != nil {
+			return oversized, err
+		}
+	}
+}
+
+type nucleiResult struct {
+	TemplateID string `json:"template-id"`
+	Info       struct {
+		Name     string `json:"name"`
+		Severity string `json:"severity"`
+	} `json:"info"`
+	Host        string   `json:"host"`
+	MatchedAt   string   `json:"matched-at"`
+	MatcherName string   `json:"matcher-name"`
+	Extracted   []string `json:"extracted-results"`
+}
+
+func (s *Result) addNuclei(line []byte) {
+	var r nucleiResult
+	if s.full() {
+		return
+	}
+	if json.Unmarshal(line, &r) != nil {
+		s.Skipped++
+		return
+	}
+	host := HostOf(r.Host)
+	if host == "" {
+		host = HostOf(r.MatchedAt)
+	}
+	tid := token(r.TemplateID)
+	if tid == "" || host == "" {
+		s.Skipped++
+		return
+	}
+	sev := strings.ToLower(r.Info.Severity)
+	switch sev {
+	case "info", "low", "medium", "high", "critical":
+	default:
+		sev = "unknown"
+	}
+	s.Events++
+	s.hosts[host] = true
+	if u, _ := URL(r.MatchedAt); u != "" {
+		s.urls[u] = true
+	}
+	candidateData, _ := json.Marshal(map[string]any{
+		"name": r.Info.Name, "host": StripUserinfo(r.Host), "matched_at": StripUserinfo(r.MatchedAt),
+		"matcher_name": r.MatcherName, "extracted_results": r.Extracted,
+	})
+	s.Candidates = append(s.Candidates, Candidate{
+		AssetKey: host, TemplateID: tid, Severity: sev, Title: r.Info.Name, Data: candidateData,
+	})
+	switch u, _ := URL(r.Host); {
+	case u != "":
+		s.Assets = append(s.Assets, Asset{Type: "service", URL: u})
+	case net.ParseIP(host) != nil:
+		s.Assets = append(s.Assets, Asset{Type: "ip", IP: host})
+	default:
+		s.Assets = append(s.Assets, Asset{Type: "subdomain", Domain: host})
+	}
+	s.note("results", tid+" ("+sev+") on "+host)
+	s.fact(fmt.Sprintf("nuclei: template %s (severity %s) matched on %s; unverified scanner result", tid, sev, host),
+		map[string]any{"name": r.Info.Name, "host": StripUserinfo(r.Host), "matched_at": StripUserinfo(r.MatchedAt),
+			"matcher_name": r.MatcherName, "extracted_results": r.Extracted})
+}
+
+type httpxResult struct {
+	URL           string          `json:"url"`
+	StatusCode    int             `json:"status_code"`
+	Title         string          `json:"title"`
+	Tech          []string        `json:"tech"`
+	Webserver     string          `json:"webserver"`
+	CDNName       string          `json:"cdn_name"`
+	JARMHash      string          `json:"jarm_hash"`
+	ContentLength int64           `json:"content_length"`
+	Host          string          `json:"host"`
+	IP            string          `json:"ip"`
+	TLS           json.RawMessage `json:"tls"`
+}
+
+func (s *Result) addHttpx(line []byte) {
+	var r httpxResult
+	if s.full() {
+		return
+	}
+	if json.Unmarshal(line, &r) != nil {
+		s.Skipped++
+		return
+	}
+	u, host := URL(r.URL)
+	if u == "" {
+		s.Skipped++
+		return
+	}
+	s.Events++
+	s.hosts[host] = true
+	s.urls[u] = true
+	item := Asset{Type: "service", URL: u, PageTitle: r.Title, Technologies: r.Tech,
+		WebServer: r.Webserver, CDNName: r.CDNName, JARM: r.JARMHash, TLS: r.TLS}
+	for _, c := range []string{r.IP, r.Host} {
+		if ip := net.ParseIP(strings.TrimSpace(c)); ip != nil {
+			item.IP = ip.String()
+			break
+		}
+	}
+	if r.StatusCode > 0 {
+		item.StatusCode = &r.StatusCode
+	}
+	if r.ContentLength > 0 {
+		item.ContentLength = &r.ContentLength
+	}
+	s.Assets = append(s.Assets, item)
+	s.note("urls", fmt.Sprintf("%s %d", u, r.StatusCode))
+	s.fact(fmt.Sprintf("httpx: %s responded with status %d", u, r.StatusCode),
+		map[string]any{"title": r.Title, "tech": r.Tech, "webserver": r.Webserver, "content_length": r.ContentLength,
+			"host": StripUserinfo(r.Host), "ip": r.IP, "tls": r.TLS})
+}
+
+type ffufResult struct {
+	Input    json.RawMessage `json:"input"`
+	Status   int             `json:"status"`
+	Length   int64           `json:"length"`
+	Words    int             `json:"words"`
+	Lines    int             `json:"lines"`
+	URL      string          `json:"url"`
+	Redirect string          `json:"redirectlocation"`
+}
+
+// ReadFfufJSON decodes results[] one element at a time.
+func ReadFfufJSON(r io.Reader, s *Result) error {
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return errors.New("not a JSON object")
+	}
+	err := func() error {
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if key != "results" {
+				var skip json.RawMessage
+				if err := dec.Decode(&skip); err != nil {
+					return err
+				}
+				continue
+			}
+			if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+				return errors.New("results is not an array")
+			}
+			for dec.More() {
+				var raw json.RawMessage
+				if err := dec.Decode(&raw); err != nil {
+					return err
+				}
+				s.addFfuf(raw)
+			}
+			if _, err := dec.Token(); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token()
+		return err
+	}()
+	if err != nil {
+		s.Truncated = true
+	}
+	return nil
+}
+
+func (s *Result) addFfuf(raw json.RawMessage) {
+	var r ffufResult
+	if s.full() {
+		return
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		s.Skipped++
+		return
+	}
+	u, host := URL(r.URL)
+	if u == "" {
+		s.Skipped++
+		return
+	}
+	s.Events++
+	s.hosts[host] = true
+	s.urls[u] = true
+	item := Asset{Type: "service", URL: u}
+	if r.Status > 0 {
+		item.StatusCode = &r.Status
+	}
+	if r.Length > 0 {
+		item.ContentLength = &r.Length
+	}
+	s.Assets = append(s.Assets, item)
+	s.note("urls", fmt.Sprintf("%s %d", u, r.Status))
+	s.fact(fmt.Sprintf("ffuf: %s returned status %d, %d bytes, %d words, %d lines", u, r.Status, r.Length, r.Words, r.Lines),
+		map[string]any{"input": r.Input, "redirectlocation": StripUserinfo(r.Redirect)})
+}
+
+// ---- native engine outputs ----
+
+// ReadSubfinder parses subfinder's plain one-host-per-line output.
+func ReadSubfinder(r io.Reader, s *Result) error {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), MaxLineBytes)
+	for sc.Scan() {
+		if s.full() {
+			continue
+		}
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		host := Host(line)
+		if host == "" {
+			s.Skipped++
+			continue
+		}
+		s.Events++
+		s.hosts[host] = true
+		s.Assets = append(s.Assets, Asset{Type: "subdomain", Domain: host})
+		s.note("hosts", host)
+		s.fact("subfinder: discovered subdomain "+host, map[string]any{"host": host})
+	}
+	return sc.Err()
+}
+
+type naabuResult struct {
+	Host string `json:"host"`
+	IP   string `json:"ip"`
+	Port int    `json:"port"`
+}
+
+func (s *Result) addNaabu(line []byte) {
+	var r naabuResult
+	if s.full() {
+		return
+	}
+	if json.Unmarshal(line, &r) != nil {
+		s.Skipped++
+		return
+	}
+	ip := Host(r.IP)
+	if ip == "" {
+		ip = Host(r.Host)
+	}
+	if ip == "" || r.Port <= 0 || r.Port > 65535 {
+		s.Skipped++
+		return
+	}
+	s.Events++
+	s.Ports++
+	s.hosts[ip] = true
+	s.Assets = append(s.Assets, Asset{Type: "service", IP: ip, Port: r.Port, ServiceName: "unknown"})
+	s.note("ports", fmt.Sprintf("%s %d", ip, r.Port))
+	s.fact(fmt.Sprintf("naabu: %s has open port %d", ip, r.Port), map[string]any{"host": r.Host, "ip": ip, "port": r.Port})
+}
+
+type katanaResult struct {
+	URL   string `json:"url"`
+	Error string `json:"error"`
+}
+
+func (s *Result) addKatana(line []byte) {
+	var r katanaResult
+	if s.full() {
+		return
+	}
+	if json.Unmarshal(line, &r) != nil {
+		s.Skipped++
+		return
+	}
+	u, host := URL(r.URL)
+	if u == "" {
+		s.Skipped++
+		return
+	}
+	s.Events++
+	s.hosts[host] = true
+	s.urls[u] = true
+	s.Assets = append(s.Assets, Asset{Type: "service", URL: u})
+	s.note("urls", u)
+	s.fact("katana: crawled "+u, map[string]any{"url": u})
+}

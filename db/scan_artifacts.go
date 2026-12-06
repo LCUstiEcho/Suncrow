@@ -1,0 +1,164 @@
+package db
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/LCUstiEcho/suncrow/scan"
+)
+
+// ErrScanArtifactNotFound is returned for an unknown artifact id.
+var ErrScanArtifactNotFound = errors.New("scan artifact not found")
+
+// ScanWorkLease identifies the job and run behind a valid lease.
+type ScanWorkLease struct {
+	JobID      int64
+	RunID      int64
+	WorkItemID int64
+	LeaseEpoch int64
+	InstanceID string
+}
+
+// ValidateScanWorkLease checks a lease without writing. The caller still must
+// re-check on insert; this is only used to choose the artifact directory.
+func (s *ScanStore) ValidateScanWorkLease(workItemID, nodeID, leaseEpoch int64, instanceID string) (*ScanWorkLease, error) {
+	var l ScanWorkLease
+	err := s.db.QueryRow(`
+SELECT w.job_id, r.id, w.id, w.lease_epoch, w.lease_instance_id
+FROM scan_work_items w
+JOIN scan_runs r ON r.work_item_id=w.id AND r.status='running'
+WHERE w.id=$1`, workItemID).
+		Scan(&l.JobID, &l.RunID, &l.WorkItemID, &l.LeaseEpoch, &l.InstanceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrScanLeaseStale
+	}
+	if err != nil {
+		return nil, err
+	}
+	if l.LeaseEpoch != leaseEpoch || l.InstanceID != instanceID {
+		return nil, ErrScanLeaseStale
+	}
+	if nodeID > 0 {
+		var leaseNode sql.NullInt64
+		if err := s.db.QueryRow(`SELECT lease_node_id FROM scan_work_items WHERE id=$1`, workItemID).Scan(&leaseNode); err != nil {
+			return nil, err
+		}
+		if !leaseNode.Valid || leaseNode.Int64 != nodeID {
+			return nil, ErrScanLeaseStale
+		}
+	}
+	return &l, nil
+}
+
+// InsertScanArtifact records a stored artifact after re-checking the lease.
+func (s *ScanStore) InsertScanArtifact(workItemID, nodeID, leaseEpoch int64, instanceID, kind, filename, contentType string, size int64, sha, storagePath string) (*scan.Artifact, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	var (
+		jobID     int64
+		runID     int64
+		state     string
+		epoch     int64
+		leaseInst string
+		leaseNode sql.NullInt64
+	)
+	err = tx.QueryRow(`
+SELECT w.job_id, w.state, w.lease_epoch, w.lease_instance_id, r.id, w.lease_node_id
+FROM scan_work_items w
+JOIN scan_runs r ON r.work_item_id=w.id AND r.status='running'
+WHERE w.id=$1 FOR UPDATE OF w`, workItemID).
+		Scan(&jobID, &state, &epoch, &leaseInst, &runID, &leaseNode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrScanLeaseStale
+	}
+	if err != nil {
+		return nil, err
+	}
+	if state != scan.WorkItemStatusLeased && state != scan.WorkItemStatusRunning {
+		return nil, ErrScanWorkCancelled
+	}
+	if epoch != leaseEpoch || leaseInst != instanceID {
+		return nil, ErrScanLeaseStale
+	}
+	if nodeID > 0 && (!leaseNode.Valid || leaseNode.Int64 != nodeID) {
+		return nil, ErrScanLeaseStale
+	}
+	var id int64
+	err = tx.QueryRow(`
+INSERT INTO scan_artifacts(job_id, run_id, work_item_id, kind, filename, content_type,
+                           size_bytes, sha256, storage_path)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+ON CONFLICT (run_id, sha256) DO UPDATE SET filename=EXCLUDED.filename
+RETURNING id`,
+		jobID, runID, workItemID, strings.TrimSpace(kind), sanitizeArtifactName(filename),
+		strings.TrimSpace(contentType), size, strings.ToLower(strings.TrimSpace(sha)), storagePath).Scan(&id)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.GetScanArtifact(id)
+}
+
+func sanitizeArtifactName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "artifact.bin"
+	}
+	name = strings.ReplaceAll(name, "\\", "_")
+	name = strings.ReplaceAll(name, "/", "_")
+	name = strings.ReplaceAll(name, "..", "_")
+	if len(name) > 200 {
+		name = name[:200]
+	}
+	return name
+}
+
+// ListScanArtifacts returns artifacts for a job.
+func (s *ScanStore) ListScanArtifacts(jobID int64) ([]scan.Artifact, error) {
+	rows, err := s.db.Query(`
+SELECT id, job_id, run_id, work_item_id, kind, filename, content_type,
+       size_bytes, sha256, storage_path, created_at
+FROM scan_artifacts WHERE job_id=$1 ORDER BY id DESC`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []scan.Artifact{}
+	for rows.Next() {
+		var a scan.Artifact
+		if err := rows.Scan(&a.ID, &a.JobID, &a.RunID, &a.WorkItemID, &a.Kind,
+			&a.Filename, &a.ContentType, &a.SizeBytes, &a.SHA256, &a.StoragePath, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// GetScanArtifact returns one artifact or ErrScanArtifactNotFound.
+func (s *ScanStore) GetScanArtifact(id int64) (*scan.Artifact, error) {
+	var a scan.Artifact
+	err := s.db.QueryRow(`
+SELECT id, job_id, run_id, work_item_id, kind, filename, content_type,
+       size_bytes, sha256, storage_path, created_at
+FROM scan_artifacts WHERE id=$1`, id).
+		Scan(&a.ID, &a.JobID, &a.RunID, &a.WorkItemID, &a.Kind, &a.Filename,
+			&a.ContentType, &a.SizeBytes, &a.SHA256, &a.StoragePath, &a.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrScanArtifactNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if a.StoragePath == "" {
+		return nil, fmt.Errorf("artifact %d has no storage path", a.ID)
+	}
+	return &a, nil
+}

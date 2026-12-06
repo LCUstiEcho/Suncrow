@@ -42,8 +42,9 @@ AI planner/worker runtime, an evidence-backed findings workflow, a Docker execut
 single PostgreSQL source of truth behind one web console.
 
 > **Status: early development.** The current tree provides the agent runtime, console, evidence
-> model and container execution stack. The unified scan plane is a roadmap item, not a completed
-> feature. Do not treat this README as a claim that every capability described below is finished.
+> model, container execution stack and a native scan plane (jobs, schedules, distributed nodes and
+> AI scan tools). FOFA sources, asset diff snapshots and control-plane HA remain roadmap items.
+> Do not treat this README as a claim that every capability described below is finished.
 
 ## The name
 
@@ -78,7 +79,8 @@ circling one solar core.
 - Recon and testing tooling packaged with the runtime, including common ProjectDiscovery tools,
   `ffuf`, `dalfox`, `sqlmap` and BBOT.
 - A PostgreSQL-backed asset and findings workspace exposed through a Next.js console.
-- Scan-result ingestion and an extension surface for future native and external scanners.
+- Native scan jobs, cron schedules, isolated scan-engine images and local/remote scan nodes, plus
+  scan-result ingestion for external scanners.
 
 ## Architecture
 
@@ -286,6 +288,7 @@ skills/              Built-in agent skills
 
 - [Installation and troubleshooting](INSTALL.md)
 - [Architecture notes](docs/ARCHITECTURE.md)
+- [AI execution guardrails and hardening baseline](docs/ai-guardrails.zh-CN.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
 - [Project provenance and maintenance policy](docs/UPSTREAM.md)

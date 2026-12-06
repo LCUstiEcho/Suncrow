@@ -17,7 +17,7 @@ export const DEFAULT_PAGE_SIZE = 50;
 export type NumberUpdate = number | ((prev: number) => number);
 
 export type AssetsFilters = {
-  /** Active tab: "company" or an asset type. */
+  /** Active asset type tab. */
   tab: string;
   /** DSL search text for the active data tab. */
   query: string;
@@ -44,13 +44,6 @@ export type AssetsDeleteDialog = {
   deleting: boolean;
 };
 
-export type CompanyDeleteDialog = {
-  target: Company | null;
-  /** Also delete the company's assets. */
-  deleteAssets: boolean;
-  deleting: boolean;
-};
-
 export type AssetsPageState = {
   filters: AssetsFilters;
   /** Zero-based pages. */
@@ -62,7 +55,6 @@ export type AssetsPageState = {
   /** Selected asset IDs. */
   selection: Set<number>;
   assetDelete: AssetsDeleteDialog;
-  companyDelete: CompanyDeleteDialog;
 };
 
 export type AssetsPageAction =
@@ -81,22 +73,16 @@ export type AssetsPageAction =
   | { type: "pageRowsToggled"; ids: number[] }
   | { type: "assetDeleteChanged"; patch: Partial<AssetsDeleteDialog> }
   | { type: "assetDeleteStarted" }
-  | { type: "assetDeleteFinished" }
-  | { type: "companyDeleteRequested"; company: Company }
-  | { type: "companyDeleteDismissed" }
-  | { type: "companyDeleteAssetsChanged"; deleteAssets: boolean }
-  | { type: "companyDeleteStarted" }
-  | { type: "companyDeleteFinished" };
+  | { type: "assetDeleteFinished" };
 
 export const initialAssetsPageState: AssetsPageState = {
-  filters: { tab: "company", query: "" },
+  filters: { tab: "root_domain", query: "" },
   pagination: createPagination(DEFAULT_PAGE_SIZE),
   list: createList(),
   listInfo: { rowsTab: "", dslError: "", refreshKey: 0 },
   meta: { companies: [], counts: {} },
   selection: new Set(),
   assetDelete: { ids: [], open: false, deleting: false },
-  companyDelete: { target: null, deleteAssets: false, deleting: false },
 };
 
 function resolve(update: NumberUpdate, prev: number): number {
@@ -184,15 +170,5 @@ export function assetsPageReducer(state: AssetsPageState, action: AssetsPageActi
       return { ...state, assetDelete: { ...state.assetDelete, deleting: true } };
     case "assetDeleteFinished":
       return { ...state, assetDelete: { ...state.assetDelete, deleting: false, open: false } };
-    case "companyDeleteRequested":
-      return { ...state, companyDelete: { ...state.companyDelete, target: action.company, deleteAssets: false } };
-    case "companyDeleteDismissed":
-      return { ...state, companyDelete: { ...state.companyDelete, target: null, deleteAssets: false } };
-    case "companyDeleteAssetsChanged":
-      return { ...state, companyDelete: { ...state.companyDelete, deleteAssets: action.deleteAssets } };
-    case "companyDeleteStarted":
-      return { ...state, companyDelete: { ...state.companyDelete, deleting: true } };
-    case "companyDeleteFinished":
-      return { ...state, companyDelete: { target: null, deleteAssets: false, deleting: false } };
   }
 }

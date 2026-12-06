@@ -14,6 +14,10 @@ const loadedIpTab = () =>
     { type: "selection/toggled", id: 1 },
   ]);
 
+test("the asset page starts on the root domain tab", () => {
+  assert.deepEqual(initialAssetsPageState.filters, { tab: "root_domain", query: "" });
+});
+
 test("switching tabs resets query, page, selection and the list", () => {
   const s = assetsPageReducer(loadedIpTab(), { type: "tabChanged", tab: "app" });
   assert.deepEqual(s.filters, { tab: "app", query: "" });

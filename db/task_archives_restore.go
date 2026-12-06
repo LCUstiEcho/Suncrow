@@ -492,6 +492,29 @@ func restoreArchiveAssets(tx *sql.Tx, taskID int64, raw json.RawMessage) (map[in
 			warnings = append(warnings, fmt.Sprintf("asset ID %d is already taken; restored as %d", oldID, candidate))
 		}
 		row["task_ids"] = mergeJSONTaskID(row["task_ids"], taskID)
+		// Archives written before the quality gate have no quality field; the
+		// json_populate_record path bypasses the column default, so fill it here.
+		if row["quality"] == nil || row["quality"] == "" {
+			row["quality"] = AssetQualityOK
+		}
+		// The provenance migration added NOT NULL columns after older archives
+		// were written. json_populate_record bypasses defaults, so reconstruct a
+		// conservative source from the restored task link.
+		if row["primary_source_kind"] == nil || row["primary_source_kind"] == "" {
+			if taskIDs, ok := row["task_ids"].([]int64); ok && len(taskIDs) > 0 {
+				row["primary_source_kind"] = AssetSourceAgent
+				row["primary_source_ref"] = fmt.Sprintf("task:%d", taskIDs[0])
+			} else {
+				row["primary_source_kind"] = AssetSourceLegacy
+				row["primary_source_ref"] = ""
+			}
+		}
+		if row["primary_source_ref"] == nil {
+			row["primary_source_ref"] = ""
+		}
+		if row["source_count"] == nil {
+			row["source_count"] = 1
+		}
 		assetRaw, _ := json.Marshal(row)
 		res, err := tx.Exec(`INSERT INTO assets SELECT * FROM json_populate_record(NULL::assets,$1::json) ON CONFLICT DO NOTHING`, string(assetRaw))
 		if err != nil {

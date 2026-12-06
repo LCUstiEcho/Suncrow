@@ -338,6 +338,60 @@ ON CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING`, s.expID, from, re
 	return err
 }
 
+// AddFactOnce writes a fact carrying payload[markerKey]=markerValue unless one
+// already exists. Scan jobs call this when their terminal summary is first read,
+// so a planner round or a restart cannot duplicate the same summary node. The
+// advisory lock serializes concurrent callers for this exploration.
+func (s *ExplorationStore) AddFactOnce(markerKey string, markerValue int64, payload map[string]any, state, origin string) (int64, bool, error) {
+	if strings.TrimSpace(markerKey) == "" || markerValue <= 0 {
+		return 0, false, errors.New("a positive integer marker is required")
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 0, false, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, false, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, s.expID); err != nil {
+		return 0, false, err
+	}
+	var existing int64
+	err = tx.QueryRow(`
+SELECT id FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='fact' AND payload->>$2=$3
+ORDER BY id LIMIT 1`, s.expID, markerKey, strconv.FormatInt(markerValue, 10)).Scan(&existing)
+	if err == nil {
+		return existing, false, tx.Commit()
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	var id int64
+	if err := tx.QueryRow(`
+INSERT INTO exploration_nodes(exploration_id, kind, payload, priority, state, origin)
+VALUES ($1,'fact',$2,0,$3,$4) RETURNING id`, s.expID, string(raw), state, origin).Scan(&id); err != nil {
+		return 0, false, err
+	}
+	var originID int64
+	if err := tx.QueryRow(`
+SELECT id FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='fact' AND state='origin'
+ORDER BY id LIMIT 1`, s.expID).Scan(&originID); err == nil {
+		if _, err := tx.Exec(`
+INSERT INTO exploration_edges(exploration_id, src_id, rel, dst_id)
+VALUES ($1,$2,'derived_from',$3)
+ON CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING`, s.expID, originID, id); err != nil {
+			return 0, false, err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	return id, true, tx.Commit()
+}
+
 // SetNodeState updates any node's state (never deletes). content_version bumps
 // so a folded member's state flip invalidates its digest's cached body (§5.3).
 func (s *ExplorationStore) SetNodeState(id int64, state string) error {

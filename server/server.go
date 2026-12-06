@@ -54,6 +54,7 @@ type Server struct {
 
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
+	dataDir  string // runtime data root; scan artifacts and the local node token live here
 
 	scrubSecrets bool // drop SUNCROW_PG_DSN and the API keys from the environment once read (binary only)
 
@@ -216,7 +217,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, dataDir: dataDir, jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -324,6 +325,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		go s.evidenceStore().RunGC(s.ctx)
 		s.seedPythonInterpreter()     // custom script tool: detect the python interpreter at boot and store it (only when empty)
 		go newScheduler(s).Run(s.ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
+		s.initScanPlane()
+		go newScanScheduleScheduler(s).Run(s.ctx)
 		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
 		go newNotifier(s).Run(s.ctx)
@@ -912,9 +915,59 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/llm", perm.Authenticated, s.setLLM)
 	s.handle(mux, "POST /api/llm/test", perm.Authenticated, s.testLLM)
 
+	// native scan plane (read-only foundation; execution routes are added later)
+	s.handle(mux, "GET /api/scan/jobs", perm.Authenticated, s.listScanJobs)
+	s.handle(mux, "POST /api/scan/jobs", perm.Authenticated, s.createScanJob)
+	s.handle(mux, "GET /api/scan/jobs/{id}", perm.Authenticated, s.getScanJob)
+	s.handle(mux, "POST /api/scan/jobs/{id}/start", perm.Authenticated, s.startScanJob)
+	s.handle(mux, "POST /api/scan/jobs/{id}/pause", perm.Authenticated, s.pauseScanJob)
+	s.handle(mux, "POST /api/scan/jobs/{id}/resume", perm.Authenticated, s.resumeScanJob)
+	s.handle(mux, "POST /api/scan/jobs/{id}/cancel", perm.Authenticated, s.cancelScanJob)
+	s.handle(mux, "GET /api/scan/jobs/{id}/steps", perm.Authenticated, s.listScanJobSteps)
+	s.handle(mux, "GET /api/scan/jobs/{id}/work-items", perm.Authenticated, s.listScanJobWorkItems)
+	s.handle(mux, "GET /api/scan/jobs/{id}/observations", perm.Authenticated, s.listScanJobObservations)
+	s.handle(mux, "GET /api/scan/jobs/{id}/candidates", perm.Authenticated, s.listScanJobCandidates)
+	s.handle(mux, "GET /api/scan/jobs/{id}/artifacts", perm.Authenticated, s.listScanJobArtifacts)
+	s.handle(mux, "GET /api/scan/artifacts/{id}/download", perm.Authenticated, s.downloadScanArtifact)
+	s.handle(mux, "GET /api/scan/templates", perm.Authenticated, s.listScanTemplates)
+	s.handle(mux, "POST /api/scan/templates", perm.Authenticated, s.createScanTemplate)
+	s.handle(mux, "GET /api/scan/engine-packs", perm.Authenticated, s.listScanEnginePacks)
+	s.handle(mux, "GET /api/scan/schedules", perm.Authenticated, s.listScanSchedules)
+	s.handle(mux, "POST /api/scan/schedules", perm.Authenticated, s.createScanSchedule)
+	s.handle(mux, "GET /api/scan/schedules/{id}", perm.Authenticated, s.getScanSchedule)
+	s.handle(mux, "PATCH /api/scan/schedules/{id}", perm.Authenticated, s.patchScanSchedule)
+	s.handle(mux, "DELETE /api/scan/schedules/{id}", perm.Authenticated, s.deleteScanSchedule)
+	s.handle(mux, "POST /api/scan/schedules/{id}/run-now", perm.Authenticated, s.runScanScheduleNow)
+	s.handle(mux, "POST /api/scan/schedules/{id}/pause", perm.Authenticated, s.pauseScanSchedule)
+	s.handle(mux, "POST /api/scan/schedules/{id}/resume", perm.Authenticated, s.resumeScanSchedule)
+	s.handle(mux, "GET /api/scan/schedules/{id}/runs", perm.Authenticated, s.listScanScheduleRuns)
+	s.handle(mux, "GET /api/scan/nodes", perm.Authenticated, s.listScanNodes)
+	s.handle(mux, "GET /api/scan/nodes/{id}", perm.Authenticated, s.getScanNode)
+	s.handle(mux, "GET /api/scan/nodes/{id}/events", perm.Authenticated, s.listScanNodeEvents)
+	s.handle(mux, "POST /api/scan/nodes/{id}/disable", perm.Authenticated, s.disableScanNode)
+	s.handle(mux, "POST /api/scan/nodes/{id}/enable", perm.Authenticated, s.enableScanNode)
+	s.handle(mux, "POST /api/scan/nodes/{id}/drain", perm.Authenticated, s.drainScanNode)
+	s.handle(mux, "POST /api/scan/nodes/{id}/maintenance", perm.Authenticated, s.maintainScanNode)
+	s.handle(mux, "POST /api/scan/nodes/{id}/resume", perm.Authenticated, s.resumeScanNode)
+	s.handle(mux, "POST /api/scan/nodes/{id}/decommission", perm.Authenticated, s.decommissionScanNode)
+	s.handle(mux, "POST /api/scan/node-registration-tokens", perm.Authenticated, s.createScanRegistrationToken)
+	s.handle(mux, "GET /api/scan/node-registration-tokens", perm.Authenticated, s.listScanRegistrationTokens)
+	s.handle(mux, "GET /api/scan/node-registration-tokens/{id}", perm.Authenticated, s.getScanRegistrationToken)
+	s.handle(mux, "POST /api/scan/node-registration-tokens/{id}/revoke", perm.Authenticated, s.revokeScanRegistrationToken)
+	s.handle(mux, "GET /api/scan-node/v1/install.sh", perm.Public, s.scanNodeInstallScript)
+	s.handle(mux, "POST /api/scan-node/v1/register", perm.Public, s.registerScanNode)
+	s.handle(mux, "POST /api/scan-node/v1/heartbeat", perm.Public, s.scanNodeHeartbeat)
+	s.handle(mux, "POST /api/scan-node/v1/claim", perm.Public, s.scanNodeClaim)
+	s.handle(mux, "POST /api/scan-node/v1/work/{id}/heartbeat", perm.Public, s.scanNodeWorkHeartbeat)
+	s.handle(mux, "POST /api/scan-node/v1/work/{id}/result", perm.Public, s.scanNodeWorkResult)
+	s.handle(mux, "POST /api/scan-node/v1/work/{id}/artifact", perm.Public, s.scanNodeWorkArtifact)
+
 	// asset system
 	s.handle(mux, "GET /api/assets", perm.Authenticated, s.listAssets)
 	s.handle(mux, "GET /api/assets/counts", perm.Authenticated, s.assetCounts)
+	s.handle(mux, "GET /api/assets/facets", perm.Authenticated, s.assetFacets)
+	s.handle(mux, "GET /api/assets/quality", perm.Authenticated, s.assetQualityReport)
+	s.handle(mux, "GET /api/assets/{id}/provenance", perm.Authenticated, s.assetProvenance)
 	s.handle(mux, "POST /api/assets", perm.Authenticated, s.insertAssets)
 	s.handle(mux, "DELETE /api/assets", perm.Authenticated, s.deleteAssets)
 

@@ -12,6 +12,9 @@ import type {
   Activity,
   ArchiveBatchItem,
   Asset,
+  AssetFacetGroup,
+  AssetFacets,
+  AssetProvenance,
   BatchControlItem,
   Company,
   CompanyScopeRule,
@@ -469,25 +472,133 @@ function mockTaskAssetID(taskID: string): number | undefined {
   return mockTaskAssetIDs.get(taskID);
 }
 
-function mockAssetCounts(taskID?: string | null): Record<string, number> {
+function mockAssetCounts(taskID?: string | null, companyID = 0): Record<string, number> {
   const numericTaskID = taskID ? mockTaskAssetID(taskID) : undefined;
   return mockAssets.reduce<Record<string, number>>((counts, asset) => {
     if (taskID && (numericTaskID === undefined || !asset.task_ids.includes(numericTaskID))) return counts;
+    if (companyID > 0 && asset.company_id !== companyID) return counts;
     counts[asset.type] = (counts[asset.type] ?? 0) + 1;
     return counts;
   }, {});
 }
 
+function mockAssetFacets(type: string, companyID: number, limit: number): AssetFacets {
+  const groups = new Map<string, Map<string, number>>();
+  const bump = (key: string, value: string | undefined) => {
+    if (!value || value.includes('"')) return;
+    const values = groups.get(key) ?? new Map<string, number>();
+    values.set(value, (values.get(value) ?? 0) + 1);
+    groups.set(key, values);
+  };
+  for (const asset of mockAssets) {
+    if (type && asset.type !== type) continue;
+    if (companyID > 0 && asset.company_id !== companyID) continue;
+    for (const tech of asset.technologies ?? []) bump("technology", tech);
+    bump("c_segment", asset.c_segment);
+    if (asset.port) bump("port", String(asset.port));
+    if (asset.status_code) bump("status_code", String(asset.status_code));
+    bump("service_name", asset.service_name);
+    bump("service_type", asset.service_type);
+    bump("record_type", asset.record_type);
+    bump("method", asset.method);
+    bump("category", asset.category);
+    bump("icp", asset.icp);
+    bump("app_icp", asset.app_icp);
+    bump("source_kind", asset.source_kind);
+  }
+  const order = [
+    "technology",
+    "c_segment",
+    "port",
+    "status_code",
+    "service_name",
+    "service_type",
+    "record_type",
+    "method",
+    "category",
+    "icp",
+    "app_icp",
+    "source_kind",
+  ];
+  const out: AssetFacetGroup[] = [];
+  for (const key of order) {
+    const values = groups.get(key);
+    if (!values) continue;
+    out.push({
+      key,
+      values: [...values.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, Math.max(1, Math.min(50, limit)))
+        .map(([value, count]) => ({ value, count })),
+    });
+  }
+  return { groups: out };
+}
+
+function mockAssetProvenance(asset: Asset): AssetProvenance[] {
+  const secondary = asset.source_kind === "fofa" ? "agent" : "fofa";
+  const engineFor = (kind: AssetProvenance["source_kind"]): string => {
+    if (kind === "scan") return "httpx";
+    if (kind === "agent") return "agent";
+    return "";
+  };
+  const item = (
+    id: number,
+    sourceKind: AssetProvenance["source_kind"],
+    ref: string,
+    engine: string,
+    confidence: string,
+  ): AssetProvenance => ({
+    id,
+    asset_id: asset.id,
+    source_kind: sourceKind,
+    source_ref: ref,
+    engine,
+    retrieved_at: asset.last_seen,
+    source_observed_at: asset.last_seen,
+    confidence,
+  });
+  const items = [
+    item(
+      asset.id * 10 + 1,
+      asset.source_kind,
+      asset.source_ref ?? "",
+      engineFor(asset.source_kind),
+      "observed",
+    ),
+  ];
+  if (asset.source_count > 1) {
+    items.push(
+      item(
+        asset.id * 10 + 2,
+        secondary,
+        secondary === "agent" ? `task:${asset.task_ids[0] ?? 1}` : `fofa:query:${asset.domain ?? asset.ip ?? "asset"}`,
+        engineFor(secondary),
+        secondary === "fofa" ? "indexed" : "observed",
+      ),
+    );
+  }
+  return items;
+}
+
 function mockAssetMatchesDSL(asset: Asset, dsl: string): boolean {
-  const query = dsl
-    .replaceAll(/[()"]/g, " ")
-    .replaceAll(/\b(?:AND|OR)\b/gi, " ")
-    .replaceAll(/\b[a-z_][a-z0-9_]*(?:==|!=|>=|<=|=|>|<)/gi, " ")
-    .trim()
-    .toLowerCase();
-  if (!query) return true;
   const haystack = JSON.stringify(asset).toLowerCase();
-  return query.split(/\s+/).every((term) => haystack.includes(term));
+  return dsl
+    .split(/\s+AND\s+/i)
+    .every((group) =>
+      group
+        .trim()
+        .replace(/^\(([\s\S]*)\)$/, "$1")
+        .split(/\s+OR\s+/i)
+        .some((part) => {
+          const query = part
+            .replaceAll(/[()"]/g, " ")
+            .replaceAll(/\b[a-z_][a-z0-9_]*(?:==|!=|>=|<=|=|>|<)/gi, " ")
+            .trim()
+            .toLowerCase();
+          return !query || query.split(/\s+/).every((term) => haystack.includes(term));
+        }),
+    );
 }
 
 // mockFilterFindings applies the findings page's common filters (severity/status/type/task/keyword); asset
@@ -1677,15 +1788,28 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   }
 
   // ── assets ──
-  if (path === "/assets/counts") return mockAssetCounts(q.get("task_id"));
+  if (path === "/assets/counts") {
+    return mockAssetCounts(q.get("task_id"), Number(q.get("company_id") ?? 0));
+  }
+  if (path === "/assets/facets") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const limit = Number(q.get("limit") ?? 12);
+    return mockAssetFacets(q.get("type") ?? "", companyID, limit);
+  }
+  if (seg[0] === "assets" && seg.length === 3 && seg[2] === "provenance" && m === "GET") {
+    const asset = mockAssets.find((item) => item.id === Number(seg[1]));
+    return { asset_id: Number(seg[1]), provenance: asset ? mockAssetProvenance(asset) : [] };
+  }
   if (path === "/assets" && m === "GET") {
     const type = q.get("type") ?? "";
     const taskID = q.get("task_id");
     const numericTaskID = taskID ? mockTaskAssetID(taskID) : undefined;
     const dsl = q.get("dsl") ?? "";
+    const companyID = Number(q.get("company_id") ?? 0);
     const list = mockAssets.filter((asset) => {
       if (type && asset.type !== type) return false;
       if (taskID && (numericTaskID === undefined || !asset.task_ids.includes(numericTaskID))) return false;
+      if (companyID > 0 && asset.company_id !== companyID) return false;
       return !dsl || mockAssetMatchesDSL(asset, dsl);
     });
     const limit = Number(q.get("limit") ?? 50);
@@ -1774,6 +1898,9 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
             task_ids: [],
             ...(type === "root_domain" ? { domain: normalized, root_domain: normalized } : { ip: normalized }),
             last_seen: new Date().toISOString(),
+            source_kind: "manual",
+            source_ref: "task-assets",
+            source_count: 1,
           };
           mockAssets.push(asset);
         }
@@ -1861,7 +1988,12 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   }
 
   // ── companies ──
-  if (path === "/companies" && m === "GET") return structuredClone(mockCompanies);
+  if (path === "/companies" && m === "GET") {
+    return mockCompanies.map((company) => ({
+      ...structuredClone(company),
+      asset_count: mockAssets.filter((asset) => asset.company_id === company.id).length,
+    }));
+  }
   if (path === "/companies" && m === "POST") {
     const name = String(b.name ?? "").trim();
     if (!name) throw new Error("company name cannot be empty");

@@ -1,0 +1,59 @@
+package scan
+
+import "fmt"
+
+// EngineSpec pins one scanner binary and its normalized output format. The
+// image digest is stored in scan_engine_packs, not here.
+type EngineSpec struct {
+	Engine       string   `json:"engine"`
+	Version      string   `json:"version"`
+	Binary       string   `json:"binary"`
+	OutputFormat string   `json:"output_format"`
+	Inputs       []string `json:"inputs"`
+	OutputSuffix string   `json:"output_suffix"`
+}
+
+// Engines is the built-in engine contract shipped by Dockerfile.scan-engine.
+// Versions are pinned deliberately; upgrade them together with the image.
+var Engines = []EngineSpec{
+	{Engine: "subfinder", Version: "2.6.6", Binary: "subfinder", OutputFormat: "subfinder-plain", Inputs: []string{"root_domain"}, OutputSuffix: ".txt"},
+	{Engine: "httpx", Version: "1.6.9", Binary: "httpx", OutputFormat: "httpx-jsonl", Inputs: []string{"host", "subdomain", "url"}, OutputSuffix: ".jsonl"},
+	{Engine: "naabu", Version: "2.3.5", Binary: "naabu", OutputFormat: "naabu-jsonl", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".jsonl"},
+	{Engine: "katana", Version: "1.1.2", Binary: "katana", OutputFormat: "katana-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl"},
+	{Engine: "nuclei", Version: "3.3.7", Binary: "nuclei", OutputFormat: "nuclei-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl"},
+	{Engine: "ffuf", Version: "2.1.0", Binary: "ffuf", OutputFormat: "ffuf-json", Inputs: []string{"url"}, OutputSuffix: ".json"},
+	{Engine: "nmap", Version: "7.95", Binary: "nmap", OutputFormat: "nmap-xml", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".xml"},
+}
+
+// EngineSpecFor returns the built-in spec for engine.
+func EngineSpecFor(engine string) (EngineSpec, bool) {
+	for _, spec := range Engines {
+		if spec.Engine == engine {
+			return spec, true
+		}
+	}
+	return EngineSpec{}, false
+}
+
+// ValidEngine reports whether engine is part of the contract.
+func ValidEngine(engine string) bool {
+	_, ok := EngineSpecFor(engine)
+	return ok
+}
+
+// EngineVersion returns the pinned version for engine.
+func EngineVersion(engine string) string {
+	spec, ok := EngineSpecFor(engine)
+	if !ok {
+		return ""
+	}
+	return spec.Version
+}
+
+// NextStageInputs extracts the input keys a stage accepts.
+func NextStageInputs(input string) ([]string, error) {
+	if !ValidStageInput(input) {
+		return nil, fmt.Errorf("invalid stage input %q", input)
+	}
+	return []string{input}, nil
+}

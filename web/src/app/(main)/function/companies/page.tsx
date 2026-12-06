@@ -1,0 +1,583 @@
+"use client";
+
+import * as React from "react";
+
+import Link from "next/link";
+
+import { BuildingIcon, NetworkIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import { toast } from "sonner";
+
+import { ScopeTextEditor } from "@/components/scope-text-editor";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
+import { t } from "@/i18n";
+import { api } from "@/lib/api";
+import { parseCompanyScopeText } from "@/lib/company-scope";
+import type { Company, CompanyScopeRule } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+const SCOPE_KIND_LABEL: Record<string, string> = {
+  domain: t("Domain"),
+  ip: "IP",
+  cidr: "CIDR",
+  icp: t("ICP filing"),
+  keyword: t("Keyword"),
+};
+
+export default function CompaniesPage() {
+  const [companies, setCompanies] = React.useState<Company[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [query, setQuery] = React.useState("");
+  const [deleteTarget, setDeleteTarget] = React.useState<Company | null>(null);
+  const [deleteAssets, setDeleteAssets] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      setCompanies(await api.companies());
+    } catch (e) {
+      toast.error(t("Failed to load companies: {error}", { error: String((e as Error)?.message ?? e) }));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const filtered = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return companies;
+    return companies.filter((company) => {
+      if (company.name.toLowerCase().includes(q)) return true;
+      return (company.scope ?? []).some((scope) => scope.raw.toLowerCase().includes(q));
+    });
+  }, [companies, query]);
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await api.deleteCompany(deleteTarget.id, deleteAssets);
+      toast.success(
+        deleteAssets && res.assets_deleted > 0
+          ? t("Company deleted, along with {count} assets", { count: res.assets_deleted })
+          : t("Company deleted"),
+      );
+      setDeleteTarget(null);
+      setDeleteAssets(false);
+      await load();
+    } catch (e) {
+      toast.error(t("Delete failed: {error}", { error: String((e as Error)?.message ?? e) }));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-[calc(100vh-6rem)] flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-semibold text-xl tracking-tight">{t("Companies")}</h1>
+          <p className="mt-1 text-muted-foreground text-sm">
+            {t("Manage companies and their asset attribution scope.")}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
+            {t("Refresh")}
+          </Button>
+          <CompanyDialog onSaved={() => void load()} />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full max-w-sm">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("Search company name or asset scope")}
+            className="h-8 pl-8 text-sm"
+          />
+        </div>
+        <p className="text-muted-foreground text-xs tabular-nums">
+          {filtered.length} / {companies.length}
+        </p>
+      </div>
+
+      {filtered.length === 0 ? (
+        <Card className="flex min-h-64 flex-col items-center justify-center gap-3 py-12 text-center">
+          <span className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            <BuildingIcon className="size-5" />
+          </span>
+          <div>
+            <p className="font-medium text-sm">{companies.length === 0 ? t("No companies yet") : t("No matches")}</p>
+            <p className="mt-1 max-w-md text-muted-foreground text-xs">
+              {companies.length === 0
+                ? t(
+                    'No companies yet. Click "Add company" in the top-right corner and fill in the asset scope; the system will automatically claim matching assets.',
+                  )
+                : t("Try a different company name or scope value.")}
+            </p>
+          </div>
+          {companies.length === 0 && <CompanyDialog onSaved={() => void load()} />}
+        </Card>
+      ) : (
+        <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+          {filtered.map((company) => (
+            <CompanyCard
+              key={company.id}
+              company={company}
+              onSaved={() => void load()}
+              onDelete={() => {
+                setDeleteTarget(company);
+                setDeleteAssets(false);
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteTarget(null);
+            setDeleteAssets(false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete company · {name}", { name: deleteTarget?.name ?? "" })}</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3">
+                <p>
+                  {t(
+                    "This will permanently delete the company and its asset scope configuration. This action cannot be undone.",
+                  )}
+                </p>
+                <label
+                  htmlFor="delete-company-assets"
+                  className="flex cursor-pointer items-center gap-2.5 rounded-md border p-3 hover:bg-muted/50"
+                >
+                  <Checkbox
+                    id="delete-company-assets"
+                    checked={deleteAssets}
+                    onCheckedChange={(value) => setDeleteAssets(!!value)}
+                  />
+                  <span className="text-sm leading-snug">
+                    {t("Also delete all assets under this company")}
+                    <span className="block text-muted-foreground text-xs">
+                      {t("Leave unchecked to keep the assets and only remove the ownership")}
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
+              disabled={deleting}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deleting ? t("Deleting…") : t("Confirm delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved: () => void; onDelete: () => void }) {
+  const scopes = company.scope ?? [];
+  const shown = scopes.slice(0, 7);
+  return (
+    <Card className="flex flex-col gap-4 p-4">
+      <div className="flex items-start gap-3">
+        <CompanyAvatar name={company.name} logo={company.logo} />
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate font-semibold text-sm">{company.name}</h2>
+          <div className="mt-1 flex items-center gap-3 text-muted-foreground text-xs">
+            <span className="inline-flex items-center gap-1">
+              <NetworkIcon className="size-3.5" />
+              {t("{count} assets", { count: company.asset_count })}
+            </span>
+            <span>#{company.id}</span>
+          </div>
+        </div>
+        <Badge variant={company.asset_count > 0 ? "secondary" : "outline"} className="tabular-nums">
+          {company.asset_count}
+        </Badge>
+      </div>
+
+      <div className="min-h-16 rounded-lg border bg-muted/20 p-3">
+        <p className="mb-2 font-medium text-muted-foreground text-xs">{t("Asset scope")}</p>
+        {scopes.length === 0 ? (
+          <span className="text-muted-foreground text-xs">{t("No scope set")}</span>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {shown.map((scope, index) => (
+              <Badge
+                key={`${scope.kind}-${scope.raw}-${index}`}
+                variant="outline"
+                className="max-w-full gap-1 font-mono text-[10px]"
+              >
+                <span className="text-muted-foreground">{SCOPE_KIND_LABEL[scope.kind] ?? scope.kind}</span>
+                <span className="truncate">{scope.raw}</span>
+              </Badge>
+            ))}
+            {scopes.length > shown.length && (
+              <Badge variant="secondary" className="text-[10px]">
+                +{scopes.length - shown.length}
+              </Badge>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center justify-end gap-1.5">
+        <Button variant="outline" size="sm" className="mr-auto h-7" asChild>
+          <Link href={`/function/assets?company_id=${company.id}`}>
+            <NetworkIcon className="size-3.5" />
+            {t("View assets")}
+          </Link>
+        </Button>
+        <EditScopeDialog company={company} onSaved={onSaved} />
+        <AppendScopeDialog company={company} onSaved={onSaved} />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 text-muted-foreground hover:text-destructive"
+          onClick={onDelete}
+          aria-label={t("Delete company {name}", { name: company.name })}
+        >
+          <Trash2Icon className="size-3.5" />
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function CompanyAvatar({ name, logo }: { name: string; logo?: string }) {
+  const initial = (name.trim()[0] ?? "?").toUpperCase();
+  return (
+    <Avatar className="size-9 shrink-0">
+      {logo ? <AvatarImage src={logo} alt={name} /> : null}
+      <AvatarFallback className="text-xs">{initial}</AvatarFallback>
+    </Avatar>
+  );
+}
+
+function showScopeWarnings(warnings?: string[]) {
+  for (const warning of warnings ?? []) {
+    toast.warning(warning, { duration: 15000 });
+  }
+}
+
+function savedScopeRules(company: Company): CompanyScopeRule[] {
+  return (company.scope ?? [])
+    .map((scope) => ({ kind: scope.kind, value: scope.raw.trim() }))
+    .filter((scope) => scope.value);
+}
+
+function savedScopeText(company: Company): string {
+  return savedScopeRules(company)
+    .map((scope) => scope.value)
+    .join("\n");
+}
+
+function CompanyDialog({ onSaved }: { onSaved: () => void }) {
+  const [open, setOpen] = React.useState(false);
+  const [name, setName] = React.useState("");
+  const [scopeText, setScopeText] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const parsedScope = React.useMemo(() => parseCompanyScopeText(scopeText), [scopeText]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setName("");
+    setScopeText("");
+  }, [open]);
+
+  const submit = async () => {
+    if (!name.trim()) {
+      toast.error(t("Please enter a company name"));
+      return;
+    }
+    if (parsedScope.errors.length > 0) {
+      toast.error(t("Please fix the invalid asset scope"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.createCompany(name.trim(), parsedScope.rules);
+      const added = res.scope_added ?? 0;
+      const invalid = res.scope_invalid ?? 0;
+      if (invalid > 0)
+        toast.warning(t("Company created, {added} scopes added; {invalid} invalid lines", { added, invalid }));
+      else toast.success(t("Company created, {added} scopes added", { added }));
+      setOpen(false);
+      onSaved();
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      if (/:\s*409$/.test(msg)) toast.error(t("Company already exists; try a different name"));
+      else toast.error(t("Save failed: {error}", { error: msg }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button size="sm">
+          <BuildingIcon data-icon="inline-start" /> {t("Add company")}
+        </Button>
+      </SheetTrigger>
+      <SheetContent className="w-full! max-w-none! gap-0 p-0 sm:w-[520px]! sm:max-w-[520px]!">
+        <SheetHeader className="border-b p-6">
+          <SheetTitle>{t("Add company")}</SheetTitle>
+          <SheetDescription>
+            {t(
+              "Configure the company and its asset scope. Keywords only serve as agent hints and do not automatically assign assets.",
+            )}
+          </SheetDescription>
+        </SheetHeader>
+        <div className="flex-1 overflow-y-auto p-6">
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="company-name">{t("Company name")}</FieldLabel>
+              <Input
+                id="company-name"
+                placeholder={t("e.g. Acme Corp (name must be unique)")}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+            <ScopeTextEditor id="company-scope" value={scopeText} onValueChange={setScopeText} parsed={parsedScope} />
+          </FieldGroup>
+        </div>
+        <SheetFooter className="flex-row justify-end gap-2 border-t p-4">
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+            {t("Cancel")}
+          </Button>
+          <Button onClick={submit} disabled={busy || !name.trim() || parsedScope.errors.length > 0}>
+            {busy ? t("Saving…") : t("Save")}
+          </Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
+  const [open, setOpen] = React.useState(false);
+  const [scopeText, setScopeText] = React.useState("");
+  const [reason, setReason] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const preservedScopeRules = React.useMemo(() => savedScopeRules(company), [company]);
+  const parsedScope = React.useMemo(
+    () => parseCompanyScopeText(scopeText, { preservedRules: preservedScopeRules }),
+    [preservedScopeRules, scopeText],
+  );
+
+  React.useEffect(() => {
+    if (!open) return;
+    setScopeText(savedScopeText(company));
+    setReason("");
+  }, [open, company]);
+
+  const submit = async () => {
+    if (parsedScope.errors.length > 0) {
+      toast.error(t("Please fix the invalid asset scope"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.updateCompanyScope(company.id, parsedScope.rules, reason);
+      const errCount = res.invalid ?? 0;
+      if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
+      else toast.success(t("Scope updated, {count} entries in total", { count: res.added }));
+      showScopeWarnings(res.warnings);
+      setOpen(false);
+      onSaved();
+    } catch (e) {
+      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="h-7">
+          {t("Edit")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("Edit asset scope · {name}", { name: company.name })}</DialogTitle>
+          <DialogDescription>
+            {t(
+              "Saving replaces all existing scopes. ICP matches assets exactly; company keywords only serve as agent hints.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <FieldGroup className="py-2">
+          <ScopeTextEditor
+            id={`edit-company-scope-${company.id}`}
+            value={scopeText}
+            onValueChange={setScopeText}
+            parsed={parsedScope}
+          />
+          <Field>
+            <FieldLabel htmlFor={`edit-company-reason-${company.id}`}>{t("Attribution basis (optional)")}</FieldLabel>
+            <Input
+              id={`edit-company-reason-${company.id}`}
+              placeholder={t("e.g. certificate / whois / ASN evidence")}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+            {t("Cancel")}
+          </Button>
+          <Button onClick={submit} disabled={busy || parsedScope.errors.length > 0}>
+            {busy ? t("Saving…") : t("Overwrite save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
+  const [open, setOpen] = React.useState(false);
+  const [scopeText, setScopeText] = React.useState("");
+  const [reason, setReason] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const parsedScope = React.useMemo(() => parseCompanyScopeText(scopeText), [scopeText]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setScopeText("");
+    setReason("");
+  }, [open]);
+
+  const submit = async () => {
+    if (parsedScope.rules.length === 0) {
+      toast.error(t("Please enter the scopes to append"));
+      return;
+    }
+    if (parsedScope.errors.length > 0) {
+      toast.error(t("Please fix the invalid asset scope"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.addCompanyScope(company.id, parsedScope.rules, reason);
+      const errCount = res.invalid ?? 0;
+      if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
+      else toast.success(t("Appended {count} scopes", { count: res.added }));
+      showScopeWarnings(res.warnings);
+      setOpen(false);
+      onSaved();
+    } catch (e) {
+      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="h-7">
+          {t("Append")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("Append asset scope · {name}", { name: company.name })}</DialogTitle>
+          <DialogDescription>
+            {t(
+              "New scopes are appended to the existing ones. ICP matches assets exactly; company keywords only serve as agent hints.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <FieldGroup className="py-2">
+          <ScopeTextEditor
+            id={`append-company-scope-${company.id}`}
+            value={scopeText}
+            onValueChange={setScopeText}
+            parsed={parsedScope}
+          />
+          <Field>
+            <FieldLabel htmlFor={`append-company-reason-${company.id}`}>{t("Attribution basis (optional)")}</FieldLabel>
+            <Input
+              id={`append-company-reason-${company.id}`}
+              placeholder={t("e.g. certificate / whois / ASN evidence")}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+            {t("Cancel")}
+          </Button>
+          <Button onClick={submit} disabled={busy || parsedScope.rules.length === 0 || parsedScope.errors.length > 0}>
+            {busy ? t("Saving…") : t("Append")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -1,0 +1,676 @@
+// Command suncrow-scan-node is the pull-based scan executor. It never receives
+// database credentials; it authenticates with a node token, claims work items,
+// runs one hardened engine container, and uploads normalized observations.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/LCUstiEcho/suncrow/scan"
+	"github.com/LCUstiEcho/suncrow/scan/ingest"
+)
+
+type config struct {
+	controlPlane      string
+	nodeToken         string
+	registrationToken string
+	tokenFile         string
+	instanceID        string
+	version           string
+	pollInterval      time.Duration
+	heartbeatInterval time.Duration
+	leaseHeartbeat    time.Duration
+	maxConcurrency    int
+	docker            string
+	engineImage       string
+	allowUnpinned     bool
+	dockerNetwork     string
+	egressProxy       string
+	workRoot          string
+}
+
+func main() {
+	cfg := config{}
+	flag.StringVar(&cfg.controlPlane, "control-plane", envOr("SUNCROW_SCAN_CONTROL_PLANE", "http://localhost:8080"), "Suncrow control plane URL")
+	flag.StringVar(&cfg.nodeToken, "token", "", "node token (or use --token-file)")
+	flag.StringVar(&cfg.registrationToken, "registration-token", os.Getenv("SUNCROW_SCAN_REGISTRATION_TOKEN"), "one-time registration token")
+	flag.StringVar(&cfg.tokenFile, "token-file", envOr("SUNCROW_SCAN_NODE_TOKEN_FILE", "/run/suncrow/scan-node-token"), "node token file")
+	flag.StringVar(&cfg.instanceID, "instance-id", "", "instance id (default random per process)")
+	flag.StringVar(&cfg.version, "version", "dev", "node version")
+	flag.DurationVar(&cfg.pollInterval, "poll", 3*time.Second, "claim poll interval")
+	flag.DurationVar(&cfg.heartbeatInterval, "heartbeat", 10*time.Second, "node heartbeat interval")
+	flag.DurationVar(&cfg.leaseHeartbeat, "lease-heartbeat", 15*time.Second, "work item heartbeat interval")
+	flag.IntVar(&cfg.maxConcurrency, "concurrency", 2, "maximum concurrent engines")
+	flag.StringVar(&cfg.docker, "docker", "docker", "docker CLI path")
+	flag.StringVar(&cfg.engineImage, "engine-image", os.Getenv("SUNCROW_SCAN_ENGINE_IMAGE"), "fallback engine image when the pack has none")
+	flag.BoolVar(&cfg.allowUnpinned, "allow-unpinned", os.Getenv("SUNCROW_SCAN_ALLOW_UNPINNED") == "1", "allow a local image without a sha256 digest")
+	flag.StringVar(&cfg.dockerNetwork, "docker-network", envOr("SUNCROW_SCAN_DOCKER_NETWORK", "bridge"), "docker network for engine containers")
+	flag.StringVar(&cfg.egressProxy, "egress-proxy", os.Getenv("SUNCROW_SCAN_EGRESS_PROXY"), "per-work-item egress proxy URL")
+	flag.StringVar(&cfg.workRoot, "work-root", envOr("SUNCROW_SCAN_WORK_ROOT", os.TempDir()), "parent directory for engine work dirs")
+	flag.Parse()
+
+	if err := validateControlPlane(cfg.controlPlane); err != nil {
+		log.Fatal(err)
+	}
+	if cfg.instanceID == "" {
+		cfg.instanceID = randomID()
+	}
+	if cfg.nodeToken == "" && cfg.tokenFile != "" {
+		if b, err := os.ReadFile(cfg.tokenFile); err == nil {
+			cfg.nodeToken = strings.TrimSpace(string(b))
+		}
+	}
+	client := &nodeClient{cfg: cfg, http: &http.Client{Timeout: 30 * time.Second}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if cfg.nodeToken == "" {
+		if cfg.registrationToken == "" {
+			log.Fatal("no node token and no registration token")
+		}
+		if err := client.register(ctx); err != nil {
+			log.Fatalf("register: %v", err)
+		}
+	}
+	client.reconcileContainers(ctx)
+	if err := client.run(ctx, cancel); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func validateControlPlane(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid control plane URL %q", raw)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	host := u.Hostname()
+	if u.Scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1") {
+		return nil
+	}
+	return errors.New("control plane must use HTTPS (HTTP is allowed only for localhost)")
+}
+
+func randomID() string {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+type nodeClient struct {
+	cfg     config
+	http    *http.Client
+	tokenMu sync.Mutex
+	token   string
+	fails   atomic.Int32
+}
+
+func (c *nodeClient) apiBase() string {
+	return strings.TrimRight(c.cfg.controlPlane, "/") + "/api/scan-node/v1"
+}
+
+func (c *nodeClient) nodeToken() string {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+	if c.token != "" {
+		return c.token
+	}
+	return c.cfg.nodeToken
+}
+
+func (c *nodeClient) setNodeToken(token string) {
+	c.tokenMu.Lock()
+	c.token = token
+	c.tokenMu.Unlock()
+	if c.cfg.tokenFile == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(c.cfg.tokenFile), 0o700); err != nil {
+		return
+	}
+	_ = os.WriteFile(c.cfg.tokenFile, []byte(token+"\n"), 0o600)
+}
+
+func (c *nodeClient) register(ctx context.Context) error {
+	caps := capabilities(c.cfg)
+	req := scan.NodeRegisterRequest{
+		Name: "node-" + c.cfg.instanceID[:8], InstanceID: c.cfg.instanceID,
+		Version: c.cfg.version, Capabilities: caps,
+	}
+	body, _ := json.Marshal(req)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiBase()+"/register", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("X-Scan-Registration-Token", c.cfg.registrationToken)
+	resp, err := c.http.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		return responseError(resp)
+	}
+	var out struct {
+		NodeToken string `json:"node_token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return err
+	}
+	if out.NodeToken == "" {
+		return errors.New("registration response did not include node_token")
+	}
+	c.setNodeToken(out.NodeToken)
+	return nil
+}
+
+func capabilities(cfg config) json.RawMessage {
+	engines := make([]string, 0, len(scan.Engines))
+	for _, e := range scan.Engines {
+		engines = append(engines, e.Engine)
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"arch": runtime.GOARCH, "runtime": "docker", "engines": engines,
+		"max_concurrency": cfg.maxConcurrency,
+	})
+	return raw
+}
+
+func (c *nodeClient) run(ctx context.Context, cancel context.CancelFunc) error {
+	sem := make(chan struct{}, c.cfg.maxConcurrency)
+	var wg sync.WaitGroup
+	if err := c.heartbeat(ctx); err != nil {
+		return fmt.Errorf("initial heartbeat: %w", err)
+	}
+	hbErr := make(chan error, 1)
+	go func() { hbErr <- c.heartbeatLoop(ctx) }()
+	ticker := time.NewTicker(c.cfg.pollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return nil
+		case err := <-hbErr:
+			cancel()
+			wg.Wait()
+			return err
+		case <-ticker.C:
+			free := cap(sem) - len(sem)
+			if free <= 0 {
+				continue
+			}
+			claims, err := c.claim(ctx, free)
+			if err != nil {
+				log.Printf("[scan-node] claim: %v", err)
+				continue
+			}
+			for _, claim := range claims {
+				sem <- struct{}{}
+				wg.Add(1)
+				go func(cl scan.WorkClaim) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					if err := c.execute(ctx, cl); err != nil {
+						log.Printf("[scan-node] work %d: %v", cl.WorkItem.ID, err)
+					}
+				}(claim)
+			}
+		}
+	}
+}
+
+func (c *nodeClient) heartbeatLoop(ctx context.Context) error {
+	ticker := time.NewTicker(c.cfg.heartbeatInterval)
+	defer ticker.Stop()
+	for {
+		if err := c.heartbeat(ctx); err != nil {
+			if errors.Is(err, errFatalNode) {
+				return err
+			}
+			n := c.fails.Add(1)
+			log.Printf("[scan-node] heartbeat failed (%d): %v", n, err)
+			if n >= 3 {
+				return fmt.Errorf("self-fence: %d consecutive heartbeat failures: %w", n, err)
+			}
+		} else {
+			c.fails.Store(0)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+var errFatalNode = errors.New("fatal node error")
+
+func (c *nodeClient) heartbeat(ctx context.Context) error {
+	req := scan.NodeHeartbeatRequest{
+		InstanceID: c.cfg.instanceID, Status: scan.NodeStatusOnline,
+		Version: c.cfg.version, Capabilities: capabilities(c.cfg),
+	}
+	status, body, err := c.postJSON(ctx, "/heartbeat", req, true)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusOK:
+		return nil
+	case http.StatusForbidden:
+		return fmt.Errorf("%w: node_revoked", errFatalNode)
+	case http.StatusConflict:
+		if strings.Contains(string(body), "instance_superseded") {
+			return fmt.Errorf("%w: instance_superseded", errFatalNode)
+		}
+	}
+	return fmt.Errorf("heartbeat status %d: %s", status, strings.TrimSpace(string(body)))
+}
+
+func (c *nodeClient) claim(ctx context.Context, limit int) ([]scan.WorkClaim, error) {
+	status, body, err := c.postJSON(ctx, "/claim", map[string]any{
+		"instance_id": c.cfg.instanceID, "limit": limit,
+	}, true)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		if status == http.StatusForbidden || status == http.StatusConflict {
+			return nil, fmt.Errorf("claim status %d: %s", status, strings.TrimSpace(string(body)))
+		}
+		return nil, fmt.Errorf("claim status %d", status)
+	}
+	var out struct {
+		Claims []scan.WorkClaim `json:"claims"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, err
+	}
+	return out.Claims, nil
+}
+
+func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	item := claim.WorkItem
+	var targets []string
+	var inputs struct {
+		Targets []string `json:"targets"`
+		Format  string   `json:"format"`
+	}
+	if err := json.Unmarshal(item.Inputs, &inputs); err != nil {
+		return fmt.Errorf("inputs: %w", err)
+	}
+	targets = inputs.Targets
+	if len(targets) == 0 {
+		return c.finish(ctx, claim, scan.RunStatusFailed, -1, "work item has no targets", nil)
+	}
+	workDir, err := os.MkdirTemp(c.cfg.workRoot, "suncrow-scan-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(workDir)
+	_ = os.Chmod(workDir, 0o755)
+	inputFile := filepath.Join(workDir, "input.txt")
+	if err := os.WriteFile(inputFile, []byte(strings.Join(targets, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	engineArgs, outputName, err := engineCommand(item.Engine, item.Params)
+	if err != nil {
+		return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
+	}
+	outputPath := filepath.Join(workDir, outputName)
+	containerName := fmt.Sprintf("suncrow-scan-%d-%d-%d", item.JobID, item.ID, item.LeaseEpoch)
+
+	hbCtx, hbCancel := context.WithCancel(ctx)
+	defer hbCancel()
+	go c.leaseHeartbeat(hbCtx, cancel, item.ID)
+
+	image := c.engineImage(claim)
+	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, engineArgs)...)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	runErr := cmd.Run()
+	if ctx.Err() != nil {
+		_ = exec.Command(c.cfg.docker, "rm", "-f", containerName).Run()
+		return ctx.Err()
+	}
+	exitCode := 0
+	errText := ""
+	if runErr != nil {
+		var ee *exec.ExitError
+		if errors.As(runErr, &ee) {
+			exitCode = ee.ExitCode()
+		} else {
+			exitCode = -1
+		}
+		errText = runErr.Error()
+	}
+	var observations []scan.ScanObservation
+	status := scan.RunStatusSucceeded
+	if _, statErr := os.Stat(outputPath); statErr == nil {
+		f, err := os.Open(outputPath)
+		if err != nil {
+			return c.finish(ctx, claim, scan.RunStatusFailed, exitCode, err.Error(), nil)
+		}
+		res, parseErr := ingest.Parse(inputs.Format, f)
+		f.Close()
+		if parseErr != nil {
+			status = scan.RunStatusFailed
+			errText = strings.TrimSpace(errText + " parse: " + parseErr.Error())
+		} else {
+			observations = observationsFromResult(res)
+		}
+		if err := c.uploadArtifact(ctx, claim, outputPath, "raw"); err != nil {
+			log.Printf("[scan-node] artifact work %d: %v", item.ID, err)
+		}
+	} else if runErr == nil {
+		status = scan.RunStatusFailed
+		errText = "engine produced no output file"
+	}
+	if runErr != nil {
+		status = scan.RunStatusFailed
+	}
+	return c.finish(ctx, claim, status, exitCode, errText, observations)
+}
+
+func (c *nodeClient) leaseHeartbeat(ctx context.Context, cancel context.CancelFunc, workItemID int64) {
+	ticker := time.NewTicker(c.cfg.leaseHeartbeat)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			status, body, err := c.postJSON(ctx, fmt.Sprintf("/work/%d/heartbeat", workItemID),
+				map[string]any{"instance_id": c.cfg.instanceID}, true)
+			if err != nil {
+				log.Printf("[scan-node] work %d heartbeat: %v", workItemID, err)
+				continue
+			}
+			if status == http.StatusGone || status == http.StatusConflict {
+				log.Printf("[scan-node] work %d cancelled/stale: %s", workItemID, strings.TrimSpace(string(body)))
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func (c *nodeClient) finish(ctx context.Context, claim scan.WorkClaim, status string, exitCode int, errText string, observations []scan.ScanObservation) error {
+	batch := scan.ScanResultBatch{
+		WorkItemID: claim.WorkItem.ID, LeaseEpoch: claim.WorkItem.LeaseEpoch,
+		NodeInstanceID: c.cfg.instanceID, Engine: claim.WorkItem.Engine,
+		EngineVersion: claim.EnginePack.Version, Status: status, ExitCode: &exitCode,
+		Error: errText, Observations: observations,
+	}
+	code, body, err := c.postJSON(ctx, fmt.Sprintf("/work/%d/result", claim.WorkItem.ID), batch, true)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("result status %d: %s", code, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
+func (c *nodeClient) engineImage(claim scan.WorkClaim) string {
+	image := c.cfg.engineImage
+	digest := ""
+	if claim.EnginePack != nil {
+		if claim.EnginePack.Image != "" {
+			image = claim.EnginePack.Image
+		}
+		digest = claim.EnginePack.ImageDigest
+	}
+	if strings.HasPrefix(digest, "sha256:") {
+		return image + "@" + digest
+	}
+	if !c.cfg.allowUnpinned {
+		log.Printf("[scan-node] engine pack %s is unpinned; using image as-is because the server enabled it", claim.WorkItem.Engine)
+	}
+	return image
+}
+
+func dockerArgs(cfg config, name, workDir, image, engine string, args []string) []string {
+	out := []string{
+		"run", "--rm", "--name", name,
+		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+		"--pids-limit", "256", "--memory", "2g", "--cpus", "2",
+		"--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
+		"--network", cfg.dockerNetwork,
+		"-v", workDir + ":/work:rw", "-w", "/work",
+		"--label", "suncrow.scan=true",
+		"--label", "suncrow.node_instance_id=" + cfg.instanceID,
+	}
+	if spec, ok := scan.EngineSpecFor(engine); ok {
+		out = append(out, "--entrypoint", "/usr/local/bin/"+spec.Binary)
+	}
+	if cfg.egressProxy != "" {
+		out = append(out, "-e", "HTTP_PROXY="+cfg.egressProxy, "-e", "HTTPS_PROXY="+cfg.egressProxy,
+			"-e", "ALL_PROXY="+cfg.egressProxy)
+	}
+	out = append(out, image)
+	return append(out, args...)
+}
+
+func engineCommand(engine string, params json.RawMessage) ([]string, string, error) {
+	var p map[string]any
+	_ = json.Unmarshal(params, &p)
+	switch engine {
+	case "subfinder":
+		return []string{"-dL", "/work/input.txt", "-silent", "-o", "/work/output.txt"}, "output.txt", nil
+	case "httpx":
+		return []string{"-l", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl",
+			"-threads", "50"}, "output.jsonl", nil
+	case "naabu":
+		return []string{"-list", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl"}, "output.jsonl", nil
+	case "katana":
+		return []string{"-list", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl"}, "output.jsonl", nil
+	case "nuclei":
+		args := []string{"-l", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl"}
+		if templates := strings.TrimSpace(os.Getenv("NUCLEI_TEMPLATES")); templates != "" {
+			args = append(args, "-t", templates)
+		}
+		if sev, ok := p["severity"].([]any); ok && len(sev) > 0 {
+			vals := make([]string, 0, len(sev))
+			for _, v := range sev {
+				if s, ok := v.(string); ok {
+					vals = append(vals, s)
+				}
+			}
+			if len(vals) > 0 {
+				args = append(args, "-severity", strings.Join(vals, ","))
+			}
+		}
+		return args, "output.jsonl", nil
+	case "nmap":
+		return []string{"-iL", "/work/input.txt", "-sT", "-sV", "-oX", "/work/output.xml"}, "output.xml", nil
+	case "ffuf":
+		wordlist, _ := p["wordlist"].(string)
+		if wordlist == "" {
+			return nil, "", errors.New("ffuf requires params.wordlist")
+		}
+		return []string{"-u", "FUZZ", "-w", wordlist, "-of", "json", "-o", "/work/output.json"}, "output.json", nil
+	}
+	return nil, "", fmt.Errorf("unsupported engine %q", engine)
+}
+
+func observationsFromResult(res *ingest.Result) []scan.ScanObservation {
+	if res == nil {
+		return nil
+	}
+	now := time.Now().UTC()
+	out := make([]scan.ScanObservation, 0, len(res.Assets)+len(res.Candidates))
+	for _, a := range res.Assets {
+		key := observationAssetKey(a)
+		if key == "" {
+			continue
+		}
+		asset := a
+		payload := scan.ObservationPayload{
+			Asset: &asset, WebServer: a.WebServer, CDNName: a.CDNName,
+			JARM: a.JARM, Tags: a.Tags, TLS: a.TLS, ResponseBodyHash: a.ResponseBodyHash,
+		}
+		raw, _ := json.Marshal(payload)
+		kind := a.Type
+		out = append(out, scan.ScanObservation{
+			Kind: kind, AssetKey: key, ObservedAt: now, Data: raw, RecordHash: recordHash(kind, key, raw),
+		})
+	}
+	for _, cand := range res.Candidates {
+		payload := scan.ObservationPayload{Candidate: &scan.CandidatePayload{
+			TemplateID: cand.TemplateID, Severity: cand.Severity, Title: cand.Title, Data: cand.Data,
+		}}
+		raw, _ := json.Marshal(payload)
+		key := cand.AssetKey
+		out = append(out, scan.ScanObservation{
+			Kind: "candidate", AssetKey: key, ObservedAt: now, Data: raw, RecordHash: recordHash("candidate", key, raw),
+		})
+	}
+	return out
+}
+
+func observationAssetKey(a ingest.Asset) string {
+	switch {
+	case a.URL != "":
+		if u, _ := ingest.URL(a.URL); u != "" {
+			return u
+		}
+	case a.Domain != "":
+		return strings.ToLower(a.Domain)
+	case a.IP != "":
+		return a.IP
+	case a.AppName != "":
+		return "app:" + a.AppName
+	}
+	return ""
+}
+
+func recordHash(kind, key string, data []byte) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(kind))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(key))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(data)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (c *nodeClient) uploadArtifact(ctx context.Context, claim scan.WorkClaim, path, kind string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("lease_epoch", strconv.FormatInt(claim.WorkItem.LeaseEpoch, 10))
+	_ = mw.WriteField("node_instance_id", c.cfg.instanceID)
+	_ = mw.WriteField("kind", kind)
+	part, err := mw.CreateFormFile("file", filepath.Base(path))
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(part, f); err != nil {
+		return err
+	}
+	if err := mw.Close(); err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		fmt.Sprintf("%s/work/%d/artifact", c.apiBase(), claim.WorkItem.ID), &buf)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+c.nodeToken())
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		return responseError(resp)
+	}
+	return nil
+}
+
+func (c *nodeClient) postJSON(ctx context.Context, path string, body any, auth bool) (int, []byte, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiBase()+path, bytes.NewReader(raw))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if auth {
+		req.Header.Set("Authorization", "Bearer "+c.nodeToken())
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return resp.StatusCode, out, nil
+}
+
+func responseError(resp *http.Response) error {
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	return fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(out)))
+}
+
+func (c *nodeClient) reconcileContainers(ctx context.Context) {
+	out, err := exec.CommandContext(ctx, c.cfg.docker, "ps", "-aq", "--filter", "label=suncrow.scan=true").Output()
+	if err != nil {
+		log.Printf("[scan-node] reconcile: %v", err)
+		return
+	}
+	for _, id := range strings.Fields(string(out)) {
+		inst, err := exec.CommandContext(ctx, c.cfg.docker, "inspect", "-f",
+			`{{index .Config.Labels "suncrow.node_instance_id"}}`, id).Output()
+		if err != nil {
+			continue
+		}
+		if strings.TrimSpace(string(inst)) != c.cfg.instanceID {
+			_ = exec.CommandContext(ctx, c.cfg.docker, "rm", "-f", id).Run()
+		}
+	}
+}
