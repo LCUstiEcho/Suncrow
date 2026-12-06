@@ -55,7 +55,7 @@ RUN set -eux; \
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates nmap docker.io && rm -rf /var/lib/apt/lists/* && \
+      ca-certificates nmap docker.io chromium fonts-liberation && rm -rf /var/lib/apt/lists/* && \
     groupadd --gid 65532 suncrow && \
     useradd --uid 65532 --gid 65532 --home-dir /nonexistent --shell /usr/sbin/nologin suncrow && \
     mkdir -p /var/lib/suncrow && chown 65532:65532 /var/lib/suncrow
