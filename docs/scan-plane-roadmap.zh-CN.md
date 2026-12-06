@@ -2009,6 +2009,8 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Scan` | `scan-workflows` | `Workflows` | 工作流 | `/scan/workflows` | 已落地 |
 | `Assets` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
 | `Assets` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
+| `Internal proxy` | `proxy-nodes` | `Proxy nodes` | 代理节点 | `/proxy/nodes` | 已落地 |
+| `Internal proxy` | `proxy-coverage` | `Network coverage` | 网络覆盖 | `/proxy/coverage` | 已落地 |
 | `System` | `llm` | `Model` | 模型 | `/system/llm` | 现有 |
 | `System` | `agents` | `Agent` | 智能体 | `/system/agents` | 现有 |
 | `System` | `mcp` | `MCP` | MCP | `/system/mcp` | 现有 |
@@ -2020,9 +2022,9 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `logs` | `System logs` | 系统日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Runtime` / `Scan` / `Assets` / `System` 五组。发现页放在任务下面；浏览器、工具执行、LLM 录制、工作空间和流量归入 `Runtime`；资产和企业归入 `Assets`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
+上述页面均已落地，侧边栏实际为 `Functions` / `Runtime` / `Scan` / `Assets` / `Internal proxy` / `System` 六组。发现页放在任务下面；浏览器、工具执行、LLM 录制、工作空间和流量归入 `Runtime`；资产和企业归入 `Assets`，不再单列“风险”；代理节点和网络覆盖归入 `Internal proxy`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
 
-完整菜单预览（5 个分组，26 项）：
+完整菜单预览（6 个分组，26 项）：
 
 ```text
 功能 (Functions)
@@ -2047,6 +2049,10 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 资产 (Assets)
   ├─ 资产                   [Assets]                 /function/assets
   └─ 企业                   [Companies]              /function/companies
+
+内网代理 (Internal proxy)
+  ├─ 代理节点               [Proxy nodes]            /proxy/nodes
+  └─ 网络覆盖               [Network coverage]       /proxy/coverage
 
 系统 (System)
   ├─ 模型                   [Model]                  /system/llm
@@ -2076,15 +2082,15 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 如果产品决定把这些名称改成“总览 / AI 任务 / 漏洞 / 流量证据”，必须同步修改所有 locale、页面标题和搜索索引，不能只在侧边栏文档里换词。
 
-`Traffic` 保留在 `Functions`：它的主工作是全局录制代理、请求/响应查看、重放和 Hooks，是操作工具；虽然可以关联 finding，但不应因此把整个流量工作台塞进“资产与风险”。
+`Traffic` 归入 `Runtime`：它的主工作是全局录制代理、请求/响应查看、重放和 Hooks，是操作工具；虽然可以关联 finding，但不应因此把整个流量工作台塞进“发现”或“资产”。
 
-分组层面只新增两个 key：`Scan`（扫描）和 `Assets & Risk`（资产与风险）。`Functions` 和 `System` 保留原名。不要用 `Workspace` 当“工作台”分组 key，因为 `Workspace` 已经被 `/function/workspace` 占用，中文是“工作空间”。
+分组 key 现在是 `Functions` / `Runtime` / `Scan` / `Assets` / `Internal proxy` / `System`；`Assets` 不再使用 `Assets & Risk`。不要用 `Workspace` 当“工作台”分组 key，因为 `Workspace` 已经被 `/function/workspace` 占用，中文是“工作空间”。
 
 这里的关键不是“多一个菜单”，而是把对象边界定清楚：
 
 - **功能**回答“平台现在在做什么”；
 - **扫描**回答“确定性扫描作业如何运行、何时自动运行”；
-- **资产与风险分组**回答“资产有哪些、发现了什么”；资产同步从资产页头部进入；
+- **资产分组**回答“资产和企业有哪些”；风险相关结果在“发现”里（功能组下、任务之后），资产同步从资产页头部进入；
 - **系统**回答“平台如何配置和治理”。
 
 ### 9.2 扫描区块内部不再做“总览”
@@ -2453,14 +2459,16 @@ UI 的“等待首次心跳”要给出可读失败原因：
 
 当前 `NavGroup` 已经支持多个分组，因此不需要重写导航组件，只需要调整 `sidebarItems`：
 
-> `/scan/*` 页面已落地，侧边栏已切换为下面的四组结构；企业页和 `Companies` 菜单同时从 `Functions` 迁入 `Assets & Risk`。
+> `/scan/*` 页面已落地。下面是扫描分组刚落地时的记录；当前实际结构是 9.1 里的六组（`Functions` / `Runtime` / `Scan` / `Assets` / `Internal proxy` / `System`）。
 
 ```ts
 export const sidebarItems: NavGroup[] = [
   { id: 1, label: t("Functions"), items: [...] },
+  { id: 6, label: t("Runtime"), items: [...] },
   { id: 2, label: t("Scan"), items: [...] },
-  { id: 3, label: t("Assets & Risk"), items: [...] },
-  { id: 4, label: t("System"), items: [...] },
+  { id: 3, label: t("Assets"), items: [...] },
+  { id: 4, label: t("Internal proxy"), items: [...] },
+  { id: 5, label: t("System"), items: [...] },
 ];
 ```
 
@@ -2478,10 +2486,10 @@ export const sidebarItems: NavGroup[] = [
 ```json
 {
   "Scan": "扫描",
-  "Scan jobs": "扫描作业",
-  "Scan schedules": "扫描计划",
-  "Scan nodes": "扫描节点",
-  "Scan workflows": "扫描工作流"
+  "Jobs": "作业",
+  "Schedules": "计划",
+  "Nodes": "节点",
+  "Workflows": "工作流"
 }
 ```
 
