@@ -76,6 +76,14 @@ const INPUT_KINDS = ["root_domain", "subdomain", "host", "ip", "cidr", "http_url
 
 const SEVERITY_PARAMS = { severity: ["low", "medium", "high", "critical"] };
 
+// crypto.randomUUID is only available in secure contexts (https/localhost);
+// it degrades when the UI is opened via IP + http.
+function newStageKey(): string {
+  return (
+    globalThis.crypto?.randomUUID?.() ?? `stage-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  );
+}
+
 const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }[] = [
   {
     id: "web-baseline",
@@ -611,7 +619,7 @@ function WorkflowDialog({
     setStages((current) => [
       ...current,
       {
-        key: crypto.randomUUID(),
+        key: newStageKey(),
         id: `stage-${current.length + 1}`,
         stage: "",
         engine: "",
@@ -975,7 +983,7 @@ function defaultStages(): StageDefinition[] {
 
 function toEditableStage(stage: StageDefinition): EditableStage {
   return {
-    key: crypto.randomUUID(),
+    key: newStageKey(),
     id: stage.id,
     stage: stage.stage,
     engine: stage.engine,
