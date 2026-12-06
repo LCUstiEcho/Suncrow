@@ -5,6 +5,8 @@ web/out
 server/webui/dist
 /suncrow
 /data
+scan-work
+scan-secrets
 keys
 backups
 .env
