@@ -1208,6 +1208,7 @@ export const api = {
   saveLLMProfile: (p: {
     id?: number; // omit/0 = create; set = update that profile
     name: string;
+    key_group?: string; // logical provider/model group shared by interchangeable keys
     format: string;
     model: string;
     base_url?: string;
@@ -1234,6 +1235,10 @@ export const api = {
     clear_custom_headers?: boolean;
     retry?: LLMRetryOverride; // this profile's retry override; all zeros = follow the global retry policy
   }) => post<{ id: number }>("/llm/profiles", p),
+  addLLMProfileKey: (
+    profileId: string,
+    body: { name: string; api_key: string; priority?: number; pool_exclude?: boolean },
+  ) => post<{ id: number }>(`/llm/profiles/${profileId}/keys`, body),
   deleteLLMProfile: (id: string) => del<{ deleted: number }>(`/llm/profiles/${id}`),
   activateLLMProfile: (id: string) => post<{ ok: boolean }>("/llm/profiles/active", { id: Number(id) }),
   // The pool chain's actual order + each profile's breaker state.

@@ -1086,6 +1086,7 @@ func (s *Server) apiRoutes() *apiMux {
 	// LLM multi-profile
 	s.handle(mux, "GET /api/llm/profiles", perm.Authenticated, s.pgListProfiles)
 	s.handle(mux, "POST /api/llm/profiles", perm.Authenticated, s.pgSaveProfile)
+	s.handle(mux, "POST /api/llm/profiles/{id}/keys", perm.Authenticated, s.pgAddProfileKey)
 	s.handle(mux, "DELETE /api/llm/profiles/{id}", perm.Authenticated, s.pgDeleteProfile)
 	s.handle(mux, "POST /api/llm/profiles/active", perm.Authenticated, s.pgActivateProfile)
 	s.handle(mux, "GET /api/llm/retry-policy", perm.Authenticated, s.pgGetLLMRetryPolicy)

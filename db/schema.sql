@@ -373,6 +373,9 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS llm_profiles (
     id               BIGSERIAL PRIMARY KEY,
     name             TEXT NOT NULL UNIQUE,
+    -- Logical key group: profiles sharing it are one provider/model with several
+    -- interchangeable API keys. '' falls back to format + base_url + model in the UI.
+    key_group        TEXT NOT NULL DEFAULT '',
     format           TEXT NOT NULL CHECK (format IN ('openai','anthropic','openai-responses','ollama','bedrock-gateway')),
     base_url         TEXT,
     proxy            TEXT,
@@ -425,6 +428,7 @@ DROP TRIGGER IF EXISTS trg_llm_upd ON llm_profiles;
 CREATE TRIGGER trg_llm_upd BEFORE UPDATE ON llm_profiles
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 -- Rotation order/exclusion flags; backfills old databases. Default 0 / false = every profile joins the rotation.
+ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS key_group    TEXT NOT NULL DEFAULT '';
 ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS priority     INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS pool_exclude BOOLEAN NOT NULL DEFAULT false;
 -- Streaming toggle; backfills old databases. Default true = keep existing streaming behavior; old configs upgrade transparently.

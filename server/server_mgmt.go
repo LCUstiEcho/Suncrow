@@ -2157,6 +2157,23 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 	p.APIKey = body.APIKey
 	p.CustomHeaders = body.CustomHeaders
 	p.ClearCustomHeaders = body.ClearCustomHeaders
+	if p.ID != 0 && strings.TrimSpace(p.KeyGroup) == "" {
+		if current, err := pg.ProfileByID(p.ID); err == nil && current != nil {
+			p.KeyGroup = current.KeyGroup
+		}
+	}
+	// A key group is one provider/model with interchangeable credentials. If the
+	// route changes, keeping the old group would fail over to keys pointing at a
+	// different model, so detach it and let the UI regroup by the new route.
+	if p.ID != 0 {
+		if current, err := pg.ProfileByID(p.ID); err == nil && current != nil {
+			if current.Format != p.Format ||
+				strings.TrimRight(strings.TrimSpace(current.BaseURL), "/") != strings.TrimRight(strings.TrimSpace(p.BaseURL), "/") ||
+				strings.TrimSpace(current.Model) != strings.TrimSpace(p.Model) {
+				p.KeyGroup = ""
+			}
+		}
+	}
 	// The list returns the proxy masked: resolve it before comparing the
 	// credential route so an unchanged masked proxy keeps stored secrets while
 	// a newly supplied proxy triggers re-entry.
@@ -2291,6 +2308,90 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 	// engine's provider has to be rebuilt either way.
 	s.reapplyActiveProfile()
 	writeJSON(w, 200, map[string]any{"id": id})
+}
+
+// llmProfileKeyGroup returns the stable group id for a profile. Profiles with
+// the same format, endpoint and model are one logical provider/model; key_group
+// makes that explicit when a second key is added.
+func llmProfileKeyGroup(p *db.LLMProfile) string {
+	if group := strings.TrimSpace(p.KeyGroup); group != "" {
+		return group
+	}
+	return p.Format + "|" + strings.TrimRight(strings.TrimSpace(p.BaseURL), "/") + "|" + strings.TrimSpace(p.Model)
+}
+
+// pgAddProfileKey clones a profile's provider/model/settings and replaces its
+// API key. The new row is a normal profile, so the existing pool, health,
+// quota and usage paths work unchanged; key_group is what the UI uses to show
+// both rows as one provider card.
+func (s *Server) pgAddProfileKey(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := pathInt(r, "id")
+	if !ok || id <= 0 {
+		writeErr(w, 400, "invalid profile id")
+		return
+	}
+	var body struct {
+		Name        string `json:"name"`
+		APIKey      string `json:"api_key"`
+		Priority    *int   `json:"priority"`
+		PoolExclude *bool  `json:"pool_exclude"`
+	}
+	if err := decode(w, r, &body); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	source, err := pg.ProfileByID(id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if source == nil {
+		writeErr(w, 404, "LLM profile not found")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		writeErr(w, 400, "key name is required")
+		return
+	}
+	key := strings.TrimSpace(body.APIKey)
+	if key == "" && source.Format != "ollama" && strings.TrimSpace(source.APIKey) != "" {
+		writeErr(w, 400, "API key is required")
+		return
+	}
+	clone := *source
+	clone.ID = 0
+	clone.Name = name
+	clone.APIKey = key
+	clone.APIKeyHint = ""
+	clone.IsDefault = false
+	clone.KeyGroup = llmProfileKeyGroup(source)
+	if body.Priority != nil {
+		clone.Priority = *body.Priority
+	}
+	if body.PoolExclude != nil {
+		clone.PoolExclude = *body.PoolExclude
+	}
+	newID, err := pg.SaveProfile(&clone)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate key") {
+			writeErr(w, 409, "a profile with this key name already exists")
+			return
+		}
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if err := pg.DeleteLLMProviderCheck(newID); err != nil {
+		log.Printf("[llm] clear stale provider check for profile %d: %v", newID, err)
+	}
+	s.llmQuota.Clear(newID)
+	s.invalidateProfileAgents()
+	s.reapplyActiveProfile()
+	writeJSON(w, 200, map[string]any{"id": newID})
 }
 
 // pgGetLLMRetryPolicy returns the global retry policy (per-layer counts +

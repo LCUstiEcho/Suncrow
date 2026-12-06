@@ -16,15 +16,12 @@ import {
   RotateCcwIcon,
   SaveIcon,
   Settings2Icon,
-  StarIcon,
-  Trash2Icon,
   ZapIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -47,11 +44,13 @@ import { setVisibleInterval } from "@/lib/polling";
 import type { LLMCheckMode, LLMPoolMember, LLMPoolStatus, LLMProfile, LLMProviderCheck, Settings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-import { ProviderHealth } from "./_components/provider-health";
+import { AddKeyDialog } from "./_components/add-key-dialog";
+import { ProfileGroupCard } from "./_components/profile-group-card";
 import { ProviderIcon, ProviderPicker } from "./_components/provider-picker";
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
 import { PROVIDER_PRESETS, type ProviderPreset, presetForProfile } from "./_data/providers";
 import { initialLLMPageState, llmPageReducer } from "./_state/llm-page.reducer";
+import { groupLLMProfiles, type LLMProfileGroup } from "./_state/profile-groups";
 import {
   createProfileSheetState,
   type ProfileForm,
@@ -149,54 +148,12 @@ const EFFORT_LEVELS: { value: string; label: string }[] = [
   { value: "max", label: "max" },
 ];
 
+type TestResult = { ok: boolean; text: string; detail?: string; mode: "chat" | "agent" };
+
 function cooldownText(secs: number) {
   if (secs <= 0) return "";
   if (secs < 60) return t("{n}s", { n: secs });
   return t("{n}min", { n: Math.ceil(secs / 60) });
-}
-
-// The "healthy or not" badge a profile shows on its card. A profile without a Key cannot send any request at all — say that before the breaker;
-// the exception is Ollama, a keyless local server that IS callable without a key. The other states come from the pool's breaker
-// records (with polling off no new records appear, so "healthy" = no known failure).
-type Health = { label: string; cls: string; hint?: string };
-type TestResult = { ok: boolean; text: string; detail?: string; mode: "chat" | "agent" };
-function healthOf(p: LLMProfile, m: LLMPoolMember | undefined, now: number): Health {
-  if (!p.api_key_hint && p.format !== "ollama") {
-    return {
-      label: t("No Key configured"),
-      cls: "border-muted-foreground/40 text-muted-foreground",
-      hint: t("No API Key set; cannot be called"),
-    };
-  }
-  if (m?.quota_blocked) {
-    const resetSecs = m.quota_reset_at
-      ? Math.ceil((Date.parse(m.quota_reset_at) - now) / 1000)
-      : (m.quota_reset_secs ?? 0);
-    return {
-      label:
-        resetSecs > 0 ? t("Quota exhausted · {cooldown}", { cooldown: cooldownText(resetSecs) }) : t("Quota exhausted"),
-      cls: "border-orange-500/50 text-orange-600 dark:text-orange-400",
-      hint: m.quota_reason
-        ? t("Waiting for quota reset: {reason}", { reason: m.quota_reason })
-        : t("Waiting for quota reset"),
-    };
-  }
-  if (m?.state === "tripped") {
-    return {
-      label:
-        m.cooldown_secs > 0 ? t("Tripped · {cooldown}", { cooldown: cooldownText(m.cooldown_secs) }) : t("Tripped"),
-      cls: "border-destructive/50 text-destructive",
-      hint: m.last_error,
-    };
-  }
-  if (m?.state === "degraded") {
-    return {
-      label: t("Degraded · failed {count} times", { count: m.fails }),
-      cls: "border-amber-500/50 text-amber-600 dark:text-amber-400",
-      hint: m.last_error,
-    };
-  }
-  return { label: t("Healthy"), cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
 }
 
 function summarizeChecks(checks: LLMProviderCheck[]) {
@@ -608,6 +565,7 @@ function CostBudgetDialog({
 function profileFormOf(profile: LLMProfile | null): ProfileForm {
   return {
     name: profile?.name ?? "",
+    keyGroup: profile?.key_group ?? "",
     format:
       profile?.format === "openai" ||
       profile?.format === "openai-responses" ||
@@ -682,6 +640,7 @@ function ProfileDialog({
   const { form, keyHint } = state;
   const {
     name,
+    keyGroup,
     format,
     compatPreset,
     model,
@@ -948,6 +907,7 @@ function ProfileDialog({
       const { id } = await api.saveLLMProfile({
         ...(profile ? { id: Number(profile.id) } : {}),
         name: name.trim(),
+        key_group: keyGroup,
         format,
         model: model.trim(),
         base_url: baseUrl.trim(),
@@ -1688,6 +1648,7 @@ export default function LLMPage() {
   const [batch, setBatch] = React.useState<{ mode: LLMCheckMode; done: number; total: number } | null>(null);
   const [createMode, setCreateMode] = React.useState<"pick" | "custom">("pick");
   const [costOpen, setCostOpen] = React.useState(false);
+  const [addKeyGroup, setAddKeyGroup] = React.useState<LLMProfileGroup | null>(null);
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const pendingRef = React.useRef(new Set<string>());
   const batchBusyRef = React.useRef(false);
@@ -1707,6 +1668,16 @@ export default function LLMPage() {
       /* ignore */
     }
   }, []);
+
+  const enablePool = React.useCallback(async () => {
+    try {
+      await api.setSettings({ llm_pool_enabled: true });
+      await loadPool();
+      toast.success(t("LLM pool enabled"));
+    } catch (e) {
+      toast.error(t("Failed to apply settings: {error}", { error: (e as Error).message }));
+    }
+  }, [loadPool]);
 
   const load = React.useCallback(async () => {
     try {
@@ -1750,6 +1721,8 @@ export default function LLMPage() {
     for (const check of checks) m.set(check.profile_id, check);
     return m;
   }, [checks]);
+
+  const groups = React.useMemo(() => groupLLMProfiles(profiles), [profiles]);
 
   const runCheck = React.useCallback(
     async (
@@ -1941,106 +1914,30 @@ export default function LLMPage() {
 
         <TabsContent value="profiles" className="mt-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {profiles.map((p) => {
-              const h = healthOf(p, health.get(p.id), now);
-              return (
-                // biome-ignore lint/a11y/useSemanticElements: the card contains its own action buttons; a native <button> would nest buttons (invalid HTML)
-                <Card
-                  key={p.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => openEditor(p)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      openEditor(p);
-                    }
-                  }}
-                  className={cn(
-                    "cursor-pointer gap-0 py-4 outline-none transition-colors hover:border-foreground/30",
-                    p.is_default && "border-amber-400/50 bg-amber-400/5",
-                  )}
-                >
-                  <CardContent className="grid gap-2 px-4">
-                    <div className="flex items-start gap-2">
-                      <div className="relative mt-0.5 shrink-0">
-                        <ProviderIcon preset={presetForProfile(p)} className="size-8 p-1" />
-                        {p.is_default && (
-                          <StarIcon className="absolute -top-1 -right-1 size-3 fill-amber-400 text-amber-400" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate font-medium text-sm">{p.name}</span>
-                          <Badge variant="outline" className="uppercase" lang="en">
-                            {p.format}
-                          </Badge>
-                          <Badge variant="outline" className={cn("ml-auto", h.cls)} title={h.hint}>
-                            {h.label}
-                          </Badge>
-                        </div>
-                        <code className="mt-1 block truncate font-mono text-muted-foreground text-xs">{p.model}</code>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-10 text-muted-foreground text-xs">
-                      {p.api_key_hint && <span>{p.api_key_hint}</span>}
-                      <span>{t("{rps}/s · {rpm}/min", { rps: p.rate_per_second, rpm: p.rate_per_minute })}</span>
-                      {p.proxy && <span className="truncate">{t("Proxy {proxy}", { proxy: p.proxy })}</span>}
-                      {p.reasoning_effort && (
-                        <span>
-                          {t("Thinking {effort}", {
-                            effort: p.reasoning_effort === "off" ? t("off") : p.reasoning_effort,
-                          })}
-                        </span>
-                      )}
-                      {/* The two pool-related fields only matter when the pool is on; when it is off they take no space */}
-                      {poolOn &&
-                        !p.is_default &&
-                        (p.pool_exclude ? (
-                          <span>{t("Excluded from pool")}</span>
-                        ) : (
-                          <span>{t("Priority {priority}", { priority: p.priority ?? 0 })}</span>
-                        ))}
-                    </div>
-
-                    <ProviderHealth
-                      check={checkByProfile.get(p.id)}
-                      pendingMode={checkingIds[p.id]}
-                      now={now}
-                      onRefresh={() => void runCheck(p.id, "both", true)}
-                      onTestAgent={() => void runCheck(p.id, "agent", true)}
-                    />
-
-                    <div className="mt-1 flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="flex-1"
-                        disabled={p.is_default}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void activate(p.id, p.name);
-                        }}
-                      >
-                        {p.is_default ? t("Active") : t("Set as active")}
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="outline"
-                        aria-label={t("Delete profile")}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void remove(p);
-                        }}
-                      >
-                        <Trash2Icon className="text-destructive" />
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
+            {groups.map((group) => (
+              <ProfileGroupCard
+                key={group.id}
+                group={group}
+                poolOn={poolOn}
+                health={health}
+                checks={checkByProfile}
+                checkingIds={checkingIds}
+                now={now}
+                onEdit={openEditor}
+                onAddKey={setAddKeyGroup}
+                onActivate={(profile) => void activate(profile.id, profile.name)}
+                onRemove={(profile) => void remove(profile)}
+                onCheck={(id, mode) => void runCheck(id, mode, true)}
+                onCheckGroup={(group) =>
+                  void runBatch(
+                    group.profiles.map((profile) => profile.id),
+                    "quota",
+                    true,
+                  )
+                }
+                onEnablePool={() => void enablePool()}
+              />
+            ))}
             {profiles.length === 0 && (
               <div className="col-span-full rounded-lg border border-dashed p-10 text-center text-muted-foreground text-sm">
                 {t('No model profiles yet — click "Create" in the top right to add the first one.')}
@@ -2069,6 +1966,20 @@ export default function LLMPage() {
       />
       <PoolDialog open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />
       <CostBudgetDialog open={costOpen} onOpenChange={setCostOpen} onSaved={setSettings} />
+      <AddKeyDialog
+        group={addKeyGroup}
+        open={addKeyGroup !== null}
+        onOpenChange={(open) => {
+          if (!open) setAddKeyGroup(null);
+        }}
+        onAdded={(id) => {
+          setAddKeyGroup(null);
+          void load().then(async () => {
+            await runCheck(id, "agent", false, false);
+            await runCheck(id, "quota", true, true);
+          });
+        }}
+      />
     </div>
   );
 }

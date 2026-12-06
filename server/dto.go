@@ -645,6 +645,7 @@ func agentDTOs(in []*db.Agent) []AgentDTO {
 type LLMProfileDTO struct {
 	ID              string  `json:"id"`
 	Name            string  `json:"name"`
+	KeyGroup        string  `json:"key_group,omitempty"`
 	Format          string  `json:"format"`
 	BaseURL         string  `json:"base_url,omitempty"`
 	Proxy           string  `json:"proxy,omitempty"` // masked: the placeholder when set
@@ -690,6 +691,7 @@ func llmProfileDTO(p *db.LLMProfile) LLMProfileDTO {
 	return LLMProfileDTO{
 		ID:               i64s(p.ID),
 		Name:             p.Name,
+		KeyGroup:         p.KeyGroup,
 		Format:           p.Format,
 		BaseURL:          p.BaseURL,
 		Proxy:            maskedSecret(p.Proxy),

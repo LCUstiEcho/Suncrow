@@ -14,6 +14,8 @@ export type ProfileFormat = "anthropic" | "openai" | "openai-responses" | "ollam
 
 export type ProfileForm = {
   name: string;
+  /** Logical provider/model group shared by interchangeable API keys. */
+  keyGroup: string;
   format: ProfileFormat;
   /** The "Custom OpenAI-compatible" preset: UI-only, selects the openai format, never stored. */
   compatPreset: boolean;

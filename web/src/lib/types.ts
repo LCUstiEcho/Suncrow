@@ -1217,6 +1217,8 @@ export interface NotificationDelivery {
 export interface LLMProfile {
   id: string;
   name: string;
+  // Profiles sharing this value are one provider/model with several API keys.
+  key_group?: string;
   format: "openai" | "anthropic" | "openai-responses" | "ollama" | "bedrock-gateway";
   base_url?: string;
   proxy?: string;

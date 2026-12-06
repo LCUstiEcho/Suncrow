@@ -30,7 +30,7 @@ function relativeTime(value: string | undefined, now: number): string {
   return formatter.format(Math.round(hours / 24), "day");
 }
 
-function windowLabel(name: string): string {
+export function windowLabel(name: string): string {
   const labels: Record<string, string> = {
     "5 hours": t("5-hour window"),
     "7 days": t("Weekly window"),
@@ -232,10 +232,7 @@ export function ProviderHealth({
         </div>
 
         {agent.error && (
-          <p
-            className="line-clamp-2 break-words pl-5 font-mono text-[11px] text-destructive/90"
-            title={agent.error}
-          >
+          <p className="line-clamp-2 break-words pl-5 font-mono text-[11px] text-destructive/90" title={agent.error}>
             {agent.error}
           </p>
         )}
