@@ -815,6 +815,15 @@ function HardwarePanel({ hardware }: { hardware?: NodeHardware }) {
       : undefined;
   const system = [hardware.os, hardware.kernel].filter(Boolean).join(" · ");
   const interfaces = hardware.interfaces ?? [];
+  const visibleInterfaces = [...interfaces]
+    .sort(
+      (a, b) =>
+        Number(b.state === "up") - Number(a.state === "up") ||
+        Number(a.virtual) - Number(b.virtual) ||
+        a.name.localeCompare(b.name),
+    )
+    .slice(0, 6);
+  const hiddenInterfaces = interfaces.length - visibleInterfaces.length;
 
   return (
     <div className="space-y-2 rounded-lg border bg-muted/10 p-2.5">
@@ -876,7 +885,7 @@ function HardwarePanel({ hardware }: { hardware?: NodeHardware }) {
             {t("Network interfaces")}
           </p>
           <div className="grid gap-1 sm:grid-cols-2">
-            {interfaces.map((nic) => (
+            {visibleInterfaces.map((nic) => (
               <div
                 key={nic.name}
                 className="flex min-w-0 items-center justify-between gap-2 rounded-md border bg-background/50 px-2 py-1"
@@ -896,6 +905,11 @@ function HardwarePanel({ hardware }: { hardware?: NodeHardware }) {
                 </div>
               </div>
             ))}
+            {hiddenInterfaces > 0 && (
+              <div className="flex items-center justify-center rounded-md border border-dashed px-2 py-1 text-[9px] text-muted-foreground">
+                {t("+{count} more interfaces", { count: hiddenInterfaces })}
+              </div>
+            )}
           </div>
         </div>
       )}
