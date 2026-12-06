@@ -2000,7 +2000,6 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Scan` | `scan-workflows` | `Scan workflows` | 扫描工作流 | `/scan/workflows` | 已落地 |
 | `Assets & Risk` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
 | `Assets & Risk` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
-| `Assets & Risk` | `sync` | `Asset Sync` | 资产同步 | `/function/sync` | 现有 |
 | `Assets & Risk` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
 | `System` | `llm` | `LLM` | 大语言模型 | `/system/llm` | 现有 |
 | `System` | `agents` | `Agent` | 智能体 | `/system/agents` | 现有 |
@@ -2015,9 +2014,9 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `logs` | `Logs` | 日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `Assets & Risk` / `System` 四组。资产、企业、资产同步和发现页归入 `Assets & Risk`。
+上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `Assets & Risk` / `System` 四组。资产、企业和发现页归入 `Assets & Risk`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。
 
-完整菜单预览（4 个分组，28 项）：
+完整菜单预览（4 个分组，27 项）：
 
 ```text
 功能 (Functions)
@@ -2039,7 +2038,6 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 资产与风险 (Assets & Risk)
   ├─ 资产                   [Assets]                 /function/assets
   ├─ 企业                   [Companies]              /function/companies
-  ├─ 资产同步               [Asset Sync]             /function/sync
   └─ 发现                   [Findings]               /function/findings
 
 系统 (System)
@@ -2080,7 +2078,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 - **功能**回答“平台现在在做什么”；
 - **扫描**回答“确定性扫描作业如何运行、何时自动运行”；
-- **资产与风险分组**回答“资产有哪些、如何同步、发现了什么”；
+- **资产与风险分组**回答“资产有哪些、发现了什么”；资产同步从资产页头部进入；
 - **系统**回答“平台如何配置和治理”。
 
 ### 9.2 扫描区块内部不再做“总览”

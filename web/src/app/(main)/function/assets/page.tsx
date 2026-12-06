@@ -13,6 +13,7 @@ import {
   ClockIcon,
   CopyIcon,
   ExternalLinkIcon,
+  FolderSync,
   GlobeIcon,
   LinkIcon,
   type LucideIcon,
@@ -410,6 +411,12 @@ export default function AssetsPage() {
             <Link href="/function/companies">
               <BuildingIcon className="size-4" />
               {t("Companies")}
+            </Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link href="/function/sync">
+              <FolderSync className="size-4" />
+              {t("Asset Sync")}
             </Link>
           </Button>
           <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>

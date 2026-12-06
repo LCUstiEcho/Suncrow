@@ -9,7 +9,6 @@ import {
   CalendarClock,
   ClipboardList,
   FolderOpen,
-  FolderSync,
   Globe,
   LayoutDashboard,
   type LucideIcon,
@@ -101,7 +100,6 @@ export const sidebarItems: NavGroup[] = [
     items: [
       { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
       { id: "companies", title: t("Companies"), url: "/function/companies", icon: BuildingIcon },
-      { id: "sync", title: t("Asset Sync"), url: "/function/sync", icon: FolderSync },
       { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
     ],
   },
