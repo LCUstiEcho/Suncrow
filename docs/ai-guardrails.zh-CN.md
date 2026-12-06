@@ -95,6 +95,7 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 7. 按业务补充任务级 `deny/ask`：生产账号、数据库、CI/CD、云控制面、容器编排、支付/权限接口等应默认审批。
 8. 定期检查 Intercept 历史和 pending 队列，确认没有长期未处理的高风险审批；保留超时拒绝。
 9. 规则变更、scope 扩容和 sandbox 关闭都应走变更审计，避免“临时放宽”长期遗留。
+10. 每周运行 `./hardening/intercept-stats.sh 7` 查看规则命中、放行率和 V7 汇总；`approved_pct` 高的 `ask` 规则应评估是否降噪，长期零命中的规则应评估是否冗余。
 
 ## 4. 代码位置
 
