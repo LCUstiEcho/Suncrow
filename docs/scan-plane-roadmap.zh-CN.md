@@ -2009,7 +2009,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Assets & Risk` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
 | `Assets & Risk` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
 | `Assets & Risk` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
-| `System` | `llm` | `LLM` | 大语言模型 | `/system/llm` | 现有 |
+| `System` | `llm` | `Model` | 模型 | `/system/llm` | 现有 |
 | `System` | `agents` | `Agent` | 智能体 | `/system/agents` | 现有 |
 | `System` | `mcp` | `MCP` | MCP | `/system/mcp` | 现有 |
 | `System` | `skills` | `Skill` | 技能 | `/system/skills` | 现有 |
@@ -2049,7 +2049,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   └─ 发现                   [Findings]               /function/findings
 
 系统 (System)
-  ├─ 大语言模型             [LLM]                    /system/llm
+  ├─ 模型                   [Model]                  /system/llm
   ├─ 智能体                 [Agent]                  /system/agents
   ├─ MCP                    [MCP]                    /system/mcp
   ├─ 技能                   [Skill]                  /system/skills
@@ -2072,7 +2072,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 - `Tools` 的中文是“工具”，不是“工具注册”；
 - `System Settings` 的中文是“系统配置”，不是“设置”；
 - `Message center` 是“消息中心”，下设“推送渠道 / 聊天机器人 / 投递记录 / 全局设置”四个 Tab；
-- `LLM` 是“大语言模型”，`Agent` 是“智能体”，`Skill` 是“技能”。
+- `Model` 是“模型”，`Agent` 是“智能体”，`Skill` 是“技能”。
 
 如果产品决定把这些名称改成“总览 / AI 任务 / 漏洞 / 流量证据”，必须同步修改所有 locale、页面标题和搜索索引，不能只在侧边栏文档里换词。
 
