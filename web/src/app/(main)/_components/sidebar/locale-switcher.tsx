@@ -19,7 +19,7 @@ export function LocaleSwitcher() {
       aria-label={`${t("Language")}: ${nextLabel}`}
       title={nextLabel}
     >
-      {isChinese ? "EN" : "中文"}
+      {isChinese ? "EN" : "CN"}
     </Button>
   );
 }
