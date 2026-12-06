@@ -292,7 +292,7 @@ export default function ScanNodesPage() {
       </div>
 
       {loading ? (
-        <div className="grid gap-3 xl:grid-cols-2">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-56 rounded-xl" />
           ))}
@@ -310,7 +310,7 @@ export default function ScanNodesPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-3 xl:grid-cols-2">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {filtered.map((node) => (
             <NodeCard
               key={node.id}
@@ -674,7 +674,7 @@ function NodeCard({
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-2">
         {node.kind === "local" && (
           <div className="rounded-md bg-primary/5 px-2 py-1.5 text-[10px] text-muted-foreground">
             {t(
@@ -683,7 +683,7 @@ function NodeCard({
           </div>
         )}
 
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2">
           <Field label={t("Architecture")} value={caps.arch ?? "—"} />
           <Field label={t("Runtime")} value={caps.runtime ?? "—"} />
           <Field label={t("Concurrency")} value={`${maxConcurrency} ${t("slots")}`} />
