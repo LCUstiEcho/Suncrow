@@ -1,0 +1,83 @@
+"use client";
+
+import * as React from "react";
+
+import { ImageOffIcon, LoaderCircleIcon } from "lucide-react";
+
+import { t } from "@/i18n";
+import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+export function ArtifactImage({
+  artifactId,
+  alt,
+  className,
+  expandable = false,
+}: {
+  artifactId: number;
+  alt: string;
+  className?: string;
+  expandable?: boolean;
+}) {
+  const [src, setSrc] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    let active = true;
+    let objectURL = "";
+    setSrc(null);
+    setFailed(false);
+    api
+      .scanArtifactBlob(artifactId, true)
+      .then((blob) => {
+        if (!active) return;
+        objectURL = URL.createObjectURL(blob);
+        setSrc(objectURL);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [artifactId]);
+
+  if (failed) {
+    return (
+      <span
+        className={cn(
+          "flex items-center justify-center gap-1 bg-muted/40 text-[10px] text-muted-foreground",
+          className,
+        )}
+      >
+        <ImageOffIcon className="size-3.5" />
+        {t("No preview")}
+      </span>
+    );
+  }
+  if (!src) {
+    return (
+      <span className={cn("flex items-center justify-center bg-muted/30", className)}>
+        <LoaderCircleIcon className="size-3.5 animate-spin text-muted-foreground" />
+      </span>
+    );
+  }
+  // Blob URLs are authenticated fetches; a raw <img src="/api/..."> cannot
+  // carry the bearer token and would always render as a broken image.
+  if (expandable) {
+    return (
+      <button
+        type="button"
+        className={cn("block cursor-zoom-in", className)}
+        onClick={(event) => {
+          event.stopPropagation();
+          window.open(src, "_blank", "noopener,noreferrer");
+        }}
+      >
+        <img src={src} alt={alt} loading="lazy" className="h-full w-full object-contain" />
+      </button>
+    );
+  }
+  return <img src={src} alt={alt} loading="lazy" className={className} />;
+}

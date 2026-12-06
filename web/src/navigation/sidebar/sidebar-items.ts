@@ -14,10 +14,12 @@ import {
   MessagesSquare,
   Network,
   Plug,
+  Radar,
   Radio,
   ScanLine,
   ScrollText,
   Server,
+  ServerCog,
   Settings2,
   ShieldAlert,
   Sparkles,
@@ -109,6 +111,14 @@ export const sidebarItems: NavGroup[] = [
   },
   {
     id: 4,
+    label: t("Internal proxy"),
+    items: [
+      { id: "proxy-nodes", title: t("Proxy nodes"), url: "/proxy/nodes", icon: ServerCog },
+      { id: "proxy-coverage", title: t("Network coverage"), url: "/proxy/coverage", icon: Radar },
+    ],
+  },
+  {
+    id: 5,
     label: t("System"),
     items: [
       { id: "llm", title: t("LLM"), url: "/system/llm", icon: Brain },

@@ -591,6 +591,28 @@ func (s *Server) assetScanHistory(w http.ResponseWriter, r *http.Request) {
 // GET /api/assets/counts
 // =====================================================================
 
+// GET /api/assets/overview
+func (s *Server) assetOverview(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	q := r.URL.Query()
+	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
+	unassigned := q.Get("unassigned") == "1"
+	if unassigned && companyID > 0 {
+		writeErr(w, http.StatusBadRequest, "unassigned and company_id are mutually exclusive")
+		return
+	}
+	overview, err := as.Overview(companyID, unassigned)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, overview)
+}
+
 func (s *Server) assetCounts(w http.ResponseWriter, r *http.Request) {
 	as := s.assetStore()
 	if as == nil {

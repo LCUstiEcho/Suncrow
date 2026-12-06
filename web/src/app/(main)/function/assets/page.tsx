@@ -15,6 +15,8 @@ import {
   ExternalLinkIcon,
   FolderSync,
   GlobeIcon,
+  ImageOffIcon,
+  LayoutDashboardIcon,
   LinkIcon,
   type LucideIcon,
   NetworkIcon,
@@ -55,6 +57,7 @@ import { readQuery, updateQuery } from "@/lib/navigation";
 import { httpStatusTone } from "@/lib/status";
 import type {
   Asset,
+  AssetOverview,
   AssetProvenance,
   AssetQualityReport,
   AssetScanHistoryItem,
@@ -63,23 +66,30 @@ import type {
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
 
+import { ArtifactImage } from "./_components/artifact-image";
 import {
   AssetFacetFilter,
   AssetFacetSidebar,
   buildFacetDSL,
   type FacetSelection,
 } from "./_components/asset-facet-filter";
+import { AssetOverviewPanel } from "./_components/asset-overview";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
-type AssetTab = Asset["type"];
+type AssetTypeTab = Asset["type"];
+type AssetTab = "overview" | AssetTypeTab;
 
-const TABS: { key: AssetTab; label: string; icon: LucideIcon; tone: string }[] = [
+const DATA_TABS: { key: AssetTypeTab; label: string; icon: LucideIcon; tone: string }[] = [
   { key: "root_domain", label: t("Root domains"), icon: GlobeIcon, tone: "bg-emerald-500/12 text-emerald-600" },
   { key: "ip", label: "IP", icon: NetworkIcon, tone: "bg-sky-500/12 text-sky-600" },
   { key: "subdomain", label: t("Subdomains"), icon: GlobeIcon, tone: "bg-violet-500/12 text-violet-600" },
   { key: "app", label: t("Apps"), icon: SmartphoneIcon, tone: "bg-amber-500/12 text-amber-600" },
   { key: "service", label: t("Services"), icon: ServerIcon, tone: "bg-blue-500/12 text-blue-600" },
   { key: "endpoint", label: t("Endpoints"), icon: LinkIcon, tone: "bg-rose-500/12 text-rose-600" },
+];
+const TABS: { key: AssetTab; label: string; icon: LucideIcon; tone: string }[] = [
+  { key: "overview", label: t("Overview"), icon: LayoutDashboardIcon, tone: "bg-cyan-500/12 text-cyan-600" },
+  ...DATA_TABS,
 ];
 const TAB_KEYS = TABS.map((item) => item.key);
 const PAGE_SIZES = [25, 50, 100, 200];
@@ -249,6 +259,8 @@ export default function AssetsPage() {
   const [qualityTotal, setQualityTotal] = React.useState(0);
   const [qualityLoading, setQualityLoading] = React.useState(false);
   const [qualitySelected, setQualitySelected] = React.useState<Set<number>>(() => new Set());
+  const [overview, setOverview] = React.useState<AssetOverview | null>(null);
+  const [overviewLoading, setOverviewLoading] = React.useState(false);
 
   const setQuery = React.useCallback((value: string) => dispatch({ type: "queryChanged", query: value }), []);
   const setPage = React.useCallback(
@@ -284,6 +296,17 @@ export default function AssetsPage() {
       });
   }, [companyId]);
 
+  const loadOverview = React.useCallback(() => {
+    setOverviewLoading(true);
+    api
+      .assetOverview(companyId, unassignedOnly)
+      .then(setOverview)
+      .catch(() => {
+        /* The overview is informational; keep the last successful snapshot. */
+      })
+      .finally(() => setOverviewLoading(false));
+  }, [companyId, unassignedOnly]);
+
   const loadQualityRows = React.useCallback(async () => {
     setQualityLoading(true);
     try {
@@ -300,14 +323,16 @@ export default function AssetsPage() {
   const refresh = React.useCallback(() => {
     loadMeta();
     loadQuality();
+    loadOverview();
     dispatch({ type: "refreshRequested" });
     if (qualityOpen) void loadQualityRows();
-  }, [loadMeta, loadQuality, loadQualityRows, qualityOpen]);
+  }, [loadMeta, loadQuality, loadOverview, loadQualityRows, qualityOpen]);
 
   React.useEffect(() => {
     loadMeta();
     loadQuality();
-  }, [loadMeta, loadQuality]);
+    loadOverview();
+  }, [loadMeta, loadQuality, loadOverview]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a company or quick-filter change intentionally resets server pagination.
   React.useEffect(() => dispatch({ type: "pagination/pageChanged", page: 0 }), [companyId, unassignedOnly, facets]);
@@ -319,6 +344,7 @@ export default function AssetsPage() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is an explicit manual-reload trigger.
   React.useEffect(() => {
+    if (tab === "overview") return;
     const request = ++assetsRequestRef.current;
     const dsl = effectiveQuery;
     dispatch({ type: "list/loadStarted" });
@@ -352,6 +378,11 @@ export default function AssetsPage() {
   const companyById = React.useMemo(() => new Map(companies.map((company) => [company.id, company.name])), [companies]);
   const companyName = (id?: number) => (id ? (companyById.get(id) ?? "") : "");
   const totalAssets = Object.values(counts).reduce((sum, count) => sum + count, 0);
+
+  const selectTab = (value: string) => {
+    setUrlTab(value);
+    dispatch({ type: "tabChanged", tab: value });
+  };
 
   const openDelete = (ids: number[]) => {
     dispatch({ type: "assetDeleteChanged", patch: { ids, open: true } });
@@ -458,15 +489,62 @@ export default function AssetsPage() {
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/20 px-3 py-2">
+        <BuildingIcon className="size-4 text-muted-foreground" />
+        <span className="text-muted-foreground text-xs">{t("Filter by company")}</span>
+        <Select
+          value={unassignedOnly ? "unassigned" : companyId ? String(companyId) : "all"}
+          onValueChange={(value) => {
+            if (value === "unassigned") {
+              setUrlUnassigned("1");
+              setCompany(null);
+              return;
+            }
+            setUrlUnassigned("");
+            if (value === "all") {
+              setCompany(null);
+              return;
+            }
+            const company = companies.find((item) => item.id === Number(value));
+            setCompany(Number(value), company?.name ?? "");
+          }}
+        >
+          <SelectTrigger size="sm" className="h-8 min-w-44 bg-background" aria-label={t("Filter by company")}>
+            <SelectValue placeholder={t("All companies")} />
+          </SelectTrigger>
+          <SelectContent align="start">
+            <SelectItem value="all">{t("All companies")}</SelectItem>
+            <SelectItem value="unassigned">{t("Unassigned")}</SelectItem>
+            {companies.map((company) => (
+              <SelectItem key={company.id} value={String(company.id)}>
+                {company.name}
+                <span className="text-muted-foreground tabular-nums">{company.asset_count}</span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {(companyId !== null || unassignedOnly) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 px-2 text-xs"
+            onClick={() => {
+              setUrlUnassigned("");
+              setCompany(null);
+            }}
+          >
+            {t("Clear")}
+          </Button>
+        )}
+        <span className="ml-auto text-muted-foreground text-xs">{t("Applies to all asset tabs")}</span>
+      </div>
+
       <Tabs
         value={tab}
-        onValueChange={(value) => {
-          setUrlTab(value);
-          dispatch({ type: "tabChanged", tab: value });
-        }}
+        onValueChange={selectTab}
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
       >
-        <div className="-mx-1 overflow-x-auto px-1">
+        <div className="no-scrollbar -mx-1 overflow-x-auto overflow-y-hidden px-1">
           <TabsList
             variant="line"
             className="h-10 w-full min-w-max justify-start gap-0 rounded-none border-b bg-transparent px-0"
@@ -480,7 +558,7 @@ export default function AssetsPage() {
                 <item.icon className="size-3.5" />
                 <span>{item.label}</span>
                 <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
-                  {counts[item.key] ?? 0}
+                  {item.key === "overview" ? totalAssets : (counts[item.key] ?? 0)}
                 </span>
               </TabsTrigger>
             ))}
@@ -488,51 +566,57 @@ export default function AssetsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {searchBox}
-          <AssetFacetFilter type={tab} companyId={companyId} unassigned={unassignedOnly} selection={facets} onChange={setFacets} />
-          <Select
-            value={unassignedOnly ? "unassigned" : companyId ? String(companyId) : "all"}
-            onValueChange={(value) => {
-              if (value === "unassigned") {
-                setUrlUnassigned("1");
-                setCompany(null);
-                return;
-              }
-              setUrlUnassigned("");
-              if (value === "all") {
-                setCompany(null);
-                return;
-              }
-              const company = companies.find((item) => item.id === Number(value));
-              setCompany(Number(value), company?.name ?? "");
-            }}
-          >
-            <SelectTrigger size="sm" className="h-8 min-w-44 bg-background" aria-label={t("Filter by company")}>
-              <BuildingIcon className="size-4 text-muted-foreground" />
-              <SelectValue placeholder={t("All companies")} />
-            </SelectTrigger>
-            <SelectContent align="start">
-              <SelectItem value="all">{t("All companies")}</SelectItem>
-              <SelectItem value="unassigned">{t("Unassigned")}</SelectItem>
-              {companies.map((company) => (
-                <SelectItem key={company.id} value={String(company.id)}>
-                  {company.name}
-                  <span className="text-muted-foreground tabular-nums">{company.asset_count}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {tab !== "overview" && searchBox}
+          {tab !== "overview" && (
+            <AssetFacetFilter
+              type={tab}
+              companyId={companyId}
+              unassigned={unassignedOnly}
+              selection={facets}
+              onChange={setFacets}
+            />
+          )}
           <div className="ml-auto text-muted-foreground text-xs tabular-nums">
-            {t("{count} assets", { count: total })}
+            {t("{count} assets", { count: tab === "overview" ? totalAssets : total })}
           </div>
         </div>
 
-        <div className="flex min-h-0 min-w-0 flex-1 gap-3">
-          <AssetFacetSidebar type={tab} companyId={companyId} unassigned={unassignedOnly} selection={facets} onChange={setFacets} />
-          <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
-            {renderAssetTable(tab)}
-          </TabsContent>
-        </div>
+        {tab === "overview" ? (
+          <AssetOverviewPanel
+            overview={overview}
+            quality={qualityReport}
+            tabs={DATA_TABS}
+            companyName={companyId ? companyName(companyId) : undefined}
+            unassigned={unassignedOnly}
+            loading={overviewLoading}
+            onOpenType={(type) => selectTab(type)}
+            onOpenCompany={(id, name) => {
+              setUrlUnassigned("");
+              setCompany(id, name);
+              selectTab("root_domain");
+            }}
+            onOpenUnassigned={() => {
+              setUrlUnassigned("1");
+              setCompany(null);
+              selectTab("root_domain");
+            }}
+            onReviewQuality={openQuality}
+            onRefresh={refresh}
+          />
+        ) : (
+          <div className="flex min-h-0 min-w-0 flex-1 gap-3">
+            <AssetFacetSidebar
+              type={tab}
+              companyId={companyId}
+              unassigned={unassignedOnly}
+              selection={facets}
+              onChange={setFacets}
+            />
+            <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
+              {renderAssetTable(tab)}
+            </TabsContent>
+          </div>
+        )}
       </Tabs>
 
       <AlertDialog open={deleteOpen} onOpenChange={(open) => dispatch({ type: "assetDeleteChanged", patch: { open } })}>
@@ -658,7 +742,7 @@ export default function AssetsPage() {
     </div>
   );
 
-  function renderAssetTable(type: AssetTab) {
+  function renderAssetTable(type: AssetTypeTab) {
     const data = rowsTab === type ? rows : [];
     const common = {
       loaded,
@@ -838,11 +922,12 @@ export default function AssetsPage() {
           <AssetTable
             {...common}
             columns={[
-              { label: t("Service"), className: "w-[38%]" },
-              { label: t("Status"), className: "w-36" },
-              { label: t("Technologies"), className: "w-64" },
-              { label: t("Company"), className: "w-40" },
-              { label: t("Last seen"), className: "w-32" },
+              { label: t("Preview"), className: "w-24" },
+              { label: t("Service"), className: "w-[31%]" },
+              { label: t("Status"), className: "w-32" },
+              { label: t("Fingerprint"), className: "w-64" },
+              { label: t("Company"), className: "w-36" },
+              { label: t("Last seen"), className: "w-28" },
             ]}
           >
             {data.map((asset) => {
@@ -850,6 +935,21 @@ export default function AssetsPage() {
               const serviceLabel = firstNonEmpty(asset.service_name, asset.service_type) ?? "HTTP";
               return (
                 <AssetRow key={asset.id} asset={asset} {...common}>
+                  <TableCell>
+                    <span className="block h-9 w-16 overflow-hidden rounded-md border bg-muted/30">
+                      {asset.screenshot_artifact_id ? (
+                        <ArtifactImage
+                          artifactId={asset.screenshot_artifact_id}
+                          alt={t("Screenshot of {name}", { name: firstNonEmpty(asset.domain, asset.ip) ?? "service" })}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-full items-center justify-center text-muted-foreground/60">
+                          <ImageOffIcon className="size-3.5" />
+                        </span>
+                      )}
+                    </span>
+                  </TableCell>
                   <TableCell className="min-w-0">
                     <AssetIdentity
                       asset={asset}
@@ -865,7 +965,20 @@ export default function AssetsPage() {
                     <StatusCell status={asset.status_code} title={asset.page_title} />
                   </TableCell>
                   <TableCell>
-                    <CappedBadges items={asset.technologies ?? []} max={3} />
+                    <span className="block space-y-1">
+                      <CappedBadges
+                        items={[asset.web_server ?? "", ...(asset.technologies ?? [])].filter(Boolean)}
+                        max={2}
+                      />
+                      <span className="flex min-w-0 gap-1.5 text-[10px] text-muted-foreground">
+                        {asset.cdn_name && <span className="truncate">{asset.cdn_name}</span>}
+                        {asset.jarm && (
+                          <span className="truncate font-mono" title={asset.jarm}>
+                            JARM {asset.jarm.slice(0, 8)}
+                          </span>
+                        )}
+                      </span>
+                    </span>
                   </TableCell>
                   <TableCell>
                     <CompanyCell name={companyName(asset.company_id)} />
@@ -1313,6 +1426,7 @@ function AssetDetailSheet({
       cancelled = true;
     };
   }, [assetID]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: assetID is the reset trigger.
   React.useEffect(() => {
     setEditingTags(false);
     setTagDraft("");
@@ -1512,19 +1626,14 @@ function AssetDetailSheet({
           {asset.screenshot_artifact_id ? (
             <section>
               <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Screenshot")}</h3>
-              <a
-                href={`/api/scan/artifacts/${asset.screenshot_artifact_id}/download`}
-                target="_blank"
-                rel="noreferrer"
-                className="block overflow-hidden rounded-lg border bg-muted/20"
-              >
-                <img
-                  src={`/api/scan/artifacts/${asset.screenshot_artifact_id}/download?inline=1`}
+              <div className="overflow-hidden rounded-lg border bg-muted/20">
+                <ArtifactImage
+                  artifactId={asset.screenshot_artifact_id}
                   alt={t("Screenshot")}
-                  loading="lazy"
+                  expandable
                   className="max-h-80 w-full object-contain"
                 />
-              </a>
+              </div>
             </section>
           ) : null}
           {asset.tls && Object.keys(asset.tls).length > 0 && (

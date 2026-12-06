@@ -316,6 +316,24 @@ export interface AssetQualityReport {
   reasons: Record<string, number>;
 }
 
+export interface AssetCompanyCount {
+  company_id: number;
+  name: string;
+  count: number;
+}
+
+export interface AssetOverview {
+  total: number;
+  assigned: number;
+  unassigned: number;
+  companies: number;
+  new_last_7_days: number;
+  stale_last_30_days: number;
+  by_type: Record<string, number>;
+  by_source: Record<string, number>;
+  top_companies: AssetCompanyCount[];
+}
+
 export interface AssetFacetValue {
   value: string;
   count: number;
@@ -474,6 +492,100 @@ export interface Company {
   logo?: string; // remote logo URL; when empty the frontend uses the first letter of the name
   asset_count: number;
   scope?: ScopeRow[];
+}
+
+// ---- Internal proxy / remote runner nodes ----
+export type ProxyNodeStatus = "pending" | "approved" | "online" | "draining" | "offline" | "revoked";
+export type ProxyNodeMode = "worker" | "tunnel";
+export type ProxyNodeChannel = "modern" | "legacy";
+export type ProxyNodeDesiredState = "active" | "draining" | "revoked";
+
+export interface ProxyNode {
+  id: string;
+  name: string;
+  company_id: number;
+  company_name: string;
+  labels: Record<string, string>;
+  status: ProxyNodeStatus;
+  desired_state: ProxyNodeDesiredState;
+  version: string;
+  platform: string;
+  build_channel: ProxyNodeChannel;
+  os_build: string;
+  execution_mode: ProxyNodeMode;
+  backend: string;
+  capabilities: string[];
+  capacity: number;
+  cert_fingerprint?: string;
+  cert_serial?: string;
+  cert_not_after?: string;
+  last_error?: string;
+  last_error_at?: string;
+  last_seen_at?: string;
+  enrolled_at?: string;
+  approved_at?: string;
+  revoked_at?: string;
+  drain_reason?: string;
+  revoked_reason?: string;
+  active_proxy_streams: number;
+  max_streams_per_task?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProxyNodeSummary {
+  nodes: { online: number; total: number; pending: number; offline: number; draining: number };
+  cert_expiring: number;
+  active_proxy_streams: number;
+  coverage: { covered: number; gaps: number; overreach: number; unverified: number };
+  alerts?: string[];
+}
+
+export interface ProxyAuditEvent {
+  id: number;
+  occurred_at: string;
+  actor_type: string;
+  actor_id: string;
+  company_id?: number;
+  runner_id?: string;
+  task_id?: number;
+  action: string;
+  target?: string;
+  before?: unknown;
+  after?: unknown;
+  request_id?: string;
+  remote_addr?: string;
+}
+
+export interface ProxyAccessAuditItem {
+  id: number;
+  occurred_at: string;
+  company_id: number;
+  company_name: string;
+  task_id?: number;
+  runner_id?: string;
+  node_name?: string;
+  action: string;
+  target?: string;
+  decision: "allow" | "deny";
+  reason?: string;
+  scope_revision?: number;
+  request_id?: string;
+}
+
+export interface ProxyCoverageResponse {
+  summary: { covered: number; gaps: number; overreach: number; unverified: number };
+  authorizations?: number;
+  items: Array<{
+    company_id: number;
+    company_name: string;
+    scope: string;
+    port?: number;
+    nodes: string[];
+    status: "covered" | "gap" | "overreach" | "unverified";
+    last_verified_at?: string;
+  }>;
+  note?: string;
 }
 
 // ---- Exploration graph (per task) ----

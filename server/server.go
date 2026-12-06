@@ -984,6 +984,7 @@ func (s *Server) apiRoutes() *apiMux {
 	// asset system
 	s.handle(mux, "GET /api/assets", perm.Authenticated, s.listAssets)
 	s.handle(mux, "GET /api/assets/counts", perm.Authenticated, s.assetCounts)
+	s.handle(mux, "GET /api/assets/overview", perm.Authenticated, s.assetOverview)
 	s.handle(mux, "GET /api/assets/facets", perm.Authenticated, s.assetFacets)
 	s.handle(mux, "GET /api/assets/quality", perm.Authenticated, s.assetQualityReport)
 	s.handle(mux, "GET /api/assets/{id}", perm.Authenticated, s.getAsset)
@@ -1000,6 +1001,20 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "DELETE /api/companies/{id}", perm.Authenticated, s.deleteCompany)
 	s.handle(mux, "POST /api/companies/{id}/scope", perm.Authenticated, s.addCompanyScope)
 	s.handle(mux, "POST /api/companies/reattribute", perm.Authenticated, s.reattribute)
+
+	// internal proxy nodes (remote runner link)
+	s.handle(mux, "GET /api/proxy/nodes", perm.Authenticated, s.proxyListNodes)
+	s.handle(mux, "POST /api/proxy/nodes", perm.Authenticated, s.proxyCreateNode)
+	s.handle(mux, "GET /api/proxy/nodes/{id}", perm.Authenticated, s.proxyGetNode)
+	s.handle(mux, "PATCH /api/proxy/nodes/{id}", perm.Authenticated, s.proxyPatchNode)
+	s.handle(mux, "POST /api/proxy/nodes/{id}/approve", perm.Authenticated, s.proxyApproveNode)
+	s.handle(mux, "POST /api/proxy/nodes/{id}/reject", perm.Authenticated, s.proxyRejectNode)
+	s.handle(mux, "POST /api/proxy/nodes/{id}/drain", perm.Authenticated, s.proxyDrainNode)
+	s.handle(mux, "POST /api/proxy/nodes/{id}/revoke", perm.Authenticated, s.proxyRevokeNode)
+	s.handle(mux, "GET /api/proxy/nodes/{id}/audit", perm.Authenticated, s.proxyNodeAudit)
+	s.handle(mux, "GET /api/proxy/audit", perm.Authenticated, s.proxyAccessAudit)
+	s.handle(mux, "GET /api/proxy/summary", perm.Authenticated, s.proxySummary)
+	s.handle(mux, "GET /api/proxy/coverage", perm.Authenticated, s.proxyCoverage)
 
 	s.handle(mux, "GET /api/exploration/frontier", perm.Authenticated, s.frontier)
 	s.handle(mux, "GET /api/exploration/findings", perm.Authenticated, s.findings)

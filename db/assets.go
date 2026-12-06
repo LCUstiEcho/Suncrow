@@ -1625,6 +1625,122 @@ func (s *AssetStore) CountsByTypeUnassigned() (map[string]int, error) {
 	return scanTypeCounts(rows)
 }
 
+// AssetCompanyCount is one company's visible asset total for the overview.
+type AssetCompanyCount struct {
+	CompanyID int64  `json:"company_id"`
+	Name      string `json:"name"`
+	Count     int    `json:"count"`
+}
+
+// AssetOverview is the aggregate shown on the assets page landing tab. It
+// deliberately excludes suspicious rows, matching the counts and list views.
+type AssetOverview struct {
+	Total           int                 `json:"total"`
+	Assigned        int                 `json:"assigned"`
+	Unassigned      int                 `json:"unassigned"`
+	Companies       int                 `json:"companies"`
+	NewLast7Days    int                 `json:"new_last_7_days"`
+	StaleLast30Days int                 `json:"stale_last_30_days"`
+	ByType          map[string]int      `json:"by_type"`
+	BySource        map[string]int      `json:"by_source"`
+	TopCompanies    []AssetCompanyCount `json:"top_companies"`
+}
+
+// Overview aggregates the current company/unassigned scope in one request.
+func (s *AssetStore) Overview(companyID int64, unassigned bool) (*AssetOverview, error) {
+	where, args := assetOverviewScope(companyID, unassigned)
+	out := &AssetOverview{
+		ByType:       map[string]int{},
+		BySource:     map[string]int{},
+		TopCompanies: []AssetCompanyCount{},
+	}
+	if err := s.db.QueryRow(`
+SELECT count(*),
+       count(*) FILTER (WHERE company_id IS NOT NULL),
+       count(*) FILTER (WHERE company_id IS NULL),
+       count(DISTINCT company_id),
+       count(*) FILTER (WHERE created_at >= now() - interval '7 days'),
+       count(*) FILTER (WHERE last_seen < now() - interval '30 days')
+FROM assets
+WHERE `+where, args...).Scan(
+		&out.Total, &out.Assigned, &out.Unassigned, &out.Companies,
+		&out.NewLast7Days, &out.StaleLast30Days,
+	); err != nil {
+		return nil, err
+	}
+
+	rows, err := s.db.Query(`SELECT type, count(*) FROM assets WHERE `+where+` GROUP BY type`, args...)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := scanTypeCounts(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	out.ByType = counts
+
+	rows, err = s.db.Query(`
+SELECT primary_source_kind, count(*)
+FROM assets
+WHERE `+where+`
+GROUP BY primary_source_kind`, args...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var source string
+		var count int
+		if err := rows.Scan(&source, &count); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out.BySource[source] = count
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = s.db.Query(`
+SELECT a.company_id, c.name, count(*)
+FROM assets a
+JOIN companies c ON c.id = a.company_id
+WHERE `+where+` AND a.company_id IS NOT NULL
+GROUP BY a.company_id, c.name
+ORDER BY count(*) DESC, c.name
+LIMIT 8`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item AssetCompanyCount
+		if err := rows.Scan(&item.CompanyID, &item.Name, &item.Count); err != nil {
+			return nil, err
+		}
+		out.TopCompanies = append(out.TopCompanies, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func assetOverviewScope(companyID int64, unassigned bool) (string, []any) {
+	where := "COALESCE(quality,'ok') = 'ok'"
+	var args []any
+	switch {
+	case companyID > 0:
+		where += " AND company_id = $1"
+		args = append(args, companyID)
+	case unassigned:
+		where += " AND company_id IS NULL"
+	}
+	return where, args
+}
+
 func scanTypeCounts(rows *sql.Rows) (map[string]int, error) {
 	out := map[string]int{}
 	for rows.Next() {

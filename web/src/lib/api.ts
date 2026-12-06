@@ -21,6 +21,7 @@ import type {
   AssetFacets,
   AssetInterceptRule,
   AssetInterceptRuleInput,
+  AssetOverview,
   AssetProvenance,
   AssetQualityReport,
   AssetScanHistoryItem,
@@ -89,6 +90,11 @@ import type {
   NotificationMeta,
   PromptVar,
   PromptVersion,
+  ProxyAccessAuditItem,
+  ProxyAuditEvent,
+  ProxyCoverageResponse,
+  ProxyNode,
+  ProxyNodeSummary,
   ScanArtifact,
   ScanCandidate,
   ScanEnginePack,
@@ -617,6 +623,13 @@ export const api = {
     const qs = p.toString();
     return get<Record<string, number>>(`/assets/counts${qs ? `?${qs}` : ""}`);
   },
+  assetOverview: (companyId: number | null = null, unassigned = false) => {
+    const p = new URLSearchParams();
+    if (companyId) p.set("company_id", String(companyId));
+    if (unassigned) p.set("unassigned", "1");
+    const qs = p.toString();
+    return get<AssetOverview>(`/assets/overview${qs ? `?${qs}` : ""}`);
+  },
   assetQuality: (companyId: number | null = null) =>
     get<AssetQualityReport>(`/assets/quality${companyId ? `?company_id=${companyId}` : ""}`),
   assetProvenance: (id: number) =>
@@ -690,6 +703,78 @@ export const api = {
       method: "DELETE",
       body: JSON.stringify({ delete_assets: deleteAssets }),
     }),
+
+  // ---- internal proxy nodes (remote runner link) ----
+  proxyNodes: (params?: {
+    company_id?: number;
+    q?: string;
+    status?: string;
+    mode?: string;
+    channel?: string;
+    abnormal?: boolean;
+    limit?: number;
+    cursor?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.company_id) sp.set("company_id", String(params.company_id));
+    if (params?.q) sp.set("q", params.q);
+    if (params?.status) sp.set("status", params.status);
+    if (params?.mode) sp.set("mode", params.mode);
+    if (params?.channel) sp.set("channel", params.channel);
+    if (params?.abnormal) sp.set("abnormal", "true");
+    if (params?.limit) sp.set("limit", String(params.limit));
+    if (params?.cursor) sp.set("cursor", String(params.cursor));
+    return get<{ items: ProxyNode[]; next_cursor: number }>(`/proxy/nodes?${sp}`);
+  },
+  proxyNode: (id: string) => get<{ node: ProxyNode; audit_tail: ProxyAuditEvent[] }>(`/proxy/nodes/${id}`),
+  proxyCreateNode: (input: {
+    name: string;
+    company_id: number;
+    execution_mode: "worker" | "tunnel";
+    build_channel?: "modern" | "legacy";
+    labels?: Record<string, string>;
+    capacity?: number;
+  }) => post<ProxyNode>("/proxy/nodes", input),
+  proxyPatchNode: (id: string, input: { name?: string; labels?: Record<string, string>; capacity?: number }) =>
+    patch<ProxyNode>(`/proxy/nodes/${id}`, input),
+  proxyApproveNode: (id: string) => post<ProxyNode>(`/proxy/nodes/${id}/approve`),
+  proxyRejectNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/reject`, { reason }),
+  proxyDrainNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/drain`, { reason }),
+  proxyRevokeNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/revoke`, { reason }),
+  proxyNodeAudit: (id: string, limit = 100) =>
+    get<{ items: ProxyAuditEvent[]; next_cursor: number }>(`/proxy/nodes/${id}/audit?limit=${limit}`),
+  proxyAudit: (params?: {
+    company_id?: number;
+    node_id?: string;
+    task_id?: number;
+    kind?: "connect" | "dns" | "handshake";
+    decision?: "allow" | "deny";
+    q?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.company_id) sp.set("company_id", String(params.company_id));
+    if (params?.node_id) sp.set("node_id", params.node_id);
+    if (params?.task_id) sp.set("task_id", String(params.task_id));
+    if (params?.kind) sp.set("kind", params.kind);
+    if (params?.decision) sp.set("decision", params.decision);
+    if (params?.q) sp.set("q", params.q);
+    if (params?.from) sp.set("from", params.from);
+    if (params?.to) sp.set("to", params.to);
+    if (params?.limit) sp.set("limit", String(params.limit));
+    return get<{
+      items: ProxyAccessAuditItem[];
+      next_cursor: number;
+      from: string;
+      to: string;
+    }>(`/proxy/audit?${sp}`);
+  },
+  proxySummary: (companyId?: number) =>
+    get<ProxyNodeSummary>(`/proxy/summary${companyId ? `?company_id=${companyId}` : ""}`),
+  proxyCoverage: (companyId?: number) =>
+    get<ProxyCoverageResponse>(`/proxy/coverage${companyId ? `?company_id=${companyId}` : ""}`),
 
   // ---- exploration (per task) ----
   frontier: (task?: string) => get<TaskNode[]>(`/exploration/frontier${tq(task)}`).then(arr),
@@ -1738,6 +1823,11 @@ export const api = {
     ),
   scanJobDiff: (id: number, baseID: number, limit = 500) =>
     get<{ diff: ScanJobAssetDiff }>(`/scan/jobs/${id}/diff?base=${baseID}&limit=${limit}`),
+  scanArtifactBlob: async (id: number, inline = false) => {
+    const r = await apiFetch(`/scan/artifacts/${id}/download${inline ? "?inline=1" : ""}`);
+    if (!r.ok) throw new Error(await errorMessage(r, t("Failed to load screenshot")));
+    return r.blob();
+  },
   scanArtifactUrl: (id: number) => `/api/scan/artifacts/${id}/download`,
   scanTemplates: () => get<{ templates: ScanProfile[]; count: number }>("/scan/templates"),
   scanCreateTemplate: (body: {
