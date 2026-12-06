@@ -42,6 +42,8 @@ git -c core.hooksPath=.git/hooks -c "http.extraheader=Authorization: Basic $b64"
 - 本机没有 Go 工具链：把改动的 Go 文件 scp 到 Kali（`~/Projects/Suncrow`）再
   执行 `gofmt` / `go build ./db ./server ./cmd/...`。PG 测试使用 Kali 的
   postgres 容器和临时库；测试前先 stash Kali 工作区里与本轮无关的未提交改动。
-- 部署：Kali 上 `git fetch origin && git reset --hard origin/main`，然后
+- 部署：优先运行 `./scripts/deploy-kali.ps1`（Kali 有已跟踪的未提交改动时默认
+  拒绝覆盖，需显式 `-Force`；未跟踪的 `.scan-engine-digest` 会被保留）。脚本
+  会同步 `origin/main`、重建并重启 `suncrow`，最后检查容器与 `/overview`。
+  等价手工命令：`git fetch origin && git reset --hard origin/main`，然后
   `docker compose build suncrow && docker compose up -d --no-deps suncrow`。
-  保留未跟踪的 `.scan-engine-digest`。
