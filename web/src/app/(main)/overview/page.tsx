@@ -9,7 +9,12 @@ import {
   ArrowUpRightIcon,
   BugIcon,
   ClockIcon,
+  DatabaseIcon,
+  GaugeIcon,
   NetworkIcon,
+  ScanLineIcon,
+  ServerIcon,
+  ShieldAlertIcon,
   ShieldCheckIcon,
   TargetIcon,
   ZapIcon,
@@ -23,12 +28,13 @@ import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } f
 import { Progress } from "@/components/ui/progress";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { formatTokens } from "@/lib/format";
+import { formatBytes, formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import type { Activity } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useActiveCompany } from "@/stores/company/company-store";
+import { useActiveCompany, useActiveCompanyID } from "@/stores/company/company-store";
 
+import { ScanStatusBadge } from "../scan/_components/scan-shared";
 import { dashboardPageReducer, initialDashboardPageState } from "./_state/dashboard-page.reducer";
 
 // ── chart constants ───────────────────────────────────────────────────────────
@@ -77,6 +83,34 @@ const ASSET_COLORS: Record<string, string> = {
   endpoint: "bg-emerald-500",
 };
 
+type NodeHardware = {
+  hostname?: string;
+  cpu_cores?: number;
+  load_1?: number;
+  mem_total_bytes?: number;
+  mem_available_bytes?: number;
+  disk_total_bytes?: number;
+  disk_free_bytes?: number;
+};
+
+type NodeCapabilities = {
+  arch?: string;
+  runtime?: string;
+  hardware?: NodeHardware;
+};
+
+function clampPct(value: number): number {
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function scopeTargetCount(scope: Record<string, unknown> | undefined): number {
+  if (!scope) return 0;
+  return ["root_domains", "subdomains", "ips", "cidrs", "urls"].reduce((sum, key) => {
+    const value = scope[key];
+    return sum + (Array.isArray(value) ? value.length : 0);
+  }, 0);
+}
+
 function statusColor(code: number): string {
   if (code < 300) return "text-emerald-500";
   if (code < 400) return "text-blue-400";
@@ -117,14 +151,62 @@ function SectionTitle({
   );
 }
 
+function MetricTile({
+  label,
+  value,
+  sub,
+  tone,
+}: {
+  label: string;
+  value: React.ReactNode;
+  sub?: React.ReactNode;
+  tone?: string;
+}) {
+  return (
+    <div className="rounded-md border bg-muted/20 px-2.5 py-2">
+      <div className={cn("text-lg font-semibold leading-6 tabular-nums", tone)}>{value}</div>
+      <div className="text-[9px] font-medium text-muted-foreground">{label}</div>
+      {sub && <div className="mt-0.5 truncate text-[9px] text-muted-foreground/80">{sub}</div>}
+    </div>
+  );
+}
+
+function ResourceBar({ label, value, detail }: { label: string; value: number | null; detail: string }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between text-[10px]">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-mono tabular-nums">{value == null ? "—" : `${value}%`}</span>
+      </div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+        <div
+          className={cn(
+            "h-full rounded-full",
+            value == null
+              ? "bg-muted-foreground/20"
+              : value >= 85
+                ? "bg-rose-500"
+                : value >= 70
+                  ? "bg-amber-500"
+                  : "bg-emerald-500",
+          )}
+          style={{ width: `${value ?? 0}%` }}
+        />
+      </div>
+      <div className="mt-0.5 truncate text-[9px] text-muted-foreground">{detail}</div>
+    </div>
+  );
+}
+
 // ── page ─────────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
   // The sidebar's company switcher narrows the finding-derived panels to that
   // company (server-side `company` filter). Undefined means all companies.
   const company = useActiveCompany();
+  const companyId = useActiveCompanyID();
   const [state, dispatch] = React.useReducer(dashboardPageReducer, initialDashboardPageState);
-  const { tasks, live, system, tokenView } = state;
+  const { tasks, live, system, ops, tokenView } = state;
   const { findings, stats, settings, pending, activity } = live;
   const { traffic, assetCounts, tools, llmProfiles, usageStats } = system;
   const { tab: tokenTab, days: tokenDays } = tokenView;
@@ -243,6 +325,45 @@ export default function DashboardPage() {
     };
   }, []);
 
+  // Scan plane, coverage and asset rollups. These are independent optional
+  // sources, so one unavailable endpoint must not blank the whole card row.
+  React.useEffect(() => {
+    let alive = true;
+    let loading = false;
+    const load = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const [assetOverview, nodes, jobs, coverage] = await Promise.allSettled([
+          api.assetOverview(companyId),
+          api.scanNodes(),
+          api.scanJobs({ limit: 200, company_id: companyId ?? undefined }),
+          api.proxyCoverage(companyId ?? undefined),
+        ]);
+        if (!alive) return;
+        dispatch({
+          type: "opsLoaded",
+          ops: {
+            assetOverview: assetOverview.status === "fulfilled" ? assetOverview.value : null,
+            scanNodes: nodes.status === "fulfilled" ? nodes.value.nodes : [],
+            scanNodeStats: nodes.status === "fulfilled" ? nodes.value.stats : null,
+            scanJobs: jobs.status === "fulfilled" ? jobs.value.jobs : [],
+            scanJobTotal: jobs.status === "fulfilled" ? jobs.value.total : 0,
+            proxyCoverage: coverage.status === "fulfilled" ? coverage.value : null,
+          },
+        });
+      } finally {
+        loading = false;
+      }
+    };
+    void load();
+    const stopPolling = setVisibleInterval(load, 15000);
+    return () => {
+      alive = false;
+      stopPolling();
+    };
+  }, [companyId]);
+
   // ── derived ───────────────────────────────────────────────────────────────
 
   const tasksByStatus = React.useMemo(() => {
@@ -292,6 +413,84 @@ export default function DashboardPage() {
   }, [assetCounts]);
 
   const assetMax = assetByType[0]?.[1] ?? 1;
+
+  const scanNodeStats = ops.scanNodeStats ?? { nodes: 0, online: 0, active_leases: 0, running_runs: 0 };
+  const scanJobCounts = React.useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const job of ops.scanJobs) counts[job.status] = (counts[job.status] ?? 0) + 1;
+    return counts;
+  }, [ops.scanJobs]);
+  const recentScanJobs = React.useMemo(
+    () => [...ops.scanJobs].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 5),
+    [ops.scanJobs],
+  );
+
+  const risk = React.useMemo(() => {
+    const segments = [
+      { key: "critical", label: t("Critical"), count: findingsBySev.critical, color: "#e11d48", dot: "bg-rose-600" },
+      { key: "high", label: t("High"), count: findingsBySev.high, color: "#ef4444", dot: "bg-red-500" },
+      { key: "medium", label: t("Medium"), count: findingsBySev.medium, color: "#f59e0b", dot: "bg-amber-500" },
+      { key: "low", label: t("Low"), count: findingsBySev.low, color: "#64748b", dot: "bg-slate-500" },
+    ];
+    const total = segments.reduce((sum, segment) => sum + segment.count, 0);
+    if (total === 0) {
+      return { segments, total, background: "conic-gradient(var(--muted) 0deg 360deg)" };
+    }
+    let offset = 0;
+    const stops = segments
+      .filter((segment) => segment.count > 0)
+      .map((segment) => {
+        const start = (offset / total) * 360;
+        offset += segment.count;
+        const end = (offset / total) * 360;
+        return `${segment.color} ${start}deg ${end}deg`;
+      });
+    return { segments, total, background: `conic-gradient(${stops.join(", ")})` };
+  }, [findingsBySev]);
+  const findings24h = React.useMemo(
+    () => findings.filter((finding) => Date.now() - Date.parse(finding.ts) < 86_400_000).length,
+    [findings],
+  );
+
+  const resourceNode = React.useMemo(
+    () =>
+      ops.scanNodes.find((node) => node.kind === "local" && node.status === "online") ??
+      ops.scanNodes.find((node) => node.status === "online") ??
+      ops.scanNodes.find((node) => node.kind === "local") ??
+      ops.scanNodes[0],
+    [ops.scanNodes],
+  );
+  const hardware = ((resourceNode?.capabilities ?? {}) as NodeCapabilities).hardware ?? {};
+  const cpuPct =
+    hardware.cpu_cores && hardware.load_1 != null ? clampPct((hardware.load_1 / hardware.cpu_cores) * 100) : null;
+  const memPct = hardware.mem_total_bytes
+    ? clampPct(((hardware.mem_total_bytes - (hardware.mem_available_bytes ?? 0)) / hardware.mem_total_bytes) * 100)
+    : null;
+  const diskPct = hardware.disk_total_bytes
+    ? clampPct(((hardware.disk_total_bytes - (hardware.disk_free_bytes ?? 0)) / hardware.disk_total_bytes) * 100)
+    : null;
+  const cpuDetail = hardware.cpu_cores
+    ? `${hardware.cpu_cores} ${t("cores")} · ${t("load")} ${hardware.load_1?.toFixed(2) ?? "—"}`
+    : "—";
+  const memDetail = hardware.mem_total_bytes
+    ? `${formatBytes(hardware.mem_total_bytes - (hardware.mem_available_bytes ?? 0))} / ${formatBytes(hardware.mem_total_bytes)}`
+    : "—";
+  const diskDetail = hardware.disk_total_bytes
+    ? `${formatBytes(hardware.disk_free_bytes)} ${t("free")} / ${formatBytes(hardware.disk_total_bytes)}`
+    : "—";
+
+  const coverageSummary = ops.proxyCoverage?.summary;
+  const coverageTotal = coverageSummary
+    ? coverageSummary.covered + coverageSummary.gaps + coverageSummary.unverified + coverageSummary.overreach
+    : 0;
+
+  const overviewAssetByType = React.useMemo(() => {
+    const source = ops.assetOverview?.by_type ?? assetCounts;
+    return Object.entries(source)
+      .filter(([, count]) => count > 0)
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, 4);
+  }, [ops.assetOverview, assetCounts]);
 
   // traffic status code breakdown
   const trafficByCodes = React.useMemo(() => {
@@ -462,6 +661,254 @@ export default function DashboardPage() {
           <h1 className="text-lg font-semibold tracking-tight">{t("Overview")}</h1>
           <p className="text-xs text-muted-foreground">{t("System-wide status · live refresh")}</p>
         </div>
+      </div>
+
+      {/* ── Command center: risk / scan plane / resources / assets ── */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <Card className="p-4">
+          <SectionTitle icon={ShieldAlertIcon} sub={company ? t("Selected company") : t("All companies")}>
+            {t("Risk overview")}
+          </SectionTitle>
+          <div className="flex items-center gap-4">
+            <div
+              className="relative grid size-24 shrink-0 place-items-center rounded-full"
+              style={{ background: risk.background }}
+            >
+              <div className="grid size-16 place-items-center rounded-full bg-card text-center">
+                <div>
+                  <div className="text-xl font-semibold tabular-nums">{risk.total}</div>
+                  <div className="text-[8px] text-muted-foreground">{t("Findings")}</div>
+                </div>
+              </div>
+            </div>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              {risk.segments.map((segment) => (
+                <div key={segment.key} className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="flex items-center gap-1.5 text-muted-foreground">
+                    <span className={cn("size-1.5 rounded-full", segment.dot)} />
+                    {segment.label}
+                  </span>
+                  <span className="font-mono tabular-nums">{segment.count}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="mt-3 flex items-center justify-between border-t pt-2 text-[10px]">
+            <span className="text-muted-foreground">
+              {t("New in 24h")} <strong className="text-rose-400">+{findings24h}</strong>
+            </span>
+            <Link
+              href="/function/findings"
+              className="flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
+            >
+              {t("View findings")} <ArrowUpRightIcon className="size-3" />
+            </Link>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <SectionTitle icon={ServerIcon} sub={t("{count} nodes", { count: scanNodeStats.nodes })}>
+            {t("Scan plane")}
+          </SectionTitle>
+          <div className="grid grid-cols-2 gap-2">
+            <MetricTile
+              label={t("Nodes online")}
+              value={`${scanNodeStats.online}/${scanNodeStats.nodes}`}
+              tone="text-emerald-400"
+              sub={t("Active leases {count}", { count: scanNodeStats.active_leases })}
+            />
+            <MetricTile
+              label={t("Running jobs")}
+              value={scanJobCounts.running ?? 0}
+              tone="text-blue-400"
+              sub={t("Queued {count}", { count: scanJobCounts.queued ?? 0 })}
+            />
+            <MetricTile
+              label={t("Running runs")}
+              value={scanNodeStats.running_runs}
+              sub={t("{count} active leases", { count: scanNodeStats.active_leases })}
+            />
+            <MetricTile
+              label={t("Completed")}
+              value={scanJobCounts.completed ?? 0}
+              tone="text-emerald-400"
+              sub={t("{count} total", { count: ops.scanJobTotal })}
+            />
+          </div>
+          <div className="mt-3 flex items-center justify-between border-t pt-2 text-[10px]">
+            <span className="flex items-center gap-1.5 text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-emerald-500" />
+              {t("Online")} {scanNodeStats.online}
+            </span>
+            <Link href="/scan/nodes" className="flex items-center gap-0.5 text-muted-foreground hover:text-foreground">
+              {t("Open scan nodes")} <ArrowUpRightIcon className="size-3" />
+            </Link>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <SectionTitle icon={GaugeIcon} sub={resourceNode?.name ?? t("No node")}>
+            {t("System resources")}
+          </SectionTitle>
+          <div className="space-y-2.5">
+            <ResourceBar label={t("CPU")} value={cpuPct} detail={cpuDetail} />
+            <ResourceBar label={t("Memory")} value={memPct} detail={memDetail} />
+            <ResourceBar label={t("Disk")} value={diskPct} detail={diskDetail} />
+          </div>
+          <div className="mt-3 flex items-center justify-between border-t pt-2 text-[10px] text-muted-foreground">
+            <span>
+              {resourceNode
+                ? `${resourceNode.kind === "local" ? t("Local") : t("Remote")} · ${resourceNode.status}`
+                : t("No hardware data")}
+            </span>
+            <Link href="/scan/nodes" className="flex items-center gap-0.5 hover:text-foreground">
+              {t("Details")} <ArrowUpRightIcon className="size-3" />
+            </Link>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <SectionTitle icon={DatabaseIcon} sub={company ? t("Selected company") : t("All companies")}>
+            {t("Asset overview")}
+          </SectionTitle>
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-semibold tabular-nums">{ops.assetOverview?.total ?? totalAssets}</span>
+            <span className="text-[10px] text-emerald-400">
+              {ops.assetOverview ? `+${ops.assetOverview.new_last_7_days} ${t("in 7d")}` : "—"}
+            </span>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px] text-muted-foreground">
+            <span>
+              {t("Assigned")} <strong className="text-foreground">{ops.assetOverview?.assigned ?? "—"}</strong>
+            </span>
+            <span>
+              {t("Unassigned")} <strong className="text-foreground">{ops.assetOverview?.unassigned ?? "—"}</strong>
+            </span>
+            <span>
+              {t("Companies")} <strong className="text-foreground">{ops.assetOverview?.companies ?? "—"}</strong>
+            </span>
+            <span>
+              {t("Stale 30d")}{" "}
+              <strong className="text-foreground">{ops.assetOverview?.stale_last_30_days ?? "—"}</strong>
+            </span>
+          </div>
+          <div className="mt-3 space-y-1">
+            {overviewAssetByType.slice(0, 3).map(([type, count]) => (
+              <div key={type} className="flex items-center gap-2 text-[10px]">
+                <span className="w-12 shrink-0 truncate text-muted-foreground">{ASSET_TYPE_LABELS[type] ?? type}</span>
+                <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={cn("h-full rounded-full", ASSET_COLORS[type] ?? "bg-slate-400")}
+                    style={{ width: `${(count / (overviewAssetByType[0]?.[1] ?? 1)) * 100}%` }}
+                  />
+                </div>
+                <span className="w-8 text-right tabular-nums">{count}</span>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex items-center justify-between border-t pt-2 text-[10px]">
+            <span className="text-muted-foreground">
+              {t("{count} companies", { count: ops.assetOverview?.companies ?? 0 })}
+            </span>
+            <Link
+              href="/function/assets"
+              className="flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
+            >
+              {t("Open assets")} <ArrowUpRightIcon className="size-3" />
+            </Link>
+          </div>
+        </Card>
+      </div>
+
+      {/* ── Recent scan jobs + coverage ── */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <Card className="p-4 lg:col-span-2">
+          <SectionTitle icon={ScanLineIcon} sub={t("{count} total", { count: ops.scanJobTotal })}>
+            {t("Recent scan jobs")}
+          </SectionTitle>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <MetricTile label={t("Running")} value={scanJobCounts.running ?? 0} tone="text-blue-400" />
+            <MetricTile label={t("Queued")} value={scanJobCounts.queued ?? 0} tone="text-amber-400" />
+            <MetricTile label={t("Failed")} value={scanJobCounts.failed ?? 0} tone="text-rose-400" />
+            <MetricTile label={t("Cancelled")} value={scanJobCounts.cancelled ?? 0} />
+            <MetricTile label={t("Completed")} value={scanJobCounts.completed ?? 0} tone="text-emerald-400" />
+          </div>
+          <div className="mt-3 divide-y">
+            {recentScanJobs.length === 0 ? (
+              <div className="py-5 text-center text-[10px] text-muted-foreground">{t("No scan jobs yet")}</div>
+            ) : (
+              recentScanJobs.map((job) => (
+                <Link
+                  key={job.id}
+                  href={`/scan/jobs/detail?id=${job.id}`}
+                  className="flex items-center gap-2 py-2 hover:bg-muted/20"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-[11px] font-medium">{job.name}</span>
+                      <ScanStatusBadge status={job.status} className="px-1.5 py-0 text-[9px]" />
+                    </div>
+                    <div className="mt-0.5 truncate text-[9px] text-muted-foreground">
+                      {job.profile_name || t("Workflow")} · {scopeTargetCount(job.scope_snapshot)} {t("targets")} ·{" "}
+                      {fmtRel(job.created_at)}
+                    </div>
+                  </div>
+                  <ArrowUpRightIcon className="size-3 shrink-0 text-muted-foreground" />
+                </Link>
+              ))
+            )}
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <SectionTitle
+            icon={ShieldCheckIcon}
+            sub={
+              ops.proxyCoverage?.authorizations != null
+                ? t("{count} authorizations", { count: ops.proxyCoverage.authorizations })
+                : undefined
+            }
+          >
+            {t("Coverage")}
+          </SectionTitle>
+          {coverageSummary ? (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <MetricTile label={t("Covered")} value={coverageSummary.covered} tone="text-emerald-400" />
+                <MetricTile label={t("Gaps")} value={coverageSummary.gaps} tone="text-amber-400" />
+                <MetricTile label={t("Unverified")} value={coverageSummary.unverified} tone="text-slate-400" />
+                <MetricTile label={t("Overreach")} value={coverageSummary.overreach} tone="text-rose-400" />
+              </div>
+              <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-muted">
+                {[
+                  { value: coverageSummary.covered, className: "bg-emerald-500" },
+                  { value: coverageSummary.gaps, className: "bg-amber-500" },
+                  { value: coverageSummary.unverified, className: "bg-slate-500" },
+                  { value: coverageSummary.overreach, className: "bg-rose-500" },
+                ].map((segment, index) => (
+                  <div
+                    key={index}
+                    className={segment.className}
+                    style={{ width: `${coverageTotal > 0 ? (segment.value / coverageTotal) * 100 : 0}%` }}
+                  />
+                ))}
+              </div>
+              <p className="mt-2 text-[9px] text-muted-foreground">
+                {t("Coverage is based on the latest reachability probes.")}
+              </p>
+            </>
+          ) : (
+            <div className="py-6 text-center text-[10px] text-muted-foreground">{t("No coverage data")}</div>
+          )}
+          <div className="mt-3 flex justify-end border-t pt-2 text-[10px]">
+            <Link
+              href="/proxy/coverage"
+              className="flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
+            >
+              {t("Open coverage")} <ArrowUpRightIcon className="size-3" />
+            </Link>
+          </div>
+        </Card>
       </div>
 
       {/* ── Row 1: 5 stat cards ── */}

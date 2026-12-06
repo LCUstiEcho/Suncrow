@@ -4,6 +4,7 @@ import test from "node:test";
 
 const live = { ...initialDashboardPageState.live, findings: [{ id: 1, severity: "high" }], pending: [{ id: 9 }] };
 const system = { ...initialDashboardPageState.system, assetCounts: { domain: 3 } };
+const ops = { ...initialDashboardPageState.ops, scanJobTotal: 3 };
 
 test("unchanged live and system polls keep the same state", () => {
   const s = [
@@ -22,4 +23,10 @@ test("a poll that changes one nested field updates it", () => {
   const next = structuredClone(live);
   next.findings[0].severity = "low";
   assert.equal(dashboardPageReducer(s, { type: "liveLoaded", live: next }).live.findings[0].severity, "low");
+});
+
+test("an ops poll updates the scan plane and dedupes unchanged snapshots", () => {
+  const s = dashboardPageReducer(initialDashboardPageState, { type: "opsLoaded", ops });
+  assert.equal(s.ops.scanJobTotal, 3);
+  assert.equal(dashboardPageReducer(s, { type: "opsLoaded", ops: structuredClone(ops) }), s);
 });

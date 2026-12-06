@@ -2,10 +2,14 @@ import { mergePatch, setSlice } from "@/lib/reducers/slice";
 import type {
   Activity,
   Agent,
+  AssetOverview,
   Finding,
   InterceptPending,
   LLMProfile,
   MCPServer,
+  ProxyCoverageResponse,
+  ScanJob,
+  ScanNode,
   Settings,
   SkillItem,
   Stats,
@@ -42,6 +46,16 @@ export type DashboardSystem = {
   usageStats: UsageStats | null;
 };
 
+/** Operational sources: scan plane, coverage and asset-level rollups. */
+export type DashboardOps = {
+  assetOverview: AssetOverview | null;
+  scanNodes: ScanNode[];
+  scanNodeStats: { nodes: number; online: number; active_leases: number; running_runs: number } | null;
+  scanJobs: ScanJob[];
+  scanJobTotal: number;
+  proxyCoverage: ProxyCoverageResponse | null;
+};
+
 export type TokenView = {
   tab: TokenTab;
   days: TokenDays;
@@ -52,6 +66,7 @@ export type DashboardPageState = {
   tasks: Task[];
   live: DashboardLive;
   system: DashboardSystem;
+  ops: DashboardOps;
   tokenView: TokenView;
 };
 
@@ -59,6 +74,7 @@ export type DashboardPageAction =
   | { type: "tasksLoaded"; tasks: Task[] }
   | { type: "liveLoaded"; live: DashboardLive }
   | { type: "systemLoaded"; system: DashboardSystem }
+  | { type: "opsLoaded"; ops: DashboardOps }
   | { type: "tokenViewChanged"; patch: Partial<TokenView> };
 
 export const initialDashboardPageState: DashboardPageState = {
@@ -81,6 +97,14 @@ export const initialDashboardPageState: DashboardPageState = {
     llmProfiles: [],
     usageStats: null,
   },
+  ops: {
+    assetOverview: null,
+    scanNodes: [],
+    scanNodeStats: null,
+    scanJobs: [],
+    scanJobTotal: 0,
+    proxyCoverage: null,
+  },
   tokenView: { tab: "all", days: 30 },
 };
 
@@ -94,6 +118,8 @@ export function dashboardPageReducer(state: DashboardPageState, action: Dashboar
       return JSON.stringify(action.system) === JSON.stringify(state.system)
         ? state
         : { ...state, system: action.system };
+    case "opsLoaded":
+      return JSON.stringify(action.ops) === JSON.stringify(state.ops) ? state : { ...state, ops: action.ops };
     case "tokenViewChanged":
       return setSlice(state, "tokenView", mergePatch(state.tokenView, action.patch));
   }
