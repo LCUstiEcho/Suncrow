@@ -78,7 +78,6 @@ export const sidebarItems: NavGroup[] = [
       { id: "dashboard", title: t("Dashboard"), url: "/dashboard", icon: LayoutDashboard },
       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
-      { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
       { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
       { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
       { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
@@ -103,6 +102,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
       { id: "companies", title: t("Companies"), url: "/function/companies", icon: BuildingIcon },
       { id: "sync", title: t("Asset Sync"), url: "/function/sync", icon: FolderSync },
+      { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
     ],
   },
   {

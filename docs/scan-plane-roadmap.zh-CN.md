@@ -1989,7 +1989,6 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Functions` | `dashboard` | `Dashboard` | 控制台 | `/dashboard` | 现有 |
 | `Functions` | `chat` | `Chat` | 对话 | `/chat` | 现有 |
 | `Functions` | `tasks` | `Tasks` | 任务 | `/function/tasks` | 现有 |
-| `Functions` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
 | `Functions` | `traffic` | `Traffic` | 流量 | `/function/traffic` | 现有 |
 | `Functions` | `browser` | `Browser` | 浏览器 | `/function/browser` | 现有 |
 | `Functions` | `commands` | `Tool Execution` | 工具执行 | `/function/commands` | 现有 |
@@ -2002,6 +2001,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Assets & Risk` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
 | `Assets & Risk` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
 | `Assets & Risk` | `sync` | `Asset Sync` | 资产同步 | `/function/sync` | 现有 |
+| `Assets & Risk` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
 | `System` | `llm` | `LLM` | 大语言模型 | `/system/llm` | 现有 |
 | `System` | `agents` | `Agent` | 智能体 | `/system/agents` | 现有 |
 | `System` | `mcp` | `MCP` | MCP | `/system/mcp` | 现有 |
@@ -2015,7 +2015,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `logs` | `Logs` | 日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `Assets & Risk` / `System` 四组。资产、企业和资产同步归入 `Assets & Risk`，发现页仍保留在 `Functions`。
+上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `Assets & Risk` / `System` 四组。资产、企业、资产同步和发现页归入 `Assets & Risk`。
 
 完整菜单预览（4 个分组，28 项）：
 
@@ -2024,7 +2024,6 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   ├─ 控制台                 [Dashboard]              /dashboard
   ├─ 对话                   [Chat]                   /chat
   ├─ 任务                   [Tasks]                  /function/tasks
-  ├─ 发现                   [Findings]               /function/findings
   ├─ 流量                   [Traffic]                /function/traffic
   ├─ 浏览器                 [Browser]                /function/browser
   ├─ 工具执行               [Tool Execution]         /function/commands
@@ -2040,7 +2039,8 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 资产与风险 (Assets & Risk)
   ├─ 资产                   [Assets]                 /function/assets
   ├─ 企业                   [Companies]              /function/companies
-  └─ 资产同步               [Asset Sync]             /function/sync
+  ├─ 资产同步               [Asset Sync]             /function/sync
+  └─ 发现                   [Findings]               /function/findings
 
 系统 (System)
   ├─ 大语言模型             [LLM]                    /system/llm
@@ -2080,7 +2080,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 - **功能**回答“平台现在在做什么”；
 - **扫描**回答“确定性扫描作业如何运行、何时自动运行”；
-- **资产与风险分组**回答“资产有哪些、如何同步”，**功能分组里的发现页面**回答“发现了什么”；
+- **资产与风险分组**回答“资产有哪些、如何同步、发现了什么”；
 - **系统**回答“平台如何配置和治理”。
 
 ### 9.2 扫描区块内部不再做“总览”
