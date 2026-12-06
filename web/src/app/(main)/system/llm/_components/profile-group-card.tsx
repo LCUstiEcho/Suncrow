@@ -306,25 +306,25 @@ export function ProfileGroupCard({
 
   return (
     <Card className={cn("gap-0 overflow-hidden py-0", active && "border-amber-400/50")}>
-      <div className="flex flex-wrap items-start gap-3 border-b px-4 py-3">
-        <ProviderIcon preset={group.preset} className="mt-0.5 size-8 shrink-0 p-1" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate font-medium text-sm">{group.name}</span>
-            {group.profiles.length > 1 && (
-              <Badge variant="outline">{t("{count} keys", { count: group.profiles.length })}</Badge>
-            )}
-          </div>
-          <code className="mt-0.5 block truncate font-mono text-muted-foreground text-xs">
-            {group.profiles[0].model}
-          </code>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onCheckGroup(group)}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-muted/20 px-4 py-2">
+        <ProviderIcon preset={group.preset} className="size-6 shrink-0 p-0.5" />
+        <span className="truncate font-medium text-xs">{group.name}</span>
+        <code className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{group.profiles[0].model}</code>
+        <Badge variant="outline" className="px-1.5 text-[10px]">
+          {t("{count} keys", { count: group.profiles.length })}
+        </Badge>
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs"
+            disabled={busy}
+            onClick={() => onCheckGroup(group)}
+          >
             {busy ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
             {t("Refresh all quotas")}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => onAddKey(group)}>
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onAddKey(group)}>
             <PlusIcon />
             {t("Add key")}
           </Button>
