@@ -85,10 +85,10 @@ export const sidebarItems: NavGroup[] = [
     label: t("Runtime"),
     items: [
       { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
+      { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
       { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
       { id: "llm-records", title: t("LLM Recording"), url: "/function/llm-records", icon: Radio },
       { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
-      { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
     ],
   },
   {

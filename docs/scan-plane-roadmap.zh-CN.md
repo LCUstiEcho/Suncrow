@@ -1999,10 +1999,10 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Functions` | `tasks` | `Tasks` | 任务 | `/function/tasks` | 现有 |
 | `Functions` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
 | `Runtime` | `browser` | `Browser` | 浏览器 | `/function/browser` | 现有 |
+| `Runtime` | `traffic` | `Traffic` | 流量 | `/function/traffic` | 现有 |
 | `Runtime` | `commands` | `Tool Execution` | 工具执行 | `/function/commands` | 现有 |
 | `Runtime` | `llm-records` | `LLM Recording` | LLM 录制 | `/function/llm-records` | 现有 |
 | `Runtime` | `workspace` | `Workspace` | 工作空间 | `/function/workspace` | 现有 |
-| `Runtime` | `traffic` | `Traffic` | 流量 | `/function/traffic` | 现有 |
 | `Scan` | `scan-jobs` | `Jobs` | 作业 | `/scan/jobs` | 已落地 |
 | `Scan` | `scan-schedules` | `Schedules` | 计划 | `/scan/schedules` | 已落地 |
 | `Scan` | `scan-nodes` | `Nodes` | 节点 | `/scan/nodes` | 已落地 |
@@ -2022,7 +2022,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `logs` | `System logs` | 系统日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Runtime` / `Scan` / `Assets` / `Internal proxy` / `System` 六组。发现页放在任务下面；浏览器、工具执行、LLM 录制、工作空间和流量归入 `Runtime`；资产和企业归入 `Assets`，不再单列“风险”；代理节点和网络覆盖归入 `Internal proxy`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留；总览页路径为 `/overview`，`/dashboard` 保留为兼容跳转。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
+上述页面均已落地，侧边栏实际为 `Functions` / `Runtime` / `Scan` / `Assets` / `Internal proxy` / `System` 六组。发现页放在任务下面；浏览器、流量、工具执行、LLM 录制和工作空间归入 `Runtime`；资产和企业归入 `Assets`，不再单列“风险”；代理节点和网络覆盖归入 `Internal proxy`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留；总览页路径为 `/overview`，`/dashboard` 保留为兼容跳转。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
 
 完整菜单预览（6 个分组，26 项）：
 
@@ -2035,10 +2035,10 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 运行时 (Runtime)
   ├─ 浏览器                 [Browser]                /function/browser
+  ├─ 流量                   [Traffic]                /function/traffic
   ├─ 工具执行               [Tool Execution]         /function/commands
   ├─ LLM 录制               [LLM Recording]          /function/llm-records
-  ├─ 工作空间               [Workspace]              /function/workspace
-  └─ 流量                   [Traffic]                /function/traffic
+  └─ 工作空间               [Workspace]              /function/workspace
 
 扫描 (Scan)
   ├─ 作业                   [Jobs]                   /scan/jobs
