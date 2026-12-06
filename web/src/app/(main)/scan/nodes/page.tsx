@@ -52,6 +52,7 @@ import { setVisibleInterval } from "@/lib/polling";
 import type { ScanEnginePack, ScanNode, ScanNodeDesiredState, ScanNodeEvent, ScanRegistrationToken } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { ScanArchitectureDialog } from "../_components/scan-architecture-dialog";
 import { JsonBlock, ScanNodeStatusBadge, ScanTime } from "../_components/scan-shared";
 
 type NodeStats = {
@@ -113,6 +114,7 @@ export default function ScanNodesPage() {
   const [desiredFilter, setDesiredFilter] = React.useState("all");
   const [engineFilter, setEngineFilter] = React.useState("all");
   const [deployOpen, setDeployOpen] = React.useState(false);
+  const [architectureOpen, setArchitectureOpen] = React.useState(false);
   const [eventNode, setEventNode] = React.useState<ScanNode | null>(null);
   const [decommissionNode, setDecommissionNode] = React.useState<ScanNode | null>(null);
   const [rotateNode, setRotateNode] = React.useState<ScanNode | null>(null);
@@ -208,6 +210,9 @@ export default function ScanNodesPage() {
           <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
             <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
           </Button>
+          <Button variant="outline" size="sm" onClick={() => setArchitectureOpen(true)}>
+            <NetworkIcon className="size-4" /> {t("System architecture")}
+          </Button>
           <Button size="sm" onClick={() => setDeployOpen(true)}>
             <PlusIcon className="size-4" /> {t("Deploy remote node")}
           </Button>
@@ -220,30 +225,35 @@ export default function ScanNodesPage() {
           value={stats.nodes}
           detail={`${counts.local} ${t("local")} · ${counts.remote} ${t("remote")}`}
           icon={<ServerIcon className="size-4" />}
+          tone="primary"
         />
         <StatCard
           label={t("Online")}
           value={stats.online}
           detail={`${counts.degraded} ${t("degraded")}`}
           icon={<ActivityIcon className="size-4" />}
+          tone="emerald"
         />
         <StatCard
           label={t("Active leases")}
           value={stats.active_leases}
           detail={`${stats.running_runs} ${t("running runs")}`}
           icon={<CpuIcon className="size-4" />}
+          tone="sky"
         />
         <StatCard
           label={t("Offline")}
           value={counts.offline}
           detail={t("heartbeat older than 30s")}
           icon={<ServerOffIcon className="size-4" />}
+          tone="amber"
         />
         <StatCard
           label={t("Disabled")}
           value={counts.disabled}
           detail={t("operator intent")}
           icon={<PowerIcon className="size-4" />}
+          tone="muted"
         />
       </div>
 
@@ -298,17 +308,22 @@ export default function ScanNodesPage() {
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
-            <ServerIcon className="size-10 text-muted-foreground/50" />
-            <div>
-              <p className="font-medium">{t("No nodes match these filters")}</p>
-              <p className="mt-1 text-muted-foreground text-sm">
-                {t("Clear the filters, or deploy a remote extension node.")}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="space-y-3">
+          <Card>
+            <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
+              <ServerIcon className="size-10 text-muted-foreground/50" />
+              <div>
+                <p className="font-medium">{t("No nodes match these filters")}</p>
+                <p className="mt-1 text-muted-foreground text-sm">
+                  {t("Clear the filters, or deploy a remote extension node.")}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <AddNodeCard onClick={() => setDeployOpen(true)} />
+          </div>
+        </div>
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {filtered.map((node) => (
@@ -328,6 +343,7 @@ export default function ScanNodesPage() {
               }}
             />
           ))}
+          <AddNodeCard onClick={() => setDeployOpen(true)} />
         </div>
       )}
 
@@ -392,6 +408,8 @@ export default function ScanNodesPage() {
           await load();
         }}
       />
+
+      <ScanArchitectureDialog open={architectureOpen} onOpenChange={setArchitectureOpen} nodes={nodes} />
 
       <NodeEventsDialog node={eventNode} onOpenChange={(open) => !open && setEventNode(null)} />
 
@@ -582,23 +600,82 @@ function StatCard({
   value,
   detail,
   icon,
+  tone,
 }: {
   label: string;
   value: number;
   detail: string;
   icon: React.ReactNode;
+  tone: "primary" | "emerald" | "sky" | "amber" | "muted";
 }) {
+  const tones = {
+    primary: {
+      icon: "bg-primary/10 text-primary",
+      pill: "bg-primary/10 text-primary",
+      bar: "bg-primary/50",
+    },
+    emerald: {
+      icon: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+      pill: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+      bar: "bg-emerald-500/50",
+    },
+    sky: {
+      icon: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+      pill: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
+      bar: "bg-sky-500/50",
+    },
+    amber: {
+      icon: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+      pill: "bg-amber-500/10 text-amber-700 dark:text-amber-300",
+      bar: "bg-amber-500/50",
+    },
+    muted: {
+      icon: "bg-muted text-muted-foreground",
+      pill: "bg-muted text-muted-foreground",
+      bar: "bg-muted-foreground/30",
+    },
+  }[tone];
+
   return (
-    <Card className="py-3">
-      <CardContent className="flex items-center justify-between px-4">
-        <div className="min-w-0">
-          <p className="text-muted-foreground text-xs">{label}</p>
-          <p className="mt-1 font-semibold text-2xl tabular-nums">{value}</p>
-          <p className="truncate text-[10px] text-muted-foreground">{detail}</p>
+    <Card className="relative overflow-hidden border-border/60 py-0 transition-colors hover:bg-muted/20">
+      <CardContent className="flex items-center gap-3 px-3.5 py-3">
+        <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl", tones.icon)}>{icon}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-[10px] text-muted-foreground">{label}</p>
+            <span className={cn("max-w-[65%] truncate rounded-full px-1.5 py-0.5 text-[9px]", tones.pill)}>
+              {detail}
+            </span>
+          </div>
+          <p className="mt-1 font-semibold text-xl tabular-nums leading-none">{value}</p>
         </div>
-        <div className="rounded-lg bg-muted p-2 text-muted-foreground">{icon}</div>
       </CardContent>
+      <div className={cn("absolute inset-x-0 bottom-0 h-px", tones.bar)} />
     </Card>
+  );
+}
+
+function AddNodeCard({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group flex min-h-[260px] flex-col items-center justify-center gap-4 rounded-xl border border-dashed bg-muted/[0.06] p-6 text-center transition-colors hover:border-primary/40 hover:bg-primary/[0.03]"
+    >
+      <div className="relative flex size-14 items-center justify-center rounded-2xl border bg-muted/30 text-muted-foreground transition-colors group-hover:border-primary/30 group-hover:text-primary">
+        <ServerIcon className="size-6" />
+        <span className="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full border bg-background">
+          <PlusIcon className="size-3" />
+        </span>
+      </div>
+      <div>
+        <p className="font-medium text-sm">{t("Add agent node")}</p>
+        <p className="mt-1 text-muted-foreground text-xs">{t("Deploy a new execution node to the scan cluster")}</p>
+      </div>
+      <span className="font-medium text-primary text-xs underline-offset-4 group-hover:underline">
+        {t("Open installer")}
+      </span>
+    </button>
   );
 }
 

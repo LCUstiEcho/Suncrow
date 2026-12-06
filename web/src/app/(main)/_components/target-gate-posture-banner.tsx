@@ -1,20 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 
-import { ArrowRightIcon, BellIcon, ShieldAlertIcon } from "lucide-react";
+import { ArrowRightIcon, BellIcon, CheckCheckIcon, ShieldAlertIcon, XIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { t } from "@/i18n";
 import { api, TARGET_GATE_POSTURE_REFRESH_EVENT } from "@/lib/api";
+import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { setVisibleInterval } from "@/lib/polling";
 import { createPostureRefresher } from "@/lib/target-gate-posture";
 import { cn } from "@/lib/utils";
 
 type Posture = { kind: "loading" } | { kind: "unavailable" } | { kind: "ready"; ungated: number; optedOut: number };
+
+type AlertItem = {
+  key: string;
+  severity: "warning" | "critical";
+  title: string;
+  detail: string;
+  href: string;
+  action: string;
+};
+
+const DISMISSED_ALERTS_KEY = "suncrow-dismissed-alerts-v1";
+const DISMISSED_ALERTS_TTL_MS = 24 * 60 * 60 * 1000;
 
 // A gate change is a security decision. Read the committed DB state instead of
 // reusing the startup warning, and keep a failed read visibly unknown.
@@ -70,63 +83,160 @@ function postureMessage(posture: Posture): string {
   );
 }
 
+function alertsForPosture(posture: Posture): AlertItem[] {
+  if (posture.kind === "unavailable") {
+    return [
+      {
+        key: "target-gate:unavailable",
+        severity: "critical",
+        title: t("Target-gate status is unavailable"),
+        detail: t("Check task settings before proceeding."),
+        href: "/function/tasks",
+        action: t("View tasks"),
+      },
+    ];
+  }
+  if (posture.kind !== "ready" || posture.ungated === 0) return [];
+  return [
+    {
+      key: `target-gate:${posture.ungated}:${posture.optedOut}`,
+      severity: "warning",
+      title: t("{count} unfinished tasks have target approval off", { count: posture.ungated }),
+      detail: t("{optOut} explicit opt-outs. Other network controls apply separately.", { optOut: posture.optedOut }),
+      href: "/function/tasks",
+      action: t("View tasks"),
+    },
+  ];
+}
+
+function readDismissedAlerts(): string[] {
+  try {
+    const raw = getLocalStorageValue(DISMISSED_ALERTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const now = Date.now();
+    return Object.entries(parsed)
+      .filter(([, at]) => typeof at === "number" && now - at < DISMISSED_ALERTS_TTL_MS)
+      .map(([key]) => key);
+  } catch {
+    return [];
+  }
+}
+
+function writeDismissedAlerts(keys: string[]) {
+  const now = Date.now();
+  setLocalStorageValue(DISMISSED_ALERTS_KEY, JSON.stringify(Object.fromEntries(keys.map((key) => [key, now]))));
+}
+
 export function TargetGatePostureBell() {
   const posture = useTargetGatePosture();
+  const [dismissed, setDismissed] = useState<string[]>(readDismissedAlerts);
+  const [open, setOpen] = useState(false);
+  const alerts = useMemo(() => alertsForPosture(posture), [posture]);
+  const visible = alerts.filter((alert) => !dismissed.includes(alert.key));
 
-  if (posture.kind === "loading" || (posture.kind === "ready" && posture.ungated === 0)) return null;
+  useEffect(() => {
+    if (visible.length === 0) setOpen(false);
+  }, [visible.length]);
 
-  const unavailable = posture.kind === "unavailable";
-  const count = posture.kind === "ready" ? posture.ungated : 0;
-  let badge = String(count);
-  if (count > 99) badge = "99+";
-  if (unavailable) badge = "!";
+  if (posture.kind === "loading" || visible.length === 0) return null;
+
+  const dismiss = (key: string) => {
+    const next = [...new Set([...dismissed, key])];
+    setDismissed(next);
+    writeDismissedAlerts(next);
+    if (visible.length <= 1) setOpen(false);
+  };
+
+  const clearAll = () => {
+    const next = [...new Set([...dismissed, ...alerts.map((alert) => alert.key)])];
+    setDismissed(next);
+    writeDismissedAlerts(next);
+    setOpen(false);
+  };
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon-sm" className="relative" aria-label={t("Security alerts")}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="relative text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
+          aria-label={t("Security alerts")}
+        >
           <BellIcon className="size-4" />
-          <span
-            className={cn(
-              "absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-semibold text-[9px] leading-none",
-              unavailable ? "bg-destructive text-white" : "bg-amber-500 text-amber-950",
-            )}
-          >
-            {badge}
+          <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[9px] text-amber-950 leading-none">
+            {visible.length > 9 ? "9+" : visible.length}
           </span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={8} className="w-80 gap-0 p-0">
-        <div className="flex items-center gap-2 border-b px-3 py-2">
-          <BellIcon className="size-3.5 text-muted-foreground" />
-          <span className="font-medium text-xs">{t("Security alerts")}</span>
-        </div>
-        <div className="p-3">
-          <div
-            className={cn(
-              "rounded-lg border p-2.5",
-              unavailable
-                ? "border-destructive/25 bg-destructive/[0.05]"
-                : "border-amber-500/25 bg-amber-500/[0.06] dark:bg-amber-400/[0.08]",
-            )}
-          >
-            <div className="flex gap-2">
-              <ShieldAlertIcon
-                className={cn(
-                  "mt-0.5 size-4 shrink-0",
-                  unavailable ? "text-destructive" : "text-amber-600 dark:text-amber-300",
-                )}
-              />
-              <p className="min-w-0 flex-1 text-[11px] leading-relaxed">{postureMessage(posture)}</p>
-            </div>
-            <Button asChild variant="ghost" size="sm" className="mt-2 h-7 w-full justify-between px-2 text-[11px]">
-              <Link prefetch={false} href="/function/tasks">
-                {t("View tasks")}
-                <ArrowRightIcon className="size-3" />
-              </Link>
-            </Button>
+      <PopoverContent align="end" sideOffset={8} className="w-[340px] gap-0 p-0">
+        <div className="flex items-center gap-2 border-b px-3 py-2.5">
+          <span className="flex size-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            <BellIcon className="size-3.5" />
+          </span>
+          <div className="min-w-0">
+            <p className="font-medium text-xs">{t("Security alerts")}</p>
+            <p className="text-[10px] text-muted-foreground">{t("{count} active", { count: visible.length })}</p>
           </div>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="ml-auto h-6 px-1.5 text-[10px] text-muted-foreground"
+            onClick={clearAll}
+          >
+            <CheckCheckIcon className="size-3" /> {t("Clear all")}
+          </Button>
         </div>
+        <div className="space-y-2 p-2.5">
+          {visible.map((alert) => (
+            <div
+              key={alert.key}
+              className={cn(
+                "relative rounded-lg border p-2.5 pr-8",
+                alert.severity === "critical"
+                  ? "border-destructive/25 bg-destructive/[0.05]"
+                  : "border-amber-500/25 bg-amber-500/[0.06] dark:bg-amber-400/[0.08]",
+              )}
+            >
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="absolute top-1 right-1 text-muted-foreground hover:text-foreground"
+                aria-label={t("Dismiss")}
+                onClick={() => dismiss(alert.key)}
+              >
+                <XIcon className="size-3" />
+              </Button>
+              <div className="flex gap-2">
+                <ShieldAlertIcon
+                  className={cn(
+                    "mt-0.5 size-4 shrink-0",
+                    alert.severity === "critical" ? "text-destructive" : "text-amber-600 dark:text-amber-300",
+                  )}
+                />
+                <div className="min-w-0">
+                  <p className="font-medium text-[11px] leading-snug">{alert.title}</p>
+                  <p className="mt-0.5 text-[10px] text-muted-foreground leading-relaxed">{alert.detail}</p>
+                </div>
+              </div>
+              <Button
+                asChild
+                variant="ghost"
+                size="xs"
+                className="mt-2 h-6 gap-1 px-1.5 text-[10px] text-foreground/80"
+              >
+                <Link prefetch={false} href={alert.href}>
+                  {alert.action}
+                  <ArrowRightIcon className="size-3" />
+                </Link>
+              </Button>
+            </div>
+          ))}
+        </div>
+        <p className="border-t px-3 py-2 text-[9px] text-muted-foreground">
+          {t("Cleared alerts return when their state changes.")}
+        </p>
       </PopoverContent>
     </Popover>
   );
