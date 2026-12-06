@@ -191,7 +191,9 @@ P1 必须先落 Bash + TaskFS；WebFetch / browser / MCP 的 agent 侧执行可�
 
 - `tasks.company_id` 已存在。
 - 新增 `tasks.runner_id`。
-- 任务启动前由调度器写入 `runner_id`，之后粘住。
+- 调度器写入 `runner_id` 是候选绑定；`prepare` 接受并进入 `dispatched` 后粘住。
+- P1 不允许已 dispatch/running 的任务改派；`prepare` 在创建容器前被拒绝时，
+  才允许清绑定重新排队并审计。
 - 跨公司任务不允许；需要集团级测试时拆成多个任务，在报告层汇总。
 
 ## 7. agent 生命周期
@@ -354,17 +356,20 @@ yamux 流；`sandbox.Client` 的 `Health/Exec/Kill/Delete` 签名不变，只增
 - `runners.company_id = tasks.company_id`；
 - 状态 `online`（或允许收尾的 `draining`）；
 - 标签匹配；
+- 任务的 CIDR scope 被该 runner 的新鲜 `runner_reachability` 覆盖；domain scope
+  至少能解析到 scope 内地址。无法确认时进入 preflight 阻断，不静默调度；
 - 运行中任务数小于 `capacity`；
 - 证书有效且未吊销。
 
 ### 10.2 绑定
 
-- 调度器在第一次 exec 前写入 `tasks.runner_id`。
-- 任务一直留在该 agent，直到完成、取消或操作员显式改派。
+- 调度器在 `prepare` 前写入 `tasks.runner_id`，作为候选绑定。
+- `prepare` 接受并进入 `dispatched` 后绑定生效；任务留在该 agent，直到完成或取消。
 - agent 掉线只暂停任务，不迁移。
-- 改派是独立的审计操作，需要工作区快照，并明确提示容器状态丢失。
-- 如果 `prepare` 在创建容器前被拒绝（容量/能力/授权），可以清除 `runner_id`
-  并重新排队，必须写审计；一旦 dispatch 或容器已创建，就不再自动改派。
+- P1 不支持已 dispatch/running 的改派；P2 才支持显式改派 + 工作区快照，并明确
+  提示容器状态丢失。
+- 如果 `prepare` 在创建容器前被拒绝（容量/能力/授权/目标不可达），可以清除
+  `runner_id` 并重新排队，必须写审计；一旦 dispatch 或容器已创建，就不再自动改派。
 
 ### 10.3 无可用 agent
 
@@ -415,6 +420,10 @@ runner_reachability(
 )
 ```
 
+不要上报默认路由、loopback、link-local、multicast 作为“可达网段”；默认路由不是
+覆盖声明。`declared` 只是声明，不等于已验证；调度和 preflight 只使用未过期
+（默认 24 小时）的 `probe`/`reported` 记录。
+
 不要对整段做 aggressive 扫描来“证明可达”。用路由信息、少量探活和任务失败反馈
 维护可信度。
 
@@ -440,6 +449,11 @@ pivot 只允许本机 egress proxy 连接，不对外监听，带 CIDR allowlist
 ### 12.2 执行规则
 
 - 面板在任务开始时冻结 scope。
+- 冻结时取 `company_scope` 与授权 `scope_snapshot`（非空时）的交集，写入现有
+  `task_scope_egress`，并递增 `tasks.scope_revision`。
+- 冻结后公司 scope 的变化不自动影响运行中的任务；只有操作员显式改 scope 时才
+  更新快照、递增 revision，并通过控制消息下发。
+- 授权快照为空时按当前 `company_scope` 执行；快照非空时只能缩小，不能借任务扩大。
 - 每次 exec 都携带 `scope_domains` 和 `scope_cidrs`。
 - agent 的 egress proxy 拒绝默认、DNS pinning，并阻止 metadata、loopback、
   RFC1918（除非在 scope 内）。
@@ -464,6 +478,9 @@ CREATE TABLE company_authorizations (
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ```
+
+以上只示意授权时间窗；完整字段以 19 节和 45 节为准。任务冻结 scope 时按 12.2
+取交集，`scope_snapshot` 是上限，不是展示字段。
 
 任务启动时检查：该公司存在 `active` 且在时间窗内的授权。过期、撤销或缺失时，
 任务拒绝启动或暂停，并记录审计。授权不是项目，不引入 engagement。
@@ -503,19 +520,16 @@ manifest 由 agent 证书签名，panel 记录 agent serial 和序号，防止�
 当前面板直接读 `data/tasks`，远端 agent 会打破这个假设。引入 `TaskFS`：
 
 - local backend：保持现有行为；
-- remote backend：通过 link 的 `file` 流操作；
+- remote backend：通过 HTTP over stream 的 `/v1/tasks/{id}/fs/...` 接口操作；
 - 任务运行时以 agent 为源，面板保留只读镜像/缓存；
 - 文件浏览、上传、下载、截图都走 `TaskFS`；
 - 任务结束归档工作区和证据，或在数据不出网模式保留本地 + manifest。
 
 **TaskFS 是 P1 前置，不是 P2 优化。** 现有 `agent/filetools.go` 直接对 panel 的
 `TaskDir` 做 `os.OpenRoot`；远端 agent 下，Read/Write/Edit 会写到 panel，Bash 却
-写到 agent，工作区会分裂。P1 必须二选一：
-
-1. 实现 `TaskFS` 远端后端；或
-2. 在远端任务中禁用文件工具并显式报错，直到 TaskFS 可用。
-
-不能静默让文件工具写 panel。上传、下载、截图、`ask_operator` 附件都要走 TaskFS。
+写到 agent，工作区会分裂。P1 必须实现 `TaskFS` 远端后端，不能以“远端禁用文件
+工具”作为 P1 完成标准。不能静默让文件工具写 panel。上传、下载、截图、
+`ask_operator` 附件都要走 TaskFS。
 
 ## 15. 失败语义
 
@@ -568,7 +582,7 @@ agent 二进制：镜像体积大、更新频繁，混在一起会让签名和�
 | 平台 | 架构 | 优先级 | 说明 |
 | --- | --- | --- | --- |
 | Linux | amd64 / arm64 | P1 | 默认部署形态 |
-| Windows | amd64 | P1 | Docker Desktop/WSL2 或原生 Docker Engine |
+| Windows | amd64 | P1 | Docker Desktop/WSL2（Linux 容器）；原生 Docker Engine 只跑 Windows 容器，不计入 P1 |
 | Windows | arm64 | 后续 | 先出构建，验证后声明支持 |
 | macOS | — | 不支持 agent | 仅开发调试 |
 
@@ -591,8 +605,11 @@ agent 二进制：镜像体积大、更新频繁，混在一起会让签名和�
   `install / start / stop / uninstall` 子命令或 MSI。
 - 优雅退出：Linux 用 `SIGTERM`，Windows 用 `SERVICE_CONTROL_STOP`；两者都先停止
   接收新任务、排水、关闭 link。
-- 服务账户：优先专用低权限账户；如果访问 Docker 必须用 LocalSystem，需在部署文档
-  中明确风险。
+- 服务账户：优先专用低权限账户。Docker Desktop 场景必须使用安装并运行 Docker
+  Desktop 的同一用户上下文，`LocalSystem` 不计为受支持配置；原生 Windows Docker
+  Engine 只适用于 P3 的 Windows worker。
+- Windows Service 用该账户运行，并在 `doctor` 中验证 npipe 可访问；不能只凭
+  “服务已启动”判定 Docker 可用。
 
 ### 18.4 Docker 端点
 
@@ -603,8 +620,9 @@ agent 二进制：镜像体积大、更新频繁，混在一起会让签名和�
   Windows 端用 `go-winio` 的 npipe dialer，并用 build tag 隔离。
 - P1 只接受本地 `unix://` 或 `npipe://`；`tcp://` Docker 端点直接拒绝，避免
   agent 把宿主机 Docker 暴露成远程控制面。
-- P1 默认使用 Docker Desktop + WSL2 的 Linux 容器；worker 仍是 Linux 镜像，
-  `bash` 可用。
+- P1 只支持 Docker Desktop + WSL2 的 Linux 容器；worker 仍是 Linux 镜像，`bash`
+  可用。Windows Server 原生 Docker Engine 默认只跑 Windows 容器，不能运行 P1 的
+  Linux worker；需要原生 Windows 容器时走 P3 的 Windows worker。
 - Windows 容器 / PowerShell 专用工具不在 P1。需要时增加
   `suncrow-worker-windows` 镜像和 `backend=windows-container` 能力，单独验收。
 
@@ -647,7 +665,8 @@ agent 二进制：镜像体积大、更新频繁，混在一起会让签名和�
 ### 18.10 测试矩阵
 
 - Linux：Docker e2e、link 重连、证书轮换、scope 收窄。
-- Windows：npipe 连接、路径映射、服务生命周期、ACL、link 重连。
+- Windows：npipe 连接、Docker Desktop 用户上下文、路径映射、服务生命周期、ACL、
+  link 重连。
 - 跨平台：Windows agent 跑任务、证据回传、`TaskFS` 路径穿越测试。
 - CI：`windows-latest` 跑单元测试；Docker e2e 仍在 Linux runner。
 
@@ -676,6 +695,9 @@ CREATE TABLE runners (
     desired_state     TEXT NOT NULL DEFAULT 'active'
                         CHECK (desired_state IN ('active','draining','revoked')),
     version           TEXT,
+    platform          TEXT NOT NULL DEFAULT '',
+    backend           TEXT NOT NULL DEFAULT ''
+                        CHECK (backend IN ('','docker','kubernetes')),
     capabilities      JSONB NOT NULL DEFAULT '[]'::jsonb,
     capacity          INT NOT NULL DEFAULT 1,
     cert_fingerprint  TEXT,
@@ -811,6 +833,9 @@ CREATE TABLE user_company_access (
 
 ALTER TABLE tasks ADD COLUMN runner_id UUID REFERENCES runners(id);
 ALTER TABLE tasks ADD COLUMN runner_bound_at TIMESTAMPTZ;
+ALTER TABLE tasks ADD COLUMN scope_revision BIGINT NOT NULL DEFAULT 0
+    CHECK (scope_revision >= 0);
+ALTER TABLE tasks ADD COLUMN scope_frozen_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN execution_state TEXT NOT NULL DEFAULT 'unbound'
     CHECK (execution_state IN (
         'unbound','queued','assigned','dispatched','running',
@@ -820,6 +845,7 @@ ALTER TABLE tasks ADD COLUMN required_capabilities TEXT[] NOT NULL DEFAULT '{}';
 CREATE INDEX idx_tasks_runner ON tasks(runner_id) WHERE runner_id IS NOT NULL;
 CREATE INDEX idx_tasks_execution_state ON tasks(execution_state)
     WHERE deleted_at IS NULL AND execution_state IN ('queued','assigned','dispatched','running','paused_runner_offline','needs_attention');
+
 ```
 
 `tasks.status` 继续表示用户可见的生命周期（created/running/paused/done/failed/
@@ -829,6 +855,7 @@ UI 组合展示，调度器只写 `execution_state` 和 `runner_id`。
 
 上面的 DDL 是最终形态；大表落地时按 45.4 的 nullable → 回填 → `NOT VALID` →
 `VALIDATE` 分步执行，不要在一个事务里直接给百万行 `tasks` 加带 CHECK 的列。
+远端任务的冻结 egress 继续复用现有 `task_scope_egress`，不新建第二套 scope 表。
 
 可选：`ALTER TABLE companies ADD COLUMN parent_id BIGINT REFERENCES companies(id);`
 
@@ -1011,10 +1038,11 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 - 任务粘住 agent、断线暂停、重连恢复、exec 幂等。
 - 控制消息：`scope_update`、`drain`、`revoke`、`kill_task`、`delete_task`。
 - 任务级 secret lease：短期有效、env/文件注入、任务结束/吊销即清除。
-- `TaskFS` 远端后端，**或**远端任务显式禁用文件工具；二选一，不能静默写 panel。
+- `TaskFS` 远端后端；不能以“远端禁用文件工具”作为 P1 替代。
 - Bash 与 Read/Write/Edit 共用 agent 工作区。
 - 任务启动时检查 `company_authorizations`。
-- Windows：npipe Docker 端点、Service 安装、路径/ACL、服务生命周期。
+- Windows：npipe Docker 端点、Docker Desktop 用户上下文、Service 安装、路径/ACL、
+  服务生命周期。
 - 公司列表执行摘要 + 执行节点 Sheet（最小 UI）。
 
 验收：
@@ -1024,7 +1052,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 - 重连后同一容器被接管，重试 exec 返回同一结果。
 - agent 无面板侧入站监听端口。
 - Windows agent 完成一次远端任务、断线重连和服务重启。
-- 文件工具和 Bash 看到同一份工作区；或远端文件工具明确报不可用。
+- 文件工具和 Bash 看到同一份工作区。
 - 授权过期/撤销后任务拒绝启动。
 - `scope_update` 后越界连接在一个 exec 周期内被关闭。
 
@@ -1063,24 +1091,25 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 4. 吊销：活动 link 关闭，新连接拒绝。
 5. scope 收窄：一次 exec 内新连接被拒绝。
 6. 证据：报告只引用哈希校验通过的 blob。
-7. 无入站端口：agent 只有 loopback/Unix socket 本地 API。
-8. 改派：必须显式操作并审计。
+7. 无入站端口：agent 只有 loopback/Unix socket/named pipe 本地 API。
+8. 未 dispatch 的改派：必须显式操作并审计；P1 禁止运行中改派。
 9. 证书：提前 30 天续期；过期拒绝新连接。
 10. 覆盖视图：缺口、越界、已覆盖三种状态正确。
-11. 文件工具与 Bash 共用同一工作区，或远端明确报不可用。
+11. 文件工具与 Bash 共用同一工作区（TaskFS 为 P1 前置）。
 12. 授权缺失/过期/撤销时任务拒绝启动。
 13. Windows：npipe 连接、Service 生命周期、路径映射、ACL 通过。
 14. 控制消息：scope_update/drain/revoke 不依赖下一次 exec。
 15. 多 agent 同机：容器、网络、工作区、CA、临时端口互不冲突。
 
-## 25. 待确认
+## 25. 待确认与已确认前提
 
 1. **已确认**：IT 能在测试窗口提供一台受支持主机并部署 agent；能部署即视为
    允许 agent 出站连接 panel 的 `8443`。实际连通仍由 `doctor` 实测，但不再
    作为业务待确认项。
 2. 公司接口人是否会登录平台；决定 RBAC 是否在 P1 就做。
 3. 是否存在完全隔离的网段，需要离线 store-and-forward？
-4. Windows agent 的最低版本和 Docker 形态：Docker Desktop/WSL2，还是原生 Docker Engine？
+4. Windows agent 的最低版本，以及测试窗口主机是否允许 Docker Desktop/WSL2；
+   原生 Docker Engine 不运行 P1 的 Linux worker。
 5. 是否需要 Windows worker（PowerShell/.NET/AD 工具），还是 Linux worker 网络扫描已足够？
 6. 证据是否允许集中到总部，还是必须“数据不出公司网络”？
 
@@ -1125,7 +1154,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 | # | 缺口 | 影响 | 处理 |
 | --- | --- | --- | --- |
 | 1 | 面板侧 WebFetch / browser / custom HTTP / stdio MCP 到不了公司内网 | 远端任务只剩 Bash，浏览器和 HTTP 证据能力缺失 | 5.1 工具执行位置；P2 落 agent 侧工具 |
-| 2 | 文件工具直接写 panel 的 `TaskDir` | Bash 写 agent、Read/Write 写 panel，工作区分裂 | 14 节：TaskFS 进 P1，或远端禁用文件工具 |
+| 2 | 文件工具直接写 panel 的 `TaskDir` | Bash 写 agent、Read/Write 写 panel，工作区分裂 | 14 节：TaskFS 进 P1，不以禁用文件工具作为完成标准 |
 | 3 | 远端证据没有接入现有 `traffic`/`evidence` 表 | 证据进不了 UI、报告、finding 绑定 | 13.1 节：兼容记录 + manifest + 校验入库 |
 | 4 | 去掉项目层后没有授权记录 | 内网测试缺少合规依据，scope 被误当成授权 | 12.3 节 + `company_authorizations` |
 | 5 | Windows 只有文字承诺 | npipe、路径、ACL、Service 未验证，agent 可能跑不起来 | 18 节 + P1 验收 |
@@ -1164,8 +1193,8 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
   需要签名、序号、交叉验证和异常审计，不能把 agent 当完全可信。
 - **agent 主机是高价值目标。** rootless Docker 降低影响，但不是完整沙箱；主机被控
   等于该公司的执行点被控。
-- **Docker Desktop 不是服务器级运行时。** 休眠、升级、WSL2 重启都会断；生产部署
-  优先 Linux + Docker Engine 或 Kubernetes。
+- **Docker Desktop 不是服务器级运行时。** 休眠、升级、WSL2 重启都会断；适合测试
+  窗口，不适合长期节点。长期部署优先 Linux + Docker Engine。
 - **网络可达性会漂移。** 路由、ACL、VPN 变化会让“昨天能打”今天不能打；覆盖视图
   必须持续更新，不能当成静态配置。
 - **AV/EDR 可能拦截。** 签名降低误报，但不能保证；需要 allowlist 和人工介入路径。
@@ -1209,7 +1238,7 @@ agent 侧 `fetch` 服务提供 WebFetch 和 custom HTTP 的等价能力：
 - 重定向逐跳检查；
 - 请求/响应交给 agent capture，写入证据链路；
 - 支持 `HTTP_PROXY` / `HTTPS_PROXY`（Basic 认证），NTLM 暂不支持；
-- 面板通过 link 的 `tool` 流发送调用，agent 返回结构化结果。
+- 面板通过 HTTP over stream 的 `/v1/tasks/{id}/fetch` 发送调用，agent 返回结构化结果。
 
 ### 28.3 browser
 
@@ -1339,7 +1368,7 @@ preflight 直接拒绝 `taskfs` 能力。
 
 ### 30.2 操作
 
-`file` 流提供：
+HTTP over stream 上的 `/v1/tasks/{id}/fs/...` 接口提供：
 
 - `Stat`、`List`、`Walk`、`OpenRead`、`OpenWrite`、`Rename`、`Remove`、`Mkdir`；
 - 分块 1 MiB，带 offset 和 sha256，可断点续传；
@@ -1441,7 +1470,7 @@ unbound → queued → assigned → dispatched → running → done
                         │          │
                         │          ├── paused_runner_offline
                         │          └── needs_attention
-                        └── （prepare 失败可清绑定重新排队）
+                        └── （prepare 失败且未 dispatch 可清绑定重新排队）
 ```
 
 `finishing` 是请求内瞬态，不单独持久化；如果要展示“收尾中”，由 `running` +
@@ -1474,7 +1503,7 @@ agent 不只按任务数：
 ### 32.4 排水与改派
 
 - `draining` agent 不再接新任务；
-- 已排队但未 dispatch 的任务，可改派到同公司兼容 agent；
+- 已排队但未 dispatch 的任务，可改派到同公司兼容 agent，必须显式操作并审计；
 - 已 dispatch/running 的任务不改派，等完成或操作员取消；
 - P1 不支持运行中任务改派；P2 再做工作区快照和容器状态恢复。
 - 任务暂停时释放调度 reservation，但保留容器和工作区；恢复时重新 `prepare`，
@@ -1528,10 +1557,10 @@ agent 不只按任务数：
 | --- | --- | --- |
 | 版本 | 主流 x86_64/arm64 发行版 | Server 2019+ / 10/11 |
 | 资源 | 4 vCPU / 8 GB / 100 GB SSD 起 | 同上 |
-| 容器 | Docker Engine 24+ 或 Kubernetes | Docker Desktop/WSL2 或 Docker Engine |
+| 容器 | Docker Engine 24+（P1）；Kubernetes 后端不进入 P1 验收 | Docker Desktop/WSL2（P1）；原生 Docker Engine 只适用于 P3 Windows worker |
 | 时间 | NTP/chrony 同步 | w32time 同步 |
 | 网络 | 出站 8443 到 panel，无入站 | 出站 8443 到 panel，无入站 |
-| 账户 | 专用用户 + docker 组 | 专用服务账户 + docker 组 |
+| 账户 | 专用用户 + docker 组 | Docker Desktop 同一用户 + `docker-users`；`LocalSystem` 不受支持 |
 
 ### 34.2 多 agent 同机
 
@@ -1545,7 +1574,8 @@ agent 不只按任务数：
 
 - 休眠、WSL2 重启、Docker Desktop 升级都会断链；
 - bind mount 性能和权限与 Linux 不同；
-- 不建议作为生产执行节点，优先 Linux + Docker Engine 或 Kubernetes。
+- Docker Desktop 只适合测试窗口/受控跳板机，不适合长期生产执行节点；长期节点
+  优先 Linux + Docker Engine。
 
 ### 34.4 临时测试窗口 Agent
 
@@ -1571,7 +1601,7 @@ IT 在测试窗口开始前完成：
 | 项 | 要求 |
 | --- | --- |
 | 主机 | 受支持的 Linux 或 Windows，x86_64/arm64 |
-| 容器 | Linux：Docker Engine 24+；Windows：Docker Desktop/WSL2 或 Docker Engine |
+| 容器 | Linux：Docker Engine 24+；Windows：Docker Desktop/WSL2（P1，Linux 容器） |
 | 时间 | 已同步 NTP，偏差在允许范围内 |
 | 出站 | 能访问 panel 的 `8443`；能部署 agent 即视为已开通，实际连通由 `doctor` 校验 |
 | 路由 | 能到达本次 scope 的目标网段 |
@@ -2057,7 +2087,7 @@ agent 回 ack：
 - **at-least-once**，按 `seq` 严格递增处理。
 - panel 在数据库事务内 `SELECT ... FOR UPDATE` 锁 `runners` 行，递增
   `runners.control_seq`，再写 `runner_control_outbox`；并发请求不会拿到同一个 seq。
-- agent 记录 `last_applied_seq`；重连 Hello 带上它，panel 重放未 ack 的消息。
+- agent 记录 `last_control_seq`；重连 Hello 带上它，panel 重放未 ack 的消息。
 - agent 收到跳号时返回 `control_out_of_order`，不执行后续消息；panel 重放缺口。
 - 同一 `id` 重复投递按幂等处理，返回 `duplicate` 并 ack。
 - outbox 保留 7 天；agent 的 `last_control_seq` 早于保留窗口时，panel 先发
@@ -2389,8 +2419,9 @@ Windows Service 关键点：
 - 服务名默认 `SuncrowRunner`，显示名 `Suncrow Remote Runner`。
 - 可执行路径使用当前二进制的绝对路径（不硬编码 `/usr/local/bin`），和
   `--data-dir` 一起写入服务配置；token 绝不写入服务参数。
-- 服务账户优先专用账户 + `docker-users` 组；必须 LocalSystem 时在部署文档中
-  标注主机级风险。
+- Docker Desktop 场景的服务账户必须是运行 Docker Desktop 的同一用户，
+  `LocalSystem` 不接受；原生 Windows Docker Engine（P3 Windows worker）才使用
+  专用账户 + `docker-users` 组。
 - 停止时先 drain 30 秒，再关闭 link；超时后强制退出。
 - `service uninstall` 不删除数据目录；`--purge` 才删除，且二次确认。
 
@@ -2480,6 +2511,7 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
   "quota": {"max_tasks": 2, "max_cpu_millis": 4000, "max_memory_bytes": 8589934592, "max_disk_bytes": 107374182400},
   "version": "1.8.0",
   "backend": "docker",
+  "platform": "linux/amd64",
   "capabilities": ["exec", "taskfs", "fetch"],
   "cert_serial": "3a:...",
   "cert_fingerprint": "sha256:...",
@@ -2524,7 +2556,7 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 | `GET /api/runners/{id}` | — | RunnerDTO + `audit_tail` | 详情 |
 | `PATCH /api/runners/{id}` | `{name?,labels?,capacity?,quota?}` | RunnerDTO | 运行中改容量只影响新任务 |
 | `POST /api/runners/{id}/enrollment-token` | `{}` | `{token,expires_at,command_linux,command_windows}` | token 只显示一次 |
-| `POST /api/runners/{id}/approve` | `{expected_cert_serial?,note?}` | RunnerDTO | 只允许 pending |
+| `POST /api/runners/{id}/approve` | `{expected_cert_serial?,note?}` | RunnerDTO | pending；approved/online 幂等 |
 | `POST /api/runners/{id}/reject` | `{reason}` | RunnerDTO | 终态，作废 token/证书 |
 | `POST /api/runners/{id}/drain` | `{reason}` | RunnerDTO | 立即停止接新任务 |
 | `POST /api/runners/{id}/revoke` | `{reason}` | RunnerDTO | 关闭 link，吊销证书 |
@@ -2537,8 +2569,9 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 `drain` 写 `desired_state=draining` 并停止新任务；`revoke` 写
 `desired_state=revoked`，是终态，重连也不恢复。
 
-`approve` 只允许 `pending` 且已有 `cert_serial` 的 runner；只有记录、没有证书时
-返回 409 `runner_not_enrolled`。
+`approve` 对 `approved/online` 幂等返回 200；对 `pending` 要求已有
+`cert_serial`，否则返回 409 `runner_not_enrolled`；对 `draining/revoked`
+返回 409。`approve` 不会把已吊销节点复活。
 
 `reject` 只用于 `pending`；作废 token、吊销已签发的证书并进入 `revoked`，不删除
 审计和已产生的 enrollment 记录。
@@ -2716,8 +2749,8 @@ POST /api/tasks/{id}/execution/retry
 }
 ```
 
-拒绝时 HTTP 409/429，`code` 为 `runner_busy`、`runner_disk_low`、
-`runner_capability_missing` 或 `runner_scope_invalid`。`release` 释放 reservation；
+拒绝时按错误码返回 HTTP 400/409/429/507：`runner_scope_invalid`=400、
+`runner_busy`=429、`runner_disk_low`=507，其余=409。`release` 释放 reservation；
 过期 reservation 自动回收。同一 `task_id + scope_revision` 重复 `prepare` 返回
 同一个 reservation，不重复占容量。第一次 `exec` 把 reservation 转为 running；
 任务结束/取消/暂停时释放，暂停恢复需重新 `prepare`。
@@ -2792,6 +2825,7 @@ panel 验签、验哈希、写库后，通过 `evidence_ack` 控制消息告诉 
 | `runner_disk_low` | 507 | 磁盘不足 | 是 |
 | `runner_capability_missing` | 409 | 能力不匹配 | 否 |
 | `runner_scope_invalid` | 400 | scope 格式/范围非法 | 否 |
+| `runner_target_unreachable` | 409 | agent 无法到达 scope 目标或缺少新鲜可达性 | 否 |
 | `runner_scope_violation` | 403 | 出站被 scope 拒绝 | 否 |
 | `runner_protocol_mismatch` | 426 | 协议主版本不兼容 | 否 |
 | `runner_cert_revoked` | 403 | 证书已吊销 | 否 |
@@ -2829,7 +2863,8 @@ UI/API: create task
 ```
 
 任何一步失败都不回退到 panel 本地执行；错误进入 `last_error`，UI 展示原因和
-可执行动作（重试、换 runner、补授权、装 agent）。
+可执行动作（重试、补授权、装 agent；仅未 dispatch 时可重新选 runner，已 dispatch
+不换）。
 
 ## 44. UI 契约
 
@@ -2889,6 +2924,7 @@ UI/API: create task
 | 意图 | `active/draining/revoked` | 与状态分开展示，避免“离线=没排水” |
 | 标签 | `network=office` 等 chips | 过滤 |
 | 后端 | `docker/kubernetes` | 只读 |
+| 平台 | `platform` | 只读 |
 | 版本 | `version` | 低于最低版本标黄 |
 | 容量 | `running_tasks/capacity` | 进度条 |
 | 心跳 | `last_seen_at` | 超过 15s 标黄，超过 60s 标红 |
@@ -2928,7 +2964,7 @@ UI/API: create task
 - 轮询 `GET /api/companies/{id}/runners`，出现 `pending` 后展示；
 - 展示 agent 上报的版本、平台、labels、证书 fingerprint；
 - 操作员点“批准”后状态变为 `approved`，agent 重连后 `online`；
-- 失败/超时展示 `doctor` 命令和常见原因（443 不通、CA 指纹错、Docker 未启动）。
+- 失败/超时展示 `doctor` 命令和常见原因（8443 不通、CA 指纹错、Docker 未启动）。
 
 ### 44.6 覆盖视图
 
@@ -2980,6 +3016,7 @@ UI/API: create task
 | 能力缺失 | `missing_capability` | 列出缺什么，禁止启动 |
 | 授权无效 | `authorization_invalid` | 跳授权 tab |
 | scope 为空 | `scope_empty` | 跳 scope 编辑器 |
+| 目标不可达 | `target_unreachable` | 显示不可达 CIDR/域名，换节点或补路由 |
 
 禁止“先启动再报错”。preflight 通过后才写 `tasks.runner_id`。
 
@@ -3038,7 +3075,7 @@ UI/API: create task
 
 | 文件 | 内容 | 是否阻塞旧版本 |
 | --- | --- | --- |
-| `0038_remote_runners.sql` | 19 节的 `runners`、`runner_enrollments`、`runner_certificates`、`runner_reachability`、`runner_quotas`、`runner_control_outbox`、`audit_events`；`tasks.runner_id/runner_bound_at/execution_state/required_capabilities` | 否，全部新增/nullable |
+| `0038_remote_runners.sql` | 19 节的 `runners`、`runner_enrollments`、`runner_certificates`、`runner_reachability`、`runner_quotas`、`runner_control_outbox`、`audit_events`；`tasks.runner_id/runner_bound_at/scope_revision/scope_frozen_at/execution_state/required_capabilities` | 否，全部新增/nullable |
 | `0039_company_authorizations.sql` | `company_authorizations` 及索引 | 否 |
 | `0040_remote_evidence.sql` | `evidence_blobs`、`evidence_manifests`、`evidence_snapshot_map`；`traffic_evidence_snapshots` 增量列 | 否，新列 nullable |
 | `0041_secret_leases.sql` | `secret_leases` | 否 |
@@ -3059,6 +3096,8 @@ ALTER TABLE runners
     ADD CONSTRAINT runners_labels_object_ck CHECK (jsonb_typeof(labels) = 'object');
 ALTER TABLE runners
     ADD CONSTRAINT runners_capabilities_array_ck CHECK (jsonb_typeof(capabilities) = 'array');
+ALTER TABLE runners
+    ADD CONSTRAINT runners_id_company_uq UNIQUE (id, company_id);
 
 CREATE UNIQUE INDEX uq_runners_company_name
     ON runners (company_id, lower(name))
@@ -3070,6 +3109,13 @@ CREATE UNIQUE INDEX uq_runner_enrollments_token
 CREATE INDEX idx_runner_enrollments_live
     ON runner_enrollments (expires_at)
     WHERE used_at IS NULL;
+
+ALTER TABLE tasks
+    ADD CONSTRAINT tasks_remote_company_ck
+    CHECK (runner_id IS NULL OR company_id IS NOT NULL);
+ALTER TABLE tasks
+    ADD CONSTRAINT tasks_runner_company_fk
+    FOREIGN KEY (runner_id, company_id) REFERENCES runners(id, company_id);
 ```
 
 `0039`：
@@ -3181,8 +3227,8 @@ ON CONFLICT (user_id) DO NOTHING;
   migration runner 每文件包事务，`CONCURRENTLY` 会失败。
 - `traffic_evidence_snapshots` 只加 nullable 列，不重写表；旧查询不受影响。
 - `evidence_*`、`secret_leases`、`runner_*` 都是新表，不阻塞现有业务。
-- 所有外键都显式写 `ON DELETE`：审计/证据不因删任务而丢历史，工作区/临时数据
-  才允许级联。
+- 所有新增外键都明确 `ON DELETE` 行为：审计/证据不因删任务而丢历史，工作区/临时
+  数据才允许级联；需要保留历史的用 `SET NULL`/`RESTRICT`，不要依赖默认行为。
 
 ### 45.5 回填与兼容
 
@@ -3298,8 +3344,8 @@ P1-18 Windows npipe
 | P1-06 | HTTP-over-stream：listener/dialer、session token、超时 | P1-04/05 | 4 | `sandbox.Client` 无改动调用 health/exec |
 | P1-07 | 迁移 0038–0042 + 迁移测试 | — | 3 | 0037→0042 幂等；旧二进制可启动 |
 | P1-08 | runner API：创建/token/approve/drain/revoke/audit | P1-07 | 4 | API 测试覆盖状态机；token 只显示一次 |
-| P1-09 | Router：按 `tasks.runner_id` 选 client、缓存、健康聚合 | P1-06/08 | 4 | 两公司两 agent 不串；离线原因可见 |
-| P1-10 | 绑定/prepare：调度、容量、`execution_state`、错误原因 | P1-09 | 5 | 无 runner 不启动；prepare 拒绝有 code |
+| P1-09 | Router：按 `tasks.runner_id` 选 client、缓存、健康/可达性聚合 | P1-06/08 | 4 | 两公司两 agent 不串；离线/目标不可达原因可见 |
+| P1-10 | 绑定/prepare：调度、容量、reachability、`execution_state`、错误原因 | P1-09 | 5 | 无 runner/目标不可达不启动；prepare 拒绝有 code |
 | P1-11 | exec 幂等：`exec_id`、结果缓存、spool、重放 | P1-10 | 4 | 同 exec_id 不跑第二次；断线结果可回传 |
 | P1-12 | 控制 outbox：seq、ack、重放、scope_update/drain/revoke/kill/delete | P1-08/10 | 4 | scope 收窄不等下一次 exec；outbox 过期走 snapshot |
 | P1-13 | 重连/reconcile：接管容器、暂停/恢复、needs_attention | P1-11/12 | 5 | agent 崩溃重启接管；不可重试不自动重跑 |
@@ -3307,12 +3353,12 @@ P1-18 Windows npipe
 | P1-15 | TaskFS panel：接口、远端 adapter、filetools/上传/下载/截图 | P1-14 | 5 | Bash 与文件工具同一工作区；不再写 panel |
 | P1-16 | 授权：`company_authorizations`、检查、API、审计 | P1-08 | 3 | 缺失/过期/撤销拒绝启动 |
 | P1-17 | 最小 RBAC：当前登录账户映射 admin；落 `user_roles/user_company_access` | P1-08 | 4 | 特权 API 需 admin；公司级登录未启用时明确降级 |
-| P1-18 | Windows Docker npipe：endpoint 解析、build tags、测试 | P1-06 | 3 | `npipe:////./pipe/docker_engine` 可 Ping/Exec |
-| P1-19 | 服务化：Linux systemd + Windows Service/ACL/路径 | P1-18 | 5 | 两端服务重启自恢复；私钥仅服务账户可读 |
+| P1-18 | Windows Docker npipe：endpoint 解析、Docker Desktop 用户上下文、build tags、测试 | P1-06 | 3 | `npipe:////./pipe/docker_engine` 可 Ping/Exec；LocalSystem 明确失败 |
+| P1-19 | 服务化 + doctor/status：Linux systemd + Windows Service/ACL/路径 | P1-18 | 5 | 两端服务重启自恢复；doctor 能报 panel/egress/docker/clock/disk/route |
 | P1-20 | Windows 取消/升级：Job Object、停止替换、回滚 | P1-19 | 3 | 取消杀进程树；升级失败回滚 `.old` |
 | P1-21 | 企业 UI：卡片摘要、执行 Sheet、向导、覆盖视图 | P1-08/16 | 6 | 44.11 的 1–5 通过 |
 | P1-22 | 全局 UI：`/system/runners`、过滤、排水、审计入口 | P1-08/21 | 3 | 跨公司视图与卡片数字一致 |
-| P1-23 | 任务 preflight：可用性、能力、授权、阻断原因 | P1-10/21 | 3 | 无 runner/缺能力不启动，给补救入口 |
+| P1-23 | 任务 preflight：可用性、能力、授权、目标可达、阻断原因 | P1-10/21 | 3 | 无 runner/缺能力/目标不可达不启动，给补救入口 |
 | P1-24 | 审计/观测/最小保留：audit_events、指标、日志、告警、工作区 GC | P1-08/17 | 4 | 注册/批准/连接/分配/排水/吊销可查；删除有审计 |
 | P1-25 | secret lease：混合加密、env/文件注入、吊销、脱敏 | P1-08/10 | 4 | 值不落 agent 磁盘/日志/证据；任务结束即失效 |
 | P1-26 | 测试矩阵：两公司两 agent、断线、重复 exec、scope、Windows、安全 | 全部 | 6 | 24 节 15 条全部通过或有明确豁免 |
@@ -3351,7 +3397,8 @@ P1-18 Windows npipe
 
 ### 46.6 P1 明确不做
 
-- 运行中任务自动迁移/改派；
+- 运行中任务迁移/改派（P1 仅允许 prepare 失败且未 dispatch 的重新排队）；
+- Kubernetes backend 的 P1 验收（代码路径可保留，但不进入 P1 退出标准）；
 - 浏览器、MCP、PCAP、pivot；
 - Windows 容器 / PowerShell worker；
 - 完全隔离网络的 store-and-forward；
@@ -3391,7 +3438,7 @@ P1-18 Windows npipe
 | 1 | 测试窗口主机与总部连通（已确认） | IT 能在这台主机上部署 agent，即视为允许出站连接 panel 的 `8443`。不要求常驻 agent，不默认使用 DMZ relay | 无需改；若 `doctor` 实测失败，按部署/网络故障处理，不新增产品分支 |
 | 2 | 公司接口人是否登录 | 默认不登录；P1 只有总部单账户 admin | 35/43/44 的 RBAC；启用 `user_company_access` 和公司级登录 |
 | 3 | 是否有完全隔离网段 | 默认没有“连 IT 提供的机器都无法到达”的网段；P1 要求实时 link | 37.2 store-and-forward 升级为 P1 阻塞项；完全隔离的公司在 UI 标为“仅离线导入”，不进入实时调度 |
-| 4 | Windows 最低版本/Docker | Server 2019+/Win10 21H2+；Docker Engine 24+ 或 Docker Desktop/WSL2 | 18.4/34.3；若只允许原生 Windows 容器，P1 需增加 Windows worker，工期重估 |
+| 4 | Windows 最低版本/Docker | Server 2019+/Win10 21H2+；P1 执行节点要求 Docker Desktop/WSL2（Linux 容器）。原生 Docker Engine 只跑 Windows 容器，不能跑 P1 Linux worker | 18.4/34.3；若业务要求原生 Windows 容器，P1 增加 Windows worker，工期重估 |
 | 5 | 是否需要 Windows worker | 默认不需要；Linux worker 做网络扫描，agent 可在 Windows 上跑 Linux 容器 | 18.7/28；需要 PowerShell/.NET/AD 时新增 `backend=windows-container`，P3 |
 | 6 | 证据是否集中总部 | 默认集中到 panel，按公司保留期；支持后续“数据不出网” | 13/31/36；若默认不集中，P1 只能存 manifest+摘要，证据 UI 需单独降级 |
 
@@ -3403,8 +3450,9 @@ P1-18 Windows npipe
   P1-17 从 4 人日增加到约 8 人日。
 - 假设 3 不成立：该公司的任务不能进入 P1 实时调度；UI 必须显示“离线导入”
   而不是一直排队。
-- 假设 4 不成立：Windows 验收从 Docker Desktop 改为原生 Docker Engine 或
-  Windows 容器，P1-18/19/20 需要重估。
+- 假设 4 不成立：如果业务要求原生 Windows 容器，不能只改验收，必须增加 P3
+  Windows worker；原生 Docker Engine 不能运行 P1 的 Linux worker，P1-18/19/20
+  需要重估。
 - 假设 5 不成立：Windows worker 是独立镜像、独立工具链、独立验收，不得复用
   Linux worker 的验收结论。
 - 假设 6 不成立：证据链仍可验签，但 blob 留在 agent；panel 只能展示摘要，
