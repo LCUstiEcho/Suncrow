@@ -503,7 +503,10 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, ar
 		"run", "--rm", "--name", name,
 		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--pids-limit", "256", "--memory", "2g", "--cpus", "2",
-		"--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
+		// Chromium extracts and execs its leakless helper under TMPDIR. The
+		// container still has a read-only rootfs, no-new-privileges and all
+		// capabilities dropped, so the tmpfs must allow execution.
+		"--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
 		"--network", cfg.dockerNetwork,
 		"-v", workDir + ":/work:rw", "-w", "/work",
 		"--label", "suncrow.scan=true",
