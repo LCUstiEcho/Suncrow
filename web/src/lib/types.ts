@@ -304,6 +304,20 @@ export interface AssetProvenance {
   metadata?: Record<string, unknown>;
 }
 
+export interface AssetScanHistoryItem {
+  id: number;
+  job_id: number;
+  job_name: string;
+  run_id: number;
+  run_status: string;
+  engine: string;
+  kind: string;
+  asset_key: string;
+  observed_at: string;
+  data?: Record<string, unknown>;
+  record_hash: string;
+}
+
 export interface AssetQualityReport {
   suspicious: number;
   reasons: Record<string, number>;

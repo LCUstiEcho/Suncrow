@@ -51,7 +51,13 @@ import { formatShortDateTime } from "@/lib/format";
 import { httpHref } from "@/lib/http-href";
 import { readQuery, updateQuery } from "@/lib/navigation";
 import { httpStatusTone } from "@/lib/status";
-import type { Asset, AssetProvenance, AssetQualityReport, AssetSourceKind } from "@/lib/types";
+import type {
+  Asset,
+  AssetProvenance,
+  AssetQualityReport,
+  AssetScanHistoryItem,
+  AssetSourceKind,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
 
@@ -1261,6 +1267,8 @@ function AssetDetailSheet({
   const assetID = asset?.id ?? 0;
   const [provenance, setProvenance] = React.useState<AssetProvenance[]>([]);
   const [provenanceLoading, setProvenanceLoading] = React.useState(false);
+  const [scanHistory, setScanHistory] = React.useState<AssetScanHistoryItem[]>([]);
+  const [scanHistoryLoading, setScanHistoryLoading] = React.useState(false);
   React.useEffect(() => {
     if (!assetID) {
       setProvenance([]);
@@ -1279,6 +1287,29 @@ function AssetDetailSheet({
       })
       .finally(() => {
         if (!cancelled) setProvenanceLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [assetID]);
+  React.useEffect(() => {
+    if (!assetID) {
+      setScanHistory([]);
+      setScanHistoryLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setScanHistoryLoading(true);
+    api
+      .assetScanHistory(assetID)
+      .then((result) => {
+        if (!cancelled) setScanHistory(result.observations ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setScanHistory([]);
+      })
+      .finally(() => {
+        if (!cancelled) setScanHistoryLoading(false);
       });
     return () => {
       cancelled = true;
@@ -1354,6 +1385,7 @@ function AssetDetailSheet({
           </section>
 
           <AssetProvenanceTimeline items={provenance} loading={provenanceLoading} />
+          <AssetScanHistoryTimeline items={scanHistory} loading={scanHistoryLoading} />
 
           {asset.bound_domains && asset.bound_domains.length > 0 && (
             <DetailList title={t("Bound domains")} items={asset.bound_domains} mono />
@@ -1496,6 +1528,69 @@ function AssetProvenanceTimeline({ items, loading }: { items: AssetProvenance[];
     <section>
       <h3 className="mb-2 flex items-center gap-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
         {t("Source timeline")}
+        {items.length > 0 && (
+          <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
+            {items.length}
+          </Badge>
+        )}
+      </h3>
+      {body}
+    </section>
+  );
+}
+
+function AssetScanHistoryTimeline({ items, loading }: { items: AssetScanHistoryItem[]; loading: boolean }) {
+  let body: React.ReactNode;
+  if (loading) {
+    body = <div className="h-24 animate-pulse rounded-lg bg-muted" />;
+  } else if (items.length === 0) {
+    body = (
+      <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
+        {t("No scan observations recorded for this asset.")}
+      </p>
+    );
+  } else {
+    body = (
+      <div className="space-y-2">
+        {items.map((item) => (
+          <div key={item.id} className="rounded-lg border bg-muted/15 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Link
+                href={`/scan/jobs/detail?id=${item.job_id}`}
+                className="flex min-w-0 items-center gap-1.5 font-medium text-xs hover:underline"
+              >
+                <span className="truncate">#{item.job_id} {item.job_name}</span>
+                <ArrowUpRightIcon className="size-3 shrink-0" />
+              </Link>
+              <span className="text-[10px] text-muted-foreground tabular-nums">
+                {formatShortDateTime(item.observed_at, { seconds: false, empty: "—" })}
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+              <span>
+                {t("Run")}: <span className="font-mono text-foreground">#{item.run_id}</span>
+              </span>
+              <span>
+                {t("Engine")}: <span className="font-mono text-foreground">{item.engine || "—"}</span>
+              </span>
+              <Badge variant="outline" className="h-5 px-1.5 text-[9px]">{item.kind}</Badge>
+              <Badge variant="secondary" className="h-5 px-1.5 text-[9px]">{item.run_status || "—"}</Badge>
+            </div>
+            <details className="mt-2">
+              <summary className="cursor-pointer text-[10px] text-muted-foreground">{t("Data")}</summary>
+              <pre className="mt-1 max-h-56 overflow-auto rounded-md border bg-background/60 p-2 text-[10px]">
+                {JSON.stringify(item.data ?? {}, null, 2)}
+              </pre>
+            </details>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <section>
+      <h3 className="mb-2 flex items-center gap-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+        {t("Scan history")}
         {items.length > 0 && (
           <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
             {items.length}

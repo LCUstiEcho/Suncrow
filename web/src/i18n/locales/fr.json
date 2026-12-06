@@ -3019,6 +3019,8 @@
   "1 source": "1 source",
   "{count} sources": "{count} sources",
   "No source records.": "Aucune source enregistrée.",
+  "Scan history": "Historique des scans",
+  "No scan observations recorded for this asset.": "Aucune observation de scan enregistrée pour cet actif.",
   "Asset source channel: manual | scan | agent | fofa | scopesentry | import | system | legacy": "Canal de source de l'actif : manual | scan | agent | fofa | scopesentry | import | system | legacy",
   "Failed to load scan job: {error}": "Échec du chargement du job de scan : {error}",
   "Scan job id is missing.": "L’ID du job de scan est manquant.",

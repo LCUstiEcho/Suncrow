@@ -3019,6 +3019,8 @@
   "1 source": "1 nguồn",
   "{count} sources": "{count} nguồn",
   "No source records.": "Chưa có bản ghi nguồn.",
+  "Scan history": "Lịch sử quét",
+  "No scan observations recorded for this asset.": "Chưa có quan sát quét nào được ghi cho tài sản này.",
   "Asset source channel: manual | scan | agent | fofa | scopesentry | import | system | legacy": "Kênh nguồn tài sản: manual | scan | agent | fofa | scopesentry | import | system | legacy",
   "Failed to load scan job: {error}": "Không tải được tác vụ quét: {error}",
   "Scan job id is missing.": "Thiếu ID tác vụ quét.",

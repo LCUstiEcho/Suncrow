@@ -3019,6 +3019,8 @@
   "1 source": "1 个来源",
   "{count} sources": "{count} 个来源",
   "No source records.": "暂无来源记录。",
+  "Scan history": "扫描历史",
+  "No scan observations recorded for this asset.": "该资产暂无扫描观测记录。",
   "Asset source channel: manual | scan | agent | fofa | scopesentry | import | system | legacy": "资产来源渠道：手工 | 扫描 | 智能体 | FOFA | ScopeSentry | 导入 | 系统 | 旧版",
   "Failed to load scan job: {error}": "加载扫描作业失败：{error}",
   "Scan job id is missing.": "缺少扫描作业 ID。",

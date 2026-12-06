@@ -3019,6 +3019,8 @@
   "1 source": "1 kaynak",
   "{count} sources": "{count} kaynak",
   "No source records.": "Kaynak kaydı yok.",
+  "Scan history": "Tarama geçmişi",
+  "No scan observations recorded for this asset.": "Bu varlık için kayıtlı tarama gözlemi yok.",
   "Asset source channel: manual | scan | agent | fofa | scopesentry | import | system | legacy": "Varlık kaynak kanalı: manual | scan | agent | fofa | scopesentry | import | system | legacy",
   "Failed to load scan job: {error}": "Tarama işi yüklenemedi: {error}",
   "Scan job id is missing.": "Tarama işi kimliği eksik.",

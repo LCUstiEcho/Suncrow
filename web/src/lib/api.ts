@@ -23,6 +23,7 @@ import type {
   AssetInterceptRuleInput,
   AssetQualityReport,
   AssetProvenance,
+  AssetScanHistoryItem,
   Audit,
   BatchCategoryItem,
   BatchControlItem,
@@ -611,6 +612,10 @@ export const api = {
   assetProvenance: (id: number) =>
     get<{ asset_id: number; provenance: AssetProvenance[] }>(`/assets/${id}/provenance`).then(
       (r) => r?.provenance ?? [],
+    ),
+  assetScanHistory: (id: number, limit = 100, offset = 0) =>
+    get<{ asset_id: number; observations: AssetScanHistoryItem[]; count: number; total: number }>(
+      `/assets/${id}/scan-history?limit=${limit}&offset=${offset}`,
     ),
   assetFacets: (type = "", companyId: number | null = null, limit = 12) => {
     const p = new URLSearchParams();

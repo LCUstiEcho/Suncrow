@@ -3019,6 +3019,8 @@
   "1 source": "1 origem",
   "{count} sources": "{count} origens",
   "No source records.": "Nenhuma origem registrada.",
+  "Scan history": "Histórico de scans",
+  "No scan observations recorded for this asset.": "Nenhuma observação de scan registrada para este ativo.",
   "Asset source channel: manual | scan | agent | fofa | scopesentry | import | system | legacy": "Canal de origem do ativo: manual | scan | agent | fofa | scopesentry | import | system | legacy",
   "Failed to load scan job: {error}": "Falha ao carregar o job de scan: {error}",
   "Scan job id is missing.": "O ID do job de scan está ausente.",

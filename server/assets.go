@@ -465,6 +465,34 @@ func (s *Server) assetProvenance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"asset_id": id, "provenance": items})
 }
 
+// GET /api/assets/{id}/scan-history
+func (s *Server) assetScanHistory(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "invalid asset id")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	items, total, err := as.ListAssetScanHistory(id, limit, offset)
+	if errors.Is(err, db.ErrAssetNotFound) {
+		writeErr(w, http.StatusNotFound, "asset not found")
+		return
+	}
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"asset_id": id, "observations": items, "count": len(items), "total": total,
+	})
+}
+
 // =====================================================================
 // GET /api/assets/counts
 // =====================================================================
