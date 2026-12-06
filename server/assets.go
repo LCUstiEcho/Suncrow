@@ -429,6 +429,30 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// GET /api/assets/{id}
+func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "invalid asset id")
+		return
+	}
+	assets, err := as.GetByIDs([]int64{id})
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if len(assets) == 0 {
+		writeErr(w, http.StatusNotFound, "asset not found")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"asset": assets[0]})
+}
+
 // GET /api/assets/quality
 func (s *Server) assetQualityReport(w http.ResponseWriter, r *http.Request) {
 	as := s.assetStore()

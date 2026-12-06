@@ -49,4 +49,15 @@ VALUES($1,$2,'subdomain',$3,now(),'{"value":1}'::jsonb,'api-history-1')`,
 	if rec, _ = h.do(http.MethodGet, fmt.Sprintf("/api/assets/%d/scan-history", assetID+999999), h.token, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing asset = %d %s", rec.Code, rec.Body.String())
 	}
+	rec, out = h.do(http.MethodGet, fmt.Sprintf("/api/assets/%d", assetID), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("asset detail: %d %s", rec.Code, rec.Body.String())
+	}
+	asset, _ := out["asset"].(map[string]any)
+	if asset == nil || asset["id"].(float64) != float64(assetID) {
+		t.Fatalf("asset detail = %v", out["asset"])
+	}
+	if rec, _ = h.do(http.MethodGet, fmt.Sprintf("/api/assets/%d", assetID+999999), h.token, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing asset detail = %d %s", rec.Code, rec.Body.String())
+	}
 }

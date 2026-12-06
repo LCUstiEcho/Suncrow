@@ -46,7 +46,8 @@ Suncrow 单一控制面
 - `server/scan_schedule*.go` 提供独立于 Agent trigger 的扫描计划调度器，支持 cron、时区、错过策略、重叠策略和时间槽审计；
 - `cmd/suncrow-scan-node` 与 `Dockerfile.scan-engine` 已落地本机/远程节点执行、租约领取、心跳、自清理和固定版本引擎镜像；
 - `GET /api/scan/jobs`、`GET /api/scan/jobs/{id}` 及其阶段/工作项/观测/候选/artifact/差异接口已接入鉴权，列表带真实进度；差异接口按两个作业各自最新的标准化观测比较资产新增、变更和消失；
-- `GET /api/assets/{id}/scan-history` 按资产 provenance 的 `scan_job:X/run:Y` 关联观测，资产详情可回到对应扫描作业和运行；
+- `GET /api/assets/{id}` 提供受鉴权的资产详情，`GET /api/assets/{id}/scan-history` 按资产 provenance 的 `scan_job:X/run:Y` 关联观测，资产详情可回到对应扫描作业和运行；
+- 资产 DSL 已支持 `first_seen`、`last_seen` 日期比较和 `scan_job_id` 来源过滤，扫描历史查询可复用于资产筛选；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
 - `create_scan_job`、`get_scan_status`、`list_scan_results` 三个 AI 工具已落地；
 - `/scan/jobs`、`/scan/jobs/detail`、`/scan/schedules`、`/scan/nodes`、`/scan/workflows` 及独立 Scan 菜单已落地；

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -67,12 +68,18 @@ var knownNumericFields = map[string]string{
 	"status":      "status_code",
 }
 
+var knownDateFields = map[string]string{
+	"first_seen": "first_seen",
+	"last_seen":  "last_seen",
+}
+
 func isKnownField(f string) bool {
 	f = strings.ToLower(f)
 	_, s := knownStringFields[f]
 	_, a := knownArrayFields[f]
 	_, n := knownNumericFields[f]
-	return s || a || n || f == "company_id" || f == "task_id"
+	_, d := knownDateFields[f]
+	return s || a || n || d || f == "company_id" || f == "task_id" || f == "scan_job_id"
 }
 
 // ── tokeniser ────────────────────────────────────────────────────────────────
@@ -371,6 +378,44 @@ func (b *whereBuilder) buildLeaf(e Expr) (string, error) {
 		}
 	}
 
+	// scan_job_id: match an asset linked to one scan job through provenance.
+	if f == "scan_job_id" {
+		n, err := strconv.ParseInt(e.Value, 10, 64)
+		if err != nil || n <= 0 {
+			return "", fmt.Errorf("scan_job_id requires a positive integer value: %s", e.Value)
+		}
+		pattern := fmt.Sprintf("scan_job:%d/run:%%", n)
+		clause := "EXISTS (SELECT 1 FROM asset_provenance p WHERE p.asset_id=assets.id " +
+			"AND p.source_kind='scan' AND p.source_ref LIKE " + b.next(pattern) + ")"
+		switch e.Op {
+		case "=", "==":
+			return clause, nil
+		case "!=":
+			return "NOT (" + clause + ")", nil
+		default:
+			return "", fmt.Errorf("field %s does not support operator %s", f, e.Op)
+		}
+	}
+
+	// date fields
+	if col, ok := knownDateFields[f]; ok {
+		parsed, err := parseDSLTime(e.Value)
+		if err != nil {
+			return "", fmt.Errorf("field %s requires a date (YYYY-MM-DD) or RFC3339 timestamp: %s", f, e.Value)
+		}
+		op := e.Op
+		switch op {
+		case "=", "==":
+			op = "="
+		case "!=":
+			op = "IS DISTINCT FROM"
+		case ">", ">=", "<", "<=":
+		default:
+			return "", fmt.Errorf("field %s does not support operator %s", f, e.Op)
+		}
+		return fmt.Sprintf("%s %s %s::timestamptz", col, op, b.next(parsed)), nil
+	}
+
 	// numeric fields
 	if col, ok := knownNumericFields[f]; ok {
 		n, err := strconv.Atoi(e.Value)
@@ -437,6 +482,15 @@ func (b *whereBuilder) buildLeaf(e Expr) (string, error) {
 	}
 
 	return "", fmt.Errorf("unknown field: %s", f)
+}
+
+func parseDSLTime(value string) (string, error) {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02"} {
+		if t, err := time.Parse(layout, value); err == nil {
+			return t.UTC().Format(time.RFC3339), nil
+		}
+	}
+	return "", fmt.Errorf("invalid timestamp")
 }
 
 func buildDSLWhere(node *astNode) (string, []any, error) {

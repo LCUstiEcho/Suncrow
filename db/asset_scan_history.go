@@ -118,8 +118,12 @@ func assetObservationKeys(asset *Asset) []string {
 	add(strings.ToLower(asset.Domain))
 	add(asset.IP)
 	if asset.URL != "" {
+		add(asset.URL)
 		if normalized, err := NormalizeAssetURL(asset.URL); err == nil {
 			add(normalized)
+			if !strings.HasSuffix(normalized, "/") {
+				add(normalized + "/")
+			}
 		} else {
 			add(asset.URL)
 		}

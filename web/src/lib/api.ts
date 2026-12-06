@@ -596,6 +596,7 @@ export const api = {
     get<{ count: number; total: number; assets: Asset[] }>(
       `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
+  asset: (id: number) => get<{ asset: Asset }>(`/assets/${id}`).then((r) => r.asset),
   searchAssets: (dsl: string, type = "", limit = 50, offset = 0, companyId: number | null = null) =>
     get<{ count: number; total: number; assets: Asset[] }>(
       `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}`,
