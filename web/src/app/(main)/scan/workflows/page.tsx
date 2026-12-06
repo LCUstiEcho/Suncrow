@@ -282,7 +282,7 @@ export default function ScanWorkflowsPage() {
 
         <TabsContent value="workflows" className="mt-4">
           {loading ? (
-            <div className="grid gap-3 xl:grid-cols-2">
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {[0, 1, 2, 3].map((i) => (
                 <Skeleton key={i} className="h-64 rounded-xl" />
               ))}
@@ -308,7 +308,7 @@ export default function ScanWorkflowsPage() {
               </CardContent>
             </Card>
           ) : (
-            <div className="grid gap-3 xl:grid-cols-2">
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {groups.map((group) => (
                 <WorkflowGroup
                   key={group.name}
