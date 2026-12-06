@@ -256,6 +256,7 @@ func (s *Server) poolMember(p *db.LLMProfile, rank int) *llmpool.Member {
 		// compaction math, which would let an 8K profile accept a 16K request
 		// and then 400 without failover.
 		WindowTokens: cfg.ContextWindowTokens(), Prov: prov,
+		QuotaBlocked: func() bool { return s.llmQuota != nil && s.llmQuota.Blocked(p.ID) },
 	}
 }
 
@@ -294,6 +295,7 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
 		ID: head.ID, Name: head.Name, Model: head.Model, Format: head.Format,
 		Priority: head.Priority, Active: head.IsDefault, Rank: llmpool.RankActive,
 		WindowTokens: headCfg.ContextWindowTokens(), Prov: headProv,
+		QuotaBlocked: func() bool { return s.llmQuota != nil && s.llmQuota.Blocked(head.ID) },
 	}}
 	for _, p := range profs {
 		if p.ID == headID {
@@ -354,12 +356,16 @@ type LLMPoolMemberStatus struct {
 	Active    bool   `json:"active"`   // is the globally-activated profile
 	Excluded  bool   `json:"excluded"` // pool_exclude — not a failover target
 	// Health: state is "ok" | "degraded" (failing but not tripped) | "tripped".
-	State        string `json:"state"`
-	Fails        int    `json:"fails"`
-	Trips        int    `json:"trips"`
-	CooldownSecs int    `json:"cooldown_secs"` // remaining cooling-off seconds; 0 = none
-	LastError    string `json:"last_error,omitempty"`
-	LastAt       string `json:"last_at,omitempty"`
+	State          string `json:"state"`
+	Fails          int    `json:"fails"`
+	Trips          int    `json:"trips"`
+	CooldownSecs   int    `json:"cooldown_secs"` // remaining cooling-off seconds; 0 = none
+	QuotaBlocked   bool   `json:"quota_blocked"`
+	QuotaReason    string `json:"quota_reason,omitempty"`
+	QuotaResetAt   string `json:"quota_reset_at,omitempty"`
+	QuotaResetSecs int    `json:"quota_reset_secs,omitempty"`
+	LastError      string `json:"last_error,omitempty"`
+	LastAt         string `json:"last_at,omitempty"`
 }
 
 // llmPoolStatus reports the whole picture for the LLM page: whether failover is
@@ -383,6 +389,7 @@ func (s *Server) llmPoolStatus() map[string]any {
 	}
 	health := s.llmHealth.Snapshot()
 	now := time.Now()
+	quotaBlocks := s.llmQuota.Snapshot(now)
 	// Chain order: active first, then priority DESC / id ASC — the same ordering
 	// PoolProfiles applies, recomputed here so excluded ones can be shown in place.
 	chain := make([]LLMPoolMemberStatus, 0, len(all))
@@ -399,6 +406,14 @@ func (s *Server) llmPoolStatus() map[string]any {
 			m.CooldownSecs = int(st.OpenUntil.Sub(now).Seconds()) + 1
 		} else if st.Fails > 0 {
 			m.State = "degraded"
+		}
+		if block, ok := quotaBlocks[p.ID]; ok {
+			m.QuotaBlocked = true
+			m.QuotaReason = block.Reason
+			if !block.ResetAt.IsZero() {
+				m.QuotaResetAt = block.ResetAt.Format(time.RFC3339)
+				m.QuotaResetSecs = int(block.ResetAt.Sub(now).Seconds()) + 1
+			}
 		}
 		if !st.LastAt.IsZero() {
 			m.LastAt = st.LastAt.Format(time.RFC3339)

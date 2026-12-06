@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Autumn-27/norma/agentcore"
@@ -829,6 +831,117 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 		return lat, "", emptyReplyError(probe)
 	}
 	return lat, reply, nil
+}
+
+// AgentTestResult is the outcome of a real agent-loop capability probe. A model
+// that can chat but cannot emit a tool call, consume its result, and continue is
+// not usable by Suncrow's planner/worker stack.
+type AgentTestResult struct {
+	Latency   time.Duration
+	Reply     string
+	ToolCalls int
+}
+
+// agentProbeTool is the only tool exposed by TestAgentConnection. It never
+// touches the filesystem or network; its sole job is to prove the model can use
+// a tool and continue after the tool result.
+type agentProbeTool struct {
+	calls atomic.Int32
+}
+
+func (t *agentProbeTool) Name() string { return "probe_connection" }
+
+func (t *agentProbeTool) Description() string {
+	return "Record that the model reached the Suncrow agent tool loop. Call this exactly once with value \"ok\"."
+}
+
+func (t *agentProbeTool) Prompt() string { return "" }
+
+func (t *agentProbeTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"value": map[string]any{
+				"type":        "string",
+				"description": "The literal value \"ok\".",
+				"enum":        []string{"ok"},
+			},
+		},
+		"required":             []string{"value"},
+		"additionalProperties": false,
+	}
+}
+
+func (t *agentProbeTool) IsReadOnly(json.RawMessage) bool { return true }
+
+func (t *agentProbeTool) IsConcurrencySafe(json.RawMessage) bool { return true }
+
+func (t *agentProbeTool) CheckPermissions(
+	context.Context,
+	json.RawMessage,
+	acperm.Context,
+) acperm.Decision {
+	return acperm.Allowed()
+}
+
+func (t *agentProbeTool) Call(
+	context.Context,
+	json.RawMessage,
+	*actool.ToolContext,
+) (actool.Result, error) {
+	t.calls.Add(1)
+	return actool.Text("probe-ok"), nil
+}
+
+// TestAgentConnection verifies the full round trip Suncrow agents rely on:
+// model -> tool_use -> host tool result -> model continuation. A plain chat
+// completion is not enough because some gateways silently drop tools or never
+// resume after a tool result.
+func TestAgentConnection(ctx context.Context, c Config) (AgentTestResult, error) {
+	prov, err := c.NewProvider()
+	if err != nil {
+		return AgentTestResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	ctx, capt := llmrec.NewCapture(ctx)
+	defer logTestConnection(c, capt)
+	ctx = transcript.WithSessionID(ctx, "agenttest-"+transcript.NewSessionID())
+
+	probe := &agentProbeTool{}
+	start := time.Now()
+	reply, err := agentcore.Run(ctx, agentcore.Options{
+		Provider: prov,
+		SystemPrompt: []string{
+			"You are an agent tool-loop test. Call probe_connection exactly once with value \"ok\". " +
+				"Do not answer before the tool result. After the tool returns, reply exactly PROBE_OK.",
+		},
+		Tools:          []actool.CoreTool{probe},
+		PermissionMode: acperm.ModeBypass,
+		MaxTurns:       3,
+		MaxTokens:      8192,
+		NonStreaming:   !c.Stream,
+		// Otherwise the SDK may add background-task tools and let the model spend
+		// the probe on one of those instead of the intended tool.
+		DisableBackgroundTasks: true,
+	}, `Call probe_connection now with {"value":"ok"}, then reply PROBE_OK.`)
+	lat := time.Since(start)
+	calls := int(probe.calls.Load())
+	if err != nil {
+		return AgentTestResult{Latency: lat, ToolCalls: calls}, withCapturedHTTPError(err, capt)
+	}
+	if calls == 0 {
+		return AgentTestResult{Latency: lat}, fmt.Errorf(
+			"the model replied without calling the probe tool; this profile cannot run Suncrow agents",
+		)
+	}
+	reply = strings.TrimSpace(reply)
+	if reply == "" {
+		return AgentTestResult{Latency: lat, ToolCalls: calls}, fmt.Errorf(
+			"the model called the probe tool but returned no final reply; tool-result continuation is broken",
+		)
+	}
+	return AgentTestResult{Latency: lat, Reply: reply, ToolCalls: calls}, nil
 }
 
 // withCapturedHTTPError keeps the provider's error and appends the gateway's

@@ -33,6 +33,10 @@ type Member struct {
 	// WindowTokens is the profile's context window in tokens. A member whose
 	// window can't hold the request is skipped rather than made to fail on it.
 	WindowTokens int
+	// QuotaBlocked is a live routing gate fed by the provider's last persisted
+	// quota observation. It is deliberately a callback: quota refreshes happen
+	// after the chain is built, and every new call must see the latest result.
+	QuotaBlocked func() bool
 	Prov         llm.Provider
 }
 
@@ -160,17 +164,21 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 	return llm.Message{}, "", llm.Usage{}, fmt.Errorf("%w: %v", ErrExhausted, lastErr)
 }
 
-// order picks the members to try, in order: skip those in a cooling-off window
-// and those whose context window can't hold this request, then rotate within each
-// equal-priority group so same-priority profiles share the load. Never returns an
-// empty slice — if everything is filtered out, the head of the chain is tried
-// anyway, since stalling the engine is worse than one more failed request.
+// order picks the members to try, in order: skip those in a cooling-off window,
+// those with a fresh explicit quota exhaustion, and those whose context window
+// can't hold this request; then rotate within each equal-priority group so
+// same-priority profiles share the load. Never returns an empty slice — if
+// everything is filtered out, the head of the chain is tried anyway, since
+// stalling the engine is worse than one more failed request.
 func (p *Pool) order(req llm.CompletionRequest) []*Member {
 	est := estimateTokens(req)
 	var open []*Member
 	for _, m := range p.members {
 		if p.health.IsOpen(m.ID) {
 			continue
+		}
+		if m.QuotaBlocked != nil && m.QuotaBlocked() {
+			continue // explicit, fresh quota exhaustion: don't spend a doomed request
 		}
 		if m.WindowTokens > 0 && est > m.WindowTokens {
 			continue // would 400 on length — not a useful failover target

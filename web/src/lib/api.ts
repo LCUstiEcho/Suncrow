@@ -1178,23 +1178,28 @@ export const api = {
     user_agent = "", // non-empty = the test overrides the User-Agent header with this value
     custom_headers = "",
     max_tokens_field?: string, // ""=max_tokens | "max_completion_tokens"; omitted = the stored profile's choice
+    mode: "chat" | "agent" = "chat", // agent = prove tool call -> tool result -> model continuation
   ) =>
     // reply = the model's actual reply (truncated); the backend marks a profile that replies with nothing as failed
-    post<{ ok: boolean; error?: string; latency_ms?: number; model?: string; reply?: string }>("/llm/test", {
-      provider,
-      model,
-      base_url,
-      proxy,
-      api_key,
-      thinking_type,
-      reasoning_effort,
-      profile_id,
-      streaming,
-      session_header_key,
-      user_agent,
-      custom_headers,
-      max_tokens_field,
-    }),
+    post<{ ok: boolean; error?: string; latency_ms?: number; model?: string; reply?: string; tool_calls?: number }>(
+      "/llm/test",
+      {
+        provider,
+        model,
+        base_url,
+        proxy,
+        api_key,
+        thinking_type,
+        reasoning_effort,
+        profile_id,
+        streaming,
+        session_header_key,
+        user_agent,
+        custom_headers,
+        max_tokens_field,
+        mode,
+      },
+    ),
   llmProfiles: () => get<{ profiles: LLMProfile[] }>("/llm/profiles").then((r) => arr(r.profiles)),
   saveLLMProfile: (p: {
     id?: number; // omit/0 = create; set = update that profile

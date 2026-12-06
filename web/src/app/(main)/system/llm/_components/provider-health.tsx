@@ -2,11 +2,18 @@
 
 import type * as React from "react";
 
-import { CircleAlertIcon, CircleCheckIcon, ExternalLinkIcon, Loader2Icon, RefreshCwIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  CircleCheckIcon,
+  ExternalLinkIcon,
+  Loader2Icon,
+  RefreshCwIcon,
+  WrenchIcon,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { intlLocale, t } from "@/i18n";
-import type { LLMProviderCheck, LLMQuotaWindow } from "@/lib/types";
+import type { LLMCheckMode, LLMProviderCheck, LLMQuotaWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 function relativeTime(value: string | undefined, now: number): string {
@@ -41,7 +48,7 @@ function windowLabel(name: string): string {
 function progressTone(used: number): string {
   if (used >= 90) return "bg-destructive";
   if (used >= 70) return "bg-orange-500";
-  return "bg-amber-500";
+  return "bg-primary";
 }
 
 function progressLevel(used: number): "normal" | "high" | "critical" {
@@ -79,78 +86,160 @@ function QuotaWindow({ window: item, now }: { window: LLMQuotaWindow; now: numbe
 
 export function ProviderHealth({
   check,
-  busy,
-  refreshing,
+  pendingMode,
   now,
   onRefresh,
+  onTestAgent,
 }: {
   check?: LLMProviderCheck;
-  busy: boolean;
-  refreshing: boolean;
+  pendingMode?: LLMCheckMode;
   now: number;
   onRefresh: () => void;
+  onTestAgent: () => void;
 }) {
   const connection = check?.connection ?? { status: "unchecked" as const };
+  const agent = check?.agent ?? { status: "unchecked" as const };
   const quota = check?.quota ?? { status: "unchecked" as const };
+  const busy = pendingMode !== undefined;
   const connected = connection.status === "ok";
   const connectionFailed = connection.status === "error";
+  const agentOK = agent.status === "ok";
+  const agentFailed = agent.status === "error";
   const checkedAt = relativeTime(connection.checked_at, now);
+  const agentCheckedAt = relativeTime(agent.checked_at, now);
   const quotaCheckedAt = relativeTime(quota.checked_at, now);
-  let statusIcon: React.ReactNode;
-  let statusLabel: string;
+  let chatIcon: React.ReactNode;
+  let chatLabel: string;
   if (connected) {
-    statusIcon = <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />;
-    statusLabel = t("Connected");
+    chatIcon = <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />;
+    chatLabel = t("Chat OK");
   } else if (connectionFailed) {
-    statusIcon = <CircleAlertIcon className="size-3.5 shrink-0 text-destructive" />;
-    statusLabel = t("Connection failed");
+    chatIcon = <CircleAlertIcon className="size-3.5 shrink-0 text-destructive" />;
+    chatLabel = t("Chat failed");
   } else {
-    statusIcon = <span className="size-2 shrink-0 rounded-full bg-muted-foreground/45" />;
-    statusLabel = t("Not checked");
+    chatIcon = <span className="size-2 shrink-0 rounded-full bg-muted-foreground/45" />;
+    chatLabel = t("Chat not tested");
+  }
+  let agentIcon: React.ReactNode;
+  let agentLabel: string;
+  if (agentOK) {
+    agentIcon = <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />;
+    agentLabel = t("Tools OK");
+  } else if (agentFailed) {
+    agentIcon = <CircleAlertIcon className="size-3.5 shrink-0 text-destructive" />;
+    agentLabel = t("Tools failed");
+  } else {
+    agentIcon = <span className="size-2 shrink-0 rounded-full bg-muted-foreground/45" />;
+    agentLabel = t("Tools not tested");
+  }
+  let agentMeta: React.ReactNode = null;
+  if (agentOK && agent.tool_calls) {
+    agentMeta = (
+      <span className="truncate text-[11px] text-muted-foreground">
+        {t("{count} tool call", { count: agent.tool_calls })}
+      </span>
+    );
+  } else if (agentCheckedAt) {
+    agentMeta = (
+      <span className="truncate text-[11px] text-muted-foreground">
+        {t("Checked {time}", { time: agentCheckedAt })}
+      </span>
+    );
   }
 
   return (
     <div className="rounded-lg border bg-muted/20 px-3 py-2.5">
-      <div className="flex items-center gap-2">
-        {statusIcon}
-        <span
-          className={cn(
-            "min-w-0 truncate font-medium text-xs",
-            connected && "text-emerald-700 dark:text-emerald-400",
-            connectionFailed && "text-destructive",
+      <div className="grid gap-1.5">
+        <div className="flex items-center gap-2">
+          {chatIcon}
+          <span
+            className={cn(
+              "min-w-0 truncate font-medium text-xs",
+              connected && "text-emerald-700 dark:text-emerald-400",
+              connectionFailed && "text-destructive",
+            )}
+          >
+            {chatLabel}
+            {connected && connection.latency_ms !== undefined ? ` · ${connection.latency_ms}ms` : ""}
+          </span>
+          {checkedAt && (
+            <span className="truncate text-[11px] text-muted-foreground">
+              {t("Checked {time}", { time: checkedAt })}
+            </span>
           )}
-        >
-          {statusLabel}
-          {connected && connection.latency_ms !== undefined ? ` · ${connection.latency_ms}ms` : ""}
-        </span>
-        {checkedAt && (
-          <span className="truncate text-[11px] text-muted-foreground">{t("Checked {time}", { time: checkedAt })}</span>
-        )}
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          className="ml-auto size-7 shrink-0"
-          disabled={busy}
-          aria-label={t("Refresh connection and quota")}
-          title={t("Refresh connection and quota")}
-          onClick={(event) => {
-            event.stopPropagation();
-            onRefresh();
-          }}
-        >
-          {refreshing ? <Loader2Icon className="size-3.5 animate-spin" /> : <RefreshCwIcon className="size-3.5" />}
-        </Button>
-      </div>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="ml-auto size-7 shrink-0"
+            disabled={busy}
+            aria-label={t("Refresh chat and quota")}
+            title={t("Refresh chat and quota")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRefresh();
+            }}
+          >
+            {pendingMode && pendingMode !== "agent" ? (
+              <Loader2Icon className="size-3.5 animate-spin" />
+            ) : (
+              <RefreshCwIcon className="size-3.5" />
+            )}
+          </Button>
+        </div>
 
-      {connection.error && (
-        <p
-          className="mt-1 line-clamp-2 break-words pl-5 font-mono text-[11px] text-destructive/90"
-          title={connection.error}
-        >
-          {connection.error}
-        </p>
-      )}
+        {connection.error && (
+          <p
+            className="line-clamp-2 break-words pl-5 font-mono text-[11px] text-destructive/90"
+            title={connection.error}
+          >
+            {connection.error}
+          </p>
+        )}
+
+        <div className="flex items-center gap-2 border-t pt-1.5">
+          {agentIcon}
+          <span
+            className={cn(
+              "min-w-0 truncate font-medium text-xs",
+              agentOK && "text-emerald-700 dark:text-emerald-400",
+              agentFailed && "text-destructive",
+            )}
+          >
+            {agentLabel}
+            {agentOK && agent.latency_ms !== undefined ? ` · ${agent.latency_ms}ms` : ""}
+          </span>
+          {agentMeta}
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="ml-auto size-7 shrink-0"
+            disabled={busy}
+            aria-label={t("Test agent tools")}
+            title={t("Test tool call, tool result and model continuation")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onTestAgent();
+            }}
+          >
+            {pendingMode === "agent" ? (
+              <Loader2Icon className="size-3.5 animate-spin" />
+            ) : (
+              <WrenchIcon className="size-3.5" />
+            )}
+          </Button>
+        </div>
+
+        {agent.error && (
+          <p
+            className="line-clamp-2 break-words pl-5 font-mono text-[11px] text-destructive/90"
+            title={agent.error}
+          >
+            {agent.error}
+          </p>
+        )}
+      </div>
 
       <div className="mt-2 grid gap-2 border-t pt-2">
         <div className="flex items-center gap-2">

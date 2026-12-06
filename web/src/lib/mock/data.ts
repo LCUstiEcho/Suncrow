@@ -3209,6 +3209,12 @@ export const llmChecks: LLMProviderCheck[] = [
       checked_at: T("2026-12-06T03:45:00Z"),
       latency_ms: 184,
     },
+    agent: {
+      status: "ok",
+      checked_at: T("2026-12-06T03:45:00Z"),
+      latency_ms: 326,
+      tool_calls: 1,
+    },
     quota: {
       status: "unsupported",
       checked_at: T("2026-12-06T03:45:00Z"),
@@ -3221,6 +3227,12 @@ export const llmChecks: LLMProviderCheck[] = [
       status: "ok",
       checked_at: T("2026-12-06T03:44:30Z"),
       latency_ms: 96,
+    },
+    agent: {
+      status: "ok",
+      checked_at: T("2026-12-06T03:44:30Z"),
+      latency_ms: 212,
+      tool_calls: 1,
     },
     quota: {
       status: "ok",
@@ -3571,6 +3583,7 @@ export const llmPool: LLMPoolStatus = {
       fails: 0,
       trips: 0,
       cooldown_secs: 0,
+      quota_blocked: false,
     },
     {
       profile_id: "2",
@@ -3584,6 +3597,7 @@ export const llmPool: LLMPoolStatus = {
       fails: 0,
       trips: 1,
       cooldown_secs: 42,
+      quota_blocked: false,
       last_error: "openai: status 402: insufficient balance",
       last_at: T("2026-11-14T00:10:00Z"),
     },

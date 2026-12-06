@@ -111,6 +111,37 @@ func TestFailoverOnNoCredit(t *testing.T) {
 	}
 }
 
+func TestQuotaBlockedMemberIsSkipped(t *testing.T) {
+	a, b := okProv("a", "a"), okProv("b", "b")
+	blocked := true
+	ma := member(1, "a", 10, a)
+	ma.QuotaBlocked = func() bool { return blocked }
+	p := New([]*Member{ma, member(2, "b", 5, b)}, NewRegistry(nil, nil))
+
+	got, err := drain(p.Stream(context.Background(), llm.CompletionRequest{}))
+	if err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	if got != "b" {
+		t.Fatalf("text = %q, want fallback b", got)
+	}
+	if a.calls != 0 {
+		t.Fatalf("quota-blocked member was called %d times", a.calls)
+	}
+	if b.calls != 1 {
+		t.Fatalf("fallback calls = %d, want 1", b.calls)
+	}
+
+	blocked = false
+	got, err = drain(p.Stream(context.Background(), llm.CompletionRequest{}))
+	if err != nil {
+		t.Fatalf("stream after reset: %v", err)
+	}
+	if got != "a" {
+		t.Fatalf("text after reset = %q, want a", got)
+	}
+}
+
 // A 402 is deterministic: one failure must open the breaker, so the NEXT request
 // skips that profile entirely instead of paying for another round-trip.
 func TestHardFailureTripsBreakerImmediately(t *testing.T) {

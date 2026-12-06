@@ -157,13 +157,26 @@ function cooldownText(secs: number) {
 // the exception is Ollama, a keyless local server that IS callable without a key. The other states come from the pool's breaker
 // records (with polling off no new records appear, so "healthy" = no known failure).
 type Health = { label: string; cls: string; hint?: string };
-type TestResult = { ok: boolean; text: string; detail?: string };
-function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
+type TestResult = { ok: boolean; text: string; detail?: string; mode: "chat" | "agent" };
+function healthOf(p: LLMProfile, m: LLMPoolMember | undefined, now: number): Health {
   if (!p.api_key_hint && p.format !== "ollama") {
     return {
       label: t("No Key configured"),
       cls: "border-muted-foreground/40 text-muted-foreground",
       hint: t("No API Key set; cannot be called"),
+    };
+  }
+  if (m?.quota_blocked) {
+    const resetSecs = m.quota_reset_at
+      ? Math.ceil((Date.parse(m.quota_reset_at) - now) / 1000)
+      : (m.quota_reset_secs ?? 0);
+    return {
+      label:
+        resetSecs > 0 ? t("Quota exhausted · {cooldown}", { cooldown: cooldownText(resetSecs) }) : t("Quota exhausted"),
+      cls: "border-orange-500/50 text-orange-600 dark:text-orange-400",
+      hint: m.quota_reason
+        ? t("Waiting for quota reset: {reason}", { reason: m.quota_reason })
+        : t("Waiting for quota reset"),
     };
   }
   if (m?.state === "tripped") {
@@ -214,7 +227,7 @@ function PoolDialog({
 
   // The cooldown countdown is the remaining seconds computed by the backend — fetched on a timer only while the dialog is open and some profile is unhealthy, to keep it ticking.
   React.useEffect(() => {
-    if (!open || !pool?.enabled || !pool.chain.some((m) => m.state !== "ok")) return;
+    if (!open || !pool?.enabled || !pool.chain.some((m) => m.state !== "ok" || m.quota_blocked)) return;
     const stopPolling = setVisibleInterval(() => void onReload(), 10_000);
     return stopPolling;
   }, [open, pool, onReload]);
@@ -333,6 +346,7 @@ function PoolDialog({
                         "grid gap-1 rounded-lg border p-2.5 text-sm",
                         excluded && "opacity-55",
                         m.state === "tripped" && "border-destructive/40",
+                        m.quota_blocked && "border-orange-500/40",
                       )}
                     >
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -347,6 +361,13 @@ function PoolDialog({
                         )}
                         {excluded && <Badge variant="outline">{t("Excluded from pool")}</Badge>}
                         <div className="ml-auto flex items-center gap-2">
+                          {m.quota_blocked && (
+                            <span className="text-orange-600 text-xs dark:text-orange-400">
+                              {m.quota_reset_secs && m.quota_reset_secs > 0
+                                ? t("Quota reset {time}", { time: cooldownText(m.quota_reset_secs) })
+                                : t("Quota exhausted")}
+                            </span>
+                          )}
                           {m.state === "tripped" && m.cooldown_secs > 0 && (
                             <span className="text-muted-foreground text-xs">
                               {t("Cooldown {time}", { time: cooldownText(m.cooldown_secs) })}
@@ -380,6 +401,11 @@ function PoolDialog({
                           {m.last_error}
                         </p>
                       )}
+                      {m.quota_blocked && m.quota_reason && (
+                        <p className="truncate pl-7 text-muted-foreground text-xs">
+                          {t("Skipped until quota resets: {reason}", { reason: m.quota_reason })}
+                        </p>
+                      )}
                     </div>
                   );
                 })}
@@ -392,7 +418,7 @@ function PoolDialog({
 
               <div className="rounded-lg border border-dashed p-3 text-muted-foreground text-xs leading-relaxed">
                 {t(
-                  "The active profile is always first; the rest follow priority from high to low (set per profile). After a failure a profile enters a cooldown (60s → 5min → 30min), is skipped while cooling down, and switches back automatically once recovered. Profiles whose context window cannot fit the current request are skipped. Agents and tasks with a pinned model do not join the pool by default.",
+                  "The active profile is always first; the rest follow priority from high to low (set per profile). After a failure a profile enters a cooldown (60s → 5min → 30min). A fresh quota check that is explicitly exhausted also skips the profile until its reported reset time. Context-window mismatches are skipped too. Agents and tasks with a pinned model do not join the pool by default.",
                 )}
               </div>
             </>
@@ -689,27 +715,34 @@ function ProfileDialog({
         customHeaders,
         // Test with the output-cap key the profile would actually send (OpenAI reasoning models reject max_tokens).
         format === "openai" ? toStore(maxTokensField) : "",
+        "agent",
       );
-      // Show the reply too: only when the model demonstrably spoke is this the same as working inside a session.
+      // Show the reply too: only when the model demonstrably called the probe
+      // tool and then spoke is this the same as working inside a session.
       if (r.ok)
         toast.success(
-          t("Connected · {latency}ms · {model}", { latency: r.latency_ms ?? "?", model: r.model ?? model }),
+          t("Agent ready · {latency}ms · {model}", { latency: r.latency_ms ?? "?", model: r.model ?? model }),
           {
             description: r.reply ? t("Reply: {reply}", { reply: r.reply }) : undefined,
           },
         );
-      else toast.error(t("Connection failed: {error}", { error: r.error ?? t("unknown") }));
+      else toast.error(t("Agent test failed: {error}", { error: r.error ?? t("unknown") }));
       setTestResult({
         ok: r.ok,
         text: r.ok
-          ? t("Connected · {latency}ms · {model}", { latency: r.latency_ms ?? "?", model: r.model ?? model })
-          : t("Connection failed: {error}", { error: r.error ?? t("unknown") }),
+          ? t("Agent tools OK · {latency}ms · {model}", { latency: r.latency_ms ?? "?", model: r.model ?? model })
+          : t("Agent test failed: {error}", { error: r.error ?? t("unknown") }),
         detail: r.ok && r.reply ? t("Reply: {reply}", { reply: r.reply }) : undefined,
+        mode: "agent",
       });
       return r.ok;
     } catch (e) {
-      toast.error(t("Test error: {error}", { error: (e as Error).message }));
-      setTestResult({ ok: false, text: t("Test error: {error}", { error: (e as Error).message }) });
+      toast.error(t("Agent test error: {error}", { error: (e as Error).message }));
+      setTestResult({
+        ok: false,
+        text: t("Agent test error: {error}", { error: (e as Error).message }),
+        mode: "agent",
+      });
       return false;
     } finally {
       dispatch({ type: "request/finished", key: "test" });
@@ -800,7 +833,7 @@ function ProfileDialog({
     // as an empty base URL.
     basePlaceholder = OPENAI_COMPATIBLE_BASE_PLACEHOLDER;
   }
-  let quickActionLabel = t("Test & add");
+  let quickActionLabel = t("Test agent & add");
   if (testing) quickActionLabel = t("Testing…");
   else if (saving) quickActionLabel = t("Saving…");
 
@@ -1430,7 +1463,7 @@ function ProfileDialog({
             <>
               <Button variant="outline" onClick={() => void testConnection()} disabled={testing}>
                 {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
-                {testing ? t("Testing…") : t("Test connection")}
+                {testing ? t("Testing…") : t("Test agent")}
               </Button>
               <Button onClick={save} disabled={saving} className="flex-1">
                 {saving && <Loader2Icon className="animate-spin" />}
@@ -1455,9 +1488,11 @@ export default function LLMPage() {
   const { profiles, pool, checks } = state.data;
   const { poolOpen } = state;
   const [now, setNow] = React.useState(() => Date.now());
-  const [checking, setChecking] = React.useState<{ mode: LLMCheckMode; profileId?: string } | null>(null);
+  const [checkingIds, setCheckingIds] = React.useState<Record<string, LLMCheckMode>>({});
+  const [batch, setBatch] = React.useState<{ mode: LLMCheckMode; done: number; total: number } | null>(null);
   const [createMode, setCreateMode] = React.useState<"pick" | "custom">("pick");
-  const checkingRef = React.useRef(false);
+  const pendingRef = React.useRef(new Set<string>());
+  const batchBusyRef = React.useRef(false);
   // The dialog's open flag and its content are stored separately. editing = null means create.
   const { open: editOpen, profile: editing } = state.editor;
   const openEditor = React.useCallback((p: LLMProfile | null, mode: "pick" | "custom" = "pick") => {
@@ -1511,16 +1546,60 @@ export default function LLMPage() {
     return m;
   }, [checks]);
 
-  const runChecks = React.useCallback(
-    async (ids: string[] | undefined, mode: LLMCheckMode, notify: boolean) => {
-      if (checkingRef.current || (ids === undefined && profiles.length === 0)) return;
-      checkingRef.current = true;
-      setChecking({ mode, ...(ids?.length === 1 ? { profileId: ids[0] } : {}) });
+  const runCheck = React.useCallback(
+    async (id: string, mode: LLMCheckMode, notifyError: boolean, refreshPool = true): Promise<LLMProviderCheck | null> => {
+      if (pendingRef.current.has(id)) return null;
+      pendingRef.current.add(id);
+      setCheckingIds((current) => ({ ...current, [id]: mode }));
       try {
-        const result = await api.runLLMChecks(ids, mode);
-        dispatch({ type: "checksMerged", checks: result });
+        const result = await api.runLLMChecks([id], mode);
+        if (result.length > 0) {
+          dispatch({ type: "checksMerged", checks: result });
+        }
+        if (refreshPool && (mode === "both" || mode === "quota")) {
+          await loadPool();
+        }
+        return result[0] ?? null;
+      } catch (e) {
+        if (notifyError) {
+          toast.error(t("Provider check failed: {error}", { error: (e as Error).message }));
+        }
+        return null;
+      } finally {
+        pendingRef.current.delete(id);
+        setCheckingIds((current) => {
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
+      }
+    },
+    [loadPool],
+  );
+
+  const runBatch = React.useCallback(
+    async (ids: string[] | undefined, mode: LLMCheckMode, notify: boolean) => {
+      if (batchBusyRef.current) return;
+      const targets = (ids ?? profiles.map((profile) => profile.id)).filter(Boolean);
+      if (targets.length === 0) return;
+      batchBusyRef.current = true;
+      setBatch({ mode, done: 0, total: targets.length });
+      const results: LLMProviderCheck[] = [];
+      let cursor = 0;
+      const worker = async () => {
+        for (let index = cursor++; index < targets.length; index = cursor++) {
+          const result = await runCheck(targets[index], mode, false, false);
+          if (result) results.push(result);
+          setBatch((current) =>
+            current ? { ...current, done: Math.min(current.total, current.done + 1) } : current,
+          );
+        }
+      };
+      try {
+        await Promise.all(Array.from({ length: Math.min(3, targets.length) }, worker));
+        if (mode === "both" || mode === "quota") await loadPool();
         if (notify) {
-          const summary = summarizeChecks(result);
+          const summary = summarizeChecks(results);
           let title = t("Provider checks complete");
           if (mode === "connection") title = t("Connection check complete");
           else if (mode === "quota") title = t("Quota refresh complete");
@@ -1534,20 +1613,26 @@ export default function LLMPage() {
       } catch (e) {
         if (notify) toast.error(t("Provider check failed: {error}", { error: (e as Error).message }));
       } finally {
-        checkingRef.current = false;
-        setChecking(null);
+        batchBusyRef.current = false;
+        setBatch(null);
       }
     },
-    [profiles.length],
+    [loadPool, profiles, runCheck],
   );
 
-  // Visible-tab refresh keeps balances and 5-hour / weekly / monthly windows
-  // current without spending requests from a hidden page. A slow batch must
-  // finish before the next tick starts.
+  // Visible-tab refresh keeps balances and rolling quota windows current without
+  // spending completion tokens from a hidden page. Connection and tool tests are
+  // manual (or run once after saving), never on this timer.
   React.useEffect(() => {
     if (profiles.length === 0) return;
-    return setVisibleInterval(() => runChecks(undefined, "both", false), 5 * 60_000);
-  }, [profiles.length, runChecks]);
+    return setVisibleInterval(() => void runBatch(undefined, "quota", false), 5 * 60_000);
+  }, [profiles.length, runBatch]);
+
+  // Breaker cooldowns and quota reset countdowns are cheap local state; refresh
+  // them without sending any provider request.
+  React.useEffect(() => {
+    return setVisibleInterval(() => void loadPool(), 30_000);
+  }, [loadPool]);
 
   async function activate(id: string, name: string) {
     try {
@@ -1591,28 +1676,38 @@ export default function LLMPage() {
             <Button
               size="sm"
               variant="outline"
-              disabled={profiles.length === 0 || checking !== null}
-              onClick={() => void runChecks(undefined, "connection", true)}
+              disabled={profiles.length === 0 || batch !== null}
+              onClick={() => void runBatch(undefined, "connection", true)}
             >
-              {checking?.mode === "connection" && !checking.profileId ? (
+              {batch?.mode === "connection" ? (
                 <Loader2Icon className="animate-spin" />
               ) : (
                 <CircleCheckIcon />
               )}
               {t("Check all connections")}
+              {batch?.mode === "connection" && (
+                <span className="font-mono text-[11px]">
+                  {batch.done}/{batch.total}
+                </span>
+              )}
             </Button>
             <Button
               size="sm"
               variant="outline"
-              disabled={profiles.length === 0 || checking !== null}
-              onClick={() => void runChecks(undefined, "quota", true)}
+              disabled={profiles.length === 0 || batch !== null}
+              onClick={() => void runBatch(undefined, "quota", true)}
             >
-              {checking?.mode === "quota" && !checking.profileId ? (
+              {batch?.mode === "quota" ? (
                 <Loader2Icon className="animate-spin" />
               ) : (
                 <RefreshCwIcon />
               )}
               {t("Refresh all quotas")}
+              {batch?.mode === "quota" && (
+                <span className="font-mono text-[11px]">
+                  {batch.done}/{batch.total}
+                </span>
+              )}
             </Button>
             <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
               <ZapIcon /> {t("Pool settings")}
@@ -1630,7 +1725,7 @@ export default function LLMPage() {
             </Button>
           </div>
           <span className="text-[11px] text-muted-foreground">
-            {t("Auto-check every 5 minutes while this page is visible")}
+            {t("Quotas auto-refresh every 5 minutes while this page is visible; chat and tool tests are manual")}
           </span>
         </div>
       </div>
@@ -1644,7 +1739,7 @@ export default function LLMPage() {
         <TabsContent value="profiles" className="mt-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {profiles.map((p) => {
-              const h = healthOf(p, health.get(p.id));
+              const h = healthOf(p, health.get(p.id), now);
               return (
                 // biome-ignore lint/a11y/useSemanticElements: the card contains its own action buttons; a native <button> would nest buttons (invalid HTML)
                 <Card
@@ -1708,10 +1803,10 @@ export default function LLMPage() {
 
                     <ProviderHealth
                       check={checkByProfile.get(p.id)}
-                      busy={checking !== null}
-                      refreshing={checking?.profileId === p.id}
+                      pendingMode={checkingIds[p.id]}
                       now={now}
-                      onRefresh={() => void runChecks([p.id], "both", false)}
+                      onRefresh={() => void runCheck(p.id, "both", true)}
+                      onTestAgent={() => void runCheck(p.id, "agent", true)}
                     />
 
                     <div className="mt-1 flex gap-2">
@@ -1762,7 +1857,10 @@ export default function LLMPage() {
         startCustom={createMode === "custom"}
         onOpenChange={setEditOpen}
         onSaved={(id) => {
-          void load().then(() => runChecks([id], "both", false));
+          void load().then(async () => {
+            await runCheck(id, "agent", true, false);
+            await runCheck(id, "quota", true, true);
+          });
         }}
       />
       <PoolDialog open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />

@@ -2367,18 +2367,38 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   }
   if (path === "/llm" && m === "GET") return D.llmConfig;
   if (path === "/llm" && m === "POST") return { ok: true };
-  if (path === "/llm/test")
-    return { ok: true, latency_ms: 128, model: String(b.model ?? "claude-opus-4-8"), reply: "OK" };
+  if (path === "/llm/test") {
+    const agent = b.mode === "agent";
+    return {
+      ok: true,
+      latency_ms: agent ? 286 : 128,
+      model: String(b.model ?? "claude-opus-4-8"),
+      reply: agent ? "PROBE_OK" : "OK",
+      tool_calls: agent ? 1 : undefined,
+    };
+  }
   if (path === "/llm/profiles" && m === "GET") return { profiles: D.llmProfiles };
   if (path === "/llm/profiles" && m === "POST") return { id: Number(b.id) || 3 };
   if (path === "/llm/profiles/active") return { ok: true };
   if (path === "/llm/checks" && m === "GET") return { checks: D.llmChecks };
   if (path === "/llm/checks" && m === "POST") {
     const ids = Array.isArray(b.ids) ? b.ids.map(Number) : [];
+    const mode = String(b.mode ?? "both");
+    const selected = ids.length ? D.llmChecks.filter((check) => ids.includes(Number(check.profile_id))) : D.llmChecks;
     return {
-      checks: ids.length
-        ? D.llmChecks.filter((check) => ids.includes(Number(check.profile_id)))
-        : D.llmChecks,
+      checks: selected.map((check) =>
+        mode === "agent"
+          ? {
+              ...check,
+              agent: {
+                status: "ok",
+                checked_at: new Date().toISOString(),
+                latency_ms: 286,
+                tool_calls: 1,
+              },
+            }
+          : check,
+      ),
     };
   }
   if (path === "/llm/pool" && m === "GET") return D.llmPool;

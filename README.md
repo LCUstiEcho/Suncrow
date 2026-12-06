@@ -65,8 +65,12 @@ circling one solar core.
 ## Current capabilities
 
 - AI planning and worker execution with Anthropic or OpenAI-compatible model providers.
-- Provider presets with one-screen key setup, live connection tests and persisted balance / usage
-  cards, including rolling 5-hour, weekly and monthly windows where the vendor exposes them.
+- Provider presets with one-screen key setup, live Chat and Agent-tool probes, and persisted
+  balance / usage cards, including rolling 5-hour, weekly and monthly windows where the vendor
+  exposes them. Quotas refresh every five minutes while the page is visible; chat and tool tests
+  are manual.
+- Quota-aware failover skips profiles with a fresh, explicitly exhausted quota until their
+  reported reset time.
 - Interactive tasks, agent sessions, findings, evidence and operator review workflows.
 - Target scope enforcement, approval gates, run budgets and task isolation controls.
 - Docker-backed execution through `suncrow-runner`, per-task workers and an egress proxy.
@@ -208,10 +212,12 @@ HTTP. Leave it unset when the server does not use a transparent fake-IP proxy.
 ### LLM providers
 
 Configure model profiles in **System → LLM**. Select a provider, paste its key and use
-**Test & add**; fixed hosted presets keep the rest of the form out of the way unless you open
-advanced settings. Configured cards show the last connection test, remaining balance and any
-5-hour, weekly or monthly usage windows the provider exposes. The page checks all profiles every
-five minutes while visible and also provides one-click connection and quota refreshes.
+**Test agent & add**; the probe proves a tool call, its result and model continuation, then records
+both Chat and Tools status. Fixed hosted presets keep the rest of the form out of the way unless
+you open advanced settings. Configured cards show the last Chat and Agent-tool tests, remaining
+balance and any 5-hour, weekly or monthly usage windows the provider exposes. Quotas refresh every
+five minutes while the page is visible; chat and tool tests remain manual. Pool routing skips a
+profile with a fresh, explicitly exhausted quota until its reported reset time.
 
 See [`docs/llm-providers.md`](docs/llm-providers.md) for the provider matrix, API contract,
 OpenCode Go setup and troubleshooting.

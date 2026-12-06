@@ -35,6 +35,14 @@ type llmConnectionCheck struct {
 	Error     string     `json:"error,omitempty"`
 }
 
+type llmAgentCheck struct {
+	Status    string     `json:"status"`
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	LatencyMS int64      `json:"latency_ms,omitempty"`
+	ToolCalls int        `json:"tool_calls,omitempty"`
+	Error     string     `json:"error,omitempty"`
+}
+
 type llmBalanceCheck struct {
 	Amount   float64 `json:"amount"`
 	Currency string  `json:"currency,omitempty"`
@@ -56,20 +64,21 @@ type llmQuotaWindow struct {
 }
 
 type llmQuotaCheck struct {
-	Status    string            `json:"status"`
-	CheckedAt *time.Time        `json:"checked_at,omitempty"`
-	Plan      string            `json:"plan,omitempty"`
-	Balance   *llmBalanceCheck  `json:"balance,omitempty"`
-	Windows   []llmQuotaWindow  `json:"windows,omitempty"`
-	Note      string            `json:"note,omitempty"`
-	SeeAt     string            `json:"see_at,omitempty"`
-	Error     string            `json:"error,omitempty"`
+	Status    string           `json:"status"`
+	CheckedAt *time.Time       `json:"checked_at,omitempty"`
+	Plan      string           `json:"plan,omitempty"`
+	Balance   *llmBalanceCheck `json:"balance,omitempty"`
+	Windows   []llmQuotaWindow `json:"windows,omitempty"`
+	Note      string           `json:"note,omitempty"`
+	SeeAt     string           `json:"see_at,omitempty"`
+	Error     string           `json:"error,omitempty"`
 }
 
 type llmProviderCheck struct {
 	ProfileID  int64              `json:"-"`
 	ID         string             `json:"profile_id"`
 	Connection llmConnectionCheck `json:"connection"`
+	Agent      llmAgentCheck      `json:"agent"`
 	Quota      llmQuotaCheck      `json:"quota"`
 }
 
@@ -78,6 +87,9 @@ func emptyLLMProviderCheck(profileID int64) llmProviderCheck {
 		ProfileID: profileID,
 		ID:        i64s(profileID),
 		Connection: llmConnectionCheck{
+			Status: llmCheckUnchecked,
+		},
+		Agent: llmAgentCheck{
 			Status: llmCheckUnchecked,
 		},
 		Quota: llmQuotaCheck{
@@ -127,8 +139,8 @@ func (s *Server) pgRunLLMChecks(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = "both"
 	}
-	if mode != "both" && mode != "connection" && mode != "quota" {
-		writeErr(w, 400, `mode must be "both", "connection" or "quota"`)
+	if mode != "both" && mode != "connection" && mode != "agent" && mode != "quota" {
+		writeErr(w, 400, `mode must be "both", "connection", "agent" or "quota"`)
 		return
 	}
 	if len(body.IDs) > 100 {
@@ -180,8 +192,23 @@ func (s *Server) pgRunLLMChecks(w http.ResponseWriter, r *http.Request) {
 				if mode == "both" || mode == "connection" {
 					check.Connection = s.checkLLMConnection(r.Context(), p)
 				}
+				if mode == "agent" {
+					check.Agent = s.checkLLMAgent(r.Context(), p)
+					// A successful probe completed a real chat turn, emitted a
+					// tool call, consumed its result and continued. Recording
+					// that as Chat OK avoids a second completion just to prove
+					// the same route works.
+					if check.Agent.Status == llmCheckOK {
+						check.Connection = llmConnectionCheck{
+							Status:    llmCheckOK,
+							CheckedAt: check.Agent.CheckedAt,
+							LatencyMS: check.Agent.LatencyMS,
+						}
+					}
+				}
 				if mode == "both" || mode == "quota" {
 					check.Quota = s.checkLLMQuota(r.Context(), p)
+					s.llmQuota.Observe(p.ID, check.Quota)
 				}
 				check.ProfileID = p.ID
 				check.ID = i64s(p.ID)
@@ -251,6 +278,9 @@ func normalizeLLMCheck(check *llmProviderCheck) {
 	if check.Connection.Status == "" {
 		check.Connection.Status = llmCheckUnchecked
 	}
+	if check.Agent.Status == "" {
+		check.Agent.Status = llmCheckUnchecked
+	}
 	if check.Quota.Status == "" {
 		check.Quota.Status = llmCheckUnchecked
 	}
@@ -272,6 +302,46 @@ func (s *Server) checkLLMConnection(ctx context.Context, p *db.LLMProfile) llmCo
 	fail := func(msg string) llmConnectionCheck {
 		return llmConnectionCheck{Status: llmCheckError, CheckedAt: &now, Error: msg}
 	}
+	cfg, err := s.llmCheckConfig(ctx, p)
+	if err != nil {
+		return fail(err.Error())
+	}
+	latency, _, err := agent.TestConnection(ctx, cfg)
+	if err != nil {
+		return fail(checkErrorText(err))
+	}
+	return llmConnectionCheck{
+		Status:    llmCheckOK,
+		CheckedAt: &now,
+		LatencyMS: latency.Milliseconds(),
+	}
+}
+
+func (s *Server) checkLLMAgent(ctx context.Context, p *db.LLMProfile) llmAgentCheck {
+	now := time.Now().UTC()
+	fail := func(msg string) llmAgentCheck {
+		return llmAgentCheck{Status: llmCheckError, CheckedAt: &now, Error: msg}
+	}
+	cfg, err := s.llmCheckConfig(ctx, p)
+	if err != nil {
+		return fail(err.Error())
+	}
+	result, err := agent.TestAgentConnection(ctx, cfg)
+	if err != nil {
+		check := fail(checkErrorText(err))
+		check.LatencyMS = result.Latency.Milliseconds()
+		check.ToolCalls = result.ToolCalls
+		return check
+	}
+	return llmAgentCheck{
+		Status:    llmCheckOK,
+		CheckedAt: &now,
+		LatencyMS: result.Latency.Milliseconds(),
+		ToolCalls: result.ToolCalls,
+	}
+}
+
+func (s *Server) llmCheckConfig(ctx context.Context, p *db.LLMProfile) (agent.Config, error) {
 	cfg := agent.ConfigFrom(p.Format, p.Model, p.BaseURL, p.APIKey, p.Proxy)
 	cfg.RatePerSecond, cfg.RatePerMinute = p.RatePerSecond, p.RatePerMinute
 	cfg.ThinkingType, cfg.ReasoningEffort = p.ThinkingType, p.ReasoningEffort
@@ -285,28 +355,19 @@ func (s *Server) checkLLMConnection(ctx context.Context, p *db.LLMProfile) llmCo
 	}
 	ua, err := agent.ValidateUserAgent(cfg.UserAgent)
 	if err != nil {
-		return fail(err.Error())
+		return cfg, err
 	}
 	cfg.UserAgent = ua
 	if cfg.NeedsAPIKey() && strings.TrimSpace(cfg.APIKey) == "" {
-		return fail("No API key configured")
+		return cfg, errors.New("No API key configured")
 	}
 	if _, err := agent.ParseBedrockGatewayHeaders(cfg.CustomHeaders); err != nil {
-		return fail(err.Error())
+		return cfg, err
 	}
 	if err := s.checkModelRoute(ctx, cfg); err != nil {
-		return fail(err.Error())
+		return cfg, err
 	}
-	cfg = s.guardModelConfig(cfg)
-	latency, _, err := agent.TestConnection(ctx, cfg)
-	if err != nil {
-		return fail(checkErrorText(err))
-	}
-	return llmConnectionCheck{
-		Status:    llmCheckOK,
-		CheckedAt: &now,
-		LatencyMS: latency.Milliseconds(),
-	}
+	return s.guardModelConfig(cfg), nil
 }
 
 type llmQuotaData struct {
@@ -1164,7 +1225,7 @@ func readSyntheticPlan(body []byte) (llmQuotaData, error) {
 		if l := r.RollingFiveHourLimit; l != nil && l.Max != nil && *l.Max > 0 {
 			used := 100.0
 			if !l.Limited && l.Remaining != nil {
-			used = max(0, min(100, ((*l.Max - *l.Remaining) / *l.Max * 100)))
+				used = max(0, min(100, ((*l.Max-*l.Remaining) / *l.Max * 100)))
 			}
 			w := llmQuotaWindow{Name: "5 hours", Used: used, Span: (5 * time.Hour).String()}
 			if used > 0 {
@@ -1186,7 +1247,7 @@ func readSyntheticPlan(body []byte) (llmQuotaData, error) {
 			requests = max(0, *r.Subscription.Requests)
 		}
 		w := llmQuotaWindow{
-			Name: "5 hours", Used: min(100, requests / *r.Subscription.Limit*100),
+			Name: "5 hours", Used: min(100, requests / *r.Subscription.Limit * 100),
 			Span: (5 * time.Hour).String(), Amount: float64Ptr(requests), Limit: r.Subscription.Limit,
 			Unit: "requests", ResetsAt: parseTime(r.Subscription.RenewsAt),
 		}

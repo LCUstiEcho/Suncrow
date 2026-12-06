@@ -12,9 +12,11 @@ hosted providers can be configured without opening the full advanced form.
 
 1. Open **System → LLM** and choose **Create**.
 2. Pick a provider. Fixed hosted endpoints with a recommended model open a one-screen setup: paste
-   the API key and choose **Test & add**.
-3. The test uses the same endpoint validation, proxy and streaming settings as a real Agent call.
-   A profile is only created after the test succeeds.
+   the API key and choose **Test agent & add**.
+3. The test uses the same endpoint validation, proxy and streaming settings as a real Agent call. It
+   asks the model to call a harmless probe tool and continue after the tool result, so chat-only
+   endpoints that silently drop tools fail here instead of during a task. A profile is only created
+   after the test succeeds.
 4. Use **Advanced settings** when you need another model. This opens the full profile form.
 5. New profiles are not activated automatically. Use **Set as active** on the card when the
    profile should become the default.
@@ -41,7 +43,10 @@ three at once. This keeps routine credential changes short while preserving ever
 
 ## What a configured card shows
 
-- **Connection** — the last real test result, latency and relative check time.
+- **Chat** — the last successful chat-capable probe (plain completion or Agent tool loop), latency
+  and relative check time.
+- **Agent tools** — the last tool-loop test result: model → `tool_use` → tool result → model
+  continuation, including the number of probe calls.
 - **Balance** — remaining account credit where the provider exposes it.
 - **Usage windows** — 5-hour, weekly, monthly, model-specific, token or credit windows returned by
   the provider, with a used-percentage bar and reset countdown.
@@ -50,18 +55,36 @@ three at once. This keeps routine credential changes short while preserving ever
 - **Unsupported quota** — shown as informational, not as a connection failure. Some providers only
   expose billing data after signing in to their console.
 
-Use the refresh control inside a card to re-test that one provider's connection and quota.
+Use the refresh control inside a card to re-test that one provider's chat connection and quota. Use
+the wrench control to run only the Agent tool-loop test. A successful Agent-tool probe already
+completes a real chat turn, so it also records **Chat OK**; there is no second plain-completion
+test.
 
 ## Manual and automatic checks
 
-- **Check all connections** tests every profile without changing its quota observation.
+- **Check all connections** runs the plain chat test for every profile without changing quota or
+  Agent-tool observations. It consumes completion tokens.
 - **Refresh all quotas** reads every public balance or usage endpoint without running a model
   completion.
-- The page refreshes both dimensions every **5 minutes while the tab is visible**. Hidden tabs do
-  not keep polling; returning to the page can trigger the next refresh immediately.
+- Quotas refresh automatically every **5 minutes while the tab is visible**. Chat and Agent-tool
+  tests are never run by that timer; they run on save or when the operator asks for one.
+- Hidden tabs do not keep polling; returning to the page can trigger the next quota refresh.
 - The backend bounds batch work to four concurrent checks and 100 profiles per request.
 - Results are stored in `llm_provider_checks` and survive restarts. Editing a profile clears its
-  old observation so stale balance or health data is never presented as current.
+  old chat, Agent-tool and quota observations so stale data is never presented as current.
+
+## Quota-aware failover
+
+When the LLM pool is enabled, a fresh quota observation can remove an exhausted profile from the
+routing order before a request is sent:
+
+- A non-unlimited usage window at **100% used** blocks that profile until its reported reset time.
+- A zero account balance blocks only when the provider returned no usage windows; subscription
+  plans may legitimately have a zero cash balance while their rolling windows remain available.
+- `unchecked`, `unsupported`, failed and observations older than **30 minutes** never block. Unknown
+  state must not make a usable profile disappear from the pool.
+- The quota gate is separate from the circuit breaker. The card and pool dialog show which profiles
+  are waiting for a quota reset, while breaker cooldowns continue to show separately.
 
 ## Quota support
 
@@ -126,7 +149,8 @@ Content-Type: application/json
 ```
 
 - `ids` may be omitted or empty to check every profile.
-- `mode` is `both`, `connection` or `quota`.
+- `mode` is `both`, `connection`, `agent` or `quota`. `both` means chat connection plus quota;
+  `agent` runs only the tool-loop probe.
 - A status of `unchecked` means no observation exists yet.
 - A quota status of `unsupported` means the provider has no public billing endpoint; it does not
   mean the API key is invalid.
@@ -136,8 +160,10 @@ Content-Type: application/json
 - Credentials remain server-side and are never included in the check response.
 - Connection and quota requests reuse Suncrow's URL guard, SSRF checks, redirect policy, proxy
   support and TLS validation.
-- Checks do not send prompts or consume completion tokens. Quota requests do call the provider's
-  billing API and may be rate-limited by that vendor.
+- The Agent-tool check sends two small completion requests: one to obtain the probe tool call and
+  one to continue after the tool result. The plain chat check sends one completion. Both consume
+  tokens. Quota requests do not run a model; they call the provider's billing API and may be
+  rate-limited by that vendor.
 - HTTP endpoint literals and private network targets remain blocked unless the deployment
   explicitly allows that route.
 

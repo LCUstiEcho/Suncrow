@@ -1256,6 +1256,10 @@ export interface LLMPoolMember {
   fails: number;
   trips: number;
   cooldown_secs: number;
+  quota_blocked: boolean;
+  quota_reason?: string;
+  quota_reset_at?: string;
+  quota_reset_secs?: number;
   last_error?: string;
   last_at?: string;
 }
@@ -1270,14 +1274,23 @@ export interface LLMPoolStatus {
 // These observations are persisted server-side and refreshed on demand or by
 // the page's visible-tab timer. "unsupported" means the provider has no public
 // balance API; it is not a connection failure.
-export type LLMCheckMode = "both" | "connection" | "quota";
+export type LLMCheckMode = "both" | "connection" | "agent" | "quota";
 export type LLMConnectionStatus = "ok" | "error" | "unchecked";
+export type LLMAgentStatus = "ok" | "error" | "unchecked";
 export type LLMQuotaStatus = "ok" | "error" | "unsupported" | "unchecked";
 
 export interface LLMConnectionCheck {
   status: LLMConnectionStatus;
   checked_at?: string;
   latency_ms?: number;
+  error?: string;
+}
+
+export interface LLMAgentCheck {
+  status: LLMAgentStatus;
+  checked_at?: string;
+  latency_ms?: number;
+  tool_calls?: number;
   error?: string;
 }
 
@@ -1315,6 +1328,7 @@ export interface LLMQuotaCheck {
 export interface LLMProviderCheck {
   profile_id: string;
   connection: LLMConnectionCheck;
+  agent: LLMAgentCheck;
   quota: LLMQuotaCheck;
 }
 

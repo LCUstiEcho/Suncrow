@@ -166,6 +166,9 @@ type Server struct {
 	// llmHealthSync flushes that state when ctx is cancelled, before the database closes.
 	llmHealth     *llmpool.Registry
 	llmHealthSync *healthSync
+	// llmQuota is the live, quota-aware routing gate. It is fed by persisted
+	// provider checks and read by every failover chain member on each call.
+	llmQuota *llmQuotaGate
 
 	// Explicit task chains use one task-scoped dynamic provider shared by goals,
 	// planner, workers, and the main agent. Bundles are stable; their runtime reads
@@ -221,6 +224,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
+	s.llmQuota = newLLMQuotaGate(m.pg)
 	for _, o := range opts {
 		o(s)
 	}
@@ -1674,9 +1678,20 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 		// Which request key carries the output cap (openai format only): "" = max_tokens,
 		// "max_completion_tokens" = the newer key. Omitted (nil) = the stored profile's choice.
 		MaxTokensField *string `json:"max_tokens_field"`
+		// "chat" (default) checks a plain completion. "agent" additionally proves
+		// that the model can emit a tool call, consume its result, and continue.
+		Mode string `json:"mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	testMode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if testMode == "" {
+		testMode = "chat"
+	}
+	if testMode != "chat" && testMode != "agent" {
+		writeErr(w, 400, `mode must be "chat" or "agent"`)
 		return
 	}
 	// A stored profile must be tested AS STORED: the list-view test button
@@ -1845,6 +1860,20 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 	// Retry params do [not] go into the connection test: the test has a 30s hard timeout, and stacking the configured retry counts/long intervals on top
 	// would only turn a perfectly usable endpoint into a "timeout failure". The test asks "does this endpoint work at all"; retry pacing
 	// is a runtime concern.
+	if testMode == "agent" {
+		result, err := agent.TestAgentConnection(r.Context(), cfg)
+		if err != nil {
+			writeJSON(w, 200, map[string]any{
+				"ok": false, "error": err.Error(), "tool_calls": result.ToolCalls,
+			})
+			return
+		}
+		writeJSON(w, 200, map[string]any{
+			"ok": true, "latency_ms": result.Latency.Milliseconds(), "model": cfg.Model,
+			"reply": truncateReply(result.Reply), "tool_calls": result.ToolCalls,
+		})
+		return
+	}
 	lat, reply, err := agent.TestConnection(r.Context(), cfg)
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
