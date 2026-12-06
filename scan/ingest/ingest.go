@@ -38,6 +38,27 @@ var (
 	tokenRe = regexp.MustCompile(`^[A-Za-z0-9_.>-]{1,128}$`)
 )
 
+// Formats lists the scanner output formats accepted by Parse.
+var Formats = []string{
+	"nmap-xml",
+	"nuclei-jsonl",
+	"httpx-jsonl",
+	"ffuf-json",
+	"subfinder-plain",
+	"naabu-jsonl",
+	"katana-jsonl",
+}
+
+// ValidFormat reports whether Parse can read format.
+func ValidFormat(format string) bool {
+	for _, candidate := range Formats {
+		if format == candidate {
+			return true
+		}
+	}
+	return false
+}
+
 // PortService mirrors the insert_assets open_ports entry without importing db.
 type PortService struct {
 	Port    int    `json:"port"`
