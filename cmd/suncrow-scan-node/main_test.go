@@ -48,3 +48,12 @@ func TestDockerArgsApplyProxyOnlyForProxyEgress(t *testing.T) {
 		t.Fatalf("proxy egress missing proxy env: %v", proxy)
 	}
 }
+
+func TestArtifactContentTypeForScreenshot(t *testing.T) {
+	if got := artifactContentType("screenshot", "/work/output/screenshot/example.com/a.png"); got != "image/png" {
+		t.Fatalf("screenshot content type = %q, want image/png", got)
+	}
+	if got := artifactContentType("raw", "/work/output/output.jsonl"); got != "application/octet-stream" {
+		t.Fatalf("raw content type = %q", got)
+	}
+}

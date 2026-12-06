@@ -730,6 +730,7 @@ func (c *nodeClient) uploadArtifact(ctx context.Context, claim scan.WorkClaim, p
 	_ = mw.WriteField("lease_epoch", strconv.FormatInt(claim.WorkItem.LeaseEpoch, 10))
 	_ = mw.WriteField("node_instance_id", c.cfg.instanceID)
 	_ = mw.WriteField("kind", kind)
+	_ = mw.WriteField("content_type", artifactContentType(kind, path))
 	part, err := mw.CreateFormFile("file", filepath.Base(path))
 	if err != nil {
 		return 0, err
@@ -763,6 +764,13 @@ func (c *nodeClient) uploadArtifact(ctx context.Context, claim scan.WorkClaim, p
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = json.Unmarshal(body, &out)
 	return out.Artifact.ID, nil
+}
+
+func artifactContentType(kind, path string) string {
+	if kind == "screenshot" || strings.EqualFold(filepath.Ext(path), ".png") {
+		return "image/png"
+	}
+	return "application/octet-stream"
 }
 
 func (c *nodeClient) postJSON(ctx context.Context, path string, body any, auth bool) (int, []byte, error) {

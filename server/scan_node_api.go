@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -220,6 +221,7 @@ func (s *Server) scanNodeWorkArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
+	contentType := normalizeScanArtifactContentType(r.FormValue("content_type"), header.Filename)
 	dir := filepath.Join(s.dataDir, "scan", strconv.FormatInt(lease.JobID, 10), strconv.FormatInt(lease.RunID, 10))
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -253,12 +255,27 @@ func (s *Server) scanNodeWorkArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	artifact, err := store.InsertScanArtifact(id, node.ID, epoch, instance, kind, header.Filename,
-		header.Header.Get("Content-Type"), size, sum, final)
+		contentType, size, sum, final)
 	if err != nil {
 		writeScanNodeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"artifact": artifact})
+}
+
+func normalizeScanArtifactContentType(raw, filename string) string {
+	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(raw))
+	if err == nil && mediaType != "" && mediaType != "application/octet-stream" {
+		return mediaType
+	}
+	if ext := strings.ToLower(filepath.Ext(filename)); ext != "" {
+		if inferred := mime.TypeByExtension(ext); inferred != "" {
+			if mediaType, _, err := mime.ParseMediaType(inferred); err == nil {
+				return mediaType
+			}
+		}
+	}
+	return "application/octet-stream"
 }
 
 func sanitizeUploadName(name string) string {
