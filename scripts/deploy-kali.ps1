@@ -34,7 +34,21 @@ if ($LASTEXITCODE -ne 0) {
   throw 'Kali deploy failed'
 }
 
-ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose ps --format '{{.Service}} {{.Status}}' && curl -fsS -o /dev/null -w 'overview HTTP %{http_code}\n' http://127.0.0.1:8787/overview"
+ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose ps --format '{{.Service}} {{.Status}}'"
 if ($LASTEXITCODE -ne 0) {
-  throw 'Kali health check failed'
+  throw 'Kali container status check failed'
 }
+
+$healthy = $false
+for ($attempt = 1; $attempt -le 20; $attempt++) {
+  $code = (ssh -o BatchMode=yes $HostAlias "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/overview").Trim()
+  if ($LASTEXITCODE -eq 0 -and $code -eq '200') {
+    $healthy = $true
+    break
+  }
+  Start-Sleep -Seconds 2
+}
+if (-not $healthy) {
+  throw 'Kali health check failed: /overview did not return 200'
+}
+Write-Host 'overview HTTP 200'
