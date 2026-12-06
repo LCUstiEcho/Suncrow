@@ -9,6 +9,11 @@
 @import "../styles/presets/tangerine.css";
 @import "../styles/presets/suncrow-cyan.css";
 @import "../styles/presets/suncrow-gold.css";
+@import "../styles/presets/suncrow-dawn.css";
+@import "../styles/presets/suncrow-dusk.css";
+@import "../styles/presets/suncrow-ember.css";
+@import "../styles/presets/suncrow-jade.css";
+@import "../styles/suncrow-family.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -145,35 +150,35 @@ These serve as the fallback; there is no separate default.css file. */
 }
 
 @layer utilities {
-  [data-theme-preset]:not([data-theme-preset="default"]):not([data-theme-preset="suncrow-cyan"]) .shadow-2xs {
+  [data-theme-preset]:not([data-theme-preset="default"]) .shadow-2xs {
     box-shadow: var(--shadow-2xs);
   }
 
-  [data-theme-preset]:not([data-theme-preset="default"]):not([data-theme-preset="suncrow-cyan"]) .shadow-xs {
+  [data-theme-preset]:not([data-theme-preset="default"]) .shadow-xs {
     box-shadow: var(--shadow-xs);
   }
 
-  [data-theme-preset]:not([data-theme-preset="default"]):not([data-theme-preset="suncrow-cyan"]) .shadow-sm {
+  [data-theme-preset]:not([data-theme-preset="default"]) .shadow-sm {
     box-shadow: var(--shadow-sm);
   }
 
-  [data-theme-preset]:not([data-theme-preset="default"]):not([data-theme-preset="suncrow-cyan"]) .shadow {
+  [data-theme-preset]:not([data-theme-preset="default"]) .shadow {
     box-shadow: var(--shadow);
   }
 
-  [data-theme-preset]:not([data-theme-preset="default"]):not([data-theme-preset="suncrow-cyan"]) .shadow-md {
+  [data-theme-preset]:not([data-theme-preset="default"]) .shadow-md {
     box-shadow: var(--shadow-md);
   }
 
-  [data-theme-preset]:not([data-theme-preset="default"]):not([data-theme-preset="suncrow-cyan"]) .shadow-lg {
+  [data-theme-preset]:not([data-theme-preset="default"]) .shadow-lg {
     box-shadow: var(--shadow-lg);
   }
 
-  [data-theme-preset]:not([data-theme-preset="default"]):not([data-theme-preset="suncrow-cyan"]) .shadow-xl {
+  [data-theme-preset]:not([data-theme-preset="default"]) .shadow-xl {
     box-shadow: var(--shadow-xl);
   }
 
-  [data-theme-preset]:not([data-theme-preset="default"]):not([data-theme-preset="suncrow-cyan"]) .shadow-2xl {
+  [data-theme-preset]:not([data-theme-preset="default"]) .shadow-2xl {
     box-shadow: var(--shadow-2xl);
   }
 

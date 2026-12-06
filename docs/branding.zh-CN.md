@@ -42,11 +42,19 @@ Next.js 会给输出的图标 URL 附加内容哈希，因此新构建通常会�
 | `soft-pop` | 柔和紫色强调。 |
 | `suncrow-cyan` | 冷青色强调，保留中性明暗底。 |
 | `suncrow-gold` | 与铜质标识呼应的暖铜 / 金色配色。 |
+| `suncrow-dawn` | 玫瑰与蜜桃色的晨光，搭配暖象牙底色。 |
+| `suncrow-jade` | 安静的茶绿与松柏色，带一点矿物冷感。 |
+| `suncrow-dusk` | 靛蓝与紫色暮光，叠加柔和的蓝紫微光。 |
+| `suncrow-ember` | 陶土红与余烬橙，落在温暖的石质底色上。 |
 | `tangerine` | 橙色强调，整体更轻快。 |
 
 每个预设都同时提供亮色和深色令牌。预设只改变 CSS 自定义属性（颜色、边框、阴影和图表色），
 不会改变路由、数据、权限或组件行为。所选预设保存在客户端 Cookie 中，并由主题启动脚本在
 首屏绘制前应用。
+
+Suncrow 系列共用 `web/src/styles/suncrow-family.css`。每个预设只负责颜色令牌，共享层统一
+处理侧边栏质感、选中导航、卡片表面、主按钮、标签页和额度条。这样 Cyan、Gold、Dawn、Jade、
+Dusk、Ember 会保持同一套完成度，以后新增配色也只需补令牌。
 
 ## 新增预设
 
@@ -61,7 +69,8 @@ Next.js 会给输出的图标 URL 附加内容哈希，因此新构建通常会�
    ```
 
 3. 在 `:root[data-theme-preset="display-name"]` 下定义亮色配色，在
-   `.dark:root[data-theme-preset="display-name"]` 下定义深色配色。
+   `.dark:root[data-theme-preset="display-name"]` 下定义深色配色。值以 `suncrow-` 开头的
+   预设会自动继承共享视觉层。
 4. 沿用默认主题的语义令牌名称（`--background`、`--foreground`、`--card`、`--primary`、
    `--sidebar-*`、`--chart-*`、各类阴影等），不要在组件中写死颜色。
 5. 在 `web/` 目录执行 `npm run generate:presets`，更新生成的预设列表。

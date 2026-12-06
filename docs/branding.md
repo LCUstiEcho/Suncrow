@@ -45,12 +45,21 @@ Theme presets live in `web/src/styles/presets/` and are listed in
 | `soft-pop` | Soft violet accents and rounded contrast. |
 | `suncrow-cyan` | Cool cyan accent on neutral light or dark surfaces. |
 | `suncrow-gold` | Warm copper and gold palette that matches the burnished mark. |
+| `suncrow-dawn` | Rose and peach morning light over warm ivory surfaces. |
+| `suncrow-jade` | Calm tea-green and pine tones with a cool mineral edge. |
+| `suncrow-dusk` | Indigo and violet twilight with a soft periwinkle glow. |
+| `suncrow-ember` | Burnt clay and ember orange over grounded stone surfaces. |
 | `tangerine` | Orange accent with a lighter, friendlier tone. |
 
 Every preset provides both light and dark token sets. Presets only change CSS custom
 properties (colours, borders, shadows and chart colours). They do not change routes, data,
 permissions or component behaviour. The selected preset is stored in the client cookie and
 applied before first paint by the theme boot script.
+
+The Suncrow presets share `web/src/styles/suncrow-family.css`. Each preset supplies only its
+colour tokens; the family layer adds the common sidebar finish, active navigation, card
+surfaces, primary controls, tabs and quota bars. This keeps Cyan, Gold, Dawn, Jade, Dusk and
+Ember visually related and makes future palettes a token-only change.
 
 ## Adding a preset
 
@@ -65,7 +74,8 @@ applied before first paint by the theme boot script.
    ```
 
 3. Define the light palette under `:root[data-theme-preset="display-name"]` and the dark
-   palette under `.dark:root[data-theme-preset="display-name"]`.
+   palette under `.dark:root[data-theme-preset="display-name"]`. Presets whose value starts
+   with `suncrow-` automatically inherit the shared family finish.
 4. Keep the semantic token names used by the default theme (`--background`, `--foreground`,
    `--card`, `--primary`, `--sidebar-*`, `--chart-*`, shadows and so on). Do not hard-code
    colours in components.

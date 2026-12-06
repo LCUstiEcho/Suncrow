@@ -1,0 +1,72 @@
+/*
+label: Suncrow Jade
+value: suncrow-jade
+*/
+
+:root[data-theme-preset="suncrow-jade"] {
+  --background: #f3f6f1;
+  --foreground: #15251c;
+  --card: #fcfffc;
+  --card-foreground: var(--foreground);
+  --popover: #f9fcf9;
+  --popover-foreground: var(--foreground);
+  --primary: #2e6b4e;
+  --primary-foreground: #f7fff9;
+  --secondary: #e3ede4;
+  --secondary-foreground: #203c2c;
+  --muted: #ebf1e9;
+  --muted-foreground: #53685a;
+  --accent: #d9ecdd;
+  --accent-foreground: #24523b;
+  --destructive: #b42318;
+  --border: #d2e0d3;
+  --input: #b5c9b7;
+  --ring: #2e6b4e;
+  --chart-1: #2e6b4e;
+  --chart-2: #4d8cae;
+  --chart-3: #ad883a;
+  --chart-4: #8868a8;
+  --chart-5: #bd6b4f;
+  --sidebar: #eef4ed;
+  --sidebar-foreground: #193024;
+  --sidebar-primary: #2e6b4e;
+  --sidebar-primary-foreground: #f7fff9;
+  --sidebar-accent: #dcecdf;
+  --sidebar-accent-foreground: #21513a;
+  --sidebar-border: #d1e0d3;
+  --sidebar-ring: #2e6b4e;
+}
+
+.dark:root[data-theme-preset="suncrow-jade"] {
+  --background: #09110d;
+  --foreground: #e7f1e9;
+  --card: #0e1713;
+  --card-foreground: var(--foreground);
+  --popover: #142019;
+  --popover-foreground: var(--foreground);
+  --primary: #77c99c;
+  --primary-foreground: #062417;
+  --secondary: #15231b;
+  --secondary-foreground: #d8e7dd;
+  --muted: #111d16;
+  --muted-foreground: #a6b9ac;
+  --accent: #16352a;
+  --accent-foreground: #b9f0ce;
+  --destructive: #fb7185;
+  --border: rgb(183 240 207 / 11%);
+  --input: rgb(183 240 207 / 17%);
+  --ring: #77c99c;
+  --chart-1: #77c99c;
+  --chart-2: #6fb4d6;
+  --chart-3: #e0b563;
+  --chart-4: #b49ad9;
+  --chart-5: #e08a6c;
+  --sidebar: #0c1510;
+  --sidebar-foreground: #e2eee5;
+  --sidebar-primary: #77c99c;
+  --sidebar-primary-foreground: #062417;
+  --sidebar-accent: #16352a;
+  --sidebar-accent-foreground: #bdf2d1;
+  --sidebar-border: rgb(183 240 207 / 10%);
+  --sidebar-ring: #77c99c;
+}

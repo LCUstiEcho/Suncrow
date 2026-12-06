@@ -35,6 +35,14 @@ value: neon
   --sidebar-accent-foreground: var(--accent-foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
+  --shadow-2xs: 0 1px 2px rgb(20 55 62 / 5%);
+  --shadow-xs: 0 1px 3px rgb(20 55 62 / 7%);
+  --shadow-sm: 0 1px 3px rgb(20 55 62 / 8%), 0 1px 2px -1px rgb(20 55 62 / 7%);
+  --shadow: 0 1px 3px rgb(20 55 62 / 8%), 0 2px 4px -1px rgb(20 55 62 / 7%);
+  --shadow-md: 0 2px 5px rgb(20 55 62 / 9%), 0 4px 8px -2px rgb(20 55 62 / 8%);
+  --shadow-lg: 0 4px 10px rgb(20 55 62 / 10%), 0 8px 16px -4px rgb(20 55 62 / 9%);
+  --shadow-xl: 0 8px 18px rgb(20 55 62 / 11%), 0 14px 28px -6px rgb(20 55 62 / 10%);
+  --shadow-2xl: 0 16px 40px rgb(20 55 62 / 16%);
 }
 
 .dark:root[data-theme-preset="neon"] {
@@ -69,4 +77,12 @@ value: neon
   --sidebar-accent-foreground: var(--accent-foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
+  --shadow-2xs: 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-xs: 0 1px 3px rgb(0 0 0 / 34%);
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 38%), 0 1px 2px -1px rgb(0 0 0 / 32%);
+  --shadow: 0 1px 3px rgb(0 0 0 / 38%), 0 2px 4px -1px rgb(0 0 0 / 32%);
+  --shadow-md: 0 2px 5px rgb(0 0 0 / 40%), 0 4px 8px -2px rgb(0 0 0 / 34%);
+  --shadow-lg: 0 4px 10px rgb(0 0 0 / 42%), 0 8px 16px -4px rgb(0 0 0 / 36%);
+  --shadow-xl: 0 8px 18px rgb(0 0 0 / 46%), 0 14px 28px -6px rgb(0 0 0 / 40%);
+  --shadow-2xl: 0 16px 40px rgb(0 0 0 / 54%);
 }

@@ -54,11 +54,43 @@ export const THEME_PRESET_OPTIONS = [
     },
   },
   {
+    label: "Suncrow Dawn",
+    value: "suncrow-dawn",
+    primary: {
+      light: "#a83252",
+      dark: "#f29aaf",
+    },
+  },
+  {
+    label: "Suncrow Dusk",
+    value: "suncrow-dusk",
+    primary: {
+      light: "#4d55c7",
+      dark: "#a7a5ff",
+    },
+  },
+  {
+    label: "Suncrow Ember",
+    value: "suncrow-ember",
+    primary: {
+      light: "#a33a22",
+      dark: "#f0976b",
+    },
+  },
+  {
     label: "Suncrow Gold",
     value: "suncrow-gold",
     primary: {
       light: "#9a5a08",
       dark: "#e8ad58",
+    },
+  },
+  {
+    label: "Suncrow Jade",
+    value: "suncrow-jade",
+    primary: {
+      light: "#2e6b4e",
+      dark: "#77c99c",
     },
   },
   {
