@@ -23,7 +23,8 @@ type AssetFacets struct {
 // quote are dropped because the DSL tokenizer has no escape sequence for it.
 const assetFacetSQL = `
 WITH base AS (
-    SELECT technologies, port, status_code, service_name, service_type, record_type, method, category, icp, app_icp, c_segment, primary_source_kind
+    SELECT technologies, tags, web_server, cdn_name, jarm, port, status_code, service_name, service_type,
+           record_type, method, category, icp, app_icp, c_segment, primary_source_kind
     FROM assets
     WHERE COALESCE(quality, 'ok') = 'ok'
       AND ($1 = '' OR type = $1)
@@ -31,6 +32,10 @@ WITH base AS (
 ), dims AS (
     SELECT 'technology' AS dim, v AS facet_value
     FROM base, unnest(technologies) AS t(v)
+    UNION ALL SELECT 'tag', v FROM base, unnest(tags) AS t(v)
+    UNION ALL SELECT 'web_server', web_server FROM base WHERE web_server IS NOT NULL
+    UNION ALL SELECT 'cdn_name', cdn_name FROM base WHERE cdn_name IS NOT NULL
+    UNION ALL SELECT 'jarm', jarm FROM base WHERE jarm IS NOT NULL
     UNION ALL SELECT 'c_segment', c_segment::text FROM base WHERE c_segment IS NOT NULL
     UNION ALL SELECT 'port', port::text FROM base WHERE port IS NOT NULL
     UNION ALL SELECT 'status_code', status_code::text FROM base WHERE status_code IS NOT NULL

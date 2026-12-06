@@ -53,16 +53,22 @@ type Asset struct {
 	Method string           `json:"method,omitempty"`
 	Params []map[string]any `json:"params,omitempty"`
 	// meta
-	Extra             map[string]any `json:"extra,omitempty"`
-	LastSeen          string         `json:"last_seen"`
-	SourceKind        string         `json:"source_kind"`
-	SourceRef         string         `json:"source_ref,omitempty"`
-	SourceCount       int            `json:"source_count"`
-	TaskSource        string         `json:"task_source,omitempty"`
-	TaskSourceSummary string         `json:"task_source_summary,omitempty"`
-	TaskSourceNodeID  *int64         `json:"task_source_node_id,omitempty"`
-	Quality           string         `json:"quality,omitempty"`
-	QualityReason     string         `json:"quality_reason,omitempty"`
+	Extra             map[string]any  `json:"extra,omitempty"`
+	LastSeen          string          `json:"last_seen"`
+	FirstSeen         string          `json:"first_seen,omitempty"`
+	WebServer         string          `json:"web_server,omitempty"`
+	CDNName           string          `json:"cdn_name,omitempty"`
+	JARM              string          `json:"jarm,omitempty"`
+	TLS               json.RawMessage `json:"tls,omitempty"`
+	Tags              []string        `json:"tags,omitempty"`
+	SourceKind        string          `json:"source_kind"`
+	SourceRef         string          `json:"source_ref,omitempty"`
+	SourceCount       int             `json:"source_count"`
+	TaskSource        string          `json:"task_source,omitempty"`
+	TaskSourceSummary string          `json:"task_source_summary,omitempty"`
+	TaskSourceNodeID  *int64          `json:"task_source_node_id,omitempty"`
+	Quality           string          `json:"quality,omitempty"`
+	QualityReason     string          `json:"quality_reason,omitempty"`
 }
 
 // AuthItem is one entry in the auth array.
@@ -1450,7 +1456,9 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
        COALESCE(method,''), array_to_json(params)::text, extra,
        COALESCE(quality,'ok'), COALESCE(quality_reason,''),
        COALESCE(primary_source_kind,'legacy'), COALESCE(primary_source_ref,''), COALESCE(source_count,1),
-       last_seen::text
+       last_seen::text, COALESCE(first_seen::text,''),
+       COALESCE(web_server,''), COALESCE(cdn_name,''), COALESCE(jarm,''),
+       COALESCE(tls,'{}'::jsonb), array_to_json(tags)::text
 FROM assets`
 
 // GetByIDs returns assets with the given ids (order preserved by id array order).
@@ -1573,7 +1581,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 	var out []*Asset
 	for rows.Next() {
 		a := &Asset{}
-		var taskIDsRaw, boundDomainsRaw, openPortsRaw, recordValueRaw, techsRaw, authRaw, paramsRaw, extraRaw []byte
+		var taskIDsRaw, boundDomainsRaw, openPortsRaw, recordValueRaw, techsRaw, authRaw, paramsRaw, extraRaw, tlsRaw, tagsRaw []byte
 		var port, statusCode sql.NullInt64
 		var contentLength sql.NullInt64
 		var companyID sql.NullInt64
@@ -1588,6 +1596,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 			&a.PageTitle, &techsRaw, &authRaw,
 			&a.Method, &paramsRaw, &extraRaw, &a.Quality, &a.QualityReason,
 			&a.SourceKind, &a.SourceRef, &a.SourceCount, &a.LastSeen,
+			&a.FirstSeen, &a.WebServer, &a.CDNName, &a.JARM, &tlsRaw, &tagsRaw,
 		); err != nil {
 			return nil, err
 		}
@@ -1631,6 +1640,12 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 		}
 		if len(extraRaw) > 0 {
 			_ = json.Unmarshal(extraRaw, &a.Extra)
+		}
+		if len(tlsRaw) > 0 && string(tlsRaw) != "{}" {
+			a.TLS = append(json.RawMessage(nil), tlsRaw...)
+		}
+		if len(tagsRaw) > 0 {
+			_ = json.Unmarshal(tagsRaw, &a.Tags)
 		}
 		out = append(out, a)
 	}

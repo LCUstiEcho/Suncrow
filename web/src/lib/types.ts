@@ -275,6 +275,12 @@ export interface Asset {
   params?: Record<string, unknown>[];
   extra?: Record<string, unknown>;
   last_seen: string;
+  first_seen?: string;
+  web_server?: string;
+  cdn_name?: string;
+  jarm?: string;
+  tls?: Record<string, unknown>;
+  tags?: string[];
   source_kind: AssetSourceKind;
   source_ref?: string;
   source_count: number;

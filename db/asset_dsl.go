@@ -45,6 +45,10 @@ var knownStringFields = map[string]string{
 	"record_type":  "record_type",
 	"c_segment":    "c_segment",
 	"source_kind":  "primary_source_kind",
+	"web_server":   "web_server",
+	"cdn_name":     "cdn_name",
+	"cdn":          "cdn_name",
+	"jarm":         "jarm",
 }
 
 // knownArrayFields maps DSL field name → SQL column name (array).
@@ -52,6 +56,8 @@ var knownArrayFields = map[string]string{
 	"technology":   "technologies",
 	"technologies": "technologies",
 	"tech":         "technologies",
+	"tag":          "tags",
+	"tags":         "tags",
 }
 
 // knownNumericFields maps DSL field name → SQL column name (integer).

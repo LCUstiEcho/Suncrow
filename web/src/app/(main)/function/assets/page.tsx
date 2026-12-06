@@ -1370,6 +1370,15 @@ function AssetDetailSheet({
           {asset.technologies && asset.technologies.length > 0 && (
             <DetailList title={t("Technologies")} items={asset.technologies} />
           )}
+          {asset.tags && asset.tags.length > 0 && <DetailList title={t("Tags")} items={asset.tags} />}
+          {asset.tls && Object.keys(asset.tls).length > 0 && (
+            <section>
+              <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>
+              <pre className="overflow-x-auto rounded-lg border bg-muted/20 p-3 text-xs">
+                {JSON.stringify(asset.tls, null, 2)}
+              </pre>
+            </section>
+          )}
           {asset.auth && asset.auth.length > 0 && (
             <DetailList
               title={t("Auth")}
@@ -1542,6 +1551,7 @@ function detailFields(
         { label: t("Domain"), value: asset.domain, mono: true },
         { label: t("ICP filing"), value: asset.icp },
         { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
+        { label: t("First seen"), value: asset.first_seen },
         { label: t("Last seen"), value: lastSeen },
       ];
     case "ip":
@@ -1549,6 +1559,7 @@ function detailFields(
         { label: "IP", value: asset.ip, mono: true },
         { label: t("C-segment"), value: asset.c_segment, mono: true },
         { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
+        { label: t("First seen"), value: asset.first_seen },
         { label: t("Last seen"), value: lastSeen },
       ];
     case "subdomain":
@@ -1559,6 +1570,7 @@ function detailFields(
         { label: t("Record value"), value: recordValueText(asset), mono: true, wide: true },
         { label: t("ICP filing"), value: asset.icp },
         { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
+        { label: t("First seen"), value: asset.first_seen },
         { label: t("Last seen"), value: lastSeen },
       ];
     case "app":
@@ -1568,6 +1580,7 @@ function detailFields(
         { label: t("Category"), value: asset.category },
         { label: t("ICP filing"), value: asset.app_icp },
         { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
+        { label: t("First seen"), value: asset.first_seen },
         { label: t("Last seen"), value: lastSeen },
       ];
     case "service":
@@ -1579,7 +1592,11 @@ function detailFields(
         { label: t("Page title"), value: asset.page_title, wide: true },
         { label: t("URL"), value: asset.url, mono: true, wide: true },
         { label: t("Fingerprint"), value: asset.favicon_mmh3, mono: true },
+        { label: t("Web server"), value: asset.web_server },
+        { label: t("CDN"), value: asset.cdn_name },
+        { label: t("JARM"), value: asset.jarm, mono: true },
         { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
+        { label: t("First seen"), value: asset.first_seen },
         { label: t("Last seen"), value: lastSeen },
       ];
     case "endpoint":
@@ -1589,6 +1606,7 @@ function detailFields(
         { label: t("URL"), value: asset.url, mono: true, wide: true },
         { label: "IP", value: asset.ip, mono: true },
         { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
+        { label: t("First seen"), value: asset.first_seen },
         { label: t("Last seen"), value: lastSeen },
       ];
   }
