@@ -370,11 +370,7 @@ export function ProfileGroupCard({
           <KeyRow
             key={profile.id}
             profile={profile}
-            label={keyLabel(
-              profile,
-              group.name,
-              group.profiles[0]?.is_default ? Math.max(1, index) : index + 1,
-            )}
+            label={keyLabel(profile, group.name, group.profiles[0]?.is_default ? Math.max(1, index) : index + 1)}
             member={health.get(profile.id)}
             check={checks.get(profile.id)}
             checking={checkingIds[profile.id]}
