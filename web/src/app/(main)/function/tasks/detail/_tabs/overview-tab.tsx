@@ -20,9 +20,10 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { StatCard } from "@/components/stat-card";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
@@ -78,30 +79,6 @@ const SCOPE_SOURCE_LABELS: Record<TaskScopeRow["source"], string> = {
   agent: t("Agent"),
   manual: t("Manual"),
 };
-
-function StatCard({
-  label,
-  value,
-  sub,
-  icon: Icon,
-}: {
-  label: string;
-  value: React.ReactNode;
-  sub?: string;
-  icon: React.ElementType;
-}) {
-  return (
-    <Card className="gap-1.5">
-      <CardHeader className="pb-0">
-        <CardDescription className="flex items-center gap-1.5">
-          <Icon className="size-3.5" /> {label}
-        </CardDescription>
-        <CardTitle className="text-2xl tabular-nums">{value}</CardTitle>
-      </CardHeader>
-      {sub && <CardContent className="text-xs text-muted-foreground">{sub}</CardContent>}
-    </Card>
-  );
-}
 
 export function OverviewTab({ taskId }: { taskId: string }) {
   const [state, dispatch] = React.useReducer(overviewTabReducer, initialOverviewTabState);
@@ -1060,13 +1037,25 @@ export function OverviewTab({ taskId }: { taskId: string }) {
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
-        <StatCard label={t("Open intents")} value={open.length} icon={ShieldCheckIcon} sub={t("frontier open")} />
-        <StatCard label={t("Confirmed findings")} value={taskFindings.length} icon={BugIcon} sub={t("this task")} />
+        <StatCard
+          label={t("Open intents")}
+          value={open.length}
+          hint={t("frontier open")}
+          tone="sky"
+          icon={<ShieldCheckIcon className="size-4" />}
+        />
+        <StatCard
+          label={t("Confirmed findings")}
+          value={taskFindings.length}
+          hint={t("this task")}
+          tone="red"
+          icon={<BugIcon className="size-4" />}
+        />
         <StatCard
           label={t("Total intents")}
           value={intents.length}
-          icon={AlertTriangleIcon}
-          sub={t("all intents of this task")}
+          hint={t("all intents of this task")}
+          icon={<AlertTriangleIcon className="size-4" />}
         />
       </div>
     </div>

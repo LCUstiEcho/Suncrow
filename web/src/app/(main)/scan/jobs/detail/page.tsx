@@ -8,9 +8,12 @@ import { useSearchParams } from "next/navigation";
 import {
   ArrowLeftIcon,
   ArrowLeftRightIcon,
+  BugIcon,
   CircleAlertIcon,
   DownloadIcon,
+  EyeIcon,
   FileArchiveIcon,
+  GaugeIcon,
   ListChecksIcon,
   PauseIcon,
   PlayIcon,
@@ -19,6 +22,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { StatCard } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -289,10 +293,33 @@ export default function ScanJobDetailPage() {
       )}
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Metric label={t("Progress")} value={`${pct}%`} detail={t("{done}/{total} work items", { done, total: items.length })} />
-        <Metric label={t("Observations")} value={String(obsTotal)} detail={t("normalized history")} />
-        <Metric label={t("Candidates")} value={String(candidates.length)} detail={t("unverified hints")} />
-        <Metric label={t("Artifacts")} value={String(artifacts.length)} detail={t("downloadable references")} />
+        <StatCard
+          label={t("Progress")}
+          value={`${pct}%`}
+          hint={t("{done}/{total} work items", { done, total: items.length })}
+          tone="sky"
+          icon={<GaugeIcon className="size-4" />}
+        />
+        <StatCard
+          label={t("Observations")}
+          value={String(obsTotal)}
+          hint={t("normalized history")}
+          icon={<EyeIcon className="size-4" />}
+        />
+        <StatCard
+          label={t("Candidates")}
+          value={String(candidates.length)}
+          hint={t("unverified hints")}
+          tone="amber"
+          icon={<BugIcon className="size-4" />}
+        />
+        <StatCard
+          label={t("Artifacts")}
+          value={String(artifacts.length)}
+          hint={t("downloadable references")}
+          tone="emerald"
+          icon={<FileArchiveIcon className="size-4" />}
+        />
       </div>
 
       <Card className="mb-4 py-3">
@@ -670,18 +697,6 @@ export default function ScanJobDetailPage() {
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
-  return (
-    <Card className="py-3">
-      <CardContent className="px-4">
-        <p className="text-muted-foreground text-xs">{label}</p>
-        <p className="mt-1 font-semibold text-2xl tabular-nums">{value}</p>
-        <p className="text-[10px] text-muted-foreground">{detail}</p>
-      </CardContent>
-    </Card>
   );
 }
 

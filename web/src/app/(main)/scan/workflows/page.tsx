@@ -38,6 +38,7 @@ import {
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
 
+import { StatCard } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -381,25 +382,28 @@ export default function ScanWorkflowsPage() {
         <StatCard
           label={t("Workflows")}
           value={groups.length}
-          detail={t("{count} versions", { count: profiles.length })}
+          hint={t("{count} versions", { count: profiles.length })}
           icon={<WorkflowIcon className="size-4" />}
         />
         <StatCard
           label={t("Engine packs")}
           value={packs.length}
-          detail={t("{count} enabled", { count: enabledPacks.length })}
+          hint={t("{count} enabled", { count: enabledPacks.length })}
+          tone="sky"
           icon={<BoxesIcon className="size-4" />}
         />
         <StatCard
           label={t("Pinned digests")}
           value={pinnedPacks.length}
-          detail={t("sha256-locked images")}
+          hint={t("sha256-locked images")}
+          tone="emerald"
           icon={<ShieldCheckIcon className="size-4" />}
         />
         <StatCard
           label={t("Stages")}
           value={profiles.reduce((sum, profile) => sum + definitionOf(profile).stages.length, 0)}
-          detail={t("across all versions")}
+          hint={t("across all versions")}
+          tone="amber"
           icon={<LayersIcon className="size-4" />}
         />
       </div>
@@ -529,31 +533,6 @@ export default function ScanWorkflowsPage() {
         engines={engineNames}
       />
     </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  detail,
-  icon,
-}: {
-  label: string;
-  value: number;
-  detail: string;
-  icon: React.ReactNode;
-}) {
-  return (
-    <Card className="py-3">
-      <CardContent className="flex items-center justify-between px-4">
-        <div className="min-w-0">
-          <p className="text-muted-foreground text-xs">{label}</p>
-          <p className="mt-1 font-semibold text-2xl tabular-nums">{value}</p>
-          <p className="truncate text-[10px] text-muted-foreground">{detail}</p>
-        </div>
-        <div className="rounded-lg bg-muted p-2 text-muted-foreground">{icon}</div>
-      </CardContent>
-    </Card>
   );
 }
 

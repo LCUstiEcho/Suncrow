@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { StatCard } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,7 +39,6 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { ScanJob, ScanProfile } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 import {
   SCAN_JOB_STATUS_META,
@@ -158,7 +158,7 @@ export default function ScanJobsPage() {
           label={t("Running")}
           value={counts.running}
           hint={t("Executing now")}
-          tone="blue"
+          tone="sky"
           icon={<CpuIcon className="size-4" />}
         />
         <StatCard
@@ -243,51 +243,6 @@ export default function ScanJobsPage() {
         }}
       />
     </div>
-  );
-}
-
-const STAT_TONES = {
-  primary: { icon: "bg-primary/10 text-primary ring-primary/20", glow: "bg-primary/10" },
-  blue: { icon: "bg-sky-500/10 text-sky-400 ring-sky-500/20", glow: "bg-sky-500/10" },
-  amber: { icon: "bg-amber-500/10 text-amber-400 ring-amber-500/20", glow: "bg-amber-500/10" },
-  emerald: { icon: "bg-emerald-500/10 text-emerald-400 ring-emerald-500/20", glow: "bg-emerald-500/10" },
-} as const;
-
-function StatCard({
-  label,
-  value,
-  icon,
-  hint,
-  tone = "primary",
-}: {
-  label: string;
-  value: number;
-  icon: React.ReactNode;
-  hint: string;
-  tone?: keyof typeof STAT_TONES;
-}) {
-  return (
-    <Card className="relative overflow-hidden py-4">
-      <div
-        aria-hidden
-        className={cn(
-          "pointer-events-none absolute -top-10 -right-10 size-28 rounded-full blur-2xl",
-          STAT_TONES[tone].glow,
-        )}
-      />
-      <CardContent className="relative flex items-start justify-between gap-3 px-4">
-        <div className="min-w-0">
-          <p className="truncate font-medium text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
-          <p className="mt-1.5 font-semibold text-3xl tabular-nums leading-none">{value}</p>
-          <p className="mt-2 truncate text-[10px] text-muted-foreground/80">{hint}</p>
-        </div>
-        <div
-          className={cn("grid size-9 shrink-0 place-items-center rounded-lg ring-1 ring-inset", STAT_TONES[tone].icon)}
-        >
-          {icon}
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 

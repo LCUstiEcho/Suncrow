@@ -3,7 +3,10 @@
 import * as React from "react";
 
 import {
+  ActivityIcon,
   AlertTriangleIcon,
+  ArchiveIcon,
+  BookOpenIcon,
   ChevronRightIcon,
   FilePlusIcon,
   FileTextIcon,
@@ -16,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { StatCard, type StatTone } from "@/components/stat-card";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -163,18 +167,39 @@ function SkillsOverview({
     );
   }
 
-  const stats: { label: string; value: React.ReactNode; hint?: string }[] = [
-    { label: t("Total skills"), value: skills.length, hint: t("{count} have been called", { count: agg.usedCount }) },
-    { label: t("Total calls"), value: agg.totalCalls },
+  const stats: {
+    label: string;
+    value: React.ReactNode;
+    hint?: string;
+    tone: StatTone;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      label: t("Total skills"),
+      value: skills.length,
+      hint: t("{count} have been called", { count: agg.usedCount }),
+      tone: "primary",
+      icon: <BookOpenIcon className="size-4" />,
+    },
+    {
+      label: t("Total calls"),
+      value: agg.totalCalls,
+      tone: "sky",
+      icon: <ActivityIcon className="size-4" />,
+    },
     {
       label: t("Unused"),
       value: agg.neverUsed.length,
       hint: agg.neverUsed.length > 0 ? t("never loaded by any agent") : t("all used"),
+      tone: "muted",
+      icon: <ArchiveIcon className="size-4" />,
     },
     {
       label: t("Missed calls"),
       value: agg.missingCalls,
       hint: missing.length > 0 ? t("{count} missing skills", { count: missing.length }) : t("none"),
+      tone: "amber",
+      icon: <AlertTriangleIcon className="size-4" />,
     },
   ];
 
@@ -192,11 +217,7 @@ function SkillsOverview({
       {/* stat cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stats.map((s) => (
-          <div key={s.label} className="rounded-lg border p-3">
-            <p className="text-2xl font-semibold tabular-nums">{s.value}</p>
-            <p className="text-xs font-medium">{s.label}</p>
-            {s.hint && <p className="text-muted-foreground mt-0.5 text-[11px]">{s.hint}</p>}
-          </div>
+          <StatCard key={s.label} label={s.label} value={s.value} hint={s.hint} tone={s.tone} icon={s.icon} />
         ))}
       </div>
 
