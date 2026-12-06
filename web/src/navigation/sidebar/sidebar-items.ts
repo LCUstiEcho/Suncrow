@@ -81,6 +81,14 @@ export const sidebarItems: NavGroup[] = [
     ],
   },
   {
+    id: 3,
+    label: t("Assets"),
+    items: [
+      { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
+      { id: "companies", title: t("Companies"), url: "/function/companies", icon: BuildingIcon },
+    ],
+  },
+  {
     id: 6,
     label: t("Runtime"),
     items: [
@@ -99,14 +107,6 @@ export const sidebarItems: NavGroup[] = [
       { id: "scan-schedules", title: t("Schedules"), url: "/scan/schedules", icon: CalendarClock },
       { id: "scan-nodes", title: t("Scan nodes"), url: "/scan/nodes", icon: Server },
       { id: "scan-workflows", title: t("Workflows"), url: "/scan/workflows", icon: Workflow },
-    ],
-  },
-  {
-    id: 3,
-    label: t("Assets"),
-    items: [
-      { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
-      { id: "companies", title: t("Companies"), url: "/function/companies", icon: BuildingIcon },
     ],
   },
   {
