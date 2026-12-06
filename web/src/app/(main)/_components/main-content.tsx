@@ -8,13 +8,11 @@ import { X } from "lucide-react";
 
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { useCurrentUser } from "@/hooks/use-current-user";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { cn } from "@/lib/utils";
 
-import { AccountSwitcher } from "./sidebar/account-switcher";
 import { LayoutControls } from "./sidebar/layout-controls";
 import { SearchDialog } from "./sidebar/search-dialog";
 import { ThemeSwitcher } from "./sidebar/theme-switcher";
@@ -39,7 +37,6 @@ const RELEASES_URL = "https://github.com/LCUstiEcho/Suncrow/releases";
 const UPDATE_DISMISSED_KEY = "suncrow-update-dismissed";
 
 export function MainContent({ children }: { children: ReactNode }) {
-  const currentUser = useCurrentUser();
   const pathname = usePathname();
   const [version, setVersion] = useState("");
   // Only set when the backend has the opt-in update check on (SUNCROW_UPDATE_CHECK) and found a newer release.
@@ -135,7 +132,6 @@ export function MainContent({ children }: { children: ReactNode }) {
             )}
             <LayoutControls />
             <ThemeSwitcher />
-            <AccountSwitcher users={[currentUser]} />
           </div>
         </div>
       </header>
