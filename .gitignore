@@ -71,3 +71,7 @@ posture-runs/
 
 # benchmark runner output (one dir per run)
 benchmark-results/
+
+# local scan node work directories (owned by the scan node uid)
+/scan-work/
+/scan-secrets/
