@@ -3034,7 +3034,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 
 ### M1：常规扫描和单机执行（约 3 周）
 
-状态（2026-12）：核心链路已落地。本机节点记录、节点二进制、引擎镜像、`discovery -> websites -> nuclei`、作业创建/启动/取消、观测/候选/artifact 和扫描页面均可构建运行。默认 `docker-compose.yml` 已提供 `suncrow-scan-node` 服务（`scan` profile），单机部署需设置引擎镜像变量、`SUNCROW_SCAN_DOCKER_GID` 并准备 `./data/scan-node-token` 与 `./scan-work`；Web Server / CDN / JARM / TLS / 截图的完整采集与资产列表筛选仍需逐项补齐。
+状态（2026-12）：核心链路已落地。本机节点记录、节点二进制、引擎镜像、`discovery -> websites -> nuclei`、作业创建/启动/取消、观测/候选/artifact 和扫描页面均可构建运行。默认 `docker-compose.yml` 已提供 `suncrow-scan-node` 服务（`scan` profile），单机部署需设置引擎镜像变量与 `SUNCROW_SCAN_DOCKER_GID`，并让 `SUNCROW_SCAN_WORK_ROOT` 在宿主机和节点容器中是同一个绝对路径（引擎容器会按该路径 bind mount）；Web Server / CDN / JARM / TLS / 截图的完整采集与资产列表筛选仍需逐项补齐。
 
 目标：不依赖外部平台，完成一条真实扫描链路，并支持操作员立即发起常规扫描。
 

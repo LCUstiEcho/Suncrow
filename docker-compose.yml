@@ -185,13 +185,15 @@ services:
     volumes:
       - ${SUNCROW_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
       - ./data/scan-node-token:/run/suncrow/scan-node-token:ro
-      - ./scan-work:/var/lib/suncrow/scan-work
+      # The host path and the node's path must be identical: the node passes
+      # this path to the host Docker daemon when it binds the engine work dir.
+      - ${SUNCROW_SCAN_WORK_ROOT:-/var/lib/suncrow/scan-work}:${SUNCROW_SCAN_WORK_ROOT:-/var/lib/suncrow/scan-work}
     environment:
       SUNCROW_SCAN_CONTROL_PLANE: ${SUNCROW_SCAN_CONTROL_PLANE:-http://127.0.0.1:8787}
       SUNCROW_SCAN_ENGINE_IMAGE: ${SUNCROW_SCAN_ENGINE_IMAGE:-suncrow-scan-engine:local}
       SUNCROW_SCAN_ALLOW_UNPINNED: ${SUNCROW_SCAN_ALLOW_UNPINNED:-}
       SUNCROW_SCAN_NODE_TOKEN_FILE: /run/suncrow/scan-node-token
-      SUNCROW_SCAN_WORK_ROOT: /var/lib/suncrow/scan-work
+      SUNCROW_SCAN_WORK_ROOT: ${SUNCROW_SCAN_WORK_ROOT:-/var/lib/suncrow/scan-work}
       SUNCROW_SCAN_DOCKER_NETWORK: ${SUNCROW_SCAN_DOCKER_NETWORK:-bridge}
     logging: *default-logging
     restart: unless-stopped
