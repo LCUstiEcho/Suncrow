@@ -838,6 +838,9 @@ type ObservationPayload struct {
 	ResponseBodyHash string            `json:"response_body_hash,omitempty"`
 	FirstSeen        *time.Time        `json:"first_seen,omitempty"`
 	Artifacts        []ArtifactRef     `json:"artifacts,omitempty"`
+	// ScreenshotArtifactID references the screenshot uploaded for this
+	// observation's asset. Zero means no screenshot.
+	ScreenshotArtifactID int64 `json:"screenshot_artifact_id,omitempty"`
 }
 
 // CandidatePayload is a scanner hint. It must not be written as a finding.

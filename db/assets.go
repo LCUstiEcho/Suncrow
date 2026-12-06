@@ -53,22 +53,23 @@ type Asset struct {
 	Method string           `json:"method,omitempty"`
 	Params []map[string]any `json:"params,omitempty"`
 	// meta
-	Extra             map[string]any  `json:"extra,omitempty"`
-	LastSeen          string          `json:"last_seen"`
-	FirstSeen         string          `json:"first_seen,omitempty"`
-	WebServer         string          `json:"web_server,omitempty"`
-	CDNName           string          `json:"cdn_name,omitempty"`
-	JARM              string          `json:"jarm,omitempty"`
-	TLS               json.RawMessage `json:"tls,omitempty"`
-	Tags              []string        `json:"tags,omitempty"`
-	SourceKind        string          `json:"source_kind"`
-	SourceRef         string          `json:"source_ref,omitempty"`
-	SourceCount       int             `json:"source_count"`
-	TaskSource        string          `json:"task_source,omitempty"`
-	TaskSourceSummary string          `json:"task_source_summary,omitempty"`
-	TaskSourceNodeID  *int64          `json:"task_source_node_id,omitempty"`
-	Quality           string          `json:"quality,omitempty"`
-	QualityReason     string          `json:"quality_reason,omitempty"`
+	Extra                map[string]any  `json:"extra,omitempty"`
+	LastSeen             string          `json:"last_seen"`
+	FirstSeen            string          `json:"first_seen,omitempty"`
+	WebServer            string          `json:"web_server,omitempty"`
+	CDNName              string          `json:"cdn_name,omitempty"`
+	JARM                 string          `json:"jarm,omitempty"`
+	TLS                  json.RawMessage `json:"tls,omitempty"`
+	Tags                 []string        `json:"tags,omitempty"`
+	ScreenshotArtifactID *int64          `json:"screenshot_artifact_id,omitempty"`
+	SourceKind           string          `json:"source_kind"`
+	SourceRef            string          `json:"source_ref,omitempty"`
+	SourceCount          int             `json:"source_count"`
+	TaskSource           string          `json:"task_source,omitempty"`
+	TaskSourceSummary    string          `json:"task_source_summary,omitempty"`
+	TaskSourceNodeID     *int64          `json:"task_source_node_id,omitempty"`
+	Quality              string          `json:"quality,omitempty"`
+	QualityReason        string          `json:"quality_reason,omitempty"`
 }
 
 // AuthItem is one entry in the auth array.
@@ -1507,7 +1508,7 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
        COALESCE(primary_source_kind,'legacy'), COALESCE(primary_source_ref,''), COALESCE(source_count,1),
        last_seen::text, COALESCE(first_seen::text,''),
        COALESCE(web_server,''), COALESCE(cdn_name,''), COALESCE(jarm,''),
-       COALESCE(tls,'{}'::jsonb), array_to_json(tags)::text
+       COALESCE(tls,'{}'::jsonb), array_to_json(tags)::text, screenshot_artifact_id
 FROM assets`
 
 // GetByIDs returns assets with the given ids (order preserved by id array order).
@@ -1643,7 +1644,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 	for rows.Next() {
 		a := &Asset{}
 		var taskIDsRaw, boundDomainsRaw, openPortsRaw, recordValueRaw, techsRaw, authRaw, paramsRaw, extraRaw, tlsRaw, tagsRaw []byte
-		var port, statusCode sql.NullInt64
+		var port, statusCode, screenshotArtifactID sql.NullInt64
 		var contentLength sql.NullInt64
 		var companyID sql.NullInt64
 		if err := rows.Scan(
@@ -1657,7 +1658,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 			&a.PageTitle, &techsRaw, &authRaw,
 			&a.Method, &paramsRaw, &extraRaw, &a.Quality, &a.QualityReason,
 			&a.SourceKind, &a.SourceRef, &a.SourceCount, &a.LastSeen,
-			&a.FirstSeen, &a.WebServer, &a.CDNName, &a.JARM, &tlsRaw, &tagsRaw,
+			&a.FirstSeen, &a.WebServer, &a.CDNName, &a.JARM, &tlsRaw, &tagsRaw, &screenshotArtifactID,
 		); err != nil {
 			return nil, err
 		}
@@ -1676,6 +1677,10 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 		if contentLength.Valid {
 			cl := contentLength.Int64
 			a.ContentLength = &cl
+		}
+		if screenshotArtifactID.Valid {
+			id := screenshotArtifactID.Int64
+			a.ScreenshotArtifactID = &id
 		}
 		// parse arrays
 		if len(taskIDsRaw) > 0 {

@@ -281,6 +281,7 @@ export interface Asset {
   jarm?: string;
   tls?: Record<string, unknown>;
   tags?: string[];
+  screenshot_artifact_id?: number | null;
   source_kind: AssetSourceKind;
   source_ref?: string;
   source_count: number;

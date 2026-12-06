@@ -84,6 +84,9 @@ type Asset struct {
 	Tags             []string        `json:"tags,omitempty"`
 	TLS              json.RawMessage `json:"tls,omitempty"`
 	ResponseBodyHash string          `json:"response_body_hash,omitempty"`
+	// ScreenshotArtifactID is filled by the scan node after it uploads the
+	// screenshot file; parsers leave it zero.
+	ScreenshotArtifactID int64 `json:"screenshot_artifact_id,omitempty"`
 }
 
 // Fact is one fact produced by a parser. Detail is already a Go-quoted string.

@@ -11,13 +11,13 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	if err != nil || out != "output.jsonl" {
 		t.Fatalf("engineCommand: out=%q err=%v", out, err)
 	}
-	for _, flag := range []string{"-web-server", "-cdn", "-jarm", "-tls-grab", "-favicon"} {
+	for _, flag := range []string{"-web-server", "-cdn", "-jarm", "-tls-grab", "-favicon", "-ss", "-esb", "-system-chrome", "-ho=-no-sandbox"} {
 		if !slices.Contains(args, flag) {
 			t.Errorf("default httpx args missing %s: %v", flag, args)
 		}
 	}
 
-	args, _, err = engineCommand("httpx", json.RawMessage(`{"jarm":false,"favicon":false}`))
+	args, _, err = engineCommand("httpx", json.RawMessage(`{"jarm":false,"favicon":false,"screenshot":false}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,6 +26,9 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	}
 	if !slices.Contains(args, "-tls-grab") {
 		t.Fatalf("tls should stay enabled: %v", args)
+	}
+	if slices.Contains(args, "-ss") {
+		t.Fatalf("screenshot should stay disabled: %v", args)
 	}
 }
 

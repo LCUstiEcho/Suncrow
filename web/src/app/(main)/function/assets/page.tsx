@@ -1509,6 +1509,24 @@ function AssetDetailSheet({
           )}
           {detailTab === "details" && (
           <div className="space-y-6">
+          {asset.screenshot_artifact_id ? (
+            <section>
+              <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Screenshot")}</h3>
+              <a
+                href={`/api/scan/artifacts/${asset.screenshot_artifact_id}/download`}
+                target="_blank"
+                rel="noreferrer"
+                className="block overflow-hidden rounded-lg border bg-muted/20"
+              >
+                <img
+                  src={`/api/scan/artifacts/${asset.screenshot_artifact_id}/download?inline=1`}
+                  alt={t("Screenshot")}
+                  loading="lazy"
+                  className="max-h-80 w-full object-contain"
+                />
+              </a>
+            </section>
+          ) : null}
           {asset.tls && Object.keys(asset.tls).length > 0 && (
             <section>
               <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>

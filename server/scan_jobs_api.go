@@ -287,7 +287,11 @@ func (s *Server) downloadScanArtifact(w http.ResponseWriter, r *http.Request) {
 	if a.ContentType != "" {
 		w.Header().Set("Content-Type", a.ContentType)
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", a.Filename))
+	disposition := "attachment"
+	if r.URL.Query().Get("inline") == "1" && strings.HasPrefix(strings.ToLower(a.ContentType), "image/") {
+		disposition = "inline"
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disposition, a.Filename))
 	w.Header().Set("X-Content-SHA256", a.SHA256)
 	http.ServeContent(w, r, a.Filename, a.CreatedAt, f)
 }

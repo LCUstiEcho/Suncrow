@@ -3349,6 +3349,7 @@
   "All actions": "Tất cả hành động",
   "{shown} of {total} rules": "{shown} trên {total} quy tắc",
   "No rules match the current filters": "Không có quy tắc nào khớp bộ lọc hiện tại",
+  "Screenshot": "Ảnh chụp màn hình",
   "Interception": "Chặn",
   "Tool call rules": "Quy tắc gọi công cụ",
   "{count} rules": "{count} quy tắc",

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -415,9 +416,18 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 			status = scan.RunStatusFailed
 			errText = strings.TrimSpace(errText + " parse: " + parseErr.Error())
 		} else {
+			if item.Engine == "httpx" {
+				if ids := c.uploadScreenshots(ctx, claim, workDir, outputPath); len(ids) > 0 {
+					for i := range res.Assets {
+						if key, _ := ingest.URL(res.Assets[i].URL); key != "" {
+							res.Assets[i].ScreenshotArtifactID = ids[key]
+						}
+					}
+				}
+			}
 			observations = observationsFromResult(res)
 		}
-		if err := c.uploadArtifact(ctx, claim, outputPath, "raw"); err != nil {
+		if _, err := c.uploadArtifact(ctx, claim, outputPath, "raw"); err != nil {
 			log.Printf("[scan-node] artifact work %d: %v", item.ID, err)
 		}
 	} else if runErr == nil {
@@ -528,6 +538,7 @@ func engineCommand(engine string, params json.RawMessage) ([]string, string, err
 			{"jarm", []string{"-jarm"}},
 			{"tls", []string{"-tls-grab"}},
 			{"favicon", []string{"-favicon"}},
+			{"screenshot", []string{"-ss", "-esb", "-system-chrome", "-ho=-no-sandbox"}},
 		} {
 			if paramBool(p, flag.key, true) {
 				args = append(args, flag.args...)
@@ -603,6 +614,7 @@ func observationsFromResult(res *ingest.Result) []scan.ScanObservation {
 		payload := scan.ObservationPayload{
 			Asset: &asset, WebServer: a.WebServer, CDNName: a.CDNName,
 			JARM: a.JARM, Tags: a.Tags, TLS: a.TLS, ResponseBodyHash: a.ResponseBodyHash,
+			ScreenshotArtifactID: a.ScreenshotArtifactID,
 		}
 		raw, _ := json.Marshal(payload)
 		kind := a.Type
@@ -649,10 +661,65 @@ func recordHash(kind, key string, data []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (c *nodeClient) uploadArtifact(ctx context.Context, claim scan.WorkClaim, path, kind string) error {
+type httpxScreenshotLine struct {
+	URL               string `json:"url"`
+	ScreenshotPathRel string `json:"screenshot_path_rel"`
+}
+
+// uploadScreenshots uploads the PNG files httpx wrote next to its JSONL output
+// and returns a map from the normalized service URL to the artifact id.
+func (c *nodeClient) uploadScreenshots(ctx context.Context, claim scan.WorkClaim, workDir, outputPath string) map[string]int64 {
+	ids := map[string]int64{}
+	f, err := os.Open(outputPath)
+	if err != nil {
+		return ids
+	}
+	defer f.Close()
+	root := filepath.Join(workDir, "output", "screenshot")
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 4<<20)
+	for sc.Scan() {
+		var line httpxScreenshotLine
+		if json.Unmarshal(sc.Bytes(), &line) != nil || line.ScreenshotPathRel == "" {
+			continue
+		}
+		key, _ := ingest.URL(line.URL)
+		if key == "" {
+			continue
+		}
+		if _, ok := ids[key]; ok {
+			continue
+		}
+		rel := filepath.Clean(filepath.FromSlash(line.ScreenshotPathRel))
+		if rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		path := filepath.Join(root, rel)
+		if inside, err := filepath.Rel(root, path); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		id, err := c.uploadArtifact(ctx, claim, path, "screenshot")
+		if err != nil {
+			log.Printf("[scan-node] screenshot work %d %s: %v", claim.WorkItem.ID, key, err)
+			continue
+		}
+		if id > 0 {
+			ids[key] = id
+		}
+	}
+	if err := sc.Err(); err != nil {
+		log.Printf("[scan-node] screenshot scan work %d: %v", claim.WorkItem.ID, err)
+	}
+	return ids
+}
+
+func (c *nodeClient) uploadArtifact(ctx context.Context, claim scan.WorkClaim, path, kind string) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer f.Close()
 	var buf bytes.Buffer
@@ -662,30 +729,37 @@ func (c *nodeClient) uploadArtifact(ctx context.Context, claim scan.WorkClaim, p
 	_ = mw.WriteField("kind", kind)
 	part, err := mw.CreateFormFile("file", filepath.Base(path))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if _, err := io.Copy(part, f); err != nil {
-		return err
+		return 0, err
 	}
 	if err := mw.Close(); err != nil {
-		return err
+		return 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		fmt.Sprintf("%s/work/%d/artifact", c.apiBase(), claim.WorkItem.ID), &buf)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+c.nodeToken())
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return responseError(resp)
+		return 0, responseError(resp)
 	}
-	return nil
+	var out struct {
+		Artifact struct {
+			ID int64 `json:"id"`
+		} `json:"artifact"`
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = json.Unmarshal(body, &out)
+	return out.Artifact.ID, nil
 }
 
 func (c *nodeClient) postJSON(ctx context.Context, path string, body any, auth bool) (int, []byte, error) {

@@ -3349,6 +3349,7 @@
   "All actions": "Todas as ações",
   "{shown} of {total} rules": "{shown} de {total} regras",
   "No rules match the current filters": "Nenhuma regra corresponde aos filtros atuais",
+  "Screenshot": "Captura de tela",
   "Interception": "Interceptação",
   "Tool call rules": "Regras de chamadas de ferramentas",
   "{count} rules": "{count} regras",

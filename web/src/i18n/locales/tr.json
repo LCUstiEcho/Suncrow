@@ -3349,6 +3349,7 @@
   "All actions": "Tüm eylemler",
   "{shown} of {total} rules": "{total} kuraldan {shown}",
   "No rules match the current filters": "Mevcut filtrelerle eşleşen kural yok",
+  "Screenshot": "Ekran görüntüsü",
   "Interception": "Yakalama",
   "Tool call rules": "Araç çağrısı kuralları",
   "{count} rules": "{count} kural",

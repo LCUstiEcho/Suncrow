@@ -1344,6 +1344,16 @@ VALUES ('root_domain',$1,'{nginx}','{}') RETURNING id`, domain).Scan(&id); err !
 	if !slices.Equal(updated.Tags, []string{"staging", "admin"}) {
 		t.Fatalf("tags = %v", updated.Tags)
 	}
+	if err := assets.UpdateAssetEnrichment(id, AssetEnrichment{ScreenshotArtifactID: 4242}); err != nil {
+		t.Fatal(err)
+	}
+	enriched, err := assets.GetByIDs([]int64{id})
+	if err != nil || len(enriched) != 1 {
+		t.Fatalf("reload enriched asset: %v", err)
+	}
+	if enriched[0].ScreenshotArtifactID == nil || *enriched[0].ScreenshotArtifactID != 4242 {
+		t.Fatalf("screenshot artifact id = %v", enriched[0].ScreenshotArtifactID)
+	}
 	if _, err := assets.UpdateAssetTags(id+999999, []string{"x"}); !errors.Is(err, ErrAssetNotFound) {
 		t.Fatalf("missing asset err = %v", err)
 	}

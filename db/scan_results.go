@@ -251,13 +251,14 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID 
 		if id > 0 {
 			out.Asset = true
 			if err := as.UpdateAssetEnrichment(id, AssetEnrichment{
-				WebServer:        payload.WebServer,
-				CDNName:          payload.CDNName,
-				JARM:             payload.JARM,
-				Tags:             payload.Tags,
-				TLS:              payload.TLS,
-				ResponseBodyHash: payload.ResponseBodyHash,
-				FirstSeen:        payload.FirstSeen,
+				WebServer:            payload.WebServer,
+				CDNName:              payload.CDNName,
+				JARM:                 payload.JARM,
+				Tags:                 payload.Tags,
+				TLS:                  payload.TLS,
+				ResponseBodyHash:     payload.ResponseBodyHash,
+				FirstSeen:            payload.FirstSeen,
+				ScreenshotArtifactID: payload.ScreenshotArtifactID,
 			}); err != nil {
 				return out, err
 			}
@@ -321,13 +322,14 @@ func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int6
 
 // AssetEnrichment carries scanner-only fields; empty values never erase data.
 type AssetEnrichment struct {
-	WebServer        string
-	CDNName          string
-	JARM             string
-	Tags             []string
-	TLS              json.RawMessage
-	ResponseBodyHash string
-	FirstSeen        *time.Time
+	WebServer            string
+	CDNName              string
+	JARM                 string
+	Tags                 []string
+	TLS                  json.RawMessage
+	ResponseBodyHash     string
+	FirstSeen            *time.Time
+	ScreenshotArtifactID int64
 }
 
 // UpdateAssetEnrichment merges enrichment fields onto one asset.
@@ -352,10 +354,11 @@ UPDATE assets SET
     tags = (SELECT ARRAY(SELECT DISTINCT unnest(assets.tags || $5::text[]))),
     tls = assets.tls || $6::jsonb,
     response_body_hash = COALESCE(NULLIF($7,''), response_body_hash),
-    first_seen = CASE WHEN $8::timestamptz IS NULL THEN first_seen ELSE LEAST(first_seen, $8::timestamptz) END
+    first_seen = CASE WHEN $8::timestamptz IS NULL THEN first_seen ELSE LEAST(first_seen, $8::timestamptz) END,
+    screenshot_artifact_id = COALESCE(NULLIF($9::bigint,0), screenshot_artifact_id)
 WHERE id=$1`,
 		assetID, strings.TrimSpace(e.WebServer), strings.TrimSpace(e.CDNName), strings.TrimSpace(e.JARM),
-		tags, tls, strings.TrimSpace(e.ResponseBodyHash), firstSeen)
+		tags, tls, strings.TrimSpace(e.ResponseBodyHash), firstSeen, e.ScreenshotArtifactID)
 	return err
 }
 
