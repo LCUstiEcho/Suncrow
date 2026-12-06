@@ -48,6 +48,7 @@ import {
   ruleStats,
 } from "./_state/intercept-rule-view";
 import { initialJudgeCardState, judgeCardReducer } from "./_state/judge-card.reducer";
+import { AssetInterceptPanel } from "./assets/_components/asset-intercept-panel";
 
 // tRich translates a sentence whose {placeholders} are rendered as React nodes (e.g. emphasised spans or code).
 function tRich(key: string, nodes: Record<string, React.ReactNode>): React.ReactNode[] {
@@ -592,7 +593,7 @@ function JudgeCard() {
 // ---- page ----
 
 export default function InterceptPage() {
-  const [tab, setTab] = useQueryState("tab", "rules", ["rules", "judge"]);
+  const [tab, setTab] = useQueryState("tab", "rules", ["rules", "assets", "judge"]);
   const [state, dispatch] = React.useReducer(interceptPageReducer, initialInterceptPageState);
   const { items: rules } = state.list;
   const loading = !state.list.loaded;
@@ -777,60 +778,61 @@ export default function InterceptPage() {
       <div className="flex items-center gap-2.5">
         <ShieldAlertIcon className="h-5 w-5 shrink-0" />
         <div>
-          <h1 className="text-lg font-semibold leading-tight">{t("Command interception")}</h1>
+          <h1 className="text-lg font-semibold leading-tight">{t("Interception")}</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            {t(
-              "Tools are matched against interception rules before execution; unmatched commands can be judged by the model fallback",
-            )}
+            {t("Manage tool call rules, asset blocklists and model fallback in one place")}
           </p>
         </div>
       </div>
 
       {/* ---- interception scope info bar (shared by rule matching and the model fallback: tools outside the scope are handled by neither) ---- */}
-      <div
-        className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
-          scopeTools.length === 0 ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20" : "bg-muted/40"
-        }`}
-      >
-        <div className="flex min-w-0 items-center gap-2 text-sm">
-          <ListFilterIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 font-medium">{t("Interception scope")}</span>
-          {scopeTools.length === 0 ? (
-            <span className="text-amber-700 dark:text-amber-500">
-              {t("No tools enabled — neither interception rules nor the model fallback take effect")}
-            </span>
-          ) : (
-            <>
-              <Badge variant="secondary" className="shrink-0">
-                {t("{count} tools", { count: scopeTools.length })}
-              </Badge>
-              <span className="truncate text-muted-foreground" title={scopeTools.join(", ")}>
-                {scopeTools.join(", ")}
-              </span>
-            </>
-          )}
-        </div>
-        <Button
-          variant={scopeTools.length === 0 ? "default" : "outline"}
-          size="sm"
-          className="shrink-0"
-          onClick={openScope}
+      {tab !== "assets" && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
+            scopeTools.length === 0 ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20" : "bg-muted/40"
+          }`}
         >
-          <ListFilterIcon className="h-4 w-4" />
-          {t("Adjust scope")}
-        </Button>
-      </div>
+          <div className="flex min-w-0 items-center gap-2 text-sm">
+            <ListFilterIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="shrink-0 font-medium">{t("Interception scope")}</span>
+            {scopeTools.length === 0 ? (
+              <span className="text-amber-700 dark:text-amber-500">
+                {t("No tools enabled — neither interception rules nor the model fallback take effect")}
+              </span>
+            ) : (
+              <>
+                <Badge variant="secondary" className="shrink-0">
+                  {t("{count} tools", { count: scopeTools.length })}
+                </Badge>
+                <span className="truncate text-muted-foreground" title={scopeTools.join(", ")}>
+                  {scopeTools.join(", ")}
+                </span>
+              </>
+            )}
+          </div>
+          <Button
+            variant={scopeTools.length === 0 ? "default" : "outline"}
+            size="sm"
+            className="shrink-0"
+            onClick={openScope}
+          >
+            <ListFilterIcon className="h-4 w-4" />
+            {t("Adjust scope")}
+          </Button>
+        </div>
+      )}
 
       <Tabs value={tab} onValueChange={setTab} className="flex-1">
         <TabsList>
           <TabsTrigger value="rules">
-            {t("Interception rules")}
+            {t("Tool call rules")}
             {!loading && (
               <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
                 {rules.length}
               </Badge>
             )}
           </TabsTrigger>
+          <TabsTrigger value="assets">{t("Asset interception")}</TabsTrigger>
           <TabsTrigger value="judge">{t("Model config")}</TabsTrigger>
         </TabsList>
 
@@ -1026,6 +1028,11 @@ export default function InterceptPage() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* ---- tab: asset interception ---- */}
+        <TabsContent value="assets" className="mt-4">
+          <AssetInterceptPanel />
         </TabsContent>
 
         {/* ---- tab: model config ---- */}

@@ -44,7 +44,8 @@ with sync_playwright() as p:
         ('/function/findings','All findings','By task','view=grouped'),
         ('/function/assets','Companies','Root domains','tab=root_domain'),
         ('/system/llm','Model profiles','Retry & backoff','tab=retry'),
-        ('/system/intercept','Interception rules','Model config','tab=judge'),
+        ('/system/intercept','Tool call rules','Model config','tab=judge'),
+        ('/system/intercept','Tool call rules','Asset interception','tab=assets'),
         ('/system/tools','System tools','Custom tools','tab=custom'),
         ('/system/notify','Channels','Delivery log','tab=deliveries'),
     ]:

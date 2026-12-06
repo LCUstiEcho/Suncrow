@@ -2012,13 +2012,12 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `tools` | `Tools` | 工具 | `/system/tools` | 现有 |
 | `System` | `notify` | `Notifications` | 通知推送 | `/system/notify` | 现有 |
 | `System` | `chat-bridge` | `Chat bot` | 聊天机器人 | `/system/chat-bridge` | 现有 |
-| `System` | `intercept` | `Interception Rules` | 拦截规则 | `/system/intercept` | 现有 |
-| `System` | `asset-intercept` | `Asset Interception` | 资产拦截 | `/system/intercept/assets` | 现有 |
+| `System` | `intercept` | `Interception` | 拦截 | `/system/intercept` | 现有 |
 | `System` | `approvals` | `Approval Records` | 审批记录 | `/system/intercept/approvals` | 现有 |
 | `System` | `logs` | `Logs` | 日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `Assets & Risk` / `System` 四组。资产、企业和发现页归入 `Assets & Risk`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。
+上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `Assets & Risk` / `System` 四组。资产、企业和发现页归入 `Assets & Risk`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
 
 完整菜单预览（4 个分组，27 项）：
 
@@ -2052,8 +2051,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   ├─ 工具                   [Tools]                  /system/tools
   ├─ 通知推送               [Notifications]          /system/notify
   ├─ 聊天机器人             [Chat bot]               /system/chat-bridge
-  ├─ 拦截规则               [Interception Rules]     /system/intercept
-  ├─ 资产拦截               [Asset Interception]     /system/intercept/assets
+  ├─ 拦截                   [Interception]           /system/intercept
   ├─ 审批记录               [Approval Records]       /system/intercept/approvals
   ├─ 日志                   [Logs]                   /system/logs
   └─ 系统配置               [System Settings]        /system/settings
