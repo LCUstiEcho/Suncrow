@@ -1596,7 +1596,21 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   }
 
   // ── Global llm_usage aggregation (new dashboard view, demo) ──
-  if (path === "/tokens/usage")
+  if (path === "/tokens/usage") {
+    const days = 30;
+    const weights = Array.from({ length: days }, (_, i) => i + 1);
+    const weightSum = weights.reduce((sum, w) => sum + w, 0);
+    const now = new Date();
+    const daily = weights.map((weight, i) => {
+      const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (days - 1 - i)));
+      return {
+        profile_name: "default",
+        date: date.toISOString().slice(0, 10),
+        input_tokens: Math.round((1_570_000 * weight) / weightSum),
+        output_tokens: Math.round((110_000 * weight) / weightSum),
+        cache_read_tokens: Math.round((1_120_000 * weight) / weightSum),
+      };
+    });
     return {
       by_profile: [
         {
@@ -1607,32 +1621,12 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
           output_tokens: 110000,
           cache_read_tokens: 1120000,
           cache_write_tokens: 140000,
+          cost_eur: 3.65,
         },
       ],
-      daily: [
-        {
-          profile_name: "default",
-          date: "2026-08-18",
-          input_tokens: 520000,
-          output_tokens: 38000,
-          cache_read_tokens: 370000,
-        },
-        {
-          profile_name: "default",
-          date: "2026-08-19",
-          input_tokens: 640000,
-          output_tokens: 45000,
-          cache_read_tokens: 460000,
-        },
-        {
-          profile_name: "default",
-          date: "2026-08-20",
-          input_tokens: 410000,
-          output_tokens: 27000,
-          cache_read_tokens: 290000,
-        },
-      ],
+      daily,
     };
+  }
 
   // ── Token usage by model (demo: one sample) ──
   if (path === "/llm/records/by-model")

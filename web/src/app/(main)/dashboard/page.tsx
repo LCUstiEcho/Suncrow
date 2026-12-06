@@ -119,9 +119,9 @@ export default function DashboardPage() {
   const company = useActiveCompany();
   const [state, dispatch] = React.useReducer(dashboardPageReducer, initialDashboardPageState);
   const { tasks, live, system, tokenView } = state;
-  const { findings, stats, settings, pending, activity, convTokens } = live;
+  const { findings, stats, settings, pending, activity } = live;
   const { traffic, assetCounts, tools, llmProfiles, usageStats } = system;
-  const { version: tokenVersion, tab: tokenTab, days: tokenDays } = tokenView;
+  const { tab: tokenTab, days: tokenDays } = tokenView;
 
   // The task list is the most expensive dashboard source. Poll it independently
   // so a large history cannot hold back every other dashboard panel.
@@ -162,14 +162,13 @@ export default function DashboardPage() {
       if (loading) return;
       loading = true;
       try {
-        const [findings, stats, settings, pending, activity, tokens, conversationTokens] = await Promise.all([
+        const [findings, stats, settings, pending, activity, tokens] = await Promise.all([
           api.findings(undefined, company),
           api.stats(),
           api.settings(),
           api.interceptPending(),
           api.activity(undefined, { limit: 30 }),
           api.tokenStats(),
-          api.conversationTokens(),
         ]);
         if (!alive) return;
         dispatch({
@@ -181,7 +180,6 @@ export default function DashboardPage() {
             pending,
             activity: activity.items,
             tokens: tokens.total ?? null,
-            convTokens: conversationTokens,
           },
         });
       } catch {
@@ -309,144 +307,125 @@ export default function DashboardPage() {
   const enabledTools = tools.filter((t) => t.enabled);
   const pendingCount = pending.length;
 
-  // ── token stats per LLM profile ──────────────────────────────────────────
-  // tasks whose llm_profile_id is null/undefined used the active default profile
+  // ── token stats from the llm_usage ledger ────────────────────────────────
+  // llm_usage is the always-on metering ledger: exact per call, including
+  // aborted runs. The legacy activity-based estimate is intentionally gone.
   const defaultProfileId = activeProfile ? Number(activeProfile.id) : null;
 
-  // profile name → id, mapping llm_usage profile_name to the existing profile tabs.
   const profileIdByName = React.useMemo(() => {
     const m = new Map<string, number>();
     for (const p of llmProfiles) m.set(p.name, Number(p.id));
     return m;
   }, [llmProfiles]);
 
-  type Bucket = { input: number; output: number; cacheRead: number; cacheWrite: number; taskCount: number };
+  type ProfileTokenRow = {
+    key: number | null;
+    name: string;
+    calls: number;
+    tasks: number;
+    input: number;
+    output: number;
+    cacheRead: number;
+    costEur: number | null;
+  };
 
-  // Old: bucketed by profile (task.tokens from activity + conversation usage).
-  const tokenByProfileOld = React.useMemo<Map<number | null, Bucket>>(() => {
-    const m = new Map<number | null, Bucket>();
-    const fold = (key: number | null, inp: number, out: number, cr: number, cw: number, addTask: boolean) => {
-      const prev = m.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0 };
-      m.set(key, {
-        input: prev.input + inp,
-        output: prev.output + out,
-        cacheRead: prev.cacheRead + cr,
-        cacheWrite: prev.cacheWrite + cw,
-        taskCount: prev.taskCount + (addTask ? 1 : 0),
-      });
-    };
-    for (const t of tasks) {
-      fold(
-        t.llm_profile_id ?? defaultProfileId,
-        t.tokens?.input_tokens ?? 0,
-        t.tokens?.output_tokens ?? 0,
-        t.tokens?.cache_read_tokens ?? 0,
-        t.tokens?.cache_write_tokens ?? 0,
-        true,
-      );
-    }
-    for (const c of convTokens) {
-      fold(
-        c.llm_profile_id ?? defaultProfileId,
-        c.input_tokens,
-        c.output_tokens,
-        c.cache_read_tokens,
-        c.cache_write_tokens,
-        false,
-      );
-    }
-    return m;
-  }, [tasks, convTokens, defaultProfileId]);
+  // One row per profile in the ledger. A renamed or deleted profile still
+  // contributes to the totals; it falls back to the default bucket.
+  const profileTokenRows = React.useMemo<ProfileTokenRow[]>(() => {
+    return (usageStats?.by_profile ?? [])
+      .map((p) => {
+        const key = profileIdByName.get(p.profile_name) ?? defaultProfileId;
+        const profile = llmProfiles.find((x) => Number(x.id) === key);
+        return {
+          key,
+          name: profile?.name || p.profile_name || t("Other"),
+          calls: p.calls,
+          tasks: p.tasks,
+          input: p.input_tokens,
+          output: p.output_tokens,
+          cacheRead: p.cache_read_tokens,
+          costEur: p.cost_eur ?? null,
+        };
+      })
+      .sort((a, b) => b.input + b.output - (a.input + a.output));
+  }, [usageStats, profileIdByName, llmProfiles, defaultProfileId]);
 
-  // New: bucketed by profile (from the llm_usage global aggregate, exact per call).
-  const tokenByProfileNew = React.useMemo<Map<number | null, Bucket>>(() => {
-    const m = new Map<number | null, Bucket>();
-    for (const p of usageStats?.by_profile ?? []) {
-      // No matching profile (renamed/deleted/empty name) → falls into the default bucket, still counted in "All".
-      const key = profileIdByName.get(p.profile_name) ?? defaultProfileId;
-      const prev = m.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0 };
-      m.set(key, {
-        input: prev.input + p.input_tokens,
-        output: prev.output + p.output_tokens,
-        cacheRead: prev.cacheRead + p.cache_read_tokens,
-        cacheWrite: prev.cacheWrite + p.cache_write_tokens,
-        taskCount: prev.taskCount + p.tasks,
-      });
-    }
-    return m;
-  }, [usageStats, profileIdByName, defaultProfileId]);
+  const visibleProfileRows = React.useMemo(
+    () => (tokenTab === "all" ? profileTokenRows : profileTokenRows.filter((r) => r.key === tokenTab)),
+    [tokenTab, profileTokenRows],
+  );
 
-  const tokenByProfile = tokenVersion === "new" ? tokenByProfileNew : tokenByProfileOld;
+  const displayedTokens = React.useMemo(
+    () =>
+      visibleProfileRows.reduce(
+        (acc, r) => {
+          acc.input += r.input;
+          acc.output += r.output;
+          acc.cacheRead += r.cacheRead;
+          acc.calls += r.calls;
+          acc.tasks += r.tasks;
+          return acc;
+        },
+        { input: 0, output: 0, cacheRead: 0, calls: 0, tasks: 0 },
+      ),
+    [visibleProfileRows],
+  );
 
-  const displayedTokens = React.useMemo(() => {
-    if (tokenTab === "all") {
-      let input = 0,
-        output = 0,
-        cacheRead = 0,
-        cacheWrite = 0,
-        taskCount = 0;
-      for (const v of tokenByProfile.values()) {
-        input += v.input;
-        output += v.output;
-        cacheRead += v.cacheRead;
-        cacheWrite += v.cacheWrite;
-        taskCount += v.taskCount;
-      }
-      return { input, output, cacheRead, cacheWrite, taskCount };
-    }
-    const v = tokenByProfile.get(tokenTab as number | null);
-    return v
-      ? { input: v.input, output: v.output, cacheRead: v.cacheRead, cacheWrite: v.cacheWrite, taskCount: v.taskCount }
-      : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0 };
-  }, [tokenTab, tokenByProfile]);
+  const maxProfileTokens = Math.max(...profileTokenRows.map((r) => r.input + r.output), 1);
+  const tokenTotal = displayedTokens.input + displayedTokens.output;
+  const cacheHitPct =
+    displayedTokens.input > 0 ? Math.round((displayedTokens.cacheRead / displayedTokens.input) * 100) : 0;
 
-  // Old daily: buckets each task/conversation's total by its creation date (approximate, not real daily spend).
-  const dailyTokenDataOld = React.useMemo(() => {
+  // Fill every day in the window so quiet days stay visible instead of
+  // compressing the timeline. Buckets are UTC, matching UsageDaily.
+  const dailyTokenData = React.useMemo(() => {
+    const dayMs = 86_400_000;
     const now = new Date();
-    now.setDate(now.getDate() - tokenDays);
-    const cutoff = now.toISOString().slice(0, 10);
-    const m = new Map<string, { input: number; output: number; cacheRead: number }>();
-    const fold = (date: string, inp: number, out: number, cr: number) => {
-      if (date < cutoff) return;
-      const prev = m.get(date) ?? { input: 0, output: 0, cacheRead: 0 };
-      m.set(date, { input: prev.input + inp, output: prev.output + out, cacheRead: prev.cacheRead + cr });
-    };
-    for (const t of tasks) {
-      if (tokenTab !== "all" && (t.llm_profile_id ?? defaultProfileId) !== tokenTab) continue;
-      fold(
-        t.created_at.slice(0, 10),
-        t.tokens?.input_tokens ?? 0,
-        t.tokens?.output_tokens ?? 0,
-        t.tokens?.cache_read_tokens ?? 0,
-      );
+    const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const buckets = new Map<string, { input: number; output: number; cacheRead: number }>();
+    for (let ts = end - (tokenDays - 1) * dayMs; ts <= end; ts += dayMs) {
+      buckets.set(new Date(ts).toISOString().slice(0, 10), { input: 0, output: 0, cacheRead: 0 });
     }
-    for (const c of convTokens) {
-      if (tokenTab !== "all" && (c.llm_profile_id ?? defaultProfileId) !== tokenTab) continue;
-      fold(c.created_at.slice(0, 10), c.input_tokens, c.output_tokens, c.cache_read_tokens);
-    }
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ date: date.slice(5), ...v }));
-  }, [tasks, convTokens, tokenDays, tokenTab, defaultProfileId]);
-
-  // New daily: real daily spend from llm_usage (ts is the actual call time).
-  const dailyTokenDataNew = React.useMemo(() => {
-    const now = new Date();
-    now.setDate(now.getDate() - tokenDays);
-    const cutoff = now.toISOString().slice(0, 10);
-    const m = new Map<string, { input: number; output: number; cacheRead: number }>();
     for (const d of usageStats?.daily ?? []) {
-      if (d.date < cutoff) continue;
+      const bucket = buckets.get(d.date);
+      if (!bucket) continue;
       if (tokenTab !== "all" && (profileIdByName.get(d.profile_name) ?? defaultProfileId) !== tokenTab) continue;
-      const prev = m.get(d.date) ?? { input: 0, output: 0, cacheRead: 0 };
-      m.set(d.date, {
-        input: prev.input + d.input_tokens,
-        output: prev.output + d.output_tokens,
-        cacheRead: prev.cacheRead + d.cache_read_tokens,
-      });
+      bucket.input += d.input_tokens;
+      bucket.output += d.output_tokens;
+      bucket.cacheRead += d.cache_read_tokens;
     }
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ date: date.slice(5), ...v }));
+    return [...buckets.entries()].map(([date, v]) => ({ date: date.slice(5), ...v }));
   }, [usageStats, tokenDays, tokenTab, profileIdByName, defaultProfileId]);
 
-  const dailyTokenData = tokenVersion === "new" ? dailyTokenDataNew : dailyTokenDataOld;
+  const dailyHasData = dailyTokenData.some((d) => d.input + d.output + d.cacheRead > 0);
+
+  const tokenTiles = [
+    {
+      label: t("Total (input+output)"),
+      value: formatTokens(tokenTotal) || "—",
+      sub: `${t("{count} calls", { count: displayedTokens.calls })} · ${t("{count} tasks", { count: displayedTokens.tasks })}`,
+    },
+    {
+      label: t("Input (uncached)"),
+      value: formatTokens(displayedTokens.input - displayedTokens.cacheRead) || "—",
+      sub: `${formatTokens(displayedTokens.cacheRead)} ${t("Cache read")}`,
+    },
+    {
+      label: t("Output"),
+      value: formatTokens(displayedTokens.output) || "—",
+      sub: tokenTotal > 0 ? `${Math.round((displayedTokens.output / tokenTotal) * 100)}%` : "—",
+    },
+    {
+      label: t("Cache read"),
+      value: formatTokens(displayedTokens.cacheRead) || "—",
+      sub: `${cacheHitPct}% ${t("Cache hit rate")}`,
+    },
+    {
+      label: t("Calls"),
+      value: displayedTokens.calls.toLocaleString(),
+      sub: t("{count} tasks", { count: displayedTokens.tasks }),
+    },
+  ];
 
   // activity kind label
   function kindLabel(a: Activity): string {
@@ -556,7 +535,7 @@ export default function DashboardPage() {
         </Card>
 
         {/* LLM usage */}
-        <Card className="gap-1">
+        <Card className="col-span-2 gap-1 sm:col-span-1">
           <CardHeader className="pb-0">
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <ZapIcon className="size-3" /> {t("Token usage")}
@@ -576,47 +555,18 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Row 2: LLM token usage ── */}
-      <Card className="p-4">
-        {/* Header */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold">
-            <ZapIcon className="size-3.5 text-muted-foreground" />
-            {t("LLM token usage")}
-            {/* Data source toggle: old = activity stats (includes historical tasks), new = the llm_usage metering ledger (more accurate, only covers data since it was enabled) */}
-            <div className="ml-1 flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
-              {(
-                [
-                  { v: "old", label: t("Old") },
-                  { v: "new", label: t("New") },
-                ] as const
-              ).map(({ v, label }) => (
-                <button
-                  type="button"
-                  key={v}
-                  onClick={() => dispatch({ type: "tokenViewChanged", patch: { version: v } })}
-                  title={
-                    v === "new"
-                      ? t(
-                          "New: from the llm_usage metering ledger, exact per call and including aborted runs; only covers data since it was enabled",
-                        )
-                      : t(
-                          "Old: from activity stats (includes historical tasks); aborted runs are not counted and it cannot break down by model",
-                        )
-                  }
-                  className={cn(
-                    "rounded px-2 py-0.5 text-[9px] font-medium transition-colors",
-                    tokenVersion === v
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
+      <Card className="gap-0 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold">
+              <ZapIcon className="size-3.5 text-muted-foreground" />
+              {t("LLM token usage")}
             </div>
-            <span className="text-[10px] font-normal text-muted-foreground">
-              {tokenVersion === "new" ? "llm_usage" : "activity"}
-            </span>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              <code className="rounded bg-muted/50 px-1 py-0.5 font-mono text-[9px]">llm_usage</code>
+              <span className="mx-1">·</span>
+              {t("All time")}
+            </p>
           </div>
           {/* Profile tabs */}
           <div className="flex flex-wrap items-center gap-1">
@@ -634,16 +584,15 @@ export default function DashboardPage() {
             </button>
             {llmProfiles.map((p) => {
               const key = Number(p.id);
-              const hasData = tokenByProfile.has(key) || (p.is_default && tokenByProfile.has(defaultProfileId));
-              const resolvedKey = tokenByProfile.has(key) ? key : p.is_default ? defaultProfileId : key;
+              const hasData = profileTokenRows.some((r) => r.key === key);
               return (
                 <button
                   type="button"
                   key={p.id}
-                  onClick={() => dispatch({ type: "tokenViewChanged", patch: { tab: resolvedKey } })}
+                  onClick={() => dispatch({ type: "tokenViewChanged", patch: { tab: key } })}
                   className={cn(
                     "flex items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-medium transition-colors",
-                    tokenTab === resolvedKey
+                    tokenTab === key
                       ? "bg-foreground text-background"
                       : "bg-muted/30 text-muted-foreground hover:text-foreground",
                     !hasData && "opacity-40",
@@ -654,9 +603,7 @@ export default function DashboardPage() {
                     <span
                       className={cn(
                         "rounded px-1 py-0 text-[8px]",
-                        tokenTab === resolvedKey
-                          ? "bg-background/20 text-background"
-                          : "bg-emerald-500/20 text-emerald-400",
+                        tokenTab === key ? "bg-background/20 text-background" : "bg-emerald-500/20 text-emerald-400",
                       )}
                     >
                       {t("Default")}
@@ -668,98 +615,29 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Body: metrics left + bar chart right */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[220px_1fr]">
-          {/* Left: key metrics */}
-          <div className="flex flex-col gap-4">
-            {/* Total */}
-            <div>
-              <div className="text-[10px] text-muted-foreground">{t("Total (input+output)")}</div>
-              <div className="mt-0.5 text-3xl font-bold tabular-nums tracking-tight">
-                {formatTokens(displayedTokens.input + displayedTokens.output) || "—"}
-              </div>
-              <div className="mt-0.5 text-[10px] text-muted-foreground">
-                {t("{count} tasks", { count: displayedTokens.taskCount })}
-              </div>
+        {/* KPI strip */}
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          {tokenTiles.map((tile, index) => (
+            <div
+              key={tile.label}
+              className={cn(
+                "rounded-lg border bg-muted/20 px-3 py-2.5",
+                index === tokenTiles.length - 1 && "col-span-2 sm:col-span-1",
+              )}
+            >
+              <div className="text-lg font-semibold leading-6 tabular-nums tracking-tight">{tile.value}</div>
+              <div className="text-[9px] font-medium text-muted-foreground">{tile.label}</div>
+              <div className="mt-0.5 truncate text-[9px] text-muted-foreground/80">{tile.sub}</div>
             </div>
+          ))}
+        </div>
 
-            {/* Per-type bars */}
-            <div className="space-y-3">
-              {(() => {
-                // input already includes cache; split into three non-overlapping segments: uncached input + cache hits + output = total.
-                const total = displayedTokens.input + displayedTokens.output;
-                return [
-                  {
-                    label: t("Input (uncached)"),
-                    value: displayedTokens.input - displayedTokens.cacheRead,
-                    barColor: dailyTrendConfig.input.color,
-                    text: "text-blue-400",
-                  },
-                  {
-                    label: t("Cache hits"),
-                    value: displayedTokens.cacheRead,
-                    barColor: dailyTrendConfig.cacheRead.color,
-                    text: "text-emerald-400",
-                  },
-                  {
-                    label: t("Output"),
-                    value: displayedTokens.output,
-                    barColor: dailyTrendConfig.output.color,
-                    text: "text-violet-400",
-                  },
-                ].map(({ label, value, barColor, text }) => {
-                  const pct = total > 0 ? (value / total) * 100 : 0;
-                  return (
-                    <div key={label}>
-                      <div className="mb-1 flex items-center justify-between text-[10px]">
-                        <span className="text-muted-foreground">{label}</span>
-                        <span className={cn("font-mono font-semibold tabular-nums", text)}>{formatTokens(value)}</span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full transition-all duration-500"
-                          style={{ width: `${pct}%`, background: barColor }}
-                        />
-                      </div>
-                    </div>
-                  );
-                });
-              })()}
-            </div>
-
-            {/* Cache hit rate */}
-            {(() => {
-              // input already includes cache → hit rate = cache hits / total input.
-              const denominator = displayedTokens.input;
-              const hitPct = denominator > 0 ? Math.round((displayedTokens.cacheRead / denominator) * 100) : 0;
-              return (
-                <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2 text-[10px]">
-                  <span className="text-muted-foreground">{t("Cache hit rate")}</span>
-                  <span
-                    className={cn("font-semibold tabular-nums", hitPct > 50 ? "text-emerald-400" : "text-amber-400")}
-                  >
-                    {hitPct}%
-                  </span>
-                </div>
-              );
-            })()}
-          </div>
-
-          {/* Right: daily bar chart */}
-          <div className="flex min-h-0 flex-col">
-            <div className="mb-2 flex items-center justify-between">
-              <div className="flex gap-3 text-[9px] text-muted-foreground">
-                {(["input", "output", "cacheRead"] as const).map((k) => (
-                  <span key={k} className="flex items-center gap-1">
-                    <span
-                      className="inline-block size-2 rounded-sm"
-                      style={{ background: dailyTrendConfig[k].color }}
-                    />
-                    {dailyTrendConfig[k].label}
-                  </span>
-                ))}
-              </div>
-              <div className="flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+          {/* Daily trend */}
+          <div className="flex min-w-0 flex-col rounded-lg border bg-muted/10 p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[10px] font-medium text-muted-foreground">{t("Daily trend")}</div>
+              <div className="flex gap-0.5 rounded-md border bg-background/60 p-0.5">
                 {(
                   [
                     { days: 7, label: t("7d") },
@@ -774,7 +652,7 @@ export default function DashboardPage() {
                     key={days}
                     onClick={() => dispatch({ type: "tokenViewChanged", patch: { days } })}
                     className={cn(
-                      "rounded px-2.5 py-0.5 text-[9px] font-medium transition-colors",
+                      "rounded px-2 py-0.5 text-[9px] font-medium transition-colors",
                       tokenDays === days
                         ? "bg-background text-foreground shadow-sm"
                         : "text-muted-foreground hover:text-foreground",
@@ -785,17 +663,17 @@ export default function DashboardPage() {
                 ))}
               </div>
             </div>
-
-            {dailyTokenData.length === 0 ? (
-              <div
-                className="flex flex-1 items-center justify-center rounded-lg border bg-muted/10 text-xs text-muted-foreground"
-                style={{ minHeight: 180 }}
-              >
-                {t("No data")}
-              </div>
-            ) : (
-              <ChartContainer config={dailyTrendConfig} className="h-[200px] w-full">
-                <BarChart data={dailyTokenData} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} maxBarSize={40}>
+            <div className="mb-2 flex gap-3 text-[9px] text-muted-foreground">
+              {(["input", "output", "cacheRead"] as const).map((k) => (
+                <span key={k} className="flex items-center gap-1">
+                  <span className="inline-block size-2 rounded-sm" style={{ background: dailyTrendConfig[k].color }} />
+                  {dailyTrendConfig[k].label}
+                </span>
+              ))}
+            </div>
+            {dailyHasData ? (
+              <ChartContainer config={dailyTrendConfig} className="h-[210px] w-full">
+                <BarChart data={dailyTokenData} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} maxBarSize={28}>
                   <CartesianGrid vertical={false} />
                   <XAxis
                     dataKey="date"
@@ -804,6 +682,7 @@ export default function DashboardPage() {
                     tick={{ fontSize: 10 }}
                     tickMargin={6}
                     interval="preserveStartEnd"
+                    minTickGap={18}
                   />
                   <YAxis
                     tickFormatter={(v) => formatTokens(Number(v))}
@@ -834,6 +713,80 @@ export default function DashboardPage() {
                   <Bar dataKey="cacheRead" stackId="1" fill="var(--color-cacheRead)" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ChartContainer>
+            ) : (
+              <div className="flex flex-1 items-center justify-center rounded-lg border bg-muted/10 text-xs text-muted-foreground" style={{ minHeight: 180 }}>
+                {t("No data")}
+              </div>
+            )}
+          </div>
+
+          {/* Profile ranking */}
+          <div className="flex min-w-0 flex-col self-start rounded-lg border bg-muted/10 p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <div className="text-[10px] font-medium text-muted-foreground">{t("By profile")}</div>
+            </div>
+            {profileTokenRows.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center text-[10px] text-muted-foreground">{t("No data")}</div>
+            ) : (
+              <div className="-mr-1 flex max-h-[258px] flex-col gap-1 overflow-y-auto pr-1">
+                {profileTokenRows.map((row) => {
+                  const total = row.input + row.output;
+                  const active = tokenTab === row.key;
+                  const initials = row.name.trim().slice(0, 2).toUpperCase() || "?";
+                  return (
+                    <button
+                      type="button"
+                      key={`${row.key ?? "default"}-${row.name}`}
+                      onClick={() => dispatch({ type: "tokenViewChanged", patch: { tab: row.key } })}
+                      className={cn(
+                        "rounded-md border px-2.5 py-2 text-left transition-colors",
+                        active
+                          ? "border-primary/40 bg-primary/10"
+                          : "border-transparent bg-background/40 hover:bg-muted/40",
+                      )}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={cn(
+                            "grid size-6 shrink-0 place-items-center rounded-md text-[9px] font-semibold",
+                            active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground",
+                          )}
+                        >
+                          {initials}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1">
+                            <span className="truncate text-[11px] font-medium">{row.name}</span>
+                            {row.key === defaultProfileId && (
+                              <span className="rounded bg-emerald-500/15 px-1 text-[8px] text-emerald-500">
+                                {t("Default")}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[9px] text-muted-foreground">
+                            {t("{count} calls", { count: row.calls })} ·{" "}
+                            {t("{count} tasks", { count: row.tasks })}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <div className="font-mono text-[11px] font-semibold tabular-nums">{formatTokens(total)}</div>
+                          {row.costEur != null && (
+                            <div className="text-[9px] tabular-nums text-muted-foreground">
+                              €{row.costEur.toFixed(2)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-primary/70 transition-all"
+                          style={{ width: `${Math.max(2, (total / maxProfileTokens) * 100)}%` }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>

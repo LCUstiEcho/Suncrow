@@ -2,7 +2,6 @@ import { mergePatch, setSlice } from "@/lib/reducers/slice";
 import type {
   Activity,
   Agent,
-  ConvTokenSummary,
   Finding,
   InterceptPending,
   LLMProfile,
@@ -17,7 +16,6 @@ import type {
   UsageStats,
 } from "@/lib/types";
 
-export type TokenVersion = "old" | "new";
 /** "all" = every profile; a number (or null for the default bucket) = one profile. */
 export type TokenTab = number | null | "all";
 export type TokenDays = 7 | 30 | 90 | 180 | 365;
@@ -30,7 +28,6 @@ export type DashboardLive = {
   pending: InterceptPending[];
   activity: Activity[];
   tokens: TokenTotal | null;
-  convTokens: ConvTokenSummary[];
 };
 
 /** Slow-poll sources (every 15s): traffic, assets and mostly static system config. */
@@ -46,8 +43,6 @@ export type DashboardSystem = {
 };
 
 export type TokenView = {
-  /** Data source: old = activity (task.tokens + conversations), new = the llm_usage metering ledger. */
-  version: TokenVersion;
   tab: TokenTab;
   days: TokenDays;
 };
@@ -75,7 +70,6 @@ export const initialDashboardPageState: DashboardPageState = {
     pending: [],
     activity: [],
     tokens: null,
-    convTokens: [],
   },
   system: {
     traffic: [],
@@ -87,7 +81,7 @@ export const initialDashboardPageState: DashboardPageState = {
     llmProfiles: [],
     usageStats: null,
   },
-  tokenView: { version: "old", tab: "all", days: 30 },
+  tokenView: { tab: "all", days: 30 },
 };
 
 export function dashboardPageReducer(state: DashboardPageState, action: DashboardPageAction): DashboardPageState {
