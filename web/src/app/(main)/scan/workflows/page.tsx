@@ -2,10 +2,25 @@
 
 import * as React from "react";
 
+import "@xyflow/react/dist/style.css";
+
 import {
-  ArrowDownIcon,
+  Background,
+  BackgroundVariant,
+  type Connection,
+  Controls,
+  type Edge,
+  type EdgeChange,
+  Handle,
+  MarkerType,
+  type Node,
+  type NodeChange,
+  type NodeProps,
+  Position,
+  ReactFlow,
+} from "@xyflow/react";
+import {
   ArrowRightIcon,
-  ArrowUpIcon,
   BoxesIcon,
   BracesIcon,
   CheckIcon,
@@ -20,6 +35,7 @@ import {
   WorkflowIcon,
   WrenchIcon,
 } from "lucide-react";
+import { useTheme } from "next-themes";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -73,6 +89,8 @@ type EditableStage = {
 };
 
 const INPUT_KINDS = ["root_domain", "subdomain", "host", "ip", "cidr", "http_url", "url", "service"];
+
+const KNOWN_ENGINES = ["subfinder", "httpx", "naabu", "katana", "nuclei", "ffuf", "nmap"];
 
 const SEVERITY_PARAMS = { severity: ["low", "medium", "high", "critical"] };
 
@@ -175,6 +193,122 @@ const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }
   },
 ];
 
+type StageNodeData = { stage: EditableStage; index: number };
+type StageFlowNode = Node<StageNodeData, "stage">;
+
+function splitDeps(value: string): string[] {
+  return value
+    .split(",")
+    .map((dep) => dep.trim())
+    .filter(Boolean);
+}
+
+function nextStageId(stages: EditableStage[]): string {
+  const used = new Set(stages.map((stage) => stage.id));
+  for (let index = 1; ; index += 1) {
+    const id = `stage-${index}`;
+    if (!used.has(id)) return id;
+  }
+}
+
+// autoLayout places dependency depths on the x axis and siblings on the y
+// axis, so a saved workflow reads left-to-right like a pipeline.
+function autoLayout(stages: EditableStage[]): Record<string, { x: number; y: number }> {
+  const byId = new Map(stages.map((stage) => [stage.id, stage]));
+  const depth = new Map<string, number>();
+  const visiting = new Set<string>();
+  const resolve = (id: string): number => {
+    const cached = depth.get(id);
+    if (cached != null) return cached;
+    const stage = byId.get(id);
+    if (!stage || visiting.has(id)) return 0;
+    visiting.add(id);
+    const deps = splitDeps(stage.dependsOn);
+    const level = deps.length > 0 ? 1 + Math.max(...deps.map(resolve)) : 0;
+    visiting.delete(id);
+    depth.set(id, level);
+    return level;
+  };
+  for (const stage of stages) resolve(stage.id);
+  const rows = new Map<number, number>();
+  const positions: Record<string, { x: number; y: number }> = {};
+  for (const stage of stages) {
+    const level = depth.get(stage.id) ?? 0;
+    const row = rows.get(level) ?? 0;
+    rows.set(level, row + 1);
+    positions[stage.key] = { x: level * 300, y: row * 120 };
+  }
+  return positions;
+}
+
+function buildFlowEdges(stages: EditableStage[]): Edge[] {
+  const byId = new Map(stages.map((stage) => [stage.id, stage]));
+  const edges: Edge[] = [];
+  for (const target of stages) {
+    for (const dep of new Set(splitDeps(target.dependsOn))) {
+      const source = byId.get(dep);
+      if (!source || source.key === target.key) continue;
+      edges.push({
+        id: `${source.key}->${target.key}`,
+        source: source.key,
+        target: target.key,
+        type: "smoothstep",
+        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "var(--muted-foreground)" },
+        style: { stroke: "var(--muted-foreground)", strokeWidth: 1.2, opacity: 0.65 },
+      });
+    }
+  }
+  return edges;
+}
+
+function createsCycle(stages: EditableStage[], sourceId: string, targetId: string): boolean {
+  if (sourceId === targetId) return true;
+  const byId = new Map(stages.map((stage) => [stage.id, stage]));
+  const seen = new Set<string>();
+  const reachesTarget = (id: string): boolean => {
+    if (id === targetId) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    const stage = byId.get(id);
+    return stage ? splitDeps(stage.dependsOn).some(reachesTarget) : false;
+  };
+  return reachesTarget(sourceId);
+}
+
+const StageNode = React.memo(function StageNode({ data, selected }: NodeProps<StageFlowNode>) {
+  const { stage, index } = data;
+  return (
+    <div
+      className={cn(
+        "w-56 rounded-xl border bg-card px-3 py-2 text-left shadow-sm transition-shadow",
+        selected ? "border-primary/60 ring-2 ring-primary/20" : "border-border",
+      )}
+    >
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="!size-2.5 !border-2 !border-background !bg-muted-foreground"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate font-medium text-xs">
+          {stage.stage || stage.id || t("Stage {index}", { index: index + 1 })}
+        </span>
+        <Badge variant="secondary" className="shrink-0 font-mono text-[9px]">
+          {stage.engine || "—"}
+        </Badge>
+      </div>
+      <p className="mt-1 truncate font-mono text-[9px] text-muted-foreground">{stage.id || "—"}</p>
+      <div className="mt-1.5 flex items-center justify-between gap-2 text-[9px] text-muted-foreground">
+        <span className="truncate">{stage.input}</span>
+        <span className="shrink-0 tabular-nums">×{stage.batchSize || 1}</span>
+      </div>
+      <Handle type="source" position={Position.Right} className="!size-2.5 !border-2 !border-background !bg-primary" />
+    </div>
+  );
+});
+
+const stageNodeTypes = { stage: StageNode };
+
 export default function ScanWorkflowsPage() {
   const [profiles, setProfiles] = React.useState<ScanProfile[]>([]);
   const [packs, setPacks] = React.useState<ScanEnginePack[]>([]);
@@ -213,7 +347,7 @@ export default function ScanWorkflowsPage() {
 
   const enabledPacks = packs.filter((pack) => pack.enabled);
   const pinnedPacks = packs.filter((pack) => pack.image_digest.startsWith("sha256:"));
-
+  const engineNames = React.useMemo(() => [...new Set(packs.map((pack) => pack.engine))].sort(), [packs]);
   return (
     <div className="p-4 md:p-6">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
@@ -387,7 +521,13 @@ export default function ScanWorkflowsPage() {
         </TabsContent>
       </Tabs>
 
-      <WorkflowDialog open={createOpen} onOpenChange={setCreateOpen} seed={seed.profile} onSaved={load} />
+      <WorkflowDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        seed={seed.profile}
+        onSaved={load}
+        engines={engineNames}
+      />
     </div>
   );
 }
@@ -513,7 +653,7 @@ function WorkflowGroup({
       </CardContent>
 
       <Dialog open={viewOpen} onOpenChange={setViewOpen}>
-        <DialogContent className="max-h-[88vh] max-w-4xl overflow-y-auto">
+        <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>{t("{name} v{version}", { name, version: selected?.version ?? 0 })}</DialogTitle>
             <DialogDescription>
@@ -578,27 +718,37 @@ function WorkflowDialog({
   onOpenChange,
   seed,
   onSaved,
+  engines,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   seed?: ScanProfile;
   onSaved: () => Promise<void>;
+  engines: string[];
 }) {
   const [name, setName] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [enabled, setEnabled] = React.useState(true);
   const [stages, setStages] = React.useState<EditableStage[]>([]);
+  const [positions, setPositions] = React.useState<Record<string, { x: number; y: number }>>({});
+  const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
+  const [selectedEdges, setSelectedEdges] = React.useState<Set<string>>(new Set());
   const [busy, setBusy] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [preset, setPreset] = React.useState("web-baseline");
+  const { resolvedTheme } = useTheme();
 
   React.useEffect(() => {
     if (!open) return;
-    const seedDef = seed ? definitionOf(seed) : null;
+    const seedDef = seed ? definitionOf(seed) : { version: 1, stages: [] as StageDefinition[] };
+    const initial = (seedDef.stages.length ? seedDef.stages : defaultStages()).map(toEditableStage);
     setName(seed ? seed.name : "");
     setDescription(seed?.description ?? "");
     setEnabled(seed?.enabled ?? true);
-    setStages((seedDef && seedDef.stages.length ? seedDef.stages : defaultStages()).map(toEditableStage));
+    setStages(initial);
+    setPositions(autoLayout(initial));
+    setSelectedKey(initial[0].key);
+    setSelectedEdges(new Set());
     setPreset(seed ? "" : "web-baseline");
     setCopied(false);
   }, [open, seed]);
@@ -611,48 +761,192 @@ function WorkflowDialog({
     }
   }, [stages]);
 
+  const nodes = React.useMemo<StageFlowNode[]>(
+    () =>
+      stages.map((stage, index) => ({
+        id: stage.key,
+        type: "stage",
+        position: positions[stage.key] ?? { x: index * 300, y: 0 },
+        data: { stage, index },
+        selected: stage.key === selectedKey,
+      })),
+    [stages, positions, selectedKey],
+  );
+
+  const edges = React.useMemo(() => buildFlowEdges(stages), [stages]);
+  const displayEdges = React.useMemo(() => {
+    if (selectedEdges.size === 0) return edges;
+    return edges.map((edge) =>
+      selectedEdges.has(edge.id)
+        ? { ...edge, selected: true, style: { ...edge.style, stroke: "var(--primary)", strokeWidth: 2 } }
+        : edge,
+    );
+  }, [edges, selectedEdges]);
+
+  React.useEffect(() => {
+    setSelectedEdges((current) => {
+      if (current.size === 0) return current;
+      const ids = new Set(edges.map((edge) => edge.id));
+      const next = new Set([...current].filter((id) => ids.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [edges]);
+
+  const selected = stages.find((stage) => stage.key === selectedKey);
+  const selectedIndex = stages.findIndex((stage) => stage.key === selectedKey);
+  const paramsError = React.useMemo(() => {
+    if (!selected?.params.trim()) return "";
+    try {
+      JSON.parse(selected.params);
+      return "";
+    } catch (err) {
+      return (err as Error).message;
+    }
+  }, [selected]);
+  const engineOptions = React.useMemo(() => [...new Set([...KNOWN_ENGINES, ...engines])].sort(), [engines]);
+  const colorMode = resolvedTheme === "dark" || resolvedTheme === "light" ? resolvedTheme : "system";
+
   const updateStage = (key: string, patch: Partial<EditableStage>) => {
-    setStages((current) => current.map((stage) => (stage.key === key ? { ...stage, ...patch } : stage)));
+    setStages((current) => {
+      const previous = current.find((stage) => stage.key === key);
+      const renamed = previous && patch.id !== undefined && patch.id !== previous.id;
+      return current.map((stage) => {
+        if (stage.key === key) return { ...stage, ...patch };
+        if (!renamed || !previous?.id.trim()) return stage;
+        const deps = splitDeps(stage.dependsOn);
+        if (!deps.includes(previous.id)) return stage;
+        return {
+          ...stage,
+          dependsOn: deps.map((dep) => (dep === previous.id ? (patch.id ?? "").trim() : dep)).join(", "),
+        };
+      });
+    });
   };
 
   const addStage = () => {
-    setStages((current) => [
-      ...current,
-      {
-        key: newStageKey(),
-        id: `stage-${current.length + 1}`,
-        stage: "",
-        engine: "",
-        input: "subdomain",
-        batchSize: "50",
-        dependsOn: current.at(-1)?.id ?? "",
-        params: "",
-      },
-    ]);
+    const nextStage: EditableStage = {
+      key: newStageKey(),
+      id: nextStageId(stages),
+      stage: "",
+      engine: "",
+      input: "subdomain",
+      batchSize: "50",
+      dependsOn: stages.at(-1)?.id ?? "",
+      params: "",
+    };
+    const next = [...stages, nextStage];
+    setStages(next);
+    setPositions((current) => ({ ...current, [nextStage.key]: autoLayout(next)[nextStage.key] ?? { x: 0, y: 0 } }));
+    setSelectedKey(nextStage.key);
   };
 
   const removeStage = (key: string) => {
-    setStages((current) => current.filter((stage) => stage.key !== key));
-  };
-
-  const moveStage = (key: string, delta: -1 | 1) => {
-    setStages((current) => {
-      const index = current.findIndex((stage) => stage.key === key);
-      const target = index + delta;
-      if (index < 0 || target < 0 || target >= current.length) return current;
-      const next = [...current];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
+    const target = stages.find((stage) => stage.key === key);
+    const next = stages
+      .filter((stage) => stage.key !== key)
+      .map((stage) => {
+        if (!target?.id) return stage;
+        return {
+          ...stage,
+          dependsOn: splitDeps(stage.dependsOn)
+            .filter((dep) => dep !== target.id)
+            .join(", "),
+        };
+      });
+    setStages(next);
+    setPositions((current) => {
+      const copy = { ...current };
+      delete copy[key];
+      return copy;
     });
+    setSelectedKey((current) => (current === key ? null : current));
   };
 
   const applyPreset = (id: string) => {
     setPreset(id);
     const found = WORKFLOW_PRESETS.find((item) => item.id === id);
     if (!found) return;
-    setStages(found.stages.map(toEditableStage));
+    const next = found.stages.map(toEditableStage);
+    setStages(next);
+    setPositions(autoLayout(next));
+    setSelectedKey(next[0]?.key ?? null);
     if (!name.trim()) setName(found.label);
   };
+
+  const addDependency = React.useCallback((sourceKey: string, targetKey: string) => {
+    setStages((current) => {
+      const source = current.find((stage) => stage.key === sourceKey);
+      const target = current.find((stage) => stage.key === targetKey);
+      if (!source?.id || !target?.id || source.key === target.key) return current;
+      const deps = splitDeps(target.dependsOn);
+      if (deps.includes(source.id)) return current;
+      if (createsCycle(current, source.id, target.id)) {
+        toast.error(t("Dependency would create a cycle."));
+        return current;
+      }
+      return current.map((stage) =>
+        stage.key === target.key ? { ...stage, dependsOn: [...deps, source.id].join(", ") } : stage,
+      );
+    });
+  }, []);
+
+  const removeDependency = React.useCallback((sourceKey: string, targetKey: string) => {
+    setStages((current) => {
+      const source = current.find((stage) => stage.key === sourceKey);
+      const target = current.find((stage) => stage.key === targetKey);
+      if (!source?.id || !target?.id) return current;
+      return current.map((stage) => {
+        if (stage.key !== target.key) return stage;
+        return {
+          ...stage,
+          dependsOn: splitDeps(stage.dependsOn)
+            .filter((dep) => dep !== source.id)
+            .join(", "),
+        };
+      });
+    });
+  }, []);
+
+  const onNodesChange = React.useCallback((changes: NodeChange[]) => {
+    setPositions((current) => {
+      let next = current;
+      for (const change of changes) {
+        if (change.type === "position" && change.position) {
+          if (next === current) next = { ...current };
+          next[change.id] = change.position;
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const onEdgesChange = React.useCallback((changes: EdgeChange[]) => {
+    setSelectedEdges((current) => {
+      let next = current;
+      for (const change of changes) {
+        if (change.type === "select") {
+          if (next === current) next = new Set(current);
+          if (change.selected) next.add(change.id);
+          else next.delete(change.id);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const onConnect = React.useCallback(
+    (connection: Connection) => {
+      if (connection.source && connection.target) addDependency(connection.source, connection.target);
+    },
+    [addDependency],
+  );
+
+  const onEdgesDelete = React.useCallback(
+    (deleted: Edge[]) => {
+      for (const edge of deleted) removeDependency(edge.source, edge.target);
+    },
+    [removeDependency],
+  );
 
   const submit = async () => {
     if (!name.trim()) {
@@ -699,10 +993,12 @@ function WorkflowDialog({
     }
   };
 
+  const submitLabel = seed ? t("Create version") : t("Create workflow");
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] max-w-5xl overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="flex h-[92dvh] max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl">
+        <DialogHeader className="border-b px-5 py-4">
           <DialogTitle>
             {seed ? t("Create new version of {name}", { name: seed.name }) : t("New scan workflow")}
           </DialogTitle>
@@ -713,8 +1009,69 @@ function WorkflowDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4">
-          <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+          <div className="flex h-[420px] shrink-0 flex-col lg:h-auto lg:min-h-0 lg:flex-1">
+            <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-3 py-2">
+              {!seed && (
+                <>
+                  <span className="text-[10px] text-muted-foreground">{t("Start from template")}</span>
+                  {WORKFLOW_PRESETS.map((item) => (
+                    <Button
+                      key={item.id}
+                      type="button"
+                      variant={preset === item.id ? "default" : "outline"}
+                      size="sm"
+                      className="h-7 text-[10px]"
+                      onClick={() => applyPreset(item.id)}
+                    >
+                      {t(item.label)}
+                    </Button>
+                  ))}
+                </>
+              )}
+              <div className="ml-auto flex items-center gap-2">
+                <label className="flex items-center gap-1.5 text-xs">
+                  <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+                  {t("Enabled")}
+                </label>
+                <Button variant="outline" size="sm" className="h-7" onClick={addStage}>
+                  <PlusIcon className="size-3.5" /> {t("Add stage")}
+                </Button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1">
+              <ReactFlow
+                nodes={nodes}
+                edges={displayEdges}
+                nodeTypes={stageNodeTypes}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onEdgesDelete={onEdgesDelete}
+                onBeforeDelete={({ edges: deletedEdges }) => Promise.resolve({ nodes: [], edges: deletedEdges })}
+                onConnect={onConnect}
+                onNodeClick={(_, node) => setSelectedKey(node.id)}
+                onPaneClick={() => setSelectedKey(null)}
+                fitView
+                fitViewOptions={{ padding: 0.25 }}
+                minZoom={0.25}
+                maxZoom={1.6}
+                colorMode={colorMode}
+                deleteKeyCode={["Backspace", "Delete"]}
+              >
+                <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
+                <Controls showInteractive={false} />
+              </ReactFlow>
+            </div>
+
+            <p className="border-t px-3 py-1.5 text-[10px] text-muted-foreground">
+              {t(
+                "Connect a node's right handle to another node's left handle to add a dependency. Select a connection and press Delete to remove it.",
+              )}
+            </p>
+          </div>
+
+          <aside className="min-h-0 w-full shrink-0 space-y-3 border-t p-4 lg:w-[340px] lg:overflow-y-auto lg:border-t-0 lg:border-l">
             <div className="grid gap-1.5">
               <Label>{t("Name")}</Label>
               <Input value={name} onChange={(event) => setName(event.target.value)} />
@@ -723,115 +1080,51 @@ function WorkflowDialog({
               <Label>{t("Description")}</Label>
               <Input value={description} onChange={(event) => setDescription(event.target.value)} />
             </div>
-          </div>
 
-          {!seed && (
-            <div className="grid gap-1.5">
-              <Label>{t("Start from template")}</Label>
-              <div className="flex flex-wrap gap-1">
-                {WORKFLOW_PRESETS.map((item) => (
+            {selected ? (
+              <div className="space-y-3 border-t pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-medium text-sm">{t("Stage {index}", { index: selectedIndex + 1 })}</p>
                   <Button
-                    key={item.id}
-                    type="button"
-                    variant={preset === item.id ? "default" : "outline"}
+                    variant="ghost"
                     size="sm"
-                    className="h-7 text-xs"
-                    onClick={() => applyPreset(item.id)}
+                    className="h-7 px-2 text-destructive text-xs"
+                    onClick={() => removeStage(selected.key)}
+                    disabled={stages.length === 1}
                   >
-                    {t(item.label)}
+                    {t("Remove")}
                   </Button>
-                ))}
-              </div>
-              <p className="text-[10px] text-muted-foreground">
-                {t(
-                  "Templates fill the stage list; every field stays editable and saving creates a versioned workflow.",
-                )}
-              </p>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <p className="font-medium text-sm">{t("Stages")}</p>
-              <p className="text-[10px] text-muted-foreground">{t("Each row becomes one Stage/Step in the job.")}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
-                {t("Enabled")}
-              </label>
-              <Button variant="outline" size="sm" onClick={addStage}>
-                <PlusIcon className="size-4" /> {t("Add stage")}
-              </Button>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            {stages.map((stage, index) => (
-              <div key={stage.key} className="rounded-lg border p-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="font-medium text-xs">{t("Stage {index}", { index: index + 1 })}</span>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 w-6 p-0"
-                      onClick={() => moveStage(stage.key, -1)}
-                      disabled={index === 0}
-                      aria-label={t("Move stage up")}
-                    >
-                      <ArrowUpIcon className="size-3" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 w-6 p-0"
-                      onClick={() => moveStage(stage.key, 1)}
-                      disabled={index === stages.length - 1}
-                      aria-label={t("Move stage down")}
-                    >
-                      <ArrowDownIcon className="size-3" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 px-2 text-destructive text-xs"
-                      onClick={() => removeStage(stage.key)}
-                      disabled={stages.length === 1}
-                    >
-                      {t("Remove")}
-                    </Button>
-                  </div>
                 </div>
-                <div className="grid gap-2 md:grid-cols-6">
-                  <Field label={t("ID")}>
-                    <Input
-                      value={stage.id}
-                      onChange={(event) => updateStage(stage.key, { id: event.target.value })}
-                      className="h-8 font-mono text-xs"
-                    />
-                  </Field>
-                  <Field label={t("Stage")}>
-                    <Input
-                      value={stage.stage}
-                      onChange={(event) => updateStage(stage.key, { stage: event.target.value })}
-                      className="h-8 text-xs"
-                      placeholder="discovery"
-                    />
-                  </Field>
-                  <Field label={t("Engine")}>
-                    <Input
-                      value={stage.engine}
-                      onChange={(event) => updateStage(stage.key, { engine: event.target.value })}
-                      className="h-8 font-mono text-xs"
-                      placeholder="subfinder"
-                    />
-                  </Field>
+                <Field label={t("ID")}>
+                  <Input
+                    value={selected.id}
+                    onChange={(event) => updateStage(selected.key, { id: event.target.value })}
+                    className="h-8 font-mono text-xs"
+                  />
+                </Field>
+                <Field label={t("Stage")}>
+                  <Input
+                    value={selected.stage}
+                    onChange={(event) => updateStage(selected.key, { stage: event.target.value })}
+                    className="h-8 text-xs"
+                    placeholder="discovery"
+                  />
+                </Field>
+                <Field label={t("Engine")}>
+                  <Input
+                    list="scan-engine-names"
+                    value={selected.engine}
+                    onChange={(event) => updateStage(selected.key, { engine: event.target.value })}
+                    className="h-8 font-mono text-xs"
+                    placeholder="subfinder"
+                  />
+                </Field>
+                <div className="grid grid-cols-2 gap-2">
                   <Field label={t("Input")}>
                     <select
                       className="h-8 w-full rounded-md border bg-background px-2 font-mono text-xs"
-                      value={stage.input}
-                      onChange={(event) => updateStage(stage.key, { input: event.target.value })}
+                      value={selected.input}
+                      onChange={(event) => updateStage(selected.key, { input: event.target.value })}
                     >
                       {INPUT_KINDS.map((input) => (
                         <option key={input} value={input}>
@@ -844,54 +1137,65 @@ function WorkflowDialog({
                     <Input
                       type="number"
                       min={1}
-                      value={stage.batchSize}
-                      onChange={(event) => updateStage(stage.key, { batchSize: event.target.value })}
+                      value={selected.batchSize}
+                      onChange={(event) => updateStage(selected.key, { batchSize: event.target.value })}
                       className="h-8 text-xs"
                     />
                   </Field>
-                  <Field label={t("Depends on")}>
-                    <Input
-                      value={stage.dependsOn}
-                      onChange={(event) => updateStage(stage.key, { dependsOn: event.target.value })}
-                      className="h-8 font-mono text-xs"
-                      placeholder="discovery"
-                    />
-                  </Field>
                 </div>
-                <Field label={t("Params JSON")} className="mt-2">
+                <Field label={t("Depends on")}>
+                  <Input
+                    value={selected.dependsOn}
+                    onChange={(event) => updateStage(selected.key, { dependsOn: event.target.value })}
+                    className="h-8 font-mono text-xs"
+                    placeholder="discovery"
+                  />
+                </Field>
+                <Field label={t("Params JSON")}>
                   <Textarea
-                    value={stage.params}
-                    onChange={(event) => updateStage(stage.key, { params: event.target.value })}
-                    rows={3}
+                    value={selected.params}
+                    onChange={(event) => updateStage(selected.key, { params: event.target.value })}
+                    rows={5}
                     className="font-mono text-xs"
                     placeholder={'{\n  "severity": ["low", "medium", "high", "critical"]\n}'}
                   />
+                  {paramsError ? <p className="text-[10px] text-destructive">{paramsError}</p> : null}
                 </Field>
               </div>
-            ))}
-          </div>
+            ) : (
+              <div className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-xs">
+                {t("Select a stage to edit its fields.")}
+              </div>
+            )}
 
-          <div className="rounded-lg border bg-muted/20 p-3">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <p className="flex items-center gap-1.5 font-medium text-xs">
+            <datalist id="scan-engine-names">
+              {engineOptions.map((engine) => (
+                <option key={engine} value={engine} />
+              ))}
+            </datalist>
+
+            <details className="rounded-lg border bg-muted/20 p-2">
+              <summary className="flex cursor-pointer items-center gap-1.5 font-medium text-xs">
                 <FileCode2Icon className="size-3.5" /> {t("Definition preview")}
-              </p>
-              <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => void copyDefinition()}>
-                {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />} {t("Copy JSON")}
-              </Button>
-            </div>
-            <pre className="max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-[10px]">
-              {JSON.stringify(preview, null, 2)}
-            </pre>
-          </div>
+              </summary>
+              <div className="mt-2 space-y-2">
+                <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => void copyDefinition()}>
+                  {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />} {t("Copy JSON")}
+                </Button>
+                <pre className="max-h-48 overflow-auto rounded-md bg-background/60 p-2 font-mono text-[10px]">
+                  {JSON.stringify(preview, null, 2)}
+                </pre>
+              </div>
+            </details>
+          </aside>
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="border-t px-5 py-3">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
             {t("Cancel")}
           </Button>
           <Button onClick={() => void submit()} disabled={busy}>
-            {busy ? t("Saving…") : seed ? t("Create version") : t("Create workflow")}
+            {busy ? t("Saving…") : submitLabel}
           </Button>
         </DialogFooter>
       </DialogContent>
