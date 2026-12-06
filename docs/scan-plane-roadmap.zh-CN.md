@@ -1997,6 +1997,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Functions` | `dashboard` | `Dashboard` | 控制台 | `/dashboard` | 现有 |
 | `Functions` | `chat` | `Chat` | 对话 | `/chat` | 现有 |
 | `Functions` | `tasks` | `Tasks` | 任务 | `/function/tasks` | 现有 |
+| `Functions` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
 | `Runtime` | `browser` | `Browser` | 浏览器 | `/function/browser` | 现有 |
 | `Runtime` | `commands` | `Tool Execution` | 工具执行 | `/function/commands` | 现有 |
 | `Runtime` | `llm-records` | `LLM Recording` | LLM 录制 | `/function/llm-records` | 现有 |
@@ -2006,9 +2007,8 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Scan` | `scan-schedules` | `Schedules` | 计划 | `/scan/schedules` | 已落地 |
 | `Scan` | `scan-nodes` | `Nodes` | 节点 | `/scan/nodes` | 已落地 |
 | `Scan` | `scan-workflows` | `Workflows` | 工作流 | `/scan/workflows` | 已落地 |
-| `Assets & Risk` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
-| `Assets & Risk` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
-| `Assets & Risk` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
+| `Assets` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
+| `Assets` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
 | `System` | `llm` | `Model` | 模型 | `/system/llm` | 现有 |
 | `System` | `agents` | `Agent` | 智能体 | `/system/agents` | 现有 |
 | `System` | `mcp` | `MCP` | MCP | `/system/mcp` | 现有 |
@@ -2020,7 +2020,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `logs` | `System logs` | 系统日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Runtime` / `Scan` / `Assets & Risk` / `System` 五组。浏览器、工具执行、LLM 录制、工作空间和流量归入 `Runtime`；资产、企业和发现页归入 `Assets & Risk`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
+上述页面均已落地，侧边栏实际为 `Functions` / `Runtime` / `Scan` / `Assets` / `System` 五组。发现页放在任务下面；浏览器、工具执行、LLM 录制、工作空间和流量归入 `Runtime`；资产和企业归入 `Assets`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
 
 完整菜单预览（5 个分组，26 项）：
 
@@ -2028,7 +2028,8 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 功能 (Functions)
   ├─ 控制台                 [Dashboard]              /dashboard
   ├─ 对话                   [Chat]                   /chat
-  └─ 任务                   [Tasks]                  /function/tasks
+  ├─ 任务                   [Tasks]                  /function/tasks
+  └─ 发现                   [Findings]               /function/findings
 
 运行时 (Runtime)
   ├─ 浏览器                 [Browser]                /function/browser
@@ -2043,10 +2044,9 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   ├─ 节点                   [Nodes]                  /scan/nodes
   └─ 工作流                 [Workflows]              /scan/workflows
 
-资产与风险 (Assets & Risk)
+资产 (Assets)
   ├─ 资产                   [Assets]                 /function/assets
-  ├─ 企业                   [Companies]              /function/companies
-  └─ 发现                   [Findings]               /function/findings
+  └─ 企业                   [Companies]              /function/companies
 
 系统 (System)
   ├─ 模型                   [Model]                  /system/llm
