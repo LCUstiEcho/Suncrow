@@ -23,8 +23,16 @@ func TestProxyNodeLifecycle(t *testing.T) {
 	defer func() {
 		_, _ = d.Exec(`DELETE FROM audit_events WHERE company_id=$1`, companyID)
 		_, _ = d.Exec(`DELETE FROM runners WHERE company_id=$1`, companyID)
+		_, _ = d.Exec(`DELETE FROM company_authorizations WHERE company_id=$1`, companyID)
 		_, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
 	}()
+	if _, err := d.Exec(`
+INSERT INTO company_authorizations
+    (company_id, authorized_by, authorization_ref, starts_at, ends_at)
+VALUES ($1, 'test', $2, now(), now() + interval '1 day')`,
+		companyID, fmt.Sprintf("proxy-test-%d", time.Now().UnixNano())); err != nil {
+		t.Fatal(err)
+	}
 
 	ctx := context.Background()
 	store := d.ProxyNodes()
@@ -97,7 +105,7 @@ func TestProxyNodeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.Nodes.Total != 2 || summary.Nodes.Pending != 0 {
+	if summary.Nodes.Total != 2 || summary.Nodes.Pending != 0 || summary.Coverage.Unverified != 1 {
 		t.Fatalf("summary = %+v", summary)
 	}
 

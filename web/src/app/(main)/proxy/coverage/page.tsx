@@ -10,8 +10,10 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Company, ProxyCoverageResponse } from "@/lib/types";
@@ -25,7 +27,7 @@ const EMPTY: ProxyCoverageResponse = {
 export default function ProxyCoveragePage() {
   const [data, setData] = React.useState<ProxyCoverageResponse>(EMPTY);
   const [companies, setCompanies] = React.useState<Company[]>([]);
-  const [companyId, setCompanyId] = React.useState("all");
+  const [companyId, setCompanyId] = useQueryState("company", "all");
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
 
@@ -141,18 +143,19 @@ export default function ProxyCoveragePage() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <select
-          className="h-8 rounded-md border bg-background px-2 text-sm"
-          value={companyId}
-          onChange={(e) => setCompanyId(e.target.value)}
-        >
-          <option value="all">{t("All companies")}</option>
-          {companies.map((company) => (
-            <option key={company.id} value={String(company.id)}>
-              {company.name}
-            </option>
-          ))}
-        </select>
+        <Select value={companyId} onValueChange={setCompanyId}>
+          <SelectTrigger className="h-8 w-52">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All companies")}</SelectItem>
+            {companies.map((company) => (
+              <SelectItem key={company.id} value={String(company.id)}>
+                {company.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <span className="text-muted-foreground text-xs">
           {t("Rows come from company authorizations, not asset ownership.")}
         </span>
