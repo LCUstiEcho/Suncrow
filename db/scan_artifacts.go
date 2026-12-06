@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/LCUstiEcho/suncrow/scan"
 )
@@ -161,4 +162,62 @@ FROM scan_artifacts WHERE id=$1`, id).
 		return nil, fmt.Errorf("artifact %d has no storage path", a.ID)
 	}
 	return &a, nil
+}
+
+// PurgedScanArtifact is one artifact row removed by the retention task. The
+// caller removes StoragePath from disk after the transaction commits.
+type PurgedScanArtifact struct {
+	ID          int64
+	StoragePath string
+	SizeBytes   int64
+}
+
+// PurgeScanArtifactsBefore deletes artifact rows created before cutoff and
+// returns their storage paths. It uses SKIP LOCKED so a concurrent download
+// does not block the whole retention pass.
+func (s *ScanStore) PurgeScanArtifactsBefore(cutoff time.Time, limit int) ([]PurgedScanArtifact, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	rows, err := tx.Query(`
+SELECT id, storage_path, size_bytes
+FROM scan_artifacts
+WHERE created_at < $1
+ORDER BY created_at, id
+FOR UPDATE SKIP LOCKED
+LIMIT $2`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	var items []PurgedScanArtifact
+	ids := make([]int64, 0, limit)
+	for rows.Next() {
+		var item PurgedScanArtifact
+		if err := rows.Scan(&item.ID, &item.StoragePath, &item.SizeBytes); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		items = append(items, item)
+		ids = append(ids, item.ID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil, tx.Commit()
+	}
+	if _, err := tx.Exec(`DELETE FROM scan_artifacts WHERE id = ANY($1::bigint[])`, ids); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

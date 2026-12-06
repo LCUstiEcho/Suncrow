@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"log"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
 )
@@ -29,5 +32,53 @@ func (s *Server) initScanPlane() {
 	}
 	if _, err := store.EnsureLocalScanNode(s.dataDir, 2, nil); err != nil {
 		log.Printf("[scan] local node: %v", err)
+	}
+	go s.runScanArtifactGC(s.ctx)
+}
+
+// runScanArtifactGC removes scan artifacts older than the configured
+// retention window. A zero or negative retention disables the task.
+func (s *Server) runScanArtifactGC(ctx context.Context) {
+	days, err := strconv.Atoi(strings.TrimSpace(os.Getenv("SUNCROW_SCAN_ARTIFACT_RETENTION_DAYS")))
+	if err != nil || days <= 0 {
+		return
+	}
+	retention := time.Duration(days) * 24 * time.Hour
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		s.purgeScanArtifacts(time.Now().Add(-retention))
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) purgeScanArtifacts(cutoff time.Time) {
+	store := s.scanStore()
+	if store == nil {
+		return
+	}
+	for {
+		items, err := store.PurgeScanArtifactsBefore(cutoff, 500)
+		if err != nil {
+			log.Printf("[scan] artifact GC: %v", err)
+			return
+		}
+		for _, item := range items {
+			path, err := s.confineScanArtifactPath(item.StoragePath)
+			if err != nil {
+				log.Printf("[scan] artifact GC: skip %d: %v", item.ID, err)
+				continue
+			}
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				log.Printf("[scan] artifact GC: remove %d: %v", item.ID, err)
+			}
+		}
+		if len(items) < 500 {
+			return
+		}
 	}
 }

@@ -198,6 +198,48 @@ FROM scan_nodes WHERE id=$1`, id))
 	return n, err
 }
 
+// RotateScanNodeToken issues a new bearer token for a remote node and returns
+// the plaintext once. The previous token stops authenticating immediately.
+// Local nodes are managed by the control plane and cannot rotate here.
+func (s *ScanStore) RotateScanNodeToken(id int64, reason string) (string, error) {
+	token, err := newOpaqueToken("snt_")
+	if err != nil {
+		return "", err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	var kind string
+	var deletedAt sql.NullTime
+	if err := tx.QueryRow(`SELECT kind, deleted_at FROM scan_nodes WHERE id=$1 FOR UPDATE`, id).
+		Scan(&kind, &deletedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrScanNodeNotFound
+		}
+		return "", err
+	}
+	if deletedAt.Valid {
+		return "", ErrScanNodeNotFound
+	}
+	if kind == scan.NodeKindLocal {
+		return "", errors.New("local_node_protected")
+	}
+	if _, err := tx.Exec(`
+UPDATE scan_nodes SET token_hash=$1, token_revoked_at=NULL, last_error='', last_error_at=NULL
+WHERE id=$2`, tokenHash(token), id); err != nil {
+		return "", err
+	}
+	if err := insertNodeEvent(tx, id, "token_rotated", reason); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
 func scanNodeRow(sc interface{ Scan(...any) error }) (*scan.Node, error) {
 	var (
 		n          scan.Node

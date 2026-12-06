@@ -122,6 +122,33 @@ func (s *Server) resumeScanNode(w http.ResponseWriter, r *http.Request) {
 	s.setScanNodeDesired(w, r, scan.NodeDesiredActive, "maintenance_finished")
 }
 
+// POST /api/scan/nodes/{id}/rotate-token
+func (s *Server) rotateScanNodeToken(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanPathID(w, r, "id", "node")
+	if !ok {
+		return
+	}
+	token, err := store.RotateScanNodeToken(id, "operator token rotation")
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrScanNodeNotFound):
+			writeErr(w, http.StatusNotFound, "scan node not found")
+		case err.Error() == "local_node_protected":
+			writeErr(w, http.StatusConflict, "local_node_protected")
+		default:
+			writeErr(w, http.StatusConflict, err.Error())
+		}
+		return
+	}
+	node, _ := store.GetScanNode(id)
+	writeJSON(w, http.StatusOK, map[string]any{"node_token": token, "node": node})
+}
+
 // POST /api/scan/nodes/{id}/decommission
 func (s *Server) decommissionScanNode(w http.ResponseWriter, r *http.Request) {
 	store := s.scanStore()

@@ -1703,6 +1703,8 @@ export const api = {
   scanNodeEvents: (id: number) => get<{ events: ScanNodeEvent[]; count: number }>(`/scan/nodes/${id}/events`),
   scanNodeAction: (id: number, action: "disable" | "enable" | "drain" | "maintenance" | "resume") =>
     post<{ node: ScanNode }>(`/scan/nodes/${id}/${action}`),
+  scanRotateNodeToken: (id: number) =>
+    post<{ node_token: string; node: ScanNode }>(`/scan/nodes/${id}/rotate-token`),
   scanDecommissionNode: (id: number) => post<{ deleted: boolean }>(`/scan/nodes/${id}/decommission`),
   scanRegistrationTokens: () =>
     get<{ tokens: ScanRegistrationToken[]; count: number }>("/scan/node-registration-tokens"),

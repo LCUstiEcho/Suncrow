@@ -950,6 +950,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/scan/nodes/{id}/drain", perm.Authenticated, s.drainScanNode)
 	s.handle(mux, "POST /api/scan/nodes/{id}/maintenance", perm.Authenticated, s.maintainScanNode)
 	s.handle(mux, "POST /api/scan/nodes/{id}/resume", perm.Authenticated, s.resumeScanNode)
+	s.handle(mux, "POST /api/scan/nodes/{id}/rotate-token", perm.Authenticated, s.rotateScanNodeToken)
 	s.handle(mux, "POST /api/scan/nodes/{id}/decommission", perm.Authenticated, s.decommissionScanNode)
 	s.handle(mux, "POST /api/scan/node-registration-tokens", perm.Authenticated, s.createScanRegistrationToken)
 	s.handle(mux, "GET /api/scan/node-registration-tokens", perm.Authenticated, s.listScanRegistrationTokens)

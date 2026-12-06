@@ -88,6 +88,9 @@ export default function ScanNodesPage() {
   const [deployOpen, setDeployOpen] = React.useState(false);
   const [eventNode, setEventNode] = React.useState<ScanNode | null>(null);
   const [decommissionNode, setDecommissionNode] = React.useState<ScanNode | null>(null);
+  const [rotateNode, setRotateNode] = React.useState<ScanNode | null>(null);
+  const [rotatedToken, setRotatedToken] = React.useState("");
+  const [rotating, setRotating] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -243,6 +246,10 @@ export default function ScanNodesPage() {
               onEvents={() => setEventNode(node)}
               onAction={(action, ok) => act(() => api.scanNodeAction(node.id, action), ok)}
               onDecommission={() => setDecommissionNode(node)}
+              onRotate={() => {
+                setRotatedToken("");
+                setRotateNode(node);
+              }}
             />
           ))}
         </div>
@@ -308,6 +315,87 @@ export default function ScanNodesPage() {
       />
 
       <NodeEventsDialog node={eventNode} onOpenChange={(open) => !open && setEventNode(null)} />
+
+      <Dialog
+        open={!!rotateNode}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRotateNode(null);
+            setRotatedToken("");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("Rotate node token")}</DialogTitle>
+            <DialogDescription>
+              {rotatedToken
+                ? t("This is the only time the token is shown. Store it securely.")
+                : t(
+                    "Rotating the token invalidates the current token immediately. Deploy the new token to the node and restart it.",
+                  )}
+            </DialogDescription>
+          </DialogHeader>
+          {rotatedToken ? (
+            <div className="space-y-2">
+              <Label>{t("New node token")}</Label>
+              <div className="flex gap-2">
+                <Input readOnly value={rotatedToken} className="font-mono text-xs" />
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(rotatedToken);
+                    toast.success(t("Token copied"));
+                  }}
+                >
+                  <CopyIcon className="size-4" /> {t("Copy")}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Alert variant="destructive">
+              <CircleAlertIcon />
+              <AlertTitle>{rotateNode?.name}</AlertTitle>
+              <AlertDescription>
+                {t("The node will stop authenticating until the new token is deployed.")}
+              </AlertDescription>
+            </Alert>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setRotateNode(null);
+                setRotatedToken("");
+              }}
+            >
+              {rotatedToken ? t("Close") : t("Cancel")}
+            </Button>
+            {!rotatedToken && (
+              <Button
+                disabled={rotating}
+                onClick={async () => {
+                  const node = rotateNode;
+                  if (!node) return;
+                  setRotating(true);
+                  try {
+                    const result = await api.scanRotateNodeToken(node.id);
+                    setRotatedToken(result.node_token);
+                    toast.success(t("Node token rotated"));
+                    await load();
+                  } catch (err) {
+                    toast.error(t("Failed to rotate node token: {error}", { error: (err as Error).message }));
+                  } finally {
+                    setRotating(false);
+                  }
+                }}
+              >
+                <KeyRoundIcon className="size-4" /> {t("Rotate token")}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!decommissionNode} onOpenChange={(open) => !open && setDecommissionNode(null)}>
         <DialogContent>
@@ -392,11 +480,13 @@ function NodeCard({
   onEvents,
   onAction,
   onDecommission,
+  onRotate,
 }: {
   node: ScanNode;
   onEvents: () => void;
   onAction: (action: "disable" | "enable" | "drain" | "maintenance" | "resume", ok: string) => void;
   onDecommission: () => void;
+  onRotate: () => void;
 }) {
   const caps = capabilitiesOf(node);
   const labels = Object.entries((node.labels ?? {}) as Record<string, unknown>).filter(([, value]) => value !== "");
@@ -500,6 +590,11 @@ function NodeCard({
             <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEvents}>
               <ActivityIcon className="size-3.5" /> {t("Events")}
             </Button>
+            {node.kind === "remote" && (
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onRotate}>
+                <KeyRoundIcon className="size-3.5" /> {t("Rotate token")}
+              </Button>
+            )}
             {node.deletable && node.kind === "remote" && (
               <Button variant="ghost" size="sm" className="h-7 px-2 text-destructive text-xs" onClick={onDecommission}>
                 <Trash2Icon className="size-3.5" /> {t("Decommission")}

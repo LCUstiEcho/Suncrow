@@ -58,6 +58,19 @@ func TestScanRegistrationTokenLifecycle(t *testing.T) {
 	if _, err := store.AuthenticateScanNode(nodeToken); err != nil {
 		t.Fatalf("node token invalid: %v", err)
 	}
+	rotatedToken, err := store.RotateScanNodeToken(node.ID, "test rotation")
+	if err != nil {
+		t.Fatalf("rotate node token: %v", err)
+	}
+	if rotatedToken == nodeToken {
+		t.Fatal("rotated token was not changed")
+	}
+	if _, err := store.AuthenticateScanNode(nodeToken); !errors.Is(err, ErrScanNodeNotFound) {
+		t.Fatalf("old token after rotation err = %v", err)
+	}
+	if _, err := store.AuthenticateScanNode(rotatedToken); err != nil {
+		t.Fatalf("rotated token invalid: %v", err)
+	}
 	if _, _, err := store.RegisterScanNode(token, scan.NodeRegisterRequest{
 		Name: nodeName + "-again", InstanceID: fmt.Sprintf("inst2-%d", suffix),
 	}); !errors.Is(err, ErrScanRegistrationToken) {
@@ -103,6 +116,9 @@ func TestScanRegistrationTokenLifecycle(t *testing.T) {
 	}
 	if err := store.DecommissionScanNode(local.ID, "test"); err == nil || err.Error() != "local_node_protected" {
 		t.Fatalf("local decommission err = %v", err)
+	}
+	if _, err := store.RotateScanNodeToken(local.ID, "test"); err == nil || err.Error() != "local_node_protected" {
+		t.Fatalf("local token rotation err = %v", err)
 	}
 }
 

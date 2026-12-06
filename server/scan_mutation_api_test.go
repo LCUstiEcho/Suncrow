@@ -164,6 +164,81 @@ func TestScanJobAndNodeAPI(t *testing.T) {
 	}
 }
 
+func TestScanNodeTokenRotationAPI(t *testing.T) {
+	h := newScanAPIHarness(t)
+	suffix := time.Now().UnixNano()
+	rec, out := h.do(http.MethodPost, "/api/scan/node-registration-tokens", h.token, map[string]any{
+		"name_hint": "rotate-test", "ttl_seconds": 3600, "max_uses": 1,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create registration token: %d %s", rec.Code, rec.Body.String())
+	}
+	enrollToken := out["token"].(string)
+	req := httptest.NewRequest(http.MethodPost, "/api/scan-node/v1/register", bytes.NewReader(mustJSONBody(t, map[string]any{
+		"name": fmt.Sprintf("rotate-node-%d", suffix), "instance_id": fmt.Sprintf("rotate-inst-%d", suffix),
+		"version": "test", "capabilities": map[string]any{"engines": []string{"subfinder"}},
+	})))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Scan-Registration-Token", enrollToken)
+	reg := httptest.NewRecorder()
+	h.h.ServeHTTP(reg, req)
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("register node: %d %s", reg.Code, reg.Body.String())
+	}
+	var regOut map[string]any
+	_ = json.Unmarshal(reg.Body.Bytes(), &regOut)
+	nodeObj := regOut["node"].(map[string]any)
+	nodeID := int64(nodeObj["id"].(float64))
+	oldToken := regOut["node_token"].(string)
+	t.Cleanup(func() { _, _ = h.s.m.pg.Exec(`DELETE FROM scan_nodes WHERE id=$1`, nodeID) })
+
+	rec, out = h.do(http.MethodPost, fmt.Sprintf("/api/scan/nodes/%d/rotate-token", nodeID), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rotate token: %d %s", rec.Code, rec.Body.String())
+	}
+	newToken := out["node_token"].(string)
+	if newToken == "" || newToken == oldToken {
+		t.Fatalf("new token = %q old = %q", newToken, oldToken)
+	}
+	rec, _ = h.do(http.MethodPost, "/api/scan-node/v1/heartbeat", oldToken, map[string]any{
+		"instance_id": fmt.Sprintf("rotate-inst-%d", suffix), "status": "online", "version": "test",
+	})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("old token heartbeat = %d, want 401", rec.Code)
+	}
+	rec, _ = h.do(http.MethodPost, "/api/scan-node/v1/heartbeat", newToken, map[string]any{
+		"instance_id": fmt.Sprintf("rotate-inst-%d", suffix), "status": "online", "version": "test",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("new token heartbeat = %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec, out = h.do(http.MethodGet, "/api/scan/nodes", h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list nodes: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, raw := range out["nodes"].([]any) {
+		node := raw.(map[string]any)
+		if node["kind"] == scan.NodeKindLocal {
+			localID := int64(node["id"].(float64))
+			rec, _ = h.do(http.MethodPost, fmt.Sprintf("/api/scan/nodes/%d/rotate-token", localID), h.token, nil)
+			if rec.Code != http.StatusConflict {
+				t.Fatalf("local token rotation = %d, want 409", rec.Code)
+			}
+			break
+		}
+	}
+}
+
+func mustJSONBody(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func TestScanScheduleAPI(t *testing.T) {
 	h := newScanAPIHarness(t)
 	suffix := time.Now().UnixNano()
