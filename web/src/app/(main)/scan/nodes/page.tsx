@@ -1166,6 +1166,7 @@ function NodeEventsDialog({ node, onOpenChange }: { node: ScanNode | null; onOpe
 
   React.useEffect(() => {
     if (!node) return;
+    setEvents([]);
     setLoading(true);
     api
       .scanNode(node.id)

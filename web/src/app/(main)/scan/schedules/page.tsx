@@ -407,6 +407,9 @@ function ScheduleDialog({
   const summary = React.useMemo(() => {
     if (mode === "custom") return t("Custom Cron");
     if (mode === "interval") {
+      if (intervalHours === "1") {
+        return t("Every hour at minute {minute}", { minute });
+      }
       return t("Every {count} hours at minute {minute}", { count: intervalHours, minute });
     }
     if (mode === "daily") return t("Daily at {time}", { time });
