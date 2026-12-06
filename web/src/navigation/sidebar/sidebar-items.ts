@@ -83,9 +83,6 @@ export const sidebarItems: NavGroup[] = [
       { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
       { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
       { id: "llm-records", title: t("LLM Recording"), url: "/function/llm-records", icon: Radio },
-      { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
-      { id: "companies", title: t("Companies"), url: "/function/companies", icon: BuildingIcon },
-      { id: "sync", title: t("Asset Sync"), url: "/function/sync", icon: FolderSync },
       { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
     ],
   },
@@ -101,6 +98,15 @@ export const sidebarItems: NavGroup[] = [
   },
   {
     id: 3,
+    label: t("Assets & Risk"),
+    items: [
+      { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
+      { id: "companies", title: t("Companies"), url: "/function/companies", icon: BuildingIcon },
+      { id: "sync", title: t("Asset Sync"), url: "/function/sync", icon: FolderSync },
+    ],
+  },
+  {
+    id: 4,
     label: t("System"),
     items: [
       { id: "llm", title: t("LLM"), url: "/system/llm", icon: Brain },

@@ -353,6 +353,7 @@
   "Asset test coverage": "Varlık test kapsaması",
   "Assets": "Varlıklar",
   "Assets API": "Varlık API'si",
+  "Assets & Risk": "Varlıklar ve riskler",
   "Assets involved · {count}": "İlgili varlıklar · {count}",
   "Assets listed must be a whole number between 0 and {max}": "Listelenen varlık sayısı 0 ile {max} arasında bir tam sayı olmalıdır",
   "Assets listed per finding": "Bulgu başına listelenen varlık",

@@ -353,6 +353,7 @@
   "Asset test coverage": "Cobertura de testes de ativos",
   "Assets": "Ativos",
   "Assets API": "API de ativos",
+  "Assets & Risk": "Ativos e riscos",
   "Assets involved · {count}": "Ativos envolvidos · {count}",
   "Assets listed must be a whole number between 0 and {max}": "A quantidade de ativos listados deve ser um número inteiro entre 0 e {max}",
   "Assets listed per finding": "Ativos listados por achado",

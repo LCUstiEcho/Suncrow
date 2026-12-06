@@ -353,6 +353,7 @@
   "Asset test coverage": "资产测试覆盖度",
   "Assets": "资产",
   "Assets API": "资产 API",
+  "Assets & Risk": "资产与风险",
   "Assets involved · {count}": "涉及资产 · {count}",
   "Assets listed must be a whole number between 0 and {max}": "展示资产数量必须是 0 到 {max} 之间的整数",
   "Assets listed per finding": "每项发现展示的资产数",

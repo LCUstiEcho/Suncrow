@@ -1994,14 +1994,14 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Functions` | `browser` | `Browser` | 浏览器 | `/function/browser` | 现有 |
 | `Functions` | `commands` | `Tool Execution` | 工具执行 | `/function/commands` | 现有 |
 | `Functions` | `llm-records` | `LLM Recording` | LLM 录制 | `/function/llm-records` | 现有 |
-| `Functions` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
-| `Functions` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
-| `Functions` | `sync` | `Asset Sync` | 资产同步 | `/function/sync` | 现有 |
 | `Functions` | `workspace` | `Workspace` | 工作空间 | `/function/workspace` | 现有 |
 | `Scan` | `scan-jobs` | `Scan jobs` | 扫描作业 | `/scan/jobs` | 已落地 |
 | `Scan` | `scan-schedules` | `Scan schedules` | 扫描计划 | `/scan/schedules` | 已落地 |
 | `Scan` | `scan-nodes` | `Scan nodes` | 扫描节点 | `/scan/nodes` | 已落地 |
 | `Scan` | `scan-workflows` | `Scan workflows` | 扫描工作流 | `/scan/workflows` | 已落地 |
+| `Assets & Risk` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
+| `Assets & Risk` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
+| `Assets & Risk` | `sync` | `Asset Sync` | 资产同步 | `/function/sync` | 现有 |
 | `System` | `llm` | `LLM` | 大语言模型 | `/system/llm` | 现有 |
 | `System` | `agents` | `Agent` | 智能体 | `/system/agents` | 现有 |
 | `System` | `mcp` | `MCP` | MCP | `/system/mcp` | 现有 |
@@ -2015,9 +2015,9 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `logs` | `Logs` | 日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `System` 三组。企业页保留在 `Functions` 分组，不单独建立“资产与风险”分组。
+上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `Assets & Risk` / `System` 四组。资产、企业和资产同步归入 `Assets & Risk`，发现页仍保留在 `Functions`。
 
-完整菜单预览（3 个分组，28 项）：
+完整菜单预览（4 个分组，28 项）：
 
 ```text
 功能 (Functions)
@@ -2029,9 +2029,6 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   ├─ 浏览器                 [Browser]                /function/browser
   ├─ 工具执行               [Tool Execution]         /function/commands
   ├─ LLM 录制               [LLM Recording]          /function/llm-records
-  ├─ 资产                   [Assets]                 /function/assets
-  ├─ 企业                   [Companies]              /function/companies
-  ├─ 资产同步               [Asset Sync]             /function/sync
   └─ 工作空间               [Workspace]              /function/workspace
 
 扫描 (Scan)
@@ -2039,6 +2036,11 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   ├─ 扫描计划               [Scan schedules]         /scan/schedules
   ├─ 扫描节点               [Scan nodes]             /scan/nodes
   └─ 扫描工作流             [Scan workflows]         /scan/workflows
+
+资产与风险 (Assets & Risk)
+  ├─ 资产                   [Assets]                 /function/assets
+  ├─ 企业                   [Companies]              /function/companies
+  └─ 资产同步               [Asset Sync]             /function/sync
 
 系统 (System)
   ├─ 大语言模型             [LLM]                    /system/llm
@@ -2072,13 +2074,13 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 `Traffic` 保留在 `Functions`：它的主工作是全局录制代理、请求/响应查看、重放和 Hooks，是操作工具；虽然可以关联 finding，但不应因此把整个流量工作台塞进“资产与风险”。
 
-分组层面只新增两个 key：`Scanning`（扫描）和 `Assets & Risk`（资产与风险）。`Functions` 和 `System` 保留原名。不要用 `Workspace` 当“工作台”分组 key，因为 `Workspace` 已经被 `/function/workspace` 占用，中文是“工作空间”。
+分组层面只新增两个 key：`Scan`（扫描）和 `Assets & Risk`（资产与风险）。`Functions` 和 `System` 保留原名。不要用 `Workspace` 当“工作台”分组 key，因为 `Workspace` 已经被 `/function/workspace` 占用，中文是“工作空间”。
 
 这里的关键不是“多一个菜单”，而是把对象边界定清楚：
 
 - **功能**回答“平台现在在做什么”；
 - **扫描**回答“确定性扫描作业如何运行、何时自动运行”；
-- **功能分组里的资产、企业与发现页面**回答“资产有哪些、发现了什么、如何同步”；
+- **资产与风险分组**回答“资产有哪些、如何同步”，**功能分组里的发现页面**回答“发现了什么”；
 - **系统**回答“平台如何配置和治理”。
 
 ### 9.2 扫描区块内部不再做“总览”
@@ -2447,12 +2449,12 @@ UI 的“等待首次心跳”要给出可读失败原因：
 
 当前 `NavGroup` 已经支持多个分组，因此不需要重写导航组件，只需要调整 `sidebarItems`：
 
-> 企业页和 `Companies` 菜单已落地，但仍挂在 `Functions` 组；下面的四组结构要等 `/scan/*` 页面落地后一次性切换，避免只完成一半分组。
+> `/scan/*` 页面已落地，侧边栏已切换为下面的四组结构；企业页和 `Companies` 菜单同时从 `Functions` 迁入 `Assets & Risk`。
 
 ```ts
 export const sidebarItems: NavGroup[] = [
   { id: 1, label: t("Functions"), items: [...] },
-  { id: 2, label: t("Scanning"), items: [...] },
+  { id: 2, label: t("Scan"), items: [...] },
   { id: 3, label: t("Assets & Risk"), items: [...] },
   { id: 4, label: t("System"), items: [...] },
 ];

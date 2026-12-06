@@ -353,6 +353,7 @@
   "Asset test coverage": "Độ bao phủ kiểm thử tài sản",
   "Assets": "Tài sản",
   "Assets API": "API tài sản",
+  "Assets & Risk": "Tài sản và rủi ro",
   "Assets involved · {count}": "Tài sản liên quan · {count}",
   "Assets listed must be a whole number between 0 and {max}": "Số tài sản hiển thị phải là số nguyên từ 0 đến {max}",
   "Assets listed per finding": "Số tài sản hiển thị cho mỗi phát hiện",
