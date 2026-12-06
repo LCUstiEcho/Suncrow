@@ -119,7 +119,8 @@ func (s *Server) scanNodeClaim(w http.ResponseWriter, r *http.Request) {
 	if req.Limit <= 0 {
 		req.Limit = 1
 	}
-	claims, err := s.scanStore().ClaimScanWork(node, req.InstanceID, req.Limit)
+	requireEgress := strings.TrimSpace(os.Getenv("SUNCROW_SCAN_REQUIRE_EGRESS")) == "1"
+	claims, err := s.scanStore().ClaimScanWorkWithPolicy(node, req.InstanceID, req.Limit, requireEgress)
 	if err != nil {
 		writeScanNodeErr(w, err)
 		return
@@ -284,6 +285,8 @@ func writeScanNodeErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusForbidden, "node_revoked")
 	case errors.Is(err, db.ErrScanNodeNotClaimable):
 		writeErr(w, http.StatusConflict, "node_not_claimable")
+	case errors.Is(err, db.ErrScanNodeEgressRequired):
+		writeErr(w, http.StatusConflict, "egress_required")
 	default:
 		writeErr(w, http.StatusInternalServerError, err.Error())
 	}

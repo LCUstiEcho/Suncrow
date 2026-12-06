@@ -152,6 +152,7 @@ export function FilterSummary({ filter }: { filter: NotificationFilter }) {
   if (filter.asset_ids?.length) parts.push(t("{count} assets", { count: filter.asset_ids.length }));
   if (filter.on_status_change) parts.push(t("includes status changes"));
   if (filter.on_quota_alert) parts.push(t("includes LLM quota alerts"));
+  if (filter.on_scan_node_offline) parts.push(t("includes scan node offline alerts"));
   if (parts.length === 0) {
     return <p className="text-muted-foreground text-sm">{t("All vulnerabilities")}</p>;
   }

@@ -505,6 +505,7 @@ type httpxResult struct {
 	Webserver     string          `json:"webserver"`
 	CDNName       string          `json:"cdn_name"`
 	JARMHash      string          `json:"jarm_hash"`
+	Favicon       string          `json:"favicon"`
 	ContentLength int64           `json:"content_length"`
 	Host          string          `json:"host"`
 	IP            string          `json:"ip"`
@@ -529,7 +530,7 @@ func (s *Result) addHttpx(line []byte) {
 	s.hosts[host] = true
 	s.urls[u] = true
 	item := Asset{Type: "service", URL: u, PageTitle: r.Title, Technologies: r.Tech,
-		WebServer: r.Webserver, CDNName: r.CDNName, JARM: r.JARMHash, TLS: r.TLS}
+		WebServer: r.Webserver, CDNName: r.CDNName, JARM: r.JARMHash, FaviconMMH3: r.Favicon, TLS: r.TLS}
 	for _, c := range []string{r.IP, r.Host} {
 		if ip := net.ParseIP(strings.TrimSpace(c)); ip != nil {
 			item.IP = ip.String()

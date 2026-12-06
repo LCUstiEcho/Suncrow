@@ -33,6 +33,8 @@ type Filter struct {
 	// OnQuotaAlert opts this channel into LLM quota/balance alerts. It is off by
 	// default, like status-change pushes, so existing finding channels stay quiet.
 	OnQuotaAlert bool `json:"on_quota_alert"`
+	// OnScanNodeOffline opts this channel into scan node liveness alerts.
+	OnScanNodeOffline bool `json:"on_scan_node_offline"`
 }
 
 // ParseFilter parses a channel's filter configuration.
@@ -94,6 +96,9 @@ func (f Filter) Validate() error {
 func Match(f Filter, s Snapshot) bool {
 	if s.Kind == EventLLMQuotaAlert {
 		return f.OnQuotaAlert
+	}
+	if s.Kind == EventScanNodeOffline {
+		return f.OnScanNodeOffline
 	}
 	// Status-change events are only received by channels that explicitly opted
 	// in. Default is off, because the vast majority of users expect "push" to

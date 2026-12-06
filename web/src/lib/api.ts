@@ -108,6 +108,7 @@ import type {
   SkillItem,
   SSProject,
   SSTask,
+  ScopeRow,
   Stats,
   TamperDryRunRequest,
   TamperDryRunResult,
@@ -592,19 +593,22 @@ export const api = {
 
   // ---- assets ----
   // Server-side paginated: pass limit/offset, get back the page + full match total.
-  assets: (type = "", limit = 50, offset = 0, companyId: number | null = null) =>
+  assets: (type = "", limit = 50, offset = 0, companyId: number | null = null, unassigned = false) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}`,
+      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   asset: (id: number) => get<{ asset: Asset }>(`/assets/${id}`).then((r) => r.asset),
-  searchAssets: (dsl: string, type = "", limit = 50, offset = 0, companyId: number | null = null) =>
+  updateAssetTags: (id: number, tags: string[]) =>
+    patch<{ asset: Asset }>(`/assets/${id}/tags`, { tags }).then((r) => r.asset),
+  searchAssets: (dsl: string, type = "", limit = 50, offset = 0, companyId: number | null = null, unassigned = false) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}`,
+      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
-  assetCounts: (taskId = "", companyId: number | null = null) => {
+  assetCounts: (taskId = "", companyId: number | null = null, unassigned = false) => {
     const p = new URLSearchParams();
     if (taskId) p.set("task_id", taskId);
     if (companyId) p.set("company_id", String(companyId));
+    if (unassigned) p.set("unassigned", "1");
     const qs = p.toString();
     return get<Record<string, number>>(`/assets/counts${qs ? `?${qs}` : ""}`);
   },
@@ -618,11 +622,12 @@ export const api = {
     get<{ asset_id: number; observations: AssetScanHistoryItem[]; count: number; total: number }>(
       `/assets/${id}/scan-history?limit=${limit}&offset=${offset}`,
     ),
-  assetFacets: (type = "", companyId: number | null = null, limit = 12) => {
+  assetFacets: (type = "", companyId: number | null = null, limit = 12, unassigned = false) => {
     const p = new URLSearchParams();
     if (type) p.set("type", type);
     if (companyId) p.set("company_id", String(companyId));
     p.set("limit", String(limit));
+    if (unassigned) p.set("unassigned", "1");
     return get<AssetFacets>(`/assets/facets?${p.toString()}`);
   },
   suspiciousAssets: (type = "", limit = 50, offset = 0, companyId: number | null = null) =>
@@ -655,6 +660,7 @@ export const api = {
 
   // ---- companies (company + asset scope; the single source of ownership) ----
   companies: () => get<Company[]>("/companies").then(arr),
+  company: (id: number) => get<{ company: Company; scope: ScopeRow[] }>(`/companies/${id}`),
   createCompany: (name: string, scope: CompanyScopeRule[]) =>
     post<{ id: number; created: boolean; scope_added?: number; scope_invalid?: number; scope_errors?: string[] }>(
       "/companies",
@@ -1705,6 +1711,8 @@ export const api = {
     post<{ node: ScanNode }>(`/scan/nodes/${id}/${action}`),
   scanRotateNodeToken: (id: number) =>
     post<{ node_token: string; node: ScanNode }>(`/scan/nodes/${id}/rotate-token`),
+  scanUpdateNodeLabels: (id: number, labels: Record<string, string>) =>
+    put<{ node: ScanNode }>(`/scan/nodes/${id}/labels`, { labels }),
   scanDecommissionNode: (id: number) => post<{ deleted: boolean }>(`/scan/nodes/${id}/decommission`),
   scanRegistrationTokens: () =>
     get<{ tokens: ScanRegistrationToken[]; count: number }>("/scan/node-registration-tokens"),

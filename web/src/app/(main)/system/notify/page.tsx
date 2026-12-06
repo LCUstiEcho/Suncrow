@@ -161,6 +161,7 @@ export default function NotifyPage() {
       asset_ids: parseIDs(form.assetIDsText),
       on_status_change: form.onStatusChange,
       on_quota_alert: form.onQuotaAlert,
+      on_scan_node_offline: form.onScanNodeOffline,
     };
   }
 
@@ -659,6 +660,14 @@ export default function NotifyPage() {
                       aria-label={t("Include LLM quota alerts")}
                     />
                     {t("Also push LLM quota / balance alerts (realtime mode only)")}
+                  </div>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Switch
+                      checked={form.onScanNodeOffline}
+                      onCheckedChange={(v) => setF({ onScanNodeOffline: v })}
+                      aria-label={t("Include scan node offline alerts")}
+                    />
+                    {t("Also push scan node offline alerts (realtime mode only)")}
                   </div>
                 </div>
               </div>

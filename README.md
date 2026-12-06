@@ -43,8 +43,9 @@ single PostgreSQL source of truth behind one web console.
 
 > **Status: early development.** The current tree provides the agent runtime, console, evidence
 > model, container execution stack and a native scan plane (jobs, schedules, distributed nodes and
-> AI scan tools), including job-to-job asset diffs. FOFA sources, port/service history and
-> control-plane HA remain roadmap items.
+> AI scan tools), including egress-aware nodes, offline alerts, job-to-job asset diffs, service
+> history and company drill-downs. FOFA sources, httpx screenshots, an external result import API
+> and control-plane HA remain roadmap items.
 > Do not treat this README as a claim that every capability described below is finished.
 
 ## The name

@@ -1,7 +1,11 @@
-# 远程执行节点（Agent）设计
+# 内网代理（Remote Agent）设计
 
-状态：设计稿 v1.3（可实施契约）。更新：2026-12-06。本文统一描述单租户、
-多公司、多网段场景下的远程执行能力。
+状态：设计稿 v1.4（可实施契约）。更新：2026-12-06。本文统一描述单租户、
+多公司、多网段场景下的内网代理与远程执行能力。
+
+v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代理节点 / 网络覆盖”，
+`worker/tunnel` 只作为节点类型，不再上升为菜单。`runner` 继续作为内部持久化、
+调度和 agent 二进制术语，不直接出现在导航和页面标题中。
 
 本文中的代码标识保持英文；业务术语使用中文。文中“公司”指资产图里已有的
 `companies` 行，不引入“子公司”实体。
@@ -15,6 +19,8 @@
 - 任务（task）是唯一工作单元，不引入项目（project）或评估（engagement）。
 - 操作员可以手动把 agent 放进目标公司网络。agent 有两种模式：
   `worker` 负责执行任务，`tunnel` 只提供受控出站通道。
+- 用户可见的产品能力叫“内网代理”，部署后的 agent 记录叫“代理节点”；代理节点
+  按用途分为“执行节点（worker）”和“出口节点（tunnel）”。
 - agent 只出站连接控制面，不开入站编排端口。
 - Linux 和 Windows 都支持单文件 agent。P1 的 Windows 只做 `tunnel`；Windows
   Server 2008 R2 SP1 及以上的 x64 版本（含 Core）只安装一个
@@ -56,7 +62,8 @@ Suncrow 现有的执行链是“面板拨 runner”：
    `worker` 或 `tunnel`。
 2. agent 只出站连接控制面，不需要在目标网络开放入站端口。
 3. 每个 agent 有独立身份，可批准、排水、吊销，不使用全局共享密钥。
-4. 任务只能使用同公司的在线 agent，并在启动后粘住执行节点和出口节点。
+4. 任务只能使用同公司的在线 agent，并在启动后粘住执行节点（worker）和
+   出口节点（tunnel）。
 5. 一个公司可以有多个 agent，用标签区分办公网、工厂网、云上 VPC 等。
 6. scope 在执行点强制，agent 不能扩大 scope。
 7. 证据按执行模式采集：`worker` 模式下在 worker 执行点采集；`tunnel`
@@ -90,6 +97,12 @@ Suncrow 现有的执行链是“面板拨 runner”：
 | --- | --- |
 | Panel | Suncrow 控制面。持有 PostgreSQL、UI、LLM 密钥和任务状态。 |
 | Agent | 长期节点，复用 `suncrow-runner`，增加 link 模式；分为 `worker` 或 `tunnel`。 |
+| 内网代理 | 用户可见的产品能力名称；把代理节点放进目标公司内网，为任务提供执行环境和出口链路。 |
+| 代理节点 | 用户可见的节点名称；对应 `runners` 表的一行，类型为 `worker` 或 `tunnel`。 |
+| 执行节点 | 代理节点类型；`execution_mode=worker`，负责执行任务和 TaskFS。 |
+| 出口节点 | 代理节点类型；`execution_mode=tunnel`，只提供受控 HTTP CONNECT / SOCKS5 TCP egress。 |
+| 网络覆盖 | 用户可见的派生视图；展示授权 scope 与可达代理节点的覆盖、缺口、越界和未验证状态。 |
+| Runner | 内部持久化、调度和 agent 二进制术语；不是 UI 菜单名，不直接暴露给最终用户。 |
 | Worker | 执行节点；P1 是 Linux 容器运行时，也可以是 panel 本地 worker。 |
 | Tunnel | 只提供受控 HTTP CONNECT / SOCKS5 TCP egress 的 agent；不执行命令、不建工作区。 |
 | Task | 唯一工作单元，属于一个公司，运行期间绑定执行路径和可选出口节点。 |
@@ -124,7 +137,7 @@ Company (companies)
 3. 每个 agent 独立证书，不使用跨主机共享的 agent 密钥。
 4. 注册必须显式：token → `pending` → 操作员批准 → `online`。
 5. `execution_mode` 在创建时确定，`worker` 与 `tunnel` 不互换。任务启动时绑定
-   执行节点和出口节点，不静默迁移。
+   执行 worker 和出口 tunnel，不静默迁移。
 6. `tunnel` 不能执行 `exec`、不能读写 TaskFS、不能启动 browser/MCP；收到这些请求
    必须拒绝，而不是本地降级。
 7. scope 按任务冻结，并在 worker egress proxy 和 tunnel egress policy 双重执行。
@@ -138,31 +151,32 @@ Company (companies)
 ## 5. 总体架构
 
 ```text
-                    ┌────────────── Panel ─────────────────────┐
-                    │ RunnerHub  Router  Scheduler             │
-                    │ TaskFS     Evidence  EgressConnector     │
-                    │ Local Linux Worker（现有 compose runner）│
-                    └──────▲───────────────────────┬───────────┘
-                           │ mTLS 反连             │ proxy 流 / 受控 egress
-        ┌──────────────────┴──┐          ┌─────────▼──────────────────┐
-        │ Worker A（公司甲）    │          │ Tunnel A（公司甲 Windows）  │
-        │ execution_mode=worker│          │ execution_mode=tunnel      │
-        │ docker / k8s         │          │ 单 exe，无 Docker          │
-        │ ├ task worker        │          │ ├ proxy stream             │
-        │ ├ TaskFS             │          │ ├ scope/DNS/audit          │
-        │ └ capture proxy      │          │ └ 无 task workspace        │
-        └──────────────────────┘          └────────────────────────────┘
+┌──────────────────────── Panel ────────────────────────┐
+                    │ RunnerHub  Router  Scheduler                  │
+                    │ TaskFS     Evidence  EgressConnector          │
+                    │ Local Linux Worker（现有 compose runner）     │
+                    └──────▲────────────────────────┬───────────────┘
+                           │ mTLS 反连              │ proxy 流 / 受控 egress
+        ┌──────────────────┴──┐           ┌─────────▼──────────────────┐
+        │ Worker A（公司甲）    │           │ Tunnel A（公司甲 Windows）  │
+        │ execution_mode=worker│  egress   │ execution_mode=tunnel      │
+        │ docker / k8s         │──stream──▶│ 单 exe，无 Docker          │
+        │ ├ task worker        │           │ ├ proxy stream             │
+        │ ├ TaskFS             │           │ ├ scope/DNS/audit          │
+        │ └ capture proxy      │           │ └ 无 task workspace        │
+        └──────────────────────┘           └────────────────────────────┘
 
-        Panel local worker --EgressConnector--proxy stream--> Tunnel A --> 目标网段
+        Panel local worker --local proxy--> EgressConnector --proxy 流--> Tunnel A --> 目标网段
+        Worker A task ------egress 流-----> EgressConnector --proxy 流--> Tunnel A --> 目标网段
 ```
 
-四个平面分开：
+五个平面分开：
 
 | 平面 | 职责 |
 | --- | --- |
 | 控制面 | 注册、心跳、任务下发、scope 更新、吊销、调度 |
 | 数据面 | exec RPC、文件、日志、大对象传输、tunnel proxy 流 |
-| 采集面 | worker 侧 MITM/PCAP；tunnel 模式的 panel 侧连接审计和 HTTP(S) 采集 |
+| 采集面 | worker 模式在 worker 侧 MITM/PCAP；tunnel 模式正文在 panel EgressConnector 采集，tunnel 只记连接审计 |
 | pivot 面 | P1 只有任务绑定的受控 egress；P3 才做多跳 pivot |
 | 工具面 | 决定每个工具在 panel、Linux worker 还是 worker agent 执行；tunnel 不执行工具 |
 
@@ -174,7 +188,7 @@ Company (companies)
 | --- | --- | --- |
 | Bash | worker（Linux agent 或 panel 本地 worker） | `tunnel` 不执行命令 |
 | Read / Write / Edit / List | worker 工作区（经 TaskFS） | 必须和 Bash 读写同一份工作区；tunnel 无工作区 |
-| WebFetch | worker 侧 fetch；tunnel 模式下为 panel 侧 fetch + tunnel egress | 取决于执行模式 |
+| WebFetch | worker 侧 fetch；tunnel 模式下由 panel 侧 fetch 或 worker 的 `egress` 流汇入 panel connector | 取决于执行模式；正文采集只在 panel 侧 |
 | custom HTTP tool | 同 WebFetch | 不允许绕过 tunnel scope |
 | Browser / Playwright MCP | worker agent 侧浏览器，P2 | tunnel 模式不支持，preflight 拒绝 |
 | stdio MCP | worker agent 侧 MCP supervisor，P2 | tunnel 模式不支持 |
@@ -186,6 +200,11 @@ Company (companies)
 这些能力的任务必须绑定 `worker`，或者使用 panel 本地 worker。P1 必须先落
 Bash + TaskFS；WebFetch / browser / MCP 的 worker agent 侧执行可以分阶段，但在
 它们完成前，远端任务不能声称具备这些能力，UI 要明确降级。
+
+远端 worker 绑定 tunnel 时，task 容器不直接访问目标，也不直接连接 panel。
+worker agent 在任务网络内提供 `egress` 桥接（见 13.2 和 41.5.2），由它经既有
+mTLS link 打开 `egress` 流；panel EgressConnector 再打开 `proxy` 流到 tunnel。
+这样既不要求公司网络放通第二个入站端口，也不允许 worker 绕过 connector 直连。
 
 ## 6. 公司与 agent 模型
 
@@ -200,7 +219,8 @@ Bash + TaskFS；WebFetch / browser / MCP 的 worker agent 侧执行可以分阶�
 - 必须绑定 `company_id`。
 - `execution_mode` 只能是 `worker` 或 `tunnel`，创建后不可修改。
 - `worker`：执行任务，`backend` 为 `docker` 或 `kubernetes`，能力至少包含
-  `exec`；可选 `taskfs/fetch/browser/mcp/pcap`。
+  `exec`；P1 远端 worker 还必须上报 `egress`，用于把 task 流量经 link 送到
+  panel EgressConnector。可选 `taskfs/fetch/browser/mcp/pcap`。
 - `tunnel`：只提供 `proxy` 和 `connect`，不设置 worker image，不要求 Docker，
   不创建任务工作区。P1 的 Windows Server 全部走这个模式。
 - 用 `labels` 表达网段和位置，例如：
@@ -216,6 +236,9 @@ Bash + TaskFS；WebFetch / browser / MCP 的 worker agent 侧执行可以分阶�
 - 新增 `tasks.runner_id`（执行 worker，可为空）和 `tasks.egress_runner_id`
   （出口 tunnel，可为空）。`runner_id` 为空且 `egress_runner_id` 非空时，工具在
   panel 本地 worker 执行，流量经 tunnel 出国。
+- 派生字段 `execution_plane`：`runner_id` 为空为 `panel`，非空为 `runner`。
+  secret lease、capture CA 注入和证据归属都按这个字段分流，不再靠“猜 runner_id
+  是否为空”。
 - 调度器写入两个字段都是候选绑定；worker `prepare` 和 tunnel `egress prepare`
   接受并进入 `dispatched` 后粘住。若两者都存在，必须属于同一 `company_id`。
 - P1 不允许已 dispatch/running 的任务改派；`prepare` 在创建容器前被拒绝时，
@@ -333,6 +356,7 @@ Panel → Agent: Welcome {
 | `file` | 工作区 HTTP API：`/v1/tasks/{id}/fs/...` |
 | `tool` | fetch、browser、MCP 的 HTTP API 或原始双向流 |
 | `log` | 执行输出、采集状态流 |
+| `egress` | worker 发起的任务级上行流：把 task 的 HTTP CONNECT/SOCKS5 字节送到 panel EgressConnector |
 | `proxy` | tunnel 输出的受控 HTTP CONNECT/SOCKS5 TCP 流 |
 | `pivot` | 已批准的多跳 SOCKS5 或端口转发（P3） |
 
@@ -364,17 +388,24 @@ yamux 流；`sandbox.Client` 的 `Health/Exec/Kill/Delete` 签名不变，只增
 
 | 消息 | 作用 |
 | --- | --- |
-| `scope_update` | 任务 scope 变更；agent 立即更新 egress policy 并关闭越界连接 |
-| `egress_prepare` | tunnel 为任务预留出口容量并应用 scope/revision/端口策略 |
+| `scope_update` | 任务 scope 变更；agent 立即更新 policy，扫一遍活跃流并关闭越界连接后再 ack |
 | `egress_release` | 任务结束、取消或暂停时释放 tunnel 出口 |
 | `drain` | 停止接收新任务，已有任务继续 |
 | `revoke` | 立即关闭链路并拒绝重连 |
 | `kill_task` / `delete_task` | 终止或清理指定任务容器 |
 | `rotate_cert` | 触发证书轮换 |
-| `reachability_probe` | 请求重新上报或探活可达网段 |
+| `reachability_probe` | 请求重新上报或探活可达网段/域名 |
+| `revoke_secrets` | 立即清除 agent 内存中的指定 secret lease |
+| `evidence_ack` | panel 已验签入库，agent 可 GC 对应 manifest/blob |
+| `reconcile` | 断线后对齐容器、exec、reservation 和活跃 egress/proxy 流 |
+| `state_snapshot` | outbox 过期后的全量状态对齐；超过 64 KiB 分片 |
 
 控制消息带单调序号；agent 断线重连后从最后 ack 序号继续。不能依赖“下一次 exec”
 才生效，否则 scope 收窄和吊销会留下窗口。
+
+`egress_prepare` 不是控制消息，而是 HTTP 请求（见 43.7）；tunnel 出口的预留、
+token 轮换和策略应用都走这条同步请求，失败直接返回结构化错误。控制面只负责
+`scope_update`、`egress_release` 和 `reconcile`，避免同一语义有两条写入路径。
 
 ## 10. 任务调度
 
@@ -393,6 +424,8 @@ yamux 流；`sandbox.Client` 的 `Health/Exec/Kill/Delete` 签名不变，只增
 - 状态 `online`（或允许收尾的 `draining`）；
 - 标签匹配；
 - 任务的 `required_capabilities` 被 worker 的 `capabilities` 覆盖；
+- 任务绑定 tunnel 且使用远程 worker 时，worker 必须上报 `egress` 能力；没有
+  `egress` 的旧 worker 只能执行本机直连任务，不能伪装成 tunnel 任务；
 - 运行中任务数小于 `capacity`；
 - 证书有效且未吊销。
 
@@ -400,9 +433,11 @@ yamux 流；`sandbox.Client` 的 `Health/Exec/Kill/Delete` 签名不变，只增
 
 - `execution_mode='tunnel'` 且 `company_id = tasks.company_id`；
 - 状态 `online`，证书有效且未吊销；
-- 任务的 CIDR scope 被该 tunnel 的新鲜 `runner_reachability` 覆盖；domain scope
-  至少能解析到 scope 内地址。无法确认时进入 preflight 阻断，不静默调度；
-- tunnel 的并发出口数小于 `capacity`；
+- 任务的 CIDR/IP scope 被该 tunnel 的新鲜 `runner_reachability` 覆盖；domain
+  scope 有 24 小时内成功的域名探活，且解析地址满足 12.2 的规则。无法确认时进入
+  preflight 阻断，不静默调度；
+- tunnel 已用出口流数加上本次 `egress_prepare` 请求的 `max_streams` 不超过
+  `capacity`（tunnel 的 `capacity` 单位是并发 proxy 流，不是任务数）；
 - 任务需要的协议/端口能力被 tunnel 支持；P1 只支持 TCP。
 
 如果任务不需要目标网络出口，`egress_runner_id` 为空。需要内网出口的任务如果
@@ -436,7 +471,15 @@ UI 必须展示原因和 bootstrap 入口，不能静默等待。
 
 ### 10.4 容量与并发
 
-- `capacity` 表示最大并发任务/容器数。
+- `capacity` 的单位由 `execution_mode` 决定：
+  - `worker`：最大并发任务/容器数；
+  - `tunnel`：最大并发 `proxy` 流数，不是最大任务数。
+- `runner_quotas.max_tasks` 只约束 worker；tunnel 使用
+  `runner_quotas.max_proxy_streams` 和 `max_streams_per_task`。`capacity` 必须
+  不大于对应的硬上限；调度器以更小值为准。
+- 一个 tunnel 任务在 `egress_prepare` 时按请求的 `max_streams` 预留出口容量，
+  不是按 1 个任务预留。预留失败返回 `egress_capacity`，任务不启动，不能先跑
+  再撞上限。
 - 调度器按公司、标签、容量过滤，再按负载最低选择。
 - 一个公司的任务不能占满其他公司的 agent，因为 agent 本身就按公司隔离。
 
@@ -1074,23 +1117,21 @@ runner；为空表示本机直连。两者同时存在时必须属于同一 `com
 面板：
 
 ```text
-POST   /api/runners
-POST   /api/runners/{id}/enrollment-token
-GET    /api/runners
-GET    /api/runners/{id}
-PATCH  /api/runners/{id}
-POST   /api/runners/{id}/approve
-POST   /api/runners/{id}/reject
-POST   /api/runners/{id}/drain
-POST   /api/runners/{id}/revoke
-POST   /api/runners/{id}/rotate-cert
-GET    /api/runners/{id}/audit
-GET    /api/execution/summary
-GET    /api/execution/coverage
+POST   /api/proxy/nodes
+POST   /api/proxy/nodes/{id}/enrollment-token
+GET    /api/proxy/nodes
+GET    /api/proxy/nodes/{id}
+PATCH  /api/proxy/nodes/{id}
+POST   /api/proxy/nodes/{id}/approve
+POST   /api/proxy/nodes/{id}/reject
+POST   /api/proxy/nodes/{id}/drain
+POST   /api/proxy/nodes/{id}/revoke
+POST   /api/proxy/nodes/{id}/rotate-cert
+GET    /api/proxy/nodes/{id}/audit
+GET    /api/proxy/summary
+GET    /api/proxy/coverage
 
 GET    /api/companies/{id}/summary
-GET    /api/companies/{id}/runners
-GET    /api/companies/{id}/coverage
 GET    /api/companies/{id}/authorizations
 POST   /api/companies/{id}/authorizations
 POST   /api/companies/{id}/authorizations/{authorization_id}/revoke
@@ -1127,86 +1168,94 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 
 ### 21.1 信息架构
 
-现有 `功能 → 企业`（`/function/companies`）是唯一组织入口，不再新增
-“子公司”或“网段”菜单。
+现有 `资产与风险 → 企业`（`/function/companies`）是唯一组织入口，不再新增
+“子公司”或“独立网段管理”菜单。`内网代理` 是跨公司运维入口，不替代企业页。
 
 ```text
 功能
+├── 任务
+├── 流量
+├── 浏览器
+└── ...（现有功能）
+
+资产与风险
 ├── 资产
 ├── 企业                      ← 唯一组织入口
-│   ├── 列表（卡片带执行覆盖徽标）
+│   ├── 列表（卡片带代理覆盖徽标）
 │   └── 详情 /function/companies/[id]
 │       ├── 概览
 │       ├── 资产
 │       ├── 授权范围
-│       ├── 执行节点
-│       ├── 覆盖视图
+│       ├── 代理节点
+│       ├── 网络覆盖
 │       └── 任务
-├── 内网代理
-│   ├── 代理节点 /proxy/nodes（跨公司运维）
-│   └── 出口覆盖 /proxy/coverage（跨公司覆盖矩阵）
-├── 任务
-└── 系统
+└── 发现
+
+内网代理
+├── 代理节点 /proxy/nodes（跨公司运维）
+└── 网络覆盖 /proxy/coverage（跨公司覆盖矩阵）
+
+系统
 ```
 
 ### 21.2 企业列表页
 
-每张公司卡片增加只读执行摘要：
+每张公司卡片增加只读代理摘要：
 
 ```text
 公司 A
 12 资产 · 3 项范围
-执行: 2 在线 / 3 节点 · 覆盖 3/4 范围 · 1 个缺口
-[打开] [管理执行]
+代理：2 在线 / 3 节点 · 覆盖 3/4 范围 · 1 个缺口
+[打开] [管理代理]
 ```
 
-现有企业切换器继续选择当前公司；全局执行页和任务创建都遵循该选择。
+现有企业切换器继续选择当前公司；全局代理页和任务创建都遵循该选择。
 
 ### 21.3 企业详情
 
 | Tab | 内容 | 复用 |
 | --- | --- | --- |
-| 概览 | 资产数、范围数、在线 agent、覆盖率、运行任务、证书告警 | 新 summary |
+| 概览 | 资产数、范围数、在线代理节点、覆盖率、运行任务、证书告警 | 新 summary |
 | 资产 | 按 `company_id` 过滤的资产 | 现有资产组件 |
 | 授权范围 | 域名/IP/CIDR/ICP/关键词 | 现有 scope 编辑器 |
-| 执行节点 | 该公司的 `worker/tunnel`、模式、标签、容量、可达 CIDR、心跳、证书、bootstrap、批准/排水/吊销 | 新增 |
-| 覆盖视图 | 授权 vs 可达，缺口和越界 | 新增，派生 |
+| 代理节点 | 该公司的执行/出口节点、类型、标签、容量、可达 CIDR、心跳、证书、bootstrap、批准/排水/吊销 | 新增 |
+| 网络覆盖 | 授权 vs 可达，缺口和越界 | 新增，派生 |
 | 任务 | 该公司任务；创建时预填公司 | 现有任务列表 |
 
-“执行节点” tab 的新增 agent 向导：
+“代理节点” tab 的新增代理向导：
 
 1. 公司已由页面固定；
-2. 选择模式：`worker`（Linux）或 `tunnel`（Windows 单 exe）；模式创建后不可改；
-   `tunnel` 再选择 `build_channel`：`modern`（Server 2016+）或 `legacy`
-   （2012 R2/2012/2008 R2），决定下载哪个 exe；
+2. 选择节点类型：执行节点（`worker`，Linux）或出口节点（`tunnel`，Windows
+   单 exe）；类型创建后不可改；出口节点再选择安装通道：标准版（`modern`，
+   Server 2016+）或兼容版（`legacy`，2012 R2/2012/2008 R2），决定下载哪个 exe；
 3. 填名称、标签、容量；
 4. 复制带一次性 token 的 bootstrap 命令；
 5. 等 agent 出现 `pending` 后批准。
 
-### 21.4 覆盖视图
+### 21.4 网络覆盖
 
 ```text
-网段              授权   可达 agent        状态
+网段              授权   可达代理节点      状态
 10.10.0.0/16      是     a-office          ● 已覆盖
-10.20.0.0/16      是     —                 ▲ 缺口：无在线 agent
+10.20.0.0/16      是     —                 ▲ 缺口：无在线代理节点
 172.16.0.0/16     否     a-cloud           ! 超出授权，egress 会拒绝
 ```
 
-缺口行动作“生成安装命令”；越界行跳转 scope 编辑器。覆盖视图是派生视图，
+缺口行动作“生成安装命令”；越界行跳转 scope 编辑器。网络覆盖是派生视图，
 不是网段 CRUD。
 
-### 21.5 全局执行节点页与出口覆盖
+### 21.5 全局代理节点页与网络覆盖
 
-`/execution/runners`：跨公司运维视图，展示所有 agent 的模式、构建通道、link
-健康、版本、证书到期、容量、proxy 流、排水、吊销、升级。
+`/proxy/nodes`：跨公司运维视图，展示所有代理节点的类型、安装通道、link 健康、
+版本、证书到期、容量、proxy 流、排水、吊销、升级。
 
-`/execution/coverage`：跨公司只读覆盖矩阵，展示授权范围、可达节点、最近验证、
+`/proxy/coverage`：跨公司只读覆盖矩阵，展示授权范围、可达节点、最近验证、
 缺口/越界/未验证。它不创建公司、不改 scope，也不替代企业页。
 
 ### 21.6 落地方式
 
-阶段 1：在企业列表卡片上打开 `Sheet`，放执行节点和覆盖视图，不新增企业详情路由；
-全局运维页使用 `/execution/runners`。
+阶段 1：在企业列表卡片上打开 `Sheet`，放代理节点和网络覆盖，不新增企业详情路由；
+全局运维页使用 `/proxy/nodes` 和 `/proxy/coverage`。
 阶段 2：规模上来后迁移到 `/function/companies/[id]` 详情页；API 形状不变。
 字段、状态和交互契约见 44 节。
 
@@ -1226,13 +1275,13 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 | `sandbox/runner.go` | 增加 `TokenVerifier` 接口和 `prepare/release/fs/fetch/evidence` 路由；旧静态 token 路径保留 |
 | `server/sandbox.go` | 保留 `SandboxClient` 四个方法；新增 `TaskPreparer/TaskFSClient/FetchClient` 可选接口，由 Router 实现 |
 | `server/runnerhub.go`（新增） | 在线会话注册表、epoch 接管、心跳、控制 outbox、证书状态 |
-| `server/runner_api.go`（新增） | runner 管理、enrollment、approve/drain/revoke、授权记录 API |
+| `server/proxy_api.go`（新增） | 对外 `/api/proxy/*`：代理节点管理、enrollment、approve/drain/revoke、摘要与覆盖 API；内部复用 runnerhub/router |
 | `server/runner_router.go`（新增） | 按 task 绑定选择 client，缓存每 agent 连接，聚合健康状态 |
 | `server/egress_connector.go`（新增） | panel 本地 egress 代理：按任务鉴权、打开 `proxy` 流、HTTP CONNECT/SOCKS5、正文采集 |
 | `server/engine.go` | 任务启动前绑定 worker/tunnel、检查授权和能力；健康检查按公司/agent 聚合 |
 | `server/manager.go` | 任务创建/排队/启动/暂停/删除写 `execution_state`，并校验 `company_id`/授权 |
 | `cmd/suncrow/main.go` | 远程模式启动独立 link listener（默认 `:8443`），与 8787 管理端口分离 |
-| `server/server.go` | 注册 `/api/runners`、公司 summary/coverage、授权、task execution 路由 |
+| `server/server.go` | 注册 `/api/proxy/nodes`、`/api/proxy/summary`、`/api/proxy/coverage`、公司 summary/authorizations、task execution 路由 |
 | `agent/filetools.go` | 从直接 `os.OpenRoot(TaskDir)` 改为 `TaskFS` 接口；远端任务禁止本地写 |
 | `agent/webfetch.go` | P2 把 WebFetch/custom HTTP 路由到 agent fetch，不再走 panel dialer |
 | `server/sharedbrowser.go` | P2 把 browser 任务路由到 agent browser/CDP，panel 只保留本地工具 |
@@ -1241,7 +1290,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 | `sandbox/policy.go` | 保留兼容入口，内部改为调用 `netpolicy`；增加 panel EgressConnector upstream，tunnel 模式不本机直连 |
 | `traffic` | 抽出可复用的 MITM/采集组件，供 worker capture 和 panel EgressConnector 使用 |
 | `db` | 迁移 0038–0042：runner、授权、证据、secret lease、RBAC、审计；见 45 节 |
-| `web` | 企业卡片摘要、执行 Sheet/详情 tab、覆盖视图、`/execution/runners`、`/execution/coverage`、任务 preflight |
+| `web` | 企业卡片代理摘要、代理节点 Sheet/详情 tab、网络覆盖、`/proxy/nodes`、`/proxy/coverage`、任务 preflight |
 
 新增 Go 依赖至少包括 `github.com/hashicorp/yamux`（多路复用），它必须进入 SBOM
 和许可证评审。P1 不再为了 Windows npipe 引入 `go-winio`。
@@ -1269,7 +1318,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 - `proxy` 流、HTTP CONNECT/SOCKS5 TCP、scope/DNS/端口校验、连接审计。
 - panel EgressConnector 和 panel 本地 worker 的 tunnel upstream。
 - Windows：单 exe、无 Docker/WSL2、Service 安装、ACL、doctor tunnel 模式。
-- 公司列表执行摘要 + 执行节点 Sheet + `执行` 菜单下的全局节点页/出口覆盖页
+- 公司列表代理摘要 + 代理节点 Sheet + “内网代理”菜单下的代理节点页和网络覆盖页
   （最小 UI）。
 
 验收：
@@ -1291,7 +1340,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 - worker 侧 capture proxy、证据内容寻址、manifest 回传。
 - worker 侧 WebFetch / custom HTTP / browser / MCP supervisor。
 - 证据接入现有 `traffic`/`evidence` 表，finding 绑定只接受校验过的 snapshot。
-- 企业详情页（阶段 2）和覆盖历史；P1 已有最小覆盖 Sheet。
+- 企业详情页（阶段 2）和覆盖历史；P1 已有最小网络覆盖 Sheet。
 
 验收：
 
@@ -1304,7 +1353,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 
 - SOCKS5/端口转发 pivot，egress 链式上游，scope 不绕过。
 - Windows native 模式：PowerShell/cmd、AD/.NET 工具、Job Object 和本地 ACL 隔离。
-- 全局执行节点页的容量趋势、升级编排、告警收敛；多站点调度增强。
+- 全局代理节点页的容量趋势、升级编排、告警收敛；多站点调度增强。
 
 验收：
 
@@ -1324,7 +1373,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
    本地 API，没有 TCP 代理监听。
 8. 未 dispatch 的改派：必须显式操作并审计；P1 禁止运行中改派。
 9. 证书：提前 30 天续期；过期拒绝新连接。
-10. 覆盖视图：已覆盖、缺口、越界、未验证四种状态正确。
+10. 网络覆盖：已覆盖、缺口、越界、未验证四种状态正确。
 11. 文件工具与 Bash 共用同一工作区（TaskFS 为 P1 前置）。
 12. 授权缺失/过期/撤销时任务拒绝启动。
 13. Windows Server 2019+（`modern`）：单 exe、无 Docker/WSL2/Python，Service
@@ -1444,7 +1493,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
   的流量；必须把 scope、短 TTL、并发限制和拒绝审计一起上线。
 - **tunnel 不支持所有渗透工具。** 需要 raw SYN、UDP、PCAP 或必须在本机执行
   PowerShell/AD 的任务不能声称支持；preflight 必须显式阻断。
-- **网络可达性会漂移。** 路由、ACL、VPN 变化会让“昨天能打”今天不能打；覆盖视图
+- **网络可达性会漂移。** 路由、ACL、VPN 变化会让“昨天能打”今天不能打；网络覆盖
   必须持续更新，不能当成静态配置。
 - **AV/EDR 可能拦截。** 签名降低误报，但不能保证；需要 allowlist 和人工介入路径。
 - **Windows 路径/权限边界多。** ADS、UNC、reparse point、长路径、ACL 都要测试，
@@ -2116,7 +2165,7 @@ tunnel 模式依赖实时 mTLS link 打开 `proxy` 流；完全隔离网络不�
 | 远端文件可用 | 30 | TaskFS 测试 |
 | 远端工具可用 | 28 | fetch/browser/MCP 测试 |
 | Linux/Windows 单文件 | 18、34、39 | Windows modern/legacy 均无 Docker tunnel 验收 |
-| 覆盖视图 | 21、11 | 缺口/越界/已覆盖 |
+| 网络覆盖 | 21、11 | 缺口/越界/已覆盖 |
 | 授权与审计 | 12、35、36 | 过期拒绝/审计查询 |
 | link 线格式与握手 | 41 | golden fixture、101/relay、重连 |
 | agent 单文件与 CLI | 42 | enroll/service/doctor/ACL |
@@ -2903,7 +2952,7 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 
 现有 `{"error": "..."}` 客户端仍可读取 `error` 字段；`code` 是新增的机器可读字段。
 
-### 43.2 Runner DTO
+### 43.2 ProxyNode DTO
 
 ```json
 {
@@ -2970,36 +3019,36 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 
 | 方法/路径 | 请求 | 响应 | 说明 |
 | --- | --- | --- | --- |
-| `POST /api/runners` | 创建请求 | 201 RunnerDTO | admin 或该公司 operator |
-| `GET /api/runners` | `q,company_id,status,label,mode,channel,cert,abnormal,sort,limit,cursor` | `{items,next_cursor}` | 跨公司运维；按权限过滤 |
-| `GET /api/execution/summary` | `company_id?` | 执行汇总 | 菜单徽标、顶部 KPI；按权限过滤 |
-| `GET /api/execution/coverage` | `q,company_id,status,kind,sort,limit,cursor` | `{summary,items,next_cursor}` | 跨公司覆盖矩阵 |
-| `GET /api/runners/{id}` | — | RunnerDTO + `audit_tail` | 详情 |
-| `PATCH /api/runners/{id}` | `{name?,labels?,capacity?,quota?}` | RunnerDTO | 运行中改容量只影响新任务 |
-| `POST /api/runners/{id}/enrollment-token` | `{}` | `{token,expires_at,command_linux,command_windows}` | admin 或该公司 operator；token 只显示一次 |
-| `POST /api/runners/{id}/approve` | `{expected_cert_serial?,note?}` | RunnerDTO | admin；pending；approved/online 幂等 |
-| `POST /api/runners/{id}/reject` | `{reason}` | RunnerDTO | admin；终态，作废 token/证书 |
-| `POST /api/runners/{id}/drain` | `{reason}` | RunnerDTO | admin/该公司 operator；立即停止接新任务 |
-| `POST /api/runners/{id}/revoke` | `{reason}` | RunnerDTO | admin；关闭 link，吊销证书 |
-| `POST /api/runners/{id}/rotate-cert` | `{}` | `{queued:true}` | admin；通过控制消息触发 |
-| `GET /api/runners/{id}/audit` | `limit,cursor` | `{items,next_cursor}` | 审计事件 |
+| `POST /api/proxy/nodes` | 创建请求 | 201 ProxyNode DTO | admin 或该公司 operator |
+| `GET /api/proxy/nodes` | `q,company_id,status,label,mode,channel,cert,abnormal,sort,limit,cursor` | `{items,next_cursor}` | 跨公司运维；按权限过滤 |
+| `GET /api/proxy/summary` | `company_id?` | 代理汇总 | 菜单徽标、顶部 KPI；按权限过滤 |
+| `GET /api/proxy/coverage` | `q,company_id,status,kind,sort,limit,cursor` | `{summary,items,next_cursor}` | 跨公司网络覆盖矩阵 |
+| `GET /api/proxy/nodes/{id}` | — | ProxyNode DTO + `audit_tail` | 详情 |
+| `PATCH /api/proxy/nodes/{id}` | `{name?,labels?,capacity?,quota?}` | ProxyNode DTO | 运行中改容量只影响新任务 |
+| `POST /api/proxy/nodes/{id}/enrollment-token` | `{}` | `{token,expires_at,command_linux,command_windows}` | admin 或该公司 operator；token 只显示一次 |
+| `POST /api/proxy/nodes/{id}/approve` | `{expected_cert_serial?,note?}` | ProxyNode DTO | admin；pending；approved/online 幂等 |
+| `POST /api/proxy/nodes/{id}/reject` | `{reason}` | ProxyNode DTO | admin；终态，作废 token/证书 |
+| `POST /api/proxy/nodes/{id}/drain` | `{reason}` | ProxyNode DTO | admin/该公司 operator；立即停止接新任务 |
+| `POST /api/proxy/nodes/{id}/revoke` | `{reason}` | ProxyNode DTO | admin；关闭 link，吊销证书 |
+| `POST /api/proxy/nodes/{id}/rotate-cert` | `{}` | `{queued:true}` | admin；通过控制消息触发 |
+| `GET /api/proxy/nodes/{id}/audit` | `limit,cursor` | `{items,next_cursor}` | 审计事件 |
 
 `PATCH` 不允许改 `company_id`、`execution_mode`、`build_channel`；`capacity` 不能低于当前运行
 任务数；labels 变更只影响新调度，已绑定任务不重算；`quota.max_tasks` 必须
 `>= capacity`。
 
-`GET /api/runners` 的过滤语义：`q` 匹配名称/公司名/标签键值，
+`GET /api/proxy/nodes` 的过滤语义：`q` 匹配名称/公司名/标签键值，
 `mode=worker|tunnel`、`channel=modern|legacy`、
 `cert=expiring|expired`、`abnormal=true`（离线、证书过期、`last_error` 非空或
 出口流打满）、`status` 可重复；`sort=company|name|status|heartbeat|cert`，
 默认 `status`。未知值返回 400，不静默忽略。无论 `sort` 选什么，都用
 `(company_id, lower(name), id)` 作为 tie-breaker，避免翻页时节点跳动。
 
-`GET /api/execution/summary`：
+`GET /api/proxy/summary`：
 
 ```json
 {
-  "runners": {"online": 2, "total": 3, "pending": 1, "offline": 1, "draining": 0},
+  "nodes": {"online": 2, "total": 3, "pending": 1, "offline": 1, "draining": 0},
   "cert_expiring": 0,
   "active_proxy_streams": 3,
   "coverage": {"covered": 3, "gaps": 1, "overreach": 1, "unverified": 2},
@@ -3007,7 +3056,7 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 }
 ```
 
-`GET /api/execution/coverage` 返回跨公司 scope 行；`status` 只能是
+`GET /api/proxy/coverage` 返回跨公司 scope 行；`status` 只能是
 `covered/gap/overreach/unverified`：
 
 ```json
@@ -3020,7 +3069,7 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
       "scope": "10.10.0.0/16",
       "kind": "cidr",
       "authorized": true,
-      "runner_ids": ["0f4f7d9e-..."],
+      "node_ids": ["0f4f7d9e-..."],
       "modes": ["tunnel"],
       "status": "covered",
       "last_verified_at": "2026-12-06T10:00:00Z"
@@ -3063,12 +3112,14 @@ sudo ./suncrow-runner enroll --panel https://panel:8443 \
 
 ```text
 GET  /api/companies/{id}/summary
-GET  /api/companies/{id}/runners
-GET  /api/companies/{id}/coverage
 GET  /api/companies/{id}/authorizations
 POST /api/companies/{id}/authorizations
 POST /api/companies/{id}/authorizations/{authorization_id}/revoke
 ```
+
+节点列表和网络覆盖不再提供公司专属副本，统一用
+`GET /api/proxy/nodes?company_id={id}` 和 `GET /api/proxy/coverage?company_id={id}`；
+公司接口只保留汇总和授权记录，避免两套查询产生状态漂移。
 
 `summary`：
 
@@ -3077,7 +3128,7 @@ POST /api/companies/{id}/authorizations/{authorization_id}/revoke
   "company_id": 101,
   "assets": 12,
   "scope_rules": 3,
-  "runners": {"online": 2, "total": 3, "pending": 1},
+  "nodes": {"online": 2, "total": 3, "pending": 1},
   "coverage": {"covered": 3, "gaps": 1, "overreach": 0, "unverified": 0},
   "tasks": {"running": 2, "queued": 1, "paused": 0},
   "authorization": {"status": "active", "ends_at": "2026-12-31T00:00:00Z"},
@@ -3085,41 +3136,13 @@ POST /api/companies/{id}/authorizations/{authorization_id}/revoke
 }
 ```
 
-`coverage`：
+公司范围的网络覆盖直接调用 `GET /api/proxy/coverage?company_id={id}`，响应形状与
+43.3 一致，不另造公司专属接口。`unverified` 表示有授权且有节点，但
+`last_verified_at` 为空或超过 24 小时；它不等同于 `gap`，不能把“没验证”当成
+“不可达”。
 
-```json
-{
-  "company_id": 101,
-  "rows": [
-    {
-      "cidr": "10.10.0.0/16",
-      "authorized": true,
-  "runner_ids": ["0f4f7d9e-..."],
-  "modes": ["tunnel"],
-      "status": "covered",
-      "last_verified_at": "2026-12-06T10:00:00Z"
-    },
-    {
-      "cidr": "10.20.0.0/16",
-      "authorized": true,
-      "runner_ids": [],
-      "status": "gap",
-      "last_verified_at": null
-    },
-    {
-      "cidr": "172.16.0.0/16",
-      "authorized": false,
-      "runner_ids": ["..."],
-      "status": "overreach",
-      "last_verified_at": "..."
-    }
-  ]
-}
-```
-
-`coverage.rows[].status` 只能是 `covered/gap/overreach/unverified`：
-`unverified` 表示有授权且有节点，但 `last_verified_at` 为空或超过 24 小时；
-它不等同于 `gap`，不能把“没验证”当成“不可达”。
+公司 summary 里的 `nodes` 和 `coverage` 由 proxy summary/coverage 同一套查询聚合，
+不单独存储计数，避免企业卡片和全局页出现两套数字。
 
 授权创建请求：
 
@@ -3435,65 +3458,94 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 
 ### 44.1 路由与导航
 
+内网代理是一级产品能力，不是“任务执行”的内部设置。导航要让用户一眼知道：
+这是把代理节点放进目标公司内网，为任务提供执行环境和网络出口。
+
 ```text
-/function/companies                       企业列表 + 执行摘要
-/function/companies?company=101&tab=execution
-                                          打开某公司的执行 Sheet（阶段 1）
+/function/companies                       企业列表 + 代理摘要
+/function/companies?company=101&tab=proxy
+                                          打开某公司的代理 Sheet（阶段 1）
 /function/companies/[id]                  企业详情（阶段 2，API 不变）
-/execution/runners                        跨公司执行节点运维
-/execution/coverage                       跨公司出口覆盖矩阵
+/proxy/nodes                              跨公司代理节点运维
+/proxy/coverage                           跨公司网络覆盖矩阵
 ```
 
-新增一级分组“执行”，放在“资产与风险”之后、“系统”之前：
+新增一级分组“内网代理”，放在“资产与风险”之后、“系统”之前：
 
 | 菜单 | 路由 | 图标 | 作用 |
 | --- | --- | --- | --- |
-| 执行节点 | `/execution/runners` | `ServerCog` | 全局节点、待批准、证书、容量、出口流、审计 |
-| 出口覆盖 | `/execution/coverage` | `Radar` | 授权 vs 可达、缺口、越界、未验证 |
+| 代理节点 | `/proxy/nodes` | `ServerCog` | 全局节点、待批准、证书、容量、出口流、审计 |
+| 网络覆盖 | `/proxy/coverage` | `Radar` | 授权 vs 可达、缺口、越界、未验证 |
 
 ```text
-执行
-├── 执行节点   [3]      ← 待批准数量徽标
-└── 出口覆盖
+内网代理
+├── 代理节点   [3]      ← 待批准数量徽标
+└── 网络覆盖
 ```
+
+为什么叫“内网代理”，而不是“执行”或“隧道”：
+
+- 用户部署到目标网络的是代理节点；`worker/tunnel` 只是节点的两种用途，不应
+  上升成一级菜单，否则会把一个功能拆成“执行节点管理”和“隧道管理”两套心智；
+- “执行”只描述任务运行，无法覆盖“把网络接通”这个更重要的产品价值；
+- “隧道”只是 `tunnel` 的实现形态，不是整个功能；用“隧道管理”会让用户误以为
+  这里可以配置任意端口转发或入站穿透；
+- “内网代理”与系统里已有的 `System → Agent`（LLM Agent）明确区分。页面副标题
+  固定写“管理部署在目标公司内网的出站代理，为任务提供执行环境和网络出口”。
 
 为什么单独分组，而不是塞进“系统”：
 
-- “系统”已经有 LLM、Agent、MCP、Skills、Tools、Notify、Logs 等 12 项，执行节点是
+- “系统”已经有 LLM、Agent、MCP、Skills、Tools、Notify、Logs 等 12 项，代理节点是
   日常高频操作，待批准队列不应埋在设置区；
-- 执行节点和出口覆盖是跨公司运维页，不是系统设置；
+- 代理节点和网络覆盖是跨公司运维页，不是系统设置；
 - 仍不新增“子公司”“网段”“隧道管理”入口，企业页仍是唯一组织入口。
 
-命名统一：侧边栏和全局页叫“出口覆盖”，企业 Sheet 内仍叫“覆盖视图”；两者
-数据同源，前者跨公司，后者锁定 `company_id`，不出现第三套叫法。
+命名边界必须一致，避免 UI 和内部术语互相污染：
+
+| 层 | 采用名称 | 说明 |
+| --- | --- | --- |
+| UI 一级菜单 | 内网代理 | 产品能力名，不叫“执行”或“隧道管理” |
+| UI 节点页 | 代理节点 | 所有已部署代理节点的统一清单 |
+| UI 节点类型 | 执行节点 / 出口节点 | 分别映射 `execution_mode=worker/tunnel` |
+| UI 覆盖页 | 网络覆盖 | 不叫“出口覆盖”“覆盖视图”或“网段管理” |
+| 面板 API | `/api/proxy/*` | 对外资源名；任务 preflight 仍用 `/api/tasks/{id}/execution/*` |
+| 内部持久化/调度 | `runners`、`runner_id`、`egress_runner_id` | P1 不改，避免无收益迁移 |
+| Agent/线协议 | `suncrow-runner`、`execution_mode=worker/tunnel` | 二进制和线协议术语 |
+
+内网代理相关界面不得在导航、页面标题和按钮里出现裸 `Agent`、`runner`、
+`tunnel`、`worker`；内部枚举只在 tooltip、审计详情和开发文档中出现。执行节点和
+出口节点是节点类型，不是两个新菜单。
+
+命名统一：侧边栏、全局页和企业 Sheet 统一叫“网络覆盖”；前者跨公司，后者锁定
+`company_id`，不出现第三套叫法。
 
 导航规则：
 
-- `执行节点` 对所有登录用户可见，数据按公司权限过滤；`新增/批准/吊销/轮换`
+- `代理节点` 对所有登录用户可见，数据按公司权限过滤；`新增/批准/吊销/轮换`
   按 44.10 的角色隐藏，不显示灰色按钮伪装可用。
-- `执行节点` 菜单徽标显示当前用户可见的 `pending` 数量，0 时隐藏；每 15 秒
+- `代理节点` 菜单徽标显示当前用户可见的 `pending` 数量，0 时隐藏；每 15 秒
   轮询一次，只在页面可见时请求，不在标题栏重复播报。
-- `出口覆盖` 不显示红点；缺口/越界数量在页面内展示，避免侧边栏长期报警疲劳。
-- 过滤条件写入 URL：`?company=101&status=pending&mode=tunnel&runner=<uuid>`，
+- `网络覆盖` 不显示红点；缺口/越界数量在页面内展示，避免侧边栏长期报警疲劳。
+- 过滤条件写入 URL：`?company=101&status=pending&mode=tunnel&node=<uuid>`，
   刷新、分享、从任务 preflight 跳转都能还原。
 - 公司过滤与侧边栏 `CompanySwitcher` 共用 `useCompanyStore`：URL 有 `company`
   时优先用于本页，但深链加载不反向改 store；用户在本页手动切换时才同时写 URL
   和 store。“全部公司”对应 `companyId=null`，不要另造 sentinel。
-- 企业页的“管理执行”打开 Sheet；Sheet 的“在全局页打开”跳到
-  `/execution/runners?company=101`，不复制一套组织编辑逻辑。
+- 企业页的“管理代理”打开 Sheet；Sheet 的“在全局页打开”跳到
+  `/proxy/nodes?company=101`，不复制一套组织编辑逻辑。
 - 动态徽标复用 `nav-main.tsx` 里 `InterceptPendingBadge` 的模式：新增
-  `ExecutionPendingBadge`，只对 `execution-runners` 渲染，调用
-  `/api/execution/summary`，`setVisibleInterval(..., 15000)`，0 时返回 `null`。
+  `ProxyPendingBadge`，只对 `proxy-nodes` 渲染，调用 `/api/proxy/summary`，
+  `setVisibleInterval(..., 15000)`，0 时返回 `null`。
 
 代码落点：
 
-- `web/src/navigation/sidebar/sidebar-items.ts`：新增 `Execution` 分组和两项；
-- `web/src/app/(main)/execution/runners/page.tsx`；
-- `web/src/app/(main)/execution/coverage/page.tsx`；
-- `web/src/app/(main)/execution/_components/`：节点表、详情 Sheet、创建向导、
-  覆盖矩阵；
-- `web/src/lib/api.ts` / `types.ts`：runner/coverage/summary 类型；
-- `web/src/i18n/locales/*`：`Execution`、`Execution nodes`、`Egress coverage`
+- `web/src/navigation/sidebar/sidebar-items.ts`：新增 `Internal proxy` 分组和两项；
+- `web/src/app/(main)/proxy/nodes/page.tsx`；
+- `web/src/app/(main)/proxy/coverage/page.tsx`；
+- `web/src/app/(main)/proxy/_components/`：节点表、详情 Sheet、创建向导、
+  网络覆盖矩阵；
+- `web/src/lib/api.ts` / `types.ts`：proxy node/coverage/summary 类型；
+- `web/src/i18n/locales/*`：`Internal proxy`、`Proxy nodes`、`Network coverage`
   等文案，不在组件里硬编码。
 
 `sidebar-items.ts` 的目标形状：
@@ -3501,10 +3553,10 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 ```ts
 {
   id: 4,
-  label: t("Execution"),
+  label: t("Internal proxy"),
   items: [
-    { id: "execution-runners", title: t("Execution nodes"), url: "/execution/runners", icon: ServerCog },
-    { id: "execution-coverage", title: t("Egress coverage"), url: "/execution/coverage", icon: Radar },
+    { id: "proxy-nodes", title: t("Proxy nodes"), url: "/proxy/nodes", icon: ServerCog },
+    { id: "proxy-coverage", title: t("Network coverage"), url: "/proxy/coverage", icon: Radar },
   ],
 }
 ```
@@ -3515,14 +3567,14 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 
 | 组件 | 责任 | 复用位置 |
 | --- | --- | --- |
-| `ExecutionSummaryCards` | 在线/待批准/证书/缺口 KPI | 全局节点页、企业 Sheet |
-| `RunnerTable` | 表格列、排序、行选择、窄屏卡片 | 全局节点页、企业执行 tab |
-| `RunnerFilters` | 公司/模式/状态/通道/证书筛选，写 URL | 全局节点页 |
-| `RunnerDetailSheet` | 节点详情、证书、可达、出口流、审计 | 全局页和企业 Sheet 共用 |
-| `RunnerCreateWizard` | 公司/模式/通道/安装命令/等待批准 | 全局页和企业 Sheet 共用 |
-| `CoverageMatrix` | scope vs 可达矩阵、状态和 CTA | 企业覆盖 tab、全局覆盖页 |
-| `CoverageDetailSheet` | 缺口/越界/未验证原因和动作 | 两处覆盖视图共用 |
-| `ExecutionPath` | 执行路径展示和节点/覆盖链接 | 任务创建、任务详情、preflight |
+| `ProxyNodeSummaryCards` | 在线/待批准/证书/缺口 KPI | 全局节点页、企业 Sheet |
+| `ProxyNodeTable` | 表格列、排序、行选择、窄屏卡片 | 全局节点页、企业代理 tab |
+| `ProxyNodeFilters` | 公司/类型/状态/通道/证书筛选，写 URL | 全局节点页 |
+| `ProxyNodeDetailSheet` | 节点详情、证书、可达、出口流、审计 | 全局页和企业 Sheet 共用 |
+| `ProxyNodeCreateWizard` | 公司/类型/通道/安装命令/等待批准 | 全局页和企业 Sheet 共用 |
+| `NetworkCoverageMatrix` | scope vs 可达矩阵、状态和 CTA | 企业网络覆盖 tab、全局网络覆盖页 |
+| `NetworkCoverageDetailSheet` | 缺口/越界/未验证原因和动作 | 两处网络覆盖共用 |
+| `TaskExecutionPath` | 任务执行路径展示和节点/覆盖链接 | 任务创建、任务详情、preflight |
 
 组件只做展示和交互，不在前端重算 scope/可达性；状态和原因以 API 返回为准。
 
@@ -3536,41 +3588,44 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 
 ### 44.2 企业列表卡片
 
-每张卡片保留现有名称/Logo/资产数/范围数，并增加只读执行摘要：
+每张卡片保留现有名称/Logo/资产数/范围数，并增加只读代理摘要：
 
 ```text
 公司 A
 12 资产 · 3 项范围
-执行  2 在线 / 3 节点 · 覆盖 3/4 范围 · 1 个缺口
-[打开] [管理执行]
+代理：2 在线 / 3 节点 · 覆盖 3/4 范围 · 1 个缺口
+[打开] [管理代理]
 ```
 
 字段与状态：
 
 | 字段 | 来源 | 空值/异常 |
 | --- | --- | --- |
-| 在线/总节点 | `summary.runners` | 0/0 显示“未配置执行节点” |
+| 在线/总节点 | `summary.nodes` | 0/0 显示“未配置代理节点” |
 | 覆盖 | `summary.coverage.covered / (covered+gaps+unverified)` | 无授权范围显示“未设置范围” |
-| 缺口 | `summary.coverage.gaps` | >0 用警示色，可点进覆盖视图 |
+| 缺口 | `summary.coverage.gaps` | >0 用警示色，可点进网络覆盖 |
 | 越界 | `summary.coverage.overreach` | >0 用危险色，跳 scope 编辑器 |
 | 未验证 | `summary.coverage.unverified` | >0 显示“N 未验证”，不并入缺口 |
 | 授权 | `summary.authorization` | 缺失/过期显示“授权无效”，禁止新建任务 |
 
 卡片不显示 token、证书指纹、内网 IP 明细；这些只在 Sheet/详情和全局运维页。
 
-### 44.3 企业执行 Sheet
+### 44.3 企业代理 Sheet
 
 阶段 1 使用 `Sheet`，宽度不小于 720px；三个 tab：
 
 | Tab | 内容 | 空状态 |
 | --- | --- | --- |
-| 执行节点 | 该公司 runner 列表、创建向导、批准/排水/吊销 | “还没有执行节点” + 创建按钮 |
-| 覆盖视图 | 授权 vs 可达矩阵 | “先添加 scope 或执行节点” |
+| 代理节点 | 该公司代理节点列表、创建向导、批准/排水/吊销 | “还没有代理节点” + 创建按钮 |
+| 网络覆盖 | 授权 vs 可达矩阵 | “先添加 scope 或代理节点” |
 | 授权 | `company_authorizations` 列表、新建、撤销 | “没有有效授权，任务不能启动” |
+
+Sheet 的节点和覆盖数据统一取 `GET /api/proxy/nodes?company_id={id}` 与
+`GET /api/proxy/coverage?company_id={id}`，不维护公司专属的列表接口。
 
 阶段 2 迁移到企业详情页时，tab 名称和字段不变。
 
-### 44.4 执行节点表
+### 44.4 代理节点表
 
 | 列 | 内容 | 交互 |
 | --- | --- | --- |
@@ -3578,17 +3633,23 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 | 状态 | `pending/approved/online/draining/offline/revoked` | 颜色 + tooltip 原因 |
 | 意图 | `active/draining/revoked` | 与状态分开展示，避免“离线=没排水” |
 | 标签 | `network=office` 等 chips | 过滤 |
-| 模式 | `worker/tunnel` | 只读；创建后不可改 |
-| 通道 | `modern/legacy` | 只读；Windows 显示，Linux 恒为 `modern` |
-| 后端 | worker 为 `docker/kubernetes`；tunnel 显示 `—` | 只读 |
+| 类型 | 执行节点（`worker`）/ 出口节点（`tunnel`） | 只读；创建后不可改；tooltip 显示内部枚举 |
+| 安装通道 | 标准版（`modern`）/ 兼容版（`legacy`） | 只读；Windows 显示，Linux 恒为标准版 |
+| 后端 | 执行节点为 `docker/kubernetes`；出口节点显示 `—` | 只读 |
 | 平台 | `platform` + `os_build` | 只读；悬停显示 OS 构建号 |
 | 版本 | `version` | 低于最低版本标黄 |
 | 容量 | `running_tasks/capacity` | 进度条 |
 | 心跳 | `last_seen_at` | 超过 15s 标黄，超过 60s 标红 |
 | 证书 | `cert_not_after` | <30 天标黄，过期标红 |
 | 可达 | `reachability` 数量 | 点开 CIDR 列表 |
-| 出口 | tunnel 的 `active_proxy_streams/capacity` | 只对 tunnel 显示 |
+| 出口流 | 出口节点的 `active_proxy_streams/capacity` | 只对出口节点显示 |
 | 操作 | 批准/排水/吊销/轮换 | 按状态和权限显示 |
+
+表格和筛选显示“执行/出口”“标准版/兼容版”，内部枚举放在 tooltip 和 API 文档里；
+不要把 `worker/tunnel`、`modern/legacy` 当作唯一文案。
+
+panel 本地 worker 不是已部署代理节点，不出现在代理节点表和网络覆盖的“可达代理
+节点”列；它只在任务的执行路径中显示。
 
 操作规则：
 
@@ -3596,11 +3657,11 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 - `online`：排水、吊销、轮换；排水需填原因。
 - `draining`：取消任务、吊销；不显示“批准”。
 - `offline`：吊销、查看原因；不显示“运行任务”。
-- `revoked`：只读；重新接入必须新建 runner。
+- `revoked`：只读；重新接入必须新建代理节点。
 
 所有破坏性操作二次确认；吊销确认框必须显示公司名和“将立即断开该节点”。
 
-### 44.5 新增执行节点向导
+### 44.5 新增代理节点向导
 
 步骤 0（仅全局页）：选择公司
 
@@ -3608,20 +3669,20 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 - 从企业页进入时公司固定，跳过本步；
 - 公司选择后展示该公司的授权状态和已有节点数，避免建到错误公司。
 
-步骤 1：模式与基本信息
+步骤 1：节点类型与基本信息
 
-- 模式：`worker`（Linux）或 `tunnel`（Windows）；创建后不可改；
-- `tunnel` 再选 `build_channel`：`modern`（Server 2016+）或 `legacy`
-  （Server 2012 R2/2012/2008 R2）；Linux worker 自动 `modern`；
+- 节点类型：执行节点（`worker`，Linux）或出口节点（`tunnel`，Windows）；创建后不可改；
+- 出口节点再选安装通道：标准版（`modern`，Server 2016+）或兼容版（`legacy`，
+  Server 2012 R2/2012/2008 R2）；Linux 执行节点自动标准版；
 - 名称（必填，3–64）；
 - 标签键值（最多 16 个，预置 `network=office|factory|vpc` 建议）；
 - 容量（1–64，默认 1）；
-- 显示“该模式能做什么/不能做什么”的只读说明，避免把 tunnel 当执行点。
+- 显示“该类型能做什么/不能做什么”的只读说明，避免把出口节点当执行点。
 
 步骤 2：安装命令
 
-- OS tab：Linux / Windows；Windows 根据 `build_channel` 显示
-  `suncrow-runner.exe` 或 `suncrow-runner-legacy.exe`；
+- 安装包按节点类型显示：执行节点给 Linux 命令，出口节点给 Windows 命令；出口节点
+  根据 `build_channel` 显示 `suncrow-runner.exe` 或 `suncrow-runner-legacy.exe`；
 - 展示 41/42 节的 enroll 命令；
 - token 过期倒计时（15 分钟），只显示一次；
 - 复制按钮；复制后仍可再次复制，但关闭 Sheet 后不再显示；
@@ -3629,16 +3690,16 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 
 步骤 3：等待并批准
 
-- 轮询 `GET /api/companies/{id}/runners`，出现 `pending` 后展示；
-- 展示 agent 上报的版本、平台、labels、证书 fingerprint；
-- 操作员点“批准”后状态变为 `approved`，agent 重连后 `online`；
+- 轮询 `GET /api/proxy/nodes?company_id={id}`，出现 `pending` 后展示；
+- 展示代理节点上报的版本、平台、labels、证书 fingerprint；
+- 操作员点“批准”后状态变为 `approved`，代理节点重连后 `online`；
 - 失败/超时展示 `doctor` 命令和常见原因（8443 不通、CA 指纹错、worker 运行时
   未启动、tunnel route/proxy 检查失败）。
 
-### 44.6 覆盖视图
+### 44.6 网络覆盖
 
 ```text
-网段              授权   可达 agent        最近验证       状态
+网段              授权   可达代理节点      最近验证       状态
 10.10.0.0/16      是     a-office         2 分钟前       ● 已覆盖
 10.20.0.0/16      是     —                —              ▲ 缺口
 172.16.0.0/16     否     a-cloud          5 分钟前       ! 超出授权
@@ -3647,36 +3708,39 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 
 规则：
 
-- 覆盖视图是派生视图，不提供“网段 CRUD”；
+- 网络覆盖是派生视图，不提供“网段 CRUD”；
 - 缺口行操作“生成安装命令”，跳到新增向导并预填标签；
 - 越界行操作“去授权范围”，跳到 scope 编辑器；
 - `unverified`：有授权且有节点，但 `last_verified_at` 为空或超过 24 小时；标灰，
   提示“可达性可能已变化”，不并入 `gap`；
-- `status` 与全局覆盖页共用 `covered/gap/overreach/unverified` 四态；
+- `status` 与全局网络覆盖页共用 `covered/gap/overreach/unverified` 四态；
 - 不把“路由表里有”当成“已验证可达”，两者分开显示。
 
-### 44.7 全局执行节点页
+### 44.7 全局代理节点页
 
-`/execution/runners`，目标是让运维在一屏回答五个问题：谁在线、谁待批准、谁快过期、
+`/proxy/nodes`，目标是让运维在一屏回答五个问题：谁在线、谁待批准、谁快过期、
 谁的出口满了、哪个公司有缺口。
 
 #### 44.7.1 页面布局
 
+页面标题“代理节点”，面包屑“内网代理 / 代理节点”，副标题固定为“管理部署在
+目标公司内网的出站代理，为任务提供执行环境和网络出口”。
+
 ```text
-┌ 执行节点 ──────────────────────────────────────────── [刷新] [新增执行节点] ┐
-│ 跨公司执行节点、证书和出口状态。最后更新 10:02:31                          │
+┌ 代理节点 ──────────────────────────────────────────── [刷新] [新增代理节点] ┐
+│ 跨公司代理节点、证书和出口状态。最后更新 10:02:31                          │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │ 在线 2/3 │ 待批准 1 │ 证书<30d 0 │ 离线 1 │ 活跃出口流 3 │ 覆盖缺口 1      │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │ ⚠ 1 个节点等待批准  [去批准]                                               │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│ [搜索名称/公司/标签] [公司▾] [模式: 全部|worker|tunnel] [状态▾] [通道▾]    │
+│ [搜索名称/公司/标签] [公司▾] [类型: 全部|执行|出口] [状态▾] [安装通道▾]   │
 │ [证书: 全部|30天内|已过期] [仅异常]                          清空筛选      │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│ 公司  名称          模式/通道   状态    平台/版本   容量  心跳  证书  可达  │
-│ A     a-office      tunnel/m   online  win/1.8   0/2   3s   28d   3    │
-│ A     a-legacy      tunnel/l   pending win/1.8   -     -    27d   2    │
-│ B     b-worker      worker/m   offline linux/1.8 1/2   2m   80d   1    │
+│ 公司  名称          类型/通道   状态    平台/版本   容量  心跳  证书  可达  │
+│ A     a-office      出口/标准   online  win/1.8   0/2   3s   28d   3    │
+│ A     a-legacy      出口/兼容   pending win/1.8   -     -    27d   2    │
+│ B     b-worker      执行/标准   offline linux/1.8 1/2   2m   80d   1    │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -3684,18 +3748,18 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 
 - `≥1280px`：完整表格，操作列固定在右侧；
 - `768–1279px`：隐藏版本、可达列，表格横向滚动；
-- `<768px`：改为卡片列表，只保留名称、公司、状态、模式/通道、心跳和“更多”菜单。
+- `<768px`：改为卡片列表，只保留名称、公司、状态、类型/通道、心跳和“更多”菜单。
 
 #### 44.7.2 顶部汇总
 
 | 指标 | 来源 | 点击行为 |
 | --- | --- | --- |
-| 在线/总数 | `summary.runners` | 过滤 `status=online` |
-| 待批准 | `summary.runners.pending` | 过滤 `status=pending`，展开待批准队列 |
+| 在线/总数 | `summary.nodes` | 过滤 `status=online` |
+| 待批准 | `summary.nodes.pending` | 过滤 `status=pending`，展开待批准队列 |
 | 证书 <30 天 | `summary.alerts` | 过滤 `cert=expiring` |
-| 离线 | `summary.runners.offline` | 过滤 `status=offline` |
+| 离线 | `summary.nodes.offline` | 过滤 `status=offline` |
 | 活跃出口流 | `sum(active_proxy_streams)` | 过滤 `mode=tunnel` |
-| 覆盖缺口 | `summary.coverage.gaps` | 跳 `/execution/coverage?status=gap` |
+| 覆盖缺口 | `summary.coverage.gaps` | 跳 `/proxy/coverage?status=gap` |
 
 汇总数字不是“全库统计”，必须按当前用户可见公司过滤。
 
@@ -3703,9 +3767,9 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 
 - 搜索：名称、公司名、标签键值；输入 300ms 防抖；
 - 公司：单选，按用户权限列出；
-- 模式：全部 / `worker` / `tunnel`；
+- 类型：全部 / 执行节点 / 出口节点；URL 写 `mode=worker|tunnel`；
 - 状态：`pending/approved/online/draining/offline/revoked` 多选；
-- 通道：全部 / `modern` / `legacy`；
+- 安装通道：全部 / 标准版 / 兼容版；URL 写 `channel=modern|legacy`；
 - 证书：全部 / 30 天内 / 已过期；
 - 仅异常：离线、证书过期、`last_error` 非空、出口流打满；
 - 所有过滤写入 URL；刷新后保持；“清空筛选”只清 URL 参数，不改默认排序。
@@ -3719,7 +3783,7 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 
 行操作：
 
-- 行点击打开右侧详情 Sheet，URL 写 `?runner=<uuid>`，可分享/刷新；
+- 行点击打开右侧详情 Sheet，URL 写 `?node=<uuid>`，可分享/刷新；
 - `pending`：批准、拒绝；
 - `online`：排水、轮换、吊销；
 - `offline/draining`：查看原因、吊销；
@@ -3727,12 +3791,12 @@ preflight 只给操作员看路径和阻断原因；真正启动时从 `check co
 - 批量选择只允许“排水”，不提供批量吊销；吊销必须逐个确认公司名。
 - 行内操作按钮必须 `stopPropagation`，避免点“批准/排水”时又触发行点击打开 Sheet。
 
-#### 44.7.5 节点详情 Sheet
+#### 44.7.5 代理节点详情 Sheet
 
 宽度 560–720px；移动端全屏。头部：
 
 ```text
-a-office  [online] [tunnel] [legacy]
+a-office  [online] [出口节点] [兼容版]
 公司 A · windows/amd64 · 1.8.0 · 最后心跳 3 秒前
 [排水] [轮换证书] [吊销]
 ```
@@ -3741,12 +3805,12 @@ Tab：
 
 | Tab | 内容 |
 | --- | --- |
-| 概览 | 模式、通道、平台、`os_build`、版本、容量、`last_error`、创建/批准时间 |
-| 可达网络 | `runner_reachability` CIDR 列表、来源、最近验证、延迟；`doctor route` 入口 |
+| 概览 | 类型、安装通道、平台、`os_build`、版本、容量、`last_error`、创建/批准时间 |
+| 可达网络 | `reachability` CIDR 列表、来源、最近验证、延迟；`doctor route` 入口 |
 | 证书 | serial、fingerprint、签发/到期、轮换历史；<30 天黄色提示 |
-| 出口流 | tunnel 活跃流、协议、目标、拒绝原因、并发/TTL；worker 显示“不适用” |
+| 出口流 | 出口节点活跃流、协议、目标、拒绝原因、并发/TTL；执行节点显示“不适用” |
 | 审计 | 注册、批准、排水、吊销、轮换、scope 拒绝等事件 |
-| 安装/升级 | `pending`：生成安装命令；`online`：同通道升级；`revoked`：只读，重新接入必须新建 runner；token 只显示一次，绝不回显旧 token；legacy 明确提示 EOL |
+| 安装/升级 | `pending`：生成安装命令；`online`：同通道升级；`revoked`：只读，重新接入必须新建代理节点；token 只显示一次，绝不回显旧 token；兼容版明确提示 EOL |
 
 `pending` 状态打开时，头部换成“证书指纹 + serial + 批准/拒绝”，并提示
 “批准前确认这是你刚刚安装的节点”。
@@ -3754,17 +3818,20 @@ Tab：
 #### 44.7.6 空/错/加载态
 
 - 加载：表格骨架 8 行，汇总数字显示 `—`，不显示 0；
-- 空：无任何节点时显示“还没有执行节点”+“选择公司并创建”；筛选为空时显示
+- 空：无任何代理节点时显示“还没有代理节点”+“选择公司并创建”；筛选为空时显示
   “没有匹配的节点”+“清空筛选”；
-- 错误：显示错误码、请求 ID、重试按钮；不能把 500 显示成“0 个节点”；
+- 错误：显示错误码、请求 ID、重试按钮；不能把 500 显示成“0 个代理节点”；
 - 过期：顶部显示“数据是 2 分钟前的”+刷新按钮，超过 60 秒心跳按离线渲染。
 
-### 44.8 出口覆盖页
+### 44.8 网络覆盖页
 
-`/execution/coverage`，只读派生视图，不提供网段 CRUD。
+`/proxy/coverage`，只读派生视图，不提供网段 CRUD。
+
+页面标题“网络覆盖”，面包屑“内网代理 / 网络覆盖”，副标题“查看授权范围与可达
+代理节点的覆盖、缺口、越界和未验证状态”。
 
 ```text
-┌ 出口覆盖 ───────────────────────────────────────────────────── [刷新] ┐
+┌ 网络覆盖 ───────────────────────────────────────────────────── [刷新] ┐
 │ 覆盖 3 │ 缺口 1 │ 越界 1 │ 未验证 2                                     │
 ├─────────────────────────────────────────────────────────────────────────┤
 │ [公司▾] [状态: 全部|已覆盖|缺口|越界|未验证] [搜索 CIDR/域名]          │
@@ -3780,7 +3847,7 @@ Tab：
 规则：
 
 - 每行是一个授权 scope 项（CIDR/域名），不是“网段资产”；
-- `已覆盖`：有在线 tunnel 或可达 worker，且最近验证在 24 小时内；
+- `已覆盖`：有在线出口节点或可达执行节点，且最近验证在 24 小时内；
 - `缺口`：有授权但无在线可达节点；CTA 打开新增向导并预填公司/标签；
 - `越界`：有节点可达但 scope 未授权；CTA 跳企业授权 tab，不允许直接加白名单；
 - `未验证`：有节点但 `last_verified_at` 为空或超过 24 小时；CTA 跑 `doctor route`；
@@ -3788,7 +3855,7 @@ Tab：
   授权过期；每条都给可执行 CTA；
 - CTA 按 44.10 权限隐藏：reviewer/viewer 只看原因，不显示“生成安装命令/去授权”
   的可写按钮；
-- 公司 Sheet 复用同一个 `CoverageMatrix` 组件，只锁定 `company_id`；全局页多一列
+- 公司 Sheet 复用同一个 `NetworkCoverageMatrix` 组件，只锁定 `company_id`；全局页多一列
   “公司”，不复制两套状态判定；
 - P1 不做拓扑图/地图；先保证矩阵可扫描、可行动，P2 再加公司内拓扑。
 
@@ -3802,9 +3869,9 @@ Tab：
 ```text
 公司：A
 范围：3 个域名 / 1 个 CIDR
-执行路径：panel local worker → a-office（tunnel）→ 10.10.0.0/16
-执行 worker：panel local worker
-出口 tunnel：a-office
+执行路径：panel 本地执行 → a-office（出口节点）→ 10.10.0.0/16
+执行位置：panel 本地 worker
+出口节点：a-office
 需要能力：exec, taskfs, proxy
 结果：可启动（HTTP CONNECT/SOCKS5）
 ```
@@ -3813,26 +3880,26 @@ Tab：
 
 | 条件 | 展示 | 动作 |
 | --- | --- | --- |
-| 无可用执行 worker | `no_worker` + 原因 | 打开企业执行 Sheet / 生成安装命令 |
-| panel local worker 未启用 | `no_local_worker` | 启用本地 worker 或部署 Linux worker |
-| 无可用 tunnel | `no_tunnel` + 原因 | 安装 Windows tunnel 或改用能直达的 worker |
-| 标签不匹配 | `no_matching_runner` | 显示可用标签 |
-| 容量不足 | `runner_busy` | 排队或稍后重试 |
+| 无可用执行节点 | `no_worker` + 原因 | 打开企业代理 Sheet / 生成安装命令 |
+| panel 本地执行未启用 | `no_local_worker` | 启用本地执行或部署执行节点 |
+| 无可用出口节点 | `no_tunnel` + 原因 | 安装 Windows 出口节点或改用能直达的执行节点 |
+| 没有匹配的代理节点 | `no_matching_runner` | 显示可用标签 |
+| 代理节点繁忙 | `runner_busy` | 排队或稍后重试 |
 | 能力缺失 | `missing_capability` | 列出缺什么，禁止启动 |
 | 授权无效 | `authorization_invalid` | 跳授权 tab |
 | scope 为空 | `scope_empty` | 跳 scope 编辑器 |
 | 目标不可达 | `target_unreachable` | 显示不可达 CIDR/域名，换节点或补路由 |
-| tunnel 不支持协议 | `tunnel_protocol_unsupported` | 明确提示 UDP/raw/BIND 不支持 |
+| 出口节点不支持协议 | `tunnel_protocol_unsupported` | 明确提示 UDP/raw/BIND 不支持 |
 
 禁止“先启动再报错”。preflight 通过后才写 `tasks.runner_id` /
 `tasks.egress_runner_id`。
 
 “执行路径”只展示已冻结的选择，不允许在启动弹窗里随手改公司或 scope；要换节点，
-先取消本次 preflight，回到任务配置或企业执行 Sheet。
+先取消本次 preflight，回到任务配置或企业代理 Sheet。
 
 任务详情页复用同一个“执行路径”组件：节点名链接到
-`/execution/runners?runner=<uuid>`，公司覆盖链接到
-`/execution/coverage?company=<id>`。这样从任务能直接回答“为什么走这条路径/为什么
+`/proxy/nodes?node=<uuid>`，公司覆盖链接到
+`/proxy/coverage?company=<id>`。这样从任务能直接回答“为什么走这条路径/为什么
 被阻断”，不需要回企业页重新找节点。
 
 ### 44.10 状态与权限
@@ -3847,7 +3914,7 @@ Tab：
 
 权限：
 
-| 角色 | 企业页 | 执行节点读取 | 创建/生成 token | 排水 | 批准/吊销/轮换 | 任务 |
+| 角色 | 企业页 | 代理节点读取 | 创建/生成 token | 排水 | 批准/吊销/轮换 | 任务 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `admin` | 全部公司 | 全部 | 是 | 是 | 是 | 全部 |
 | `operator` | 授权公司 | 授权公司 | 是 | 是 | 否 | 创建/控制 |
@@ -3856,7 +3923,11 @@ Tab：
 
 ### 44.11 文案与可访问性
 
-- 统一使用“执行节点”“授权范围”“覆盖缺口”“可达性”，不要混用“代理/隧道/跳板”。
+- 统一使用“内网代理”“代理节点”“执行节点/出口节点”“网络覆盖”“授权范围”
+  “覆盖缺口”“可达性”；不要在导航、页面标题和按钮里使用裸 `Agent`、`runner`、
+  `tunnel`、`worker`。
+- `系统 → Agent` 仍指 LLM Agent；内网代理页面不得复用这个称呼，必要时写
+  “内网代理节点”。
 - 状态颜色不能是唯一信息，必须同时有文字/图标。
 - token 倒计时用 `aria-live="polite"`，但不要每秒播报。
 - 复制命令、批准、吊销都可用键盘完成；焦点在 Sheet 内闭环。
@@ -3867,25 +3938,25 @@ Tab：
 
 ### 44.12 UI 验收
 
-1. 两个公司、三个节点时，卡片摘要与全局页数字一致。
-2. pending 节点批准后 5 秒内变为 online，无需刷新整页。
+1. 两个公司、三个代理节点时，卡片摘要与全局页数字一致。
+2. 待批准代理节点批准后 5 秒内变为 online，无需刷新整页。
 3. token 关闭 Sheet 后不可再次获取；复制内容可直接执行。
-4. 无 worker 或无 tunnel 的任务被阻断，并分别给出“装节点/开本地 worker/换出口”
+4. 无执行节点或无出口节点的任务被阻断，并分别给出“装节点/开本地 worker/换出口”
    的可执行入口。
 5. 已覆盖/缺口/越界/未验证四种状态颜色和文字同时可辨。
 6. operator 看不到批准/吊销/轮换按钮，但可以排水；直接调用批准 API 返回 403。
 7. 断线后节点 15 秒内变黄/红，任务显示 `paused_runner_offline`。
-8. Windows Server 创建 tunnel 向导不出现 Docker 选项，并能选择 modern/legacy；
-   legacy 命令下载 `suncrow-runner-legacy.exe`；preflight 不要求 Docker。
-9. tunnel 连接被拒绝时能看到目标、原因和 `scope_revision`，不泄露正文。
-10. 侧边栏出现“执行”分组；待批准徽标数量与 `/execution/runners?status=pending`
+8. Windows Server 创建出口节点向导不出现 Docker 选项，并能选择标准版/兼容版；
+   兼容版命令下载 `suncrow-runner-legacy.exe`；preflight 不要求 Docker。
+9. 出口节点连接被拒绝时能看到目标、原因和 `scope_revision`，不泄露正文。
+10. 侧边栏出现“内网代理”分组；待批准徽标数量与 `/proxy/nodes?status=pending`
     一致，0 时隐藏，键盘可读。
-11. `/execution/runners?company=101&status=pending&mode=tunnel` 刷新后过滤条件
+11. `/proxy/nodes?company=101&status=pending&mode=tunnel` 刷新后过滤条件
     不丢；从任务 preflight 跳转能落到对应公司和阻塞原因。
-12. `/execution/coverage` 的已覆盖/缺口/越界/未验证与公司 Sheet 的数字、状态一致；
+12. `/proxy/coverage` 的已覆盖/缺口/越界/未验证与公司 Sheet 的数字、状态一致；
     缺口 CTA 能预填公司打开新增向导，越界 CTA 能打开企业授权 tab。
 13. 窄屏下表格变卡片，主要状态、心跳、操作仍可用；Sheet 全屏且焦点闭环。
-14. 500/超时显示错误码、请求 ID 和重试，不把失败渲染成“0 个节点”。
+14. 500/超时显示错误码、请求 ID 和重试，不把失败渲染成“0 个代理节点”。
 
 ## 45. 数据库迁移与回滚
 
@@ -4227,7 +4298,7 @@ P1-01 协议 spike
                                      └─ P1-21 Windows 单 exe
 
 P1-07 DB 迁移
-  └─ P1-08 runner API
+  └─ P1-08 proxy API
        ├─ P1-16 授权
        ├─ P1-17 RBAC
        ├─ P1-22 企业 UI
@@ -4247,7 +4318,7 @@ P1-07 DB 迁移
 | P1-05 | link client：enroll 后连接、退避、控制流、状态文件 | P1-03 | 5 | 断网 5 分钟恢复；重启 epoch 递增 |
 | P1-06 | HTTP-over-stream：listener/dialer、session token、超时 | P1-04/05 | 4 | `sandbox.Client` 无改动调用 health/exec |
 | P1-07 | 迁移 0038–0042 + 迁移测试 | — | 3 | 0037→0042 幂等；旧二进制可启动 |
-| P1-08 | runner API：创建/token/approve/drain/revoke/audit | P1-07 | 4 | API 测试覆盖状态机；token 只显示一次 |
+| P1-08 | proxy API：创建/token/approve/drain/revoke/audit | P1-07 | 4 | API 测试覆盖状态机；token 只显示一次 |
 | P1-09 | Router：按 `tasks.runner_id` 选 client、缓存、健康/可达性聚合 | P1-06/08 | 4 | 两公司两 agent 不串；离线/目标不可达原因可见 |
 | P1-10 | 绑定/prepare：调度、容量、reachability、`execution_state`、错误原因 | P1-09 | 5 | 无 runner/目标不可达不启动；prepare 拒绝有 code |
 | P1-11 | exec 幂等：`exec_id`、结果缓存、spool、重放 | P1-10 | 4 | 同 exec_id 不跑第二次；断线结果可回传 |
@@ -4261,8 +4332,8 @@ P1-07 DB 迁移
 | P1-19 | panel EgressConnector + worker upstream：任务鉴权、proxy 流、正文采集 | P1-18 | 5 | panel worker 经 tunnel 访问目标；不经 connector 的直连被阻断 |
 | P1-20 | 双绑定与 egress 生命周期：`egress_runner_id`、prepare/release、断线暂停 | P1-10/19 | 3 | worker/tunnel 同公司；断线 15 秒暂停；重连恢复 |
 | P1-21 | Windows 单 exe：Service/ACL/status/doctor tunnel、modern/legacy 双通道、无 Docker、升级回滚 | P1-05/19 | 6 | Server 2019+（modern）和 2012 R2/2008 R2 SP1（legacy）只装 exe 可上线；doctor 不检查 Docker；legacy 补丁集有明确维护人 |
-| P1-22 | 企业 UI：卡片摘要、执行 Sheet、模式向导、覆盖视图 | P1-08/16/18 | 6 | 44.12 的 1–5 通过 |
-| P1-23 | 全局 UI：侧边栏“执行”分组、`/execution/runners`、`/execution/coverage`、过滤/排水/审计入口 | P1-08/22 | 3 | 跨公司视图、覆盖矩阵与卡片数字一致；44.12 的 6–14 通过 |
+| P1-22 | 企业代理 UI：卡片摘要、代理节点 Sheet、类型向导、网络覆盖 | P1-08/16/18 | 6 | 44.12 的 1–5 通过 |
+| P1-23 | 全局代理 UI：侧边栏“内网代理”分组、`/proxy/nodes`、`/proxy/coverage`、过滤/排水/审计入口 | P1-08/22 | 3 | 跨公司视图、网络覆盖矩阵与卡片数字一致；44.12 的 6–14 通过 |
 | P1-24 | 任务 preflight：worker/tunnel 可用性、能力、授权、协议、目标可达 | P1-10/21/22 | 3 | 无 tunnel/协议不支持/目标不可达不启动 |
 | P1-25 | 审计/观测/最小保留：audit_events、proxy 指标、日志、告警、GC | P1-08/17 | 4 | 注册/批准/连接/分配/排水/吊销可查；代理拒绝可追踪 |
 | P1-26 | secret lease：混合加密、env/文件注入、吊销、脱敏 | P1-08/10 | 4 | 值不落 agent 磁盘/日志/证据；任务结束即失效 |
@@ -4272,7 +4343,7 @@ P1-07 DB 迁移
 合计约 120 人日；3 人并行约 8 周，含评审和缓冲约 8–9 周。Windows 双通道和
 reachability 现场验证若需要独立环境，按 +3–5 人日重估。
 
-P1-23 的 3 人日按“复用 P1-22 的 `CoverageMatrix` 和节点表组件”估算；如果实现时
+P1-23 的 3 人日按“复用 P1-22 的 `NetworkCoverageMatrix` 和节点表组件”估算；如果实现时
 没有先抽组件、两个页面各写一套，按 +2–3 人日重估。
 
 ### 46.4 周排期
@@ -4405,7 +4476,7 @@ P1-23 的 3 人日按“复用 P1-22 的 `CoverageMatrix` 和节点表组件”�
 - [ ] scope 在 worker 和 tunnel 双重强制；证据按执行模式采集；
 - [ ] TaskFS 是 P1 前置，不允许文件工具静默写 panel；
 - [ ] 授权与 scope 分离，任务启动检查授权；
-- [ ] 企业页唯一组织入口，`/execution/runners` 和 `/execution/coverage` 只做跨公司运维；
+- [ ] 企业页唯一组织入口，`/proxy/nodes` 和 `/proxy/coverage` 只做跨公司运维；
 - [ ] 迁移可回滚，旧二进制可启动；
 - [ ] P1 退出标准可测试、可演示、可审计。
 
@@ -4580,7 +4651,7 @@ chisel 的 SSH 层是它的核心，不是可替换的小模块。直接 fork �
 - scope 在 worker egress 和 tunnel policy 双重执行；
 - worker 模式证据在 worker 采集；tunnel 模式正文在 panel EgressConnector 采集，
   tunnel agent 只记连接元数据；
-- 企业页是唯一组织入口，`/execution/runners` 和 `/execution/coverage` 只做跨公司运维；
+- 企业页是唯一组织入口，`/proxy/nodes` 和 `/proxy/coverage` 只做跨公司运维；
 - TaskFS 是 P1 前置，不能允许文件工具写 panel、Bash 写 agent。
 
 ### 49.2 最大的五个风险
@@ -4628,7 +4699,7 @@ chisel 的 SSH 层是它的核心，不是可替换的小模块。直接 fork �
 | tunnel proxy + EgressConnector + 双绑定 | 7/10 | 13 | 协议边界、DNS pin、禁止地址、TTL/并发、直连阻断、证据来源不混用 | 可，但需网络基础 |
 | Windows 单 exe / Service / ACL / legacy | 7/10 | 6 | 无 PowerShell、服务账户、named pipe、2008 R2 真机 | 难，需 Windows 经验 |
 | DB 迁移/触发器/回滚 | 4/10 | 3 | expand/contract、复合外键、模式触发器 | 可 |
-| 授权/RBAC/UI/覆盖视图 | 4/10 | 19 | 状态多、错误原因要可执行，但不涉及底层协议 | 可并行 |
+| 授权/RBAC/UI/网络覆盖 | 4/10 | 19 | 状态多、错误原因要可执行，但不涉及底层协议 | 可并行 |
 | 观测/审计/secret/安全测试 | 6/10 | 8 | 证据链、脱敏、拒绝可追踪、绕过测试 | 可 |
 | 测试矩阵与发布/回滚 | 5/10 | 9 | 19 条验收、双通道、临时节点清理 | 可 |
 

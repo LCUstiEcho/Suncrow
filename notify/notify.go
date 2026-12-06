@@ -34,7 +34,14 @@ const (
 	EventFindingCreated       = "finding_created"
 	EventFindingStatusChanged = "finding_status_changed"
 	EventLLMQuotaAlert        = "llm_quota_alert"
+	EventScanNodeOffline      = "scan_node_offline"
 )
+
+// IsRealtimeOnlyEvent reports whether an event kind is an operational alert
+// that only makes sense in realtime mode; digests are reserved for findings.
+func IsRealtimeOnlyEvent(kind string) bool {
+	return kind == EventLLMQuotaAlert || kind == EventScanNodeOffline
+}
 
 // InitKind is the fallback value for an empty kind in config.
 const InitKind = KindDingTalk

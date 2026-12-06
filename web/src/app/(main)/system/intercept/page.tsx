@@ -2,7 +2,21 @@
 
 import * as React from "react";
 
-import { BotIcon, ListFilterIcon, PencilIcon, PlusIcon, ShieldAlertIcon, Trash2Icon } from "lucide-react";
+import {
+  BotIcon,
+  CircleCheckIcon,
+  LayersIcon,
+  ListFilterIcon,
+  PencilIcon,
+  PlusIcon,
+  SearchIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+  ShieldQuestionIcon,
+  ShieldXIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +39,14 @@ import { formatTokens } from "@/lib/format";
 import type { InterceptAction, InterceptRule, JudgeConfig, JudgeDayUsage, Tool } from "@/lib/types";
 
 import { initialInterceptPageState, interceptPageReducer, type RuleForm } from "./_state/intercept-page.reducer";
+import {
+  filterRules,
+  type RuleActionFilter,
+  type RuleStats,
+  type RuleStatusFilter,
+  ruleSource,
+  ruleStats,
+} from "./_state/intercept-rule-view";
 import { initialJudgeCardState, judgeCardReducer } from "./_state/judge-card.reducer";
 
 // tRich translates a sentence whose {placeholders} are rendered as React nodes (e.g. emphasised spans or code).
@@ -137,6 +159,150 @@ function ActionBadge({ action }: { action: InterceptAction }) {
     <Badge variant="outline" className="border-amber-400 text-amber-600">
       {t("Ask")}
     </Badge>
+  );
+}
+
+function RuleSourceBadge({ name }: { name: string }) {
+  const source = ruleSource(name);
+  if (source === "hardening") {
+    return (
+      <Badge
+        variant="outline"
+        className="h-4 shrink-0 border-amber-400/70 px-1.5 text-[10px] font-normal text-amber-700 dark:text-amber-500"
+      >
+        {t("Hardening")}
+      </Badge>
+    );
+  }
+  if (source === "built-in") {
+    return (
+      <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[10px] font-normal text-muted-foreground">
+        {t("Built-in")}
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px] font-normal text-muted-foreground">
+      {t("Custom")}
+    </Badge>
+  );
+}
+
+type RuleStatTone = "neutral" | "emerald" | "red" | "amber" | "slate";
+
+const RULE_STAT_TONES: Record<RuleStatTone, { icon: string; active: string }> = {
+  neutral: { icon: "bg-muted text-muted-foreground", active: "ring-foreground/40" },
+  emerald: {
+    icon: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    active: "ring-emerald-500/60",
+  },
+  red: { icon: "bg-destructive/10 text-destructive", active: "ring-destructive/60" },
+  amber: { icon: "bg-amber-500/10 text-amber-600 dark:text-amber-400", active: "ring-amber-500/60" },
+  slate: { icon: "bg-muted text-muted-foreground", active: "ring-foreground/40" },
+};
+
+function RuleStat({
+  label,
+  value,
+  hint,
+  icon,
+  tone,
+  active,
+  onClick,
+}: {
+  label: string;
+  value: number;
+  hint: string;
+  icon: React.ReactNode;
+  tone: RuleStatTone;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`flex flex-col rounded-xl bg-card px-4 py-3 text-left ring-1 transition-all hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 ${
+        active ? `ring-2 ${RULE_STAT_TONES[tone].active}` : "ring-foreground/10"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">{label}</span>
+        <span className={`rounded-md p-1.5 ${RULE_STAT_TONES[tone].icon}`}>{icon}</span>
+      </div>
+      <span className="mt-1 text-2xl font-semibold leading-none tabular-nums">{value}</span>
+      <span className="mt-1.5 text-[11px] text-muted-foreground">{hint}</span>
+    </button>
+  );
+}
+
+function RulesOverview({
+  stats,
+  actionFilter,
+  statusFilter,
+  queryActive,
+  onClear,
+  onAction,
+  onStatus,
+}: {
+  stats: RuleStats;
+  actionFilter: RuleActionFilter;
+  statusFilter: RuleStatusFilter;
+  queryActive: boolean;
+  onClear: () => void;
+  onAction: (action: RuleActionFilter) => void;
+  onStatus: (status: RuleStatusFilter) => void;
+}) {
+  const enabledCount = (action: InterceptAction) => t("{count} enabled", { count: stats.byAction[action].enabled });
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <RuleStat
+        label={t("Total rules")}
+        value={stats.total}
+        hint={t("Matched in priority order")}
+        icon={<LayersIcon className="h-4 w-4" />}
+        tone="neutral"
+        active={!queryActive && actionFilter === "all" && statusFilter === "all"}
+        onClick={onClear}
+      />
+      <RuleStat
+        label={t("Enabled")}
+        value={stats.enabled}
+        hint={t("{count} disabled", { count: stats.disabled })}
+        icon={<ShieldCheckIcon className="h-4 w-4" />}
+        tone="emerald"
+        active={!queryActive && actionFilter === "all" && statusFilter === "enabled"}
+        onClick={() => onStatus(statusFilter === "enabled" ? "all" : "enabled")}
+      />
+      <RuleStat
+        label={t("Block")}
+        value={stats.byAction.deny.total}
+        hint={enabledCount("deny")}
+        icon={<ShieldXIcon className="h-4 w-4" />}
+        tone="red"
+        active={!queryActive && actionFilter === "deny" && statusFilter === "all"}
+        onClick={() => onAction(actionFilter === "deny" ? "all" : "deny")}
+      />
+      <RuleStat
+        label={t("Ask")}
+        value={stats.byAction.ask.total}
+        hint={enabledCount("ask")}
+        icon={<ShieldQuestionIcon className="h-4 w-4" />}
+        tone="amber"
+        active={!queryActive && actionFilter === "ask" && statusFilter === "all"}
+        onClick={() => onAction(actionFilter === "ask" ? "all" : "ask")}
+      />
+      <RuleStat
+        label={t("Allow")}
+        value={stats.byAction.allow.total}
+        hint={enabledCount("allow")}
+        icon={<CircleCheckIcon className="h-4 w-4" />}
+        tone="slate"
+        active={!queryActive && actionFilter === "allow" && statusFilter === "all"}
+        onClick={() => onAction(actionFilter === "allow" ? "all" : "allow")}
+      />
+    </div>
   );
 }
 
@@ -433,6 +599,34 @@ export default function InterceptPage() {
   const { open, editing, form, regexWarn } = state.editor;
   const saving = state.requests.save.pending;
 
+  // ---- rules overview / filters ----
+  const [query, setQuery] = React.useState("");
+  const [actionFilter, setActionFilter] = React.useState<RuleActionFilter>("all");
+  const [statusFilter, setStatusFilter] = React.useState<RuleStatusFilter>("all");
+  const stats = React.useMemo(() => ruleStats(rules), [rules]);
+  const rows = React.useMemo(
+    () => filterRules(rules, { query, action: actionFilter, status: statusFilter }),
+    [rules, query, actionFilter, statusFilter],
+  );
+  const queryActive = query.trim() !== "";
+  const filtersActive = queryActive || actionFilter !== "all" || statusFilter !== "all";
+
+  function clearFilters() {
+    setQuery("");
+    setActionFilter("all");
+    setStatusFilter("all");
+  }
+
+  function filterByAction(action: RuleActionFilter) {
+    setActionFilter((current) => (current === action ? "all" : action));
+    setStatusFilter("all");
+  }
+
+  function filterByStatus(status: RuleStatusFilter) {
+    setStatusFilter((current) => (current === status ? "all" : status));
+    setActionFilter("all");
+  }
+
   // ---- tool scope dialog ----
   const { open: scopeOpen, allTools, enabledTools } = state.scope;
   const scopeLoading = state.requests.scopeLoad.pending;
@@ -629,13 +823,20 @@ export default function InterceptPage() {
 
       <Tabs value={tab} onValueChange={setTab} className="flex-1">
         <TabsList>
-          <TabsTrigger value="rules">{t("Interception rules")}</TabsTrigger>
+          <TabsTrigger value="rules">
+            {t("Interception rules")}
+            {!loading && (
+              <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
+                {rules.length}
+              </Badge>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="judge">{t("Model config")}</TabsTrigger>
         </TabsList>
 
         {/* ---- tab: interception rules ---- */}
         <TabsContent value="rules" className="mt-4 flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
               {t("Rules are matched one by one in priority order (higher numbers first); the first match wins")}
             </p>
@@ -643,6 +844,71 @@ export default function InterceptPage() {
               <PlusIcon className="h-4 w-4" />
               {t("Create rule")}
             </Button>
+          </div>
+
+          {!loading && (
+            <RulesOverview
+              stats={stats}
+              actionFilter={actionFilter}
+              statusFilter={statusFilter}
+              queryActive={queryActive}
+              onClear={clearFilters}
+              onAction={filterByAction}
+              onStatus={filterByStatus}
+            />
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("Search name, pattern or message")}
+                aria-label={t("Search rules")}
+                className="h-8 pr-8 pl-8 text-xs"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label={t("Clear search")}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <XIcon className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <Select value={actionFilter} onValueChange={(v) => setActionFilter(v as RuleActionFilter)}>
+              <SelectTrigger size="sm" className="w-[128px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("All actions")}</SelectItem>
+                <SelectItem value="deny">{t("Block")}</SelectItem>
+                <SelectItem value="ask">{t("Ask")}</SelectItem>
+                <SelectItem value="allow">{t("Allow")}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as RuleStatusFilter)}>
+              <SelectTrigger size="sm" className="w-[128px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("All statuses")}</SelectItem>
+                <SelectItem value="enabled">{t("Enabled")}</SelectItem>
+                <SelectItem value="disabled">{t("Disabled")}</SelectItem>
+              </SelectContent>
+            </Select>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {t("{shown} of {total} rules", { shown: rows.length, total: rules.length })}
+            </span>
+            {filtersActive && (
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={clearFilters}>
+                <XIcon className="h-3.5 w-3.5" />
+                {t("Clear filters")}
+              </Button>
+            )}
           </div>
 
           <Card>
@@ -658,10 +924,21 @@ export default function InterceptPage() {
                     {t("Create the first rule")}
                   </Button>
                 </div>
+              ) : rows.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+                  <SearchIcon className="h-8 w-8 text-muted-foreground/40" />
+                  <p className="text-sm text-muted-foreground">{t("No rules match the current filters")}</p>
+                  <Button size="sm" variant="outline" onClick={clearFilters}>
+                    {t("Clear filters")}
+                  </Button>
+                </div>
               ) : (
                 <Table>
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
+                      <TableHead className="w-[44px] text-right" title={t("Priority (higher numbers match first)")}>
+                        #
+                      </TableHead>
                       <TableHead className="w-[72px]">{t("Priority")}</TableHead>
                       <TableHead>{t("Name")}</TableHead>
                       <TableHead className="w-[90px]">{t("Target")}</TableHead>
@@ -673,54 +950,77 @@ export default function InterceptPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {rules.map((rule) => (
-                      <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
-                        <TableCell>
-                          <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
-                        </TableCell>
-                        <TableCell className="font-medium text-sm">{rule.name}</TableCell>
-                        <TableCell>
-                          <span className="text-xs text-muted-foreground">
-                            {rule.match_target === "tool_name" ? t("Tool name") : t("Input content")}
-                          </span>
-                        </TableCell>
-                        <TableCell>
-                          <span className="text-xs text-muted-foreground">
-                            {rule.match_type === "regex"
-                              ? t("Regex")
-                              : rule.match_type === "argv"
-                                ? t("Argv prefix")
-                                : t("String")}
-                          </span>
-                        </TableCell>
-                        <TableCell className="max-w-[220px]">
-                          <code className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
-                            {rule.match_type === "argv" ? argvLabel(rule.pattern) : rule.pattern}
-                          </code>
-                        </TableCell>
-                        <TableCell>
-                          <ActionBadge action={rule.action} />
-                        </TableCell>
-                        <TableCell className="text-center">
-                          <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} />
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end gap-0.5">
-                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(rule)}>
-                              <PencilIcon className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7 text-destructive hover:text-destructive"
-                              onClick={() => handleDelete(rule.id)}
+                    {rows.map(({ rule, index }) => {
+                      const pattern = rule.match_type === "argv" ? argvLabel(rule.pattern) : rule.pattern;
+                      return (
+                        <TableRow
+                          key={rule.id}
+                          className={!rule.enabled ? "opacity-40 transition-opacity hover:opacity-100" : ""}
+                        >
+                          <TableCell className="text-right">
+                            <span className="font-mono text-xs text-muted-foreground tabular-nums">{index + 1}</span>
+                          </TableCell>
+                          <TableCell>
+                            <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
+                          </TableCell>
+                          <TableCell className="max-w-[320px]">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-sm font-medium" title={rule.name}>
+                                {rule.name}
+                              </span>
+                              <RuleSourceBadge name={rule.name} />
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <span className="text-xs text-muted-foreground">
+                              {rule.match_target === "tool_name" ? t("Tool name") : t("Input content")}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            <span className="text-xs text-muted-foreground">
+                              {rule.match_type === "regex"
+                                ? t("Regex")
+                                : rule.match_type === "argv"
+                                  ? t("Argv prefix")
+                                  : t("String")}
+                            </span>
+                          </TableCell>
+                          <TableCell className="max-w-[220px]">
+                            <code
+                              className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono"
+                              title={pattern}
                             >
-                              <Trash2Icon className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                              {pattern}
+                            </code>
+                          </TableCell>
+                          <TableCell>
+                            <ActionBadge action={rule.action} />
+                          </TableCell>
+                          <TableCell className="text-center">
+                            <Switch
+                              checked={rule.enabled}
+                              onCheckedChange={() => handleToggle(rule)}
+                              aria-label={rule.enabled ? t("Enabled") : t("Disabled")}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center justify-end gap-0.5">
+                              <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(rule)}>
+                                <PencilIcon className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7 text-destructive hover:text-destructive"
+                                onClick={() => handleDelete(rule.id)}
+                              >
+                                <Trash2Icon className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               )}

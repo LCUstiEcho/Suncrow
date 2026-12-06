@@ -164,6 +164,83 @@ func TestScanJobAndNodeAPI(t *testing.T) {
 	}
 }
 
+func TestScanNodeEgressLabelsAPI(t *testing.T) {
+	h := newScanAPIHarness(t)
+	suffix := time.Now().UnixNano()
+	root := fmt.Sprintf("egress-api-%d.example.com", suffix)
+	rec, out := h.do(http.MethodPost, "/api/scan/jobs", h.token, map[string]any{
+		"name": "egress-api-test", "target_source": "manual",
+		"scope":          map[string]any{"root_domains": []string{root}},
+		"node_placement": "local_only",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create job: %d %s", rec.Code, rec.Body.String())
+	}
+	jobID := int64(out["job"].(map[string]any)["id"].(float64))
+	t.Cleanup(func() { _, _ = h.s.m.pg.Exec(`DELETE FROM scan_jobs WHERE id=$1`, jobID) })
+	if rec, _ = h.do(http.MethodPost, fmt.Sprintf("/api/scan/jobs/%d/start", jobID), h.token, nil); rec.Code != http.StatusOK {
+		t.Fatalf("start job: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, out = h.do(http.MethodGet, "/api/scan/nodes", h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list nodes: %d %s", rec.Code, rec.Body.String())
+	}
+	var localID int64
+	for _, raw := range out["nodes"].([]any) {
+		node := raw.(map[string]any)
+		if node["kind"] == scan.NodeKindLocal {
+			localID = int64(node["id"].(float64))
+		}
+	}
+	if localID == 0 {
+		t.Fatal("local node missing")
+	}
+	rec, out = h.do(http.MethodPut, fmt.Sprintf("/api/scan/nodes/%d/labels", localID), h.token, map[string]any{
+		"labels": map[string]any{"egress": "proxy-a", "region": "hk"},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update labels: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := out["node"].(map[string]any)["labels"].(map[string]any)["egress"]; got != "proxy-a" {
+		t.Fatalf("labels.egress = %v, want proxy-a", got)
+	}
+	rec, _ = h.do(http.MethodPut, fmt.Sprintf("/api/scan/nodes/%d/labels", localID), h.token, map[string]any{
+		"labels": map[string]any{"egress": "bad label"},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid egress label = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	instance := fmt.Sprintf("egress-api-inst-%d", suffix)
+	nodeToken := readLocalNodeToken(t, h.s.dataDir)
+	if rec, _ = h.do(http.MethodPost, "/api/scan-node/v1/heartbeat", nodeToken, map[string]any{
+		"instance_id": instance, "status": "online", "version": "test",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("heartbeat: %d %s", rec.Code, rec.Body.String())
+	}
+	t.Setenv("SUNCROW_SCAN_REQUIRE_EGRESS", "1")
+	rec, out = h.do(http.MethodPost, "/api/scan-node/v1/claim", nodeToken, map[string]any{
+		"instance_id": instance, "limit": 1,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("claim with proxy label: %d %s", rec.Code, rec.Body.String())
+	}
+	claims, _ := out["claims"].([]any)
+	if len(claims) != 1 || claims[0].(map[string]any)["egress_label"] != "proxy-a" {
+		t.Fatalf("claims = %s", rec.Body.String())
+	}
+	if rec, _ = h.do(http.MethodPut, fmt.Sprintf("/api/scan/nodes/%d/labels", localID), h.token, map[string]any{
+		"labels": map[string]any{},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("clear labels: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, _ = h.do(http.MethodPost, "/api/scan-node/v1/claim", nodeToken, map[string]any{
+		"instance_id": instance, "limit": 1,
+	})
+	if rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte("egress_required")) {
+		t.Fatalf("direct claim = %d %s, want 409 egress_required", rec.Code, rec.Body.String())
+	}
+}
+
 func TestScanNodeTokenRotationAPI(t *testing.T) {
 	h := newScanAPIHarness(t)
 	suffix := time.Now().UnixNano()

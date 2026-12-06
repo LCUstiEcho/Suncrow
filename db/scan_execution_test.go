@@ -186,6 +186,91 @@ func TestScanExecutionLeaseAndObservations(t *testing.T) {
 	}
 }
 
+func TestScanClaimEgressPolicy(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	resetScanJobs(t, d)
+	store := d.Scans()
+	if err := store.EnsureBuiltinProfiles(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureEnginePacks(ScanEngineConfig{Image: "suncrow-scan-engine:test", Digest: "local-dev", AllowUnpinned: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureLocalScanNode(t.TempDir(), 2, nil); err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := store.ListScanNodes(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local *scan.Node
+	for i := range nodes {
+		if nodes[i].Kind == scan.NodeKindLocal {
+			local = &nodes[i]
+		}
+	}
+	if local == nil {
+		t.Fatal("local node missing")
+	}
+	node, err := store.UpdateScanNodeLabels(local.ID, json.RawMessage(`{"egress":"proxy-a","region":"hk"}`), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := scan.NodeEgressLabel(node.Labels); got != "proxy-a" {
+		t.Fatalf("node egress = %q", got)
+	}
+	instance := "egress-instance"
+	if _, err := store.HeartbeatScanNode(local.ID, scan.NodeHeartbeatRequest{
+		InstanceID: instance, Status: scan.NodeStatusOnline, Version: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	node, err = store.GetScanNode(local.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := fmt.Sprintf("egress-%d.example.com", time.Now().UnixNano())
+	job, err := store.CreateScanJob(CreateScanJobReq{
+		Name: "scan-egress-test", TargetSource: scan.TargetSourceManual,
+		Scope: json.RawMessage(fmt.Sprintf(`{"root_domains":[%q]}`, root)), NodePlacement: scan.NodePlacementLocalOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM scan_jobs WHERE id=$1`, job.ID) })
+	if _, err := store.StartScanJob(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	claims, err := store.ClaimScanWorkWithPolicy(node, instance, 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 1 || claims[0].EgressLabel != "proxy-a" {
+		t.Fatalf("claims = %+v", claims)
+	}
+	var runLabel string
+	if err := d.QueryRow(`SELECT egress_label FROM scan_runs WHERE work_item_id=$1 ORDER BY id DESC LIMIT 1`, claims[0].WorkItem.ID).Scan(&runLabel); err != nil {
+		t.Fatal(err)
+	}
+	if runLabel != "proxy-a" {
+		t.Fatalf("run egress_label = %q", runLabel)
+	}
+	if _, err := store.UpdateScanNodeLabels(local.ID, json.RawMessage(`{}`), "test"); err != nil {
+		t.Fatal(err)
+	}
+	node, err = store.GetScanNode(local.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimScanWorkWithPolicy(node, instance, 1, true); !errors.Is(err, ErrScanNodeEgressRequired) {
+		t.Fatalf("direct claim err = %v, want ErrScanNodeEgressRequired", err)
+	}
+}
+
 func firstPendingWork(t *testing.T, store *ScanStore, jobID int64, engine string) scan.WorkItem {
 	t.Helper()
 	items, err := store.ListScanJobWorkItems(jobID)

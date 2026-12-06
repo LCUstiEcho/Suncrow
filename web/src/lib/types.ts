@@ -1217,6 +1217,7 @@ export interface NotificationFilter {
   vulnclass_exclude?: string[]; // matching any keyword excludes (exclusion wins over inclusion)
   on_status_change?: boolean; // whether to also receive vulnerability status change events
   on_quota_alert?: boolean; // whether to also receive LLM quota / balance alerts (realtime channels only)
+  on_scan_node_offline?: boolean; // whether to also receive scan node liveness alerts
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and

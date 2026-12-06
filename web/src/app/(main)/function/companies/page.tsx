@@ -240,7 +240,11 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
       <div className="flex items-start gap-3">
         <CompanyAvatar name={company.name} logo={company.logo} />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-semibold text-sm">{company.name}</h2>
+          <h2 className="truncate font-semibold text-sm">
+            <Link href={`/function/companies/${company.id}`} className="hover:underline">
+              {company.name}
+            </Link>
+          </h2>
           <div className="mt-1 flex items-center gap-3 text-muted-foreground text-xs">
             <span className="inline-flex items-center gap-1">
               <NetworkIcon className="size-3.5" />

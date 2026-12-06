@@ -1,7 +1,9 @@
 package scan
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,6 +42,31 @@ func TestStatusWhitelists(t *testing.T) {
 				if tt.valid(v) {
 					t.Errorf("%q should be invalid", v)
 				}
+			}
+		})
+	}
+}
+
+func TestNodeEgressLabel(t *testing.T) {
+	tests := []struct {
+		name   string
+		labels string
+		want   string
+	}{
+		{"missing labels", "", DirectEgressLabel},
+		{"empty object", `{}`, DirectEgressLabel},
+		{"direct", `{"egress":"direct"}`, DirectEgressLabel},
+		{"proxy", `{"region":"hk","egress":"Proxy-A"}`, "proxy-a"},
+		{"trimmed", `{"egress":"  office.1  "}`, "office.1"},
+		{"invalid characters", `{"egress":"bad label"}`, DirectEgressLabel},
+		{"too long", `{"egress":"` + strings.Repeat("a", 65) + `"}`, DirectEgressLabel},
+		{"not a string", `{"egress":7}`, DirectEgressLabel},
+		{"invalid json", `nope`, DirectEgressLabel},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := NodeEgressLabel(json.RawMessage(tt.labels)); got != tt.want {
+				t.Fatalf("NodeEgressLabel(%q) = %q, want %q", tt.labels, got, tt.want)
 			}
 		})
 	}

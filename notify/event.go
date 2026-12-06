@@ -35,6 +35,9 @@ type Snapshot struct {
 	Used        float64 `json:"used,omitempty"`
 	ResetsAt    string  `json:"resets_at,omitempty"`
 	Balance     string  `json:"balance,omitempty"`
+	// Scan node liveness alerts.
+	NodeID   int64  `json:"node_id,omitempty"`
+	NodeName string `json:"node_name,omitempty"`
 }
 
 // Item is a single vulnerability to be pushed, rendered by channels.

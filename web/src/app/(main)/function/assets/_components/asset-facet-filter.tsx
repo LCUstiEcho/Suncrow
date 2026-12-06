@@ -116,7 +116,7 @@ function selectionCount(selection: FacetSelection): number {
   return Object.values(selection).reduce((sum, values) => sum + values.length, 0);
 }
 
-function useAssetFacets(type: NewAssetType, companyId: number | null) {
+function useAssetFacets(type: NewAssetType, companyId: number | null, unassigned = false) {
   const [groups, setGroups] = React.useState<AssetFacetGroup[]>([]);
   const [loading, setLoading] = React.useState(true);
 
@@ -124,7 +124,7 @@ function useAssetFacets(type: NewAssetType, companyId: number | null) {
     let cancelled = false;
     setLoading(true);
     api
-      .assetFacets(type, companyId, 12)
+      .assetFacets(type, companyId, 12, unassigned)
       .then((result) => {
         if (!cancelled) setGroups(result?.groups ?? []);
       })
@@ -137,7 +137,7 @@ function useAssetFacets(type: NewAssetType, companyId: number | null) {
     return () => {
       cancelled = true;
     };
-  }, [type, companyId]);
+  }, [type, companyId, unassigned]);
 
   return { groups, loading };
 }
@@ -157,14 +157,15 @@ function rankValues(group: AssetFacetGroup | undefined, selected: string[]): Ran
 type FacetPanelProps = {
   type: NewAssetType;
   companyId: number | null;
+  unassigned?: boolean;
   selection: FacetSelection;
   onChange: (next: FacetSelection) => void;
   onCollapse?: () => void;
   onClose?: () => void;
 };
 
-function FacetPanel({ type, companyId, selection, onChange, onCollapse, onClose }: FacetPanelProps) {
-  const { groups, loading } = useAssetFacets(type, companyId);
+function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollapse, onClose }: FacetPanelProps) {
+  const { groups, loading } = useAssetFacets(type, companyId, unassigned);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [term, setTerm] = React.useState("");
   const activeCount = selectionCount(selection);
@@ -351,6 +352,7 @@ function FacetPanel({ type, companyId, selection, onChange, onCollapse, onClose 
 type AssetFacetProps = {
   type: NewAssetType;
   companyId: number | null;
+  unassigned?: boolean;
   selection: FacetSelection;
   onChange: (next: FacetSelection) => void;
 };
@@ -390,7 +392,7 @@ export function AssetFacetSidebar(props: AssetFacetProps) {
   );
 }
 
-export function AssetFacetFilter({ type, companyId, selection, onChange }: AssetFacetProps) {
+export function AssetFacetFilter({ type, companyId, unassigned, selection, onChange }: AssetFacetProps) {
   const [open, setOpen] = React.useState(false);
   const active = React.useMemo(
     () =>
@@ -438,6 +440,7 @@ export function AssetFacetFilter({ type, companyId, selection, onChange }: Asset
           <FacetPanel
             type={type}
             companyId={companyId}
+            unassigned={unassigned}
             selection={selection}
             onChange={onChange}
             onClose={() => setOpen(false)}

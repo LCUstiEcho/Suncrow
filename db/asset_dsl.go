@@ -602,6 +602,15 @@ func (s *AssetStore) CountDSL(dsl, typ string, taskID int64) (int, error) {
 // CountDSLForCompany is CountDSL narrowed to one company's assets (companyID > 0).
 // The company clause is ANDed outside the compiled DSL, so no DSL text can escape it.
 func (s *AssetStore) CountDSLForCompany(dsl, typ string, taskID, companyID int64) (int, error) {
+	return s.countDSLScoped(dsl, typ, taskID, companyID, false)
+}
+
+// CountDSLUnassigned is CountDSL restricted to assets with no company.
+func (s *AssetStore) CountDSLUnassigned(dsl, typ string) (int, error) {
+	return s.countDSLScoped(dsl, typ, 0, 0, true)
+}
+
+func (s *AssetStore) countDSLScoped(dsl, typ string, taskID, companyID int64, unassigned bool) (int, error) {
 	node, err := ParseDSL(dsl)
 	if err != nil {
 		return 0, err
@@ -622,6 +631,9 @@ func (s *AssetStore) CountDSLForCompany(dsl, typ string, taskID, companyID int64
 		args = append(args, companyID)
 		where += fmt.Sprintf(" AND company_id = $%d", len(args))
 	}
+	if unassigned {
+		where += " AND company_id IS NULL"
+	}
 	where += " AND COALESCE(quality,'ok') = 'ok'"
 	var n int
 	err = s.db.QueryRow("SELECT count(*) FROM assets WHERE "+where, args...).Scan(&n)
@@ -639,6 +651,15 @@ func (s *AssetStore) QueryDSL(dsl, typ string, taskID int64, limit, offset int) 
 // QueryDSLForCompany is QueryDSL narrowed to one company's assets (companyID > 0).
 // The company clause is ANDed outside the compiled DSL, so no DSL text can escape it.
 func (s *AssetStore) QueryDSLForCompany(dsl, typ string, taskID, companyID int64, limit, offset int) ([]*Asset, error) {
+	return s.queryDSLScoped(dsl, typ, taskID, companyID, false, limit, offset)
+}
+
+// QueryDSLUnassigned is QueryDSL restricted to assets with no company.
+func (s *AssetStore) QueryDSLUnassigned(dsl, typ string, limit, offset int) ([]*Asset, error) {
+	return s.queryDSLScoped(dsl, typ, 0, 0, true, limit, offset)
+}
+
+func (s *AssetStore) queryDSLScoped(dsl, typ string, taskID, companyID int64, unassigned bool, limit, offset int) ([]*Asset, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -664,6 +685,9 @@ func (s *AssetStore) QueryDSLForCompany(dsl, typ string, taskID, companyID int64
 	if companyID > 0 {
 		args = append(args, companyID)
 		where += fmt.Sprintf(" AND company_id = $%d", len(args))
+	}
+	if unassigned {
+		where += " AND company_id IS NULL"
 	}
 	where += " AND COALESCE(quality,'ok') = 'ok'"
 	args = append(args, limit, offset)

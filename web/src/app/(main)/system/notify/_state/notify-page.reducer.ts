@@ -77,6 +77,7 @@ function formFromChannel(ch: NotificationChannel): ChannelForm {
     assetIDsText: (f.asset_ids ?? []).join(","),
     onStatusChange: f.on_status_change ?? false,
     onQuotaAlert: f.on_quota_alert ?? false,
+    onScanNodeOffline: f.on_scan_node_offline ?? false,
   };
 }
 

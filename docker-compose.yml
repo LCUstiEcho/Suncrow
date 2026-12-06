@@ -101,6 +101,10 @@ services:
       SUNCROW_SCAN_ENGINE_IMAGE: ${SUNCROW_SCAN_ENGINE_IMAGE:-}
       SUNCROW_SCAN_ENGINE_DIGEST: ${SUNCROW_SCAN_ENGINE_DIGEST:-}
       SUNCROW_SCAN_ALLOW_UNPINNED: ${SUNCROW_SCAN_ALLOW_UNPINNED:-}
+      # Retention for raw scan artifacts in days; unset/0 keeps them forever.
+      SUNCROW_SCAN_ARTIFACT_RETENTION_DAYS: ${SUNCROW_SCAN_ARTIFACT_RETENTION_DAYS:-}
+      # Require every claiming node to declare a non-direct egress label.
+      SUNCROW_SCAN_REQUIRE_EGRESS: ${SUNCROW_SCAN_REQUIRE_EGRESS:-}
     ports:
       - "${SUNCROW_BIND_ADDR:-127.0.0.1}:${SUNCROW_PUBLISH_PORT:-8787}:8787"
       - "127.0.0.1:${SUNCROW_PROXY_PUBLISH_PORT:-8788}:8788"
@@ -195,6 +199,20 @@ services:
       SUNCROW_SCAN_NODE_TOKEN_FILE: /run/suncrow/scan-node-token
       SUNCROW_SCAN_WORK_ROOT: ${SUNCROW_SCAN_WORK_ROOT:-/var/lib/suncrow/scan-work}
       SUNCROW_SCAN_DOCKER_NETWORK: ${SUNCROW_SCAN_DOCKER_NETWORK:-bridge}
+      SUNCROW_SCAN_EGRESS_PROXY: ${SUNCROW_SCAN_EGRESS_PROXY:-}
+      SUNCROW_SCAN_REQUIRE_EGRESS: ${SUNCROW_SCAN_REQUIRE_EGRESS:-}
+    logging: *default-logging
+    restart: unless-stopped
+
+  registry:
+    # Optional local OCI registry for pinning scan engine images by digest on
+    # an isolated host. Enable with: docker compose --profile registry up -d registry
+    image: registry:2
+    profiles: ["registry"]
+    ports:
+      - "${SUNCROW_REGISTRY_BIND:-127.0.0.1}:${SUNCROW_REGISTRY_PORT:-5000}:5000"
+    volumes:
+      - ./data/registry:/var/lib/registry
     logging: *default-logging
     restart: unless-stopped
 

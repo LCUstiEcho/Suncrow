@@ -1241,6 +1241,55 @@ func (s *AssetStore) CountByCompany(companyID int64, typ string) (int, error) {
 	return n, err
 }
 
+// QueryUnassigned returns assets with no company, optionally filtered by type.
+func (s *AssetStore) QueryUnassigned(typ string, limit, offset int) ([]*Asset, error) {
+	q := assetSelectCols + ` WHERE company_id IS NULL AND COALESCE(quality,'ok') = 'ok'`
+	args := []any{}
+	if typ != "" {
+		args = append(args, typ)
+		q += ` AND type = $1`
+	}
+	q += pageClause(&args, limit, offset)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAssets(rows)
+}
+
+// CountUnassigned counts assets with no company, optionally filtered by type.
+func (s *AssetStore) CountUnassigned(typ string) (int, error) {
+	q := `SELECT count(*) FROM assets WHERE company_id IS NULL AND COALESCE(quality,'ok') = 'ok'`
+	args := []any{}
+	if typ != "" {
+		args = append(args, typ)
+		q += ` AND type = $1`
+	}
+	var n int
+	err := s.db.QueryRow(q, args...).Scan(&n)
+	return n, err
+}
+
+// UpdateAssetTags replaces the operator-managed tags of one asset.
+func (s *AssetStore) UpdateAssetTags(assetID int64, tags []string) (*Asset, error) {
+	res, err := s.db.Exec(`UPDATE assets SET tags=$1, updated_at=now() WHERE id=$2`, tags, assetID)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrAssetNotFound
+	}
+	items, err := s.GetByIDs([]int64{assetID})
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, ErrAssetNotFound
+	}
+	return items[0], nil
+}
+
 func pageClause(args *[]any, limit, offset int) string {
 	q := ` ORDER BY last_seen DESC, id DESC`
 	if limit > 0 {
@@ -1555,6 +1604,18 @@ func (s *AssetStore) CountsByTypeForCompany(companyID int64) (map[string]int, er
 	rows, err := s.db.Query(
 		`SELECT type, COUNT(*) FROM assets WHERE company_id = $1 AND COALESCE(quality,'ok') = 'ok' GROUP BY type`,
 		companyID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTypeCounts(rows)
+}
+
+// CountsByTypeUnassigned returns per-type counts for assets with no company.
+func (s *AssetStore) CountsByTypeUnassigned() (map[string]int, error) {
+	rows, err := s.db.Query(
+		`SELECT type, COUNT(*) FROM assets WHERE company_id IS NULL AND COALESCE(quality,'ok') = 'ok' GROUP BY type`,
 	)
 	if err != nil {
 		return nil, err

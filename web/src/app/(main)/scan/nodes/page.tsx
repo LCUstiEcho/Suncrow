@@ -20,7 +20,6 @@ import {
   ServerOffIcon,
   Settings2Icon,
   ShieldCheckIcon,
-  TerminalIcon,
   Trash2Icon,
   WrenchIcon,
 } from "lucide-react";
@@ -51,7 +50,6 @@ import type {
   ScanNode,
   ScanNodeDesiredState,
   ScanNodeEvent,
-  ScanNodeKind,
   ScanNodeStatus,
   ScanRegistrationToken,
 } from "@/lib/types";
@@ -71,6 +69,7 @@ type NodeCapabilities = {
   runtime?: string;
   engines?: string[];
   max_concurrency?: number;
+  egress_mode?: string;
 };
 
 const EMPTY_STATS: NodeStats = { nodes: 0, online: 0, active_leases: 0, running_runs: 0 };
@@ -91,6 +90,9 @@ export default function ScanNodesPage() {
   const [rotateNode, setRotateNode] = React.useState<ScanNode | null>(null);
   const [rotatedToken, setRotatedToken] = React.useState("");
   const [rotating, setRotating] = React.useState(false);
+  const [labelsNode, setLabelsNode] = React.useState<ScanNode | null>(null);
+  const [labelsDraft, setLabelsDraft] = React.useState("");
+  const [savingLabels, setSavingLabels] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -250,6 +252,10 @@ export default function ScanNodesPage() {
                 setRotatedToken("");
                 setRotateNode(node);
               }}
+              onEditLabels={() => {
+                setLabelsDraft(formatLabelInput(node.labels));
+                setLabelsNode(node);
+              }}
             />
           ))}
         </div>
@@ -397,6 +403,61 @@ export default function ScanNodesPage() {
         </DialogContent>
       </Dialog>
 
+      <Dialog
+        open={!!labelsNode}
+        onOpenChange={(open) => {
+          if (!open) setLabelsNode(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("Edit node labels")}</DialogTitle>
+            <DialogDescription>
+              {t("Labels control placement and egress. Set egress=proxy-a to mark the node as proxy-backed, or egress=direct for direct egress.")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-1.5">
+            <Label>{t("Labels")}</Label>
+            <Input
+              value={labelsDraft}
+              onChange={(event) => setLabelsDraft(event.target.value)}
+              className="font-mono text-xs"
+              placeholder="region=hk,egress=proxy-a"
+            />
+            <p className="text-[10px] text-muted-foreground">
+              {t("Comma-separated key=value pairs. Changing egress applies to the next lease; work already running keeps its label.")}
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setLabelsNode(null)}>{t("Cancel")}</Button>
+            <Button
+              disabled={savingLabels}
+              onClick={() => {
+                const node = labelsNode;
+                if (!node) return;
+                const labels = parseLabelInput(labelsDraft);
+                if (!labels) {
+                  toast.error(t("Labels must be comma-separated key=value pairs."));
+                  return;
+                }
+                setSavingLabels(true);
+                api
+                  .scanUpdateNodeLabels(node.id, labels)
+                  .then(() => {
+                    toast.success(t("Node labels updated"));
+                    setLabelsNode(null);
+                    void load();
+                  })
+                  .catch((err) => toast.error(t("Failed to update node labels: {error}", { error: (err as Error).message })))
+                  .finally(() => setSavingLabels(false));
+              }}
+            >
+              {savingLabels ? t("Saving…") : t("Save labels")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!decommissionNode} onOpenChange={(open) => !open && setDecommissionNode(null)}>
         <DialogContent>
           <DialogHeader>
@@ -481,12 +542,14 @@ function NodeCard({
   onAction,
   onDecommission,
   onRotate,
+  onEditLabels,
 }: {
   node: ScanNode;
   onEvents: () => void;
   onAction: (action: "disable" | "enable" | "drain" | "maintenance" | "resume", ok: string) => void;
   onDecommission: () => void;
   onRotate: () => void;
+  onEditLabels: () => void;
 }) {
   const caps = capabilitiesOf(node);
   const labels = Object.entries((node.labels ?? {}) as Record<string, unknown>).filter(([, value]) => value !== "");
@@ -524,10 +587,11 @@ function NodeCard({
           </div>
         )}
 
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <Field label={t("Architecture")} value={caps.arch || "—"} />
           <Field label={t("Runtime")} value={caps.runtime || "—"} />
           <Field label={t("Concurrency")} value={`${maxConcurrency} ${t("slots")}`} />
+          <Field label={t("Egress")} value={caps.egress_mode || "—"} />
         </div>
 
         <div>
@@ -590,6 +654,9 @@ function NodeCard({
             <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEvents}>
               <ActivityIcon className="size-3.5" /> {t("Events")}
             </Button>
+            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEditLabels}>
+              <Settings2Icon className="size-3.5" /> {t("Labels")}
+            </Button>
             {node.kind === "remote" && (
               <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onRotate}>
                 <KeyRoundIcon className="size-3.5" /> {t("Rotate token")}
@@ -623,6 +690,29 @@ function DesiredStateBadge({ state }: { state: ScanNodeDesiredState }) {
     state === "maintenance" ? t("Maintenance") :
     t("Disabled");
   return <Badge variant="outline" className="text-[10px]">{label}</Badge>;
+}
+
+function formatLabelInput(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "";
+  return Object.entries(raw as Record<string, unknown>)
+    .filter(([, value]) => value !== "" && value != null)
+    .map(([key, value]) => `${key}=${String(value)}`)
+    .join(",");
+}
+
+function parseLabelInput(raw: string): Record<string, string> | null {
+  const out: Record<string, string> = {};
+  for (const part of raw.split(",")) {
+    const item = part.trim();
+    if (!item) continue;
+    const eq = item.indexOf("=");
+    if (eq <= 0) return null;
+    const key = item.slice(0, eq).trim();
+    const value = item.slice(eq + 1).trim();
+    if (!key || !value) return null;
+    out[key] = value;
+  }
+  return out;
 }
 
 function TokenStatusBadge({ token }: { token: ScanRegistrationToken }) {

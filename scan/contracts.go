@@ -899,3 +899,37 @@ type WorkClaim struct {
 	EgressLabel   string      `json:"egress_label"`
 	EgressExpires time.Time   `json:"egress_expires_at"`
 }
+
+// DirectEgressLabel marks a claim that runs without an egress proxy.
+const DirectEgressLabel = "direct"
+
+// NodeEgressLabel returns the normalized egress label declared on a node's
+// labels object. Nodes without an "egress" label run with direct egress.
+func NodeEgressLabel(labels json.RawMessage) string {
+	if len(labels) == 0 {
+		return DirectEgressLabel
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(labels, &fields); err != nil {
+		return DirectEgressLabel
+	}
+	raw, ok := fields["egress"]
+	if !ok {
+		return DirectEgressLabel
+	}
+	var label string
+	if err := json.Unmarshal(raw, &label); err != nil {
+		return DirectEgressLabel
+	}
+	label = strings.ToLower(strings.TrimSpace(label))
+	if label == "" || len(label) > 64 {
+		return DirectEgressLabel
+	}
+	for _, r := range label {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			continue
+		}
+		return DirectEgressLabel
+	}
+	return label
+}

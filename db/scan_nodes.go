@@ -25,6 +25,9 @@ var (
 	ErrScanNodeSuperseded = errors.New("scan node instance superseded")
 	// ErrScanNodeNotClaimable is returned when desired_state/status deny claims.
 	ErrScanNodeNotClaimable = errors.New("scan node is not accepting work")
+	// ErrScanNodeEgressRequired is returned when the control plane requires an
+	// egress proxy and the node only declares direct egress.
+	ErrScanNodeEgressRequired = errors.New("scan node requires a non-direct egress label")
 	// ErrScanRegistrationToken is returned for an expired/used/revoked token.
 	ErrScanRegistrationToken = errors.New("scan registration token is invalid")
 )
@@ -676,8 +679,19 @@ func loadWorkItem(sc interface{ Scan(...any) error }) (*scan.WorkItem, error) {
 
 // ClaimScanWork leases up to limit pending items for one node instance.
 func (s *ScanStore) ClaimScanWork(node *scan.Node, instanceID string, limit int) ([]scan.WorkClaim, error) {
+	return s.ClaimScanWorkWithPolicy(node, instanceID, limit, false)
+}
+
+// ClaimScanWorkWithPolicy leases work and applies the control plane's egress
+// policy. When requireEgress is true a node that only declares direct egress
+// cannot claim work, so operators must label it with a proxy-backed egress.
+func (s *ScanStore) ClaimScanWorkWithPolicy(node *scan.Node, instanceID string, limit int, requireEgress bool) ([]scan.WorkClaim, error) {
 	if limit <= 0 || limit > 32 {
 		limit = 1
+	}
+	egressLabel := scan.NodeEgressLabel(node.Labels)
+	if requireEgress && egressLabel == scan.DirectEgressLabel {
+		return nil, ErrScanNodeEgressRequired
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -779,8 +793,8 @@ RETURNING lease_epoch, job_id, engine`, node.ID, instanceID, defaultLeaseTTL.Str
 		if _, err := tx.Exec(`
 INSERT INTO scan_runs(work_item_id, node_id, node_instance_id, lease_epoch, egress_label,
                       engine, engine_version, image_digest, status)
-VALUES ($1,$2,$3,$4,'direct',$5,$6,$7,'running')`,
-			id, node.ID, instanceID, epoch, engine, pack.Version, pack.ImageDigest); err != nil {
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'running')`,
+			id, node.ID, instanceID, epoch, egressLabel, engine, pack.Version, pack.ImageDigest); err != nil {
 			return nil, err
 		}
 		item, err := loadWorkItem(tx.QueryRow(`
@@ -802,7 +816,7 @@ FROM scan_work_items WHERE id=$1`, id))
 		}
 		claims = append(claims, scan.WorkClaim{
 			WorkItem: *item, Job: *job, Step: *step, EnginePack: pack,
-			EgressLabel: "direct", EgressExpires: time.Now().Add(60 * time.Second),
+			EgressLabel: egressLabel, EgressExpires: time.Now().Add(60 * time.Second),
 		})
 		if _, err := tx.Exec(`UPDATE scan_jobs SET status='running' WHERE id=$1 AND status='queued'`, jobID); err != nil {
 			return nil, err
@@ -902,6 +916,36 @@ WHERE id=$4`, desired, disabledAt, drainedAt, id); err != nil {
 	return tx.Commit()
 }
 
+// UpdateScanNodeLabels replaces a node's labels. The control plane derives the
+// claim egress label from the "egress" key, so a label edit takes effect on the
+// next lease without restarting the node.
+func (s *ScanStore) UpdateScanNodeLabels(id int64, labels json.RawMessage, reason string) (*scan.Node, error) {
+	if len(labels) == 0 {
+		labels = []byte(`{}`)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	res, err := tx.Exec(`UPDATE scan_nodes SET labels=$1::jsonb WHERE id=$2 AND deleted_at IS NULL`, labels, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrScanNodeNotFound
+	}
+	if _, err := tx.Exec(`
+INSERT INTO scan_node_events(node_id, event, reason, payload)
+VALUES ($1,'labels_updated',$2,jsonb_build_object('labels',$3::jsonb))`, id, reason, labels); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.GetScanNode(id)
+}
+
 // DecommissionScanNode soft-deletes a remote node after revocation.
 func (s *ScanStore) DecommissionScanNode(id int64, reason string) error {
 	tx, err := s.db.Begin()
@@ -941,9 +985,21 @@ WHERE id=$1`, id); err != nil {
 
 // ReapScanLeases marks expired work retryable and offline nodes invisible.
 func (s *ScanStore) ReapScanLeases() error {
-	if err := s.markOfflineScanNodes(3 * 10 * time.Second); err != nil {
-		return err
+	_, err := s.ReapScanLeasesWithOffline()
+	return err
+}
+
+// ReapScanLeasesWithOffline is ReapScanLeases and returns the nodes that
+// transitioned to offline in this pass, so the caller can notify operators.
+func (s *ScanStore) ReapScanLeasesWithOffline() ([]scan.Node, error) {
+	offline, err := s.markOfflineScanNodes(3 * 10 * time.Second)
+	if err != nil {
+		return nil, err
 	}
+	return offline, s.reapExpiredLeases()
+}
+
+func (s *ScanStore) reapExpiredLeases() error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -1026,14 +1082,33 @@ VALUES ($1,'lease_expired','work item lease expired',$2::jsonb)`, e.node.Int64, 
 	return tx.Commit()
 }
 
-func (s *ScanStore) markOfflineScanNodes(timeout time.Duration) error {
-	_, err := s.db.Exec(`
-UPDATE scan_nodes
-SET status='offline'
-WHERE status IN ('online','degraded')
-  AND last_heartbeat IS NOT NULL
-  AND last_heartbeat < now()-$1::interval`, timeout.String())
-	return err
+func (s *ScanStore) markOfflineScanNodes(timeout time.Duration) ([]scan.Node, error) {
+	rows, err := s.db.Query(`
+WITH gone AS (
+    UPDATE scan_nodes
+    SET status='offline'
+    WHERE status IN ('online','degraded')
+      AND last_heartbeat IS NOT NULL
+      AND last_heartbeat < now()-$1::interval
+    RETURNING id, name
+), events AS (
+    INSERT INTO scan_node_events(node_id, event, reason)
+    SELECT id, 'offline', 'heartbeat timeout' FROM gone
+)
+SELECT id, name FROM gone`, timeout.String())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []scan.Node
+	for rows.Next() {
+		var n scan.Node
+		if err := rows.Scan(&n.ID, &n.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 // ScanNodeStats returns collection counters for the node page.

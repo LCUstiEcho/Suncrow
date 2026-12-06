@@ -64,6 +64,16 @@ func TestMatchSeverityThreshold(t *testing.T) {
 	}
 }
 
+func TestMatchScanNodeOfflineOptIn(t *testing.T) {
+	ev := Snapshot{Kind: EventScanNodeOffline}
+	if Match(Filter{}, ev) {
+		t.Fatal("scan node offline alerts must be opt-in")
+	}
+	if !Match(Filter{OnScanNodeOffline: true}, ev) {
+		t.Fatal("opted-in channel should receive scan node offline alerts")
+	}
+}
+
 func TestMatchScopeRestrictions(t *testing.T) {
 	ev := Snapshot{
 		Kind:      EventFindingCreated,

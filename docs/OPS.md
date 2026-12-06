@@ -60,6 +60,19 @@ gunzip -c backups/suncrow-db-<ts>.sql.gz | docker compose exec -T postgres \
   sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
+Rehearse a restore without touching the live database:
+
+```bash
+scripts/restore-drill.sh                 # newest dump; creates and drops a throwaway DB
+scripts/restore-drill.sh path/to.sql.gz --keep
+```
+
+The drill restores into a uniquely named database on the running PostgreSQL
+service, reports the migration head plus task/asset/scan job counts, and drops
+the database unless `--keep` is set. It verifies that a backup is readable and
+that the restored schema is complete; it does not start the server against the
+copy.
+
 Back up the key directory as well: without it, JWTs cannot be verified and sealed
 secrets cannot be decrypted. Keep it outside the database backup but under the same
 access controls.
@@ -75,6 +88,22 @@ During startup the server starts the scheduler, restores eligible tasks,
 and starts tool discovery for enabled MCP servers with an empty tool cache.
 To verify saved records without starting this work, inspect the restored PostgreSQL
 copy in a read-only transaction.
+
+### Local image registry
+
+`docker-compose.yml` includes an optional `registry:2` service for hosts that
+need pinned scan engine images without a public registry:
+
+```bash
+docker compose --profile registry up -d registry
+docker tag suncrow-scan-engine:local 127.0.0.1:5000/suncrow-scan-engine:local
+docker push 127.0.0.1:5000/suncrow-scan-engine:local
+docker inspect --format '{{index .RepoDigests 0}}' 127.0.0.1:5000/suncrow-scan-engine:local
+```
+
+Set `SUNCROW_SCAN_ENGINE_IMAGE` and the resulting `sha256:` digest
+`SUNCROW_SCAN_ENGINE_DIGEST`. The registry listens on loopback by default;
+`SUNCROW_REGISTRY_BIND` / `SUNCROW_REGISTRY_PORT` change the bind address.
 
 ## 4. Key rotation
 

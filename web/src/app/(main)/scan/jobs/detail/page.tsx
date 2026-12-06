@@ -10,7 +10,6 @@ import {
   ArrowLeftRightIcon,
   CircleAlertIcon,
   DownloadIcon,
-  ExternalLinkIcon,
   FileArchiveIcon,
   ListChecksIcon,
   PauseIcon,
@@ -31,8 +30,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
-import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -76,6 +75,7 @@ export default function ScanJobDetailPage() {
   const [baseJobID, setBaseJobID] = React.useState(0);
   const [diff, setDiff] = React.useState<ScanJobAssetDiff | null>(null);
   const [diffLoading, setDiffLoading] = React.useState(false);
+  const [diffFilter, setDiffFilter] = React.useState<"all" | "added" | "changed" | "removed">("all");
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState("");
   const [selectedItem, setSelectedItem] = React.useState<ScanWorkItem | null>(null);
@@ -216,6 +216,13 @@ export default function ScanJobDetailPage() {
   const pct = items.length > 0 ? Math.round((done / items.length) * 100) : SCAN_JOB_STATUS_META[job.status].progress;
   const failed = items.filter((i) => i.state === "failed" || i.state === "expired");
   const targets = scanTargets(job.scope_snapshot as Record<string, unknown> | undefined);
+  const filteredDiffItems = (diff?.items ?? []).filter((item) => diffFilter === "all" || item.change === diffFilter);
+  let diffEmptyMessage = t("No differences against the selected baseline.");
+  if (baseCandidates.length === 0) {
+    diffEmptyMessage = t("No other scan jobs are available for comparison.");
+  } else if (diffFilter !== "all") {
+    diffEmptyMessage = t("No matching changes in this category.");
+  }
 
   return (
     <div className="p-4 md:p-6">
@@ -426,6 +433,21 @@ export default function ScanJobDetailPage() {
                   <ChangeMetric label={t("Removed")} value={diff.removed} tone="removed" />
                 </div>
               )}
+              {diff && (
+                <div className="flex flex-wrap gap-1">
+                  {(["all", "added", "changed", "removed"] as const).map((value) => (
+                    <Button
+                      key={value}
+                      variant={diffFilter === value ? "secondary" : "ghost"}
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => setDiffFilter(value)}
+                    >
+                      {value === "all" ? t("All changes") : t(value)}
+                    </Button>
+                  ))}
+                </div>
+              )}
               <p className="text-[10px] text-muted-foreground">
                 {t("The comparison uses each job's newest normalized observation per asset key, not the mutable asset table.")}
               </p>
@@ -445,7 +467,7 @@ export default function ScanJobDetailPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {(diff?.items ?? []).map((item) => (
+                  {filteredDiffItems.map((item) => (
                     <TableRow key={`${item.change}:${item.asset_key}`}>
                       <TableCell className="max-w-[360px] truncate font-mono text-xs">{item.asset_key}</TableCell>
                       <TableCell><ChangeBadge change={item.change} /></TableCell>
@@ -466,12 +488,10 @@ export default function ScanJobDetailPage() {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {!diffLoading && (diff?.items.length ?? 0) === 0 && (
+                  {!diffLoading && filteredDiffItems.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-sm">
-                        {baseCandidates.length === 0
-                          ? t("No other scan jobs are available for comparison.")
-                          : t("No differences against the selected baseline.")}
+                        {diffEmptyMessage}
                       </TableCell>
                     </TableRow>
                   )}

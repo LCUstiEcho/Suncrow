@@ -16,6 +16,7 @@ const form = (kind) => ({
   assetIDsText: "",
   onStatusChange: false,
   onQuotaAlert: false,
+  onScanNodeOffline: false,
 });
 const initial = initNotifyPageState(form("dingtalk"));
 const reduce = (actions, state = initial) => actions.reduce(notifyPageReducer, state);

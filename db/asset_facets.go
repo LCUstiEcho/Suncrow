@@ -29,6 +29,7 @@ WITH base AS (
     WHERE COALESCE(quality, 'ok') = 'ok'
       AND ($1 = '' OR type = $1)
       AND ($2 = 0 OR company_id = $2)
+      AND (NOT $4::boolean OR company_id IS NULL)
 ), dims AS (
     SELECT 'technology' AS dim, v AS facet_value
     FROM base, unnest(technologies) AS t(v)
@@ -68,12 +69,18 @@ ORDER BY dim, rn`
 // optional company. typ == "" covers every type; companyID == 0 covers every
 // company. limit caps the number of values per dimension (1..50).
 func (s *AssetStore) FacetCounts(typ string, companyID int64, limit int) (*AssetFacets, error) {
+	return s.FacetCountsScoped(typ, companyID, false, limit)
+}
+
+// FacetCountsScoped is FacetCounts with an optional "only unassigned assets"
+// scope. companyID and unassigned are mutually exclusive in the HTTP layer.
+func (s *AssetStore) FacetCountsScoped(typ string, companyID int64, unassigned bool, limit int) (*AssetFacets, error) {
 	if limit <= 0 {
 		limit = 12
 	} else if limit > 50 {
 		limit = 50
 	}
-	rows, err := s.db.Query(assetFacetSQL, typ, companyID, limit)
+	rows, err := s.db.Query(assetFacetSQL, typ, companyID, limit, unassigned)
 	if err != nil {
 		return nil, err
 	}

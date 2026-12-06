@@ -48,6 +48,7 @@ type config struct {
 	allowUnpinned     bool
 	dockerNetwork     string
 	egressProxy       string
+	requireEgress     bool
 	workRoot          string
 }
 
@@ -68,11 +69,15 @@ func main() {
 	flag.BoolVar(&cfg.allowUnpinned, "allow-unpinned", os.Getenv("SUNCROW_SCAN_ALLOW_UNPINNED") == "1", "allow a local image without a sha256 digest")
 	flag.StringVar(&cfg.dockerNetwork, "docker-network", envOr("SUNCROW_SCAN_DOCKER_NETWORK", "bridge"), "docker network for engine containers")
 	flag.StringVar(&cfg.egressProxy, "egress-proxy", os.Getenv("SUNCROW_SCAN_EGRESS_PROXY"), "per-work-item egress proxy URL")
+	flag.BoolVar(&cfg.requireEgress, "require-egress", os.Getenv("SUNCROW_SCAN_REQUIRE_EGRESS") == "1", "refuse work that would run with direct egress")
 	flag.StringVar(&cfg.workRoot, "work-root", envOr("SUNCROW_SCAN_WORK_ROOT", os.TempDir()), "parent directory for engine work dirs")
 	flag.Parse()
 
 	if err := validateControlPlane(cfg.controlPlane); err != nil {
 		log.Fatal(err)
+	}
+	if cfg.requireEgress && strings.TrimSpace(cfg.egressProxy) == "" {
+		log.Fatal("require-egress is set but no egress proxy is configured")
 	}
 	if cfg.instanceID == "" {
 		cfg.instanceID = randomID()
@@ -205,8 +210,16 @@ func capabilities(cfg config) json.RawMessage {
 	raw, _ := json.Marshal(map[string]any{
 		"arch": runtime.GOARCH, "runtime": "docker", "engines": engines,
 		"max_concurrency": cfg.maxConcurrency,
+		"egress_mode":     egressMode(cfg),
 	})
 	return raw
+}
+
+func egressMode(cfg config) string {
+	if strings.TrimSpace(cfg.egressProxy) != "" {
+		return "proxy"
+	}
+	return "direct"
 }
 
 func (c *nodeClient) run(ctx context.Context, cancel context.CancelFunc) error {
@@ -327,6 +340,15 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	item := claim.WorkItem
+	if claim.EgressLabel == scan.DirectEgressLabel {
+		if c.cfg.requireEgress {
+			return c.finish(ctx, claim, scan.RunStatusFailed, -1,
+				"control plane leased work with direct egress but this node requires a proxy", nil)
+		}
+	} else if strings.TrimSpace(c.cfg.egressProxy) == "" {
+		return c.finish(ctx, claim, scan.RunStatusFailed, -1,
+			"work item requires egress "+claim.EgressLabel+" but no egress proxy is configured", nil)
+	}
 	var targets []string
 	var inputs struct {
 		Targets []string `json:"targets"`
@@ -361,7 +383,7 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	go c.leaseHeartbeat(hbCtx, cancel, item.ID)
 
 	image := c.engineImage(claim)
-	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, engineArgs)...)
+	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, claim.EgressLabel, engineArgs)...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	runErr := cmd.Run()
@@ -466,7 +488,7 @@ func (c *nodeClient) engineImage(claim scan.WorkClaim) string {
 	return image
 }
 
-func dockerArgs(cfg config, name, workDir, image, engine string, args []string) []string {
+func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, args []string) []string {
 	out := []string{
 		"run", "--rm", "--name", name,
 		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
@@ -480,7 +502,7 @@ func dockerArgs(cfg config, name, workDir, image, engine string, args []string) 
 	if spec, ok := scan.EngineSpecFor(engine); ok {
 		out = append(out, "--entrypoint", "/usr/local/bin/"+spec.Binary)
 	}
-	if cfg.egressProxy != "" {
+	if cfg.egressProxy != "" && egressLabel != scan.DirectEgressLabel {
 		out = append(out, "-e", "HTTP_PROXY="+cfg.egressProxy, "-e", "HTTPS_PROXY="+cfg.egressProxy,
 			"-e", "ALL_PROXY="+cfg.egressProxy)
 	}
@@ -495,8 +517,23 @@ func engineCommand(engine string, params json.RawMessage) ([]string, string, err
 	case "subfinder":
 		return []string{"-dL", "/work/input.txt", "-silent", "-o", "/work/output.txt"}, "output.txt", nil
 	case "httpx":
-		return []string{"-l", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl",
-			"-threads", "50"}, "output.jsonl", nil
+		args := []string{"-l", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl",
+			"-threads", "50"}
+		for _, flag := range []struct {
+			key  string
+			args []string
+		}{
+			{"web_server", []string{"-web-server"}},
+			{"cdn", []string{"-cdn"}},
+			{"jarm", []string{"-jarm"}},
+			{"tls", []string{"-tls-grab"}},
+			{"favicon", []string{"-favicon"}},
+		} {
+			if paramBool(p, flag.key, true) {
+				args = append(args, flag.args...)
+			}
+		}
+		return args, "output.jsonl", nil
 	case "naabu":
 		return []string{"-list", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl"}, "output.jsonl", nil
 	case "katana":
@@ -528,6 +565,27 @@ func engineCommand(engine string, params json.RawMessage) ([]string, string, err
 		return []string{"-u", "FUZZ", "-w", wordlist, "-of", "json", "-o", "/work/output.json"}, "output.json", nil
 	}
 	return nil, "", fmt.Errorf("unsupported engine %q", engine)
+}
+
+func paramBool(params map[string]any, key string, fallback bool) bool {
+	value, ok := params[key]
+	if !ok {
+		return fallback
+	}
+	switch v := value.(type) {
+	case bool:
+		return v
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "1", "true", "yes", "on":
+			return true
+		case "0", "false", "no", "off":
+			return false
+		}
+	case float64:
+		return v != 0
+	}
+	return fallback
 }
 
 func observationsFromResult(res *ingest.Result) []scan.ScanObservation {

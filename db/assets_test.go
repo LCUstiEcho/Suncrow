@@ -1280,3 +1280,71 @@ func TestQueryDSLInScopeMembership(t *testing.T) {
 		t.Fatalf("taskID<=0 should fall back to global and include out-of-scope asset %d", outIDs[0])
 	}
 }
+
+func TestAssetUnassignedScopeAndTags(t *testing.T) {
+	d, assets, _ := testSetup(t)
+	t.Cleanup(func() { _ = d.Close() })
+	suffix := time.Now().UnixNano()
+	domain := fmt.Sprintf("unassigned-%d.example.com", suffix)
+	var id int64
+	if err := d.QueryRow(`
+INSERT INTO assets(type, domain, technologies, tags)
+VALUES ('root_domain',$1,'{nginx}','{}') RETURNING id`, domain).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM assets WHERE id=$1`, id) })
+
+	n, err := assets.CountUnassigned("root_domain")
+	if err != nil || n < 1 {
+		t.Fatalf("CountUnassigned = %d, %v", n, err)
+	}
+	rows, err := assets.QueryUnassigned("root_domain", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.ID == id {
+			found = true
+			if row.CompanyID != nil {
+				t.Fatalf("unassigned row company_id = %v", *row.CompanyID)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("unassigned asset %d not returned", id)
+	}
+	counts, err := assets.CountsByTypeUnassigned()
+	if err != nil || counts["root_domain"] < 1 {
+		t.Fatalf("CountsByTypeUnassigned = %v, %v", counts, err)
+	}
+	facets, err := assets.FacetCountsScoped("root_domain", 0, true, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(facets.Groups) == 0 {
+		t.Fatal("unassigned facets returned no groups")
+	}
+	dsl := "domain=" + domain
+	if n, err := assets.CountDSLUnassigned(dsl, "root_domain"); err != nil || n != 1 {
+		t.Fatalf("CountDSLUnassigned = %d, %v", n, err)
+	}
+	dslRows, err := assets.QueryDSLUnassigned(dsl, "root_domain", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dslRows) != 1 || dslRows[0].ID != id {
+		t.Fatalf("QueryDSLUnassigned returned %d rows", len(dslRows))
+	}
+
+	updated, err := assets.UpdateAssetTags(id, []string{"staging", "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(updated.Tags, []string{"staging", "admin"}) {
+		t.Fatalf("tags = %v", updated.Tags)
+	}
+	if _, err := assets.UpdateAssetTags(id+999999, []string{"x"}); !errors.Is(err, ErrAssetNotFound) {
+		t.Fatalf("missing asset err = %v", err)
+	}
+}

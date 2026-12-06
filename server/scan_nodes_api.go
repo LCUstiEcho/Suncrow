@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
@@ -77,6 +78,56 @@ func (s *Server) listScanNodeEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events, "count": len(events)})
+}
+
+// PUT /api/scan/nodes/{id}/labels
+func (s *Server) updateScanNodeLabels(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanPathID(w, r, "id", "node")
+	if !ok {
+		return
+	}
+	var req struct {
+		Labels json.RawMessage `json:"labels"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(req.Labels) == 0 || len(req.Labels) > 4096 {
+		writeErr(w, http.StatusBadRequest, "labels must be a JSON object of at most 4096 bytes")
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(req.Labels, &fields); err != nil || fields == nil {
+		writeErr(w, http.StatusBadRequest, "labels must be a JSON object")
+		return
+	}
+	if raw, ok := fields["egress"]; ok {
+		var label string
+		if err := json.Unmarshal(raw, &label); err != nil {
+			writeErr(w, http.StatusBadRequest, "labels.egress must be a string")
+			return
+		}
+		if scan.NodeEgressLabel(req.Labels) != strings.ToLower(strings.TrimSpace(label)) {
+			writeErr(w, http.StatusBadRequest, "labels.egress must match [a-z0-9._-]{1,64}")
+			return
+		}
+	}
+	node, err := store.UpdateScanNodeLabels(id, req.Labels, "operator labels update")
+	switch {
+	case errors.Is(err, db.ErrScanNodeNotFound):
+		writeErr(w, http.StatusNotFound, "scan node not found")
+		return
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"node": node})
 }
 
 func (s *Server) setScanNodeDesired(w http.ResponseWriter, r *http.Request, desired, event string) {

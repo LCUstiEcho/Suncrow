@@ -493,7 +493,7 @@ func (n *Notifier) renderBatch(ctx context.Context, deliveries []*db.Notificatio
 // itemFor renders an event snapshot into a notification item, also resolving
 // asset names and the detail back-link.
 func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL string) (notify.Item, error) {
-	if snap.Kind == notify.EventLLMQuotaAlert {
+	if notify.IsRealtimeOnlyEvent(snap.Kind) {
 		return notify.Item{
 			Kind:      snap.Kind,
 			Headline:  snap.Headline,

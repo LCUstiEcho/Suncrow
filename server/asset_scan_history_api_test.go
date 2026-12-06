@@ -61,3 +61,45 @@ VALUES($1,$2,'subdomain',$3,now(),'{"value":1}'::jsonb,'api-history-1')`,
 		t.Fatalf("missing asset detail = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestAssetUnassignedAndTagsAPI(t *testing.T) {
+	h := newScanAPIHarness(t)
+	suffix := time.Now().UnixNano()
+	domain := fmt.Sprintf("asset-tags-%d.example.com", suffix)
+	var id int64
+	if err := h.s.m.pg.QueryRow(`
+INSERT INTO assets(type, domain, technologies) VALUES ('root_domain',$1,'{nginx}') RETURNING id`, domain).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = h.s.m.pg.Exec(`DELETE FROM assets WHERE id=$1`, id) })
+
+	rec, out := h.do(http.MethodGet, "/api/assets?unassigned=1&type=root_domain&limit=200", h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unassigned list: %d %s", rec.Code, rec.Body.String())
+	}
+	found := false
+	for _, raw := range out["assets"].([]any) {
+		if int64(raw.(map[string]any)["id"].(float64)) == id {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("asset %d missing from unassigned list: %s", id, rec.Body.String())
+	}
+	rec, out = h.do(http.MethodPatch, fmt.Sprintf("/api/assets/%d/tags", id), h.token, map[string]any{
+		"tags": []string{"staging", "Staging", "admin"},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update tags: %d %s", rec.Code, rec.Body.String())
+	}
+	tags, _ := out["asset"].(map[string]any)["tags"].([]any)
+	if len(tags) != 2 || tags[0] != "staging" || tags[1] != "admin" {
+		t.Fatalf("tags = %v", tags)
+	}
+	rec, _ = h.do(http.MethodPatch, fmt.Sprintf("/api/assets/%d/tags", id), h.token, map[string]any{
+		"tags": []string{string(make([]byte, 65))},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized tag = %d, want 400", rec.Code)
+	}
+}

@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异和资产扫描历史均已在 `main`。FOFA 资产源、端口/服务历史、外部扫描结果导入 API 和控制面高可用仍属后续或可选项。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源、httpx 截图、外部扫描结果导入 API 和控制面高可用仍属后续或可选项。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 ## 1. 先说结论
@@ -45,23 +45,27 @@ Suncrow 单一控制面
 - `scan/ingest` 已抽出可复用的结果解析包，`agent/scan_ingest.go` 保留 Agent 工具适配；
 - `server/scan_schedule*.go` 提供独立于 Agent trigger 的扫描计划调度器，支持 cron、时区、错过策略、重叠策略和时间槽审计；
 - `cmd/suncrow-scan-node` 与 `Dockerfile.scan-engine` 已落地本机/远程节点执行、租约领取、心跳、自清理和固定版本引擎镜像；
+- 扫描节点可用 `egress` 标签声明出口（`direct` / `proxy-a` 等），控制面可通过 `SUNCROW_SCAN_REQUIRE_EGRESS=1` 拒绝无标签节点领取工作项，代理标签会向引擎容器注入 `HTTP(S)_PROXY`；节点页支持编辑标签；
+- 节点心跳超时会写入离线事件并投递 `scan_node_offline` 通知，通知渠道可单独开关；
 - `GET /api/scan/jobs`、`GET /api/scan/jobs/{id}` 及其阶段/工作项/观测/候选/artifact/差异接口已接入鉴权，列表带真实进度；差异接口按两个作业各自最新的标准化观测比较资产新增、变更和消失；
 - `GET /api/assets/{id}` 提供受鉴权的资产详情，`GET /api/assets/{id}/scan-history` 按资产 provenance 的 `scan_job:X/run:Y` 关联观测，资产详情可回到对应扫描作业和运行；
+- 资产页支持 `unassigned=1` 未归属范围（可与 DSL 组合）、显式标签编辑、服务历史时间表和 HTTP/TLS 页签；企业列表可进入企业详情，查看资产计数、范围规则和最近扫描作业；作业差异支持全部/新增/变更/消失筛选；
 - 资产 DSL 已支持 `first_seen`、`last_seen` 日期比较和 `scan_job_id` 来源过滤，扫描历史查询可复用于资产筛选；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
 - `create_scan_job`、`get_scan_status`、`list_scan_results` 三个 AI 工具已落地；
 - `/scan/jobs`、`/scan/jobs/detail`、`/scan/schedules`、`/scan/nodes`、`/scan/workflows` 及独立 Scan 菜单已落地；
+- `scripts/restore-drill.sh` 可把备份恢复到临时库并校验 migration head 与核心表行数；Compose 提供可选的本地 `registry:2` profile；
 - `db/schema.sql` 已有资产、任务范围、漏洞、证据和任务图。
 
 仍未落地（后续或可选）：
 
 - FOFA 的凭据配置、查询、预览、导入和 `target_source = fofa`；
-- 端口/服务历史和跨作业的时间序列视图；
+- httpx 截图（需在 `Dockerfile.scan-engine` 补齐 Chromium 运行库）；
 - 可选的外部扫描结果导入 API；
 - 控制面高可用和多控制面协调；
 - 子域接管、历史 URL、敏感信息、页面监控、被动扫描和插件市场等专项能力。
 
-README 已同步为当前状态：核心扫描面和作业级资产差异已落地，FOFA、端口/服务历史和控制面高可用仍属于路线图。
+README 已同步为当前状态：核心扫描面、资产差异、历史视图和运维演练已落地，FOFA、截图、外部导入 API 和控制面高可用仍属于路线图。
 
 ### 1.3 推荐架构一句话
 

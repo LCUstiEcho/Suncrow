@@ -166,6 +166,7 @@ export type ChannelForm = {
   assetIDsText: string;
   onStatusChange: boolean;
   onQuotaAlert: boolean;
+  onScanNodeOffline: boolean;
 };
 
 export const emptyForm = (kind: string): ChannelForm => ({
@@ -182,6 +183,7 @@ export const emptyForm = (kind: string): ChannelForm => ({
   assetIDsText: "",
   onStatusChange: false,
   onQuotaAlert: false,
+  onScanNodeOffline: false,
 });
 
 // parseKV parses a "KEY=VALUE per line" textarea.

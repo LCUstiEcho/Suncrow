@@ -372,6 +372,11 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 	quality := q.Get("quality")
 	taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
 	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
+	unassigned := q.Get("unassigned") == "1"
+	if unassigned && companyID > 0 {
+		writeErr(w, http.StatusBadRequest, "unassigned and company_id are mutually exclusive")
+		return
+	}
 
 	if quality != "" {
 		if quality != db.AssetQualityOK && quality != db.AssetQualitySuspicious {
@@ -391,12 +396,24 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 		// "test assets" search); 0 means the global asset view. company_id
 		// narrows it to one company (the sidebar switcher). Both are applied as
 		// SQL clauses next to the compiled DSL, never pasted into the DSL text.
-		total, err = as.CountDSLForCompany(dsl, typ, taskID, companyID)
-		if err == nil && offset < total {
-			assets, err = as.QueryDSLForCompany(dsl, typ, taskID, companyID, limit, offset)
+		if unassigned {
+			total, err = as.CountDSLUnassigned(dsl, typ)
+			if err == nil && offset < total {
+				assets, err = as.QueryDSLUnassigned(dsl, typ, limit, offset)
+			}
+		} else {
+			total, err = as.CountDSLForCompany(dsl, typ, taskID, companyID)
+			if err == nil && offset < total {
+				assets, err = as.QueryDSLForCompany(dsl, typ, taskID, companyID, limit, offset)
+			}
 		}
 	} else {
 		switch {
+		case unassigned:
+			total, err = as.CountUnassigned(typ)
+			if err == nil && offset < total {
+				assets, err = as.QueryUnassigned(typ, limit, offset)
+			}
 		case companyID > 0:
 			total, err = as.CountByCompany(companyID, typ)
 			if err == nil && offset < total {
@@ -451,6 +468,59 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"asset": assets[0]})
+}
+
+// PATCH /api/assets/{id}/tags
+func (s *Server) updateAssetTags(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "invalid asset id")
+		return
+	}
+	var req struct {
+		Tags []string `json:"tags"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(req.Tags) > 50 {
+		writeErr(w, http.StatusBadRequest, "at most 50 tags are allowed")
+		return
+	}
+	seen := make(map[string]bool, len(req.Tags))
+	tags := make([]string, 0, len(req.Tags))
+	for _, tag := range req.Tags {
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			continue
+		}
+		if len(tag) > 64 {
+			writeErr(w, http.StatusBadRequest, "each tag must be at most 64 bytes")
+			return
+		}
+		key := strings.ToLower(tag)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		tags = append(tags, tag)
+	}
+	asset, err := as.UpdateAssetTags(id, tags)
+	if errors.Is(err, db.ErrAssetNotFound) {
+		writeErr(w, http.StatusNotFound, "asset not found")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"asset": asset})
 }
 
 // GET /api/assets/quality
@@ -532,6 +602,8 @@ func (s *Server) assetCounts(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64); taskID > 0 {
 		counts, err = as.CountsByTypeForTask(taskID)
+	} else if q.Get("unassigned") == "1" {
+		counts, err = as.CountsByTypeUnassigned()
 	} else if companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64); companyID > 0 {
 		counts, err = as.CountsByTypeForCompany(companyID)
 	} else {
@@ -559,8 +631,13 @@ func (s *Server) assetFacets(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
+	unassigned := q.Get("unassigned") == "1"
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	facets, err := as.FacetCounts(q.Get("type"), companyID, limit)
+	if unassigned && companyID > 0 {
+		writeErr(w, http.StatusBadRequest, "unassigned and company_id are mutually exclusive")
+		return
+	}
+	facets, err := as.FacetCountsScoped(q.Get("type"), companyID, unassigned, limit)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

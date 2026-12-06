@@ -41,6 +41,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -156,9 +157,11 @@ export default function AssetsPage() {
   const storeCompanyId = useActiveCompanyID();
   const setCompany = useCompanyStore((store) => store.setCompany);
   const [urlCompany] = useQueryState("company_id", "");
+  const [urlUnassigned, setUrlUnassigned] = useQueryState("unassigned", "");
+  const unassignedOnly = urlUnassigned === "1";
   const parsedURLCompany = Number(urlCompany);
   const urlCompanyId = Number.isInteger(parsedURLCompany) && parsedURLCompany > 0 ? parsedURLCompany : null;
-  const companyId = urlCompanyId ?? storeCompanyId;
+  const companyId = unassignedOnly ? null : (urlCompanyId ?? storeCompanyId);
   const [urlTab, setUrlTab] = useQueryState("tab", "root_domain", TAB_KEYS);
   React.useEffect(() => {
     if (readQuery(window.location.search, "tab", "") === "company") router.replace("/function/companies");
@@ -265,12 +268,12 @@ export default function AssetsPage() {
         /* Keep the last successful company snapshot. */
       });
     api
-      .assetCounts("", companyId)
+      .assetCounts("", companyId, unassignedOnly)
       .then((value) => dispatch({ type: "countsLoaded", counts: value }))
       .catch(() => {
         /* Keep the last successful counters. */
       });
-  }, [companyId]);
+  }, [companyId, unassignedOnly]);
 
   const loadQuality = React.useCallback(() => {
     api
@@ -307,7 +310,7 @@ export default function AssetsPage() {
   }, [loadMeta, loadQuality]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a company or quick-filter change intentionally resets server pagination.
-  React.useEffect(() => dispatch({ type: "pagination/pageChanged", page: 0 }), [companyId, facets]);
+  React.useEffect(() => dispatch({ type: "pagination/pageChanged", page: 0 }), [companyId, unassignedOnly, facets]);
 
   // Quick-filter values belong to the active tab; carrying them across tabs
   // would silently turn most values into zero-result filters.
@@ -323,8 +326,8 @@ export default function AssetsPage() {
     const run = async () => {
       try {
         const result = dsl
-          ? await api.searchAssets(dsl, tab, size, offset, companyId)
-          : await api.assets(tab, size, offset, companyId);
+          ? await api.searchAssets(dsl, tab, size, offset, companyId, unassignedOnly)
+          : await api.assets(tab, size, offset, companyId, unassignedOnly);
         if (assetsRequestRef.current !== request) return;
         dispatch({ type: "listLoaded", tab, rows: result.assets, total: result.total });
       } catch (e) {
@@ -339,7 +342,7 @@ export default function AssetsPage() {
       clearTimeout(timer);
       if (assetsRequestRef.current === request) assetsRequestRef.current++;
     };
-  }, [tab, page, size, effectiveQuery, manualQuery, refreshKey, companyId]);
+  }, [tab, page, size, effectiveQuery, manualQuery, refreshKey, companyId, unassignedOnly]);
 
   React.useEffect(() => {
     const lastPage = Math.max(0, Math.ceil(total / size) - 1);
@@ -486,10 +489,16 @@ export default function AssetsPage() {
 
         <div className="flex flex-wrap items-center gap-3">
           {searchBox}
-          <AssetFacetFilter type={tab} companyId={companyId} selection={facets} onChange={setFacets} />
+          <AssetFacetFilter type={tab} companyId={companyId} unassigned={unassignedOnly} selection={facets} onChange={setFacets} />
           <Select
-            value={companyId ? String(companyId) : "all"}
+            value={unassignedOnly ? "unassigned" : companyId ? String(companyId) : "all"}
             onValueChange={(value) => {
+              if (value === "unassigned") {
+                setUrlUnassigned("1");
+                setCompany(null);
+                return;
+              }
+              setUrlUnassigned("");
               if (value === "all") {
                 setCompany(null);
                 return;
@@ -504,6 +513,7 @@ export default function AssetsPage() {
             </SelectTrigger>
             <SelectContent align="start">
               <SelectItem value="all">{t("All companies")}</SelectItem>
+              <SelectItem value="unassigned">{t("Unassigned")}</SelectItem>
               {companies.map((company) => (
                 <SelectItem key={company.id} value={String(company.id)}>
                   {company.name}
@@ -518,7 +528,7 @@ export default function AssetsPage() {
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-1 gap-3">
-          <AssetFacetSidebar type={tab} companyId={companyId} selection={facets} onChange={setFacets} />
+          <AssetFacetSidebar type={tab} companyId={companyId} unassigned={unassignedOnly} selection={facets} onChange={setFacets} />
           <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
             {renderAssetTable(tab)}
           </TabsContent>
@@ -1276,6 +1286,10 @@ function AssetDetailSheet({
   const [provenanceLoading, setProvenanceLoading] = React.useState(false);
   const [scanHistory, setScanHistory] = React.useState<AssetScanHistoryItem[]>([]);
   const [scanHistoryLoading, setScanHistoryLoading] = React.useState(false);
+  const [editingTags, setEditingTags] = React.useState(false);
+  const [tagDraft, setTagDraft] = React.useState("");
+  const [savedTags, setSavedTags] = React.useState<string[] | null>(null);
+  const [detailTab, setDetailTab] = React.useState<"overview" | "details" | "history">("overview");
   React.useEffect(() => {
     if (!assetID) {
       setProvenance([]);
@@ -1298,6 +1312,12 @@ function AssetDetailSheet({
     return () => {
       cancelled = true;
     };
+  }, [assetID]);
+  React.useEffect(() => {
+    setEditingTags(false);
+    setTagDraft("");
+    setSavedTags(null);
+    setDetailTab("overview");
   }, [assetID]);
   React.useEffect(() => {
     if (!assetID) {
@@ -1375,7 +1395,28 @@ function AssetDetailSheet({
             </div>
           )}
         </SheetHeader>
-        <div className="flex-1 space-y-6 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto p-5">
+          <div className="mb-4 flex gap-1 rounded-lg border bg-muted/20 p-1">
+            {([
+              ["overview", t("Overview")],
+              ["details", t("HTTP & TLS")],
+              ["history", t("History")],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setDetailTab(key)}
+                className={cn(
+                  "flex-1 rounded-md px-3 py-1.5 font-medium text-xs transition-colors",
+                  detailTab === key ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {detailTab === "overview" && (
+          <div className="space-y-6">
           <section>
             <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Overview")}</h3>
             <div className="grid gap-2 sm:grid-cols-2">
@@ -1390,9 +1431,6 @@ function AssetDetailSheet({
               ))}
             </div>
           </section>
-
-          <AssetProvenanceTimeline items={provenance} loading={provenanceLoading} />
-          <AssetScanHistoryTimeline items={scanHistory} loading={scanHistoryLoading} />
 
           {asset.bound_domains && asset.bound_domains.length > 0 && (
             <DetailList title={t("Bound domains")} items={asset.bound_domains} mono />
@@ -1409,7 +1447,68 @@ function AssetDetailSheet({
           {asset.technologies && asset.technologies.length > 0 && (
             <DetailList title={t("Technologies")} items={asset.technologies} />
           )}
-          {asset.tags && asset.tags.length > 0 && <DetailList title={t("Tags")} items={asset.tags} />}
+          <section>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Tags")}</h3>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => {
+                  setTagDraft((savedTags ?? asset.tags ?? []).join(", "));
+                  setEditingTags((v) => !v);
+                }}
+              >
+                {editingTags ? t("Cancel") : t("Edit tags")}
+              </Button>
+            </div>
+            {editingTags ? (
+              <div className="space-y-2">
+                <Input
+                  value={tagDraft}
+                  onChange={(event) => setTagDraft(event.target.value)}
+                  placeholder="exposed, admin, staging"
+                  className="text-xs"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] text-muted-foreground">{t("Comma-separated tags.")}</p>
+                  <Button
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => {
+                      const tags = [...new Set(tagDraft.split(",").map((tag) => tag.trim()).filter(Boolean))];
+                      api
+                        .updateAssetTags(asset.id, tags)
+                        .then((updated) => {
+                          setSavedTags(updated.tags ?? tags);
+                          setEditingTags(false);
+                          toast.success(t("Tags updated"));
+                        })
+                        .catch((err) => toast.error(t("Failed to update tags: {error}", { error: (err as Error).message })));
+                    }}
+                  >
+                    {t("Save tags")}
+                  </Button>
+                </div>
+              </div>
+            ) : (savedTags ?? asset.tags) && (savedTags ?? asset.tags)!.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {(savedTags ?? asset.tags)!.map((tag) => (
+                  <Badge key={tag} variant="outline" className="max-w-full text-[10px]">
+                    <span className="truncate" title={tag}>{tag}</span>
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-lg border border-dashed bg-muted/15 p-2 text-muted-foreground text-xs">
+                {t("No tags yet.")}
+              </p>
+            )}
+          </section>
+          </div>
+          )}
+          {detailTab === "details" && (
+          <div className="space-y-6">
           {asset.tls && Object.keys(asset.tls).length > 0 && (
             <section>
               <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>
@@ -1466,6 +1565,15 @@ function AssetDetailSheet({
                 {QUALITY_REASON_LABEL[asset.quality_reason ?? ""] ?? t("Unspecified")}
               </p>
             </section>
+          )}
+          </div>
+          )}
+          {detailTab === "history" && (
+          <div className="space-y-6">
+            <AssetProvenanceTimeline items={provenance} loading={provenanceLoading} />
+            <AssetServiceTimeline items={scanHistory} loading={scanHistoryLoading} />
+            <AssetScanHistoryTimeline items={scanHistory} loading={scanHistoryLoading} />
+          </div>
           )}
         </div>
       </SheetContent>
@@ -1538,6 +1646,76 @@ function AssetProvenanceTimeline({ items, loading }: { items: AssetProvenance[];
         {items.length > 0 && (
           <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
             {items.length}
+          </Badge>
+        )}
+      </h3>
+      {body}
+    </section>
+  );
+}
+
+function AssetServiceTimeline({ items, loading }: { items: AssetScanHistoryItem[]; loading: boolean }) {
+  const points = items.filter((item) => item.kind === "service" || item.kind === "port");
+  let body: React.ReactNode;
+  if (loading) {
+    body = <div className="h-24 animate-pulse rounded-lg bg-muted" />;
+  } else if (points.length === 0) {
+    body = (
+      <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
+        {t("No service observations recorded for this asset.")}
+      </p>
+    );
+  } else {
+    body = (
+      <div className="overflow-hidden rounded-lg border">
+        <div className="grid grid-cols-[minmax(0,1fr)_64px_90px] gap-2 border-b bg-muted/30 px-3 py-1.5 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+          <span>{t("Response")}</span>
+          <span>{t("Status")}</span>
+          <span className="text-right">{t("Observed")}</span>
+        </div>
+        {points.map((item) => {
+          const payload = (item.data ?? {}) as Record<string, unknown>;
+          const asset = (payload.asset ?? {}) as Record<string, unknown>;
+          const status = Number(asset.status_code ?? 0);
+          const title = firstValue(asset.page_title, asset.title);
+          const server = firstValue(payload.web_server, asset.web_server);
+          const cdn = firstValue(payload.cdn_name, asset.cdn_name);
+          const tech = Array.isArray(asset.technologies) ? asset.technologies.join(", ") : "";
+          const url = firstValue(asset.url) ?? item.asset_key;
+          return (
+            <div key={item.id} className="grid grid-cols-[minmax(0,1fr)_64px_90px] items-center gap-2 border-b px-3 py-2 last:border-b-0">
+              <div className="min-w-0">
+                <p className="truncate font-mono text-[11px]" title={url}>{url}</p>
+                <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
+                  {[title, server, cdn, tech].filter(Boolean).join(" · ") || t("No HTTP metadata")}
+                </p>
+                <Link
+                  href={`/scan/jobs/detail?id=${item.job_id}`}
+                  className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:underline"
+                >
+                  #{item.job_id} · {item.engine || item.kind}
+                  <ArrowUpRightIcon className="size-2.5" />
+                </Link>
+              </div>
+              <Badge variant="outline" className="h-5 justify-center px-1 text-[10px] tabular-nums">
+                {status > 0 ? status : "—"}
+              </Badge>
+              <span className="text-right text-[10px] text-muted-foreground tabular-nums">
+                {formatShortDateTime(item.observed_at, { seconds: false, empty: "—" })}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+  return (
+    <section>
+      <h3 className="mb-2 flex items-center gap-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+        {t("Service history")}
+        {points.length > 0 && (
+          <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
+            {points.length}
           </Badge>
         )}
       </h3>
