@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 import { ArrowLeftIcon, ArrowUpRightIcon, BuildingIcon, NetworkIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -18,23 +18,34 @@ import { formatShortDateTime } from "@/lib/format";
 import type { Company, ScanJob, ScopeRow } from "@/lib/types";
 
 const ASSET_TYPES = ["root_domain", "ip", "subdomain", "app", "service", "endpoint"] as const;
-const TYPE_LABEL: Record<string, string> = {
-  root_domain: t("Root domains"),
-  ip: "IP",
-  subdomain: t("Subdomains"),
-  app: t("Apps"),
-  service: t("Services"),
-  endpoint: t("Endpoints"),
-};
 
 export default function CompanyDetailPage() {
-  const params = useParams<{ id: string }>();
-  const id = Number(params?.id);
+  const params = useSearchParams();
+  const id = Number(params?.get("id") ?? "");
   const [company, setCompany] = React.useState<Company | null>(null);
   const [scope, setScope] = React.useState<ScopeRow[]>([]);
   const [counts, setCounts] = React.useState<Record<string, number>>({});
   const [jobs, setJobs] = React.useState<ScanJob[]>([]);
   const [loading, setLoading] = React.useState(true);
+
+  const typeLabel = React.useCallback((type: string) => {
+    switch (type) {
+      case "root_domain":
+        return t("Root domains");
+      case "ip":
+        return "IP";
+      case "subdomain":
+        return t("Subdomains");
+      case "app":
+        return t("Apps");
+      case "service":
+        return t("Services");
+      case "endpoint":
+        return t("Endpoints");
+      default:
+        return type;
+    }
+  }, []);
 
   React.useEffect(() => {
     if (!Number.isInteger(id) || id <= 0) {
@@ -126,7 +137,7 @@ export default function CompanyDetailPage() {
         {ASSET_TYPES.map((type) => (
           <Card key={type}>
             <CardHeader className="pb-1">
-              <CardTitle className="text-muted-foreground text-xs uppercase tracking-wide">{TYPE_LABEL[type]}</CardTitle>
+              <CardTitle className="text-muted-foreground text-xs uppercase tracking-wide">{typeLabel(type)}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="flex items-end justify-between gap-2">

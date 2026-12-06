@@ -965,7 +965,7 @@ export default function InterceptPage() {
                           </TableCell>
                           <TableCell className="max-w-[320px]">
                             <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="truncate text-sm font-medium" title={rule.name}>
+                              <span className="min-w-0 flex-1 truncate text-sm font-medium" title={rule.name}>
                                 {rule.name}
                               </span>
                               <RuleSourceBadge name={rule.name} />

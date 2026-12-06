@@ -241,7 +241,7 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
         <CompanyAvatar name={company.name} logo={company.logo} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-semibold text-sm">
-            <Link href={`/function/companies/${company.id}`} className="hover:underline">
+            <Link href={`/function/companies/detail?id=${company.id}`} className="hover:underline">
               {company.name}
             </Link>
           </h2>
