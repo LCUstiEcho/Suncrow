@@ -19,6 +19,21 @@ Requests show up under Intercept → pending in the console. With no decision in
 30 minutes the request is denied (the agent gets the refusal and takes another
 path). Change the timeout or action in the console or in `intercept-rules.sql`.
 
+## Rule activity
+
+The built-in and hardening rules both write to `intercept_pending`, so their
+hit and approval rates can be reviewed without changing the rules:
+
+    ./hardening/intercept-stats.sh        # last 7 days
+    ./hardening/intercept-stats.sh 30     # last 30 days
+
+The output lists every rule with hits plus all `[built-in] High-risk:` rules
+(including zero-hit V7 rules), then prints an overall summary and a V7-only
+summary. `approved_pct` is the share of decided approvals the operator allowed;
+for an `ask` rule it is the best available false-positive proxy. A high rate
+means the rule is noisy and should be reviewed; a rule with zero hits over a
+long window may be redundant or not reachable by the current tools.
+
 ## What this is and is not
 
 - **Priority.** The rules are priority 70-72, **below** the built-in destructive
