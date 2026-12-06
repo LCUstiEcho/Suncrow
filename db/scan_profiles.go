@@ -100,30 +100,94 @@ RETURNING id, name, version, description, definition, enabled, created_at, updat
 	return &p, nil
 }
 
-// EnsureBuiltinProfiles seeds the default web baseline. Existing rows are left
-// untouched so an operator can edit or disable a profile.
+// EnsureBuiltinProfiles seeds the built-in workflow library. Existing rows are
+// left untouched so an operator can edit or disable a profile without the next
+// boot overwriting it; a new built-in name is added once and then versioned
+// through the normal create-version flow.
 func (s *ScanStore) EnsureBuiltinProfiles() error {
-	def := scan.ProfileDefinition{
-		Version: 1,
-		Stages: []scan.StageDefinition{
-			{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
-			{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
-			{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50,
-				Params: map[string]any{"severity": []string{"low", "medium", "high", "critical"}}},
+	severity := map[string]any{"severity": []string{"low", "medium", "high", "critical"}}
+	builtins := []struct {
+		name        string
+		description string
+		definition  scan.ProfileDefinition
+	}{
+		{
+			name:        "web-baseline",
+			description: "Discovery -> HTTP probe -> vulnerability candidates",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50, Params: severity},
+				},
+			},
+		},
+		{
+			name:        "web-deep",
+			description: "Discovery -> HTTP probe -> crawl -> vulnerability candidates",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{ID: "crawl", Stage: "crawl", Engine: "katana", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 50, Params: severity},
+				},
+			},
+		},
+		{
+			name:        "port-surface",
+			description: "Host port discovery with naabu, then nmap service and version detection",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "ports", Stage: "ports", Engine: "naabu", Input: "host", BatchSize: 1},
+					{ID: "services", Stage: "services", Engine: "nmap", DependsOn: []string{"ports"}, Input: "host", BatchSize: 10},
+				},
+			},
+		},
+		{
+			name:        "domain-sweep",
+			description: "Subdomain enumeration only; fast inventory refresh with no active probing",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+				},
+			},
+		},
+		{
+			name:        "full-surface",
+			description: "Discovery, HTTP probe, port scan, service detection and vulnerability candidates",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{ID: "ports", Stage: "ports", Engine: "naabu", DependsOn: []string{"websites"}, Input: "host", BatchSize: 1},
+					{ID: "services", Stage: "services", Engine: "nmap", DependsOn: []string{"ports"}, Input: "host", BatchSize: 10},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50, Params: severity},
+				},
+			},
 		},
 	}
-	if err := def.Validate(); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(def)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`
+	for _, builtin := range builtins {
+		if err := builtin.definition.Validate(); err != nil {
+			return fmt.Errorf("seed profile %q: %w", builtin.name, err)
+		}
+		raw, err := json.Marshal(builtin.definition)
+		if err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`
 INSERT INTO scan_profiles(name, version, description, definition, enabled)
-VALUES ('web-baseline', 1, 'Discovery -> HTTP probe -> vulnerability candidates', $1::jsonb, true)
-ON CONFLICT (name, version) DO NOTHING`, raw)
-	return err
+VALUES ($1, 1, $2, $3::jsonb, true)
+ON CONFLICT (name, version) DO NOTHING`, builtin.name, builtin.description, raw); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ScanEngineConfig configures the built-in engine pack rows.
@@ -199,8 +263,8 @@ ORDER BY engine, version DESC, id DESC`)
 	out := []scan.EnginePack{}
 	for rows.Next() {
 		var (
-			p   scan.EnginePack
-			in  []byte
+			p         scan.EnginePack
+			in        []byte
 			outSchema []byte
 		)
 		if err := rows.Scan(&p.ID, &p.Engine, &p.Version, &p.Image, &p.ImageDigest,

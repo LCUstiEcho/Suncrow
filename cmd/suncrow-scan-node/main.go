@@ -212,6 +212,7 @@ func capabilities(cfg config) json.RawMessage {
 		"arch": runtime.GOARCH, "runtime": "docker", "engines": engines,
 		"max_concurrency": cfg.maxConcurrency,
 		"egress_mode":     egressMode(cfg),
+		"hardware":        scan.CollectHardware(cfg.workRoot),
 	})
 	return raw
 }

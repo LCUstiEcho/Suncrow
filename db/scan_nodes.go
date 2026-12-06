@@ -51,6 +51,7 @@ func (s *ScanStore) EnsureLocalScanNode(dataDir string, maxConcurrency int, capa
 			"runtime":         "docker",
 			"engines":         engines,
 			"max_concurrency": maxConcurrency,
+			"hardware":        scan.CollectHardware(dataDir),
 		})
 	}
 	tokenPath := filepath.Join(dataDir, "scan-node-token")
@@ -68,11 +69,17 @@ func (s *ScanStore) EnsureLocalScanNode(dataDir string, maxConcurrency int, capa
 		if err := writeSecretFile(tokenPath, explicitToken); err != nil {
 			return "", err
 		}
+		if err := s.refreshLocalNodeCapabilities(id, capabilities, maxConcurrency); err != nil {
+			return "", err
+		}
 		return explicitToken, nil
 	}
 	if err == nil {
 		if b, readErr := os.ReadFile(tokenPath); readErr == nil && tokenHash(strings.TrimSpace(string(b))) == hash {
 			if err := protectScanNodeToken(tokenPath); err != nil {
+				return "", err
+			}
+			if err := s.refreshLocalNodeCapabilities(id, capabilities, maxConcurrency); err != nil {
 				return "", err
 			}
 			return strings.TrimSpace(string(b)), nil
@@ -104,6 +111,16 @@ WHERE id=$4`, tokenHash(token), capabilities, maxConcurrency, id)
 		return "", err
 	}
 	return token, nil
+}
+
+// refreshLocalNodeCapabilities keeps the built-in node's hardware telemetry
+// current without rotating its token. Startup runs this on every boot, so an
+// upgraded server reports CPU, memory, disk and NIC data for the local node.
+func (s *ScanStore) refreshLocalNodeCapabilities(id int64, capabilities json.RawMessage, maxConcurrency int) error {
+	_, err := s.db.Exec(`
+UPDATE scan_nodes SET capabilities=$1::jsonb, max_concurrency=$2 WHERE id=$3`,
+		capabilities, maxConcurrency, id)
+	return err
 }
 
 func writeSecretFile(path, token string) error {
