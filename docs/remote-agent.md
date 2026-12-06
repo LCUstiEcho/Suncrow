@@ -2640,12 +2640,12 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 
 ### 41.7 原始流前导与帧
 
-原始流（control/log/cdp/pivot/proxy）先发送前导：
+原始流（control/log/cdp/pivot/proxy/egress）先发送前导：
 
 ```text
 magic[4]   = "SCRL"
 version    = u8 (1)
-kind       = u8 (1=control, 2=log, 3=cdp, 4=pcap, 5=pivot, 6=proxy)
+kind       = u8 (1=control, 2=log, 3=cdp, 4=pcap, 5=pivot, 6=proxy, 7=egress)
 flags      = u16
 json_len   = u32
 json       = UTF-8 JSON，最大 64 KiB
