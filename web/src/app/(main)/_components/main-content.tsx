@@ -14,6 +14,7 @@ import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.
 import { cn } from "@/lib/utils";
 
 import { LayoutControls } from "./sidebar/layout-controls";
+import { LocaleSwitcher } from "./sidebar/locale-switcher";
 import { SearchDialog } from "./sidebar/search-dialog";
 import { ThemeSwitcher } from "./sidebar/theme-switcher";
 import { TargetGatePostureBanner } from "./target-gate-posture-banner";
@@ -130,6 +131,7 @@ export function MainContent({ children }: { children: ReactNode }) {
                 {t("Version · {version}", { version })}
               </span>
             )}
+            <LocaleSwitcher />
             <LayoutControls />
             <ThemeSwitcher />
           </div>
