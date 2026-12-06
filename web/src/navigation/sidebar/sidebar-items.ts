@@ -89,17 +89,6 @@ export const sidebarItems: NavGroup[] = [
     ],
   },
   {
-    id: 6,
-    label: t("Runtime"),
-    items: [
-      { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
-      { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
-      { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
-      { id: "llm-records", title: t("LLM Recording"), url: "/function/llm-records", icon: Radio },
-      { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
-    ],
-  },
-  {
     id: 2,
     label: t("Scan"),
     items: [
@@ -107,6 +96,17 @@ export const sidebarItems: NavGroup[] = [
       { id: "scan-schedules", title: t("Schedules"), url: "/scan/schedules", icon: CalendarClock },
       { id: "scan-nodes", title: t("Scan nodes"), url: "/scan/nodes", icon: Server },
       { id: "scan-workflows", title: t("Workflows"), url: "/scan/workflows", icon: Workflow },
+    ],
+  },
+  {
+    id: 6,
+    label: t("Runtime"),
+    items: [
+      { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
+      { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
+      { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
+      { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
+      { id: "llm-records", title: t("LLM Recording"), url: "/function/llm-records", icon: Radio },
     ],
   },
   {

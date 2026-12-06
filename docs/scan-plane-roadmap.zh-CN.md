@@ -2000,15 +2000,15 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Functions` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
 | `Assets` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
 | `Assets` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
-| `Runtime` | `browser` | `Browser` | 浏览器 | `/function/browser` | 现有 |
-| `Runtime` | `traffic` | `Traffic` | 流量 | `/function/traffic` | 现有 |
-| `Runtime` | `commands` | `Tool Execution` | 工具执行 | `/function/commands` | 现有 |
-| `Runtime` | `llm-records` | `LLM Recording` | LLM 录制 | `/function/llm-records` | 现有 |
-| `Runtime` | `workspace` | `Workspace` | 工作空间 | `/function/workspace` | 现有 |
 | `Scan` | `scan-jobs` | `Jobs` | 作业 | `/scan/jobs` | 已落地 |
 | `Scan` | `scan-schedules` | `Schedules` | 计划 | `/scan/schedules` | 已落地 |
 | `Scan` | `scan-nodes` | `Nodes` | 节点 | `/scan/nodes` | 已落地 |
 | `Scan` | `scan-workflows` | `Workflows` | 工作流 | `/scan/workflows` | 已落地 |
+| `Runtime` | `workspace` | `Workspace` | 工作空间 | `/function/workspace` | 现有 |
+| `Runtime` | `browser` | `Browser` | 浏览器 | `/function/browser` | 现有 |
+| `Runtime` | `traffic` | `Traffic` | 流量 | `/function/traffic` | 现有 |
+| `Runtime` | `commands` | `Tool Execution` | 工具执行 | `/function/commands` | 现有 |
+| `Runtime` | `llm-records` | `LLM Recording` | LLM 录制 | `/function/llm-records` | 现有 |
 | `Internal proxy` | `proxy-nodes` | `Proxy nodes` | 代理节点 | `/proxy/nodes` | 已落地 |
 | `Internal proxy` | `proxy-coverage` | `Network coverage` | 网络覆盖 | `/proxy/coverage` | 已落地 |
 | `System` | `llm` | `Model` | 模型 | `/system/llm` | 现有 |
@@ -2022,7 +2022,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `logs` | `System logs` | 系统日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Assets` / `Runtime` / `Scan` / `Internal proxy` / `System` 六组。发现页放在任务下面；浏览器、流量、工具执行、LLM 录制和工作空间归入 `Runtime`；资产和企业归入 `Assets`，不再单列“风险”；代理节点和网络覆盖归入 `Internal proxy`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留；总览页路径为 `/overview`，`/dashboard` 保留为兼容跳转。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
+上述页面均已落地，侧边栏实际为 `Functions` / `Assets` / `Scan` / `Runtime` / `Internal proxy` / `System` 六组。发现页放在任务下面；浏览器、流量、工具执行、LLM 录制和工作空间归入 `Runtime`；资产和企业归入 `Assets`，不再单列“风险”；代理节点和网络覆盖归入 `Internal proxy`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留；总览页路径为 `/overview`，`/dashboard` 保留为兼容跳转。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
 
 完整菜单预览（6 个分组，26 项）：
 
@@ -2037,18 +2037,18 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   ├─ 资产                   [Assets]                 /function/assets
   └─ 企业                   [Companies]              /function/companies
 
-运行时 (Runtime)
-  ├─ 浏览器                 [Browser]                /function/browser
-  ├─ 流量                   [Traffic]                /function/traffic
-  ├─ 工具执行               [Tool Execution]         /function/commands
-  ├─ LLM 录制               [LLM Recording]          /function/llm-records
-  └─ 工作空间               [Workspace]              /function/workspace
-
 扫描 (Scan)
   ├─ 作业                   [Jobs]                   /scan/jobs
   ├─ 计划                   [Schedules]              /scan/schedules
   ├─ 节点                   [Nodes]                  /scan/nodes
   └─ 工作流                 [Workflows]              /scan/workflows
+
+运行时 (Runtime)
+  ├─ 工作空间               [Workspace]              /function/workspace
+  ├─ 浏览器                 [Browser]                /function/browser
+  ├─ 流量                   [Traffic]                /function/traffic
+  ├─ 工具执行               [Tool Execution]         /function/commands
+  └─ LLM 录制               [LLM Recording]          /function/llm-records
 
 内网代理 (Internal proxy)
   ├─ 代理节点               [Proxy nodes]            /proxy/nodes
@@ -2084,7 +2084,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 `Traffic` 归入 `Runtime`：它的主工作是全局录制代理、请求/响应查看、重放和 Hooks，是操作工具；虽然可以关联 finding，但不应因此把整个流量工作台塞进“发现”或“资产”。
 
-分组 key 现在是 `Functions` / `Assets` / `Runtime` / `Scan` / `Internal proxy` / `System`；`Assets` 不再使用 `Assets & Risk`。不要用 `Workspace` 当“工作台”分组 key，因为 `Workspace` 已经被 `/function/workspace` 占用，中文是“工作空间”。
+分组 key 现在是 `Functions` / `Assets` / `Scan` / `Runtime` / `Internal proxy` / `System`；`Assets` 不再使用 `Assets & Risk`。不要用 `Workspace` 当“工作台”分组 key，因为 `Workspace` 已经被 `/function/workspace` 占用，中文是“工作空间”。
 
 这里的关键不是“多一个菜单”，而是把对象边界定清楚：
 
@@ -2459,7 +2459,7 @@ UI 的“等待首次心跳”要给出可读失败原因：
 
 当前 `NavGroup` 已经支持多个分组，因此不需要重写导航组件，只需要调整 `sidebarItems`：
 
-> `/scan/*` 页面已落地。下面是扫描分组刚落地时的记录；当前实际结构是 9.1 里的六组（`Functions` / `Assets` / `Runtime` / `Scan` / `Internal proxy` / `System`）。
+> `/scan/*` 页面已落地。下面是扫描分组刚落地时的记录；当前实际结构是 9.1 里的六组（`Functions` / `Assets` / `Scan` / `Runtime` / `Internal proxy` / `System`）。
 
 ```ts
 export const sidebarItems: NavGroup[] = [
