@@ -468,7 +468,7 @@ scope 是“允许打哪里”，授权是“谁允许打、什么时候有效�
 ```sql
 CREATE TABLE company_authorizations (
     id                BIGSERIAL PRIMARY KEY,
-    company_id        BIGINT NOT NULL REFERENCES companies(id),
+    company_id        BIGINT NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
     authorized_by     TEXT NOT NULL,
     authorization_ref TEXT NOT NULL,
     starts_at         TIMESTAMPTZ NOT NULL,
@@ -480,7 +480,13 @@ CREATE TABLE company_authorizations (
 ```
 
 以上只示意授权时间窗；完整字段以 19 节和 45 节为准。任务冻结 scope 时按 12.2
-取交集，`scope_snapshot` 是上限，不是展示字段。
+取交集，`scope_snapshot` 是上限，不是展示字段。其形状为：
+
+```json
+{"domains": ["example.com"], "cidrs": ["10.10.0.0/16"]}
+```
+
+空对象表示不额外限制，只受当前 `company_scope` 约束。
 
 任务启动时检查：该公司存在 `active` 且在时间窗内的授权。过期、撤销或缺失时，
 任务拒绝启动或暂停，并记录审计。授权不是项目，不引入 engagement。
@@ -582,7 +588,7 @@ agent 二进制：镜像体积大、更新频繁，混在一起会让签名和�
 | 平台 | 架构 | 优先级 | 说明 |
 | --- | --- | --- | --- |
 | Linux | amd64 / arm64 | P1 | 默认部署形态 |
-| Windows | amd64 | P1 | Docker Desktop/WSL2（Linux 容器）；原生 Docker Engine 只跑 Windows 容器，不计入 P1 |
+| Windows | amd64 | P1 | Windows 10/11 21H2+ 用 Docker Desktop/WSL2；Server 2019+ 需 WSL2+Docker Engine（自行验证）或 Linux 跳板机 |
 | Windows | arm64 | 后续 | 先出构建，验证后声明支持 |
 | macOS | — | 不支持 agent | 仅开发调试 |
 
@@ -623,6 +629,8 @@ agent 二进制：镜像体积大、更新频繁，混在一起会让签名和�
 - P1 只支持 Docker Desktop + WSL2 的 Linux 容器；worker 仍是 Linux 镜像，`bash`
   可用。Windows Server 原生 Docker Engine 默认只跑 Windows 容器，不能运行 P1 的
   Linux worker；需要原生 Windows 容器时走 P3 的 Windows worker。
+- Docker Desktop 只适用于 Windows 10/11 客户端；Windows Server 不要假设 Docker
+  Desktop 可用，需 WSL2+Docker Engine（自行验证）或改用 Linux 跳板机。
 - Windows 容器 / PowerShell 专用工具不在 P1。需要时增加
   `suncrow-worker-windows` 镜像和 `backend=windows-container` 能力，单独验收。
 
@@ -688,7 +696,7 @@ agent 二进制：镜像体积大、更新频繁，混在一起会让签名和�
 CREATE TABLE runners (
     id                UUID PRIMARY KEY,
     name              TEXT NOT NULL,
-    company_id        BIGINT NOT NULL REFERENCES companies(id),
+    company_id        BIGINT NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
     labels            JSONB NOT NULL DEFAULT '{}',
     status            TEXT NOT NULL DEFAULT 'pending'
                         CHECK (status IN ('pending','approved','online','draining','offline','revoked')),
@@ -758,7 +766,7 @@ CREATE INDEX idx_runner_reachability_cidr
 
 CREATE TABLE company_authorizations (
     id                BIGSERIAL PRIMARY KEY,
-    company_id        BIGINT NOT NULL REFERENCES companies(id),
+    company_id        BIGINT NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
     authorized_by     TEXT NOT NULL,
     authorization_ref TEXT NOT NULL,
     starts_at         TIMESTAMPTZ NOT NULL,
@@ -831,7 +839,7 @@ CREATE TABLE user_company_access (
     PRIMARY KEY (user_id, company_id)
 );
 
-ALTER TABLE tasks ADD COLUMN runner_id UUID REFERENCES runners(id);
+ALTER TABLE tasks ADD COLUMN runner_id UUID REFERENCES runners(id) ON DELETE RESTRICT;
 ALTER TABLE tasks ADD COLUMN runner_bound_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN scope_revision BIGINT NOT NULL DEFAULT 0
     CHECK (scope_revision >= 0);
@@ -1097,7 +1105,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 10. 覆盖视图：缺口、越界、已覆盖三种状态正确。
 11. 文件工具与 Bash 共用同一工作区（TaskFS 为 P1 前置）。
 12. 授权缺失/过期/撤销时任务拒绝启动。
-13. Windows：npipe 连接、Service 生命周期、路径映射、ACL 通过。
+13. Windows：npipe 连接、Docker Desktop 用户上下文、Service 生命周期、路径映射、ACL 通过。
 14. 控制消息：scope_update/drain/revoke 不依赖下一次 exec。
 15. 多 agent 同机：容器、网络、工作区、CA、临时端口互不冲突。
 
@@ -1332,7 +1340,7 @@ agent 在内存中解密；`env` 注入 exec 环境，`file` 写入 tmpfs/临时
 CREATE TABLE secret_leases (
     id          UUID PRIMARY KEY,
     task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    runner_id   UUID NOT NULL REFERENCES runners(id),
+    runner_id   UUID NOT NULL REFERENCES runners(id) ON DELETE RESTRICT,
     secret_ids  JSONB NOT NULL,
     issued_at   TIMESTAMPTZ NOT NULL,
     expires_at  TIMESTAMPTZ NOT NULL,
@@ -1555,7 +1563,7 @@ agent 不只按任务数：
 
 | 项 | Linux | Windows |
 | --- | --- | --- |
-| 版本 | 主流 x86_64/arm64 发行版 | Server 2019+ / 10/11 |
+| 版本 | 主流 x86_64/arm64 发行版 | Windows 10/11 21H2+（Docker Desktop）；Server 2019+ 需 WSL2+Docker Engine 或 Linux 跳板机 |
 | 资源 | 4 vCPU / 8 GB / 100 GB SSD 起 | 同上 |
 | 容器 | Docker Engine 24+（P1）；Kubernetes 后端不进入 P1 验收 | Docker Desktop/WSL2（P1）；原生 Docker Engine 只适用于 P3 Windows worker |
 | 时间 | NTP/chrony 同步 | w32time 同步 |
@@ -1576,6 +1584,8 @@ agent 不只按任务数：
 - bind mount 性能和权限与 Linux 不同；
 - Docker Desktop 只适合测试窗口/受控跳板机，不适合长期生产执行节点；长期节点
   优先 Linux + Docker Engine。
+- Docker Desktop 依赖用户会话；用户注销或会话断开后可能不可用。P1 的 Windows
+  执行节点必须在测试窗口内保持该用户会话，不能把“服务已启动”当成 Docker 可用。
 
 ### 34.4 临时测试窗口 Agent
 
@@ -1601,7 +1611,7 @@ IT 在测试窗口开始前完成：
 | 项 | 要求 |
 | --- | --- |
 | 主机 | 受支持的 Linux 或 Windows，x86_64/arm64 |
-| 容器 | Linux：Docker Engine 24+；Windows：Docker Desktop/WSL2（P1，Linux 容器） |
+| 容器 | Linux：Docker Engine 24+；Windows 10/11：Docker Desktop/WSL2（P1，Linux 容器，保持用户会话）；Server 2019+：WSL2+Docker Engine 或 Linux 跳板机 |
 | 时间 | 已同步 NTP，偏差在允许范围内 |
 | 出站 | 能访问 panel 的 `8443`；能部署 agent 即视为已开通，实际连通由 `doctor` 校验 |
 | 路由 | 能到达本次 scope 的目标网段 |
@@ -1720,6 +1730,8 @@ operator 不能启动任务。所有特权操作写审计。
 - agent 工作区删除前确认证据已上传或本地保留策略允许；
 - `runner_control_outbox` 只 GC 已 ack 且超过 7 天的行；未 ack 的保留到重放或人工处理；
 - 删除操作审计，支持按公司批量清理。
+- 有 runner、授权或证据历史的公司不能硬删除；先归档公司，保留 runner、审计和
+  证据链引用，避免外键约束把“删公司”变成不可解释的失败。
 
 ### 36.3 备份与恢复
 
@@ -1789,8 +1801,8 @@ operator 不能启动任务。所有特权操作写审计。
 | 类型 | 内容 |
 | --- | --- |
 | 单元 | 路径校验、manifest 验签、调度器、控制消息、secret 解密 |
-| 集成 | 两公司两 agent、断线重连、重复 exec、scope 收窄、文件工具 |
-| Windows | npipe、Service 生命周期、路径/ACL、长路径、Job Object |
+| 集成 | 两公司两 agent、断线重连、重复 exec、scope 收窄、文件工具、reachability/preflight |
+| Windows | npipe、Docker Desktop 用户上下文、Service 生命周期、路径/ACL、长路径、Job Object |
 | 混沌 | agent 中途崩溃、网络分区、时钟偏差、磁盘满、证书过期 |
 | 负载 | 50 agent / 500 任务 / GB 级证据 / link 吞吐 |
 | 安全 | token 重放、恶意 agent、跨公司访问、路径穿越、UNC/ADS、manifest 篡改 |
@@ -2331,7 +2343,7 @@ preflight 必须显示对应阻断原因，不能只显示“agent 在线”。
 | `--capacity` | `SUNCROW_AGENT_CAPACITY` | enroll | 1–64，默认 1 |
 | `--transport` | `SUNCROW_LINK_TRANSPORT` | run | `https-upgrade`/`tls-yamux` |
 | `--proxy` | `HTTPS_PROXY` | run | HTTP CONNECT，Basic 认证 |
-| `--backend` | `SUNCROW_RUNNER_BACKEND` | run | `docker` / `kubernetes` |
+| `--backend` | `SUNCROW_RUNNER_BACKEND` | run | `docker`（P1）/ `kubernetes`（代码路径，P1 不验收） |
 | `--docker-endpoint` | `DOCKER_HOST` / `SUNCROW_DOCKER_SOCK` | run | `unix://` 或 `npipe://` |
 | `--worker-image` | `SUNCROW_WORKER_IMAGE` | run | 默认固定 digest，不以 `latest` 部署 |
 | `--egress-image` | `SUNCROW_EGRESS_PROXY_IMAGE` | run | 默认固定 digest |
@@ -2852,7 +2864,7 @@ panel 验签、验哈希、写库后，通过 `evidence_ack` 控制消息告诉 
 UI/API: create task
   -> panel: check company_authorizations
   -> panel: freeze scope, compute required_capabilities
-  -> scheduler: choose runner by company/labels/capacity
+  -> scheduler: choose runner by company/labels/capacity/reachability
   -> panel: write tasks.runner_id, execution_state=assigned
   -> agent: POST /v1/tasks/{id}/prepare
   -> panel: execution_state=dispatched
@@ -3081,7 +3093,7 @@ UI/API: create task
 | `0041_secret_leases.sql` | `secret_leases` | 否 |
 | `0042_runner_rbac.sql` | `user_roles`、`user_company_access`；初始 admin 种子 | 否 |
 
-`0038` 先建 `runners`，再 `ALTER TABLE tasks`，保证外键可解析。不要把五张表拆到
+`0038` 先建 `runners`，再 `ALTER TABLE tasks`，保证外键可解析。不要把这些表拆到
 多个互相依赖的文件里；一个事务失败时只回滚该文件，前面的版本保留。
 
 ### 45.3 关键 DDL
@@ -3136,7 +3148,7 @@ CREATE TABLE evidence_blobs (
 CREATE TABLE evidence_manifests (
     id             UUID PRIMARY KEY,
     task_id        BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    runner_id      UUID NOT NULL REFERENCES runners(id),
+    runner_id      UUID NOT NULL REFERENCES runners(id) ON DELETE RESTRICT,
     sequence       BIGINT NOT NULL CHECK (sequence > 0),
     prev_hash      TEXT NOT NULL DEFAULT '',
     manifest_hash  TEXT NOT NULL,
@@ -3176,7 +3188,7 @@ CREATE INDEX idx_traffic_evidence_task
 CREATE TABLE secret_leases (
     id          UUID PRIMARY KEY,
     task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    runner_id   UUID NOT NULL REFERENCES runners(id),
+    runner_id   UUID NOT NULL REFERENCES runners(id) ON DELETE RESTRICT,
     secret_ids  JSONB NOT NULL,
     issued_at   TIMESTAMPTZ NOT NULL,
     expires_at  TIMESTAMPTZ NOT NULL,
@@ -3364,7 +3376,8 @@ P1-18 Windows npipe
 | P1-26 | 测试矩阵：两公司两 agent、断线、重复 exec、scope、Windows、安全 | 全部 | 6 | 24 节 15 条全部通过或有明确豁免 |
 | P1-27 | 发布/文档：feature flag、迁移指南、临时节点 runbook、签名产物 | P1-26 | 3 | 可回滚发布；值班能按 runbook 完成临时节点安装、排空、吊销和清理 |
 
-合计约 112 人日；3 人并行约 7.5 周，含评审和缓冲约 8 周。
+合计约 112 人日；3 人并行约 7.5 周，含评审和缓冲约 8 周。Windows Docker
+Desktop 用户会话和 reachability 现场验证若需要独立环境，按 +3–5 人日重估。
 
 ### 46.4 周排期
 
@@ -3389,7 +3402,7 @@ P1-18 Windows npipe
 4. scope 收窄通过控制消息生效，不依赖下一次 exec。
 5. 文件工具与 Bash 看到同一工作区；远端不再写 panel 的 `TaskDir`。
 6. 授权缺失/过期/撤销时任务拒绝启动。
-7. Windows agent 完成一次远端任务、断线重连、服务重启。
+7. Windows agent 完成一次远端任务、断线重连、服务重启；Docker Desktop 用户会话保持。
 8. 面板和 agent 都没有向目标网络新增入站编排端口。
 9. 审计能回答“谁在什么时候批准/分配/收窄/吊销了什么”。
 10. 回滚到上一版二进制后，旧任务和旧证据仍可读。
@@ -3410,8 +3423,8 @@ P1-18 Windows npipe
 
 ## 47. 待确认项的默认假设与变更边界
 
-25 节的六个问题不阻塞 P1 开工。以下是默认假设；业务方确认相反时，只改对应
-边界，不推翻 link、任务绑定、scope 和执行点证据模型。
+25 节的问题中，第 1 项已确认；其余五项不阻塞 P1 开工。以下是默认假设；业务方
+确认相反时，只改对应边界，不推翻 link、任务绑定、scope 和执行点证据模型。
 
 ### 47.0 这一节到底在说什么
 
@@ -3433,12 +3446,12 @@ P1-18 Windows npipe
 
 默认假设不是事实，也不是替业务方做决定；它只是“没有新信息时，工程上先按这个做”。
 
-| # | 问题 | 默认假设 | 如果相反，改哪里 |
+| # | 问题 | 结论/默认假设 | 如果相反，改哪里 |
 | --- | --- | --- | --- |
 | 1 | 测试窗口主机与总部连通（已确认） | IT 能在这台主机上部署 agent，即视为允许出站连接 panel 的 `8443`。不要求常驻 agent，不默认使用 DMZ relay | 无需改；若 `doctor` 实测失败，按部署/网络故障处理，不新增产品分支 |
 | 2 | 公司接口人是否登录 | 默认不登录；P1 只有总部单账户 admin | 35/43/44 的 RBAC；启用 `user_company_access` 和公司级登录 |
 | 3 | 是否有完全隔离网段 | 默认没有“连 IT 提供的机器都无法到达”的网段；P1 要求实时 link | 37.2 store-and-forward 升级为 P1 阻塞项；完全隔离的公司在 UI 标为“仅离线导入”，不进入实时调度 |
-| 4 | Windows 最低版本/Docker | Server 2019+/Win10 21H2+；P1 执行节点要求 Docker Desktop/WSL2（Linux 容器）。原生 Docker Engine 只跑 Windows 容器，不能跑 P1 Linux worker | 18.4/34.3；若业务要求原生 Windows 容器，P1 增加 Windows worker，工期重估 |
+| 4 | Windows 最低版本/Docker | Windows 10/11 21H2+ 用 Docker Desktop/WSL2；Server 2019+ 需 WSL2+Docker Engine（自行验证）或 Linux 跳板机。原生 Docker Engine 只跑 Windows 容器，不能跑 P1 Linux worker | 18.4/34.3；若业务要求原生 Windows 容器，P1 增加 Windows worker，工期重估 |
 | 5 | 是否需要 Windows worker | 默认不需要；Linux worker 做网络扫描，agent 可在 Windows 上跑 Linux 容器 | 18.7/28；需要 PowerShell/.NET/AD 时新增 `backend=windows-container`，P3 |
 | 6 | 证据是否集中总部 | 默认集中到 panel，按公司保留期；支持后续“数据不出网” | 13/31/36；若默认不集中，P1 只能存 manifest+摘要，证据 UI 需单独降级 |
 
@@ -3611,8 +3624,8 @@ agent 运行时或对外功能。
 
 1. **TaskFS 工作量被低估。** 它不是一个文件下载接口，而是文件工具、Bash、上传、
    下载、截图共用的工作区语义；P1 必须留足测试时间。
-2. **Windows 不是“编译通过”就算支持。** npipe、Service、ACL、长路径、Job Object
-   都要在真实 Windows 主机验收。
+2. **Windows 不是“编译通过”就算支持。** Docker Desktop 用户会话、npipe、Service、
+   ACL、长路径、Job Object 都要在真实 Windows 主机验收。
 3. **scope 更新链路不能只靠下一次 exec。** 控制 outbox/ack 是 P0 级语义，不是优化。
 4. **授权记录不能省。** 去掉项目层后，`company_authorizations` 是合规依据；
    没有它，scope 会被误当成授权。
