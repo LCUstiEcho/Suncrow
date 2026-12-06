@@ -21,9 +21,14 @@ import type {
   AssetFacets,
   AssetInterceptRule,
   AssetInterceptRuleInput,
-  AssetQualityReport,
   AssetProvenance,
+  AssetQualityReport,
   AssetScanHistoryItem,
+  AssetSourceConfig,
+  AssetSourceImportResult,
+  AssetSourceQuery,
+  AssetSourceRun,
+  AssetSourceRunItem,
   Audit,
   BatchCategoryItem,
   BatchControlItem,
@@ -84,9 +89,6 @@ import type {
   NotificationMeta,
   PromptVar,
   PromptVersion,
-  SessionTokenUsage,
-  Settings,
-  Severity,
   ScanArtifact,
   ScanCandidate,
   ScanEnginePack,
@@ -101,6 +103,10 @@ import type {
   ScanScheduleRun,
   ScanStep,
   ScanWorkItem,
+  ScopeRow,
+  SessionTokenUsage,
+  Settings,
+  Severity,
   SharedBrowserAction,
   SharedBrowserInput,
   SharedBrowserStatus,
@@ -108,7 +114,6 @@ import type {
   SkillItem,
   SSProject,
   SSTask,
-  ScopeRow,
   Stats,
   TamperDryRunRequest,
   TamperDryRunResult,
@@ -1646,14 +1651,14 @@ export const api = {
       >;
     }>(`/scan/jobs${q ? `?${q}` : ""}`);
   },
-  scanJob: (id: number) =>
-    get<{ job: ScanJob; steps: ScanStep[]; work_items: ScanWorkItem[] }>(`/scan/jobs/${id}`),
+  scanJob: (id: number) => get<{ job: ScanJob; steps: ScanStep[]; work_items: ScanWorkItem[] }>(`/scan/jobs/${id}`),
   scanCreateJob: (body: {
     name?: string;
     profile_id?: number;
     task_id?: number;
     company_id?: number;
     target_source?: string;
+    target_source_ref?: Record<string, unknown>;
     scope: Record<string, unknown>;
     node_placement?: string;
     pinned_node_id?: number;
@@ -1678,20 +1683,74 @@ export const api = {
   scanJobCandidates: (id: number, limit = 100) =>
     get<{ candidates: ScanCandidate[]; count: number }>(`/scan/jobs/${id}/candidates?limit=${limit}`),
   scanJobArtifacts: (id: number) => get<{ artifacts: ScanArtifact[]; count: number }>(`/scan/jobs/${id}/artifacts`),
+  fofaStatus: () => get<AssetSourceConfig>("/asset-sources/fofa/status"),
+  fofaConfig: (body: { enabled: boolean; base_url?: string; email?: string; api_key?: string }) =>
+    put<AssetSourceConfig>("/asset-sources/fofa/config", body),
+  fofaTest: () =>
+    post<{ ok: boolean; info?: { username: string; fpoint: number; vip_level: number }; error?: string }>(
+      "/asset-sources/fofa/test",
+    ),
+  fofaQueries: (companyId?: number) =>
+    get<{ queries: AssetSourceQuery[]; count: number }>(
+      `/asset-sources/fofa/queries${companyId ? `?company_id=${companyId}` : ""}`,
+    ),
+  fofaCreateQuery: (body: {
+    company_id?: number;
+    name?: string;
+    query: string;
+    fields?: string[];
+    full?: boolean;
+    page_size?: number;
+  }) => post<{ query: AssetSourceQuery }>("/asset-sources/fofa/queries", body),
+  fofaUpdateQuery: (
+    id: number,
+    body: { company_id?: number; name?: string; query: string; fields?: string[]; full?: boolean; page_size?: number },
+  ) => put<{ query: AssetSourceQuery }>(`/asset-sources/fofa/queries/${id}`, body),
+  fofaDeleteQuery: (id: number) => del<{ deleted: boolean }>(`/asset-sources/fofa/queries/${id}`),
+  fofaSearch: (body: {
+    query_id?: number;
+    company_id?: number;
+    query?: string;
+    fields?: string[];
+    page?: number;
+    size?: number;
+    full?: boolean;
+  }) =>
+    post<{
+      run: AssetSourceRun;
+      items: AssetSourceRunItem[];
+      count: number;
+      stored: number;
+      total: number;
+      page: number;
+      size: number;
+    }>("/asset-sources/fofa/search", body),
+  fofaImport: (body: { run_id: number; company_id: number; external_ids?: string[]; confirm_authorized: boolean }) =>
+    post<AssetSourceImportResult>("/asset-sources/fofa/import", body),
+  fofaRuns: (companyId?: number) =>
+    get<{ runs: AssetSourceRun[]; count: number }>(
+      `/asset-sources/fofa/runs${companyId ? `?company_id=${companyId}` : ""}`,
+    ),
+  fofaRun: (id: number) => get<{ run: AssetSourceRun }>(`/asset-sources/fofa/runs/${id}`),
+  fofaRunItems: (id: number, limit = 200, offset = 0) =>
+    get<{ items: AssetSourceRunItem[]; count: number; total: number }>(
+      `/asset-sources/fofa/runs/${id}/items?limit=${limit}&offset=${offset}`,
+    ),
   scanJobDiff: (id: number, baseID: number, limit = 500) =>
     get<{ diff: ScanJobAssetDiff }>(`/scan/jobs/${id}/diff?base=${baseID}&limit=${limit}`),
   scanArtifactUrl: (id: number) => `/api/scan/artifacts/${id}/download`,
   scanTemplates: () => get<{ templates: ScanProfile[]; count: number }>("/scan/templates"),
-  scanCreateTemplate: (body: { name: string; description?: string; definition: Record<string, unknown>; enabled?: boolean }) =>
-    post<{ template: ScanProfile }>("/scan/templates", body),
+  scanCreateTemplate: (body: {
+    name: string;
+    description?: string;
+    definition: Record<string, unknown>;
+    enabled?: boolean;
+  }) => post<{ template: ScanProfile }>("/scan/templates", body),
   scanEnginePacks: () => get<{ engine_packs: ScanEnginePack[]; count: number }>("/scan/engine-packs"),
   scanSchedules: (companyId?: number) =>
-    get<{ schedules: ScanSchedule[]; count: number }>(
-      `/scan/schedules${companyId ? `?company_id=${companyId}` : ""}`,
-    ),
+    get<{ schedules: ScanSchedule[]; count: number }>(`/scan/schedules${companyId ? `?company_id=${companyId}` : ""}`),
   scanSchedule: (id: number) => get<{ schedule: ScanSchedule }>(`/scan/schedules/${id}`),
-  scanCreateSchedule: (body: Record<string, unknown>) =>
-    post<{ schedule: ScanSchedule }>("/scan/schedules", body),
+  scanCreateSchedule: (body: Record<string, unknown>) => post<{ schedule: ScanSchedule }>("/scan/schedules", body),
   scanUpdateSchedule: (id: number, body: Record<string, unknown>) =>
     patch<{ schedule: ScanSchedule }>(`/scan/schedules/${id}`, body),
   scanDeleteSchedule: (id: number) => del<{ deleted: boolean }>(`/scan/schedules/${id}`),
@@ -1709,8 +1768,7 @@ export const api = {
   scanNodeEvents: (id: number) => get<{ events: ScanNodeEvent[]; count: number }>(`/scan/nodes/${id}/events`),
   scanNodeAction: (id: number, action: "disable" | "enable" | "drain" | "maintenance" | "resume") =>
     post<{ node: ScanNode }>(`/scan/nodes/${id}/${action}`),
-  scanRotateNodeToken: (id: number) =>
-    post<{ node_token: string; node: ScanNode }>(`/scan/nodes/${id}/rotate-token`),
+  scanRotateNodeToken: (id: number) => post<{ node_token: string; node: ScanNode }>(`/scan/nodes/${id}/rotate-token`),
   scanUpdateNodeLabels: (id: number, labels: Record<string, string>) =>
     put<{ node: ScanNode }>(`/scan/nodes/${id}/labels`, { labels }),
   scanDecommissionNode: (id: number) => post<{ deleted: boolean }>(`/scan/nodes/${id}/decommission`),
@@ -1721,8 +1779,7 @@ export const api = {
     labels?: Record<string, string>;
     ttl_seconds?: number;
     max_uses?: number;
-  }) =>
-    post<{ token: string; registration_token: ScanRegistrationToken }>("/scan/node-registration-tokens", body),
+  }) => post<{ token: string; registration_token: ScanRegistrationToken }>("/scan/node-registration-tokens", body),
   scanRevokeRegistrationToken: (id: number) =>
     post<{ revoked: boolean }>(`/scan/node-registration-tokens/${id}/revoke`),
 

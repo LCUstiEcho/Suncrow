@@ -232,15 +232,7 @@ export interface TaskAssetView {
 
 // ---- New unified asset model (new backend) ----
 export type NewAssetType = "root_domain" | "ip" | "subdomain" | "app" | "service" | "endpoint";
-export type AssetSourceKind =
-  | "manual"
-  | "scan"
-  | "agent"
-  | "fofa"
-  | "scopesentry"
-  | "import"
-  | "system"
-  | "legacy";
+export type AssetSourceKind = "manual" | "scan" | "agent" | "fofa" | "scopesentry" | "import" | "system" | "legacy";
 
 export interface Asset {
   id: number;
@@ -2165,14 +2157,7 @@ export type ScanJobStatus =
   | "partial"
   | "failed";
 
-export type ScanWorkItemStatus =
-  | "pending"
-  | "leased"
-  | "running"
-  | "succeeded"
-  | "failed"
-  | "expired"
-  | "cancelled";
+export type ScanWorkItemStatus = "pending" | "leased" | "running" | "succeeded" | "failed" | "expired" | "cancelled";
 
 export type ScanNodePlacement = "local_only" | "local_first" | "auto" | "pinned";
 export type ScanTargetSource = "manual" | "asset_library" | "fofa" | "scopesentry" | "ai";
@@ -2304,6 +2289,85 @@ export interface ScanArtifact {
   sha256: string;
   storage_path?: string;
   created_at: string;
+}
+
+export interface AssetSourceConfig {
+  source: string;
+  exists: boolean;
+  enabled: boolean;
+  base_url: string;
+  configured: boolean;
+  email?: string;
+  last_test_at?: string;
+  last_test_ok: boolean;
+  last_error: string;
+  updated_by?: string;
+  updated_at: string;
+}
+
+export interface AssetSourceQuery {
+  id: number;
+  source: string;
+  company_id?: number;
+  name: string;
+  query: string;
+  fields: string;
+  full: boolean;
+  page_size: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssetSourceRun {
+  id: number;
+  source: string;
+  query_id?: number;
+  company_id?: number;
+  query: string;
+  qbase64: string;
+  fields: string;
+  full: boolean;
+  page: number;
+  size: number;
+  status: "running" | "succeeded" | "failed" | "imported" | "partial";
+  total: number;
+  returned_count: number;
+  imported_count: number;
+  skipped_count: number;
+  consumed_fpoint: number;
+  error: string;
+  raw_uri?: string;
+  created_by: string;
+  started_at: string;
+  finished_at?: string;
+}
+
+export interface AssetSourceRunItem {
+  id: number;
+  run_id: number;
+  ordinal: number;
+  external_id: string;
+  host: string;
+  domain: string;
+  ip: string;
+  port?: number;
+  protocol: string;
+  title: string;
+  server: string;
+  observed_at?: string;
+  raw: Record<string, string>;
+  asset_id?: number;
+  imported: boolean;
+  created_at: string;
+}
+
+export interface AssetSourceImportResult {
+  run: AssetSourceRun;
+  imported: number;
+  skipped: number;
+  asset_ids: number[];
+  targets: string[];
 }
 
 export interface ScanProfile {
