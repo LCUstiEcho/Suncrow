@@ -1,0 +1,46 @@
+/*
+ * Login page finish.
+ *
+ * The page itself is built from semantic tokens, but a single radius and a
+ * single drop shadow cannot express both the hard-edged and the soft presets.
+ * These variables keep the structure shared while letting each palette choose
+ * the depth that belongs to it.
+ */
+
+:root {
+  --login-card-radius: calc(var(--radius) * 2.4);
+  --login-card-shadow: 0 24px 80px -32px rgb(0 0 0 / 0.45);
+}
+
+.dark {
+  --login-card-shadow: 0 28px 90px -36px rgb(0 0 0 / 0.78);
+}
+
+/* Suncrow Signal keeps the zero-radius, hard-offset geometry of the preset. */
+:root[data-theme-preset="brutalist"] {
+  --login-card-shadow: 8px 8px 0 0 var(--foreground);
+}
+
+.dark:root[data-theme-preset="brutalist"] {
+  --login-card-shadow: 7px 7px 0 0 color-mix(in srgb, var(--primary) 62%, transparent);
+}
+
+:root[data-theme-preset="brutalist"] [data-slot="login-brand-glow"] {
+  display: none;
+}
+
+/* Each remaining preset gets a depth cue tinted by its own primary colour. */
+:root[data-theme-preset="neon"] {
+  --login-card-shadow:
+    0 24px 70px -30px color-mix(in srgb, var(--primary) 42%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--primary) 16%, transparent);
+}
+
+:root[data-theme-preset="soft-pop"] {
+  --login-card-radius: calc(var(--radius) * 2.2);
+  --login-card-shadow: 0 26px 70px -26px color-mix(in srgb, var(--primary) 38%, transparent);
+}
+
+:root[data-theme-preset="tangerine"] {
+  --login-card-shadow: 0 24px 70px -28px color-mix(in srgb, var(--primary) 42%, transparent);
+}

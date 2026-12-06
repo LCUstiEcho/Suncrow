@@ -39,27 +39,39 @@ Theme presets live in `web/src/styles/presets/` and are listed in
 
 | Value | Character |
 | --- | --- |
-| `default` | Original neutral black, white and grey palette. |
-| `brutalist` | High-contrast red-orange accents and hard edges. |
-| `neon` | Dark surfaces with bright teal accents. |
-| `soft-pop` | Soft violet accents and rounded contrast. |
+| `default` | Suncrow Mono: neutral black, white and grey; the default palette. |
+| `brutalist` | Suncrow Signal: high-contrast red-orange accents and hard edges. |
+| `neon` | Suncrow Aurora: dark surfaces with bright teal accents. |
+| `soft-pop` | Suncrow Iris: soft violet accents and rounded surfaces. |
 | `suncrow-cyan` | Cool cyan accent on neutral light or dark surfaces. |
 | `suncrow-gold` | Warm copper and gold palette that matches the burnished mark. |
 | `suncrow-dawn` | Rose and peach morning light over warm ivory surfaces. |
 | `suncrow-jade` | Calm tea-green and pine tones with a cool mineral edge. |
 | `suncrow-dusk` | Indigo and violet twilight with a soft periwinkle glow. |
 | `suncrow-ember` | Burnt clay and ember orange over grounded stone surfaces. |
-| `tangerine` | Orange accent with a lighter, friendlier tone. |
+| `tangerine` | Suncrow Citrus: orange accent with a lighter, friendlier tone. |
 
 Every preset provides both light and dark token sets. Presets only change CSS custom
 properties (colours, borders, shadows and chart colours). They do not change routes, data,
 permissions or component behaviour. The selected preset is stored in the client cookie and
 applied before first paint by the theme boot script.
 
+Every preset now uses a `Suncrow <semantic name>` display name. The internal `value` is
+unchanged (`brutalist`, `neon`, `soft-pop`, `tangerine` and so on), so existing theme cookies
+keep working without a migration.
+
 The Suncrow presets share `web/src/styles/suncrow-family.css`. Each preset supplies only its
 colour tokens; the family layer adds the common sidebar finish, active navigation, card
 surfaces, primary controls, tabs and quota bars. This keeps Cyan, Gold, Dawn, Jade, Dusk and
-Ember visually related and makes future palettes a token-only change.
+Ember visually related and makes future palettes a token-only change. Signal, Aurora, Iris and
+Citrus keep their hard-edged, neon, rounded and light identities, but still consume the same
+semantic tokens instead of forking components.
+
+The login page adds `--login-card-radius` and `--login-card-shadow` from
+`web/src/styles/login.css`. Card radius, depth and control radii are derived from the active
+preset, so the zero-radius Suncrow Signal, the rounded Suncrow Iris and the copper Suncrow
+Gold each get a login surface that belongs to their palette instead of sharing one hard-coded
+style.
 
 ## Adding a preset
 

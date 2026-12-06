@@ -36,25 +36,34 @@ Next.js 会给输出的图标 URL 附加内容哈希，因此新构建通常会�
 
 | 值 | 风格 |
 | --- | --- |
-| `default` | 原有的中性黑白灰配色。 |
-| `brutalist` | 高对比红橙色强调和硬朗边界。 |
-| `neon` | 深色底配亮青色强调。 |
-| `soft-pop` | 柔和紫色强调。 |
+| `default` | Suncrow Mono：中性黑白灰，作为默认配色。 |
+| `brutalist` | Suncrow Signal：高对比红橙色强调和硬朗边界。 |
+| `neon` | Suncrow Aurora：深色底配亮青色强调。 |
+| `soft-pop` | Suncrow Iris：柔和紫色强调和圆润表面。 |
 | `suncrow-cyan` | 冷青色强调，保留中性明暗底。 |
 | `suncrow-gold` | 与铜质标识呼应的暖铜 / 金色配色。 |
 | `suncrow-dawn` | 玫瑰与蜜桃色的晨光，搭配暖象牙底色。 |
 | `suncrow-jade` | 安静的茶绿与松柏色，带一点矿物冷感。 |
 | `suncrow-dusk` | 靛蓝与紫色暮光，叠加柔和的蓝紫微光。 |
 | `suncrow-ember` | 陶土红与余烬橙，落在温暖的石质底色上。 |
-| `tangerine` | 橙色强调，整体更轻快。 |
+| `tangerine` | Suncrow Citrus：橙色强调，整体更轻快。 |
 
 每个预设都同时提供亮色和深色令牌。预设只改变 CSS 自定义属性（颜色、边框、阴影和图表色），
 不会改变路由、数据、权限或组件行为。所选预设保存在客户端 Cookie 中，并由主题启动脚本在
 首屏绘制前应用。
 
+所有预设的显示名统一为 `Suncrow <语义名>`。内部 `value` 保持原样（例如 `brutalist`、
+`neon`、`soft-pop`、`tangerine`），因此升级后已有的主题 Cookie 仍然有效，不需要迁移。
+
 Suncrow 系列共用 `web/src/styles/suncrow-family.css`。每个预设只负责颜色令牌，共享层统一
 处理侧边栏质感、选中导航、卡片表面、主按钮、标签页和额度条。这样 Cyan、Gold、Dawn、Jade、
-Dusk、Ember 会保持同一套完成度，以后新增配色也只需补令牌。
+Dusk、Ember 会保持同一套完成度，以后新增配色也只需补令牌。Signal、Aurora、Iris、Citrus
+保留各自的硬边、霓虹、圆润和轻快特征，但同样复用语义令牌，不单独分叉组件。
+
+登录页额外使用 `web/src/styles/login.css` 里的 `--login-card-radius` 和
+`--login-card-shadow`。卡片的圆角、阴影和内部控件圆角都由主题令牌推导，因此零圆角的
+Suncrow Signal、圆润的 Suncrow Iris 和铜色的 Suncrow Gold 会得到各自合适的登录页表面，
+而不是共用一套写死的样式。
 
 ## 新增预设
 

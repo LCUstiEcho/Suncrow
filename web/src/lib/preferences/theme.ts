@@ -14,7 +14,7 @@ export type ResolvedThemeMode = "light" | "dark";
 
 export const THEME_PRESET_OPTIONS = [
   {
-    label: "Default",
+    label: "Suncrow Mono",
     value: "default",
     primary: {
       light: "oklch(0.205 0 0)",
@@ -22,15 +22,7 @@ export const THEME_PRESET_OPTIONS = [
     },
   },
   {
-    label: "Brutalist",
-    value: "brutalist",
-    primary: {
-      light: "oklch(0.6489 0.237 26.9728)",
-      dark: "oklch(0.7044 0.1872 23.1858)",
-    },
-  },
-  {
-    label: "Neon",
+    label: "Suncrow Aurora",
     value: "neon",
     primary: {
       light: "#00685f",
@@ -38,11 +30,11 @@ export const THEME_PRESET_OPTIONS = [
     },
   },
   {
-    label: "Soft Pop",
-    value: "soft-pop",
+    label: "Suncrow Citrus",
+    value: "tangerine",
     primary: {
-      light: "oklch(0.5106 0.2301 276.9656)",
-      dark: "oklch(0.6801 0.1583 276.9349)",
+      light: "oklch(0.64 0.17 36.44)",
+      dark: "oklch(0.64 0.17 36.44)",
     },
   },
   {
@@ -86,6 +78,14 @@ export const THEME_PRESET_OPTIONS = [
     },
   },
   {
+    label: "Suncrow Iris",
+    value: "soft-pop",
+    primary: {
+      light: "oklch(0.5106 0.2301 276.9656)",
+      dark: "oklch(0.6801 0.1583 276.9349)",
+    },
+  },
+  {
     label: "Suncrow Jade",
     value: "suncrow-jade",
     primary: {
@@ -94,11 +94,11 @@ export const THEME_PRESET_OPTIONS = [
     },
   },
   {
-    label: "Tangerine",
-    value: "tangerine",
+    label: "Suncrow Signal",
+    value: "brutalist",
     primary: {
-      light: "oklch(0.64 0.17 36.44)",
-      dark: "oklch(0.64 0.17 36.44)",
+      light: "oklch(0.6489 0.237 26.9728)",
+      dark: "oklch(0.7044 0.1872 23.1858)",
     },
   },
 ] as const;

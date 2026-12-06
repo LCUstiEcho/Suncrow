@@ -1,45 +1,66 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { type StoreApi, useStore } from "zustand";
 
+import { getClientCookie } from "@/lib/cookie.client";
 import { type FontKey, fontRegistry } from "@/lib/fonts/registry";
+import { getLocalStorageValue } from "@/lib/local-storage.client";
 import {
   CONTENT_LAYOUT_VALUES,
   NAVBAR_STYLE_VALUES,
   SIDEBAR_COLLAPSIBLE_VALUES,
   SIDEBAR_VARIANT_VALUES,
 } from "@/lib/preferences/layout";
+import {
+  applyContentLayout,
+  applyFont,
+  applyNavbarStyle,
+  applySidebarCollapsible,
+  applySidebarVariant,
+} from "@/lib/preferences/layout-utils";
+import { PREFERENCE_DEFAULTS, PREFERENCE_PERSISTENCE, type PreferenceKey } from "@/lib/preferences/preferences-config";
 import { THEME_MODE_VALUES, THEME_PRESET_VALUES } from "@/lib/preferences/theme";
-import { applyThemeMode, subscribeToSystemTheme } from "@/lib/preferences/theme-utils";
+import { applyThemeMode, applyThemePreset, subscribeToSystemTheme } from "@/lib/preferences/theme-utils";
 
 import { createPreferencesStore, type PreferencesState } from "./preferences-store";
 
 const PreferencesStoreContext = createContext<StoreApi<PreferencesState> | null>(null);
 
 const FONT_VALUES = Object.keys(fontRegistry) as FontKey[];
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 function getSafeValue<T extends string>(raw: string | null, allowed: readonly T[]): T | undefined {
   if (!raw) return undefined;
   return allowed.includes(raw as T) ? (raw as T) : undefined;
 }
 
-function readDomState(): Partial<PreferencesState> {
-  const root = document.documentElement;
+function readPersisted(key: PreferenceKey): string | null {
+  const mode = PREFERENCE_PERSISTENCE[key];
+  if (mode === "localStorage") return getLocalStorageValue(key);
+  if (mode === "client-cookie" || mode === "server-cookie") return getClientCookie(key) ?? null;
+  return null;
+}
 
-  const themeModeAttr = getSafeValue(root.getAttribute("data-theme-mode"), THEME_MODE_VALUES);
-  const resolvedMode = root.classList.contains("dark") ? "dark" : "light";
+type SavedPreferences = Pick<
+  PreferencesState,
+  "themeMode" | "themePreset" | "font" | "contentLayout" | "navbarStyle" | "sidebarVariant" | "sidebarCollapsible"
+>;
 
+function readSavedState(): SavedPreferences {
   return {
-    themeMode: themeModeAttr ?? resolvedMode,
-    resolvedThemeMode: resolvedMode,
-    themePreset: getSafeValue(root.getAttribute("data-theme-preset"), THEME_PRESET_VALUES),
-    font: getSafeValue(root.getAttribute("data-font"), FONT_VALUES),
-    contentLayout: getSafeValue(root.getAttribute("data-content-layout"), CONTENT_LAYOUT_VALUES),
-    navbarStyle: getSafeValue(root.getAttribute("data-navbar-style"), NAVBAR_STYLE_VALUES),
-    sidebarVariant: getSafeValue(root.getAttribute("data-sidebar-variant"), SIDEBAR_VARIANT_VALUES),
-    sidebarCollapsible: getSafeValue(root.getAttribute("data-sidebar-collapsible"), SIDEBAR_COLLAPSIBLE_VALUES),
+    themeMode: getSafeValue(readPersisted("theme_mode"), THEME_MODE_VALUES) ?? PREFERENCE_DEFAULTS.theme_mode,
+    themePreset: getSafeValue(readPersisted("theme_preset"), THEME_PRESET_VALUES) ?? PREFERENCE_DEFAULTS.theme_preset,
+    font: getSafeValue(readPersisted("font"), FONT_VALUES) ?? PREFERENCE_DEFAULTS.font,
+    contentLayout:
+      getSafeValue(readPersisted("content_layout"), CONTENT_LAYOUT_VALUES) ?? PREFERENCE_DEFAULTS.content_layout,
+    navbarStyle: getSafeValue(readPersisted("navbar_style"), NAVBAR_STYLE_VALUES) ?? PREFERENCE_DEFAULTS.navbar_style,
+    sidebarVariant:
+      getSafeValue(readPersisted("sidebar_variant"), SIDEBAR_VARIANT_VALUES) ?? PREFERENCE_DEFAULTS.sidebar_variant,
+    sidebarCollapsible:
+      getSafeValue(readPersisted("sidebar_collapsible"), SIDEBAR_COLLAPSIBLE_VALUES) ??
+      PREFERENCE_DEFAULTS.sidebar_collapsible,
   };
 }
 
@@ -70,15 +91,19 @@ export const PreferencesStoreProvider = ({
 
   const domSnapshotRef = useRef<Partial<PreferencesState> | null>(null);
 
-  useEffect(() => {
-    const domState = readDomState();
-    domSnapshotRef.current = domState;
+  useIsomorphicLayoutEffect(() => {
+    const saved = readSavedState();
+    const resolved = applyThemeMode(saved.themeMode);
+    applyThemePreset(saved.themePreset);
+    applyContentLayout(saved.contentLayout);
+    applyNavbarStyle(saved.navbarStyle);
+    applySidebarVariant(saved.sidebarVariant);
+    applySidebarCollapsible(saved.sidebarCollapsible);
+    applyFont(saved.font);
 
-    store.setState((prev) => ({
-      ...prev,
-      ...domState,
-      isSynced: true,
-    }));
+    const domState = { ...saved, resolvedThemeMode: resolved, isSynced: true };
+    domSnapshotRef.current = domState;
+    store.setState((prev) => ({ ...prev, ...domState }));
   }, [store]);
 
   useEffect(() => {

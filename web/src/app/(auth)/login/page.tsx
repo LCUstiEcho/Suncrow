@@ -136,9 +136,19 @@ export default function LoginPage() {
   return (
     <div className="grid min-h-dvh bg-background lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
       {/* Brand stage */}
-      <aside className="relative hidden min-h-dvh overflow-hidden lg:flex" style={BRAND_BACKDROP}>
-        <div className="pointer-events-none absolute top-[18%] -left-20 size-72 rounded-full bg-primary/15 blur-[90px]" />
-        <div className="pointer-events-none absolute -right-16 -bottom-24 size-80 rounded-full bg-primary/10 blur-[100px]" />
+      <aside
+        data-slot="login-brand"
+        className="relative hidden min-h-dvh overflow-hidden lg:flex"
+        style={BRAND_BACKDROP}
+      >
+        <div
+          data-slot="login-brand-glow"
+          className="pointer-events-none absolute top-[18%] -left-20 size-72 rounded-full bg-primary/15 blur-[90px]"
+        />
+        <div
+          data-slot="login-brand-glow"
+          className="pointer-events-none absolute -right-16 -bottom-24 size-80 rounded-full bg-primary/10 blur-[100px]"
+        />
 
         <div className="relative flex min-h-dvh w-full flex-col justify-between p-10 xl:p-14">
           <div className="flex items-center gap-3">
@@ -223,9 +233,12 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <div className="rounded-[26px] border border-border/80 bg-card/85 p-6 shadow-[0_24px_80px_-32px_rgba(0,0,0,0.45)] backdrop-blur-xl sm:p-8">
+          <div
+            data-slot="login-card"
+            className="rounded-[var(--login-card-radius)] border border-border/80 bg-card/85 p-6 shadow-[var(--login-card-shadow)] backdrop-blur-xl sm:p-8"
+          >
             <div className="mb-7 flex items-center justify-between">
-              <div className="flex size-11 items-center justify-center rounded-2xl border border-primary/15 bg-primary/10 text-primary">
+              <div className="flex size-11 items-center justify-center rounded-[calc(var(--radius)*1.5)] border border-primary/15 bg-primary/10 text-primary">
                 <ShieldCheck className="size-5" />
               </div>
               <span className="flex items-center gap-1.5 font-medium text-[9px] text-muted-foreground uppercase tracking-[0.18em]">
@@ -254,7 +267,7 @@ export default function LoginPage() {
                     autoFocus
                     autoComplete="current-password"
                     enterKeyHint="go"
-                    className="h-11 rounded-xl bg-background/70 pr-11"
+                    className="h-11 rounded-[var(--radius)] bg-background/70 pr-11"
                   />
                   <button
                     type="button"
@@ -268,7 +281,7 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-border/70 bg-muted/25 px-3 py-2.5">
+              <div className="rounded-[var(--radius)] border border-border/70 bg-muted/25 px-3 py-2.5">
                 <div className="flex items-start gap-2.5">
                   <Checkbox
                     id="agree-terms"
@@ -297,14 +310,18 @@ export default function LoginPage() {
               {error && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-destructive text-sm"
+                  className="flex items-start gap-2 rounded-[var(--radius)] border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-destructive text-sm"
                 >
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                   <span>{error}</span>
                 </div>
               )}
 
-              <Button type="submit" className="h-11 w-full gap-2 rounded-xl" disabled={loading || !password || !agreed}>
+              <Button
+                type="submit"
+                className="h-11 w-full gap-2 rounded-[var(--radius)]"
+                disabled={loading || !password || !agreed}
+              >
                 {loading && <Loader2 className="size-4 animate-spin" />}
                 {loading ? t("Signing in...") : t("Sign in")}
                 {!loading && <ArrowRight className="size-4" />}

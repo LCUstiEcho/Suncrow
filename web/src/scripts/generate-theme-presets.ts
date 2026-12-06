@@ -88,7 +88,10 @@ const defaultPrimary = {
   dark: defaultDarkPrimaryMatch?.[1]?.trim() ?? "",
 };
 
-presets.unshift({ label: "Default", value: "default", primary: defaultPrimary });
+// Keep the default preset first, then group the family alphabetically so the
+// picker reads as one coherent Suncrow catalogue.
+presets.sort((a, b) => a.label.localeCompare(b.label, "en"));
+presets.unshift({ label: "Suncrow Mono", value: "default", primary: defaultPrimary });
 
 const generatedBlock = `// --- generated:themePresets:start ---
 
