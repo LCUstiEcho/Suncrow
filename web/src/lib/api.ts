@@ -90,6 +90,7 @@ import type {
   ScanCandidate,
   ScanEnginePack,
   ScanJob,
+  ScanJobAssetDiff,
   ScanNode,
   ScanNodeEvent,
   ScanObservation,
@@ -1665,6 +1666,8 @@ export const api = {
   scanJobCandidates: (id: number, limit = 100) =>
     get<{ candidates: ScanCandidate[]; count: number }>(`/scan/jobs/${id}/candidates?limit=${limit}`),
   scanJobArtifacts: (id: number) => get<{ artifacts: ScanArtifact[]; count: number }>(`/scan/jobs/${id}/artifacts`),
+  scanJobDiff: (id: number, baseID: number, limit = 500) =>
+    get<{ diff: ScanJobAssetDiff }>(`/scan/jobs/${id}/diff?base=${baseID}&limit=${limit}`),
   scanArtifactUrl: (id: number) => `/api/scan/artifacts/${id}/download`,
   scanTemplates: () => get<{ templates: ScanProfile[]; count: number }>("/scan/templates"),
   scanCreateTemplate: (body: { name: string; description?: string; definition: Record<string, unknown>; enabled?: boolean }) =>

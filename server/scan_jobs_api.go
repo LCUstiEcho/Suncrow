@@ -166,6 +166,47 @@ func (s *Server) listScanJobObservations(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"observations": items, "count": len(items), "total": total})
 }
 
+// GET /api/scan/jobs/{id}/diff?base={baseJobID}
+func (s *Server) diffScanJobAssets(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanJobID(w, r)
+	if !ok {
+		return
+	}
+	baseID, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("base")), 10, 64)
+	if err != nil || baseID <= 0 {
+		writeErr(w, http.StatusBadRequest, "base must be a positive scan job id")
+		return
+	}
+	if baseID == id {
+		writeErr(w, http.StatusBadRequest, "base must differ from the current scan job")
+		return
+	}
+	if !scanJobExists(w, store, id) {
+		return
+	}
+	baseExists, err := store.ScanJobExists(baseID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !baseExists {
+		writeErr(w, http.StatusNotFound, "base scan job not found")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	diff, err := store.DiffScanJobAssets(id, baseID, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"diff": diff})
+}
+
 // GET /api/scan/jobs/{id}/candidates
 func (s *Server) listScanJobCandidates(w http.ResponseWriter, r *http.Request) {
 	store := s.scanStore()

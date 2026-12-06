@@ -2234,6 +2234,31 @@ export interface ScanObservation {
   record_hash: string;
 }
 
+export interface ScanAssetDiffSnapshot {
+  kind: string;
+  observed_at: string;
+  data?: Record<string, unknown>;
+}
+
+export interface ScanAssetDiffItem {
+  asset_key: string;
+  change: "added" | "changed" | "removed";
+  current?: ScanAssetDiffSnapshot;
+  base?: ScanAssetDiffSnapshot;
+}
+
+export interface ScanJobAssetDiff {
+  job_id: number;
+  base_job_id: number;
+  added: number;
+  changed: number;
+  removed: number;
+  total: number;
+  limit: number;
+  truncated: boolean;
+  items: ScanAssetDiffItem[];
+}
+
 export interface ScanCandidate {
   id: number;
   job_id: number;

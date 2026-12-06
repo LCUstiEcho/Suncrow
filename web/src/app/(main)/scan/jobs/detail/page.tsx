@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 
 import {
   ArrowLeftIcon,
+  ArrowLeftRightIcon,
   CircleAlertIcon,
   DownloadIcon,
   ExternalLinkIcon,
@@ -31,6 +32,7 @@ import {
 } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -42,6 +44,7 @@ import type {
   ScanArtifact,
   ScanCandidate,
   ScanJob,
+  ScanJobAssetDiff,
   ScanObservation,
   ScanStep,
   ScanWorkItem,
@@ -69,6 +72,10 @@ export default function ScanJobDetailPage() {
   const [obsTotal, setObsTotal] = React.useState(0);
   const [candidates, setCandidates] = React.useState<ScanCandidate[]>([]);
   const [artifacts, setArtifacts] = React.useState<ScanArtifact[]>([]);
+  const [jobOptions, setJobOptions] = React.useState<ScanJob[]>([]);
+  const [baseJobID, setBaseJobID] = React.useState(0);
+  const [diff, setDiff] = React.useState<ScanJobAssetDiff | null>(null);
+  const [diffLoading, setDiffLoading] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState("");
   const [selectedItem, setSelectedItem] = React.useState<ScanWorkItem | null>(null);
@@ -102,6 +109,72 @@ export default function ScanJobDetailPage() {
     void load();
   }, [load]);
   React.useEffect(() => setVisibleInterval(load, 4000), [load]);
+
+  const companyID = job?.company_id;
+  const jobReady = job !== null;
+  React.useEffect(() => {
+    if (!jobID || !jobReady) {
+      setJobOptions([]);
+      return;
+    }
+    let cancelled = false;
+    const loadOptions = async () => {
+      try {
+        const jobs = await api.scanJobs({ limit: 200, company_id: companyID });
+        if (!cancelled) setJobOptions(jobs.jobs ?? []);
+      } catch {
+        // The detail view remains usable when the baseline list is unavailable.
+      }
+    };
+    void loadOptions();
+    const stop = setVisibleInterval(loadOptions, 30000);
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [companyID, jobID, jobReady]);
+
+  const baseCandidates = React.useMemo(
+    () => jobOptions.filter((candidate) => candidate.id !== jobID && (!job?.company_id || candidate.company_id === job.company_id)),
+    [job?.company_id, jobID, jobOptions],
+  );
+
+  React.useEffect(() => {
+    if (!job) return;
+    if (baseJobID && baseCandidates.some((candidate) => candidate.id === baseJobID)) return;
+    setBaseJobID(baseCandidates[0]?.id ?? 0);
+  }, [baseCandidates, baseJobID, job]);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!jobID || !baseJobID) {
+      setDiff(null);
+      setDiffLoading(false);
+      return;
+    }
+    const run = async (notify: boolean) => {
+      if (notify) {
+        setDiff(null);
+        setDiffLoading(true);
+      }
+      try {
+        const result = await api.scanJobDiff(jobID, baseJobID);
+        if (!cancelled) setDiff(result.diff);
+      } catch (err) {
+        if (notify && !cancelled) {
+          toast.error(t("Failed to load asset changes: {error}", { error: (err as Error).message }));
+        }
+      } finally {
+        if (notify && !cancelled) setDiffLoading(false);
+      }
+    };
+    void run(true);
+    const stop = setVisibleInterval(() => run(false), 4000);
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [baseJobID, jobID]);
 
   const act = async (key: string, fn: () => Promise<unknown>, ok: string) => {
     setBusy(key);
@@ -239,6 +312,9 @@ export default function ScanJobDetailPage() {
       <Tabs defaultValue="overview">
         <TabsList className="flex h-auto flex-wrap justify-start">
           <TabsTrigger value="overview">{t("Stages & work")}</TabsTrigger>
+          <TabsTrigger value="diff">
+            <ArrowLeftRightIcon className="size-3.5" /> {t("Asset changes")}
+          </TabsTrigger>
           <TabsTrigger value="observations">{t("Observations")} ({obsTotal})</TabsTrigger>
           <TabsTrigger value="candidates">{t("Candidates")} ({candidates.length})</TabsTrigger>
           <TabsTrigger value="artifacts">{t("Artifacts")} ({artifacts.length})</TabsTrigger>
@@ -292,6 +368,110 @@ export default function ScanJobDetailPage() {
                     <TableRow>
                       <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
                         {t("No work items have been materialized yet.")}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="diff" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ArrowLeftRightIcon className="size-4" /> {t("Asset changes")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <div>
+                  <p className="mb-1 text-muted-foreground text-xs">{t("Baseline job")}</p>
+                  <Select
+                    value={baseJobID ? String(baseJobID) : ""}
+                    onValueChange={(value) => setBaseJobID(Number(value) || 0)}
+                    disabled={baseCandidates.length === 0}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder={t("Select a baseline job")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {baseCandidates.map((candidate) => (
+                        <SelectItem key={candidate.id} value={String(candidate.id)}>
+                          #{candidate.id} · {candidate.name} · {candidate.status}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  {diffLoading ? t("Comparing...") : t("Current job is the right-hand side of the comparison.")}
+                </p>
+              </div>
+              {baseCandidates.length === 0 && (
+                <p className="py-6 text-center text-muted-foreground text-sm">
+                  {t("No other scan jobs are available for comparison.")}
+                </p>
+              )}
+              {diff?.truncated && (
+                <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-amber-700 text-xs dark:text-amber-400">
+                  {t("Showing the first {count} of {total} changes.", { count: diff.items.length, total: diff.total })}
+                </p>
+              )}
+              {diff && (
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <ChangeMetric label={t("Added")} value={diff.added} tone="added" />
+                  <ChangeMetric label={t("Changed")} value={diff.changed} tone="changed" />
+                  <ChangeMetric label={t("Removed")} value={diff.removed} tone="removed" />
+                </div>
+              )}
+              <p className="text-[10px] text-muted-foreground">
+                {t("The comparison uses each job's newest normalized observation per asset key, not the mutable asset table.")}
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="pt-4">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t("Asset")}</TableHead>
+                    <TableHead>{t("Change type")}</TableHead>
+                    <TableHead>{t("Baseline kind")}</TableHead>
+                    <TableHead>{t("Current kind")}</TableHead>
+                    <TableHead className="w-20" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(diff?.items ?? []).map((item) => (
+                    <TableRow key={`${item.change}:${item.asset_key}`}>
+                      <TableCell className="max-w-[360px] truncate font-mono text-xs">{item.asset_key}</TableCell>
+                      <TableCell><ChangeBadge change={item.change} /></TableCell>
+                      <TableCell className="font-mono text-xs">{item.base?.kind ?? "—"}</TableCell>
+                      <TableCell className="font-mono text-xs">{item.current?.kind ?? "—"}</TableCell>
+                      <TableCell>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => setSelectedData({
+                            title: `${item.asset_key} · ${item.change}`,
+                            value: { base: item.base ?? null, current: item.current ?? null },
+                          })}
+                        >
+                          {t("Compare")}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {!diffLoading && (diff?.items.length ?? 0) === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-sm">
+                        {baseCandidates.length === 0
+                          ? t("No other scan jobs are available for comparison.")
+                          : t("No differences against the selected baseline.")}
                       </TableCell>
                     </TableRow>
                   )}
@@ -513,6 +693,25 @@ function WorkState({ state }: { state: ScanWorkItem["state"] }) {
           ? "bg-blue-500/10 text-blue-600 dark:text-blue-400"
           : "bg-muted text-muted-foreground";
   return <Badge variant="outline" className={cn("border-transparent text-[10px]", cls)}>{state}</Badge>;
+}
+
+function ChangeMetric({ label, value, tone }: { label: string; value: number; tone: "added" | "changed" | "removed" }) {
+  let cls = "border-amber-500/30 bg-amber-500/5";
+  if (tone === "added") cls = "border-emerald-500/30 bg-emerald-500/5";
+  if (tone === "removed") cls = "border-destructive/30 bg-destructive/5";
+  return (
+    <div className={cn("rounded-lg border p-3", cls)}>
+      <p className="text-muted-foreground text-xs">{label}</p>
+      <p className="mt-1 font-semibold text-2xl tabular-nums">{value}</p>
+    </div>
+  );
+}
+
+function ChangeBadge({ change }: { change: ScanJobAssetDiff["items"][number]["change"] }) {
+  let cls = "bg-amber-500/10 text-amber-600 dark:text-amber-400";
+  if (change === "added") cls = "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+  if (change === "removed") cls = "bg-destructive/10 text-destructive";
+  return <Badge variant="outline" className={cn("border-transparent text-[10px]", cls)}>{t(change)}</Badge>;
 }
 
 function SeverityBadge({ severity }: { severity: string }) {

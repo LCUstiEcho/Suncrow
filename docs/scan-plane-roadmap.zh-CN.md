@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、AI 工具、扫描控制台和节点/工作流页面均已在 `main`。FOFA 资产源、资产快照差异、外部扫描结果导入 API 和控制面高可用仍属后续或可选项。  
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、AI 工具、扫描控制台、节点/工作流页面和作业级资产差异视图均已在 `main`。FOFA 资产源、端口/服务历史、外部扫描结果导入 API 和控制面高可用仍属后续或可选项。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 ## 1. 先说结论
@@ -30,7 +30,7 @@ Suncrow 单一控制面
 
 ### 1.2 当前扫描能力到底在哪
 
-当前已经具备可运行的常规扫描、定时扫描、多节点执行和 AI 闭环；FOFA 资产源与资产差异快照仍属后续能力。
+当前已经具备可运行的常规扫描、定时扫描、多节点执行、作业级资产差异和 AI 闭环；FOFA 资产源仍属后续能力。
 
 已有：
 
@@ -45,7 +45,7 @@ Suncrow 单一控制面
 - `scan/ingest` 已抽出可复用的结果解析包，`agent/scan_ingest.go` 保留 Agent 工具适配；
 - `server/scan_schedule*.go` 提供独立于 Agent trigger 的扫描计划调度器，支持 cron、时区、错过策略、重叠策略和时间槽审计；
 - `cmd/suncrow-scan-node` 与 `Dockerfile.scan-engine` 已落地本机/远程节点执行、租约领取、心跳、自清理和固定版本引擎镜像；
-- `GET /api/scan/jobs`、`GET /api/scan/jobs/{id}` 及其阶段/工作项/观测/候选/artifact 接口已接入鉴权，列表带真实进度；
+- `GET /api/scan/jobs`、`GET /api/scan/jobs/{id}` 及其阶段/工作项/观测/候选/artifact/差异接口已接入鉴权，列表带真实进度；差异接口按两个作业各自最新的标准化观测比较资产新增、变更和消失；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
 - `create_scan_job`、`get_scan_status`、`list_scan_results` 三个 AI 工具已落地；
 - `/scan/jobs`、`/scan/jobs/detail`、`/scan/schedules`、`/scan/nodes`、`/scan/workflows` 及独立 Scan 菜单已落地；
@@ -54,12 +54,12 @@ Suncrow 单一控制面
 仍未落地（后续或可选）：
 
 - FOFA 的凭据配置、查询、预览、导入和 `target_source = fofa`；
-- 资产快照和差异视图、端口/服务历史；
+- 端口/服务历史和跨作业的时间序列视图；
 - 可选的外部扫描结果导入 API；
 - 控制面高可用和多控制面协调；
 - 子域接管、历史 URL、敏感信息、页面监控、被动扫描和插件市场等专项能力。
 
-README 已同步为当前状态：核心扫描面已落地，FOFA、资产差异快照和控制面高可用仍属于路线图。
+README 已同步为当前状态：核心扫描面和作业级资产差异已落地，FOFA、端口/服务历史和控制面高可用仍属于路线图。
 
 ### 1.3 推荐架构一句话
 
@@ -3193,7 +3193,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 
 ### M5：资产观测和 UI 完善（约 3 周）
 
-状态（2026-12）：部分落地。扫描作业/计划/节点/工作流页面、真实进度、artifact 下载、来源徽章和 provenance 时间线已完成；Web Server、CDN、JARM、TLS、Tags 和 first_seen 已暴露到资产详情，并支持 facet/DSL 筛选。资产快照差异、新增/消失资产、端口/服务历史、标签编辑、完整资产详情 Drawer 和作业对比仍未完成。
+状态（2026-12）：部分落地。扫描作业/计划/节点/工作流页面、真实进度、artifact 下载、来源徽章、provenance 时间线和作业级资产差异已完成；Web Server、CDN、JARM、TLS、Tags 和 first_seen 已暴露到资产详情，并支持 facet/DSL 筛选。端口/服务历史、标签编辑、完整资产详情 Drawer 和更细的差异筛选仍未完成。
 
 目标：从“能扫”变成“能长期运营”。
 
@@ -3202,7 +3202,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 - 端口和服务历史；
 - 扫描 artifact 下载与审计；
 - 节点、工作流、引擎管理页面；
-- 作业对比和失败分析；
+- 差异筛选、失败分析和跨作业趋势；
 - Assets 页面行点击打开详情 Drawer，补齐 DNS / HTTP / TLS / 指纹 / 截图 / 来源 / 历史页签；
 - 支持标签编辑、标签/技术栈/CDN/Web Server/JARM 筛选和列显示配置；
 - 扫描作业列表采用状态卡、真实进度、来源图标、产出摘要和引擎徽章；

@@ -204,13 +204,44 @@ type JobFilter struct {
 // JobProgress is the display rollup for a job list. It is computed from the
 // work-item, observation and candidate tables, not from a stored counter.
 type JobProgress struct {
-	WorkItems     int `json:"work_items"`
-	WorkDone      int `json:"work_done"`
-	WorkSucceeded int `json:"work_succeeded"`
-	WorkFailed    int `json:"work_failed"`
-	Observations  int `json:"observations"`
-	Candidates    int `json:"candidates"`
+	WorkItems     int      `json:"work_items"`
+	WorkDone      int      `json:"work_done"`
+	WorkSucceeded int      `json:"work_succeeded"`
+	WorkFailed    int      `json:"work_failed"`
+	Observations  int      `json:"observations"`
+	Candidates    int      `json:"candidates"`
 	Engines       []string `json:"engines"`
+}
+
+// AssetDiffSnapshot is the newest normalized observation for one asset in a
+// scan job. Diffing uses this snapshot rather than the mutable asset table.
+type AssetDiffSnapshot struct {
+	Kind       string          `json:"kind"`
+	ObservedAt time.Time       `json:"observed_at"`
+	Data       json.RawMessage `json:"data"`
+}
+
+// AssetDiffItem is one added, changed or removed asset key between two jobs.
+// Current is nil for removals and Base is nil for additions.
+type AssetDiffItem struct {
+	AssetKey string             `json:"asset_key"`
+	Change   string             `json:"change"`
+	Current  *AssetDiffSnapshot `json:"current,omitempty"`
+	Base     *AssetDiffSnapshot `json:"base,omitempty"`
+}
+
+// JobAssetDiff is the bounded, read-only comparison of two scan jobs. Counts
+// cover every changed asset; Items may be truncated by Limit.
+type JobAssetDiff struct {
+	JobID     int64           `json:"job_id"`
+	BaseJobID int64           `json:"base_job_id"`
+	Added     int             `json:"added"`
+	Changed   int             `json:"changed"`
+	Removed   int             `json:"removed"`
+	Total     int             `json:"total"`
+	Limit     int             `json:"limit"`
+	Truncated bool            `json:"truncated"`
+	Items     []AssetDiffItem `json:"items"`
 }
 
 // ScheduleRun is the audit record for one schedule time slot.

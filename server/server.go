@@ -926,6 +926,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/scan/jobs/{id}/steps", perm.Authenticated, s.listScanJobSteps)
 	s.handle(mux, "GET /api/scan/jobs/{id}/work-items", perm.Authenticated, s.listScanJobWorkItems)
 	s.handle(mux, "GET /api/scan/jobs/{id}/observations", perm.Authenticated, s.listScanJobObservations)
+	s.handle(mux, "GET /api/scan/jobs/{id}/diff", perm.Authenticated, s.diffScanJobAssets)
 	s.handle(mux, "GET /api/scan/jobs/{id}/candidates", perm.Authenticated, s.listScanJobCandidates)
 	s.handle(mux, "GET /api/scan/jobs/{id}/artifacts", perm.Authenticated, s.listScanJobArtifacts)
 	s.handle(mux, "GET /api/scan/artifacts/{id}/download", perm.Authenticated, s.downloadScanArtifact)

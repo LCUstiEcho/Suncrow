@@ -407,6 +407,107 @@ ORDER BY id DESC LIMIT $2 OFFSET $3`, jobID, limit, offset)
 	return out, total, rows.Err()
 }
 
+// DiffScanJobAssets compares the newest observation for every asset key in two
+// jobs. It deliberately reads observation history instead of the current asset
+// table, so the result remains an accurate point-in-time job comparison even
+// after later scans update shared assets.
+func (s *ScanStore) DiffScanJobAssets(jobID, baseJobID int64, limit int) (*scan.JobAssetDiff, error) {
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+	var (
+		total   int
+		added   int
+		changed int
+		removed int
+		raw     []byte
+	)
+	err := s.db.QueryRow(`
+WITH current_assets AS (
+    SELECT DISTINCT ON (asset_key) asset_key, kind, observed_at, data
+    FROM scan_observations
+    WHERE job_id=$1
+    ORDER BY asset_key, observed_at DESC, id DESC
+),
+base_assets AS (
+    SELECT DISTINCT ON (asset_key) asset_key, kind, observed_at, data
+    FROM scan_observations
+    WHERE job_id=$2
+    ORDER BY asset_key, observed_at DESC, id DESC
+),
+diff AS (
+    SELECT COALESCE(c.asset_key, b.asset_key) AS asset_key,
+           CASE
+               WHEN b.asset_key IS NULL THEN 'added'
+               WHEN c.asset_key IS NULL THEN 'removed'
+               ELSE 'changed'
+           END AS change,
+           c.kind AS current_kind,
+           c.observed_at AS current_observed_at,
+           c.data AS current_data,
+           b.kind AS base_kind,
+           b.observed_at AS base_observed_at,
+           b.data AS base_data
+    FROM current_assets c
+    FULL OUTER JOIN base_assets b USING (asset_key)
+    WHERE c.asset_key IS NULL
+       OR b.asset_key IS NULL
+       OR c.kind IS DISTINCT FROM b.kind
+       OR c.data IS DISTINCT FROM b.data
+),
+ranked AS (
+    SELECT diff.*,
+           count(*) OVER () AS total,
+           count(*) FILTER (WHERE change='added') OVER () AS added,
+           count(*) FILTER (WHERE change='changed') OVER () AS changed,
+           count(*) FILTER (WHERE change='removed') OVER () AS removed,
+           row_number() OVER (
+               ORDER BY CASE change WHEN 'added' THEN 0 WHEN 'changed' THEN 1 ELSE 2 END,
+                        asset_key
+           ) AS rn
+    FROM diff
+)
+SELECT COALESCE(max(total), 0),
+       COALESCE(max(added), 0),
+       COALESCE(max(changed), 0),
+       COALESCE(max(removed), 0),
+       COALESCE(jsonb_agg(jsonb_build_object(
+           'asset_key', asset_key,
+           'change', change,
+           'current', CASE WHEN current_kind IS NULL THEN NULL ELSE jsonb_build_object(
+               'kind', current_kind,
+               'observed_at', current_observed_at,
+               'data', current_data
+           ) END,
+           'base', CASE WHEN base_kind IS NULL THEN NULL ELSE jsonb_build_object(
+               'kind', base_kind,
+               'observed_at', base_observed_at,
+               'data', base_data
+           ) END
+       ) ORDER BY rn) FILTER (WHERE rn <= $3), '[]'::jsonb)
+FROM ranked`, jobID, baseJobID, limit).Scan(&total, &added, &changed, &removed, &raw)
+	if err != nil {
+		return nil, err
+	}
+	items := []scan.AssetDiffItem{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, fmt.Errorf("decode asset diff: %w", err)
+		}
+	}
+	return &scan.JobAssetDiff{
+		JobID:     jobID,
+		BaseJobID: baseJobID,
+		Added:     added,
+		Changed:   changed,
+		Removed:   removed,
+		Total:     total,
+		Limit:     limit,
+		Truncated: total > len(items),
+		Items:     items,
+	}, nil
+}
+
 // ListScanJobCandidates returns candidates; none of them is a finding.
 func (s *ScanStore) ListScanJobCandidates(jobID int64, limit int) ([]scan.Candidate, error) {
 	if limit <= 0 || limit > 500 {

@@ -132,3 +132,79 @@ VALUES($1,$2,'subfinder','example.com','{"domain":"example.com"}'::jsonb)`, manu
 		t.Fatalf("unauthenticated status = %d", rec.Code)
 	}
 }
+
+func TestScanJobAssetDiffAPI(t *testing.T) {
+	h := newScanAPIHarness(t)
+	suffix := time.Now().UnixNano()
+	baseJobID, baseRunID := createAPIScanDiffJob(t, h.s.m.pg, fmt.Sprintf("api-diff-base-%d", suffix))
+	currentJobID, currentRunID := createAPIScanDiffJob(t, h.s.m.pg, fmt.Sprintf("api-diff-current-%d", suffix))
+	now := time.Now().UTC()
+
+	insertObservation := func(jobID, runID int64, key, hash, data string) {
+		t.Helper()
+		if _, err := h.s.m.pg.Exec(`
+INSERT INTO scan_observations(job_id,run_id,kind,asset_key,observed_at,data,record_hash)
+VALUES($1,$2,'service',$3,$4,$5::jsonb,$6)`,
+			jobID, runID, key, now, data, hash); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertObservation(baseJobID, baseRunID, "same.example", "api-base-same", `{"v":1}`)
+	insertObservation(currentJobID, currentRunID, "same.example", "api-current-same", `{"v":1}`)
+	insertObservation(baseJobID, baseRunID, "removed.example", "api-base-removed", `{"v":2}`)
+	insertObservation(currentJobID, currentRunID, "added.example", "api-current-added", `{"v":3}`)
+	insertObservation(baseJobID, baseRunID, "changed.example", "api-base-changed", `{"v":4}`)
+	insertObservation(currentJobID, currentRunID, "changed.example", "api-current-changed", `{"v":5}`)
+
+	rec, out := h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/diff?base=%d", currentJobID, baseJobID), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("diff: %d %s", rec.Code, rec.Body.String())
+	}
+	diff, _ := out["diff"].(map[string]any)
+	if diff == nil || diff["added"].(float64) != 1 || diff["changed"].(float64) != 1 || diff["removed"].(float64) != 1 {
+		t.Fatalf("diff = %v", out["diff"])
+	}
+	if items, _ := diff["items"].([]any); len(items) != 3 {
+		t.Fatalf("diff items = %v", diff["items"])
+	}
+
+	if rec, _ = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/diff", currentJobID), h.token, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing base = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/diff?base=%d", currentJobID, currentJobID), h.token, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("same base = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/diff?base=%d", currentJobID, currentJobID+baseJobID+999999), h.token, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown base = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func createAPIScanDiffJob(t *testing.T, d *db.DB, name string) (jobID, runID int64) {
+	t.Helper()
+	if err := d.QueryRow(`
+INSERT INTO scan_jobs(name,status,origin,target_source,scope_snapshot)
+VALUES($1,'completed','manual','manual','{"root_domains":["example.com"]}'::jsonb)
+RETURNING id`, name).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM scan_jobs WHERE id=$1`, jobID) })
+
+	var stepID, workItemID int64
+	if err := d.QueryRow(`INSERT INTO scan_steps(job_id,stage,ordinal,state) VALUES($1,'websites',1,'done') RETURNING id`, jobID).
+		Scan(&stepID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`
+INSERT INTO scan_work_items(job_id,step_id,engine,input_key,state)
+VALUES($1,$2,'httpx',$3,'succeeded')
+RETURNING id`, jobID, stepID, name).Scan(&workItemID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`
+INSERT INTO scan_runs(work_item_id,node_instance_id,lease_epoch,engine,status)
+VALUES($1,'api-diff-test',1,'httpx','succeeded')
+RETURNING id`, workItemID).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	return jobID, runID
+}
