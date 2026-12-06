@@ -37,7 +37,6 @@
 }
 
 :root[data-theme-preset="soft-pop"] {
-  --login-card-radius: calc(var(--radius) * 2.2);
   --login-card-shadow: 0 26px 70px -26px color-mix(in srgb, var(--primary) 38%, transparent);
 }
 
