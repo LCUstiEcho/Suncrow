@@ -82,7 +82,7 @@ function inferSchedule(expr: string): {
     return { mode: "daily", time: timeValue(hour, minute) };
   }
   if (isNumber(minute) && isNumber(hour) && day === "*" && month === "*" && isNumber(weekday)) {
-    return { mode: "weekly", time: timeValue(hour, minute), weekday };
+    return { mode: "weekly", time: timeValue(hour, minute), weekday: weekday === "7" ? "0" : weekday };
   }
   if (isNumber(minute) && isNumber(hour) && isNumber(day) && month === "*" && weekday === "*") {
     return { mode: "monthly", time: timeValue(hour, minute), monthDay: day };
@@ -142,7 +142,7 @@ export default function ScanSchedulesPage() {
           </h1>
           <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
             {t(
-              "Cron schedules create one-shot jobs from the same workflow. Missed and overlap policies are enforced per time slot; run-now does not move the next scheduled time.",
+              "Schedules create one-shot jobs from the same workflow at the cadence you choose. Missed and overlap policies are enforced per time slot; run-now does not move the next scheduled time.",
             )}
           </p>
         </div>
@@ -169,7 +169,7 @@ export default function ScanSchedulesPage() {
             <div>
               <p className="font-medium">{t("No scan schedules yet")}</p>
               <p className="mt-1 text-muted-foreground text-sm">
-                {t("Create a cron schedule for recurring recon. The scheduler runs independently of agent triggers.")}
+                {t("Create a schedule for recurring recon. The scheduler runs independently of agent triggers.")}
               </p>
             </div>
             <Button onClick={() => setDialog({ open: true })}>
@@ -492,6 +492,8 @@ function ScheduleDialog({
     { label: t("Weekly on Monday at 09:00"), value: { mode: "weekly", weekday: "1", time: "09:00" } },
     { label: t("Monthly on day 1 at 03:00"), value: { mode: "monthly", monthDay: "1", time: "03:00" } },
   ];
+  const intervalOptions = INTERVAL_HOURS.includes(intervalHours) ? INTERVAL_HOURS : [intervalHours, ...INTERVAL_HOURS];
+  const minuteOptions = MINUTE_STEPS.includes(minute) ? MINUTE_STEPS : [minute, ...MINUTE_STEPS];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -581,7 +583,7 @@ function ScheduleDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {INTERVAL_HOURS.map((value) => (
+                        {intervalOptions.map((value) => (
                           <SelectItem key={value} value={value}>
                             {value}
                           </SelectItem>
@@ -596,7 +598,7 @@ function ScheduleDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {MINUTE_STEPS.map((value) => (
+                        {minuteOptions.map((value) => (
                           <SelectItem key={value} value={value}>
                             {value}
                           </SelectItem>
