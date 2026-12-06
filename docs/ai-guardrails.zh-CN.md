@@ -118,14 +118,14 @@ D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
 
 PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳过。
 
-## 6. 当前部署状态（Kali，2026-12-06 21:05 CST）
+## 6. 当前部署状态（Kali，2026-12-06 21:45 CST）
 
 以下状态来自实际运行环境，不是代码默认值：
 
 | 项 | 当前值 |
 | --- | --- |
-| Kali 源码 | 部署镜像从干净 worktree `/home/kali/Projects/Suncrow-v7` 构建，HEAD `1eccb0b`；主仓 `/home/kali/Projects/Suncrow` 同在 `1eccb0b`，但仍有未提交的资产源功能，其中 `0041_asset_sources.sql` 使用保留字 `full` 导致迁移失败，修复前不要从主仓构建 |
-| 与 Windows 关系 | Windows 与 Kali 已同步到同一 HEAD `1eccb0b`，V7 规则已推送 |
+| Kali 源码 | 运行镜像仍从干净 worktree `/home/kali/Projects/Suncrow-v7` 构建，HEAD `1eccb0b`；origin main 已推进到 `0322bdc9`（含 FOFA 资产源、统计脚本、危险命令语料）。Kali 主仓 pull 仍被本地 WIP 挡住，但不影响运行镜像 |
+| 与 Windows 关系 | Windows/origin main `0322bdc9`；Kali 主仓待同步，运行镜像保持 V7 构建 |
 | 运行镜像 | `suncrow:local`（别名 `suncrow:v7-20261206`），镜像 ID `33a98fb40daa`，构建于 2026-12-06 21:04 CST；已用 `-tags embedui` 构建，前端已嵌入 |
 | 镜像内护栏 | 已包含 `MatchBlocking`、V5、V6 16 条、V7 5 条规则和 `v6_shell_tools` 升级迁移 |
 | 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；已加删除确认、开关请求中反馈、规则名点击编辑、资产搜索/筛选/概览、模型配置未保存提示；旧深链 `/system/intercept/assets` 保留 |
