@@ -107,16 +107,17 @@ D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
 
 PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳过。
 
-## 6. 当前部署状态（Kali，2026-12-06 19:18 CST）
+## 6. 当前部署状态（Kali，2026-12-06 20:12 CST）
 
 以下状态来自实际运行环境，不是代码默认值：
 
 | 项 | 当前值 |
 | --- | --- |
-| Kali 源码 | `/home/kali/Projects/Suncrow`，HEAD `e396cab`；护栏补丁已应用，未提交 |
-| 与 Windows 关系 | Kali 历史包含 Windows `407d32c1`；只同步护栏文件，未复制 Windows 工作区中未提交的 scan-plane 改动 |
-| 运行镜像 | `suncrow:local`，镜像 ID `ae1b89851c06`，构建于 2026-12-06 19:17 CST |
-| 镜像内护栏 | 已包含 `MatchBlocking`、V5、V6 16 条规则及 `v6_shell_tools` 升级迁移 |
+| Kali 源码 | `/home/kali/Projects/Suncrow`，HEAD `6d7eea5`；工作区仅剩未跟踪的 `.scan-engine-digest` |
+| 与 Windows 关系 | Windows 与 Kali 已同步到同一 HEAD `6d7eea5`，拦截页合并、截图扫描和 remote-agent 文档均已推送 |
+| 运行镜像 | `suncrow:local`，镜像 ID `c4ab739c48d7`，构建于 2026-12-06 20:10 CST |
+| 镜像内护栏 | 已包含 `MatchBlocking`、V5、V6 16 条规则、`v6_shell_tools` 升级迁移及迁移 `0039_asset_screenshot.sql` |
+| 拦截页 | `/system/intercept` 已合并为三个 Tab：工具调用规则、资产拦截、模型配置；旧深链 `/system/intercept/assets` 保留 |
 | 规则库 | 43 条，42 条启用；21 条 `deny`，22 条 `ask` |
 | V5 高风险规则 | 4 条，`intercept_default_rules_v5=done` |
 | V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
@@ -126,7 +127,8 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接，isolation self-test 通过；当前 `workers=0` |
 | 全局 egress | `EGRESS_MODE` 未启用，启动日志有 `EGRESS ENFORCEMENT IS OFF` 告警 |
 | 控制台监听 | `0.0.0.0:8787`；录制代理仅 `127.0.0.1:8788` |
-| 回滚点 | `suncrow:v6-15`（15 条 V6）、`suncrow:pre-v6`（无 V6）；数据库备份 `backups/db-2026-12-06-0616.sql` |
+| scan-node | 部署后已恢复运行，重启计数 0；部署过程中旧容器曾短暂 `Restarting (1)`，当前日志无报错 |
+| 回滚点 | `suncrow:pre-intercept-20261206`（合并前）、`suncrow:intercept-merged-20261206`（当前）、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-2026-12-06-0712.sql`、数据备份 `backups/data-2026-12-06-0712.tgz` |
 
 结论：Kali 已上线 target-only guard、V5 和 V6。V6 的宿主 namespace/内核控制同时覆盖 Bash 的 argv 解析与 `shell_open`/`shell_send`/`Monitor` 的文本兜底；现有 15 条 V6 的部署通过独立迁移补上了第 16 条。仍未启用的是 `[hardening]` 规则、LLM 法官和全局 egress enforce；这些需要按业务风险单独确认。
 
