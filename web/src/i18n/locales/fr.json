@@ -3348,5 +3348,9 @@
   "Search rules": "Rechercher des règles",
   "All actions": "Toutes les actions",
   "{shown} of {total} rules": "{shown} sur {total} règles",
-  "No rules match the current filters": "Aucune règle ne correspond aux filtres actuels"
+  "No rules match the current filters": "Aucune règle ne correspond aux filtres actuels",
+  "Interception": "Interception",
+  "Tool call rules": "Règles d'appels d'outils",
+  "{count} rules": "{count} règles",
+  "Manage tool call rules, asset blocklists and model fallback in one place": "Gérez les règles d'appels d'outils, les listes d'actifs bloqués et le repli modèle au même endroit"
 }

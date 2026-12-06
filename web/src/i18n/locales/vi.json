@@ -3348,5 +3348,9 @@
   "Search rules": "Tìm quy tắc",
   "All actions": "Tất cả hành động",
   "{shown} of {total} rules": "{shown} trên {total} quy tắc",
-  "No rules match the current filters": "Không có quy tắc nào khớp bộ lọc hiện tại"
+  "No rules match the current filters": "Không có quy tắc nào khớp bộ lọc hiện tại",
+  "Interception": "Chặn",
+  "Tool call rules": "Quy tắc gọi công cụ",
+  "{count} rules": "{count} quy tắc",
+  "Manage tool call rules, asset blocklists and model fallback in one place": "Quản lý quy tắc gọi công cụ, danh sách chặn tài sản và dự phòng mô hình ở một nơi"
 }
