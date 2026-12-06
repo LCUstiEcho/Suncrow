@@ -262,7 +262,9 @@ export function ProfileGroupCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate font-medium text-sm">{group.name}</span>
-            <Badge variant="outline">{t("{count} keys", { count: group.profiles.length })}</Badge>
+            {group.profiles.length > 1 && (
+              <Badge variant="outline">{t("{count} keys", { count: group.profiles.length })}</Badge>
+            )}
             {active && (
               <Badge variant="outline" className="border-amber-400/50 text-amber-600 dark:text-amber-400">
                 {t("Active")}
