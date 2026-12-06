@@ -2002,10 +2002,10 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `Functions` | `commands` | `Tool Execution` | 工具执行 | `/function/commands` | 现有 |
 | `Functions` | `llm-records` | `LLM Recording` | LLM 录制 | `/function/llm-records` | 现有 |
 | `Functions` | `workspace` | `Workspace` | 工作空间 | `/function/workspace` | 现有 |
-| `Scan` | `scan-jobs` | `Scan jobs` | 扫描作业 | `/scan/jobs` | 已落地 |
-| `Scan` | `scan-schedules` | `Scan schedules` | 扫描计划 | `/scan/schedules` | 已落地 |
-| `Scan` | `scan-nodes` | `Scan nodes` | 扫描节点 | `/scan/nodes` | 已落地 |
-| `Scan` | `scan-workflows` | `Scan workflows` | 扫描工作流 | `/scan/workflows` | 已落地 |
+| `Scan` | `scan-jobs` | `Jobs` | 作业 | `/scan/jobs` | 已落地 |
+| `Scan` | `scan-schedules` | `Schedules` | 计划 | `/scan/schedules` | 已落地 |
+| `Scan` | `scan-nodes` | `Nodes` | 节点 | `/scan/nodes` | 已落地 |
+| `Scan` | `scan-workflows` | `Workflows` | 工作流 | `/scan/workflows` | 已落地 |
 | `Assets & Risk` | `assets` | `Assets` | 资产 | `/function/assets` | 现有 |
 | `Assets & Risk` | `companies` | `Companies` | 企业 | `/function/companies` | 已落地 |
 | `Assets & Risk` | `findings` | `Findings` | 发现 | `/function/findings` | 现有 |
@@ -2036,10 +2036,10 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   └─ 工作空间               [Workspace]              /function/workspace
 
 扫描 (Scan)
-  ├─ 扫描作业               [Scan jobs]              /scan/jobs
-  ├─ 扫描计划               [Scan schedules]         /scan/schedules
-  ├─ 扫描节点               [Scan nodes]             /scan/nodes
-  └─ 扫描工作流             [Scan workflows]         /scan/workflows
+  ├─ 作业                   [Jobs]                   /scan/jobs
+  ├─ 计划                   [Schedules]              /scan/schedules
+  ├─ 节点                   [Nodes]                  /scan/nodes
+  └─ 工作流                 [Workflows]              /scan/workflows
 
 资产与风险 (Assets & Risk)
   ├─ 资产                   [Assets]                 /function/assets
