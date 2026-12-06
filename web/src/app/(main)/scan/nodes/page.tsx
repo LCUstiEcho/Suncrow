@@ -5,6 +5,7 @@ import * as React from "react";
 import {
   ActivityIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   ClockIcon,
   CopyIcon,
@@ -798,6 +799,7 @@ function NodeCard({
 }
 
 function HardwarePanel({ hardware }: { hardware?: NodeHardware }) {
+  const [expanded, setExpanded] = React.useState(false);
   if (!hardware) return null;
   const memUsed =
     hardware.mem_total_bytes != null && hardware.mem_available_bytes != null
@@ -824,96 +826,144 @@ function HardwarePanel({ hardware }: { hardware?: NodeHardware }) {
     )
     .slice(0, 6);
   const hiddenInterfaces = interfaces.length - visibleInterfaces.length;
+  const upInterfaces = interfaces.filter((nic) => nic.state === "up").length;
+  const cpuSummary = hardware.cpu_cores ? t("{count} cores", { count: hardware.cpu_cores }) : "—";
+  const memSummary = [
+    hardware.mem_total_bytes ? formatBytes(hardware.mem_total_bytes) : "—",
+    memPercent != null ? `${memPercent}%` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const diskSummary = [
+    hardware.disk_total_bytes ? formatBytes(hardware.disk_total_bytes) : "—",
+    diskPercent != null ? `${diskPercent}%` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const nicSummary = interfaces.length > 0 ? `${upInterfaces}/${interfaces.length} NIC` : "";
 
   return (
-    <div className="space-y-2 rounded-lg border bg-muted/10 p-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
+    <div className="rounded-lg border bg-muted/10 p-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
         <span className="flex items-center gap-1.5 font-medium text-foreground">{t("Host hardware")}</span>
         <span className="truncate font-mono">
           {system || "—"}
           {hardware.hostname ? ` · ${hardware.hostname}` : ""}
         </span>
       </div>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <HardwareTile
-          icon={<CpuIcon className="size-3.5" />}
-          label={t("CPU")}
-          value={hardware.cpu_cores ? t("{count} cores", { count: hardware.cpu_cores }) : "—"}
-          detail={
-            [
-              hardware.cpu_model,
-              hardware.cpu_mhz ? `${Math.round(hardware.cpu_mhz)} MHz` : "",
-              hardware.load_1 != null ? `${t("Load")} ${hardware.load_1.toFixed(2)}` : "",
-            ]
-              .filter(Boolean)
-              .join(" · ") || t("Not reported")
-          }
-        />
-        <HardwareTile
-          icon={<MemoryStickIcon className="size-3.5" />}
-          label={t("Memory")}
-          value={hardware.mem_total_bytes ? formatBytes(hardware.mem_total_bytes) : "—"}
-          detail={
-            memUsed != null
-              ? t("{used} used of {total}", {
-                  used: formatBytes(memUsed),
-                  total: formatBytes(hardware.mem_total_bytes ?? 0),
-                })
-              : t("Not reported")
-          }
-          percent={memPercent}
-        />
-        <HardwareTile
-          icon={<HardDriveIcon className="size-3.5" />}
-          label={t("Disk")}
-          value={hardware.disk_total_bytes ? formatBytes(hardware.disk_total_bytes) : "—"}
-          detail={
-            diskUsed != null
-              ? t("{used} used of {total}", {
-                  used: formatBytes(diskUsed),
-                  total: formatBytes(hardware.disk_total_bytes ?? 0),
-                })
-              : t("Not reported")
-          }
-          percent={diskPercent}
-        />
+      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        <HardwareChip icon={<CpuIcon className="size-3" />} label={t("CPU")} value={cpuSummary} />
+        <HardwareChip icon={<MemoryStickIcon className="size-3" />} label={t("Memory")} value={memSummary} />
+        <HardwareChip icon={<HardDriveIcon className="size-3" />} label={t("Disk")} value={diskSummary} />
+        {nicSummary && (
+          <HardwareChip icon={<NetworkIcon className="size-3" />} label={t("Network interfaces")} value={nicSummary} />
+        )}
+        <button
+          type="button"
+          className="ml-auto inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={() => setExpanded((value) => !value)}
+          aria-expanded={expanded}
+        >
+          {t("Details")}
+          <ChevronDownIcon className={cn("size-3 transition-transform", expanded && "rotate-180")} />
+        </button>
       </div>
-      {interfaces.length > 0 && (
-        <div className="space-y-1">
-          <p className="flex items-center gap-1 text-[9px] text-muted-foreground uppercase tracking-wide">
-            <NetworkIcon className="size-3" />
-            {t("Network interfaces")}
-          </p>
-          <div className="grid gap-1 sm:grid-cols-2">
-            {visibleInterfaces.map((nic) => (
-              <div
-                key={nic.name}
-                className="flex min-w-0 items-center justify-between gap-2 rounded-md border bg-background/50 px-2 py-1"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-mono text-[10px]">
-                    {nic.name}
-                    {nic.virtual ? ` · ${t("virtual")}` : ""}
-                  </p>
-                  <p className="truncate font-mono text-[9px] text-muted-foreground">
-                    {(nic.addresses ?? []).join(", ") || t("No address")}
-                  </p>
-                </div>
-                <div className="shrink-0 text-right text-[9px] text-muted-foreground">
-                  <p>{nic.speed_mbps ? `${nic.speed_mbps} Mbps` : "—"}</p>
-                  <p>{nic.state || (nic.mtu ? `MTU ${nic.mtu}` : "—")}</p>
-                </div>
-              </div>
-            ))}
-            {hiddenInterfaces > 0 && (
-              <div className="flex items-center justify-center rounded-md border border-dashed px-2 py-1 text-[9px] text-muted-foreground">
-                {t("+{count} more interfaces", { count: hiddenInterfaces })}
-              </div>
-            )}
+      {expanded && (
+        <div className="mt-2 space-y-2">
+          <div className="grid gap-1.5 sm:grid-cols-3">
+            <HardwareTile
+              icon={<CpuIcon className="size-3.5" />}
+              label={t("CPU")}
+              value={cpuSummary}
+              detail={
+                [
+                  hardware.cpu_model,
+                  hardware.cpu_mhz ? `${Math.round(hardware.cpu_mhz)} MHz` : "",
+                  hardware.load_1 != null ? `${t("Load")} ${hardware.load_1.toFixed(2)}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || t("Not reported")
+              }
+            />
+            <HardwareTile
+              icon={<MemoryStickIcon className="size-3.5" />}
+              label={t("Memory")}
+              value={hardware.mem_total_bytes ? formatBytes(hardware.mem_total_bytes) : "—"}
+              detail={
+                memUsed != null
+                  ? t("{used} used of {total}", {
+                      used: formatBytes(memUsed),
+                      total: formatBytes(hardware.mem_total_bytes ?? 0),
+                    })
+                  : t("Not reported")
+              }
+              percent={memPercent}
+            />
+            <HardwareTile
+              icon={<HardDriveIcon className="size-3.5" />}
+              label={t("Disk")}
+              value={hardware.disk_total_bytes ? formatBytes(hardware.disk_total_bytes) : "—"}
+              detail={
+                diskUsed != null
+                  ? t("{used} used of {total}", {
+                      used: formatBytes(diskUsed),
+                      total: formatBytes(hardware.disk_total_bytes ?? 0),
+                    })
+                  : t("Not reported")
+              }
+              percent={diskPercent}
+            />
           </div>
+          {interfaces.length > 0 && (
+            <div className="space-y-1">
+              <p className="flex items-center gap-1 text-[9px] text-muted-foreground uppercase tracking-wide">
+                <NetworkIcon className="size-3" />
+                {t("Network interfaces")}
+              </p>
+              <div className="grid gap-1 sm:grid-cols-2">
+                {visibleInterfaces.map((nic) => (
+                  <div
+                    key={nic.name}
+                    className="flex min-w-0 items-center justify-between gap-2 rounded-md border bg-background/50 px-2 py-1"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-[10px]">
+                        {nic.name}
+                        {nic.virtual ? ` · ${t("virtual")}` : ""}
+                      </p>
+                      <p className="truncate font-mono text-[9px] text-muted-foreground">
+                        {(nic.addresses ?? []).join(", ") || t("No address")}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right text-[9px] text-muted-foreground">
+                      <p>{nic.speed_mbps ? `${nic.speed_mbps} Mbps` : "—"}</p>
+                      <p>{nic.state || (nic.mtu ? `MTU ${nic.mtu}` : "—")}</p>
+                    </div>
+                  </div>
+                ))}
+                {hiddenInterfaces > 0 && (
+                  <div className="flex items-center justify-center rounded-md border border-dashed px-2 py-1 text-[9px] text-muted-foreground">
+                    {t("+{count} more interfaces", { count: hiddenInterfaces })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
+  );
+}
+
+function HardwareChip({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded-md border bg-background/60 px-1.5 py-1 text-[10px] tabular-nums"
+      title={label}
+    >
+      <span className="text-muted-foreground">{icon}</span>
+      <span className="font-medium">{value}</span>
+    </span>
   );
 }
 
