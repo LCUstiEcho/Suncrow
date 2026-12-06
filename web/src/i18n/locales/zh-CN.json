@@ -3353,5 +3353,10 @@
   "Interception": "拦截",
   "Tool call rules": "工具调用规则",
   "{count} rules": "{count} 条规则",
-  "Manage tool call rules, asset blocklists and model fallback in one place": "统一管理工具调用规则、资产黑名单与模型兜底"
+  "Manage tool call rules, asset blocklists and model fallback in one place": "统一管理工具调用规则、资产黑名单与模型兜底",
+  "Are you sure you want to delete interception rule \"{name}\"?": "确定删除拦截规则“{name}”？",
+  "Discard changes": "放弃更改",
+  "Matched globally before any operation": "全局匹配，命中后不执行任何操作",
+  "{count} custom": "{count} 条自定义",
+  "Search pattern or note": "搜索匹配内容或备注"
 }

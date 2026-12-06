@@ -3353,5 +3353,10 @@
   "Interception": "Interceptação",
   "Tool call rules": "Regras de chamadas de ferramentas",
   "{count} rules": "{count} regras",
-  "Manage tool call rules, asset blocklists and model fallback in one place": "Gerencie regras de chamadas de ferramentas, listas de bloqueio de ativos e fallback de modelo em um só lugar"
+  "Manage tool call rules, asset blocklists and model fallback in one place": "Gerencie regras de chamadas de ferramentas, listas de bloqueio de ativos e fallback de modelo em um só lugar",
+  "Are you sure you want to delete interception rule \"{name}\"?": "Tem certeza de que deseja excluir a regra de interceptação \"{name}\"?",
+  "Discard changes": "Descartar alterações",
+  "Matched globally before any operation": "Correspondência global antes de qualquer operação",
+  "{count} custom": "{count} personalizada(s)",
+  "Search pattern or note": "Pesquisar padrão ou nota"
 }

@@ -3353,5 +3353,10 @@
   "Interception": "Chặn",
   "Tool call rules": "Quy tắc gọi công cụ",
   "{count} rules": "{count} quy tắc",
-  "Manage tool call rules, asset blocklists and model fallback in one place": "Quản lý quy tắc gọi công cụ, danh sách chặn tài sản và dự phòng mô hình ở một nơi"
+  "Manage tool call rules, asset blocklists and model fallback in one place": "Quản lý quy tắc gọi công cụ, danh sách chặn tài sản và dự phòng mô hình ở một nơi",
+  "Are you sure you want to delete interception rule \"{name}\"?": "Bạn có chắc muốn xóa quy tắc chặn \"{name}\"?",
+  "Discard changes": "Bỏ thay đổi",
+  "Matched globally before any operation": "Khớp toàn cục trước mọi thao tác",
+  "{count} custom": "{count} tùy chỉnh",
+  "Search pattern or note": "Tìm mẫu hoặc ghi chú"
 }

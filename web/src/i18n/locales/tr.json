@@ -3353,5 +3353,10 @@
   "Interception": "Yakalama",
   "Tool call rules": "Araç çağrısı kuralları",
   "{count} rules": "{count} kural",
-  "Manage tool call rules, asset blocklists and model fallback in one place": "Araç çağrısı kurallarını, varlık kara listelerini ve model yedeklemesini tek yerde yönetin"
+  "Manage tool call rules, asset blocklists and model fallback in one place": "Araç çağrısı kurallarını, varlık kara listelerini ve model yedeklemesini tek yerde yönetin",
+  "Are you sure you want to delete interception rule \"{name}\"?": "\"{name}\" engelleme kuralını silmek istediğinizden emin misiniz?",
+  "Discard changes": "Değişiklikleri at",
+  "Matched globally before any operation": "Her işlemden önce global olarak eşleştirilir",
+  "{count} custom": "{count} özel",
+  "Search pattern or note": "Desen veya not ara"
 }

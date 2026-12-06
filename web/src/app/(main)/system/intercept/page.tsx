@@ -4,9 +4,11 @@ import * as React from "react";
 
 import {
   BotIcon,
+  CircleAlertIcon,
   CircleCheckIcon,
   LayersIcon,
   ListFilterIcon,
+  Loader2Icon,
   PencilIcon,
   PlusIcon,
   SearchIcon,
@@ -38,6 +40,8 @@ import { api } from "@/lib/api";
 import { formatTokens } from "@/lib/format";
 import type { InterceptAction, InterceptRule, JudgeConfig, JudgeDayUsage, Tool } from "@/lib/types";
 
+import { ConfirmDeleteDialog } from "./_components/confirm-delete-dialog";
+import { RuleStat } from "./_components/rule-stat";
 import { initialInterceptPageState, interceptPageReducer, type RuleForm } from "./_state/intercept-page.reducer";
 import {
   filterRules,
@@ -189,55 +193,6 @@ function RuleSourceBadge({ name }: { name: string }) {
   );
 }
 
-type RuleStatTone = "neutral" | "emerald" | "red" | "amber" | "slate";
-
-const RULE_STAT_TONES: Record<RuleStatTone, { icon: string; active: string }> = {
-  neutral: { icon: "bg-muted text-muted-foreground", active: "ring-foreground/40" },
-  emerald: {
-    icon: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-    active: "ring-emerald-500/60",
-  },
-  red: { icon: "bg-destructive/10 text-destructive", active: "ring-destructive/60" },
-  amber: { icon: "bg-amber-500/10 text-amber-600 dark:text-amber-400", active: "ring-amber-500/60" },
-  slate: { icon: "bg-muted text-muted-foreground", active: "ring-foreground/40" },
-};
-
-function RuleStat({
-  label,
-  value,
-  hint,
-  icon,
-  tone,
-  active,
-  onClick,
-}: {
-  label: string;
-  value: number;
-  hint: string;
-  icon: React.ReactNode;
-  tone: RuleStatTone;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`flex flex-col rounded-xl bg-card px-4 py-3 text-left ring-1 transition-all hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 ${
-        active ? `ring-2 ${RULE_STAT_TONES[tone].active}` : "ring-foreground/10"
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <span className={`rounded-md p-1.5 ${RULE_STAT_TONES[tone].icon}`}>{icon}</span>
-      </div>
-      <span className="mt-1 text-2xl font-semibold leading-none tabular-nums">{value}</span>
-      <span className="mt-1.5 text-[11px] text-muted-foreground">{hint}</span>
-    </button>
-  );
-}
-
 function RulesOverview({
   stats,
   actionFilter,
@@ -324,6 +279,11 @@ function JudgeCard() {
   const [state, dispatch] = React.useReducer(judgeCardReducer, initialJudgeCardState);
   const { cfg, profiles, loading, usage } = state;
   const saving = state.requests.save.pending;
+  const [baseline, setBaseline] = React.useState<JudgeConfig | null>(null);
+  const dirty = React.useMemo(
+    () => baseline !== null && JSON.stringify(cfg) !== JSON.stringify(baseline),
+    [cfg, baseline],
+  );
 
   // Approval usage stats: failures must not break the config page; fetched only when enabled.
   const loadUsage = React.useCallback(async () => {
@@ -339,6 +299,7 @@ function JudgeCard() {
     try {
       const [j, ps] = await Promise.all([api.interceptGetJudgeConfig(), api.llmProfiles()]);
       dispatch({ type: "configLoaded", cfg: j, profiles: ps });
+      setBaseline(j);
     } catch (e) {
       toast.error(t("Failed to load model fallback config: {error}", { error: (e as Error).message }));
     } finally {
@@ -379,12 +340,17 @@ function JudgeCard() {
       await api.interceptSetJudgeConfig({ ...cfg, prompt: "" });
       const j = await api.interceptGetJudgeConfig();
       dispatch({ type: "configRestored", cfg: j });
+      setBaseline(j);
       toast.success(t("Built-in default template restored"));
     } catch (e) {
       toast.error(t("Restore failed: {error}", { error: (e as Error).message }));
     } finally {
       dispatch({ type: "request/finished", key: "save" });
     }
+  }
+
+  function discardChanges() {
+    if (baseline) dispatch({ type: "configRestored", cfg: baseline });
   }
 
   return (
@@ -415,6 +381,23 @@ function JudgeCard() {
           <Switch checked={cfg.enabled} disabled={loading} onCheckedChange={(v) => patch({ enabled: v })} />
         </div>
       </div>
+
+      {dirty && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/60 bg-amber-50/50 px-4 py-2.5 dark:bg-amber-950/20">
+          <div className="flex items-center gap-2 text-sm">
+            <CircleAlertIcon className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-500" />
+            <span className="font-medium">{t("Unsaved changes")}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={discardChanges} disabled={saving}>
+              {t("Discard changes")}
+            </Button>
+            <Button size="sm" className="h-7 text-xs" onClick={save} disabled={saving}>
+              {saving ? t("Saving…") : t("Save changes")}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Approval token usage stats (global cumulative, independent of per-model configs) */}
       {cfg.enabled && usage && (
@@ -582,7 +565,7 @@ function JudgeCard() {
       )}
 
       <div className="flex justify-end">
-        <Button size="sm" onClick={save} disabled={saving || loading}>
+        <Button size="sm" onClick={save} disabled={saving || loading || !dirty}>
           {saving ? t("Saving…") : t("Save config")}
         </Button>
       </div>
@@ -599,6 +582,10 @@ export default function InterceptPage() {
   const loading = !state.list.loaded;
   const { open, editing, form, regexWarn } = state.editor;
   const saving = state.requests.save.pending;
+  const [pendingToggleIds, setPendingToggleIds] = React.useState<ReadonlySet<number>>(() => new Set());
+  const [deleteTarget, setDeleteTarget] = React.useState<InterceptRule | null>(null);
+  const [deletePending, setDeletePending] = React.useState(false);
+  const [assetCount, setAssetCount] = React.useState<number | null>(null);
 
   // ---- rules overview / filters ----
   const [query, setQuery] = React.useState("");
@@ -717,22 +704,35 @@ export default function InterceptPage() {
     }
   }
 
-  async function handleDelete(id: number) {
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeletePending(true);
     try {
-      await api.deleteInterceptRule(id);
+      await api.deleteInterceptRule(deleteTarget.id);
       toast.success(t("Rule deleted"));
+      setDeleteTarget(null);
       void load();
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      setDeletePending(false);
     }
   }
 
   async function handleToggle(rule: InterceptRule) {
+    if (pendingToggleIds.has(rule.id)) return;
+    setPendingToggleIds((prev) => new Set(prev).add(rule.id));
     try {
       await api.toggleInterceptRule(rule.id, !rule.enabled);
-      void load();
+      await load();
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      setPendingToggleIds((prev) => {
+        const next = new Set(prev);
+        next.delete(rule.id);
+        return next;
+      });
     }
   }
 
@@ -832,12 +832,19 @@ export default function InterceptPage() {
               </Badge>
             )}
           </TabsTrigger>
-          <TabsTrigger value="assets">{t("Asset interception")}</TabsTrigger>
+          <TabsTrigger value="assets">
+            {t("Asset interception")}
+            {assetCount !== null && (
+              <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
+                {assetCount}
+              </Badge>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="judge">{t("Model config")}</TabsTrigger>
         </TabsList>
 
         {/* ---- tab: interception rules ---- */}
-        <TabsContent value="rules" className="mt-4 flex flex-col gap-4">
+        <TabsContent value="rules" forceMount className="mt-4 flex flex-col gap-4 data-[state=inactive]:hidden">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
               {t("Rules are matched one by one in priority order (higher numbers first); the first match wins")}
@@ -967,9 +974,14 @@ export default function InterceptPage() {
                           </TableCell>
                           <TableCell className="max-w-[320px]">
                             <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="min-w-0 flex-1 truncate text-sm font-medium" title={rule.name}>
+                              <button
+                                type="button"
+                                onClick={() => openEdit(rule)}
+                                className="min-w-0 flex-1 truncate text-left text-sm font-medium hover:underline focus-visible:underline focus-visible:outline-none"
+                                title={t("Edit rule")}
+                              >
                                 {rule.name}
-                              </span>
+                              </button>
                               <RuleSourceBadge name={rule.name} />
                             </div>
                           </TableCell>
@@ -999,22 +1011,37 @@ export default function InterceptPage() {
                             <ActionBadge action={rule.action} />
                           </TableCell>
                           <TableCell className="text-center">
-                            <Switch
-                              checked={rule.enabled}
-                              onCheckedChange={() => handleToggle(rule)}
-                              aria-label={rule.enabled ? t("Enabled") : t("Disabled")}
-                            />
+                            <div className="flex items-center justify-center gap-1.5">
+                              <Switch
+                                checked={rule.enabled}
+                                disabled={pendingToggleIds.has(rule.id)}
+                                onCheckedChange={() => handleToggle(rule)}
+                                aria-label={rule.enabled ? t("Enabled") : t("Disabled")}
+                              />
+                              {pendingToggleIds.has(rule.id) && (
+                                <Loader2Icon className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                              )}
+                            </div>
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center justify-end gap-0.5">
-                              <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(rule)}>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                onClick={() => openEdit(rule)}
+                                title={t("Edit rule")}
+                                aria-label={t("Edit rule")}
+                              >
                                 <PencilIcon className="h-3.5 w-3.5" />
                               </Button>
                               <Button
                                 size="icon"
                                 variant="ghost"
                                 className="h-7 w-7 text-destructive hover:text-destructive"
-                                onClick={() => handleDelete(rule.id)}
+                                onClick={() => setDeleteTarget(rule)}
+                                title={t("Delete")}
+                                aria-label={t("Delete")}
                               >
                                 <Trash2Icon className="h-3.5 w-3.5" />
                               </Button>
@@ -1031,12 +1058,12 @@ export default function InterceptPage() {
         </TabsContent>
 
         {/* ---- tab: asset interception ---- */}
-        <TabsContent value="assets" className="mt-4">
-          <AssetInterceptPanel />
+        <TabsContent value="assets" forceMount className="mt-4 data-[state=inactive]:hidden">
+          <AssetInterceptPanel onCountChange={setAssetCount} />
         </TabsContent>
 
         {/* ---- tab: model config ---- */}
-        <TabsContent value="judge" className="mt-4">
+        <TabsContent value="judge" forceMount className="mt-4 data-[state=inactive]:hidden">
           <JudgeCard />
         </TabsContent>
       </Tabs>
@@ -1305,6 +1332,20 @@ export default function InterceptPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next && !deletePending) setDeleteTarget(null);
+        }}
+        description={
+          deleteTarget
+            ? t('Are you sure you want to delete interception rule "{name}"?', { name: deleteTarget.name })
+            : ""
+        }
+        pending={deletePending}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }

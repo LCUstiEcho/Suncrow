@@ -2,7 +2,18 @@
 
 import * as React from "react";
 
-import { BanIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import {
+  BanIcon,
+  LayersIcon,
+  Loader2Icon,
+  PencilIcon,
+  PlusIcon,
+  SearchIcon,
+  ShieldCheckIcon,
+  ShieldXIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +31,15 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { AssetInterceptKind, AssetInterceptRule } from "@/lib/types";
 
+import { ConfirmDeleteDialog } from "../../_components/confirm-delete-dialog";
+import { RuleStat } from "../../_components/rule-stat";
+import {
+  type AssetKindFilter,
+  type AssetSourceFilter,
+  type AssetStatusFilter,
+  assetRuleStats,
+  filterAssetRules,
+} from "../../_state/asset-rule-view";
 import {
   assetInterceptPageReducer,
   initialAssetInterceptPageState,
@@ -86,12 +106,44 @@ function frontValidate(form: RuleForm): string | null {
 
 // ---- page ----
 
-export function AssetInterceptPanel() {
+export function AssetInterceptPanel({ onCountChange }: { onCountChange?: (count: number) => void }) {
   const [state, dispatch] = React.useReducer(assetInterceptPageReducer, initialAssetInterceptPageState);
   const { items: rules } = state.list;
   const loading = !state.list.loaded;
   const { open, editing, form } = state.editor;
   const saving = state.requests.save.pending;
+  const [query, setQuery] = React.useState("");
+  const [kindFilter, setKindFilter] = React.useState<AssetKindFilter>("all");
+  const [statusFilter, setStatusFilter] = React.useState<AssetStatusFilter>("all");
+  const [sourceFilter, setSourceFilter] = React.useState<AssetSourceFilter>("all");
+  const [pendingToggleIds, setPendingToggleIds] = React.useState<ReadonlySet<number>>(() => new Set());
+  const [deleteTarget, setDeleteTarget] = React.useState<AssetInterceptRule | null>(null);
+  const [deletePending, setDeletePending] = React.useState(false);
+
+  const stats = React.useMemo(() => assetRuleStats(rules), [rules]);
+  const rows = React.useMemo(
+    () => filterAssetRules(rules, { query, kind: kindFilter, status: statusFilter, source: sourceFilter }),
+    [rules, query, kindFilter, statusFilter, sourceFilter],
+  );
+  const queryActive = query.trim() !== "";
+  const filtersActive = queryActive || kindFilter !== "all" || statusFilter !== "all" || sourceFilter !== "all";
+
+  function clearFilters() {
+    setQuery("");
+    setKindFilter("all");
+    setStatusFilter("all");
+    setSourceFilter("all");
+  }
+
+  function filterByStatus(status: AssetStatusFilter) {
+    setStatusFilter((current) => (current === status ? "all" : status));
+    setSourceFilter("all");
+  }
+
+  function filterBySource(source: AssetSourceFilter) {
+    setSourceFilter((current) => (current === source ? "all" : source));
+    setStatusFilter("all");
+  }
 
   const load = React.useCallback(async () => {
     try {
@@ -106,6 +158,10 @@ export function AssetInterceptPanel() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (state.list.loaded) onCountChange?.(rules.length);
+  }, [onCountChange, rules.length, state.list.loaded]);
 
   function set(patch: Partial<RuleForm>) {
     dispatch({ type: "formFieldChanged", patch });
@@ -144,42 +200,52 @@ export function AssetInterceptPanel() {
     }
   }
 
-  async function handleDelete(rule: AssetInterceptRule) {
-    if (
-      !window.confirm(
-        t('Are you sure you want to delete asset interception rule "{pattern}"?', { pattern: rule.pattern }),
-      )
-    )
-      return;
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeletePending(true);
     try {
-      await api.deleteAssetInterceptRule(rule.id);
+      await api.deleteAssetInterceptRule(deleteTarget.id);
       toast.success(t("Rule deleted"));
+      setDeleteTarget(null);
       void load();
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      setDeletePending(false);
     }
   }
 
   async function handleToggle(rule: AssetInterceptRule) {
+    if (pendingToggleIds.has(rule.id)) return;
+    setPendingToggleIds((prev) => new Set(prev).add(rule.id));
     try {
       await api.toggleAssetInterceptRule(rule.id, !rule.enabled);
-      void load();
+      await load();
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      setPendingToggleIds((prev) => {
+        const next = new Set(prev);
+        next.delete(rule.id);
+        return next;
+      });
     }
   }
 
   const placeholder = KIND_OPTIONS.find((o) => o.value === form.kind)?.placeholder ?? "";
-  const enabledCount = rules.filter((rule) => rule.enabled).length;
-  const disabledCount = rules.length - enabledCount;
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-3xl space-y-1">
           <p className="text-xs text-muted-foreground">
             {t(
               "Global asset blocklist: matching domains / IPs / URLs / networks are intercepted; no operations run against them",
+            )}
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            {t(
+              "Supports exact and fuzzy matching for domains / IPs / URLs, plus CIDR networks; ships with built-in fuzzy blocks for government (.gov / .gov.cn) and education (.edu / .edu.cn) sites",
             )}
           </p>
         </div>
@@ -189,19 +255,99 @@ export function AssetInterceptPanel() {
         </Button>
       </div>
 
-      <p className="text-xs text-muted-foreground">
-        {t(
-          "Supports exact and fuzzy matching for domains / IPs / URLs, plus CIDR networks; ships with built-in fuzzy blocks for government (.gov / .gov.cn) and education (.edu / .edu.cn) sites",
-        )}
-      </p>
-
       {!loading && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <Badge variant="secondary">{t("{count} rules", { count: rules.length })}</Badge>
-          <span>{t("{count} enabled", { count: enabledCount })}</span>
-          <span>{t("{count} disabled", { count: disabledCount })}</span>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <RuleStat
+            label={t("Total rules")}
+            value={stats.total}
+            hint={t("Matched globally before any operation")}
+            icon={<LayersIcon className="h-4 w-4" />}
+            tone="neutral"
+            active={!filtersActive}
+            onClick={clearFilters}
+          />
+          <RuleStat
+            label={t("Enabled")}
+            value={stats.enabled}
+            hint={t("{count} disabled", { count: stats.disabled })}
+            icon={<ShieldCheckIcon className="h-4 w-4" />}
+            tone="emerald"
+            active={statusFilter === "enabled" && sourceFilter === "all"}
+            onClick={() => filterByStatus("enabled")}
+          />
+          <RuleStat
+            label={t("Disabled")}
+            value={stats.disabled}
+            hint={t("{count} enabled", { count: stats.enabled })}
+            icon={<ShieldXIcon className="h-4 w-4" />}
+            tone="slate"
+            active={statusFilter === "disabled" && sourceFilter === "all"}
+            onClick={() => filterByStatus("disabled")}
+          />
+          <RuleStat
+            label={t("Built-in")}
+            value={stats.builtin}
+            hint={t("{count} custom", { count: stats.custom })}
+            icon={<BanIcon className="h-4 w-4" />}
+            tone="amber"
+            active={sourceFilter === "builtin"}
+            onClick={() => filterBySource("builtin")}
+          />
         </div>
       )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("Search pattern or note")}
+            aria-label={t("Search rules")}
+            className="h-8 pr-8 pl-8 text-xs"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label={t("Clear search")}
+              className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <XIcon className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+        <Select value={kindFilter} onValueChange={(v) => setKindFilter(v as AssetKindFilter)}>
+          <SelectTrigger size="sm" className="w-[128px] text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All types")}</SelectItem>
+            <SelectItem value="exact">{t("Exact match")}</SelectItem>
+            <SelectItem value="fuzzy">{t("Fuzzy match")}</SelectItem>
+            <SelectItem value="cidr">{t("CIDR")}</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as AssetStatusFilter)}>
+          <SelectTrigger size="sm" className="w-[128px] text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All statuses")}</SelectItem>
+            <SelectItem value="enabled">{t("Enabled")}</SelectItem>
+            <SelectItem value="disabled">{t("Disabled")}</SelectItem>
+          </SelectContent>
+        </Select>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {t("{shown} of {total} rules", { shown: rows.length, total: rules.length })}
+        </span>
+        {filtersActive && (
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={clearFilters}>
+            <XIcon className="h-3.5 w-3.5" />
+            {t("Clear filters")}
+          </Button>
+        )}
+      </div>
 
       <Card>
         <CardContent className="p-0">
@@ -216,10 +362,19 @@ export function AssetInterceptPanel() {
                 {t("Create the first rule")}
               </Button>
             </div>
+          ) : rows.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+              <SearchIcon className="h-8 w-8 text-muted-foreground/40" />
+              <p className="text-sm text-muted-foreground">{t("No rules match the current filters")}</p>
+              <Button size="sm" variant="outline" onClick={clearFilters}>
+                {t("Clear filters")}
+              </Button>
+            </div>
           ) : (
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-[44px] text-right">#</TableHead>
                   <TableHead className="w-[130px]">{t("Type")}</TableHead>
                   <TableHead>{t("Match content")}</TableHead>
                   <TableHead>{t("Note")}</TableHead>
@@ -228,15 +383,23 @@ export function AssetInterceptPanel() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rules.map((rule) => (
+                {rows.map(({ rule, index }) => (
                   <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
+                    <TableCell className="text-right">
+                      <span className="font-mono text-xs text-muted-foreground tabular-nums">{index + 1}</span>
+                    </TableCell>
                     <TableCell>
                       <KindBadge kind={rule.kind} />
                     </TableCell>
                     <TableCell className="max-w-[280px]">
-                      <code className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(rule)}
+                        className="block max-w-full truncate rounded bg-muted px-1.5 py-0.5 text-left text-xs font-mono hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                        title={t("Edit rule")}
+                      >
                         {rule.pattern}
-                      </code>
+                      </button>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       <div className="flex items-center gap-1.5">
@@ -249,18 +412,36 @@ export function AssetInterceptPanel() {
                       </div>
                     </TableCell>
                     <TableCell className="text-center">
-                      <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} />
+                      <div className="flex items-center justify-center gap-1.5">
+                        <Switch
+                          checked={rule.enabled}
+                          disabled={pendingToggleIds.has(rule.id)}
+                          onCheckedChange={() => handleToggle(rule)}
+                        />
+                        {pendingToggleIds.has(rule.id) && (
+                          <Loader2Icon className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-0.5">
-                        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(rule)}>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7"
+                          onClick={() => openEdit(rule)}
+                          title={t("Edit rule")}
+                          aria-label={t("Edit rule")}
+                        >
                           <PencilIcon className="h-3.5 w-3.5" />
                         </Button>
                         <Button
                           size="icon"
                           variant="ghost"
                           className="h-7 w-7 text-destructive hover:text-destructive"
-                          onClick={() => handleDelete(rule)}
+                          onClick={() => setDeleteTarget(rule)}
+                          title={t("Delete")}
+                          aria-label={t("Delete")}
                         >
                           <Trash2Icon className="h-3.5 w-3.5" />
                         </Button>
@@ -354,6 +535,22 @@ export function AssetInterceptPanel() {
           </SheetFooter>
         </SheetContent>
       </Sheet>
+
+      <ConfirmDeleteDialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next && !deletePending) setDeleteTarget(null);
+        }}
+        description={
+          deleteTarget
+            ? t('Are you sure you want to delete asset interception rule "{pattern}"?', {
+                pattern: deleteTarget.pattern,
+              })
+            : ""
+        }
+        pending={deletePending}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }
