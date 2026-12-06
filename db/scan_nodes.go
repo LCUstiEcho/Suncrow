@@ -65,10 +65,16 @@ func (s *ScanStore) EnsureLocalScanNode(dataDir string, maxConcurrency int, capa
 	notFound := errors.Is(err, sql.ErrNoRows)
 	explicitToken := strings.TrimSpace(os.Getenv("SUNCROW_SCAN_NODE_TOKEN"))
 	if explicitToken != "" && hash == tokenHash(explicitToken) {
+		if err := writeSecretFile(tokenPath, explicitToken); err != nil {
+			return "", err
+		}
 		return explicitToken, nil
 	}
 	if err == nil {
 		if b, readErr := os.ReadFile(tokenPath); readErr == nil && tokenHash(strings.TrimSpace(string(b))) == hash {
+			if err := protectScanNodeToken(tokenPath); err != nil {
+				return "", err
+			}
 			return strings.TrimSpace(string(b)), nil
 		}
 	}
@@ -118,7 +124,10 @@ func writeSecretFile(path, token string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	return protectScanNodeToken(path)
 }
 
 func tokenHash(token string) string {
