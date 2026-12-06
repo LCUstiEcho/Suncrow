@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Users, identity-provider links and sessions (migration 0029_users.sql).
@@ -23,6 +24,9 @@ const (
 	UserSourceSAML  = "saml"
 	UserSourceLDAP  = "ldap"
 	UserSourceSCIM  = "scim"
+
+	UserRoleOperator = "operator"
+	UserRoleAdmin    = "admin"
 )
 
 var (
@@ -35,7 +39,18 @@ var (
 	// ErrLastBreakGlass: the last enabled break-glass account cannot be
 	// disabled, or no one could sign in when SSO is down.
 	ErrLastBreakGlass = errors.New("the last enabled break-glass user cannot be disabled")
+	// ErrLastAdmin: the last enabled administrator cannot be disabled or
+	// demoted, or no one could manage the installation.
+	ErrLastAdmin = errors.New("the last enabled admin cannot be disabled or demoted")
+	// ErrBreakGlassAdmin: the break-glass account must stay an administrator
+	// even when another administrator exists.
+	ErrBreakGlassAdmin = errors.New("the break-glass user must remain an admin")
 )
+
+// userAdminMutationLock serializes role and disable changes. The checks below
+// span several rows (last admin, last break-glass) and would otherwise be racy
+// even with a target-row lock.
+const userAdminMutationLock int64 = 7337741005
 
 // Limits the users and user_sessions CHECK constraints enforce; the store
 // functions apply them first so a caller gets ErrUserInvalid or a cut value
@@ -46,10 +61,15 @@ const (
 	SessionClientIPMax  = 64  // bytes, user_sessions_client_ip_len
 )
 
-// validUsername checks a trimmed username against users_username_nonblank and
-// users_username_limits.
-// TODO(#790): normalise to Unicode NFC once SCIM/LDAP provisioning writes
-// usernames (see 0029_users.sql).
+// normalizeUsername trims and NFC-normalizes a username. Store functions
+// normalize before writing and before looking a user up, so canonically
+// equivalent spellings cannot create two accounts.
+func normalizeUsername(username string) string {
+	return norm.NFC.String(strings.TrimSpace(username))
+}
+
+// validUsername checks a normalized username against users_username_nonblank
+// and users_username_limits.
 func validUsername(username string) error {
 	if username == "" {
 		return fmt.Errorf("%w: username is required", ErrUserInvalid)
@@ -61,6 +81,10 @@ func validUsername(username string) error {
 		return fmt.Errorf("%w: username contains a control character", ErrUserInvalid)
 	}
 	return nil
+}
+
+func validUserRole(role string) bool {
+	return role == UserRoleOperator || role == UserRoleAdmin
 }
 
 // cutUTF8 returns s cut to at most max bytes, on a character boundary, as
@@ -80,36 +104,45 @@ func cutUTF8(s string, max int) string {
 // User is one row of users. PasswordHash is "" when the user has no local
 // password (an SSO-only account).
 type User struct {
-	ID           int64      `json:"id"`
-	Username     string     `json:"username"`
-	DisplayName  string     `json:"display_name"`
-	Email        *string    `json:"email,omitempty"`
-	PasswordHash string     `json:"-"`
-	Source       string     `json:"source"`
-	IsBreakGlass bool       `json:"is_break_glass"`
-	DisabledAt   *time.Time `json:"disabled_at,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	LastLoginAt  *time.Time `json:"last_login_at,omitempty"`
+	ID                 int64      `json:"id"`
+	Username           string     `json:"username"`
+	DisplayName        string     `json:"display_name"`
+	Email              *string    `json:"email,omitempty"`
+	PasswordHash       string     `json:"-"`
+	Source             string     `json:"source"`
+	IsBreakGlass       bool       `json:"is_break_glass"`
+	Role               string     `json:"role"`
+	MustChangePassword bool       `json:"must_change_password"`
+	PasswordChangedAt  *time.Time `json:"password_changed_at,omitempty"`
+	CreatedBy          *int64     `json:"created_by,omitempty"`
+	DisabledAt         *time.Time `json:"disabled_at,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	LastLoginAt        *time.Time `json:"last_login_at,omitempty"`
 }
 
 // NewUser holds the fields CreateUser writes. An empty PasswordHash stores
 // NULL; an empty Source means local. The break-glass flag is set only by the
 // migration seed, never through this API.
 type NewUser struct {
-	Username     string
-	DisplayName  string
-	Email        *string
-	PasswordHash string
-	Source       string
+	Username           string
+	DisplayName        string
+	Email              *string
+	PasswordHash       string
+	Source             string
+	Role               string
+	MustChangePassword bool
+	CreatedBy          *int64
 }
 
-const userCols = `id, username, display_name, email, COALESCE(password_hash, ''), source, is_break_glass, disabled_at, created_at, updated_at, last_login_at`
+const userCols = `id, username, display_name, email, COALESCE(password_hash, ''), source, is_break_glass,
+role, must_change_password, password_changed_at, created_by, disabled_at, created_at, updated_at, last_login_at`
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.PasswordHash, &u.Source,
-		&u.IsBreakGlass, &u.DisabledAt, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
+		&u.IsBreakGlass, &u.Role, &u.MustChangePassword, &u.PasswordChangedAt, &u.CreatedBy,
+		&u.DisabledAt, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
 		return nil, err
 	}
 	return &u, nil
@@ -140,7 +173,7 @@ func userCheckViolation(err error, constraint string) bool {
 // letter case is refused with ErrUsernameTaken. Only a local user may have a
 // password (ErrUserInvalid otherwise).
 func (d *DB) CreateUser(n NewUser) (*User, error) {
-	username := strings.TrimSpace(n.Username)
+	username := normalizeUsername(n.Username)
 	if err := validUsername(username); err != nil {
 		return nil, err
 	}
@@ -151,9 +184,21 @@ func (d *DB) CreateUser(n NewUser) (*User, error) {
 	if n.PasswordHash != "" && source != UserSourceLocal {
 		return nil, fmt.Errorf("%w: only a local user can have a password", ErrUserInvalid)
 	}
-	u, err := scanUser(d.QueryRow(`INSERT INTO users (username, display_name, email, password_hash, source)
-VALUES ($1, $2, $3, NULLIF($4, ''), $5)
-RETURNING `+userCols, username, n.DisplayName, n.Email, n.PasswordHash, source))
+	role := n.Role
+	if role == "" {
+		role = UserRoleOperator
+	}
+	if !validUserRole(role) {
+		return nil, fmt.Errorf("%w: role must be operator or admin", ErrUserInvalid)
+	}
+	if n.MustChangePassword && n.PasswordHash == "" {
+		return nil, fmt.Errorf("%w: a forced password change requires a local password", ErrUserInvalid)
+	}
+	u, err := scanUser(d.QueryRow(`INSERT INTO users
+(username, display_name, email, password_hash, source, role, must_change_password, created_by, password_changed_at)
+VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8,
+        CASE WHEN NULLIF($4, '') IS NULL THEN NULL ELSE now() END)
+RETURNING `+userCols, username, n.DisplayName, n.Email, n.PasswordHash, source, role, n.MustChangePassword, n.CreatedBy))
 	if userUniqueViolation(err, "uq_users_username_lower") {
 		return nil, ErrUsernameTaken
 	}
@@ -169,7 +214,7 @@ func (d *DB) GetUserByID(id int64) (*User, error) {
 // index does, and returns nil when there is no such user. Disabled users are
 // returned too: the caller decides what a disabled account may do.
 func (d *DB) GetUserByUsername(username string) (*User, error) {
-	return d.getUser(`SELECT `+userCols+` FROM users WHERE lower(username)=lower($1)`, strings.TrimSpace(username))
+	return d.getUser(`SELECT `+userCols+` FROM users WHERE lower(username)=lower($1)`, normalizeUsername(username))
 }
 
 // SetUserPassword stores a new bcrypt hash; an empty hash clears the local
@@ -178,9 +223,16 @@ func (d *DB) GetUserByUsername(username string) (*User, error) {
 // the caller does that with RevokeUserSessions when the change must sign the
 // user out. ok is false when the user does not exist.
 func (d *DB) SetUserPassword(id int64, hash string) (ok bool, err error) {
-	res, err := d.Exec(`UPDATE users SET password_hash=NULLIF($2, ''), updated_at=now() WHERE id=$1`, id, hash)
+	res, err := d.Exec(`UPDATE users
+SET password_hash=NULLIF($2, ''),
+    password_changed_at=CASE WHEN NULLIF($2, '') IS NULL THEN NULL ELSE now() END,
+    updated_at=now()
+WHERE id=$1`, id, hash)
 	if userCheckViolation(err, "users_password_local_only") {
 		return false, fmt.Errorf("%w: only a local user can have a password", ErrUserInvalid)
+	}
+	if userCheckViolation(err, "users_must_change_has_password") {
+		return false, fmt.Errorf("%w: cannot clear a password that is marked for change", ErrUserInvalid)
 	}
 	if err != nil {
 		return false, err
@@ -189,42 +241,156 @@ func (d *DB) SetUserPassword(id int64, hash string) (ok bool, err error) {
 	return n > 0, err
 }
 
+// SetUserRole changes the single role of a user. It refuses to demote the last
+// enabled administrator (ErrLastAdmin) and never lets a break-glass account
+// leave the admin role (ErrBreakGlassAdmin). ok is false when the user does
+// not exist.
+func (d *DB) SetUserRole(id int64, role string) (ok bool, err error) {
+	if !validUserRole(role) {
+		return false, fmt.Errorf("%w: role must be operator or admin", ErrUserInvalid)
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, userAdminMutationLock); err != nil {
+		return false, err
+	}
+	var currentRole string
+	var isBreakGlass bool
+	var disabledAt *time.Time
+	err = tx.QueryRow(`SELECT role, is_break_glass, disabled_at FROM users WHERE id=$1 FOR UPDATE`, id).
+		Scan(&currentRole, &isBreakGlass, &disabledAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if isBreakGlass && role != UserRoleAdmin {
+		return false, ErrBreakGlassAdmin
+	}
+	if currentRole == role {
+		return true, tx.Commit()
+	}
+	if currentRole == UserRoleAdmin && role != UserRoleAdmin && disabledAt == nil {
+		var otherAdmins int
+		if err := tx.QueryRow(`SELECT count(*) FROM users
+WHERE role='admin' AND disabled_at IS NULL AND id <> $1`, id).Scan(&otherAdmins); err != nil {
+			return false, err
+		}
+		if otherAdmins == 0 {
+			return false, ErrLastAdmin
+		}
+	}
+	res, err := tx.Exec(`UPDATE users SET role=$2, updated_at=now() WHERE id=$1`, id, role)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 // DisableUser marks the user disabled and revokes all of its sessions in the
 // same transaction, so a disabled user keeps no working session. Disabling a
 // disabled user keeps the first disabled_at. ok is false when the user does
-// not exist. The last enabled break-glass user is not disabled
-// (ErrLastBreakGlass). A server that caches session checks must drop its
-// cache after calling this.
+// not exist. The last enabled break-glass user and the last enabled
+// administrator are not disabled. A server that caches session checks must
+// drop its cache after calling this.
 func (d *DB) DisableUser(id int64) (ok bool, err error) {
 	tx, err := d.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	// Lock every enabled break-glass row, so two concurrent calls cannot each
-	// disable one of the last two: the second one waits and then no longer
-	// sees the row the first one disabled.
-	rows, err := tx.Query(`SELECT id FROM users WHERE is_break_glass AND disabled_at IS NULL ORDER BY id FOR UPDATE`)
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, userAdminMutationLock); err != nil {
+		return false, err
+	}
+	var role string
+	var isBreakGlass bool
+	var disabledAt *time.Time
+	err = tx.QueryRow(`SELECT role, is_break_glass, disabled_at FROM users WHERE id=$1 FOR UPDATE`, id).
+		Scan(&role, &isBreakGlass, &disabledAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	var enabledBreakGlass []int64
-	for rows.Next() {
-		var bid int64
-		if err := rows.Scan(&bid); err != nil {
-			rows.Close()
+	if disabledAt != nil {
+		if _, err := tx.Exec(`UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, id); err != nil {
 			return false, err
 		}
-		enabledBreakGlass = append(enabledBreakGlass, bid)
+		return true, tx.Commit()
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return false, err
+	if isBreakGlass {
+		var otherBreakGlass int
+		if err := tx.QueryRow(`SELECT count(*) FROM users
+WHERE is_break_glass AND disabled_at IS NULL AND id <> $1`, id).Scan(&otherBreakGlass); err != nil {
+			return false, err
+		}
+		if otherBreakGlass == 0 {
+			return false, ErrLastBreakGlass
+		}
 	}
-	if len(enabledBreakGlass) == 1 && enabledBreakGlass[0] == id {
-		return false, ErrLastBreakGlass
+	if role == UserRoleAdmin {
+		var otherAdmins int
+		if err := tx.QueryRow(`SELECT count(*) FROM users
+WHERE role='admin' AND disabled_at IS NULL AND id <> $1`, id).Scan(&otherAdmins); err != nil {
+			return false, err
+		}
+		if otherAdmins == 0 {
+			return false, ErrLastAdmin
+		}
 	}
 	res, err := tx.Exec(`UPDATE users SET disabled_at=COALESCE(disabled_at, now()), updated_at=now() WHERE id=$1`, id)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	if _, err := tx.Exec(`UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// EnableUser clears disabled_at. It does not recreate sessions; the user must
+// sign in again. ok is false when the user does not exist.
+func (d *DB) EnableUser(id int64) (ok bool, err error) {
+	res, err := d.Exec(`UPDATE users SET disabled_at=NULL, updated_at=now() WHERE id=$1`, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// ResetUserPassword stores a new local password and optionally requires the
+// user to change it at next sign-in. The password change and session
+// revocation commit together, so an old session cannot outlive the reset.
+func (d *DB) ResetUserPassword(id int64, hash string, mustChange bool) (ok bool, err error) {
+	if hash == "" {
+		return false, fmt.Errorf("%w: password hash is required", ErrUserInvalid)
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	res, err := tx.Exec(`UPDATE users
+SET password_hash=$2,
+    password_changed_at=now(),
+    must_change_password=$3,
+    updated_at=now()
+WHERE id=$1`, id, hash, mustChange)
+	if userCheckViolation(err, "users_password_local_only") {
+		return false, fmt.Errorf("%w: only a local user can have a password", ErrUserInvalid)
+	}
 	if err != nil {
 		return false, err
 	}

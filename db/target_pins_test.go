@@ -171,9 +171,10 @@ AND contype IN ('c','f','p','u') ORDER BY 1`,
 			t.Errorf("schema snapshot lacks %q:\n%s", want, first)
 		}
 	}
-	// Only primary keys on the new tables: no CHECK, no foreign key.
+	// The only foreign key added to target_pins is the optional audit actor.
 	for line := range strings.SplitSeq(first, "\n") {
-		if (strings.HasPrefix(line, "target_pins ") || strings.HasPrefix(line, "target_gate_exemption_log ")) && !strings.Contains(line, "_pkey p ") {
+		if (strings.HasPrefix(line, "target_pins ") || strings.HasPrefix(line, "target_gate_exemption_log ")) &&
+			!strings.Contains(line, "_pkey p ") && !strings.Contains(line, "decided_by_user_id_fkey f ") {
 			t.Errorf("unexpected constraint on a target-gate table: %s", line)
 		}
 	}

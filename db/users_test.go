@@ -25,6 +25,13 @@ func openScratch(t *testing.T, suffix string) (string, *DB) {
 // runs 0029_users.sql a second time over the existing tables.
 func rerunUsersMigration(t *testing.T, d *DB, dsn string) *DB {
 	t.Helper()
+	// Drop the 0044 foreign keys that otherwise keep its unique constraint
+	// from being replaced when the migration is replayed by this test.
+	if _, err := d.Exec(`
+ALTER TABLE IF EXISTS tasks DROP CONSTRAINT IF EXISTS tasks_runner_company_fk;
+ALTER TABLE IF EXISTS tasks DROP CONSTRAINT IF EXISTS tasks_egress_runner_company_fk;`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.Exec(`DELETE FROM schema_migrations WHERE version >= 29`); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +53,8 @@ func mustBreakGlass(t *testing.T, d *DB) *User {
 	if u == nil {
 		t.Fatal("Suncrow user missing after migration")
 	}
-	if !u.IsBreakGlass || u.Source != UserSourceLocal || u.DisabledAt != nil {
+	if !u.IsBreakGlass || u.Source != UserSourceLocal || u.DisabledAt != nil ||
+		u.Role != UserRoleAdmin || u.MustChangePassword {
 		t.Fatalf("Suncrow user = %+v, want an enabled local break-glass account", u)
 	}
 	return u
@@ -81,7 +89,7 @@ func TestUsersMigrationFreshInstall(t *testing.T) {
 func TestUsersMigrationUpgradeKeepsPasswordInSetting(t *testing.T) {
 	dsn, d := openScratch(t, "users_upgrade")
 	// Simulate a database from before 0029 that already has a password.
-	if _, err := d.Exec(`DROP TABLE user_sessions, user_identities, users`); err != nil {
+	if _, err := d.Exec(`DROP TABLE chat_bridge_user_links, user_sessions, user_identities, users CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	const hash = "$2a$10$abcdefghijklmnopqrstuuJ0123456789abcdefghijklmnopqrstu"
@@ -110,6 +118,53 @@ func TestUsersMigrationUpgradeKeepsPasswordInSetting(t *testing.T) {
 	}
 }
 
+// Phase 1 is additive: replaying 0048 upgrades every pre-role account to admin
+// so nobody loses management access, while the old settings password is kept
+// for the still-active pre-cutover login path.
+func TestUsersMigrationBackfillsExistingRolesAsAdmin(t *testing.T) {
+	dsn, d := openScratch(t, "users_role_backfill")
+	const hash = "$2a$10$abcdefghijklmnopqrstuuJ0123456789abcdefghijklmnopqrstu"
+	if err := d.SetSetting("auth.password_hash", hash); err != nil {
+		t.Fatal(err)
+	}
+	existing, err := d.CreateUser(NewUser{Username: "existing-operator", Role: UserRoleOperator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE users SET role='operator'`); err != nil {
+		t.Fatal(err)
+	}
+	// Rewind exactly the phase-1 migration and its one-time backfill marker.
+	for _, q := range []string{
+		`DELETE FROM settings WHERE key='auth.roles_backfilled_v1'`,
+		`DELETE FROM schema_migrations WHERE version=48`,
+	} {
+		if _, err := d.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Close()
+
+	d, err = Open(dsn)
+	if err != nil {
+		t.Fatalf("re-Open with migration 0048: %v", err)
+	}
+	defer d.Close()
+
+	for _, username := range []string{"Suncrow", existing.Username} {
+		u, err := d.GetUserByUsername(username)
+		if err != nil || u == nil {
+			t.Fatalf("GetUserByUsername(%q) = %+v, %v", username, u, err)
+		}
+		if u.Role != UserRoleAdmin {
+			t.Errorf("%s role = %q, want admin", username, u.Role)
+		}
+	}
+	if got, _, err := d.GetSetting("auth.password_hash"); err != nil || got != hash {
+		t.Fatalf("setting after migration = %q, %v; want it unchanged", got, err)
+	}
+}
+
 // Every CHECK constraint on the 0029 tables has a name a later migration can
 // use.
 func TestUsersMigrationNamesChecks(t *testing.T) {
@@ -132,7 +187,8 @@ WHERE contype='c' AND conrelid IN ('users'::regclass, 'user_identities'::regclas
 	want := []string{
 		"user_identities_provider_nonblank", "user_identities_subject_nonblank",
 		"user_sessions_client_ip_len", "user_sessions_id_nonblank", "user_sessions_user_agent_len",
-		"users_break_glass_local", "users_password_local_only", "users_source_valid",
+		"users_break_glass_local", "users_must_change_has_password",
+		"users_password_local_only", "users_role_valid", "users_source_valid",
 		"users_username_limits", "users_username_nonblank",
 	}
 	if !slices.Equal(names, want) {
@@ -148,7 +204,9 @@ func TestUsersStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if alice.Username != "Alice" || alice.Source != UserSourceLocal || alice.IsBreakGlass || alice.PasswordHash != "h1" {
+	if alice.Username != "Alice" || alice.Source != UserSourceLocal || alice.IsBreakGlass ||
+		alice.PasswordHash != "h1" || alice.Role != UserRoleOperator || alice.MustChangePassword ||
+		alice.PasswordChangedAt == nil {
 		t.Fatalf("created user = %+v", alice)
 	}
 
@@ -371,6 +429,14 @@ func TestUsersStore(t *testing.T) {
 		if _, err := d.CreateSession("nobody-1", -1, time.Now().Add(time.Hour), "", ""); !errors.Is(err, ErrUserDisabled) {
 			t.Errorf("CreateSession for a missing user err = %v, want ErrUserDisabled", err)
 		}
+		// Disabling an already disabled user still revokes sessions left open
+		// by an out-of-band update.
+		if ok, err := d.DisableUser(erin.ID); !ok || err != nil {
+			t.Fatalf("DisableUser(already disabled) = %v, %v", ok, err)
+		}
+		if s, err := d.GetSession("erin-1"); err != nil || s == nil || s.RevokedAt == nil {
+			t.Fatalf("session after repeated disable = %+v, %v; want revoked", s, err)
+		}
 	})
 
 	t.Run("session user agent and client address are cut", func(t *testing.T) {
@@ -399,7 +465,7 @@ func TestUsersStore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.Exec(`UPDATE users SET is_break_glass=TRUE WHERE id=$1`, second.ID); err != nil {
+		if _, err := d.Exec(`UPDATE users SET is_break_glass=TRUE, role='admin' WHERE id=$1`, second.ID); err != nil {
 			t.Fatal(err)
 		}
 		if ok, err := d.DisableUser(second.ID); !ok || err != nil {
@@ -432,4 +498,126 @@ func TestUsersStore(t *testing.T) {
 			t.Fatalf("%d identity/session rows left after deleting the user", n)
 		}
 	})
+}
+
+func TestUsernameNFCUniqueness(t *testing.T) {
+	_, d := openScratch(t, "users_nfc")
+	first, err := d.CreateUser(NewUser{Username: "Cafe\u0301"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Username != "Caf\u00e9" {
+		t.Fatalf("stored username = %q, want NFC form", first.Username)
+	}
+	if _, err := d.CreateUser(NewUser{Username: "Caf\u00e9"}); !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("canonically equivalent username err = %v, want ErrUsernameTaken", err)
+	}
+	got, err := d.GetUserByUsername("Cafe\u0301")
+	if err != nil || got == nil || got.ID != first.ID {
+		t.Fatalf("GetUserByUsername(decomposed) = %+v, %v", got, err)
+	}
+}
+
+func TestUserRoleGuards(t *testing.T) {
+	_, d := openScratch(t, "users_role_guards")
+	suncrow := mustBreakGlass(t, d)
+
+	if ok, err := d.SetUserRole(suncrow.ID, UserRoleOperator); ok || !errors.Is(err, ErrBreakGlassAdmin) {
+		t.Fatalf("demote break-glass = %v, %v; want ErrBreakGlassAdmin", ok, err)
+	}
+
+	other, err := d.CreateUser(NewUser{Username: "other-admin", Role: UserRoleAdmin, PasswordHash: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE users SET is_break_glass=FALSE WHERE id=$1`, suncrow.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := d.SetUserRole(suncrow.ID, UserRoleOperator); !ok || err != nil {
+		t.Fatalf("demote normal admin = %v, %v", ok, err)
+	}
+	if ok, err := d.SetUserRole(other.ID, UserRoleOperator); ok || !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("demote last admin = %v, %v; want ErrLastAdmin", ok, err)
+	}
+	if ok, err := d.DisableUser(other.ID); ok || !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("disable last admin = %v, %v; want ErrLastAdmin", ok, err)
+	}
+	if ok, err := d.SetUserRole(other.ID, "viewer"); ok || !errors.Is(err, ErrUserInvalid) {
+		t.Fatalf("invalid role = %v, %v; want ErrUserInvalid", ok, err)
+	}
+	if ok, err := d.SetUserRole(-1, UserRoleAdmin); ok || err != nil {
+		t.Fatalf("SetUserRole(missing) = %v, %v", ok, err)
+	}
+}
+
+func TestUserCreateAndLifecycle(t *testing.T) {
+	_, d := openScratch(t, "users_lifecycle")
+	creator := mustBreakGlass(t, d)
+
+	if _, err := d.CreateUser(NewUser{Username: "bad-role", Role: "viewer"}); !errors.Is(err, ErrUserInvalid) {
+		t.Fatalf("invalid role err = %v, want ErrUserInvalid", err)
+	}
+	if _, err := d.CreateUser(NewUser{Username: "forced-no-password", MustChangePassword: true}); !errors.Is(err, ErrUserInvalid) {
+		t.Fatalf("forced change without password err = %v, want ErrUserInvalid", err)
+	}
+	user, err := d.CreateUser(NewUser{
+		Username:           "lifecycle",
+		PasswordHash:       "old-hash",
+		MustChangePassword: true,
+		CreatedBy:          &creator.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.Role != UserRoleOperator || !user.MustChangePassword ||
+		user.CreatedBy == nil || *user.CreatedBy != creator.ID || user.PasswordChangedAt == nil {
+		t.Fatalf("created user = %+v", user)
+	}
+	if _, err := d.CreateSession("lifecycle-1", user.ID, time.Now().Add(time.Hour), "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if ok, err := d.ResetUserPassword(user.ID, "new-hash", true); !ok || err != nil {
+		t.Fatalf("ResetUserPassword = %v, %v", ok, err)
+	}
+	user, err = d.GetUserByID(user.ID)
+	if err != nil || user.PasswordHash != "new-hash" || !user.MustChangePassword || user.PasswordChangedAt == nil {
+		t.Fatalf("user after reset = %+v, %v", user, err)
+	}
+	session, err := d.GetSession("lifecycle-1")
+	if err != nil || session == nil || session.RevokedAt == nil {
+		t.Fatalf("session after reset = %+v, %v; want revoked", session, err)
+	}
+
+	if ok, err := d.SetUserPassword(user.ID, "newer-hash"); !ok || err != nil {
+		t.Fatalf("SetUserPassword = %v, %v", ok, err)
+	}
+	user, _ = d.GetUserByID(user.ID)
+	if user.PasswordHash != "newer-hash" || user.PasswordChangedAt == nil || !user.MustChangePassword {
+		t.Fatalf("user after SetUserPassword = %+v", user)
+	}
+	if ok, err := d.SetUserPassword(user.ID, ""); ok || !errors.Is(err, ErrUserInvalid) {
+		t.Fatalf("clear password while change is required = %v, %v; want ErrUserInvalid", ok, err)
+	}
+
+	if ok, err := d.DisableUser(user.ID); !ok || err != nil {
+		t.Fatalf("DisableUser = %v, %v", ok, err)
+	}
+	user, _ = d.GetUserByID(user.ID)
+	if user.DisabledAt == nil {
+		t.Fatal("disabled_at not set")
+	}
+	if ok, err := d.EnableUser(user.ID); !ok || err != nil {
+		t.Fatalf("EnableUser = %v, %v", ok, err)
+	}
+	user, _ = d.GetUserByID(user.ID)
+	if user.DisabledAt != nil {
+		t.Fatal("disabled_at not cleared")
+	}
+	if ok, err := d.ResetUserPassword(-1, "h", false); ok || err != nil {
+		t.Fatalf("ResetUserPassword(missing) = %v, %v", ok, err)
+	}
+	if ok, err := d.EnableUser(-1); ok || err != nil {
+		t.Fatalf("EnableUser(missing) = %v, %v", ok, err)
+	}
 }
