@@ -997,7 +997,7 @@ function WorkflowDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[92dvh] max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl">
+      <DialogContent className="flex h-[92dvh] max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:w-[95vw] sm:max-w-[1500px]">
         <DialogHeader className="border-b px-5 py-4">
           <DialogTitle>
             {seed ? t("Create new version of {name}", { name: seed.name }) : t("New scan workflow")}
