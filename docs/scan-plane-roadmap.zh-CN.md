@@ -1990,18 +1990,18 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
   └─ 引擎管理
 ```
 
-实际菜单只保留 `Scan jobs`、`Scan schedules`、`Scan nodes`、`Scan workflows` 四个扫描项。模板和引擎包不再拆成独立菜单，统一放在 `/scan/workflows`；`/scan/templates` 和 `/scan/engines` 只作为后端兼容路径，不是前端页面。key 是稳定标识，中文名是产品语言，两者不要求逐字对应。
+实际菜单只保留 `Jobs`、`Schedules`、`Nodes`、`Workflows` 四个扫描项。模板和引擎包不再拆成独立菜单，统一放在 `/scan/workflows`；`/scan/templates` 和 `/scan/engines` 只作为后端兼容路径，不是前端页面。key 是稳定标识，中文名是产品语言，两者不要求逐字对应。
 
 | 分组 | item id | 菜单 i18n key | 中文标题 | URL | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | `Functions` | `dashboard` | `Dashboard` | 控制台 | `/dashboard` | 现有 |
 | `Functions` | `chat` | `Chat` | 对话 | `/chat` | 现有 |
 | `Functions` | `tasks` | `Tasks` | 任务 | `/function/tasks` | 现有 |
-| `Functions` | `traffic` | `Traffic` | 流量 | `/function/traffic` | 现有 |
-| `Functions` | `browser` | `Browser` | 浏览器 | `/function/browser` | 现有 |
-| `Functions` | `commands` | `Tool Execution` | 工具执行 | `/function/commands` | 现有 |
-| `Functions` | `llm-records` | `LLM Recording` | LLM 录制 | `/function/llm-records` | 现有 |
-| `Functions` | `workspace` | `Workspace` | 工作空间 | `/function/workspace` | 现有 |
+| `Runtime` | `browser` | `Browser` | 浏览器 | `/function/browser` | 现有 |
+| `Runtime` | `commands` | `Tool Execution` | 工具执行 | `/function/commands` | 现有 |
+| `Runtime` | `llm-records` | `LLM Recording` | LLM 录制 | `/function/llm-records` | 现有 |
+| `Runtime` | `workspace` | `Workspace` | 工作空间 | `/function/workspace` | 现有 |
+| `Runtime` | `traffic` | `Traffic` | 流量 | `/function/traffic` | 现有 |
 | `Scan` | `scan-jobs` | `Jobs` | 作业 | `/scan/jobs` | 已落地 |
 | `Scan` | `scan-schedules` | `Schedules` | 计划 | `/scan/schedules` | 已落地 |
 | `Scan` | `scan-nodes` | `Nodes` | 节点 | `/scan/nodes` | 已落地 |
@@ -2020,20 +2020,22 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 | `System` | `logs` | `System logs` | 系统日志 | `/system/logs` | 现有 |
 | `System` | `settings` | `System Settings` | 系统配置 | `/system/settings` | 现有 |
 
-上述页面均已落地，侧边栏实际为 `Functions` / `Scan` / `Assets & Risk` / `System` 四组。资产、企业和发现页归入 `Assets & Risk`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
+上述页面均已落地，侧边栏实际为 `Functions` / `Runtime` / `Scan` / `Assets & Risk` / `System` 五组。浏览器、工具执行、LLM 录制、工作空间和流量归入 `Runtime`；资产、企业和发现页归入 `Assets & Risk`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
 
-完整菜单预览（4 个分组，26 项）：
+完整菜单预览（5 个分组，26 项）：
 
 ```text
 功能 (Functions)
   ├─ 控制台                 [Dashboard]              /dashboard
   ├─ 对话                   [Chat]                   /chat
-  ├─ 任务                   [Tasks]                  /function/tasks
-  ├─ 流量                   [Traffic]                /function/traffic
+  └─ 任务                   [Tasks]                  /function/tasks
+
+运行时 (Runtime)
   ├─ 浏览器                 [Browser]                /function/browser
   ├─ 工具执行               [Tool Execution]         /function/commands
   ├─ LLM 录制               [LLM Recording]          /function/llm-records
-  └─ 工作空间               [Workspace]              /function/workspace
+  ├─ 工作空间               [Workspace]              /function/workspace
+  └─ 流量                   [Traffic]                /function/traffic
 
 扫描 (Scan)
   ├─ 作业                   [Jobs]                   /scan/jobs

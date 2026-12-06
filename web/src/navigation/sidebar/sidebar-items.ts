@@ -75,11 +75,17 @@ export const sidebarItems: NavGroup[] = [
       { id: "dashboard", title: t("Dashboard"), url: "/dashboard", icon: LayoutDashboard },
       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
-      { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
+    ],
+  },
+  {
+    id: 6,
+    label: t("Runtime"),
+    items: [
       { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
       { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
       { id: "llm-records", title: t("LLM Recording"), url: "/function/llm-records", icon: Radio },
       { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
+      { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
     ],
   },
   {
