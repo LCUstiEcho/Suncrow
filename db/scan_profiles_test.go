@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/LCUstiEcho/suncrow/scan"
@@ -46,5 +47,37 @@ func TestEnsureBuiltinProfilesSeedsLibrary(t *testing.T) {
 		if !seen {
 			t.Errorf("missing built-in profile %q", name)
 		}
+	}
+}
+
+func TestEnsureEnginePacksReplacesSupersededDigest(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+	store := d.Scans()
+	digestA := "sha256:" + strings.Repeat("a", 64)
+	digestB := "sha256:" + strings.Repeat("b", 64)
+	if err := store.EnsureEnginePacks(ScanEngineConfig{Image: "img:a", Digest: digestA, AllowUnpinned: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureEnginePacks(ScanEngineConfig{Image: "img:b", Digest: digestB, AllowUnpinned: true}); err != nil {
+		t.Fatal(err)
+	}
+	version := scan.EngineVersion("httpx")
+	var count int
+	if err := d.DB.QueryRow(`SELECT count(*) FROM scan_engine_packs WHERE engine='httpx' AND version=$1`, version).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("expected one retained pack for httpx %s, got %d", version, count)
+	}
+	var digest string
+	if err := d.DB.QueryRow(`SELECT image_digest FROM scan_engine_packs WHERE engine='httpx' AND version=$1`, version).Scan(&digest); err != nil {
+		t.Fatal(err)
+	}
+	if digest != digestB {
+		t.Fatalf("expected current digest %q, got %q", digestB, digest)
 	}
 }

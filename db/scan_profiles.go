@@ -199,7 +199,9 @@ type ScanEngineConfig struct {
 
 // EnsureEnginePacks seeds one row per built-in engine. A pack is enabled only
 // when the configured digest is a real sha256 digest, unless the operator
-// explicitly allows an unpinned local image for development.
+// explicitly allows an unpinned local image for development. Superseded
+// digests for the same engine/version are removed so rebuilds do not
+// accumulate disabled history; scan_runs keeps the digest used by each run.
 func (s *ScanStore) EnsureEnginePacks(cfg ScanEngineConfig) error {
 	image := strings.TrimSpace(cfg.Image)
 	if image == "" {
@@ -228,6 +230,11 @@ ON CONFLICT (engine, version, image_digest) DO UPDATE SET
     output_schema=EXCLUDED.output_schema,
     enabled=EXCLUDED.enabled`,
 			spec.Engine, spec.Version, image, digest, inSchema, outSchema, enabled); err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`
+DELETE FROM scan_engine_packs
+WHERE engine=$1 AND version=$2 AND image_digest<>$3`, spec.Engine, spec.Version, digest); err != nil {
 			return err
 		}
 	}
