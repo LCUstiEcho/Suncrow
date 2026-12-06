@@ -345,10 +345,10 @@ export default function DashboardPage() {
           type: "opsLoaded",
           ops: {
             assetOverview: assetOverview.status === "fulfilled" ? assetOverview.value : null,
-            scanNodes: nodes.status === "fulfilled" ? nodes.value.nodes : [],
-            scanNodeStats: nodes.status === "fulfilled" ? nodes.value.stats : null,
-            scanJobs: jobs.status === "fulfilled" ? jobs.value.jobs : [],
-            scanJobTotal: jobs.status === "fulfilled" ? jobs.value.total : 0,
+            scanNodes: nodes.status === "fulfilled" ? nodes.value.nodes ?? [] : [],
+            scanNodeStats: nodes.status === "fulfilled" ? nodes.value.stats ?? null : null,
+            scanJobs: jobs.status === "fulfilled" ? jobs.value.jobs ?? [] : [],
+            scanJobTotal: jobs.status === "fulfilled" ? jobs.value.total ?? 0 : 0,
             proxyCoverage: coverage.status === "fulfilled" ? coverage.value : null,
           },
         });
@@ -774,7 +774,7 @@ export default function DashboardPage() {
           <div className="flex items-baseline gap-2">
             <span className="text-2xl font-semibold tabular-nums">{ops.assetOverview?.total ?? totalAssets}</span>
             <span className="text-[10px] text-emerald-400">
-              {ops.assetOverview ? `+${ops.assetOverview.new_last_7_days} ${t("in 7d")}` : "—"}
+              {ops.assetOverview ? `+${ops.assetOverview.new_last_7_days ?? 0} ${t("in 7d")}` : "—"}
             </span>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px] text-muted-foreground">
