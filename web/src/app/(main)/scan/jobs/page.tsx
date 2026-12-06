@@ -38,14 +38,15 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { ScanJob, ScanProfile } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 import {
   SCAN_JOB_STATUS_META,
   ScanSourceBadge,
   ScanStatusBadge,
   ScanTime,
-  scopeFromLines,
   scanTargets,
+  scopeFromLines,
 } from "../_components/scan-shared";
 
 type ProgressMap = Record<
@@ -147,10 +148,33 @@ export default function ScanJobsPage() {
       </div>
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label={t("Jobs")} value={total} icon={<ScanLineIcon className="size-4" />} />
-        <StatCard label={t("Running")} value={counts.running} icon={<CpuIcon className="size-4" />} />
-        <StatCard label={t("Queued")} value={counts.queued} icon={<CalendarClockIcon className="size-4" />} />
-        <StatCard label={t("Finished on this page")} value={counts.terminal} icon={<ArrowRightIcon className="size-4" />} />
+        <StatCard
+          label={t("Jobs")}
+          value={total}
+          hint={t("All statuses combined")}
+          icon={<ScanLineIcon className="size-4" />}
+        />
+        <StatCard
+          label={t("Running")}
+          value={counts.running}
+          hint={t("Executing now")}
+          tone="blue"
+          icon={<CpuIcon className="size-4" />}
+        />
+        <StatCard
+          label={t("Queued")}
+          value={counts.queued}
+          hint={t("Waiting for a node")}
+          tone="amber"
+          icon={<CalendarClockIcon className="size-4" />}
+        />
+        <StatCard
+          label={t("Finished on this page")}
+          value={counts.terminal}
+          hint={t("Completed, failed or cancelled")}
+          tone="emerald"
+          icon={<ArrowRightIcon className="size-4" />}
+        />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -222,15 +246,46 @@ export default function ScanJobsPage() {
   );
 }
 
-function StatCard({ label, value, icon }: { label: string; value: number; icon: React.ReactNode }) {
+const STAT_TONES = {
+  primary: { icon: "bg-primary/10 text-primary ring-primary/20", glow: "bg-primary/10" },
+  blue: { icon: "bg-sky-500/10 text-sky-400 ring-sky-500/20", glow: "bg-sky-500/10" },
+  amber: { icon: "bg-amber-500/10 text-amber-400 ring-amber-500/20", glow: "bg-amber-500/10" },
+  emerald: { icon: "bg-emerald-500/10 text-emerald-400 ring-emerald-500/20", glow: "bg-emerald-500/10" },
+} as const;
+
+function StatCard({
+  label,
+  value,
+  icon,
+  hint,
+  tone = "primary",
+}: {
+  label: string;
+  value: number;
+  icon: React.ReactNode;
+  hint: string;
+  tone?: keyof typeof STAT_TONES;
+}) {
   return (
-    <Card className="py-3">
-      <CardContent className="flex items-center justify-between px-4">
-        <div>
-          <p className="text-muted-foreground text-xs">{label}</p>
-          <p className="mt-1 font-semibold text-2xl tabular-nums">{value}</p>
+    <Card className="relative overflow-hidden py-4">
+      <div
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute -top-10 -right-10 size-28 rounded-full blur-2xl",
+          STAT_TONES[tone].glow,
+        )}
+      />
+      <CardContent className="relative flex items-start justify-between gap-3 px-4">
+        <div className="min-w-0">
+          <p className="truncate font-medium text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
+          <p className="mt-1.5 font-semibold text-3xl tabular-nums leading-none">{value}</p>
+          <p className="mt-2 truncate text-[10px] text-muted-foreground/80">{hint}</p>
         </div>
-        <div className="rounded-lg bg-muted p-2 text-muted-foreground">{icon}</div>
+        <div
+          className={cn("grid size-9 shrink-0 place-items-center rounded-lg ring-1 ring-inset", STAT_TONES[tone].icon)}
+        >
+          {icon}
+        </div>
       </CardContent>
     </Card>
   );
