@@ -28,3 +28,20 @@ test("saving the scope updates the info bar and closes the dialog", () => {
   assert.deepEqual(s.scopeTools, ["Bash"]);
   assert.equal(s.scope.open, false);
 });
+
+test("the header scope bar knows when its read has settled", () => {
+  assert.equal(initialInterceptPageState.scopeLoaded, false);
+  assert.equal(initialInterceptPageState.scopeError, false);
+
+  const loaded = reduce([{ type: "scopeToolsLoaded", tools: ["Bash"] }]);
+  assert.equal(loaded.scopeLoaded, true);
+  assert.equal(loaded.scopeError, false);
+
+  const failed = reduce([{ type: "scopeToolsFailed" }]);
+  assert.equal(failed.scopeLoaded, true);
+  assert.equal(failed.scopeError, true);
+
+  const recovered = reduce([{ type: "scopeSaved", tools: [] }], failed);
+  assert.equal(recovered.scopeLoaded, true);
+  assert.equal(recovered.scopeError, false);
+});

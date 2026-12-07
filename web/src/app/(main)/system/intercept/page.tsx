@@ -619,7 +619,7 @@ export default function InterceptPage() {
   const { open: scopeOpen, allTools, enabledTools } = state.scope;
   const scopeLoading = state.requests.scopeLoad.pending;
   const scopeSaving = state.requests.scopeSave.pending;
-  const { scopeTools } = state; // header info bar: tools currently under interception
+  const { scopeTools, scopeLoaded, scopeError } = state; // header info bar: tools currently under interception
 
   // ---- data ----
 
@@ -628,7 +628,7 @@ export default function InterceptPage() {
       const cfg = await api.interceptGetToolConfig();
       dispatch({ type: "scopeToolsLoaded", tools: cfg.enabled_tools });
     } catch {
-      // Info bar is non-critical; stay silent on failure
+      dispatch({ type: "scopeToolsFailed" });
     }
   }, []);
 
@@ -744,6 +744,7 @@ export default function InterceptPage() {
     try {
       const [tools, cfg] = await Promise.all([api.tools(), api.interceptGetToolConfig()]);
       dispatch({ type: "scopeLoaded", allTools: tools, enabledTools: cfg.enabled_tools });
+      dispatch({ type: "scopeToolsLoaded", tools: cfg.enabled_tools });
     } catch (e) {
       toast.error(t("Load failed: {error}", { error: (e as Error).message }));
     } finally {
@@ -785,42 +786,68 @@ export default function InterceptPage() {
         </div>
       </div>
 
-      {/* ---- interception scope info bar (shared by rule matching and the model fallback: tools outside the scope are handled by neither) ---- */}
-      {tab !== "assets" && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
-            scopeTools.length === 0 ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20" : "bg-muted/40"
-          }`}
-        >
-          <div className="flex min-w-0 items-center gap-2 text-sm">
-            <ListFilterIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="shrink-0 font-medium">{t("Interception scope")}</span>
-            {scopeTools.length === 0 ? (
-              <span className="text-amber-700 dark:text-amber-500">
-                {t("No tools enabled — neither interception rules nor the model fallback take effect")}
+      {/* ---- context bar: one stable row above the tabs, so switching tabs never shifts the page ---- */}
+      <div
+        className={`flex min-h-[52px] items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
+          tab !== "assets" && scopeLoaded && !scopeError && scopeTools.length === 0
+            ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20"
+            : "bg-muted/40"
+        }`}
+      >
+        {tab === "assets" ? (
+          <>
+            <div className="flex min-w-0 items-center gap-2 text-sm">
+              <ShieldCheckIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="shrink-0 font-medium">{t("Asset interception")}</span>
+              <span className="truncate text-muted-foreground">
+                {t("Matches by domain, IP and URL rules; the tool scope does not apply")}
               </span>
-            ) : (
-              <>
-                <Badge variant="secondary" className="shrink-0">
-                  {t("{count} tools", { count: scopeTools.length })}
-                </Badge>
-                <span className="truncate text-muted-foreground" title={scopeTools.join(", ")}>
-                  {scopeTools.join(", ")}
+            </div>
+            <Badge variant="outline" className="shrink-0 text-muted-foreground">
+              {t("Not applicable")}
+            </Badge>
+          </>
+        ) : (
+          <>
+            <div className="flex min-w-0 items-center gap-2 text-sm">
+              <ListFilterIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="shrink-0 font-medium">{t("Interception scope")}</span>
+              {!scopeLoaded ? (
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
+                  {t("Loading tool scope…")}
                 </span>
-              </>
-            )}
-          </div>
-          <Button
-            variant={scopeTools.length === 0 ? "default" : "outline"}
-            size="sm"
-            className="shrink-0"
-            onClick={openScope}
-          >
-            <ListFilterIcon className="h-4 w-4" />
-            {t("Adjust scope")}
-          </Button>
-        </div>
-      )}
+              ) : scopeError ? (
+                <span className="text-amber-700 dark:text-amber-500">
+                  {t("Could not load the tool scope. Open Adjust scope to retry.")}
+                </span>
+              ) : scopeTools.length === 0 ? (
+                <span className="text-amber-700 dark:text-amber-500">
+                  {t("No tools enabled — neither interception rules nor the model fallback take effect")}
+                </span>
+              ) : (
+                <>
+                  <Badge variant="secondary" className="shrink-0">
+                    {t("{count} tools", { count: scopeTools.length })}
+                  </Badge>
+                  <span className="truncate text-muted-foreground" title={scopeTools.join(", ")}>
+                    {scopeTools.join(", ")}
+                  </span>
+                </>
+              )}
+            </div>
+            <Button
+              variant={scopeLoaded && !scopeError && scopeTools.length === 0 ? "default" : "outline"}
+              size="sm"
+              className="shrink-0"
+              onClick={openScope}
+            >
+              <ListFilterIcon className="h-4 w-4" />
+              {t("Adjust scope")}
+            </Button>
+          </>
+        )}
+      </div>
 
       <Tabs value={tab} onValueChange={setTab} className="flex-1">
         <TabsList>

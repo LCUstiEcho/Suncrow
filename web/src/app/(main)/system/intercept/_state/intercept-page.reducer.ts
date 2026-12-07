@@ -61,6 +61,9 @@ export type InterceptPageState = {
   editor: RuleEditor;
   scope: ScopeDialog;
   scopeTools: string[];
+  /** True once the header scope read has settled (success or failure). */
+  scopeLoaded: boolean;
+  scopeError: boolean;
   requests: Requests<InterceptRequestKey>;
 };
 
@@ -72,6 +75,7 @@ export type InterceptPageAction =
   | { type: "editorChanged"; patch: Partial<Pick<RuleEditor, "open" | "regexWarn">> }
   | { type: "formFieldChanged"; patch: Partial<RuleForm> }
   | { type: "scopeToolsLoaded"; tools: string[] }
+  | { type: "scopeToolsFailed" }
   | { type: "scopeOpenChanged"; open: boolean }
   | { type: "scopeLoaded"; allTools: Tool[]; enabledTools: string[] }
   | { type: "scopeToolChecked"; key: string; checked: boolean }
@@ -82,6 +86,8 @@ export const initialInterceptPageState: InterceptPageState = {
   editor: { open: false, editing: null, form: defaultForm(), regexWarn: false },
   scope: { open: false, allTools: [], enabledTools: new Set() },
   scopeTools: [],
+  scopeLoaded: false,
+  scopeError: false,
   requests: createRequests(["save", "scopeLoad", "scopeSave"]),
 };
 
@@ -119,7 +125,9 @@ export function interceptPageReducer(state: InterceptPageState, action: Intercep
     case "formFieldChanged":
       return { ...state, editor: { ...state.editor, form: { ...state.editor.form, ...action.patch } } };
     case "scopeToolsLoaded":
-      return { ...state, scopeTools: action.tools };
+      return { ...state, scopeTools: action.tools, scopeLoaded: true, scopeError: false };
+    case "scopeToolsFailed":
+      return { ...state, scopeLoaded: true, scopeError: true };
     case "scopeOpenChanged":
       if (action.open === state.scope.open) return state;
       return { ...state, scope: { ...state.scope, open: action.open } };
@@ -137,6 +145,12 @@ export function interceptPageReducer(state: InterceptPageState, action: Intercep
       return enabledTools === state.scope.enabledTools ? state : { ...state, scope: { ...state.scope, enabledTools } };
     }
     case "scopeSaved":
-      return { ...state, scopeTools: action.tools, scope: { ...state.scope, open: false } };
+      return {
+        ...state,
+        scopeTools: action.tools,
+        scopeLoaded: true,
+        scopeError: false,
+        scope: { ...state.scope, open: false },
+      };
   }
 }
