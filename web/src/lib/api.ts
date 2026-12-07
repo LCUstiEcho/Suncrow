@@ -1870,6 +1870,7 @@ export const api = {
   scanPauseJob: (id: number) => post<{ job: ScanJob }>(`/scan/jobs/${id}/pause`),
   scanResumeJob: (id: number) => post<{ job: ScanJob }>(`/scan/jobs/${id}/resume`),
   scanCancelJob: (id: number) => post<{ job: ScanJob }>(`/scan/jobs/${id}/cancel`),
+  scanDeleteJob: (id: number) => del<{ deleted: boolean }>(`/scan/jobs/${id}`),
   scanJobSteps: (id: number) => get<{ steps: ScanStep[] }>(`/scan/jobs/${id}/steps`),
   scanJobWorkItems: (id: number) => get<{ work_items: ScanWorkItem[] }>(`/scan/jobs/${id}/work-items`),
   scanJobObservations: (id: number, params?: { limit?: number; offset?: number }) => {

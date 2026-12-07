@@ -9,12 +9,15 @@ import {
   ArrowRightIcon,
   CalendarClockIcon,
   CpuIcon,
+  ExternalLinkIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
+  RotateCcwIcon,
   ScanLineIcon,
   ServerIcon,
   SquareIcon,
+  Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -87,6 +90,8 @@ export default function ScanJobsPage() {
   const [origin, setOrigin] = React.useState("all");
   const [loading, setLoading] = React.useState(true);
   const [createOpen, setCreateOpen] = React.useState(false);
+  const [deleteTarget, setDeleteTarget] = React.useState<ScanJob | null>(null);
+  const [deleteBusy, setDeleteBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -120,6 +125,21 @@ export default function ScanJobsPage() {
     }
     return out;
   }, [jobs]);
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleteBusy(true);
+    try {
+      await api.scanDeleteJob(deleteTarget.id);
+      toast.success(t("Scan job deleted"));
+      setDeleteTarget(null);
+      await load();
+    } catch (err) {
+      toast.error(t("Delete failed: {error}", { error: (err as Error).message }));
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
 
   return (
     <div>
@@ -251,12 +271,18 @@ export default function ScanJobsPage() {
                 <TableHead className="w-[210px]">{t("Targets")}</TableHead>
                 <TableHead className="w-[130px]">{t("Outcome")}</TableHead>
                 <TableHead className="w-[100px]">{t("Created at")}</TableHead>
-                <TableHead className="w-[112px] pr-4 text-right">{t("Actions")}</TableHead>
+                <TableHead className="w-[190px] pr-4 text-right">{t("Actions")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {jobs.map((job) => (
-                <JobRow key={job.id} job={job} progress={progress[String(job.id)]} onChanged={load} />
+                <JobRow
+                  key={job.id}
+                  job={job}
+                  progress={progress[String(job.id)]}
+                  onChanged={load}
+                  onDelete={() => setDeleteTarget(job)}
+                />
               ))}
             </TableBody>
           </Table>
@@ -271,6 +297,27 @@ export default function ScanJobsPage() {
           router.push(`/scan/jobs/detail?id=${job.id}`);
         }}
       />
+
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && !deleteBusy && setDeleteTarget(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("Delete scan job #{id}", { id: deleteTarget?.id ?? "" })}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Remove this job and its work items, observations, candidates and artifacts? Discovered assets and findings are kept. This action cannot be undone.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleteBusy}>
+              {t("Cancel")}
+            </Button>
+            <Button variant="destructive" onClick={() => void confirmDelete()} disabled={deleteBusy}>
+              {deleteBusy ? t("Deleting…") : t("Delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -279,12 +326,15 @@ function JobRow({
   job,
   progress,
   onChanged,
+  onDelete,
 }: {
   job: ScanJob;
   progress?: ProgressMap[string];
   onChanged: () => void;
+  onDelete: () => void;
 }) {
   const router = useRouter();
+  const [busy, setBusy] = React.useState(false);
   const meta = SCAN_JOB_STATUS_META[job.status] ?? SCAN_JOB_STATUS_META.draft;
   const pct =
     progress && progress.work_items > 0
@@ -292,14 +342,45 @@ function JobRow({
       : meta.progress;
   const targets = scanTargets(job.scope_snapshot as Record<string, unknown> | undefined);
   const detailHref = `/scan/jobs/detail?id=${job.id}`;
+  const terminal = ["completed", "partial", "failed", "cancelled"].includes(job.status);
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
+    if (busy) return;
+    setBusy(true);
     try {
       await fn();
       toast.success(ok);
       onChanged();
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rerun = async () => {
+    if (busy || targets.length === 0) return;
+    setBusy(true);
+    try {
+      const r = await api.scanCreateJob({
+        name: job.name,
+        profile_id: job.profile_id,
+        task_id: job.task_id,
+        company_id: job.company_id,
+        target_source: job.target_source,
+        target_source_ref: job.target_source_ref,
+        scope: job.scope_snapshot ?? {},
+        node_placement: job.node_placement,
+        pinned_node_id: job.pinned_node_id,
+        allow_remote_overflow: job.allow_remote_overflow,
+        start: true,
+      });
+      toast.success(t("Scan job #{id} started", { id: r.job.id }));
+      router.push(`/scan/jobs/detail?id=${r.job.id}`);
+    } catch (err) {
+      toast.error(t("Create scan failed: {error}", { error: (err as Error).message }));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -393,6 +474,22 @@ function JobRow({
       </TableCell>
       <TableCell className="pr-4 text-right">
         <div className="flex items-center justify-end gap-0.5">
+          {job.status === "draft" && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              title={t("Start scan")}
+              aria-label={t("Start scan")}
+              disabled={busy}
+              onClick={(event) => {
+                event.stopPropagation();
+                void act(() => api.scanStartJob(job.id), t("Scan started"));
+              }}
+            >
+              <PlayIcon className="size-3.5" />
+            </Button>
+          )}
           {job.status === "running" && (
             <Button
               variant="ghost"
@@ -400,6 +497,7 @@ function JobRow({
               className="size-7"
               title={t("Pause")}
               aria-label={t("Pause")}
+              disabled={busy}
               onClick={(event) => {
                 event.stopPropagation();
                 void act(() => api.scanPauseJob(job.id), t("Scan paused"));
@@ -415,6 +513,7 @@ function JobRow({
               className="size-7"
               title={t("Resume")}
               aria-label={t("Resume")}
+              disabled={busy}
               onClick={(event) => {
                 event.stopPropagation();
                 void act(() => api.scanResumeJob(job.id), t("Scan resumed"));
@@ -430,12 +529,59 @@ function JobRow({
               className="size-7 text-destructive hover:text-destructive"
               title={t("Cancel")}
               aria-label={t("Cancel")}
+              disabled={busy}
               onClick={(event) => {
                 event.stopPropagation();
                 void act(() => api.scanCancelJob(job.id), t("Scan cancelled"));
               }}
             >
               <SquareIcon className="size-3.5" />
+            </Button>
+          )}
+          {job.task_id && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              title={t("Task")}
+              aria-label={t("Task")}
+              asChild
+            >
+              <Link href={`/function/tasks/detail?id=${job.task_id}`} onClick={(event) => event.stopPropagation()}>
+                <ExternalLinkIcon className="size-3.5" />
+              </Link>
+            </Button>
+          )}
+          {terminal && targets.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              title={t("Re-run")}
+              aria-label={t("Re-run")}
+              disabled={busy}
+              onClick={(event) => {
+                event.stopPropagation();
+                void rerun();
+              }}
+            >
+              <RotateCcwIcon className={busy ? "size-3.5 animate-spin" : "size-3.5"} />
+            </Button>
+          )}
+          {terminal && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 text-destructive hover:text-destructive"
+              title={t("Delete")}
+              aria-label={t("Delete")}
+              disabled={busy}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDelete();
+              }}
+            >
+              <Trash2Icon className="size-3.5" />
             </Button>
           )}
           <Button

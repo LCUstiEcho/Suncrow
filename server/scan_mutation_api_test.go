@@ -164,6 +164,38 @@ func TestScanJobAndNodeAPI(t *testing.T) {
 	}
 }
 
+func TestDeleteScanJobAPI(t *testing.T) {
+	h := newScanAPIHarness(t)
+	suffix := time.Now().UnixNano()
+	root := fmt.Sprintf("delete-api-%d.example.com", suffix)
+	rec, out := h.do(http.MethodPost, "/api/scan/jobs", h.token, map[string]any{
+		"name": "delete-api-test", "target_source": "manual",
+		"scope":          map[string]any{"root_domains": []string{root}},
+		"node_placement": "local_only",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create job: %d %s", rec.Code, rec.Body.String())
+	}
+	jobID := int64(out["job"].(map[string]any)["id"].(float64))
+	t.Cleanup(func() { _, _ = h.s.m.pg.Exec(`DELETE FROM scan_jobs WHERE id=$1`, jobID) })
+
+	if rec, _ = h.do(http.MethodPost, fmt.Sprintf("/api/scan/jobs/%d/start", jobID), h.token, nil); rec.Code != http.StatusOK {
+		t.Fatalf("start job: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = h.do(http.MethodDelete, fmt.Sprintf("/api/scan/jobs/%d", jobID), h.token, nil); rec.Code != http.StatusConflict {
+		t.Fatalf("delete active job = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = h.do(http.MethodPost, fmt.Sprintf("/api/scan/jobs/%d/cancel", jobID), h.token, nil); rec.Code != http.StatusOK {
+		t.Fatalf("cancel job: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = h.do(http.MethodDelete, fmt.Sprintf("/api/scan/jobs/%d", jobID), h.token, nil); rec.Code != http.StatusOK {
+		t.Fatalf("delete cancelled job: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d", jobID), h.token, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("get deleted job = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestScanNodeEgressLabelsAPI(t *testing.T) {
 	h := newScanAPIHarness(t)
 	suffix := time.Now().UnixNano()

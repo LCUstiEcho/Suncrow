@@ -376,6 +376,71 @@ WHERE id=$1`, id); err != nil {
 	return tx.Commit()
 }
 
+// DeleteScanJob permanently removes a finished job and its dependent scan
+// rows. Active jobs must be cancelled first so an operator cannot delete work
+// while a node still holds a lease. Returned artifact paths must be removed
+// from disk by the caller after the transaction commits.
+func (s *ScanStore) DeleteScanJob(id int64) ([]PurgedScanArtifact, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	var status string
+	if err := tx.QueryRow(`SELECT status FROM scan_jobs WHERE id=$1 FOR UPDATE`, id).Scan(&status); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrScanJobNotFound
+		}
+		return nil, err
+	}
+	switch status {
+	case scan.JobStatusDraft, scan.JobStatusCompleted, scan.JobStatusPartial, scan.JobStatusFailed, scan.JobStatusCancelled:
+	default:
+		return nil, fmt.Errorf("%w: delete %s; cancel the job first", ErrScanJobState, status)
+	}
+
+	rows, err := tx.Query(`
+SELECT id, storage_path, size_bytes
+FROM scan_artifacts
+WHERE job_id=$1
+FOR UPDATE`, id)
+	if err != nil {
+		return nil, err
+	}
+	var artifacts []PurgedScanArtifact
+	artifactIDs := make([]int64, 0)
+	for rows.Next() {
+		var item PurgedScanArtifact
+		if err := rows.Scan(&item.ID, &item.StoragePath, &item.SizeBytes); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		artifacts = append(artifacts, item)
+		artifactIDs = append(artifactIDs, item.ID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	if len(artifactIDs) > 0 {
+		if _, err := tx.Exec(`
+UPDATE assets SET screenshot_artifact_id=NULL
+WHERE screenshot_artifact_id = ANY($1::bigint[])`, artifactIDs); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM scan_jobs WHERE id=$1`, id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return artifacts, nil
+}
+
 // ListScanJobObservations returns a newest-first page.
 func (s *ScanStore) ListScanJobObservations(jobID int64, limit, offset int) ([]map[string]any, int, error) {
 	if limit <= 0 || limit > 500 {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -140,6 +141,35 @@ func (s *Server) cancelScanJob(w http.ResponseWriter, r *http.Request) {
 	}
 	job, _ := store.GetScanJob(id)
 	writeJSON(w, http.StatusOK, map[string]any{"job": job})
+}
+
+// DELETE /api/scan/jobs/{id}
+func (s *Server) deleteScanJob(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanJobID(w, r)
+	if !ok {
+		return
+	}
+	artifacts, err := store.DeleteScanJob(id)
+	if err != nil {
+		writeScanStateErr(w, err)
+		return
+	}
+	for _, artifact := range artifacts {
+		path, err := s.confineScanArtifactPath(artifact.StoragePath)
+		if err != nil {
+			log.Printf("[scan] delete job %d artifact %d: %v", id, artifact.ID, err)
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Printf("[scan] delete job %d artifact %d: %v", id, artifact.ID, err)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
 // GET /api/scan/jobs/{id}/observations
