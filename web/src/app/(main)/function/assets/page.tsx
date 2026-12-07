@@ -575,18 +575,20 @@ export default function AssetsPage() {
           </TabsList>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-start gap-2">
           {tab !== "overview" && searchBox}
           {tab !== "overview" && (
-            <AssetFacetFilter
-              type={tab}
-              companyId={companyId}
-              unassigned={unassignedOnly}
-              selection={facets}
-              onChange={setFacets}
-            />
+            <div className="mt-[5px] flex min-w-0 flex-wrap items-center gap-2">
+              <AssetFacetFilter
+                type={tab}
+                companyId={companyId}
+                unassigned={unassignedOnly}
+                selection={facets}
+                onChange={setFacets}
+              />
+            </div>
           )}
-          <div className="ml-auto shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
+          <div className="ml-auto mt-[5px] shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
             {t("{count} assets", { count: tab === "overview" ? totalAssets : total })}
           </div>
         </div>
@@ -1488,7 +1490,7 @@ function AssetDetailSheet({
         name: t("Screenshot: {target}", { target: host }),
         profile_id: profile.id,
         company_id: asset.company_id || undefined,
-        target_source: "asset",
+        target_source: "asset_library",
         target_source_ref: { asset_id: asset.id },
         scope: { urls: [target] },
         start: true,
