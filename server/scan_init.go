@@ -34,6 +34,7 @@ func (s *Server) initScanPlane() {
 		log.Printf("[scan] local node: %v", err)
 	}
 	go s.runScanArtifactGC(s.ctx)
+	go s.runScreenshotCollector(s.ctx)
 }
 
 // runScanArtifactGC removes scan artifacts older than the configured

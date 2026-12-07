@@ -1695,7 +1695,10 @@ function AssetDetailSheet({
           {detailTab === "details" && (
           <div className="space-y-6">
           <section>
-            <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Screenshot")}</h3>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Screenshot")}</h3>
+              <span className="text-[11px] text-muted-foreground">{t("Missing screenshots are captured automatically.")}</span>
+            </div>
             {asset.screenshot_artifact_id ? (
               <div className="overflow-hidden rounded-lg border bg-muted/20">
                 <ArtifactImage
@@ -1710,7 +1713,7 @@ function AssetDetailSheet({
                 <ImageOffIcon className="size-6 text-muted-foreground/60" />
                 <p className="text-muted-foreground text-xs">
                   {href
-                    ? t("No screenshot yet. Capture one from the asset URL.")
+                    ? t("The system will capture this screenshot automatically. You can also retry now.")
                     : t("This asset has no HTTP URL to capture.")}
                 </p>
                 {href && (

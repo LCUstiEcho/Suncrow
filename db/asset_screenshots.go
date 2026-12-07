@@ -1,0 +1,141 @@
+package db
+
+import (
+	"database/sql"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+)
+
+// ErrScreenshotProfileUnavailable means the seeded screenshot workflow is
+// missing or disabled.
+var ErrScreenshotProfileUnavailable = errors.New("http-screenshot profile is unavailable")
+
+// ScreenshotCandidate is one HTTP service asset that still needs a screenshot.
+type ScreenshotCandidate struct {
+	AssetID     int64
+	CompanyID   int64
+	CompanyName string
+	URL         string
+}
+
+// ScreenshotProfileID returns the newest enabled screenshot profile.
+func (s *ScanStore) ScreenshotProfileID() (int64, error) {
+	var id int64
+	err := s.db.QueryRow(`
+SELECT id
+FROM scan_profiles
+WHERE name='http-screenshot' AND enabled
+ORDER BY version DESC, id DESC
+LIMIT 1`).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrScreenshotProfileUnavailable
+	}
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// HasActiveScreenshotJob reports whether a screenshot job is still queued,
+// running or paused. The collector waits for it before claiming another batch
+// so a slow page cannot make the queue grow without bound.
+func (s *ScanStore) HasActiveScreenshotJob() (bool, error) {
+	var active bool
+	err := s.db.QueryRow(`
+SELECT EXISTS(
+    SELECT 1
+    FROM scan_jobs j
+    JOIN scan_profiles p ON p.id=j.profile_id
+    WHERE p.name='http-screenshot'
+      AND j.status IN ('queued','running','paused')
+)`).Scan(&active)
+	return active, err
+}
+
+// ClaimScreenshotCandidates atomically selects assets missing a screenshot and
+// stamps their last attempt. Active screenshot jobs are excluded by scope URL,
+// and a failed capture is retried only after retryAfter elapses.
+func (s *ScanStore) ClaimScreenshotCandidates(limit int, retryAfter time.Duration) ([]ScreenshotCandidate, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	if retryAfter <= 0 {
+		retryAfter = 6 * time.Hour
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	rows, err := tx.Query(`
+WITH candidates AS (
+    SELECT a.id
+    FROM assets a
+    JOIN companies c ON c.id=a.company_id
+    WHERE a.type='service'
+      AND a.url IS NOT NULL AND a.url <> ''
+      AND a.company_id IS NOT NULL
+      AND (
+          a.screenshot_artifact_id IS NULL
+          OR NOT EXISTS (SELECT 1 FROM scan_artifacts sa WHERE sa.id=a.screenshot_artifact_id)
+      )
+      AND (
+          a.screenshot_attempted_at IS NULL
+          OR a.screenshot_attempted_at < now() - ($2::int * interval '1 second')
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM scan_jobs j
+          WHERE j.status IN ('queued','running','paused')
+            AND j.scope_snapshot->'urls' ? a.url
+      )
+    ORDER BY (COALESCE(a.status_code,0) BETWEEN 200 AND 399) DESC,
+             a.last_seen DESC NULLS LAST,
+             a.id
+    LIMIT $1
+    FOR UPDATE OF a SKIP LOCKED
+), claimed AS (
+    UPDATE assets a
+    SET screenshot_attempted_at=now()
+    FROM candidates c
+    WHERE a.id=c.id
+    RETURNING a.id, a.company_id, a.url
+)
+SELECT a.id, a.company_id, c.name, a.url
+FROM assets a
+JOIN companies c ON c.id=a.company_id
+JOIN claimed ON claimed.id=a.id
+ORDER BY a.company_id, a.id`, limit, int(retryAfter/time.Second))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ScreenshotCandidate
+	for rows.Next() {
+		var item ScreenshotCandidate
+		if err := rows.Scan(&item.AssetID, &item.CompanyID, &item.CompanyName, &item.URL); err != nil {
+			return nil, err
+		}
+		item.URL = strings.TrimSpace(item.URL)
+		if item.URL != "" {
+			out = append(out, item)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CompanyID != out[j].CompanyID {
+			return out[i].CompanyID < out[j].CompanyID
+		}
+		return out[i].AssetID < out[j].AssetID
+	})
+	return out, nil
+}
+
