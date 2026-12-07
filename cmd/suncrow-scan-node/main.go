@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -355,6 +356,9 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	var inputs struct {
 		Targets []string `json:"targets"`
 		Format  string   `json:"format"`
+		// Ports maps a target to the comma-separated ports discovered by the
+		// preceding stage. It is optional and currently used by nmap.
+		Ports map[string]string `json:"ports"`
 	}
 	if err := json.Unmarshal(item.Inputs, &inputs); err != nil {
 		return fmt.Errorf("inputs: %w", err)
@@ -373,7 +377,7 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	if err := os.WriteFile(inputFile, []byte(strings.Join(targets, "\n")+"\n"), 0o644); err != nil {
 		return err
 	}
-	engineArgs, outputName, err := engineCommand(item.Engine, item.Params)
+	engineArgs, outputName, err := engineCommand(item.Engine, item.Params, unionPortList(inputs.Ports))
 	if err != nil {
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
 	}
@@ -528,7 +532,7 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, ar
 	return append(out, args...)
 }
 
-func engineCommand(engine string, params json.RawMessage) ([]string, string, error) {
+func engineCommand(engine string, params json.RawMessage, discoveredPorts string) ([]string, string, error) {
 	var p map[string]any
 	_ = json.Unmarshal(params, &p)
 	switch engine {
@@ -554,7 +558,13 @@ func engineCommand(engine string, params json.RawMessage) ([]string, string, err
 		}
 		return args, "output.jsonl", nil
 	case "naabu":
-		return []string{"-list", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl"}, "output.jsonl", nil
+		args := []string{"-list", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl"}
+		if ports := paramString(p, "ports"); ports != "" {
+			args = append(args, "-p", ports)
+		} else if top := paramString(p, "top_ports"); top != "" {
+			args = append(args, "-top-ports", top)
+		}
+		return args, "output.jsonl", nil
 	case "katana":
 		return []string{"-list", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl"}, "output.jsonl", nil
 	case "nuclei":
@@ -575,7 +585,11 @@ func engineCommand(engine string, params json.RawMessage) ([]string, string, err
 		}
 		return args, "output.jsonl", nil
 	case "nmap":
-		return []string{"-iL", "/work/input.txt", "-sT", "-sV", "-oX", "/work/output.xml"}, "output.xml", nil
+		args := []string{"-iL", "/work/input.txt", "-Pn", "-sT", "-sV", "-oX", "/work/output.xml"}
+		if strings.TrimSpace(discoveredPorts) != "" {
+			args = append(args, "-p", discoveredPorts)
+		}
+		return args, "output.xml", nil
 	case "ffuf":
 		wordlist, _ := p["wordlist"].(string)
 		if wordlist == "" {
@@ -605,6 +619,52 @@ func paramBool(params map[string]any, key string, fallback bool) bool {
 		return v != 0
 	}
 	return fallback
+}
+
+func paramString(params map[string]any, key string) string {
+	value, ok := params[key]
+	if !ok {
+		return ""
+	}
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		return strconv.FormatInt(int64(v), 10)
+	case int:
+		return strconv.Itoa(v)
+	}
+	return ""
+}
+
+// unionPortList merges per-target port lists into one nmap -p argument. The
+// scan node must not send a separate nmap invocation per host: batching is a
+// throughput decision, while the port union keeps the service stage bounded to
+// ports the discovery stage actually observed.
+func unionPortList(ports map[string]string) string {
+	seen := map[int]struct{}{}
+	for _, list := range ports {
+		for _, part := range strings.Split(list, ",") {
+			port, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil || port < 1 || port > 65535 {
+				continue
+			}
+			seen[port] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return ""
+	}
+	list := make([]int, 0, len(seen))
+	for port := range seen {
+		list = append(list, port)
+	}
+	sort.Ints(list)
+	out := make([]string, 0, len(list))
+	for _, port := range list {
+		out = append(out, strconv.Itoa(port))
+	}
+	return strings.Join(out, ",")
 }
 
 func observationsFromResult(res *ingest.Result) []scan.ScanObservation {

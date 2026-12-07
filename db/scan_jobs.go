@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -988,9 +989,6 @@ WHERE o.job_id=$1 AND w.step_id = ANY($2::bigint[]) AND r.work_item_id=w.id`, jo
 			return nil, err
 		}
 		rows.Close()
-		if len(out) == 0 {
-			out = scopeTargets(scope, cfg.Input)
-		}
 	}
 	sort.Strings(out)
 	return out, nil
@@ -1045,6 +1043,10 @@ func createWorkItemsTx(tx *sql.Tx, jobID int64, st scan.Step, targets []string) 
 	if batch <= 0 {
 		batch = 50
 	}
+	targets, err := filterCDNTargetsTx(tx, cfg.Engine, cfg.Params, targets)
+	if err != nil {
+		return err
+	}
 	params, _ := json.Marshal(cfg.Params)
 	for i := 0; i < len(targets); i += batch {
 		end := i + batch
@@ -1052,11 +1054,21 @@ func createWorkItemsTx(tx *sql.Tx, jobID int64, st scan.Step, targets []string) 
 			end = len(targets)
 		}
 		chunk := targets[i:end]
-		inputs, _ := json.Marshal(map[string]any{
+		fields := map[string]any{
 			"input":   cfg.Input,
 			"targets": chunk,
 			"format":  spec.OutputFormat,
-		})
+		}
+		if cfg.Engine == "nmap" {
+			ports, err := openPortsForTargetsTx(tx, chunk)
+			if err != nil {
+				return err
+			}
+			if len(ports) > 0 {
+				fields["ports"] = ports
+			}
+		}
+		inputs, _ := json.Marshal(fields)
 		sum := sha256.Sum256([]byte(strings.Join(chunk, "\n")))
 		key := spec.Engine + ":" + hex.EncodeToString(sum[:8])
 		if _, err := tx.Exec(`
@@ -1068,4 +1080,122 @@ ON CONFLICT (job_id, step_id, engine, input_key) DO NOTHING`,
 		}
 	}
 	return nil
+}
+
+// scanParamBool reads a boolean scan-template parameter. JSON numbers and the
+// usual "on/off" strings are accepted so operator-authored templates remain
+// forgiving.
+func scanParamBool(params map[string]any, key string, fallback bool) bool {
+	value, ok := params[key]
+	if !ok {
+		return fallback
+	}
+	switch v := value.(type) {
+	case bool:
+		return v
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "1", "true", "yes", "on":
+			return true
+		case "0", "false", "no", "off":
+			return false
+		}
+	case float64:
+		return v != 0
+	case int:
+		return v != 0
+	}
+	return fallback
+}
+
+// filterCDNTargetsTx drops targets whose HTTP asset was already classified as
+// CDN-fronted. Port scanning a CDN edge produces the CDN's open ports and says
+// nothing about the customer origin, so skipping these targets is the default
+// for naabu stages. Templates can opt back in with {"skip_cdn": false}.
+func filterCDNTargetsTx(tx *sql.Tx, engine string, params map[string]any, targets []string) ([]string, error) {
+	if engine != "naabu" || len(targets) == 0 || !scanParamBool(params, "skip_cdn", true) {
+		return targets, nil
+	}
+	rows, err := tx.Query(`
+SELECT COALESCE(domain,''), COALESCE(ip,'')
+FROM assets
+WHERE type='service' AND COALESCE(cdn_name,'') <> ''
+  AND (domain = ANY($1::text[]) OR ip = ANY($1::text[]))`, marshalStringArray(targets))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	skip := map[string]bool{}
+	for rows.Next() {
+		var domain, ip string
+		if err := rows.Scan(&domain, &ip); err != nil {
+			return nil, err
+		}
+		if domain != "" {
+			skip[domain] = true
+		}
+		if ip != "" {
+			skip[ip] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(targets))
+	for _, target := range targets {
+		if !skip[target] {
+			out = append(out, target)
+		}
+	}
+	return out, nil
+}
+
+// openPortsForTargetsTx returns the comma-separated ports observed for each IP.
+// The service stage uses this so nmap scans the ports naabu actually found
+// instead of falling back to its own default top-1000 list.
+func openPortsForTargetsTx(tx *sql.Tx, targets []string) (map[string]string, error) {
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(`
+SELECT ip, array_to_json(open_ports)::text
+FROM assets
+WHERE type='ip' AND ip = ANY($1::text[])`, marshalStringArray(targets))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var ip, raw string
+		if err := rows.Scan(&ip, &raw); err != nil {
+			return nil, err
+		}
+		var parsed []PortService
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			continue
+		}
+		seen := map[int]struct{}{}
+		nums := make([]int, 0, len(parsed))
+		for _, item := range parsed {
+			if item.Port < 1 || item.Port > 65535 {
+				continue
+			}
+			if _, ok := seen[item.Port]; ok {
+				continue
+			}
+			seen[item.Port] = struct{}{}
+			nums = append(nums, item.Port)
+		}
+		if len(nums) == 0 {
+			continue
+		}
+		sort.Ints(nums)
+		parts := make([]string, 0, len(nums))
+		for _, port := range nums {
+			parts = append(parts, strconv.Itoa(port))
+		}
+		out[ip] = strings.Join(parts, ",")
+	}
+	return out, rows.Err()
 }

@@ -148,6 +148,30 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "port-surface-1000",
+			description: "Top-1000 TCP port discovery with naabu, then nmap service and version detection",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "ports", Stage: "ports", Engine: "naabu", Input: "host", BatchSize: 1,
+						Params: map[string]any{"top_ports": "1000", "skip_cdn": true}},
+					{ID: "services", Stage: "services", Engine: "nmap", DependsOn: []string{"ports"}, Input: "host", BatchSize: 10},
+				},
+			},
+		},
+		{
+			name:        "full-port-surface",
+			description: "Full 1-65535 TCP port sweep with naabu, then nmap service and version detection",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "ports", Stage: "ports", Engine: "naabu", Input: "host", BatchSize: 1,
+						Params: map[string]any{"ports": "1-65535", "skip_cdn": true}},
+					{ID: "services", Stage: "services", Engine: "nmap", DependsOn: []string{"ports"}, Input: "host", BatchSize: 10},
+				},
+			},
+		},
+		{
 			name:        "domain-sweep",
 			description: "Subdomain enumeration only; fast inventory refresh with no active probing",
 			definition: scan.ProfileDefinition{

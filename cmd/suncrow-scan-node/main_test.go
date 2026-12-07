@@ -7,7 +7,7 @@ import (
 )
 
 func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
-	args, out, err := engineCommand("httpx", json.RawMessage(`{}`))
+	args, out, err := engineCommand("httpx", json.RawMessage(`{}`), "")
 	if err != nil || out != "output.jsonl" {
 		t.Fatalf("engineCommand: out=%q err=%v", out, err)
 	}
@@ -17,7 +17,7 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 		}
 	}
 
-	args, _, err = engineCommand("httpx", json.RawMessage(`{"jarm":false,"favicon":false,"screenshot":false}`))
+	args, _, err = engineCommand("httpx", json.RawMessage(`{"jarm":false,"favicon":false,"screenshot":false}`), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +29,44 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	}
 	if slices.Contains(args, "-ss") {
 		t.Fatalf("screenshot should stay disabled: %v", args)
+	}
+}
+
+func TestNaabuEngineCommandPortSelection(t *testing.T) {
+	args, _, err := engineCommand("naabu", json.RawMessage(`{"top_ports":"1000"}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-top-ports") || !slices.Contains(args, "1000") {
+		t.Fatalf("naabu top ports args = %v", args)
+	}
+
+	args, _, err = engineCommand("naabu", json.RawMessage(`{"ports":"1-1024,3306"}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-p") || !slices.Contains(args, "1-1024,3306") {
+		t.Fatalf("naabu explicit ports args = %v", args)
+	}
+}
+
+func TestNmapUsesDiscoveredPorts(t *testing.T) {
+	ports := unionPortList(map[string]string{
+		"192.0.2.10": "443,80",
+		"192.0.2.11": "22,443",
+	})
+	if ports != "22,80,443" {
+		t.Fatalf("union ports = %q, want 22,80,443", ports)
+	}
+	args, _, err := engineCommand("nmap", json.RawMessage(`{}`), ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-p") || !slices.Contains(args, "22,80,443") {
+		t.Fatalf("nmap args = %v", args)
+	}
+	if !slices.Contains(args, "-Pn") {
+		t.Fatalf("nmap should skip host discovery for scan targets: %v", args)
 	}
 }
 
