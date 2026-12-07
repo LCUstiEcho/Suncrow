@@ -21,6 +21,7 @@ import {
   ShieldAlertIcon,
   Trash2Icon,
   UserRoundIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -137,6 +138,14 @@ export function FofaPanel() {
     void refresh();
   }, [refresh]);
 
+  React.useEffect(() => {
+    if (!run?.id) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById("fofa-preview-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [run?.id]);
+
   const configured = !!status?.configured;
   const company = companies.find((c) => String(c.id) === companyId);
   const selectableItems = React.useMemo(() => items.filter((item) => !item.imported), [items]);
@@ -195,7 +204,17 @@ export function FofaPanel() {
     setSelected(new Set());
     setImportResult(null);
     setSyncSummary(null);
+    setConfirmed(false);
+    setEffectiveFields([]);
+    setDroppedFields([]);
   }, []);
+
+  const closePreview = React.useCallback(() => {
+    resetPreview();
+    requestAnimationFrame(() => {
+      document.getElementById("fofa-search-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [resetPreview]);
 
   const saveConfig = async () => {
     setBusy("config");
@@ -661,7 +680,7 @@ export function FofaPanel() {
           </Card>
         </div>
 
-        <Card>
+        <Card id="fofa-search-card" className="scroll-mt-4">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <SearchIcon className="size-4" /> {t("Search and preview")}
@@ -717,11 +736,13 @@ export function FofaPanel() {
             <div className="space-y-1.5">
               <Label>{t("FOFA query")}</Label>
               <Textarea
-                rows={3}
+                rows={4}
                 value={queryText}
                 onChange={(e) => setQueryText(e.target.value)}
-                className="font-mono text-xs"
+                className="h-28 max-h-28 resize-none font-mono text-xs"
                 placeholder={'domain="your-company.com" && country="CN"'}
+                spellCheck={false}
+                autoCapitalize="off"
               />
               <p className="text-muted-foreground text-[11px]">
                 {t('Examples: domain="acme.com" · ip="1.2.3.4" · cert="acme" · title="login"')}
@@ -862,7 +883,7 @@ export function FofaPanel() {
       </div>
 
       {run && (
-        <Card>
+        <Card id="fofa-preview-card" className="scroll-mt-4">
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
             <CardTitle className="flex items-center gap-2 text-base">
               <DatabaseIcon className="size-4" /> {t("Preview run #{id}", { id: run.id })}
@@ -871,15 +892,21 @@ export function FofaPanel() {
                 {t("Imported {imported} / {total}", { imported: run.imported_count, total: itemsTotal })}
               </Badge>
             </CardTitle>
-            <p className="text-muted-foreground text-xs">
-              {t("Returned {returned} / total {total} · quota {points}", {
-                returned: run.returned_count,
-                total: run.total,
-                points: run.consumed_fpoint,
-              })}
-              {" · "}
-              {t("Page {page}", { page: run.page })}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-muted-foreground text-xs">
+                {t("Returned {returned} / total {total} · quota {points}", {
+                  returned: run.returned_count,
+                  total: run.total,
+                  points: run.consumed_fpoint,
+                })}
+                {" · "}
+                {t("Page {page}", { page: run.page })}
+              </p>
+              <Button variant="ghost" size="sm" onClick={closePreview} aria-label={t("Close preview")}>
+                <XIcon className="size-4" />
+                {t("Close preview")}
+              </Button>
+            </div>
           </CardHeader>
           <CardContent className="space-y-3">
             {syncSummary && (
@@ -1036,6 +1063,10 @@ export function FofaPanel() {
                   {t("Raw response: {path}", { path: run.raw_uri })}
                 </span>
               )}
+              <Button variant="ghost" size="sm" className="ml-auto" onClick={closePreview}>
+                <XIcon className="size-4" />
+                {t("Close preview")}
+              </Button>
             </div>
             {importResult && (
               <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 px-3 py-2">

@@ -3543,6 +3543,7 @@
   "Saved queries": "已保存查询",
   "Delete query": "删除查询",
   "Preview run #{id}": "预览批次 #{id}",
+  "Close preview": "关闭预览",
   "Returned {returned} / total {total} · quota {points}": "返回 {returned}/{total} 条 · 额度 {points}",
   "FOFA is a third-party index. Import does not add these assets to the company scope; confirm the operator authorization before importing or scanning.": "FOFA 是第三方索引，导入不会自动把资产加入企业授权范围；导入或扫描前请确认操作员授权。",
   "I confirm these assets are authorized for {company}": "我确认这些资产已获得 {company} 的授权",
