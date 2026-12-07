@@ -427,7 +427,7 @@ export default function AssetsPage() {
   };
 
   const searchBox = (
-    <div className="w-full min-w-0 max-w-2xl sm:w-[42rem] sm:shrink-0">
+    <div className="w-full min-w-0 max-w-2xl">
       <AssetDslSearch
         query={query}
         onChange={setQuery}
