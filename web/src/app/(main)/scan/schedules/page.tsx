@@ -19,7 +19,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -90,6 +90,41 @@ function inferSchedule(expr: string): {
   return { mode: "custom" };
 }
 
+function scheduleSummary(expr: string): string {
+  const inferred = inferSchedule(expr);
+  if (inferred.mode === "interval") {
+    if (inferred.intervalHours === "1") {
+      return t("Every hour at minute {minute}", { minute: inferred.minute ?? "0" });
+    }
+    return t("Every {count} hours at minute {minute}", {
+      count: inferred.intervalHours ?? "1",
+      minute: inferred.minute ?? "0",
+    });
+  }
+  if (inferred.mode === "daily") return t("Daily at {time}", { time: inferred.time ?? "02:00" });
+  if (inferred.mode === "weekly") {
+    return t("Weekly on {weekday} at {time}", {
+      weekday: t(WEEKDAY_KEYS[Number(inferred.weekday)] ?? "Monday"),
+      time: inferred.time ?? "02:00",
+    });
+  }
+  if (inferred.mode === "monthly") {
+    return t("Monthly on day {day} at {time}", {
+      day: inferred.monthDay ?? "1",
+      time: inferred.time ?? "02:00",
+    });
+  }
+  return t("Custom Cron");
+}
+
+function missedPolicyLabel(policy: ScanSchedule["missed_policy"]): string {
+  return policy === "catch_up_once" ? t("Catch up once") : t("Skip missed runs");
+}
+
+function overlapPolicyLabel(policy: ScanSchedule["overlap_policy"]): string {
+  return policy === "queue_one" ? t("Queue one") : t("Skip while running");
+}
+
 export default function ScanSchedulesPage() {
   const [schedules, setSchedules] = React.useState<ScanSchedule[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -157,11 +192,24 @@ export default function ScanSchedulesPage() {
       </div>
 
       {loading ? (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-44 rounded-xl" />
-          ))}
-        </div>
+        <Card className="overflow-hidden py-0">
+          <div className="flex items-center gap-2 border-b px-4 py-3 text-muted-foreground text-xs">
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="ml-auto h-3 w-16" />
+          </div>
+          <div className="divide-y">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="flex items-center gap-6 px-4 py-3.5">
+                <Skeleton className="h-9 w-52" />
+                <Skeleton className="h-5 w-20" />
+                <Skeleton className="h-8 w-44" />
+                <Skeleton className="h-8 w-36" />
+                <Skeleton className="h-5 w-28" />
+                <Skeleton className="ml-auto h-7 w-32" />
+              </div>
+            ))}
+          </div>
+        </Card>
       ) : schedules.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
@@ -178,24 +226,40 @@ export default function ScanSchedulesPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {schedules.map((sc) => (
-            <ScheduleCard
-              key={sc.id}
-              schedule={sc}
-              onEdit={() => setDialog({ open: true, edit: sc })}
-              onHistory={() => setHistory(sc)}
-              onRun={() => act(() => api.scanRunScheduleNow(sc.id), t("Run queued"))}
-              onToggle={() =>
-                act(
-                  () => (sc.enabled ? api.scanPauseSchedule(sc.id) : api.scanResumeSchedule(sc.id)),
-                  sc.enabled ? t("Schedule paused") : t("Schedule resumed"),
-                )
-              }
-              onDelete={() => void remove(sc)}
-            />
-          ))}
-        </div>
+        <Card className="overflow-hidden py-0">
+          <Table className="min-w-[1180px]">
+            <TableHeader className="bg-muted/35">
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="w-[230px] pl-4">{t("Schedules")}</TableHead>
+                <TableHead className="w-[100px]">{t("Status")}</TableHead>
+                <TableHead className="w-[240px]">{t("Run frequency")}</TableHead>
+                <TableHead className="w-[190px]">{t("Targets")}</TableHead>
+                <TableHead className="w-[115px]">{t("Next run")}</TableHead>
+                <TableHead className="w-[115px]">{t("Last run")}</TableHead>
+                <TableHead className="w-[155px]">{t("Policy")}</TableHead>
+                <TableHead className="w-[180px] pr-4 text-right">{t("Actions")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {schedules.map((sc) => (
+                <ScheduleRow
+                  key={sc.id}
+                  schedule={sc}
+                  onEdit={() => setDialog({ open: true, edit: sc })}
+                  onHistory={() => setHistory(sc)}
+                  onRun={() => act(() => api.scanRunScheduleNow(sc.id), t("Run queued"))}
+                  onToggle={() =>
+                    act(
+                      () => (sc.enabled ? api.scanPauseSchedule(sc.id) : api.scanResumeSchedule(sc.id)),
+                      sc.enabled ? t("Schedule paused") : t("Schedule resumed"),
+                    )
+                  }
+                  onDelete={() => void remove(sc)}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
       )}
 
       <ScheduleDialog
@@ -209,7 +273,7 @@ export default function ScanSchedulesPage() {
   );
 }
 
-function ScheduleCard({
+function ScheduleRow({
   schedule,
   onEdit,
   onHistory,
@@ -226,83 +290,119 @@ function ScheduleCard({
 }) {
   const targets = scanTargets(schedule.scope as Record<string, unknown> | undefined);
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <CardTitle className="truncate text-base">{schedule.name}</CardTitle>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <Badge variant={schedule.enabled ? "default" : "secondary"} className="text-[10px]">
-                {schedule.enabled ? t("Enabled") : t("Paused")}
-              </Badge>
-              <Badge variant="outline" className="font-mono text-[10px]">
-                {schedule.cron_expr}
-              </Badge>
-              <Badge variant="outline" className="text-[10px]">
-                {schedule.timezone}
-              </Badge>
-              <Badge variant="outline" className="text-[10px]">
-                {schedule.node_placement}
-              </Badge>
+    <TableRow>
+      <TableCell className="min-w-0 pl-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="max-w-[190px] truncate font-medium">{schedule.name}</span>
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">#{schedule.id}</span>
+        </div>
+        <div className="mt-1 flex items-center gap-1.5">
+          <Badge variant="outline" className="text-[10px] text-muted-foreground">
+            {schedule.node_placement}
+          </Badge>
+        </div>
+      </TableCell>
+      <TableCell>
+        <Badge variant={schedule.enabled ? "default" : "secondary"} className="text-[10px]">
+          {schedule.enabled ? t("Enabled") : t("Paused")}
+        </Badge>
+      </TableCell>
+      <TableCell className="max-w-[240px]">
+        <div className="truncate text-xs font-medium" title={scheduleSummary(schedule.cron_expr)}>
+          {scheduleSummary(schedule.cron_expr)}
+        </div>
+        <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+          {schedule.cron_expr} · {schedule.timezone}
+        </div>
+      </TableCell>
+      <TableCell className="max-w-[190px]">
+        {targets.length > 0 ? (
+          <>
+            <div className="text-xs tabular-nums">
+              <span className="font-medium text-foreground">{targets.length}</span>{" "}
+              <span className="text-muted-foreground">{t("targets")}</span>
             </div>
-          </div>
-          <span className="font-mono text-muted-foreground text-xs">#{schedule.id}</span>
+            <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground" title={targets.join("\n")}>
+              {targets[0]}
+              {targets.length > 1 ? ` +${targets.length - 1}` : ""}
+            </div>
+          </>
+        ) : (
+          <span className="text-[11px] text-muted-foreground">{t("No targets snapshotted")}</span>
+        )}
+      </TableCell>
+      <TableCell>
+        <ScanTime value={schedule.next_run_at} className="text-xs text-foreground" />
+      </TableCell>
+      <TableCell>
+        <ScanTime value={schedule.last_run_at} className="text-xs" />
+      </TableCell>
+      <TableCell className="text-[10px] text-muted-foreground">
+        <div className="truncate" title={`${t("Missed")}: ${missedPolicyLabel(schedule.missed_policy)}`}>
+          {t("Missed")} · {missedPolicyLabel(schedule.missed_policy)}
         </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="grid gap-2 text-xs sm:grid-cols-2">
-          <div>
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Next run")}</p>
-            <ScanTime value={schedule.next_run_at} className="text-xs text-foreground" />
-          </div>
-          <div>
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Last run")}</p>
-            <ScanTime value={schedule.last_run_at} className="text-xs text-foreground" />
-          </div>
+        <div className="mt-0.5 truncate" title={`${t("Overlap")}: ${overlapPolicyLabel(schedule.overlap_policy)}`}>
+          {t("Overlap")} · {overlapPolicyLabel(schedule.overlap_policy)}
         </div>
-        <div className="flex flex-wrap gap-1">
-          {targets.slice(0, 5).map((target) => (
-            <Badge key={target} variant="secondary" className="max-w-full font-mono text-[10px]">
-              <span className="truncate">{target}</span>
-            </Badge>
-          ))}
-          {targets.length > 5 && (
-            <Badge variant="outline" className="text-[10px]">
-              +{targets.length - 5}
-            </Badge>
-          )}
+        <div className="mt-0.5">
+          {t("Grace")} {schedule.grace_seconds}s
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1 border-t pt-2 text-[10px] text-muted-foreground">
-          <span>
-            {t("Missed")}: {schedule.missed_policy}
-          </span>
-          <span>
-            {t("Overlap")}: {schedule.overlap_policy}
-          </span>
-          <span>
-            {t("Grace")}: {schedule.grace_seconds}s
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-1">
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onRun}>
-            <ZapIcon className="size-3.5" /> {t("Run now")}
+      </TableCell>
+      <TableCell className="pr-4 text-right">
+        <div className="flex items-center justify-end gap-0.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            title={t("Run now")}
+            aria-label={t("Run now")}
+            onClick={onRun}
+          >
+            <ZapIcon className="size-3.5" />
           </Button>
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onHistory}>
-            <HistoryIcon className="size-3.5" /> {t("History")}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            title={t("History")}
+            aria-label={t("History")}
+            onClick={onHistory}
+          >
+            <HistoryIcon className="size-3.5" />
           </Button>
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEdit}>
-            <PencilIcon className="size-3.5" /> {t("Edit")}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            title={t("Edit")}
+            aria-label={t("Edit")}
+            onClick={onEdit}
+          >
+            <PencilIcon className="size-3.5" />
           </Button>
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onToggle}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            title={schedule.enabled ? t("Pause") : t("Resume")}
+            aria-label={schedule.enabled ? t("Pause") : t("Resume")}
+            onClick={onToggle}
+          >
             {schedule.enabled ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
-            {schedule.enabled ? t("Pause") : t("Resume")}
           </Button>
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-destructive text-xs" onClick={onDelete}>
-            <Trash2Icon className="size-3.5" /> {t("Delete")}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 text-destructive hover:text-destructive"
+            title={t("Delete")}
+            aria-label={t("Delete")}
+            onClick={onDelete}
+          >
+            <Trash2Icon className="size-3.5" />
           </Button>
         </div>
-      </CardContent>
-    </Card>
+      </TableCell>
+    </TableRow>
   );
 }
 
