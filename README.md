@@ -98,7 +98,7 @@ The sidebar is ordered from work → objects → automation → tools → infras
 - **Runtime**: Workspace, Browser, Traffic, Tool Execution, LLM Recording
 - **Internal proxy**: Proxy nodes, Network coverage
 - **System**: Model, Agent, MCP, Skill, Tools, Interception, Message center, Approval Records,
-  System logs, System settings
+  User management, Login audit, System logs, System settings
 
 The overview page lives at `/overview`; the old `/dashboard` path redirects there. Outbound
 notifications and the inbound chat bot now share **Message center** (`/system/notify`), split into
