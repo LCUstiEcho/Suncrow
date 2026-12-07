@@ -17,6 +17,7 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -271,32 +272,30 @@ export default function SharedBrowserPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">{t("Shared browser")}</h1>
-          <p className="text-muted-foreground text-sm">
-            {t(
-              "The browser your agents drive. Take over to solve a CAPTCHA, enter a code or sign in, then hand it back; the agent continues in the same tab.",
+      <PageHeader
+        title={t("Shared browser")}
+        description={t(
+          "The browser your agents drive. Take over to solve a CAPTCHA, enter a code or sign in, then hand it back; the agent continues in the same tab.",
+        )}
+        actions={
+          <>
+            {holder === "operator" && (
+              <Badge className="gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                <HandIcon className="size-3" />
+                {t("You have control")}
+              </Badge>
             )}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {holder === "operator" && (
-            <Badge className="gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-300">
-              <HandIcon className="size-3" />
-              {t("You have control")}
-            </Badge>
-          )}
-          {holder === "agent" && (
-            <Badge variant="secondary" className="gap-1">
-              <BotIcon className="size-3" />
-              {t("Agent driving: {agent}", { agent: status.agent })}
-            </Badge>
-          )}
-          {holder === "idle" && status.running && <Badge variant="outline">{t("Idle")}</Badge>}
-          {status.running && !connected && <Badge variant="outline">{t("Reconnecting…")}</Badge>}
-        </div>
-      </div>
+            {holder === "agent" && (
+              <Badge variant="secondary" className="gap-1">
+                <BotIcon className="size-3" />
+                {t("Agent driving: {agent}", { agent: status.agent })}
+              </Badge>
+            )}
+            {holder === "idle" && status.running && <Badge variant="outline">{t("Idle")}</Badge>}
+            {status.running && !connected && <Badge variant="outline">{t("Reconnecting…")}</Badge>}
+          </>
+        }
+      />
 
       {!status.enabled && (
         <div className="rounded-lg border p-4 text-sm text-muted-foreground">

@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -271,27 +273,21 @@ export default function ProxyNodesPage() {
 
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 font-semibold text-xl">
-            <ServerCogIcon className="size-5 text-primary" /> {t("Proxy nodes")}
-          </h1>
-          <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
-            {t(
-              "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes provide the controlled network exit.",
-            )}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={refreshing}>
-            <RefreshCwIcon className={cn("size-4", refreshing && "animate-spin")} />
-            {t("Refresh")}
-          </Button>
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
-            <PlusIcon className="size-4" /> {t("New proxy node")}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        className="mb-5"
+        title={t("Proxy nodes")}
+        description={t(
+          "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes provide the controlled network exit.",
+        )}
+        actions={
+          <>
+            <RefreshButton busy={refreshing} onClick={() => void load()} />
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <PlusIcon className="size-4" /> {t("New proxy node")}
+            </Button>
+          </>
+        }
+      />
 
       {pending > 0 && (
         <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm">

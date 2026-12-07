@@ -5,6 +5,7 @@ import * as React from "react";
 import { BellIcon, PlusIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -280,12 +281,10 @@ export default function NotifyPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">{t("Message center")}</h1>
-        <p className="text-muted-foreground text-sm">
-          {t("Push findings to chat apps and talk to Suncrow in Telegram, from one place.")}
-        </p>
-      </div>
+      <PageHeader
+        title={t("Message center")}
+        description={t("Push findings to chat apps and talk to Suncrow in Telegram, from one place.")}
+      />
 
       <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
         <TabsList>

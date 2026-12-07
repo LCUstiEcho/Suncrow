@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 
 import { FindingRetestDialog } from "@/components/finding-retest-dialog";
+import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
@@ -902,26 +903,26 @@ export default function FindingsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">{t("Findings")}</h1>
-          <p className="text-muted-foreground text-sm">{t("Cross-task vulnerability overview")}</p>
-        </div>
-        <Tabs
-          value={view}
-          onValueChange={(v) => {
-            const next = v as FindingView;
-            setUrlView(next);
-            dispatch({ type: "viewChanged", view: next });
-          }}
-        >
-          <TabsList>
-            <TabsTrigger value="flat">{t("All findings")}</TabsTrigger>
-            <TabsTrigger value="grouped">{t("By task")}</TabsTrigger>
-            <TabsTrigger value="asset">{t("By asset")}</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
+      <PageHeader
+        title={t("Findings")}
+        description={t("Cross-task vulnerability overview")}
+        tabs={
+          <Tabs
+            value={view}
+            onValueChange={(v) => {
+              const next = v as FindingView;
+              setUrlView(next);
+              dispatch({ type: "viewChanged", view: next });
+            }}
+          >
+            <TabsList>
+              <TabsTrigger value="flat">{t("All findings")}</TabsTrigger>
+              <TabsTrigger value="grouped">{t("By task")}</TabsTrigger>
+              <TabsTrigger value="asset">{t("By asset")}</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        }
+      />
       <div className="flex flex-1 flex-col gap-4 md:gap-6">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-8">
           {statCards.map((stat) => {

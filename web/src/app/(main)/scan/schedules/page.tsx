@@ -11,7 +11,6 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
-  RefreshCwIcon,
   Trash2Icon,
   ZapIcon,
 } from "lucide-react";
@@ -19,6 +18,8 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -170,26 +171,21 @@ export default function ScanSchedulesPage() {
 
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 font-semibold text-xl">
-            <CalendarClockIcon className="size-5 text-primary" /> {t("Scan schedules")}
-          </h1>
-          <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
-            {t(
-              "Schedules create one-shot jobs from the same workflow at the cadence you choose. Missed and overlap policies are enforced per time slot; run-now does not move the next scheduled time.",
-            )}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
-          </Button>
-          <Button size="sm" onClick={() => setDialog({ open: true })}>
-            <PlusIcon className="size-4" /> {t("New schedule")}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        className="mb-5"
+        title={t("Scan schedules")}
+        description={t(
+          "Schedules create one-shot jobs from the same workflow at the cadence you choose. Missed and overlap policies are enforced per time slot; run-now does not move the next scheduled time.",
+        )}
+        actions={
+          <>
+            <RefreshButton busy={loading} onClick={() => void load()} />
+            <Button size="sm" onClick={() => setDialog({ open: true })}>
+              <PlusIcon className="size-4" /> {t("New schedule")}
+            </Button>
+          </>
+        }
+      />
 
       {loading ? (
         <Card className="overflow-hidden py-0">
@@ -804,8 +800,12 @@ function ScheduleDialog({
             </div>
           </div>
           {placement === "local_first" && (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={overflow} onCheckedChange={(v) => setOverflow(v === true)} />
+            <label htmlFor="scan-schedule-overflow" className="flex items-center gap-2 text-sm">
+              <Checkbox
+                id="scan-schedule-overflow"
+                checked={overflow}
+                onCheckedChange={(v) => setOverflow(v === true)}
+              />
               {t("Allow remote overflow when the local node is busy or offline")}
             </label>
           )}
@@ -839,8 +839,12 @@ function ScheduleDialog({
               <Input type="number" value={maxRuntime} onChange={(e) => setMaxRuntime(e.target.value)} />
             </div>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
+          <label htmlFor="scan-schedule-enabled" className="flex items-center gap-2 text-sm">
+            <Checkbox
+              id="scan-schedule-enabled"
+              checked={enabled}
+              onCheckedChange={(v) => setEnabled(v === true)}
+            />
             {t("Enabled")}
           </label>
         </div>

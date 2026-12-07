@@ -7,6 +7,8 @@ import Link from "next/link";
 import { CircleAlertIcon, CrosshairIcon, RadarIcon, RefreshCwIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -138,30 +140,24 @@ export default function ProxyCoveragePage() {
 
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 font-semibold text-xl">
-            <RadarIcon className="size-5 text-primary" /> {t("Network coverage")}
-          </h1>
-          <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
-            {t(
-              "Read-only view of authorized scope versus reachable proxy nodes. Gaps mean a company has permission but no online node can reach the target.",
-            )}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => setAuthorizationOpen(true)}>
-            <ShieldCheckIcon className="size-4" /> {t("Authorizations")}
-          </Button>
-          <Button size="sm" onClick={() => setProbeOpen(true)}>
-            <CrosshairIcon className="size-4" /> {t("Probe reachability")}
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={refreshing}>
-            <RefreshCwIcon className={cn("size-4", refreshing && "animate-spin")} />
-            {t("Refresh")}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        className="mb-5"
+        title={t("Network coverage")}
+        description={t(
+          "Read-only view of authorized scope versus reachable proxy nodes. Gaps mean a company has permission but no online node can reach the target.",
+        )}
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setAuthorizationOpen(true)}>
+              <ShieldCheckIcon className="size-4" /> {t("Authorizations")}
+            </Button>
+            <Button size="sm" onClick={() => setProbeOpen(true)}>
+              <CrosshairIcon className="size-4" /> {t("Probe reachability")}
+            </Button>
+            <RefreshButton busy={refreshing} onClick={() => void load()} />
+          </>
+        }
+      />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Select value={companyId} onValueChange={setCompanyId}>
@@ -542,7 +538,11 @@ function AuthorizationDialog({
   }
 
   async function revoke(item: CompanyAuthorization) {
-    if (!window.confirm(t("Revoke authorization {ref}? Running tasks lose egress immediately.", { ref: item.authorization_ref }))) {
+    if (
+      !window.confirm(
+        t("Revoke authorization {ref}? Running tasks lose egress immediately.", { ref: item.authorization_ref }),
+      )
+    ) {
       return;
     }
     setBusy(true);
@@ -583,10 +583,21 @@ function AuthorizationDialog({
               ))}
             </SelectContent>
           </Select>
-          <Button type="button" size="sm" variant={creating ? "outline" : "default"} onClick={() => setCreating((v) => !v)}>
+          <Button
+            type="button"
+            size="sm"
+            variant={creating ? "outline" : "default"}
+            onClick={() => setCreating((v) => !v)}
+          >
             {creating ? t("Cancel") : t("New authorization")}
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => company && void load(Number(company))} disabled={loading}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => company && void load(Number(company))}
+            disabled={loading}
+          >
             <RefreshCwIcon className="size-4" /> {t("Refresh")}
           </Button>
         </div>
@@ -596,15 +607,30 @@ function AuthorizationDialog({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label htmlFor="auth-by">{t("Authorized by")}</Label>
-                <Input id="auth-by" value={authorizedBy} onChange={(e) => setAuthorizedBy(e.target.value)} placeholder="Security lead" />
+                <Input
+                  id="auth-by"
+                  value={authorizedBy}
+                  onChange={(e) => setAuthorizedBy(e.target.value)}
+                  placeholder="Security lead"
+                />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="auth-ref">{t("Authorization reference")}</Label>
-                <Input id="auth-ref" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="SOW-2026-014" />
+                <Input
+                  id="auth-ref"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder="SOW-2026-014"
+                />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="auth-start">{t("Starts at")}</Label>
-                <Input id="auth-start" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
+                <Input
+                  id="auth-start"
+                  type="datetime-local"
+                  value={startsAt}
+                  onChange={(e) => setStartsAt(e.target.value)}
+                />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="auth-end">{t("Ends at")}</Label>
@@ -613,7 +639,12 @@ function AuthorizationDialog({
             </div>
             <div className="space-y-1">
               <Label htmlFor="auth-url">{t("Document URL (optional)")}</Label>
-              <Input id="auth-url" value={documentURL} onChange={(e) => setDocumentURL(e.target.value)} placeholder="https://…" />
+              <Input
+                id="auth-url"
+                value={documentURL}
+                onChange={(e) => setDocumentURL(e.target.value)}
+                placeholder="https://…"
+              />
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">

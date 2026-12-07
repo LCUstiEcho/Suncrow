@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -1843,68 +1844,69 @@ export default function LLMPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl tracking-tight">LLM</h1>
-          <p className="text-muted-foreground text-sm">
-            {t(
-              "Format / model / rate-limit settings shared by all agents. Click a card to edit it; the starred card is the active profile.",
-            )}
-          </p>
-        </div>
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={profiles.length === 0 || batch !== null}
-              onClick={() => void runBatch(undefined, "connection", true)}
-            >
-              {batch?.mode === "connection" ? <Loader2Icon className="animate-spin" /> : <CircleCheckIcon />}
-              {t("Check all connections")}
-              {batch?.mode === "connection" && (
-                <span className="font-mono text-[11px]">
-                  {batch.done}/{batch.total}
-                </span>
-              )}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={profiles.length === 0 || batch !== null}
-              onClick={() => void runBatch(undefined, "quota", true)}
-            >
-              {batch?.mode === "quota" ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
-              {t("Refresh all quotas")}
-              {batch?.mode === "quota" && (
-                <span className="font-mono text-[11px]">
-                  {batch.done}/{batch.total}
-                </span>
-              )}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
-              <ZapIcon /> {t("Pool settings")}
-              {poolOn && (
-                <Badge variant="outline" className="ml-1 border-emerald-500/50 text-emerald-600 dark:text-emerald-400">
-                  {t("On")}
-                </Badge>
-              )}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setCostOpen(true)}>
-              <CoinsIcon /> {t("Cost & budgets")}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => openEditor(null, "custom")}>
-              <Settings2Icon /> {t("Custom setup")}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
-              <PlusIcon /> {t("Create")}
-            </Button>
+      <PageHeader
+        title={t("LLM")}
+        description={t(
+          "Format / model / rate-limit settings shared by all agents. Click a card to edit it; the starred card is the active profile.",
+        )}
+        actions={
+          <div className="flex flex-col items-end gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={profiles.length === 0 || batch !== null}
+                onClick={() => void runBatch(undefined, "connection", true)}
+              >
+                {batch?.mode === "connection" ? <Loader2Icon className="animate-spin" /> : <CircleCheckIcon />}
+                {t("Check all connections")}
+                {batch?.mode === "connection" && (
+                  <span className="font-mono text-[11px]">
+                    {batch.done}/{batch.total}
+                  </span>
+                )}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={profiles.length === 0 || batch !== null}
+                onClick={() => void runBatch(undefined, "quota", true)}
+              >
+                {batch?.mode === "quota" ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+                {t("Refresh all quotas")}
+                {batch?.mode === "quota" && (
+                  <span className="font-mono text-[11px]">
+                    {batch.done}/{batch.total}
+                  </span>
+                )}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
+                <ZapIcon /> {t("Pool settings")}
+                {poolOn && (
+                  <Badge
+                    variant="outline"
+                    className="ml-1 border-emerald-500/50 text-emerald-600 dark:text-emerald-400"
+                  >
+                    {t("On")}
+                  </Badge>
+                )}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setCostOpen(true)}>
+                <CoinsIcon /> {t("Cost & budgets")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => openEditor(null, "custom")}>
+                <Settings2Icon /> {t("Custom setup")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
+                <PlusIcon /> {t("Create")}
+              </Button>
+            </div>
+            <span className="text-[11px] text-muted-foreground">
+              {t("Quotas auto-refresh every 5 minutes while this page is visible; chat and tool tests are manual")}
+            </span>
           </div>
-          <span className="text-[11px] text-muted-foreground">
-            {t("Quotas auto-refresh every 5 minutes while this page is visible; chat and tool tests are manual")}
-          </span>
-        </div>
-      </div>
+        }
+      />
 
       <Tabs value={tab} onValueChange={setTab} className="flex-1">
         <TabsList>

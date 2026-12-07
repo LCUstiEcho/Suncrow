@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -776,15 +777,10 @@ export default function InterceptPage() {
   return (
     <div className="flex flex-1 flex-col gap-5">
       {/* ---- header ---- */}
-      <div className="flex items-center gap-2.5">
-        <ShieldAlertIcon className="h-5 w-5 shrink-0" />
-        <div>
-          <h1 className="text-lg font-semibold leading-tight">{t("Interception")}</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            {t("Manage tool call rules, asset blocklists and model fallback in one place")}
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title={t("Interception")}
+        description={t("Manage tool call rules, asset blocklists and model fallback in one place")}
+      />
 
       {/* ---- context bar: one stable row above the tabs, so switching tabs never shifts the page ---- */}
       <div

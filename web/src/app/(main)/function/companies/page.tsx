@@ -4,9 +4,11 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { BuildingIcon, NetworkIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import { BuildingIcon, NetworkIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
 import {
   AlertDialog,
@@ -111,21 +113,16 @@ export default function CompaniesPage() {
 
   return (
     <div className="flex min-h-[calc(100vh-6rem)] flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl tracking-tight">{t("Companies")}</h1>
-          <p className="mt-1 text-muted-foreground text-sm">
-            {t("Manage companies and their asset attribution scope.")}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
-            {t("Refresh")}
-          </Button>
-          <CompanyDialog onSaved={() => void load()} />
-        </div>
-      </div>
+      <PageHeader
+        title={t("Companies")}
+        description={t("Manage companies and their asset attribution scope.")}
+        actions={
+          <>
+            <RefreshButton onClick={() => void load()} busy={loading} />
+            <CompanyDialog onSaved={() => void load()} />
+          </>
+        }
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative w-full max-w-sm">

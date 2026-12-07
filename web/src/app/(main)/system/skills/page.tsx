@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { StatCard, type StatTone } from "@/components/stat-card";
 import {
   AlertDialog,
@@ -328,9 +329,7 @@ export default function SkillsPage() {
     const needle = query.trim().toLowerCase();
     if (!needle) return skills;
     return skills.filter(
-      (skill) =>
-        skill.name.toLowerCase().includes(needle) ||
-        (skill.description ?? "").toLowerCase().includes(needle),
+      (skill) => skill.name.toLowerCase().includes(needle) || (skill.description ?? "").toLowerCase().includes(needle),
     );
   }, [skills, query]);
 
@@ -810,53 +809,51 @@ export default function SkillsPage() {
   return (
     <div data-content-padding="false" className="flex flex-1 flex-col overflow-hidden">
       <div className="flex items-center gap-3 border-b px-4 py-2.5 lg:px-6">
-        <div className="flex flex-col gap-0.5">
-          <h1 className="text-sm font-semibold leading-tight">{t("Skill")}</h1>
-          <p className="text-muted-foreground text-xs">
-            {t("Skill library · agentskills.io spec · visibility granted per agent")}
-          </p>
-        </div>
-        {/* Gap list: skills agents invoke by name but missing from the library — direct evidence of what to add. */}
-        {missing.length > 0 && (
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button size="sm" variant="outline" className="ml-auto">
-                <AlertTriangleIcon className="size-3.5 text-amber-500" />
-                {t("{count} missed calls", { count: missing.length })}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80">
-              <p className="mb-2 text-xs text-muted-foreground">
-                {t("Skills agents invoke by name that do not exist in the library. Sorted by invocation count.")}
-              </p>
-              <div className="space-y-1">
-                {missing.map((m) => (
-                  <div key={m.skill} className="flex items-center gap-2 text-sm">
-                    <code className="min-w-0 flex-1 truncate font-mono text-xs" title={m.skill}>
-                      {m.skill}
-                    </code>
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                      {t("{count} calls", { count: m.calls })}
-                    </span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {formatShortDateTime(m.last_used, { seconds: false, empty: t("Never called") })}
-                    </span>
+        <PageHeader
+          density="compact"
+          className="w-full"
+          title={t("Skill")}
+          description={t("Skill library · agentskills.io spec · visibility granted per agent")}
+          actions={
+            /* Gap list: skills agents invoke by name but missing from the library — direct evidence of what to add. */
+            missing.length > 0 ? (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button size="sm" variant="outline">
+                    <AlertTriangleIcon className="size-3.5 text-amber-500" />
+                    {t("{count} missed calls", { count: missing.length })}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-80">
+                  <p className="mb-2 text-xs text-muted-foreground">
+                    {t("Skills agents invoke by name that do not exist in the library. Sorted by invocation count.")}
+                  </p>
+                  <div className="space-y-1">
+                    {missing.map((m) => (
+                      <div key={m.skill} className="flex items-center gap-2 text-sm">
+                        <code className="min-w-0 flex-1 truncate font-mono text-xs" title={m.skill}>
+                          {m.skill}
+                        </code>
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                          {t("{count} calls", { count: m.calls })}
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {formatShortDateTime(m.last_used, { seconds: false, empty: t("Never called") })}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
-        )}
+                </PopoverContent>
+              </Popover>
+            ) : null
+          }
+        />
       </div>
       <div className="flex flex-1 overflow-hidden">
         {/* ── left file tree ── */}
         <div className="flex w-64 shrink-0 flex-col border-r">
           <div className="flex flex-col gap-1.5 border-b p-2">
-            <Button
-              size="sm"
-              className="w-full"
-              onClick={() => dispatch({ type: "newSkillOpenChanged", open: true })}
-            >
+            <Button size="sm" className="w-full" onClick={() => dispatch({ type: "newSkillOpenChanged", open: true })}>
               <PlusIcon className="size-3.5" />
               {t("Create skill")}
             </Button>
@@ -1007,9 +1004,7 @@ export default function SkillsPage() {
 
               {filteredSkills.length === 0 && (
                 <p className="p-3 text-xs text-muted-foreground">
-                  {query.trim()
-                    ? t("No matching skills")
-                    : t('No skills yet — click "Create" to get started')}
+                  {query.trim() ? t("No matching skills") : t('No skills yet — click "Create" to get started')}
                 </p>
               )}
             </div>

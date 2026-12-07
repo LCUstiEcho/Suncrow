@@ -5,6 +5,7 @@ import * as React from "react";
 import { PlayIcon, PlusIcon, RotateCcwIcon, SaveIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -404,23 +405,21 @@ export default function ToolsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">{t("Tools")}</h1>
-          <p className="text-muted-foreground text-sm">
-            {t("Descriptions/bindings for system tools, plus custom tools (command/script/http)")}
-          </p>
-        </div>
-        <div className="relative w-64">
-          <SearchIcon className="text-muted-foreground absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2" />
-          <Input
-            className="h-8 pl-8 text-sm"
-            placeholder={t("Search tool name, description, agent…")}
-            value={query}
-            onChange={(e) => dispatch({ type: "queryChanged", query: e.target.value })}
-          />
-        </div>
-      </div>
+      <PageHeader
+        title={t("Tools")}
+        description={t("Descriptions/bindings for system tools, plus custom tools (command/script/http)")}
+        actions={
+          <div className="relative w-64">
+            <SearchIcon className="text-muted-foreground absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2" />
+            <Input
+              className="h-8 pl-8 text-sm"
+              placeholder={t("Search tool name, description, agent…")}
+              value={query}
+              onChange={(e) => dispatch({ type: "queryChanged", query: e.target.value })}
+            />
+          </div>
+        }
+      />
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>

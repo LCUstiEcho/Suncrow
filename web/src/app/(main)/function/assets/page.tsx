@@ -30,6 +30,8 @@ import {
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -440,35 +442,30 @@ export default function AssetsPage() {
 
   return (
     <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl tracking-tight">{t("Assets")}</h1>
-          <p className="mt-1 text-muted-foreground text-sm">
-            {t("Unified inventory from recon, scans, and agent-reported assets.")}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="secondary" className="h-8 px-3 font-normal tabular-nums">
-            {t("{count} assets in total", { count: totalAssets })}
-          </Badge>
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/function/companies">
-              <BuildingIcon className="size-4" />
-              {t("Companies")}
-            </Link>
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/function/sync">
-              <FolderSync className="size-4" />
-              {t("Asset Sync")}
-            </Link>
-          </Button>
-          <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
-            {t("Refresh")}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title={t("Assets")}
+        description={t("Unified inventory from recon, scans, and agent-reported assets.")}
+        actions={
+          <>
+            <Badge variant="secondary" className="h-8 px-3 font-normal tabular-nums">
+              {t("{count} assets in total", { count: totalAssets })}
+            </Badge>
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/function/companies">
+                <BuildingIcon className="size-4" />
+                {t("Companies")}
+              </Link>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/function/sync">
+                <FolderSync className="size-4" />
+                {t("Asset Sync")}
+              </Link>
+            </Button>
+            <RefreshButton busy={loading} onClick={refresh} />
+          </>
+        }
+      />
 
       {qualityReport && qualityReport.suspicious > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2">

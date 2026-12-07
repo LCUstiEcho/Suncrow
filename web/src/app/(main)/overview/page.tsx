@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
+import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -345,10 +346,10 @@ export default function DashboardPage() {
           type: "opsLoaded",
           ops: {
             assetOverview: assetOverview.status === "fulfilled" ? assetOverview.value : null,
-            scanNodes: nodes.status === "fulfilled" ? nodes.value.nodes ?? [] : [],
-            scanNodeStats: nodes.status === "fulfilled" ? nodes.value.stats ?? null : null,
-            scanJobs: jobs.status === "fulfilled" ? jobs.value.jobs ?? [] : [],
-            scanJobTotal: jobs.status === "fulfilled" ? jobs.value.total ?? 0 : 0,
+            scanNodes: nodes.status === "fulfilled" ? (nodes.value.nodes ?? []) : [],
+            scanNodeStats: nodes.status === "fulfilled" ? (nodes.value.stats ?? null) : null,
+            scanJobs: jobs.status === "fulfilled" ? (jobs.value.jobs ?? []) : [],
+            scanJobTotal: jobs.status === "fulfilled" ? (jobs.value.total ?? 0) : 0,
             proxyCoverage: coverage.status === "fulfilled" ? coverage.value : null,
           },
         });
@@ -655,13 +656,7 @@ export default function DashboardPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 pb-6">
-      {/* ── Header ── */}
-      <div>
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">{t("Overview")}</h1>
-          <p className="text-xs text-muted-foreground">{t("System-wide status · live refresh")}</p>
-        </div>
-      </div>
+      <PageHeader title={t("Overview")} description={t("System-wide status · live refresh")} />
 
       {/* ── Command center: risk / scan plane / resources / assets ── */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">

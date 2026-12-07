@@ -5,6 +5,8 @@ import * as React from "react";
 import { KeyRound, Plus, RefreshCw, Search, ShieldCheck, UserRoundX, Users } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { RequirePermission } from "@/components/require-permission";
 import { StatCard } from "@/components/stat-card";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -201,34 +203,18 @@ export default function UsersPage() {
   return (
     <RequirePermission permission="user_admin">
       <div className="flex w-full flex-col gap-4 md:gap-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="flex items-center gap-2 font-semibold text-xl tracking-tight">
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20 ring-inset">
-                <Users className="size-4" />
-              </span>
-              {t("User management")}
-            </h1>
-            <p className="mt-2 max-w-3xl text-muted-foreground text-sm">
-              {t("Accounts, roles, sessions and authentication audit.")}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void load()}
-              disabled={loading}
-              aria-label={t("Refresh")}
-              title={t("Refresh")}
-            >
-              <RefreshCw className={cn("size-4", loading && "animate-spin")} />
-            </Button>
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <Plus className="size-4" /> {t("New user")}
-            </Button>
-          </div>
-        </div>
+        <PageHeader
+          title={t("User management")}
+          description={t("Accounts, roles, sessions and authentication audit.")}
+          actions={
+            <>
+              <RefreshButton busy={loading} onClick={() => void load()} />
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Plus className="size-4" /> {t("New user")}
+              </Button>
+            </>
+          }
+        />
 
         <div className="grid items-start gap-4 2xl:grid-cols-[minmax(0,1fr)_340px] 2xl:gap-5">
           <div className="flex min-w-0 flex-col gap-4 md:gap-5">

@@ -22,6 +22,7 @@ import { toast } from "sonner";
 
 import { HttpCodeBlock } from "@/components/http-code-block";
 import { LinkTrafficDialog } from "@/components/link-traffic-dialog";
+import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -393,56 +394,56 @@ export default function TrafficPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">{t("Traffic")}</h1>
-          <p className="text-muted-foreground text-sm">{t("Global recording proxy · all HTTP traffic")}</p>
-        </div>
-        <div className="flex items-center gap-4 text-sm">
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
-              traffic?.enabled
-                ? "border-emerald-500/20 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                : "border-transparent bg-muted text-muted-foreground",
-            )}
-          >
-            <RadioTowerIcon className="size-3.5" />
-            {traffic?.enabled ? t("Recording") : t("Disabled")}
-          </span>
-          {traffic?.proxy && <span className="font-mono text-xs text-muted-foreground">{traffic.proxy}</span>}
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {t("{count} records", { count: traffic?.count ?? 0 })}
-          </span>
-          <input
-            ref={harInputRef}
-            type="file"
-            accept=".har,application/json"
-            className="hidden"
-            onChange={(e) => void handleHarFileChange(e)}
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8"
-            disabled={harImporting}
-            onClick={() => harInputRef.current?.click()}
-          >
-            {harImporting ? <Loader2Icon className="size-3.5 animate-spin" /> : <UploadIcon className="size-3.5" />}
-            {harImporting ? t("Importing HAR…") : t("Import HAR")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8"
-            disabled={harExporting || !traffic?.count}
-            onClick={() => void handleHarExport()}
-          >
-            {harExporting ? <Loader2Icon className="size-3.5 animate-spin" /> : <DownloadIcon className="size-3.5" />}
-            {harExporting ? t("Exporting HAR…") : t("Export HAR")}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title={t("Traffic")}
+        description={t("Global recording proxy · all HTTP traffic")}
+        actions={
+          <div className="flex flex-wrap items-center justify-end gap-4 text-sm">
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
+                traffic?.enabled
+                  ? "border-emerald-500/20 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                  : "border-transparent bg-muted text-muted-foreground",
+              )}
+            >
+              <RadioTowerIcon className="size-3.5" />
+              {traffic?.enabled ? t("Recording") : t("Disabled")}
+            </span>
+            {traffic?.proxy && <span className="font-mono text-xs text-muted-foreground">{traffic.proxy}</span>}
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {t("{count} records", { count: traffic?.count ?? 0 })}
+            </span>
+            <input
+              ref={harInputRef}
+              type="file"
+              accept=".har,application/json"
+              className="hidden"
+              onChange={(e) => void handleHarFileChange(e)}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={harImporting}
+              onClick={() => harInputRef.current?.click()}
+            >
+              {harImporting ? <Loader2Icon className="size-3.5 animate-spin" /> : <UploadIcon className="size-3.5" />}
+              {harImporting ? t("Importing HAR…") : t("Import HAR")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={harExporting || !traffic?.count}
+              onClick={() => void handleHarExport()}
+            >
+              {harExporting ? <Loader2Icon className="size-3.5 animate-spin" /> : <DownloadIcon className="size-3.5" />}
+              {harExporting ? t("Exporting HAR…") : t("Export HAR")}
+            </Button>
+          </div>
+        }
+      />
 
       <Tabs
         value={viewTab}

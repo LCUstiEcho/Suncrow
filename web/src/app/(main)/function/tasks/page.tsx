@@ -46,6 +46,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
+import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
@@ -821,8 +822,12 @@ export default function TasksPage() {
   );
 
   return (
-    <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-4">
-      <TabsList className="mx-4 lg:mx-6">
+    <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-1 flex-col gap-4">
+      <PageHeader
+        title={t("Tasks")}
+        description={t("Track active and archived tasks across agents and scan workflows.")}
+      />
+      <TabsList>
         <TabsTrigger value="current">{t("Current tasks")}</TabsTrigger>
         <TabsTrigger value="archived">{t("Archived")}</TabsTrigger>
       </TabsList>

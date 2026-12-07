@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { TablePagination } from "@/components/table-pagination";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -1091,22 +1093,20 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
   const title = taskId ? t("Interception approval") : t("Approval records");
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <ClipboardListIcon className="size-5 text-muted-foreground" />
-          <h1 className="font-semibold text-xl">{title}</h1>
-          {pending.length ? <Badge variant="secondary">{t("{count} pending", { count: pending.length })}</Badge> : null}
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void load(true)} disabled={loading || refreshing}>
-          <RefreshCwIcon data-icon="inline-start" className={cn(refreshing && "animate-spin")} />
-          {t("Refresh")}
-        </Button>
-      </div>
-      <p className="text-muted-foreground text-sm">
-        {t(
+      <PageHeader
+        title={
+          <span className="flex items-center gap-2">
+            {title}
+            {pending.length ? (
+              <Badge variant="secondary">{t("{count} pending", { count: pending.length })}</Badge>
+            ) : null}
+          </span>
+        }
+        description={t(
           "Expand a record to view the tool request and approval decision, along with the context and execution result at the time.",
         )}
-      </p>
+        actions={<RefreshButton busy={refreshing} disabled={loading || refreshing} onClick={() => void load(true)} />}
+      />
       <FieldGroup className="flex-row flex-wrap items-end gap-3" aria-label={t("Approval record filters")}>
         <Field className="w-full sm:w-40">
           <FieldLabel htmlFor={`${filterID}-status`}>{t("Approval status")}</FieldLabel>

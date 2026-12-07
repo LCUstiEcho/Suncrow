@@ -12,7 +12,6 @@ import {
   PauseIcon,
   PlayIcon,
   PlusIcon,
-  RefreshCwIcon,
   ScanLineIcon,
   ServerIcon,
   SquareIcon,
@@ -22,6 +21,8 @@ import { toast } from "sonner";
 import { StatCard } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -122,34 +123,31 @@ export default function ScanJobsPage() {
 
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 font-semibold text-xl">
-            <ScanLineIcon className="size-5 text-primary" /> {t("Scan jobs")}
-          </h1>
-          <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
-            {t("One-shot recon and vulnerability scans. A job owns its stages, work items, observations and artifacts; candidates still need evidence review.")}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/scan/schedules">
-              <CalendarClockIcon className="size-4" /> {t("Schedules")}
-            </Link>
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/scan/nodes">
-              <ServerIcon className="size-4" /> {t("Nodes")}
-            </Link>
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
-          </Button>
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
-            <PlusIcon className="size-4" /> {t("New scan")}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        className="mb-5"
+        title={t("Scan jobs")}
+        description={t(
+          "One-shot recon and vulnerability scans. A job owns its stages, work items, observations and artifacts; candidates still need evidence review.",
+        )}
+        actions={
+          <>
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/scan/schedules">
+                <CalendarClockIcon className="size-4" /> {t("Schedules")}
+              </Link>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/scan/nodes">
+                <ServerIcon className="size-4" /> {t("Nodes")}
+              </Link>
+            </Button>
+            <RefreshButton busy={loading} onClick={() => void load()} />
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <PlusIcon className="size-4" /> {t("New scan")}
+            </Button>
+          </>
+        }
+      />
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard

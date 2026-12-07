@@ -30,7 +30,6 @@ import {
   GitBranchIcon,
   LayersIcon,
   PlusIcon,
-  RefreshCwIcon,
   ShieldCheckIcon,
   WorkflowIcon,
   WrenchIcon,
@@ -38,6 +37,8 @@ import {
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { StatCard } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -351,32 +352,27 @@ export default function ScanWorkflowsPage() {
   const engineNames = React.useMemo(() => [...new Set(packs.map((pack) => pack.engine))].sort(), [packs]);
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 font-semibold text-xl">
-            <WorkflowIcon className="size-5 text-primary" /> {t("Scan workflows")}
-          </h1>
-          <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
-            {t(
-              "Workflows are versioned, structured Stage/Step definitions. They contain no shell commands; the scan node maps each engine and typed input to a hardened adapter.",
-            )}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => {
-              setSeed({});
-              setCreateOpen(true);
-            }}
-          >
-            <PlusIcon className="size-4" /> {t("New workflow")}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        className="mb-5"
+        title={t("Scan workflows")}
+        description={t(
+          "Workflows are versioned, structured Stage/Step definitions. They contain no shell commands; the scan node maps each engine and typed input to a hardened adapter.",
+        )}
+        actions={
+          <>
+            <RefreshButton busy={loading} onClick={() => void load()} />
+            <Button
+              size="sm"
+              onClick={() => {
+                setSeed({});
+                setCreateOpen(true);
+              }}
+            >
+              <PlusIcon className="size-4" /> {t("New workflow")}
+            </Button>
+          </>
+        }
+      />
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard

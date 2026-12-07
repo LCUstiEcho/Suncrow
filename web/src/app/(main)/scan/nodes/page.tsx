@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -196,29 +198,24 @@ export default function ScanNodesPage() {
 
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 font-semibold text-xl">
-            <ServerIcon className="size-5 text-primary" /> {t("Scan nodes")}
-          </h1>
-          <p className="mt-1 max-w-3xl text-muted-foreground text-sm">
-            {t(
-              "The built-in local node is ready without enrollment. Remote nodes pull work with a short-lived, single-use token and never receive database credentials.",
-            )}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setArchitectureOpen(true)}>
-            <NetworkIcon className="size-4" /> {t("System architecture")}
-          </Button>
-          <Button size="sm" onClick={() => setDeployOpen(true)}>
-            <PlusIcon className="size-4" /> {t("Deploy remote node")}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        className="mb-5"
+        title={t("Scan nodes")}
+        description={t(
+          "The built-in local node is ready without enrollment. Remote nodes pull work with a short-lived, single-use token and never receive database credentials.",
+        )}
+        actions={
+          <>
+            <RefreshButton busy={loading} onClick={() => void load()} />
+            <Button variant="outline" size="sm" onClick={() => setArchitectureOpen(true)}>
+              <NetworkIcon className="size-4" /> {t("System architecture")}
+            </Button>
+            <Button size="sm" onClick={() => setDeployOpen(true)}>
+              <PlusIcon className="size-4" /> {t("Deploy remote node")}
+            </Button>
+          </>
+        }
+      />
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard
