@@ -11,10 +11,12 @@ export function getToken(): string | null {
 // failures apart.
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -22,22 +24,28 @@ export class ApiError extends Error {
 // It is an ApiError with status 403, so existing status checks keep working,
 // and its message is ready to show in a toast.
 export class ForbiddenError extends ApiError {
-  constructor(message: string) {
-    super(message, 403);
+  constructor(message: string, code?: string) {
+    super(message, 403, code);
     this.name = "ForbiddenError";
+  }
+}
+
+async function errorDetails(r: Response, fallback: string): Promise<{ message: string; code?: string }> {
+  try {
+    const payload = (await r.json()) as { error?: unknown; code?: unknown };
+    const message =
+      typeof payload.error === "string" && payload.error.trim() ? payload.error.trim() : fallback;
+    const code = typeof payload.code === "string" && payload.code.trim() ? payload.code.trim() : undefined;
+    return { message, code };
+  } catch {
+    return { message: fallback };
   }
 }
 
 // errorMessage returns the server's {error} text, or fallback for an empty or
 // non-JSON error response.
 export async function errorMessage(r: Response, fallback: string): Promise<string> {
-  try {
-    const payload = (await r.json()) as { error?: unknown };
-    if (typeof payload.error === "string" && payload.error.trim()) return payload.error.trim();
-  } catch {
-    // Keep the fallback.
-  }
-  return fallback;
+  return (await errorDetails(r, fallback)).message;
 }
 
 // apiFetch sends a request to /api<path> with the session token. Every API
@@ -68,7 +76,12 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<Respon
     throw new Error(t("Unauthorized"));
   }
   if (r.status === 403) {
-    throw new ForbiddenError(await errorMessage(r, `${init?.method ?? "GET"} ${path}: ${r.status}`));
+    const { message, code } = await errorDetails(r, `${init?.method ?? "GET"} ${path}: ${r.status}`);
+    if (code === "password_change_required" && typeof window !== "undefined") {
+      const target = "/profile?required=1";
+      if (window.location.pathname !== "/profile") window.location.href = target;
+    }
+    throw new ForbiddenError(message, code);
   }
   return r;
 }

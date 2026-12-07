@@ -1,18 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useAuth } from "@/providers/auth-provider";
+import type { CurrentUser } from "@/lib/auth";
 
-import { auth, type CurrentUser } from "@/lib/auth";
-
-const FALLBACK: CurrentUser = { id: "1", name: "Suncrow", username: "suncrow", email: "", avatar: "", role: "operator" };
+const FALLBACK: CurrentUser = { id: "1", name: "Suncrow", username: "Suncrow", email: "", avatar: "", role: "operator" };
 
 export function useCurrentUser(): CurrentUser {
-  const [user, setUser] = useState<CurrentUser>(FALLBACK);
-
-  useEffect(() => {
-    const u = auth.getCurrentUser();
-    if (u) setUser(u);
-  }, []);
-
-  return user;
+  const { user } = useAuth();
+  if (!user) return FALLBACK;
+  return {
+    id: String(user.id),
+    name: user.display_name || user.username,
+    username: user.username,
+    email: user.email ?? "",
+    avatar: "",
+    role: user.role,
+  };
 }

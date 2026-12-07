@@ -32,6 +32,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
 import type {
   NavBadge,
   NavGroup,
@@ -102,7 +103,25 @@ function isPathWithin(path: string, url: string): boolean {
   return path === base || path.startsWith(`${base}/`);
 }
 
+// filterNavItems drops links the current role may not open, and sub-links it may
+// not open from an otherwise visible parent. A parent left with no sub-links is
+// hidden too, so an operator never sees an empty "System" group.
+function filterNavItems(items: readonly NavMainItem[], can: (permission: string) => boolean): NavMainItem[] {
+  const visible: NavMainItem[] = [];
+  for (const item of items) {
+    if (item.permission && !can(item.permission)) continue;
+    if (hasSubItems(item)) {
+      const subItems = item.subItems.filter((sub) => !sub.permission || can(sub.permission));
+      if (subItems.length > 0) visible.push({ ...item, subItems });
+      continue;
+    }
+    visible.push(item);
+  }
+  return visible;
+}
+
 export function NavMain({ items }: NavMainProps) {
+  const { can } = useAuth();
   const rawPath = usePathname();
   // Route segments contain Chinese, so the pathname may be percent-encoded; decode it before comparing against nav urls so highlighting hits.
   const path = (() => {
@@ -129,9 +148,13 @@ export function NavMain({ items }: NavMainProps) {
     return item.subItems.some((sub) => isPathWithin(path, sub.url));
   };
 
+  const groups = items
+    .map((group) => ({ ...group, items: filterNavItems(group.items, can) }))
+    .filter((group) => group.items.length > 0);
+
   return (
     <>
-      {items.map((group) => (
+      {groups.map((group) => (
         <SidebarGroup key={group.id}>
           {group.label && (
             <SidebarGroupLabel className="group-data-[collapsible=icon]:pointer-events-none">
@@ -182,8 +205,11 @@ function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen }: NavItem
 // InterceptPendingBadge polls /api/intercept/pending every 5 s and shows a red
 // count badge when there are unresolved approval requests.
 function InterceptPendingBadge() {
+  const { can } = useAuth();
+  const allowed = can("approve_task");
   const [count, setCount] = React.useState(0);
   React.useEffect(() => {
+    if (!allowed) return;
     let live = true;
     async function poll() {
       try {
@@ -199,8 +225,8 @@ function InterceptPendingBadge() {
       live = false;
       stopPolling();
     };
-  }, []);
-  if (count === 0) return null;
+  }, [allowed]);
+  if (!allowed || count === 0) return null;
   return (
     <SidebarMenuBadge className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[10px] text-white leading-none shadow-sm ring-1 ring-amber-400/40">
       {count > 99 ? "99+" : count}
@@ -211,8 +237,11 @@ function InterceptPendingBadge() {
 // ProxyPendingBadge is the same visible-only poll as the intercept badge, but
 // counts proxy nodes waiting for operator approval.
 function ProxyPendingBadge() {
+  const { can } = useAuth();
+  const allowed = can("operate");
   const [count, setCount] = React.useState(0);
   React.useEffect(() => {
+    if (!allowed) return;
     let live = true;
     async function poll() {
       try {
@@ -228,8 +257,8 @@ function ProxyPendingBadge() {
       live = false;
       stopPolling();
     };
-  }, []);
-  if (count === 0) return null;
+  }, [allowed]);
+  if (!allowed || count === 0) return null;
   return (
     <SidebarMenuBadge className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[10px] text-white leading-none shadow-sm ring-1 ring-amber-400/40">
       {count > 99 ? "99+" : count}

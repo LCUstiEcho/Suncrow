@@ -1,5 +1,5 @@
 const TOKEN_KEY = "suncrow_token";
-const COOKIE_MAX_AGE = 24 * 60 * 60; // matches the default server-side session TTL
+const DEFAULT_COOKIE_MAX_AGE = 24 * 60 * 60; // matches the default server-side session TTL
 
 export interface CurrentUser {
   id: string;
@@ -33,14 +33,14 @@ export const auth = {
     return localStorage.getItem(TOKEN_KEY) ?? (process.env.NEXT_PUBLIC_MOCK === "1" ? "mock-demo" : null);
   },
 
-  setToken(token: string): void {
+  setToken(token: string, maxAgeSeconds = DEFAULT_COOKIE_MAX_AGE): void {
     localStorage.setItem(TOKEN_KEY, token);
     // Also write a cookie for the Next.js route guard (src/proxy.ts), which only
     // checks that it is present. It holds a marker, not the token: the API takes
     // the session from the Authorization header only, and a cookie the browser
     // sends on its own must not carry a credential.
     const secure = window.location.protocol === "https:" ? "; Secure" : "";
-    document.cookie = `${TOKEN_KEY}=1; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax${secure}`;
+    document.cookie = `${TOKEN_KEY}=1; path=/; max-age=${maxAgeSeconds}; SameSite=Lax${secure}`;
   },
 
   clearToken(): void {

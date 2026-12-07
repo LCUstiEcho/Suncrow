@@ -44,6 +44,20 @@ test("the route-guard cookie is a marker and never carries the session token", (
   assert.ok(!document.cookie.includes("synthetic"), document.cookie);
 });
 
+test("setToken honours a custom cookie lifetime for remembered sign-ins", () => {
+  const storage = new Map();
+  const document = { cookie: "" };
+  const exports = {};
+  vm.runInNewContext(output, {
+    exports,
+    document,
+    window: { location: { protocol: "https:" } },
+    localStorage: { setItem: (k, v) => storage.set(k, v) },
+  });
+  exports.auth.setToken("synthetic-session", 7 * 24 * 3600);
+  assert.ok(document.cookie.includes("max-age=604800"), document.cookie);
+});
+
 // --- one 401 / 403 handler for every API call (src/lib/api-fetch.ts) ---
 
 const transpile = (file) =>
@@ -224,6 +238,33 @@ test("a 403 without a JSON body keeps the status-based message http() used", asy
     assert.equal(e.message, "POST /tasks: 403");
     return true;
   });
+});
+
+test("a password_change_required 403 sends the browser to the profile page", async () => {
+  const b = browser(() => ({
+    status: 403,
+    body: '{"error":"Password change required","code":"password_change_required"}',
+  }));
+  const err = await b.http("/tasks").then(
+    () => assert.fail("expected a rejection"),
+    (e) => e,
+  );
+  assert.ok(err instanceof b.ForbiddenError);
+  assert.equal(err.code, "password_change_required");
+  assert.equal(b.window.location.href, "/profile?required=1");
+  assert.equal(b.storage.get("suncrow_token"), "synthetic-session");
+});
+
+test("login posts the username, password and remember choice", async () => {
+  const b = browser(() => ({
+    status: 200,
+    body: '{"token":"new-session","expires_at":"2030-01-01T00:00:00Z","user":{"id":2},"must_change_password":false}',
+  }));
+  const out = await b.api.login("alice", "s3cret", true);
+  assert.equal(out.token, "new-session");
+  assert.equal(b.requests[0].url, "/api/auth/login");
+  assert.equal(b.requests[0].init.method, "POST");
+  assert.equal(b.requests[0].init.body, JSON.stringify({ username: "alice", password: "s3cret", remember: true }));
 });
 
 test("other errors from http() are unchanged", async () => {

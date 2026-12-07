@@ -21,9 +21,11 @@ import { api } from "@/lib/api";
 export function ChangePasswordDialog({
   open,
   onOpenChange,
+  username,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  readonly username?: string;
 }) {
   const [oldPassword, setOldPassword] = React.useState("");
   const [newPassword, setNewPassword] = React.useState("");
@@ -73,7 +75,7 @@ export function ChangePasswordDialog({
             <DialogTitle>{t("Change password")}</DialogTitle>
             <DialogDescription>
               {descBefore}
-              <b>Suncrow</b>
+              <b>{username || "Suncrow"}</b>
               {descAfter}
             </DialogDescription>
           </DialogHeader>

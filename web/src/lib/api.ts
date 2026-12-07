@@ -13,6 +13,7 @@ import { SSEStream } from "@/lib/sse";
 import type {
   ActiveFindingRetest,
   Activity,
+  AdminUserSummary,
   Agent,
   AgentDetail,
   AgentTrigger,
@@ -31,6 +32,7 @@ import type {
   AssetSourceRun,
   AssetSourceRunItem,
   Audit,
+  AuthMe,
   BatchCategoryItem,
   BatchControlItem,
   ChatAttachment,
@@ -158,6 +160,10 @@ import type {
   TrafficStreamDirection,
   TrafficStreamPage,
   UsageStats,
+  User,
+  UserAuditEvent,
+  UserRole,
+  UserSession,
   WorkspaceFile,
   WorkspaceListing,
 } from "@/lib/types";
@@ -335,11 +341,59 @@ export const api = {
 
   // ---- auth ----
   authStatus: () => get<{ initialized: boolean }>("/auth/status"),
-  login: (username: string, password: string) => post<{ token: string }>("/auth/login", { username, password }),
+  login: (username: string, password: string, remember = false) =>
+    post<{ token: string; expires_at: string; user: User; must_change_password: boolean }>("/auth/login", {
+      username,
+      password,
+      remember,
+    }),
   initPassword: (password: string, setupToken: string) =>
     post<{ token: string }>("/auth/init", { password, setup_token: setupToken }),
   changePassword: (oldPassword: string, newPassword: string) =>
     post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
+  me: () => get<AuthMe>("/auth/me"),
+  updateMe: (input: { display_name?: string; email?: string }) =>
+    patch<{ user: User; permissions: string[] }>("/auth/me", input),
+  logout: () => post<void>("/auth/logout"),
+  sessions: () => get<{ sessions: UserSession[] }>("/auth/sessions").then((r) => arr(r.sessions)),
+  revokeSession: (id: string) => del<void>(`/auth/sessions/${encodeURIComponent(id)}`),
+  revokeOtherSessions: () => post<{ revoked: number }>("/auth/sessions/revoke-others"),
+  revokeAllSessions: () => post<{ revoked: number }>("/auth/sessions/revoke-all"),
+
+  // ---- user administration ----
+  adminUsers: (filter: { query?: string; role?: string; status?: string; limit?: number; cursor?: number } = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(filter)) {
+      if (v !== undefined && v !== "" && v !== 0) p.set(k, String(v));
+    }
+    const suffix = p.toString() ? `?${p.toString()}` : "";
+    return get<{ users: AdminUserSummary[]; next_cursor: number }>(`/admin/users${suffix}`).then((r) => ({
+      users: arr(r.users),
+      nextCursor: r.next_cursor ?? 0,
+    }));
+  },
+  adminUser: (id: number) => get<{ user: User; active_sessions: number }>(`/admin/users/${id}`),
+  adminCreateUser: (input: { username: string; display_name: string; email?: string; role: UserRole }) =>
+    post<{ user: User; temporary_password: string; must_change_password: boolean }>("/admin/users", input),
+  adminUpdateUser: (id: number, input: { display_name?: string; email?: string | null; role?: UserRole }) =>
+    patch<{ user: User }>(`/admin/users/${id}`, input),
+  adminDisableUser: (id: number) => post<void>(`/admin/users/${id}/disable`),
+  adminEnableUser: (id: number) => post<void>(`/admin/users/${id}/enable`),
+  adminResetUserPassword: (id: number) =>
+    post<{ temporary_password: string; must_change_password: boolean }>(`/admin/users/${id}/reset-password`),
+  adminUserSessions: (id: number) =>
+    get<{ sessions: UserSession[] }>(`/admin/users/${id}/sessions`).then((r) => arr(r.sessions)),
+  adminRevokeUserSession: (id: number, sid: string) =>
+    del<void>(`/admin/users/${id}/sessions/${encodeURIComponent(sid)}`),
+  adminRevokeUserSessions: (id: number) => post<{ revoked: number }>(`/admin/users/${id}/sessions/revoke-all`),
+  adminAudit: (filter: { action?: string; actor?: string; target?: string; limit?: number } = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(filter)) {
+      if (v !== undefined && v !== "" && v !== 0) p.set(k, String(v));
+    }
+    const suffix = p.toString() ? `?${p.toString()}` : "";
+    return get<{ events: UserAuditEvent[] }>(`/admin/audit${suffix}`).then((r) => arr(r.events));
+  },
 
   // ---- tasks ----
   tasks: (companyId: number | null = null) =>

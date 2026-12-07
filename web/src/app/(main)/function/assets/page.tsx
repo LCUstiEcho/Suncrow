@@ -1578,6 +1578,19 @@ function AssetDetailSheet({
           </div>
           {detailTab === "overview" && (
           <div className="space-y-6">
+          {asset.screenshot_artifact_id && (
+            <section>
+              <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Screenshot")}</h3>
+              <div className="overflow-hidden rounded-lg border bg-muted/20">
+                <ArtifactImage
+                  artifactId={asset.screenshot_artifact_id}
+                  alt={t("Screenshot")}
+                  expandable
+                  className="max-h-48 w-full object-contain"
+                />
+              </div>
+            </section>
+          )}
           <section>
             <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Overview")}</h3>
             <div className="grid gap-2 sm:grid-cols-2">

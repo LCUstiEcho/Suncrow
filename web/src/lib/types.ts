@@ -2584,3 +2584,59 @@ export interface ScanRegistrationToken {
   created_by?: number;
   created_at: string;
 }
+
+// ---- users and authentication ----
+
+export type UserRole = "operator" | "admin";
+
+export interface User {
+  id: number;
+  username: string;
+  display_name: string;
+  email?: string | null;
+  source: string;
+  is_break_glass: boolean;
+  role: UserRole;
+  must_change_password: boolean;
+  password_changed_at?: string;
+  created_by?: number;
+  disabled_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  last_login_at?: string;
+}
+
+export interface UserSession {
+  id: string;
+  user_id: number;
+  created_at: string;
+  expires_at: string;
+  last_seen_at: string;
+  revoked_at?: string;
+  user_agent: string;
+  client_ip: string;
+  current?: boolean;
+}
+
+export interface AuthMe {
+  user: User;
+  permissions: string[];
+  session: UserSession;
+  must_change_password: boolean;
+}
+
+export interface AdminUserSummary extends User {
+  active_sessions: number;
+}
+
+export interface UserAuditEvent {
+  id: number;
+  occurred_at: string;
+  actor_user_id?: number;
+  actor_id: string;
+  action: string;
+  target: string;
+  before?: unknown;
+  after?: unknown;
+  remote_addr?: string;
+}

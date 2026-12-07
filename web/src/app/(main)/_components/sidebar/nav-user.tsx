@@ -2,9 +2,12 @@
 
 import * as React from "react";
 
-import { EllipsisVertical, KeyRound, LogOut } from "lucide-react";
+import Link from "next/link";
+
+import { EllipsisVertical, KeyRound, LogOut, UserRound } from "lucide-react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,8 +18,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { t } from "@/i18n";
+import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
 import { getInitials } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
 
 import { ChangePasswordDialog } from "./change-password-dialog";
 
@@ -25,14 +30,21 @@ export function NavUser({
 }: {
   readonly user: {
     readonly name: string;
+    readonly username?: string;
     readonly email: string;
     readonly avatar: string;
   };
 }) {
   const { isMobile } = useSidebar();
+  const { role } = useAuth();
   const [pwOpen, setPwOpen] = React.useState(false);
 
-  function handleLogout() {
+  async function handleLogout() {
+    try {
+      await api.logout();
+    } catch {
+      // The server may already consider the session gone; still clear locally.
+    }
     auth.clearToken();
     // Hard navigation: let the browser start a fresh request with the cleared cookie,
     // so middleware reads the empty token correctly and lets /login through
@@ -54,7 +66,7 @@ export function NavUser({
               </Avatar>
               <div className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{user.name}</span>
-                <span className="truncate text-muted-foreground text-xs">{user.email}</span>
+                <span className="truncate text-muted-foreground text-xs">{user.email || user.username}</span>
               </div>
               <EllipsisVertical className="ml-auto size-4" />
             </SidebarMenuButton>
@@ -72,25 +84,36 @@ export function NavUser({
                   <AvatarFallback className="rounded-lg">{getInitials(user.name)}</AvatarFallback>
                 </Avatar>
                 <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-medium">{user.name}</span>
-                  <span className="truncate text-muted-foreground text-xs">{user.email}</span>
+                  <span className="flex items-center gap-2 truncate font-medium">
+                    {user.name}
+                    <Badge variant="secondary" className="px-1.5 py-0 font-normal text-[10px]">
+                      {role === "admin" ? t("Administrator") : t("Operator")}
+                    </Badge>
+                  </span>
+                  <span className="truncate text-muted-foreground text-xs">{user.email || user.username}</span>
                 </div>
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <Link href="/profile">
+                <UserRound />
+                {t("Profile")}
+              </Link>
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setPwOpen(true)}>
               <KeyRound />
               {t("Change password")}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive">
+            <DropdownMenuItem onClick={() => void handleLogout()} className="text-destructive focus:text-destructive">
               <LogOut />
               {t("Sign out")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>
-      <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
+      <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} username={user.username} />
     </SidebarMenu>
   );
 }

@@ -25,6 +25,7 @@ import {
   Sparkles,
   Target,
   Terminal,
+  Users,
   Workflow,
   Wrench,
 } from "lucide-react";
@@ -41,6 +42,7 @@ export interface NavSubItem {
   badge?: NavBadge;
   disabled?: boolean;
   newTab?: boolean;
+  permission?: string;
 }
 
 interface NavItemBase {
@@ -50,6 +52,7 @@ interface NavItemBase {
   badge?: NavBadge;
   disabled?: boolean;
   newTab?: boolean;
+  permission?: string;
 }
 
 export interface NavMainLinkItem extends NavItemBase {
@@ -102,35 +105,90 @@ export const sidebarItems: NavGroup[] = [
     id: 6,
     label: t("Runtime"),
     items: [
-      { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
-      { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
-      { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
-      { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
-      { id: "llm-records", title: t("LLM Recording"), url: "/function/llm-records", icon: Radio },
+      {
+        id: "workspace",
+        title: t("Workspace"),
+        url: "/function/workspace",
+        icon: FolderOpen,
+        permission: "workspace",
+      },
+      { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe, permission: "operate" },
+      { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity, permission: "operate" },
+      {
+        id: "commands",
+        title: t("Tool Execution"),
+        url: "/function/commands",
+        icon: Terminal,
+        permission: "system_admin",
+      },
+      {
+        id: "llm-records",
+        title: t("LLM Recording"),
+        url: "/function/llm-records",
+        icon: Radio,
+        permission: "system_admin",
+      },
     ],
   },
   {
     id: 4,
     label: t("Internal proxy"),
     items: [
-      { id: "proxy-nodes", title: t("Proxy nodes"), url: "/proxy/nodes", icon: ServerCog },
-      { id: "proxy-coverage", title: t("Network coverage"), url: "/proxy/coverage", icon: Radar },
+      { id: "proxy-nodes", title: t("Proxy nodes"), url: "/proxy/nodes", icon: ServerCog, permission: "operate" },
+      {
+        id: "proxy-coverage",
+        title: t("Network coverage"),
+        url: "/proxy/coverage",
+        icon: Radar,
+        permission: "operate",
+      },
     ],
   },
   {
     id: 5,
     label: t("System"),
     items: [
-      { id: "llm", title: t("Model"), url: "/system/llm", icon: Brain },
-      { id: "agents", title: t("Agent"), url: "/system/agents", icon: Bot },
-      { id: "mcp", title: t("MCP"), url: "/system/mcp", icon: Plug },
-      { id: "skills", title: t("Skill"), url: "/system/skills", icon: Sparkles },
-      { id: "tools", title: t("Tools"), url: "/system/tools", icon: Wrench },
-      { id: "intercept", title: t("Interception"), url: "/system/intercept", icon: ShieldAlert },
-      { id: "notify", title: t("Message center"), url: "/system/notify", icon: MessagesSquare },
-      { id: "approvals", title: t("Approval Records"), url: "/system/intercept/approvals", icon: ClipboardList },
-      { id: "logs", title: t("System logs"), url: "/system/logs", icon: ScrollText },
-      { id: "settings", title: t("System Settings"), url: "/system/settings", icon: Settings2 },
+      { id: "llm", title: t("Model"), url: "/system/llm", icon: Brain, permission: "system_admin" },
+      { id: "agents", title: t("Agent"), url: "/system/agents", icon: Bot, permission: "system_admin" },
+      { id: "mcp", title: t("MCP"), url: "/system/mcp", icon: Plug, permission: "system_admin" },
+      { id: "skills", title: t("Skill"), url: "/system/skills", icon: Sparkles, permission: "system_admin" },
+      { id: "tools", title: t("Tools"), url: "/system/tools", icon: Wrench, permission: "system_admin" },
+      {
+        id: "intercept",
+        title: t("Interception"),
+        url: "/system/intercept",
+        icon: ShieldAlert,
+        permission: "system_admin",
+      },
+      {
+        id: "notify",
+        title: t("Message center"),
+        url: "/system/notify",
+        icon: MessagesSquare,
+        permission: "system_admin",
+      },
+      {
+        id: "approvals",
+        title: t("Approval Records"),
+        url: "/system/intercept/approvals",
+        icon: ClipboardList,
+        permission: "approve_task",
+      },
+      {
+        id: "users",
+        title: t("Users"),
+        url: "/system/users",
+        icon: Users,
+        permission: "user_admin",
+      },
+      { id: "logs", title: t("System logs"), url: "/system/logs", icon: ScrollText, permission: "system_admin" },
+      {
+        id: "settings",
+        title: t("System Settings"),
+        url: "/system/settings",
+        icon: Settings2,
+        permission: "system_admin",
+      },
     ],
   },
 ];

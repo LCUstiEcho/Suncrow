@@ -9,6 +9,7 @@ import {
   normalizeCompanyScopeValue,
 } from "../company-scope";
 import type {
+  AdminUserSummary,
   Activity,
   ArchiveBatchItem,
   Asset,
@@ -35,6 +36,9 @@ import type {
   TaskTemplate,
   TrafficEvidenceRole,
   TrafficEvidenceSnapshot,
+  User,
+  UserAuditEvent,
+  UserSession,
 } from "../types";
 import * as D from "./data";
 
@@ -46,6 +50,124 @@ const mockInterceptHistory = structuredClone(D.interceptHistory);
 const mockInterceptPending = structuredClone(D.interceptPending);
 const mockInterceptDetails = structuredClone(D.interceptDetails);
 const mockTasks = structuredClone(D.tasks);
+
+// ── users / sessions / audit (demo accounts) ─────────────────────────────────
+const ADMIN_PERMISSIONS = [
+  "self",
+  "view",
+  "operate",
+  "approve_task",
+  "approve_policy",
+  "workspace",
+  "system_admin",
+  "user_admin",
+];
+
+const mockNow = new Date();
+const mockDayAgo = new Date(mockNow.getTime() - 24 * 3600 * 1000).toISOString();
+const mockWeekAhead = new Date(mockNow.getTime() + 7 * 24 * 3600 * 1000).toISOString();
+
+const mockUsers: User[] = [
+  {
+    id: 1,
+    username: "admin",
+    display_name: "Mock Administrator",
+    email: "admin@example.com",
+    source: "local",
+    is_break_glass: false,
+    role: "admin",
+    must_change_password: false,
+    password_changed_at: mockDayAgo,
+    created_at: mockDayAgo,
+    updated_at: mockDayAgo,
+    last_login_at: mockNow.toISOString(),
+  },
+  {
+    id: 2,
+    username: "operator",
+    display_name: "Mock Operator",
+    email: "operator@example.com",
+    source: "local",
+    is_break_glass: false,
+    role: "operator",
+    must_change_password: false,
+    password_changed_at: mockDayAgo,
+    created_at: mockDayAgo,
+    updated_at: mockDayAgo,
+    last_login_at: mockDayAgo,
+  },
+  {
+    id: 3,
+    username: "former",
+    display_name: "Disabled Account",
+    email: "",
+    source: "local",
+    is_break_glass: false,
+    role: "operator",
+    must_change_password: false,
+    created_at: mockDayAgo,
+    updated_at: mockDayAgo,
+    disabled_at: mockDayAgo,
+  },
+];
+
+let mockSessions: UserSession[] = [
+  {
+    id: "mock-session-current",
+    user_id: 1,
+    created_at: mockNow.toISOString(),
+    expires_at: mockWeekAhead,
+    last_seen_at: mockNow.toISOString(),
+    user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130",
+    client_ip: "127.0.0.1",
+    current: true,
+  },
+  {
+    id: "mock-session-other",
+    user_id: 1,
+    created_at: mockDayAgo,
+    expires_at: mockWeekAhead,
+    last_seen_at: mockDayAgo,
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_1) Safari/605",
+    client_ip: "10.0.0.12",
+  },
+];
+
+let mockAudit: UserAuditEvent[] = [
+  {
+    id: 2,
+    occurred_at: mockNow.toISOString(),
+    actor_user_id: 1,
+    actor_id: "admin",
+    action: "user.login",
+    target: "admin",
+    remote_addr: "127.0.0.1",
+  },
+  {
+    id: 1,
+    occurred_at: mockDayAgo,
+    actor_user_id: 1,
+    actor_id: "admin",
+    action: "user.create",
+    target: "operator",
+    remote_addr: "127.0.0.1",
+  },
+];
+
+function nextUserId(): number {
+  return mockUsers.reduce((max, user) => Math.max(max, user.id), 0) + 1;
+}
+
+function mockUserSummary(user: User): AdminUserSummary {
+  return {
+    ...user,
+    active_sessions: mockSessions.filter((session) => session.user_id === user.id && !session.revoked_at).length,
+  };
+}
+
+function mockTemporaryPassword(): string {
+  return `Temp-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export function getMockTargetGatePosture(
   tasks: readonly (Pick<Task, "status" | "target_gate"> & { target_gate_opt_out?: boolean })[],
@@ -1203,8 +1325,168 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
 
   // ── auth: let the demo go straight to the main UI ──
   if (path === "/auth/status") return { initialized: true };
-  if (path === "/auth/login" || path === "/auth/init") return { token: "mock-demo" };
-  if (path === "/auth/change-password") return { ok: true };
+  if (path === "/auth/init") return { token: "mock-demo" };
+  if (path === "/auth/login" && m === "POST") {
+    const ttl = b.remember === true ? 7 * 24 * 3600 : 24 * 3600;
+    return {
+      token: "mock-demo",
+      expires_at: new Date(Date.now() + ttl * 1000).toISOString(),
+      user: mockUsers[0],
+      must_change_password: mockUsers[0].must_change_password,
+    };
+  }
+  if (path === "/auth/change-password" && m === "POST") {
+    mockUsers[0] = { ...mockUsers[0], must_change_password: false, password_changed_at: new Date().toISOString() };
+    return { ok: true };
+  }
+  if (path === "/auth/me" && m === "GET") {
+    return {
+      user: mockUsers[0],
+      permissions: ADMIN_PERMISSIONS,
+      session: mockSessions.find((session) => session.current) ?? mockSessions[0],
+      must_change_password: mockUsers[0].must_change_password,
+    };
+  }
+  if (path === "/auth/me" && m === "PATCH") {
+    mockUsers[0] = {
+      ...mockUsers[0],
+      display_name: typeof b.display_name === "string" ? b.display_name : mockUsers[0].display_name,
+      email: typeof b.email === "string" ? b.email : mockUsers[0].email,
+      updated_at: new Date().toISOString(),
+    };
+    return { user: mockUsers[0], permissions: ADMIN_PERMISSIONS };
+  }
+  if (path === "/auth/logout" && m === "POST") return {};
+  if (path === "/auth/sessions" && m === "GET") return { sessions: mockSessions };
+  if (path === "/auth/sessions/revoke-others" && m === "POST") {
+    mockSessions = mockSessions.filter((session) => session.current);
+    return { revoked: 1 };
+  }
+  if (path === "/auth/sessions/revoke-all" && m === "POST") {
+    mockSessions = [];
+    return { revoked: 1 };
+  }
+  if (seg[0] === "auth" && seg[1] === "sessions" && seg.length === 3 && m === "DELETE") {
+    mockSessions = mockSessions.filter((session) => session.id !== seg[2]);
+    return {};
+  }
+
+  // ── user administration ──
+  if (path === "/admin/audit" && m === "GET") {
+    const action = (q.get("action") ?? "").trim().toLowerCase();
+    const actor = (q.get("actor") ?? "").trim().toLowerCase();
+    const target = (q.get("target") ?? "").trim().toLowerCase();
+    const events = mockAudit.filter(
+      (event) =>
+        (!action || event.action.toLowerCase().includes(action)) &&
+        (!actor || event.actor_id.toLowerCase().includes(actor)) &&
+        (!target || event.target.toLowerCase().includes(target)),
+    );
+    return { events };
+  }
+  if (path === "/admin/users" && m === "GET") {
+    const query = (q.get("query") ?? "").trim().toLowerCase();
+    const roleFilter = (q.get("role") ?? "").trim();
+    const statusFilter = (q.get("status") ?? "").trim();
+    const limit = Math.min(100, Math.max(1, Number(q.get("limit")) || 50));
+    const users = mockUsers
+      .filter((user) => {
+        if (roleFilter && user.role !== roleFilter) return false;
+        if (statusFilter === "active" && user.disabled_at) return false;
+        if (statusFilter === "disabled" && !user.disabled_at) return false;
+        if (!query) return true;
+        return [user.username, user.display_name, user.email ?? ""].some((value) =>
+          value.toLowerCase().includes(query),
+        );
+      })
+      .slice(0, limit)
+      .map(mockUserSummary);
+    return { users, next_cursor: 0 };
+  }
+  if (path === "/admin/users" && m === "POST") {
+    const username = String(b.username ?? "").trim();
+    if (!username) throw new Error("Username is required");
+    const now = new Date().toISOString();
+    const user: User = {
+      id: nextUserId(),
+      username,
+      display_name: String(b.display_name ?? username),
+      email: typeof b.email === "string" ? b.email : "",
+      source: "local",
+      is_break_glass: false,
+      role: b.role === "admin" ? "admin" : "operator",
+      must_change_password: true,
+      created_at: now,
+      updated_at: now,
+    };
+    mockUsers.push(user);
+    const password = mockTemporaryPassword();
+    mockAudit = [
+      {
+        id: mockAudit.reduce((max, event) => Math.max(max, event.id), 0) + 1,
+        occurred_at: now,
+        actor_user_id: 1,
+        actor_id: mockUsers[0].username,
+        action: "user.create",
+        target: username,
+      },
+      ...mockAudit,
+    ];
+    return { user, temporary_password: password, must_change_password: true };
+  }
+  if (seg[0] === "admin" && seg[1] === "users" && seg.length === 3) {
+    const id = Number(seg[2]);
+    const index = mockUsers.findIndex((user) => user.id === id);
+    const user = mockUsers[index];
+    if (!user) throw new Error("user not found");
+    if (m === "GET") return { user, active_sessions: mockUserSummary(user).active_sessions };
+    if (m === "PATCH") {
+      mockUsers[index] = {
+        ...user,
+        display_name: typeof b.display_name === "string" ? b.display_name : user.display_name,
+        email: typeof b.email === "string" ? b.email : b.email === null ? null : user.email,
+        role: b.role === "admin" || b.role === "operator" ? b.role : user.role,
+        updated_at: new Date().toISOString(),
+      };
+      return { user: mockUsers[index] };
+    }
+  }
+  if (seg[0] === "admin" && seg[1] === "users" && seg[3] === "disable" && m === "POST") {
+    const id = Number(seg[2]);
+    const index = mockUsers.findIndex((user) => user.id === id);
+    if (index < 0) throw new Error("user not found");
+    mockUsers[index] = { ...mockUsers[index], disabled_at: new Date().toISOString() };
+    return {};
+  }
+  if (seg[0] === "admin" && seg[1] === "users" && seg[3] === "enable" && m === "POST") {
+    const id = Number(seg[2]);
+    const index = mockUsers.findIndex((user) => user.id === id);
+    if (index < 0) throw new Error("user not found");
+    mockUsers[index] = { ...mockUsers[index], disabled_at: null };
+    return {};
+  }
+  if (seg[0] === "admin" && seg[1] === "users" && seg[3] === "reset-password" && m === "POST") {
+    const id = Number(seg[2]);
+    const index = mockUsers.findIndex((user) => user.id === id);
+    if (index < 0) throw new Error("user not found");
+    mockUsers[index] = { ...mockUsers[index], must_change_password: true };
+    return { temporary_password: mockTemporaryPassword(), must_change_password: true };
+  }
+  if (seg[0] === "admin" && seg[1] === "users" && seg[3] === "sessions" && seg.length === 5 && m === "DELETE") {
+    const id = Number(seg[2]);
+    mockSessions = mockSessions.filter((session) => !(session.user_id === id && session.id === seg[4]));
+    return {};
+  }
+  if (seg[0] === "admin" && seg[1] === "users" && seg[3] === "sessions" && seg[4] === "revoke-all" && m === "POST") {
+    const id = Number(seg[2]);
+    const before = mockSessions.length;
+    mockSessions = mockSessions.filter((session) => session.user_id !== id);
+    return { revoked: before - mockSessions.length };
+  }
+  if (seg[0] === "admin" && seg[1] === "users" && seg[3] === "sessions" && seg.length === 4 && m === "GET") {
+    const id = Number(seg[2]);
+    return { sessions: mockSessions.filter((session) => session.user_id === id) };
+  }
   if (path === "/target-gate/posture" && m === "GET") return getMockTargetGatePosture(mockTasks);
 
   // ── task cold archives ──

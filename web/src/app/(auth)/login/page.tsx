@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { APP_CONFIG } from "@/config/app-config";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { ApiError } from "@/lib/api-fetch";
 import { auth } from "@/lib/auth";
 
 import { initialLoginPageState, loginPageReducer } from "./_state/login-page.reducer";
@@ -40,7 +41,7 @@ export default function LoginPage() {
   const router = useRouter();
   const [state, dispatch] = useReducer(loginPageReducer, initialLoginPageState);
   const [showPassword, setShowPassword] = useState(false);
-  const { password, agreed } = state.form;
+  const { username, password, remember, agreed } = state.form;
   const { open: termsOpen, readToEnd } = state.terms;
   const { checking, submitting: loading, error } = state.status;
   const termsBodyRef = useRef<HTMLDivElement>(null);
@@ -52,6 +53,11 @@ export default function LoginPage() {
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 8)
       dispatch({ type: "termsChanged", patch: { readToEnd: true } });
   }
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("suncrow.last_username");
+    dispatch({ type: "formChanged", patch: { username: saved || "Suncrow" } });
+  }, []);
 
   useEffect(() => {
     if (!termsOpen) return;
@@ -88,12 +94,18 @@ export default function LoginPage() {
     }
     dispatch({ type: "submitStarted" });
     try {
-      // Internal single-operator account name is retained for upstream compatibility.
-      const { token } = await api.login("Suncrow", password);
-      auth.setToken(token);
-      window.location.replace("/function/tasks");
-    } catch {
-      dispatch({ type: "submitFailed", error: t("Incorrect username or password") });
+      const out = await api.login(username.trim(), password, remember);
+      const expires = out.expires_at ? new Date(out.expires_at).getTime() : 0;
+      const ttl = expires > Date.now() ? Math.floor((expires - Date.now()) / 1000) : remember ? 7 * 24 * 3600 : 24 * 3600;
+      auth.setToken(out.token, ttl);
+      window.localStorage.setItem("suncrow.last_username", username.trim());
+      window.location.replace(out.must_change_password ? "/profile?required=1" : "/function/tasks");
+    } catch (err) {
+      const disabled = err instanceof ApiError && err.status === 403;
+      dispatch({
+        type: "submitFailed",
+        error: disabled ? t("This account has been disabled by an administrator") : t("Incorrect username or password"),
+      });
     } finally {
       dispatch({ type: "submitFinished" });
     }
@@ -250,11 +262,23 @@ export default function LoginPage() {
             <div className="space-y-2">
               <h1 className="font-semibold text-[28px] tracking-[-0.035em]">{t("Sign in")}</h1>
               <p className="text-muted-foreground text-sm leading-6">
-                {t("Welcome back — enter your password to continue using Suncrow")}
+                {t("Welcome back — enter your username and password to continue using Suncrow")}
               </p>
             </div>
 
             <form onSubmit={handleSubmit} className="mt-7 flex flex-col gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="username">{t("Username")}</Label>
+                <Input
+                  id="username"
+                  value={username}
+                  onChange={(e) => dispatch({ type: "formChanged", patch: { username: e.target.value } })}
+                  placeholder={t("Enter your username")}
+                  autoFocus
+                  autoComplete="username"
+                  className="h-11 rounded-[var(--radius)] bg-background/70"
+                />
+              </div>
               <div className="space-y-1.5">
                 <Label htmlFor="password">{t("Password")}</Label>
                 <div className="relative">
@@ -264,7 +288,6 @@ export default function LoginPage() {
                     value={password}
                     onChange={(e) => dispatch({ type: "formChanged", patch: { password: e.target.value } })}
                     placeholder={t("Enter your password")}
-                    autoFocus
                     autoComplete="current-password"
                     enterKeyHint="go"
                     className="h-11 rounded-[var(--radius)] bg-background/70 pr-11"
@@ -280,6 +303,14 @@ export default function LoginPage() {
                   </button>
                 </div>
               </div>
+
+              <label className="flex items-center gap-2 text-muted-foreground text-sm">
+                <Checkbox
+                  checked={remember}
+                  onCheckedChange={(v) => dispatch({ type: "formChanged", patch: { remember: v === true } })}
+                />
+                {t("Keep me signed in for 7 days")}
+              </label>
 
               <div className="rounded-[var(--radius)] border border-border/70 bg-muted/25 px-3 py-2.5">
                 <div className="flex items-start gap-2.5">
@@ -320,7 +351,7 @@ export default function LoginPage() {
               <Button
                 type="submit"
                 className="h-11 w-full gap-2 rounded-[var(--radius)]"
-                disabled={loading || !password || !agreed}
+                disabled={loading || !username.trim() || !password || !agreed}
               >
                 {loading && <Loader2 className="size-4 animate-spin" />}
                 {loading ? t("Signing in...") : t("Sign in")}
