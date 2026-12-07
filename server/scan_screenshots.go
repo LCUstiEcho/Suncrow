@@ -50,6 +50,11 @@ func (s *Server) collectMissingScreenshots() {
 	if store == nil {
 		return
 	}
+	if n, err := store.LinkHTTPScreenshotSiblings(); err != nil {
+		log.Printf("[screenshots] link https siblings: %v", err)
+	} else if n > 0 {
+		log.Printf("[screenshots] linked %d http asset(s) to https screenshots", n)
+	}
 	active, err := store.HasActiveScreenshotJob()
 	if err != nil {
 		log.Printf("[screenshots] check active jobs: %v", err)

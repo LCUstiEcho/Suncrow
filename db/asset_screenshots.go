@@ -54,6 +54,36 @@ SELECT EXISTS(
 	return active, err
 }
 
+// LinkHTTPScreenshotSiblings reuses the captured HTTPS screenshot for the
+// equivalent HTTP asset on the same host. httpx follows the redirect and keys
+// the screenshot by the final URL, which would otherwise leave the 80/443
+// duplicate forever in the "missing screenshot" queue.
+func (s *ScanStore) LinkHTTPScreenshotSiblings() (int64, error) {
+	res, err := s.db.Exec(`
+UPDATE assets a
+SET screenshot_artifact_id=s.screenshot_artifact_id
+FROM assets s
+WHERE a.type='service'
+  AND a.screenshot_artifact_id IS NULL
+  AND a.url LIKE 'http://%'
+  AND (a.port IS NULL OR a.port=80)
+  AND s.type='service'
+  AND s.url LIKE 'https://%'
+  AND (s.port IS NULL OR s.port=443)
+  AND s.screenshot_artifact_id IS NOT NULL
+  AND EXISTS (SELECT 1 FROM scan_artifacts sa WHERE sa.id=s.screenshot_artifact_id)
+  AND a.company_id IS NOT DISTINCT FROM s.company_id
+  AND a.domain = s.domain`)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 // ClaimScreenshotCandidates atomically selects assets missing a screenshot and
 // stamps their last attempt. Active screenshot jobs are excluded by scope URL,
 // and a failed capture is retried only after retryAfter elapses.
