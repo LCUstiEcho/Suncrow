@@ -3151,6 +3151,7 @@
   "New one-shot scan": "Nouveau scan ponctuel",
   "Targets must already be operator-approved in the task or company scope. The server snapshots the resolved scope on the job.": "Les cibles doivent déjà être approuvées par l’opérateur dans le périmètre de la tâche ou de l’entreprise. Le serveur instantanéise le périmètre résolu sur le job.",
   "Optional; generated when empty": "Facultatif ; généré si vide",
+  "Targets": "Cibles",
   "Targets (one per line)": "Cibles (une par ligne)",
   "Domains, IPs or URLs. Lines starting with # are ignored.": "Domaines, IP ou URL. Les lignes commençant par # sont ignorées.",
   "Workflow": "Workflow",

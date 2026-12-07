@@ -3151,6 +3151,7 @@
   "New one-shot scan": "Yeni tek seferlik tarama",
   "Targets must already be operator-approved in the task or company scope. The server snapshots the resolved scope on the job.": "Hedefler görev veya şirket kapsamında operatör tarafından onaylanmış olmalıdır. Sunucu çözümlenmiş kapsamın anlık görüntüsünü işe kaydeder.",
   "Optional; generated when empty": "İsteğe bağlı; boşsa oluşturulur",
+  "Targets": "Hedefler",
   "Targets (one per line)": "Hedefler (her satıra bir tane)",
   "Domains, IPs or URLs. Lines starting with # are ignored.": "Alan adları, IP'ler veya URL'ler. # ile başlayan satırlar yok sayılır.",
   "Workflow": "İş akışı",

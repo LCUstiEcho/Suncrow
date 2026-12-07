@@ -3213,6 +3213,7 @@
   "New one-shot scan": "新建一次性扫描",
   "Targets must already be operator-approved in the task or company scope. The server snapshots the resolved scope on the job.": "目标必须已在任务或企业范围内获得操作员批准。服务器会在作业上快照解析后的范围。",
   "Optional; generated when empty": "可选；留空时自动生成",
+  "Targets": "目标",
   "Targets (one per line)": "目标（每行一个）",
   "Domains, IPs or URLs. Lines starting with # are ignored.": "域名、IP 或 URL。以 # 开头的行会被忽略。",
   "Workflow": "工作流",

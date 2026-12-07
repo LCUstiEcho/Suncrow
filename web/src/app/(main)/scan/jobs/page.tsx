@@ -9,17 +9,20 @@ import {
   ArrowRightIcon,
   CalendarClockIcon,
   CpuIcon,
+  PauseIcon,
+  PlayIcon,
   PlusIcon,
   RefreshCwIcon,
   ScanLineIcon,
   ServerIcon,
+  SquareIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { StatCard } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -34,6 +37,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -206,11 +210,23 @@ export default function ScanJobsPage() {
       </div>
 
       {loading ? (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-44 rounded-xl" />
-          ))}
-        </div>
+        <Card className="overflow-hidden py-0">
+          <div className="flex items-center gap-2 border-b px-4 py-3 text-muted-foreground text-xs">
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="ml-auto h-3 w-16" />
+          </div>
+          <div className="divide-y">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="flex items-center gap-6 px-4 py-3.5">
+                <Skeleton className="h-9 w-56" />
+                <Skeleton className="h-5 w-20" />
+                <Skeleton className="h-5 w-36" />
+                <Skeleton className="h-5 w-28" />
+                <Skeleton className="ml-auto h-7 w-24" />
+              </div>
+            ))}
+          </div>
+        </Card>
       ) : jobs.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
@@ -227,11 +243,26 @@ export default function ScanJobsPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {jobs.map((job) => (
-            <JobCard key={job.id} job={job} progress={progress[String(job.id)]} onChanged={load} />
-          ))}
-        </div>
+        <Card className="overflow-hidden py-0">
+          <Table className="min-w-[1080px]">
+            <TableHeader className="bg-muted/35">
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="w-[260px] pl-4">{t("Job")}</TableHead>
+                <TableHead className="w-[130px]">{t("Status")}</TableHead>
+                <TableHead className="w-[190px]">{t("Progress")}</TableHead>
+                <TableHead className="w-[210px]">{t("Targets")}</TableHead>
+                <TableHead className="w-[130px]">{t("Outcome")}</TableHead>
+                <TableHead className="w-[100px]">{t("Created at")}</TableHead>
+                <TableHead className="w-[112px] pr-4 text-right">{t("Actions")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {jobs.map((job) => (
+                <JobRow key={job.id} job={job} progress={progress[String(job.id)]} onChanged={load} />
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
       )}
 
       <CreateScanDialog
@@ -246,7 +277,7 @@ export default function ScanJobsPage() {
   );
 }
 
-function JobCard({
+function JobRow({
   job,
   progress,
   onChanged,
@@ -255,12 +286,14 @@ function JobCard({
   progress?: ProgressMap[string];
   onChanged: () => void;
 }) {
+  const router = useRouter();
   const meta = SCAN_JOB_STATUS_META[job.status] ?? SCAN_JOB_STATUS_META.draft;
   const pct =
     progress && progress.work_items > 0
       ? Math.round((progress.work_done / progress.work_items) * 100)
       : meta.progress;
   const targets = scanTargets(job.scope_snapshot as Record<string, unknown> | undefined);
+  const detailHref = `/scan/jobs/detail?id=${job.id}`;
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try {
@@ -273,97 +306,155 @@ function JobCard({
   };
 
   return (
-    <Card className="transition-colors hover:border-primary/30">
-      <CardHeader className="gap-2 pb-2">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <CardTitle className="flex min-w-0 items-center gap-2 text-base">
-              <Link href={`/scan/jobs/detail?id=${job.id}`} className="truncate hover:underline">
-                {job.name}
-              </Link>
-              <span className="shrink-0 font-mono text-muted-foreground text-xs">#{job.id}</span>
-            </CardTitle>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <ScanStatusBadge status={job.status} />
-              <ScanSourceBadge source={job.target_source} />
-              <Badge variant="outline" className="text-[10px]">
-                {job.origin === "schedule" ? t("Scheduled") : t("Manual")}
-              </Badge>
-              {job.profile_name && (
-                <Badge variant="outline" className="text-[10px]">
-                  {job.profile_name}
-                </Badge>
-              )}
-            </div>
-          </div>
-          <ScanTime value={job.created_at} />
+    <TableRow
+      className={`cursor-pointer border-l-2 ${
+        job.status === "running" ? "border-l-primary bg-primary/[0.035]" : "border-l-transparent"
+      }`}
+      onClick={() => router.push(detailHref)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          router.push(detailHref);
+        }
+      }}
+      tabIndex={0}
+    >
+      <TableCell className="min-w-0 pl-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <Link
+            href={detailHref}
+            className="max-w-[190px] truncate font-medium hover:underline"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {job.name}
+          </Link>
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">#{job.id}</span>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div>
-          <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>
-              {progress
-                ? t("{done}/{total} work items", { done: progress.work_done, total: progress.work_items })
-                : t("Waiting for work items")}
-            </span>
-            <span>{pct}%</span>
-          </div>
-          <Progress value={pct} className="h-1.5" />
-        </div>
-
-        <div className="flex flex-wrap gap-1.5">
-          {(progress?.engines?.length ? progress.engines : ["subfinder", "httpx", "nuclei"]).map((engine) => (
-            <Badge key={engine} variant="secondary" className="font-mono text-[10px]">
-              {engine}
-            </Badge>
-          ))}
-        </div>
-
-        <div className="min-h-8 text-muted-foreground text-xs">
-          {targets.length > 0 ? (
-            <div className="flex flex-wrap gap-1">
-              {targets.slice(0, 4).map((target) => (
-                <span key={target} className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-                  {target}
-                </span>
-              ))}
-              {targets.length > 4 && <span className="text-[10px]">+{targets.length - 4}</span>}
-            </div>
-          ) : (
-            <span>{t("No targets snapshotted")}</span>
+        <div className="mt-1 flex min-w-0 items-center gap-1.5">
+          {job.profile_name && (
+            <span className="max-w-[130px] truncate text-[11px] text-muted-foreground">{job.profile_name}</span>
           )}
+          <ScanSourceBadge source={job.target_source} />
         </div>
-
-        <div className="flex items-center justify-between gap-2 border-t pt-2">
-          <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
-            <span>{t("Observations")}: {progress?.observations ?? 0}</span>
-            <span>{t("Candidates")}: {progress?.candidates ?? 0}</span>
-            {progress?.work_failed ? <span className="text-destructive">{t("Failed work")}: {progress.work_failed}</span> : null}
+      </TableCell>
+      <TableCell>
+        <ScanStatusBadge status={job.status} />
+        <div className="mt-1">
+          <Badge variant="outline" className="text-[10px] text-muted-foreground">
+            {job.origin === "schedule" ? t("Scheduled") : t("Manual")}
+          </Badge>
+        </div>
+      </TableCell>
+      <TableCell>
+        <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+          <span className="truncate">
+            {progress
+              ? t("{done}/{total} work items", { done: progress.work_done, total: progress.work_items })
+              : t("Waiting for work items")}
+          </span>
+          <span className="shrink-0 text-foreground">{pct}%</span>
+        </div>
+        <Progress value={pct} className="h-1" />
+        <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground" title={progress?.engines?.join(", ")}>
+          {progress?.engines?.length ? progress.engines.join(" · ") : "—"}
+        </div>
+      </TableCell>
+      <TableCell className="max-w-[210px]">
+        {targets.length > 0 ? (
+          <>
+            <div className="text-xs tabular-nums">
+              <span className="font-medium text-foreground">{targets.length}</span>{" "}
+              <span className="text-muted-foreground">{t("targets")}</span>
+            </div>
+            <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground" title={targets.join("\n")}>
+              {targets[0]}
+              {targets.length > 1 ? ` +${targets.length - 1}` : ""}
+            </div>
+          </>
+        ) : (
+          <span className="text-[11px] text-muted-foreground">{t("No targets snapshotted")}</span>
+        )}
+      </TableCell>
+      <TableCell className="text-[11px]">
+        <div className="flex items-center gap-1.5">
+          <span className="text-foreground tabular-nums">{progress?.observations ?? 0}</span>
+          <span className="text-muted-foreground">{t("Observations")}</span>
+        </div>
+        <div className="mt-0.5 flex items-center gap-1.5">
+          <span className="text-foreground tabular-nums">{progress?.candidates ?? 0}</span>
+          <span className="text-muted-foreground">{t("Candidates")}</span>
+        </div>
+        {progress?.work_failed ? (
+          <div className="mt-0.5 text-destructive tabular-nums">
+            {progress.work_failed} {t("Failed work")}
           </div>
-          <div className="flex items-center gap-1">
-            {job.status === "running" && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => act(() => api.scanPauseJob(job.id), t("Scan paused"))}>
-                {t("Pause")}
-              </Button>
-            )}
-            {job.status === "paused" && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => act(() => api.scanResumeJob(job.id), t("Scan resumed"))}>
-                {t("Resume")}
-              </Button>
-            )}
-            {(job.status === "queued" || job.status === "running" || job.status === "paused") && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-destructive text-xs" onClick={() => act(() => api.scanCancelJob(job.id), t("Scan cancelled"))}>
-                {t("Cancel")}
-              </Button>
-            )}
-            <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
-              <Link href={`/scan/jobs/detail?id=${job.id}`}>{t("Details")}</Link>
+        ) : null}
+      </TableCell>
+      <TableCell>
+        <ScanTime value={job.created_at} />
+      </TableCell>
+      <TableCell className="pr-4 text-right">
+        <div className="flex items-center justify-end gap-0.5">
+          {job.status === "running" && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              title={t("Pause")}
+              aria-label={t("Pause")}
+              onClick={(event) => {
+                event.stopPropagation();
+                void act(() => api.scanPauseJob(job.id), t("Scan paused"));
+              }}
+            >
+              <PauseIcon className="size-3.5" />
             </Button>
-          </div>
+          )}
+          {job.status === "paused" && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              title={t("Resume")}
+              aria-label={t("Resume")}
+              onClick={(event) => {
+                event.stopPropagation();
+                void act(() => api.scanResumeJob(job.id), t("Scan resumed"));
+              }}
+            >
+              <PlayIcon className="size-3.5" />
+            </Button>
+          )}
+          {(job.status === "queued" || job.status === "running" || job.status === "paused") && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 text-destructive hover:text-destructive"
+              title={t("Cancel")}
+              aria-label={t("Cancel")}
+              onClick={(event) => {
+                event.stopPropagation();
+                void act(() => api.scanCancelJob(job.id), t("Scan cancelled"));
+              }}
+            >
+              <SquareIcon className="size-3.5" />
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            title={t("Details")}
+            aria-label={t("Details")}
+            asChild
+          >
+            <Link href={detailHref} onClick={(event) => event.stopPropagation()}>
+              <ArrowRightIcon className="size-3.5" />
+            </Link>
+          </Button>
         </div>
-      </CardContent>
-    </Card>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -482,8 +573,8 @@ function CreateScanDialog({
             </div>
           </div>
           {placement === "local_first" && (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={overflow} onCheckedChange={(v) => setOverflow(v === true)} />
+            <label htmlFor="scan-job-overflow" className="flex items-center gap-2 text-sm">
+              <Checkbox id="scan-job-overflow" checked={overflow} onCheckedChange={(v) => setOverflow(v === true)} />
               {t("Allow remote overflow when the local node is busy or offline")}
             </label>
           )}

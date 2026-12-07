@@ -3151,6 +3151,7 @@
   "New one-shot scan": "Quét một lần mới",
   "Targets must already be operator-approved in the task or company scope. The server snapshots the resolved scope on the job.": "Mục tiêu phải đã được người vận hành phê duyệt trong phạm vi nhiệm vụ hoặc công ty. Máy chủ sẽ chụp nhanh phạm vi đã phân giải trên tác vụ.",
   "Optional; generated when empty": "Tùy chọn; tự tạo khi để trống",
+  "Targets": "Mục tiêu",
   "Targets (one per line)": "Mục tiêu (mỗi dòng một mục)",
   "Domains, IPs or URLs. Lines starting with # are ignored.": "Tên miền, IP hoặc URL. Các dòng bắt đầu bằng # sẽ bị bỏ qua.",
   "Workflow": "Quy trình",
