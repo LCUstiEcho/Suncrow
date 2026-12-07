@@ -71,7 +71,9 @@ repo_context() {
 
 post_comment() { # $1 = issue or PR number, $2 = markdown text
   { echo "$2"; echo; echo "$FOOTER"; } > /tmp/bot-comment.md
-  if gh issue view "$1" --json pull_request --jq '.pull_request' | grep -q .; then
+  local pr_json
+  pr_json="$(gh issue view "$1" --json pull_request --jq '.pull_request' 2>/dev/null || true)"
+  if grep -q . <<<"$pr_json"; then
     gh pr comment "$1" --body-file /tmp/bot-comment.md
   else
     gh issue comment "$1" --body-file /tmp/bot-comment.md
@@ -112,8 +114,9 @@ apply_labels() { # $1 = issue number, $2 = comma separated label names from the 
 }
 
 already_triaged() { # $1 = issue number
-  gh api "repos/$repo/issues/$1/comments" --jq '.[].body' 2>/dev/null \
-    | grep -q 'automated reply from the repo bot'
+  local comments
+  comments="$(gh api "repos/$repo/issues/$1/comments" --jq '.[].body' 2>/dev/null || true)"
+  grep -q 'automated reply from the repo bot' <<<"$comments"
 }
 
 answer=""
@@ -159,7 +162,7 @@ $(repo_context)" json)
     number=$(jq -r '.issue.number' <<<"$ev")
     body=$(jq -r '.comment.body' <<<"$ev")
     question="${body#*@suncrow-bot}"            # strip up to the mention
-    echo "$body" | grep -qi '@suncrow-bot' || { log "no mention; skipping"; exit 0; }
+    grep -qi '@suncrow-bot' <<<"$body" || { log "no mention; skipping"; exit 0; }
     eyes "$number"
     answer=$(ask_model \
       'You are the helper bot of an open-source Go + Next.js repository (an autonomous penetration testing agent system; AGPL-3.0). Someone pinged you with a question about this repository. Answer it concisely from the repository summary, saying plainly when you are not sure and suggesting a proper issue. Never state that a file, directory or feature does not exist because it is missing from that summary: it lists directories, not every file. Maximum 180 words, plain markdown, reply in the language of the question.' \

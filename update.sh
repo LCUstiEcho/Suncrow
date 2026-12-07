@@ -132,7 +132,7 @@ resolve_docker_sock(){
   if [ ! -r "$sock" ] || [ ! -w "$sock" ]; then
     die "the Docker API socket $sock is not readable and writable by $(id -un); add that user to the engine's group or run a rootless engine"
   fi
-  if find -L "$sock" -maxdepth 0 -perm -0002 2>/dev/null | grep -q .; then
+  if [ -n "$(find -L "$sock" -maxdepth 0 -perm -0002 2>/dev/null)" ]; then
     die "the Docker API socket $sock is world-writable; run 'chmod o-w $sock' and rerun"
   fi
   DOCKER_SOCK_RESOLVED="$sock"
@@ -183,6 +183,19 @@ detect_compose(){
   return 1
 }
 
+# scan_node_enabled reports whether this deployment already opted into the
+# optional scan executor, either through COMPOSE_PROFILES or an existing
+# container. update_docker then rebuilds it too; otherwise a control-plane
+# update can leave the node on the previous scan-engine image.
+scan_node_enabled(){
+  local services
+  case ",${COMPOSE_PROFILES:-}," in
+    *,scan,*) return 0 ;;
+  esac
+  services="$("${COMPOSE_CMD[@]}" ps -a --format '{{.Service}}' 2>/dev/null || true)"
+  grep -qx 'suncrow-scan-node' <<<"$services"
+}
+
 # ── (1) Docker update ───────────────────────────────
 update_docker(){
   command -v docker >/dev/null 2>&1 \
@@ -204,8 +217,15 @@ update_docker(){
   info "Building the panel and the sandbox images from this checkout…"
   "${COMPOSE_CMD[@]}" build suncrow suncrow-runner
   "${COMPOSE_CMD[@]}" --profile build-only build suncrow-worker suncrow-egress-proxy
+  if scan_node_enabled; then
+    info "Rebuilding the enabled scan node…"
+    "${COMPOSE_CMD[@]}" --profile scan build suncrow-scan-node
+  fi
   info "Recreating suncrow and suncrow-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d suncrow suncrow-runner
+  if scan_node_enabled; then
+    "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node
+  fi
   ok "Update complete → http://localhost:8787"
   info "View logs: ${COMPOSE_CMD[*]} logs -f suncrow"
   info "Clean up old images (optional): docker image prune -f"
@@ -222,7 +242,7 @@ update_local(){
   if command -v npm >/dev/null 2>&1; then
     info "Rebuilding frontend static assets…"
     ( cd web && npm ci --ignore-scripts && npm run build:static )
-    rm -rf server/webui/dist && mkdir -p server/webui && cp -r web/out server/webui/dist
+    rm -rf server/webui/dist && mkdir -p server/webui && cp -R web/out server/webui/dist
     info "Recompiling the embedded single binary (version ${BUILD_VERSION})…"
     CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "${LDFLAGS}" -o suncrow ./cmd/suncrow
   else
