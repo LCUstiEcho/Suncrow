@@ -31,7 +31,7 @@ if ($dirty -and -not $Force) {
 
 $remoteDeploy = @'
 set -e
-cd "$REMOTE_PATH"
+cd $REMOTE_PATH
 git fetch origin "$BRANCH"
 git reset --hard "origin/$BRANCH"
 docker compose build suncrow
