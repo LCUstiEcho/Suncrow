@@ -30,6 +30,7 @@ func main() {
 	httpPort := envInt("SUNCROW_PROXY_PORT", sandbox.DefaultProxyPort)
 	socksPort := envInt("SUNCROW_SOCKS_PORT", sandbox.DefaultSocksPort)
 	logPath := strings.TrimSpace(os.Getenv("SUNCROW_EGRESS_LOG_PATH"))
+	upstreamAddr := strings.TrimSpace(os.Getenv("SUNCROW_EGRESS_UPSTREAM_ADDR"))
 	if logPath == "" && taskID != "" {
 		logPath = fmt.Sprintf("/app/data/tasks/%s/egress.jsonl", taskID)
 	}
@@ -37,9 +38,37 @@ func main() {
 	logger := sandbox.NewEgressLogger(taskID, logPath, os.Stdout)
 	defer logger.Close()
 
+	httpAddr := fmt.Sprintf(":%d", httpPort)
+	socksAddr := fmt.Sprintf(":%d", socksPort)
+	allowedSources := sandbox.ParseCSV(os.Getenv("SUNCROW_EGRESS_ALLOWED_SOURCE"))
+	if upstreamAddr != "" {
+		relay, err := sandbox.NewUpstreamRelay(upstreamAddr, allowedSources)
+		if err != nil {
+			log.Fatalf("[egress-proxy] invalid upstream relay: %v", err)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		log.Printf("[egress-proxy] upstream=%s http=%s socks5=%s", upstreamAddr, httpAddr, socksAddr)
+		if err := relay.ListenAndServe(ctx, httpAddr, socksAddr); err != nil {
+			log.Fatalf("[egress-proxy] upstream relay failed: %v", err)
+		}
+		return
+	}
+
 	policy, err := sandbox.NewEgressPolicy(taskID, domains, cidrs, logger)
 	if err != nil {
 		log.Fatalf("[egress-proxy] invalid scope policy: %v", err)
+	}
+	var sourcePrefixes []netip.Prefix
+	for _, raw := range allowedSources {
+		pfx, err := netip.ParsePrefix(raw)
+		if err != nil {
+			log.Fatalf("[egress-proxy] invalid SUNCROW_EGRESS_ALLOWED_SOURCE entry %q: %v", raw, err)
+		}
+		if pfx.Addr().Is4In6() {
+			log.Fatalf("[egress-proxy] SUNCROW_EGRESS_ALLOWED_SOURCE entry %q is IPv4-mapped; use the IPv4 CIDR", raw)
+		}
+		sourcePrefixes = append(sourcePrefixes, pfx.Masked())
 	}
 	// Ranges no scope may open (set by the Kubernetes backend: cluster networks,
 	// API server, metadata).
@@ -51,12 +80,11 @@ func main() {
 		policy.Never = append(policy.Never, pfx.Masked())
 	}
 	proxy := sandbox.NewEgressProxy(policy)
+	proxy.AllowedSources = sourcePrefixes
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	httpAddr := fmt.Sprintf(":%d", httpPort)
-	socksAddr := fmt.Sprintf(":%d", socksPort)
 	log.Printf("[egress-proxy] task=%s http=%s socks5=%s domains=%d cidrs=%d", taskID, httpAddr, socksAddr, len(domains), len(cidrs))
 	if err := proxy.ListenAndServe(ctx, httpAddr, socksAddr); err != nil {
 		log.Fatalf("[egress-proxy] failed: %v", err)

@@ -13,8 +13,8 @@ import (
 // ---------- LLM profiles ----------
 
 type LLMProfile struct {
-	ID                 int64   `json:"id"`
-	Name               string  `json:"name"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 	// KeyGroup links profiles that are the same provider/model with different
 	// API keys. Empty means the UI derives a group from format/base_url/model.
 	KeyGroup           string  `json:"key_group,omitempty"`

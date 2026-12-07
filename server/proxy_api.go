@@ -1,14 +1,22 @@
 package server
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/link"
 )
 
 func (s *Server) proxyNodeStore() *db.ProxyNodeStore {
@@ -28,8 +36,20 @@ func writeProxyError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, "proxy node not found")
 	case errors.Is(err, db.ErrProxyNodeConflict):
 		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, db.ErrProxyEnrollmentExpired), errors.Is(err, db.ErrProxyEnrollmentUsed):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, db.ErrProxyNodeNotEnrolled):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, db.ErrProxyNodeUnauthorized):
+		writeErr(w, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, db.ErrProxyEnrollmentInvalid):
+		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, db.ErrProxyNodeInvalid):
 		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, db.ErrProxyAuthorizationMissing), errors.Is(err, db.ErrProxyScopeEmpty):
+		writeErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, link.ErrProxyLinkOffline):
+		writeErr(w, http.StatusConflict, "proxy node link is offline")
 	default:
 		writeErr(w, http.StatusInternalServerError, err.Error())
 	}
@@ -96,6 +116,76 @@ func (s *Server) proxyCreateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, node)
+}
+
+// proxyEnrollmentToken returns the one-time installer command. The plaintext
+// token exists only in this response and in the operator's clipboard.
+func (s *Server) proxyEnrollmentToken(w http.ResponseWriter, r *http.Request) {
+	store := s.proxyNodeStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	if strings.TrimSpace(s.agentListenAddr) == "" {
+		writeErr(w, http.StatusServiceUnavailable, "agent link is disabled")
+		return
+	}
+	ca, err := s.ensureAgentCA()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "agent-link CA unavailable")
+		return
+	}
+	token, err := link.NewEnrollmentToken()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "generate enrollment token failed")
+		return
+	}
+	expiresAt := time.Now().Add(15 * time.Minute)
+	enrollment, err := store.CreateEnrollmentToken(r.Context(), r.PathValue("id"), link.TokenHash(token), expiresAt, s.approver(r))
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
+	baseURL := s.agentBaseURL(r)
+	dataDirLinux := "/var/lib/suncrow/agent"
+	dataDirWindows := `C:\ProgramData\Suncrow\agent`
+	workerEgressFlags := ""
+	if enrollment.ExecutionMode == "worker" {
+		// A worker without a bridge cannot satisfy the panel's egress grant.
+		// Bind on all interfaces so the operator can point containers at a
+		// host/IP that is actually reachable on that host.
+		workerEgressFlags = " --egress-listen 0.0.0.0:0"
+	}
+	commonLinux := fmt.Sprintf("--panel %s --token %s --ca-fingerprint %s --data-dir %s --execution-mode %s --build-channel %s",
+		shellQuote(baseURL), shellQuote(token), shellQuote(ca.Fingerprint()),
+		shellQuote(dataDirLinux), shellQuote(enrollment.ExecutionMode), shellQuote(enrollment.BuildChannel)) +
+		workerEgressFlags
+	commonWindows := fmt.Sprintf("--panel %s --token %s --ca-fingerprint %s --data-dir %s --execution-mode %s --build-channel %s",
+		windowsQuote(baseURL), windowsQuote(token), windowsQuote(ca.Fingerprint()),
+		windowsQuote(dataDirWindows), windowsQuote(enrollment.ExecutionMode), windowsQuote(enrollment.BuildChannel)) +
+		workerEgressFlags
+	commandWindows := "# Run these commands in an elevated PowerShell\r\n" +
+		`.\suncrow-runner.exe enroll ` + commonWindows + " --run=false\r\n" +
+		`.\suncrow-runner.exe install-service --data-dir ` + windowsQuote(dataDirWindows) + workerEgressFlags + "\r\n" +
+		"sc.exe start SuncrowAgent"
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"token":           token,
+		"expires_at":      enrollment.ExpiresAt,
+		"ca_fingerprint":  ca.Fingerprint(),
+		"panel_url":       baseURL,
+		"execution_mode":  enrollment.ExecutionMode,
+		"build_channel":   enrollment.BuildChannel,
+		"command_linux":   "sudo ./suncrow-runner enroll " + commonLinux,
+		"command_windows": commandWindows,
+	})
+}
+
+func windowsQuote(value string) string {
+	value = strings.ReplaceAll(value, "`", "``")
+	value = strings.ReplaceAll(value, `"`, "`\"")
+	value = strings.ReplaceAll(value, "$", "`$")
+	return `"` + value + `"`
 }
 
 func (s *Server) proxyGetNode(w http.ResponseWriter, r *http.Request) {
@@ -310,10 +400,6 @@ func (s *Server) proxySummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// proxyCoverage is intentionally read-only and returns an empty matrix until
-// authorization scope snapshots and runner reachability are populated by the
-// agent enrollment slice. The summary still exposes the number of active
-// authorizations so the UI can distinguish "not configured" from "no gaps".
 func (s *Server) proxyCoverage(w http.ResponseWriter, r *http.Request) {
 	store := s.proxyNodeStore()
 	if store == nil {
@@ -329,25 +415,333 @@ func (s *Server) proxyCoverage(w http.ResponseWriter, r *http.Request) {
 		}
 		companyID = id
 	}
-	var active int
-	args := []any{}
-	where := ""
-	if companyID > 0 {
-		where = " AND company_id=$1"
-		args = append(args, companyID)
+	coverage, err := store.Coverage(r.Context(), companyID)
+	if err != nil {
+		writeProxyError(w, err)
+		return
 	}
-	if err := s.m.pg.QueryRowContext(r.Context(), `
-SELECT count(*)::int FROM company_authorizations
-WHERE status='active' AND starts_at <= now() AND ends_at > now()`+where, args...).Scan(&active); err != nil {
+	writeJSON(w, http.StatusOK, coverage)
+}
+
+type proxyProbeRequest struct {
+	CompanyID int64  `json:"company_id"`
+	NodeID    string `json:"node_id"`
+	Target    string `json:"target"`
+	Port      int    `json:"port"`
+	Scheme    string `json:"scheme"`
+}
+
+type proxyProbeResponse struct {
+	RequestID  string `json:"request_id"`
+	CompanyID  int64  `json:"company_id"`
+	NodeID     string `json:"node_id"`
+	NodeName   string `json:"node_name"`
+	Target     string `json:"target"`
+	Port       int    `json:"port"`
+	Scheme     string `json:"scheme"`
+	Reachable  bool   `json:"reachable"`
+	LatencyMS  int    `json:"latency_ms"`
+	ResolvedIP string `json:"resolved_ip,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// proxyReachabilityProbe is the only operator-facing entry into the proxy
+// data plane. It requires an active company authorization, re-checks the
+// target against the frozen scope, opens one short-lived yamux stream to an
+// online tunnel node and records the handshake result as fresh evidence.
+func (s *Server) proxyReachabilityProbe(w http.ResponseWriter, r *http.Request) {
+	store := s.proxyNodeStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	var body proxyProbeRequest
+	if !decodeProxyBody(w, r, &body) {
+		return
+	}
+	body.Target = normalizeProbeTarget(body.Target)
+	body.NodeID = strings.TrimSpace(body.NodeID)
+	body.Scheme = strings.TrimSpace(body.Scheme)
+	if body.Scheme == "" {
+		body.Scheme = "http-connect"
+	}
+	switch {
+	case body.CompanyID <= 0:
+		writeErr(w, http.StatusBadRequest, "company_id is required")
+		return
+	case body.Target == "" || len(body.Target) > 253:
+		writeErr(w, http.StatusBadRequest, "target is required")
+		return
+	case body.Port <= 0 || body.Port > 65535:
+		writeErr(w, http.StatusBadRequest, "port is invalid")
+		return
+	case body.Scheme != "http-connect" && body.Scheme != "socks5":
+		writeErr(w, http.StatusBadRequest, "scheme must be http-connect or socks5")
+		return
+	}
+
+	scopes, err := store.ProbeScope(r.Context(), body.CompanyID)
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
+	if !db.ProxyScopeAllowsTarget(scopes, body.Target) {
+		writeErr(w, http.StatusForbidden, "target is outside the approved company scope")
+		return
+	}
+	domains, cidrs := splitProbeScopes(scopes)
+	if len(domains) == 0 && len(cidrs) == 0 {
+		writeProxyError(w, db.ErrProxyScopeEmpty)
+		return
+	}
+
+	node, err := s.selectProbeNode(r, store, body.CompanyID, body.NodeID)
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
+
+	requestID := uuid.NewString()
+	deadline := time.Now().Add(10 * time.Second)
+	preq := link.ProxyRequest{
+		V:            1,
+		Purpose:      link.ProxyPurposeReachability,
+		CompanyID:    body.CompanyID,
+		Scheme:       body.Scheme,
+		Host:         body.Target,
+		Port:         body.Port,
+		ScopeDomains: domains,
+		ScopeCIDRs:   cidrs,
+		Deadline:     deadline.UTC(),
+		RequestID:    requestID,
+	}
+	if err := preq.ValidateReachabilityProbe(time.Now()); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"summary": map[string]int{
-			"covered": 0, "gaps": 0, "overreach": 0, "unverified": active,
-		},
-		"items":          []any{},
-		"authorizations": active,
-		"note":           "authorization scope snapshots and reachability appear after the agent enrollment slice",
+	stream, err := s.openAgentProxyStream(node.ID, preq)
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
+	defer stream.Close()
+	_ = stream.SetDeadline(deadline)
+
+	started := time.Now()
+	var resolvedIP string
+	switch body.Scheme {
+	case "http-connect":
+		resolvedIP, err = probeHTTPConnect(stream, body.Target, body.Port)
+	case "socks5":
+		resolvedIP, err = probeSOCKS5(stream, body.Target, body.Port)
+	}
+	latency := int(time.Since(started).Milliseconds())
+	probeErr := err
+
+	access := db.ProxyAccessEvent{
+		CompanyID: body.CompanyID, RunnerID: node.ID,
+		Target:    net.JoinHostPort(body.Target, strconv.Itoa(body.Port)),
+		RequestID: requestID, RequestedBy: s.approver(r), Protocol: body.Scheme,
+		Purpose: link.ProxyPurposeReachability, RemoteAddr: peerIP(r),
+	}
+	access.ResolvedIP = resolvedIP
+	if probeErr != nil {
+		access.Action = "proxy.deny"
+		access.Reason = truncateProbeReason(probeErr.Error())
+	} else {
+		access.Action = "proxy.connect"
+		kind, value, port := probeEvidence(body.Target, body.Port)
+		recErr := store.RecordProxyReachability(r.Context(), db.ProxyReachabilityInput{
+			RunnerID: node.ID, Kind: kind, Value: value, ResolvedIP: resolvedIP,
+			Source: "probe", Port: port, LatencyMS: latency,
+			Detail: map[string]any{
+				"request_id": requestID, "scheme": body.Scheme,
+				"target": body.Target, "port": body.Port, "resolved_ip": resolvedIP,
+			},
+		})
+		if recErr != nil {
+			access.Reason = truncateProbeReason("evidence write failed: " + recErr.Error())
+		}
+	}
+	_ = store.RecordProxyAccess(r.Context(), access)
+
+	out := proxyProbeResponse{
+		RequestID: requestID, CompanyID: body.CompanyID, NodeID: node.ID, NodeName: node.Name,
+		Target: body.Target, Port: body.Port, Scheme: body.Scheme,
+		Reachable: probeErr == nil, LatencyMS: latency, ResolvedIP: resolvedIP,
+	}
+	if probeErr != nil {
+		out.Error = probeErr.Error()
+	} else if access.Reason != "" {
+		out.Error = access.Reason
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) selectProbeNode(
+	r *http.Request, store *db.ProxyNodeStore, companyID int64, nodeID string,
+) (*db.ProxyNode, error) {
+	if nodeID != "" {
+		node, err := store.Get(r.Context(), nodeID)
+		if err != nil {
+			return nil, err
+		}
+		if node.CompanyID != companyID {
+			return nil, db.ErrProxyNodeNotFound
+		}
+		if node.ExecutionMode != "tunnel" || node.Status != "online" || node.DesiredState != "active" {
+			return nil, link.ErrProxyLinkOffline
+		}
+		if s.agentLinkFor(node.ID) == nil {
+			return nil, link.ErrProxyLinkOffline
+		}
+		return node, nil
+	}
+	nodes, err := store.List(r.Context(), db.ProxyNodeFilter{
+		CompanyID: companyID, Status: "online", Mode: "tunnel", Limit: 100,
 	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range nodes {
+		if s.agentLinkFor(nodes[i].ID) != nil {
+			return &nodes[i], nil
+		}
+	}
+	return nil, link.ErrProxyLinkOffline
+}
+
+func splitProbeScopes(scopes []db.ProxyScopeEntry) (domains, cidrs []string) {
+	for _, scope := range scopes {
+		switch scope.Kind {
+		case "domain":
+			domains = append(domains, scope.Value)
+		case "cidr":
+			cidrs = append(cidrs, scope.Value)
+		}
+	}
+	return domains, cidrs
+}
+
+func normalizeProbeTarget(target string) string {
+	target = strings.TrimSpace(target)
+	if strings.HasPrefix(target, "[") && strings.HasSuffix(target, "]") {
+		inner := target[1 : len(target)-1]
+		if _, err := netip.ParseAddr(inner); err == nil {
+			return inner
+		}
+	}
+	return target
+}
+
+func probeEvidence(target string, port int) (kind, value string, evidencePort int) {
+	if addr, err := netip.ParseAddr(strings.TrimSpace(target)); err == nil {
+		return "cidr", addr.Unmap().String(), 0
+	}
+	return "domain", strings.ToLower(strings.TrimSuffix(target, ".")), port
+}
+
+func truncateProbeReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > 512 {
+		return reason[:512]
+	}
+	return reason
+}
+
+func probeHTTPConnect(conn net.Conn, host string, port int) (string, error) {
+	authority := net.JoinHostPort(host, strconv.Itoa(port))
+	if _, err := fmt.Fprintf(conn,
+		"CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Connection: Keep-Alive\r\n\r\n",
+		authority, authority); err != nil {
+		return "", fmt.Errorf("write CONNECT: %w", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		return "", fmt.Errorf("read CONNECT response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		message, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", fmt.Errorf("tunnel returned %s: %s", resp.Status, strings.TrimSpace(string(message)))
+	}
+	return strings.TrimSpace(resp.Header.Get("X-Suncrow-Resolved-IP")), nil
+}
+
+func probeSOCKS5(conn net.Conn, host string, port int) (string, error) {
+	if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
+		return "", fmt.Errorf("write SOCKS5 greeting: %w", err)
+	}
+	var method [2]byte
+	if _, err := io.ReadFull(conn, method[:]); err != nil {
+		return "", fmt.Errorf("read SOCKS5 greeting: %w", err)
+	}
+	if method[0] != 0x05 || method[1] != 0x00 {
+		return "", fmt.Errorf("SOCKS5 server rejected no-auth method")
+	}
+
+	req := []byte{0x05, 0x01, 0x00}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.Is4() {
+			ip := addr.As4()
+			req = append(req, 0x01)
+			req = append(req, ip[:]...)
+		} else {
+			ip := addr.As16()
+			req = append(req, 0x04)
+			req = append(req, ip[:]...)
+		}
+	} else {
+		if len(host) > 255 {
+			return "", errors.New("SOCKS5 target host is too long")
+		}
+		req = append(req, 0x03, byte(len(host)))
+		req = append(req, []byte(host)...)
+	}
+	req = append(req, byte(port>>8), byte(port))
+	if _, err := conn.Write(req); err != nil {
+		return "", fmt.Errorf("write SOCKS5 CONNECT: %w", err)
+	}
+
+	var reply [4]byte
+	if _, err := io.ReadFull(conn, reply[:]); err != nil {
+		return "", fmt.Errorf("read SOCKS5 reply: %w", err)
+	}
+	if reply[0] != 0x05 || reply[1] != 0x00 {
+		return "", fmt.Errorf("SOCKS5 CONNECT failed with reply code %d", reply[1])
+	}
+	var addr netip.Addr
+	switch reply[3] {
+	case 0x01:
+		var raw [4]byte
+		if _, err := io.ReadFull(conn, raw[:]); err != nil {
+			return "", err
+		}
+		addr, _ = netip.AddrFromSlice(raw[:])
+	case 0x04:
+		var raw [16]byte
+		if _, err := io.ReadFull(conn, raw[:]); err != nil {
+			return "", err
+		}
+		addr, _ = netip.AddrFromSlice(raw[:])
+	case 0x03:
+		var n [1]byte
+		if _, err := io.ReadFull(conn, n[:]); err != nil {
+			return "", err
+		}
+		name := make([]byte, int(n[0]))
+		if _, err := io.ReadFull(conn, name); err != nil {
+			return "", err
+		}
+	default:
+		return "", fmt.Errorf("SOCKS5 reply has unsupported address type %d", reply[3])
+	}
+	var bound [2]byte
+	if _, err := io.ReadFull(conn, bound[:]); err != nil {
+		return "", err
+	}
+	if !addr.IsValid() || addr.IsUnspecified() {
+		return "", nil
+	}
+	return addr.Unmap().String(), nil
 }

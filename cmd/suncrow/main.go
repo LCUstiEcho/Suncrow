@@ -43,6 +43,8 @@ type configSnapshot struct {
 	SkillDir          string   `json:"skill_dir"`
 	KeyDir            string   `json:"key_dir"`
 	Addr              string   `json:"addr"`
+	AgentAddr         string   `json:"agent_addr"`
+	AgentURL          string   `json:"agent_url"`
 	Proxy             string   `json:"proxy"`
 	NoiseProfile      string   `json:"noise_profile"`
 	UntrustedBoundary bool     `json:"untrusted_boundary"`
@@ -120,6 +122,10 @@ func run() int {
 		// Disabled by default so each agent run keeps its own private headless browser.
 		sharedBrowser            = flag.Bool("shared-browser", envBool("SUNCROW_SHARED_BROWSER", false), "opt-in: run a shared browser with live view and operator take-over in the web UI; default false gives each agent run a private headless browser (env SUNCROW_SHARED_BROWSER)")
 		sharedBrowserLockTimeout = flag.Duration("shared-browser-lock-timeout", envDuration("SUNCROW_SHARED_BROWSER_LOCK_TIMEOUT", server.DefaultSharedBrowserLockTimeout), "how long an idle operator take-over or ask_operator hold keeps the shared browser before automatically expiring (env SUNCROW_SHARED_BROWSER_LOCK_TIMEOUT)")
+		agentAddr                = flag.String("agent-addr", envValue("SUNCROW_AGENT_ADDR", ":8443"), "agent enrollment/link mTLS listen address (env SUNCROW_AGENT_ADDR; empty disables it)")
+		agentURL                 = flag.String("agent-url", envValue("SUNCROW_AGENT_URL", ""), "public https base URL written into agent install commands (env SUNCROW_AGENT_URL)")
+		agentServerNames         = flag.String("agent-server-names", envValue("SUNCROW_AGENT_SERVER_NAMES", ""), "comma-separated extra DNS names for the agent-link TLS certificate")
+		agentServerIPs           = flag.String("agent-server-ips", envValue("SUNCROW_AGENT_SERVER_IPS", ""), "comma-separated extra IP addresses for the agent-link TLS certificate")
 		// Development escape of the isolation self-test, off by default (prefer SUNCROW_ALLOW_UNISOLATED=1).
 		devNoIsolation = flag.Bool(server.DevNoIsolationFlag, false, "DEVELOPMENT ONLY: start even when the agent isolation self-test fails (legacy alias for SUNCROW_ALLOW_UNISOLATED=1); agent processes and file tools may then read the server's keys, config and database credentials")
 		// Offline/atomic secret rotation helper invoked by scripts/rotate-secrets.sh.
@@ -198,6 +204,8 @@ func run() int {
 		SkillDir:          skillDir,
 		KeyDir:            keyDir,
 		Addr:              *addr,
+		AgentAddr:         *agentAddr,
+		AgentURL:          *agentURL,
 		Proxy:             *proxy,
 		NoiseProfile:      egress.ProfileFromEnv().Name,
 		UntrustedBoundary: agent.UntrustedBoundaryEnabled(),
@@ -270,6 +278,22 @@ func run() int {
 		slog.Error("[sandbox] invalid configuration", "err", err)
 		return 1
 	}
+	localEgressAddr := strings.TrimSpace(os.Getenv("SUNCROW_LOCAL_EGRESS_ADDR"))
+	localEgressAdvertise := strings.TrimSpace(os.Getenv("SUNCROW_LOCAL_EGRESS_ADVERTISE"))
+	localEgressNet := strings.TrimSpace(os.Getenv("SUNCROW_LOCAL_EGRESS_DOCKER_NET"))
+	if sandboxCfg.Mode != sandbox.ModeRequired {
+		if localEgressAddr != "" {
+			slog.Warn("[egress] SUNCROW_LOCAL_EGRESS_ADDR is ignored because sandbox mode is not required")
+		}
+		localEgressAddr = ""
+	}
+	if localEgressAddr != "" && localEgressAdvertise == "" {
+		slog.Error("[egress] SUNCROW_LOCAL_EGRESS_ADVERTISE is required when the panel-local front door is enabled")
+		return 1
+	}
+	if localEgressNet == "" {
+		localEgressNet = "suncrow-runner-net"
+	}
 	var sandboxClient server.SandboxClient
 	if sandboxCfg.Mode == sandbox.ModeRequired {
 		sandboxClient = sandbox.NewClient(sandboxCfg.RunnerURL, sandboxCfg.RunnerToken)
@@ -285,7 +309,18 @@ func run() int {
 		server.LogSandboxOffBanner()
 	}
 
-	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithTrustedProxies(trusted), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation), server.WithSharedBrowser(*sharedBrowser), server.WithSharedBrowserLockTimeout(*sharedBrowserLockTimeout), server.WithSandbox(sandboxClient, sandboxCfg.Mode))
+	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir,
+		server.WithSecretScrub(),
+		server.WithTrustedProxies(trusted),
+		server.WithExecPrivilege(priv),
+		server.WithIsolationStatus(isolation),
+		server.WithSharedBrowser(*sharedBrowser),
+		server.WithSharedBrowserLockTimeout(*sharedBrowserLockTimeout),
+		server.WithAgentEndpoint(*agentAddr, *agentURL, splitCSVList(*agentServerNames), splitCSVList(*agentServerIPs)),
+		server.WithLocalEgress(server.LocalEgressConfig{
+			Listen: localEgressAddr, Advertise: localEgressAdvertise, DockerNet: localEgressNet,
+		}),
+		server.WithSandbox(sandboxClient, sandboxCfg.Mode))
 	// ReadTimeout bounds how long the request headers and body may take to arrive.
 	// It does not limit how long a handler runs, so an event stream stays open.
 	// WriteTimeout is left unset: a write deadline would cut that stream.
@@ -304,6 +339,33 @@ func run() int {
 		}
 	}()
 
+	var agentSrv *http.Server
+	if strings.TrimSpace(*agentAddr) != "" {
+		agentTLS, err := srv.AgentTLSConfig()
+		if err != nil {
+			slog.Error("[agent-link] TLS configuration failed", "err", err)
+			return 1
+		}
+		caFingerprint, err := srv.AgentCAFingerprint()
+		if err != nil {
+			slog.Error("[agent-link] CA fingerprint unavailable", "err", err)
+			return 1
+		}
+		agentSrv = &http.Server{
+			Addr:              *agentAddr,
+			Handler:           srv.AgentHandler(),
+			TLSConfig:         agentTLS,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+		}
+		go func() {
+			slog.Info("Suncrow agent link listening", "addr", *agentAddr, "ca_fingerprint", caFingerprint, "public_url", *agentURL)
+			if err := agentSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("agent link serve: %v", err)
+			}
+		}()
+	}
+
 	// Wait for a stop signal.
 	<-ctx.Done()
 
@@ -316,6 +378,15 @@ func run() int {
 	cancel()
 	if httpErr != nil {
 		slog.Error("http shutdown failed", "err", httpErr)
+	}
+	srv.CloseAgentLinks()
+	if agentSrv != nil {
+		agentShutdownCtx, agentCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		agentErr := agentSrv.Shutdown(agentShutdownCtx)
+		agentCancel()
+		if agentErr != nil {
+			slog.Error("agent link shutdown failed", "err", agentErr)
+		}
 	}
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	drainErr := srv.Wait(drainCtx)
@@ -355,6 +426,25 @@ func envBool(name string, def bool) bool {
 		return def
 	}
 	return v
+}
+
+// envValue distinguishes an explicitly empty value (disable) from an unset
+// environment variable (use the default).
+func envValue(name, def string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return strings.TrimSpace(v)
+	}
+	return def
+}
+
+func splitCSVList(value string) []string {
+	var out []string
+	for _, part := range strings.Split(value, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // runExportEgressGuardScope prints the egress-guard allowlist derived from the

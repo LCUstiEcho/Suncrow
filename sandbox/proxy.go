@@ -19,10 +19,11 @@ import (
 // EgressProxy serves both an HTTP/HTTPS CONNECT proxy and a SOCKS5 TCP proxy
 // backed by the same EgressPolicy (allowlist + DNS pinning + JSONL audit log).
 type EgressProxy struct {
-	Policy     *EgressPolicy
-	httpServer *http.Server
-	httpLn     net.Listener
-	socksLn    net.Listener
+	Policy         *EgressPolicy
+	AllowedSources []netip.Prefix
+	httpServer     *http.Server
+	httpLn         net.Listener
+	socksLn        net.Listener
 }
 
 // NewEgressProxy creates an EgressProxy bound to Policy.
@@ -37,6 +38,10 @@ func NewEgressProxy(policy *EgressPolicy) *EgressProxy {
 
 // ServeHTTP handles both HTTP CONNECT tunnels and plain HTTP proxy requests.
 func (p *EgressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !sourceAllowed(r.RemoteAddr, p.AllowedSources) {
+		http.Error(w, "source network is not allowed", http.StatusForbidden)
+		return
+	}
 	if r.Method == http.MethodConnect {
 		p.handleConnect(w, r)
 		return
@@ -153,6 +158,9 @@ func (p *EgressProxy) ServeSOCKS5(ctx context.Context, ln net.Listener) error {
 
 func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 	defer c.Close()
+	if !sourceAllowed(c.RemoteAddr().String(), p.AllowedSources) {
+		return
+	}
 	_ = c.SetDeadline(time.Now().Add(15 * time.Second))
 	br := bufio.NewReader(c)
 
@@ -231,6 +239,27 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 	_, _ = c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 	n := relayBidirectional(c, br, up)
 	p.Policy.logDecision(host, port, addr.String(), "socks5", "allow", n)
+}
+
+func sourceAllowed(remote string, allowed []netip.Prefix) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, pfx := range allowed {
+		if pfx.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func relayBidirectional(client net.Conn, clientBuf io.Reader, upstream net.Conn) int64 {

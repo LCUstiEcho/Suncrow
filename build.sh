@@ -177,8 +177,9 @@ compress_binary() {
 
 package_binary() {
   binary="$1"
-  goos="$2"
-  goarch="$3"
+  runner="$2"
+  goos="$3"
+  goarch="$4"
   package_name="suncrow-${SUNCROW_BUILD_VERSION}-${goos}-${goarch}"
   package_root="${SUNCROW_PACKAGE_DIR}/${package_name}"
   archive="${SUNCROW_PACKAGE_DIR}/${package_name}.zip"
@@ -187,6 +188,7 @@ package_binary() {
   rm -rf "$package_root" "$archive"
   mkdir -p "$package_root"
   cp "$binary" "$package_root/"
+  cp "$runner" "$package_root/"
   # The guardian start script is the official entry point: the page's one-click
   # update relies on it to relaunch the process after it exits; running the suncrow
   # binary directly means it never comes back up after an update. Ship only the one
@@ -220,10 +222,14 @@ build_target() {
 
   binary_name="suncrow"
   [ "$goos" = "windows" ] && binary_name="suncrow.exe"
+  runner_name="suncrow-runner"
+  [ "$goos" = "windows" ] && runner_name="suncrow-runner.exe"
   if [ -n "${SUNCROW_OUTPUT:-}" ] && [ "$SUNCROW_RELEASE" != "1" ]; then
     output="$SUNCROW_OUTPUT"
+    runner_output="$(dirname "$output")/${runner_name}"
   else
     output="${SUNCROW_OUTPUT_DIR}/suncrow-${goos}-${goarch}/${binary_name}"
+    runner_output="${SUNCROW_OUTPUT_DIR}/suncrow-${goos}-${goarch}/${runner_name}"
   fi
   mkdir -p "$(dirname "$output")"
 
@@ -241,10 +247,23 @@ build_target() {
     -o "$output" \
     ./cmd/suncrow
 
+  info "Compiling proxy agent ${goos}/${goarch}"
+  GOSUMDB="$SUNCROW_GOSUMDB" \
+  CGO_ENABLED=0 \
+  GOOS="$goos" \
+  GOARCH="$goarch" \
+  go build \
+    -trimpath \
+    -ldflags "${LDFLAGS}" \
+    -o "$runner_output" \
+    ./cmd/suncrow-runner
+
   compress_binary "$output" "$goos"
+  compress_binary "$runner_output" "$goos"
   if command -v file >/dev/null 2>&1; then file "$output"; fi
-  if [ "$SUNCROW_PACKAGE" = "1" ]; then package_binary "$output" "$goos" "$goarch"; fi
-  ok "Build complete: $output"
+  if command -v file >/dev/null 2>&1; then file "$runner_output"; fi
+  if [ "$SUNCROW_PACKAGE" = "1" ]; then package_binary "$output" "$runner_output" "$goos" "$goarch"; fi
+  ok "Build complete: $output, $runner_output"
 }
 
 write_checksums() {

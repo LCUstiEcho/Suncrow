@@ -35,6 +35,21 @@ func NewClient(baseURL, token string) *Client {
 	}
 }
 
+// NewClientWithTransport builds a runner client over a caller-provided
+// transport. The panel uses this for workers whose runner HTTP API is carried
+// inside the authenticated link instead of a reachable TCP address.
+func NewClientWithTransport(baseURL, token string, tr *http.Transport) *Client {
+	if tr == nil {
+		return NewClient(baseURL, token)
+	}
+	tr.Proxy = nil
+	return &Client{
+		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		token:   strings.TrimSpace(token),
+		http:    &http.Client{Transport: tr},
+	}
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
 	if c == nil || c.baseURL == "" {
 		return fmt.Errorf("%w: runner URL is empty", ErrRunnerUnavailable)

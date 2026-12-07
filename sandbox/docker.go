@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -47,6 +48,7 @@ type taskContainers struct {
 	proxyID   string
 	netName   string
 	scopeHash string
+	egressKey string
 	// cleanupMu serializes creation, recovery on exec, and cleanup for this task.
 	// Commands may execute concurrently, but lifecycle changes share this lock.
 	cleanupMu sync.Mutex
@@ -258,6 +260,123 @@ func (b *DockerBackend) ensureNetwork(ctx context.Context, name string, internal
 	return nil
 }
 
+func (b *DockerBackend) networkSubnet(ctx context.Context, name string) (string, error) {
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/networks/"+url.PathEscape(name), nil)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("inspect network %s: HTTP %d: %s", name, resp.StatusCode, string(raw))
+	}
+	var info struct {
+		IPAM struct {
+			Config []struct {
+				Subnet string `json:"Subnet"`
+			} `json:"Config"`
+		} `json:"IPAM"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return "", fmt.Errorf("decode network %s: %w", name, err)
+	}
+	for _, cfg := range info.IPAM.Config {
+		if pfx, err := netip.ParsePrefix(strings.TrimSpace(cfg.Subnet)); err == nil && pfx.Addr().Is4() {
+			return pfx.Masked().String(), nil
+		}
+	}
+	return "", fmt.Errorf("network %s has no IPv4 subnet", name)
+}
+
+func (b *DockerBackend) requireNetwork(ctx context.Context, name string) error {
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/networks/"+url.PathEscape(name), nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("required upstream network %s does not exist", name)
+	}
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("inspect upstream network %s: HTTP %d: %s", name, resp.StatusCode, string(raw))
+	}
+	return nil
+}
+
+func (b *DockerBackend) createTaskEgressSidecar(
+	ctx context.Context, taskID, proxyName, taskNet, upstreamNet string, egress taskEgress,
+) (string, error) {
+	env := []string{
+		fmt.Sprintf("SUNCROW_PROXY_PORT=%d", DefaultProxyPort),
+		fmt.Sprintf("SUNCROW_SOCKS_PORT=%d", DefaultSocksPort),
+	}
+	hostConfig := map[string]any{
+		"ReadonlyRootfs": true,
+		"CapDrop":        []string{"ALL"},
+		"SecurityOpt":    []string{"no-new-privileges:true"},
+		"PidsLimit":      int64(128),
+		"Memory":         int64(256 << 20),
+		"NanoCpus":       int64(500_000_000),
+		"NetworkMode":    taskNet,
+	}
+	if egress.localPolicy {
+		subnet, err := b.networkSubnet(ctx, taskNet)
+		if err != nil {
+			return "", err
+		}
+		env = append(env,
+			"SUNCROW_TASK_ID="+taskID,
+			"SUNCROW_SCOPE_DOMAINS="+strings.Join(egress.scopeDomains, ","),
+			"SUNCROW_SCOPE_CIDRS="+strings.Join(egress.scopeCIDRs, ","),
+			"SUNCROW_EGRESS_LOG_PATH=/audit/egress.jsonl",
+			"SUNCROW_EGRESS_ALLOWED_SOURCE="+subnet,
+		)
+		hostConfig["Binds"] = []string{b.hostAuditDir(ctx, taskID) + ":/audit:rw"}
+		if len(b.cfg.TaskDNS) > 0 {
+			hostConfig["Dns"] = b.cfg.TaskDNS
+		}
+	} else {
+		subnet, err := b.networkSubnet(ctx, taskNet)
+		if err != nil {
+			return "", err
+		}
+		env = append(env,
+			"SUNCROW_EGRESS_UPSTREAM_ADDR="+egress.upstream,
+			"SUNCROW_EGRESS_ALLOWED_SOURCE="+subnet,
+		)
+		if len(egress.extraHosts) > 0 {
+			hostConfig["ExtraHosts"] = egress.extraHosts
+		}
+	}
+	spec := map[string]any{
+		"Image": b.cfg.ProxyImage,
+		"User":  fmt.Sprintf("%d:%d", WorkerUID, WorkerGID),
+		"Env":   env,
+		"Labels": map[string]string{
+			LabelTask:      taskID,
+			LabelComponent: ComponentProxy,
+			LabelManagedBy: ManagedByRunner,
+		},
+		"HostConfig": hostConfig,
+	}
+	pid, err := b.createContainer(ctx, proxyName, spec)
+	if err != nil {
+		return "", err
+	}
+	if upstreamNet != taskNet {
+		if err := b.connectNetwork(ctx, upstreamNet, pid); err != nil {
+			_ = b.removeContainer(ctx, pid)
+			return "", err
+		}
+	}
+	if err := b.startContainer(ctx, pid); err != nil {
+		_ = b.removeContainer(ctx, pid)
+		return "", err
+	}
+	return pid, nil
+}
+
 func (b *DockerBackend) connectNetwork(ctx context.Context, netName, containerID string) error {
 	resp, err := b.dockerDo(ctx, http.MethodPost, "/networks/"+url.PathEscape(netName)+"/connect", map[string]any{
 		"Container": containerID,
@@ -445,7 +564,115 @@ func scopeFingerprint(domains, cidrs []string) string {
 	return strings.Join(d, ",") + "|" + strings.Join(c, ",")
 }
 
-func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string) (*taskContainers, error) {
+type taskEgress struct {
+	key          string
+	upstream     string
+	upstreamNet  string
+	proxyEnv     string
+	socksEnv     string
+	sidecarHost  string
+	localPolicy  bool
+	extraHosts   []string
+	scopeDomains []string
+	scopeCIDRs   []string
+}
+
+func buildTaskEgress(taskID string, req ExecRequest, defaultNet string) (taskEgress, error) {
+	scopeHash := scopeFingerprint(req.ScopeDomains, req.ScopeCIDRs)
+	egress := taskEgress{
+		key: "local|" + scopeHash, localPolicy: true,
+		scopeDomains: req.ScopeDomains, scopeCIDRs: req.ScopeCIDRs,
+	}
+	if strings.TrimSpace(req.EgressProxyURL) == "" {
+		return egress, nil
+	}
+	proxyURL := strings.TrimSpace(req.EgressProxyURL)
+	socksURL := strings.TrimSpace(req.EgressSocks5URL)
+	proxy, err := url.Parse(proxyURL)
+	if err != nil || proxy.Host == "" || !strings.EqualFold(proxy.Scheme, "http") {
+		return taskEgress{}, fmt.Errorf("%w: invalid egress proxy URL", ErrBadRequest)
+	}
+	upstream := proxy.Host
+	host, _, err := net.SplitHostPort(upstream)
+	if err != nil || strings.TrimSpace(host) == "" {
+		return taskEgress{}, fmt.Errorf("%w: egress proxy URL must be host:port", ErrBadRequest)
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && ip.IsLoopback() ||
+		strings.EqualFold(host, "localhost") {
+		return taskEgress{}, fmt.Errorf(
+			"%w: worker egress bridge advertises loopback; use host.docker.internal or a host IP",
+			ErrBadRequest,
+		)
+	}
+	if socksURL != "" {
+		socks, err := url.Parse(socksURL)
+		if err != nil || socks.Host == "" {
+			return taskEgress{}, fmt.Errorf("%w: invalid egress SOCKS URL", ErrBadRequest)
+		}
+		if !strings.EqualFold(socks.Host, upstream) {
+			return taskEgress{}, fmt.Errorf(
+				"%w: HTTP and SOCKS egress URLs must use the same upstream host:port",
+				ErrBadRequest,
+			)
+		}
+	}
+	upstreamNet := strings.TrimSpace(req.EgressUpstreamNet)
+	if upstreamNet == "" {
+		upstreamNet = defaultNet
+	}
+	sidecarHost := "suncrow-egress-bridge-" + taskID
+	proxyEnv, err := rewriteEgressURL(proxyURL, sidecarHost, DefaultProxyPort)
+	if err != nil {
+		return taskEgress{}, err
+	}
+	socksEnv := ""
+	if socksURL != "" {
+		socksEnv, err = rewriteEgressURL(socksURL, sidecarHost, DefaultSocksPort)
+		if err != nil {
+			return taskEgress{}, err
+		}
+		socksEnv, err = forceSocksRemoteDNS(socksEnv)
+		if err != nil {
+			return taskEgress{}, err
+		}
+	}
+	egress.localPolicy = false
+	egress.upstream = upstream
+	egress.upstreamNet = upstreamNet
+	egress.proxyEnv = proxyEnv
+	egress.socksEnv = socksEnv
+	egress.sidecarHost = sidecarHost
+	egress.key = "upstream|" + proxyURL + "|" + socksURL + "|" + upstreamNet
+	egress.scopeDomains = nil
+	egress.scopeCIDRs = nil
+	if strings.EqualFold(host, "host.docker.internal") {
+		egress.extraHosts = []string{"host.docker.internal:host-gateway"}
+	}
+	return egress, nil
+}
+
+func rewriteEgressURL(raw, host string, port int) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("%w: invalid egress proxy URL", ErrBadRequest)
+	}
+	u.Host = net.JoinHostPort(host, strconv.Itoa(port))
+	return u.String(), nil
+}
+
+// forceSocksRemoteDNS makes the task resolve target names through the tunnel,
+// not through the Docker DNS resolver. Internal names usually only exist on
+// the company network, and a local lookup would also leak the query.
+func forceSocksRemoteDNS(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("%w: invalid egress SOCKS URL", ErrBadRequest)
+	}
+	u.Scheme = "socks5h"
+	return u.String(), nil
+}
+
+func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, req ExecRequest) (*taskContainers, error) {
 	b.mu.Lock()
 	tc := b.tasks[taskID]
 	if tc == nil {
@@ -465,11 +692,14 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 
 	netName := b.cfg.TaskNetPrefix + taskID
 	tc.netName = netName
-	proxyName := "suncrow-egress-" + taskID
 	workerName := "suncrow-worker-" + taskID
-	sh := scopeFingerprint(scopeDomains, scopeCIDRs)
+	egress, err := buildTaskEgress(taskID, req, b.cfg.EgressNet)
+	if err != nil {
+		return nil, err
+	}
+	proxyName := egressContainerName(taskID, egress)
 
-	if tc.scopeHash == sh {
+	if tc.egressKey == egress.key {
 		proxyOK := tc.proxyID != "" && b.startContainer(ctx, tc.proxyID) == nil
 		if !proxyOK && tc.proxyID != "" {
 			b.removeContainer(ctx, tc.proxyID)
@@ -504,59 +734,28 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	if err := b.ensureNetwork(ctx, netName, true, taskID); err != nil {
 		return nil, err
 	}
-	if err := b.ensureNetwork(ctx, b.cfg.EgressNet, false, ""); err != nil {
+	upstreamNet := egress.upstreamNet
+	if egress.localPolicy {
+		upstreamNet = b.cfg.EgressNet
+	}
+	if !egress.localPolicy && strings.TrimSpace(req.EgressUpstreamNet) != "" {
+		if err := b.requireNetwork(ctx, upstreamNet); err != nil {
+			return nil, err
+		}
+	} else if err := b.ensureNetwork(ctx, upstreamNet, false, ""); err != nil {
 		return nil, err
 	}
 
-	// Recreate proxy if missing or scope changed.
-	if tc.proxyID == "" || tc.scopeHash != sh {
-		b.removeContainer(ctx, proxyName)
-		proxySpec := map[string]any{
-			"Image": b.cfg.ProxyImage,
-			"User":  fmt.Sprintf("%d:%d", WorkerUID, WorkerGID),
-			"Env": []string{
-				"SUNCROW_TASK_ID=" + taskID,
-				"SUNCROW_SCOPE_DOMAINS=" + strings.Join(scopeDomains, ","),
-				"SUNCROW_SCOPE_CIDRS=" + strings.Join(scopeCIDRs, ","),
-				fmt.Sprintf("SUNCROW_PROXY_PORT=%d", DefaultProxyPort),
-				fmt.Sprintf("SUNCROW_SOCKS_PORT=%d", DefaultSocksPort),
-				"SUNCROW_EGRESS_LOG_PATH=/audit/egress.jsonl",
-			},
-			"Labels": map[string]string{
-				LabelTask:      taskID,
-				LabelComponent: ComponentProxy,
-				LabelManagedBy: ManagedByRunner,
-			},
-			"HostConfig": map[string]any{
-				"ReadonlyRootfs": true,
-				"CapDrop":        []string{"ALL"},
-				"SecurityOpt":    []string{"no-new-privileges:true"},
-				"PidsLimit":      int64(128),
-				"Memory":         int64(256 << 20),
-				"NanoCpus":       int64(500_000_000),
-				"NetworkMode":    netName,
-				"Binds":          []string{b.hostAuditDir(ctx, taskID) + ":/audit:rw"},
-			},
-		}
-		// Omit "Dns" when unset so the serialized spec stays byte-identical
-		// to the pre-feature form for SUNCROW_TASK_DNS-less deployments.
-		if len(b.cfg.TaskDNS) > 0 {
-			proxySpec["HostConfig"].(map[string]any)["Dns"] = b.cfg.TaskDNS
-		}
-		pid, err := b.createContainer(ctx, proxyName, proxySpec)
+	// Recreate the egress sidecar if missing or the route/scope changed.
+	if tc.proxyID == "" || tc.egressKey != egress.key {
+		b.removeTaskEgressContainers(ctx, taskID)
+		pid, err := b.createTaskEgressSidecar(ctx, taskID, proxyName, netName, upstreamNet, egress)
 		if err != nil {
 			return nil, err
 		}
-		if err := b.connectNetwork(ctx, b.cfg.EgressNet, pid); err != nil {
-			b.removeContainer(ctx, pid)
-			return nil, err
-		}
-		if err := b.startContainer(ctx, pid); err != nil {
-			b.removeContainer(ctx, pid)
-			return nil, err
-		}
 		tc.proxyID = pid
-		tc.scopeHash = sh
+		tc.scopeHash = scopeFingerprint(req.ScopeDomains, req.ScopeCIDRs)
+		tc.egressKey = egress.key
 	}
 
 	// Recover does not know the proxy's scope. After reconciling the proxy,
@@ -569,8 +768,15 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	// Create worker container strictly matching CONTRACT.md §4.
 	if tc.workerID == "" {
 		b.removeContainer(ctx, workerName)
-		proxyURL := fmt.Sprintf("http://%s:%d", proxyName, DefaultProxyPort)
-		socksURL := fmt.Sprintf("socks5h://%s:%d", proxyName, DefaultSocksPort)
+		proxyURL := egress.proxyEnv
+		socksURL := egress.socksEnv
+		proxyHost := egress.sidecarHost
+		if egress.localPolicy {
+			proxyHost = proxyName
+			proxyURL = fmt.Sprintf("http://%s:%d", proxyName, DefaultProxyPort)
+			socksURL = fmt.Sprintf("socks5h://%s:%d", proxyName, DefaultSocksPort)
+		}
+		noProxy := "localhost,127.0.0.1," + proxyHost
 		workerSpec := map[string]any{
 			"Image":      b.cfg.WorkerImage,
 			"Cmd":        []string{"/usr/local/bin/suncrow-exec-wrap", "--init"},
@@ -584,11 +790,11 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 				"HTTP_PROXY=" + proxyURL,
 				"HTTPS_PROXY=" + proxyURL,
 				"ALL_PROXY=" + socksURL,
-				"NO_PROXY=localhost,127.0.0.1",
+				"NO_PROXY=" + noProxy,
 				"http_proxy=" + proxyURL,
 				"https_proxy=" + proxyURL,
 				"all_proxy=" + socksURL,
-				"no_proxy=localhost,127.0.0.1",
+				"no_proxy=" + noProxy,
 			},
 			"Labels": map[string]string{
 				LabelTask:      taskID,
@@ -624,6 +830,24 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	return tc, nil
 }
 
+// egressContainerName keeps the container name equal to the DNS name injected
+// into the worker's proxy environment. The old local-policy name is kept for
+// compatibility with containers created before the remote relay existed.
+func egressContainerName(taskID string, egress taskEgress) string {
+	if egress.localPolicy || strings.TrimSpace(egress.sidecarHost) == "" {
+		return "suncrow-egress-" + taskID
+	}
+	return egress.sidecarHost
+}
+
+// removeTaskEgressContainers removes both possible sidecar names so switching
+// between local-policy and tunnel-relay mode cannot leave a stale listener
+// attached to the task network.
+func (b *DockerBackend) removeTaskEgressContainers(ctx context.Context, taskID string) {
+	_ = b.removeContainer(ctx, "suncrow-egress-"+taskID)
+	_ = b.removeContainer(ctx, "suncrow-egress-bridge-"+taskID)
+}
+
 // ensureWorkerStarted runs under the task lifecycle lock. Clear a stale ID only
 // after Docker confirms removal or absence so cleanup can be retried on failure.
 func (b *DockerBackend) ensureWorkerStarted(ctx context.Context, tc *taskContainers) error {
@@ -643,7 +867,7 @@ func (b *DockerBackend) ensureWorkerStarted(ctx context.Context, tc *taskContain
 // (zero shell interpolation, isolated process group, SIGTERM -> 5s -> SIGKILL on timeout).
 func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest) (ExecResponse, error) {
 	start := time.Now()
-	tc, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs)
+	tc, err := b.ensureTask(ctx, taskID, req)
 	if err != nil {
 		return ExecResponse{}, err
 	}

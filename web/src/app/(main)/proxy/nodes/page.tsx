@@ -5,12 +5,16 @@ import * as React from "react";
 import {
   ActivityIcon,
   BadgeCheckIcon,
+  CheckIcon,
   CircleAlertIcon,
   ClockIcon,
+  CopyIcon,
+  InfoIcon,
   PlusIcon,
   RefreshCwIcon,
   ServerCogIcon,
   ShieldAlertIcon,
+  TerminalIcon,
   WifiOffIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -37,7 +41,14 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { updateQuery } from "@/lib/navigation";
-import type { Company, ProxyAccessAuditItem, ProxyAuditEvent, ProxyNode, ProxyNodeSummary } from "@/lib/types";
+import type {
+  Company,
+  ProxyAccessAuditItem,
+  ProxyAuditEvent,
+  ProxyEnrollmentCommand,
+  ProxyNode,
+  ProxyNodeSummary,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type ActionKind = "reject" | "drain" | "revoke";
@@ -71,6 +82,7 @@ export default function ProxyNodesPage() {
   const [tab, setTab] = useQueryState("tab", "nodes", NODE_TABS);
   const [detailId, setDetailId] = useQueryState("node", "");
   const [createOpen, setCreateOpen] = React.useState(false);
+  const [enrollNode, setEnrollNode] = React.useState<ProxyNode | null>(null);
   const [action, setAction] = React.useState<{ node: ProxyNode; kind: ActionKind } | null>(null);
   const loadSeq = React.useRef(0);
 
@@ -112,6 +124,13 @@ export default function ProxyNodesPage() {
 
   React.useEffect(() => {
     void load();
+  }, [load]);
+
+  React.useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(true);
+    }, 10_000);
+    return () => window.clearInterval(timer);
   }, [load]);
 
   const act = async (fn: () => Promise<unknown>, message: string) => {
@@ -203,6 +222,7 @@ export default function ProxyNodesPage() {
                 <NodeActions
                   node={node}
                   onAction={setAction}
+                  onEnroll={setEnrollNode}
                   onApprove={() =>
                     void act(async () => {
                       await api.proxyApproveNode(node.id);
@@ -238,7 +258,7 @@ export default function ProxyNodesPage() {
     {
       label: t("Offline"),
       value: String(summary.nodes.offline),
-      detail: t("Heartbeat older than 60s"),
+      detail: t("Heartbeat older than 15s"),
       icon: <WifiOffIcon className="size-4" />,
     },
     {
@@ -381,8 +401,9 @@ export default function ProxyNodesPage() {
         open={createOpen}
         companies={companies}
         onOpenChange={setCreateOpen}
-        onCreated={async () => {
+        onCreated={async (node) => {
           setCreateOpen(false);
+          setEnrollNode(node);
           await load(true);
         }}
       />
@@ -407,10 +428,24 @@ export default function ProxyNodesPage() {
         nodeId={detailId || null}
         onOpenChange={(open) => !open && setDetailId("")}
         onChanged={() => load(true)}
+        onEnroll={(node) => {
+          setDetailId("");
+          setEnrollNode(node);
+        }}
         onAction={(node, kind) => {
           setDetailId("");
           setAction({ node, kind });
         }}
+      />
+
+      <EnrollmentDialog
+        node={enrollNode}
+        onOpenChange={(open) => !open && setEnrollNode(null)}
+        onOpenNode={(node) => {
+          setEnrollNode(null);
+          setDetailId(node.id);
+        }}
+        onRefresh={() => load(true)}
       />
     </div>
   );
@@ -453,10 +488,11 @@ function NodeStatusBadge({ node }: { node: ProxyNode }) {
     offline: "border-muted-foreground/30 bg-muted text-muted-foreground",
   };
   const tone = tones[node.status];
+  const label = node.status === "pending" && !node.enrolled_at ? t("Pending enrollment") : nodeStatusLabel(node.status);
   return (
     <div className="flex flex-col items-start gap-1">
       <Badge variant="outline" className={cn("capitalize", tone)}>
-        {nodeStatusLabel(node.status)}
+        {label}
       </Badge>
       {node.desired_state !== "active" && (
         <span className="text-[10px] text-muted-foreground">
@@ -487,18 +523,26 @@ function nodeStatusLabel(status: ProxyNode["status"]): string {
 function NodeActions({
   node,
   onAction,
+  onEnroll,
   onApprove,
 }: {
   node: ProxyNode;
   onAction: (value: { node: ProxyNode; kind: ActionKind }) => void;
+  onEnroll: (node: ProxyNode) => void;
   onApprove: () => void;
 }) {
   if (node.status === "pending") {
     return (
       <div className="flex justify-end gap-1">
-        <Button size="sm" className="h-7 px-2 text-xs" onClick={onApprove}>
-          {t("Approve")}
-        </Button>
+        {node.enrolled_at ? (
+          <Button size="sm" className="h-7 px-2 text-xs" onClick={onApprove}>
+            {t("Approve")}
+          </Button>
+        ) : (
+          <Button size="sm" className="h-7 px-2 text-xs" onClick={() => onEnroll(node)}>
+            {t("Install command")}
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"
@@ -534,6 +578,18 @@ function NodeActions({
       </div>
     );
   }
+  if (node.status === "draining") {
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 px-2 text-destructive text-xs"
+        onClick={() => onAction({ node, kind: "revoke" })}
+      >
+        {t("Revoke")}
+      </Button>
+    );
+  }
   return <span className="text-muted-foreground text-xs">{t("Read only")}</span>;
 }
 
@@ -546,7 +602,7 @@ function CreateNodeDialog({
   open: boolean;
   companies: Company[];
   onOpenChange: (open: boolean) => void;
-  onCreated: () => Promise<void>;
+  onCreated: (node: ProxyNode) => Promise<void>;
 }) {
   const [name, setName] = React.useState("");
   const [company, setCompany] = React.useState("");
@@ -567,7 +623,7 @@ function CreateNodeDialog({
     }
     setSaving(true);
     try {
-      await api.proxyCreateNode({
+      const node = await api.proxyCreateNode({
         name,
         company_id: Number(company),
         execution_mode: mode,
@@ -577,7 +633,7 @@ function CreateNodeDialog({
       });
       toast.success(t("Proxy node created"));
       setName("");
-      await onCreated();
+      await onCreated(node);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -634,7 +690,7 @@ function CreateNodeDialog({
             </Select>
             <p className="text-[11px] text-muted-foreground">
               {mode === "tunnel"
-                ? t("Provides a controlled outbound path. Windows Server only needs one exe.")
+                ? t("Provides a controlled outbound path. Windows Server 2016+ only needs one exe.")
                 : t("Runs task containers on Linux. Requires Docker Engine 24+.")}
             </p>
           </div>
@@ -647,7 +703,9 @@ function CreateNodeDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="modern">{t("Standard")}</SelectItem>
-                  <SelectItem value="legacy">{t("Compatibility")}</SelectItem>
+                  <SelectItem value="legacy" disabled>
+                    {t("Compatibility (not shipped)")}
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -747,11 +805,13 @@ function NodeDetailSheet({
   nodeId,
   onOpenChange,
   onChanged,
+  onEnroll,
   onAction,
 }: {
   nodeId: string | null;
   onOpenChange: (open: boolean) => void;
   onChanged: () => Promise<void> | void;
+  onEnroll: (node: ProxyNode) => void;
   onAction: (node: ProxyNode, kind: ActionKind) => void;
 }) {
   const [node, setNode] = React.useState<ProxyNode | null>(null);
@@ -806,6 +866,7 @@ function NodeDetailSheet({
               <Detail label={t("Capacity")} value={String(node.capacity)} />
               <Detail label={t("Heartbeat")} value={formatAgo(node.last_seen_at)} />
               <Detail label={t("Certificate")} value={formatCert(node.cert_not_after)} />
+              <Detail label={t("Enrollment")} value={node.enrolled_at ? t("Enrolled") : t("Not enrolled")} />
               <Detail
                 label={t("Labels")}
                 value={
@@ -822,8 +883,35 @@ function NodeDetailSheet({
                 <p className="mt-1 whitespace-pre-wrap text-xs">{node.last_error}</p>
               </div>
             )}
+            {node.status === "pending" && !node.enrolled_at && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+                <div className="flex items-center gap-2 font-medium text-amber-700">
+                  <InfoIcon className="size-4" />
+                  {t("Waiting for the agent to enroll")}
+                </div>
+                <p className="mt-1 text-muted-foreground text-xs">
+                  {t(
+                    "Generate the command, run it on the target host, then approve the node after its certificate is registered.",
+                  )}
+                </p>
+              </div>
+            )}
+            {node.status === "approved" && (
+              <div className="rounded-lg border border-muted-foreground/20 bg-muted/40 p-3 text-sm">
+                <div className="font-medium">{t("Waiting for the first heartbeat")}</div>
+                <p className="mt-1 text-muted-foreground text-xs">
+                  {t("The node turns online automatically after the agent reconnects.")}
+                </p>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
-              {node.status === "pending" && (
+              {node.status === "pending" && !node.enrolled_at && (
+                <Button size="sm" onClick={() => onEnroll(node)}>
+                  <TerminalIcon className="size-4" />
+                  {t("Install command")}
+                </Button>
+              )}
+              {node.status === "pending" && node.enrolled_at && (
                 <Button
                   size="sm"
                   onClick={() => {
@@ -838,6 +926,11 @@ function NodeDetailSheet({
                   }}
                 >
                   {t("Approve")}
+                </Button>
+              )}
+              {node.status === "pending" && (
+                <Button variant="outline" size="sm" onClick={() => onAction(node, "reject")}>
+                  {t("Reject")}
                 </Button>
               )}
               {(node.status === "online" || node.status === "approved") && (
@@ -875,6 +968,193 @@ function NodeDetailSheet({
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+function EnrollmentDialog({
+  node,
+  onOpenChange,
+  onOpenNode,
+  onRefresh,
+}: {
+  node: ProxyNode | null;
+  onOpenChange: (open: boolean) => void;
+  onOpenNode: (node: ProxyNode) => void;
+  onRefresh: () => void | Promise<void>;
+}) {
+  const [data, setData] = React.useState<ProxyEnrollmentCommand | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const [tab, setTab] = React.useState<"linux" | "windows">("linux");
+  const [copied, setCopied] = React.useState<"linux" | "windows" | null>(null);
+  const nodeId = node?.id;
+
+  React.useEffect(() => {
+    if (!nodeId) {
+      setData(null);
+      setError("");
+      setCopied(null);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    setData(null);
+    setError("");
+    void api
+      .proxyEnrollmentToken(nodeId)
+      .then((resp) => {
+        if (alive) {
+          setData(resp);
+          setTab(resp.execution_mode === "tunnel" ? "windows" : "linux");
+        }
+      })
+      .catch((err) => {
+        if (alive) setError((err as Error).message);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [nodeId]);
+
+  async function copyCommand(kind: "linux" | "windows", command: string) {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(kind);
+      window.setTimeout(() => setCopied((current) => (current === kind ? null : current)), 1500);
+    } catch {
+      toast.error(t("Copy failed; select the command manually."));
+    }
+  }
+
+  let body: React.ReactNode;
+  if (loading) {
+    body = (
+      <div className="space-y-2 py-2">
+        <Skeleton className="h-20 w-full" />
+        <Skeleton className="h-36 w-full" />
+      </div>
+    );
+  } else if (error) {
+    body = (
+      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
+        <div className="font-medium text-destructive">{t("Could not generate the install command")}</div>
+        <p className="mt-1 text-muted-foreground text-xs">{error}</p>
+      </div>
+    );
+  } else if (data) {
+    body = (
+      <div className="space-y-4 py-2">
+        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+          <InfoIcon className="mt-0.5 size-4 shrink-0 text-amber-600" />
+          <div>
+            <div className="font-medium text-amber-700">{t("The token is shown only once")}</div>
+            <p className="mt-1 text-muted-foreground text-xs">
+              {t(
+                "After enrollment the node stays pending until you approve it. If you close this dialog, generating a new command invalidates the previous token.",
+              )}
+            </p>
+          </div>
+        </div>
+        <div className="grid gap-2 text-xs sm:grid-cols-2">
+          <div>
+            <span className="text-muted-foreground">{t("Panel URL")}: </span>
+            <span className="font-mono">{data.panel_url}</span>
+          </div>
+          <div>
+            <span className="text-muted-foreground">{t("Expires")}: </span>
+            <span>{formatDate(data.expires_at)}</span>
+          </div>
+          <div className="sm:col-span-2">
+            <span className="text-muted-foreground">{t("CA fingerprint")}: </span>
+            <span className="break-all font-mono">{data.ca_fingerprint}</span>
+          </div>
+        </div>
+        <Tabs value={tab} onValueChange={(value) => setTab(value as "linux" | "windows")}>
+          <TabsList>
+            <TabsTrigger value="linux">Linux</TabsTrigger>
+            <TabsTrigger value="windows">Windows</TabsTrigger>
+          </TabsList>
+          <TabsContent value="linux">
+            <CommandBlock
+              command={data.command_linux}
+              copied={copied === "linux"}
+              onCopy={() => void copyCommand("linux", data.command_linux)}
+            />
+          </TabsContent>
+          <TabsContent value="windows">
+            <CommandBlock
+              command={data.command_windows}
+              copied={copied === "windows"}
+              onCopy={() => void copyCommand("windows", data.command_windows)}
+            />
+          </TabsContent>
+        </Tabs>
+        <p className="text-muted-foreground text-xs">
+          {t(
+            "The command performs enrollment. On Windows it also registers and starts the service. No inbound port is opened on the target host.",
+          )}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <Dialog open={!!node} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <TerminalIcon className="size-4" />
+            {t("Install proxy agent")}
+          </DialogTitle>
+          <DialogDescription>
+            {node
+              ? t(
+                  "Run this command on the target host for {name}. The token is single-use and expires in 15 minutes.",
+                  { name: node.name },
+                )
+              : ""}
+          </DialogDescription>
+        </DialogHeader>
+
+        {body}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            {t("Close")}
+          </Button>
+          <Button variant="outline" onClick={() => void onRefresh()}>
+            <RefreshCwIcon className="size-4" />
+            {t("Refresh status")}
+          </Button>
+          {node && (
+            <Button onClick={() => onOpenNode(node)}>
+              <ServerCogIcon className="size-4" />
+              {t("Open node")}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CommandBlock({ command, copied, onCopy }: { command: string; copied: boolean; onCopy: () => void }) {
+  return (
+    <div className="relative rounded-md border bg-muted/45 p-3 pr-12">
+      <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">{command}</pre>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="absolute top-2 right-2 size-7"
+        onClick={onCopy}
+        title={copied ? t("Copied") : t("Copy")}
+      >
+        {copied ? <CheckIcon className="size-4 text-emerald-600" /> : <CopyIcon className="size-4" />}
+      </Button>
+    </div>
   );
 }
 
@@ -937,7 +1217,7 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
         <p className="font-medium">{t("No access records in this window")}</p>
         <p className="max-w-md text-muted-foreground text-sm">
           {t(
-            "Connection and rejection records appear after an agent serves a task. Lifecycle events stay in the node detail sheet.",
+            "Connection and rejection records appear after an agent performs a reachability probe or serves a task. Lifecycle events stay in the node detail sheet.",
           )}
         </p>
       </div>
@@ -951,6 +1231,7 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
             <TableHead>{t("Company")}</TableHead>
             <TableHead>{t("Task")}</TableHead>
             <TableHead>{t("Node")}</TableHead>
+            <TableHead>{t("Initiator")}</TableHead>
             <TableHead>{t("Target")}</TableHead>
             <TableHead>{t("Result")}</TableHead>
             <TableHead>{t("Reason")}</TableHead>
@@ -963,7 +1244,11 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
               <TableCell>{item.company_name}</TableCell>
               <TableCell className="text-xs">{item.task_id ? `#${item.task_id}` : "—"}</TableCell>
               <TableCell className="text-xs">{item.node_name || "—"}</TableCell>
-              <TableCell className="font-mono text-xs">{item.target || "—"}</TableCell>
+              <TableCell className="text-xs">{item.requested_by || "—"}</TableCell>
+              <TableCell className="font-mono text-xs">
+                {item.target || "—"}
+                {item.resolved_ip && <span className="ml-1 text-muted-foreground">→ {item.resolved_ip}</span>}
+              </TableCell>
               <TableCell>
                 <Badge
                   variant="outline"

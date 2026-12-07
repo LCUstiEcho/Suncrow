@@ -41,6 +41,7 @@ func (s *Server) pauseTaskForSandboxFailure(taskID string, runnerErr error) {
 func WithSandbox(client SandboxClient, mode string) Option {
 	return func(s *Server) {
 		s.sandboxClient = client
+		s.localSandbox = client
 		s.sandboxMode = mode
 	}
 }

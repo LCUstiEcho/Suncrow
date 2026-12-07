@@ -1,0 +1,766 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/hashicorp/yamux"
+
+	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/link"
+	"github.com/LCUstiEcho/suncrow/server/perm"
+)
+
+const (
+	agentCertTTL       = 90 * 24 * time.Hour
+	agentHeartbeatWait = 20 * time.Second
+	agentStaleAfter    = 15 * time.Second
+)
+
+type agentLinkSession struct {
+	session       *yamux.Session
+	control       net.Conn
+	writeMu       sync.Mutex
+	epoch         uint64
+	companyID     int64
+	executionMode string
+}
+
+// WithAgentEndpoint configures the independent agent listener and the public
+// URL written into enrollment commands. An empty address disables the listener
+// in cmd/suncrow.
+func WithAgentEndpoint(addr, publicURL string, names, ips []string) Option {
+	return func(s *Server) {
+		s.agentListenAddr = strings.TrimSpace(addr)
+		s.agentPublicURL = strings.TrimRight(strings.TrimSpace(publicURL), "/")
+		s.agentServerNames = append([]string(nil), names...)
+		s.agentServerIPs = append([]string(nil), ips...)
+	}
+}
+
+func (s *Server) ensureAgentCA() (*link.CA, error) {
+	s.agentCAMu.Lock()
+	defer s.agentCAMu.Unlock()
+	if s.agentCA != nil {
+		return s.agentCA, nil
+	}
+	if strings.TrimSpace(s.keyDir) == "" {
+		return nil, errors.New("agent-link CA requires a private key directory")
+	}
+	ca, err := link.LoadOrCreateCA(filepath.Join(s.keyDir, "agent-ca"))
+	if err != nil {
+		return nil, err
+	}
+	s.agentCA = ca
+	return ca, nil
+}
+
+// AgentCAFingerprint returns the trust anchor the installer must pin.
+func (s *Server) AgentCAFingerprint() (string, error) {
+	ca, err := s.ensureAgentCA()
+	if err != nil {
+		return "", err
+	}
+	return ca.Fingerprint(), nil
+}
+
+// AgentTLSConfig builds the independent mTLS listener configuration.
+func (s *Server) AgentTLSConfig() (*tls.Config, error) {
+	ca, err := s.ensureAgentCA()
+	if err != nil {
+		return nil, err
+	}
+	serverCert, _, err := ca.IssueServerCertificate(s.agentCertificateNames(), s.agentCertificateIPs(), 365*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	clientCAs := x509.NewCertPool()
+	clientCAs.AddCert(ca.Certificate())
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		NextProtos:   []string{"http/1.1"},
+		Certificates: []tls.Certificate{serverCert},
+		ClientAuth:   tls.VerifyClientCertIfGiven,
+		ClientCAs:    clientCAs,
+	}, nil
+}
+
+func (s *Server) agentCertificateNames() []string {
+	names := append([]string(nil), s.agentServerNames...)
+	if s.agentPublicURL != "" {
+		if u, err := url.Parse(s.agentPublicURL); err == nil {
+			if host := u.Hostname(); host != "" && net.ParseIP(host) == nil {
+				names = append(names, host)
+			}
+		}
+	}
+	host, _ := splitAgentListenAddr(s.agentListenAddr)
+	if host != "" && host != "0.0.0.0" && host != "::" && net.ParseIP(host) == nil {
+		names = append(names, host)
+	}
+	names = append(names, "localhost")
+	return compactAgentStrings(names)
+}
+
+func (s *Server) agentCertificateIPs() []net.IP {
+	var ips []net.IP
+	for _, raw := range s.agentServerIPs {
+		if ip := net.ParseIP(strings.TrimSpace(raw)); ip != nil {
+			ips = append(ips, ip)
+		}
+	}
+	host, _ := splitAgentListenAddr(s.agentListenAddr)
+	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
+		ips = append(ips, ip)
+	}
+	ips = append(ips, net.ParseIP("127.0.0.1"), net.ParseIP("::1"))
+	return ips
+}
+
+func splitAgentListenAddr(addr string) (host, port string) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "", ""
+	}
+	if h, p, err := net.SplitHostPort(addr); err == nil {
+		return strings.Trim(h, "[]"), p
+	}
+	if strings.Count(addr, ":") == 0 {
+		return "", addr
+	}
+	return strings.Trim(addr, "[]"), ""
+}
+
+func compactAgentStrings(values []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
+}
+
+// AgentHandler serves the enrollment and persistent-link endpoints. It is
+// mounted on its own TLS listener, never on the browser-facing API.
+func (s *Server) AgentHandler() http.Handler {
+	s.startAgentReaper()
+	mux := newAPIMux()
+	s.handle(mux, "POST /v1/agent/enroll", perm.Public, s.agentEnroll)
+	s.handle(mux, "GET /v1/agent/link", perm.Public, s.agentLink)
+	s.handle(mux, "GET /v1/agent/health", perm.Public, s.agentHealth)
+	return s.securityHeaders(mux)
+}
+
+func (s *Server) agentEnroll(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.agentEnrollLimit != nil {
+		if wait := s.agentEnrollLimit.allow(clientIP(r, s.trustedProxies)); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			writeAgentError(w, http.StatusTooManyRequests, "too many enrollment attempts")
+			return
+		}
+	}
+	store := s.proxyNodeStore()
+	if store == nil {
+		writeAgentError(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 512<<10)
+	var req link.EnrollRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAgentError(w, http.StatusBadRequest, "invalid enrollment request: "+err.Error())
+		return
+	}
+	token := strings.TrimSpace(req.Token)
+	if !strings.HasPrefix(token, "sc_enroll_") || len(token) < 32 {
+		writeAgentError(w, http.StatusBadRequest, "invalid enrollment token")
+		return
+	}
+	csr, err := link.ParseCSR([]byte(req.CSRPEM))
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	pending, err := store.PendingEnrollment(ctx, link.TokenHash(token))
+	if err != nil {
+		writeProxyAgentError(w, err)
+		return
+	}
+	if req.ExecutionMode == "" {
+		req.ExecutionMode = pending.ExecutionMode
+	}
+	if req.BuildChannel == "" {
+		req.BuildChannel = pending.BuildChannel
+	}
+	if req.ExecutionMode != pending.ExecutionMode {
+		writeAgentError(w, http.StatusBadRequest, "execution_mode does not match the node record")
+		return
+	}
+	if req.BuildChannel != pending.BuildChannel {
+		writeAgentError(w, http.StatusBadRequest, "build_channel does not match the node record")
+		return
+	}
+	ca, err := s.ensureAgentCA()
+	if err != nil {
+		writeAgentError(w, http.StatusServiceUnavailable, "agent CA unavailable")
+		return
+	}
+	_, cert, err := ca.IssueClientCertificate(csr.PublicKey, pending.RunnerID, pending.RunnerName, agentCertTTL)
+	if err != nil {
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+	node, err := store.CompleteEnrollment(ctx, db.ProxyEnrollmentComplete{
+		TokenHash:       link.TokenHash(token),
+		Version:         truncateAgentField(req.Version, 64),
+		Platform:        truncateAgentField(req.Platform, 64),
+		OSBuild:         truncateAgentField(req.OSBuild, 64),
+		Backend:         truncateAgentField(req.Backend, 32),
+		SecretPublicKey: truncateAgentField(req.SecretPubkey, 256),
+		CertSerial:      link.CertificateSerial(cert),
+		CertFingerprint: link.CertificateFingerprint(cert),
+		CertNotAfter:    cert.NotAfter,
+		Labels:          req.Labels,
+		Capacity:        req.Capacity,
+		RemoteAddr:      peerIP(r),
+	})
+	if err != nil {
+		writeProxyAgentError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, link.EnrollResponse{
+		RunnerID:      node.ID,
+		Name:          node.Name,
+		CompanyID:     node.CompanyID,
+		CertPEM:       string(certPEM),
+		CAPEM:         string(ca.CertPEM()),
+		CertNotAfter:  cert.NotAfter,
+		Status:        node.Status,
+		ExecutionMode: node.ExecutionMode,
+		BuildChannel:  node.BuildChannel,
+		Labels:        node.Labels,
+		Capacity:      node.Capacity,
+	})
+}
+
+func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
+	store := s.proxyNodeStore()
+	if store == nil {
+		writeAgentError(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	node, agentID, serial, ok := s.authenticatedAgent(w, r, store)
+	if !ok {
+		return
+	}
+	if node.Status == "pending" {
+		writeAgentError(w, http.StatusForbidden, "proxy node is pending operator approval")
+		return
+	}
+	if !headerHasToken(r.Header.Get("Connection"), "upgrade") ||
+		!strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), link.UpgradeProtocol) {
+		w.Header().Set("Upgrade", link.UpgradeProtocol)
+		writeAgentError(w, http.StatusUpgradeRequired, "agent link requires the suncrow-link/1 upgrade")
+		return
+	}
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		writeAgentError(w, http.StatusInternalServerError, "connection upgrade is unavailable")
+		return
+	}
+	conn, rw, err := hijacker.Hijack()
+	if err != nil {
+		writeAgentError(w, http.StatusInternalServerError, "hijack failed")
+		return
+	}
+	defer conn.Close()
+	streamConn := net.Conn(conn)
+	if rw.Reader.Buffered() > 0 {
+		streamConn = &serverBufferedConn{Conn: conn, r: rw.Reader}
+	}
+	sessionID := uuid.NewString()
+	if _, err := fmt.Fprintf(rw,
+		"HTTP/1.1 101 Switching Protocols\r\n"+
+			"Connection: Upgrade\r\n"+
+			"Upgrade: %s\r\n"+
+			"X-Suncrow-Session: %s\r\n"+
+			"X-Suncrow-Protocol: %s\r\n"+
+			"X-Suncrow-Heartbeat: 5\r\n"+
+			"X-Suncrow-Max-Streams: 64\r\n\r\n",
+		link.UpgradeProtocol, sessionID, link.ProtocolVersion); err != nil {
+		return
+	}
+	if err := rw.Flush(); err != nil {
+		return
+	}
+
+	cfg := yamux.DefaultConfig()
+	cfg.AcceptBacklog = 256
+	cfg.EnableKeepAlive = true
+	cfg.KeepAliveInterval = 30 * time.Second
+	cfg.ConnectionWriteTimeout = 10 * time.Second
+	cfg.MaxStreamWindowSize = 1 << 20
+	cfg.StreamOpenTimeout = link.DefaultHandshakeTimeout
+	cfg.StreamCloseTimeout = 30 * time.Second
+	cfg.LogOutput = io.Discard
+	session, err := yamux.Server(streamConn, cfg)
+	if err != nil {
+		return
+	}
+	defer session.Close()
+
+	helloCtx, cancelHello := context.WithTimeout(context.Background(), link.DefaultHandshakeTimeout)
+	control, err := session.AcceptStreamWithContext(helloCtx)
+	cancelHello()
+	if err != nil {
+		return
+	}
+	defer control.Close()
+	dec := json.NewDecoder(control)
+	_ = control.SetReadDeadline(time.Now().Add(link.DefaultHandshakeTimeout))
+	var hello link.Hello
+	if err := dec.Decode(&hello); err != nil {
+		return
+	}
+	if err := validateAgentHello(hello, agentID, node); err != nil {
+		log.Printf("[agent-link] %s rejected hello: %v", agentID, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	node, err = store.RecordAgentLink(ctx, agentID, serial, db.ProxyAgentHello{
+		Version:       truncateAgentField(hello.Version, 64),
+		Platform:      truncateAgentField(hello.Platform, 64),
+		OSBuild:       truncateAgentField(hello.OSBuild, 64),
+		BuildChannel:  hello.BuildChannel,
+		ExecutionMode: hello.ExecutionMode,
+		Backend:       truncateAgentField(hello.Backend, 32),
+		Capacity:      hello.Capacity,
+		Capabilities:  hello.Capabilities,
+		Epoch:         hello.Epoch,
+	}, peerIP(r))
+	cancel()
+	if err != nil {
+		log.Printf("[agent-link] %s online transition rejected: %v", agentID, err)
+		return
+	}
+	welcome := link.Welcome{
+		Type:             "welcome",
+		Protocol:         link.ProtocolVersion,
+		SessionID:        sessionID,
+		HeartbeatSeconds: int(link.DefaultHeartbeat / time.Second),
+		MaxStreams:       64,
+		MaxFrameBytes:    1 << 20,
+		ServerTime:       time.Now().UTC(),
+	}
+	_ = control.SetWriteDeadline(time.Now().Add(link.DefaultHandshakeTimeout))
+	if err := link.WriteJSON(control, welcome); err != nil {
+		return
+	}
+	_ = control.SetWriteDeadline(time.Time{})
+	_ = control.SetReadDeadline(time.Time{})
+
+	linkSession := &agentLinkSession{
+		session: session, control: control, epoch: hello.Epoch,
+		companyID: node.CompanyID, executionMode: node.ExecutionMode,
+	}
+	s.agentLinksMu.Lock()
+	if previous := s.agentLinks[agentID]; previous != nil {
+		_ = previous.session.Close()
+	}
+	s.agentLinks[agentID] = linkSession
+	s.agentLinksMu.Unlock()
+	defer func() {
+		s.agentLinksMu.Lock()
+		current := s.agentLinks[agentID] == linkSession
+		if s.agentLinks[agentID] == linkSession {
+			delete(s.agentLinks, agentID)
+		}
+		s.agentLinksMu.Unlock()
+		if current && node.ExecutionMode == "worker" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if n, err := store.TaskExecution().PauseTasksForWorker(ctx, agentID, "worker link disconnected"); err != nil {
+				log.Printf("[agent-link] pause tasks for worker=%s: %v", agentID, err)
+			} else if n > 0 {
+				log.Printf("[agent-link] paused %d task(s) after worker=%s disconnected", n, agentID)
+			}
+			cancel()
+		}
+	}()
+	if node.ExecutionMode == "tunnel" {
+		go s.reinstallTunnelReservations(agentID)
+	} else if node.ExecutionMode == "worker" {
+		go s.serveInboundAgentStreams(session, node.ID, node.CompanyID, node.Capacity)
+	}
+
+	log.Printf("[agent-link] online node=%s name=%s epoch=%d platform=%s version=%s",
+		node.ID, node.Name, hello.Epoch, node.Platform, node.Version)
+	for {
+		_ = control.SetReadDeadline(time.Now().Add(agentHeartbeatWait))
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			if !errors.Is(err, io.EOF) && !isTimeout(err) {
+				log.Printf("[agent-link] node=%s heartbeat read: %v", agentID, err)
+			}
+			return
+		}
+		var envelope struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err != nil {
+			log.Printf("[agent-link] node=%s invalid control message: %v", agentID, err)
+			return
+		}
+		switch envelope.Type {
+		case "heartbeat":
+			var hb link.Heartbeat
+			if err := json.Unmarshal(raw, &hb); err != nil {
+				log.Printf("[agent-link] node=%s invalid heartbeat: %v", agentID, err)
+				return
+			}
+			hbCtx, hbCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err := store.TouchAgent(hbCtx, agentID, serial, db.ProxyAgentHeartbeat{
+				Version:            truncateAgentField(hb.Version, 64),
+				Capabilities:       hb.Capabilities,
+				RunningTasks:       hb.RunningTasks,
+				ActiveProxyStreams: hb.ActiveProxyStreams,
+				ProxyRejectedTotal: hb.ProxyRejectedTotal,
+			})
+			hbCancel()
+			if err != nil {
+				log.Printf("[agent-link] node=%s heartbeat rejected: %v", agentID, err)
+				return
+			}
+		case link.ControlEgressAck:
+			var ack link.EgressAck
+			if err := json.Unmarshal(raw, &ack); err != nil {
+				continue
+			}
+			s.deliverAgentAck(ack)
+		default:
+			log.Printf("[agent-link] node=%s unexpected control message %q", agentID, envelope.Type)
+			return
+		}
+	}
+}
+
+func (s *Server) agentHealth(w http.ResponseWriter, r *http.Request) {
+	store := s.proxyNodeStore()
+	if store == nil {
+		writeAgentError(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	node, _, _, ok := s.authenticatedAgent(w, r, store)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             node.Status != "revoked",
+		"runner_id":      node.ID,
+		"name":           node.Name,
+		"status":         node.Status,
+		"desired_state":  node.DesiredState,
+		"execution_mode": node.ExecutionMode,
+		"build_channel":  node.BuildChannel,
+	})
+}
+
+func (s *Server) authenticatedAgent(w http.ResponseWriter, r *http.Request, store *db.ProxyNodeStore) (*db.ProxyNode, string, string, bool) {
+	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+		writeAgentError(w, http.StatusUnauthorized, "client certificate is required")
+		return nil, "", "", false
+	}
+	cert := r.TLS.PeerCertificates[0]
+	agentID, err := link.AgentIDFromCertificate(cert)
+	if err != nil {
+		writeAgentError(w, http.StatusUnauthorized, err.Error())
+		return nil, "", "", false
+	}
+	serial := link.CertificateSerial(cert)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	node, err := store.AuthorizeAgent(ctx, agentID, serial)
+	if err != nil {
+		writeProxyAgentError(w, err)
+		return nil, "", "", false
+	}
+	return node, agentID, serial, true
+}
+
+func (s *Server) agentLinkFor(nodeID string) *agentLinkSession {
+	s.agentLinksMu.Lock()
+	defer s.agentLinksMu.Unlock()
+	return s.agentLinks[nodeID]
+}
+
+// sendAgentControl writes one control message to an agent. The caller supplies
+// requestID when it intends to wait for an ack.
+func (s *Server) sendAgentControl(nodeID, requestID string, msg any) error {
+	linkSession := s.agentLinkFor(nodeID)
+	if linkSession == nil || linkSession.control == nil {
+		return link.ErrProxyLinkOffline
+	}
+	linkSession.writeMu.Lock()
+	defer linkSession.writeMu.Unlock()
+	_ = linkSession.control.SetWriteDeadline(time.Now().Add(link.DefaultHandshakeTimeout))
+	err := link.WriteJSON(linkSession.control, msg)
+	_ = linkSession.control.SetWriteDeadline(time.Time{})
+	if err != nil {
+		return fmt.Errorf("%w: write control: %v", link.ErrProxyLinkOffline, err)
+	}
+	return nil
+}
+
+// sendAgentControlWait sends a message and waits for its egress_ack. A missing
+// ack fails the operation: preflight must not report success if the tunnel did
+// not install the reservation.
+func (s *Server) sendAgentControlWait(
+	ctx context.Context, nodeID, requestID string, msg any,
+) (link.EgressAck, error) {
+	if strings.TrimSpace(requestID) == "" {
+		return link.EgressAck{}, s.sendAgentControl(nodeID, "", msg)
+	}
+	ch := make(chan link.EgressAck, 1)
+	s.agentAckMu.Lock()
+	if s.agentAcks == nil {
+		s.agentAcks = map[string]chan link.EgressAck{}
+	}
+	s.agentAcks[requestID] = ch
+	s.agentAckMu.Unlock()
+	defer func() {
+		s.agentAckMu.Lock()
+		if current, ok := s.agentAcks[requestID]; ok && current == ch {
+			delete(s.agentAcks, requestID)
+		}
+		s.agentAckMu.Unlock()
+	}()
+	if err := s.sendAgentControl(nodeID, requestID, msg); err != nil {
+		return link.EgressAck{}, err
+	}
+	select {
+	case <-ctx.Done():
+		return link.EgressAck{}, fmt.Errorf("wait for agent ack: %w", ctx.Err())
+	case ack := <-ch:
+		if strings.TrimSpace(ack.Error) != "" {
+			return ack, errors.New(ack.Error)
+		}
+		return ack, nil
+	}
+}
+
+func (s *Server) deliverAgentAck(ack link.EgressAck) {
+	s.agentAckMu.Lock()
+	ch := s.agentAcks[ack.RequestID]
+	s.agentAckMu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- ack:
+	default:
+	}
+}
+
+// openAgentProxyStream opens one yamux stream on an already authenticated
+// agent link and writes the SCRL proxy preamble. It never holds agentLinksMu
+// across a network write.
+func (s *Server) openAgentProxyStream(nodeID string, req link.ProxyRequest) (net.Conn, error) {
+	linkSession := s.agentLinkFor(nodeID)
+	if linkSession == nil {
+		return nil, link.ErrProxyLinkOffline
+	}
+	if linkSession.companyID > 0 && req.CompanyID > 0 && linkSession.companyID != req.CompanyID {
+		return nil, fmt.Errorf("proxy stream company %d does not match link company %d", req.CompanyID, linkSession.companyID)
+	}
+	stream, err := linkSession.session.OpenStream()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", link.ErrProxyLinkOffline, err)
+	}
+	_ = stream.SetWriteDeadline(time.Now().Add(link.DefaultHandshakeTimeout))
+	if err := link.WriteStreamHeader(stream, link.StreamKindProxy, req); err != nil {
+		_ = stream.Close()
+		return nil, fmt.Errorf("write proxy preamble: %w", err)
+	}
+	_ = stream.SetWriteDeadline(time.Time{})
+	return stream, nil
+}
+
+func validateAgentHello(hello link.Hello, agentID string, node *db.ProxyNode) error {
+	switch {
+	case hello.Type != "hello":
+		return fmt.Errorf("expected hello, got %q", hello.Type)
+	case hello.Protocol != link.ProtocolVersion:
+		return fmt.Errorf("protocol %q is not supported", hello.Protocol)
+	case hello.AgentID != agentID:
+		return errors.New("hello agent_id does not match the certificate")
+	case hello.CompanyID <= 0:
+		return errors.New("hello company_id is required; re-enroll this agent")
+	case hello.CompanyID != node.CompanyID:
+		return errors.New("company_id does not match the node record")
+	case hello.Epoch == 0:
+		return errors.New("epoch must be positive")
+	case hello.BuildChannel != node.BuildChannel:
+		return errors.New("build_channel does not match the node record")
+	case hello.ExecutionMode != node.ExecutionMode:
+		return errors.New("execution_mode does not match the node record")
+	case hello.Capacity != node.Capacity:
+		return fmt.Errorf("capacity %d does not match the node record (%d)", hello.Capacity, node.Capacity)
+	}
+	return nil
+}
+
+func (s *Server) startAgentReaper() {
+	s.agentReaperOnce.Do(func() {
+		go func() {
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case <-ticker.C:
+					store := s.proxyNodeStore()
+					if store == nil {
+						continue
+					}
+					ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+					n, err := store.MarkStaleProxyNodesOffline(ctx, agentStaleAfter)
+					cancel()
+					if err != nil {
+						log.Printf("[agent-link] offline reaper: %v", err)
+					} else if n > 0 {
+						log.Printf("[agent-link] marked %d stale node(s) offline", n)
+					}
+					tctx, tcancel := context.WithTimeout(s.ctx, 5*time.Second)
+					if paused, err := store.TaskExecution().PauseTasksForUnavailableRunners(tctx); err != nil {
+						log.Printf("[agent-link] pause tasks for offline runners: %v", err)
+					} else if len(paused) > 0 {
+						log.Printf("[agent-link] paused %d task(s) bound to offline runners", len(paused))
+					}
+					tcancel()
+				}
+			}
+		}()
+	})
+}
+
+// CloseAgentLinks closes every hijacked mTLS link on shutdown.
+func (s *Server) CloseAgentLinks() {
+	s.agentLinksMu.Lock()
+	defer s.agentLinksMu.Unlock()
+	for id, session := range s.agentLinks {
+		_ = session.session.Close()
+		delete(s.agentLinks, id)
+	}
+}
+
+// agentBaseURL returns the public base URL shown in install commands.
+func (s *Server) agentBaseURL(r *http.Request) string {
+	if s.agentPublicURL != "" {
+		return strings.TrimRight(s.agentPublicURL, "/")
+	}
+	host := ""
+	if r != nil {
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			host = h
+		} else {
+			host = strings.Trim(r.Host, "[]")
+		}
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		if listenHost, _ := splitAgentListenAddr(s.agentListenAddr); listenHost != "" &&
+			listenHost != "0.0.0.0" && listenHost != "::" {
+			host = listenHost
+		}
+	}
+	if host == "" {
+		host = "localhost"
+	}
+	_, port := splitAgentListenAddr(s.agentListenAddr)
+	if port == "" {
+		port = "8443"
+	}
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	if port == "443" {
+		return "https://" + host
+	}
+	return "https://" + net.JoinHostPort(strings.Trim(host, "[]"), port)
+}
+
+func headerHasToken(header, want string) bool {
+	for _, part := range strings.Split(header, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), want) {
+			return true
+		}
+	}
+	return false
+}
+
+func writeProxyAgentError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, db.ErrProxyEnrollmentExpired), errors.Is(err, db.ErrProxyEnrollmentUsed):
+		writeAgentError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, db.ErrProxyNodeNotEnrolled):
+		writeAgentError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, db.ErrProxyNodeUnauthorized):
+		writeAgentError(w, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, db.ErrProxyEnrollmentInvalid), errors.Is(err, db.ErrProxyNodeInvalid):
+		writeAgentError(w, http.StatusBadRequest, err.Error())
+	default:
+		writeAgentError(w, http.StatusInternalServerError, "agent request failed")
+	}
+}
+
+func writeAgentError(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeErr(w, code, msg)
+}
+
+func truncateAgentField(value string, max int) string {
+	value = strings.TrimSpace(value)
+	if len(value) <= max {
+		return value
+	}
+	return value[:max]
+}
+
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+type serverBufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *serverBufferedConn) Read(p []byte) (int, error) {
+	return c.r.Read(p)
+}

@@ -2,17 +2,22 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 	"unicode"
 
+	"github.com/LCUstiEcho/suncrow/agent/linkclient"
 	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
@@ -23,6 +28,18 @@ func envOr(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func envInt(k string) int {
+	raw := strings.TrimSpace(os.Getenv(k))
+	if raw == "" {
+		return 0
+	}
+	var n int
+	if _, err := fmt.Sscanf(raw, "%d", &n); err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // parseDNSList splits SUNCROW_TASK_DNS (comma, space, tab or newline separated
@@ -91,6 +108,43 @@ func buildBackend() (sandbox.Backend, error) {
 }
 
 func main() {
+	if runningAsWindowsService() {
+		if err := runAgentService(); err != nil {
+			log.Fatalf("[agent-service] %v", err)
+		}
+		return
+	}
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "enroll":
+			if err := runEnroll(os.Args[2:]); err != nil {
+				log.Fatalf("[agent] enroll: %v", err)
+			}
+			return
+		case "link", "run":
+			if err := runLink(os.Args[2:]); err != nil {
+				log.Fatalf("[agent] link: %v", err)
+			}
+			return
+		case "install-service":
+			if err := installAgentService(os.Args[2:]); err != nil {
+				log.Fatalf("[agent-service] install: %v", err)
+			}
+			return
+		case "uninstall-service":
+			if err := uninstallAgentService(os.Args[2:]); err != nil {
+				log.Fatalf("[agent-service] uninstall: %v", err)
+			}
+			return
+		case "version", "-version", "--version":
+			fmt.Println(version)
+			return
+		}
+	}
+	runRunnerServer()
+}
+
+func runRunnerServer() {
 	token := strings.TrimSpace(os.Getenv(sandbox.EnvRunnerToken))
 	if token == "" {
 		log.Fatalf("[runner] %s is required (refusing to start unauthenticated)", sandbox.EnvRunnerToken)
@@ -131,4 +185,128 @@ func main() {
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(sctx)
+}
+
+func runEnroll(args []string) error {
+	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
+	panel := fs.String("panel", envOr("SUNCROW_PANEL_URL", ""), "panel agent-link base URL (https://host:8443)")
+	token := fs.String("token", envOr("SUNCROW_ENROLL_TOKEN", ""), "one-time enrollment token")
+	tokenFile := fs.String("token-file", envOr("SUNCROW_ENROLL_TOKEN_FILE", ""), "read the enrollment token from this file ('-' for stdin)")
+	caPin := fs.String("ca-fingerprint", envOr("SUNCROW_PANEL_CA_FINGERPRINT", ""), "pinned sha256:<hex> agent-link CA fingerprint")
+	dataDir := fs.String("data-dir", envOr("SUNCROW_AGENT_DATA_DIR", defaultAgentDataDir()), "agent identity/data directory")
+	mode := fs.String("execution-mode", envOr("SUNCROW_EXECUTION_MODE", "tunnel"), "worker or tunnel")
+	channel := fs.String("build-channel", "modern", "modern or legacy")
+	serverName := fs.String("server-name", envOr("SUNCROW_AGENT_SERVER_NAME", ""), "TLS server name (defaults to the --panel host)")
+	labelsRaw := fs.String("labels", envOr("SUNCROW_AGENT_LABELS", ""), "comma-separated scheduling labels, e.g. network=office")
+	capacity := fs.Int("capacity", envInt("SUNCROW_AGENT_CAPACITY"), "reported capacity (0 uses the node record)")
+	backend := fs.String("backend", strings.TrimSpace(os.Getenv("SUNCROW_RUNNER_BACKEND")), "worker backend (docker or kubernetes)")
+	egressListen := fs.String("egress-listen", envOr("SUNCROW_EGRESS_BRIDGE_ADDR", ""), "worker task egress listener (e.g. 0.0.0.0:0; empty disables)")
+	egressAdvertise := fs.String("egress-advertise", envOr("SUNCROW_EGRESS_BRIDGE_ADVERTISE", ""), "hostname/IP task containers use to reach the egress bridge (no port)")
+	runAfter := fs.Bool("run", true, "start the persistent link after enrollment")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *tokenFile == "-" {
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 16<<10))
+		if err != nil {
+			return fmt.Errorf("read token from stdin: %w", err)
+		}
+		*token = strings.TrimSpace(string(raw))
+		*tokenFile = ""
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	identity, err := linkclient.Enroll(ctx, linkclient.EnrollOptions{
+		PanelURL:      *panel,
+		Token:         *token,
+		TokenFile:     *tokenFile,
+		CAPin:         *caPin,
+		DataDir:       *dataDir,
+		ExecutionMode: *mode,
+		BuildChannel:  *channel,
+		ServerName:    *serverName,
+		Version:       version,
+		Labels:        parseAgentLabels(*labelsRaw),
+		Capacity:      *capacity,
+		Backend:       *backend,
+	})
+	if err != nil {
+		return err
+	}
+	log.Printf("[agent] enrolled runner=%s name=%s mode=%s channel=%s data=%s",
+		identity.RunnerID, identity.Name, identity.ExecutionMode, identity.BuildChannel, *dataDir)
+	if !*runAfter {
+		return nil
+	}
+	log.Printf("[agent] waiting for operator approval, then starting the persistent link")
+	return linkclient.Run(ctx, linkclient.RunOptions{
+		DataDir:         *dataDir,
+		ServerName:      *serverName,
+		Version:         version,
+		StartedAt:       time.Now(),
+		EgressListen:    *egressListen,
+		EgressAdvertise: *egressAdvertise,
+		WorkerRunner:    linkWorkerRunner,
+	})
+}
+
+func runLink(args []string) error {
+	fs := flag.NewFlagSet("link", flag.ExitOnError)
+	dataDir := fs.String("data-dir", envOr("SUNCROW_AGENT_DATA_DIR", defaultAgentDataDir()), "agent identity/data directory")
+	serverName := fs.String("server-name", envOr("SUNCROW_AGENT_SERVER_NAME", ""), "TLS server name (defaults to the stored panel host)")
+	egressListen := fs.String("egress-listen", envOr("SUNCROW_EGRESS_BRIDGE_ADDR", ""), "worker task egress listener (e.g. 0.0.0.0:0; empty disables)")
+	egressAdvertise := fs.String("egress-advertise", envOr("SUNCROW_EGRESS_BRIDGE_ADVERTISE", ""), "hostname/IP task containers use to reach the egress bridge (no port)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return linkclient.Run(ctx, linkclient.RunOptions{
+		DataDir:         *dataDir,
+		ServerName:      *serverName,
+		Version:         version,
+		StartedAt:       time.Now(),
+		EgressListen:    *egressListen,
+		EgressAdvertise: *egressAdvertise,
+		WorkerRunner:    linkWorkerRunner,
+	})
+}
+
+// linkWorkerRunner builds the worker's existing runner API for link transport.
+// The handler is only served inside the authenticated yamux session; it does
+// not add a TCP listener on the agent host.
+func linkWorkerRunner(ctx context.Context) (http.Handler, error) {
+	backend, err := buildBackend()
+	if err != nil {
+		return nil, err
+	}
+	if n, err := backend.Recover(ctx); err != nil {
+		log.Printf("[agent] runner recovery: %v", err)
+	} else if n > 0 {
+		log.Printf("[agent] runner recovered %d task(s)", n)
+	}
+	runner, err := sandbox.NewRunnerServer(sandbox.LinkRunnerToken, version, backend)
+	if err != nil {
+		return nil, err
+	}
+	return runner.Handler(), nil
+}
+
+func defaultAgentDataDir() string {
+	if runtime.GOOS == "windows" {
+		return `C:\ProgramData\Suncrow\agent`
+	}
+	return filepath.Join("/", "var", "lib", "suncrow", "agent")
+}
+
+func parseAgentLabels(raw string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(raw, ",") {
+		key, value, ok := strings.Cut(part, "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if ok && key != "" && value != "" {
+			out[key] = value
+		}
+	}
+	return out
 }

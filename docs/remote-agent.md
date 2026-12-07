@@ -1,7 +1,43 @@
 # 内网代理（Remote Agent）设计
 
-状态：设计稿 v1.7（可实施契约）。更新：2026-12-06。本文统一描述单租户、
-多公司、多网段场景下的内网代理与远程执行能力。
+状态：设计稿 v2.4（P1 远程执行已接线：kind=8 runner HTTP、panel 本地 worker、
+Docker relay）。更新：2026-12-07。
+本文统一描述单租户、多公司、多网段场景下的内网代理与远程执行能力。
+
+v2.4 接通 P1 执行面。Panel 通过已认证 link 的 `kind=8` 流直接调用 worker 现有
+runner HTTP API，不新增 worker 入站端口；`runner_id=NULL` 的 panel 本地 worker
+任务通过 panel 内部前门和每任务 relay sidecar 走同一条 tunnel 出口。Docker
+任务网络始终 `internal=true`，relay 只接受任务子网来源。Panel 重启会作废本地
+reservation（明文 token 只在前门内存中），必须重新 preflight。
+
+v2.3 对齐仓库现有迁移编号：`0048_user_management.sql` 与
+`0049_auth_users_cutover.sql` 已被用户管理占用，worker bridge 使用
+`0050_worker_bridge.sql`，panel 本地 reservation 使用
+`0051_local_worker_reservation.sql`。
+
+v2.2 收紧控制面与 bridge 配置：reservation 安装做 revision 单调保护，低
+revision 不能覆盖高 revision，同 revision 只允许完全相同的幂等重放；token hash
+必须是 64 位十六进制，`max_streams` 必须在 1–64。worker bridge 新增
+`--egress-advertise`，用于声明任务容器可达的宿主机 hostname/IP，避免把
+`127.0.0.1` 写进容器永远连不上的映射；配置非法时 preflight 回滚而不是假成功。
+bridge 在 reservation 释放、过期或 link 关闭时删除对应 mapping 文件，避免诊断
+信息残留；任务注入不以该文件为准。
+
+v2.1 补齐 P1 任务级数据面的安全边界：preflight 把任务 scope 与 active 授权
+快照求交，授权只能收窄、不能扩大；worker 未配置 `--egress-listen` 时拒绝
+reservation ack；EgressConnector 拒绝重复 `Content-Length`、`Content-Length`
+与 `Transfer-Encoding` 冲突、未请求的 `101` 和未知 Upgrade。
+
+v2.0 补齐 P1 任务级数据面：公司授权 CRUD、execution preflight、scope 冻结与
+revision、egress reservation、panel EgressConnector、worker egress 流、
+tunnel 任务级 proxy 校验、Linux systemd 安装。v2.0 时真实任务执行器仍需读取 worker
+写入的 bridge mapping 文件并把 `HTTP_PROXY`/`HTTPS_PROXY`/`SOCKS5` 注入任务容器。
+v2.2 起该注入改由 `egress_ack` 返回 bridge URL，mapping 文件降级为诊断/兼容用途。
+
+v1.9 记录了 reachability 数据面切片：SCRL 流、tunnel `proxy` 流、公司绑定、
+真实覆盖矩阵与探活 API。
+
+v1.8 同步了入网闭环与数据面之间的边界。
 
 v1.7 明确“内网代理”只保留两个一级菜单，并把跨节点访问审计收进“代理节点”
 页的页内 Tab，补齐按公司/任务/目标/时间查询连接与拒绝记录的能力。
@@ -18,6 +54,228 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 
 本文中的代码标识保持英文；业务术语使用中文。文中“公司”指资产图里已有的
 `companies` 行，不引入“子公司”实体。
+
+## 当前落地状态（2026-12-07）
+
+本仓库已经落地“代理节点入网闭环”，不是完整的内网代理数据面：
+
+**已落地**
+
+- `link` 包：私有 ECDSA P-256 Agent CA、CSR 校验、客户端/服务端证书签发、
+  CA 指纹固定、TLS 1.3 + mTLS、HTTP/1.1 `101 Switching Protocols`、
+  `suncrow-link/1`、yamux 多路复用。
+- 一次性 enrollment token：`sc_enroll_` 前缀、32 字节随机、数据库只存
+  SHA-256、15 分钟 TTL、单次使用。
+- 数据库：`0042_remote_runners.sql`、`0043_company_authorizations.sql`、
+  `0044_runner_company_binding.sql`、`0045_runner_enrollment_integrity.sql`、
+  `0046_runner_runtime.sql`、`0047_egress_reservations.sql`；
+  `pending → enrolled → approved → online/offline/draining/revoked` 状态流。
+- 面板 Agent 入口：独立 mTLS 监听（默认 `:8443`），
+  `POST /v1/agent/enroll`、`GET /v1/agent/link`、`GET /v1/agent/health`。
+- Agent 单文件 CLI：`suncrow-runner enroll`、`suncrow-runner link`；本地身份
+  目录保存 `agent.key`、`agent.crt`、`ca.crt`、`agent.json`、`epoch`；只出站，
+  断线 1s–60s 指数退避，5 秒心跳。
+- Windows 同一 exe 可注册为 `SuncrowAgent` 服务（`install-service` /
+  `uninstall-service`），服务日志写入 `<data-dir>\agent.log`。
+- Hello/心跳按模式上报能力集：tunnel 为 `proxy/connect`，worker 为
+  `exec/taskfs/egress`。`egress` 数据面已落地；`exec/taskfs` 的远程调度仍是
+  后续项，调度不得仅凭能力声明放行远程任务。
+- 面板 API：`POST /api/proxy/nodes/{id}/enrollment-token` 返回 Linux/Windows
+  安装命令、CA 指纹、面板 URL、过期时间。
+- Web：代理节点列表、详情、批准/拒绝/排水/吊销、安装命令 Dialog、
+  Linux/Windows 命令 Tab、10 秒自动刷新；网络覆盖页展示真实覆盖矩阵，
+  并提供“探活”Dialog。
+- 数据面切片：`SCRL` 流头（`link/stream.go`）、tunnel 侧
+  `proxy` 流（`agent/linkclient/proxy.go`）、HTTP CONNECT / SOCKS5
+  单流服务（`sandbox/proxy_stream.go`）；tunnel 不监听任何代理端口。
+- 探活闭环：`POST /api/proxy/reachability/probe` 校验公司授权与冻结 scope，
+  通过既有 mTLS/yamux 打开一条短生命周期 `proxy` 流，成功/拒绝写入
+  `runner_reachability` 与 `audit_events`；`GET /api/proxy/coverage`
+  基于 24 小时新鲜证据计算 `covered/gap/unverified/overreach`。
+- Agent 公司绑定：enrollment 返回 `company_id`，Hello 与本地
+  `agent.json` 都保存该值；tunnel 拒绝公司不匹配的 `proxy` 前导。
+  旧版 `agent.json` 没有该字段，升级后需要重新生成一次性 token 并 enroll。
+- 心跳持久化 `running_tasks`、`active_proxy_streams`、`proxy_rejected_total`
+  （迁移 `0046_runner_runtime.sql`）；节点离线/吊销时活跃计数归零。
+- 审计：token 生成、入网、批准、上线、排水、吊销、心跳超时离线写入
+  `audit_events`。
+
+**v2.0 / v2.1 新增落地**
+
+- 公司授权 CRUD：`GET/POST /api/companies/{id}/authorizations`、
+  `POST .../{authorization_id}/revoke`；时间窗口、引用唯一性、scope 快照
+  归一化、创建/撤销审计。覆盖页提供“Authorizations”管理 Dialog。
+- 任务 execution preflight：`GET/POST /api/tasks/{id}/execution*`。
+  选择同公司 online worker/tunnel、能力与容量、冻结
+  `task_scope`/`task_scope_egress`/allow 拦截规则的并集。任务主公司和
+  `task_scope` 明确引用的每个公司都必须有 active 授权；随后把所有 active
+  授权快照取并集，再与任务 scope 求交，空交集直接拒绝。成功后递增
+  `scope_revision`、写 `execution_state='assigned'`。
+- egress reservation：`0047_egress_reservations.sql`；token 只存 SHA-256，
+  绑定 task + worker + tunnel + revision + scope + expiry；panel 侧
+  `active_streams` 计数并与 tunnel 双重限流。
+- control 消息：`egress_prepare` / `egress_release` / `egress_reservation` /
+  `egress_ack`。tunnel 重连后 panel 重放 active reservation；worker 断线
+  暂停绑定任务并撤销 reservation（token 明文不落库，重连必须重新 preflight）。
+- panel EgressConnector：接收 worker `kind=7` egress 流，校验 token/worker/
+  revision，支持 HTTP CONNECT、明文 HTTP、SOCKS5，逐目标写连接/拒绝审计；
+  明文 HTTP 在 panel 改写为 origin-form 后转换到 tunnel `proxy` 流。连接在
+  同一时刻只允许一个 origin；拒绝重复 `Content-Length`、CL/TE 冲突、未请求的
+  `101` 和未知 Upgrade，正文不缓存、不写审计。
+- worker egress bridge：每个 grant 在 worker 上启动 per-task listener，盲转发
+  到 panel。worker 在 `egress_ack` 中返回实际可用的 `proxy_url`/`socks5_url`，
+  panel 把二者写入 reservation（`worker_proxy_url`/`worker_socks5_url`），再在
+  创建任务容器时注入 `HTTP_PROXY`/`HTTPS_PROXY`/`SOCKS5`。bridge 同时把映射
+  写入 `<data-dir>/egress/<task_id>.json`（0600），仅用于本机诊断和兼容旧执行
+  器；它不是 panel 注入代理配置的唯一来源，也不作为授权依据。需要远程 tunnel
+  任务时必须用 `--egress-listen` 启动；未配置时 panel 的 `egress_reservation`
+  会收到失败 ack，preflight 随即回滚绑定和 reservation。只做远程执行、不需要
+  tunnel 的 worker 可以不配置该监听。
+- bridge 映射默认只写 `127.0.0.1`。任务容器不在宿主机网络时，必须用
+  `--egress-advertise`（或 `SUNCROW_EGRESS_BRIDGE_ADVERTISE`）声明容器可达的
+  hostname/IP，例如 `host.docker.internal`、Docker bridge gateway 或宿主机业务
+  IP；该值只允许 host，端口始终取实际 listener 端口。配置非法时 bridge 启动
+  失败并让 panel 回滚，而不是写出一条容器永远连不上的映射。
+- reservation 安装做 revision 单调保护：低 revision 不能覆盖高 revision，
+  同 revision 只允许完全相同的幂等重放；token hash 必须是 64 位十六进制，
+  `max_streams` 必须在 1–64，worker grant 也必须有非空 scope。
+- tunnel 任务级 `proxy` 流：校验 reservation、revision、token hash、请求
+  `request_id` 去重、scope、TTL 与每任务并发上限；reachability 与 task egress
+  共用 SCRL，但 purpose 严格分离。
+- Linux `install-service` / `uninstall-service`：写 systemd unit、daemon-reload、
+  enable --now；Windows 服务支持 `--egress-listen`。
+- 远程执行：panel 通过已经认证的 link 打开 `kind=8` 流，把标准 HTTP/1.1
+  请求交给 worker 现有的 runner handler；`sandbox.Client` 的自定义
+  `DialContext` 只替换传输层，Health/Exec/Kill/Delete 的请求形状不变。worker
+  不增加第二个入站 TCP 端口，也不把 runner API 暴露到公司网络。
+- panel 本地 worker：preflight 可显式选择 `local_worker=true`，此时
+  `tasks.runner_id` 写 NULL，reservation 的 `worker_runner_id` 也为 NULL；
+  tunnel 仍是必选。panel 内部前门（默认 `:8790`）用 reservation token 做
+  HTTP Basic userinfo 或 SOCKS5 用户名认证，再复用 EgressConnector 和 tunnel
+  `proxy` 流。前门只加入内部 runner 网络，不发布宿主端口。
+- Docker 任务出口：任务网络始终 `internal=true`。远程 worker 和 panel 本地
+  worker 都在任务网络内启动 relay sidecar，sidecar 原样转发代理协议到 worker
+  bridge 或 panel 前门；relay 本身只接受所在任务子网的来源，避免共享网络上的
+  其他容器把它当开放代理。worker 的 SOCKS 环境变量使用 `socks5h://`，让目标
+  DNS 经 tunnel 解析，避免在 Docker DNS 泄漏内网域名。
+- panel 重启：本地 reservation 的明文 token 只在前门内存中，进程重启后无法
+  重建。启动时会把 `worker_runner_id IS NULL` 的活动 reservation 标记为
+  revoked，释放 tunnel 容量；任务需要重新 preflight，不能静默回退到 panel
+  直连网络。
+- reservation 到期：agent reaper 每 10 秒检查绑定节点和 reservation。节点离线
+  或 reservation 已过期时，任务置为 `paused_runner_offline`、撤销 reservation
+  并写审计，避免 UI 继续显示 running 而实际已经无法出网；恢复前必须重新
+  preflight。
+
+**仍需后续**
+
+- 真实 Docker/Kubernetes 环境仍需端到端验收：任务容器解析
+  `host.docker.internal`、双网卡 relay 的默认路由、Windows Docker Desktop 的
+  host-gateway 行为和 `socks5h` 客户端兼容性。没有真实 Docker 的 CI 不能替代
+  这项验收。
+- worker egress bridge 仍是“随机宿主端口 + 任务网络”的 P1 边界；同一 worker
+  宿主机上的其他任务容器如果主动扫描到该端口，理论上可以复用另一个任务的
+  活动 bridge。P2 应增加 per-bridge 客户端凭据或 Unix socket/独立网络隔离，
+  不能把随机端口当作硬隔离。
+- 远程 `TaskFS`、evidence、工具流仍只复用现有 runner API 的已接线部分；
+  其余命名空间的 stream kind 仍按后续切片落地。
+- preflight 已校验授权、scope、能力和容量，但尚未把 `runner_reachability`
+  作为硬门禁；覆盖页的 `covered/gap/unverified` 是可见证据，不是启动阻断。
+- 多公司任务只要求所有被引用公司都有 active 授权；仍只从任务主公司选择
+  worker/tunnel。跨子公司网段必须由该 tunnel 自身路由可达，P1 不做按目标
+  选择多个出口。
+- 探活只证明“单次 TCP 建连成功”；不扫描网段、不持久化正文。
+- P2 正文采集、证书轮换、Windows 私钥 ACL 加固、公司级 RBAC。
+- Windows legacy 通道（Go 1.20）构建与真实验收。
+
+因此当前 `modern` exe 的实际最低版本是 Windows Server 2016+ / Windows 10
+21H2+；Server 2012 R2、2008 R2 需要等 legacy 通道落地，不能把现有 exe 直接
+装上去。
+
+**部署参数**
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `SUNCROW_AGENT_ADDR` | `:8443` | Agent 入网/link mTLS 监听地址；空值关闭 |
+| `SUNCROW_AGENT_URL` | 空 | 写入安装命令的公网/内网基址；为空时按请求 Host 推导 |
+| `SUNCROW_AGENT_SERVER_NAMES` | 空 | 追加到服务端证书的 DNS 名，逗号分隔 |
+| `SUNCROW_AGENT_SERVER_IPS` | 空 | 追加到服务端证书的 IP，逗号分隔 |
+| `SUNCROW_EGRESS_BRIDGE_ADDR` | 空 | worker egress bridge 监听地址，例如 `0.0.0.0:0`；空值禁用 |
+| `SUNCROW_EGRESS_BRIDGE_ADVERTISE` | 空 | 任务容器访问 bridge 的 host，例如 `host.docker.internal`；不能带端口 |
+| `SUNCROW_LOCAL_EGRESS_ADDR` | 空 | panel 本地 worker 前门监听地址，例如 `0.0.0.0:8790`；仅 `SUNCROW_SANDBOX=required` 时启用 |
+| `SUNCROW_LOCAL_EGRESS_ADVERTISE` | 空 | relay sidecar 访问前门的 `host:port`，例如 `suncrow:8790`；启用前门时必填 |
+| `SUNCROW_LOCAL_EGRESS_DOCKER_NET` | `suncrow-runner-net` | panel 与本地 runner 共享的内部 Docker 网络名 |
+| `SUNCROW_RUNNER_NET` | `suncrow-runner-net` | Compose 中 runner-net 的固定名称；必须与上一项一致 |
+
+Agent CA 与 JWT/secret key 同在 `SUNCROW_JWT_KEY_DIR`（默认 `/app/keys`）：
+
+```text
+<keyDir>/agent-ca/ca.crt
+<keyDir>/agent-ca/ca.key
+```
+
+Docker Compose 已把 `keys/` 挂载到 `/app/keys`，并新增
+`${SUNCROW_AGENT_PUBLISH_ADDR:-0.0.0.0}:${SUNCROW_AGENT_PUBLISH_PORT:-8443}:8443`。
+使用该映射时保持 `SUNCROW_AGENT_ADDR=:8443`；若前面有 L4 反向代理，必须保留
+客户端证书，或另开独立入口。
+
+`8790` 前门不要加到 Compose `ports`。它只通过 `suncrow-runner-net` 到达本地
+runner，每个连接都必须带 reservation token；把它发布到宿主或公司网络会让
+token 暴露在更大的攻击面上。
+
+**实际 CLI（当前实现）**
+
+```bash
+sudo ./suncrow-runner enroll \
+  --panel https://panel.example:8443 \
+  --token "<one-time-token>" \
+  --ca-fingerprint sha256:... \
+  --data-dir /var/lib/suncrow/agent \
+  --execution-mode tunnel \
+  --build-channel modern
+```
+
+```powershell
+.\suncrow-runner.exe enroll `
+  --panel https://panel.example:8443 `
+  --token "<one-time-token>" `
+  --ca-fingerprint sha256:... `
+  --data-dir C:\ProgramData\Suncrow\agent `
+  --execution-mode tunnel `
+  --build-channel modern
+```
+
+`enroll` 默认在入网后继续运行 link；`--run=false` 只写入身份。后续启动用
+`suncrow-runner link --data-dir <dir>`。`--labels` 是逗号分隔的 `k=v`，
+节点记录已有标签时必须与其完全一致，记录为空时才允许代理首次自报（仍需人工
+批准）；`--capacity` 为 0 时使用节点记录值。当前二进制提供
+`install-service` / `uninstall-service`；尚未提供 `doctor`、`rotate-cert`
+子命令。
+
+安装命令内联了一次性 token。它 15 分钟内有效且只能使用一次，但仍应避免把
+命令写进脚本、工单或 shell 历史；需要自动化时用 `--token-file` 从临时文件或
+stdin 读取。
+
+Windows Server 用同一个 exe 注册为服务：
+
+```powershell
+.\suncrow-runner.exe enroll `
+  --panel https://panel.example:8443 `
+  --token "<one-time-token>" `
+  --ca-fingerprint sha256:... `
+  --data-dir C:\ProgramData\Suncrow\agent `
+  --execution-mode tunnel `
+  --build-channel modern `
+  --run=false
+
+.\suncrow-runner.exe install-service --data-dir C:\ProgramData\Suncrow\agent
+sc.exe start SuncrowAgent
+```
+
+服务固定名为 `SuncrowAgent`，默认以 LocalSystem 启动，日志追加到
+`<data-dir>\agent.log`；卸载用
+`.\suncrow-runner.exe uninstall-service`。服务启动参数只保存 data-dir 和
+server-name，enrollment token 不写入服务配置。
 
 ## 0. 范围与非目标
 
@@ -177,8 +435,9 @@ Company (companies)
         │ └ capture proxy      │           │ └ 无 task workspace        │
         └──────────────────────┘           └────────────────────────────┘
 
-        Panel local worker --local proxy--> EgressConnector --proxy 流--> Tunnel A --> 目标网段
-        Worker A task ------egress 流-----> EgressConnector --proxy 流--> Tunnel A --> 目标网段
+        当前：Panel local worker --sandbox egress proxy--> 目标网段
+        当前：网络覆盖探活 ------proxy 流------> Tunnel A --> 目标网段
+        目标：Worker A task --egress 流--> EgressConnector --proxy 流--> Tunnel A --> 目标网段
 ```
 
 五个平面分开：
@@ -312,7 +571,7 @@ capacity   = 2
 sudo ./suncrow-runner enroll \
   --panel https://suncrow.hq.example:8443 \
   --ca-fingerprint sha256:... \
-  --token-file /dev/stdin \
+  --token "<one-time-token>" \
   --data-dir /var/lib/suncrow/agent \
   --execution-mode worker
 ```
@@ -366,19 +625,22 @@ Panel → Agent: Welcome {
 都承载标准 HTTP/1.1 请求，因此现有 runner HTTP API 和 `sandbox.Client` 的
 请求形状不变。协议细节见 41 节。
 
-| 流类型 | 用途 |
-| --- | --- |
-| `rpc` | 复用现有 runner HTTP API：`/v1/health`、`/v1/tasks/{id}/exec` 等 |
-| `file` | 工作区 HTTP API：`/v1/tasks/{id}/fs/...` |
-| `tool` | fetch、browser、MCP 的 HTTP API 或原始双向流 |
-| `log` | 执行输出、采集状态流 |
-| `egress` | worker 发起的任务级上行流：把 task 的 HTTP CONNECT、明文 HTTP 代理或 SOCKS5 字节送到 panel EgressConnector |
-| `proxy` | tunnel 输出的受控 HTTP CONNECT/SOCKS5 TCP 流 |
-| `pivot` | 已批准的多跳 SOCKS5 或端口转发（P3） |
+| 流类型 | 数值 | 用途 |
+| --- | --- | --- |
+| `control` | 1 | 控制消息与 ack |
+| `log` | 2 | 执行输出、采集状态流 |
+| `proxy` | 6 | tunnel 输出的受控 HTTP CONNECT/SOCKS5 TCP 流 |
+| `egress` | 7 | worker 发起的任务级上行流：把 task 的 HTTP CONNECT、明文 HTTP 代理或 SOCKS5 字节送到 panel EgressConnector |
+| `http` | 8 | panel 打开的 runner HTTP 请求：`/v1/health`、`/v1/tasks/{id}/exec` 等；一个流承载一个 HTTP/1.1 请求 |
+| `pivot` | 5 | 已批准的多跳 SOCKS5 或端口转发（P3） |
+| `file` / `tool` | — | 工作区、fetch/browser/MCP 的后续 HTTP/原始流切片；P1 尚未分配 kind |
 
 现有 runner HTTP API 保持向后兼容，只做增量字段和新增命名空间。面板替换传输层：
-自定义 `DialContext` 把 `http://<runner_uuid>.agent.invalid` 映射到该 agent 的
-yamux 流；`sandbox.Client` 的 `Health/Exec/Kill/Delete` 签名不变，只增加可选构造器。
+`routingSandboxClient` 为每个 worker 构造一个 `http.Transport`，其
+`DialContext` 忽略 URL host 并打开该 agent 的 yamux `kind=8` 流；
+`sandbox.Client` 的 `Health/Exec/Kill/Delete` 签名不变，只增加可选构造器。
+P1 实际使用 `kind=8`（不是另起一个 RPC 协议）；worker 侧把该流交给现有
+`http.Server` + runner handler，`sandbox.Client` 只替换 `DialContext`。
 
 ### 9.4 心跳与重连
 
@@ -419,9 +681,10 @@ yamux 流；`sandbox.Client` 的 `Health/Exec/Kill/Delete` 签名不变，只增
 控制消息带单调序号；agent 断线重连后从最后 ack 序号继续。不能依赖“下一次 exec”
 才生效，否则 scope 收窄和吊销会留下窗口。
 
-`egress_prepare` 不是控制消息，而是 HTTP 请求（见 43.7）；tunnel 出口的预留、
-token 轮换和策略应用都走这条同步请求，失败直接返回结构化错误。控制面只负责
-`scope_update`、`egress_release` 和 `reconcile`，避免同一语义有两条写入路径。
+`egress_prepare` / `egress_reservation` 是带 `request_id` 的控制消息，panel 只有在
+收到对应 `egress_ack` 后才认为安装成功；tunnel 出口的预留、token hash、revision
+和 scope 都走这条同步确认。`egress_release` 不需要 ack，失败由 reservation 过期
+和 `reconcile` 兜底。避免同一语义同时存在 HTTP 与 control 两条写入路径。
 
 ## 10. 任务调度
 
@@ -452,7 +715,7 @@ token 轮换和策略应用都走这条同步请求，失败直接返回结构�
 - 任务的 CIDR/IP scope 被该 tunnel 的新鲜 `runner_reachability` 覆盖；domain
   scope 有 24 小时内成功的域名探活，且解析地址满足 12.2 的规则。无法确认时进入
   preflight 阻断，不静默调度；
-- tunnel 已用出口流数加上本次 `egress_prepare` 请求的 `max_streams` 不超过
+- tunnel 已预留出口流数加上本次 preflight 请求的 `max_streams` 不超过
   `capacity`（tunnel 的 `capacity` 单位是并发 proxy 流，不是任务数）；
 - 任务需要的协议/端口能力被 tunnel 支持；P1 只支持 TCP。
 
@@ -493,7 +756,7 @@ UI 必须展示原因和 bootstrap 入口，不能静默等待。
 - `runner_quotas.max_tasks` 只约束 worker；tunnel 使用
   `runner_quotas.max_proxy_streams` 和 `max_streams_per_task`。`capacity` 必须
   不大于对应的硬上限；调度器以更小值为准。
-- 一个 tunnel 任务在 `egress_prepare` 时按请求的 `max_streams` 预留出口容量，
+- 一个 tunnel 任务在 preflight 时按请求的 `max_streams` 预留出口容量，
   不是按 1 个任务预留。预留失败返回 `egress_capacity`，任务不启动，不能先跑
   再撞上限。
 - 调度器按公司、标签、容量过滤，再按负载最低选择。
@@ -970,9 +1233,11 @@ Windows 10/Server 2016），只保留 `tunnel` 模式，不提供 worker/native�
   支持。
 - panel 本地 worker 继续使用现有 compose runner 和本地 `TaskFS`。tunnel 模式
   可以不创建远端 worker，直接用 panel 本地 worker + tunnel egress 跑任务。
-- panel 本地 worker 必须显式启用（例如 `SUNCROW_LOCAL_WORKER=1` 或现有
-  compose runner 健康）；未启用时，只有 tunnel 没有 Linux worker 的任务在
-  preflight 失败，不能假装“exe 已上线就能执行”。
+- panel 本地 worker 不是单独开关，而是三个条件同时满足：
+  `SUNCROW_SANDBOX=required`、compose `suncrow-runner` 健康，以及
+  `SUNCROW_LOCAL_EGRESS_ADDR`/`SUNCROW_LOCAL_EGRESS_ADVERTISE` 已配置。
+  未满足时，preflight 选择 `local_worker=true` 会返回 409，不能假装“exe 已上线
+  就能执行”。
 - Windows 不再要求 Docker Desktop、WSL2 或 npipe；相关代码和验收项从 P1 删除。
 
 ### 18.6 服务集成
@@ -1008,7 +1273,8 @@ Windows 10/Server 2016），只保留 `tunnel` 模式，不提供 worker/native�
 - 只出站；Windows Firewall 只需出站规则，不开入站。
 - 支持通过 Basic 认证的 HTTP CONNECT 企业代理连接 panel；NTLM 代理暂不支持。
 - `tunnel` 的 egress 只服务已绑定的 `task_id`，不是通用代理；scope 由 panel 的
-  `egress/prepare` HTTP 请求下发，agent 二次校验并记录拒绝原因。
+  control stream `egress_prepare` 消息下发，agent 回 `egress_ack`，并在每次
+  `proxy` 流上再次校验 task/revision/scope 后记录拒绝原因。
 - 目标地址解析使用 DNS pinning；metadata、loopback、link-local、multicast 和
   未授权 CIDR 永远拒绝。
 - 二进制签名以减少 AV/EDR 误报；仍可能被拦截，提供 allowlist 指引。
@@ -1281,6 +1547,7 @@ POST   /api/proxy/nodes/{id}/rotate-cert
 GET    /api/proxy/nodes/{id}/audit
 GET    /api/proxy/summary
 GET    /api/proxy/coverage
+POST   /api/proxy/reachability/probe
 
 GET    /api/companies/{id}/summary
 GET    /api/companies/{id}/authorizations
@@ -1289,7 +1556,7 @@ POST   /api/companies/{id}/authorizations/{authorization_id}/revoke
 
 GET    /api/tasks/{id}/execution
 POST   /api/tasks/{id}/execution/preflight
-POST   /api/tasks/{id}/execution/retry
+POST   /api/tasks/{id}/execution/release
 ```
 
 agent：
@@ -1305,7 +1572,6 @@ link 内部：现有 runner HTTP API 保持兼容，并增加：
 ```text
 POST   /v1/tasks/{id}/prepare
 POST   /v1/tasks/{id}/release
-POST   /v1/tasks/{id}/egress/prepare
 GET    /v1/tasks/{id}/fs/...
 POST   /v1/tasks/{id}/fetch
 GET    /v1/tasks/{id}/evidence/manifests
@@ -1473,8 +1739,9 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 - link 协议、mTLS、enroll/approve/revoke。
 - `runners.execution_mode`、`tasks.runner_id`、`tasks.egress_runner_id`、Router。
 - worker/tunnel 双绑定、断线暂停、重连恢复、exec 幂等。
-- 控制消息：`scope_update`、`egress_release`、`drain`、`revoke`、`kill_task`、
-  `delete_task`、`reconcile`、`revoke_secrets`；`egress_prepare` 走 HTTP。
+- 控制消息：`scope_update`、`egress_prepare`、`egress_reservation`、`egress_ack`、
+  `egress_release`、`drain`、`revoke`、`kill_task`、`delete_task`、`reconcile`、
+  `revoke_secrets`。
 - 任务级 secret lease：短期有效、env/文件注入、任务结束/吊销即清除。
 - `TaskFS` 远端后端；不能以“远端禁用文件工具”作为 P1 替代。
 - Bash 与 Read/Write/Edit 共用 worker 工作区。
@@ -2093,7 +2360,8 @@ tunnel 是并发 `proxy` 流数。worker 必须满足 `capacity <= max_tasks`；
 | 消息 | 方向 | 作用 |
 | --- | --- | --- |
 | `prepare` / `release` | panel → agent（HTTP） | 预留/释放任务容量，下发 scope/capabilities |
-| `egress_prepare` | panel → tunnel（HTTP） | 预留 tunnel 出口，下发 scope/revision/协议，返回 reservation 和 token |
+| `egress_prepare` | panel → tunnel（control + ack） | 安装 tunnel 侧 reservation，下发 token hash、scope、revision、TTL 和并发上限 |
+| `egress_reservation` | panel → worker（control + ack） | 安装 worker 侧 grant，下发明文 token；worker 启动 per-task bridge 后才 ack |
 | `egress_release` | panel → tunnel（control） | 任务结束、取消、暂停或重连超时后释放出口 |
 | `accepted` / `rejected` | agent → panel（HTTP） | 接受或拒绝（容量/能力/授权） |
 | `exec` | panel → agent（HTTP） | 执行一次命令，带 `exec_id` |
@@ -2637,8 +2905,9 @@ HTTP，现有路由、状态码、JSON 解析和测试都可以复用。
 
 - 只能由 panel 的 EgressConnector 在已认证的 mTLS/yamux 会话中打开；
   tunnel agent 不接受本机或其他网络的代理连接。
-- EgressConnector 有两个入口：panel 本地 worker 的 loopback/内部容器网络，
-  以及远程 worker 的 `egress` 流（41.5.2）。前者不暴露给操作员浏览器；后者
+- EgressConnector 有两个入口：panel 本地 worker 的 token 前门（默认
+  `0.0.0.0:8790`，只加入内部 runner Docker 网络，不发布宿主端口），以及远程
+  worker 的 `egress` 流（41.5.2）。前者每个连接都校验 reservation token；后者
   只能由已认证的 worker 会话打开，不能从公司网络直接拨入。
 - tunnel 任务的 task 只拿到本任务 egress 桥的 `HTTP_PROXY`/`HTTPS_PROXY`/SOCKS5
   地址；桥再经 `egress` 流到 panel connector。task 网络策略必须阻断直连目标，
@@ -2768,7 +3037,6 @@ agent 侧的 HTTP 路由：
 GET    /v1/health
 POST   /v1/tasks/{id}/prepare
 POST   /v1/tasks/{id}/release
-POST   /v1/tasks/{id}/egress/prepare
 POST   /v1/tasks/{id}/exec
 POST   /v1/tasks/{id}/kill
 DELETE /v1/tasks/{id}
@@ -2818,6 +3086,43 @@ payload    = length bytes
 - `PING/PONG`：原始流级保活，不替代业务心跳。
 - `CLOSE`：优雅关闭；随后关闭 yamux 流。
 - TLS 已提供完整性，不额外做 CRC；但文件/证据仍用 SHA-256 内容寻址。
+
+#### 41.7.1 已落地的 reachability proxy 前导
+
+P1 只开放 `purpose=reachability_probe`，不允许任务凭据搭车：
+
+```json
+{
+  "v": 1,
+  "purpose": "reachability_probe",
+  "company_id": 101,
+  "scheme": "http-connect",
+  "host": "10.10.1.5",
+  "port": 443,
+  "scope_domains": [],
+  "scope_cidrs": ["10.10.0.0/16"],
+  "deadline": "2026-12-06T10:02:10Z",
+  "request_id": "req-..."
+}
+```
+
+- `task_id`、`egress_token` 必须为空；agent 的 `DecodeProxyRequest` 直接拒绝，
+  防止探活流被复用成无 reservation 的通用代理。
+- 只有 `execution_mode=tunnel` 的 agent 接受 `proxy` 流；`company_id` 必须与
+  enrollment 写入 `agent.json` 的公司一致，Hello 也会校验公司绑定。
+- `scope_domains` / `scope_cidrs` 至少有一个；`deadline` 必须在 30 秒内。
+- 前导之后只接受一条 HTTP/1.1 `CONNECT` 或一条 SOCKS5 `CONNECT`，正文目标
+  必须与前导的 `host:port` 完全一致；不支持 BIND、UDP ASSOCIATE、明文 HTTP
+  代理或 keep-alive 多请求。
+- agent 用 `sandbox.EgressPolicy` 重新校验 scope、解析并固定 IP，再直连目标；
+  不监听端口，不把流转给任意第三方。
+- 成功响应带 `X-Suncrow-Resolved-IP`（HTTP CONNECT）或真实 `BND.ADDR`
+  （SOCKS5），panel 用它写入 `runner_reachability` 的 `resolved_ips`。
+- 探活是 handshake-only：成功响应写出后 agent 立即关闭上游，不等待目标
+  关闭连接，也不让空闲 TCP 会话占住并发槽位。
+- panel 无论成功失败都写 `audit_events`（`proxy.connect` / `proxy.deny`），
+  `after` 记录 `requested_by`、`resolved_ip`、协议和 purpose；不记录正文、
+  请求头或凭据。
 
 ### 41.8 控制消息
 
@@ -2949,8 +3254,8 @@ ack；agent 收齐后再应用，避免半截状态。
 4. Welcome；
 5. 重放控制消息；
 6. `reconcile`：worker 对齐容器、reservation、exec 缓存和 `bridge_id`；tunnel
-   对齐 HTTP `egress/prepare` reservation 和活跃 proxy 流；缺失的 reservation
-   由 panel 重新 `egress/prepare` 建立，不复用过期 token；
+   对齐 control stream 上已应用的 `egress_prepare` reservation 和活跃 proxy
+   流；缺失的 reservation 由 panel 重新下发 `egress_prepare`，不复用过期 token；
 7. 恢复暂停任务；tunnel 重连后必须先重新应用 scope/revision，再允许新 proxy 流。
 
 ### 41.10 限额与背压
@@ -2991,8 +3296,8 @@ Agent                         Panel
   |---- 200 OK ------------------>|
   |<--- control scope_update -----|
   |---- ack --------------------->|
-  |<--- HTTP egress/prepare -----|
-  |---- 200 + token ------------>|
+  |<--- control egress_prepare --|
+  |---- egress_ack ------------->|
   |<=== proxy stream (SCRL/HTTP CONNECT or SOCKS5) ===>|
 ```
 
@@ -3148,16 +3453,23 @@ preflight 必须显示对应阻断原因，不能只显示“agent 在线”。
 
 优先级：命令行 > 环境变量 > `agent.json` > 默认值。
 
+下表是目标态参数。当前已实现：`--panel`、`--token`、`--token-file`、
+`--ca-fingerprint`、`--data-dir`、`--execution-mode`、`--build-channel`、
+`--server-name`、`--labels`、`--capacity`、`--backend`、`--egress-listen`、
+`--egress-advertise`、`--run`；其余参数随对应数据面切片落地。当前 CLI 不支持
+用 `--name` 改节点名，名称在面板创建节点时确定；也不支持 `--insecure` 或
+关闭证书校验。
+
 | 参数 | 环境变量 | 用于 | 说明 |
 | --- | --- | --- | --- |
 | `--panel` | `SUNCROW_PANEL_URL` | enroll | 例如 `https://panel:8443` |
 | `--ca-fingerprint` | `SUNCROW_PANEL_CA_FINGERPRINT` | enroll | `sha256:<hex>`，必填 |
 | `--token` | `SUNCROW_ENROLL_TOKEN` | enroll | 一次性 token；不落盘 |
 | `--token-file` | `SUNCROW_ENROLL_TOKEN_FILE` | enroll | 推荐，避免 shell history |
-| `--token-stdin` | — | enroll | 从 stdin 读，适合自动化 |
+| `--token-file -` | — | enroll | 从 stdin 读，适合自动化 |
 | `--data-dir` | `SUNCROW_AGENT_DATA_DIR` | 全部 | agent 根目录 |
 | `--name` | `SUNCROW_AGENT_NAME` | enroll | 展示名，3–64 字符 |
-| `--label` | `SUNCROW_AGENT_LABELS` | enroll | 可重复，`k=v` |
+| `--labels` | `SUNCROW_AGENT_LABELS` | enroll | 逗号分隔的 `k=v`；节点记录非空时必须一致 |
 | `--capacity` | `SUNCROW_AGENT_CAPACITY` | enroll | 1–64，默认 1；worker 是任务数，tunnel 是并发 proxy 流数 |
 | `--execution-mode` | `SUNCROW_EXECUTION_MODE` | enroll | `worker` / `tunnel`，创建后不可改；`legacy` 通道只接受 `tunnel` |
 | `--transport` | `SUNCROW_LINK_TRANSPORT` | run | `https-upgrade`/`tls-yamux` |
@@ -3169,10 +3481,12 @@ preflight 必须显示对应阻断原因，不能只显示“agent 在线”。
 | `--workspace-root` | `SUNCROW_WORKSPACE_ROOT` | worker run | 默认 `<data-dir>/tasks`；K8s PVC 挂载点 |
 | `--audit-root` | `SUNCROW_AUDIT_ROOT` | run | 默认 `<data-dir>/audit` |
 | `--task-dns` | `SUNCROW_TASK_DNS` | worker run | worker DNS，逗号分隔；不是安全边界 |
-| `--http-addr` | `SUNCROW_AGENT_HTTP_ADDR` | run | worker 默认 `127.0.0.1:8789`；tunnel 默认 `off` |
+| `--egress-listen` | `SUNCROW_EGRESS_BRIDGE_ADDR` | worker run | per-task egress bridge 监听地址，例如 `0.0.0.0:0`；空值禁用远程 tunnel 出口 |
+| `--egress-advertise` | `SUNCROW_EGRESS_BRIDGE_ADVERTISE` | worker run | 任务容器访问 bridge 的 host（不带端口），例如 `host.docker.internal` |
+| `--http-addr` | `SUNCROW_AGENT_HTTP_ADDR` | run | 目标态；P1 的 worker runner API 只走 link `kind=8`，不额外开 TCP 监听 |
 | `--log-level` | `SUNCROW_LOG_LEVEL` | run | `debug` / `info` / `warn` / `error` |
 | `--log-format` | `SUNCROW_LOG_FORMAT` | run | `json` / `text` |
-| `--service-name` | `SUNCROW_SERVICE_NAME` | service | 默认 `SuncrowRunner` |
+| `--service-name` | `SUNCROW_SERVICE_NAME` | service | 目标态；当前固定服务名 `SuncrowAgent` |
 | `--mode` | — | doctor | `worker` / `tunnel`；默认读 `agent.json` |
 | `--check` | — | doctor | `panel,egress,docker,clock,disk,route,dns,proxy,os` |
 | `--to` | — | doctor | `route` 的 CIDR/IP 或 `dns` 的具体域名 |
@@ -3190,11 +3504,10 @@ preflight 必须显示对应阻断原因，不能只显示“agent 在线”。
 sudo ./suncrow-runner enroll \
   --panel https://suncrow.hq.example:8443 \
   --ca-fingerprint sha256:... \
-  --token-file /dev/stdin \
+  --token "<one-time-token>" \
   --data-dir /var/lib/suncrow/agent \
   --execution-mode worker \
-  --name company-a-office \
-  --label network=office \
+  --labels network=office \
   --capacity 2
 ```
 
@@ -3412,7 +3725,8 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 | `POST /api/proxy/nodes` | 创建请求 | 201 ProxyNode DTO | admin 或该公司 operator |
 | `GET /api/proxy/nodes` | `q,company_id,status,label,mode,channel,cert,abnormal,sort,limit,cursor` | `{items,next_cursor}` | 跨公司运维；按权限过滤 |
 | `GET /api/proxy/summary` | `company_id?` | 代理汇总 | 菜单徽标、顶部 KPI；按权限过滤 |
-| `GET /api/proxy/coverage` | `q,company_id,status,kind,sort,limit,cursor` | `{summary,items,next_cursor}` | 跨公司网络覆盖矩阵 |
+| `GET /api/proxy/coverage` | `company_id?` | `{summary,items,authorizations}` | 真实覆盖矩阵；只认 24 小时内的探活/上报证据 |
+| `POST /api/proxy/reachability/probe` | `{company_id,node_id?,target,port,scheme?}` | `{request_id,reachable,latency_ms,resolved_ip,error?}` | 单目标 TCP 建连探活；必须已有 active 授权与 approved scope |
 | `GET /api/proxy/nodes/{id}` | — | ProxyNode DTO + `audit_tail` | 详情 |
 | `PATCH /api/proxy/nodes/{id}` | `{name?,labels?,capacity?,quota?}` | ProxyNode DTO | admin 或该公司 operator；运行中改容量只影响新任务 |
 | `POST /api/proxy/nodes/{id}/enrollment-token` | `{}` | `{token,expires_at,command_linux,command_windows}` | admin 或该公司 operator；token 只显示一次 |
@@ -3438,7 +3752,8 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 `(company_id, lower(name), id)` 作为 tie-breaker，避免翻页时节点跳动。
 
 `GET /api/proxy/audit` 只查连接元数据，不返回请求/响应正文、请求头、凭据或
-DNS 查询内容。它和 `GET /api/proxy/nodes/{id}/audit` 不是同一类数据：前者回答
+DNS 查询内容；返回 `requested_by` 与 `resolved_ip`，用于回答“谁发起的、实际
+连到了哪个 IP”。它和 `GET /api/proxy/nodes/{id}/audit` 不是同一类数据：前者回答
 “这个公司/任务访问了哪些目标、哪些被拒绝”，后者回答“这个节点何时注册、批准、
 排水、吊销、轮换”。两者都从 `audit_events` 读取，但必须用 `action` 前缀和
 `runner_id/task_id` 分开查询，不能把生命周期事件混进访问审计表。
@@ -3556,8 +3871,8 @@ scope。匹配到多条时取 `last_verified_at` 最新的一条作为该行证�
 
 ```bash
 sudo ./suncrow-runner enroll --panel https://panel:8443 \
-  --ca-fingerprint sha256:... --token-file /dev/stdin \
-  --data-dir /var/lib/suncrow/agent --name company-a-office \
+  --ca-fingerprint sha256:... --token "<one-time-token>" \
+  --data-dir /var/lib/suncrow/agent \
   --execution-mode worker
 ```
 
@@ -3630,54 +3945,104 @@ POST /api/companies/{id}/authorizations/{authorization_id}/revoke
 ```text
 GET  /api/tasks/{id}/execution
 POST /api/tasks/{id}/execution/preflight
-POST /api/tasks/{id}/execution/retry
+POST /api/tasks/{id}/execution/release
 ```
 
 `GET` 响应：
 
 ```json
 {
-  "task_id": "42",
+  "task_id": 42,
   "company_id": 101,
-  "runner_id": "0f4f7d9e-...",
+  "worker_runner_id": "0f4f7d9e-...",
   "egress_runner_id": "8a1c...",
-  "execution_plane": "runner",
-  "egress": "tunnel",
-  "execution_state": "running",
+  "execution_state": "assigned",
   "scope_revision": 17,
-  "required_capabilities": ["exec", "taskfs", "egress"],
-  "missing_capabilities": [],
-  "last_error": null
+  "scope_frozen_at": "2026-12-07T10:00:00Z",
+  "required_capabilities": ["exec", "egress"],
+  "scope": {"domains": ["corp.example"], "cidrs": ["10.10.0.0/16"]},
+  "reservation": {
+    "reservation_id": "0b4d...",
+    "status": "active",
+    "max_streams": 16,
+    "active_streams": 0,
+    "expires_at": "2026-12-07T11:00:00Z"
+  }
 }
 ```
 
-`execution_plane` 只能是 `panel` 或 `runner`：前者 `runner_id` 必须为空，secret
-lease 和 capture CA 在 panel 进程内注入；后者 `runner_id` 非空，secret 走 X25519
-bundle，tunnel 任务要求 worker 具备 `egress` 能力。`egress` 字段只表示路径
-（`direct`/`tunnel`），不能拿来推断执行面。
+`GET` 只返回当前绑定、冻结 scope 和 reservation 摘要，不返回 token。
 
-`POST preflight` 是只读检查，不写 `runner_id/egress_runner_id`，重复调用幂等：
+当前落地版本把 preflight 和绑定合并为一次事务。`POST preflight` 会选择或校验
+同公司 worker/tunnel、检查能力与容量、冻结 `task_scope` + `task_scope_egress` +
+allow 拦截规则的并集。任务主公司和 scope 中明确引用的每个公司都必须有 active
+授权，所有 active 快照取并集后与任务 scope 求交；空交集返回 403。tunnel 的
+`max_streams` 会计入容量预留，避免并发 preflight 超卖。成功后递增
+`scope_revision`、写 `runner_id/egress_runner_id` 和
+`execution_state='assigned'`，并通过 control 消息把 reservation 安装到两个
+agent。成功响应只在这一次返回 `egress_token`：
+
+请求体（字段均可选）：
 
 ```json
 {
-  "ok": false,
-  "company_id": 101,
-  "scope_revision": 17,
-  "path": "panel local worker → a-office（tunnel）→ 10.10.0.0/16",
-  "worker": {"runner_id": null, "name": "panel-local", "mode": "worker"},
-  "egress": {"runner_id": "8a1c...", "name": "a-office", "mode": "tunnel"},
-  "blockers": [
-    {"code": "no_tunnel", "message": "a-office 已离线", "action": "install_tunnel"}
-  ]
+  "worker_runner_id": "0f4f7d9e-...",
+  "local_worker": false,
+  "egress_runner_id": "8a1c...",
+  "required_capabilities": ["exec", "egress"],
+  "ttl_seconds": 3600,
+  "max_streams": 16
 }
 ```
 
-`blockers` 只返回结构化原因和动作，不返回 token、证书指纹或目标正文；`ok=true`
-时 `blockers=[]`。真正的绑定发生在任务启动，preflight 结果不能当作“已预留容量”；
-启动时仍要重新检查并在失败时返回同样的 code。
+`local_worker=true` 与 `worker_runner_id` 互斥：前者让任务在 panel 本地 worker
+执行，`tasks.runner_id` 和 reservation 的 `worker_runner_id` 都写 NULL；tunnel
+仍然必选。成功响应中的 `worker.id`/`worker.name` 是合成的
+`Panel local worker`，不表示一个可 enroll 的代理节点。
 
-`retry` 只允许 `needs_attention` 且 `retry_safe=true` 的执行；否则 409，返回
-`exec_not_retry_safe`。
+成功响应：
+
+```json
+{
+  "binding": {
+    "task_id": 42,
+    "company_id": 101,
+    "worker_runner_id": "0f4f7d9e-...",
+    "egress_runner_id": "8a1c...",
+    "scope_revision": 18,
+    "scope_frozen_at": "2026-12-07T10:00:00Z",
+    "execution_state": "assigned",
+    "required_capabilities": ["exec", "egress"],
+    "scope": {"domains": ["corp.example"], "cidrs": ["10.10.0.0/16"]},
+    "reservation": {
+      "reservation_id": "0b4d...",
+      "status": "active",
+      "max_streams": 16,
+      "active_streams": 0,
+      "expires_at": "2026-12-07T11:00:00Z"
+    }
+  },
+  "worker": {"id": "0f4f7d9e-...", "name": "worker-a", "execution_mode": "worker"},
+  "tunnel": {"id": "8a1c...", "name": "a-office", "execution_mode": "tunnel"},
+  "egress_token": "sc_egress_..."
+}
+```
+
+失败时 preflight 回滚绑定，返回 400（参数非法）、403（无授权/scope 越界）、
+404（任务不存在）或 409（无可用节点/容量不足/任务已终态）：
+
+```json
+{
+  "error": "task execution binding is not ready: no online worker node is available on this company"
+}
+```
+
+`POST /api/tasks/{id}/execution/release` 撤销 active reservation、清空
+`runner_id/egress_runner_id`、把 `execution_state` 置为 `unbound`，并向两个
+agent 发送 `egress_release`。`scope_revision` 和 `scope_frozen_at` 保留为历史。
+
+以下旧草案字段不再使用：preflight 不是只读检查，成功结果就是绑定和容量预留；
+token 只在本响应出现，前端不能把它写入任务日志或证据。
 
 ### 43.6 Agent 接口
 
@@ -3758,51 +4123,50 @@ reservation 前原子安装该 revision 和新 scope；低于本地值返回
 `stale_scope_revision`。后到的同 revision `scope_update` 是幂等的，避免
 `scope_update` 与 HTTP prepare 到达顺序不同造成误拒。
 
-`POST /v1/tasks/{id}/egress/prepare` 只用于 `execution_mode=tunnel`：
+任务级出口不经过 runner HTTP API，而是 panel 在已认证 control 流上下发两条
+带 `request_id` 的控制消息，并等待对应 `egress_ack`：
+
+- tunnel：`egress_prepare`，只携带 token 的 SHA-256、reservation、task、
+  company、revision、scope、expiry 和 `max_streams`；
+- worker：`egress_reservation`，携带明文 token；worker 只有在 per-task bridge
+  listener 已成功启动后才 ack，否则返回错误，panel 回滚绑定和 reservation。
 
 ```json
 {
+  "type": "egress_prepare",
+  "request_id": "uuid",
+  "reservation_id": "uuid",
+  "task_id": "42",
   "company_id": 101,
+  "scope_revision": 17,
   "scope_domains": ["example.com"],
   "scope_cidrs": ["10.10.0.0/16"],
-  "scope_revision": 17,
-  "protocols": ["http-connect", "socks5"],
-  "ports": [80, 443, 445, 3389],
-  "ttl_seconds": 300,
+  "token_hash": "sha256-hex",
+  "expires_at": "2026-12-07T12:00:00Z",
   "max_streams": 16
 }
 ```
 
-响应：
-
-```json
-{
-  "accepted": true,
-  "egress_reservation_id": "uuid",
-  "egress_token": "<reservation-scoped-base64url>",
-  "egress_token_expires_at": "...",
-  "expires_at": "...",
-  "policy_revision": 17,
-  "reason": ""
-}
-```
+`egress_ack` 包含 `type/request_id/error`；worker 安装成功时还会返回
+`proxy_url` / `socks5_url`，指向已经启动的 per-task bridge。空 `error` 表示安装
+成功；worker 没有返回 HTTP bridge URL 时 panel 同样回滚，不能把“listener 已
+启动但地址不可达”当成成功。
 
 规则：
 
-- tunnel 只接受 TCP；`protocols` 是 tunnel 数据面协议，只允许
-  `http-connect`/`socks5`。任务侧的明文 HTTP 代理请求由 panel connector 转换
+- tunnel 只接受 TCP。任务侧的明文 HTTP 代理请求由 panel EgressConnector 转换
   成 `http-connect` 后再进入 tunnel，不把 `http` 写进 tunnel reservation；
-  `udp` 直接 400。
-- `ports` 为空表示使用任务冻结的端口策略；P1 若未配置则按 `1-65535` 处理，但
-  UI 必须显示“全端口扫描”；`ports` 非空时只允许列表内端口。
-- 同一 `task_id + scope_revision` 重复 prepare 返回同一个 reservation；token
-  可以轮换，旧 token 在轮换后立即失效。
+  SOCKS5 BIND / UDP ASSOCIATE 直接拒绝。
+- P1 的 scope 只包含 domain/CIDR，不含端口白名单；端口策略是 P2。任何端口都
+  必须命中冻结 scope，且由 panel 与 tunnel 双重校验。
+- 同一 task 的新 preflight 会先撤销旧 reservation，再创建新 reservation，并
+  递增 `scope_revision`；旧 token 立即失效。
 - `egress_token` 不是任务凭据，而是 reservation 级能力：绑定
-  `task_id + reservation_id + scope_revision`，在 `egress_token_expires_at` 前
-  可打开多条 proxy 流；每条流用唯一 `request_id` 防重放。默认有效期与 reservation
+  `task_id + worker + tunnel + scope_revision`，在 reservation 到期前可打开
+  多条 proxy 流；每条流用唯一 `request_id` 防重放。默认有效期与 reservation
   一致，不单独设 60 秒。
-- token 轮换只影响之后新开的 proxy 流；已经通过鉴权的在途流不因轮换被中断，
-  但仍在 task deadline / reservation expiry 到期时关闭。
+- 已经通过鉴权的在途流不会因新 preflight 立即中断，但最长只到 task deadline /
+  reservation expiry；新流必须使用新 token 和 revision。
 - `max_streams` 不能超过 tunnel 的 `quota.max_streams_per_task`，也不能超过
   当前剩余出口容量；否则返回 `egress_capacity`，不创建半成品 reservation。
 - tunnel 拒绝 `exec/fs/fetch/evidence` 路由，返回 409 `runner_mode_mismatch`。
@@ -3922,16 +4286,16 @@ panel 验签、验哈希、写库后，通过 `evidence_ack` 控制消息告诉 
 
 ```text
 UI/API: create task
-  -> UI: POST /api/tasks/{id}/execution/preflight（只读，可重复）
-  -> panel: check company_authorizations
+  -> UI: POST /api/tasks/{id}/execution/preflight（会写绑定和 reservation，可重复）
+  -> panel: lock authorizations for every referenced company, then intersect
   -> panel: freeze scope, compute required_capabilities
   -> scheduler: choose execution worker (panel local or worker runner)
   -> scheduler: choose tunnel by company/reachability/capacity, if needed
   -> panel: write tasks.runner_id/egress_runner_id, execution_state=assigned
   -> worker（远程时）: POST /v1/tasks/{id}/prepare
   -> panel: panel local worker admission（runner_id 为空时）
-  -> tunnel: POST /v1/tasks/{id}/egress/prepare
-  -> tunnel: 返回 reservation + egress_token
+  -> tunnel: egress_prepare（control）-> egress_ack
+  -> worker: egress_reservation（control）-> egress_ack after bridge listen
   -> panel: execution_state=dispatched
   -> worker: POST /v1/tasks/{id}/exec (exec_id)
   -> panel local worker: local proxy -> EgressConnector
@@ -3942,8 +4306,10 @@ UI/API: create task
   -> panel: execution_state=done / paused_runner_offline / needs_attention
 ```
 
-preflight 只给操作员看路径和阻断原因；真正启动时从 `check company_authorizations`
-开始重新检查一遍，不能复用 preflight 的瞬时结果。
+preflight 不是只读检查：它会冻结 scope、递增 revision、写 runner 绑定并创建
+reservation。重复 preflight 会先撤销同一 task 的旧 reservation，再创建新的。
+真正启动时仍要从 `check company_authorizations` 开始重新检查一遍，不能复用
+preflight 的瞬时结果。
 
 任何一步失败都不回退到 panel 本地执行；错误进入 `last_error`，UI 展示原因和
 可执行动作（重试、补授权、装 agent；仅未 dispatch 时可重新选 runner，已 dispatch
@@ -4600,9 +4966,10 @@ reviewer/viewer 只读，不能导出、删除或修改审计。任何公司过�
 - 已应用文件的 checksum 不可变；改动会被启动检查拒绝；
 - 没有 down migration；回滚靠“向前修复 + 旧版本兼容 + 功能开关”，不是删列。
 
-当前最新版本是 `0041_asset_sources.sql`。本文以它为基线，远程执行从 `0042`
-开始。迁移编号只表示顺序，不预占；实施前如果仓库又新增迁移，从当时的
-`max(version)+1` 整体顺延，禁止插入已用编号。
+当前最新版本是 `0052_asset_geoip.sql`；远程执行相关迁移到
+`0051_local_worker_reservation.sql`。远程执行从 `0042` 开始，`0048`/`0049`
+已被用户管理和账号迁移占用。迁移编号只表示顺序，不预占；实施前如果仓库又
+新增迁移，从当时的 `max(version)+1` 整体顺延，禁止插入已用编号。
 
 ### 45.2 迁移文件顺序
 
@@ -4610,9 +4977,19 @@ reviewer/viewer 只读，不能导出、删除或修改审计。任何公司过�
 | --- | --- | --- |
 | `0042_remote_runners.sql` | 19 节的 `runners`（含 `execution_mode/build_channel/os_build`）、`runner_enrollments`、`runner_certificates`、`runner_reachability`、`runner_quotas`、`runner_control_outbox`、`audit_events`；`tasks.runner_id/runner_bound_at/egress_runner_id/egress_runner_bound_at/scope_revision/scope_frozen_at/execution_state/required_capabilities` | 否，全部新增/nullable |
 | `0043_company_authorizations.sql` | `company_authorizations` 及索引 | 否 |
-| `0044_remote_evidence.sql` | `evidence_blobs`、`evidence_blob_locations`、`evidence_manifests`、`evidence_snapshot_map`；`traffic_evidence_snapshots` 增量列 | 否，新列 nullable |
-| `0045_secret_leases.sql` | `secret_leases` | 否 |
-| `0046_runner_rbac.sql` | `user_roles`、`user_company_access`；初始 admin 种子 | 否 |
+| `0044_runner_company_binding.sql` | `tasks.runner_id/egress_runner_id` 与 `runners(id,company_id)` 的复合外键，强制任务只能绑定同公司节点 | 否 |
+| `0045_runner_enrollment_integrity.sql` | enrollment token hash 唯一/格式校验、证书 fingerprint 唯一、证书有效期约束、入网必须有证书元数据 | 否 |
+| `0046_runner_runtime.sql` | runner 运行时状态、心跳/容量字段及对应索引 | 否 |
+| `0047_egress_reservations.sql` | `runner_egress_reservations`：token hash、scope 快照、revision、TTL、并发上限、状态 | 否 |
+| `0048_user_management.sql` | 用户管理（仓库既有迁移，不属于远程执行） | 否 |
+| `0049_auth_users_cutover.sql` | 账号体系切换（仓库既有迁移，不属于远程执行） | 否 |
+| `0050_worker_bridge.sql` | reservation 上的 `worker_proxy_url` / `worker_socks5_url`，保存 worker 返回的 per-task bridge 端点 | 否 |
+| `0051_local_worker_reservation.sql` | `worker_runner_id` 允许 NULL，表示 panel 本地 worker；刷新 worker/tunnel 不能相同的约束 | 否 |
+| `0052_asset_geoip.sql` | 资产 GeoIP 国家字段与索引（与远程执行无关） | 否 |
+
+后续迁移从 `0053` 开始。设计稿中曾经规划的 `0044_remote_evidence.sql`、
+`0045_secret_leases.sql`、`0046_runner_rbac.sql` 尚未创建，编号已被上述实际
+迁移占用，落地时必须重新排号，不能复用。
 
 `0042` 先建 `runners`，再 `ALTER TABLE tasks`，保证外键可解析。不要把这些表拆到
 多个互相依赖的文件里；一个事务失败时只回滚该文件，前面的版本保留。
@@ -5009,7 +5386,7 @@ location 的 blob、无 worker/panel 证据归属错配、`origin` 只有 `panel
 
 ### 45.8 迁移测试
 
-- 从 `0041` 的数据库快照升级到 `0046`，再重复 `Open` 两次，确认幂等。
+- 从 `0041` 的数据库快照升级到 `0052`，再重复 `Open` 两次，确认幂等。
 - 用旧二进制连接新库，确认启动、任务、证据查询不受影响。
 - 故意改一个已应用 migration 的 checksum，确认启动拒绝且不继续执行。
 - 在 `0042` 中途注入失败，确认只回滚该文件，`0041` 仍在。

@@ -7,7 +7,7 @@ func TestNormalizeAssetDomainRejectsAgentJunk(t *testing.T) {
 		" API.Example.COM. ": "api.example.com",
 		"intranet":           "intranet",
 		"10.0.0.7":           "10.0.0.7",
-		"例子.测试":             "例子.测试",
+		"例子.测试":              "例子.测试",
 	}
 	for input, want := range valid {
 		got, err := NormalizeAssetDomain(input)

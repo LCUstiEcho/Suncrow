@@ -530,6 +530,8 @@ export interface ProxyNode {
   drain_reason?: string;
   revoked_reason?: string;
   active_proxy_streams: number;
+  proxy_rejected_total: number;
+  running_tasks: number;
   max_streams_per_task?: number;
   created_at: string;
   updated_at: string;
@@ -541,6 +543,17 @@ export interface ProxyNodeSummary {
   active_proxy_streams: number;
   coverage: { covered: number; gaps: number; overreach: number; unverified: number };
   alerts?: string[];
+}
+
+export interface ProxyEnrollmentCommand {
+  token: string;
+  expires_at: string;
+  ca_fingerprint: string;
+  panel_url: string;
+  execution_mode: ProxyNodeMode;
+  build_channel: ProxyNodeChannel;
+  command_linux: string;
+  command_windows: string;
 }
 
 export interface ProxyAuditEvent {
@@ -573,6 +586,8 @@ export interface ProxyAccessAuditItem {
   reason?: string;
   scope_revision?: number;
   request_id?: string;
+  resolved_ip?: string;
+  requested_by?: string;
 }
 
 export interface ProxyCoverageResponse {
@@ -588,6 +603,97 @@ export interface ProxyCoverageResponse {
     last_verified_at?: string;
   }>;
   note?: string;
+}
+
+export interface ProxyProbeResult {
+  request_id: string;
+  company_id: number;
+  node_id: string;
+  node_name: string;
+  target: string;
+  port: number;
+  scheme: "http-connect" | "socks5";
+  reachable: boolean;
+  latency_ms: number;
+  resolved_ip?: string;
+  error?: string;
+}
+
+export type CompanyAuthorizationStatus = "active" | "scheduled" | "expired" | "revoked";
+
+export interface CompanyAuthorizationScope {
+  domains: string[];
+  cidrs: string[];
+}
+
+export interface CompanyAuthorization {
+  id: number;
+  company_id: number;
+  authorized_by: string;
+  authorization_ref: string;
+  starts_at: string;
+  ends_at: string;
+  status: CompanyAuthorizationStatus;
+  document_url?: string;
+  scope: CompanyAuthorizationScope;
+  revoked_by?: string;
+  revoked_at?: string;
+  created_at: string;
+  active: boolean;
+  scope_entries: number;
+}
+
+export interface CompanyAuthorizationCreate {
+  authorized_by: string;
+  authorization_ref: string;
+  starts_at: string;
+  ends_at: string;
+  document_url?: string;
+  scope: CompanyAuthorizationScope;
+}
+
+export interface TaskExecutionBinding {
+  task_id: number;
+  company_id: number;
+  worker_runner_id?: string;
+  egress_runner_id?: string;
+  scope_revision: number;
+  scope_frozen_at?: string;
+  execution_state: string;
+  required_capabilities: string[];
+  scope: CompanyAuthorizationScope;
+  reservation?: {
+    reservation_id: string;
+    task_id: number;
+    company_id: number;
+    worker_runner_id?: string;
+    tunnel_runner_id: string;
+    scope_revision: number;
+    scope: CompanyAuthorizationScope;
+    status: string;
+    max_streams: number;
+    active_streams: number;
+    expires_at: string;
+    last_used_at?: string;
+    created_at: string;
+  };
+}
+
+export interface TaskPreflightResult {
+  binding: TaskExecutionBinding;
+  worker: ExecutionRunner;
+  tunnel: ExecutionRunner;
+  egress_token: string;
+}
+
+export interface ExecutionRunner {
+  id: string;
+  name: string;
+  execution_mode: "worker" | "tunnel";
+  platform: string;
+  capabilities: string[];
+  capacity: number;
+  active: number;
 }
 
 // ---- Exploration graph (per task) ----

@@ -54,6 +54,12 @@ type SandboxRunInfo struct {
 	TaskDir      string // panel host path for /app/data/tasks/<id>
 	ScopeDomains []string
 	ScopeCIDRs   []string
+	// EgressProxyURL/EgressSocks5URL point at the worker bridge when the task
+	// is bound to a tunnel. The runner uses them instead of starting a local
+	// egress proxy.
+	EgressProxyURL    string
+	EgressSocks5URL   string
+	EgressUpstreamNet string
 	// ResolveScope, when non-nil, refreshes ScopeDomains and ScopeCIDRs on each
 	// sandbox execution or policy check so operator scope approvals and
 	// revocations apply immediately inside an already-running intent or round.
@@ -126,12 +132,15 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		return sandbox.ExecResponse{}, err
 	}
 	req := sandbox.ExecRequest{
-		Argv:         argv,
-		Workdir:      containerWorkdir(info.TaskDir, workingDir),
-		TimeoutMS:    timeoutMS,
-		Env:          sandbox.FilterPanelEnv(env),
-		ScopeDomains: info.ScopeDomains,
-		ScopeCIDRs:   info.ScopeCIDRs,
+		Argv:              argv,
+		Workdir:           containerWorkdir(info.TaskDir, workingDir),
+		TimeoutMS:         timeoutMS,
+		Env:               sandbox.FilterPanelEnv(env),
+		ScopeDomains:      info.ScopeDomains,
+		ScopeCIDRs:        info.ScopeCIDRs,
+		EgressProxyURL:    info.EgressProxyURL,
+		EgressSocks5URL:   info.EgressSocks5URL,
+		EgressUpstreamNet: info.EgressUpstreamNet,
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	// A run deadline or task cancellation says nothing about runner health.

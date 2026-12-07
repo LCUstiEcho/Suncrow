@@ -51,6 +51,8 @@ type ProxyNode struct {
 	CreatedAt         time.Time         `json:"created_at"`
 	UpdatedAt         time.Time         `json:"updated_at"`
 	ActiveStreams     int               `json:"active_proxy_streams"`
+	RunningTasks      int               `json:"running_tasks"`
+	ProxyRejected     int64             `json:"proxy_rejected_total"`
 	MaxStreamsPerTask int               `json:"max_streams_per_task,omitempty"`
 }
 
@@ -145,6 +147,8 @@ type ProxyAccessAuditItem struct {
 	Reason        string    `json:"reason,omitempty"`
 	ScopeRevision *int64    `json:"scope_revision,omitempty"`
 	RequestID     string    `json:"request_id,omitempty"`
+	ResolvedIP    string    `json:"resolved_ip,omitempty"`
+	RequestedBy   string    `json:"requested_by,omitempty"`
 }
 
 var (
@@ -428,6 +432,9 @@ func (s *ProxyNodeStore) Approve(ctx context.Context, id, actor string) (*ProxyN
 		if node.Status != "pending" {
 			return "", "", fmt.Errorf("%w: only a pending node can be approved", ErrProxyNodeInvalid)
 		}
+		if node.EnrolledAt == nil || node.CertSerial == "" {
+			return "", "", fmt.Errorf("%w: install and enroll the agent before approving", ErrProxyNodeNotEnrolled)
+		}
 		return "approved", "active", nil
 	})
 }
@@ -513,6 +520,8 @@ UPDATE runners SET
     revoked_reason=CASE WHEN $5 <> '' THEN $5 ELSE revoked_reason END,
     approved_at=CASE WHEN $6 THEN COALESCE(approved_at, now()) ELSE approved_at END,
     revoked_at=CASE WHEN $3 = 'revoked' THEN COALESCE(revoked_at, now()) ELSE revoked_at END,
+    active_proxy_streams=CASE WHEN $3 = 'revoked' THEN 0 ELSE active_proxy_streams END,
+    running_tasks=CASE WHEN $3 = 'revoked' THEN 0 ELSE running_tasks END,
     updated_at=now()
 WHERE id=$1`, id, status, desired, drainReason, revokeReason, approve); err != nil {
 		return nil, err
@@ -553,22 +562,33 @@ SELECT
   count(*) FILTER (WHERE status='draining')::int,
   count(*) FILTER (WHERE cert_not_after IS NOT NULL
                     AND cert_not_after < now() + interval '30 days'
-                    AND status <> 'revoked')::int
+                    AND status <> 'revoked')::int,
+  COALESCE(sum(active_proxy_streams),0)::int
 FROM runners`+where, args...).Scan(
 		&out.Nodes.Online, &out.Nodes.Total, &out.Nodes.Pending,
-		&out.Nodes.Offline, &out.Nodes.Draining, &out.CertExpiring,
+		&out.Nodes.Offline, &out.Nodes.Draining, &out.CertExpiring, &out.ActiveProxyStreams,
 	)
 	if err != nil {
 		return nil, err
 	}
-	authQuery := `
+	coverage, covErr := s.Coverage(ctx, companyID)
+	if covErr == nil {
+		out.Coverage = coverage.Summary
+		// Preserve the pre-reachability contract: an active authorization with
+		// no approved scope rows is still visibly unverified, not "fully covered".
+		if len(coverage.Items) == 0 && coverage.Authorizations > 0 {
+			out.Coverage.Unverified = coverage.Authorizations
+		}
+	} else {
+		authQuery := `
 SELECT count(*)::int FROM company_authorizations
 WHERE status='active' AND starts_at <= now() AND ends_at > now()`
-	if companyID > 0 {
-		authQuery += " AND company_id=$1"
-	}
-	if err := s.db.QueryRowContext(ctx, authQuery, args...).Scan(&out.Coverage.Unverified); err != nil {
-		return nil, err
+		if companyID > 0 {
+			authQuery += " AND company_id=$1"
+		}
+		if err := s.db.QueryRowContext(ctx, authQuery, args...).Scan(&out.Coverage.Unverified); err != nil {
+			return nil, err
+		}
 	}
 	if out.Nodes.Pending > 0 {
 		out.Alerts = append(out.Alerts, fmt.Sprintf("pending_approval:%d", out.Nodes.Pending))
@@ -678,7 +698,9 @@ SELECT a.id, a.occurred_at, COALESCE(a.company_id,0), COALESCE(c.name,''),
        CASE WHEN a.action LIKE '%deny%' THEN 'deny' ELSE 'allow' END,
        COALESCE(a.after->>'reason',''),
        NULLIF(a.after->>'scope_revision','')::bigint,
-       a.request_id
+       a.request_id,
+       COALESCE(a.after->>'resolved_ip',''),
+       COALESCE(a.after->>'requested_by','')
 FROM audit_events a
 LEFT JOIN companies c ON c.id=a.company_id
 LEFT JOIN runners r ON r.id=a.runner_id
@@ -696,7 +718,8 @@ LIMIT $` + fmt.Sprint(len(args))
 		var taskID, scopeRevision sql.NullInt64
 		if err := rows.Scan(&item.ID, &item.OccurredAt, &item.CompanyID, &item.CompanyName,
 			&taskID, &item.RunnerID, &item.NodeName, &item.Action, &item.Target,
-			&item.Decision, &item.Reason, &scopeRevision, &item.RequestID); err != nil {
+			&item.Decision, &item.Reason, &scopeRevision, &item.RequestID,
+			&item.ResolvedIP, &item.RequestedBy); err != nil {
 			return nil, err
 		}
 		if taskID.Valid {
@@ -718,6 +741,7 @@ SELECT r.id::text, r.name, r.company_id, c.name, r.labels, r.status, r.desired_s
        r.last_epoch, r.control_seq, r.drain_reason, r.revoked_reason, r.created_by,
        r.last_error, r.last_error_at, r.last_seen_at, r.enrolled_at, r.approved_at,
        r.revoked_at, r.created_at, r.updated_at,
+       r.active_proxy_streams, r.proxy_rejected_total, r.running_tasks,
        COALESCE(q.max_streams_per_task, 16)
 FROM runners r
 JOIN companies c ON c.id=r.company_id
@@ -740,7 +764,8 @@ func scanProxyNode(row rowScanner) (*ProxyNode, error) {
 		&node.SecretPublicKey, &node.LastEpoch, &node.ControlSeq, &node.DrainReason,
 		&node.RevokedReason, &node.CreatedBy, &node.LastError, &lastErrorAt,
 		&lastSeenAt, &enrolledAt, &approvedAt, &revokedAt, &node.CreatedAt,
-		&node.UpdatedAt, &node.MaxStreamsPerTask,
+		&node.UpdatedAt, &node.ActiveStreams, &node.ProxyRejected, &node.RunningTasks,
+		&node.MaxStreamsPerTask,
 	)
 	if err != nil {
 		return nil, err

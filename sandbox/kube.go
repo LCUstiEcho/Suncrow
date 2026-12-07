@@ -1226,6 +1226,9 @@ func (b *KubernetesBackend) Exec(ctx context.Context, taskID string, req ExecReq
 	if err := ValidateExecRequest(&req); err != nil {
 		return ExecResponse{}, err
 	}
+	if req.EgressProxyURL != "" {
+		return ExecResponse{}, fmt.Errorf("%w: Kubernetes backend does not support tunnel egress in P1", ErrBadRequest)
+	}
 	req.ScopeCIDRs = b.scopeForCluster(req.ScopeCIDRs)
 	start := time.Now()
 	kt, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs)

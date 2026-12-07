@@ -99,6 +99,7 @@ type Engine struct {
 	statefulGuardOnce sync.Once
 	statefulGuard     *intercept.StatefulTargetGuard
 	sandboxClient     SandboxClient
+	localEgress       *localEgressGateway
 	sandboxMode       string
 	sandboxDataDir    string
 	m                 *Manager
@@ -219,6 +220,20 @@ func (e *Engine) withTaskSandbox(ctx context.Context, taskID string) context.Con
 	}
 	info := taskSandboxRunInfo(pg, e.sandboxDataDir, taskID)
 	if pg != nil {
+		if id, err := strconv.ParseInt(taskID, 10, 64); err == nil && id > 0 {
+			if reservation, err := pg.TaskExecution().ActiveReservationForTask(ctx, id); err == nil && reservation != nil {
+				if reservation.WorkerID == "" {
+					if proxyURL, socksURL, upstreamNet, gerr := e.localEgress.URLs(id); gerr == nil {
+						info.EgressProxyURL = proxyURL
+						info.EgressSocks5URL = socksURL
+						info.EgressUpstreamNet = upstreamNet
+					}
+				} else {
+					info.EgressProxyURL = reservation.WorkerProxyURL
+					info.EgressSocks5URL = reservation.WorkerSocks5URL
+				}
+			}
+		}
 		info.ResolveScope = func() ([]string, []string) {
 			fresh := taskSandboxRunInfo(pg, e.sandboxDataDir, taskID)
 			return fresh.ScopeDomains, fresh.ScopeCIDRs

@@ -507,6 +507,9 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Internal": true,
 				"Labels":   map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "tdead"},
+				"IPAM": map[string]any{
+					"Config": []map[string]string{{"Subnet": "172.31.9.0/24"}},
+				},
 			})
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"Internal": false, "Labels": map[string]string{}})
@@ -552,7 +555,7 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 		scopeHash: scopeFingerprint(nil, nil),
 	}
 
-	tc, err := b.ensureTask(context.Background(), "tdead", nil, nil)
+	tc, err := b.ensureTask(context.Background(), "tdead", ExecRequest{})
 	if err != nil {
 		t.Fatalf("ensureTask failed: %v", err)
 	}

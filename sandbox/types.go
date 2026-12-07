@@ -26,6 +26,11 @@ const (
 	BackendDocker     = "docker"
 	BackendKubernetes = "kubernetes"
 
+	// LinkRunnerToken authenticates panel -> worker runner HTTP requests that
+	// travel inside the already-authenticated mTLS/yamux link. The token is not
+	// a network secret: the stream is only reachable from the panel session.
+	LinkRunnerToken = "suncrow-link-internal"
+
 	DefaultRunnerURL     = "http://suncrow-runner:8789"
 	DefaultRunnerAddr    = ":8789"
 	DefaultWorkerImage   = "suncrow-worker:local"
@@ -62,6 +67,10 @@ var (
 	ErrBadRequest        = errors.New("sandbox runner invalid request")
 	ErrNotFound          = errors.New("sandbox task not found")
 	ErrDockerUnavailable = errors.New("sandbox runner cannot reach docker")
+	// ErrEgressReservation means a task is bound to a remote worker but its
+	// tunnel reservation or worker bridge endpoint is no longer usable. The
+	// runtime must pause the task instead of falling back to a local proxy.
+	ErrEgressReservation = errors.New("sandbox task egress reservation is unavailable")
 	// ErrMissingSandboxContext marks a call that never reached the runner: the
 	// context carries no task sandbox run info (e.g. a standalone chat agent,
 	// #805). It is deliberately not runner-unavailable: the runner may be
@@ -77,6 +86,16 @@ type ExecRequest struct {
 	Env          map[string]string `json:"env,omitempty"`
 	ScopeDomains []string          `json:"scope_domains,omitempty"`
 	ScopeCIDRs   []string          `json:"scope_cidrs,omitempty"`
+
+	// EgressProxyURL/EgressSocks5URL are set by the panel when the task is
+	// bound to a tunnel. The worker container uses these instead of starting a
+	// local egress proxy, so all task traffic goes through the panel connector.
+	EgressProxyURL  string `json:"egress_proxy_url,omitempty"`
+	EgressSocks5URL string `json:"egress_socks5_url,omitempty"`
+	// EgressUpstreamNet is the Docker network the per-task relay sidecar uses
+	// to reach the upstream proxy. Remote workers leave it empty and use their
+	// configured egress network; the panel-local worker sets runner-net.
+	EgressUpstreamNet string `json:"egress_upstream_net,omitempty"`
 
 	// droppedScope holds the scope entries ValidateExecRequest dropped as
 	// invalid, for the runner's log.
@@ -150,5 +169,7 @@ func PanelConfigFromEnv() (PanelConfig, error) {
 
 // IsUnavailable reports whether err indicates the sandbox runner or Docker cannot be reached.
 func IsUnavailable(err error) bool {
-	return errors.Is(err, ErrRunnerUnavailable) || errors.Is(err, ErrDockerUnavailable)
+	return errors.Is(err, ErrRunnerUnavailable) ||
+		errors.Is(err, ErrDockerUnavailable) ||
+		errors.Is(err, ErrEgressReservation)
 }

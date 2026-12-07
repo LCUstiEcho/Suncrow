@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,6 +59,29 @@ VALUES ($1, 'test', $2, now(), now() + interval '1 day')`,
 		Name: "A-OFFICE", CompanyID: companyID, ExecutionMode: "tunnel",
 	}, "test"); !errors.Is(err, ErrProxyNodeConflict) {
 		t.Fatalf("duplicate name error = %v, want ErrProxyNodeConflict", err)
+	}
+
+	tokenHash := strings.Repeat("a", 64)
+	if _, err := store.CreateEnrollmentToken(ctx, node.ID, tokenHash, time.Now().Add(15*time.Minute), "test"); err != nil {
+		t.Fatal(err)
+	}
+	enrolled, err := store.CompleteEnrollment(ctx, ProxyEnrollmentComplete{
+		TokenHash:       tokenHash,
+		Version:         "test",
+		Platform:        "linux/amd64",
+		OSBuild:         "test",
+		CertSerial:      "01",
+		CertFingerprint: strings.Repeat("b", 64),
+		CertNotAfter:    time.Now().Add(24 * time.Hour),
+		Labels:          map[string]string{"network": "office"},
+		Capacity:        2,
+		RemoteAddr:      "127.0.0.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enrolled.EnrolledAt == nil || enrolled.CertSerial != "01" {
+		t.Fatalf("enrolled node = %+v", enrolled)
 	}
 
 	approved, err := store.Approve(ctx, node.ID, "test")

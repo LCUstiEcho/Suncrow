@@ -40,6 +40,8 @@ import type {
   ChatBridgeIdentity,
   CommandRecord,
   Company,
+  CompanyAuthorization,
+  CompanyAuthorizationCreate,
   CompanyScopeMutation,
   CompanyScopeRule,
   Conversation,
@@ -95,8 +97,12 @@ import type {
   ProxyAccessAuditItem,
   ProxyAuditEvent,
   ProxyCoverageResponse,
+  ProxyEnrollmentCommand,
   ProxyNode,
   ProxyNodeSummary,
+  ProxyProbeResult,
+  TaskExecutionBinding,
+  TaskPreflightResult,
   ScanArtifact,
   ScanCandidate,
   ScanEnginePack,
@@ -757,6 +763,12 @@ export const api = {
       method: "DELETE",
       body: JSON.stringify({ delete_assets: deleteAssets }),
     }),
+  companyAuthorizations: (companyId: number) =>
+    get<{ items: CompanyAuthorization[] }>(`/companies/${companyId}/authorizations`),
+  companyCreateAuthorization: (companyId: number, input: CompanyAuthorizationCreate) =>
+    post<CompanyAuthorization>(`/companies/${companyId}/authorizations`, input),
+  companyRevokeAuthorization: (companyId: number, authorizationId: number, reason: string) =>
+    post<CompanyAuthorization>(`/companies/${companyId}/authorizations/${authorizationId}/revoke`, { reason }),
 
   // ---- internal proxy nodes (remote runner link) ----
   proxyNodes: (params?: {
@@ -792,6 +804,7 @@ export const api = {
   proxyPatchNode: (id: string, input: { name?: string; labels?: Record<string, string>; capacity?: number }) =>
     patch<ProxyNode>(`/proxy/nodes/${id}`, input),
   proxyApproveNode: (id: string) => post<ProxyNode>(`/proxy/nodes/${id}/approve`),
+  proxyEnrollmentToken: (id: string) => post<ProxyEnrollmentCommand>(`/proxy/nodes/${id}/enrollment-token`, {}),
   proxyRejectNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/reject`, { reason }),
   proxyDrainNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/drain`, { reason }),
   proxyRevokeNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/revoke`, { reason }),
@@ -829,6 +842,29 @@ export const api = {
     get<ProxyNodeSummary>(`/proxy/summary${companyId ? `?company_id=${companyId}` : ""}`),
   proxyCoverage: (companyId?: number) =>
     get<ProxyCoverageResponse>(`/proxy/coverage${companyId ? `?company_id=${companyId}` : ""}`),
+  proxyReachabilityProbe: (body: {
+    company_id: number;
+    node_id?: string;
+    target: string;
+    port: number;
+    scheme: "http-connect" | "socks5";
+  }) => post<ProxyProbeResult>("/proxy/reachability/probe", body),
+
+  taskExecution: (taskId: string | number) =>
+    get<TaskExecutionBinding>(`/tasks/${taskId}/execution`),
+  taskPreflight: (
+    taskId: string | number,
+    input?: {
+      worker_runner_id?: string;
+      egress_runner_id?: string;
+      local_worker?: boolean;
+      required_capabilities?: string[];
+      ttl_seconds?: number;
+      max_streams?: number;
+    },
+  ) => post<TaskPreflightResult>(`/tasks/${taskId}/execution/preflight`, input ?? {}),
+  taskReleaseExecution: (taskId: string | number, reason: string) =>
+    post<{ released: boolean }>(`/tasks/${taskId}/execution/release`, { reason }),
 
   // ---- exploration (per task) ----
   frontier: (task?: string) => get<TaskNode[]>(`/exploration/frontier${tq(task)}`).then(arr),

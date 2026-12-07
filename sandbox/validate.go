@@ -2,7 +2,9 @@ package sandbox
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -11,6 +13,7 @@ import (
 var (
 	taskIDRE  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 	envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	networkRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 	// A scope domain: labels of letters, digits, '-' or '_', optionally "*." first.
 	scopeDomainRE = regexp.MustCompile(`^(\*\.)?[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)*\.?$`)
 )
@@ -146,7 +149,45 @@ func ValidateExecRequest(req *ExecRequest) error {
 	if joinedLen(req.ScopeDomains) > MaxScopeBytes || joinedLen(req.ScopeCIDRs) > MaxScopeBytes {
 		return fmt.Errorf("%w: scope lists longer than %d bytes", ErrBadRequest, MaxScopeBytes)
 	}
+	if err := validateEgressProxyURL(req.EgressProxyURL, "http"); err != nil {
+		return err
+	}
+	if err := validateEgressProxyURL(req.EgressSocks5URL, "socks5", "socks5h"); err != nil {
+		return err
+	}
+	if req.EgressUpstreamNet != "" && !networkRE.MatchString(req.EgressUpstreamNet) {
+		return fmt.Errorf("%w: invalid egress upstream network", ErrBadRequest)
+	}
 	return ValidateEnv(req.Env)
+}
+
+func validateEgressProxyURL(raw string, schemes ...string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("%w: invalid egress proxy URL", ErrBadRequest)
+	}
+	okScheme := false
+	for _, scheme := range schemes {
+		if strings.EqualFold(u.Scheme, scheme) {
+			okScheme = true
+			break
+		}
+	}
+	if !okScheme {
+		return fmt.Errorf("%w: unsupported egress proxy scheme %q", ErrBadRequest, u.Scheme)
+	}
+	host, port, err := net.SplitHostPort(u.Host)
+	if err != nil || strings.TrimSpace(host) == "" {
+		return fmt.Errorf("%w: egress proxy URL must be host:port", ErrBadRequest)
+	}
+	if n, err := net.LookupPort("tcp", port); err != nil || n <= 0 || n > 65535 {
+		return fmt.Errorf("%w: invalid egress proxy port", ErrBadRequest)
+	}
+	return nil
 }
 
 // filterScope keeps the canonical form of each entry canon accepts and returns

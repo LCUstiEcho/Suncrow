@@ -33,6 +33,7 @@ import (
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/egress"
 	"github.com/LCUstiEcho/suncrow/intercept"
+	"github.com/LCUstiEcho/suncrow/link"
 	"github.com/LCUstiEcho/suncrow/llmpool"
 	"github.com/LCUstiEcho/suncrow/llmrec"
 	"github.com/LCUstiEcho/suncrow/report"
@@ -55,13 +56,30 @@ type Server struct {
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 	dataDir  string // runtime data root; scan artifacts and the local node token live here
+	keyDir   string // private key root; agent-link CA lives under keyDir/agent-ca
+
+	agentCAMu        sync.Mutex
+	agentCA          *link.CA
+	agentListenAddr  string
+	agentPublicURL   string
+	agentServerNames []string
+	agentServerIPs   []string
+	agentEnrollLimit *loginLimiter
+	agentReaperOnce  sync.Once
+	agentLinksMu     sync.Mutex
+	agentLinks       map[string]*agentLinkSession
+	agentAckMu       sync.Mutex
+	agentAcks        map[string]chan link.EgressAck
 
 	scrubSecrets bool // drop SUNCROW_PG_DSN and the API keys from the environment once read (binary only)
 
-	execPriv      ExecPrivilege // identity agent processes run under; zero keeps the server's own
-	isolation     IsolationStatus
-	sandboxMode   string
-	sandboxClient SandboxClient // result of the startup isolation self-test (isolation.go); zero when not run
+	execPriv       ExecPrivilege // identity agent processes run under; zero keeps the server's own
+	isolation      IsolationStatus
+	sandboxMode    string
+	sandboxClient  SandboxClient // result of the startup isolation self-test (isolation.go); zero when not run
+	localSandbox   SandboxClient // unwrapped panel-local runner client, when configured
+	localEgress    *localEgressGateway
+	localEgressCfg LocalEgressConfig
 
 	chatBridges *chatBridgeRunner // inbound chat bridges (issue #5); nil without PostgreSQL
 
@@ -217,17 +235,37 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, dataDir: dataDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, dataDir: dataDir, keyDir: keyDir, jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
-		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
+		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now),
+		agentEnrollLimit: newLoginLimiter(time.Now), agentLinks: map[string]*agentLinkSession{},
+		agentAcks: map[string]chan link.EgressAck{}}
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
 	s.llmQuota = newLLMQuotaGate(m.pg)
 	for _, o := range opts {
 		o(s)
+	}
+	if m != nil && m.pg != nil {
+		revokeCtx, revokeCancel := context.WithTimeout(ctx, 10*time.Second)
+		n, err := m.pg.TaskExecution().RevokeLocalReservations(revokeCtx)
+		revokeCancel()
+		if err != nil {
+			log.Printf("[egress] revoke stale panel-local reservations: %v", err)
+		} else if n > 0 {
+			log.Printf("[egress] revoked %d panel-local reservation(s) left over from a previous panel process", n)
+		}
+	}
+	s.localEgress = newLocalEgressGateway(s, s.localEgressCfg)
+	if s.localEgress != nil {
+		s.localEgress.start()
+	}
+	s.engine.localEgress = s.localEgress
+	if s.sandboxClient != nil {
+		s.sandboxClient = newRoutingSandboxClient(s, s.sandboxClient)
 	}
 	s.engine.SetKillSwitchConfig(dataDir, s.execPriv)
 	s.engine.SetSandbox(s.sandboxClient, s.sandboxMode, dataDir)
@@ -830,7 +868,6 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "PATCH /api/auth/me", perm.Self, s.authUpdateMe)
 	s.handle(mux, "POST /api/auth/logout", perm.Self, s.authLogout)
 	s.handle(mux, "POST /api/auth/change-password", perm.Self, s.authChangePassword)
-
 	s.handle(mux, "GET /api/auth/sessions", perm.Self, s.authListSessions)
 	s.handle(mux, "DELETE /api/auth/sessions/{id}", perm.Self, s.authRevokeSession)
 	s.handle(mux, "POST /api/auth/sessions/revoke-others", perm.Self, s.authRevokeOtherSessions)
@@ -869,6 +906,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "DELETE /api/task-templates/{id}", perm.Operate, s.pgDeleteTaskTemplate)
 	s.handle(mux, "GET /api/tasks/{id}", perm.View, s.getTask)
 	s.handle(mux, "GET /api/tasks/{id}/outcome", perm.View, s.taskOutcome)
+	s.handle(mux, "GET /api/tasks/{id}/execution", perm.View, s.taskExecutionGet)
+	s.handle(mux, "POST /api/tasks/{id}/execution/preflight", perm.Operate, s.taskExecutionPreflight)
+	s.handle(mux, "POST /api/tasks/{id}/execution/release", perm.Operate, s.taskExecutionRelease)
 	s.handle(mux, "GET /api/tasks/{id}/lessons", perm.View, s.taskLessons)
 	s.handle(mux, "GET /api/tasks/{id}/budget", perm.View, s.taskBudgetStatus)
 	s.handle(mux, "POST /api/tasks/{id}/lessons/extract", perm.Operate, s.extractTaskLessons)
@@ -1020,11 +1060,15 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/companies/{id}", perm.View, s.getCompany)
 	s.handle(mux, "DELETE /api/companies/{id}", perm.SystemAdmin, s.deleteCompany)
 	s.handle(mux, "POST /api/companies/{id}/scope", perm.ApprovePolicy, s.addCompanyScope)
+	s.handle(mux, "GET /api/companies/{id}/authorizations", perm.ApprovePolicy, s.companyListAuthorizations)
+	s.handle(mux, "POST /api/companies/{id}/authorizations", perm.ApprovePolicy, s.companyCreateAuthorization)
+	s.handle(mux, "POST /api/companies/{id}/authorizations/{authorization_id}/revoke", perm.ApprovePolicy, s.companyRevokeAuthorization)
 	s.handle(mux, "POST /api/companies/reattribute", perm.SystemAdmin, s.reattribute)
 
 	// internal proxy nodes (remote runner link)
 	s.handle(mux, "GET /api/proxy/nodes", perm.Operate, s.proxyListNodes)
 	s.handle(mux, "POST /api/proxy/nodes", perm.SystemAdmin, s.proxyCreateNode)
+	s.handle(mux, "POST /api/proxy/nodes/{id}/enrollment-token", perm.SystemAdmin, s.proxyEnrollmentToken)
 	s.handle(mux, "GET /api/proxy/nodes/{id}", perm.Operate, s.proxyGetNode)
 	s.handle(mux, "PATCH /api/proxy/nodes/{id}", perm.SystemAdmin, s.proxyPatchNode)
 	s.handle(mux, "POST /api/proxy/nodes/{id}/approve", perm.SystemAdmin, s.proxyApproveNode)
@@ -1035,6 +1079,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/proxy/audit", perm.Operate, s.proxyAccessAudit)
 	s.handle(mux, "GET /api/proxy/summary", perm.Operate, s.proxySummary)
 	s.handle(mux, "GET /api/proxy/coverage", perm.Operate, s.proxyCoverage)
+	s.handle(mux, "POST /api/proxy/reachability/probe", perm.SystemAdmin, s.proxyReachabilityProbe)
 
 	s.handle(mux, "GET /api/exploration/frontier", perm.View, s.frontier)
 	s.handle(mux, "GET /api/exploration/findings", perm.View, s.findings)

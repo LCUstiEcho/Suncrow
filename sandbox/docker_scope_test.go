@@ -29,7 +29,13 @@ func TestDockerBackendRecreatesProxyWhenScopeApproved(t *testing.T) {
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /networks/suncrow-task-6":
-			_ = json.NewEncoder(w).Encode(map[string]any{"Internal": true, "Labels": labels})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Internal": true,
+				"Labels":   labels,
+				"IPAM": map[string]any{
+					"Config": []map[string]string{{"Subnet": "172.31.6.0/24"}},
+				},
+			})
 		case "GET /networks/egress-net":
 			_, _ = w.Write([]byte("{}"))
 		case "DELETE /containers/suncrow-egress-6":
