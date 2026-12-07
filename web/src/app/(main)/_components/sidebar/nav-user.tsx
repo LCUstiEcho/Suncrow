@@ -98,7 +98,7 @@ export function NavUser({
             <DropdownMenuItem asChild>
               <Link href="/profile">
                 <UserRound />
-                {t("Profile")}
+                {t("Account settings")}
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setPwOpen(true)}>

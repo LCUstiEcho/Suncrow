@@ -3462,5 +3462,6 @@
   "Account disabled": "Hesap devre dışı",
   "Password not initialized": "Parola başlatılmadı",
   "Last 24 hours": "Son 24 saat",
-  "Last 7 days": "Son 7 gün"
+  "Last 7 days": "Son 7 gün",
+  "Account settings": "Hesap ayarları"
 }
