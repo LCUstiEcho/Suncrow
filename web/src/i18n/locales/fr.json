@@ -2871,7 +2871,7 @@
   "Key name": "Nom de la clé",
   "Key name is required": "Le nom de la clé est requis",
   "This key inherits the provider, model and network settings. Only the name and key are new.": "Cette clé hérite du fournisseur, du modèle et des paramètres réseau. Seuls le nom et la clé sont nouveaux.",
-  "Failover is off — backup keys stay idle.": "Le basculement est désactivé — les clés de secours restent inactives.",
+  "Failover is off — other keys stay idle.": "Le basculement est désactivé — les autres clés restent inactives.",
   "Enable failover": "Activer le basculement",
   "{count} keys": "{count} clés",
   "Add provider": "Ajouter un fournisseur",

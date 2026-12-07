@@ -16,11 +16,13 @@ import type { LLMProfileGroup } from "../_state/profile-groups";
 
 export function AddKeyDialog({
   group,
+  takenNames,
   open,
   onOpenChange,
   onAdded,
 }: {
   group: LLMProfileGroup | null;
+  takenNames: string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onAdded: (id: string) => void;
@@ -54,6 +56,12 @@ export function AddKeyDialog({
     }
     setBusy(true);
     try {
+      const used = new Set(takenNames.map((value) => value.trim().toLowerCase()));
+      const base = `${group.name} · ${name.trim()}`;
+      let storedName = base;
+      for (let suffix = 2; used.has(storedName.toLowerCase()) && suffix < 100; suffix++) {
+        storedName = `${base} (${suffix})`;
+      }
       const result = await api.testLLM(
         source.format,
         source.model,
@@ -75,7 +83,7 @@ export function AddKeyDialog({
         return;
       }
       const { id } = await api.addLLMProfileKey(source.id, {
-        name: name.trim(),
+        name: storedName,
         api_key: apiKey.trim(),
         priority: source.priority ?? 0,
         pool_exclude: source.pool_exclude ?? false,

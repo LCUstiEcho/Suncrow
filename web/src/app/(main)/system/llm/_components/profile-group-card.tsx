@@ -105,7 +105,7 @@ function keyLabel(profile: LLMProfile, groupName: string, index: number): string
       .replace(/^[\s·•—–\-_|/]+/, "")
       .trim();
   }
-  if (!suffix || /^(?:key\s*)?\d+$/i.test(suffix)) return t("Key {n}", { n: index + 1 });
+  if (!suffix || /^(?:key\s*)?\d+(?:\s*\(\d+\))?$/i.test(suffix)) return t("Key {n}", { n: index + 1 });
   return suffix;
 }
 
@@ -355,7 +355,7 @@ export function ProfileGroupCard({
       </div>
       {group.profiles.length > 1 && !poolOn && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b bg-amber-400/5 px-4 py-2 text-amber-700 text-xs dark:text-amber-300">
-          <span>{t("Failover is off — backup keys stay idle.")}</span>
+          <span>{t("Failover is off — other keys stay idle.")}</span>
           <Button size="sm" variant="link" className="h-auto px-0 text-xs" onClick={onEnablePool}>
             {t("Enable failover")}
           </Button>

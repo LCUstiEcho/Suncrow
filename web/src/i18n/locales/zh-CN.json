@@ -2919,7 +2919,7 @@
   "Key name": "Key 名称",
   "Key name is required": "请填写 Key 名称",
   "This key inherits the provider, model and network settings. Only the name and key are new.": "新 Key 会继承服务商、模型和网络设置，只需填写名称和 Key。",
-  "Failover is off — backup keys stay idle.": "容灾未开启，备用 Key 不会自动接管。",
+  "Failover is off — other keys stay idle.": "容灾未开启，其他 Key 不会自动接管。",
   "Enable failover": "开启容灾",
   "{count} keys": "{count} 个 Key",
   "Add provider": "添加提供商",

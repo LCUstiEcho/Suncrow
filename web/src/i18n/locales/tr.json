@@ -2871,7 +2871,7 @@
   "Key name": "Anahtar adı",
   "Key name is required": "Anahtar adı gerekli",
   "This key inherits the provider, model and network settings. Only the name and key are new.": "Bu anahtar sağlayıcıyı, modeli ve ağ ayarlarını devralır. Yalnızca ad ve anahtar yenidir.",
-  "Failover is off — backup keys stay idle.": "Yedekleme kapalı — yedek anahtarlar beklemede kalır.",
+  "Failover is off — other keys stay idle.": "Yedekleme kapalı — diğer anahtarlar beklemede kalır.",
   "Enable failover": "Yedeklemeyi etkinleştir",
   "{count} keys": "{count} anahtar",
   "Add provider": "Sağlayıcı ekle",

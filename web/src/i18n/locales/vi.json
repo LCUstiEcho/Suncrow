@@ -2871,7 +2871,7 @@
   "Key name": "Tên khóa",
   "Key name is required": "Cần nhập tên khóa",
   "This key inherits the provider, model and network settings. Only the name and key are new.": "Khóa này kế thừa nhà cung cấp, mô hình và cài đặt mạng. Chỉ tên và khóa là mới.",
-  "Failover is off — backup keys stay idle.": "Chuyển đổi dự phòng đang tắt — khóa dự phòng sẽ không hoạt động.",
+  "Failover is off — other keys stay idle.": "Chuyển đổi dự phòng đang tắt — các khóa khác sẽ không hoạt động.",
   "Enable failover": "Bật chuyển đổi dự phòng",
   "{count} keys": "{count} khóa",
   "Add provider": "Thêm nhà cung cấp",

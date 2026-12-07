@@ -2871,7 +2871,7 @@
   "Key name": "Nome da chave",
   "Key name is required": "O nome da chave é obrigatório",
   "This key inherits the provider, model and network settings. Only the name and key are new.": "Esta chave herda o provedor, o modelo e as configurações de rede. Apenas o nome e a chave são novos.",
-  "Failover is off — backup keys stay idle.": "O failover está desativado — as chaves de backup ficam inativas.",
+  "Failover is off — other keys stay idle.": "O failover está desativado — as outras chaves ficam inativas.",
   "Enable failover": "Ativar failover",
   "{count} keys": "{count} chaves",
   "Add provider": "Adicionar provedor",
