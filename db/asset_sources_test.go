@@ -151,10 +151,13 @@ func TestAssetSourceImportRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := fmt.Sprintf("fofa-%d.example", time.Now().UnixNano())
+	seed := time.Now().UnixNano()
+	root := fmt.Sprintf("fofa-%d.test", seed)
+	host := "app." + root
+	ip := fmt.Sprintf("10.%d.%d.%d", byte(seed>>16), byte(seed>>8), byte(seed))
 	defer func() {
 		_, _ = d.Exec(`DELETE FROM asset_source_runs WHERE company_id=$1`, companyID)
-		_, _ = d.Exec(`DELETE FROM assets WHERE domain=$1 OR root_domain=$1 OR url LIKE $2`, host, "%"+host+"%")
+		_, _ = d.Exec(`DELETE FROM assets WHERE domain IN ($1,$4) OR root_domain IN ($1,$4) OR url LIKE $2 OR ip=$3`, host, "%"+host+"%", ip, root)
 		_, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
 	}()
 	store := d.AssetSources()
@@ -172,14 +175,14 @@ func TestAssetSourceImportRun(t *testing.T) {
 	if err := store.InsertRunItems(run.ID, []fofa.Item{{
 		ExternalID: "fofa-test-1",
 		Host:       "https://" + host,
-		IP:         "203.0.113.10",
+		IP:         ip,
 		Port:       443,
 		Protocol:   "https",
 		Title:      "Imported FOFA",
 		Server:     "nginx",
 		ObservedAt: &observed,
 		Raw: map[string]string{
-			"host": "https://" + host, "ip": "203.0.113.10", "port": "443",
+			"host": "https://" + host, "ip": ip, "port": "443",
 			"protocol": "https", "title": "Imported FOFA", "server": "nginx",
 			"link": "https://fofa.info/result?qbase64=x", "icp": "京ICP备1号",
 			"lastupdatetime": "2026-12-01 10:00:00",
@@ -224,6 +227,24 @@ FROM assets WHERE id=$1`, result.AssetIDs[0]).Scan(
 	}
 	if webServer != "nginx" || pageTitle != "Imported FOFA" || assetCompany != companyID || companySource != "explicit" {
 		t.Fatalf("asset = web=%q title=%q company=%d source=%q", webServer, pageTitle, assetCompany, companySource)
+	}
+	for _, tc := range []struct {
+		name  string
+		query string
+		arg   string
+	}{
+		{name: "subdomain", query: `SELECT company_id, company_source FROM assets WHERE type='subdomain' AND domain=$1`, arg: host},
+		{name: "root", query: `SELECT company_id, company_source FROM assets WHERE type='root_domain' AND domain=$1`, arg: root},
+		{name: "ip", query: `SELECT company_id, company_source FROM assets WHERE type='ip' AND ip=$1`, arg: ip},
+	} {
+		var derivedCompany int64
+		var derivedSource string
+		if err := d.QueryRow(tc.query, tc.arg).Scan(&derivedCompany, &derivedSource); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if derivedCompany != companyID || derivedSource != "explicit" {
+			t.Fatalf("%s company=%d source=%q", tc.name, derivedCompany, derivedSource)
+		}
 	}
 	var metadata []byte
 	var observedAt string

@@ -982,6 +982,19 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 			Metadata:         metadata,
 		},
 	}
+	rootDomain := ""
+	if hostDomain != "" {
+		rootDomain = hostDomain
+		if root, _ := RootDomain(hostDomain); root != "" {
+			rootDomain = root
+		}
+		// FOFA's domain column sometimes repeats the full host. Only trust it
+		// when it names a parent domain that actually contains the host.
+		if d := strings.ToLower(strings.TrimSuffix(item.Domain, ".")); d != "" &&
+			d != hostDomain && strings.HasSuffix(hostDomain, "."+d) {
+			rootDomain = d
+		}
+	}
 	var assetID int64
 	switch {
 	case hostDomain != "" && (scheme == "http" || scheme == "https"):
@@ -998,11 +1011,7 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 			})
 		}
 	case hostDomain != "":
-		root := hostDomain
-		if item.Domain != "" {
-			root = strings.ToLower(strings.TrimSuffix(item.Domain, "."))
-		}
-		if root == hostDomain {
+		if rootDomain == hostDomain {
 			assetID, err = as.UpsertRootDomain(UpsertRootDomainReq{Domain: hostDomain, ICP: rawValues["icp"]})
 		} else {
 			var records []string
@@ -1040,7 +1049,55 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 	if !ok {
 		return 0, "", fmt.Errorf("%w: asset %d is explicitly assigned to another company", ErrAssetSourceConflict, assetID)
 	}
+	if err := assignFOFADerivedCompany(tx, companyID, hostDomain, rootDomain, ip); err != nil {
+		return 0, "", err
+	}
 	return assetID, target, nil
+}
+
+// assignFOFADerivedCompany gives the host wrapper assets (root domain and
+// subdomain) and the IP asset created as side effects of a FOFA row the same
+// explicit company as the primary asset. Assets explicitly owned by another
+// company are left untouched: shared hosting can legitimately belong to
+// another company, and that must not fail the import row.
+func assignFOFADerivedCompany(tx *sql.Tx, companyID int64, hostDomain, rootDomain, ip string) error {
+	var ids []int64
+	collect := func(query string, args ...any) error {
+		rows, err := tx.Query(query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	}
+	if hostDomain != "" {
+		if err := collect(`SELECT id FROM assets WHERE type IN ('root_domain','subdomain') AND domain=$1`, hostDomain); err != nil {
+			return err
+		}
+	}
+	if rootDomain != "" && rootDomain != hostDomain {
+		if err := collect(`SELECT id FROM assets WHERE type='root_domain' AND domain=$1`, rootDomain); err != nil {
+			return err
+		}
+	}
+	if ip != "" {
+		if err := collect(`SELECT id FROM assets WHERE type='ip' AND ip=$1`, ip); err != nil {
+			return err
+		}
+	}
+	for _, id := range ids {
+		if _, err := assignAssetCompanyExplicit(tx, id, companyID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func normalizeFOFAHost(item AssetSourceRunItem) (host, domain, ip string, port int, scheme, target string, err error) {

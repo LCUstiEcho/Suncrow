@@ -58,7 +58,7 @@ export default function AssetSyncPage() {
         <h1 className="font-semibold text-xl">{t("Asset sync")}</h1>
         <p className="text-muted-foreground text-sm">{t("Sync assets into the store from external data sources")}</p>
       </div>
-      <Tabs defaultValue="scopesentry">
+      <Tabs defaultValue="fofa">
         <TabsList>
           <TabsTrigger value="fofa">FOFA</TabsTrigger>
           <TabsTrigger value="scopesentry">ScopeSentry</TabsTrigger>

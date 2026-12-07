@@ -3,9 +3,14 @@
 import * as React from "react";
 
 import {
+  Building2Icon,
   CheckCircle2Icon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   DatabaseIcon,
   DownloadIcon,
+  EyeIcon,
+  EyeOffIcon,
   HistoryIcon,
   Loader2Icon,
   PlayIcon,
@@ -41,6 +46,8 @@ import type {
 } from "@/lib/types";
 
 const DEFAULT_FIELDS = "host,ip,port,protocol,domain,title,server,icp,link";
+const RUN_ITEMS_PAGE = 100;
+const SYNC_MAX_ROWS = 5000;
 const FIELD_OPTIONS = [
   "host",
   "ip",
@@ -76,8 +83,9 @@ export function FofaPanel() {
   const [baseURL, setBaseURL] = React.useState("https://fofa.info");
   const [email, setEmail] = React.useState("");
   const [apiKey, setApiKey] = React.useState("");
+  const [showKey, setShowKey] = React.useState(false);
   const [enabled, setEnabled] = React.useState(false);
-  const [queryText, setQueryText] = React.useState('domain="example.com"');
+  const [queryText, setQueryText] = React.useState("");
   const [fields, setFields] = React.useState(DEFAULT_FIELDS);
   const [page, setPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(100);
@@ -87,6 +95,8 @@ export function FofaPanel() {
   const [busy, setBusy] = React.useState("");
   const [run, setRun] = React.useState<AssetSourceRun | null>(null);
   const [items, setItems] = React.useState<AssetSourceRunItem[]>([]);
+  const [itemsTotal, setItemsTotal] = React.useState(0);
+  const [itemOffset, setItemOffset] = React.useState(0);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [confirmed, setConfirmed] = React.useState(false);
   const [importResult, setImportResult] = React.useState<AssetSourceImportResult | null>(null);
@@ -150,13 +160,42 @@ export function FofaPanel() {
     });
   };
 
-  const loadRun = React.useCallback(async (runID: number) => {
-    const [runResult, itemResult] = await Promise.all([api.fofaRun(runID), api.fofaRunItems(runID, 200, 0)]);
+  const loadRun = React.useCallback(async (runID: number, offset = 0) => {
+    const [runResult, itemResult] = await Promise.all([
+      api.fofaRun(runID),
+      api.fofaRunItems(runID, RUN_ITEMS_PAGE, offset),
+    ]);
     setRun(runResult.run);
     setItems(itemResult.items ?? []);
+    setItemsTotal(itemResult.total ?? 0);
+    setItemOffset(offset);
     setSelected(new Set());
     setConfirmed(false);
     setImportResult(null);
+  }, []);
+
+  const loadItems = async (runID: number, offset: number) => {
+    setBusy("preview");
+    try {
+      const itemResult = await api.fofaRunItems(runID, RUN_ITEMS_PAGE, offset);
+      setItems(itemResult.items ?? []);
+      setItemsTotal(itemResult.total ?? 0);
+      setItemOffset(offset);
+    } catch (e) {
+      toast.error(t("Failed to load FOFA run: {error}", { error: (e as Error).message }));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const resetPreview = React.useCallback(() => {
+    setRun(null);
+    setItems([]);
+    setItemsTotal(0);
+    setItemOffset(0);
+    setSelected(new Set());
+    setImportResult(null);
+    setSyncSummary(null);
   }, []);
 
   const saveConfig = async () => {
@@ -182,6 +221,14 @@ export function FofaPanel() {
   const testConnection = async () => {
     setBusy("test");
     try {
+      const cfg = await api.fofaConfig({
+        enabled,
+        base_url: baseURL.trim(),
+        email: email.trim(),
+        api_key: apiKey.trim() || undefined,
+      });
+      setStatus(cfg);
+      setApiKey("");
       const r = await api.fofaTest();
       setAccountInfo(r.info ?? null);
       toast.success(
@@ -224,6 +271,8 @@ export function FofaPanel() {
       });
       setRun(r.run);
       setItems(r.items ?? []);
+      setItemsTotal(r.stored ?? r.items?.length ?? 0);
+      setItemOffset(0);
       setEffectiveFields(r.fields ?? []);
       setDroppedFields(r.dropped_fields ?? []);
       toast.success(t("FOFA returned {count} rows (total {total})", { count: r.items?.length ?? 0, total: r.total }));
@@ -269,6 +318,8 @@ export function FofaPanel() {
       });
       setRun(r.run);
       setItems(r.items ?? []);
+      setItemsTotal(r.stored ?? r.items?.length ?? 0);
+      setItemOffset(0);
       setEffectiveFields(r.fields ?? []);
       setDroppedFields(r.dropped_fields ?? []);
       setSyncSummary({
@@ -353,7 +404,15 @@ export function FofaPanel() {
 
   const selectAll = () => {
     const ids = selectableItems.map((item) => item.external_id).filter(Boolean);
-    setSelected((prev) => (prev.size === ids.length ? new Set() : new Set(ids)));
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const allSelected = ids.length > 0 && ids.every((id) => next.has(id));
+      for (const id of ids) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
   };
 
   const previewRun = async (runID: number) => {
@@ -379,6 +438,30 @@ export function FofaPanel() {
         run_id: run.id,
         company_id: Number(companyId),
         external_ids: externalIDs,
+        confirm_authorized: true,
+      });
+      await loadRun(run.id);
+      setImportResult(result);
+      toast.success(
+        t("Imported {imported} FOFA rows into {company}", { imported: result.imported, company: company?.name ?? "" }),
+      );
+      await refresh();
+    } catch (e) {
+      toast.error(t("FOFA import failed: {error}", { error: (e as Error).message }));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const importAllRemaining = async () => {
+    if (!run || !companyId) return;
+    if (!confirmed) return toast.error(t("Confirm these assets are authorized for the selected company"));
+    setBusy("import");
+    try {
+      const result = await api.fofaImport({
+        run_id: run.id,
+        company_id: Number(companyId),
+        external_ids: [],
         confirm_authorized: true,
       });
       await loadRun(run.id);
@@ -421,102 +504,22 @@ export function FofaPanel() {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <PlugZapIcon className="size-4" /> {t("FOFA connection")}
-            <Badge variant={fofaBadgeVariant(status, configured)}>{fofaStatusText(status, configured)}</Badge>
-          </CardTitle>
-          <Button variant="ghost" size="sm" onClick={() => void refresh()}>
-            <RefreshCwIcon className="size-4" /> {t("Refresh")}
-          </Button>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-muted-foreground text-xs">
-            {t(
-              "FOFA is an external asset index. Queries run on the control plane; the API key never reaches the browser or scan containers.",
-            )}
-          </p>
-          {status?.last_error && (
-            <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-amber-600 text-xs">
-              {status.last_error}
-            </p>
-          )}
-          <div className="grid gap-3 md:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label>{t("API base URL")}</Label>
-              <Input value={baseURL} onChange={(e) => setBaseURL(e.target.value)} placeholder="https://fofa.info" />
+      <Card className="border-primary/20 bg-primary/[0.03]">
+        <CardContent className="flex flex-col gap-4 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3">
+            <div className="rounded-lg bg-primary/10 p-2 text-primary">
+              <Building2Icon className="size-5" />
             </div>
-            <div className="space-y-1.5">
-              <Label>{t("FOFA account email (optional; legacy accounts)")}</Label>
-              <Input
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={t("Leave empty to authenticate with the API key only")}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>{t("API key (leave empty to keep the current value)")}</Label>
-              <Input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="••••••••"
-              />
-            </div>
-            <label htmlFor="fofa-enabled" className="flex items-center gap-2 self-end pb-2 text-sm">
-              <Checkbox id="fofa-enabled" checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
-              {t("Enable this asset source")}
-            </label>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => void saveConfig()} disabled={busy === "config"}>
-              <SaveIcon className="size-4" /> {t("Save settings")}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void testConnection()}
-              disabled={busy === "test" || !configured}
-            >
-              <CheckCircle2Icon className="size-4" /> {t("Test connection")}
-            </Button>
-          </div>
-          {accountInfo && (
-            <div className="grid gap-2 rounded-md border bg-muted/30 p-3 sm:grid-cols-2 lg:grid-cols-4">
-              <InfoStat label={t("Account")} value={accountInfo.username || accountInfo.email || "-"} />
-              <InfoStat
-                label={t("VIP level")}
-                value={accountInfo.isvip ? `VIP ${accountInfo.vip_level ?? "-"}` : t("Free")}
-              />
-              <InfoStat label={t("FOFA points")} value={formatNumber(accountInfo.fofa_point)} />
-              <InfoStat label={t("Expires")} value={accountInfo.expiration || "-"} />
-              <InfoStat label={t("Remaining API queries")} value={formatNumber(accountInfo.remain_api_query)} />
-              <InfoStat label={t("Remaining API data rows")} value={formatNumber(accountInfo.remain_api_data)} />
-              <InfoStat label={t("Remaining free points")} value={formatNumber(accountInfo.remain_free_point)} />
-              <InfoStat label={t("Last verified")} value={formatTime(status?.last_test_at)} />
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <SearchIcon className="size-4" /> {t("Search and preview")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {(!configured || !enabled) && (
-            <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-700 text-xs dark:text-amber-400">
-              {t("Save and enable the FOFA asset source before searching.")}
-            </p>
-          )}
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-            <div className="space-y-1.5">
-              <Label>{t("Target company")}</Label>
-              <Select value={companyId} onValueChange={setCompanyId}>
-                <SelectTrigger>
+            <div className="space-y-1">
+              <p className="font-medium text-sm">{t("Target company")}</p>
+              <Select
+                value={companyId}
+                onValueChange={(value) => {
+                  setCompanyId(value);
+                  resetPreview();
+                }}
+              >
+                <SelectTrigger className="h-8 w-64">
                   <SelectValue placeholder={t("Select a company")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -528,164 +531,317 @@ export function FofaPanel() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1.5">
-              <Label>{t("Start page")}</Label>
-              <Input
-                type="number"
-                min={1}
-                max={100}
-                value={page}
-                onChange={(e) => setPage(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>{t("Rows per page")}</Label>
-              <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {[50, 100, 200].map((size) => (
-                    <SelectItem key={size} value={String(size)}>
-                      {size}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>{t("Pages to sync")}</Label>
-              <Input
-                type="number"
-                min={1}
-                max={20}
-                value={pages}
-                onChange={(e) => setPages(Math.min(20, Math.max(1, Number(e.target.value) || 1)))}
-              />
-            </div>
-            <label htmlFor="fofa-full" className="flex items-center gap-2 self-end pb-2 text-sm">
-              <Checkbox id="fofa-full" checked={full} onCheckedChange={(v) => setFull(v === true)} />
-              {t("Full search (uses more quota)")}
-            </label>
           </div>
-          <div className="space-y-1.5">
-            <Label>{t("FOFA query")}</Label>
-            <Textarea
-              rows={3}
-              value={queryText}
-              onChange={(e) => setQueryText(e.target.value)}
-              className="font-mono text-xs"
-              placeholder={'domain="example.com" && country="CN"'}
-            />
-          </div>
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label>{t("Fields")}</Label>
-              <span className="text-muted-foreground text-[11px]">
-                {t("Fields your plan cannot query are skipped automatically.")}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {FIELD_OPTIONS.map((name) => {
-                const active = fieldTokens.includes(name);
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    onClick={() => toggleField(name)}
-                    className={
-                      active
-                        ? "rounded-full border border-primary bg-primary px-2 py-0.5 font-mono text-[11px] text-primary-foreground"
-                        : "rounded-full border bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:bg-muted"
-                    }
-                  >
-                    {name}
-                  </button>
-                );
-              })}
-            </div>
-            <Input
-              value={fields}
-              onChange={(e) => setFields(e.target.value)}
-              className="font-mono text-xs"
-              placeholder={DEFAULT_FIELDS}
-            />
-          </div>
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="min-w-52 flex-1 space-y-1.5">
-              <Label>{t("Save as (optional)")}</Label>
-              <Input value={queryName} onChange={(e) => setQueryName(e.target.value)} placeholder={t("Query name")} />
-            </div>
-            <Button variant="outline" size="sm" onClick={() => void saveQuery()} disabled={busy === "save-query"}>
-              <SaveIcon className="size-4" /> {t("Save query")}
-            </Button>
-            <Button size="sm" onClick={() => void search()} disabled={busy === "search" || !configured || !enabled}>
-              {busy === "search" ? <Loader2Icon className="size-4 animate-spin" /> : <SearchIcon className="size-4" />}
-              {t("Preview page")}
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => void syncAll()}
-              disabled={busy === "sync" || !configured || !enabled || !confirmed || !companyId}
-            >
-              {busy === "sync" ? (
-                <Loader2Icon className="size-4 animate-spin" />
-              ) : (
-                <DownloadIcon className="size-4" />
-              )}
-              {t("Sync and import {pages} pages", { pages })}
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={fofaBadgeVariant(status, configured)}>{fofaStatusText(status, configured)}</Badge>
+            {accountInfo && (
+              <>
+                <Badge variant="outline">{accountInfo.isvip ? `VIP ${accountInfo.vip_level ?? "-"}` : t("Free")}</Badge>
+                <Badge variant="outline">
+                  {t("Points {points}", { points: formatNumber(accountInfo.fofa_point) })}
+                </Badge>
+              </>
+            )}
+            {!companyId && (
+              <span className="text-amber-600 text-xs">{t("Select a company to search, import and scan.")}</span>
+            )}
+            <Button variant="ghost" size="sm" onClick={() => void refresh()}>
+              <RefreshCwIcon className="size-4" /> {t("Refresh")}
             </Button>
           </div>
-          <label htmlFor="fofa-confirm" className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs">
-            <Checkbox
-              id="fofa-confirm"
-              checked={confirmed}
-              onCheckedChange={(v) => setConfirmed(v === true)}
-              className="mt-0.5"
-            />
-            <span>
-              {t("I confirm these assets are authorized for {company}.", {
-                company: company?.name ?? t("the selected company"),
-              })}
-            </span>
-          </label>
-          {queries.length > 0 && (
-            <div className="space-y-2">
-              <p className="flex items-center gap-1 font-medium text-xs">
-                <HistoryIcon className="size-3.5" /> {t("Saved queries")}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {queries.map((q) => (
-                  <span key={q.id} className="inline-flex items-center overflow-hidden rounded-md border">
-                    <button
-                      type="button"
-                      className="px-2 py-1 text-xs hover:bg-muted"
-                      onClick={() => {
-                        setQueryText(q.query);
-                        setFields(q.fields || DEFAULT_FIELDS);
-                        setFull(q.full);
-                        setPageSize(q.page_size);
-                        setPage(1);
-                        void search(q.id, q.query, q.fields);
-                      }}
-                    >
-                      {q.name || q.query}
-                    </button>
-                    <button
-                      type="button"
-                      className="border-l px-1.5 py-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      onClick={() => void deleteQuery(q.id)}
-                      aria-label={t("Delete query")}
-                    >
-                      <Trash2Icon className="size-3.5" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
         </CardContent>
       </Card>
+
+      <div className="grid items-start gap-4 xl:grid-cols-2">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <PlugZapIcon className="size-4" /> {t("FOFA connection")}
+            </CardTitle>
+            <span className="text-muted-foreground text-xs">
+              {configured ? t("API key stored") : t("Not configured yet")}
+            </span>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-muted-foreground text-xs">
+              {t(
+                "FOFA is an external asset index. Queries run on the control plane; the API key never reaches the browser or scan containers.",
+              )}
+            </p>
+            {status?.last_error && (
+              <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-amber-600 text-xs">
+                {status.last_error}
+              </p>
+            )}
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>{t("API base URL")}</Label>
+                <Input value={baseURL} onChange={(e) => setBaseURL(e.target.value)} placeholder="https://fofa.info" />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("FOFA account email (optional; legacy accounts)")}</Label>
+                <Input
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={t("Leave empty to authenticate with the API key only")}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("API key (leave empty to keep the current value)")}</Label>
+                <div className="relative">
+                  <Input
+                    type={showKey ? "text" : "password"}
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                    placeholder="••••••••"
+                    className="pr-9"
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((v) => !v)}
+                    className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground hover:text-foreground"
+                    aria-label={showKey ? t("Hide API key") : t("Show API key")}
+                  >
+                    {showKey ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
+                  </button>
+                </div>
+              </div>
+              <label htmlFor="fofa-enabled" className="flex items-center gap-2 self-end pb-2 text-sm">
+                <Checkbox id="fofa-enabled" checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
+                {t("Enable this asset source")}
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => void saveConfig()} disabled={busy === "config"}>
+                <SaveIcon className="size-4" /> {t("Save settings")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void testConnection()}
+                disabled={busy === "test" || (!configured && !apiKey.trim())}
+              >
+                <CheckCircle2Icon className="size-4" /> {t("Test connection")}
+              </Button>
+            </div>
+            {accountInfo && (
+              <div className="grid gap-2 rounded-md border bg-muted/30 p-3 sm:grid-cols-2">
+                <InfoStat label={t("Account")} value={accountInfo.username || accountInfo.email || "-"} />
+                <InfoStat
+                  label={t("VIP level")}
+                  value={accountInfo.isvip ? `VIP ${accountInfo.vip_level ?? "-"}` : t("Free")}
+                />
+                <InfoStat label={t("FOFA points")} value={formatNumber(accountInfo.fofa_point)} />
+                <InfoStat label={t("Expires")} value={accountInfo.expiration || "-"} />
+                <InfoStat label={t("Remaining API queries")} value={formatNumber(accountInfo.remain_api_query)} />
+                <InfoStat label={t("Remaining API data rows")} value={formatNumber(accountInfo.remain_api_data)} />
+                <InfoStat label={t("Remaining free points")} value={formatNumber(accountInfo.remain_free_point)} />
+                <InfoStat label={t("Last verified")} value={formatTime(status?.last_test_at)} />
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <SearchIcon className="size-4" /> {t("Search and preview")}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {(!configured || !enabled) && (
+              <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-700 text-xs dark:text-amber-400">
+                {t("Save and enable the FOFA asset source before searching.")}
+              </p>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>{t("Start page")}</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={page}
+                  onChange={(e) => setPage(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("Rows per page")}</Label>
+                <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[50, 100, 200].map((size) => (
+                      <SelectItem key={size} value={String(size)}>
+                        {size}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("Pages to sync")}</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={pages}
+                  onChange={(e) => setPages(Math.min(20, Math.max(1, Number(e.target.value) || 1)))}
+                />
+              </div>
+              <label htmlFor="fofa-full" className="flex items-center gap-2 self-end pb-2 text-sm">
+                <Checkbox id="fofa-full" checked={full} onCheckedChange={(v) => setFull(v === true)} />
+                {t("Full search (uses more quota)")}
+              </label>
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("FOFA query")}</Label>
+              <Textarea
+                rows={3}
+                value={queryText}
+                onChange={(e) => setQueryText(e.target.value)}
+                className="font-mono text-xs"
+                placeholder={'domain="your-company.com" && country="CN"'}
+              />
+              <p className="text-muted-foreground text-[11px]">
+                {t('Examples: domain="acme.com" · ip="1.2.3.4" · cert="acme" · title="login"')}
+              </p>
+            </div>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label>{t("Fields")}</Label>
+                <span className="text-muted-foreground text-[11px]">
+                  {t("Fields your plan cannot query are skipped automatically.")}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {FIELD_OPTIONS.map((name) => {
+                  const active = fieldTokens.includes(name);
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => toggleField(name)}
+                      className={
+                        active
+                          ? "rounded-full border border-primary bg-primary px-2 py-0.5 font-mono text-[11px] text-primary-foreground"
+                          : "rounded-full border bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:bg-muted"
+                      }
+                    >
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+              <Input
+                value={fields}
+                onChange={(e) => setFields(e.target.value)}
+                className="font-mono text-xs"
+                placeholder={DEFAULT_FIELDS}
+              />
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-52 flex-1 space-y-1.5">
+                <Label>{t("Save as (optional)")}</Label>
+                <Input value={queryName} onChange={(e) => setQueryName(e.target.value)} placeholder={t("Query name")} />
+              </div>
+              <Button variant="outline" size="sm" onClick={() => void saveQuery()} disabled={busy === "save-query"}>
+                <SaveIcon className="size-4" /> {t("Save query")}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => void search()}
+                disabled={busy === "search" || !configured || !enabled || !companyId}
+              >
+                {busy === "search" ? (
+                  <Loader2Icon className="size-4 animate-spin" />
+                ) : (
+                  <SearchIcon className="size-4" />
+                )}
+                {t("Preview page")}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => void syncAll()}
+                disabled={busy === "sync" || !configured || !enabled || !confirmed || !companyId}
+              >
+                {busy === "sync" ? (
+                  <Loader2Icon className="size-4 animate-spin" />
+                ) : (
+                  <DownloadIcon className="size-4" />
+                )}
+                {t("Sync and import {pages} pages · up to {rows} rows", {
+                  pages,
+                  rows: Math.min(pages * pageSize, SYNC_MAX_ROWS),
+                })}
+              </Button>
+            </div>
+            <p className="text-muted-foreground text-[11px]">
+              {pages * pageSize > SYNC_MAX_ROWS
+                ? t("The request is truncated at {max} rows; narrow the query or fetch fewer pages.", {
+                    max: SYNC_MAX_ROWS,
+                  })
+                : t("Reads {rows} rows at most across {pages} page(s).", {
+                    rows: pages * pageSize,
+                    pages,
+                  })}
+            </p>
+            <label
+              htmlFor="fofa-confirm"
+              className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs"
+            >
+              <Checkbox
+                id="fofa-confirm"
+                checked={confirmed}
+                onCheckedChange={(v) => setConfirmed(v === true)}
+                className="mt-0.5"
+              />
+              <span>
+                {t("I confirm these assets are authorized for {company}.", {
+                  company: company?.name ?? t("the selected company"),
+                })}
+              </span>
+            </label>
+            {queries.length > 0 && (
+              <div className="space-y-2">
+                <p className="flex items-center gap-1 font-medium text-xs">
+                  <HistoryIcon className="size-3.5" /> {t("Saved queries")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {queries.map((q) => (
+                    <span key={q.id} className="inline-flex items-center overflow-hidden rounded-md border">
+                      <button
+                        type="button"
+                        className="px-2 py-1 text-xs hover:bg-muted"
+                        onClick={() => {
+                          setQueryText(q.query);
+                          setFields(q.fields || DEFAULT_FIELDS);
+                          setFull(q.full);
+                          setPageSize(q.page_size);
+                          setPage(1);
+                          void search(q.id, q.query, q.fields);
+                        }}
+                      >
+                        {q.name || q.query}
+                      </button>
+                      <button
+                        type="button"
+                        className="border-l px-1.5 py-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() => void deleteQuery(q.id)}
+                        aria-label={t("Delete query")}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       {run && (
         <Card>
@@ -693,6 +849,9 @@ export function FofaPanel() {
             <CardTitle className="flex items-center gap-2 text-base">
               <DatabaseIcon className="size-4" /> {t("Preview run #{id}", { id: run.id })}
               <Badge variant="outline">{run.status}</Badge>
+              <Badge variant="secondary">
+                {t("Imported {imported} / {total}", { imported: run.imported_count, total: itemsTotal })}
+              </Badge>
             </CardTitle>
             <p className="text-muted-foreground text-xs">
               {t("Returned {returned} / total {total} · quota {points}", {
@@ -747,6 +906,35 @@ export function FofaPanel() {
                   "FOFA is a third-party index. Import does not add these assets to the company scope; confirm the operator authorization before importing or scanning.",
                 )}
               </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-muted-foreground">
+                {itemsTotal > 0
+                  ? t("Showing {from}-{to} of {total}", {
+                      from: itemOffset + 1,
+                      to: Math.min(itemOffset + items.length, itemsTotal),
+                      total: itemsTotal,
+                    })
+                  : t("No rows")}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={itemOffset === 0 || busy === "preview"}
+                  onClick={() => void loadItems(run.id, Math.max(0, itemOffset - RUN_ITEMS_PAGE))}
+                >
+                  <ChevronLeftIcon className="size-4" /> {t("Previous")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={itemOffset + RUN_ITEMS_PAGE >= itemsTotal || busy === "preview"}
+                  onClick={() => void loadItems(run.id, itemOffset + RUN_ITEMS_PAGE)}
+                >
+                  {t("Next")} <ChevronRightIcon className="size-4" />
+                </Button>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <Table>
@@ -814,6 +1002,17 @@ export function FofaPanel() {
                 )}
                 {t("Import {count} rows", { count: selected.size > 0 ? selected.size : selectableItems.length })}
               </Button>
+              {itemsTotal - run.imported_count > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void importAllRemaining()}
+                  disabled={busy === "import" || !confirmed}
+                >
+                  <DownloadIcon className="size-4" />
+                  {t("Import all remaining ({count})", { count: itemsTotal - run.imported_count })}
+                </Button>
+              )}
               {run.raw_uri && (
                 <span className="text-muted-foreground text-xs">
                   {t("Raw response: {path}", { path: run.raw_uri })}
