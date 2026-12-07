@@ -18,6 +18,7 @@ require (
 	github.com/klauspost/compress v1.20.2
 	github.com/lqqyt2423/go-mitmproxy v1.9.2
 	github.com/miekg/dns v1.1.72
+	github.com/oschwald/maxminddb-golang v1.13.1
 	github.com/projectdiscovery/dnsx v1.2.3
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.62.0

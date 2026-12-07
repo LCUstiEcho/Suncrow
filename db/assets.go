@@ -62,6 +62,7 @@ type Asset struct {
 	TLS                  json.RawMessage `json:"tls,omitempty"`
 	Tags                 []string        `json:"tags,omitempty"`
 	ScreenshotArtifactID *int64          `json:"screenshot_artifact_id,omitempty"`
+	CountryCode          string          `json:"country_code,omitempty"`
 	SourceKind           string          `json:"source_kind"`
 	SourceRef            string          `json:"source_ref,omitempty"`
 	SourceCount          int             `json:"source_count"`
@@ -461,6 +462,7 @@ RETURNING id`, req.IP, csegVal, boundDomains, openPortsJSON, companyID, taskIDs,
 	if err := s.recordDefaultProvenance(id, req.TaskID); err != nil {
 		return 0, err
 	}
+	s.setCountryCode(id, req.IP)
 	return id, nil
 }
 
@@ -619,6 +621,7 @@ RETURNING id`, domain, rootDomain, recordType, recordValueArr, ipVal, csegVal, i
 	if err := s.recordDefaultProvenance(id, req.TaskID); err != nil {
 		return 0, err
 	}
+	s.setCountryCode(id, ipStr)
 	return id, nil
 }
 
@@ -880,6 +883,7 @@ RETURNING id`,
 	if err := s.recordDefaultProvenance(id, req.TaskID); err != nil {
 		return 0, err
 	}
+	s.setCountryCode(id, req.IP)
 
 	// side effects: register root_domain + subdomain as their own assets too
 	s.linkHostAssets(domain, rootDomain, req.TaskID)
@@ -1032,6 +1036,7 @@ RETURNING id`,
 	if err := s.recordDefaultProvenance(id, req.TaskID); err != nil {
 		return 0, err
 	}
+	s.setCountryCode(id, req.IP)
 
 	// side effects
 	if req.IP != "" && req.Port > 0 {
@@ -1173,6 +1178,7 @@ RETURNING id`,
 	if err := s.recordDefaultProvenance(id, req.TaskID); err != nil {
 		return 0, err
 	}
+	s.setCountryCode(id, req.IP)
 	// side effects: endpoint previously registered none — register its host as
 	// root_domain + subdomain(+IP) so those asset types get populated too.
 	s.linkHostAssets(domain, rootDomain, req.TaskID)
@@ -1508,7 +1514,8 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
        COALESCE(primary_source_kind,'legacy'), COALESCE(primary_source_ref,''), COALESCE(source_count,1),
        last_seen::text, COALESCE(first_seen::text,''),
        COALESCE(web_server,''), COALESCE(cdn_name,''), COALESCE(jarm,''),
-       COALESCE(tls,'{}'::jsonb), array_to_json(tags)::text, screenshot_artifact_id
+       COALESCE(tls,'{}'::jsonb), array_to_json(tags)::text, screenshot_artifact_id,
+       COALESCE(country_code,'')
 FROM assets`
 
 // GetByIDs returns assets with the given ids (order preserved by id array order).
@@ -1775,6 +1782,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 			&a.Method, &paramsRaw, &extraRaw, &a.Quality, &a.QualityReason,
 			&a.SourceKind, &a.SourceRef, &a.SourceCount, &a.LastSeen,
 			&a.FirstSeen, &a.WebServer, &a.CDNName, &a.JARM, &tlsRaw, &tagsRaw, &screenshotArtifactID,
+			&a.CountryCode,
 		); err != nil {
 			return nil, err
 		}

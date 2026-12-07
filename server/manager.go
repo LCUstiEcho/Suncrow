@@ -24,6 +24,7 @@ import (
 	pgdb "github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/egress"
 	"github.com/LCUstiEcho/suncrow/enrich"
+	"github.com/LCUstiEcho/suncrow/geoip"
 	"github.com/LCUstiEcho/suncrow/guard"
 	"github.com/LCUstiEcho/suncrow/intercept"
 	"github.com/LCUstiEcho/suncrow/sandbox"
@@ -271,6 +272,7 @@ type Manager struct {
 	assets      *pgdb.AssetStore
 	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
 	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
+	geoip       *geoip.Resolver        // optional country enrichment for asset rankings
 	interceptor *intercept.Interceptor // user-configured tool-call interception rules
 
 	taskUserAgents config.TaskUserAgents // existing tasks verified at startup
@@ -494,6 +496,23 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	m := &Manager{
 		dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg),
 		taskUserAgents: cfg.TaskUserAgents,
+	}
+	// Optional GeoIP: attach it before any listener or ingest goroutine starts,
+	// then backfill rows that were stored before the database was installed.
+	if resolver, err := geoip.Open(dir); err != nil {
+		log.Printf("[geoip] disabled: %v", err)
+	} else if resolver != nil {
+		m.geoip = resolver
+		pg.SetCountryResolver(resolver)
+		log.Printf("[geoip] country enrichment enabled: %s", resolver.Path())
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		updated, backfillErr := pg.Assets().BackfillCountryCodes(ctx)
+		cancel()
+		if backfillErr != nil {
+			log.Printf("[geoip] backfill: %v", backfillErr)
+		} else if updated > 0 {
+			log.Printf("[geoip] backfilled %d assets", updated)
+		}
 	}
 	// Load the global egress proxy before starting listeners so a read error
 	// fails closed instead of silently serving direct egress.
@@ -1052,6 +1071,9 @@ func (m *Manager) Close() error {
 	defer m.mu.Unlock()
 	if m.traffic != nil {
 		m.traffic.Close()
+	}
+	if m.geoip != nil {
+		_ = m.geoip.Close()
 	}
 	return m.pg.Close()
 }

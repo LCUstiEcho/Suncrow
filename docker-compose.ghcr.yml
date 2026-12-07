@@ -77,6 +77,8 @@ services:
       # first start).
       SUNCROW_SECRET_KEY: ${SUNCROW_SECRET_KEY:-}
       SUNCROW_TRUSTED_PROXIES: ${SUNCROW_TRUSTED_PROXIES:-}
+      # Optional MaxMind-compatible MMDB. Unset: auto-detect <data>/geoip/*.mmdb.
+      SUNCROW_GEOIP_DB: ${SUNCROW_GEOIP_DB:-}
       # Untrusted-output boundary: on by default (empty = on); set 0 to disable.
       SUNCROW_UNTRUSTED_BOUNDARY: ${SUNCROW_UNTRUSTED_BOUNDARY:-}
       SUNCROW_UPDATE_CHECK: ${SUNCROW_UPDATE_CHECK:-}

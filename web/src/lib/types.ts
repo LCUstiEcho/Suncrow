@@ -274,6 +274,7 @@ export interface Asset {
   tls?: Record<string, unknown>;
   tags?: string[];
   screenshot_artifact_id?: number | null;
+  country_code?: string;
   source_kind: AssetSourceKind;
   source_ref?: string;
   source_count: number;
@@ -346,6 +347,7 @@ export interface AssetFacetGroup {
 
 export interface AssetFacets {
   groups: AssetFacetGroup[];
+  geoip_configured?: boolean;
 }
 
 export interface IntentAsset {

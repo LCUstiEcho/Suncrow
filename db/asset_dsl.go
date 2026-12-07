@@ -49,6 +49,7 @@ var knownStringFields = map[string]string{
 	"web_server":   "web_server",
 	"cdn_name":     "cdn_name",
 	"cdn":          "cdn_name",
+	"country":      "country_code",
 	"jarm":         "jarm",
 }
 

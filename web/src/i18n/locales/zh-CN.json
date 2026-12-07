@@ -3087,6 +3087,8 @@
   "No matching values.": "没有匹配的指标值。",
   "Country / region ranking": "国家/地区排名",
   "GeoIP enrichment is not configured, so country ranking is unavailable.": "尚未配置 GeoIP 数据，暂不支持国家/地区排名。",
+  "Country / region": "国家/地区",
+  "GeoIP is configured, but no public asset IP could be mapped to a country yet.": "GeoIP 已配置，但暂无可归属国家的公网资产 IP。",
   "App ICP": "应用备案",
   "View assets": "查看资产",
   "Scan": "扫描",

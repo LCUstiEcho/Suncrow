@@ -16,6 +16,9 @@ type AssetFacetGroup struct {
 // AssetFacets is the quick-filter payload for one asset tab / company scope.
 type AssetFacets struct {
 	Groups []AssetFacetGroup `json:"groups"`
+	// GeoIPConfigured is false when no MMDB is installed, so the UI can explain
+	// why the country group is empty instead of implying the assets have no IP.
+	GeoIPConfigured bool `json:"geoip_configured"`
 }
 
 // assetFacetSQL collects every dimension in one pass over the filtered asset
@@ -23,7 +26,7 @@ type AssetFacets struct {
 // quote are dropped because the DSL tokenizer has no escape sequence for it.
 const assetFacetSQL = `
 WITH base AS (
-    SELECT technologies, tags, web_server, cdn_name, jarm, port, status_code, service_name, service_type,
+    SELECT technologies, tags, web_server, cdn_name, country_code, jarm, port, status_code, service_name, service_type,
            record_type, method, category, icp, app_icp, c_segment, primary_source_kind
     FROM assets
     WHERE COALESCE(quality, 'ok') = 'ok'
@@ -36,6 +39,7 @@ WITH base AS (
     UNION ALL SELECT 'tag', v FROM base, unnest(tags) AS t(v)
     UNION ALL SELECT 'web_server', web_server FROM base WHERE web_server IS NOT NULL
     UNION ALL SELECT 'cdn_name', cdn_name FROM base WHERE cdn_name IS NOT NULL
+    UNION ALL SELECT 'country', country_code FROM base WHERE country_code <> ''
     UNION ALL SELECT 'jarm', jarm FROM base WHERE jarm IS NOT NULL
     UNION ALL SELECT 'c_segment', c_segment::text FROM base WHERE c_segment IS NOT NULL
     UNION ALL SELECT 'port', port::text FROM base WHERE port IS NOT NULL
@@ -86,7 +90,7 @@ func (s *AssetStore) FacetCountsScoped(typ string, companyID int64, unassigned b
 	}
 	defer rows.Close()
 
-	out := &AssetFacets{Groups: []AssetFacetGroup{}}
+	out := &AssetFacets{Groups: []AssetFacetGroup{}, GeoIPConfigured: s.db.GeoIPConfigured()}
 	index := map[string]int{}
 	for rows.Next() {
 		var dim, value string

@@ -78,6 +78,8 @@ services:
       # Optional: key for secrets at rest; empty = keys/secret.key (generated at first start).
       SUNCROW_SECRET_KEY: ${SUNCROW_SECRET_KEY:-}
       SUNCROW_TRUSTED_PROXIES: ${SUNCROW_TRUSTED_PROXIES:-}
+      # Optional MaxMind-compatible MMDB. Unset: auto-detect <data>/geoip/*.mmdb.
+      SUNCROW_GEOIP_DB: ${SUNCROW_GEOIP_DB:-}
       # Untrusted-output boundary: on by default (empty = on); SUNCROW_UNTRUSTED_BOUNDARY=0 in .env
       # disables it. Cost: about 154 bytes per tool result plus one system note.
       SUNCROW_UNTRUSTED_BOUNDARY: ${SUNCROW_UNTRUSTED_BOUNDARY:-}

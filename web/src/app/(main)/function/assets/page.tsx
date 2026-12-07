@@ -55,6 +55,7 @@ import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import { httpHref } from "@/lib/http-href";
 import { readQuery, updateQuery } from "@/lib/navigation";
+import { countryLabel } from "@/lib/region";
 import { httpStatusTone } from "@/lib/status";
 import type {
   Asset,
@@ -2050,6 +2051,7 @@ function detailFields(
       return [
         { label: "IP", value: asset.ip, mono: true },
         { label: t("C-segment"), value: asset.c_segment, mono: true },
+        { label: t("Country / region"), value: countryLabel(asset.country_code) },
         { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
         { label: t("First seen"), value: asset.first_seen },
         { label: t("Last seen"), value: lastSeen },
@@ -2060,6 +2062,7 @@ function detailFields(
         { label: t("Root domain"), value: asset.root_domain, mono: true },
         { label: t("Record type"), value: asset.record_type },
         { label: t("Record value"), value: recordValueText(asset), mono: true, wide: true },
+        { label: t("Country / region"), value: countryLabel(asset.country_code) },
         { label: t("ICP filing"), value: asset.icp },
         { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
         { label: t("First seen"), value: asset.first_seen },
@@ -2081,6 +2084,7 @@ function detailFields(
         { label: t("Status"), value: asset.status_code != null ? String(asset.status_code) : undefined, mono: true },
         { label: "IP", value: asset.ip, mono: true },
         { label: t("Port"), value: asset.port != null ? String(asset.port) : undefined, mono: true },
+        { label: t("Country / region"), value: countryLabel(asset.country_code) },
         { label: t("Page title"), value: asset.page_title, wide: true },
         { label: t("URL"), value: asset.url, mono: true, wide: true },
         { label: t("Fingerprint"), value: asset.favicon_mmh3, mono: true },
@@ -2097,6 +2101,7 @@ function detailFields(
         { label: t("Status"), value: asset.status_code != null ? String(asset.status_code) : undefined, mono: true },
         { label: t("URL"), value: asset.url, mono: true, wide: true },
         { label: "IP", value: asset.ip, mono: true },
+        { label: t("Country / region"), value: countryLabel(asset.country_code) },
         { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
         { label: t("First seen"), value: asset.first_seen },
         { label: t("Last seen"), value: lastSeen },

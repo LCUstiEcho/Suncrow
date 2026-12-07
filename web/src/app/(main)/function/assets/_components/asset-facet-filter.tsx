@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { countryLabel } from "@/lib/region";
 import type { AssetFacetGroup, NewAssetType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +42,7 @@ const GROUP_META: Record<string, GroupMeta> = {
   technology: { label: t("Technology ranking"), icon: CpuIcon },
   web_server: { label: t("Web server ranking"), icon: ServerIcon },
   cdn_name: { label: t("CDN ranking"), icon: Globe2Icon },
+  country: { label: t("Country / region ranking"), icon: Globe2Icon },
   jarm: { label: t("JARM ranking"), icon: HashIcon, mono: true },
   tag: { label: t("Tag ranking"), icon: TagIcon },
   source_kind: { label: t("Source ranking"), icon: TagIcon },
@@ -65,6 +67,7 @@ const GROUP_SHORT_LABELS: Record<string, string> = {
   technology: t("Technology"),
   web_server: t("Web server"),
   cdn_name: t("CDN"),
+  country: t("Country / region"),
   jarm: t("JARM"),
   tag: t("Tag"),
   source_kind: t("Source"),
@@ -90,7 +93,9 @@ const SOURCE_VALUE_LABELS: Record<string, string> = {
 };
 
 function facetValueLabel(key: string, value: string): string {
-  return key === "source_kind" ? (SOURCE_VALUE_LABELS[value] ?? value) : value;
+  if (key === "source_kind") return SOURCE_VALUE_LABELS[value] ?? value;
+  if (key === "country") return countryLabel(value) ?? value;
+  return value;
 }
 
 function usableValue(key: string, value: string): boolean {
@@ -118,6 +123,7 @@ function selectionCount(selection: FacetSelection): number {
 
 function useAssetFacets(type: NewAssetType, companyId: number | null, unassigned = false) {
   const [groups, setGroups] = React.useState<AssetFacetGroup[]>([]);
+  const [geoipConfigured, setGeoipConfigured] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
 
   React.useEffect(() => {
@@ -126,10 +132,16 @@ function useAssetFacets(type: NewAssetType, companyId: number | null, unassigned
     api
       .assetFacets(type, companyId, 12, unassigned)
       .then((result) => {
-        if (!cancelled) setGroups(result?.groups ?? []);
+        if (!cancelled) {
+          setGroups(result?.groups ?? []);
+          setGeoipConfigured(Boolean(result?.geoip_configured));
+        }
       })
       .catch(() => {
-        if (!cancelled) setGroups([]);
+        if (!cancelled) {
+          setGroups([]);
+          setGeoipConfigured(false);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -139,7 +151,7 @@ function useAssetFacets(type: NewAssetType, companyId: number | null, unassigned
     };
   }, [type, companyId, unassigned]);
 
-  return { groups, loading };
+  return { groups, loading, geoipConfigured };
 }
 
 type RankedValue = { value: string; count: number };
@@ -165,11 +177,12 @@ type FacetPanelProps = {
 };
 
 function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollapse, onClose }: FacetPanelProps) {
-  const { groups, loading } = useAssetFacets(type, companyId, unassigned);
+  const { groups, loading, geoipConfigured } = useAssetFacets(type, companyId, unassigned);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [term, setTerm] = React.useState("");
   const activeCount = selectionCount(selection);
   const normalizedTerm = term.trim().toLowerCase();
+  const hasCountryRanking = groups.some((group) => group.key === "country" && group.values.length > 0);
 
   const ordered = React.useMemo(() => {
     const byKey = new Map(groups.map((group) => [group.key, group]));
@@ -325,14 +338,18 @@ function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollap
       <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-2">
         {body}
 
-        {!normalizedTerm && (
+        {!normalizedTerm && !hasCountryRanking && (
           <div className="rounded-lg border border-dashed px-2 py-1.5">
             <div className="flex items-center gap-1.5 font-medium text-[11px] text-muted-foreground">
               <Globe2Icon className="size-3" />
               {t("Country / region ranking")}
             </div>
             <p className="mt-1 text-[10px] text-muted-foreground/80 leading-relaxed">
-              {t("GeoIP enrichment is not configured, so country ranking is unavailable.")}
+              {t(
+                geoipConfigured
+                  ? "GeoIP is configured, but no public asset IP could be mapped to a country yet."
+                  : "GeoIP enrichment is not configured, so country ranking is unavailable.",
+              )}
             </p>
           </div>
         )}
