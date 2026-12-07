@@ -10,7 +10,7 @@
 #     --build-arg NUCLEI_SHA256=... --build-arg NUCLEI_TEMPLATES_SHA256=... \
 #     -t ghcr.io/<org>/suncrow-scan-engine:<version> .
 
-ARG GO_IMAGE=golang:1.26.11-bookworm
+ARG GO_IMAGE=golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52
 FROM ${GO_IMAGE} AS nodebuild
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -18,7 +18,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o /out/suncrow-scan-node ./cmd/suncrow-scan-node
 
-FROM debian:bookworm-slim AS tools
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
 ARG TARGETARCH=amd64
 ARG SUBFINDER_VERSION=2.6.6
 ARG HTTPX_VERSION=1.6.9
