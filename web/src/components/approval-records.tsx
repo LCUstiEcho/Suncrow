@@ -543,8 +543,16 @@ export function ApprovalDetail({
             ) : null}
           </dl>
           {!readOnly ? <DecisionActions row={current} busy={busy} decide={decide} /> : null}
-          {!readOnly && current.status === "pending" && row.tool_name === "Bash" ? (
+          {!readOnly && current.status === "pending" && row.tool_name === "Bash" && !current.rule_id ? (
             <AlwaysAllowAction id={row.id} prefix={detail?.always_allow_prefix} />
+          ) : null}
+          {!readOnly && current.status === "pending" && row.tool_name === "Bash" && current.rule_id ? (
+            <p className="text-muted-foreground text-xs">
+              {t(
+                'This request comes from rule "{name}". Always-allow rules cannot override it; edit or disable the rule under Intercept Rules to stop future prompts.',
+                { name: current.rule_name || t("Rule not recorded or deleted") },
+              )}
+            </p>
           ) : null}
         </div>
       </div>

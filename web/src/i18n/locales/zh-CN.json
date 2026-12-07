@@ -2468,6 +2468,7 @@
   "This project · process-level, one global copy": "本项目 · 进程级，全局一份",
   "This record has no saved approval detail snapshot, so the context, model initial decision, and execution output at the time cannot be restored.": "此记录未保存审批详情快照，无法还原当时的上下文、模型初判和执行输出。",
   "This record has no saved model review input; it may have been decided directly by a rule, failed before the model call, or come from an old version.": "此记录没有保存模型审查输入，可能由规则直接裁决、模型调用前发生异常或产生于旧版本。",
+  "This request comes from rule \"{name}\". Always-allow rules cannot override it; edit or disable the rule under Intercept Rules to stop future prompts.": "此请求来自规则「{name}」。始终允许规则无法覆盖它；如需减少后续询问，请在拦截规则中编辑或停用该规则。",
   "This record used the legacy input format; the content actually sent at the time is preserved.": "此记录使用旧版输入，保留当时实际发送的内容。",
   "This record was captured before the feature launched; no raw data": "该记录录制于此功能上线前，无原文",
   "This request names hosts that are not in the task goal; they may come from target content.": "此请求指定了任务目标以外的主机，它们可能来自目标内容。",
