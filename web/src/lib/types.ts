@@ -2748,3 +2748,9 @@ export interface UserAuditEvent {
   after?: unknown;
   remote_addr?: string;
 }
+
+export interface AuthAuditSummary {
+  sign_ins: number;
+  failures: number;
+  unique_ips: number;
+}

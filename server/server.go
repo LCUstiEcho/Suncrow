@@ -884,6 +884,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "DELETE /api/admin/users/{id}/sessions/{sid}", perm.UserAdmin, s.adminRevokeUserSession)
 	s.handle(mux, "POST /api/admin/users/{id}/sessions/revoke-all", perm.UserAdmin, s.adminRevokeUserSessions)
 	s.handle(mux, "GET /api/admin/audit", perm.UserAdmin, s.adminUserAudit)
+	s.handle(mux, "GET /api/admin/auth-audit", perm.UserAdmin, s.adminAuthAudit)
 
 	s.handle(mux, "GET /api/health", perm.Public, s.health)
 	s.handle(mux, "GET /api/ready", perm.Public, s.ready)

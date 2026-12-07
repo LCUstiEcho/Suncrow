@@ -53,11 +53,16 @@ VALUES ('user', $1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)`,
 
 // UserAuditFilter selects authentication/user lifecycle audit rows.
 type UserAuditFilter struct {
-	Action string
-	Actor  string
-	Target string
-	Before time.Time
-	Limit  int
+	Action     string
+	Actor      string
+	Target     string
+	Query      string
+	RemoteAddr string
+	Before     time.Time
+	Since      time.Time
+	BeforeID   int64
+	AuthOnly   bool
+	Limit      int
 }
 
 // ListUserAudit returns auth.* and user.* audit events, newest first.
@@ -73,15 +78,26 @@ func (d *DB) ListUserAudit(f UserAuditFilter) ([]UserAuditEvent, error) {
 	if !f.Before.IsZero() {
 		before = f.Before
 	}
+	var since any
+	if !f.Since.IsZero() {
+		since = f.Since
+	}
 	rows, err := d.Query(`SELECT id, occurred_at, actor_user_id, actor_id, action, target, before, after, remote_addr
 FROM audit_events
 WHERE (action LIKE 'user.%' OR action LIKE 'auth.%')
   AND ($1 = '' OR action = $1)
   AND ($2 = '' OR actor_id = $2)
   AND ($3 = '' OR target = $3)
-  AND ($4::timestamptz IS NULL OR occurred_at < $4)
+  AND ($4::timestamptz IS NULL
+       OR ($8::bigint <> 0 AND occurred_at <= $4 AND id < $8)
+       OR ($8::bigint = 0 AND occurred_at < $4))
+  AND ($5 = '' OR remote_addr ILIKE '%' || $5 || '%')
+  AND ($6 = '' OR actor_id ILIKE '%' || $6 || '%' OR target ILIKE '%' || $6 || '%')
+  AND ($7::timestamptz IS NULL OR occurred_at >= $7)
+  AND ($8::bigint = 0 OR $4::timestamptz IS NOT NULL OR id < $8)
+  AND ($9::boolean = FALSE OR action LIKE 'auth.%')
 ORDER BY occurred_at DESC, id DESC
-LIMIT $5`, f.Action, f.Actor, f.Target, before, limit)
+LIMIT $10`, f.Action, f.Actor, f.Target, before, f.RemoteAddr, f.Query, since, f.BeforeID, f.AuthOnly, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -96,4 +112,37 @@ LIMIT $5`, f.Action, f.Actor, f.Target, before, limit)
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// AuthAuditSummary is the authentication activity for the current account, IP,
+// and time filters. It intentionally ignores the event-type filter so the
+// header counts stay stable while an operator narrows the list.
+type AuthAuditSummary struct {
+	SignIns   int64 `json:"sign_ins"`
+	Failures  int64 `json:"failures"`
+	UniqueIPs int64 `json:"unique_ips"`
+}
+
+func (d *DB) SummarizeAuthAudit(f UserAuditFilter) (AuthAuditSummary, error) {
+	var since any
+	if !f.Since.IsZero() {
+		since = f.Since
+	}
+	var out AuthAuditSummary
+	err := d.QueryRow(`SELECT
+  count(*) FILTER (WHERE action = 'auth.login'),
+  count(*) FILTER (WHERE action = 'auth.login_failed'),
+  count(DISTINCT remote_addr) FILTER (
+    WHERE remote_addr <> '' AND action IN ('auth.login', 'auth.login_failed')
+  )
+FROM audit_events
+WHERE action LIKE 'auth.%'
+  AND ($1 = '' OR actor_id ILIKE '%' || $1 || '%' OR target ILIKE '%' || $1 || '%')
+  AND ($2 = '' OR remote_addr ILIKE '%' || $2 || '%')
+  AND ($3::timestamptz IS NULL OR occurred_at >= $3)`,
+		f.Query, f.RemoteAddr, since).Scan(&out.SignIns, &out.Failures, &out.UniqueIPs)
+	if err != nil {
+		return AuthAuditSummary{}, err
+	}
+	return out, nil
 }

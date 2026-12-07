@@ -502,6 +502,83 @@ func (s *Server) adminUserAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"events": events})
 }
 
+// GET /api/admin/auth-audit?query=&ip=&result=&since=&before=&cursor=&limit=
+//
+// result is one of success, failure, logout, password or all. The summary
+// counts ignore the event-type filter so the header stays stable while an
+// operator narrows the list.
+func (s *Server) adminAuthAudit(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	q := r.URL.Query()
+	limit := atoiDefault(q.Get("limit"), 50)
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	filter := db.UserAuditFilter{
+		Query:      strings.TrimSpace(q.Get("query")),
+		RemoteAddr: strings.TrimSpace(q.Get("ip")),
+		AuthOnly:   true,
+		Limit:      limit,
+	}
+	switch q.Get("result") {
+	case "", "all":
+	case "success":
+		filter.Action = "auth.login"
+	case "failure":
+		filter.Action = "auth.login_failed"
+	case "logout":
+		filter.Action = "auth.logout"
+	case "password":
+		filter.Action = "auth.password_change"
+	default:
+		writeErr(w, 400, "bad result filter")
+		return
+	}
+	if raw := q.Get("since"); raw != "" {
+		t, err := parseAuditTime(raw)
+		if err != nil {
+			writeErr(w, 400, "bad since timestamp")
+			return
+		}
+		filter.Since = t
+	}
+	if raw := q.Get("before"); raw != "" {
+		t, err := parseAuditTime(raw)
+		if err != nil {
+			writeErr(w, 400, "bad before timestamp")
+			return
+		}
+		filter.Before = t
+	}
+	filter.BeforeID, _ = strconv.ParseInt(q.Get("cursor"), 10, 64)
+
+	events, err := pg.ListUserAudit(filter)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	summary, err := pg.SummarizeAuthAudit(filter)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	var nextCursor int64
+	if len(events) == limit {
+		nextCursor = events[len(events)-1].ID
+	}
+	writeJSON(w, 200, map[string]any{
+		"events":      events,
+		"summary":     summary,
+		"next_cursor": nextCursor,
+	})
+}
+
 // PATCH /api/auth/me
 func (s *Server) authUpdateMe(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)

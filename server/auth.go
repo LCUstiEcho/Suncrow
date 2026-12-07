@@ -780,6 +780,10 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.passwordChangeReset(r)
+	s.recordAuthAudit(r, &p.User.ID, p.User.Username, authActionPasswordChange, p.User.Username, map[string]any{
+		"result":     "success",
+		"user_agent": r.UserAgent(),
+	})
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -844,6 +848,10 @@ func (s *Server) authChangePasswordSettings(w http.ResponseWriter, r *http.Reque
 	}
 	s.passwordChangeReset(r)
 	s.applyPasswordVersion(version)
+	s.recordAuthAudit(r, nil, "Suncrow", authActionPasswordChange, "Suncrow", map[string]any{
+		"result":     "success",
+		"user_agent": r.UserAgent(),
+	})
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -865,6 +873,36 @@ func (s *Server) passwordChangeReset(r *http.Request) {
 	}
 	s.pwdLimit.reset(clientIP(r, s.trustedProxies))
 	s.pwdLimit.reset(pwdLimitTokenPrefix + extractToken(r))
+}
+
+const (
+	authActionLogin          = "auth.login"
+	authActionLoginFailed    = "auth.login_failed"
+	authActionLogout         = "auth.logout"
+	authActionPasswordChange = "auth.password_change"
+)
+
+// recordAuthAudit writes one authentication event without ever blocking the
+// sign-in flow on the audit table. Passwords and request bodies must never be
+// included in after.
+func (s *Server) recordAuthAudit(
+	r *http.Request,
+	actorUserID *int64,
+	actor, action, target string,
+	after map[string]any,
+) {
+	if s.m == nil || s.m.pg == nil {
+		return
+	}
+	_ = s.m.pg.RecordUserAudit(actorUserID, actor, action, target, nil, after, clientIP(r, s.trustedProxies))
+}
+
+func authFailureDetail(reason string, r *http.Request) map[string]any {
+	return map[string]any{
+		"result":     "failure",
+		"reason":     reason,
+		"user_agent": r.UserAgent(),
+	}
 }
 
 // POST /api/auth/login — validates username/password and returns a JWT.
@@ -910,6 +948,10 @@ func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
+	s.recordAuthAudit(r, &p.User.ID, p.User.Username, authActionLogout, p.User.Username, map[string]any{
+		"result":     "success",
+		"user_agent": r.UserAgent(),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -943,10 +985,18 @@ func (s *Server) loginUsers(w http.ResponseWriter, r *http.Request, pg *db.DB) {
 		hash = user.PasswordHash
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil || user == nil || user.PasswordHash == "" {
+		reason := "invalid_credentials"
+		if user != nil && user.PasswordHash == "" {
+			reason = "password_not_set"
+		}
+		s.recordAuthAudit(r, nil, "anonymous", authActionLoginFailed, req.Username,
+			authFailureDetail(reason, r))
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}
 	if user.DisabledAt != nil {
+		s.recordAuthAudit(r, nil, "anonymous", authActionLoginFailed, user.Username,
+			authFailureDetail("account_disabled", r))
 		writeErr(w, 403, "Account disabled")
 		return
 	}
@@ -956,6 +1006,8 @@ func (s *Server) loginUsers(w http.ResponseWriter, r *http.Request, pg *db.DB) {
 	}
 	token, session, err := s.newUserSession(r, user, ttl)
 	if errors.Is(err, db.ErrUserDisabled) {
+		s.recordAuthAudit(r, nil, "anonymous", authActionLoginFailed, user.Username,
+			authFailureDetail("account_disabled", r))
 		writeErr(w, 403, "Account disabled")
 		return
 	}
@@ -965,6 +1017,11 @@ func (s *Server) loginUsers(w http.ResponseWriter, r *http.Request, pg *db.DB) {
 	}
 	_ = pg.MarkUserLogin(user.ID)
 	s.loginLimit.reset(ip)
+	s.recordAuthAudit(r, &user.ID, user.Username, authActionLogin, user.Username, map[string]any{
+		"result":     "success",
+		"remember":   req.Remember,
+		"user_agent": r.UserAgent(),
+	})
 	writeJSON(w, 200, map[string]any{
 		"token":                token,
 		"expires_at":           session.ExpiresAt,
@@ -1013,6 +1070,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		return
 	}
 	if req.Username != "Suncrow" {
+		s.recordAuthAudit(r, nil, "anonymous", authActionLoginFailed, req.Username,
+			authFailureDetail("invalid_credentials", r))
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}
@@ -1022,10 +1081,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		return
 	}
 	if !ok || hash == "" {
+		s.recordAuthAudit(r, nil, "anonymous", authActionLoginFailed, req.Username,
+			authFailureDetail("password_not_set", r))
 		writeErr(w, 403, "Password not initialized; set a password first")
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
+		s.recordAuthAudit(r, nil, "anonymous", authActionLoginFailed, req.Username,
+			authFailureDetail("invalid_credentials", r))
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}
@@ -1042,5 +1105,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 500, "token generation failed")
 		return
 	}
+	s.recordAuthAudit(r, nil, "Suncrow", authActionLogin, "Suncrow", map[string]any{
+		"result":     "success",
+		"user_agent": r.UserAgent(),
+	})
 	writeJSON(w, 200, map[string]any{"token": tok})
 }

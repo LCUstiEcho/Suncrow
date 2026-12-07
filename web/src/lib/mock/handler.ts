@@ -66,6 +66,7 @@ const ADMIN_PERMISSIONS = [
 const mockNow = new Date();
 const mockDayAgo = new Date(mockNow.getTime() - 24 * 3600 * 1000).toISOString();
 const mockWeekAhead = new Date(mockNow.getTime() + 7 * 24 * 3600 * 1000).toISOString();
+const mockHoursAgo = (hours: number) => new Date(mockNow.getTime() - hours * 3600 * 1000).toISOString();
 
 const mockUsers: User[] = [
   {
@@ -135,8 +136,47 @@ let mockSessions: UserSession[] = [
 
 let mockAudit: UserAuditEvent[] = [
   {
+    id: 6,
+    occurred_at: mockHoursAgo(0.5),
+    actor_id: "anonymous",
+    action: "auth.login_failed",
+    target: "operator",
+    remote_addr: "203.0.113.7",
+    after: { reason: "invalid_credentials", user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/128" },
+  },
+  {
+    id: 5,
+    occurred_at: mockHoursAgo(2),
+    actor_user_id: 2,
+    actor_id: "operator",
+    action: "auth.login",
+    target: "operator",
+    remote_addr: "127.0.0.1",
+    after: { result: "success", user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130" },
+  },
+  {
+    id: 4,
+    occurred_at: mockHoursAgo(6),
+    actor_user_id: 2,
+    actor_id: "operator",
+    action: "auth.logout",
+    target: "operator",
+    remote_addr: "127.0.0.1",
+    after: { result: "success", user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130" },
+  },
+  {
+    id: 3,
+    occurred_at: mockDayAgo,
+    actor_user_id: 1,
+    actor_id: "admin",
+    action: "auth.password_change",
+    target: "admin",
+    remote_addr: "127.0.0.1",
+    after: { result: "success", user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130" },
+  },
+  {
     id: 2,
-    occurred_at: mockNow.toISOString(),
+    occurred_at: mockHoursAgo(30),
     actor_user_id: 1,
     actor_id: "admin",
     action: "user.login",
@@ -145,7 +185,7 @@ let mockAudit: UserAuditEvent[] = [
   },
   {
     id: 1,
-    occurred_at: mockDayAgo,
+    occurred_at: mockHoursAgo(48),
     actor_user_id: 1,
     actor_id: "admin",
     action: "user.create",
@@ -1372,6 +1412,51 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   }
 
   // ── user administration ──
+  if (path === "/admin/auth-audit" && m === "GET") {
+    const query = (q.get("query") ?? "").trim().toLowerCase();
+    const ip = (q.get("ip") ?? "").trim().toLowerCase();
+    const result = (q.get("result") ?? "").trim();
+    const since = q.get("since") ? Date.parse(q.get("since") ?? "") : 0;
+    const before = q.get("before") ? Date.parse(q.get("before") ?? "") : 0;
+    const cursor = Number(q.get("cursor")) || 0;
+    const limit = Math.min(100, Math.max(1, Number(q.get("limit")) || 50));
+    const scoped = mockAudit.filter((event) => {
+      if (!event.action.startsWith("auth.")) return false;
+      if (since && Date.parse(event.occurred_at) < since) return false;
+      if (ip && !(event.remote_addr ?? "").toLowerCase().includes(ip)) return false;
+      if (!query) return true;
+      return [event.actor_id, event.target].some((value) => value.toLowerCase().includes(query));
+    });
+    const summary = {
+      sign_ins: scoped.filter((event) => event.action === "auth.login").length,
+      failures: scoped.filter((event) => event.action === "auth.login_failed").length,
+      unique_ips: new Set(
+        scoped
+          .filter((event) => event.action === "auth.login" || event.action === "auth.login_failed")
+          .map((event) => event.remote_addr ?? "")
+          .filter(Boolean),
+      ).size,
+    };
+    let action = "";
+    if (result === "success") action = "auth.login";
+    else if (result === "failure") action = "auth.login_failed";
+    else if (result === "logout") action = "auth.logout";
+    else if (result === "password") action = "auth.password_change";
+    const matching = scoped.filter((event) => {
+      if (action && event.action !== action) return false;
+      if (cursor) {
+        if (before) return Date.parse(event.occurred_at) <= before && event.id < cursor;
+        return event.id < cursor;
+      }
+      return !before || Date.parse(event.occurred_at) < before;
+    });
+    const events = matching.slice(0, limit);
+    return {
+      events,
+      summary,
+      next_cursor: matching.length > limit ? events[events.length - 1].id : 0,
+    };
+  }
   if (path === "/admin/audit" && m === "GET") {
     const action = (q.get("action") ?? "").trim().toLowerCase();
     const actor = (q.get("actor") ?? "").trim().toLowerCase();

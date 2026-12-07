@@ -32,6 +32,7 @@ import type {
   AssetSourceRun,
   AssetSourceRunItem,
   Audit,
+  AuthAuditSummary,
   AuthMe,
   BatchCategoryItem,
   BatchControlItem,
@@ -399,6 +400,30 @@ export const api = {
     }
     const suffix = p.toString() ? `?${p.toString()}` : "";
     return get<{ events: UserAuditEvent[] }>(`/admin/audit${suffix}`).then((r) => arr(r.events));
+  },
+  adminAuthAudit: (
+    filter: {
+      query?: string;
+      ip?: string;
+      result?: string;
+      since?: string;
+      before?: string;
+      cursor?: number;
+      limit?: number;
+    } = {},
+  ) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(filter)) {
+      if (v !== undefined && v !== "" && v !== 0) p.set(k, String(v));
+    }
+    const suffix = p.toString() ? `?${p.toString()}` : "";
+    return get<{ events: UserAuditEvent[]; summary: AuthAuditSummary; next_cursor: number }>(
+      `/admin/auth-audit${suffix}`,
+    ).then((r) => ({
+      events: arr(r.events),
+      summary: r.summary ?? { sign_ins: 0, failures: 0, unique_ips: 0 },
+      nextCursor: r.next_cursor ?? 0,
+    }));
   },
 
   // ---- tasks ----
