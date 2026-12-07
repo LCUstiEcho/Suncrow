@@ -3567,6 +3567,8 @@
   "FOFA connection OK (account {user}, points {points})": "FOFA 连接成功（账号 {user}，额度 {points}）",
   "FOFA connection failed: {error}": "FOFA 连接失败：{error}",
   "FOFA connection OK (account {user}, FOFA points {points})": "FOFA 连接成功（账号 {user}，FOFA 积分 {points}）",
+  "Account info": "账号信息",
+  "Test the connection to load account quota and expiry.": "测试连接后显示账号额度与到期时间。",
   "VIP level": "VIP 等级",
   "Free": "免费",
   "FOFA points": "FOFA 积分",

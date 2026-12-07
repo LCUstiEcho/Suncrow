@@ -20,6 +20,7 @@ import {
   SearchIcon,
   ShieldAlertIcon,
   Trash2Icon,
+  UserRoundIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -502,11 +503,11 @@ export function FofaPanel() {
     <div className="space-y-4">
       <Card className="border-primary/20 bg-primary/[0.03]">
         <CardContent className="flex flex-col gap-4 py-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-start gap-3">
             <div className="rounded-lg bg-primary/10 p-2 text-primary">
               <Building2Icon className="size-5" />
             </div>
-            <div className="space-y-1">
+            <div className="min-w-0 space-y-1.5">
               <p className="font-medium text-sm">{t("Target company")}</p>
               <Select
                 value={companyId}
@@ -515,7 +516,7 @@ export function FofaPanel() {
                   resetPreview();
                 }}
               >
-                <SelectTrigger className="h-8 w-64">
+                <SelectTrigger className="h-8 w-64 max-w-full">
                   <SelectValue placeholder={t("Select a company")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -526,21 +527,13 @@ export function FofaPanel() {
                   ))}
                 </SelectContent>
               </Select>
+              {!companyId && (
+                <p className="text-amber-600 text-xs">{t("Select a company to search, import and scan.")}</p>
+              )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:self-auto">
             <Badge variant={fofaBadgeVariant(status, configured)}>{fofaStatusText(status, configured)}</Badge>
-            {accountInfo && (
-              <>
-                <Badge variant="outline">{accountInfo.isvip ? `VIP ${accountInfo.vip_level ?? "-"}` : t("Free")}</Badge>
-                <Badge variant="outline">
-                  {t("Points {points}", { points: formatNumber(accountInfo.fofa_point) })}
-                </Badge>
-              </>
-            )}
-            {!companyId && (
-              <span className="text-amber-600 text-xs">{t("Select a company to search, import and scan.")}</span>
-            )}
             <Button variant="ghost" size="sm" onClick={() => void refresh()}>
               <RefreshCwIcon className="size-4" /> {t("Refresh")}
             </Button>
@@ -548,8 +541,8 @@ export function FofaPanel() {
         </CardContent>
       </Card>
 
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        <Card>
+      <div className="grid items-stretch gap-4 xl:grid-cols-2">
+        <Card className="flex h-full flex-col">
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle className="flex items-center gap-2 text-base">
               <PlugZapIcon className="size-4" /> {t("FOFA connection")}
@@ -558,7 +551,7 @@ export function FofaPanel() {
               {configured ? t("API key stored") : t("Not configured yet")}
             </span>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="flex flex-1 flex-col gap-3">
             <p className="text-muted-foreground text-xs">
               {t(
                 "FOFA is an external asset index. Queries run on the control plane; the API key never reaches the browser or scan containers.",
@@ -616,19 +609,29 @@ export function FofaPanel() {
                 <CheckCircle2Icon className="size-4" /> {t("Test connection")}
               </Button>
             </div>
-            {accountInfo && (
-              <div className="grid gap-2 rounded-md border bg-muted/30 p-3 sm:grid-cols-2">
-                <InfoStat label={t("Account")} value={accountInfo.username || accountInfo.email || "-"} />
-                <InfoStat
-                  label={t("VIP level")}
-                  value={accountInfo.isvip ? `VIP ${accountInfo.vip_level ?? "-"}` : t("Free")}
-                />
-                <InfoStat label={t("FOFA points")} value={formatNumber(accountInfo.fofa_point)} />
-                <InfoStat label={t("Expires")} value={accountInfo.expiration || "-"} />
-                <InfoStat label={t("Remaining API queries")} value={formatNumber(accountInfo.remain_api_query)} />
-                <InfoStat label={t("Remaining API data rows")} value={formatNumber(accountInfo.remain_api_data)} />
-                <InfoStat label={t("Remaining free points")} value={formatNumber(accountInfo.remain_free_point)} />
-                <InfoStat label={t("Last verified")} value={formatTime(status?.last_test_at)} />
+            {accountInfo ? (
+              <div className="mt-auto rounded-lg border bg-muted/25 p-3">
+                <div className="mb-2 flex items-center gap-1.5 font-medium text-xs">
+                  <UserRoundIcon className="size-3.5 text-muted-foreground" />
+                  {t("Account info")}
+                </div>
+                <div className="grid gap-x-3 gap-y-2 sm:grid-cols-2">
+                  <InfoStat label={t("Account")} value={accountInfo.username || accountInfo.email || "-"} />
+                  <InfoStat
+                    label={t("VIP level")}
+                    value={accountInfo.isvip ? `VIP ${accountInfo.vip_level ?? "-"}` : t("Free")}
+                  />
+                  <InfoStat label={t("FOFA points")} value={formatNumber(accountInfo.fofa_point)} />
+                  <InfoStat label={t("Expires")} value={accountInfo.expiration || "-"} />
+                  <InfoStat label={t("Remaining API queries")} value={formatNumber(accountInfo.remain_api_query)} />
+                  <InfoStat label={t("Remaining API data rows")} value={formatNumber(accountInfo.remain_api_data)} />
+                  <InfoStat label={t("Remaining free points")} value={formatNumber(accountInfo.remain_free_point)} />
+                  <InfoStat label={t("Last verified")} value={formatTime(status?.last_test_at)} />
+                </div>
+              </div>
+            ) : (
+              <div className="mt-auto rounded-lg border border-dashed bg-muted/20 p-3 text-muted-foreground text-xs">
+                {t("Test the connection to load account quota and expiry.")}
               </div>
             )}
           </CardContent>
