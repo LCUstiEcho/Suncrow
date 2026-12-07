@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowUpRightIcon,
   BuildingIcon,
+  CameraIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
@@ -1394,6 +1395,7 @@ function AssetDetailSheet({
   companyName: (id?: number) => string;
   onClose: () => void;
 }) {
+  const router = useRouter();
   const assetID = asset?.id ?? 0;
   const [provenance, setProvenance] = React.useState<AssetProvenance[]>([]);
   const [provenanceLoading, setProvenanceLoading] = React.useState(false);
@@ -1403,6 +1405,7 @@ function AssetDetailSheet({
   const [tagDraft, setTagDraft] = React.useState("");
   const [savedTags, setSavedTags] = React.useState<string[] | null>(null);
   const [detailTab, setDetailTab] = React.useState<"overview" | "details" | "history">("overview");
+  const [screenshotBusy, setScreenshotBusy] = React.useState(false);
   React.useEffect(() => {
     if (!assetID) {
       setProvenance([]);
@@ -1456,6 +1459,40 @@ function AssetDetailSheet({
       cancelled = true;
     };
   }, [assetID]);
+  const captureScreenshot = async () => {
+    if (!asset?.url || screenshotBusy) return;
+    const target = httpHref(asset.url);
+    if (!target) {
+      toast.error(t("Asset URL must be http or https"));
+      return;
+    }
+    setScreenshotBusy(true);
+    try {
+      const { templates } = await api.scanTemplates();
+      const profile = templates.find((item) => item.name === "http-screenshot" && item.enabled);
+      if (!profile) {
+        toast.error(t("Screenshot workflow is unavailable. Restart the server to seed it."));
+        return;
+      }
+      const host = new URL(target).host;
+      const { job } = await api.scanCreateJob({
+        name: t("Screenshot: {target}", { target: host }),
+        profile_id: profile.id,
+        company_id: asset.company_id || undefined,
+        target_source: "asset",
+        target_source_ref: { asset_id: asset.id },
+        scope: { urls: [target] },
+        start: true,
+      });
+      toast.success(t("Screenshot job started"));
+      onClose();
+      router.push(`/scan/jobs/detail?id=${job.id}`);
+    } catch (err) {
+      toast.error(t("Failed to start screenshot job: {error}", { error: (err as Error).message }));
+    } finally {
+      setScreenshotBusy(false);
+    }
+  };
   if (!asset) {
     return <Sheet open={false} onOpenChange={(open) => !open && onClose()} />;
   }
@@ -1504,6 +1541,16 @@ function AssetDetailSheet({
                 >
                   <CopyIcon className="size-3.5" />
                   {t("Copy")}
+                </Button>
+              )}
+              {href && (
+                <Button variant="outline" size="sm" disabled={screenshotBusy} onClick={() => void captureScreenshot()}>
+                  {screenshotBusy ? (
+                    <RefreshCwIcon className="size-3.5 animate-spin" />
+                  ) : (
+                    <CameraIcon className="size-3.5" />
+                  )}
+                  {screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}
                 </Button>
               )}
             </div>
@@ -1623,9 +1670,9 @@ function AssetDetailSheet({
           )}
           {detailTab === "details" && (
           <div className="space-y-6">
-          {asset.screenshot_artifact_id ? (
-            <section>
-              <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Screenshot")}</h3>
+          <section>
+            <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Screenshot")}</h3>
+            {asset.screenshot_artifact_id ? (
               <div className="overflow-hidden rounded-lg border bg-muted/20">
                 <ArtifactImage
                   artifactId={asset.screenshot_artifact_id}
@@ -1634,8 +1681,33 @@ function AssetDetailSheet({
                   className="max-h-80 w-full object-contain"
                 />
               </div>
-            </section>
-          ) : null}
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/15 px-4 py-8 text-center">
+                <ImageOffIcon className="size-6 text-muted-foreground/60" />
+                <p className="text-muted-foreground text-xs">
+                  {href
+                    ? t("No screenshot yet. Capture one from the asset URL.")
+                    : t("This asset has no HTTP URL to capture.")}
+                </p>
+                {href && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={screenshotBusy}
+                    onClick={() => void captureScreenshot()}
+                  >
+                    {screenshotBusy ? (
+                      <RefreshCwIcon className="size-3 animate-spin" />
+                    ) : (
+                      <CameraIcon className="size-3" />
+                    )}
+                    {screenshotBusy ? t("Capturing…") : t("Capture now")}
+                  </Button>
+                )}
+              </div>
+            )}
+          </section>
           {asset.tls && Object.keys(asset.tls).length > 0 && (
             <section>
               <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>

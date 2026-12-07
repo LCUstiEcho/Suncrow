@@ -158,6 +158,30 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "http-screenshot",
+			description: "Capture a browser screenshot for one or more HTTP URLs",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{
+						ID:        "screenshot",
+						Stage:     "websites",
+						Engine:    "httpx",
+						Input:     "http_url",
+						BatchSize: 50,
+						Params: map[string]any{
+							"web_server": false,
+							"cdn":        false,
+							"jarm":       false,
+							"tls":        false,
+							"favicon":    false,
+							"screenshot": true,
+						},
+					},
+				},
+			},
+		},
+		{
 			name:        "full-surface",
 			description: "Discovery, HTTP probe, port scan, service detection and vulnerability candidates",
 			definition: scan.ProfileDefinition{
