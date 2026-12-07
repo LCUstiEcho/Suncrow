@@ -34,6 +34,13 @@ for an `ask` rule it is the best available false-positive proxy. A high rate
 means the rule is noisy and should be reviewed; a rule with zero hits over a
 long window may be redundant or not reachable by the current tools.
 
+The prompt-source section separates standalone rule asks, target-gate asks and
+merged asks. A merged ask is one row that answers both a rule and a target, so
+it is one click, not two. The target-gate section groups outcomes by reason:
+`approval: no_pin` means the task scope did not cover that host/port, and
+`approval: new_ip` means an approved pin no longer covered the resolved
+addresses. A large target-only count points to task scope, not rule noise.
+
 ## What this is and is not
 
 - **Priority.** The rules are priority 70-72, **below** the built-in destructive
