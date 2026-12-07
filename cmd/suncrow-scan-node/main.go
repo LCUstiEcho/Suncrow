@@ -52,6 +52,7 @@ type config struct {
 	egressProxy       string
 	requireEgress     bool
 	workRoot          string
+	workTimeout       time.Duration
 }
 
 func main() {
@@ -73,6 +74,7 @@ func main() {
 	flag.StringVar(&cfg.egressProxy, "egress-proxy", os.Getenv("SUNCROW_SCAN_EGRESS_PROXY"), "per-work-item egress proxy URL")
 	flag.BoolVar(&cfg.requireEgress, "require-egress", os.Getenv("SUNCROW_SCAN_REQUIRE_EGRESS") == "1", "refuse work that would run with direct egress")
 	flag.StringVar(&cfg.workRoot, "work-root", envOr("SUNCROW_SCAN_WORK_ROOT", os.TempDir()), "parent directory for engine work dirs")
+	flag.DurationVar(&cfg.workTimeout, "work-timeout", envDuration("SUNCROW_SCAN_WORK_TIMEOUT", 2*time.Hour), "maximum runtime for one work item; screenshot jobs are capped lower")
 	flag.Parse()
 
 	if err := validateControlPlane(cfg.controlPlane); err != nil {
@@ -111,6 +113,18 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
 }
 
 func validateControlPlane(raw string) error {
@@ -367,6 +381,15 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	if len(targets) == 0 {
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, "work item has no targets", nil)
 	}
+	runTimeout := c.cfg.workTimeout
+	if item.Engine == "httpx" && screenshotRequested(item.Params) && (runTimeout <= 0 || runTimeout > 15*time.Minute) {
+		runTimeout = 15 * time.Minute
+	}
+	if runTimeout > 0 {
+		var timeoutCancel context.CancelFunc
+		ctx, timeoutCancel = context.WithTimeout(ctx, runTimeout)
+		defer timeoutCancel()
+	}
 	workDir, err := os.MkdirTemp(c.cfg.workRoot, "suncrow-scan-")
 	if err != nil {
 		return err
@@ -395,6 +418,10 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
 		_ = exec.Command(c.cfg.docker, "rm", "-f", containerName).Run()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return c.finish(parent, claim, scan.RunStatusFailed, -1,
+				fmt.Sprintf("engine exceeded the %s work-item timeout", runTimeout), nil)
+		}
 		return ctx.Err()
 	}
 	exitCode := 0
@@ -539,8 +566,15 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 	case "subfinder":
 		return []string{"-dL", "/work/input.txt", "-silent", "-o", "/work/output.txt"}, "output.txt", nil
 	case "httpx":
+		threads := paramInt(p, "threads", 50)
 		args := []string{"-l", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl",
-			"-threads", "50"}
+			"-threads", strconv.Itoa(threads)}
+		if v := paramInt(p, "timeout", 0); v > 0 {
+			args = append(args, "-timeout", strconv.Itoa(v))
+		}
+		if hasParam(p, "retries") {
+			args = append(args, "-retries", strconv.Itoa(paramInt(p, "retries", 0)))
+		}
 		for _, flag := range []struct {
 			key  string
 			args []string
@@ -554,6 +588,14 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		} {
 			if paramBool(p, flag.key, true) {
 				args = append(args, flag.args...)
+				if flag.key == "screenshot" {
+					if v := paramInt(p, "screenshot_timeout", 0); v > 0 {
+						args = append(args, "-st", strconv.Itoa(v))
+					}
+					if v := paramInt(p, "screenshot_idle", 0); v > 0 {
+						args = append(args, "-sid", strconv.Itoa(v))
+					}
+				}
 			}
 		}
 		return args, "output.jsonl", nil
@@ -635,6 +677,44 @@ func paramString(params map[string]any, key string) string {
 		return strconv.Itoa(v)
 	}
 	return ""
+}
+
+func paramInt(params map[string]any, key string, fallback int) int {
+	value, ok := params[key]
+	if !ok {
+		return fallback
+	}
+	switch v := value.(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return int(n)
+		}
+	case string:
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			return n
+		}
+	}
+	return fallback
+}
+
+func hasParam(params map[string]any, key string) bool {
+	_, ok := params[key]
+	return ok
+}
+
+func screenshotRequested(params json.RawMessage) bool {
+	var p map[string]any
+	if json.Unmarshal(params, &p) != nil {
+		return false
+	}
+	if _, ok := p["screenshot"]; !ok {
+		return false
+	}
+	return paramBool(p, "screenshot", false)
 }
 
 // unionPortList merges per-target port lists into one nmap -p argument. The
