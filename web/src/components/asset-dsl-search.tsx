@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { SearchIcon } from "lucide-react";
+import { Loader2Icon, SearchIcon, XIcon } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
@@ -347,28 +347,68 @@ export function AssetDslSearch({
   const cursorPos = () => inputRef.current?.selectionStart ?? query.length;
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className="relative max-w-lg">
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          ref={inputRef}
-          placeholder={t("DSL search: {example}", { example: "domain=example AND status_code>=400" })}
-          value={query}
-          onChange={handleChange}
-          onKeyDown={handleKeyDown}
-          onFocus={() => refresh(query, cursorPos())}
-          onClick={() => refresh(query, cursorPos())}
-          onBlur={() => setTimeout(() => setOpen(false), 120)}
-          className="h-8 pl-8 font-mono text-xs"
-        />
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="relative w-full max-w-2xl">
+        <div
+          className={cn(
+            "group flex items-center gap-2 rounded-xl border bg-background/80 px-2 py-1 shadow-sm backdrop-blur-sm transition-all",
+            error
+              ? "border-destructive/50 focus-within:ring-2 focus-within:ring-destructive/15"
+              : "border-border/80 hover:border-border focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/15",
+          )}
+        >
+          <span
+            className={cn(
+              "flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted/70 text-muted-foreground transition-colors",
+              "group-focus-within:bg-primary/10 group-focus-within:text-primary",
+              error &&
+                "bg-destructive/10 text-destructive group-focus-within:bg-destructive/10 group-focus-within:text-destructive",
+            )}
+          >
+            <SearchIcon className="size-3.5" />
+          </span>
+          <Input
+            ref={inputRef}
+            placeholder={t("Search domain, IP, URL or a DSL query")}
+            value={query}
+            onChange={handleChange}
+            onKeyDown={handleKeyDown}
+            onFocus={() => refresh(query, cursorPos())}
+            onClick={() => refresh(query, cursorPos())}
+            onBlur={() => setTimeout(() => setOpen(false), 120)}
+            spellCheck={false}
+            autoComplete="off"
+            autoCapitalize="off"
+            className="h-7 flex-1 border-0 bg-transparent px-0 font-mono text-xs shadow-none outline-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
+          />
+          {query ? (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onChange("");
+                setOpen(false);
+                inputRef.current?.focus();
+              }}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              aria-label={t("Clear search")}
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          ) : (
+            <span className="hidden shrink-0 rounded-md border border-border/70 bg-muted/50 px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wide text-muted-foreground sm:inline-flex">
+              DSL
+            </span>
+          )}
+        </div>
         {open && suggestions.length > 0 && (
-          <div className="absolute top-full left-0 z-50 mt-1 w-max min-w-full max-w-sm rounded-md border bg-popover py-1 shadow-md">
+          <div className="scrollbar-thin absolute top-[calc(100%+0.5rem)] left-0 z-50 max-h-72 w-full overflow-y-auto rounded-xl border border-border/80 bg-popover/95 p-1 shadow-xl backdrop-blur">
             {suggestions.map((s, i) => (
               <button
                 type="button"
                 key={i}
                 className={cn(
-                  "flex w-full cursor-pointer items-center gap-3 px-3 py-1.5 text-left",
+                  "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors",
                   i === selIdx ? "bg-accent" : "hover:bg-accent/50",
                 )}
                 onMouseEnter={() => setSelIdx(i)}
@@ -378,23 +418,34 @@ export function AssetDslSearch({
                 }}
               >
                 <span className={cn("shrink-0 font-mono text-xs font-semibold", KIND_STYLE[s.kind])}>{s.label}</span>
-                <span className="text-xs text-muted-foreground">{s.desc}</span>
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{s.desc}</span>
               </button>
             ))}
+            <div className="mt-1 border-t px-2 py-1.5 text-[10px] text-muted-foreground">
+              {t("↑↓ select · Enter insert · Esc close")}
+            </div>
           </div>
         )}
       </div>
-      {query.trim() && !open && (
-        <p className="pl-1 text-[11px] text-muted-foreground">
-          {loading ? (
-            t("Searching…")
-          ) : error ? (
-            <span className="text-destructive">{error}</span>
-          ) : (
-            t("Found {count}", { count: count ?? 0 })
-          )}
-        </p>
-      )}
+      <div className="min-h-4">
+        {query.trim() && !open && (
+          <p className="flex items-center gap-1.5 pl-1 text-[11px] text-muted-foreground">
+            {loading ? (
+              <>
+                <Loader2Icon className="size-3 animate-spin" />
+                {t("Searching…")}
+              </>
+            ) : error ? (
+              <span className="text-destructive">{error}</span>
+            ) : (
+              <>
+                <span className="size-1.5 rounded-full bg-emerald-500" />
+                {t("Found {count}", { count: count ?? 0 })}
+              </>
+            )}
+          </p>
+        )}
+      </div>
     </div>
   );
 }
