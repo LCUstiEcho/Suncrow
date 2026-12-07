@@ -81,7 +81,6 @@ export function FofaPanel() {
   const [runs, setRuns] = React.useState<AssetSourceRun[]>([]);
   const [companyId, setCompanyId] = React.useState("");
   const [baseURL, setBaseURL] = React.useState("https://fofa.info");
-  const [email, setEmail] = React.useState("");
   const [apiKey, setApiKey] = React.useState("");
   const [showKey, setShowKey] = React.useState(false);
   const [enabled, setEnabled] = React.useState(false);
@@ -123,7 +122,6 @@ export function FofaPanel() {
       ]);
       setStatus(s);
       setBaseURL(s.base_url || "https://fofa.info");
-      setEmail(s.email ?? "");
       setAccountInfo(s.last_info ?? null);
       setEnabled(s.enabled);
       setCompanies(c);
@@ -204,7 +202,6 @@ export function FofaPanel() {
       const cfg = await api.fofaConfig({
         enabled,
         base_url: baseURL.trim(),
-        email: email.trim(),
         api_key: apiKey.trim() || undefined,
       });
       setStatus(cfg);
@@ -224,7 +221,6 @@ export function FofaPanel() {
       const cfg = await api.fofaConfig({
         enabled,
         base_url: baseURL.trim(),
-        email: email.trim(),
         api_key: apiKey.trim() || undefined,
       });
       setStatus(cfg);
@@ -579,14 +575,6 @@ export function FofaPanel() {
                 <Input value={baseURL} onChange={(e) => setBaseURL(e.target.value)} placeholder="https://fofa.info" />
               </div>
               <div className="space-y-1.5">
-                <Label>{t("FOFA account email (optional; legacy accounts)")}</Label>
-                <Input
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={t("Leave empty to authenticate with the API key only")}
-                />
-              </div>
-              <div className="space-y-1.5">
                 <Label>{t("API key (leave empty to keep the current value)")}</Label>
                 <div className="relative">
                   <Input
@@ -606,6 +594,9 @@ export function FofaPanel() {
                     {showKey ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
                   </button>
                 </div>
+                <p className="text-muted-foreground text-[11px]">
+                  {t("API Key authentication only; no email is required.")}
+                </p>
               </div>
               <label htmlFor="fofa-enabled" className="flex items-center gap-2 self-end pb-2 text-sm">
                 <Checkbox id="fofa-enabled" checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
