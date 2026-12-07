@@ -258,7 +258,7 @@ func TestAuthInitRequiresSetupToken(t *testing.T) {
 	clearPassword()
 	defer clearPassword()
 
-	s := &Server{m: m, jwtKey: []byte("0123456789abcdef0123456789abcdef")}
+	s := &Server{m: m, jwtKey: []byte("0123456789abcdef0123456789abcdef"), authHashKey: authPassKey}
 	s.initSetupToken()
 	setupToken := s.setupToken
 	if setupToken == "" {

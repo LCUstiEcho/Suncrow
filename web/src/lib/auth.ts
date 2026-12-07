@@ -1,5 +1,5 @@
 const TOKEN_KEY = "suncrow_token";
-const COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 days (seconds)
+const COOKIE_MAX_AGE = 24 * 60 * 60; // matches the default server-side session TTL
 
 export interface CurrentUser {
   id: string;
@@ -57,7 +57,10 @@ export const auth = {
       if (parts.length !== 3) return null;
       // base64url → base64
       const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
-      const username: string = payload.sub ?? "Suncrow";
+      // New tokens carry the numeric user id in sub. Until the profile endpoint
+      // supplies the display identity, the single-account UI still shows Suncrow.
+      const subject = String(payload.sub ?? "");
+      const username = /^\d+$/.test(subject) ? "Suncrow" : subject || "Suncrow";
       const name = username === "Suncrow" ? "Suncrow" : username;
       return { id: "1", name, username, email: "", avatar: "", role: "operator" };
     } catch {

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Suncrow admin password reset script
+# Suncrow local-account password reset script
 #
-# The login username is fixed as Suncrow; the password is stored as a bcrypt hash in
-# the auth.password_hash key of the settings table. The same transaction increments
-# auth.password_version. This script uses pgcrypto to generate the bcrypt hash
-# in-database, compatible with the backend (x/crypto/bcrypt). The running process
-# reads that version only at startup, so Suncrow must be restarted after a reset.
+# The password is stored as a bcrypt hash in users.password_hash. The same
+# transaction revokes every session for that account, so a reset takes effect
+# immediately without restarting Suncrow. The default account is Suncrow;
+# use --account to reset another local account.
 #
 # Two deployments:
 #   local (default) — host connects to the database directly with psql. Connection
@@ -19,6 +18,7 @@
 #   ./reset-password.sh -p 'New-Passphrase!'     # local, new password given directly (at least 12 characters)
 #   ./reset-password.sh --dsn postgres://u:p@h:5432/suncrow
 #   ./reset-password.sh -H 127.0.0.1 -P 5433 -U autopentest -W pass -d suncrow
+#   ./reset-password.sh --account alice --force-change
 #   ./reset-password.sh -m docker                # docker deployment (reads POSTGRES_* from .env)
 #   ./reset-password.sh -m docker -c pg-container-name --exec docker
 #
@@ -27,8 +27,6 @@
 # =============================================================================
 set -euo pipefail
 
-PASS_KEY="auth.password_hash"
-VERSION_KEY="auth.password_version"
 BCRYPT_COST=10
 
 MODE=""            # local | docker (empty = auto-detect)
@@ -38,6 +36,8 @@ CONFIG=""
 CONTAINER=""       # postgres service/container name in docker mode (default postgres)
 EXEC_KIND=""       # compose | docker (which exec to use in docker mode; empty = auto)
 NEWPASS=""
+ACCOUNT="Suncrow"
+FORCE_CHANGE=0
 ASSUME_YES=0
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -60,6 +60,8 @@ while [[ $# -gt 0 ]]; do
     -c|--container)   CONTAINER="${2:-}"; shift 2 ;;
     --exec)           EXEC_KIND="${2:-}"; shift 2 ;;
     -p|--new-password) NEWPASS="${2:-}"; shift 2 ;;
+    --account)        ACCOUNT="${2:-}"; shift 2 ;;
+    --force-change)   FORCE_CHANGE=1; shift ;;
     -y|--yes)         ASSUME_YES=1; shift ;;
     -h|--help)        usage ;;
     *) die "unknown argument: $1 (see -h for usage)" ;;
@@ -127,7 +129,7 @@ info "deployment mode: $MODE"
 
 # ---- Collect the new password -------------------------------------------------
 if [[ -z "$NEWPASS" ]]; then
-  read -r -s -p "Enter new password (username is fixed as Suncrow): " NEWPASS; echo >&2
+  read -r -s -p "Enter new password for $ACCOUNT: " NEWPASS; echo >&2
   [[ -n "$NEWPASS" ]] || die "password cannot be empty"
   read -r -s -p "Enter again to confirm: " NEWPASS2; echo >&2
   [[ "$NEWPASS" == "$NEWPASS2" ]] || die "the two entries do not match"
@@ -140,23 +142,34 @@ NEWPASS_CHARS=$(printf '%s' "$NEWPASS" | LC_ALL=C tr -d '\200-\277' | wc -c)
 
 # Hand the password to psql via environment variable (read with \getenv, never in argv/ps)
 export SUNCROW_RESET_NEWPASS="$NEWPASS"
+export SUNCROW_RESET_ACCOUNT="$ACCOUNT"
+export SUNCROW_RESET_FORCE_CHANGE="$FORCE_CHANGE"
 
-# Generate bcrypt in-database and upsert the hash and the password version in one
-# transaction. The password is auto-escaped with :'newpw'. CREATE EXTENSION is
-# idempotent; if the database role lacks permission to create extensions it errors
-# here (see the hint in the run failure branch below).
+# Generate bcrypt in-database and update the account plus revoke its sessions in
+# one transaction. psql substitutes the password as a quoted literal, so it is
+# never placed in argv. CREATE EXTENSION is idempotent; if the database role
+# lacks permission it errors here (see the hint in the run failure branch below).
 SQL=$(cat <<SQL
 \\set ON_ERROR_STOP on
 \\getenv newpw SUNCROW_RESET_NEWPASS
+\\getenv account SUNCROW_RESET_ACCOUNT
+\\getenv force_change SUNCROW_RESET_FORCE_CHANGE
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+SELECT id AS target_id FROM users WHERE lower(username)=lower(:'account') \\gset
+\\if :{?target_id}
+\\else
+\\echo 'error: account not found'
+DO \$\$ BEGIN RAISE EXCEPTION 'account not found'; END \$\$;
+\\endif
 BEGIN;
-INSERT INTO settings(key, value)
-VALUES ('$PASS_KEY', crypt(:'newpw', gen_salt('bf', $BCRYPT_COST)))
-ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
-INSERT INTO settings(key, value)
-VALUES ('$VERSION_KEY', '1')
-ON CONFLICT (key) DO UPDATE
-SET value = (settings.value::bigint + 1)::text, updated_at = now();
+UPDATE users
+SET password_hash = crypt(:'newpw', gen_salt('bf', $BCRYPT_COST)),
+    password_changed_at = now(),
+    must_change_password = (:'force_change' = '1'),
+    updated_at = now()
+WHERE id = :target_id;
+UPDATE user_sessions SET revoked_at = now()
+WHERE user_id = :target_id AND revoked_at IS NULL;
 COMMIT;
 SQL
 )
@@ -191,9 +204,9 @@ if [[ "$MODE" == "local" ]]; then
     target="$USER@$HOST:$PORT/$DBNAME"
   fi
 
-  info "target database: $target"
+  info "target database: $(printf '%s' "$target" | sed -E 's#://[^/@]*@#://***@#')"
   if [[ "$ASSUME_YES" -ne 1 ]]; then
-    read -r -p "Reset the Suncrow password in this database? [y/N] " ans
+    read -r -p "Reset the password for $ACCOUNT in this database? [y/N] " ans
     [[ "$ans" == "y" || "$ans" == "Y" ]] || die "cancelled"
   fi
 
@@ -246,17 +259,17 @@ else
 
   info "target: psql -U $DUSER -d $DNAME inside container $CONTAINER (exec=$EXEC_KIND)"
   if [[ "$ASSUME_YES" -ne 1 ]]; then
-    read -r -p "Reset the Suncrow password in this container database? [y/N] " ans
+    read -r -p "Reset the password for $ACCOUNT in this container database? [y/N] " ans
     [[ "$ans" == "y" || "$ans" == "Y" ]] || die "cancelled"
   fi
 
   # -e with a name only (no value) → inherited from the current environment, so the password never appears in the docker command argv.
   declare -a EXEC_CMD
   if [[ "$EXEC_KIND" == "compose" ]]; then
-    EXEC_CMD=("${COMPOSE_CMD[@]}" exec -T -e SUNCROW_RESET_NEWPASS -e PGPASSWORD "$CONTAINER"
+    EXEC_CMD=("${COMPOSE_CMD[@]}" exec -T -e SUNCROW_RESET_NEWPASS -e SUNCROW_RESET_ACCOUNT -e SUNCROW_RESET_FORCE_CHANGE -e PGPASSWORD "$CONTAINER"
               psql -U "$DUSER" -d "$DNAME" -v ON_ERROR_STOP=1 -q)
   else
-    EXEC_CMD=(docker exec -i -e SUNCROW_RESET_NEWPASS -e PGPASSWORD "$CONTAINER"
+    EXEC_CMD=(docker exec -i -e SUNCROW_RESET_NEWPASS -e SUNCROW_RESET_ACCOUNT -e SUNCROW_RESET_FORCE_CHANGE -e PGPASSWORD "$CONTAINER"
               psql -U "$DUSER" -d "$DNAME" -v ON_ERROR_STOP=1 -q)
   fi
 
@@ -265,5 +278,5 @@ else
   fi
 fi
 
-unset SUNCROW_RESET_NEWPASS
-echo "✓ Suncrow admin password has been reset. Restart Suncrow, then log in with username Suncrow and the new password. Sessions from before the restart stop working."
+unset SUNCROW_RESET_NEWPASS SUNCROW_RESET_ACCOUNT SUNCROW_RESET_FORCE_CHANGE
+echo "✓ Password for $ACCOUNT has been reset and its sessions were revoked. Log in with the new password."

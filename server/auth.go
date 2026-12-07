@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -23,6 +24,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/LCUstiEcho/suncrow/config"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 const (
@@ -30,6 +32,8 @@ const (
 	authPassKey       = "auth.password_hash"
 	authPwdVersionKey = "auth.password_version"
 	jwtTTL            = 7 * 24 * time.Hour
+	sessionTTL        = 24 * time.Hour
+	rememberTTL       = 7 * 24 * time.Hour
 	keyChars          = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 	// The lower bound matches the setup page's frontend validation — validation that
@@ -42,6 +46,15 @@ const (
 
 	pwdLimitTokenPrefix = "tok:"
 )
+
+// allowLegacyTestJWTs is set only by server.TestMain. It keeps the many
+// handler tests that mint signature-only tokens with signJWT working while the
+// production path validates user_sessions on every request.
+var allowLegacyTestJWTs bool
+
+// dummyPasswordHash makes an unknown-user login cost one bcrypt comparison, so
+// response time does not reveal whether a username exists.
+const dummyPasswordHash = "$2a$10$7EqJtq98hPqEX7fNZaFWoO5c9Q0hY9P5mF8Vn9U4bW1kL2mN3oP4q"
 
 // errDataSourceUnavailable is the uniform reply when a password-related read fails.
 // These handlers must never mistake a failed read for "not set": authInit once let an
@@ -187,7 +200,8 @@ const (
 // Two changes in the same second get different versions, so a cutoff based on
 // the issued-at second cannot leave the older token valid.
 type sessionClaims struct {
-	Pwd int64 `json:"pwd"`
+	Pwd    int64 `json:"pwd,omitempty"`
+	Legacy bool  `json:"legacy,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -199,12 +213,27 @@ func signJWT(key []byte) (string, error) {
 // signJWTVersion issues a 7-day HS256 token bound to a password version.
 func signJWTVersion(key []byte, version int64) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
-		Pwd: version,
+		Pwd:    version,
+		Legacy: true,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    jwtIssuer,
 			Audience:  jwt.ClaimStrings{jwtAudience},
 			Subject:   "Suncrow",
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+		},
+	}).SignedString(key)
+}
+
+// signUserJWT issues a token for one server-side session.
+func signUserJWT(key []byte, userID int64, sessionID string, expiresAt time.Time) (string, error) {
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    jwtIssuer,
+			Audience:  jwt.ClaimStrings{jwtAudience},
+			Subject:   strconv.FormatInt(userID, 10),
+			ID:        sessionID,
+			ExpiresAt: jwt.NewNumericDate(expiresAt),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
 	}).SignedString(key)
@@ -249,10 +278,18 @@ func verifyJWT(tokenStr string, key []byte, version int64) bool {
 // this process has loaded. A failed version read rejects every token until
 // login reads the counter again.
 func (s *Server) sessionOK(token string) bool {
-	if s.pwdState.Load() == pwdUnreadable {
+	claims, ok := parseSessionJWT(token, s.jwtKey)
+	if !ok {
 		return false
 	}
-	return verifyJWT(token, s.jwtKey, s.pwdVersion.Load())
+	if claims.Legacy {
+		if s.pwdState.Load() == pwdUnreadable {
+			return false
+		}
+		return allowLegacyTestJWTs && verifyJWT(token, s.jwtKey, s.pwdVersion.Load())
+	}
+	_, err := s.principalFromClaims(claims)
+	return err == nil
 }
 
 func (s *Server) passwordHashKey() string {
@@ -292,7 +329,17 @@ func (s *Server) approver(r *http.Request) string {
 	if !s.sessionOK(tok) {
 		return ""
 	}
-	return jwtSubject(tok, s.jwtKey)
+	claims, ok := parseSessionJWT(tok, s.jwtKey)
+	if !ok {
+		return ""
+	}
+	if claims.Legacy {
+		return claims.Subject
+	}
+	if p, err := s.principalFromClaims(claims); err == nil {
+		return p.User.Username
+	}
+	return ""
 }
 
 // extractToken reads the JWT from Authorization: Bearer only. URLs must never
@@ -394,6 +441,23 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 // frontend ships the user to /setup to set a password (login/page.tsx); wrapping a
 // database outage in a 200 pushes the user toward overwriting the existing password.
 func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
+	if s.authHashKey != "" {
+		s.authStatusSettings(w, r)
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	initialized, err := pg.HasLocalPassword()
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"initialized": initialized})
+}
+
+func (s *Server) authStatusSettings(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
 		return
@@ -421,23 +485,44 @@ func (s *Server) initSetupToken() {
 	}
 	var hash string
 	var err error
-	for attempt := 1; attempt <= 3; attempt++ {
-		var ok bool
-		hash, ok, err = s.m.pg.GetSetting(s.passwordHashKey())
-		if err == nil {
-			if ok && hash != "" {
-				return
+	if s.authHashKey == "" {
+		for attempt := 1; attempt <= 3; attempt++ {
+			var initialized bool
+			initialized, err = s.m.pg.HasLocalPassword()
+			if err == nil {
+				if initialized {
+					return
+				}
+				break
 			}
-			break
+			log.Printf("[auth] password lookup attempt %d/3: %v", attempt, err)
+			if attempt < 3 {
+				time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+			}
 		}
-		log.Printf("[auth] password lookup attempt %d/3: %v", attempt, err)
-		if attempt < 3 {
-			time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+		if err != nil {
+			log.Printf("[auth] password lookup failed; not issuing a setup token: %v", err)
+			return
 		}
-	}
-	if err != nil {
-		log.Printf("[auth] password lookup failed; not issuing a setup token: %v", err)
-		return
+	} else {
+		for attempt := 1; attempt <= 3; attempt++ {
+			var ok bool
+			hash, ok, err = s.m.pg.GetSetting(s.passwordHashKey())
+			if err == nil {
+				if ok && hash != "" {
+					return
+				}
+				break
+			}
+			log.Printf("[auth] password lookup attempt %d/3: %v", attempt, err)
+			if attempt < 3 {
+				time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+			}
+		}
+		if err != nil {
+			log.Printf("[auth] password lookup failed; not issuing a setup token: %v", err)
+			return
+		}
 	}
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
@@ -502,6 +587,67 @@ func (s *Server) checkSetupToken(got string) bool {
 // POST /api/auth/init — sets the password for the first time; rejected if already set.
 // Requires the setup token from the server log.
 func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
+	if s.authHashKey != "" {
+		s.authInitSettings(w, r)
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	initialized, err := pg.HasLocalPassword()
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if initialized {
+		writeErr(w, 403, "Password is already set")
+		return
+	}
+	var req struct {
+		Password   string `json:"password"`
+		SetupToken string `json:"setup_token"`
+	}
+	if err := decode(w, r, &req); err != nil || req.Password == "" {
+		writeErr(w, 400, "Password cannot be empty")
+		return
+	}
+	if !s.checkSetupToken(req.SetupToken) {
+		writeErr(w, 403, "Invalid setup token. The server log prints it at startup while no password is set")
+		return
+	}
+	if msg := validatePassword(req.Password); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		writeErr(w, 500, "Password encryption failed")
+		return
+	}
+	user, err := pg.InitializeBreakGlassPassword(string(hash))
+	if err != nil {
+		writeErr(w, 500, "Save failed: "+err.Error())
+		return
+	}
+	if user == nil {
+		writeErr(w, 403, "Password is already set")
+		return
+	}
+	s.setupMu.Lock()
+	s.setupToken = ""
+	s.setupMu.Unlock()
+	token, session, err := s.newUserSession(r, user, sessionTTL)
+	if err != nil {
+		writeErr(w, 500, "session creation failed")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"token": token, "expires_at": session.ExpiresAt, "must_change_password": false,
+	})
+}
+
+func (s *Server) authInitSettings(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
 		return
@@ -565,6 +711,63 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 // token (this route is under /api/auth/* which requireAuth exempts, so the token
 // is validated here) AND the current password.
 func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
+	if s.authHashKey != "" {
+		s.authChangePasswordSettings(w, r)
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	p := s.principal(r)
+	if p == nil {
+		writeErr(w, 401, "Unauthorized")
+		return
+	}
+	if wait := s.passwordChangeWait(r); wait > 0 {
+		secs := int((wait + time.Second - 1) / time.Second)
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		writeErr(w, 429, fmt.Sprintf("Too many password change attempts, try again in %d seconds", secs))
+		return
+	}
+	var req struct {
+		OldPassword string `json:"old_password"`
+		NewPassword string `json:"new_password"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, "Invalid request format")
+		return
+	}
+	if req.NewPassword == "" {
+		writeErr(w, 400, "New password cannot be empty")
+		return
+	}
+	if msg := validatePassword(req.NewPassword); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	if p.User.PasswordHash == "" {
+		writeErr(w, 403, "Password not initialized; set a password first")
+		return
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(p.User.PasswordHash), []byte(req.OldPassword)); err != nil {
+		writeErr(w, 403, "Current password is wrong")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		writeErr(w, 500, "Password encryption failed")
+		return
+	}
+	if ok, err := pg.ChangeUserPassword(p.User.ID, string(hash), p.Session.ID); !ok || err != nil {
+		writeErr(w, 500, "Save failed")
+		return
+	}
+	s.passwordChangeReset(r)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) authChangePasswordSettings(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
 		return
@@ -654,7 +857,118 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	s.login(w, r, pg.GetSetting)
+	if s.authHashKey != "" {
+		s.login(w, r, pg.GetSetting)
+		return
+	}
+	s.loginUsers(w, r, pg)
+}
+
+// GET /api/auth/me returns the current identity and session. Roles are read
+// from users on every call, so a demotion is visible without issuing a new JWT.
+func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
+	p := s.principal(r)
+	if p == nil {
+		writeErr(w, 401, "Unauthorized")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"user": p.User, "session": p.Session, "must_change_password": p.User.MustChangePassword,
+	})
+}
+
+// POST /api/auth/logout revokes the caller's session. The response is the same
+// whether the session was already revoked, so logout is idempotent.
+func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
+	p := s.principal(r)
+	if p == nil {
+		writeErr(w, 401, "Unauthorized")
+		return
+	}
+	if _, err := s.m.pg.RevokeSession(p.Session.ID); err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// loginUsers authenticates against users and creates a server-side session.
+// Unknown users, passwordless users and wrong passwords share one response;
+// only a caller who proved the password learns that the account is disabled.
+func (s *Server) loginUsers(w http.ResponseWriter, r *http.Request, pg *db.DB) {
+	ip := clientIP(r, s.trustedProxies)
+	if wait := s.loginLimit.allow(ip); wait > 0 {
+		secs := int((wait + time.Second - 1) / time.Second)
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		writeErr(w, 429, fmt.Sprintf("Too many login attempts, try again in %d seconds", secs))
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Remember bool   `json:"remember"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, "Invalid request format")
+		return
+	}
+	user, err := pg.GetUserByUsername(req.Username)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	hash := dummyPasswordHash
+	if user != nil && user.PasswordHash != "" {
+		hash = user.PasswordHash
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil || user == nil || user.PasswordHash == "" {
+		writeErr(w, 401, "Incorrect username or password")
+		return
+	}
+	if user.DisabledAt != nil {
+		writeErr(w, 403, "Account disabled")
+		return
+	}
+	ttl := sessionTTL
+	if req.Remember {
+		ttl = rememberTTL
+	}
+	token, session, err := s.newUserSession(r, user, ttl)
+	if errors.Is(err, db.ErrUserDisabled) {
+		writeErr(w, 403, "Account disabled")
+		return
+	}
+	if err != nil {
+		writeErr(w, 500, "session creation failed")
+		return
+	}
+	_ = pg.MarkUserLogin(user.ID)
+	s.loginLimit.reset(ip)
+	writeJSON(w, 200, map[string]any{
+		"token":                token,
+		"expires_at":           session.ExpiresAt,
+		"user":                 user,
+		"must_change_password": user.MustChangePassword,
+	})
+}
+
+func (s *Server) newUserSession(r *http.Request, user *db.User, ttl time.Duration) (string, *db.UserSession, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", nil, err
+	}
+	sessionID := hex.EncodeToString(buf)
+	expiresAt := time.Now().Add(ttl)
+	session, err := s.m.pg.CreateSession(sessionID, user.ID, expiresAt, r.UserAgent(), clientIP(r, s.trustedProxies))
+	if err != nil {
+		return "", nil, err
+	}
+	token, err := signUserJWT(s.jwtKey, user.ID, sessionID, expiresAt)
+	if err != nil {
+		_, _ = s.m.pg.RevokeSession(sessionID)
+		return "", nil, err
+	}
+	return token, session, nil
 }
 
 // login is authLogin past the data-source check; getSetting is pg.GetSetting,

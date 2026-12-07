@@ -217,6 +217,42 @@ func (d *DB) GetUserByUsername(username string) (*User, error) {
 	return d.getUser(`SELECT `+userCols+` FROM users WHERE lower(username)=lower($1)`, normalizeUsername(username))
 }
 
+// HasLocalPassword reports whether any local account can sign in. It is the
+// initialized check for GET /api/auth/status.
+func (d *DB) HasLocalPassword() (bool, error) {
+	var ok bool
+	err := d.QueryRow(`SELECT EXISTS (
+SELECT 1 FROM users WHERE source='local' AND password_hash IS NOT NULL
+)`).Scan(&ok)
+	return ok, err
+}
+
+// InitializeBreakGlassPassword sets the first password on the enabled
+// break-glass account. It returns nil, nil when setup is no longer allowed
+// (the account is missing, disabled, not break-glass, or already has a
+// password), so concurrent initialization has exactly one winner.
+func (d *DB) InitializeBreakGlassPassword(hash string) (*User, error) {
+	if hash == "" {
+		return nil, fmt.Errorf("%w: password hash is required", ErrUserInvalid)
+	}
+	u, err := scanUser(d.QueryRow(`UPDATE users
+SET password_hash=$1, password_changed_at=now(), must_change_password=FALSE, updated_at=now()
+WHERE lower(username)='suncrow' AND is_break_glass AND source='local'
+  AND disabled_at IS NULL AND password_hash IS NULL
+RETURNING `+userCols, hash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return u, err
+}
+
+// MarkUserLogin records a successful sign-in without changing updated_at,
+// which tracks account edits rather than activity.
+func (d *DB) MarkUserLogin(id int64) error {
+	_, err := d.Exec(`UPDATE users SET last_login_at=now() WHERE id=$1`, id)
+	return err
+}
+
 // SetUserPassword stores a new bcrypt hash; an empty hash clears the local
 // password. A user from an identity provider cannot get one
 // (ErrUserInvalid, users_password_local_only). It does not revoke sessions:
@@ -398,6 +434,37 @@ WHERE id=$1`, id, hash, mustChange)
 		return false, err
 	}
 	if _, err := tx.Exec(`UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// ChangeUserPassword updates the user's own password and clears a pending
+// forced change. Every session except keepSessionID is revoked in the same
+// transaction, so a password change signs out the other devices.
+func (d *DB) ChangeUserPassword(id int64, hash, keepSessionID string) (ok bool, err error) {
+	if hash == "" {
+		return false, fmt.Errorf("%w: password hash is required", ErrUserInvalid)
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	res, err := tx.Exec(`UPDATE users
+SET password_hash=$2, password_changed_at=now(), must_change_password=FALSE, updated_at=now()
+WHERE id=$1`, id, hash)
+	if userCheckViolation(err, "users_password_local_only") {
+		return false, fmt.Errorf("%w: only a local user can have a password", ErrUserInvalid)
+	}
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	if _, err := tx.Exec(`UPDATE user_sessions SET revoked_at=now()
+WHERE user_id=$1 AND id <> $2 AND revoked_at IS NULL`, id, keepSessionID); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

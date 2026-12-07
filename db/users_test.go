@@ -83,8 +83,8 @@ func TestUsersMigrationFreshInstall(t *testing.T) {
 	}
 }
 
-// An upgrade seeds Suncrow without copying the password hash: login still reads
-// the setting, which stays as it was. A rerun leaves an existing Suncrow row (in
+// An upgrade seeds Suncrow, then the cutover copies the latest settings hash
+// into it and removes the old keys. A rerun leaves an existing Suncrow row (in
 // any letter case) unchanged.
 func TestUsersMigrationUpgradeKeepsPasswordInSetting(t *testing.T) {
 	dsn, d := openScratch(t, "users_upgrade")
@@ -97,11 +97,11 @@ func TestUsersMigrationUpgradeKeepsPasswordInSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	d = rerunUsersMigration(t, d, dsn)
-	if u := mustBreakGlass(t, d); u.PasswordHash != "" {
-		t.Fatalf("password_hash = %q, want none: the hash stays in the setting", u.PasswordHash)
+	if u := mustBreakGlass(t, d); u.PasswordHash != hash {
+		t.Fatalf("password_hash = %q, want the settings hash", u.PasswordHash)
 	}
-	if got, _, err := d.GetSetting("auth.password_hash"); err != nil || got != hash {
-		t.Fatalf("setting after migration = %q, %v; want it unchanged", got, err)
+	if _, ok, err := d.GetSetting("auth.password_hash"); err != nil || ok {
+		t.Fatalf("setting after cutover: present=%v err=%v; want removed", ok, err)
 	}
 
 	// The seed is not re-applied over an existing row.
@@ -134,10 +134,11 @@ func TestUsersMigrationBackfillsExistingRolesAsAdmin(t *testing.T) {
 	if _, err := d.Exec(`UPDATE users SET role='operator'`); err != nil {
 		t.Fatal(err)
 	}
-	// Rewind exactly the phase-1 migration and its one-time backfill marker.
+	// Rewind the phase-1 migration and its one-time backfill marker. 0049 is
+	// replayed too because migrations must stay ordered.
 	for _, q := range []string{
 		`DELETE FROM settings WHERE key='auth.roles_backfilled_v1'`,
-		`DELETE FROM schema_migrations WHERE version=48`,
+		`DELETE FROM schema_migrations WHERE version>=48`,
 	} {
 		if _, err := d.Exec(q); err != nil {
 			t.Fatal(err)
@@ -160,8 +161,44 @@ func TestUsersMigrationBackfillsExistingRolesAsAdmin(t *testing.T) {
 			t.Errorf("%s role = %q, want admin", username, u.Role)
 		}
 	}
-	if got, _, err := d.GetSetting("auth.password_hash"); err != nil || got != hash {
-		t.Fatalf("setting after migration = %q, %v; want it unchanged", got, err)
+	if _, ok, err := d.GetSetting("auth.password_hash"); err != nil || ok {
+		t.Fatalf("setting after cutover: present=%v err=%v; want removed", ok, err)
+	}
+}
+
+// PR2 copies the latest settings hash at cutover time, removes the old keys,
+// and leaves the break-glass account as an enabled admin.
+func TestAuthUsersCutoverMigration(t *testing.T) {
+	dsn, d := openScratch(t, "auth_cutover")
+	const hash = "$2a$10$abcdefghijklmnopqrstuuJ0123456789abcdefghijklmnopqrstu"
+	if err := d.SetSetting("auth.password_hash", hash); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetSetting("auth.password_version", "17"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE users SET password_hash=NULL, password_changed_at=NULL WHERE lower(username)='suncrow'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM schema_migrations WHERE version=49`); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+
+	d, err := Open(dsn)
+	if err != nil {
+		t.Fatalf("re-Open with migration 0049: %v", err)
+	}
+	defer d.Close()
+
+	u := mustBreakGlass(t, d)
+	if u.PasswordHash != hash || u.PasswordChangedAt == nil || u.Role != UserRoleAdmin {
+		t.Fatalf("Suncrow after cutover = %+v, want the settings hash and an admin", u)
+	}
+	for _, key := range []string{"auth.password_hash", "auth.password_version"} {
+		if _, ok, err := d.GetSetting(key); err != nil || ok {
+			t.Fatalf("setting %s after cutover: present=%v err=%v; want removed", key, ok, err)
+		}
 	}
 }
 
