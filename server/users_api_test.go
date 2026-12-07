@@ -1,0 +1,166 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/LCUstiEcho/suncrow/db"
+)
+
+func TestAdminUsersAPIAndForcedPasswordChange(t *testing.T) {
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		db.SkipPGUnavailable(t, err)
+	}
+	defer m.Close()
+	if m.pg == nil {
+		db.SkipNoPG(t)
+	}
+	td := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	prevOut := setupTokenOut
+	setupTokenOut = io.Discard
+	defer func() { setupTokenOut = prevOut }()
+	s := New(ctx, m, td, td, td)
+	defer stopTestServer(t, s, cancel)
+	h := s.Handler()
+
+	suffix := time.Now().UnixNano()
+	mk := func(name, role, password string) (*db.User, string) {
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := m.pg.CreateUser(db.NewUser{
+			Username: name, DisplayName: name, PasswordHash: string(hash), Role: role,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM users WHERE id=$1`, u.ID) })
+		rec := doAPI(t, h, http.MethodPost, "/api/auth/login", "", fmt.Sprintf(`{"username":%q,"password":%q}`, name, password))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("login %s = %d %s", name, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.Token == "" {
+			t.Fatalf("login %s response = %s", name, rec.Body.String())
+		}
+		return u, out.Token
+	}
+
+	admin, adminToken := mk(fmt.Sprintf("admin-%d", suffix), db.UserRoleAdmin, "admin-pass-1")
+	_, operatorToken := mk(fmt.Sprintf("operator-%d", suffix), db.UserRoleOperator, "operator-pass-1")
+	if rec := doAPI(t, h, http.MethodGet, "/api/admin/users", operatorToken, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("operator list users = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	if rec := doAPI(t, h, http.MethodGet, "/api/admin/users", adminToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("admin list users = %d %s", rec.Code, rec.Body.String())
+	}
+
+	createdName := fmt.Sprintf("created-%d", suffix)
+	body := fmt.Sprintf(`{"username":%q,"display_name":"Created","role":"operator"}`, createdName)
+	rec := doAPI(t, h, http.MethodPost, "/api/admin/users", adminToken, body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create user = %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		User              db.User `json:"user"`
+		TemporaryPassword string  `json:"temporary_password"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.User.ID == 0 || created.TemporaryPassword == "" {
+		t.Fatalf("create response = %s, %v", rec.Body.String(), err)
+	}
+	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM users WHERE id=$1`, created.User.ID) })
+
+	login := doAPI(t, h, http.MethodPost, "/api/auth/login", "",
+		fmt.Sprintf(`{"username":%q,"password":%q}`, createdName, created.TemporaryPassword))
+	if login.Code != http.StatusOK || !strings.Contains(login.Body.String(), `"must_change_password":true`) {
+		t.Fatalf("temporary login = %d %s", login.Code, login.Body.String())
+	}
+	var loginOut struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(login.Body.Bytes(), &loginOut); err != nil || loginOut.Token == "" {
+		t.Fatal(err)
+	}
+
+	blocked := doAPI(t, h, http.MethodGet, "/api/stats", loginOut.Token, "")
+	if blocked.Code != http.StatusForbidden || !strings.Contains(blocked.Body.String(), `"code":"password_change_required"`) {
+		t.Fatalf("forced-change route = %d %s", blocked.Code, blocked.Body.String())
+	}
+	if me := doAPI(t, h, http.MethodGet, "/api/auth/me", loginOut.Token, ""); me.Code != http.StatusOK || !strings.Contains(me.Body.String(), `"permissions"`) {
+		t.Fatalf("me during forced change = %d %s", me.Code, me.Body.String())
+	}
+
+	change := doAPI(t, h, http.MethodPost, "/api/auth/change-password", loginOut.Token,
+		fmt.Sprintf(`{"old_password":%q,"new_password":"changed-pass-1"}`, created.TemporaryPassword))
+	if change.Code != http.StatusOK {
+		t.Fatalf("forced change = %d %s", change.Code, change.Body.String())
+	}
+	me := doAPI(t, h, http.MethodGet, "/api/auth/me", loginOut.Token, "")
+	if me.Code != http.StatusOK || !strings.Contains(me.Body.String(), `"must_change_password":false`) {
+		t.Fatalf("me after change = %d %s", me.Code, me.Body.String())
+	}
+	if stats := doAPI(t, h, http.MethodGet, "/api/stats", loginOut.Token, ""); stats.Code != http.StatusOK {
+		t.Fatalf("stats after change = %d %s", stats.Code, stats.Body.String())
+	}
+
+	patched := doAPI(t, h, http.MethodPatch, "/api/auth/me", loginOut.Token, `{"display_name":"Renamed","email":"r@example.com"}`)
+	if patched.Code != http.StatusOK || !strings.Contains(patched.Body.String(), `"display_name":"Renamed"`) {
+		t.Fatalf("patch me = %d %s", patched.Code, patched.Body.String())
+	}
+
+	second := doAPI(t, h, http.MethodPost, "/api/auth/login", "",
+		fmt.Sprintf(`{"username":%q,"password":"changed-pass-1"}`, createdName))
+	var secondOut struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(second.Body.Bytes(), &secondOut); err != nil || secondOut.Token == "" {
+		t.Fatalf("second login = %s", second.Body.String())
+	}
+	revoked := doAPI(t, h, http.MethodPost, "/api/auth/sessions/revoke-others", loginOut.Token, "")
+	if revoked.Code != http.StatusOK || !strings.Contains(revoked.Body.String(), `"revoked":1`) {
+		t.Fatalf("revoke others = %d %s", revoked.Code, revoked.Body.String())
+	}
+	if rec := doAPI(t, h, http.MethodGet, "/api/auth/me", secondOut.Token, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("other session after revoke = %d, want 401", rec.Code)
+	}
+	if rec := doAPI(t, h, http.MethodGet, "/api/auth/sessions", loginOut.Token, ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"current":true`) {
+		t.Fatalf("sessions = %d %s", rec.Code, rec.Body.String())
+	}
+
+	if rec := doAPI(t, h, http.MethodPost, fmt.Sprintf("/api/admin/users/%d/disable", admin.ID), adminToken, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("self disable = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+}
+
+func doAPI(t *testing.T, h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	r := httptest.NewRequest(method, path, reader)
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec
+}

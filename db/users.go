@@ -217,6 +217,94 @@ func (d *DB) GetUserByUsername(username string) (*User, error) {
 	return d.getUser(`SELECT `+userCols+` FROM users WHERE lower(username)=lower($1)`, normalizeUsername(username))
 }
 
+// UserListFilter selects users for the admin list. An empty field does not
+// filter. Cursor is the last id of the previous page (0 starts at the top).
+type UserListFilter struct {
+	Query  string
+	Role   string
+	Status string // "active" or "disabled"
+	Limit  int
+	Cursor int64
+}
+
+// UserSummary is one admin-list row: the account plus its number of active
+// sessions.
+type UserSummary struct {
+	User
+	ActiveSessions int `json:"active_sessions"`
+}
+
+// ListUsers returns users ordered by id, filtered by a case-insensitive
+// username/display-name/email search, role and status.
+func (d *DB) ListUsers(f UserListFilter) ([]UserSummary, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	query := strings.TrimSpace(f.Query)
+	role := strings.TrimSpace(f.Role)
+	status := strings.TrimSpace(f.Status)
+	if role != "" && !validUserRole(role) {
+		return nil, fmt.Errorf("%w: role must be operator or admin", ErrUserInvalid)
+	}
+	if status != "" && status != "active" && status != "disabled" {
+		return nil, fmt.Errorf("%w: status must be active or disabled", ErrUserInvalid)
+	}
+	rows, err := d.Query(`
+SELECT `+userCols+`,
+       (SELECT count(*) FROM user_sessions s
+         WHERE s.user_id=users.id AND s.revoked_at IS NULL AND s.expires_at > now())
+FROM users
+WHERE ($1 = '' OR username ILIKE '%' || $1 || '%'
+       OR display_name ILIKE '%' || $1 || '%'
+       OR COALESCE(email, '') ILIKE '%' || $1 || '%')
+  AND ($2 = '' OR role = $2)
+  AND ($3 = '' OR ($3 = 'active' AND disabled_at IS NULL)
+                 OR ($3 = 'disabled' AND disabled_at IS NOT NULL))
+  AND ($4 = 0 OR id > $4)
+ORDER BY id
+LIMIT $5`, query, role, status, f.Cursor, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserSummary
+	for rows.Next() {
+		var u User
+		var active int
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.PasswordHash, &u.Source,
+			&u.IsBreakGlass, &u.Role, &u.MustChangePassword, &u.PasswordChangedAt, &u.CreatedBy,
+			&u.DisabledAt, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt, &active); err != nil {
+			return nil, err
+		}
+		out = append(out, UserSummary{User: u, ActiveSessions: active})
+	}
+	return out, rows.Err()
+}
+
+// UpdateUserProfile changes the display name and email. The username, role,
+// source and password are not touched. ok is false when the user does not
+// exist.
+func (d *DB) UpdateUserProfile(id int64, displayName string, email *string) (ok bool, err error) {
+	res, err := d.Exec(`UPDATE users SET display_name=$2, email=$3, updated_at=now() WHERE id=$1`, id, displayName, email)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// CountActiveSessions returns how many signed-in sessions a user has.
+func (d *DB) CountActiveSessions(userID int64) (int, error) {
+	var n int
+	err := d.QueryRow(`SELECT count(*) FROM user_sessions
+WHERE user_id=$1 AND revoked_at IS NULL AND expires_at > now()`, userID).Scan(&n)
+	return n, err
+}
+
 // HasLocalPassword reports whether any local account can sign in. It is the
 // initialized check for GET /api/auth/status.
 func (d *DB) HasLocalPassword() (bool, error) {
@@ -556,6 +644,30 @@ WHERE s.id=$1`, id).Scan(
 	return &s, nil
 }
 
+// ListUserSessions returns the user's active sessions, most recently seen
+// first.
+func (d *DB) ListUserSessions(userID int64) ([]UserSession, error) {
+	rows, err := d.Query(`SELECT id, user_id, created_at, expires_at, last_seen_at, revoked_at,
+	user_agent, client_ip
+FROM user_sessions
+WHERE user_id=$1 AND revoked_at IS NULL AND expires_at > now()
+ORDER BY last_seen_at DESC, created_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserSession
+	for rows.Next() {
+		var s UserSession
+		if err := rows.Scan(&s.ID, &s.UserID, &s.CreatedAt, &s.ExpiresAt, &s.LastSeenAt,
+			&s.RevokedAt, &s.UserAgent, &s.ClientIP); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // TouchSession sets last_seen_at to now on an active session. ok is false when
 // the session does not exist, is revoked, has expired or belongs to a
 // disabled user; nothing is written then.
@@ -580,6 +692,29 @@ func (d *DB) RevokeSession(id string) (ok bool, err error) {
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// RevokeUserSession revokes one session only when it belongs to userID. A
+// session of another user reads as not found.
+func (d *DB) RevokeUserSession(userID int64, id string) (ok bool, err error) {
+	res, err := d.Exec(`UPDATE user_sessions SET revoked_at=now()
+WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`, id, userID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// RevokeOtherUserSessions revokes every active session of the user except
+// keepID and returns how many it revoked.
+func (d *DB) RevokeOtherUserSessions(userID int64, keepID string) (int64, error) {
+	res, err := d.Exec(`UPDATE user_sessions SET revoked_at=now()
+WHERE user_id=$1 AND id <> $2 AND revoked_at IS NULL`, userID, keepID)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // RevokeUserSessions revokes every session of the user that is not revoked yet

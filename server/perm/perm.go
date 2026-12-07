@@ -74,14 +74,20 @@ func (p Perm) String() string {
 	if p == 0 {
 		return "none"
 	}
+	parts := p.List()
+	if len(parts) == 0 {
+		return "unknown"
+	}
+	return strings.Join(parts, "+")
+}
+
+// List returns the capability names contained in p in declaration order.
+func (p Perm) List() []string {
 	var parts []string
 	for _, entry := range names {
 		if p.Has(entry.p) {
 			parts = append(parts, entry.name)
 		}
 	}
-	if len(parts) == 0 {
-		return "unknown"
-	}
-	return strings.Join(parts, "+")
+	return parts
 }

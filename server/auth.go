@@ -888,8 +888,13 @@ func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "Unauthorized")
 		return
 	}
+	session := sessionWithCurrent{Current: true}
+	if p.Session != nil {
+		session.UserSession = *p.Session
+	}
 	writeJSON(w, 200, map[string]any{
-		"user": p.User, "session": p.Session, "must_change_password": p.User.MustChangePassword,
+		"user": p.User, "permissions": updatedPermissions(p.User.Role), "session": session,
+		"must_change_password": p.User.MustChangePassword,
 	})
 }
 

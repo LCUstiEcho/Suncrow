@@ -69,6 +69,91 @@ func countUsers(t *testing.T, d *DB) int {
 	return n
 }
 
+func TestListUsersProfileAndAudit(t *testing.T) {
+	_, d := openScratch(t, "users_list")
+	alice, err := d.CreateUser(NewUser{Username: "Alice", DisplayName: "Alice A", Role: UserRoleOperator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateUser(NewUser{Username: "bob", DisplayName: "Bob B", Role: UserRoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DisableUser(alice.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := d.ListUsers(UserListFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 3 {
+		t.Fatalf("ListUsers = %d rows, want 3", len(all))
+	}
+	disabled, err := d.ListUsers(UserListFilter{Status: "disabled"})
+	if err != nil || len(disabled) != 1 || disabled[0].Username != "Alice" {
+		t.Fatalf("disabled filter = %+v err=%v", disabled, err)
+	}
+	operators, err := d.ListUsers(UserListFilter{Query: "ali", Role: UserRoleOperator})
+	if err != nil || len(operators) != 1 || operators[0].ID != alice.ID {
+		t.Fatalf("search filter = %+v err=%v", operators, err)
+	}
+
+	email := "alice@example.com"
+	ok, err := d.UpdateUserProfile(alice.ID, "Alice Updated", &email)
+	if err != nil || !ok {
+		t.Fatalf("UpdateUserProfile = %v, %v", ok, err)
+	}
+	updated, err := d.GetUserByID(alice.ID)
+	if err != nil || updated.DisplayName != "Alice Updated" || updated.Email == nil || *updated.Email != email {
+		t.Fatalf("updated user = %+v err=%v", updated, err)
+	}
+
+	if err := d.RecordUserAudit(&alice.ID, "admin", "user.update", "alice",
+		map[string]any{"role": "operator"}, map[string]any{"role": "admin"}, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	events, err := d.ListUserAudit(UserAuditFilter{Target: "alice"})
+	if err != nil || len(events) != 1 || events[0].Action != "user.update" || len(events[0].After) == 0 {
+		t.Fatalf("audit events = %+v err=%v", events, err)
+	}
+}
+
+func TestUserSessionsScopedRevoke(t *testing.T) {
+	_, d := openScratch(t, "users_sessions")
+	alice, err := d.CreateUser(NewUser{Username: "alice", Role: UserRoleOperator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := d.CreateUser(NewUser{Username: "bob", Role: UserRoleOperator})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Now().Add(time.Hour)
+	if _, err := d.CreateSession("alice-1", alice.ID, expires, "ua", "ip"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateSession("alice-2", alice.ID, expires, "ua", "ip"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateSession("bob-1", bob.ID, expires, "ua", "ip"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := d.ListUserSessions(alice.ID)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("alice sessions = %+v err=%v", list, err)
+	}
+	if ok, err := d.RevokeUserSession(alice.ID, "bob-1"); err != nil || ok {
+		t.Fatalf("cross-user revoke = %v, %v; want false, nil", ok, err)
+	}
+	if n, err := d.RevokeOtherUserSessions(alice.ID, "alice-1"); err != nil || n != 1 {
+		t.Fatalf("RevokeOtherUserSessions = %d, %v; want 1", n, err)
+	}
+	list, err = d.ListUserSessions(alice.ID)
+	if err != nil || len(list) != 1 || list[0].ID != "alice-1" {
+		t.Fatalf("remaining sessions = %+v err=%v", list, err)
+	}
+}
+
 // A fresh install has no password yet: the seed creates Suncrow without a hash,
 // and running the migration again neither fails nor adds a second row.
 func TestUsersMigrationFreshInstall(t *testing.T) {

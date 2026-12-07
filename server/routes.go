@@ -50,6 +50,10 @@ func (s *Server) requirePerm(mux *apiMux) http.Handler {
 					writeErr(w, 403, "Forbidden")
 					return
 				}
+				if p != perm.Self && principal.User != nil && principal.User.MustChangePassword {
+					writeErrCode(w, 403, "Password change required", "password_change_required")
+					return
+				}
 			}
 		}
 		mux.ServeHTTP(w, r)

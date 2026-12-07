@@ -78,9 +78,7 @@ func TestEveryRouteHasPermission(t *testing.T) {
 			t.Errorf("%s: requireAuth exempt=%v, but permission is %v", pattern, exempt, p)
 		}
 	}
-	// UserAdmin is exercised by the user-management routes added in the next
-	// stage; the rest must already be wired.
-	required := perm.Self | perm.View | perm.Operate | perm.ApproveTask | perm.ApprovePolicy | perm.Workspace | perm.SystemAdmin
+	required := perm.Self | perm.View | perm.Operate | perm.ApproveTask | perm.ApprovePolicy | perm.Workspace | perm.SystemAdmin | perm.UserAdmin
 	if !used.Has(required) {
 		t.Errorf("production routes use %v, missing %v", used, required&^used)
 	}
@@ -275,23 +273,49 @@ func TestRepresentativeRouteCapabilities(t *testing.T) {
 	s := &Server{jwtKey: []byte("0123456789abcdef0123456789abcdef")}
 	perms := s.apiRoutes().perms
 	for pattern, want := range map[string]perm.Perm{
-		"GET /api/tasks":                          perm.View,
-		"POST /api/tasks":                         perm.Operate,
-		"POST /api/tasks/{id}/scope":              perm.ApproveTask,
-		"POST /api/tasks/{id}/intercept-rules":    perm.ApproveTask,
-		"POST /api/companies/{id}/scope":          perm.ApprovePolicy,
-		"POST /api/intercept/rules":               perm.ApprovePolicy,
-		"POST /api/intercept/pending/{id}/decide": perm.ApproveTask,
-		"GET /api/workspace/read":                 perm.Workspace,
-		"POST /api/workspace/write":               perm.SystemAdmin,
-		"GET /api/settings":                       perm.SystemAdmin,
-		"GET /api/auth/me":                        perm.Self,
+		"GET /api/tasks":                            perm.View,
+		"POST /api/tasks":                           perm.Operate,
+		"POST /api/tasks/{id}/scope":                perm.ApproveTask,
+		"POST /api/tasks/{id}/intercept-rules":      perm.ApproveTask,
+		"POST /api/companies/{id}/scope":            perm.ApprovePolicy,
+		"POST /api/intercept/rules":                 perm.ApprovePolicy,
+		"POST /api/intercept/pending/{id}/decide":   perm.ApproveTask,
+		"GET /api/workspace/read":                   perm.Workspace,
+		"POST /api/workspace/write":                 perm.SystemAdmin,
+		"GET /api/settings":                         perm.SystemAdmin,
+		"GET /api/auth/me":                          perm.Self,
+		"GET /api/auth/sessions":                    perm.Self,
+		"GET /api/admin/users":                      perm.UserAdmin,
+		"POST /api/admin/users/{id}/reset-password": perm.UserAdmin,
 	} {
 		if got, ok := perms[pattern]; !ok {
 			t.Errorf("%s: route not registered", pattern)
 		} else if got != want {
 			t.Errorf("%s: permission %v, want %v", pattern, got, want)
 		}
+	}
+}
+
+// A user who was created or reset with a temporary password may only reach
+// Self routes until the password is changed.
+func TestRequirePermBlocksUntilPasswordChange(t *testing.T) {
+	s := &Server{}
+	mux := newAPIMux()
+	s.handle(mux, "GET /api/tasks", perm.View, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	s.handle(mux, "GET /api/auth/me", perm.Self, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	h := s.requirePerm(mux)
+	p := &Principal{User: &db.User{Role: "operator", MustChangePassword: true}}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, withPrincipal(httptest.NewRequest("GET", "/api/tasks", nil), p))
+	if rec.Code != 403 || !strings.Contains(rec.Body.String(), `"code":"password_change_required"`) {
+		t.Fatalf("non-Self route: status=%d body=%s, want 403 password_change_required", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, withPrincipal(httptest.NewRequest("GET", "/api/auth/me", nil), p))
+	if rec.Code != 204 {
+		t.Fatalf("Self route: status=%d, want 204", rec.Code)
 	}
 }
 
