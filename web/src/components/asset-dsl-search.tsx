@@ -427,8 +427,8 @@ export function AssetDslSearch({
           </div>
         )}
       </div>
-      <div className="min-h-4">
-        {query.trim() && !open && (
+      {query.trim() && !open && (
+        <div className="min-h-4">
           <p className="flex items-center gap-1.5 pl-1 text-[11px] text-muted-foreground">
             {loading ? (
               <>
@@ -444,8 +444,8 @@ export function AssetDslSearch({
               </>
             )}
           </p>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
