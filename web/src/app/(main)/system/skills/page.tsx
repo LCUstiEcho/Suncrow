@@ -14,6 +14,7 @@ import {
   FolderOpenIcon,
   FolderPlusIcon,
   PlusIcon,
+  SearchIcon,
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
@@ -221,91 +222,97 @@ function SkillsOverview({
         ))}
       </div>
 
-      {/* call ranking */}
-      <div className="space-y-2">
-        <Label className="text-xs text-muted-foreground">{t("Call ranking")}</Label>
-        {agg.ranked.length === 0 ? (
-          <p className="text-muted-foreground rounded-lg border border-dashed p-4 text-center text-xs">
-            {t("No skill call records yet.")}
-          </p>
-        ) : (
-          <div className="space-y-1.5">
-            {agg.ranked.slice(0, 8).map((s) => (
-              <button
-                key={s.name}
-                type="button"
-                onClick={() => onSelect(s.name)}
-                className="group flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left hover:bg-muted"
-              >
-                <span className="w-40 shrink-0 truncate font-mono text-xs" title={s.name}>
-                  {s.name}
-                </span>
-                <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-muted">
-                  <span
-                    className="absolute inset-y-0 left-0 rounded-full bg-primary/70"
-                    style={{ width: `${agg.topCalls > 0 ? (s.calls / agg.topCalls) * 100 : 0}%` }}
-                  />
-                </span>
-                <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                  {t("{count} calls", { count: s.calls })}
-                </span>
-              </button>
-            ))}
+      {agg.totalCalls === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-6 py-12 text-center">
+          <span className="bg-muted text-muted-foreground flex size-10 items-center justify-center rounded-full">
+            <ActivityIcon className="size-4" />
+          </span>
+          <div className="space-y-1">
+            <p className="text-sm font-medium">{t("No skill call records yet.")}</p>
+            <p className="text-muted-foreground max-w-sm text-xs">
+              {t("Calls appear here once an agent loads a skill.")}
+            </p>
           </div>
-        )}
-      </div>
-
-      <div className="grid gap-6 sm:grid-cols-2">
-        {/* recent calls */}
-        <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">{t("Recent calls")}</Label>
-          {agg.recent.length === 0 ? (
-            <p className="text-muted-foreground text-xs">{t("No records yet.")}</p>
-          ) : (
-            <div className="space-y-1">
-              {agg.recent.map((s) => (
+        </div>
+      ) : (
+        <>
+          {/* call ranking */}
+          <div className="space-y-2">
+            <Label className="text-xs text-muted-foreground">{t("Call ranking")}</Label>
+            <div className="space-y-1.5">
+              {agg.ranked.slice(0, 8).map((s) => (
                 <button
                   key={s.name}
                   type="button"
                   onClick={() => onSelect(s.name)}
-                  className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-muted"
+                  className="group flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left hover:bg-muted"
                 >
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs" title={s.name}>
+                  <span className="w-40 shrink-0 truncate font-mono text-xs" title={s.name}>
                     {s.name}
                   </span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                    {formatShortDateTime(s.last_used, { seconds: false, empty: t("Never called") })}
+                  <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-muted">
+                    <span
+                      className="absolute inset-y-0 left-0 rounded-full bg-primary/70"
+                      style={{ width: `${agg.topCalls > 0 ? (s.calls / agg.topCalls) * 100 : 0}%` }}
+                    />
+                  </span>
+                  <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                    {t("{count} calls", { count: s.calls })}
                   </span>
                 </button>
               ))}
             </div>
-          )}
-        </div>
+          </div>
 
-        {/* unused (candidates for cleanup / exposure) */}
-        <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">
-            {t("Unused skills")}
-            {agg.neverUsed.length > 0 && <span className="ml-1 font-normal"> ({agg.neverUsed.length})</span>}
-          </Label>
-          {agg.neverUsed.length === 0 ? (
-            <p className="text-muted-foreground text-xs">{t("All skills have been called.")}</p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {agg.neverUsed.map((s) => (
-                <button key={s.name} type="button" onClick={() => onSelect(s.name)} title={s.name}>
-                  <Badge
-                    variant="outline"
-                    className="max-w-[12rem] cursor-pointer truncate font-mono text-xs font-normal hover:bg-muted"
+          <div className="grid gap-6 sm:grid-cols-2">
+            {/* recent calls */}
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">{t("Recent calls")}</Label>
+              <div className="space-y-1">
+                {agg.recent.map((s) => (
+                  <button
+                    key={s.name}
+                    type="button"
+                    onClick={() => onSelect(s.name)}
+                    className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-muted"
                   >
-                    {s.name}
-                  </Badge>
-                </button>
-              ))}
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs" title={s.name}>
+                      {s.name}
+                    </span>
+                    <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                      {formatShortDateTime(s.last_used, { seconds: false, empty: t("Never called") })}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
-          )}
-        </div>
-      </div>
+
+            {/* unused (candidates for cleanup / exposure) */}
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">
+                {t("Unused skills")}
+                {agg.neverUsed.length > 0 && <span className="ml-1 font-normal"> ({agg.neverUsed.length})</span>}
+              </Label>
+              {agg.neverUsed.length === 0 ? (
+                <p className="text-muted-foreground text-xs">{t("All skills have been called.")}</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {agg.neverUsed.map((s) => (
+                    <button key={s.name} type="button" onClick={() => onSelect(s.name)} title={s.name}>
+                      <Badge
+                        variant="outline"
+                        className="max-w-[12rem] cursor-pointer truncate font-mono text-xs font-normal hover:bg-muted"
+                      >
+                        {s.name}
+                      </Badge>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -316,6 +323,16 @@ export default function SkillsPage() {
   const { library, expanded, selected, editor, inlineCreate, newSkill, detailMcps, usage, pendingDelete, requests } =
     state;
   const { skills, agents, mcpOptions, missing, visibility } = library;
+  const [query, setQuery] = React.useState("");
+  const filteredSkills = React.useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return skills;
+    return skills.filter(
+      (skill) =>
+        skill.name.toLowerCase().includes(needle) ||
+        (skill.description ?? "").toLowerCase().includes(needle),
+    );
+  }, [skills, query]);
 
   // file editor
   const { content: fileContent, loading: fileLoading, dirty } = editor;
@@ -834,10 +851,9 @@ export default function SkillsPage() {
       <div className="flex flex-1 overflow-hidden">
         {/* ── left file tree ── */}
         <div className="flex w-64 shrink-0 flex-col border-r">
-          <div className="flex flex-col gap-2 border-b p-2">
+          <div className="flex flex-col gap-1.5 border-b p-2">
             <Button
               size="sm"
-              variant="outline"
               className="w-full"
               onClick={() => dispatch({ type: "newSkillOpenChanged", open: true })}
             >
@@ -853,8 +869,8 @@ export default function SkillsPage() {
             />
             <Button
               size="sm"
-              variant="outline"
-              className="w-full"
+              variant="ghost"
+              className="text-muted-foreground hover:text-foreground w-full"
               disabled={uploading}
               onClick={() => uploadRef.current?.click()}
               title={t("Upload a .zip archive containing SKILL.md")}
@@ -862,13 +878,29 @@ export default function SkillsPage() {
               <UploadIcon className="size-3.5" />
               {uploading ? t("Uploading…") : t("Upload archive")}
             </Button>
+            <div className="relative">
+              <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("Search")}
+                aria-label={t("Search")}
+                className="h-8 pl-7 text-xs"
+              />
+            </div>
           </div>
           {/* Radix viewport wraps children in a display:table div that grows with
               content — force it to block so long names truncate instead of
               widening the rows past the sidebar. */}
           <ScrollArea className="flex-1 [&>[data-slot=scroll-area-viewport]>div]:!block">
             <div className="p-1">
-              {skills.map((s) => {
+              <div className="flex items-center justify-between px-2 pt-1 pb-1">
+                <span className="text-muted-foreground text-[10px] font-medium tracking-wider uppercase">
+                  {t("All")}
+                </span>
+                <span className="text-muted-foreground text-[10px] tabular-nums">{filteredSkills.length}</span>
+              </div>
+              {filteredSkills.map((s) => {
                 const isOpen = expanded.has(s.name);
                 const tree = buildTree(s.files);
                 const isSkillSelected = selected?.skill === s.name && selected.path === null;
@@ -881,7 +913,7 @@ export default function SkillsPage() {
                       aria-selected={isSkillSelected}
                       tabIndex={0}
                       className={cn(
-                        "group relative flex cursor-pointer select-none items-center gap-1 rounded px-2 py-1 text-sm",
+                        "group relative flex cursor-pointer select-none items-center gap-1.5 rounded px-2 py-1.5 text-sm",
                         isSkillSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
                       )}
                       onClick={() => {
@@ -973,9 +1005,11 @@ export default function SkillsPage() {
                 );
               })}
 
-              {skills.length === 0 && (
+              {filteredSkills.length === 0 && (
                 <p className="p-3 text-xs text-muted-foreground">
-                  {t('No skills yet — click "Create" to get started')}
+                  {query.trim()
+                    ? t("No matching skills")
+                    : t('No skills yet — click "Create" to get started')}
                 </p>
               )}
             </div>
