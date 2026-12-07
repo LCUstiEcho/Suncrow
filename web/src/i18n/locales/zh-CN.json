@@ -3861,5 +3861,17 @@
   "Full access": "完全访问",
   "Signed in now": "当前在线",
   "{count} users": "{count} 个用户",
-  "User role": "角色"
+  "User role": "角色",
+  "Disabled users": "已禁用用户",
+  "Emergency account": "应急账号",
+  "Local recovery access": "本地恢复访问",
+  "Protected local recovery account. It cannot be deleted or demoted, and the last enabled one cannot be disabled.": "受保护的本地恢复账号，不可删除或降级；最后一个启用中的应急账号不可禁用。",
+  "Role model": "角色模型",
+  "System settings, user management and global approval policy.": "系统设置、用户管理和全局审批策略。",
+  "Task focused": "任务导向",
+  "Runs tasks, manages task scope and approves task-level requests.": "运行任务、管理任务范围并审批任务级请求。",
+  "Account security": "账号安全",
+  "Disabling a user immediately revokes all active sessions.": "禁用用户会立即撤销其所有活动会话。",
+  "A password reset also signs the user out and requires a new password at next sign-in.": "重置密码也会让用户退出登录，并要求其下次登录时设置新密码。",
+  "No break-glass account is available.": "没有可用的应急账号。"
 }

@@ -3425,5 +3425,17 @@
   "Full access": "Tam erişim",
   "Signed in now": "Şu anda oturum açık",
   "{count} users": "{count} kullanıcı",
-  "User role": "Rol"
+  "User role": "Rol",
+  "Disabled users": "Devre dışı kullanıcılar",
+  "Emergency account": "Acil durum hesabı",
+  "Local recovery access": "Yerel kurtarma erişimi",
+  "Protected local recovery account. It cannot be deleted or demoted, and the last enabled one cannot be disabled.": "Korumalı yerel kurtarma hesabı. Silinemez veya rolü düşürülemez; etkin olan son hesap devre dışı bırakılamaz.",
+  "Role model": "Rol modeli",
+  "System settings, user management and global approval policy.": "Sistem ayarları, kullanıcı yönetimi ve genel onay ilkesi.",
+  "Task focused": "Görev odaklı",
+  "Runs tasks, manages task scope and approves task-level requests.": "Görevleri çalıştırır, görev kapsamını yönetir ve görev düzeyindeki istekleri onaylar.",
+  "Account security": "Hesap güvenliği",
+  "Disabling a user immediately revokes all active sessions.": "Bir kullanıcıyı devre dışı bırakmak tüm etkin oturumlarını hemen iptal eder.",
+  "A password reset also signs the user out and requires a new password at next sign-in.": "Parola sıfırlama ayrıca kullanıcının oturumunu kapatır ve bir sonraki girişte yeni parola ister.",
+  "No break-glass account is available.": "Kullanılabilir acil durum hesabı yok."
 }

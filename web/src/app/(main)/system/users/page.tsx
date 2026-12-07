@@ -22,13 +22,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { intlLocale, t } from "@/i18n";
@@ -57,6 +51,7 @@ export default function UsersPage() {
   const [role, setRole] = React.useState("all");
   const [status, setStatus] = React.useState("all");
   const [loading, setLoading] = React.useState(true);
+  const [breakGlassUser, setBreakGlassUser] = React.useState<AdminUserSummary | null>(null);
 
   const [createOpen, setCreateOpen] = React.useState(false);
   const [newUsername, setNewUsername] = React.useState("");
@@ -76,7 +71,9 @@ export default function UsersPage() {
 
   const hasFilters = query.trim() !== "" || role !== "all" || status !== "all";
   const adminCount = users.filter((u) => u.role === "admin").length;
+  const disabledCount = users.filter((u) => u.disabled_at).length;
   const activeSessions = users.reduce((sum, u) => sum + u.active_sessions, 0);
+  const breakGlass = users.find((u) => u.is_break_glass) ?? breakGlassUser;
 
   function clearFilters() {
     setQuery("");
@@ -93,6 +90,8 @@ export default function UsersPage() {
         status: status === "all" ? "" : status,
       });
       setUsers(out.users);
+      const nextBreakGlass = out.users.find((u) => u.is_break_glass);
+      if (nextBreakGlass) setBreakGlassUser(nextBreakGlass);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -201,7 +200,7 @@ export default function UsersPage() {
 
   return (
     <RequirePermission permission="user_admin">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:gap-5 md:p-6">
+      <div className="flex w-full flex-col gap-4 md:gap-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="flex items-center gap-2 font-semibold text-xl tracking-tight">
@@ -231,146 +230,244 @@ export default function UsersPage() {
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          <StatCard
-            label={t("Users")}
-            value={users.length}
-            hint={t("In this view")}
-            icon={<Users className="size-4" />}
-            tone="primary"
-          />
-          <StatCard
-            label={t("Administrators")}
-            value={adminCount}
-            hint={t("Full access")}
-            icon={<ShieldCheck className="size-4" />}
-            tone="amber"
-          />
-          <StatCard
-            label={t("Active sessions")}
-            value={activeSessions}
-            hint={t("Signed in now")}
-            icon={<KeyRound className="size-4" />}
-            tone="emerald"
-          />
-        </div>
-
-        <Card className="overflow-hidden">
-          <CardHeader className="gap-0 border-b bg-muted/20 px-4 py-3">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-              <div className="relative min-w-0 flex-1 lg:max-w-sm">
-                <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t("Search username, display name or email")}
-                  className="bg-background pl-8"
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Select value={role} onValueChange={setRole}>
-                  <SelectTrigger className="w-36 bg-background">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">{t("All roles")}</SelectItem>
-                    <SelectItem value="operator">{t("Operator")}</SelectItem>
-                    <SelectItem value="admin">{t("Administrator")}</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Select value={status} onValueChange={setStatus}>
-                  <SelectTrigger className="w-36 bg-background">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">{t("All statuses")}</SelectItem>
-                    <SelectItem value="active">{t("Enabled")}</SelectItem>
-                    <SelectItem value="disabled">{t("Disabled")}</SelectItem>
-                  </SelectContent>
-                </Select>
-                <span className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
-                  <Users className="size-3.5" />
-                  {t("{count} users", { count: users.length })}
-                </span>
-              </div>
+        <div className="grid items-start gap-4 2xl:grid-cols-[minmax(0,1fr)_340px] 2xl:gap-5">
+          <div className="flex min-w-0 flex-col gap-4 md:gap-5">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard
+                label={t("Users")}
+                value={users.length}
+                hint={t("In this view")}
+                icon={<Users className="size-4" />}
+                tone="primary"
+              />
+              <StatCard
+                label={t("Administrators")}
+                value={adminCount}
+                hint={t("Full access")}
+                icon={<ShieldCheck className="size-4" />}
+                tone="amber"
+              />
+              <StatCard
+                label={t("Disabled users")}
+                value={disabledCount}
+                hint={t("In this view")}
+                icon={<UserRoundX className="size-4" />}
+                tone={disabledCount > 0 ? "red" : "muted"}
+              />
+              <StatCard
+                label={t("Active sessions")}
+                value={activeSessions}
+                hint={t("Signed in now")}
+                icon={<KeyRound className="size-4" />}
+                tone="emerald"
+              />
             </div>
-          </CardHeader>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-4 md:pl-6">{t("User")}</TableHead>
-                  <TableHead>{t("User role")}</TableHead>
-                  <TableHead>{t("Status")}</TableHead>
-                  <TableHead>{t("Active sessions")}</TableHead>
-                  <TableHead className="pr-4 md:pr-6">{t("Last login")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {loading &&
-                  users.length === 0 &&
-                  [0, 1, 2, 3].map((i) => (
-                    <TableRow key={i} className="hover:bg-transparent">
-                      <TableCell className="pl-4 md:pl-6">
-                        <div className="flex items-center gap-3">
-                          <Skeleton className="size-9 rounded-full" />
-                          <div className="space-y-1.5">
-                            <Skeleton className="h-4 w-28" />
-                            <Skeleton className="h-3 w-40" />
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Skeleton className="h-5 w-16 rounded-full" />
-                      </TableCell>
-                      <TableCell>
-                        <Skeleton className="h-5 w-20 rounded-full" />
-                      </TableCell>
-                      <TableCell>
-                        <Skeleton className="h-4 w-6" />
-                      </TableCell>
-                      <TableCell className="pr-4 md:pr-6">
-                        <Skeleton className="h-4 w-32" />
-                      </TableCell>
+
+            <Card className="overflow-hidden">
+              <CardHeader className="gap-0 border-b bg-muted/20 px-4 py-3">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                  <div className="relative min-w-0 flex-1 lg:max-w-sm">
+                    <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder={t("Search username, display name or email")}
+                      className="bg-background pl-8"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select value={role} onValueChange={setRole}>
+                      <SelectTrigger className="w-36 bg-background">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">{t("All roles")}</SelectItem>
+                        <SelectItem value="operator">{t("Operator")}</SelectItem>
+                        <SelectItem value="admin">{t("Administrator")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select value={status} onValueChange={setStatus}>
+                      <SelectTrigger className="w-36 bg-background">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">{t("All statuses")}</SelectItem>
+                        <SelectItem value="active">{t("Enabled")}</SelectItem>
+                        <SelectItem value="disabled">{t("Disabled")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <span className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
+                      <Users className="size-3.5" />
+                      {t("{count} users", { count: users.length })}
+                    </span>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="pl-4 md:pl-6">{t("User")}</TableHead>
+                      <TableHead>{t("User role")}</TableHead>
+                      <TableHead>{t("Status")}</TableHead>
+                      <TableHead>{t("Active sessions")}</TableHead>
+                      <TableHead className="pr-4 md:pr-6">{t("Last login")}</TableHead>
                     </TableRow>
-                  ))}
-                {users.map((u) => (
-                  <TableRow key={u.id} className="cursor-pointer" onClick={() => void openUser(u.id)}>
-                    <TableCell className="pl-4 md:pl-6">
-                      <div className="flex items-center gap-3">
-                        <Avatar className="size-9">
-                          <AvatarFallback className="bg-primary/10 font-semibold text-primary text-xs">
-                            {initials(u)}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate font-medium">{u.display_name || u.username}</span>
-                            {u.is_break_glass && (
-                              <Badge
-                                variant="outline"
-                                className="border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400"
-                              >
-                                <ShieldCheck className="size-3" /> {t("Break-glass")}
-                              </Badge>
+                  </TableHeader>
+                  <TableBody>
+                    {loading &&
+                      users.length === 0 &&
+                      [0, 1, 2, 3].map((i) => (
+                        <TableRow key={i} className="hover:bg-transparent">
+                          <TableCell className="pl-4 md:pl-6">
+                            <div className="flex items-center gap-3">
+                              <Skeleton className="size-9 rounded-full" />
+                              <div className="space-y-1.5">
+                                <Skeleton className="h-4 w-28" />
+                                <Skeleton className="h-3 w-40" />
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <Skeleton className="h-5 w-16 rounded-full" />
+                          </TableCell>
+                          <TableCell>
+                            <Skeleton className="h-5 w-20 rounded-full" />
+                          </TableCell>
+                          <TableCell>
+                            <Skeleton className="h-4 w-6" />
+                          </TableCell>
+                          <TableCell className="pr-4 md:pr-6">
+                            <Skeleton className="h-4 w-32" />
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    {users.map((u) => (
+                      <TableRow key={u.id} className="cursor-pointer" onClick={() => void openUser(u.id)}>
+                        <TableCell className="pl-4 md:pl-6">
+                          <div className="flex items-center gap-3">
+                            <Avatar className="size-9">
+                              <AvatarFallback className="bg-primary/10 font-semibold text-primary text-xs">
+                                {initials(u)}
+                              </AvatarFallback>
+                            </Avatar>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="truncate font-medium">{u.display_name || u.username}</span>
+                                {u.is_break_glass && (
+                                  <Badge
+                                    variant="outline"
+                                    className="border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400"
+                                  >
+                                    <ShieldCheck className="size-3" /> {t("Break-glass")}
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="mt-0.5 truncate text-muted-foreground text-xs">
+                                {u.username}
+                                {u.email ? ` · ${u.email}` : ""}
+                              </div>
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={u.role === "admin" ? "default" : "secondary"}>{roleLabel(u.role)}</Badge>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "gap-1.5",
+                              u.disabled_at
+                                ? "border-destructive/30 bg-destructive/5 text-destructive"
+                                : "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400",
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                u.disabled_at ? "bg-destructive" : "bg-emerald-500",
+                              )}
+                            />
+                            {u.disabled_at ? t("Disabled") : t("Enabled")}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <span className={cn("tabular-nums", u.active_sessions === 0 && "text-muted-foreground")}>
+                            {u.active_sessions}
+                          </span>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap pr-4 text-muted-foreground text-sm md:pr-6">
+                          {time(u.last_login_at)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {!loading && users.length === 0 && (
+                      <TableRow className="hover:bg-transparent">
+                        <TableCell colSpan={5} className="p-0">
+                          <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
+                            <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+                              <Users className="size-5" />
+                            </span>
+                            <p className="font-medium text-sm">{t("No users match the filters")}</p>
+                            {hasFilters && (
+                              <Button variant="outline" size="sm" className="mt-1" onClick={clearFilters}>
+                                {t("Clear filters")}
+                              </Button>
                             )}
                           </div>
-                          <div className="mt-0.5 truncate text-muted-foreground text-xs">
-                            {u.username}
-                            {u.email ? ` · ${u.email}` : ""}
-                          </div>
-                        </div>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          </div>
+
+          <aside className="grid gap-4 md:grid-cols-2 2xl:grid-cols-1">
+            <Card className="overflow-hidden bg-amber-500/[0.04] ring-amber-500/30">
+              <CardHeader className="gap-2 pb-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-amber-500/10 text-amber-600 ring-1 ring-amber-500/20 ring-inset dark:text-amber-400">
+                      <ShieldCheck className="size-4" />
+                    </span>
+                    <div>
+                      <h2 className="font-medium text-sm">{t("Emergency account")}</h2>
+                      <p className="mt-0.5 text-muted-foreground text-xs">{t("Local recovery access")}</p>
+                    </div>
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className="border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400"
+                  >
+                    {t("Built-in")}
+                  </Badge>
+                </div>
+              </CardHeader>
+              <CardContent className="grid gap-3">
+                {breakGlass ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void openUser(breakGlass.id)}
+                      className="flex w-full items-center gap-3 rounded-lg border bg-background/70 p-3 text-left transition-colors hover:border-amber-500/40 hover:bg-background"
+                    >
+                      <Avatar className="size-9">
+                        <AvatarFallback className="bg-amber-500/10 font-semibold text-amber-700 text-xs dark:text-amber-400">
+                          {initials(breakGlass)}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-sm">{breakGlass.display_name || breakGlass.username}</p>
+                        <p className="truncate text-muted-foreground text-xs">{breakGlass.username}</p>
                       </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={u.role === "admin" ? "default" : "secondary"}>{roleLabel(u.role)}</Badge>
-                    </TableCell>
-                    <TableCell>
                       <Badge
                         variant="outline"
                         className={cn(
-                          "gap-1.5",
-                          u.disabled_at
+                          "ml-auto shrink-0 gap-1.5",
+                          breakGlass.disabled_at
                             ? "border-destructive/30 bg-destructive/5 text-destructive"
                             : "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400",
                         )}
@@ -378,43 +475,95 @@ export default function UsersPage() {
                         <span
                           className={cn(
                             "size-1.5 rounded-full",
-                            u.disabled_at ? "bg-destructive" : "bg-emerald-500",
+                            breakGlass.disabled_at ? "bg-destructive" : "bg-emerald-500",
                           )}
                         />
-                        {u.disabled_at ? t("Disabled") : t("Enabled")}
+                        {breakGlass.disabled_at ? t("Disabled") : t("Enabled")}
                       </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <span className={cn("tabular-nums", u.active_sessions === 0 && "text-muted-foreground")}>
-                        {u.active_sessions}
-                      </span>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap pr-4 text-muted-foreground text-sm md:pr-6">
-                      {time(u.last_login_at)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {!loading && users.length === 0 && (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={5} className="p-0">
-                      <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
-                        <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
-                          <Users className="size-5" />
-                        </span>
-                        <p className="font-medium text-sm">{t("No users match the filters")}</p>
-                        {hasFilters && (
-                          <Button variant="outline" size="sm" className="mt-1" onClick={clearFilters}>
-                            {t("Clear filters")}
-                          </Button>
-                        )}
+                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-lg border bg-background/50 p-2.5">
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">
+                          {t("Active sessions")}
+                        </p>
+                        <p className="mt-1 font-semibold text-lg tabular-nums leading-none">
+                          {breakGlass.active_sessions}
+                        </p>
                       </div>
-                    </TableCell>
-                  </TableRow>
+                      <div className="min-w-0 rounded-lg border bg-background/50 p-2.5">
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Last login")}</p>
+                        <p className="mt-1.5 truncate text-xs" title={time(breakGlass.last_login_at)}>
+                          {time(breakGlass.last_login_at)}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-muted-foreground text-xs leading-relaxed">
+                      {t(
+                        "Protected local recovery account. It cannot be deleted or demoted, and the last enabled one cannot be disabled.",
+                      )}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-muted-foreground text-xs leading-relaxed">
+                    {loading ? t("Loading…") : t("No break-glass account is available.")}
+                  </p>
                 )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="pb-2">
+                <h2 className="flex items-center gap-2 font-medium text-sm">
+                  <ShieldCheck className="size-4 text-muted-foreground" />
+                  {t("Role model")}
+                </h2>
+              </CardHeader>
+              <CardContent className="grid gap-2.5">
+                <div className="rounded-lg border bg-muted/20 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-sm">{t("Administrator")}</span>
+                    <Badge>{t("Full access")}</Badge>
+                  </div>
+                  <p className="mt-1.5 text-muted-foreground text-xs leading-relaxed">
+                    {t("System settings, user management and global approval policy.")}
+                  </p>
+                </div>
+                <div className="rounded-lg border bg-muted/20 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-sm">{t("Operator")}</span>
+                    <Badge variant="secondary">{t("Task focused")}</Badge>
+                  </div>
+                  <p className="mt-1.5 text-muted-foreground text-xs leading-relaxed">
+                    {t("Runs tasks, manages task scope and approves task-level requests.")}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="md:col-span-2 2xl:col-span-1">
+              <CardHeader className="pb-2">
+                <h2 className="flex items-center gap-2 font-medium text-sm">
+                  <KeyRound className="size-4 text-muted-foreground" />
+                  {t("Account security")}
+                </h2>
+              </CardHeader>
+              <CardContent>
+                <ul className="grid gap-2.5 text-muted-foreground text-xs leading-relaxed">
+                  <li className="flex gap-2">
+                    <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-500" />
+                    <span>{t("Disabling a user immediately revokes all active sessions.")}</span>
+                  </li>
+                  <li className="flex gap-2">
+                    <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-500" />
+                    <span>
+                      {t("A password reset also signs the user out and requires a new password at next sign-in.")}
+                    </span>
+                  </li>
+                </ul>
+              </CardContent>
+            </Card>
+          </aside>
+        </div>
       </div>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
@@ -551,7 +700,11 @@ export default function UsersPage() {
                   <Button size="sm" variant="outline" onClick={resetPassword}>
                     <KeyRound className="size-4" /> {t("Reset password")}
                   </Button>
-                  <Button size="sm" variant={selected.disabled_at ? "secondary" : "destructive"} onClick={toggleDisabled}>
+                  <Button
+                    size="sm"
+                    variant={selected.disabled_at ? "secondary" : "destructive"}
+                    onClick={toggleDisabled}
+                  >
                     <UserRoundX className="size-4" /> {selected.disabled_at ? t("Enable") : t("Disable")}
                   </Button>
                 </div>
@@ -581,7 +734,10 @@ export default function UsersPage() {
                 <h3 className="mb-2 font-medium text-sm">{t("Recent activity")}</h3>
                 {audit.length === 0 && <p className="text-muted-foreground text-sm">{t("No activity recorded")}</p>}
                 {audit.map((event) => (
-                  <div key={event.id} className="flex items-center justify-between gap-2 border-b py-1.5 text-sm last:border-0">
+                  <div
+                    key={event.id}
+                    className="flex items-center justify-between gap-2 border-b py-1.5 text-sm last:border-0"
+                  >
                     <span>{event.action}</span>
                     <span className="text-muted-foreground text-xs">{time(event.occurred_at)}</span>
                   </div>

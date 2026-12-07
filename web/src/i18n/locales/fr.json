@@ -3425,5 +3425,17 @@
   "Full access": "Accès complet",
   "Signed in now": "Connectés maintenant",
   "{count} users": "{count} utilisateurs",
-  "User role": "Rôle"
+  "User role": "Rôle",
+  "Disabled users": "Utilisateurs désactivés",
+  "Emergency account": "Compte d'urgence",
+  "Local recovery access": "Accès de récupération local",
+  "Protected local recovery account. It cannot be deleted or demoted, and the last enabled one cannot be disabled.": "Compte de récupération local protégé. Il ne peut pas être supprimé ni rétrogradé, et le dernier compte actif ne peut pas être désactivé.",
+  "Role model": "Modèle de rôles",
+  "System settings, user management and global approval policy.": "Paramètres système, gestion des utilisateurs et politique d'approbation globale.",
+  "Task focused": "Centré sur les tâches",
+  "Runs tasks, manages task scope and approves task-level requests.": "Exécute les tâches, gère leur périmètre et approuve les demandes au niveau des tâches.",
+  "Account security": "Sécurité du compte",
+  "Disabling a user immediately revokes all active sessions.": "La désactivation d'un utilisateur révoque immédiatement toutes ses sessions actives.",
+  "A password reset also signs the user out and requires a new password at next sign-in.": "La réinitialisation du mot de passe déconnecte également l'utilisateur et exige un nouveau mot de passe à sa prochaine connexion.",
+  "No break-glass account is available.": "Aucun compte d'urgence n'est disponible."
 }

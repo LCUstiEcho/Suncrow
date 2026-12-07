@@ -3425,5 +3425,17 @@
   "Full access": "Toàn quyền truy cập",
   "Signed in now": "Đang đăng nhập",
   "{count} users": "{count} người dùng",
-  "User role": "Vai trò"
+  "User role": "Vai trò",
+  "Disabled users": "Người dùng bị vô hiệu hóa",
+  "Emergency account": "Tài khoản khẩn cấp",
+  "Local recovery access": "Truy cập khôi phục cục bộ",
+  "Protected local recovery account. It cannot be deleted or demoted, and the last enabled one cannot be disabled.": "Tài khoản khôi phục cục bộ được bảo vệ. Không thể xóa hoặc hạ quyền, và tài khoản đang bật cuối cùng không thể bị vô hiệu hóa.",
+  "Role model": "Mô hình vai trò",
+  "System settings, user management and global approval policy.": "Cài đặt hệ thống, quản lý người dùng và chính sách phê duyệt toàn cục.",
+  "Task focused": "Tập trung vào tác vụ",
+  "Runs tasks, manages task scope and approves task-level requests.": "Chạy tác vụ, quản lý phạm vi tác vụ và phê duyệt yêu cầu ở cấp tác vụ.",
+  "Account security": "Bảo mật tài khoản",
+  "Disabling a user immediately revokes all active sessions.": "Vô hiệu hóa người dùng sẽ thu hồi ngay mọi phiên đang hoạt động.",
+  "A password reset also signs the user out and requires a new password at next sign-in.": "Đặt lại mật khẩu cũng đăng xuất người dùng và yêu cầu mật khẩu mới ở lần đăng nhập tiếp theo.",
+  "No break-glass account is available.": "Không có tài khoản khẩn cấp nào."
 }
