@@ -44,8 +44,8 @@ not-json
 	if len(res.Assets) != 2 {
 		t.Fatalf("assets = %+v", res.Assets)
 	}
-	if res.Assets[0].Type != "service" || res.Assets[0].IP != "198.51.100.10" ||
-		res.Assets[0].Port != 443 || res.Assets[0].ServiceName != "unknown" {
+	if res.Assets[0].Type != "ip" || res.Assets[0].IP != "198.51.100.10" ||
+		len(res.Assets[0].OpenPorts) != 1 || res.Assets[0].OpenPorts[0].Port != 443 {
 		t.Fatalf("first asset = %+v", res.Assets[0])
 	}
 }

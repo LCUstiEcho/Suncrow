@@ -138,3 +138,18 @@ func TestWorkItemAcceptsFencesStaleLease(t *testing.T) {
 		t.Fatalf("want ErrWorkItemMismatch, got %v", err)
 	}
 }
+
+func TestEngineBinaryPaths(t *testing.T) {
+	spec, ok := EngineSpecFor("nmap")
+	if !ok {
+		t.Fatal("nmap spec missing")
+	}
+	if spec.Binary != "/usr/bin/nmap" {
+		t.Fatalf("nmap binary = %q, want /usr/bin/nmap", spec.Binary)
+	}
+	for _, engine := range Engines {
+		if engine.Binary == "" {
+			t.Fatalf("engine %q has an empty binary", engine.Engine)
+		}
+	}
+}

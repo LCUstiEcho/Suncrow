@@ -400,9 +400,6 @@ func (s *Result) addNmapHost(h nmapHost) {
 			continue
 		}
 		name := token(p.Svc.Name)
-		if name == "" {
-			name = "unknown"
-		}
 		s.Ports++
 		pp := fmt.Sprintf("%d/%s", port, p.Proto)
 		list = append(list, pp)
@@ -415,7 +412,9 @@ func (s *Result) addNmapHost(h nmapHost) {
 			s.urls[u] = true
 			s.note("urls", u)
 			s.Assets = append(s.Assets, Asset{Type: "service", URL: u, IP: ip})
-		} else {
+		} else if name != "" {
+			// Only identified services become service assets. Unidentified
+			// ports stay on the host asset's open_ports list.
 			s.Assets = append(s.Assets, Asset{Type: "service", IP: ip, Port: port, ServiceName: name})
 		}
 	}
@@ -710,7 +709,10 @@ func (s *Result) addNaabu(line []byte) {
 	s.Events++
 	s.Ports++
 	s.hosts[ip] = true
-	s.Assets = append(s.Assets, Asset{Type: "service", IP: ip, Port: r.Port, ServiceName: "unknown"})
+	// naabu only proves that a port is reachable; it never identifies the
+	// service. Record the port on the host asset instead of inventing a
+	// placeholder service name, which would be filtered as low-quality data.
+	s.Assets = append(s.Assets, Asset{Type: "ip", IP: ip, OpenPorts: []PortService{{Port: r.Port}}})
 	s.note("ports", fmt.Sprintf("%s %d", ip, r.Port))
 	s.fact(fmt.Sprintf("naabu: %s has open port %d", ip, r.Port), map[string]any{"host": r.Host, "ip": ip, "port": r.Port})
 }

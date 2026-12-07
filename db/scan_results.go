@@ -307,6 +307,18 @@ func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int6
 				FaviconMMH3: a.FaviconMMH3, Auth: a.Auth, IP: a.IP, TaskID: taskID,
 			})
 		}
+		// A port-only observation is still useful evidence even when the
+		// scanner could not identify the service. Older nodes send these as
+		// service assets with a placeholder name; keep the port on the host
+		// instead of failing the whole result batch.
+		if strings.TrimSpace(a.ServiceName) == "" {
+			if strings.TrimSpace(a.IP) == "" || a.Port <= 0 {
+				return 0, nil
+			}
+			return as.UpsertIP(UpsertIPReq{
+				IP: a.IP, OpenPorts: []PortService{{Port: a.Port}}, TaskID: taskID,
+			})
+		}
 		return as.UpsertOtherService(UpsertOtherServiceReq{
 			Domain: a.Domain, IP: a.IP, Port: a.Port, ServiceName: a.ServiceName, Auth: a.Auth, TaskID: taskID,
 		})

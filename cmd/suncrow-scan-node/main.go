@@ -514,7 +514,11 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, ar
 		"--label", "suncrow.node_instance_id=" + cfg.instanceID,
 	}
 	if spec, ok := scan.EngineSpecFor(engine); ok {
-		out = append(out, "--entrypoint", "/usr/local/bin/"+spec.Binary)
+		binary := spec.Binary
+		if !strings.HasPrefix(binary, "/") {
+			binary = "/usr/local/bin/" + binary
+		}
+		out = append(out, "--entrypoint", binary)
 	}
 	if cfg.egressProxy != "" && egressLabel != scan.DirectEgressLabel {
 		out = append(out, "-e", "HTTP_PROXY="+cfg.egressProxy, "-e", "HTTPS_PROXY="+cfg.egressProxy,
