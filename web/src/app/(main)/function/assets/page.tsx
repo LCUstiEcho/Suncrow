@@ -156,10 +156,16 @@ const SOURCE_META: Record<AssetSourceKind, { label: string; dot: string; badge: 
     badge: "border-teal-500/20 bg-teal-500/8 text-teal-700 dark:text-teal-400",
   },
   legacy: {
-    label: t("Legacy"),
+    label: t("Legacy source"),
     dot: "bg-muted-foreground/50",
     badge: "border-border bg-muted/40 text-muted-foreground",
   },
+};
+
+const UNKNOWN_SOURCE_META: { label: string; dot: string; badge: string } = {
+  label: t("Unknown source"),
+  dot: "bg-muted-foreground/50",
+  badge: "border-border bg-muted/40 text-muted-foreground",
 };
 
 type AssetColumn = { label: string; className?: string };
@@ -1372,7 +1378,7 @@ function TypeBadge({ type }: { type: Asset["type"] }) {
 }
 
 function SourceBadge({ kind, count }: { kind: AssetSourceKind; count?: number }) {
-  const meta = SOURCE_META[kind] ?? SOURCE_META.legacy;
+  const meta = SOURCE_META[kind] ?? UNKNOWN_SOURCE_META;
   const total = Math.max(1, count ?? 1);
   return (
     <Badge
@@ -1817,7 +1823,7 @@ function AssetProvenanceTimeline({ items, loading }: { items: AssetProvenance[];
             <span
               className={cn(
                 "absolute top-4 left-[2px] size-2 rounded-full ring-2 ring-background",
-                (SOURCE_META[item.source_kind] ?? SOURCE_META.legacy).dot,
+                (SOURCE_META[item.source_kind] ?? UNKNOWN_SOURCE_META).dot,
               )}
             />
             <div className="flex flex-wrap items-center justify-between gap-2">

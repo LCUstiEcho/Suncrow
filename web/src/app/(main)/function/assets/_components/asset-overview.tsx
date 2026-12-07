@@ -34,7 +34,7 @@ const SOURCE_LABEL: Record<AssetSourceKind, string> = {
   scopesentry: "ScopeSentry",
   import: t("Import"),
   system: t("System"),
-  legacy: t("Legacy"),
+  legacy: t("Legacy source"),
 };
 
 const SOURCE_BAR: Record<AssetSourceKind, string> = {

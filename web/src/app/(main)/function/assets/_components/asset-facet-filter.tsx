@@ -89,7 +89,7 @@ const SOURCE_VALUE_LABELS: Record<string, string> = {
   scopesentry: "ScopeSentry",
   import: t("Import"),
   system: t("System"),
-  legacy: t("Legacy"),
+  legacy: t("Legacy source"),
 };
 
 function facetValueLabel(key: string, value: string): string {
