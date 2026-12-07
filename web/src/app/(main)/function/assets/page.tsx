@@ -386,7 +386,6 @@ export default function AssetsPage() {
   const companyById = React.useMemo(() => new Map(companies.map((company) => [company.id, company.name])), [companies]);
   const companyName = (id?: number) => (id ? (companyById.get(id) ?? "") : "");
   const totalAssets = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  const hasFacetFilters = Object.values(facets).some((values) => values.length > 0);
 
   const selectTab = (value: string) => {
     setUrlTab(value);
@@ -428,13 +427,15 @@ export default function AssetsPage() {
   };
 
   const searchBox = (
-    <AssetDslSearch
-      query={query}
-      onChange={setQuery}
-      loading={loading}
-      error={dslError}
-      count={query.trim() ? total : undefined}
-    />
+    <div className="w-full min-w-0 max-w-2xl sm:w-[42rem] sm:shrink-0">
+      <AssetDslSearch
+        query={query}
+        onChange={setQuery}
+        loading={loading}
+        error={dslError}
+        count={query.trim() ? total : undefined}
+      />
+    </div>
   );
 
   return (
@@ -574,14 +575,9 @@ export default function AssetsPage() {
           </TabsList>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           {tab !== "overview" && searchBox}
-          <div className="ml-auto text-muted-foreground text-xs tabular-nums">
-            {t("{count} assets", { count: tab === "overview" ? totalAssets : total })}
-          </div>
-        </div>
-        {tab !== "overview" && (
-          <div className={cn("flex flex-wrap items-center gap-1.5", !hasFacetFilters && "xl:hidden")}>
+          {tab !== "overview" && (
             <AssetFacetFilter
               type={tab}
               companyId={companyId}
@@ -589,8 +585,11 @@ export default function AssetsPage() {
               selection={facets}
               onChange={setFacets}
             />
+          )}
+          <div className="ml-auto shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
+            {t("{count} assets", { count: tab === "overview" ? totalAssets : total })}
           </div>
-        )}
+        </div>
 
         {tab === "overview" ? (
           <AssetOverviewPanel

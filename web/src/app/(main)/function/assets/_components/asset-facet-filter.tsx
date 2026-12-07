@@ -562,6 +562,7 @@ export function AssetFacetFilter({ type, companyId, unassigned, selection, onCha
 
       {activeGroups.length > 0 && (
         <>
+          <span className="hidden h-5 w-px shrink-0 bg-border/70 sm:block" />
           <span className="hidden shrink-0 items-center gap-1.5 pl-1 font-medium text-[11px] text-muted-foreground sm:flex">
             <SlidersHorizontalIcon className="size-3" />
             {t("Quick filters")}
