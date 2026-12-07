@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 
-import { ArrowRightIcon, BellIcon, CheckCheckIcon, ShieldAlertIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, BellIcon, CheckCheckIcon, RotateCcwIcon, ShieldAlertIcon, XIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -134,25 +134,27 @@ export function TargetGatePostureBell() {
   const [open, setOpen] = useState(false);
   const alerts = useMemo(() => alertsForPosture(posture), [posture]);
   const visible = alerts.filter((alert) => !dismissed.includes(alert.key));
+  const restorable = alerts.filter((alert) => dismissed.includes(alert.key)).length;
 
-  useEffect(() => {
-    if (visible.length === 0) setOpen(false);
-  }, [visible.length]);
-
-  if (posture.kind === "loading" || visible.length === 0) return null;
+  if (posture.kind === "loading") return null;
 
   const dismiss = (key: string) => {
     const next = [...new Set([...dismissed, key])];
     setDismissed(next);
     writeDismissedAlerts(next);
-    if (visible.length <= 1) setOpen(false);
   };
 
   const clearAll = () => {
     const next = [...new Set([...dismissed, ...alerts.map((alert) => alert.key)])];
     setDismissed(next);
     writeDismissedAlerts(next);
-    setOpen(false);
+  };
+
+  const restoreCleared = () => {
+    const current = new Set(alerts.map((alert) => alert.key));
+    const next = dismissed.filter((key) => !current.has(key));
+    setDismissed(next);
+    writeDismissedAlerts(next);
   };
 
   return (
@@ -161,13 +163,20 @@ export function TargetGatePostureBell() {
         <Button
           variant="ghost"
           size="icon-sm"
-          className="relative text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
+          className={cn(
+            "relative",
+            visible.length > 0
+              ? "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
+              : "text-muted-foreground hover:text-foreground",
+          )}
           aria-label={t("Security alerts")}
         >
           <BellIcon className="size-4" />
-          <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[9px] text-amber-950 leading-none">
-            {visible.length > 9 ? "9+" : visible.length}
-          </span>
+          {visible.length > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[9px] text-amber-950 leading-none">
+              {visible.length > 9 ? "9+" : visible.length}
+            </span>
+          )}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={8} className="w-[340px] gap-0 p-0">
@@ -177,66 +186,93 @@ export function TargetGatePostureBell() {
           </span>
           <div className="min-w-0">
             <p className="font-medium text-xs">{t("Security alerts")}</p>
-            <p className="text-[10px] text-muted-foreground">{t("{count} active", { count: visible.length })}</p>
+            <p className="text-[10px] text-muted-foreground">
+              {visible.length > 0 ? t("{count} active", { count: visible.length }) : t("All clear")}
+            </p>
           </div>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="ml-auto h-6 px-1.5 text-[10px] text-muted-foreground"
-            onClick={clearAll}
-          >
-            <CheckCheckIcon className="size-3" /> {t("Clear all")}
-          </Button>
-        </div>
-        <div className="space-y-2 p-2.5">
-          {visible.map((alert) => (
-            <div
-              key={alert.key}
-              className={cn(
-                "relative rounded-lg border p-2.5 pr-8",
-                alert.severity === "critical"
-                  ? "border-destructive/25 bg-destructive/[0.05]"
-                  : "border-amber-500/25 bg-amber-500/[0.06] dark:bg-amber-400/[0.08]",
-              )}
+          {visible.length > 0 && (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="ml-auto h-6 px-1.5 text-[10px] text-muted-foreground"
+              onClick={clearAll}
             >
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                className="absolute top-1 right-1 text-muted-foreground hover:text-foreground"
-                aria-label={t("Dismiss")}
-                onClick={() => dismiss(alert.key)}
-              >
-                <XIcon className="size-3" />
-              </Button>
-              <div className="flex gap-2">
-                <ShieldAlertIcon
-                  className={cn(
-                    "mt-0.5 size-4 shrink-0",
-                    alert.severity === "critical" ? "text-destructive" : "text-amber-600 dark:text-amber-300",
-                  )}
-                />
-                <div className="min-w-0">
-                  <p className="font-medium text-[11px] leading-snug">{alert.title}</p>
-                  <p className="mt-0.5 text-[10px] text-muted-foreground leading-relaxed">{alert.detail}</p>
-                </div>
-              </div>
-              <Button
-                asChild
-                variant="ghost"
-                size="xs"
-                className="mt-2 h-6 gap-1 px-1.5 text-[10px] text-foreground/80"
-              >
-                <Link prefetch={false} href={alert.href}>
-                  {alert.action}
-                  <ArrowRightIcon className="size-3" />
-                </Link>
-              </Button>
-            </div>
-          ))}
+              <CheckCheckIcon className="size-3" /> {t("Clear all")}
+            </Button>
+          )}
         </div>
-        <p className="border-t px-3 py-2 text-[9px] text-muted-foreground">
-          {t("Cleared alerts return when their state changes.")}
-        </p>
+        {visible.length > 0 ? (
+          <div className="space-y-2 p-2.5">
+            {visible.map((alert) => (
+              <div
+                key={alert.key}
+                className={cn(
+                  "relative rounded-lg border p-2.5 pr-8",
+                  alert.severity === "critical"
+                    ? "border-destructive/25 bg-destructive/[0.05]"
+                    : "border-amber-500/25 bg-amber-500/[0.06] dark:bg-amber-400/[0.08]",
+                )}
+              >
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="absolute top-1 right-1 text-muted-foreground hover:text-foreground"
+                  aria-label={t("Dismiss")}
+                  onClick={() => dismiss(alert.key)}
+                >
+                  <XIcon className="size-3" />
+                </Button>
+                <div className="flex gap-2">
+                  <ShieldAlertIcon
+                    className={cn(
+                      "mt-0.5 size-4 shrink-0",
+                      alert.severity === "critical" ? "text-destructive" : "text-amber-600 dark:text-amber-300",
+                    )}
+                  />
+                  <div className="min-w-0">
+                    <p className="font-medium text-[11px] leading-snug">{alert.title}</p>
+                    <p className="mt-0.5 text-[10px] text-muted-foreground leading-relaxed">{alert.detail}</p>
+                  </div>
+                </div>
+                <Button
+                  asChild
+                  variant="ghost"
+                  size="xs"
+                  className="mt-2 h-6 gap-1 px-1.5 text-[10px] text-foreground/80"
+                >
+                  <Link prefetch={false} href={alert.href}>
+                    {alert.action}
+                    <ArrowRightIcon className="size-3" />
+                  </Link>
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center gap-2 px-4 py-7 text-center">
+            <span className="flex size-10 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <CheckCheckIcon className="size-5" />
+            </span>
+            <div>
+              <p className="font-medium text-xs">{t("No active alerts")}</p>
+              <p className="mt-1 text-[10px] text-muted-foreground">
+                {restorable > 0
+                  ? t("Cleared alerts will return when the alert state changes.")
+                  : t("Security alerts will appear here.")}
+              </p>
+            </div>
+            {restorable > 0 && (
+              <Button variant="outline" size="xs" className="h-6 text-[10px]" onClick={restoreCleared}>
+                <RotateCcwIcon className="size-3" /> {t("Restore cleared alerts")}
+              </Button>
+            )}
+          </div>
+        )}
+        {(visible.length > 0 || restorable > 0) && (
+          <p className="border-t px-3 py-2 text-[9px] text-muted-foreground">
+            {t("Cleared alerts return when their state changes.")}
+          </p>
+        )}
       </PopoverContent>
     </Popover>
   );
