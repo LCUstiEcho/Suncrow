@@ -97,6 +97,106 @@ Suncrow 是一个面向授权安全测试的独立开源平台。它把 AI 规�
 
 *消息中心：推送渠道、聊天机器人、投递记录与全局设置。*
 
+## 界面主题
+
+Suncrow 内置 11 套主题预设，每套都提供亮色与深色两套令牌。在侧边栏底部打开
+“偏好设置 → 主题预设”即可切换，顶栏按钮负责在浅色、深色和跟随系统之间循环。
+主题只改变颜色、表面、圆角和图表色，不会改变路由、数据或权限；选择保存在 Cookie 中，
+并在首屏绘制前应用，不会出现颜色闪烁。
+
+| 主题 | `theme_preset` | 风格 |
+| --- | --- | --- |
+| Suncrow Mono | `default` | 中性黑白灰，默认配色。 |
+| Suncrow Aurora | `neon` | 深色底配亮青色强调，带霓虹感。 |
+| Suncrow Citrus | `tangerine` | 橙色强调，整体更轻快。 |
+| Suncrow Cyan | `suncrow-cyan` | 冷青色强调，保留中性的明暗底。 |
+| Suncrow Dawn | `suncrow-dawn` | 玫瑰与蜜桃色的晨光，搭配暖象牙底。 |
+| Suncrow Dusk | `suncrow-dusk` | 靛蓝与紫色暮光，叠加柔和的蓝紫微光。 |
+| Suncrow Ember | `suncrow-ember` | 陶土红与余烬橙，落在温暖的石质底色上。 |
+| Suncrow Gold | `suncrow-gold` | 与铜质标识呼应的暖铜 / 金色配色。 |
+| Suncrow Iris | `soft-pop` | 柔和紫色强调和圆润表面。 |
+| Suncrow Jade | `suncrow-jade` | 安静的茶绿与松柏色，带一点矿物冷感。 |
+| Suncrow Signal | `brutalist` | 高对比红橙色强调和硬朗边界。 |
+
+下面是全部主题的亮色 / 深色对比图（同一页面、同一组演示数据），点击主题名展开：
+
+<details>
+<summary><strong>Suncrow Mono</strong> · 中性黑白灰</summary>
+
+![Suncrow Mono 亮色与深色对比](screenshots/themes/default.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Aurora</strong> · 深色霓虹</summary>
+
+![Suncrow Aurora 亮色与深色对比](screenshots/themes/neon.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Citrus</strong> · 轻快橙</summary>
+
+![Suncrow Citrus 亮色与深色对比](screenshots/themes/tangerine.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Cyan</strong> · 冷青</summary>
+
+![Suncrow Cyan 亮色与深色对比](screenshots/themes/suncrow-cyan.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Dawn</strong> · 晨光玫瑰</summary>
+
+![Suncrow Dawn 亮色与深色对比](screenshots/themes/suncrow-dawn.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Dusk</strong> · 暮光靛紫</summary>
+
+![Suncrow Dusk 亮色与深色对比](screenshots/themes/suncrow-dusk.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Ember</strong> · 陶土余烬</summary>
+
+![Suncrow Ember 亮色与深色对比](screenshots/themes/suncrow-ember.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Gold</strong> · 暖铜金</summary>
+
+![Suncrow Gold 亮色与深色对比](screenshots/themes/suncrow-gold.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Iris</strong> · 柔和紫</summary>
+
+![Suncrow Iris 亮色与深色对比](screenshots/themes/soft-pop.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Jade</strong> · 茶绿松柏</summary>
+
+![Suncrow Jade 亮色与深色对比](screenshots/themes/suncrow-jade.zh-CN.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Signal</strong> · 高对比信号</summary>
+
+![Suncrow Signal 亮色与深色对比](screenshots/themes/brutalist.zh-CN.png)
+
+</details>
+
 ## 架构
 
 | 组件 | 职责 |

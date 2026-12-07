@@ -56,6 +56,10 @@ properties (colours, borders, shadows and chart colours). They do not change rou
 permissions or component behaviour. The selected preset is stored in the client cookie and
 applied before first paint by the theme boot script.
 
+Light and dark comparison captures for all 11 presets live in `screenshots/themes/`; the Themes
+section of the README embeds them as a collapsible gallery. Add a matching capture when you add
+a preset.
+
 Every preset now uses a `Suncrow <semantic name>` display name. The internal `value` is
 unchanged (`brutalist`, `neon`, `soft-pop`, `tangerine` and so on), so existing theme cookies
 keep working without a migration.

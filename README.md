@@ -77,6 +77,10 @@ circling one solar core.
 - Interactive tasks, agent sessions, findings, evidence and operator review workflows.
 - Target scope enforcement, approval gates, run budgets and task isolation controls.
 - Docker-backed execution through `suncrow-runner`, per-task workers and an egress proxy.
+- Outbound proxy-agent enrollment over an mTLS link: Linux and Windows Server 2016+
+  single-file agents, one-time tokens, approval, heartbeat, Windows service install and
+  lifecycle audit. The tunnel data plane (HTTP CONNECT / SOCKS5) is the next slice, not
+  part of this enrollment foundation.
 - Traffic capture, replay and request/response evidence for provable findings.
 - Recon and testing tooling packaged with the runtime, including common ProjectDiscovery tools,
   `ffuf`, `dalfox`, `sqlmap` and BBOT.
@@ -106,23 +110,126 @@ channels, chat bot, delivery records and global settings tabs.
 
 ![Message center](screenshots/message-center.png)
 
-*Message center: push channels, chat bot, delivery log and global settings.*
+*Message center: channels, chat bot, delivery records and global settings.*
+
+## Themes
+
+Suncrow ships 11 theme presets, each with light and dark token sets. Switch them from
+**Preferences → Theme Preset** at the bottom of the sidebar; the header button cycles light, dark
+and system. Presets only change colours, surfaces, radii and chart colours — never routes, data or
+permissions. The choice is stored in a cookie and applied before first paint.
+
+| Theme | `theme_preset` | Character |
+| --- | --- | --- |
+| Suncrow Mono | `default` | Neutral black, white and grey; the default palette. |
+| Suncrow Aurora | `neon` | Dark surfaces with bright teal accents and a neon glow. |
+| Suncrow Citrus | `tangerine` | Orange accent with a lighter, friendlier tone. |
+| Suncrow Cyan | `suncrow-cyan` | Cool cyan accent on neutral light or dark surfaces. |
+| Suncrow Dawn | `suncrow-dawn` | Rose and peach morning light over warm ivory surfaces. |
+| Suncrow Dusk | `suncrow-dusk` | Indigo and violet twilight with a soft periwinkle glow. |
+| Suncrow Ember | `suncrow-ember` | Burnt clay and ember orange over grounded stone surfaces. |
+| Suncrow Gold | `suncrow-gold` | Warm copper and gold palette that matches the burnished mark. |
+| Suncrow Iris | `soft-pop` | Soft violet accents and rounded surfaces. |
+| Suncrow Jade | `suncrow-jade` | Calm tea-green and pine tones with a cool mineral edge. |
+| Suncrow Signal | `brutalist` | High-contrast red-orange accents and hard edges. |
+
+Light and dark comparisons for every preset, captured from the same page and demo data:
+
+<details>
+<summary><strong>Suncrow Mono</strong> · neutral</summary>
+
+![Suncrow Mono light and dark comparison](screenshots/themes/default.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Aurora</strong> · neon</summary>
+
+![Suncrow Aurora light and dark comparison](screenshots/themes/neon.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Citrus</strong> · light orange</summary>
+
+![Suncrow Citrus light and dark comparison](screenshots/themes/tangerine.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Cyan</strong> · cool cyan</summary>
+
+![Suncrow Cyan light and dark comparison](screenshots/themes/suncrow-cyan.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Dawn</strong> · morning rose</summary>
+
+![Suncrow Dawn light and dark comparison](screenshots/themes/suncrow-dawn.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Dusk</strong> · indigo twilight</summary>
+
+![Suncrow Dusk light and dark comparison](screenshots/themes/suncrow-dusk.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Ember</strong> · burnt clay</summary>
+
+![Suncrow Ember light and dark comparison](screenshots/themes/suncrow-ember.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Gold</strong> · warm copper</summary>
+
+![Suncrow Gold light and dark comparison](screenshots/themes/suncrow-gold.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Iris</strong> · soft violet</summary>
+
+![Suncrow Iris light and dark comparison](screenshots/themes/soft-pop.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Jade</strong> · tea green</summary>
+
+![Suncrow Jade light and dark comparison](screenshots/themes/suncrow-jade.png)
+
+</details>
+
+<details>
+<summary><strong>Suncrow Signal</strong> · high contrast</summary>
+
+![Suncrow Signal light and dark comparison](screenshots/themes/brutalist.png)
+
+</details>
 
 ## Architecture
 
 | Component | Responsibility |
 | --- | --- |
 | `cmd/suncrow` | Control plane, API, authentication, orchestration and web UI host |
-| `cmd/suncrow-runner` | Authenticated Docker execution broker |
+| `cmd/suncrow-runner` | Docker execution broker and outbound proxy agent |
 | Worker container | Per-task command execution under resource and network limits |
 | Egress proxy | Scope-aware outbound traffic enforcement and audit capture |
 | `web/` | Next.js operator console |
 | PostgreSQL 16 | Persistent source of truth for tasks, assets, evidence and findings |
 
-The default Compose stack publishes the console on port `8787` and the recording proxy on `8788`.
-Override the host side with `SUNCROW_PUBLISH_PORT` and `SUNCROW_PROXY_PUBLISH_PORT` in `.env`;
-the container-side ports stay `8787` and `8788`. The runner API listens on `8789` inside the
-Compose network and is not published to the host.
+The default Compose stack publishes the console on port `8787`, the recording proxy on `8788`,
+and the proxy-agent enrollment/link listener on `8443`. Override the host side with
+`SUNCROW_PUBLISH_PORT`, `SUNCROW_PROXY_PUBLISH_PORT` and `SUNCROW_AGENT_PUBLISH_PORT` in
+`.env`; the container-side ports stay `8787`, `8788` and `8443`. Set `SUNCROW_AGENT_URL` to the
+URL agents actually reach (for example `https://suncrow.hq.example:8443`) before generating an
+install command. The runner API listens on `8789` inside the Compose network and is not published
+to the host.
 
 ## Requirements
 
