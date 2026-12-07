@@ -104,7 +104,7 @@ export function ProviderPicker({ onPick }: { onPick: (preset: ProviderPreset | n
         </span>
       </button>
 
-      <div className="flex max-h-[52vh] min-h-0 flex-col gap-4 overflow-y-auto pr-1">
+      <div className="scrollbar-thin flex max-h-[52vh] min-h-0 flex-col gap-4 overflow-y-auto pr-1">
         {GROUP_ORDER.map((group) => {
           const rows = matches
             .filter((p) => p.group === group)
