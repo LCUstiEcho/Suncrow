@@ -14,16 +14,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/server/perm"
 )
 
 // The routes requireAuth serves without a session. They must be exactly the
-// routes tagged perm.Public.
+// routes tagged perm.Public, and the list itself is an exact whitelist.
 var wantPublicRoutes = []string{
 	"GET /api/auth/status",
 	"POST /api/auth/init",
 	"POST /api/auth/login",
-	"POST /api/auth/change-password",
 	"GET /api/health",
 	"GET /api/ready",
 	"GET /api/scan-node/v1/install.sh",
@@ -35,8 +35,9 @@ var wantPublicRoutes = []string{
 	"POST /api/scan-node/v1/work/{id}/artifact",
 }
 
-// Every API route is registered with a permission, and the public ones are
-// exactly the routes requireAuth exempts.
+// Every API route is registered with exactly one capability, and the public
+// ones are exactly the routes requireAuth exempts. perm.Authenticated no
+// longer exists: production routes must name the capability they need.
 func TestEveryRouteHasPermission(t *testing.T) {
 	s := &Server{jwtKey: []byte("0123456789abcdef0123456789abcdef")}
 	mux := s.apiRoutes()
@@ -44,14 +45,16 @@ func TestEveryRouteHasPermission(t *testing.T) {
 		t.Fatalf("only %d routes recorded; the route table looks incomplete", len(mux.perms))
 	}
 	var public []string
+	used := perm.Perm(0)
 	for pattern, p := range mux.perms {
-		switch p {
-		case perm.Public:
+		if p == perm.Public {
 			public = append(public, pattern)
-		case perm.Authenticated:
-		default:
-			t.Errorf("%s: unknown permission %v", pattern, p)
+			continue
 		}
+		if p == 0 || p&perm.Public != 0 || !oneCapability(p) {
+			t.Errorf("%s: %v is not one capability", pattern, p)
+		}
+		used |= p
 	}
 	slices.Sort(public)
 	want := slices.Clone(wantPublicRoutes)
@@ -75,6 +78,22 @@ func TestEveryRouteHasPermission(t *testing.T) {
 			t.Errorf("%s: requireAuth exempt=%v, but permission is %v", pattern, exempt, p)
 		}
 	}
+	// UserAdmin is exercised by the user-management routes added in the next
+	// stage; the rest must already be wired.
+	required := perm.Self | perm.View | perm.Operate | perm.ApproveTask | perm.ApprovePolicy | perm.Workspace | perm.SystemAdmin
+	if !used.Has(required) {
+		t.Errorf("production routes use %v, missing %v", used, required&^used)
+	}
+}
+
+// oneCapability reports whether p is a single non-public capability.
+func oneCapability(p perm.Perm) bool {
+	for _, want := range []perm.Perm{perm.Self, perm.View, perm.Operate, perm.ApproveTask, perm.ApprovePolicy, perm.Workspace, perm.SystemAdmin, perm.UserAdmin} {
+		if p == want {
+			return true
+		}
+	}
+	return false
 }
 
 // No file in the package registers an API route without Server.handle. The
@@ -145,7 +164,7 @@ func TestHandlerDeniesAuthenticatedRoutesWithoutSession(t *testing.T) {
 	h := s.Handler()
 	wildcard := regexp.MustCompile(`\{[^}]*\}`)
 	for pattern, p := range s.apiRoutes().perms {
-		if p != perm.Authenticated {
+		if p == perm.Public {
 			continue
 		}
 		method, path, _ := strings.Cut(pattern, " ")
@@ -157,9 +176,128 @@ func TestHandlerDeniesAuthenticatedRoutesWithoutSession(t *testing.T) {
 	}
 }
 
+// The /api/auth prefix is no longer a blanket exemption. Only the exact
+// sign-in routes are public; me, logout and change-password need a session.
+func TestAuthRoutesAreNotImplicitlyPublic(t *testing.T) {
+	s := &Server{jwtKey: []byte("0123456789abcdef0123456789abcdef")}
+	mux := s.apiRoutes()
+	for pattern, p := range mux.perms {
+		if !strings.HasPrefix(strings.SplitN(pattern, " ", 2)[1], "/api/auth/") {
+			continue
+		}
+		switch pattern {
+		case "GET /api/auth/status", "POST /api/auth/init", "POST /api/auth/login":
+			if p != perm.Public {
+				t.Errorf("%s: permission %v, want public", pattern, p)
+			}
+		default:
+			if p == perm.Public {
+				t.Errorf("%s: auth route is public; add it to sessionFreePaths deliberately", pattern)
+			}
+		}
+	}
+
+	h := s.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+	for _, path := range []string{"/api/auth/me", "/api/auth/logout", "/api/auth/change-password", "/api/auth/sessions", "/api/auth/anything"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("POST", path, nil))
+		if rec.Code != 401 {
+			t.Errorf("%s without a token: status %d, want 401", path, rec.Code)
+		}
+	}
+}
+
+// Operator can run and approve inside a task, but cannot change global
+// policy or system configuration. Admin holds every capability.
+func TestRoleCapabilityMatrix(t *testing.T) {
+	operator := perm.ForRole("operator")
+	for _, allowed := range []perm.Perm{perm.Self, perm.View, perm.Operate, perm.ApproveTask, perm.Workspace} {
+		if !operator.Has(allowed) {
+			t.Errorf("operator lacks %v", allowed)
+		}
+	}
+	for _, denied := range []perm.Perm{perm.ApprovePolicy, perm.SystemAdmin, perm.UserAdmin} {
+		if operator.Has(denied) {
+			t.Errorf("operator unexpectedly has %v", denied)
+		}
+	}
+	admin := perm.ForRole(" ADMIN ")
+	if !admin.Has(perm.All) {
+		t.Errorf("admin has %v, want all", admin)
+	}
+	if got := perm.ForRole("viewer"); got != 0 {
+		t.Errorf("unknown role has %v, want none", got)
+	}
+}
+
+// requirePerm enforces the context principal's role against the recorded
+// capability, and keeps 401 (no principal) separate from 403 (insufficient).
+func TestRequirePermRoleMatrix(t *testing.T) {
+	s := &Server{}
+	mux := newAPIMux()
+	s.handle(mux, "GET /api/view", perm.View, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	s.handle(mux, "POST /api/policy", perm.ApprovePolicy, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	s.handle(mux, "GET /api/me", perm.Self, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	h := s.requirePerm(mux)
+
+	for _, tc := range []struct {
+		name string
+		role string
+		set  bool
+		path string
+		want int
+	}{
+		{"operator view", "operator", true, "/api/view", 204},
+		{"operator policy", "operator", true, "/api/policy", 403},
+		{"operator self", "operator", true, "/api/me", 204},
+		{"admin policy", "admin", true, "/api/policy", 204},
+		{"unknown role", "viewer", true, "/api/view", 403},
+		{"anonymous", "", false, "/api/view", 401},
+	} {
+		r := httptest.NewRequest("POST", tc.path, nil)
+		if tc.path == "/api/view" || tc.path == "/api/me" {
+			r = httptest.NewRequest("GET", tc.path, nil)
+		}
+		if tc.set {
+			r = withPrincipal(r, &Principal{User: &db.User{Role: tc.role}})
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.name, rec.Code, tc.want)
+		}
+	}
+}
+
+// Representative production routes carry the capability from the design
+// matrix, so a broad prefix cannot silently downgrade an approval route.
+func TestRepresentativeRouteCapabilities(t *testing.T) {
+	s := &Server{jwtKey: []byte("0123456789abcdef0123456789abcdef")}
+	perms := s.apiRoutes().perms
+	for pattern, want := range map[string]perm.Perm{
+		"GET /api/tasks":                          perm.View,
+		"POST /api/tasks":                         perm.Operate,
+		"POST /api/tasks/{id}/scope":              perm.ApproveTask,
+		"POST /api/tasks/{id}/intercept-rules":    perm.ApproveTask,
+		"POST /api/companies/{id}/scope":          perm.ApprovePolicy,
+		"POST /api/intercept/rules":               perm.ApprovePolicy,
+		"POST /api/intercept/pending/{id}/decide": perm.ApproveTask,
+		"GET /api/workspace/read":                 perm.Workspace,
+		"POST /api/workspace/write":               perm.SystemAdmin,
+		"GET /api/settings":                       perm.SystemAdmin,
+		"GET /api/auth/me":                        perm.Self,
+	} {
+		if got, ok := perms[pattern]; !ok {
+			t.Errorf("%s: route not registered", pattern)
+		} else if got != want {
+			t.Errorf("%s: permission %v, want %v", pattern, got, want)
+		}
+	}
+}
+
 // A route added to the mux without a permission is denied with 403, even
-// with a valid session, and an authenticated route needs a session even when
-// its path falls under the /api/auth/ prefix that requireAuth exempts.
+// with a valid session; /api/auth is no longer a blanket exemption, so an
+// untagged or mis-tagged auth route still requires a token.
 // Unknown paths and methods behave as before. The routes go through
 // handlerFor, the same chain Handler builds.
 func TestUntaggedRouteIsForbidden(t *testing.T) {
@@ -169,7 +307,10 @@ func TestUntaggedRouteIsForbidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := newAPIMux()
-	s.handle(mux, "GET /api/tagged", perm.Authenticated, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	s.handle(mux, "GET /api/tagged", perm.View, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	s.handle(mux, "GET /api/health", perm.Public, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	// Tagged public but missing from the exact whitelist: requireAuth still
+	// requires a token, so a mis-tagged auth route is not silently exposed.
 	s.handle(mux, "GET /api/auth/open", perm.Public, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
 	reached := false
 	mux.HandleFunc("GET /api/untagged/{id}", func(w http.ResponseWriter, _ *http.Request) {
@@ -181,7 +322,7 @@ func TestUntaggedRouteIsForbidden(t *testing.T) {
 		w.WriteHeader(204)
 	})
 	wildcardReached := false
-	s.handle(mux, "GET /api/{kind}/items/list", perm.Authenticated, func(w http.ResponseWriter, _ *http.Request) {
+	s.handle(mux, "GET /api/{kind}/items/list", perm.View, func(w http.ResponseWriter, _ *http.Request) {
 		wildcardReached = true
 		w.WriteHeader(204)
 	})
@@ -193,10 +334,11 @@ func TestUntaggedRouteIsForbidden(t *testing.T) {
 	}{
 		{"GET", "/api/tagged", true, 204},
 		{"GET", "/api/tagged", false, 401},
-		{"GET", "/api/auth/open", false, 204},
+		{"GET", "/api/health", false, 204},
+		{"GET", "/api/auth/open", false, 401},
 		{"GET", "/api/untagged/1", true, 403},
 		{"GET", "/api/untagged/1", false, 401},
-		{"GET", "/api/auth/untagged", false, 403},
+		{"GET", "/api/auth/untagged", false, 401},
 		{"GET", "/api/missing", true, 404},
 		{"POST", "/api/tagged", true, 405},
 		{"GET", "/api//tagged", true, 307}, // the mux's own path clean-up redirect, as before

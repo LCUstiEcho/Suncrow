@@ -1,27 +1,87 @@
-// Package perm lists the permissions an API route can require.
-//
-// Every route is registered with one of them (Server.handle). For now there
-// are only two: Public routes answer without a session, Authenticated routes
-// need a valid session. Finer permissions come with user accounts and roles.
+// Package perm defines the capabilities an API route can require and the
+// capability sets of the fixed roles.
 package perm
 
-// Perm is the permission a route needs. The zero value means "not set", and
-// a route without a permission is denied.
-type Perm uint8
+import "strings"
+
+// Perm is a set of capabilities. A route records exactly one capability; a
+// principal holds a set. The zero value means "not set", and a route without
+// a capability is denied.
+type Perm uint16
 
 const (
 	// Public routes are served without a session (sign-in, health, ready).
-	Public Perm = iota + 1
-	// Authenticated routes need a valid session.
-	Authenticated
+	Public Perm = 1 << iota
+	// Self covers the caller's own profile, password and sessions.
+	Self
+	// View covers read-only business data.
+	View
+	// Operate covers running and controlling tasks, chat, browser and scans.
+	Operate
+	// ApproveTask covers approvals scoped to one task or conversation.
+	ApproveTask
+	// ApprovePolicy covers cross-task and global authorization changes.
+	ApprovePolicy
+	// Workspace covers reading task workspace files.
+	Workspace
+	// SystemAdmin covers system configuration, secrets and infrastructure.
+	SystemAdmin
+	// UserAdmin covers users, roles and authentication audit.
+	UserAdmin
 )
 
-func (p Perm) String() string {
-	switch p {
-	case Public:
-		return "public"
-	case Authenticated:
-		return "authenticated"
+const (
+	// Operator is the fixed role for people who run and approve work inside a
+	// task, but cannot change global policy or system configuration.
+	Operator = Self | View | Operate | ApproveTask | Workspace
+	// All is every capability an admin holds. It deliberately excludes Public.
+	All = Operator | ApprovePolicy | SystemAdmin | UserAdmin
+)
+
+var names = []struct {
+	p    Perm
+	name string
+}{
+	{Public, "public"},
+	{Self, "self"},
+	{View, "view"},
+	{Operate, "operate"},
+	{ApproveTask, "approve_task"},
+	{ApprovePolicy, "approve_policy"},
+	{Workspace, "workspace"},
+	{SystemAdmin, "system_admin"},
+	{UserAdmin, "user_admin"},
+}
+
+// Has reports whether p contains every capability in need.
+func (p Perm) Has(need Perm) bool {
+	return p&need == need
+}
+
+// ForRole maps a stored users.role value to its capability set. Unknown and
+// empty roles get no capabilities.
+func ForRole(role string) Perm {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin":
+		return All
+	case "operator":
+		return Operator
 	}
-	return "none"
+	return 0
+}
+
+func (p Perm) String() string {
+	if p == 0 {
+		return "none"
+	}
+	var parts []string
+	for _, entry := range names {
+		if p.Has(entry.p) {
+			parts = append(parts, entry.name)
+		}
+	}
+	if len(parts) == 0 {
+		return "unknown"
+	}
+	return strings.Join(parts, "+")
 }

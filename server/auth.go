@@ -408,18 +408,33 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// requireAuth wraps h with JWT validation.
-// /api/auth/*, /api/health, /api/ready and the scan node protocol
-// (/api/scan-node/v1/*) are exempt. Scan node routes authenticate with their own
-// node or registration token in the handler; the install script is public. The
-// session is only ever the bearer token (extractToken), so a foreign page
-// cannot act with the operator's session through a cookie the browser attaches
-// on its own.
+// sessionFreePaths are the only /api/ routes that requireAuth serves without
+// a bearer token. The list is exact, not a prefix: a new /api/auth/* route is
+// authenticated unless it is added here deliberately. The scan-node protocol
+// is exempt by prefix because those routes authenticate with their own node or
+// registration token inside the handler.
+var sessionFreePaths = map[string]struct{}{
+	"/api/auth/status": {},
+	"/api/auth/init":   {},
+	"/api/auth/login":  {},
+	"/api/health":      {},
+	"/api/ready":       {},
+}
+
+func sessionFreePath(path string) bool {
+	if _, ok := sessionFreePaths[path]; ok {
+		return true
+	}
+	return strings.HasPrefix(path, "/api/scan-node/v1/")
+}
+
+// requireAuth wraps h with session validation and injects the resolved
+// Principal into the request context. The session is only ever the bearer
+// token (extractToken), so a foreign page cannot act with the operator's
+// session through a cookie the browser attaches on its own.
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || strings.HasPrefix(p, "/api/scan-node/v1/") ||
-			p == "/api/health" || p == "/api/ready" {
+		if sessionFreePath(r.URL.Path) {
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -428,11 +443,12 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			writeErr(w, 401, "Unauthorized")
 			return
 		}
-		if !s.sessionOK(tok) {
+		p, err := s.authenticate(tok)
+		if err != nil {
 			writeErr(w, 401, "token is invalid or expired")
 			return
 		}
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(w, withPrincipal(r, p))
 	})
 }
 
@@ -719,7 +735,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	p := s.principal(r)
+	p := s.requestPrincipal(r)
 	if p == nil {
 		writeErr(w, 401, "Unauthorized")
 		return
@@ -867,7 +883,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 // GET /api/auth/me returns the current identity and session. Roles are read
 // from users on every call, so a demotion is visible without issuing a new JWT.
 func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
-	p := s.principal(r)
+	p := s.requestPrincipal(r)
 	if p == nil {
 		writeErr(w, 401, "Unauthorized")
 		return
@@ -880,8 +896,8 @@ func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 // POST /api/auth/logout revokes the caller's session. The response is the same
 // whether the session was already revoked, so logout is idempotent.
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
-	p := s.principal(r)
-	if p == nil {
+	p := s.requestPrincipal(r)
+	if p == nil || p.Session == nil {
 		writeErr(w, 401, "Unauthorized")
 		return
 	}

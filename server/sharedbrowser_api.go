@@ -23,11 +23,11 @@ import (
 // All of them sit behind requireAuth like every other /api route.
 
 func (s *Server) registerSharedBrowserRoutes(mux *apiMux) {
-	s.handle(mux, "GET /api/browser/status", perm.Authenticated, s.browserStatus)
-	s.handle(mux, "GET /api/browser/stream", perm.Authenticated, s.browserStream)
-	s.handle(mux, "POST /api/browser/start", perm.Authenticated, s.browserStart)
-	s.handle(mux, "POST /api/browser/control", perm.Authenticated, s.browserControl)
-	s.handle(mux, "POST /api/browser/input", perm.Authenticated, s.browserInput)
+	s.handle(mux, "GET /api/browser/status", perm.Operate, s.browserStatus)
+	s.handle(mux, "GET /api/browser/stream", perm.Operate, s.browserStream)
+	s.handle(mux, "POST /api/browser/start", perm.Operate, s.browserStart)
+	s.handle(mux, "POST /api/browser/control", perm.Operate, s.browserControl)
+	s.handle(mux, "POST /api/browser/input", perm.Operate, s.browserInput)
 }
 
 func (s *Server) browserStatus(w http.ResponseWriter, _ *http.Request) {
