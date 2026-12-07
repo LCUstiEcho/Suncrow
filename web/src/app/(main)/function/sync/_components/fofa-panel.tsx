@@ -542,100 +542,124 @@ export function FofaPanel() {
       </Card>
 
       <div className="grid items-stretch gap-4 xl:grid-cols-2">
-        <Card className="flex h-full flex-col">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <PlugZapIcon className="size-4" /> {t("FOFA connection")}
-            </CardTitle>
-            <span className="text-muted-foreground text-xs">
-              {configured ? t("API key stored") : t("Not configured yet")}
-            </span>
-          </CardHeader>
-          <CardContent className="flex flex-1 flex-col gap-3">
-            <p className="text-muted-foreground text-xs">
-              {t(
-                "FOFA is an external asset index. Queries run on the control plane; the API key never reaches the browser or scan containers.",
-              )}
-            </p>
-            {status?.last_error && (
-              <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-amber-600 text-xs">
-                {status.last_error}
+        <div className="flex min-w-0 flex-col gap-4">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <PlugZapIcon className="size-4" /> {t("FOFA connection")}
+              </CardTitle>
+              <span className="text-muted-foreground text-xs">
+                {configured ? t("API key stored") : t("Not configured yet")}
+              </span>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "FOFA is an external asset index. Queries run on the control plane; the API key never reaches the browser or scan containers.",
+                )}
               </p>
-            )}
-            <div className="grid gap-3 md:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>{t("API base URL")}</Label>
-                <Input value={baseURL} onChange={(e) => setBaseURL(e.target.value)} placeholder="https://fofa.info" />
-              </div>
-              <div className="space-y-1.5">
-                <Label>{t("API key (leave empty to keep the current value)")}</Label>
-                <div className="relative">
-                  <Input
-                    type={showKey ? "text" : "password"}
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="••••••••"
-                    className="pr-9"
-                    autoComplete="new-password"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((v) => !v)}
-                    className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground hover:text-foreground"
-                    aria-label={showKey ? t("Hide API key") : t("Show API key")}
-                  >
-                    {showKey ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
-                  </button>
-                </div>
-                <p className="text-muted-foreground text-[11px]">
-                  {t("API Key authentication only; no email is required.")}
+              {status?.last_error && (
+                <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-amber-600 text-xs">
+                  {status.last_error}
                 </p>
-              </div>
-              <label htmlFor="fofa-enabled" className="flex items-center gap-2 self-end pb-2 text-sm">
-                <Checkbox id="fofa-enabled" checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
-                {t("Enable this asset source")}
-              </label>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => void saveConfig()} disabled={busy === "config"}>
-                <SaveIcon className="size-4" /> {t("Save settings")}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void testConnection()}
-                disabled={busy === "test" || (!configured && !apiKey.trim())}
-              >
-                <CheckCircle2Icon className="size-4" /> {t("Test connection")}
-              </Button>
-            </div>
-            {accountInfo ? (
-              <div className="mt-auto rounded-lg border bg-muted/25 p-3">
-                <div className="mb-2 flex items-center gap-1.5 font-medium text-xs">
-                  <UserRoundIcon className="size-3.5 text-muted-foreground" />
-                  {t("Account info")}
+              )}
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>{t("API base URL")}</Label>
+                  <Input value={baseURL} onChange={(e) => setBaseURL(e.target.value)} placeholder="https://fofa.info" />
                 </div>
-                <div className="grid gap-x-3 gap-y-2 sm:grid-cols-2">
-                  <InfoStat label={t("Account")} value={accountInfo.username || accountInfo.email || "-"} />
-                  <InfoStat
-                    label={t("VIP level")}
-                    value={accountInfo.isvip ? `VIP ${accountInfo.vip_level ?? "-"}` : t("Free")}
-                  />
-                  <InfoStat label={t("FOFA points")} value={formatNumber(accountInfo.fofa_point)} />
-                  <InfoStat label={t("Expires")} value={accountInfo.expiration || "-"} />
-                  <InfoStat label={t("Remaining API queries")} value={formatNumber(accountInfo.remain_api_query)} />
-                  <InfoStat label={t("Remaining API data rows")} value={formatNumber(accountInfo.remain_api_data)} />
-                  <InfoStat label={t("Remaining free points")} value={formatNumber(accountInfo.remain_free_point)} />
-                  <InfoStat label={t("Last verified")} value={formatTime(status?.last_test_at)} />
+                <div className="space-y-1.5">
+                  <Label>{t("API key (leave empty to keep the current value)")}</Label>
+                  <div className="relative">
+                    <Input
+                      type={showKey ? "text" : "password"}
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder="••••••••"
+                      className="pr-9"
+                      autoComplete="new-password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((v) => !v)}
+                      className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground hover:text-foreground"
+                      aria-label={showKey ? t("Hide API key") : t("Show API key")}
+                    >
+                      {showKey ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
+                    </button>
+                  </div>
+                  <p className="text-muted-foreground text-[11px]">
+                    {t("API Key authentication only; no email is required.")}
+                  </p>
                 </div>
+                <label htmlFor="fofa-enabled" className="flex items-center gap-2 self-end pb-2 text-sm">
+                  <Checkbox id="fofa-enabled" checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
+                  {t("Enable this asset source")}
+                </label>
               </div>
-            ) : (
-              <div className="mt-auto rounded-lg border border-dashed bg-muted/20 p-3 text-muted-foreground text-xs">
-                {t("Test the connection to load account quota and expiry.")}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => void saveConfig()} disabled={busy === "config"}>
+                  <SaveIcon className="size-4" /> {t("Save settings")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void testConnection()}
+                  disabled={busy === "test" || (!configured && !apiKey.trim())}
+                >
+                  <CheckCircle2Icon className="size-4" /> {t("Test connection")}
+                </Button>
               </div>
-            )}
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+
+          <Card className="flex flex-1 flex-col">
+            <CardHeader className="flex flex-row items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <UserRoundIcon className="size-4" />
+                {t("Account info")}
+              </CardTitle>
+              {accountInfo && (
+                <Badge variant="outline">{accountInfo.isvip ? `VIP ${accountInfo.vip_level ?? "-"}` : t("Free")}</Badge>
+              )}
+            </CardHeader>
+            <CardContent className="flex flex-1 flex-col justify-between gap-4">
+              {accountInfo ? (
+                <>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <AccountMetric label={t("FOFA points")} value={formatNumber(accountInfo.fofa_point)} accent />
+                    <AccountMetric
+                      label={t("Remaining API queries")}
+                      value={formatNumber(accountInfo.remain_api_query)}
+                    />
+                    <AccountMetric
+                      label={t("Remaining API data rows")}
+                      value={formatNumber(accountInfo.remain_api_data)}
+                    />
+                  </div>
+                  <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                    <InfoStat label={t("Account")} value={accountInfo.username || accountInfo.email || "-"} />
+                    <InfoStat label={t("Expires")} value={accountInfo.expiration || "-"} />
+                    <InfoStat label={t("Remaining free points")} value={formatNumber(accountInfo.remain_free_point)} />
+                    <InfoStat label={t("Last verified")} value={formatTime(status?.last_test_at)} />
+                  </div>
+                  <div className="rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+                    {t(
+                      "API key stays on the control plane; each sync is capped at 20 pages / 5,000 rows and deduplicated.",
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
+                  <UserRoundIcon className="size-8 text-muted-foreground/40" />
+                  <p className="max-w-56 text-muted-foreground text-xs">
+                    {t("Test the connection to load account quota and expiry.")}
+                  </p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
 
         <Card>
           <CardHeader>
@@ -1105,6 +1129,17 @@ function InfoStat({ label, value }: { label: string; value: string | number }) {
     <div className="min-w-0 space-y-0.5">
       <p className="text-muted-foreground text-[11px]">{label}</p>
       <p className="truncate font-medium text-xs tabular-nums">{value}</p>
+    </div>
+  );
+}
+
+function AccountMetric({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+  return (
+    <div
+      className={`rounded-lg border px-3 py-2.5 ${accent ? "border-amber-500/25 bg-amber-500/[0.06]" : "bg-muted/20"}`}
+    >
+      <p className="text-[10px] text-muted-foreground">{label}</p>
+      <p className={`mt-1 font-semibold text-base tabular-nums ${accent ? "text-amber-600" : ""}`}>{value}</p>
     </div>
   );
 }
