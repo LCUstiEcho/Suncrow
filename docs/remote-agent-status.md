@@ -57,8 +57,8 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
 ## 仍需后续
 
 - **控制 outbox/重放**：控制消息仍只有 `request_id` ack，没有 `seq`、持久化
-  outbox、跳号检测和断线重放；`scope_update` 失败时会释放 reservation，而不是
-  在重连后补发。
+  outbox、跳号检测和断线重放；`scope_update` 失败时会撤销 reservation 并暂停
+  任务，而不是在重连后补发。
 - **公司级 scope 传播**：公司 scope 编辑不会自动重写已冻结的
   `task_scope_egress`；运行中任务要由操作员显式编辑任务 scope 或重新 preflight
   才更新。当前保证的是“不静默扩大”，不是“公司一改全量实时传播”。
