@@ -936,7 +936,7 @@ export function FofaPanel() {
                 </Button>
               </div>
             </div>
-            <div className="overflow-x-auto">
+            <div className="max-h-[32rem] overflow-auto rounded-md border [&_th]:bg-background [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10">
               <Table>
                 <TableHeader>
                   <TableRow>
