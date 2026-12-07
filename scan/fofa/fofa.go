@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,11 +29,11 @@ const (
 	maxResponseBytes = 16 << 20
 )
 
-// DefaultFields is the conservative field set requested by the UI. Accounts
-// with a smaller plan may reject individual fields; callers can narrow it.
+// DefaultFields is the conservative field set requested by the UI. Paid fields
+// (lastupdatetime, icon_hash, product, ...) are left out because many plans
+// reject them; Search automatically drops fields the account cannot query.
 var DefaultFields = []string{
-	"host", "ip", "port", "protocol", "domain", "title", "server",
-	"icp", "lastupdatetime", "link", "icon_hash",
+	"host", "ip", "port", "protocol", "domain", "title", "server", "icp", "link",
 }
 
 // AllowedFields is the server-side whitelist. Unknown fields are rejected so a
@@ -100,15 +101,39 @@ type Result struct {
 	Page           int             `json:"page"`
 	Size           int             `json:"size"`
 	Items          []Item          `json:"items"`
+	Fields         []string        `json:"fields"`
+	DroppedFields  []string        `json:"dropped_fields,omitempty"`
 	ConsumedFPoint float64         `json:"consumed_fpoint"`
 	Raw            json.RawMessage `json:"-"`
 }
 
 // Info is the account information returned by /api/v1/info/my.
 type Info struct {
-	Username string  `json:"username"`
-	FPoint   float64 `json:"fpoint"`
-	VIPLevel int     `json:"vip_level"`
+	Email           string  `json:"email"`
+	Username        string  `json:"username"`
+	Category        string  `json:"category"`
+	FCoin           float64 `json:"fcoin"`
+	FPoint          float64 `json:"fofa_point"`
+	RemainFreePoint float64 `json:"remain_free_point"`
+	RemainAPIQuery  int     `json:"remain_api_query"`
+	RemainAPIData   int     `json:"remain_api_data"`
+	VIPLevel        int     `json:"vip_level"`
+	IsVIP           bool    `json:"isvip"`
+	IsVerified      bool    `json:"is_verified"`
+	Expiration      string  `json:"expiration"`
+	Message         string  `json:"message"`
+}
+
+// RetryBaseDelay is the first backoff for FOFA rate-limit responses. Tests
+// lower it; production uses a value comfortably above one request per second.
+var RetryBaseDelay = 1200 * time.Millisecond
+
+const maxRateLimitRetries = 4
+
+var permissionFieldPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`没有权限搜索\s*([a-zA-Z0-9_]+)\s*字段`),
+	regexp.MustCompile(`(?i)no permission[^a-zA-Z0-9_]*([a-zA-Z0-9_]+)`),
+	regexp.MustCompile(`(?i)field\s+["']?([a-zA-Z0-9_]+)["']?\s+(?:is\s+)?not\s+allowed`),
 }
 
 func (c *Client) baseURL() string {
@@ -171,11 +196,46 @@ func (c *Client) Search(ctx context.Context, query string, fields []string, page
 	}
 	email := strings.TrimSpace(c.Email)
 	key := strings.TrimSpace(c.APIKey)
-	if email == "" || key == "" {
-		return nil, fmt.Errorf("%w: FOFA email and API key are required", ErrInvalidQuery)
+	if key == "" {
+		return nil, fmt.Errorf("%w: FOFA API key is required", ErrInvalidQuery)
 	}
+	var dropped []string
+	rateRetries := 0
+	for {
+		parsed, raw, err := c.searchOnce(ctx, email, key, query, fields, page, size, full)
+		if err != nil {
+			if field, ok := permissionDeniedField(err); ok && len(fields) > 1 {
+				next := removeField(fields, field)
+				if len(next) == len(fields) {
+					return nil, err
+				}
+				fields = next
+				dropped = append(dropped, field)
+				continue
+			}
+			if isRateLimited(err) && rateRetries < maxRateLimitRetries {
+				if sleepErr := sleepContext(ctx, RetryBaseDelay<<rateRetries); sleepErr != nil {
+					return nil, sleepErr
+				}
+				rateRetries++
+				continue
+			}
+			return nil, err
+		}
+		parsed.Page = page
+		parsed.Size = size
+		parsed.Raw = raw
+		parsed.Fields = append([]string(nil), fields...)
+		parsed.DroppedFields = append([]string(nil), dropped...)
+		return parsed, nil
+	}
+}
+
+func (c *Client) searchOnce(ctx context.Context, email, key, query string, fields []string, page, size int, full bool) (*Result, []byte, error) {
 	q := url.Values{}
-	q.Set("email", email)
+	if email != "" {
+		q.Set("email", email)
+	}
 	q.Set("key", key)
 	q.Set("qbase64", base64.StdEncoding.EncodeToString([]byte(query)))
 	q.Set("fields", strings.Join(fields, ","))
@@ -187,26 +247,26 @@ func (c *Client) Search(ctx context.Context, query string, fields []string, page
 	endpoint := c.baseURL() + "/api/v1/search/all?" + q.Encode()
 	raw, err := c.get(ctx, endpoint)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	parsed, err := parseSearch(raw, fields)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	parsed.Page = page
-	parsed.Size = size
-	parsed.Raw = raw
-	return parsed, nil
+	return parsed, raw, nil
 }
 
 // Info verifies credentials without consuming search points.
 func (c *Client) Info(ctx context.Context) (*Info, error) {
 	email := strings.TrimSpace(c.Email)
 	key := strings.TrimSpace(c.APIKey)
-	if email == "" || key == "" {
-		return nil, fmt.Errorf("%w: FOFA email and API key are required", ErrInvalidQuery)
+	if key == "" {
+		return nil, fmt.Errorf("%w: FOFA API key is required", ErrInvalidQuery)
 	}
-	q := url.Values{"email": {email}, "key": {key}}
+	q := url.Values{"key": {key}}
+	if email != "" {
+		q.Set("email", email)
+	}
 	raw, err := c.get(ctx, c.baseURL()+"/api/v1/info/my?"+q.Encode())
 	if err != nil {
 		return nil, err
@@ -277,8 +337,13 @@ func parseSearch(raw []byte, fields []string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	total := envelope.Total
+	// FOFA v1 reports the hit count as "size" and has no "total" field.
+	if total <= 0 && envelope.Size > 0 {
+		total = envelope.Size
+	}
 	return &Result{
-		Total:          envelope.Total,
+		Total:          total,
 		ConsumedFPoint: envelope.ConsumedFPoint,
 		Items:          items,
 	}, nil
@@ -448,6 +513,56 @@ func truthy(raw json.RawMessage) bool {
 		return s != "" && s != "false" && s != "0"
 	}
 	return false
+}
+
+// permissionDeniedField extracts the field name from a FOFA plan-permission
+// error so Search can retry with that column removed.
+func permissionDeniedField(err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	message := err.Error()
+	for _, pattern := range permissionFieldPatterns {
+		if match := pattern.FindStringSubmatch(message); len(match) == 2 {
+			return strings.ToLower(strings.TrimSpace(match[1])), true
+		}
+	}
+	return "", false
+}
+
+func removeField(fields []string, drop string) []string {
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if field != drop {
+			out = append(out, field)
+		}
+	}
+	return out
+}
+
+// isRateLimited covers FOFA's 45012 response and generic HTTP throttling.
+func isRateLimited(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	for _, marker := range []string{"45012", "请求速度过快", "too many requests", "rate limit", "http 429", "http 503"} {
+		if strings.Contains(message, strings.ToLower(marker)) {
+			return true
+		}
+	}
+	return false
+}
+
+func sleepContext(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func firstNonEmpty(values ...string) string {

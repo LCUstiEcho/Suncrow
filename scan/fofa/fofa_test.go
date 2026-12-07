@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSearchBuildsQueryAndParsesRows(t *testing.T) {
@@ -86,15 +87,107 @@ func TestInfo(t *testing.T) {
 		if r.URL.Path != "/api/v1/info/my" {
 			t.Fatalf("path = %s", r.URL.Path)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": false, "username": "acme", "fpoint": 123, "vip_level": 2})
+		if r.URL.Query().Get("email") != "" {
+			t.Fatalf("key-only info sent email=%q", r.URL.Query().Get("email"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": false, "email": "z***m", "username": "acme", "fofa_point": 20258,
+			"remain_api_query": 9996, "remain_api_data": 99992, "vip_level": 11,
+			"isvip": true, "expiration": "2027-12-02",
+		})
 	}))
 	defer srv.Close()
-	c := &Client{BaseURL: srv.URL, Email: "u", APIKey: "k", HTTPClient: srv.Client()}
+	c := &Client{BaseURL: srv.URL, APIKey: "k", HTTPClient: srv.Client()}
 	info, err := c.Info(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Username != "acme" || info.FPoint != 123 || info.VIPLevel != 2 {
+	if info.Username != "acme" || info.FPoint != 20258 || info.VIPLevel != 11 ||
+		info.RemainAPIQuery != 9996 || info.RemainAPIData != 99992 || !info.IsVIP {
 		t.Fatalf("info = %+v", info)
+	}
+}
+
+func TestSearchKeyOnlyUsesSizeAsTotal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("email") != "" {
+			t.Fatalf("key-only search sent email=%q", q.Get("email"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": false, "size": 68, "page": 1, "consumed_fpoint": 0,
+			"results": [][]string{{"https://www.example.com", "104.20.23.154", "443", "https", "example.com", "Example Domain", "cloudflare", "", "https://www.example.com"}},
+		})
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, APIKey: "k", HTTPClient: srv.Client()}
+	result, err := c.Search(context.Background(), `domain="example.com"`, nil, 1, 100, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 68 || len(result.Items) != 1 || result.Items[0].Port != 443 {
+		t.Fatalf("result = %+v", result)
+	}
+	if len(result.Fields) == 0 || result.Fields[0] != "host" {
+		t.Fatalf("effective fields = %v", result.Fields)
+	}
+}
+
+func TestSearchDropsForbiddenField(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		fields := r.URL.Query().Get("fields")
+		if strings.Contains(fields, "lastupdatetime") {
+			_, _ = w.Write([]byte(`{"error":true,"errmsg":"[820001] 没有权限搜索lastupdatetime字段"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": false, "size": 1,
+			"results": [][]string{{"example.com", "198.51.100.1"}},
+		})
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, APIKey: "k", HTTPClient: srv.Client()}
+	result, err := c.Search(context.Background(), `domain="example.com"`,
+		[]string{"host", "ip", "lastupdatetime"}, 1, 100, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+	if len(result.Fields) != 2 || result.Fields[0] != "host" || result.Fields[1] != "ip" {
+		t.Fatalf("effective fields = %v", result.Fields)
+	}
+	if len(result.DroppedFields) != 1 || result.DroppedFields[0] != "lastupdatetime" {
+		t.Fatalf("dropped fields = %v", result.DroppedFields)
+	}
+}
+
+func TestSearchRetriesRateLimit(t *testing.T) {
+	oldDelay := RetryBaseDelay
+	RetryBaseDelay = time.Millisecond
+	t.Cleanup(func() { RetryBaseDelay = oldDelay })
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			_, _ = w.Write([]byte(`{"error":true,"errmsg":"[45012] 请求速度过快"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": false, "size": 1,
+			"results": [][]string{{"example.com", "198.51.100.1"}},
+		})
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, APIKey: "k", HTTPClient: srv.Client()}
+	result, err := c.Search(context.Background(), `domain="example.com"`, []string{"host", "ip"}, 1, 100, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || result.Total != 1 || len(result.Items) != 1 {
+		t.Fatalf("calls=%d result=%+v", calls, result)
 	}
 }

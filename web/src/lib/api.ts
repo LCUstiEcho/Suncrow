@@ -31,6 +31,7 @@ import type {
   AssetSourceQuery,
   AssetSourceRun,
   AssetSourceRunItem,
+  FofaAccountInfo,
   Audit,
   AuthAuditSummary,
   AuthMe,
@@ -1887,9 +1888,7 @@ export const api = {
   fofaConfig: (body: { enabled: boolean; base_url?: string; email?: string; api_key?: string }) =>
     put<AssetSourceConfig>("/asset-sources/fofa/config", body),
   fofaTest: () =>
-    post<{ ok: boolean; info?: { username: string; fpoint: number; vip_level: number }; error?: string }>(
-      "/asset-sources/fofa/test",
-    ),
+    post<{ ok: boolean; info?: FofaAccountInfo; error?: string }>("/asset-sources/fofa/test"),
   fofaQueries: (companyId?: number) =>
     get<{ queries: AssetSourceQuery[]; count: number }>(
       `/asset-sources/fofa/queries${companyId ? `?company_id=${companyId}` : ""}`,
@@ -1924,7 +1923,33 @@ export const api = {
       total: number;
       page: number;
       size: number;
+      fields?: string[];
+      dropped_fields?: string[];
     }>("/asset-sources/fofa/search", body),
+  fofaSync: (body: {
+    query_id?: number;
+    company_id: number;
+    query?: string;
+    fields?: string[];
+    page?: number;
+    pages?: number;
+    size?: number;
+    full?: boolean;
+    auto_import?: boolean;
+    confirm_authorized?: boolean;
+  }) =>
+    post<{
+      run: AssetSourceRun;
+      items: AssetSourceRunItem[];
+      count: number;
+      stored: number;
+      total: number;
+      pages_fetched: number;
+      truncated: boolean;
+      fields?: string[];
+      dropped_fields?: string[];
+      import?: AssetSourceImportResult | null;
+    }>("/asset-sources/fofa/sync", body),
   fofaImport: (body: { run_id: number; company_id: number; external_ids?: string[]; confirm_authorized: boolean }) =>
     post<AssetSourceImportResult>("/asset-sources/fofa/import", body),
   fofaRuns: (companyId?: number) =>

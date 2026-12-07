@@ -2518,11 +2518,28 @@ export interface AssetSourceConfig {
   base_url: string;
   configured: boolean;
   email?: string;
+  last_info?: FofaAccountInfo;
   last_test_at?: string;
   last_test_ok: boolean;
   last_error: string;
   updated_by?: string;
   updated_at: string;
+}
+
+export interface FofaAccountInfo {
+  email?: string;
+  username?: string;
+  category?: string;
+  fcoin?: number;
+  fofa_point?: number;
+  remain_free_point?: number;
+  remain_api_query?: number;
+  remain_api_data?: number;
+  vip_level?: number;
+  isvip?: boolean;
+  is_verified?: boolean;
+  expiration?: string;
+  message?: string;
 }
 
 export interface AssetSourceQuery {

@@ -34,17 +34,18 @@ var (
 
 // AssetSourceConfig is the public, non-secret view of a connector config.
 type AssetSourceConfig struct {
-	Source     string     `json:"source"`
-	Exists     bool       `json:"exists"`
-	Enabled    bool       `json:"enabled"`
-	BaseURL    string     `json:"base_url"`
-	Configured bool       `json:"configured"`
-	Email      string     `json:"email,omitempty"`
-	LastTestAt *time.Time `json:"last_test_at,omitempty"`
-	LastTestOK bool       `json:"last_test_ok"`
-	LastError  string     `json:"last_error"`
-	UpdatedBy  string     `json:"updated_by,omitempty"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	Source     string          `json:"source"`
+	Exists     bool            `json:"exists"`
+	Enabled    bool            `json:"enabled"`
+	BaseURL    string          `json:"base_url"`
+	Configured bool            `json:"configured"`
+	Email      string          `json:"email,omitempty"`
+	LastInfo   json.RawMessage `json:"last_info,omitempty"`
+	LastTestAt *time.Time      `json:"last_test_at,omitempty"`
+	LastTestOK bool            `json:"last_test_ok"`
+	LastError  string          `json:"last_error"`
+	UpdatedBy  string          `json:"updated_by,omitempty"`
+	UpdatedAt  time.Time       `json:"updated_at"`
 }
 
 // AssetSourceConfigInput updates one config. Empty Email/APIKey keep the
@@ -259,14 +260,15 @@ func (s *AssetSourceStore) GetConfig(source string) (*AssetSourceConfig, error) 
 	var (
 		cfg        AssetSourceConfig
 		credential string
+		lastInfo   []byte
 		lastTest   sql.NullTime
 	)
 	err = s.db.QueryRow(`
 SELECT source, enabled, base_url, credential, last_test_at, last_test_ok,
-       last_error, updated_by, updated_at
+       last_error, updated_by, updated_at, last_info
 FROM asset_source_configs WHERE source=$1`, source).Scan(
 		&cfg.Source, &cfg.Enabled, &cfg.BaseURL, &credential, &lastTest,
-		&cfg.LastTestOK, &cfg.LastError, &cfg.UpdatedBy, &cfg.UpdatedAt,
+		&cfg.LastTestOK, &cfg.LastError, &cfg.UpdatedBy, &cfg.UpdatedAt, &lastInfo,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &AssetSourceConfig{
@@ -286,7 +288,10 @@ FROM asset_source_configs WHERE source=$1`, source).Scan(
 		return nil, err
 	}
 	cfg.Email = cred.Email
-	cfg.Configured = cred.Email != "" && cred.APIKey != ""
+	cfg.Configured = cred.APIKey != ""
+	if len(lastInfo) > 0 && string(lastInfo) != "{}" {
+		cfg.LastInfo = json.RawMessage(lastInfo)
+	}
 	return &cfg, nil
 }
 
@@ -328,7 +333,9 @@ func (s *AssetSourceStore) SaveConfig(source string, in AssetSourceConfigInput) 
 	if v := strings.TrimSpace(in.Email); v != "" {
 		cred.Email = v
 	}
+	keyChanged := false
 	if v := strings.TrimSpace(in.APIKey); v != "" {
+		keyChanged = v != cred.APIKey
 		cred.APIKey = v
 	}
 	raw, err := json.Marshal(cred)
@@ -343,8 +350,11 @@ func (s *AssetSourceStore) SaveConfig(source string, in AssetSourceConfigInput) 
 INSERT INTO asset_source_configs(source, enabled, base_url, credential, updated_by)
 VALUES ($1,$2,$3,$4,$5)
 ON CONFLICT (source) DO UPDATE SET
-    enabled=$2, base_url=$3, credential=$4, updated_by=$5, updated_at=now()`,
-		source, in.Enabled, baseURL, sealed, strings.TrimSpace(in.UpdatedBy))
+    enabled=$2, base_url=$3, credential=$4, updated_by=$5, updated_at=now(),
+    last_test_ok=CASE WHEN $6 THEN false ELSE asset_source_configs.last_test_ok END,
+    last_error=CASE WHEN $6 THEN '' ELSE asset_source_configs.last_error END,
+    last_info=CASE WHEN $6 THEN '{}'::jsonb ELSE asset_source_configs.last_info END`,
+		source, in.Enabled, baseURL, sealed, strings.TrimSpace(in.UpdatedBy), keyChanged)
 	if err != nil {
 		return nil, err
 	}
@@ -373,8 +383,9 @@ func (s *AssetSourceStore) Credentials(source string) (email, apiKey, baseURL st
 	return cred.Email, cred.APIKey, baseURL, nil
 }
 
-// SetTestResult records the last connection test.
-func (s *AssetSourceStore) SetTestResult(source string, ok bool, testErr string) error {
+// SetTestResult records the last connection test. info is stored only for a
+// successful probe so the UI can show account/quota details between calls.
+func (s *AssetSourceStore) SetTestResult(source string, ok bool, testErr string, info any) error {
 	source, err := normalizeAssetSource(source)
 	if err != nil {
 		return err
@@ -382,11 +393,26 @@ func (s *AssetSourceStore) SetTestResult(source string, ok bool, testErr string)
 	if len(testErr) > 1000 {
 		testErr = testErr[:1000]
 	}
+	var raw []byte
+	if ok && info != nil {
+		raw, err = json.Marshal(info)
+		if err != nil {
+			return err
+		}
+	}
 	_, err = s.db.Exec(`
 UPDATE asset_source_configs
-SET last_test_at=now(), last_test_ok=$2, last_error=$3, updated_at=now()
-WHERE source=$1`, source, ok, testErr)
+SET last_test_at=now(), last_test_ok=$2, last_error=$3, updated_at=now(),
+    last_info=CASE WHEN $4::jsonb IS NULL THEN last_info ELSE $4::jsonb END
+WHERE source=$1`, source, ok, testErr, nullJSON(raw))
 	return err
+}
+
+func nullJSON(raw []byte) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	return string(raw)
 }
 
 // ListQueries returns saved queries, newest first.
@@ -578,8 +604,17 @@ func encodeFOFAQuery(query string) string {
 
 // InsertRunItems stores preview rows in request order.
 func (s *AssetSourceStore) InsertRunItems(runID int64, items []fofa.Item) error {
+	return s.InsertRunItemsFrom(runID, 0, items)
+}
+
+// InsertRunItemsFrom stores a page of preview rows starting at ordinal. It is
+// used by multi-page syncs so later pages do not collide with earlier ones.
+func (s *AssetSourceStore) InsertRunItemsFrom(runID int64, startOrdinal int, items []fofa.Item) error {
 	if runID <= 0 {
 		return fmt.Errorf("%w: run id is required", ErrAssetSourceValidation)
+	}
+	if startOrdinal < 0 {
+		return fmt.Errorf("%w: ordinal must not be negative", ErrAssetSourceValidation)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -604,12 +639,20 @@ INSERT INTO asset_source_run_items(
     title, server, observed_at, raw
 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
 ON CONFLICT (run_id, ordinal) DO NOTHING`,
-			runID, i, item.ExternalID, item.Host, item.Domain, item.IP,
+			runID, startOrdinal+i, item.ExternalID, item.Host, item.Domain, item.IP,
 			port, item.Protocol, item.Title, item.Server, item.ObservedAt, string(raw)); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// UpdateRunFields records the effective field list after the client dropped
+// fields the account is not allowed to query.
+func (s *AssetSourceStore) UpdateRunFields(runID int64, fields []string) error {
+	_, err := s.db.Exec(`UPDATE asset_source_runs SET fields=$2 WHERE id=$1`,
+		runID, strings.Join(fields, ","))
+	return err
 }
 
 // FinishRun records a successful search page.

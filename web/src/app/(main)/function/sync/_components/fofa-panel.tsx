@@ -5,6 +5,7 @@ import * as React from "react";
 import {
   CheckCircle2Icon,
   DatabaseIcon,
+  DownloadIcon,
   HistoryIcon,
   Loader2Icon,
   PlayIcon,
@@ -36,9 +37,35 @@ import type {
   AssetSourceRun,
   AssetSourceRunItem,
   Company,
+  FofaAccountInfo,
 } from "@/lib/types";
 
-const DEFAULT_FIELDS = "host,ip,port,protocol,domain,title,server,icp,lastupdatetime,link,icon_hash";
+const DEFAULT_FIELDS = "host,ip,port,protocol,domain,title,server,icp,link";
+const FIELD_OPTIONS = [
+  "host",
+  "ip",
+  "port",
+  "protocol",
+  "domain",
+  "title",
+  "server",
+  "icp",
+  "link",
+  "jarm",
+  "cname",
+  "country",
+  "province",
+  "city",
+  "os",
+  "lastupdatetime",
+  "icon_hash",
+  "product",
+  "product_category",
+  "banner",
+  "header",
+  "cert",
+  "fid",
+];
 
 export function FofaPanel() {
   const [status, setStatus] = React.useState<AssetSourceConfig | null>(null);
@@ -54,6 +81,7 @@ export function FofaPanel() {
   const [fields, setFields] = React.useState(DEFAULT_FIELDS);
   const [page, setPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(100);
+  const [pages, setPages] = React.useState(3);
   const [full, setFull] = React.useState(false);
   const [queryName, setQueryName] = React.useState("");
   const [busy, setBusy] = React.useState("");
@@ -63,6 +91,17 @@ export function FofaPanel() {
   const [confirmed, setConfirmed] = React.useState(false);
   const [importResult, setImportResult] = React.useState<AssetSourceImportResult | null>(null);
   const [scanBusy, setScanBusy] = React.useState(false);
+  const [accountInfo, setAccountInfo] = React.useState<FofaAccountInfo | null>(null);
+  const [effectiveFields, setEffectiveFields] = React.useState<string[]>([]);
+  const [droppedFields, setDroppedFields] = React.useState<string[]>([]);
+  const [syncSummary, setSyncSummary] = React.useState<{
+    pages: number;
+    rows: number;
+    total: number;
+    truncated: boolean;
+    imported?: number;
+    skipped?: number;
+  } | null>(null);
 
   const refresh = React.useCallback(async () => {
     try {
@@ -75,6 +114,7 @@ export function FofaPanel() {
       setStatus(s);
       setBaseURL(s.base_url || "https://fofa.info");
       setEmail(s.email ?? "");
+      setAccountInfo(s.last_info ?? null);
       setEnabled(s.enabled);
       setCompanies(c);
       setQueries(q.queries ?? []);
@@ -91,6 +131,24 @@ export function FofaPanel() {
   const configured = !!status?.configured;
   const company = companies.find((c) => String(c.id) === companyId);
   const selectableItems = React.useMemo(() => items.filter((item) => !item.imported), [items]);
+  const fieldTokens = React.useMemo(
+    () =>
+      fields
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean),
+    [fields],
+  );
+  const toggleField = (name: string) => {
+    setFields((prev) => {
+      const tokens = prev
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean);
+      const next = tokens.includes(name) ? tokens.filter((v) => v !== name) : [...tokens, name];
+      return next.join(",");
+    });
+  };
 
   const loadRun = React.useCallback(async (runID: number) => {
     const [runResult, itemResult] = await Promise.all([api.fofaRun(runID), api.fofaRunItems(runID, 200, 0)]);
@@ -125,10 +183,11 @@ export function FofaPanel() {
     setBusy("test");
     try {
       const r = await api.fofaTest();
+      setAccountInfo(r.info ?? null);
       toast.success(
-        t("FOFA connection OK (account {user}, points {points})", {
+        t("FOFA connection OK (account {user}, FOFA points {points})", {
           user: r.info?.username ?? "-",
-          points: r.info?.fpoint ?? 0,
+          points: r.info?.fofa_point ?? 0,
         }),
       );
       await refresh();
@@ -147,6 +206,7 @@ export function FofaPanel() {
     }
     setBusy("search");
     setImportResult(null);
+    setSyncSummary(null);
     setConfirmed(false);
     setSelected(new Set());
     try {
@@ -164,10 +224,85 @@ export function FofaPanel() {
       });
       setRun(r.run);
       setItems(r.items ?? []);
+      setEffectiveFields(r.fields ?? []);
+      setDroppedFields(r.dropped_fields ?? []);
       toast.success(t("FOFA returned {count} rows (total {total})", { count: r.items?.length ?? 0, total: r.total }));
+      if ((r.dropped_fields ?? []).length > 0) {
+        toast.info(
+          t("Skipped fields without plan permission: {fields}", {
+            fields: (r.dropped_fields ?? []).join(", "),
+          }),
+        );
+      }
       setRuns((prev) => [r.run, ...prev.filter((x) => x.id !== r.run.id)].slice(0, 50));
     } catch (e) {
       toast.error(t("FOFA search failed: {error}", { error: (e as Error).message }));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const syncAll = async () => {
+    if (!companyId) {
+      toast.error(t("Select the target company before searching"));
+      return;
+    }
+    if (!confirmed) {
+      toast.error(t("Confirm these assets are authorized for the selected company"));
+      return;
+    }
+    setBusy("sync");
+    setImportResult(null);
+    setSyncSummary(null);
+    setSelected(new Set());
+    try {
+      const r = await api.fofaSync({
+        company_id: Number(companyId),
+        query: queryText,
+        fields: fieldTokens,
+        page,
+        pages,
+        size: pageSize,
+        full,
+        auto_import: true,
+        confirm_authorized: true,
+      });
+      setRun(r.run);
+      setItems(r.items ?? []);
+      setEffectiveFields(r.fields ?? []);
+      setDroppedFields(r.dropped_fields ?? []);
+      setSyncSummary({
+        pages: r.pages_fetched,
+        rows: r.run.returned_count,
+        total: r.total,
+        truncated: r.truncated,
+        imported: r.import?.imported,
+        skipped: r.import?.skipped,
+      });
+      if (r.import) {
+        setImportResult(r.import);
+        toast.success(
+          t("FOFA sync imported {imported} rows into {company}", {
+            imported: r.import.imported,
+            company: company?.name ?? "",
+          }),
+        );
+      } else {
+        toast.success(t("FOFA sync fetched {count} rows", { count: r.run.returned_count }));
+      }
+      if (r.truncated) {
+        toast.info(t("FOFA sync stopped at the safety limit; narrow the query or fetch fewer pages."));
+      }
+      if ((r.dropped_fields ?? []).length > 0) {
+        toast.info(
+          t("Skipped fields without plan permission: {fields}", {
+            fields: (r.dropped_fields ?? []).join(", "),
+          }),
+        );
+      }
+      await refresh();
+    } catch (e) {
+      toast.error(t("FOFA sync failed: {error}", { error: (e as Error).message }));
     } finally {
       setBusy("");
     }
@@ -313,8 +448,12 @@ export function FofaPanel() {
               <Input value={baseURL} onChange={(e) => setBaseURL(e.target.value)} placeholder="https://fofa.info" />
             </div>
             <div className="space-y-1.5">
-              <Label>{t("FOFA account email")}</Label>
-              <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="security@example.com" />
+              <Label>{t("FOFA account email (optional; legacy accounts)")}</Label>
+              <Input
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={t("Leave empty to authenticate with the API key only")}
+              />
             </div>
             <div className="space-y-1.5">
               <Label>{t("API key (leave empty to keep the current value)")}</Label>
@@ -343,6 +482,21 @@ export function FofaPanel() {
               <CheckCircle2Icon className="size-4" /> {t("Test connection")}
             </Button>
           </div>
+          {accountInfo && (
+            <div className="grid gap-2 rounded-md border bg-muted/30 p-3 sm:grid-cols-2 lg:grid-cols-4">
+              <InfoStat label={t("Account")} value={accountInfo.username || accountInfo.email || "-"} />
+              <InfoStat
+                label={t("VIP level")}
+                value={accountInfo.isvip ? `VIP ${accountInfo.vip_level ?? "-"}` : t("Free")}
+              />
+              <InfoStat label={t("FOFA points")} value={formatNumber(accountInfo.fofa_point)} />
+              <InfoStat label={t("Expires")} value={accountInfo.expiration || "-"} />
+              <InfoStat label={t("Remaining API queries")} value={formatNumber(accountInfo.remain_api_query)} />
+              <InfoStat label={t("Remaining API data rows")} value={formatNumber(accountInfo.remain_api_data)} />
+              <InfoStat label={t("Remaining free points")} value={formatNumber(accountInfo.remain_free_point)} />
+              <InfoStat label={t("Last verified")} value={formatTime(status?.last_test_at)} />
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -358,7 +512,7 @@ export function FofaPanel() {
               {t("Save and enable the FOFA asset source before searching.")}
             </p>
           )}
-          <div className="grid gap-3 md:grid-cols-4">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
             <div className="space-y-1.5">
               <Label>{t("Target company")}</Label>
               <Select value={companyId} onValueChange={setCompanyId}>
@@ -375,7 +529,7 @@ export function FofaPanel() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>{t("Page")}</Label>
+              <Label>{t("Start page")}</Label>
               <Input
                 type="number"
                 min={1}
@@ -385,13 +539,28 @@ export function FofaPanel() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label>{t("Article / result limit")}</Label>
+              <Label>{t("Rows per page")}</Label>
+              <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[50, 100, 200].map((size) => (
+                    <SelectItem key={size} value={String(size)}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("Pages to sync")}</Label>
               <Input
                 type="number"
                 min={1}
-                max={200}
-                value={pageSize}
-                onChange={(e) => setPageSize(Math.min(200, Math.max(1, Number(e.target.value) || 100)))}
+                max={20}
+                value={pages}
+                onChange={(e) => setPages(Math.min(20, Math.max(1, Number(e.target.value) || 1)))}
               />
             </div>
             <label htmlFor="fofa-full" className="flex items-center gap-2 self-end pb-2 text-sm">
@@ -409,9 +578,38 @@ export function FofaPanel() {
               placeholder={'domain="example.com" && country="CN"'}
             />
           </div>
-          <div className="space-y-1.5">
-            <Label>{t("Fields (comma separated)")}</Label>
-            <Input value={fields} onChange={(e) => setFields(e.target.value)} className="font-mono text-xs" />
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label>{t("Fields")}</Label>
+              <span className="text-muted-foreground text-[11px]">
+                {t("Fields your plan cannot query are skipped automatically.")}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {FIELD_OPTIONS.map((name) => {
+                const active = fieldTokens.includes(name);
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => toggleField(name)}
+                    className={
+                      active
+                        ? "rounded-full border border-primary bg-primary px-2 py-0.5 font-mono text-[11px] text-primary-foreground"
+                        : "rounded-full border bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:bg-muted"
+                    }
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+            <Input
+              value={fields}
+              onChange={(e) => setFields(e.target.value)}
+              className="font-mono text-xs"
+              placeholder={DEFAULT_FIELDS}
+            />
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-52 flex-1 space-y-1.5">
@@ -423,9 +621,34 @@ export function FofaPanel() {
             </Button>
             <Button size="sm" onClick={() => void search()} disabled={busy === "search" || !configured || !enabled}>
               {busy === "search" ? <Loader2Icon className="size-4 animate-spin" /> : <SearchIcon className="size-4" />}
-              {t("Search FOFA")}
+              {t("Preview page")}
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void syncAll()}
+              disabled={busy === "sync" || !configured || !enabled || !confirmed || !companyId}
+            >
+              {busy === "sync" ? (
+                <Loader2Icon className="size-4 animate-spin" />
+              ) : (
+                <DownloadIcon className="size-4" />
+              )}
+              {t("Sync and import {pages} pages", { pages })}
             </Button>
           </div>
+          <label htmlFor="fofa-confirm" className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs">
+            <Checkbox
+              id="fofa-confirm"
+              checked={confirmed}
+              onCheckedChange={(v) => setConfirmed(v === true)}
+              className="mt-0.5"
+            />
+            <span>
+              {t("I confirm these assets are authorized for {company}.", {
+                company: company?.name ?? t("the selected company"),
+              })}
+            </span>
+          </label>
           {queries.length > 0 && (
             <div className="space-y-2">
               <p className="flex items-center gap-1 font-medium text-xs">
@@ -482,6 +705,41 @@ export function FofaPanel() {
             </p>
           </CardHeader>
           <CardContent className="space-y-3">
+            {syncSummary && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
+                <DownloadIcon className="size-4 text-emerald-600" />
+                <span>
+                  {t("Synced {pages} page(s), fetched {rows} rows / total {total}", {
+                    pages: syncSummary.pages,
+                    rows: syncSummary.rows,
+                    total: syncSummary.total,
+                  })}
+                </span>
+                {typeof syncSummary.imported === "number" && (
+                  <Badge variant="secondary">
+                    {t("Imported {imported}, skipped {skipped}", {
+                      imported: syncSummary.imported,
+                      skipped: syncSummary.skipped ?? 0,
+                    })}
+                  </Badge>
+                )}
+                {syncSummary.truncated && <Badge variant="destructive">{t("Truncated at safety limit")}</Badge>}
+              </div>
+            )}
+            {(effectiveFields.length > 0 || droppedFields.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {effectiveFields.length > 0 && (
+                  <span className="text-muted-foreground">
+                    {t("Effective fields: {fields}", { fields: effectiveFields.join(", ") })}
+                  </span>
+                )}
+                {droppedFields.length > 0 && (
+                  <Badge variant="outline" className="border-amber-500/40 text-amber-600">
+                    {t("Skipped: {fields}", { fields: droppedFields.join(", ") })}
+                  </Badge>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2">
               <ShieldAlertIcon className="size-4 text-amber-600" />
               <p className="min-w-64 flex-1 text-xs">
@@ -489,12 +747,6 @@ export function FofaPanel() {
                   "FOFA is a third-party index. Import does not add these assets to the company scope; confirm the operator authorization before importing or scanning.",
                 )}
               </p>
-              <label htmlFor="fofa-confirm" className="flex items-center gap-2 text-xs">
-                <Checkbox id="fofa-confirm" checked={confirmed} onCheckedChange={(v) => setConfirmed(v === true)} />
-                {t("I confirm these assets are authorized for {company}", {
-                  company: company?.name ?? t("the selected company"),
-                })}
-              </label>
             </div>
             <div className="overflow-x-auto">
               <Table>
@@ -648,6 +900,20 @@ function formatTime(value?: string) {
   if (!value) return "";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function formatNumber(value?: number) {
+  if (value === undefined || value === null) return "-";
+  return new Intl.NumberFormat().format(value);
+}
+
+function InfoStat({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="min-w-0 space-y-0.5">
+      <p className="text-muted-foreground text-[11px]">{label}</p>
+      <p className="truncate font-medium text-xs tabular-nums">{value}</p>
+    </div>
+  );
 }
 
 function fofaStatusText(status: AssetSourceConfig | null, configured: boolean) {

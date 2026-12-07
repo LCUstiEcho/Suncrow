@@ -59,6 +59,42 @@ func TestAssetSourceConfigRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAssetSourceConfigKeyOnlyAndTestInfo(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+	store := d.AssetSources()
+	defer d.Exec(`DELETE FROM asset_source_configs WHERE source='fofa'`)
+
+	cfg, err := store.SaveConfig(AssetSourceFOFAKey, AssetSourceConfigInput{
+		Enabled: true, BaseURL: "https://fofa.info", APIKey: "key-only", UpdatedBy: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Configured || cfg.Email != "" {
+		t.Fatalf("key-only config = %+v", cfg)
+	}
+	if err := store.SetTestResult(AssetSourceFOFAKey, true, "", &fofa.Info{
+		Username: "acme", FPoint: 20258, RemainAPIQuery: 9996, VIPLevel: 11,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = store.GetConfig(AssetSourceFOFAKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info fofa.Info
+	if err := json.Unmarshal(cfg.LastInfo, &info); err != nil {
+		t.Fatalf("decode last_info: %v", err)
+	}
+	if info.Username != "acme" || info.FPoint != 20258 || info.RemainAPIQuery != 9996 {
+		t.Fatalf("last_info = %+v", info)
+	}
+}
+
 func TestAssetSourceQueryCRUD(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {
