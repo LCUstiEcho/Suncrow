@@ -3,6 +3,8 @@
 import * as React from "react";
 
 import {
+  CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   CpuIcon,
   EyeIcon,
@@ -23,6 +25,7 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -409,20 +412,106 @@ export function AssetFacetSidebar(props: AssetFacetProps) {
   );
 }
 
+type ActiveFacetGroup = {
+  key: string;
+  label: string;
+  icon: LucideIcon;
+  values: { value: string; label: string }[];
+};
+
+function ActiveFacetChip({
+  group,
+  onToggle,
+  onClear,
+}: {
+  group: ActiveFacetGroup;
+  onToggle: (key: string, value: string) => void;
+  onClear: (key: string) => void;
+}) {
+  const Icon = group.icon;
+  const first = group.values[0];
+  const remaining = group.values.length - 1;
+  const title = group.values.map((item) => item.label).join(" · ");
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={title}
+          className="group flex h-7 max-w-[18rem] items-center gap-1.5 rounded-full border border-primary/20 bg-primary/[0.06] px-2 text-[11px] text-foreground transition-colors hover:border-primary/35 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <Icon className="size-3 shrink-0 text-primary" />
+          <span className="shrink-0 font-medium text-muted-foreground">{group.label}</span>
+          <span className="truncate">{first?.label}</span>
+          {remaining > 0 && (
+            <span className="shrink-0 rounded-full bg-primary/10 px-1.5 font-semibold text-[9px] text-primary tabular-nums">
+              +{remaining}
+            </span>
+          )}
+          <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground/70 transition-transform group-data-[state=open]:rotate-180" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" sideOffset={6} className="w-72 gap-0 overflow-hidden p-0">
+        <div className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2">
+          <Icon className="size-3.5 shrink-0 text-primary" />
+          <span className="min-w-0 flex-1 truncate font-medium text-xs">{group.label}</span>
+          <span className="rounded-full bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+            {group.values.length}
+          </span>
+        </div>
+        <div className="max-h-64 space-y-0.5 overflow-y-auto p-1.5">
+          {group.values.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              title={item.label}
+              onClick={() => onToggle(group.key, item.value)}
+              className="group/item flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+            >
+              <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <CheckIcon className="size-2.5" />
+              </span>
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              <XIcon className="size-3 shrink-0 text-muted-foreground/0 transition-colors group-hover/item:text-muted-foreground" />
+            </button>
+          ))}
+        </div>
+        <div className="border-t p-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 w-full justify-start px-2 text-muted-foreground text-xs"
+            onClick={() => onClear(group.key)}
+          >
+            <XIcon className="size-3" />
+            {t("Clear this filter")}
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function AssetFacetFilter({ type, companyId, unassigned, selection, onChange }: AssetFacetProps) {
   const [open, setOpen] = React.useState(false);
-  const active = React.useMemo(
+  const activeGroups = React.useMemo(
     () =>
-      GROUP_ORDER.flatMap((key) =>
-        (selection[key] ?? []).map((value) => ({
-          key,
-          value,
-          label: GROUP_SHORT_LABELS[key] ?? key,
-          valueLabel: facetValueLabel(key, value),
-        })),
-      ),
+      GROUP_ORDER.flatMap((key) => {
+        const values = selection[key] ?? [];
+        if (!values.length) return [];
+        return [
+          {
+            key,
+            label: GROUP_SHORT_LABELS[key] ?? key,
+            icon: GROUP_META[key]?.icon ?? TagIcon,
+            values: values.map((value) => ({ value, label: facetValueLabel(key, value) })),
+          },
+        ];
+      }),
     [selection],
   );
+  const activeCount = selectionCount(selection);
 
   const toggle = (key: string, value: string) => {
     const current = selection[key] ?? [];
@@ -433,18 +522,24 @@ export function AssetFacetFilter({ type, companyId, unassigned, selection, onCha
     onChange(updated);
   };
 
+  const clearGroup = (key: string) => {
+    const updated = { ...selection };
+    delete updated[key];
+    onChange(updated);
+  };
+
   return (
     <>
       <Button
-        variant={active.length ? "secondary" : "outline"}
+        variant={activeCount ? "secondary" : "outline"}
         size="sm"
-        className="h-8 xl:hidden"
+        className="h-8 shrink-0 xl:hidden"
         onClick={() => setOpen(true)}
       >
         <SlidersHorizontalIcon className="size-4" />
         {t("Rankings")}
-        {active.length > 0 && (
-          <span className="rounded bg-primary/10 px-1.5 text-[10px] text-primary tabular-nums">{active.length}</span>
+        {activeCount > 0 && (
+          <span className="rounded bg-primary/10 px-1.5 text-[10px] text-primary tabular-nums">{activeCount}</span>
         )}
       </Button>
 
@@ -465,20 +560,26 @@ export function AssetFacetFilter({ type, companyId, unassigned, selection, onCha
         </SheetContent>
       </Sheet>
 
-      {active.map((item) => (
-        <Badge key={`${item.key}:${item.value}`} variant="secondary" className="h-7 max-w-64 gap-1 font-normal">
-          <span className="shrink-0 text-[10px] text-muted-foreground">{item.label}</span>
-          <span className="truncate">{item.valueLabel}</span>
-          <button
-            type="button"
-            className="shrink-0 rounded-full p-0.5 hover:bg-foreground/10"
-            aria-label={t("Remove filter: {name}", { name: item.valueLabel })}
-            onClick={() => toggle(item.key, item.value)}
+      {activeGroups.length > 0 && (
+        <>
+          <span className="hidden shrink-0 items-center gap-1.5 pl-1 font-medium text-[11px] text-muted-foreground sm:flex">
+            <SlidersHorizontalIcon className="size-3" />
+            {t("Quick filters")}
+          </span>
+          {activeGroups.map((group) => (
+            <ActiveFacetChip key={group.key} group={group} onToggle={toggle} onClear={clearGroup} />
+          ))}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+            onClick={() => onChange({})}
           >
             <XIcon className="size-3" />
-          </button>
-        </Badge>
-      ))}
+            {t("Clear filters")}
+          </Button>
+        </>
+      )}
     </>
   );
 }

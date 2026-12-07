@@ -386,6 +386,7 @@ export default function AssetsPage() {
   const companyById = React.useMemo(() => new Map(companies.map((company) => [company.id, company.name])), [companies]);
   const companyName = (id?: number) => (id ? (companyById.get(id) ?? "") : "");
   const totalAssets = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const hasFacetFilters = Object.values(facets).some((values) => values.length > 0);
 
   const selectTab = (value: string) => {
     setUrlTab(value);
@@ -573,9 +574,14 @@ export default function AssetsPage() {
           </TabsList>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-3">
           {tab !== "overview" && searchBox}
-          {tab !== "overview" && (
+          <div className="ml-auto text-muted-foreground text-xs tabular-nums">
+            {t("{count} assets", { count: tab === "overview" ? totalAssets : total })}
+          </div>
+        </div>
+        {tab !== "overview" && (
+          <div className={cn("flex flex-wrap items-center gap-1.5", !hasFacetFilters && "xl:hidden")}>
             <AssetFacetFilter
               type={tab}
               companyId={companyId}
@@ -583,11 +589,8 @@ export default function AssetsPage() {
               selection={facets}
               onChange={setFacets}
             />
-          )}
-          <div className="ml-auto text-muted-foreground text-xs tabular-nums">
-            {t("{count} assets", { count: tab === "overview" ? totalAssets : total })}
           </div>
-        </div>
+        )}
 
         {tab === "overview" ? (
           <AssetOverviewPanel
