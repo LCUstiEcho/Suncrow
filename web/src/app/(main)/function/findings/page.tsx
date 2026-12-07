@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 
 import { FindingRetestDialog } from "@/components/finding-retest-dialog";
+import { StatCard } from "@/components/stat-card";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
@@ -835,14 +836,14 @@ export default function FindingsPage() {
   }
 
   const statCards = [
-    { label: t("Total findings"), value: stats.total, icon: BugIcon },
-    { label: t("Pending"), value: stats.pending, tone: "text-amber-500", icon: ClockIcon },
-    { label: t("Submitted"), value: stats.submitted, tone: "text-amber-500", icon: FileUpIcon },
-    { label: t("Accepted"), value: stats.accepted, tone: "text-emerald-500", icon: CircleCheckIcon },
-    { label: t("Critical"), value: stats.critical, tone: "text-rose-600", icon: ShieldAlertIcon },
-    { label: t("High"), value: stats.high, tone: "text-red-500", icon: TriangleAlertIcon },
-    { label: t("Medium"), value: stats.medium, tone: "text-amber-500", icon: TriangleAlertIcon },
-    { label: t("Low"), value: stats.low, tone: "text-slate-500", icon: InfoIcon },
+    { label: t("Total findings"), value: stats.total, tone: "primary" as const, icon: BugIcon },
+    { label: t("Pending"), value: stats.pending, tone: "amber" as const, icon: ClockIcon },
+    { label: t("Submitted"), value: stats.submitted, tone: "amber" as const, icon: FileUpIcon },
+    { label: t("Accepted"), value: stats.accepted, tone: "emerald" as const, icon: CircleCheckIcon },
+    { label: t("Critical"), value: stats.critical, tone: "red" as const, icon: ShieldAlertIcon },
+    { label: t("High"), value: stats.high, tone: "red" as const, icon: TriangleAlertIcon },
+    { label: t("Medium"), value: stats.medium, tone: "amber" as const, icon: TriangleAlertIcon },
+    { label: t("Low"), value: stats.low, tone: "muted" as const, icon: InfoIcon },
   ];
 
   // The "current filter" count in the export dialog: both views share the same filters, only the counting source differs.
@@ -926,15 +927,14 @@ export default function FindingsPage() {
           {statCards.map((stat) => {
             const StatIcon = stat.icon;
             return (
-              <Card key={stat.label} className="gap-1 py-4">
-                <CardHeader className="px-4">
-                  <CardDescription>{stat.label}</CardDescription>
-                  <CardTitle className={cn("flex items-center gap-2 text-2xl tabular-nums", stat.tone)}>
-                    <StatIcon className="size-5" aria-hidden="true" />
-                    {stat.value}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
+              <StatCard
+                key={stat.label}
+                label={stat.label}
+                value={stat.value}
+                tone={stat.tone}
+                icon={<StatIcon className="size-4" aria-hidden="true" />}
+                compact
+              />
             );
           })}
         </div>

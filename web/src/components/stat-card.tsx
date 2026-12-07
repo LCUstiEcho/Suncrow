@@ -28,6 +28,7 @@ export function StatCard({
   hint,
   icon,
   tone = "primary",
+  compact = false,
   className,
 }: {
   label: string;
@@ -35,8 +36,41 @@ export function StatCard({
   hint?: React.ReactNode;
   icon?: React.ReactNode;
   tone?: StatTone;
+  compact?: boolean;
   className?: string;
 }) {
+  if (compact) {
+    return (
+      <Card className={cn("relative overflow-hidden border-border/60 py-3", className)}>
+        <div
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute -top-8 -right-8 size-20 rounded-full blur-2xl",
+            STAT_TONES[tone].glow,
+          )}
+        />
+        <CardContent className="relative flex items-center gap-2.5 px-3">
+          {icon && (
+            <span
+              className={cn(
+                "grid size-8 shrink-0 place-items-center rounded-lg ring-1 ring-inset",
+                STAT_TONES[tone].icon,
+              )}
+            >
+              {icon}
+            </span>
+          )}
+          <div className="min-w-0">
+            <p className="font-semibold text-xl tabular-nums leading-none">{value}</p>
+            <p className="mt-1 truncate font-medium text-[9px] text-muted-foreground uppercase tracking-wide">
+              {label}
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
     <Card className={cn("relative overflow-hidden border-border/60 py-4", className)}>
       <div
