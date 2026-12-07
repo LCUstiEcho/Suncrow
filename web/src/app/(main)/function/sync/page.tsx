@@ -47,7 +47,7 @@ const ASSET_TYPES: { key: string; label: string }[] = [
 
 export default function AssetSyncPage() {
   return (
-    <div className="p-4 md:p-6">
+    <div>
       <div className="mb-4">
         <Button variant="ghost" size="sm" asChild className="-ml-2 mb-2 h-7 px-2 text-muted-foreground">
           <Link href="/function/assets">

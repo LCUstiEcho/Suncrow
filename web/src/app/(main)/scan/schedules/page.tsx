@@ -134,7 +134,7 @@ export default function ScanSchedulesPage() {
   };
 
   return (
-    <div className="p-4 md:p-6">
+    <div>
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 font-semibold text-xl">

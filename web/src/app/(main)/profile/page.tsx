@@ -120,11 +120,11 @@ export default function ProfilePage() {
   }
 
   if (!user) {
-    return <div className="p-6 text-muted-foreground text-sm">{t("Loading…")}</div>;
+    return <div className="text-muted-foreground text-sm">{t("Loading…")}</div>;
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-6">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
       <div>
         <h1 className="font-semibold text-2xl tracking-tight">{t("Profile and security")}</h1>
         <p className="mt-1 text-muted-foreground text-sm">

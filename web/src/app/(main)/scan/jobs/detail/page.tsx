@@ -194,11 +194,11 @@ export default function ScanJobDetailPage() {
   };
 
   if (!jobID) {
-    return <div className="p-6 text-muted-foreground text-sm">{t("Scan job id is missing.")}</div>;
+    return <div className="text-muted-foreground text-sm">{t("Scan job id is missing.")}</div>;
   }
   if (loading && !job) {
     return (
-      <div className="space-y-3 p-4 md:p-6">
+      <div className="space-y-3">
         <Skeleton className="h-10 w-72" />
         <Skeleton className="h-28 rounded-xl" />
         <Skeleton className="h-72 rounded-xl" />
@@ -207,7 +207,7 @@ export default function ScanJobDetailPage() {
   }
   if (!job) {
     return (
-      <div className="p-6">
+      <div>
         <p className="text-muted-foreground text-sm">{t("Scan job not found.")}</p>
         <Button variant="outline" className="mt-3" asChild>
           <Link href="/scan/jobs">{t("Back to scan jobs")}</Link>
@@ -229,7 +229,7 @@ export default function ScanJobDetailPage() {
   }
 
   return (
-    <div className="p-4 md:p-6">
+    <div>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <Button variant="ghost" size="sm" className="-ml-2 mb-1 h-7 px-2 text-muted-foreground" asChild>
