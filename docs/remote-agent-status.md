@@ -1,17 +1,72 @@
-# 内网代理落地状态（2026-12-06）
+# 内网代理落地状态（2026-12-07）
 
-本稿已进入实施，当前完成的是第一个可编译、可审计的纵向切片，**不包含**
-可用的 agent 隧道数据面。
+本稿描述“内网代理 / 远程 Agent”当前实现状态；协议、数据模型和验收细节以
+[remote-agent.md](remote-agent.md) 为准。
 
-- 已落地：`0042_remote_runners.sql`、`0043_company_authorizations.sql`、
-  `0044_runner_company_binding.sql`；`runners` 节点注册/批准/拒绝/排水/吊销/审计
-  API；`/proxy/nodes` 与 `/proxy/coverage` 两个页面；节点筛选/URL 状态、访问审计
-  Tab；`db` 生命周期测试（需要真实 PostgreSQL 才能执行）。
-- 尚未落地：enrollment token 下发、`/v1/agent/enroll`、mTLS link、心跳、
-  `approved → online`、安装命令展示、tunnel proxy 流、SOCKS5/HTTP CONNECT、
-  真实 reachability 探测、公司授权 CRUD、任务 preflight、公司级 RBAC。
-- 当前 UI 中的 `active_proxy_streams` 恒为 0，覆盖矩阵在授权已登记但无
-  reachability 数据时显示为“未验证”，不会伪造“已覆盖”或“缺口”数字。
+## 结论
 
-术语：**扫描节点**是扫描能力已有的执行器，和代理节点是不同生命周期；侧边栏用短标签
-“节点”，页面标题和正文仍写“扫描节点”。
+当前已经落地一个可运行的 P1 纵向切片，覆盖 Agent 入网、mTLS link、任务
+preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、审计和
+最小 UI。它已经不是只有注册和展示页面的骨架。
+
+但按 `remote-agent.md` 的 P1 退出标准，仍不能称为完整交付：
+实时 scope 更新、Windows legacy、真实 Docker/Windows Server 端到端验收仍未
+完成。当前状态适合内部演示和受控试用，不应直接宣称生产级内网渗透代理。
+
+## 已落地
+
+- **身份与链路**：私有 ECDSA P-256 Agent CA、CSR 校验、客户端/服务端证书、
+  CA 指纹固定、TLS 1.3 + mTLS、`suncrow-link/1`、yamux 多路复用。
+- **入网生命周期**：一次性 `sc_enroll_` token（只存 SHA-256、15 分钟 TTL、
+  单次使用）、`pending → enrolled → approved → online/offline/draining/revoked`
+  状态流、心跳、断线重连、批准/拒绝/排水/吊销和审计。
+- **数据模型**：`0042_remote_runners.sql` 至 `0047_egress_reservations.sql`、
+  `0050_worker_bridge.sql`、`0051_local_worker_reservation.sql`；公司授权、
+  任务执行绑定、scope 冻结、egress reservation 和运行时计数。
+- **任务启动**：`GET/POST /api/tasks/{id}/execution*` preflight；校验公司授权、
+  任务 scope、节点能力与容量，写 `execution_state='assigned'` 并创建带 TTL 的
+  reservation；节点离线或 reservation 过期会把任务暂停为
+  `paused_runner_offline`。
+- **数据面**：tunnel `proxy` 流、worker `egress` 流、panel EgressConnector、
+  HTTP CONNECT/明文 HTTP/SOCKS5 TCP、panel 本地 worker `:8790` 前门、Docker
+  `internal=true` 任务网络和 per-task relay sidecar。
+- **远程执行**：panel 通过已认证 link 的 `kind=8` HTTP 流调用 worker 现有
+  runner API，不新增 worker 入站端口；任务按绑定路由到远程 worker 或 panel
+  本地 worker。
+- **TaskFS**：worker runner 新增 `fs/stat|list|read|write|mkdir`，根目录固定
+  为 `<workspace-root>/<task-id>`；远端任务的 Read/Write/Edit/MultiEdit/
+  LS/Glob/Grep 全部走 TaskFS。TaskFS 不可用时文件工具失败关闭，不回退 panel
+  工作区；路径穿越、绝对路径、Windows ADS、逃逸符号链接和只读硬链接会被拒绝。
+- **覆盖与探活**：`POST /api/proxy/reachability/probe` 通过短生命周期
+  `proxy` 流做真实 TCP 探活，`GET /api/proxy/coverage` 基于 24 小时证据计算
+  `covered/gap/unverified/overreach`。
+- **Agent 交付**：Linux/Windows 共用 `suncrow-runner` 单文件；支持
+  `enroll`、`link`、`install-service`/`uninstall-service`。Windows modern
+  通道可注册为 `SuncrowAgent` 服务。
+- **UI**：侧边栏“内网代理”下提供“代理节点 / 网络覆盖”；节点页支持入网命令、
+  批准、排水、吊销、审计；任务详情提供“远程出口”Tab，可执行 preflight、
+  查看绑定和释放 reservation。
+
+## 仍需后续
+
+- **实时 scope 更新**：link 控制消息目前只有 egress 相关消息，没有
+  `scope_update`；scope 在 reservation 内冻结，变更需要重新 preflight。
+- **Windows legacy**：`--build-channel legacy` 仅是参数，尚未提供
+  Server 2008 R2 / 2012 R2 的构建、签名和真机验收。
+- **真实环境验收**：Docker/Kubernetes 下的 `host.docker.internal`、relay
+  双网卡路由、Windows Docker Desktop 和 `socks5h` 兼容性仍需端到端验证。
+- **bridge 隔离**：worker 的 per-task bridge 使用随机宿主端口，同宿主机其他
+  任务容器理论上可以扫描并复用；需要 per-bridge 凭据或独立网络隔离。
+- **调度边界**：一个任务只从主公司选择一个 worker/tunnel；跨子公司网段要求
+  tunnel 自身路由可达，P1 不支持按目标自动选择多个出口或多跳 pivot。
+- **reachability 门禁**：覆盖矩阵目前是可见证据，不是 preflight 的硬阻断。
+- **P2/P3**：正文采集、worker 侧 browser/MCP/WebFetch、证书轮换、Windows
+  私钥 ACL、公司级 RBAC、多跳 pivot。
+
+## 验证状态
+
+- 功能提交 `1aec5611` 已合入 `origin/main`，包含 89 个文件、约 15k 行新增。
+- 提交前已通过 `go build ./...`、link/agent/db/server/sandbox 相关测试和
+  `web` 构建。
+- 本机没有 Go 工具链；全量 `go test ./...` 仍受 Windows symlink 权限、无真实
+  Docker/Python、PG 集成测试跳过等环境因素影响，不能等同于 P1 验收通过。

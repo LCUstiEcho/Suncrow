@@ -155,6 +155,23 @@ func (r *routingSandboxClient) Delete(ctx context.Context, taskID string) (sandb
 	return r.local.Delete(ctx, taskID)
 }
 
+// TaskFS returns the remote worker's task workspace client. A panel-local task
+// returns (nil, nil); its file tools keep using the panel filesystem.
+func (r *routingSandboxClient) TaskFS(ctx context.Context, taskID string) (sandbox.TaskFS, error) {
+	route, err := r.route(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if route.WorkerID == "" {
+		return nil, nil
+	}
+	client, err := r.workerClient(route.WorkerID)
+	if err != nil {
+		return nil, err
+	}
+	return client.TaskFS(taskID), nil
+}
+
 func (r *routingSandboxClient) route(ctx context.Context, taskID string) (*db.TaskExecutionRoute, error) {
 	id, err := strconv.ParseInt(strings.TrimSpace(taskID), 10, 64)
 	if err != nil || id <= 0 {
@@ -223,3 +240,4 @@ func (s *Server) openAgentHTTPStream(ctx context.Context, nodeID string) (net.Co
 }
 
 var _ SandboxClient = (*routingSandboxClient)(nil)
+var _ TaskFSProvider = (*routingSandboxClient)(nil)

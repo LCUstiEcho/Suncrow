@@ -176,13 +176,21 @@ func (t *ToolSet) runScanIngest(ctx context.Context, in json.RawMessage, tc *act
 	if tc != nil {
 		root = tc.WorkingDir
 	}
-	f, err := openScanOutputInBase(t.workBase, root, a.Path)
+	var (
+		r   io.ReadCloser
+		err error
+	)
+	if info, ok := SandboxRunInfoFromContext(ctx); ok && info.Remote {
+		r, err = openRemoteTaskFile(ctx, t.workBase, root, a.Path)
+	} else {
+		r, err = openScanOutputInBase(t.workBase, root, a.Path)
+	}
 	if err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
-	defer f.Close()
+	defer r.Close()
 	s := newScanIngest()
-	if err := read(io.LimitReader(f, scanMaxFileBytes), s); err != nil {
+	if err := read(io.LimitReader(r, scanMaxFileBytes), s); err != nil {
 		// The parser error can quote the file; it is not returned.
 		return actool.Errorf("the file could not be read as " + a.Format + " output"), nil
 	}

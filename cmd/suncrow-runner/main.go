@@ -168,6 +168,7 @@ func runRunnerServer() {
 	if err != nil {
 		log.Fatalf("[runner] init failed: %v", err)
 	}
+	rs.EnableTaskFS(envOr(sandbox.EnvWorkspaceRoot, sandbox.DefaultWorkspaceRoot))
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           rs.Handler(),
@@ -289,6 +290,7 @@ func linkWorkerRunner(ctx context.Context) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	runner.EnableTaskFS(envOr(sandbox.EnvWorkspaceRoot, sandbox.DefaultWorkspaceRoot))
 	return runner.Handler(), nil
 }
 

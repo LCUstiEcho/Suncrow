@@ -1,8 +1,14 @@
 # 内网代理（Remote Agent）设计
 
-状态：设计稿 v2.4（P1 远程执行已接线：kind=8 runner HTTP、panel 本地 worker、
-Docker relay）。更新：2026-12-07。
+状态：设计稿 v2.5（P1 远程执行与 TaskFS 已接线：kind=8 runner HTTP、panel
+本地 worker、Docker relay、远端任务工作区）。更新：2026-12-07。
 本文统一描述单租户、多公司、多网段场景下的内网代理与远程执行能力。
+
+v2.5 接通 TaskFS。worker 的 runner HTTP API 新增受限于
+`<workspace-root>/<task-id>` 的 `fs/stat|list|read|write|mkdir` 接口；panel
+通过现有 `kind=8` link 调用，不新增入站端口。远端任务的文件工具必须走
+TaskFS，TaskFS 不可用时失败关闭，绝不回退 panel 本地工作区；只读文件拒绝
+硬链接，路径穿越、绝对路径、Windows ADS 和逃逸符号链接由 `os.Root` 拒绝。
 
 v2.4 接通 P1 执行面。Panel 通过已认证 link 的 `kind=8` 流直接调用 worker 现有
 runner HTTP API，不新增 worker 入站端口；`runner_id=NULL` 的 panel 本地 worker
@@ -57,7 +63,8 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 
 ## 当前落地状态（2026-12-07）
 
-本仓库已经落地“代理节点入网闭环”，不是完整的内网代理数据面：
+本仓库已经落地“代理节点入网闭环 + 任务级 egress + 远程执行 + TaskFS”，
+但仍不是完整的内网代理产品：
 
 **已落地**
 
@@ -78,8 +85,7 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 - Windows 同一 exe 可注册为 `SuncrowAgent` 服务（`install-service` /
   `uninstall-service`），服务日志写入 `<data-dir>\agent.log`。
 - Hello/心跳按模式上报能力集：tunnel 为 `proxy/connect`，worker 为
-  `exec/taskfs/egress`。`egress` 数据面已落地；`exec/taskfs` 的远程调度仍是
-  后续项，调度不得仅凭能力声明放行远程任务。
+  `exec/taskfs/egress`；`exec`、`taskfs`、`egress` 三条数据面均已接线。
 - 面板 API：`POST /api/proxy/nodes/{id}/enrollment-token` 返回 Linux/Windows
   安装命令、CA 指纹、面板 URL、过期时间。
 - Web：代理节点列表、详情、批准/拒绝/排水/吊销、安装命令 Dialog、
@@ -148,6 +154,11 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   请求交给 worker 现有的 runner handler；`sandbox.Client` 的自定义
   `DialContext` 只替换传输层，Health/Exec/Kill/Delete 的请求形状不变。worker
   不增加第二个入站 TCP 端口，也不把 runner API 暴露到公司网络。
+- TaskFS：worker 在同一个 runner handler 上提供 `fs/stat|list|read|write|mkdir`，
+  根目录固定为 `<workspace-root>/<task-id>`；panel 的 Read/Write/Edit/MultiEdit/
+  LS/Glob/Grep 在远端任务上一律走 TaskFS。远端任务拿不到 TaskFS 时失败关闭，
+  不允许把文件写到 panel 工作区；只读文件拒绝硬链接，路径穿越、绝对路径、
+  Windows ADS 和逃逸符号链接由 worker 的 `os.Root` 拒绝。
 - panel 本地 worker：preflight 可显式选择 `local_worker=true`，此时
   `tasks.runner_id` 写 NULL，reservation 的 `worker_runner_id` 也为 NULL；
   tunnel 仍是必选。panel 内部前门（默认 `:8790`）用 reservation token 做
@@ -171,14 +182,14 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 
 - 真实 Docker/Kubernetes 环境仍需端到端验收：任务容器解析
   `host.docker.internal`、双网卡 relay 的默认路由、Windows Docker Desktop 的
-  host-gateway 行为和 `socks5h` 客户端兼容性。没有真实 Docker 的 CI 不能替代
-  这项验收。
+  host-gateway 行为、`socks5h` 客户端兼容性，以及 TaskFS 写入文件在容器内
+  的 UID/GID 可写性。没有真实 Docker 的 CI 不能替代这项验收。
 - worker egress bridge 仍是“随机宿主端口 + 任务网络”的 P1 边界；同一 worker
   宿主机上的其他任务容器如果主动扫描到该端口，理论上可以复用另一个任务的
   活动 bridge。P2 应增加 per-bridge 客户端凭据或 Unix socket/独立网络隔离，
   不能把随机端口当作硬隔离。
-- 远程 `TaskFS`、evidence、工具流仍只复用现有 runner API 的已接线部分；
-  其余命名空间的 stream kind 仍按后续切片落地。
+- 远程 evidence、browser/MCP/WebFetch 工具流仍按后续切片落地；当前
+  `kind=8` 已接线 TaskFS 和 runner 的 exec/kill/delete/health。
 - preflight 已校验授权、scope、能力和容量，但尚未把 `runner_reachability`
   作为硬门禁；覆盖页的 `covered/gap/unverified` 是可见证据，不是启动阻断。
 - 多公司任务只要求所有被引用公司都有 active 授权；仍只从任务主公司选择

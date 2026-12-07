@@ -137,12 +137,20 @@ func (t *ToolSet) runIngestBbot(ctx context.Context, in json.RawMessage, tc *act
 	if tc != nil {
 		dir = tc.WorkingDir
 	}
-	f, err := openBbotOutput(t.workBase, dir, a.Path)
+	var (
+		r   io.ReadCloser
+		err error
+	)
+	if info, ok := SandboxRunInfoFromContext(ctx); ok && info.Remote {
+		r, err = openRemoteTaskFile(ctx, t.workBase, dir, a.Path)
+	} else {
+		r, err = openBbotOutput(t.workBase, dir, a.Path)
+	}
 	if err != nil {
 		return actool.Errorf("open: " + err.Error()), nil
 	}
-	defer f.Close()
-	res, oversized, err := readBbotJSONL(f)
+	defer r.Close()
+	res, oversized, err := readBbotJSONL(r)
 	if err != nil {
 		return actool.Errorf("read: " + err.Error()), nil
 	}

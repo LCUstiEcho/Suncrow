@@ -221,16 +221,30 @@ func (e *Engine) withTaskSandbox(ctx context.Context, taskID string) context.Con
 	info := taskSandboxRunInfo(pg, e.sandboxDataDir, taskID)
 	if pg != nil {
 		if id, err := strconv.ParseInt(taskID, 10, 64); err == nil && id > 0 {
-			if reservation, err := pg.TaskExecution().ActiveReservationForTask(ctx, id); err == nil && reservation != nil {
-				if reservation.WorkerID == "" {
-					if proxyURL, socksURL, upstreamNet, gerr := e.localEgress.URLs(id); gerr == nil {
-						info.EgressProxyURL = proxyURL
-						info.EgressSocks5URL = socksURL
-						info.EgressUpstreamNet = upstreamNet
+			if route, rerr := pg.TaskExecution().ExecutionRoute(ctx, id); rerr == nil && route != nil {
+				info.Remote = route.WorkerID != ""
+				if route.Reservation != nil {
+					if route.WorkerID == "" {
+						if e.localEgress != nil {
+							if proxyURL, socksURL, upstreamNet, gerr := e.localEgress.URLs(id); gerr == nil {
+								info.EgressProxyURL = proxyURL
+								info.EgressSocks5URL = socksURL
+								info.EgressUpstreamNet = upstreamNet
+							}
+						}
+					} else {
+						info.EgressProxyURL = route.Reservation.WorkerProxyURL
+						info.EgressSocks5URL = route.Reservation.WorkerSocks5URL
 					}
-				} else {
-					info.EgressProxyURL = reservation.WorkerProxyURL
-					info.EgressSocks5URL = reservation.WorkerSocks5URL
+				}
+				if info.Remote {
+					if provider, ok := e.sandboxClient.(TaskFSProvider); ok {
+						if files, ferr := provider.TaskFS(ctx, taskID); ferr == nil {
+							info.Files = files
+						} else {
+							log.Printf("[sandbox] task %s remote TaskFS unavailable: %v", taskID, ferr)
+						}
+					}
 				}
 			}
 		}

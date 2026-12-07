@@ -13,9 +13,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 // Confined file tools. The SDK's Read/Write/Edit/MultiEdit/LS/Glob/Grep run inside
@@ -45,11 +47,44 @@ var confinedFileToolNames = map[string]func(*workRoot, json.RawMessage, *actool.
 // working directory under base (the data directory the agent's run directories
 // live in). Every agent kind builds its tool set from it.
 func defaultTools(base string) []actool.CoreTool {
+	return defaultToolsWith(base, 0, nil, false)
+}
+
+// defaultToolsForTask chooses the panel filesystem for a local task and the
+// worker TaskFS for a remote task. A remote task with no TaskFS keeps the
+// remote flag so file tools fail closed instead of writing to the panel.
+func defaultToolsForTask(ctx context.Context, base string, taskID int64) []actool.CoreTool {
+	info, ok := SandboxRunInfoFromContext(ctx)
+	if !ok || !info.Remote {
+		return defaultTools(base)
+	}
+	return defaultToolsWith(base, taskID, info.Files, true)
+}
+
+func defaultToolsExceptForTask(ctx context.Context, base string, taskID int64, exclude ...string) []actool.CoreTool {
+	drop := make(map[string]bool, len(exclude))
+	for _, n := range exclude {
+		drop[n] = true
+	}
+	all := defaultToolsForTask(ctx, base, taskID)
+	out := make([]actool.CoreTool, 0, len(all))
+	for _, t := range all {
+		if !drop[t.Name()] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func defaultToolsWith(base string, taskID int64, files sandbox.TaskFS, remote bool) []actool.CoreTool {
 	all := actool.DefaultTools()
 	out := make([]actool.CoreTool, 0, len(all))
 	for _, t := range all {
 		if run, ok := confinedFileToolNames[t.Name()]; ok {
-			t = &confinedFileTool{CoreTool: t, base: base, run: run}
+			t = &confinedFileTool{
+				CoreTool: t, base: base, run: run,
+				taskID: taskID, files: files, remote: remote,
+			}
 		} else if t.Name() == "Bash" {
 			t = &sandboxBashTool{CoreTool: t}
 		}
@@ -62,11 +97,14 @@ func defaultTools(base string) []actool.CoreTool {
 // replaces only Call.
 type confinedFileTool struct {
 	actool.CoreTool
-	base string
-	run  func(*workRoot, json.RawMessage, *actool.ToolContext) (actool.Result, error)
+	base   string
+	taskID int64
+	files  sandbox.TaskFS
+	remote bool
+	run    func(*workRoot, json.RawMessage, *actool.ToolContext) (actool.Result, error)
 }
 
-func (t *confinedFileTool) Call(_ context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
+func (t *confinedFileTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	dir := ""
 	if tc != nil {
 		dir = tc.WorkingDir
@@ -79,7 +117,7 @@ func (t *confinedFileTool) Call(_ context.Context, in json.RawMessage, tc *actoo
 	// Every file system access of the call, from opening the working directory on,
 	// runs as the executor when the privilege drop is active (filetools_identity.go).
 	idErr := RunAsFileToolIdentity(func() {
-		w, oerr := openWorkRoot(t.base, dir)
+		w, oerr := openWorkRootForTask(ctx, t.base, dir, t.taskID, t.files, t.remote)
 		if oerr != nil {
 			res = actool.Errorf(fmt.Sprintf("Error: %s cannot run: %v", t.Name(), oerr))
 			return
@@ -103,10 +141,90 @@ func (t *confinedFileTool) Call(_ context.Context, in json.RawMessage, tc *actoo
 // model knows it by: absolute paths inside it are accepted and outputs use it.
 type workRoot struct {
 	*os.Root
-	dir string
+	dir        string
+	ctx        context.Context
+	files      sandbox.TaskFS
+	remoteLeaf string
 	// captured is set by capture: the result text still has to go through
 	// actool.Capture once the call has left the file tool identity.
 	captured bool
+}
+
+func (w *workRoot) Close() error {
+	if w == nil || w.Root == nil {
+		return nil
+	}
+	return w.Root.Close()
+}
+
+func (w *workRoot) remotePath(rel string) string {
+	rel = filepath.ToSlash(rel)
+	if rel == "." || rel == "" {
+		return w.remoteLeaf
+	}
+	return path.Join(w.remoteLeaf, rel)
+}
+
+func (w *workRoot) Stat(p string) (fs.FileInfo, error) {
+	if w.files != nil {
+		return w.files.Stat(w.ctx, w.remotePath(p))
+	}
+	return w.Root.Stat(p)
+}
+
+func (w *workRoot) Lstat(p string) (fs.FileInfo, error) {
+	if w.files != nil {
+		return w.files.Lstat(w.ctx, w.remotePath(p))
+	}
+	return w.Root.Lstat(p)
+}
+
+func (w *workRoot) MkdirAll(p string, perm fs.FileMode) error {
+	if w.files != nil {
+		return w.files.MkdirAll(w.ctx, w.remotePath(p), perm)
+	}
+	return w.Root.MkdirAll(p, perm)
+}
+
+func (w *workRoot) readDir(p string) ([]fs.DirEntry, error) {
+	if w.files != nil {
+		return w.files.ReadDir(w.ctx, w.remotePath(p))
+	}
+	return fs.ReadDir(w.FS(), filepath.ToSlash(p))
+}
+
+func (w *workRoot) walkDir(p string, fn fs.WalkDirFunc) error {
+	if w.files == nil {
+		return fs.WalkDir(w.FS(), filepath.ToSlash(p), fn)
+	}
+	info, err := w.Lstat(p)
+	if err != nil {
+		return fn(p, nil, err)
+	}
+	entry := fs.FileInfoToDirEntry(info)
+	if err := fn(p, entry, nil); err != nil {
+		return err
+	}
+	if !entry.IsDir() {
+		return nil
+	}
+	entries, err := w.readDir(p)
+	if err != nil {
+		return err
+	}
+	for _, child := range entries {
+		next := path.Join(p, child.Name())
+		if !child.IsDir() {
+			if err := fn(next, child, nil); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := w.walkDir(next, fn); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // capture returns s unbounded and marks the call for actool.Capture in Call.
@@ -169,6 +287,52 @@ func openWorkRoot(base, dir string) (*workRoot, error) {
 	return &workRoot{Root: r, dir: absDir}, nil
 }
 
+func openWorkRootForTask(
+	ctx context.Context, base, dir string, taskID int64, files sandbox.TaskFS, remote bool,
+) (*workRoot, error) {
+	if !remote {
+		return openWorkRoot(base, dir)
+	}
+	if files == nil {
+		return nil, errors.New("remote task has no TaskFS; refusing to fall back to the panel workspace")
+	}
+	return openRemoteWorkRoot(ctx, base, dir, taskID, files)
+}
+
+func openRemoteWorkRoot(
+	ctx context.Context, base, dir string, taskID int64, files sandbox.TaskFS,
+) (*workRoot, error) {
+	if taskID <= 0 {
+		return nil, errors.New("remote task has no task id")
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	absBase, err := filepath.Abs(base)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(absBase, absDir)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return nil, errors.New("the working directory is not inside the data directory")
+	}
+	taskPrefix := filepath.Join("tasks", strconv.FormatInt(taskID, 10))
+	if rel != taskPrefix && !strings.HasPrefix(rel, taskPrefix+string(filepath.Separator)) {
+		return nil, errors.New("the working directory is not inside this task")
+	}
+	leaf, err := filepath.Rel(filepath.Join(absBase, taskPrefix), absDir)
+	if err != nil || leaf == "." || !filepath.IsLocal(leaf) {
+		return nil, errors.New("the working directory is not a task run directory")
+	}
+	return &workRoot{
+		dir:        absDir,
+		ctx:        ctx,
+		files:      files,
+		remoteLeaf: filepath.ToSlash(leaf),
+	}, nil
+}
+
 // rel maps a model-supplied path to a path relative to the root. Empty means the
 // working directory itself. An absolute path must lie inside the working directory;
 // ".." leading out of it is refused here, and os.Root refuses any symlink that does.
@@ -202,6 +366,9 @@ func (w *workRoot) refuse(p string) actool.Result {
 // link is refused: a link made in the working directory to a file outside it would
 // otherwise be read with the server's rights.
 func (w *workRoot) readFile(rel string) ([]byte, error) {
+	if w.files != nil {
+		return w.files.ReadFile(w.ctx, w.remotePath(rel))
+	}
 	if fi, err := w.Stat(rel); err != nil {
 		return nil, err
 	} else if !fi.Mode().IsRegular() {
@@ -221,6 +388,9 @@ func (w *workRoot) readFile(rel string) ([]byte, error) {
 // writeFile replaces the contents of rel, creating it when missing. The checks run
 // on the opened file before it is truncated.
 func (w *workRoot) writeFile(rel string, data []byte) error {
+	if w.files != nil {
+		return w.files.WriteFile(w.ctx, w.remotePath(rel), data, 0o664)
+	}
 	if fi, err := w.Stat(rel); err == nil && !fi.Mode().IsRegular() {
 		return errNotRegular
 	}
@@ -486,7 +656,7 @@ func runConfinedLS(w *workRoot, input json.RawMessage, tc *actool.ToolContext) (
 	if info, err := w.Stat(rel); err == nil && !info.IsDir() {
 		return actool.Errorf(fmt.Sprintf("Error listing %s: not a directory", in.Path)), nil
 	}
-	entries, err := fs.ReadDir(w.FS(), filepath.ToSlash(rel))
+	entries, err := w.readDir(rel)
 	if err != nil {
 		return actool.Errorf(fmt.Sprintf("Error listing %s: %v", in.Path, err)), nil
 	}
@@ -547,7 +717,7 @@ func runConfinedGlob(w *workRoot, input json.RawMessage, tc *actool.ToolContext)
 		mod  int64
 	}
 	var matches []match
-	_ = fs.WalkDir(w.FS(), base, func(p string, d fs.DirEntry, err error) error {
+	_ = w.walkDir(base, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -681,7 +851,7 @@ func runConfinedGrep(w *workRoot, input json.RawMessage, tc *actool.ToolContext)
 		return actool.Errorf(fmt.Sprintf("Error: %v", err)), nil
 	}
 	if info.IsDir() {
-		_ = fs.WalkDir(w.FS(), base, func(p string, d fs.DirEntry, err error) error {
+		_ = w.walkDir(base, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}

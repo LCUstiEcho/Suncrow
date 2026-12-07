@@ -29,6 +29,7 @@ type RunnerServer struct {
 	version string
 	backend Backend
 	mux     *http.ServeMux
+	taskFS  *TaskFSStore
 }
 
 // NewRunnerServer builds an authenticated RunnerServer. Empty token is refused.
@@ -50,7 +51,19 @@ func NewRunnerServer(token, version string, backend Backend) (*RunnerServer, err
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/exec", rs.withAuth(rs.handleExec))
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/kill", rs.withAuth(rs.handleKill))
 	rs.mux.HandleFunc("DELETE /v1/tasks/{id}", rs.withAuth(rs.handleDelete))
+	rs.mux.HandleFunc("GET /v1/tasks/{id}/fs/stat", rs.withAuth(rs.handleTaskFSStat))
+	rs.mux.HandleFunc("GET /v1/tasks/{id}/fs/list", rs.withAuth(rs.handleTaskFSList))
+	rs.mux.HandleFunc("GET /v1/tasks/{id}/fs/read", rs.withAuth(rs.handleTaskFSRead))
+	rs.mux.HandleFunc("PUT /v1/tasks/{id}/fs/write", rs.withAuth(rs.handleTaskFSWrite))
+	rs.mux.HandleFunc("POST /v1/tasks/{id}/fs/mkdir", rs.withAuth(rs.handleTaskFSMkdir))
 	return rs, nil
+}
+
+// EnableTaskFS exposes the task workspace rooted at tasksDir. The directory
+// layout is <tasksDir>/<task-id>. Callers must pass the same workspace root the
+// Docker/Kubernetes backend mounts for task containers.
+func (rs *RunnerServer) EnableTaskFS(tasksDir string) {
+	rs.taskFS = NewTaskFSStore(tasksDir)
 }
 
 // Handler returns the HTTP handler for suncrow-runner.

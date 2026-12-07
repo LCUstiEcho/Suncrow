@@ -90,19 +90,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 		return fmt.Errorf("%w: read response: %v", ErrRunnerUnavailable, err)
 	}
 	if resp.StatusCode >= 400 {
-		msg := strings.TrimSpace(string(respRaw))
-		switch resp.StatusCode {
-		case http.StatusBadRequest:
-			return fmt.Errorf("%w: %s", ErrBadRequest, msg)
-		case http.StatusUnauthorized:
-			return fmt.Errorf("%w: %s", ErrUnauthorized, msg)
-		case http.StatusNotFound:
-			return fmt.Errorf("%w: %s", ErrNotFound, msg)
-		case http.StatusConflict:
-			return fmt.Errorf("%w: %s", ErrDockerUnavailable, msg)
-		default:
-			return fmt.Errorf("%w: HTTP %d: %s", ErrRunnerUnavailable, resp.StatusCode, msg)
-		}
+		return runnerHTTPError(resp.StatusCode, respRaw)
 	}
 	if out != nil && len(respRaw) > 0 {
 		if err := json.Unmarshal(respRaw, out); err != nil {
@@ -110,6 +98,63 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 		}
 	}
 	return nil
+}
+
+func runnerHTTPError(status int, raw []byte) error {
+	msg := strings.TrimSpace(string(raw))
+	switch status {
+	case http.StatusBadRequest:
+		return fmt.Errorf("%w: %s", ErrBadRequest, msg)
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("%w: %s", ErrUnauthorized, msg)
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: %s", ErrNotFound, msg)
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %s", ErrDockerUnavailable, msg)
+	default:
+		return fmt.Errorf("%w: HTTP %d: %s", ErrRunnerUnavailable, status, msg)
+	}
+}
+
+// doBytes performs a request whose successful response is raw bytes rather than
+// JSON (TaskFS read). Errors still use the runner's JSON error envelope.
+func (c *Client) doBytes(ctx context.Context, method, path string, maxBytes int64) ([]byte, error) {
+	if c == nil || c.baseURL == "" {
+		return nil, fmt.Errorf("%w: runner URL is empty", ErrRunnerUnavailable)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("runner request canceled: %w", ctx.Err())
+		}
+		return nil, fmt.Errorf("%w: %v", ErrRunnerUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return nil, runnerHTTPError(resp.StatusCode, raw)
+	}
+	if maxBytes <= 0 {
+		maxBytes = TaskFSMaxFileBytes
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("runner response canceled: %w", ctx.Err())
+		}
+		return nil, fmt.Errorf("%w: read response: %v", ErrRunnerUnavailable, err)
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, fmt.Errorf("%w: response exceeds %d bytes", ErrBadRequest, maxBytes)
+	}
+	return raw, nil
 }
 
 // Health calls GET /v1/health.

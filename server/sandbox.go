@@ -23,6 +23,12 @@ type SandboxClient interface {
 	Delete(ctx context.Context, taskID string) (sandbox.DeleteResponse, error)
 }
 
+// TaskFSProvider is implemented by routing clients that can expose a remote
+// worker's task workspace. Local-worker tasks return (nil, nil).
+type TaskFSProvider interface {
+	TaskFS(ctx context.Context, taskID string) (sandbox.TaskFS, error)
+}
+
 // pauseTaskForSandboxFailure shares the task-control transition so runtime, UI
 // and persisted pause state agree. Deletion/terminal guards still apply.
 func (s *Server) pauseTaskForSandboxFailure(taskID string, runnerErr error) {

@@ -54,6 +54,10 @@ type SandboxRunInfo struct {
 	TaskDir      string // panel host path for /app/data/tasks/<id>
 	ScopeDomains []string
 	ScopeCIDRs   []string
+	// Remote is true when this task is bound to a remote worker. File tools
+	// must then use Files and must never fall back to the panel workspace.
+	Remote bool
+	Files  sandbox.TaskFS
 	// EgressProxyURL/EgressSocks5URL point at the worker bridge when the task
 	// is bound to a tunnel. The runner uses them instead of starting a local
 	// egress proxy.
