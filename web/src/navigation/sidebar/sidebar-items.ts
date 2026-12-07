@@ -98,7 +98,7 @@ export const sidebarItems: NavGroup[] = [
     items: [
       { id: "scan-jobs", title: t("Jobs"), url: "/scan/jobs", icon: ScanLine },
       { id: "scan-schedules", title: t("Schedules"), url: "/scan/schedules", icon: CalendarClock },
-      { id: "scan-nodes", title: t("Scan nodes"), url: "/scan/nodes", icon: Server },
+      { id: "scan-nodes", title: t("Nodes"), url: "/scan/nodes", icon: Server },
       { id: "scan-workflows", title: t("Workflows"), url: "/scan/workflows", icon: Workflow },
     ],
   },

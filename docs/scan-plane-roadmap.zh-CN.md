@@ -2030,7 +2030,7 @@ AI 不负责“驱动每一个扫描请求”，而是负责：
 
 上述页面均已落地，侧边栏实际为 `Functions` / `Assets` / `Scan` / `Runtime` / `Internal proxy` / `System` 六组。发现页放在任务下面；浏览器、流量、工具执行、LLM 录制和工作空间归入 `Runtime`；资产和企业归入 `Assets`，不再单列“风险”；代理节点和网络覆盖归入 `Internal proxy`；资产同步不再单独占用侧边栏，入口放在资产页头部，`/function/sync` 深链保留；总览页路径为 `/overview`，`/dashboard` 保留为兼容跳转。工具调用规则、资产拦截与模型兜底合并为 `/system/intercept` 的三个 Tab；`/system/intercept/assets` 深链保留。
 
-完整菜单预览（6 个分组，28 项）：
+完整菜单预览（6 个分组，29 项）：
 
 ```text
 功能 (Functions)
