@@ -792,17 +792,25 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
-      {/* Test scope: coverage denominator (coverage scope, not enforced); can be edited manually. */}
+      {/* Test scope: operator-added rows also grant target-gate egress; agent/auto rows are coverage-only. */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldCheckIcon className="size-4 text-emerald-500" /> {t("Test scope")}
             <span className="text-muted-foreground text-xs font-normal">
-              {t("(coverage scope, not enforced, {count} in total)", { count: scope.length })}
+              {t(
+                "(domain/CIDR/company rows grant target-gate egress; agent/auto rows are coverage-only, {count} total)",
+                { count: scope.length },
+              )}
             </span>
           </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
+          <p className="text-muted-foreground text-xs">
+            {t(
+              "Domain, CIDR and company rows added here are an operator approval: the target gate passes that scope without asking. Scope added by the agent only affects coverage.",
+            )}
+          </p>
           {/* Add form */}
           <div className="flex flex-wrap items-center gap-2">
             <NativeSelect

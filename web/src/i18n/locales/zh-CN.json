@@ -22,7 +22,7 @@
   "({count} in total, re-runnable)": "（共 {count} 项，可重新运行）",
   "(bounds planner/worker exploration, {count} in total; changes take effect at the next planning round)": "（约束规划器/执行器的探索范围，共 {count} 项；修改在下一轮规划生效）",
   "(coverage scope, not enforced, {count} in total)": "（覆盖范围，不强制执行，共 {count} 项）",
-  "(operator-added rows grant target-gate egress; agent rows are coverage-only, {count} total)": "（人工添加的条目同时授权目标门禁，Agent 添加的仅用于覆盖率，共 {count} 项）",
+  "(domain/CIDR/company rows grant target-gate egress; agent/auto rows are coverage-only, {count} total)": "（域名/网段/公司条目同时授权目标门禁，Agent/自动条目仅用于覆盖率，共 {count} 项）",
   "(empty = no default)": "（空=无默认）",
   "(empty)": "（空）",
   "(execution stopped and the planner notified; the intent and its output are kept — view the history below)": "（已停止执行，规划者已收到通知；意图与产出保留，可在下方查看历史）",
