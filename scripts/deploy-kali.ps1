@@ -29,23 +29,17 @@ if ($dirty -and -not $Force) {
   throw "Kali has tracked changes; commit or stash them, or rerun with -Force.`n$dirty"
 }
 
-$remoteDeploy = @'
-set -e
-cd $REMOTE_PATH
-git fetch origin "$BRANCH"
-git reset --hard "origin/$BRANCH"
-docker compose build suncrow
-docker compose up -d --no-deps suncrow
-if docker compose ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
-  docker compose --profile scan build suncrow-scan-node
-  docker compose --profile scan up -d --no-deps suncrow-scan-node
-fi
-'@
-$remoteDeploy = $remoteDeploy.Replace('$REMOTE_PATH', $RemotePath).Replace('$BRANCH', $Branch)
-$remoteDeploy = $remoteDeploy -replace "`r`n", "`n"
-$remoteDeploy | ssh -o BatchMode=yes $HostAlias "bash -s"
+$scanNodeRunning = (ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$' && echo yes || true").Trim()
+
+ssh -o BatchMode=yes $HostAlias "cd $RemotePath && git fetch origin $Branch && git reset --hard origin/$Branch && docker compose build suncrow && docker compose up -d --no-deps suncrow"
 if ($LASTEXITCODE -ne 0) {
   throw 'Kali deploy failed'
+}
+if ($scanNodeRunning -eq 'yes') {
+  ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose --profile scan build suncrow-scan-node && docker compose --profile scan up -d --no-deps suncrow-scan-node"
+  if ($LASTEXITCODE -ne 0) {
+    throw 'Kali scan-node deploy failed'
+  }
 }
 
 ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose ps --format '{{.Service}} {{.Status}}'"
