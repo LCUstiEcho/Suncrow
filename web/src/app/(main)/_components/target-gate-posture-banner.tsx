@@ -162,7 +162,7 @@ export function TargetGatePostureBell() {
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className={cn(
             "relative",
             visible.length > 0
