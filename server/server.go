@@ -2574,6 +2574,11 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	if err := s.refreshTaskExecutionScope(
+		r.Context(), taskID, s.approver(r), "task scope added: "+body.Reason,
+	); err != nil {
+		log.Printf("[egress] task=%s scope add refresh: %v", t.ID, err)
+	}
 	writeJSON(w, 200, ts)
 }
 
@@ -2602,6 +2607,11 @@ func (s *Server) taskScopeDelete(w http.ResponseWriter, r *http.Request) {
 	if !deleted {
 		writeErr(w, 404, "scope row not found")
 		return
+	}
+	if err := s.refreshTaskExecutionScope(
+		r.Context(), taskID, s.approver(r), "task scope deleted",
+	); err != nil {
+		log.Printf("[egress] task=%s scope delete refresh: %v", t.ID, err)
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

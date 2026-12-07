@@ -10,7 +10,7 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
 最小 UI。它已经不是只有注册和展示页面的骨架。
 
 但按 `remote-agent.md` 的 P1 退出标准，仍不能称为完整交付：
-实时 scope 更新、Windows legacy、真实 Docker/Windows Server 端到端验收仍未
+控制 outbox/重放、Windows legacy、真实 Docker/Windows Server 端到端验收仍未
 完成。当前状态适合内部演示和受控试用，不应直接宣称生产级内网渗透代理。
 
 ## 已落地
@@ -21,15 +21,22 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
   单次使用）、`pending → enrolled → approved → online/offline/draining/revoked`
   状态流、心跳、断线重连、批准/拒绝/排水/吊销和审计。
 - **数据模型**：`0042_remote_runners.sql` 至 `0047_egress_reservations.sql`、
-  `0050_worker_bridge.sql`、`0051_local_worker_reservation.sql`；公司授权、
-  任务执行绑定、scope 冻结、egress reservation 和运行时计数。
+  `0050_worker_bridge.sql`、`0051_local_worker_reservation.sql`、
+  `0053_scope_update_state.sql`；公司授权、任务执行绑定、scope 冻结、
+  egress reservation 和运行时计数。
 - **任务启动**：`GET/POST /api/tasks/{id}/execution*` preflight；校验公司授权、
-  任务 scope、节点能力与容量，写 `execution_state='assigned'` 并创建带 TTL 的
-  reservation；节点离线或 reservation 过期会把任务暂停为
-  `paused_runner_offline`。
+  任务 scope、节点能力与容量，并要求所选 tunnel 有 24 小时内新鲜
+  `runner_reachability`（CIDR 同宽/更宽覆盖，domain 成功探活且解析地址符合
+  12.2），写 `execution_state='assigned'` 并创建带 TTL 的 reservation；节点
+  离线或 reservation 过期会把任务暂停为 `paused_runner_offline`。
 - **数据面**：tunnel `proxy` 流、worker `egress` 流、panel EgressConnector、
   HTTP CONNECT/明文 HTTP/SOCKS5 TCP、panel 本地 worker `:8790` 前门、Docker
   `internal=true` 任务网络和 per-task relay sidecar。
+- **实时 scope 更新**：任务 scope 新增/删除后重算有效 scope、递增 revision，
+  向 worker/tunnel 下发 `scope_update`；tunnel 更新策略并关闭越界上游连接，
+  worker 关闭该任务 bridge 连接；ack 返回 `applied_revision` 和
+  `closed_streams`。任一侧失败时撤销 reservation、保留 runner 绑定并置为
+  `paused_scope_update`，不会回退到 panel 本地直连路径。
 - **远程执行**：panel 通过已认证 link 的 `kind=8` HTTP 流调用 worker 现有
   runner API，不新增 worker 入站端口；任务按绑定路由到远程 worker 或 panel
   本地 worker。
@@ -49,8 +56,12 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
 
 ## 仍需后续
 
-- **实时 scope 更新**：link 控制消息目前只有 egress 相关消息，没有
-  `scope_update`；scope 在 reservation 内冻结，变更需要重新 preflight。
+- **控制 outbox/重放**：控制消息仍只有 `request_id` ack，没有 `seq`、持久化
+  outbox、跳号检测和断线重放；`scope_update` 失败时会释放 reservation，而不是
+  在重连后补发。
+- **公司级 scope 传播**：公司 scope 编辑不会自动重写已冻结的
+  `task_scope_egress`；运行中任务要由操作员显式编辑任务 scope 或重新 preflight
+  才更新。当前保证的是“不静默扩大”，不是“公司一改全量实时传播”。
 - **Windows legacy**：`--build-channel legacy` 仅是参数，尚未提供
   Server 2008 R2 / 2012 R2 的构建、签名和真机验收。
 - **真实环境验收**：Docker/Kubernetes 下的 `host.docker.internal`、relay
@@ -59,14 +70,17 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
   任务容器理论上可以扫描并复用；需要 per-bridge 凭据或独立网络隔离。
 - **调度边界**：一个任务只从主公司选择一个 worker/tunnel；跨子公司网段要求
   tunnel 自身路由可达，P1 不支持按目标自动选择多个出口或多跳 pivot。
-- **reachability 门禁**：覆盖矩阵目前是可见证据，不是 preflight 的硬阻断。
 - **P2/P3**：正文采集、worker 侧 browser/MCP/WebFetch、证书轮换、Windows
   私钥 ACL、公司级 RBAC、多跳 pivot。
 
 ## 验证状态
 
-- 功能提交 `1aec5611` 已合入 `origin/main`，包含 89 个文件、约 15k 行新增。
-- 提交前已通过 `go build ./...`、link/agent/db/server/sandbox 相关测试和
-  `web` 构建。
+- TaskFS 提交 `6cd4f052` 已合入 `origin/main`，包含 runner TaskFS、agent
+  文件工具路由、远程 ingest 和 256 MiB/32 MiB 读写上限。
+- 本轮的 reachability 硬门禁和 `scope_update` 已通过 Kali 上的
+  `go build ./agent ./sandbox ./server ./cmd/... ./link` 以及
+  `agent/linkclient`、`db`、`server`、`link` 相关测试；尚未做真实 Docker
+  tunnel + worker 的 60 秒越界连接验收。
+- 提交前已通过 link/agent/db/server/sandbox 相关测试和 `web` 构建。
 - 本机没有 Go 工具链；全量 `go test ./...` 仍受 Windows symlink 权限、无真实
   Docker/Python、PG 集成测试跳过等环境因素影响，不能等同于 P1 验收通过。

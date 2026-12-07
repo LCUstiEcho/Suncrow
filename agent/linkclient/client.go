@@ -398,6 +398,7 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 	log.Printf("[agent] connected runner=%s name=%s epoch=%d heartbeat=%s", identity.RunnerID, identity.Name, epoch, heartbeat)
 	stats := &proxyRuntime{}
 	registry := newReservationRegistry()
+	tracker := newActiveProxyRegistry()
 	writer := &controlWriter{conn: control, enc: enc}
 	egressAdvertise := opts.EgressAdvertise
 	if identity.ExecutionMode == "worker" && strings.TrimSpace(opts.EgressListen) != "" &&
@@ -411,8 +412,8 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 	if bridges != nil {
 		defer bridges.close()
 	}
-	go serveControlMessages(ctx, dec, identity, registry, writer, bridges)
-	go serveProxyStreams(ctx, session, identity, stats, registry)
+	go serveControlMessages(ctx, dec, identity, registry, writer, bridges, tracker)
+	go serveProxyStreams(ctx, session, identity, stats, registry, tracker)
 	if workerHandler != nil {
 		go serveRunnerHTTPStreams(ctx, session, identity, workerHandler)
 	}

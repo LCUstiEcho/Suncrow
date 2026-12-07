@@ -1,8 +1,15 @@
 # 内网代理（Remote Agent）设计
 
-状态：设计稿 v2.5（P1 远程执行与 TaskFS 已接线：kind=8 runner HTTP、panel
-本地 worker、Docker relay、远端任务工作区）。更新：2026-12-07。
+状态：设计稿 v2.6（P1 远程执行、TaskFS、reachability 硬门禁和实时
+`scope_update` 已接线）。更新：2026-12-07。
 本文统一描述单租户、多公司、多网段场景下的内网代理与远程执行能力。
+
+v2.6 补齐两处 P1 安全语义。preflight 在创建 reservation 前要求所选 tunnel
+有 24 小时内新鲜的 `runner_reachability`：CIDR scope 必须被同宽或更宽的探活
+网段覆盖，domain scope 必须有成功的域名探活且解析地址满足 12.2。任务 scope
+新增/删除会重算有效 scope、递增 revision，并向 worker/tunnel 下发
+`scope_update`；agent 在 ack 前更新策略并关闭越界活跃连接。控制消息仍按
+`request_id` 确认，尚未实现 seq/outbox 重放。
 
 v2.5 接通 TaskFS。worker 的 runner HTTP API 新增受限于
 `<workspace-root>/<task-id>` 的 `fs/stat|list|read|write|mkdir` 接口；panel
@@ -116,13 +123,24 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   `task_scope`/`task_scope_egress`/allow 拦截规则的并集。任务主公司和
   `task_scope` 明确引用的每个公司都必须有 active 授权；随后把所有 active
   授权快照取并集，再与任务 scope 求交，空交集直接拒绝。成功后递增
-  `scope_revision`、写 `execution_state='assigned'`。
+  `scope_revision`、写 `execution_state='assigned'`。创建 reservation 前还要求
+  所选 tunnel 有 24 小时内新鲜的 `runner_reachability`；CIDR 必须被同宽或更宽
+  的探活网段覆盖，domain 必须有成功解析并满足 12.2 的探活记录，否则 preflight
+  阻断。
 - egress reservation：`0047_egress_reservations.sql`；token 只存 SHA-256，
   绑定 task + worker + tunnel + revision + scope + expiry；panel 侧
   `active_streams` 计数并与 tunnel 双重限流。
 - control 消息：`egress_prepare` / `egress_release` / `egress_reservation` /
-  `egress_ack`。tunnel 重连后 panel 重放 active reservation；worker 断线
-  暂停绑定任务并撤销 reservation（token 明文不落库，重连必须重新 preflight）。
+  `scope_update` / `egress_ack`。tunnel 重连后 panel 重放 active reservation；
+  worker 断线暂停绑定任务并撤销 reservation（token 明文不落库，重连必须重新
+  preflight）。
+- 实时 scope 更新：任务 scope 新增/删除成功后重算有效 scope，写新
+  `scope_revision` 和 reservation 快照，再向 worker/tunnel 发 `scope_update`。
+  tunnel 更新内存 reservation、按新策略遍历已建立的上游连接并关闭越界；worker
+  更新 grant 并关闭该任务所有 bridge 连接，让后续连接重新经过 panel 的 scope
+  检查。agent 在 ack 中返回 `status=applied`、`applied_revision` 和
+  `closed_streams`；任一侧失败时 panel 撤销 reservation、保留 runner 绑定并
+  把任务置为 `paused_scope_update`，避免回退到 panel 本地直连路径。
 - panel EgressConnector：接收 worker `kind=7` egress 流，校验 token/worker/
   revision，支持 HTTP CONNECT、明文 HTTP、SOCKS5，逐目标写连接/拒绝审计；
   明文 HTTP 在 panel 改写为 origin-form 后转换到 tunnel `proxy` 流。连接在
@@ -190,8 +208,12 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   不能把随机端口当作硬隔离。
 - 远程 evidence、browser/MCP/WebFetch 工具流仍按后续切片落地；当前
   `kind=8` 已接线 TaskFS 和 runner 的 exec/kill/delete/health。
-- preflight 已校验授权、scope、能力和容量，但尚未把 `runner_reachability`
-  作为硬门禁；覆盖页的 `covered/gap/unverified` 是可见证据，不是启动阻断。
+- 控制消息仍没有 `seq`、持久化 outbox 和断线重放；`scope_update` /
+  `egress_prepare` 依赖当前在线 link 和 `request_id` ack，重连后由
+  reservation 重放兜底，不能替代设计中的控制 outbox。
+- 公司级 scope 编辑不会自动重写已冻结的 `task_scope_egress`；运行中任务要在
+  操作员显式编辑任务 scope 或重新 preflight 后才更新。P1 的安全边界是
+  “不允许静默扩大”，不是“公司 scope 一改就自动传播”。
 - 多公司任务只要求所有被引用公司都有 active 授权；仍只从任务主公司选择
   worker/tunnel。跨子公司网段必须由该 tunnel 自身路由可达，P1 不做按目标
   选择多个出口。

@@ -307,6 +307,32 @@ func (p *EgressPolicy) ResolveAndCheck(ctx context.Context, host string) (netip.
 	return addrs[0].Unmap(), fmt.Errorf("egress denied: %q resolved only to disallowed/private/IPv6 address %s", h, addrs[0].Unmap())
 }
 
+// AllowsResolvedTarget reports whether an already-established target is still
+// allowed after a scope change. It deliberately does not resolve DNS again:
+// the caller passes the address the connection actually used, so an active
+// stream cannot be kept alive by a new DNS answer.
+func (p *EgressPolicy) AllowsResolvedTarget(host string, resolved netip.Addr) bool {
+	h := strings.TrimSpace(host)
+	h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+	if h == "" {
+		return false
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return p.ipInScopeCIDR(addr.Unmap())
+	}
+	if !p.domainAllowed(h) {
+		return false
+	}
+	if !resolved.IsValid() {
+		return false
+	}
+	resolved = resolved.Unmap()
+	if p.ipInScopeCIDR(resolved) {
+		return true
+	}
+	return !isDefaultDeniedAddr(resolved) && !p.inNever(resolved)
+}
+
 // DialPinned enforces the policy, pins the resolved IP, and dials directly to that IP.
 func (p *EgressPolicy) DialPinned(ctx context.Context, host string, port int, protocol string) (net.Conn, netip.Addr, error) {
 	if port <= 0 || port > 65535 {

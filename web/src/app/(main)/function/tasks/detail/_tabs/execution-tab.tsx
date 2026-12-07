@@ -31,6 +31,7 @@ const STATE_LABEL: Record<string, string> = {
   dispatched: "Dispatched",
   running: "Running",
   paused_runner_offline: "Paused — runner offline",
+  paused_scope_update: "Paused — scope update failed",
   needs_attention: "Needs attention",
   done: "Done",
 };
@@ -167,6 +168,14 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
               <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
               {t(
                 "The bound worker or tunnel went offline, or the egress reservation expired. The task is paused and its reservation was revoked; run preflight again after the node reconnects.",
+              )}
+            </div>
+          )}
+          {state === "paused_scope_update" && (
+            <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-amber-800 text-sm sm:col-span-2 lg:col-span-4 dark:text-amber-300">
+              <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
+              {t(
+                "The scope edit could not be applied to both bound agents, so the task was paused and its reservation was revoked. Run preflight again with the new scope.",
               )}
             </div>
           )}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"sync/atomic"
 	"time"
 
@@ -24,7 +25,7 @@ type proxyRuntime struct {
 
 func serveProxyStreams(
 	ctx context.Context, session *yamux.Session, identity *Identity,
-	stats *proxyRuntime, registry *reservationRegistry,
+	stats *proxyRuntime, registry *reservationRegistry, tracker *activeProxyRegistry,
 ) {
 	if identity.ExecutionMode != "tunnel" {
 		return
@@ -52,7 +53,7 @@ func serveProxyStreams(
 				stats.active.Add(-1)
 				<-slots
 			}()
-			if err := serveProxyStream(ctx, stream, identity, registry); err != nil {
+			if err := serveProxyStream(ctx, stream, identity, registry, tracker); err != nil {
 				stats.rejected.Add(1)
 				log.Printf("[agent] proxy stream rejected: %v", err)
 			}
@@ -61,7 +62,8 @@ func serveProxyStreams(
 }
 
 func serveProxyStream(
-	ctx context.Context, stream net.Conn, identity *Identity, registry *reservationRegistry,
+	ctx context.Context, stream net.Conn, identity *Identity,
+	registry *reservationRegistry, tracker *activeProxyRegistry,
 ) error {
 	defer stream.Close()
 	_ = stream.SetReadDeadline(time.Now().Add(link.DefaultHandshakeTimeout))
@@ -110,6 +112,30 @@ func serveProxyStream(
 	)
 	if err != nil {
 		return fmt.Errorf("build probe policy: %w", err)
+	}
+	var active *activeProxyTarget
+	if reservation != nil && tracker != nil {
+		defer func() {
+			if active == nil {
+				return
+			}
+			tracker.remove(req.TaskID, active)
+			_ = active.conn.Close()
+		}()
+		dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+		policy.Dialer = func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := dialer.DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			target := &activeProxyTarget{host: req.Host, port: req.Port, conn: conn}
+			if host, _, err := net.SplitHostPort(address); err == nil {
+				target.resolved, _ = netip.ParseAddr(host)
+			}
+			tracker.add(req.TaskID, target)
+			active = target
+			return conn, nil
+		}
 	}
 
 	runCtx, cancel := context.WithDeadline(ctx, req.Deadline)

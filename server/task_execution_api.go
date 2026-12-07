@@ -217,6 +217,124 @@ func (s *Server) installEgressReservation(
 	return nil
 }
 
+// refreshTaskExecutionScope recomputes the task's effective scope after an
+// operator edit and publishes the new revision to both bound agents. A failed
+// push releases the reservation: leaving an old, broader scope live after a
+// narrowing edit would be a fail-open outcome.
+func (s *Server) refreshTaskExecutionScope(
+	ctx context.Context, taskID int64, actor, reason string,
+) error {
+	store := s.taskExecutionStore()
+	if store == nil {
+		return nil
+	}
+	binding, err := store.GetBinding(ctx, taskID)
+	if errors.Is(err, db.ErrTaskExecutionNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if binding.Reservation == nil || binding.TunnelID == "" {
+		return nil
+	}
+	scope, err := store.CurrentScope(ctx, taskID)
+	if err != nil {
+		s.pauseTaskExecutionAfterScopeFailure(taskID, "scope update could not be computed: "+err.Error())
+		return err
+	}
+	if len(scope.Domains) == 0 && len(scope.CIDRs) == 0 {
+		err := fmt.Errorf("%w: task scope is empty after the edit", db.ErrTaskExecutionInvalid)
+		s.pauseTaskExecutionAfterScopeFailure(taskID, err.Error())
+		return err
+	}
+	missing, err := store.TunnelReachabilityGaps(ctx, binding.TunnelID, scope)
+	if err != nil {
+		s.pauseTaskExecutionAfterScopeFailure(taskID, "reachability check failed: "+err.Error())
+		return err
+	}
+	if len(missing) > 0 {
+		err := fmt.Errorf(
+			"%w: tunnel has no fresh reachability evidence for %s",
+			db.ErrTaskExecutionNotReady, strings.Join(missing, ", "),
+		)
+		s.pauseTaskExecutionAfterScopeFailure(taskID, err.Error())
+		return err
+	}
+	update, err := store.UpdateActiveScope(ctx, taskID, scope, actor, reason)
+	if err != nil {
+		s.pauseTaskExecutionAfterScopeFailure(taskID, "scope revision write failed: "+err.Error())
+		return err
+	}
+	if err := s.pushTaskScopeUpdate(ctx, update); err != nil {
+		s.pauseTaskExecutionAfterScopeFailure(taskID, "scope update was not acknowledged: "+err.Error())
+		return err
+	}
+	return nil
+}
+
+func (s *Server) pushTaskScopeUpdate(ctx context.Context, update *db.TaskScopeUpdate) error {
+	if update == nil {
+		return fmt.Errorf("%w: scope update is missing", db.ErrEgressReservation)
+	}
+	taskID := strconv.FormatInt(update.TaskID, 10)
+	send := func(nodeID, role string) (link.EgressAck, error) {
+		requestID := uuid.NewString()
+		msg := link.ScopeUpdate{
+			Type: link.ControlScopeUpdate, RequestID: requestID,
+			TaskID: taskID, CompanyID: update.CompanyID,
+			ScopeRevision: update.Revision,
+			ScopeDomains:  update.Scope.Domains, ScopeCIDRs: update.Scope.CIDRs,
+		}
+		waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		ack, err := s.sendAgentControlWait(waitCtx, nodeID, requestID, msg)
+		cancel()
+		if err != nil {
+			return ack, fmt.Errorf("%s scope update: %w", role, err)
+		}
+		if ack.Status != "applied" {
+			return ack, fmt.Errorf("%s scope update status %q", role, ack.Status)
+		}
+		return ack, nil
+	}
+	if update.WorkerID != "" {
+		if _, err := send(update.WorkerID, "worker"); err != nil {
+			return err
+		}
+	}
+	_, err := send(update.TunnelID, "tunnel")
+	return err
+}
+
+func (s *Server) pauseTaskExecutionAfterScopeFailure(taskID int64, reason string) {
+	store := s.taskExecutionStore()
+	if store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	log.Printf("[egress] task=%d scope update failed, releasing reservation: %s", taskID, reason)
+	if binding, err := store.GetBinding(ctx, taskID); err == nil && binding.Reservation != nil {
+		taskIDStr := strconv.FormatInt(taskID, 10)
+		release := link.EgressRelease{
+			Type: link.ControlEgressRelease, RequestID: uuid.NewString(),
+			ReservationID: binding.Reservation.ReservationID, TaskID: taskIDStr,
+			Reason: truncateProbeReason(reason),
+		}
+		if binding.WorkerID != "" {
+			_ = s.sendAgentControl(binding.WorkerID, "", release)
+		}
+		if binding.TunnelID != "" {
+			_ = s.sendAgentControl(binding.TunnelID, "", release)
+		}
+	}
+	if err := store.FailClosedScopeUpdate(ctx, taskID, reason); err != nil {
+		log.Printf("[egress] task=%d pause after scope failure: %v", taskID, err)
+		return
+	}
+	s.localEgress.unregister(taskID, "")
+}
+
 func (s *Server) taskExecutionRelease(w http.ResponseWriter, r *http.Request) {
 	store := s.taskExecutionStore()
 	if store == nil {

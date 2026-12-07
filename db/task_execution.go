@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -95,6 +96,18 @@ type TaskPreflightResult struct {
 	Worker      ExecutionRunner      `json:"worker"`
 	Tunnel      ExecutionRunner      `json:"tunnel"`
 	EgressToken string               `json:"egress_token"`
+}
+
+// TaskScopeUpdate describes one live scope revision sent to a bound task. The
+// panel must wait for both agent acks before treating it as applied.
+type TaskScopeUpdate struct {
+	TaskID        int64              `json:"task_id"`
+	CompanyID     int64              `json:"company_id"`
+	WorkerID      string             `json:"worker_runner_id,omitempty"`
+	TunnelID      string             `json:"egress_runner_id"`
+	ReservationID string             `json:"reservation_id"`
+	Revision      int64              `json:"scope_revision"`
+	Scope         AuthorizationScope `json:"scope"`
 }
 
 type TaskExecutionStore struct{ db *DB }
@@ -243,6 +256,16 @@ SELECT company_id, deleted_at, COALESCE(status,'') FROM tasks WHERE id=$1 FOR UP
 			ErrTaskExecutionForbidden,
 		)
 	}
+	reachabilityRows, err := tunnelReachabilityTx(ctx, tx, tunnel.ID)
+	if err != nil {
+		return nil, err
+	}
+	if missing := missingScopeReachability(scope, reachabilityRows); len(missing) > 0 {
+		return nil, fmt.Errorf(
+			"%w: tunnel %q has no fresh reachability evidence for %s; run a reachability probe for the task scope first",
+			ErrTaskExecutionNotReady, tunnel.Name, strings.Join(missing, ", "),
+		)
+	}
 	scopeRaw, err := json.Marshal(scope)
 	if err != nil {
 		return nil, err
@@ -314,6 +337,150 @@ VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11)`,
 	}, nil
 }
 
+// tunnelReachabilityTx loads fresh reachability evidence for one tunnel. The
+// preflight gate must use the same 24-hour evidence window as the coverage
+// page; an older probe cannot prove that a route still works.
+func tunnelReachabilityTx(
+	ctx context.Context, tx *sql.Tx, tunnelID string,
+) ([]proxyReachabilityRow, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT runner_id::text, kind, value, COALESCE(cidr::text,''),
+       COALESCE(array_to_string(resolved_ips, ','),''),
+       source, port, last_verified_at, COALESCE(latency_ms,0)
+FROM runner_reachability
+WHERE runner_id=$1
+  AND source IN ('probe','reported')
+  AND last_verified_at > now() - interval '24 hours'`, tunnelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []proxyReachabilityRow
+	for rows.Next() {
+		var (
+			rec      proxyReachabilityRow
+			resolved string
+		)
+		if err := rows.Scan(
+			&rec.RunnerID, &rec.Kind, &rec.Value, &rec.CIDR, &resolved,
+			&rec.Source, &rec.Port, &rec.LastVerified, &rec.LatencyMillis,
+		); err != nil {
+			return nil, err
+		}
+		if resolved != "" {
+			rec.ResolvedIPs = strings.Split(resolved, ",")
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// missingScopeReachability returns the task scope entries a tunnel has not
+// proven reachable recently. A CIDR entry is covered only by evidence for that
+// CIDR or a wider network (a /24 probe does not prove the rest of a /16). A
+// domain entry needs a fresh domain probe whose resolved address is usable
+// under the same task CIDRs.
+func missingScopeReachability(
+	scope AuthorizationScope, records []proxyReachabilityRow,
+) []string {
+	var cidrs []netip.Prefix
+	for _, raw := range scope.CIDRs {
+		if prefix, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil {
+			cidrs = append(cidrs, prefix.Masked())
+		}
+	}
+	var missing []string
+	for _, cidr := range scope.CIDRs {
+		if cidrReachabilityCovered(cidr, records) {
+			continue
+		}
+		missing = append(missing, "cidr:"+cidr)
+	}
+	for _, domain := range scope.Domains {
+		if domainReachabilityCovered(domain, cidrs, records) {
+			continue
+		}
+		missing = append(missing, "domain:"+domain)
+	}
+	return missing
+}
+
+func cidrReachabilityCovered(scope string, records []proxyReachabilityRow) bool {
+	scopePrefix, err := netip.ParsePrefix(strings.TrimSpace(scope))
+	if err != nil {
+		return false
+	}
+	scopePrefix = scopePrefix.Masked()
+	for _, rec := range records {
+		if rec.Kind != "cidr" {
+			continue
+		}
+		reachable, err := netip.ParsePrefix(strings.TrimSpace(rec.Value))
+		if err != nil {
+			continue
+		}
+		reachable = reachable.Masked()
+		if reachable.Addr().BitLen() == scopePrefix.Addr().BitLen() &&
+			reachable.Bits() <= scopePrefix.Bits() &&
+			reachable.Contains(scopePrefix.Addr()) {
+			return true
+		}
+	}
+	return false
+}
+
+func domainReachabilityCovered(
+	scope string, taskCIDRs []netip.Prefix, records []proxyReachabilityRow,
+) bool {
+	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(scope), "."))
+	domain = strings.TrimPrefix(domain, "*.")
+	domain = strings.TrimPrefix(domain, ".")
+	if domain == "" {
+		return false
+	}
+	for _, rec := range records {
+		if rec.Kind != "domain" {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rec.Value), "."))
+		if name != domain && !strings.HasSuffix(name, "."+domain) {
+			continue
+		}
+		for _, raw := range rec.ResolvedIPs {
+			addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+			if err != nil {
+				continue
+			}
+			addr = addr.Unmap()
+			if addrInPrefixes(addr, taskCIDRs) {
+				return true
+			}
+			if !isNonPublicAddr(addr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func addrInPrefixes(addr netip.Addr, prefixes []netip.Prefix) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// isNonPublicAddr mirrors the egress policy's private/special-address rule:
+// private, loopback, link-local, multicast and unspecified addresses are only
+// usable when the task CIDRs explicitly include them.
+func isNonPublicAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified()
+}
+
 // GetBinding returns the durable binding and its newest active reservation.
 func (s *TaskExecutionStore) GetBinding(ctx context.Context, taskID int64) (*TaskExecutionBinding, error) {
 	if taskID <= 0 {
@@ -362,6 +529,243 @@ FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(
 	}
 	binding.Reservation = reservation
 	return &binding, nil
+}
+
+// CurrentScope recomputes the effective task scope from the current task rows
+// and active company authorizations. It is used only by an explicit operator
+// scope edit; frozen company inventory is not widened by a routine read.
+func (s *TaskExecutionStore) CurrentScope(
+	ctx context.Context, taskID int64,
+) (AuthorizationScope, error) {
+	if taskID <= 0 {
+		return AuthorizationScope{}, ErrTaskExecutionNotFound
+	}
+	// Not a read-only transaction: loadActiveAuthorizationScopesTx uses
+	// FOR SHARE to keep a concurrent revoke from racing the recompute.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AuthorizationScope{}, err
+	}
+	defer tx.Rollback()
+	var companyID sql.NullInt64
+	err = tx.QueryRowContext(ctx, `
+SELECT company_id FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(&companyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AuthorizationScope{}, ErrTaskExecutionNotFound
+	}
+	if err != nil {
+		return AuthorizationScope{}, err
+	}
+	if !companyID.Valid || companyID.Int64 <= 0 {
+		return AuthorizationScope{}, fmt.Errorf("%w: task has no company", ErrTaskExecutionNotReady)
+	}
+	companyIDs, err := taskScopeCompanyIDsTx(ctx, tx, taskID, companyID.Int64)
+	if err != nil {
+		return AuthorizationScope{}, err
+	}
+	snapshots, err := loadActiveAuthorizationScopesTx(ctx, tx, companyIDs)
+	if err != nil {
+		return AuthorizationScope{}, err
+	}
+	scope, err := loadFrozenTaskScopeTx(ctx, tx, taskID)
+	if err != nil {
+		return AuthorizationScope{}, err
+	}
+	scope, err = constrainTaskScopeToAuthorization(scope, snapshots)
+	if err != nil {
+		return AuthorizationScope{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return AuthorizationScope{}, err
+	}
+	return scope, nil
+}
+
+// TunnelReachabilityGaps exposes the preflight gate for a live scope edit. An
+// operator may add a target after the reservation was created; the tunnel must
+// already have fresh evidence for it before the new revision is published.
+func (s *TaskExecutionStore) TunnelReachabilityGaps(
+	ctx context.Context, tunnelID string, scope AuthorizationScope,
+) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	records, err := tunnelReachabilityTx(ctx, tx, tunnelID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return missingScopeReachability(scope, records), nil
+}
+
+// UpdateActiveScope advances the task and active reservation to a new scope
+// revision. The caller sends the same revision over the control link and must
+// release the reservation if either agent cannot apply it.
+func (s *TaskExecutionStore) UpdateActiveScope(
+	ctx context.Context, taskID int64, scope AuthorizationScope, actor, reason string,
+) (*TaskScopeUpdate, error) {
+	if taskID <= 0 {
+		return nil, ErrTaskExecutionNotFound
+	}
+	if len(scope.Domains) == 0 && len(scope.CIDRs) == 0 {
+		return nil, fmt.Errorf("%w: new scope is empty", ErrTaskExecutionInvalid)
+	}
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		actor = "operator"
+	}
+	scopeRaw, err := json.Marshal(scope)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var companyID sql.NullInt64
+	err = tx.QueryRowContext(ctx, `
+SELECT company_id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, taskID).
+		Scan(&companyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrTaskExecutionNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !companyID.Valid || companyID.Int64 <= 0 {
+		return nil, fmt.Errorf("%w: task has no company", ErrTaskExecutionNotReady)
+	}
+
+	var (
+		reservationID string
+		worker        sql.NullString
+		tunnel        string
+		oldRevision   int64
+		oldRaw        []byte
+	)
+	err = tx.QueryRowContext(ctx, `
+SELECT reservation_id::text, worker_runner_id::text, tunnel_runner_id::text,
+       scope_revision, scope_snapshot
+FROM runner_egress_reservations
+WHERE task_id=$1 AND status='active' AND expires_at > now()
+ORDER BY id DESC
+LIMIT 1
+FOR UPDATE`, taskID).Scan(
+		&reservationID, &worker, &tunnel, &oldRevision, &oldRaw,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrEgressReservation
+	}
+	if err != nil {
+		return nil, err
+	}
+	var revision int64
+	if err := tx.QueryRowContext(ctx, `
+UPDATE tasks
+SET scope_revision=scope_revision+1, scope_frozen_at=now()
+WHERE id=$1
+RETURNING scope_revision`, taskID).Scan(&revision); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE runner_egress_reservations
+SET scope_revision=$2, scope_snapshot=$3::jsonb
+WHERE reservation_id=$1 AND status='active'`, reservationID, revision, string(scopeRaw)); err != nil {
+		return nil, err
+	}
+	oldScope, _ := authorizationScopeFromRaw(oldRaw)
+	if err := recordAuditTx(ctx, tx, auditEntry{
+		ActorType: "user", ActorID: actor, CompanyID: companyID.Int64,
+		RunnerID: tunnel, TaskID: &taskID,
+		Action: "proxy.egress.scope_update", Target: reservationID,
+		After: map[string]any{
+			"worker_runner_id": worker.String,
+			"tunnel_runner_id": tunnel,
+			"reason":           strings.TrimSpace(reason),
+			"old_revision":     oldRevision,
+			"scope_revision":   revision,
+			"old_domains":      oldScope.Domains,
+			"old_cidrs":        oldScope.CIDRs,
+			"domains":          scope.Domains,
+			"cidrs":            scope.CIDRs,
+		},
+	}); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &TaskScopeUpdate{
+		TaskID: taskID, CompanyID: companyID.Int64,
+		WorkerID: worker.String, TunnelID: tunnel,
+		ReservationID: reservationID, Revision: revision, Scope: scope,
+	}, nil
+}
+
+// FailClosedScopeUpdate revokes the active reservation and moves the task to a
+// paused state while keeping the runner binding. Clearing the binding would
+// turn the task into "unbound", which the router treats as permission to fall
+// back to the panel's legacy local path; that must never happen after a scope
+// update failure.
+func (s *TaskExecutionStore) FailClosedScopeUpdate(
+	ctx context.Context, taskID int64, reason string,
+) error {
+	if taskID <= 0 {
+		return ErrTaskExecutionNotFound
+	}
+	reason = strings.TrimSpace(reason)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var (
+		companyID sql.NullInt64
+		worker    sql.NullString
+		tunnel    sql.NullString
+	)
+	err = tx.QueryRowContext(ctx, `
+SELECT company_id, runner_id::text, egress_runner_id::text
+FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, taskID).
+		Scan(&companyID, &worker, &tunnel)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrTaskExecutionNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE runner_egress_reservations
+SET status='revoked', revoked_at=now(), active_streams=0
+WHERE task_id=$1 AND status='active'`, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE tasks
+SET execution_state='paused_scope_update'
+WHERE id=$1`, taskID); err != nil {
+		return err
+	}
+	if err := recordAuditTx(ctx, tx, auditEntry{
+		ActorType: "system", ActorID: "scope-update", CompanyID: companyID.Int64,
+		RunnerID: tunnel.String, TaskID: &taskID,
+		Action: "proxy.egress.scope_update_failed",
+		Target: fmt.Sprintf("task:%d", taskID),
+		After: map[string]any{
+			"worker_runner_id": nullStringValue(worker),
+			"tunnel_runner_id": nullStringValue(tunnel),
+			"reason":           reason,
+		},
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Release revokes the active reservation and clears the runner binding while

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/link"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 func testIdentity(mode string) *Identity {
@@ -252,6 +254,7 @@ func TestWorkerReservationRejectedWithoutBridge(t *testing.T) {
 	writer := &controlWriter{conn: agent, enc: json.NewEncoder(agent)}
 	go serveControlMessages(
 		ctx, json.NewDecoder(agent), testIdentity("worker"), registry, writer, nil,
+		newActiveProxyRegistry(),
 	)
 
 	grant := link.EgressReservation{
@@ -273,5 +276,123 @@ func TestWorkerReservationRejectedWithoutBridge(t *testing.T) {
 	}
 	if _, ok := registry.workerGrantForTask("42"); ok {
 		t.Fatal("worker grant was installed even though no bridge exists")
+	}
+}
+
+func TestTunnelScopeUpdateMovesRevisionAndClosesActiveStream(t *testing.T) {
+	now := time.Now()
+	registry := newReservationRegistry()
+	token := "sc_egress_testtoken0000000000000000000000"
+	if err := registry.installTunnelReservation(testPrepare(token, now), testIdentity("tunnel")); err != nil {
+		t.Fatal(err)
+	}
+	tracker := newActiveProxyRegistry()
+	agentSide, taskSide := net.Pipe()
+	defer taskSide.Close()
+	tracker.add("42", &activeProxyTarget{
+		host: "10.10.1.5", port: 443,
+		resolved: netip.MustParseAddr("10.10.1.5"), conn: agentSide,
+	})
+
+	msg := link.ScopeUpdate{
+		Type: link.ControlScopeUpdate, TaskID: "42", CompanyID: 7,
+		ScopeRevision: 4, ScopeCIDRs: []string{"10.20.0.0/16"},
+	}
+	outcome, err := registry.updateTunnelScope(msg, testIdentity("tunnel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.applied || outcome.revision != 4 {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	policy, err := sandbox.NewEgressPolicy("42", nil, msg.ScopeCIDRs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed := tracker.closeOutOfScope("42", policy); closed != 1 {
+		t.Fatalf("closed streams = %d, want 1", closed)
+	}
+	_ = taskSide.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := taskSide.Read(make([]byte, 1)); err == nil {
+		t.Fatal("out-of-scope connection stayed open")
+	}
+	if _, err := registry.acquire(testProxyRequest(token, 3), now); err == nil {
+		t.Fatal("old revision was still accepted")
+	}
+	req := testProxyRequest(token, 4)
+	req.ScopeCIDRs = msg.ScopeCIDRs
+	if _, err := registry.acquire(req, now); err != nil {
+		t.Fatalf("new revision was rejected: %v", err)
+	}
+}
+
+func TestTunnelScopeUpdateIsIdempotentAndStalenessIsReported(t *testing.T) {
+	now := time.Now()
+	registry := newReservationRegistry()
+	token := "sc_egress_testtoken0000000000000000000000"
+	if err := registry.installTunnelReservation(testPrepare(token, now), testIdentity("tunnel")); err != nil {
+		t.Fatal(err)
+	}
+	msg := link.ScopeUpdate{
+		Type: link.ControlScopeUpdate, TaskID: "42", CompanyID: 7,
+		ScopeRevision: 4, ScopeCIDRs: []string{"10.20.0.0/16"},
+	}
+	if outcome, err := registry.updateTunnelScope(msg, testIdentity("tunnel")); err != nil || !outcome.applied {
+		t.Fatalf("first apply = %+v, %v", outcome, err)
+	}
+	if outcome, err := registry.updateTunnelScope(msg, testIdentity("tunnel")); err != nil || !outcome.applied {
+		t.Fatalf("idempotent apply = %+v, %v", outcome, err)
+	}
+	msg.ScopeRevision = 3
+	msg.ScopeCIDRs = []string{"10.10.0.0/16"}
+	outcome, err := registry.updateTunnelScope(msg, testIdentity("tunnel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.applied || outcome.revision != 4 {
+		t.Fatalf("stale outcome = %+v, want revision 4 and applied=false", outcome)
+	}
+	res, err := registry.acquire(func() link.ProxyRequest {
+		req := testProxyRequest(token, 4)
+		req.ScopeCIDRs = []string{"10.20.0.0/16"}
+		return req
+	}(), now)
+	if err != nil || res.Revision != 4 {
+		t.Fatalf("stale update rewound policy: res=%+v err=%v", res, err)
+	}
+}
+
+func TestWorkerScopeUpdateRefreshesGrant(t *testing.T) {
+	now := time.Now()
+	registry := newReservationRegistry()
+	grant := link.EgressReservation{
+		Type: link.ControlEgressReservation, ReservationID: "res-1", TaskID: "42",
+		CompanyID: 7, ScopeRevision: 3, ScopeCIDRs: []string{"10.10.0.0/16"},
+		Token:     "sc_egress_testtoken0000000000000000000000",
+		ExpiresAt: now.Add(time.Hour),
+	}
+	if err := registry.installWorkerGrant(grant, testIdentity("worker")); err != nil {
+		t.Fatal(err)
+	}
+	msg := link.ScopeUpdate{
+		Type: link.ControlScopeUpdate, TaskID: "42", CompanyID: 7,
+		ScopeRevision: 4, ScopeDomains: []string{"example.com"}, ScopeCIDRs: []string{"10.20.0.0/16"},
+	}
+	if outcome, err := registry.updateWorkerScope(msg, testIdentity("worker")); err != nil || !outcome.applied {
+		t.Fatalf("apply = %+v, %v", outcome, err)
+	}
+	updated, ok := registry.workerGrantForTask("42")
+	if !ok {
+		t.Fatal("grant disappeared")
+	}
+	if updated.Revision != 4 || len(updated.Domains) != 1 || updated.Domains[0] != "example.com" {
+		t.Fatalf("grant = %+v", updated)
+	}
+	msg.ScopeRevision = 2
+	msg.ScopeDomains = nil
+	msg.ScopeCIDRs = []string{"10.10.0.0/16"}
+	outcome, err := registry.updateWorkerScope(msg, testIdentity("worker"))
+	if err != nil || outcome.applied || outcome.revision != 4 {
+		t.Fatalf("stale = %+v, %v", outcome, err)
 	}
 }

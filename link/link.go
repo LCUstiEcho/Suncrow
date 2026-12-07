@@ -85,6 +85,7 @@ const (
 	ControlEgressPrepare     = "egress_prepare"
 	ControlEgressRelease     = "egress_release"
 	ControlEgressReservation = "egress_reservation"
+	ControlScopeUpdate       = "scope_update"
 	ControlEgressAck         = "egress_ack"
 )
 
@@ -129,12 +130,32 @@ type EgressReservation struct {
 	ScopeCIDRs    []string  `json:"scope_cidrs,omitempty"`
 }
 
+// ScopeUpdate narrows or replaces one task's live egress policy. The panel
+// sends it after an operator edits task scope and waits for an ack before
+// treating the new revision as applied. Agents keep only the higher revision
+// and close active streams that no longer fit the new scope.
+type ScopeUpdate struct {
+	Type          string   `json:"type"`
+	RequestID     string   `json:"request_id"`
+	TaskID        string   `json:"task_id"`
+	CompanyID     int64    `json:"company_id"`
+	ScopeRevision int64    `json:"scope_revision"`
+	ScopeDomains  []string `json:"scope_domains,omitempty"`
+	ScopeCIDRs    []string `json:"scope_cidrs,omitempty"`
+}
+
 // EgressAck acknowledges one panel control message. Error is non-empty when the
 // agent rejected the instruction.
 type EgressAck struct {
 	Type      string `json:"type"`
 	RequestID string `json:"request_id"`
 	Error     string `json:"error,omitempty"`
+	// Status is "applied" for scope updates and "stale" when the agent already
+	// holds a higher revision. AppliedRevision and ClosedStreams make the
+	// scope-update result auditable instead of a bare success.
+	Status          string `json:"status,omitempty"`
+	AppliedRevision int64  `json:"applied_revision,omitempty"`
+	ClosedStreams   int    `json:"closed_streams,omitempty"`
 	// ProxyURL and Socks5URL are returned by a worker after its per-task
 	// bridge listener is ready. They are persisted on the reservation so the
 	// panel's task executor can inject the same endpoint later.

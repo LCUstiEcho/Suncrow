@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/link"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 // controlWriter serializes heartbeat and ack writes on the control stream.
@@ -40,6 +41,7 @@ func (w *controlWriter) write(v any) error {
 func serveControlMessages(
 	ctx context.Context, dec *json.Decoder, identity *Identity,
 	registry *reservationRegistry, writer *controlWriter, bridges *bridgeManager,
+	tracker *activeProxyRegistry,
 ) {
 	for {
 		var raw json.RawMessage
@@ -106,6 +108,54 @@ func serveControlMessages(
 					ack.Socks5URL = urls.Socks5URL
 				}
 			}
+		case link.ControlScopeUpdate:
+			var msg link.ScopeUpdate
+			if err := json.Unmarshal(raw, &msg); err != nil {
+				handleErr = err
+				break
+			}
+			if identity.ExecutionMode == "tunnel" {
+				if tracker == nil {
+					handleErr = errors.New("scope_update requires an active stream tracker")
+					break
+				}
+				outcome, err := registry.updateTunnelScope(msg, identity)
+				if err != nil {
+					handleErr = err
+					break
+				}
+				ack.AppliedRevision = outcome.revision
+				if !outcome.applied {
+					ack.Status = "stale"
+					break
+				}
+				policy, err := sandbox.NewEgressPolicy(msg.TaskID, msg.ScopeDomains, msg.ScopeCIDRs, nil)
+				if err != nil {
+					handleErr = fmt.Errorf("invalid scope_update policy: %w", err)
+					break
+				}
+				ack.ClosedStreams = tracker.closeOutOfScope(msg.TaskID, policy)
+				ack.Status = "applied"
+				break
+			}
+			if identity.ExecutionMode == "worker" {
+				outcome, err := registry.updateWorkerScope(msg, identity)
+				if err != nil {
+					handleErr = err
+					break
+				}
+				ack.AppliedRevision = outcome.revision
+				if !outcome.applied {
+					ack.Status = "stale"
+					break
+				}
+				if bridges != nil {
+					ack.ClosedStreams = bridges.closeTask(msg.TaskID)
+				}
+				ack.Status = "applied"
+				break
+			}
+			handleErr = fmt.Errorf("scope_update is not valid for execution mode %q", identity.ExecutionMode)
 		default:
 			handleErr = fmt.Errorf("unknown control message %q", envelope.Type)
 		}
@@ -120,6 +170,115 @@ func serveControlMessages(
 			}
 		}
 	}
+}
+
+type scopeUpdateOutcome struct {
+	revision int64
+	applied  bool
+}
+
+func validateScopeUpdate(msg link.ScopeUpdate, identity *Identity) error {
+	if strings.TrimSpace(msg.TaskID) == "" {
+		return errors.New("scope_update task_id is required")
+	}
+	if msg.CompanyID != identity.CompanyID {
+		return errors.New("scope_update company does not match the agent company")
+	}
+	if msg.ScopeRevision <= 0 {
+		return errors.New("scope_update revision is invalid")
+	}
+	if len(msg.ScopeDomains) == 0 && len(msg.ScopeCIDRs) == 0 {
+		return errors.New("scope_update scope is empty")
+	}
+	return nil
+}
+
+func sameScope(domains, cidrs, otherDomains, otherCIDRs []string) bool {
+	aDomains := slices.Clone(domains)
+	bDomains := slices.Clone(otherDomains)
+	slices.Sort(aDomains)
+	slices.Sort(bDomains)
+	aCIDRs := slices.Clone(cidrs)
+	bCIDRs := slices.Clone(otherCIDRs)
+	slices.Sort(aCIDRs)
+	slices.Sort(bCIDRs)
+	return slices.Equal(aDomains, bDomains) && slices.Equal(aCIDRs, bCIDRs)
+}
+
+// updateTunnelScope applies one scope revision to every tunnel reservation for
+// the task. Revisions are monotonic: an older message is reported as stale and
+// never rewinds policy.
+func (r *reservationRegistry) updateTunnelScope(
+	msg link.ScopeUpdate, identity *Identity,
+) (scopeUpdateOutcome, error) {
+	if err := validateScopeUpdate(msg, identity); err != nil {
+		return scopeUpdateOutcome{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var (
+		out     scopeUpdateOutcome
+		matched bool
+	)
+	for _, res := range r.tunnels {
+		if res.TaskID != msg.TaskID {
+			continue
+		}
+		matched = true
+		if res.Revision > msg.ScopeRevision {
+			if res.Revision > out.revision {
+				out.revision = res.Revision
+			}
+			continue
+		}
+		if res.Revision == msg.ScopeRevision {
+			if !sameScope(res.Domains, res.CIDRs, msg.ScopeDomains, msg.ScopeCIDRs) {
+				return scopeUpdateOutcome{}, errors.New("scope_update revision is already installed with different scope")
+			}
+			out.revision = res.Revision
+			out.applied = true
+			continue
+		}
+		res.Revision = msg.ScopeRevision
+		res.Domains = append([]string(nil), msg.ScopeDomains...)
+		res.CIDRs = append([]string(nil), msg.ScopeCIDRs...)
+		out.revision = res.Revision
+		out.applied = true
+	}
+	if !matched {
+		return scopeUpdateOutcome{}, errors.New("task has no installed tunnel reservation")
+	}
+	return out, nil
+}
+
+// updateWorkerScope applies one scope revision to the worker's in-memory grant
+// for the task. The plaintext token is unchanged; only the published scope and
+// revision move forward.
+func (r *reservationRegistry) updateWorkerScope(
+	msg link.ScopeUpdate, identity *Identity,
+) (scopeUpdateOutcome, error) {
+	if err := validateScopeUpdate(msg, identity); err != nil {
+		return scopeUpdateOutcome{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	grant := r.grants[msg.TaskID]
+	if grant == nil {
+		return scopeUpdateOutcome{}, errors.New("task has no installed worker grant")
+	}
+	if grant.Revision > msg.ScopeRevision {
+		return scopeUpdateOutcome{revision: grant.Revision}, nil
+	}
+	if grant.Revision == msg.ScopeRevision {
+		if !sameScope(grant.Domains, grant.CIDRs, msg.ScopeDomains, msg.ScopeCIDRs) {
+			return scopeUpdateOutcome{}, errors.New("scope_update revision is already installed with different scope")
+		}
+		return scopeUpdateOutcome{revision: grant.Revision, applied: true}, nil
+	}
+	grant.Revision = msg.ScopeRevision
+	grant.Domains = append([]string(nil), msg.ScopeDomains...)
+	grant.CIDRs = append([]string(nil), msg.ScopeCIDRs...)
+	return scopeUpdateOutcome{revision: grant.Revision, applied: true}, nil
 }
 
 type tunnelReservation struct {

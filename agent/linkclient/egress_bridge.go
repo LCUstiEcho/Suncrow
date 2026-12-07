@@ -43,6 +43,8 @@ type egressBridge struct {
 	expiresAt     time.Time
 	listener      net.Listener
 	done          chan struct{}
+	mu            sync.Mutex
+	conns         map[net.Conn]struct{}
 }
 
 type bridgeURLs struct {
@@ -103,6 +105,7 @@ func (m *bridgeManager) start(taskID string) (bridgeURLs, error) {
 	bridge := &egressBridge{
 		taskID: taskID, reservationID: grant.ID, expiresAt: grant.ExpiresAt,
 		listener: ln, done: make(chan struct{}),
+		conns: map[net.Conn]struct{}{},
 	}
 	m.bridges[taskID] = bridge
 	if err := m.writeGrantFile(grant, ln.Addr()); err != nil {
@@ -140,6 +143,29 @@ func (m *bridgeManager) stopBridge(bridge *egressBridge) {
 	m.stopLocked(bridge.taskID)
 }
 
+// closeTask closes every active bridge client for one task. A worker bridge is
+// a byte pump and does not parse the proxy target, so a scope update must force
+// existing connections through the panel's refreshed scope check.
+func (m *bridgeManager) closeTask(taskID string) int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	bridge := m.bridges[taskID]
+	m.mu.Unlock()
+	if bridge == nil {
+		return 0
+	}
+	bridge.mu.Lock()
+	defer bridge.mu.Unlock()
+	closed := 0
+	for conn := range bridge.conns {
+		_ = conn.Close()
+		closed++
+	}
+	return closed
+}
+
 func (m *bridgeManager) close() {
 	if m == nil {
 		return
@@ -159,6 +185,11 @@ func (m *bridgeManager) stopLocked(taskID string) {
 	delete(m.bridges, taskID)
 	close(bridge.done)
 	_ = bridge.listener.Close()
+	bridge.mu.Lock()
+	for conn := range bridge.conns {
+		_ = conn.Close()
+	}
+	bridge.mu.Unlock()
 	_ = os.Remove(m.grantFile(taskID))
 }
 
@@ -184,6 +215,14 @@ func (m *bridgeManager) accept(bridge *egressBridge, grant *workerGrant) {
 
 func (m *bridgeManager) serveConn(bridge *egressBridge, grant *workerGrant, conn net.Conn) {
 	defer conn.Close()
+	bridge.mu.Lock()
+	bridge.conns[conn] = struct{}{}
+	bridge.mu.Unlock()
+	defer func() {
+		bridge.mu.Lock()
+		delete(bridge.conns, conn)
+		bridge.mu.Unlock()
+	}()
 	if time.Now().After(grant.ExpiresAt) {
 		return
 	}
