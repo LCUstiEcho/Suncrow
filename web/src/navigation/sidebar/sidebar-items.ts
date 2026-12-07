@@ -176,7 +176,7 @@ export const sidebarItems: NavGroup[] = [
       },
       {
         id: "users",
-        title: t("Users"),
+        title: t("User management"),
         url: "/system/users",
         icon: Users,
         permission: "user_admin",

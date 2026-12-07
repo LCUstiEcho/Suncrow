@@ -2,13 +2,15 @@
 
 import * as React from "react";
 
-import { KeyRound, Plus, Search, ShieldCheck, UserRoundX } from "lucide-react";
+import { KeyRound, Plus, RefreshCw, Search, ShieldCheck, UserRoundX, Users } from "lucide-react";
 import { toast } from "sonner";
 
 import { RequirePermission } from "@/components/require-permission";
+import { StatCard } from "@/components/stat-card";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -27,10 +29,12 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { AdminUserSummary, User, UserAuditEvent, UserRole, UserSession } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 function roleLabel(role: string) {
   return role === "admin" ? t("Administrator") : t("Operator");
@@ -38,6 +42,13 @@ function roleLabel(role: string) {
 
 function time(value?: string | null) {
   return value ? new Date(value).toLocaleString(intlLocale) : t("Never");
+}
+
+function initials(user: Pick<User, "display_name" | "username">) {
+  const source = (user.display_name || user.username).trim();
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return Array.from(source).slice(0, 2).join("").toUpperCase() || "?";
 }
 
 export default function UsersPage() {
@@ -62,6 +73,16 @@ export default function UsersPage() {
   const [detailRole, setDetailRole] = React.useState<UserRole>("operator");
   const [sessions, setSessions] = React.useState<UserSession[]>([]);
   const [audit, setAudit] = React.useState<UserAuditEvent[]>([]);
+
+  const hasFilters = query.trim() !== "" || role !== "all" || status !== "all";
+  const adminCount = users.filter((u) => u.role === "admin").length;
+  const activeSessions = users.reduce((sum, u) => sum + u.active_sessions, 0);
+
+  function clearFilters() {
+    setQuery("");
+    setRole("all");
+    setStatus("all");
+  }
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -180,93 +201,213 @@ export default function UsersPage() {
 
   return (
     <RequirePermission permission="user_admin">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-6">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="font-semibold text-2xl tracking-tight">{t("Users")}</h1>
-            <p className="mt-1 text-muted-foreground text-sm">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:gap-5 md:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="flex items-center gap-2 font-semibold text-xl tracking-tight">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20 ring-inset">
+                <Users className="size-4" />
+              </span>
+              {t("User management")}
+            </h1>
+            <p className="mt-2 max-w-3xl text-muted-foreground text-sm">
               {t("Accounts, roles, sessions and authentication audit.")}
             </p>
           </div>
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus className="size-4" /> {t("New user")}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void load()}
+              disabled={loading}
+              aria-label={t("Refresh")}
+              title={t("Refresh")}
+            >
+              <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+            </Button>
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus className="size-4" /> {t("New user")}
+            </Button>
+          </div>
         </div>
 
-        <Card>
-          <CardHeader className="flex-row flex-wrap items-center gap-2">
-            <div className="relative min-w-56 flex-1">
-              <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("Search username, display name or email")}
-                className="pl-8"
-              />
+        <div className="grid gap-3 sm:grid-cols-3">
+          <StatCard
+            label={t("Users")}
+            value={users.length}
+            hint={t("In this view")}
+            icon={<Users className="size-4" />}
+            tone="primary"
+          />
+          <StatCard
+            label={t("Administrators")}
+            value={adminCount}
+            hint={t("Full access")}
+            icon={<ShieldCheck className="size-4" />}
+            tone="amber"
+          />
+          <StatCard
+            label={t("Active sessions")}
+            value={activeSessions}
+            hint={t("Signed in now")}
+            icon={<KeyRound className="size-4" />}
+            tone="emerald"
+          />
+        </div>
+
+        <Card className="overflow-hidden">
+          <CardHeader className="gap-0 border-b bg-muted/20 px-4 py-3">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+              <div className="relative min-w-0 flex-1 lg:max-w-sm">
+                <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t("Search username, display name or email")}
+                  className="bg-background pl-8"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select value={role} onValueChange={setRole}>
+                  <SelectTrigger className="w-36 bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t("All roles")}</SelectItem>
+                    <SelectItem value="operator">{t("Operator")}</SelectItem>
+                    <SelectItem value="admin">{t("Administrator")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select value={status} onValueChange={setStatus}>
+                  <SelectTrigger className="w-36 bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t("All statuses")}</SelectItem>
+                    <SelectItem value="active">{t("Enabled")}</SelectItem>
+                    <SelectItem value="disabled">{t("Disabled")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <span className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
+                  <Users className="size-3.5" />
+                  {t("{count} users", { count: users.length })}
+                </span>
+              </div>
             </div>
-            <Select value={role} onValueChange={setRole}>
-              <SelectTrigger className="w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("All roles")}</SelectItem>
-                <SelectItem value="operator">{t("Operator")}</SelectItem>
-                <SelectItem value="admin">{t("Administrator")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={status} onValueChange={setStatus}>
-              <SelectTrigger className="w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("All statuses")}</SelectItem>
-                <SelectItem value="active">{t("Enabled")}</SelectItem>
-                <SelectItem value="disabled">{t("Disabled")}</SelectItem>
-              </SelectContent>
-            </Select>
           </CardHeader>
-          <CardContent>
+          <CardContent className="p-0">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>{t("User")}</TableHead>
-                  <TableHead>{t("Role")}</TableHead>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="pl-4 md:pl-6">{t("User")}</TableHead>
+                  <TableHead>{t("User role")}</TableHead>
                   <TableHead>{t("Status")}</TableHead>
-                  <TableHead>{t("Sessions")}</TableHead>
-                  <TableHead>{t("Last login")}</TableHead>
+                  <TableHead>{t("Active sessions")}</TableHead>
+                  <TableHead className="pr-4 md:pr-6">{t("Last login")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
+                {loading &&
+                  users.length === 0 &&
+                  [0, 1, 2, 3].map((i) => (
+                    <TableRow key={i} className="hover:bg-transparent">
+                      <TableCell className="pl-4 md:pl-6">
+                        <div className="flex items-center gap-3">
+                          <Skeleton className="size-9 rounded-full" />
+                          <div className="space-y-1.5">
+                            <Skeleton className="h-4 w-28" />
+                            <Skeleton className="h-3 w-40" />
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-5 w-16 rounded-full" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-5 w-20 rounded-full" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-4 w-6" />
+                      </TableCell>
+                      <TableCell className="pr-4 md:pr-6">
+                        <Skeleton className="h-4 w-32" />
+                      </TableCell>
+                    </TableRow>
+                  ))}
                 {users.map((u) => (
                   <TableRow key={u.id} className="cursor-pointer" onClick={() => void openUser(u.id)}>
-                    <TableCell>
-                      <div className="flex items-center gap-2 font-medium">
-                        {u.display_name || u.username}
-                        {u.is_break_glass && <Badge variant="outline">{t("Break-glass")}</Badge>}
-                      </div>
-                      <div className="text-muted-foreground text-xs">
-                        {u.username}
-                        {u.email ? ` · ${u.email}` : ""}
+                    <TableCell className="pl-4 md:pl-6">
+                      <div className="flex items-center gap-3">
+                        <Avatar className="size-9">
+                          <AvatarFallback className="bg-primary/10 font-semibold text-primary text-xs">
+                            {initials(u)}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate font-medium">{u.display_name || u.username}</span>
+                            {u.is_break_glass && (
+                              <Badge
+                                variant="outline"
+                                className="border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400"
+                              >
+                                <ShieldCheck className="size-3" /> {t("Break-glass")}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="mt-0.5 truncate text-muted-foreground text-xs">
+                            {u.username}
+                            {u.email ? ` · ${u.email}` : ""}
+                          </div>
+                        </div>
                       </div>
                     </TableCell>
                     <TableCell>
                       <Badge variant={u.role === "admin" ? "default" : "secondary"}>{roleLabel(u.role)}</Badge>
                     </TableCell>
                     <TableCell>
-                      {u.disabled_at ? (
-                        <Badge variant="destructive">{t("Disabled")}</Badge>
-                      ) : (
-                        <Badge variant="secondary">{t("Enabled")}</Badge>
-                      )}
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "gap-1.5",
+                          u.disabled_at
+                            ? "border-destructive/30 bg-destructive/5 text-destructive"
+                            : "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "size-1.5 rounded-full",
+                            u.disabled_at ? "bg-destructive" : "bg-emerald-500",
+                          )}
+                        />
+                        {u.disabled_at ? t("Disabled") : t("Enabled")}
+                      </Badge>
                     </TableCell>
-                    <TableCell>{u.active_sessions}</TableCell>
-                    <TableCell className="text-muted-foreground text-sm">{time(u.last_login_at)}</TableCell>
+                    <TableCell>
+                      <span className={cn("tabular-nums", u.active_sessions === 0 && "text-muted-foreground")}>
+                        {u.active_sessions}
+                      </span>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap pr-4 text-muted-foreground text-sm md:pr-6">
+                      {time(u.last_login_at)}
+                    </TableCell>
                   </TableRow>
                 ))}
                 {!loading && users.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                      {t("No users match the filters")}
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={5} className="p-0">
+                      <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
+                        <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+                          <Users className="size-5" />
+                        </span>
+                        <p className="font-medium text-sm">{t("No users match the filters")}</p>
+                        {hasFilters && (
+                          <Button variant="outline" size="sm" className="mt-1" onClick={clearFilters}>
+                            {t("Clear filters")}
+                          </Button>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 )}
@@ -304,7 +445,7 @@ export default function UsersPage() {
                 <Input id="new-email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
               </div>
               <div className="space-y-1.5">
-                <Label>{t("Role")}</Label>
+                <Label>{t("User role")}</Label>
                 <Select value={newRole} onValueChange={(v) => setNewRole(v as UserRole)}>
                   <SelectTrigger>
                     <SelectValue />
@@ -327,15 +468,54 @@ export default function UsersPage() {
 
       <Sheet open={detailOpen} onOpenChange={setDetailOpen}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-          <SheetHeader>
-            <SheetTitle>{selected?.display_name || selected?.username}</SheetTitle>
-            <SheetDescription>
-              {selected?.username} · {selected ? roleLabel(selected.role) : ""}
-            </SheetDescription>
+          <SheetHeader className="border-b">
+            <div className="flex items-start gap-3">
+              <Avatar className="size-11">
+                <AvatarFallback className="bg-primary/10 font-semibold text-primary text-sm">
+                  {selected ? initials(selected) : "?"}
+                </AvatarFallback>
+              </Avatar>
+              <div className="min-w-0 flex-1">
+                <SheetTitle className="truncate">{selected?.display_name || selected?.username}</SheetTitle>
+                <SheetDescription className="mt-0.5 truncate">{selected?.username}</SheetDescription>
+                {selected && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <Badge variant={selected.role === "admin" ? "default" : "secondary"}>
+                      {roleLabel(selected.role)}
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "gap-1.5",
+                        selected.disabled_at
+                          ? "border-destructive/30 bg-destructive/5 text-destructive"
+                          : "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full",
+                          selected.disabled_at ? "bg-destructive" : "bg-emerald-500",
+                        )}
+                      />
+                      {selected.disabled_at ? t("Disabled") : t("Enabled")}
+                    </Badge>
+                    {selected.is_break_glass && (
+                      <Badge
+                        variant="outline"
+                        className="border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400"
+                      >
+                        <ShieldCheck className="size-3" /> {t("Break-glass")}
+                      </Badge>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
           </SheetHeader>
           {selected && (
             <div className="flex flex-col gap-6 px-4 pb-6">
-              <div className="grid gap-3">
+              <div className="grid gap-3 rounded-xl border bg-muted/10 p-4">
                 <div className="space-y-1.5">
                   <Label>{t("Display name")}</Label>
                   <Input value={detailName} onChange={(e) => setDetailName(e.target.value)} />
@@ -345,7 +525,7 @@ export default function UsersPage() {
                   <Input value={detailEmail} onChange={(e) => setDetailEmail(e.target.value)} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>{t("Role")}</Label>
+                  <Label>{t("User role")}</Label>
                   <Select value={detailRole} onValueChange={(v) => setDetailRole(v as UserRole)}>
                     <SelectTrigger>
                       <SelectValue />
@@ -359,7 +539,7 @@ export default function UsersPage() {
                 <Button onClick={saveDetail}>{t("Save changes")}</Button>
               </div>
 
-              <div className="rounded-lg border p-3">
+              <div className="rounded-xl border p-4">
                 <h3 className="font-medium text-sm">{t("Account actions")}</h3>
                 <p className="mt-1 text-muted-foreground text-xs">
                   {t("Created {created}. Last login {login}.", {
@@ -377,7 +557,7 @@ export default function UsersPage() {
                 </div>
               </div>
 
-              <div>
+              <div className="rounded-xl border p-4">
                 <h3 className="mb-2 flex items-center gap-2 font-medium text-sm">
                   <ShieldCheck className="size-4" /> {t("Active sessions")}
                 </h3>
@@ -397,7 +577,7 @@ export default function UsersPage() {
                 ))}
               </div>
 
-              <div>
+              <div className="rounded-xl border p-4">
                 <h3 className="mb-2 font-medium text-sm">{t("Recent activity")}</h3>
                 {audit.length === 0 && <p className="text-muted-foreground text-sm">{t("No activity recorded")}</p>}
                 {audit.map((event) => (

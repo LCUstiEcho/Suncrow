@@ -3418,5 +3418,12 @@
   "Back to tasks": "Quay lại tác vụ",
   "Internal proxy": "Proxy nội bộ",
   "Proxy nodes": "Nút proxy",
-  "Network coverage": "Phạm vi mạng"
+  "Network coverage": "Phạm vi mạng",
+  "User management": "Quản lý người dùng",
+  "Administrators": "Quản trị viên",
+  "In this view": "Trong chế độ xem này",
+  "Full access": "Toàn quyền truy cập",
+  "Signed in now": "Đang đăng nhập",
+  "{count} users": "{count} người dùng",
+  "User role": "Vai trò"
 }

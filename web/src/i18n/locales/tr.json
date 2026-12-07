@@ -3418,5 +3418,12 @@
   "Back to tasks": "Görevlere dön",
   "Internal proxy": "Dahili proxy",
   "Proxy nodes": "Proxy düğümleri",
-  "Network coverage": "Ağ kapsamı"
+  "Network coverage": "Ağ kapsamı",
+  "User management": "Kullanıcı yönetimi",
+  "Administrators": "Yöneticiler",
+  "In this view": "Bu görünümde",
+  "Full access": "Tam erişim",
+  "Signed in now": "Şu anda oturum açık",
+  "{count} users": "{count} kullanıcı",
+  "User role": "Rol"
 }

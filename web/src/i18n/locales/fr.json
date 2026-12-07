@@ -3418,5 +3418,12 @@
   "Back to tasks": "Retour aux tâches",
   "Internal proxy": "Proxy interne",
   "Proxy nodes": "Nœuds proxy",
-  "Network coverage": "Couverture réseau"
+  "Network coverage": "Couverture réseau",
+  "User management": "Gestion des utilisateurs",
+  "Administrators": "Administrateurs",
+  "In this view": "Vue actuelle",
+  "Full access": "Accès complet",
+  "Signed in now": "Connectés maintenant",
+  "{count} users": "{count} utilisateurs",
+  "User role": "Rôle"
 }

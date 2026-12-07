@@ -3794,5 +3794,12 @@
   "This password is shown once. Share it securely; the user must change it at next sign-in.": "此密码仅显示一次。请安全地转交；用户下次登录时必须修改。",
   "You do not have permission to perform this action.": "您没有执行此操作的权限。",
   "Your role: {role}. Required permission: {permission}.": "您的角色：{role}。所需权限：{permission}。",
-  "Back to tasks": "返回任务"
+  "Back to tasks": "返回任务",
+  "User management": "用户管理",
+  "Administrators": "管理员",
+  "In this view": "当前视图",
+  "Full access": "完全访问",
+  "Signed in now": "当前在线",
+  "{count} users": "{count} 个用户",
+  "User role": "角色"
 }
