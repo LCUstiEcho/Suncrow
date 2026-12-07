@@ -306,12 +306,24 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
   );
 }
 
+const AVATAR_TONES = [
+  "bg-gradient-to-br from-sky-500/25 to-cyan-500/5 text-sky-600 dark:text-sky-300",
+  "bg-gradient-to-br from-violet-500/25 to-fuchsia-500/5 text-violet-600 dark:text-violet-300",
+  "bg-gradient-to-br from-emerald-500/25 to-teal-500/5 text-emerald-600 dark:text-emerald-300",
+  "bg-gradient-to-br from-amber-500/25 to-orange-500/5 text-amber-600 dark:text-amber-300",
+  "bg-gradient-to-br from-rose-500/25 to-pink-500/5 text-rose-600 dark:text-rose-300",
+  "bg-gradient-to-br from-blue-500/25 to-indigo-500/5 text-blue-600 dark:text-blue-300",
+];
+
 function CompanyAvatar({ name, logo }: { name: string; logo?: string }) {
   const initial = (name.trim()[0] ?? "?").toUpperCase();
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  const tone = AVATAR_TONES[hash % AVATAR_TONES.length];
   return (
     <Avatar className="size-9 shrink-0">
-      {logo ? <AvatarImage src={logo} alt={name} /> : null}
-      <AvatarFallback className="text-xs">{initial}</AvatarFallback>
+      {logo ? <AvatarImage src={logo} alt={name} loading="lazy" referrerPolicy="no-referrer" /> : null}
+      <AvatarFallback className={cn("font-semibold text-[13px]", tone)}>{initial}</AvatarFallback>
     </Avatar>
   );
 }
