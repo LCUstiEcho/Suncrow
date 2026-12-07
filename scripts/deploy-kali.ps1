@@ -42,6 +42,7 @@ if docker compose ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan
 fi
 '@
 $remoteDeploy = $remoteDeploy.Replace('$REMOTE_PATH', $RemotePath).Replace('$BRANCH', $Branch)
+$remoteDeploy = $remoteDeploy -replace "`r`n", "`n"
 $remoteDeploy | ssh -o BatchMode=yes $HostAlias "bash -s"
 if ($LASTEXITCODE -ne 0) {
   throw 'Kali deploy failed'
