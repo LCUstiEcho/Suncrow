@@ -101,7 +101,7 @@ func TestDockerArgsApplyEngineResourceLimits(t *testing.T) {
 func TestScreenshotContainerGetsSharedMemoryAndMemoryFloor(t *testing.T) {
 	cfg := config{instanceID: "test", dockerNetwork: "bridge", engineMemory: "1g", engineCPUs: "2"}
 	args := dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", "direct", true, nil)
-	for _, want := range [][2]string{{"--memory", "2g"}, {"--memory-swap", "2g"}, {"--shm-size", "512m"}} {
+	for _, want := range [][2]string{{"--memory", "2g"}, {"--memory-swap", "2g"}, {"--shm-size", "512m"}, {"--pids-limit", "1024"}} {
 		idx := slices.Index(args, want[0])
 		if idx < 0 || idx+1 >= len(args) || args[idx+1] != want[1] {
 			t.Fatalf("%s = %v, want %s in %v", want[0], args, want[1], args)

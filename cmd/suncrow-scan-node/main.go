@@ -592,13 +592,15 @@ func (c *nodeClient) engineImage(claim scan.WorkClaim) string {
 
 func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, screenshot bool, args []string) []string {
 	memory := cfg.engineMemory
+	pidsLimit := "256"
 	if screenshot {
 		memory = screenshotEngineMemory(memory)
+		pidsLimit = "1024"
 	}
 	out := []string{
 		"run", "--rm", "--name", name,
 		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-		"--pids-limit", "256",
+		"--pids-limit", pidsLimit,
 		"--memory", memory, "--memory-swap", memory,
 		"--cpus", cfg.engineCPUs,
 		// Chromium extracts and execs its leakless helper under TMPDIR. The
