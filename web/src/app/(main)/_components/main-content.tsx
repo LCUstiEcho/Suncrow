@@ -17,7 +17,7 @@ import { LayoutControls } from "./sidebar/layout-controls";
 import { LocaleSwitcher } from "./sidebar/locale-switcher";
 import { SearchDialog } from "./sidebar/search-dialog";
 import { ThemeSwitcher } from "./sidebar/theme-switcher";
-import { TargetGatePostureBanner, TargetGatePostureBell } from "./target-gate-posture-banner";
+import { TargetGatePostureBell } from "./target-gate-posture-banner";
 
 // Detail pages with their own header/Tabs bring their own padding, so no extra global header or padding is stacked here.
 function isFullBleed(pathname: string) {
@@ -98,7 +98,6 @@ export function MainContent({ children }: { children: ReactNode }) {
     return (
       <>
         {isolationBanner}
-        <TargetGatePostureBanner />
         {updateBanner}
         {children}
       </>

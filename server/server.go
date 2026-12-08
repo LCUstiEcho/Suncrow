@@ -952,6 +952,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/workspace/upload", perm.SystemAdmin, s.wsUpload)
 	s.handle(mux, "GET /api/tasks/{id}/scope", perm.ApproveTask, s.taskScopeList)
 	s.handle(mux, "POST /api/tasks/{id}/scope", perm.ApproveTask, s.taskScopeAdd)
+	s.handle(mux, "POST /api/tasks/{id}/scope/batch", perm.ApproveTask, s.taskScopeAddBatch)
 	s.handle(mux, "DELETE /api/tasks/{id}/scope/{sid}", perm.ApproveTask, s.taskScopeDelete)
 	s.handle(mux, "GET /api/tasks/{id}/goals", perm.View, s.listGoals)                          // goal management: list all goals of this task
 	s.handle(mux, "POST /api/tasks/{id}/goals", perm.Operate, s.addGoal)                        // goal management: human-added goal (revives the task)
@@ -2582,6 +2583,73 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[egress] task=%s scope add refresh: %v", t.ID, err)
 	}
 	writeJSON(w, 200, ts)
+}
+
+// taskScopeAddBatch adds several scope rows in one request. The single-value
+// endpoint stays for compatibility; bulk paste from the UI uses this one so
+// one bad value does not discard the whole batch.
+func (s *Server) taskScopeAddBatch(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.m.Task(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	as := s.m.Assets()
+	if as == nil {
+		writeErr(w, 503, "asset store not enabled")
+		return
+	}
+	var body struct {
+		Kind   string   `json:"kind"`
+		Values []string `json:"values"`
+		Reason string   `json:"reason"`
+	}
+	if err := decode(w, r, &body); err != nil {
+		writeErr(w, 400, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(body.Values) == 0 {
+		writeErr(w, 400, "values is required")
+		return
+	}
+	if len(body.Values) > 500 {
+		writeErr(w, 400, "at most 500 values per request")
+		return
+	}
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	type rowError struct {
+		Value string `json:"value"`
+		Error string `json:"error"`
+	}
+	rows := make([]db.TaskScope, 0, len(body.Values))
+	errs := make([]rowError, 0)
+	seen := map[string]bool{}
+	for _, raw := range body.Values {
+		value := strings.TrimSpace(raw)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		ts, err := as.AddOperatorScope(taskID, body.Kind, value, body.Reason)
+		if err != nil {
+			errs = append(errs, rowError{Value: value, Error: err.Error()})
+			continue
+		}
+		rows = append(rows, ts)
+	}
+	if len(rows) > 0 {
+		if err := s.refreshTaskExecutionScope(
+			r.Context(), taskID, s.approver(r), "task scope batch added: "+body.Reason,
+		); err != nil {
+			log.Printf("[egress] task=%s scope batch refresh: %v", t.ID, err)
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"rows":   rows,
+		"added":  len(rows),
+		"failed": len(errs),
+		"errors": errs,
+	})
 }
 
 func (s *Server) taskScopeDelete(w http.ResponseWriter, r *http.Request) {

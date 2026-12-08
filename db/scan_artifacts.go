@@ -213,6 +213,13 @@ LIMIT $2`, cutoff, limit)
 	if len(ids) == 0 {
 		return nil, tx.Commit()
 	}
+	// An expired screenshot must not leave assets pointing at a row that no
+	// longer exists: clear the reference in the same transaction as the delete.
+	if _, err := tx.Exec(`
+UPDATE assets SET screenshot_artifact_id=NULL
+WHERE screenshot_artifact_id = ANY($1::bigint[])`, ids); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(`DELETE FROM scan_artifacts WHERE id = ANY($1::bigint[])`, ids); err != nil {
 		return nil, err
 	}

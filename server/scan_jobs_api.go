@@ -332,6 +332,11 @@ func (s *Server) confineScanArtifactPath(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !filepath.IsAbs(p) {
+		// New rows store a data-dir-relative path; older rows are absolute and
+		// fall through unchanged.
+		p = filepath.Join(s.dataDir, p)
+	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return "", err

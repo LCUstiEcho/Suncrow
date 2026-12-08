@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -247,20 +248,62 @@ func (s *Server) scanNodeWorkArtifact(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "artifact exceeds 64 MiB")
 		return
 	}
+	if size == 0 {
+		writeErr(w, http.StatusBadRequest, "artifact is empty")
+		return
+	}
+	if strings.HasPrefix(strings.ToLower(contentType), "image/") || kind == "screenshot" {
+		if !fileHasImageMagic(tmpName) {
+			writeErr(w, http.StatusBadRequest, "artifact is not a valid image")
+			return
+		}
+	}
 	sum := hex.EncodeToString(h.Sum(nil))
-	name := sum[:16] + "_" + sanitizeUploadName(header.Filename)
+	// Content-addressed name: identical bytes always land on the same path, so
+	// the artifact row's dedupe key and the file on disk cannot diverge.
+	name := sum
 	final := filepath.Join(dir, name)
 	if err := os.Rename(tmpName, final); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	storagePath := final
+	if rel, relErr := filepath.Rel(s.dataDir, final); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		// Store a data-dir-relative path so moving the deployment to a new host
+		// or data directory does not break every screenshot at once.
+		storagePath = rel
+	}
 	artifact, err := store.InsertScanArtifact(id, node.ID, epoch, instance, kind, header.Filename,
-		contentType, size, sum, final)
+		contentType, size, sum, storagePath)
 	if err != nil {
 		writeScanNodeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"artifact": artifact})
+}
+
+// fileHasImageMagic accepts the raster formats httpx can produce. SVG is
+// deliberately excluded: browsers render it as active content.
+func fileHasImageMagic(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 12)
+	n, _ := io.ReadFull(f, head)
+	head = head[:n]
+	switch {
+	case len(head) >= 8 && bytes.Equal(head[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}):
+		return true
+	case len(head) >= 3 && head[0] == 0xff && head[1] == 0xd8 && head[2] == 0xff:
+		return true
+	case len(head) >= 6 && (bytes.Equal(head[:6], []byte("GIF87a")) || bytes.Equal(head[:6], []byte("GIF89a"))):
+		return true
+	case len(head) >= 12 && bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WEBP")):
+		return true
+	}
+	return false
 }
 
 func normalizeScanArtifactContentType(raw, filename string) string {

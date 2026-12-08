@@ -21,12 +21,16 @@ export function ArtifactImage({
 }) {
   const [src, setSrc] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
+  const [decodeFailed, setDecodeFailed] = React.useState(false);
+  const [failure, setFailure] = React.useState("");
 
   React.useEffect(() => {
     let active = true;
     let objectURL = "";
     setSrc(null);
     setFailed(false);
+    setDecodeFailed(false);
+    setFailure("");
     api
       .scanArtifactBlob(artifactId, true)
       .then((blob) => {
@@ -34,8 +38,11 @@ export function ArtifactImage({
         objectURL = URL.createObjectURL(blob);
         setSrc(objectURL);
       })
-      .catch(() => {
-        if (active) setFailed(true);
+      .catch((error: unknown) => {
+        if (active) {
+          setFailed(true);
+          setFailure(error instanceof Error ? error.message : String(error));
+        }
       });
     return () => {
       active = false;
@@ -43,16 +50,17 @@ export function ArtifactImage({
     };
   }, [artifactId]);
 
-  if (failed) {
+  if (failed || decodeFailed) {
     return (
       <span
+        title={failure || t("The stored screenshot is empty or no longer readable.")}
         className={cn(
           "flex items-center justify-center gap-1 bg-muted/40 text-[10px] text-muted-foreground",
           className,
         )}
       >
         <ImageOffIcon className="size-3.5" />
-        {t("No preview")}
+        {decodeFailed ? t("Screenshot unavailable") : t("No preview")}
       </span>
     );
   }
@@ -75,9 +83,23 @@ export function ArtifactImage({
           window.open(src, "_blank", "noopener,noreferrer");
         }}
       >
-        <img src={src} alt={alt} loading="lazy" className="h-full w-full object-contain" />
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          className="h-full w-full object-contain"
+          onError={() => setDecodeFailed(true)}
+        />
       </button>
     );
   }
-  return <img src={src} alt={alt} loading="lazy" className={className} />;
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      className={className}
+      onError={() => setDecodeFailed(true)}
+    />
+  );
 }

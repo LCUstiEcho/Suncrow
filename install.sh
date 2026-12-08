@@ -64,6 +64,56 @@ ensure_runner_token(){
   ok "SUNCROW_RUNNER_TOKEN generated"
 }
 
+# scan_node_requested asks once during the first Docker install. Local scan
+# execution mounts the Docker socket, so it is high privilege and opt-in, but
+# a security product without a working scan node is only half installed: the
+# default is yes.
+scan_node_requested(){
+  case "$(ask 'Enable the local scan node (mounts the Docker socket; high privilege)? (y/N)' 'Y')" in
+    y|Y|yes|YES|Yes) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# install_scan_node prepares every host path the node needs before Compose
+# creates its containers. Docker turns a missing bind-mount source into a
+# root-owned directory, which then breaks the control plane's token write and
+# the node's unprivileged work directory in ways that are hard to diagnose
+# after the fact.
+install_scan_node(){
+  mkdir -p data
+  if [ ! -e data/scan-node-token ]; then
+    install -m 600 /dev/null data/scan-node-token
+  fi
+  local work_root="${SUNCROW_SCAN_WORK_ROOT:-$(pwd)/data/scan-work}"
+  mkdir -p "$work_root"
+  chmod 755 "$work_root" 2>/dev/null || true
+  if [ "$(id -u)" = 0 ]; then
+    chown -R 65532:65532 "$work_root" 2>/dev/null || true
+  fi
+  local sock="${DOCKER_SOCK_RESOLVED:-/var/run/docker.sock}"
+  local sock_gid=""
+  if [ -S "$sock" ]; then
+    sock_gid="$(stat -c '%g' "$sock" 2>/dev/null || true)"
+  fi
+  set_env SUNCROW_SCAN_WORK_ROOT "\"$work_root\""
+  [ -n "$sock_gid" ] && set_env SUNCROW_SCAN_DOCKER_GID "$sock_gid"
+  grep -q '^SUNCROW_SCAN_ENGINE_IMAGE=' .env || set_env SUNCROW_SCAN_ENGINE_IMAGE "suncrow-scan-engine:local"
+  grep -q '^SUNCROW_SCAN_ENGINE_DIGEST=' .env || set_env SUNCROW_SCAN_ENGINE_DIGEST "local-dev"
+  grep -q '^SUNCROW_SCAN_ALLOW_UNPINNED=' .env || set_env SUNCROW_SCAN_ALLOW_UNPINNED "1"
+  info "building the scan node image (this also builds the engine toolbox)..."
+  "${COMPOSE_CMD[@]}" --profile scan build suncrow-scan-node
+  info "starting the scan node..."
+  "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node
+  sleep 3
+  if "${COMPOSE_CMD[@]}" ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
+    ok "scan node running (work root: ${work_root})"
+  else
+    warn "scan node did not stay running; recent logs:"
+    "${COMPOSE_CMD[@]}" logs --tail=40 suncrow-scan-node || true
+  fi
+}
+
 # json_str prints $1 as a JSON string literal: backslash, double quote and the
 # control characters read -r can return are escaped.
 json_str(){
@@ -293,11 +343,17 @@ install_docker(){
   stamp_version
   ensure_runner_token
   persist_docker_sock
+  mkdir -p data keys
   info "building the panel and the sandbox images from this checkout..."
   "${COMPOSE_CMD[@]}" build suncrow suncrow-runner
   "${COMPOSE_CMD[@]}" --profile build-only build suncrow-worker suncrow-egress-proxy
   info "starting..."
   "${COMPOSE_CMD[@]}" up -d
+  if scan_node_requested; then
+    install_scan_node
+  else
+    info "scan node skipped; enable it later with: docker compose --profile scan up -d suncrow-scan-node"
+  fi
   ok "started → http://localhost:8787"
   info "view logs: ${COMPOSE_CMD[*]} logs -f suncrow"
 }

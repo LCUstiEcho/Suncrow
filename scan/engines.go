@@ -21,7 +21,7 @@ var Engines = []EngineSpec{
 	{Engine: "naabu", Version: "2.3.5", Binary: "naabu", OutputFormat: "naabu-jsonl", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".jsonl"},
 	{Engine: "katana", Version: "1.1.2", Binary: "katana", OutputFormat: "katana-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl"},
 	{Engine: "nuclei", Version: "3.3.7", Binary: "nuclei", OutputFormat: "nuclei-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl"},
-	{Engine: "ffuf", Version: "2.1.0", Binary: "ffuf", OutputFormat: "ffuf-json", Inputs: []string{"url"}, OutputSuffix: ".json"},
+	{Engine: "ffuf", Version: "2.3.0", Binary: "ffuf", OutputFormat: "ffuf-json", Inputs: []string{"url"}, OutputSuffix: ".json"},
 	// nmap comes from the Debian package and lives in /usr/bin, unlike the
 	// ProjectDiscovery tools installed under /usr/local/bin.
 	{Engine: "nmap", Version: "7.95", Binary: "/usr/bin/nmap", OutputFormat: "nmap-xml", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".xml"},

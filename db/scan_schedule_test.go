@@ -119,6 +119,54 @@ func TestScanScheduleFiresOnceAndPolicy(t *testing.T) {
 	}
 }
 
+func TestRunScanScheduleNowQueuesJob(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	resetScanSchedules(t, d)
+	store := d.Scans()
+	if err := store.EnsureBuiltinProfiles(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureLocalScanNode(t.TempDir(), 2, nil); err != nil {
+		t.Fatal(err)
+	}
+	root := fmt.Sprintf("run-now-%d.example.com", time.Now().UnixNano())
+	sc, err := store.CreateScanSchedule(CreateScanScheduleReq{
+		Name:          "run-now-test",
+		Scope:         json.RawMessage(fmt.Sprintf(`{"root_domains":[%q]}`, root)),
+		NodePlacement: scan.NodePlacementLocalOnly,
+		CronExpr:      "0 3 * * *",
+		Timezone:      "UTC",
+		Enabled:       true,
+		GraceSeconds:  3600,
+		MissedPolicy:  "skip",
+		OverlapPolicy: "skip",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := store.RunScanScheduleNow(sc.ID, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != scan.JobStatusQueued && job.Status != scan.JobStatusRunning {
+		t.Fatalf("run-now job status = %q, want queued or running", job.Status)
+	}
+	if job.ScheduleID == nil || *job.ScheduleID != sc.ID {
+		t.Fatalf("run-now job schedule_id = %v, want %d", job.ScheduleID, sc.ID)
+	}
+	var steps int
+	if err := d.QueryRow(`SELECT count(*) FROM scan_steps WHERE job_id=$1`, job.ID).Scan(&steps); err != nil {
+		t.Fatal(err)
+	}
+	if steps == 0 {
+		t.Fatal("run-now job has no materialized steps")
+	}
+}
+
 func TestScanScheduleOverlapSkip(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {

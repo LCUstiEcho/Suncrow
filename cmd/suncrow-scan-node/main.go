@@ -400,7 +400,13 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	if err := os.WriteFile(inputFile, []byte(strings.Join(targets, "\n")+"\n"), 0o644); err != nil {
 		return err
 	}
-	engineArgs, outputName, err := engineCommand(item.Engine, item.Params, unionPortList(inputs.Ports))
+	var engineArgs []string
+	var outputName string
+	if item.Engine == "ffuf" {
+		engineArgs, outputName, err = ffufCommand(targets, item.Params)
+	} else {
+		engineArgs, outputName, err = engineCommand(item.Engine, item.Params, unionPortList(inputs.Ports))
+	}
 	if err != nil {
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
 	}
@@ -632,14 +638,49 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			args = append(args, "-p", discoveredPorts)
 		}
 		return args, "output.xml", nil
-	case "ffuf":
-		wordlist, _ := p["wordlist"].(string)
-		if wordlist == "" {
-			return nil, "", errors.New("ffuf requires params.wordlist")
-		}
-		return []string{"-u", "FUZZ", "-w", wordlist, "-of", "json", "-o", "/work/output.json"}, "output.json", nil
 	}
 	return nil, "", fmt.Errorf("unsupported engine %q", engine)
+}
+
+// defaultFFUFWordlist is baked into Dockerfile.scan-engine. A work item names
+// its own wordlist when the operator wants a larger or task-specific list.
+const defaultFFUFWordlist = "/opt/suncrow/wordlists/common.txt"
+
+// ffufCommand builds one ffuf invocation. Unlike the other engines ffuf does
+// not accept a target list: the node runs one ffuf work item per URL and
+// appends FUZZ to that URL.
+func ffufCommand(targets []string, params json.RawMessage) ([]string, string, error) {
+	if len(targets) != 1 {
+		return nil, "", fmt.Errorf("ffuf requires exactly one target per work item, got %d", len(targets))
+	}
+	var p map[string]any
+	_ = json.Unmarshal(params, &p)
+	wordlist := paramString(p, "wordlist")
+	if wordlist == "" {
+		wordlist = defaultFFUFWordlist
+	}
+	target := strings.TrimSpace(targets[0])
+	if target == "" {
+		return nil, "", errors.New("ffuf target is empty")
+	}
+	if !strings.Contains(target, "FUZZ") {
+		target = strings.TrimRight(target, "/") + "/FUZZ"
+	}
+	args := []string{"-u", target, "-w", wordlist, "-of", "json", "-o", "/work/output.json", "-noninteractive"}
+	if mc := paramString(p, "match_codes"); mc != "" {
+		args = append(args, "-mc", mc)
+	} else {
+		// Keep redirects and auth walls: they are useful evidence for an
+		// authorized directory discovery run, while 404 noise stays out.
+		args = append(args, "-mc", "200,204,301,302,307,308,401,403")
+	}
+	if rate := paramInt(p, "rate", 0); rate > 0 {
+		args = append(args, "-rate", strconv.Itoa(rate))
+	}
+	if threads := paramInt(p, "threads", 0); threads > 0 {
+		args = append(args, "-t", strconv.Itoa(threads))
+	}
+	return args, "output.json", nil
 }
 
 func paramBool(params map[string]any, key string, fallback bool) bool {

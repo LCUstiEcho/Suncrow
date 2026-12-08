@@ -50,6 +50,26 @@ func TestNaabuEngineCommandPortSelection(t *testing.T) {
 	}
 }
 
+func TestFFUFCommandUsesTargetAndDefaultWordlist(t *testing.T) {
+	args, out, err := ffufCommand([]string{"https://example.com/"}, json.RawMessage(`{}`))
+	if err != nil || out != "output.json" {
+		t.Fatalf("ffufCommand: out=%q err=%v", out, err)
+	}
+	if !slices.Contains(args, "-u") || !slices.Contains(args, "https://example.com/FUZZ") {
+		t.Fatalf("ffuf target args = %v", args)
+	}
+	if !slices.Contains(args, "-w") || !slices.Contains(args, defaultFFUFWordlist) {
+		t.Fatalf("ffuf wordlist args = %v", args)
+	}
+	if !slices.Contains(args, "-of") || !slices.Contains(args, "json") {
+		t.Fatalf("ffuf output args = %v", args)
+	}
+
+	if _, _, err := ffufCommand([]string{"https://a.example", "https://b.example"}, json.RawMessage(`{}`)); err == nil {
+		t.Fatal("ffuf accepted more than one target; want an explicit error")
+	}
+}
+
 func TestNmapUsesDiscoveredPorts(t *testing.T) {
 	ports := unionPortList(map[string]string{
 		"192.0.2.10": "443,80",

@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatTokens } from "@/lib/format";
@@ -62,6 +63,22 @@ function scopeValue(row: TaskScopeRow): string {
   if (row.net) return row.net;
   if (row.company_id) return row.company_name?.trim() ? row.company_name : t("Company #{id}", { id: row.company_id });
   return "—";
+}
+
+// splitScopeValues accepts the bulk paste formats operators actually use:
+// one per line, comma-separated, or space-separated. Company names and keywords
+// may contain spaces, so those kinds split only on newlines and semicolons.
+function splitScopeValues(kind: TaskScopeRow["kind"], raw: string): string[] {
+  const pattern = kind === "company" || kind === "keyword" ? /[\n;]+/ : /[\s,;]+/;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(pattern)) {
+    const value = part.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
 }
 
 const SCOPE_KIND_LABELS: Record<TaskScopeRow["kind"], string> = {
@@ -238,11 +255,27 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   };
 
   const addScope = async () => {
-    const value = scopeValueInput.trim();
-    if (!value) return;
+    const values = splitScopeValues(scopeKind, scopeValueInput);
+    if (!values.length) return;
     dispatch({ type: "request/started", key: "scope" });
     try {
-      await api.addTaskScope(taskId, scopeKind, value);
+      if (values.length === 1) {
+        await api.addTaskScope(taskId, scopeKind, values[0]);
+      } else {
+        const result = await api.addTaskScopeBatch(taskId, scopeKind, values);
+        if (result.failed > 0) {
+          const first = result.errors[0];
+          dispatch({
+            type: "request/failed",
+            key: "scope",
+            error: t("Added {added}, failed {failed}: {error}", {
+              added: result.added,
+              failed: result.failed,
+              error: `${first?.value ?? ""} ${first?.error ?? ""}`.trim(),
+            }),
+          });
+        }
+      }
       dispatch({ type: "scopeAdded" });
       await loadScope();
     } catch (e) {
@@ -828,23 +861,24 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               <NativeSelectOption value="keyword">{t("Keyword")}</NativeSelectOption>
               <NativeSelectOption value="company">{t("Company")}</NativeSelectOption>
             </NativeSelect>
-            <Input
-              className="h-7 w-56 text-sm"
+            <Textarea
+              className="min-h-7 w-72 resize-y py-1 text-sm"
+              rows={1}
               placeholder={
                 scopeKind === "company"
-                  ? t("Company name or id")
+                  ? t("Company name or id; one per line")
                   : scopeKind === "ip" || scopeKind === "cidr"
-                    ? t("e.g. 10.0.0.1 or 10.0.0.0/24")
+                    ? t("e.g. 10.0.0.1, 10.0.0.0/24")
                     : scopeKind === "icp"
                       ? t("e.g. Beijing ICP No.12345678-1")
                       : scopeKind === "keyword"
-                        ? t("e.g. a company-name keyword")
-                        : t("e.g. example.com")
+                        ? t("e.g. a company-name keyword; one per line")
+                        : t("One per line or comma-separated, e.g. a.example.com, b.example.com")
               }
               value={scopeValueInput}
               onChange={(e) => dispatch({ type: "scopeFormChanged", patch: { value: e.target.value } })}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void addScope();
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void addScope();
               }}
               disabled={scopeBusy}
             />

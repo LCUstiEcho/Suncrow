@@ -10,6 +10,7 @@ import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
+import { TargetGatePostureBell } from "@/app/(main)/_components/target-gate-posture-banner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -511,6 +512,7 @@ function TaskDetailInner() {
             {controlIcon}
             {controlLabel}
           </Button>
+          <TargetGatePostureBell />
         </div>
         <p className="truncate text-xs text-muted-foreground">{task.goal}</p>
         {/* Tabs */}

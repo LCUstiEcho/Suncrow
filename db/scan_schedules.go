@@ -359,7 +359,14 @@ func (s *ScanStore) RunScanScheduleNow(id int64, createdBy string) (*scan.Job, e
 	if _, err := s.db.Exec(`UPDATE scan_jobs SET schedule_id=$1 WHERE id=$2`, id, job.ID); err != nil {
 		return nil, err
 	}
-	return s.GetScanJob(job.ID)
+	// A manual "run now" must behave like a fired schedule: the job has to be
+	// queued and its first stage materialized, not left as a draft that the
+	// operator has to start again from the jobs page.
+	started, err := s.StartScanJob(job.ID)
+	if err != nil {
+		return nil, fmt.Errorf("job %d was created but could not be started: %w", job.ID, err)
+	}
+	return started, nil
 }
 
 func derefInt64(v *int64) int64 {

@@ -243,7 +243,7 @@ export default function ScanSchedulesPage() {
                   schedule={sc}
                   onEdit={() => setDialog({ open: true, edit: sc })}
                   onHistory={() => setHistory(sc)}
-                  onRun={() => act(() => api.scanRunScheduleNow(sc.id), t("Run queued"))}
+                  onRun={() => act(() => api.scanRunScheduleNow(sc.id), t("Job started"))}
                   onToggle={() =>
                     act(
                       () => (sc.enabled ? api.scanPauseSchedule(sc.id) : api.scanResumeSchedule(sc.id)),
