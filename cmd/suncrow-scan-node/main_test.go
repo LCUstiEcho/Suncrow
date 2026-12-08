@@ -169,6 +169,16 @@ func TestNucleiRunsTheBaselineTemplateSet(t *testing.T) {
 	if got := flagValue(args, "-c"); got != "40" {
 		t.Fatalf("explicit worker setting must win: -c %q", got)
 	}
+
+	t.Setenv("SUNCROW_SCAN_THREADS", "")
+	t.Setenv("SUNCROW_NOISE_PROFILE", "quiet")
+	args, _, err = engineCommand("nuclei", json.RawMessage(`{}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := flagValue(args, "-rl"); got != "2" {
+		t.Fatalf("quiet profile must stay quiet for nuclei: -rl %q", got)
+	}
 }
 
 func TestNucleiTemplateAndRateOverrides(t *testing.T) {

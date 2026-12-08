@@ -885,8 +885,17 @@ func defaultNucleiRate() int {
 			return n
 		}
 	}
-	if rate := defaultScanRate(); rate > 25 {
-		return rate
+	// An explicit node-wide rate wins over the profile-derived default.
+	if raw := strings.TrimSpace(os.Getenv("SUNCROW_SCAN_RATE")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	switch noiseProfile() {
+	case "quiet":
+		return 2
+	case "aggressive":
+		return 20
 	}
 	return 25
 }
