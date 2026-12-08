@@ -634,9 +634,11 @@ export default function AssetsPage() {
               />
             </div>
           )}
-          <div className="ml-auto mt-[5px] shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
-            {t("{count} assets", { count: tab === "overview" ? totalAssets : total })}
-          </div>
+          {tab !== "overview" && (
+            <div className="ml-auto mt-[5px] shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
+              {t("{count} assets", { count: total })}
+            </div>
+          )}
         </div>
 
         {tab === "overview" ? (

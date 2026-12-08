@@ -2158,6 +2158,71 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (path === "/assets/counts") {
     return mockAssetCounts(q.get("task_id"), Number(q.get("company_id") ?? 0));
   }
+  if (path === "/assets/overview") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const unassignedOnly = q.get("unassigned") === "1";
+    const rows = mockAssets.filter((asset) => {
+      if (asset.quality === "suspicious") return false;
+      if (companyID > 0 && asset.company_id !== companyID) return false;
+      if (unassignedOnly && asset.company_id != null) return false;
+      return true;
+    });
+    const byType: Record<string, number> = {};
+    const bySource: Record<string, number> = {};
+    const companyCounts = new Map<number, number>();
+    let assigned = 0;
+    let unassigned = 0;
+    let newLast7Days = 0;
+    let staleLast30Days = 0;
+    const now = Date.now();
+    for (const asset of rows) {
+      byType[asset.type] = (byType[asset.type] ?? 0) + 1;
+      bySource[asset.source_kind] = (bySource[asset.source_kind] ?? 0) + 1;
+      if (asset.company_id == null) {
+        unassigned++;
+      } else {
+        assigned++;
+        companyCounts.set(asset.company_id, (companyCounts.get(asset.company_id) ?? 0) + 1);
+      }
+      const seen = Date.parse(asset.first_seen ?? asset.last_seen);
+      if (Number.isFinite(seen)) {
+        const age = now - seen;
+        if (age <= 7 * 24 * 60 * 60 * 1000) newLast7Days++;
+        if (age > 30 * 24 * 60 * 60 * 1000) staleLast30Days++;
+      }
+    }
+    return {
+      total: rows.length,
+      assigned,
+      unassigned,
+      companies: companyCounts.size,
+      new_last_7_days: newLast7Days,
+      stale_last_30_days: staleLast30Days,
+      by_type: byType,
+      by_source: bySource,
+      top_companies: [...companyCounts.entries()]
+        .map(([id, count]) => ({
+          company_id: id,
+          name: mockCompanies.find((company) => company.id === id)?.name ?? `Company ${id}`,
+          count,
+        }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+        .slice(0, 8),
+    };
+  }
+  if (path === "/assets/quality") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const reasons: Record<string, number> = {};
+    let suspicious = 0;
+    for (const asset of mockAssets) {
+      if (companyID > 0 && asset.company_id !== companyID) continue;
+      if (asset.quality !== "suspicious") continue;
+      suspicious++;
+      const reason = asset.quality_reason ?? "unspecified";
+      reasons[reason] = (reasons[reason] ?? 0) + 1;
+    }
+    return { suspicious, reasons };
+  }
   if (path === "/assets/facets") {
     const companyID = Number(q.get("company_id") ?? 0);
     const limit = Number(q.get("limit") ?? 12);

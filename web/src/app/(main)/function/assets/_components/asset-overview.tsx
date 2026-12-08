@@ -95,12 +95,13 @@ export function AssetOverviewPanel({
     );
   }
 
-  const total = overview.total;
-  const maxType = Math.max(1, ...tabs.map((tab) => overview.by_type[tab.key] ?? 0));
-  const sourceRows = Object.entries(overview.by_source).sort((a, b) => b[1] - a[1]);
-  const maxSource = Math.max(1, ...sourceRows.map(([, count]) => count));
-  const maxCompany = Math.max(1, ...overview.top_companies.map((item) => item.count));
-  const assignedPct = total > 0 ? Math.round((overview.assigned / total) * 100) : 0;
+  const byType = overview.by_type ?? {};
+  const bySource = overview.by_source ?? {};
+  const topCompanies = overview.top_companies ?? [];
+  const total = overview.total ?? 0;
+  const sourceRows = Object.entries(bySource).sort((a, b) => b[1] - a[1]);
+  const maxCompany = Math.max(1, ...topCompanies.map((item) => item.count));
+  const assignedPct = total > 0 ? Math.round(((overview.assigned ?? 0) / total) * 100) : 0;
 
   return (
     <div className="scrollbar-soft min-h-0 flex-1 space-y-3 overflow-y-auto pb-2">
@@ -141,54 +142,103 @@ export function AssetOverviewPanel({
       </div>
 
       <div className="grid gap-3 xl:grid-cols-[1.35fr_1fr]">
-        <Card className="gap-0 py-0">
-          <CardHeader className="border-b px-4 py-3">
-            <div className="flex items-center justify-between gap-3">
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <BoxesIcon className="size-4 text-sky-500" />
-                {t("Asset surface")}
-              </CardTitle>
-              <span className="text-muted-foreground text-xs tabular-nums">
-                {t("{count} assets", { count: total })}
-              </span>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-2 p-3">
-            {tabs.map((tab) => {
-              const count = overview.by_type[tab.key] ?? 0;
-              const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => onOpenType(tab.key)}
-                  className="group flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/55"
-                >
-                  <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", tab.tone)}>
-                    <tab.icon className="size-4" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-xs">{tab.label}</span>
-                      <span className="text-muted-foreground text-xs tabular-nums">
-                        {count} · {pct}%
+        <div className="grid content-start gap-3">
+          <Card className="gap-0 py-0">
+            <CardHeader className="border-b px-4 py-3">
+              <div className="flex items-center justify-between gap-3">
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <BoxesIcon className="size-4 text-sky-500" />
+                  {t("Asset surface")}
+                </CardTitle>
+                <span className="text-muted-foreground text-xs tabular-nums">
+                  {t("{count} assets", { count: total })}
+                </span>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-1.5 p-3">
+              {tabs.map((tab) => {
+                const count = byType[tab.key] ?? 0;
+                const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => onOpenType(tab.key)}
+                    className="group flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/55"
+                  >
+                    <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", tab.tone)}>
+                      <tab.icon className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-xs">{tab.label}</span>
+                        <span className="text-muted-foreground text-xs tabular-nums">
+                          {count} · {pct}%
+                        </span>
+                      </span>
+                      <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-muted">
+                        <span
+                          className={cn(
+                            "block h-full rounded-full transition-[width]",
+                            tab.tone.replace(/text-.*$/, ""),
+                          )}
+                          style={{ width: `${Math.max(count > 0 ? 2 : 0, pct)}%` }}
+                        />
                       </span>
                     </span>
-                    <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-muted">
-                      <span
-                        className={cn("block h-full rounded-full transition-[width]", tab.tone.replace(/text-.*$/, ""))}
-                        style={{ width: `${Math.max(count > 0 ? 3 : 0, Math.round((count / maxType) * 100))}%` }}
-                      />
-                    </span>
-                  </span>
-                  <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
-                </button>
-              );
-            })}
-          </CardContent>
-        </Card>
+                    <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                  </button>
+                );
+              })}
+            </CardContent>
+          </Card>
 
-        <div className="grid gap-3">
+          <Card className="gap-0 py-0">
+            <CardHeader className="border-b px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <BuildingIcon className="size-4 text-emerald-500" />
+                  {t("Top companies")}
+                </CardTitle>
+                {companyName && <Badge variant="outline">{companyName}</Badge>}
+              </div>
+            </CardHeader>
+            <CardContent className="p-2">
+              {topCompanies.length === 0 ? (
+                <p className="py-8 text-center text-muted-foreground text-xs">
+                  {unassigned ? t("Showing unassigned assets") : t("No company-owned assets yet.")}
+                </p>
+              ) : (
+                topCompanies.map((item) => (
+                  <button
+                    key={item.company_id}
+                    type="button"
+                    onClick={() => onOpenCompany(item.company_id, item.name)}
+                    className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/55"
+                  >
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-600">
+                      <BuildingIcon className="size-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium text-xs">{item.name}</span>
+                        <span className="text-muted-foreground text-xs tabular-nums">{item.count}</span>
+                      </span>
+                      <span className="mt-1 block h-1 overflow-hidden rounded-full bg-muted">
+                        <span
+                          className="block h-full rounded-full bg-emerald-500"
+                          style={{ width: `${Math.max(3, Math.round((item.count / maxCompany) * 100))}%` }}
+                        />
+                      </span>
+                    </span>
+                  </button>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="grid content-start gap-3">
           <Card className="gap-0 py-0">
             <CardHeader className="border-b px-4 py-3">
               <CardTitle className="flex items-center gap-2 text-sm">
@@ -214,124 +264,68 @@ export function AssetOverviewPanel({
                       <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                         <div
                           className={cn("h-full rounded-full", SOURCE_BAR[kind] ?? "bg-muted-foreground/35")}
-                          style={{ width: `${Math.max(3, Math.round((count / maxSource) * 100))}%` }}
+                          style={{ width: `${Math.max(3, pct)}%` }}
                         />
                       </div>
                     </div>
                   );
                 })
               )}
-              <div className="mt-3 grid grid-cols-2 gap-2 border-t pt-3">
-                <div className="rounded-lg bg-muted/40 px-2.5 py-2">
-                  <div className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("New · 7d")}</div>
-                  <div className="mt-0.5 font-semibold text-sm tabular-nums">{overview.new_last_7_days}</div>
+            </CardContent>
+          </Card>
+
+          <Card className="gap-0 py-0">
+            <CardHeader className="border-b px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <ShieldAlertIcon className="size-4 text-rose-500" />
+                  {t("Quality queue")}
+                </CardTitle>
+                <Button variant="ghost" size="sm" className="h-7 px-2" onClick={onRefresh}>
+                  <RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
+                  {t("Refresh")}
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="p-3">
+              <div className="flex items-end justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-2xl tabular-nums">{quality?.suspicious ?? 0}</div>
+                  <div className="text-muted-foreground text-xs">{t("Suspicious assets hidden from the list")}</div>
                 </div>
-                <div className="rounded-lg bg-muted/40 px-2.5 py-2">
-                  <div className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Stale · 30d")}</div>
-                  <div className="mt-0.5 font-semibold text-sm tabular-nums">{overview.stale_last_30_days}</div>
-                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!quality || quality.suspicious === 0}
+                  onClick={onReviewQuality}
+                >
+                  {t("Review")}
+                  <ArrowRightIcon className="size-3.5" />
+                </Button>
+              </div>
+              <div className="mt-3 space-y-1.5">
+                {Object.entries(quality?.reasons ?? {})
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 4)
+                  .map(([reason, count]) => (
+                    <div key={reason} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate text-muted-foreground">{QUALITY_LABEL[reason] ?? reason}</span>
+                      <span className="font-medium tabular-nums">{count}</span>
+                    </div>
+                  ))}
+                {(!quality || Object.keys(quality.reasons).length === 0) && (
+                  <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-center text-muted-foreground text-xs">
+                    {t("No quality issues detected.")}
+                  </p>
+                )}
+              </div>
+              <div className="mt-3 flex items-center gap-1.5 border-t pt-3 text-[11px] text-muted-foreground">
+                <ClockIcon className="size-3.5" />
+                {t("{count} assets not seen in 30 days", { count: overview.stale_last_30_days })}
               </div>
             </CardContent>
           </Card>
         </div>
-      </div>
-
-      <div className="grid gap-3 xl:grid-cols-[1.35fr_1fr]">
-        <Card className="gap-0 py-0">
-          <CardHeader className="border-b px-4 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <BuildingIcon className="size-4 text-emerald-500" />
-                {t("Top companies")}
-              </CardTitle>
-              {companyName && <Badge variant="outline">{companyName}</Badge>}
-            </div>
-          </CardHeader>
-          <CardContent className="p-2">
-            {overview.top_companies.length === 0 ? (
-              <p className="py-8 text-center text-muted-foreground text-xs">
-                {unassigned ? t("Showing unassigned assets") : t("No company-owned assets yet.")}
-              </p>
-            ) : (
-              overview.top_companies.map((item) => (
-                <button
-                  key={item.company_id}
-                  type="button"
-                  onClick={() => onOpenCompany(item.company_id, item.name)}
-                  className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/55"
-                >
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-600">
-                    <BuildingIcon className="size-3.5" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium text-xs">{item.name}</span>
-                      <span className="text-muted-foreground text-xs tabular-nums">{item.count}</span>
-                    </span>
-                    <span className="mt-1 block h-1 overflow-hidden rounded-full bg-muted">
-                      <span
-                        className="block h-full rounded-full bg-emerald-500"
-                        style={{ width: `${Math.max(3, Math.round((item.count / maxCompany) * 100))}%` }}
-                      />
-                    </span>
-                  </span>
-                </button>
-              ))
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className="gap-0 py-0">
-          <CardHeader className="border-b px-4 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <ShieldAlertIcon className="size-4 text-rose-500" />
-                {t("Quality queue")}
-              </CardTitle>
-              <Button variant="ghost" size="sm" className="h-7 px-2" onClick={onRefresh}>
-                <RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
-                {t("Refresh")}
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent className="p-3">
-            <div className="flex items-end justify-between gap-3">
-              <div>
-                <div className="font-semibold text-2xl tabular-nums">{quality?.suspicious ?? 0}</div>
-                <div className="text-muted-foreground text-xs">{t("Suspicious assets hidden from the list")}</div>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!quality || quality.suspicious === 0}
-                onClick={onReviewQuality}
-              >
-                {t("Review")}
-                <ArrowRightIcon className="size-3.5" />
-              </Button>
-            </div>
-            <div className="mt-3 space-y-1.5">
-              {Object.entries(quality?.reasons ?? {})
-                .sort((a, b) => b[1] - a[1])
-                .slice(0, 4)
-                .map(([reason, count]) => (
-                  <div key={reason} className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate text-muted-foreground">{QUALITY_LABEL[reason] ?? reason}</span>
-                    <span className="font-medium tabular-nums">{count}</span>
-                  </div>
-                ))}
-              {(!quality || Object.keys(quality.reasons).length === 0) && (
-                <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-center text-muted-foreground text-xs">
-                  {t("No quality issues detected.")}
-                </p>
-              )}
-            </div>
-            <div className="mt-3 flex items-center gap-1.5 border-t pt-3 text-[11px] text-muted-foreground">
-              <ClockIcon className="size-3.5" />
-              {t("{count} assets not seen in 30 days", { count: overview.stale_last_30_days })}
-            </div>
-          </CardContent>
-        </Card>
       </div>
     </div>
   );
