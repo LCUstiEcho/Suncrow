@@ -448,7 +448,7 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	go c.leaseHeartbeat(hbCtx, cancel, item.ID)
 
 	image := c.engineImage(claim)
-	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, claim.EgressLabel, engineArgs)...)
+	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, claim.EgressLabel, screenshotRequested(claim.WorkItem.Params), engineArgs)...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	runErr := cmd.Run()
@@ -590,12 +590,16 @@ func (c *nodeClient) engineImage(claim scan.WorkClaim) string {
 	return image
 }
 
-func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, args []string) []string {
+func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, screenshot bool, args []string) []string {
+	memory := cfg.engineMemory
+	if screenshot {
+		memory = screenshotEngineMemory(memory)
+	}
 	out := []string{
 		"run", "--rm", "--name", name,
 		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--pids-limit", "256",
-		"--memory", cfg.engineMemory, "--memory-swap", cfg.engineMemory,
+		"--memory", memory, "--memory-swap", memory,
 		"--cpus", cfg.engineCPUs,
 		// Chromium extracts and execs its leakless helper under TMPDIR. The
 		// container still has a read-only rootfs, no-new-privileges and all
@@ -605,6 +609,11 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, ar
 		"-v", workDir + ":/work:rw", "-w", "/work",
 		"--label", "suncrow.scan=true",
 		"--label", "suncrow.node_instance_id=" + cfg.instanceID,
+	}
+	if screenshot {
+		// Chromium crashes to a zero-byte PNG when its shared-memory segment is
+		// exhausted. Docker's 64 MiB default is not enough for image-heavy pages.
+		out = append(out, "--shm-size", "512m")
 	}
 	if spec, ok := scan.EngineSpecFor(engine); ok {
 		binary := spec.Binary
@@ -619,6 +628,41 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, ar
 	}
 	out = append(out, image)
 	return append(out, args...)
+}
+
+// screenshotEngineMemory raises the engine limit for Chromium-backed jobs. The
+// caller's explicit setting is kept when it is already at least 2 GiB.
+func screenshotEngineMemory(configured string) string {
+	if mib, ok := memoryMiB(configured); ok && mib >= 2048 {
+		return configured
+	}
+	return "2g"
+}
+
+func memoryMiB(raw string) (int, bool) {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" {
+		return 0, false
+	}
+	mult := 1
+	switch raw[len(raw)-1] {
+	case 'g':
+		mult = 1024
+		raw = raw[:len(raw)-1]
+	case 'm':
+		raw = raw[:len(raw)-1]
+	case 'k':
+		mult = 1
+		raw = raw[:len(raw)-1]
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	if mult == 1 && raw != strings.TrimSpace(raw) {
+		return 0, false
+	}
+	return n * mult, true
 }
 
 func engineCommand(engine string, params json.RawMessage, discoveredPorts string) ([]string, string, error) {
