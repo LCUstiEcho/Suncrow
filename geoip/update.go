@@ -229,6 +229,9 @@ func fetchMaxMind(ctx context.Context, client *http.Client, key string, now time
 	q.Set("license_key", key)
 	q.Set("suffix", "tar.gz")
 	u := "https://download.maxmind.com/app/geoip_download?" + q.Encode()
+	// The manifest is readable by the panel and operators; never persist the
+	// license key inside the URL.
+	manifestURL := "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&suffix=tar.gz"
 	raw, status, err := get(ctx, client, u)
 	if err != nil {
 		return "", nil, err
@@ -253,7 +256,7 @@ func fetchMaxMind(ctx context.Context, client *http.Client, key string, now time
 			return "", nil, err
 		}
 		if hdr.Typeflag == tar.TypeReg && strings.HasSuffix(strings.ToLower(hdr.Name), ".mmdb") {
-			return u, &gzipReadCloser{Reader: io.NopCloser(tr), raw: &compoundCloser{gz: gz, raw: raw}}, nil
+			return manifestURL, &gzipReadCloser{Reader: io.NopCloser(tr), raw: &compoundCloser{gz: gz, raw: raw}}, nil
 		}
 	}
 	_ = raw.Close()

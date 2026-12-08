@@ -65,8 +65,10 @@ fetch_dbip() {
 
 fetch_maxmind() {
   local out="$WORK/maxmind.mmdb"
-  URL="https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=${LICENSE_KEY}&suffix=tar.gz"
-  curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 -o "$WORK/maxmind.tar.gz" "$URL"
+  local download="https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=${LICENSE_KEY}&suffix=tar.gz"
+  # Never write the license key into the world-readable manifest.
+  URL="https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&suffix=tar.gz"
+  curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 -o "$WORK/maxmind.tar.gz" "$download"
   tar -xzf "$WORK/maxmind.tar.gz" -C "$WORK"
   local found
   found="$(find "$WORK" -type f -name '*.mmdb' | head -n1)"
