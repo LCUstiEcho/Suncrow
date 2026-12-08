@@ -220,6 +220,8 @@ Suncrow 内置 11 套主题预设，每套都提供亮色与深色两套令牌�
 - Docker Engine 24+ 或 Docker Desktop
 - Docker Compose v2
 - Docker buildx
+- 首次构建镜像建议至少 4 GiB 内存并启用 swap；2 GiB 主机在浏览器或扫描任务同时运行时可能
+  因前端、Go 和扫描引擎构建并发而 OOM
 - 宿主机端口 `8787` 和 `8788` 可用（或你为 `SUNCROW_PUBLISH_PORT` 和
   `SUNCROW_PROXY_PUBLISH_PORT` 指定的端口）
 - 用于 AI 探索的 Anthropic 或 OpenAI 兼容 API Key；也可以在首次登录后配置
@@ -270,7 +272,8 @@ cd Suncrow
 ./install.sh
 ```
 
-按提示选择全 Docker 模式。脚本会创建 `.env`、启动整套服务并输出控制台地址。
+按提示选择全 Docker 模式。脚本会创建 `.env`、下载免密钥的 DB-IP Lite 国家库、询问是否构建
+本地扫描节点，然后启动整套服务并输出控制台地址。
 
 ### 方式 3：本地开发
 

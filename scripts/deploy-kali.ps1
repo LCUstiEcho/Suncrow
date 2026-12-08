@@ -1,10 +1,12 @@
 <#
 .SYNOPSIS
-  Sync the Kali deployment to origin/main and rebuild the suncrow container.
+  Sync the Kali deployment to origin/main and rebuild the local images.
 .DESCRIPTION
   - Refuses to discard tracked local changes on the Kali host unless -Force.
   - Preserves untracked files such as .scan-engine-digest.
-  - Resets Kali to origin/<Branch>, rebuilds suncrow and restarts it.
+  - Resets Kali to origin/<Branch>, rebuilds the panel, runner and task images.
+  - Rebuilds and restarts an installed scan node, whether running or stopped.
+  - On hosts under 4 GiB RAM, stops the panel/node during the build.
   - Verifies the container is running and /overview returns HTTP 200.
 .EXAMPLE
   ./scripts/deploy-kali.ps1
@@ -29,17 +31,69 @@ if ($dirty -and -not $Force) {
   throw "Kali has tracked changes; commit or stash them, or rerun with -Force.`n$dirty"
 }
 
-$scanNodeRunning = "$(ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$' && echo yes || true")".Trim()
+$remoteDeploy = @'
+set -euo pipefail
+case "$REMOTE_PATH" in
+  "~/"*) cd "$HOME/${REMOTE_PATH#~/}" ;;
+  *) cd "$REMOTE_PATH" ;;
+esac
+git fetch origin "$BRANCH"
+git reset --hard "origin/$BRANCH"
 
-ssh -o BatchMode=yes $HostAlias "cd $RemotePath && git fetch origin $Branch && git reset --hard origin/$Branch && docker compose build suncrow && docker compose up -d --no-deps suncrow"
+scan_node=0
+if docker compose --profile scan ps -a --format '{{.Service}}' 2>/dev/null | grep -qx 'suncrow-scan-node'; then
+  scan_node=1
+fi
+if grep -Eq '^COMPOSE_PROFILES=.*scan' .env 2>/dev/null; then
+  scan_node=1
+fi
+
+low_memory=0
+mem_kb="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null || true)"
+case "$mem_kb" in
+  ''|*[!0-9]*) mem_kb=0 ;;
+esac
+if [ "$mem_kb" -gt 0 ] && [ "$mem_kb" -lt 4194304 ]; then
+  low_memory=1
+fi
+
+restore_on_failure(){
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "deploy failed; restoring the previous containers" >&2
+    docker compose up -d suncrow suncrow-runner || true
+    if [ "$scan_node" -eq 1 ]; then
+      docker compose --profile scan up -d --no-deps suncrow-scan-node || true
+    fi
+  fi
+  exit "$status"
+}
+
+if [ "$low_memory" -eq 1 ]; then
+  echo "low-memory host ($((mem_kb / 1024)) MiB): stopping the panel and scan node before the build"
+  trap restore_on_failure EXIT
+  docker compose stop suncrow || true
+  if [ "$scan_node" -eq 1 ]; then
+    docker compose --profile scan stop suncrow-scan-node || true
+  fi
+fi
+
+docker compose build suncrow suncrow-runner
+docker compose --profile build-only build suncrow-worker suncrow-egress-proxy
+if [ "$scan_node" -eq 1 ]; then
+  docker compose --profile scan build suncrow-scan-node
+fi
+
+docker compose up -d suncrow suncrow-runner
+if [ "$scan_node" -eq 1 ]; then
+  docker compose --profile scan up -d --no-deps suncrow-scan-node
+fi
+trap - EXIT
+'@
+$remoteDeploy = $remoteDeploy.Replace("`r`n", "`n")
+$remoteDeploy | ssh -o BatchMode=yes $HostAlias "REMOTE_PATH='$RemotePath' BRANCH='$Branch' bash -s"
 if ($LASTEXITCODE -ne 0) {
   throw 'Kali deploy failed'
-}
-if ($scanNodeRunning -eq 'yes') {
-  ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose --profile scan build suncrow-scan-node && docker compose --profile scan up -d --no-deps suncrow-scan-node"
-  if ($LASTEXITCODE -ne 0) {
-    throw 'Kali scan-node deploy failed'
-  }
 }
 
 ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose ps --format '{{.Service}} {{.Status}}'"

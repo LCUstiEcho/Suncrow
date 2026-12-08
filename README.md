@@ -238,6 +238,8 @@ to the host.
 - Docker Engine 24+ or Docker Desktop
 - Docker Compose v2
 - Docker buildx
+- 4 GiB RAM plus swap recommended for the first image build; 2 GiB hosts may OOM while the
+  frontend, Go and scan-engine images build alongside an active browser or scan task
 - Host ports `8787` and `8788` (or whatever you set in `SUNCROW_PUBLISH_PORT` and
   `SUNCROW_PROXY_PUBLISH_PORT`)
 - An Anthropic or OpenAI-compatible API key for AI exploration; it can be added after first login
@@ -290,7 +292,8 @@ cd Suncrow
 ```
 
 Choose the all-Docker path when prompted. The script creates `.env`, starts the stack and prints
-the console URL.
+the console URL. It also downloads the keyless DB-IP Lite country database and offers to build
+the optional local scan node.
 
 ### Option 3: local development
 

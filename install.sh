@@ -10,6 +10,32 @@ die(){  printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 ask(){  local p="$1" d="${2:-}" a; read -rp "$p${d:+ [$d]}: " a; echo "${a:-$d}"; }
 rand(){ head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24; }
 
+# as_root runs a privileged setup command directly as root, or through sudo for
+# a non-root operator. A minimal Debian/Kali image often has no sudo, but root
+# can still complete the install.
+as_root(){
+  if [ "$(id -u)" = 0 ]; then
+    "$@"
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo "$@"
+  else
+    die "root privileges are required to run: $* (install sudo or run as root)"
+  fi
+}
+
+# warn_low_memory makes the main build failure mode explicit. The first build
+# compiles the frontend, Go binaries and the scan toolbox; 2 GiB hosts can OOM
+# unless swap is enabled and no browser/task workload is running.
+warn_low_memory(){
+  [ -r /proc/meminfo ] || return 0
+  local kb
+  kb="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo)"
+  case "$kb" in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$kb" -lt 4194304 ]; then
+    warn "host has $((kb / 1024)) MiB RAM; the first build works best with at least 4 GiB RAM plus swap"
+  fi
+}
+
 # ── Build identity: keep .env and the binary in step with the checkout ─────────
 BUILD_VERSION="dev"
 BUILD_REVISION=""
@@ -69,23 +95,35 @@ ensure_runner_token(){
 # a security product without a working scan node is only half installed: the
 # default is yes.
 scan_node_requested(){
-  case "$(ask 'Enable the local scan node (mounts the Docker socket; high privilege)? (y/N)' 'Y')" in
+  case "$(ask 'Enable the local scan node (mounts the Docker socket; high privilege)? (Y/n)' 'Y')" in
     y|Y|yes|YES|Yes) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-# install_scan_node prepares every host path the node needs before Compose
+# scan_work_root resolves the host work directory from the environment or an
+# existing .env before falling back to the installer's data directory.
+scan_work_root(){
+  local root="${SUNCROW_SCAN_WORK_ROOT:-}"
+  if [ -z "$root" ] && [ -f .env ]; then
+    root="$(sed -n 's/^SUNCROW_SCAN_WORK_ROOT=//p' .env | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  fi
+  [ -n "$root" ] || root="$(pwd)/data/scan-work"
+  printf '%s\n' "$root"
+}
+
+# prepare_scan_node prepares every host path the node needs before Compose
 # creates its containers. Docker turns a missing bind-mount source into a
 # root-owned directory, which then breaks the control plane's token write and
 # the node's unprivileged work directory in ways that are hard to diagnose
 # after the fact.
-install_scan_node(){
+prepare_scan_node(){
   mkdir -p data
   if [ ! -e data/scan-node-token ]; then
     install -m 644 /dev/null data/scan-node-token
   fi
-  local work_root="${SUNCROW_SCAN_WORK_ROOT:-$(pwd)/data/scan-work}"
+  local work_root
+  work_root="$(scan_work_root)"
   mkdir -p "$work_root"
   # The node runs as 65532 and must read the token and write work items. A
   # sticky world-writable work root keeps that possible when the installer is
@@ -106,8 +144,20 @@ install_scan_node(){
   grep -q '^SUNCROW_SCAN_ENGINE_IMAGE=' .env || set_env SUNCROW_SCAN_ENGINE_IMAGE "suncrow-scan-engine:local"
   grep -q '^SUNCROW_SCAN_ENGINE_DIGEST=' .env || set_env SUNCROW_SCAN_ENGINE_DIGEST "local-dev"
   grep -q '^SUNCROW_SCAN_ALLOW_UNPINNED=' .env || set_env SUNCROW_SCAN_ALLOW_UNPINNED "1"
+}
+
+# build_scan_node runs before the main stack starts. Building the panel, scan
+# node and engine toolbox sequentially keeps a small host from having the web UI
+# and Chromium competing for memory with the compiler.
+build_scan_node(){
   info "building the scan node image (this also builds the engine toolbox)..."
   "${COMPOSE_CMD[@]}" --profile scan build suncrow-scan-node
+}
+
+# start_scan_node starts the node only after the control plane is up.
+start_scan_node(){
+  local work_root
+  work_root="$(scan_work_root)"
   info "starting the scan node..."
   "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node
   sleep 3
@@ -168,6 +218,11 @@ detect_compose(){
 ensure_docker(){
   local need_compose="${1:-1}"
   if command -v docker >/dev/null 2>&1; then
+    # Check engine access before Compose detection: a missing docker-group
+    # membership looks exactly like "Compose v2 not installed" otherwise.
+    if ! docker info >/dev/null 2>&1; then
+      ensure_docker_engine
+    fi
     if [ "$need_compose" = "0" ]; then
       ok "docker detected"; return
     fi
@@ -181,17 +236,25 @@ ensure_docker(){
     Linux)
       if [ "$(ask 'Install Docker automatically? (y/n)' y)" = y ]; then
         install_docker_linux
-        sudo usermod -aG docker "$USER" || true
+        as_root usermod -aG docker "$USER" || true
+        # Package installation can make the Docker socket available before the
+        # current login session inherits the docker group. Continuing here would
+        # report a misleading "buildx not detected" on the next check.
+        if [ "$(id -u)" != 0 ] && ! docker info >/dev/null 2>&1; then
+          warn "Docker is installed, but this login session cannot access the Docker socket yet."
+          info "Log out and back in (or run 'newgrp docker'), then rerun ./install.sh."
+          exit 1
+        fi
         if [ "$need_compose" != "0" ]; then
           if ! detect_compose; then
-            if sudo docker compose version >/dev/null 2>&1; then
+            if as_root docker compose version >/dev/null 2>&1; then
               COMPOSE_CMD=(docker compose)
             else
               die "docker installed but Compose v2 ('docker compose' or standalone 'docker-compose' v2) is unavailable; install Compose v2 and retry"
             fi
           fi
         fi
-        ok "Docker installed (re-login required for the group change to take effect)"
+        ok "Docker installed"
       else
         die "please install docker yourself and retry"
       fi ;;
@@ -228,29 +291,29 @@ install_docker_linux(){
       && grep -qF "download.docker.com/linux/debian" "$f" 2>/dev/null \
       && grep -qwF "$id" "$f" 2>/dev/null; then
       warn "removing broken Docker repo $f"
-      sudo rm -f "$f"
+      as_root rm -f "$f"
     fi
   done
-  sudo apt-get update
-  sudo apt-get install -y docker.io
+  as_root apt-get update
+  as_root apt-get install -y docker.io
   # The compose v2 package name varies across Debian derivatives; take the first that exists.
   local p madison
   for p in docker-compose-plugin docker-compose-v2 docker-compose; do
     madison="$(apt-cache madison "$p" 2>/dev/null || true)"
     if grep -q . <<<"$madison"; then
-      sudo apt-get install -y "$p" && break
+      as_root apt-get install -y "$p" && break
     fi
   done
   # docker.io only suggests buildx on some releases, and the image build needs it.
   for p in docker-buildx-plugin docker-buildx; do
     madison="$(apt-cache madison "$p" 2>/dev/null || true)"
     if grep -q . <<<"$madison"; then
-      sudo apt-get install -y "$p" && break
+      as_root apt-get install -y "$p" && break
     fi
   done
   # Kali (and some others) don't start services on package install.
   if command -v systemctl >/dev/null 2>&1; then
-    sudo systemctl enable --now docker || true
+    as_root systemctl enable --now docker || true
   fi
 }
 
@@ -273,6 +336,19 @@ ensure_buildx(){
 # runner dials.
 DOCKER_SOCK_RESOLVED=""
 DOCKER_ENGINE_PODMAN=0
+
+# load_saved_docker_sock restores the socket selected by a previous install.
+# Without this, a rootless engine works on the first run but the next rerun
+# inspects the hardcoded default socket and reports a false Compose failure.
+load_saved_docker_sock(){
+  [ -z "${DOCKER_HOST:-}" ] || return 0
+  [ -f .env ] || return 0
+  local saved
+  saved="$(sed -n 's/^SUNCROW_DOCKER_SOCK=//p' .env 2>/dev/null | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  [ -n "$saved" ] || return 0
+  export DOCKER_HOST="unix://$saved"
+}
+
 resolve_docker_sock(){
   local sock="" engine=""
   DOCKER_SOCK_RESOLVED=""
@@ -336,6 +412,7 @@ persist_docker_sock(){
 # the four images are built, and resolves the socket the runner will mount.
 ensure_docker_engine(){
   local info
+  load_saved_docker_sock
   if ! info="$(docker info 2>&1)"; then
     warn "the Docker engine is not reachable:"
     printf '%s\n' "$info" | sed 's/^/      /' >&2
@@ -349,6 +426,7 @@ install_docker(){
   ensure_docker
   ensure_buildx
   ensure_docker_engine
+  warn_low_memory
   normalize_env
   if [ ! -f .env ]; then
     cp .env.example .env 2>/dev/null || true
@@ -367,16 +445,24 @@ install_docker(){
   ensure_runner_token
   persist_docker_sock
   mkdir -p data keys
+  local enable_scan=0
+  if scan_node_requested; then
+    enable_scan=1
+    prepare_scan_node
+  fi
   install_geoip
   info "building the panel and the sandbox images from this checkout..."
   "${COMPOSE_CMD[@]}" build suncrow suncrow-runner
   "${COMPOSE_CMD[@]}" --profile build-only build suncrow-worker suncrow-egress-proxy
+  if [ "$enable_scan" -eq 1 ]; then
+    build_scan_node
+  fi
   info "starting..."
   "${COMPOSE_CMD[@]}" up -d
-  if scan_node_requested; then
-    install_scan_node
+  if [ "$enable_scan" -eq 1 ]; then
+    start_scan_node
   else
-    info "scan node skipped; enable it later with: docker compose --profile scan up -d suncrow-scan-node"
+    info "scan node skipped; rerun ./install.sh and answer Y when you want to prepare and start it"
   fi
   ok "started → http://localhost:8787"
   info "view logs: ${COMPOSE_CMD[*]} logs -f suncrow"

@@ -37,7 +37,7 @@ if [[ "$SOURCE" == "maxmind" && -z "$LICENSE_KEY" ]]; then
   exit 2
 fi
 
-for bin in curl sha256sum tar gzip date mktemp mv grep tail; do
+for bin in curl sha256sum tar gzip date mktemp mv grep tail sed find awk head wc tr chmod; do
   command -v "$bin" >/dev/null || { echo "missing required command: $bin" >&2; exit 1; }
 done
 

@@ -13,6 +13,19 @@ die(){  printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 ask(){  local p="$1" d="${2:-}" a; read -rp "$p${d:+ [$d]}: " a; echo "${a:-$d}"; }
 rand(){ head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24; }
 
+# warn_low_memory makes the main build failure mode explicit. Updating while the
+# panel is running is usually fine, but a 2 GiB host can OOM when an active
+# browser/task workload overlaps the compiler and engine image build.
+warn_low_memory(){
+  [ -r /proc/meminfo ] || return 0
+  local kb
+  kb="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo)"
+  case "$kb" in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$kb" -lt 4194304 ]; then
+    warn "host has $((kb / 1024)) MiB RAM; stop active tasks/browser sessions if the image build is killed"
+  fi
+}
+
 # ── Build identity: keep .env and the binary in step with the checkout ─────────
 BUILD_VERSION="dev"
 BUILD_REVISION=""
@@ -95,6 +108,18 @@ RECOVER
 # runner dials.
 DOCKER_SOCK_RESOLVED=""
 DOCKER_ENGINE_PODMAN=0
+
+# load_saved_docker_sock restores the socket selected by the original install.
+# This keeps the next update pointed at the same rootless/non-default engine.
+load_saved_docker_sock(){
+  [ -z "${DOCKER_HOST:-}" ] || return 0
+  [ -f .env ] || return 0
+  local saved
+  saved="$(sed -n 's/^SUNCROW_DOCKER_SOCK=//p' .env 2>/dev/null | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  [ -n "$saved" ] || return 0
+  export DOCKER_HOST="unix://$saved"
+}
+
 resolve_docker_sock(){
   local sock="" engine=""
   DOCKER_SOCK_RESOLVED=""
@@ -158,6 +183,7 @@ persist_docker_sock(){
 # the images are rebuilt, and resolves the socket the runner will mount.
 ensure_docker_engine(){
   local info
+  load_saved_docker_sock
   if ! info="$(docker info 2>&1)"; then
     warn "the Docker engine is not reachable:"
     printf '%s\n' "$info" | sed 's/^/      /' >&2
@@ -192,7 +218,10 @@ scan_node_enabled(){
   case ",${COMPOSE_PROFILES:-}," in
     *,scan,*) return 0 ;;
   esac
-  services="$("${COMPOSE_CMD[@]}" ps -a --format '{{.Service}}' 2>/dev/null || true)"
+  if [ -f .env ] && grep -Eq '^COMPOSE_PROFILES=.*scan' .env; then
+    return 0
+  fi
+  services="$("${COMPOSE_CMD[@]}" --profile scan ps -a --format '{{.Service}}' 2>/dev/null || true)"
   grep -qx 'suncrow-scan-node' <<<"$services"
 }
 
@@ -200,13 +229,16 @@ scan_node_enabled(){
 update_docker(){
   command -v docker >/dev/null 2>&1 \
     || die "docker not detected; install and deploy with ./install.sh first"
+  # Check the engine before Compose detection so a missing docker-group
+  # membership does not look like a missing Compose installation.
+  ensure_docker_engine
   detect_compose \
     || die "Compose v2 ('docker compose' plugin or standalone 'docker-compose' v2) not detected; install Docker Compose v2 and retry"
   docker buildx version >/dev/null 2>&1 \
     || die "docker buildx not detected; the image build needs it (see the Docker section of the README)"
   [ -f .env ] || die ".env not found; run ./install.sh first to complete the initial deployment"
 
-  ensure_docker_engine
+  warn_low_memory
   normalize_env
   ensure_runner_token
   persist_docker_sock

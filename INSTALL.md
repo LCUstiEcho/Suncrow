@@ -16,6 +16,9 @@ The service, binary and environment names all use the `suncrow` / `SUNCROW_*` na
 
 - Docker Engine with the Compose v2 plugin and the buildx plugin. Docker Desktop includes both.
   The checkout build stops at `failed to parse platform` when buildx is missing.
+- 4 GiB RAM and swap are recommended for the first image build. A 2 GiB host can work with at
+  least 1 GiB of swap, but the frontend, Go and scan-engine builds may be slow and can be
+  OOM-killed while a browser or scan task is active.
 - Rootless Podman works for the container engine when its API socket is reachable as a Unix socket.
   The runner always dials `/var/run/docker.sock` inside its container, and Compose mounts the host
   side from `SUNCROW_DOCKER_SOCK`; `install.sh` and `update.sh` resolve a rootless Podman socket
@@ -60,7 +63,8 @@ cd Suncrow
 ```
 
 Choose **1) all-Docker**. The script creates `.env`, starts the stack and prints the URL. It can
-also install Docker on supported Linux distributions.
+also install Docker on supported Linux distributions, downloads the keyless DB-IP Lite country
+database, and offers to build the optional local scan node.
 
 Open <http://localhost:8787>. On the first visit, `/setup` asks for the one-time setup token printed
 at startup:
@@ -158,6 +162,14 @@ Look for `self-test failed` or `crash` in the logs. On Docker Desktop, or with D
 WSL2 on `/mnt/c`, use the [Desktop overlay](#docker-desktop-on-windows-and-macos). On native Linux,
 check that `./data`, `./keys` and `./skills` are on a filesystem that enforces POSIX ownership, not a
 Windows or 9p mount.
+
+### The first build is killed or the SSH session freezes
+
+The first build compiles the frontend, the Go binaries and the scan toolbox. On a 2 GiB VPS the
+kernel can OOM-kill the compiler or the running browser while the scan node builds. Use at least
+4 GiB RAM, add swap, or stop active browser/task workloads before running `./update.sh` or
+`./scripts/deploy-kali.ps1`. The Kali deploy helper stops the panel and scan node automatically on
+hosts below 4 GiB and restores them if a build fails.
 
 ### SELinux denies access to `./data`, `./keys` or `./skills`
 
