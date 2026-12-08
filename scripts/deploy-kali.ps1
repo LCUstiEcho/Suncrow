@@ -40,6 +40,34 @@ esac
 git fetch origin "$BRANCH"
 git reset --hard "origin/$BRANCH"
 
+# Stamp the commit that is about to be built. docker-compose.yml forwards
+# SUNCROW_VERSION/SUNCROW_REVISION from .env into the image, so without this the
+# panel keeps reporting whatever version install.sh or update.sh wrote last.
+set_env(){
+  key="$1"
+  value="$2"
+  tmp="$(mktemp .env.XXXXXX)"
+  awk -v k="$key" -v v="$value" '
+    $0 ~ "^" k "=" { print k "=" v; found=1; next }
+    { print }
+    END { if (!found) print k "=" v }
+  ' .env > "$tmp"
+  chmod --reference=.env "$tmp" 2>/dev/null || true
+  mv "$tmp" .env
+}
+
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  build_version="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
+  build_revision="$(git rev-parse HEAD 2>/dev/null || true)"
+  if [ -f .env ]; then
+    set_env SUNCROW_VERSION "$build_version"
+    if [ -n "$build_revision" ]; then
+      set_env SUNCROW_REVISION "$build_revision"
+    fi
+    echo "build identity: ${build_version} $(printf '%.12s' "$build_revision")"
+  fi
+fi
+
 scan_node=0
 if docker compose --profile scan ps -a --format '{{.Service}}' 2>/dev/null | grep -qx 'suncrow-scan-node'; then
   scan_node=1
