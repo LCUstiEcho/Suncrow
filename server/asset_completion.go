@@ -282,6 +282,12 @@ func screenshotCompletionLane(asset *db.Asset, artifactAvailable bool) completio
 	if asset.ScreenshotArtifactID != nil && *asset.ScreenshotArtifactID > 0 {
 		return completionLane{State: db.CompletionPending, Reason: "screenshot_unavailable"}
 	}
+	if asset.StatusCode != nil && *asset.StatusCode == 204 {
+		return completionLane{State: db.CompletionSkipped, Reason: "no_content"}
+	}
+	if asset.StatusCode != nil && *asset.StatusCode >= 300 && *asset.StatusCode <= 399 && asset.ScreenshotAttempts >= 3 {
+		return completionLane{State: db.CompletionSkipped, Reason: "no_renderable_page"}
+	}
 	return completionLane{State: db.CompletionPending, Reason: "awaiting_capture"}
 }
 

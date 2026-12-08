@@ -3519,6 +3519,10 @@
   "DNS resolution is disabled": "DNS çözümleme devre dışı",
   "Enrichment queue is busy": "Zenginleştirme kuyruğu meşgul",
   "Awaiting automatic capture": "Otomatik yakalamayı bekliyor",
+  "No renderable content": "İşlenebilir içerik yok",
+  "Redirect-only response; no page to capture": "Yalnızca yönlendirme yanıtı; yakalanacak sayfa yok",
+  "No automatic capture is available for this response.": "Bu yanıt için otomatik yakalama kullanılamıyor.",
+  "This response has no renderable page to capture.": "Bu yanıtın yakalanacak işlenebilir bir sayfası yok.",
   "Waiting for the automatic pass": "Otomatik geçişi bekliyor",
   "Enrichment runs automatically; use this button to retry now.": "Zenginleştirme otomatik çalışır; bu düğme hemen yeniden dener."
 }

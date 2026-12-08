@@ -19,6 +19,24 @@ func TestScreenshotCompletionLaneRequiresReadableArtifact(t *testing.T) {
 	}
 }
 
+func TestScreenshotCompletionLaneSkipsNonRenderableResponses(t *testing.T) {
+	noContent := 204
+	redirect := 301
+	asset := &db.Asset{Type: "service", URL: "https://example.com", StatusCode: &noContent}
+	if lane := screenshotCompletionLane(asset, false); lane.State != db.CompletionSkipped || lane.Reason != "no_content" {
+		t.Fatalf("204 lane = %+v", lane)
+	}
+	asset.StatusCode = &redirect
+	asset.ScreenshotAttempts = 2
+	if lane := screenshotCompletionLane(asset, false); lane.State != db.CompletionPending {
+		t.Fatalf("redirect before retry cap = %+v", lane)
+	}
+	asset.ScreenshotAttempts = 3
+	if lane := screenshotCompletionLane(asset, false); lane.State != db.CompletionSkipped || lane.Reason != "no_renderable_page" {
+		t.Fatalf("redirect after retry cap = %+v", lane)
+	}
+}
+
 func TestHTTPCompletionLaneExplainsMissingTask(t *testing.T) {
 	asset := &db.Asset{Type: "service", URL: "https://example.com"}
 	lane := httpCompletionLane(asset, db.CompletionRow{})

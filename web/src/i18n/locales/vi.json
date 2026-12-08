@@ -3519,6 +3519,10 @@
   "DNS resolution is disabled": "Phân giải DNS đang bị tắt",
   "Enrichment queue is busy": "Hàng đợi làm giàu đang bận",
   "Awaiting automatic capture": "Đang chờ chụp tự động",
+  "No renderable content": "Không có nội dung hiển thị",
+  "Redirect-only response; no page to capture": "Chỉ là phản hồi chuyển hướng; không có trang để chụp",
+  "No automatic capture is available for this response.": "Không có tính năng chụp tự động cho phản hồi này.",
+  "This response has no renderable page to capture.": "Phản hồi này không có trang hiển thị để chụp.",
   "Waiting for the automatic pass": "Đang chờ lượt tự động",
   "Enrichment runs automatically; use this button to retry now.": "Tính năng làm giàu chạy tự động; nút này để thử lại ngay."
 }

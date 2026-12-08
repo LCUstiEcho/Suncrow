@@ -64,6 +64,7 @@ type Asset struct {
 	Tags                 []string        `json:"tags,omitempty"`
 	ResponseBodyHash     string          `json:"response_body_hash,omitempty"`
 	ScreenshotArtifactID *int64          `json:"screenshot_artifact_id,omitempty"`
+	ScreenshotAttempts   int             `json:"screenshot_attempts,omitempty"`
 	CountryCode          string          `json:"country_code,omitempty"`
 	SourceKind           string          `json:"source_kind"`
 	SourceRef            string          `json:"source_ref,omitempty"`
@@ -1549,7 +1550,8 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
                 )
            THEN screenshot_artifact_id
        END,
-       COALESCE(country_code,'')
+       COALESCE(country_code,''),
+       screenshot_attempts
 FROM assets`
 
 // GetByIDs returns assets with the given ids (order preserved by id array order).
@@ -1836,7 +1838,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 	for rows.Next() {
 		a := &Asset{}
 		var taskIDsRaw, boundDomainsRaw, openPortsRaw, recordValueRaw, techsRaw, authRaw, paramsRaw, extraRaw, tlsRaw, tagsRaw []byte
-		var port, statusCode, screenshotArtifactID sql.NullInt64
+		var port, statusCode, screenshotArtifactID, screenshotAttempts sql.NullInt64
 		var contentLength sql.NullInt64
 		var companyID sql.NullInt64
 		if err := rows.Scan(
@@ -1851,7 +1853,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 			&a.Method, &paramsRaw, &extraRaw, &a.Quality, &a.QualityReason,
 			&a.SourceKind, &a.SourceRef, &a.SourceCount, &a.LastSeen,
 			&a.FirstSeen, &a.WebServer, &a.CDNName, &a.JARM, &tlsRaw, &tagsRaw, &a.ResponseBodyHash, &screenshotArtifactID,
-			&a.CountryCode,
+			&a.CountryCode, &screenshotAttempts,
 		); err != nil {
 			return nil, err
 		}
@@ -1874,6 +1876,9 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 		if screenshotArtifactID.Valid {
 			id := screenshotArtifactID.Int64
 			a.ScreenshotArtifactID = &id
+		}
+		if screenshotAttempts.Valid {
+			a.ScreenshotAttempts = int(screenshotAttempts.Int64)
 		}
 		// parse arrays
 		if len(taskIDsRaw) > 0 {

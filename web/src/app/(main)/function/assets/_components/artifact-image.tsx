@@ -13,18 +13,49 @@ export function ArtifactImage({
   alt,
   className,
   expandable = false,
+  deferLoad = false,
 }: {
   artifactId: number;
   alt: string;
   className?: string;
   expandable?: boolean;
+  /**
+   * Wait until the placeholder is near the viewport before fetching. The
+   * asset table renders dozens of thumbnails, and each screenshot can be
+   * several megabytes; fetching every row on mount makes the page slow and
+   * the artifact endpoint busy for no benefit.
+   */
+  deferLoad?: boolean;
 }) {
   const [src, setSrc] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [decodeFailed, setDecodeFailed] = React.useState(false);
   const [failure, setFailure] = React.useState("");
+  const [visible, setVisible] = React.useState(!deferLoad);
+  const hostRef = React.useRef<HTMLSpanElement | null>(null);
 
   React.useEffect(() => {
+    if (!deferLoad || visible) return;
+    const node = hostRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [deferLoad, visible]);
+
+  React.useEffect(() => {
+    if (!visible) return;
     let active = true;
     let objectURL = "";
     setSrc(null);
@@ -48,7 +79,11 @@ export function ArtifactImage({
       active = false;
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [artifactId]);
+  }, [artifactId, visible]);
+
+  if (!visible) {
+    return <span ref={hostRef} className={cn("block bg-muted/30", className)} aria-hidden />;
+  }
 
   if (failed || decodeFailed) {
     return (

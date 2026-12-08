@@ -1012,6 +1012,7 @@ export default function AssetsPage() {
                           artifactId={asset.screenshot_artifact_id}
                           alt={t("Screenshot of {name}", { name: firstNonEmpty(asset.domain, asset.ip) ?? "service" })}
                           className="h-full w-full object-cover"
+                          deferLoad
                         />
                       ) : (
                         <span className="flex h-full items-center justify-center text-muted-foreground/60">
@@ -1497,6 +1498,10 @@ function completionReasonLabel(reason?: string): string {
       return t("Awaiting automatic capture");
     case "screenshot_unavailable":
       return t("The saved screenshot is unavailable and will be captured again");
+    case "no_content":
+      return t("No renderable content");
+    case "no_renderable_page":
+      return t("Redirect-only response; no page to capture");
     default:
       return reason ?? "";
   }
@@ -1559,6 +1564,10 @@ function AssetDetailSheet({
   const [screenshotBusy, setScreenshotBusy] = React.useState(false);
   const [enrichBusy, setEnrichBusy] = React.useState(false);
   const [completion, setCompletion] = React.useState<AssetCompletion | null>(null);
+  const onAssetUpdatedRef = React.useRef(onAssetUpdated);
+  React.useEffect(() => {
+    onAssetUpdatedRef.current = onAssetUpdated;
+  }, [onAssetUpdated]);
   const iconURL = asset ? assetIconURL(asset) : undefined;
   const refreshCompletion = React.useCallback(async () => {
     if (!assetID) {
@@ -1576,6 +1585,28 @@ function AssetDetailSheet({
   React.useEffect(() => {
     void refreshCompletion();
   }, [refreshCompletion]);
+  // The automatic screenshot collector runs in the background. While the
+  // detail sheet is open, poll briefly so a completed capture appears without
+  // the operator closing and reopening the asset. The cap prevents a permanent
+  // poll for redirects or dead hosts that can never produce an image.
+  React.useEffect(() => {
+    if (!assetID || !asset?.url || asset.screenshot_artifact_id) return;
+    let cancelled = false;
+    let attempts = 0;
+    const timer = window.setInterval(async () => {
+      attempts += 1;
+      const next = await api.asset(assetID).catch(() => null);
+      if (cancelled || !next) return;
+      onAssetUpdatedRef.current(next);
+      if (next.screenshot_artifact_id || attempts >= 24) {
+        window.clearInterval(timer);
+      }
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [assetID, asset?.url, asset?.screenshot_artifact_id]);
   React.useEffect(() => {
     if (!completionIsActive(completion)) return;
     const timer = window.setInterval(() => void refreshCompletion(), 3000);
@@ -1737,6 +1768,8 @@ function AssetDetailSheet({
   const autoRunning = completionIsActive(completion);
   const enrichDisabled = enrichBusy || autoRunning || !hasDomainOrURL;
   const enrichAttempted = Boolean(completion && (completion.dns.attempts > 0 || completion.http.attempts > 0));
+  const screenshotSkipReason =
+    completion?.screenshot.state === "skipped" ? completion.screenshot.reason : "";
   const enrichLabel =
     enrichBusy || autoRunning ? t("Enriching…") : enrichAttempted ? t("Re-enrich") : t("Immediate enrich");
   let enrichHint = t("Enrichment runs automatically; use this button to retry now.");
@@ -1998,7 +2031,9 @@ function AssetDetailSheet({
                     {t("Screenshot")}
                   </h3>
                   <span className="text-[11px] text-muted-foreground">
-                    {t("Missing screenshots are captured automatically.")}
+                    {screenshotSkipReason
+                      ? t("No automatic capture is available for this response.")
+                      : t("Missing screenshots are captured automatically.")}
                   </span>
                 </div>
                 {asset.screenshot_artifact_id ? (
@@ -2014,7 +2049,9 @@ function AssetDetailSheet({
                   <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/15 px-4 py-8 text-center">
                     <ImageOffIcon className="size-6 text-muted-foreground/60" />
                     <p className="text-muted-foreground text-xs">
-                      {href
+                      {screenshotSkipReason
+                        ? t("This response has no renderable page to capture.")
+                        : href
                         ? t("The system will capture this screenshot automatically. You can also retry now.")
                         : t("This asset has no HTTP URL to capture.")}
                     </p>
