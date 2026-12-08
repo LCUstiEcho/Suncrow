@@ -336,6 +336,9 @@ All application settings use the `SUNCROW_*` namespace. The most important varia
 | `POSTGRES_USER` / `POSTGRES_DB` | PostgreSQL identity and database name; default `suncrow` |
 | `SUNCROW_SECRET_KEY` | Optional key for encrypted secrets; generated under `keys/` when empty |
 | `SUNCROW_SANDBOX` | `required` by default; `off` is an explicit degraded mode |
+| `SUNCROW_GEOIP_DB` | Optional MaxMind-compatible MMDB; otherwise `<data>/geoip` is auto-detected and DB-IP Lite is downloaded/updated weekly |
+| `SUNCROW_NOISE_PROFILE` | Target-request pacing: `off`, `quiet`, `balanced` or `aggressive`; Compose defaults to `balanced` |
+| `SUNCROW_TARGET_USER_AGENT` | Contact User-Agent used by non-`off` profiles; defaults to the Suncrow assessment label |
 | `SUNCROW_LLM_PROVIDER` | Optional default model provider |
 | `SUNCROW_LLM_TRUST_FAKE_IP` | Set to `1` only behind Clash/Mihomo fake-IP DNS; allows HTTPS hostnames resolving to `198.18.0.0/15` |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Optional model credentials; can also be set in the UI |

@@ -313,6 +313,9 @@ GHCR 镜像尚未发布。在首个发布工作流运行前，`docker-compose.gh
 | `POSTGRES_USER` / `POSTGRES_DB` | PostgreSQL 用户和数据库名，默认 `suncrow` |
 | `SUNCROW_SECRET_KEY` | 可选的加密密钥；为空时在 `keys/` 下自动生成 |
 | `SUNCROW_SANDBOX` | 默认 `required`；`off` 是显式降级模式 |
+| `SUNCROW_GEOIP_DB` | 可选 MaxMind 兼容 MMDB；未设置时自动检测 `<data>/geoip`，默认下载并每周更新 DB-IP Lite |
+| `SUNCROW_NOISE_PROFILE` | 目标请求节流档位：`off`、`quiet`、`balanced`、`aggressive`；Compose 默认 `balanced` |
+| `SUNCROW_TARGET_USER_AGENT` | 非 `off` 档位使用的联系型 User-Agent，默认使用 Suncrow 评估标识 |
 | `SUNCROW_LLM_PROVIDER` | 可选的默认模型提供商 |
 | `SUNCROW_LLM_TRUST_FAKE_IP` | 仅在使用 Clash/Mihomo fake-IP DNS 时设为 `1`，允许 HTTPS 域名解析到 `198.18.0.0/15` |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | 可选的模型凭据，也可以在 UI 中配置 |

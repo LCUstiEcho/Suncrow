@@ -1463,7 +1463,7 @@ artifact 读取必须经过鉴权，截图只允许以图片响应返回；HTML/
 - 排名值按当前 Tab 和企业范围聚合，默认每个维度取前 12 个；选中值即使跌出 top-N 也保留在面板中，便于取消；
 - 面板内提供值搜索，只过滤当前已加载的排名值，不额外请求后端；
 - 已选条件继续以 chips 显示在工具栏，可单独移除或一键清除；
-- 国家/地区排名已落地：`assets.country_code` 保存 ISO 3166-1 alpha-2，facet 聚合输出 `country` 分组，DSL 支持 `country=="CN"`；启动时按 IP 回填，新资产在 upsert 时即时补全。数据源为可选的 MaxMind 兼容 MMDB：优先 `SUNCROW_GEOIP_DB`，否则自动扫描 `<data>/geoip/*.mmdb`（GeoLite2-Country、DB-IP Lite、city 库均可）。未安装数据库时保持明确提示，不使用 ICP 或域名推断国家，也不展示伪造地图。
+- 国家/地区排名已落地：`assets.country_code` 保存 ISO 3166-1 alpha-2，facet 聚合输出 `country` 分组，DSL 支持 `country=="CN"`；启动时按 IP 回填，新资产在 upsert 时即时补全。默认数据源为免密钥的 DB-IP Lite Country（CC BY 4.0），新装、设置页和 `scripts/geoip-update.sh` 都可下载；MaxMind GeoLite2 Country 作为已有许可证时的可选源。服务每 6 小时检查一次、超过 7 天自动更新，并通过 `GET/PUT /api/system/geoip`、`POST /api/system/geoip/update|reload` 提供状态、手动更新与热重载。`SUNCROW_GEOIP_DB` 仍可覆盖为运维自备的 MMDB（此时下载器只读）。未安装数据库时保持明确提示，不使用 ICP 或域名推断国家，也不展示伪造地图。
 
 第一版不新增独立“资产统计”页，也不在列表顶部堆一排图表。Tab 上的数量已经承担总量概览，左侧排名栏中的端口、协议、技术栈等分布足够回答“资产由什么构成”。ScopeSentry 的 Port / Service / Product / Icon / Title 统计可以作为后续 facet API 的数据来源，但不能先做成一个与资产列表割裂的仪表盘。
 
