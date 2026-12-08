@@ -89,8 +89,9 @@ if [ "$scan_node" -eq 1 ]; then
   docker compose --profile scan up -d --no-deps suncrow-scan-node
 fi
 '@
-$remoteDeploy = $remoteDeploy.Replace("`r`n", "`n") + "`n"
-$remoteDeploy | ssh -o BatchMode=yes $HostAlias "REMOTE_PATH='$RemotePath' BRANCH='$Branch' bash -s"
+$remoteDeploy = $remoteDeploy.Replace("`r`n", "`n")
+$encodedDeploy = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($remoteDeploy))
+ssh -o BatchMode=yes $HostAlias "echo $encodedDeploy | base64 -d | REMOTE_PATH='$RemotePath' BRANCH='$Branch' bash -s"
 if ($LASTEXITCODE -ne 0) {
   throw 'Kali deploy failed'
 }
