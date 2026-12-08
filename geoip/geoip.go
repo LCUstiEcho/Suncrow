@@ -113,12 +113,33 @@ func detectPath(dataDir string) string {
 	if len(candidates) == 0 {
 		return ""
 	}
+	preferred := ""
+	if m, ok := ReadManifest(dataDir); ok && strings.TrimSpace(m.Source) != "" {
+		preferred = DataDirPath(dataDir, m.Source)
+	}
 	sort.Slice(candidates, func(i, j int) bool {
 		left, right := geoPriority(candidates[i]), geoPriority(candidates[j])
 		if left != right {
 			return left > right
 		}
-		return candidates[i] < candidates[j]
+		// The manifest names the source the updater manages; it wins over a
+		// leftover file from a previous provider.
+		if preferred != "" {
+			if candidates[i] == preferred {
+				return true
+			}
+			if candidates[j] == preferred {
+				return false
+			}
+		}
+		// Otherwise prefer the newest database: a freshly downloaded DB-IP
+		// file should beat an old hand-placed GeoLite2 one.
+		leftInfo, leftErr := os.Stat(candidates[i])
+		rightInfo, rightErr := os.Stat(candidates[j])
+		if leftErr == nil && rightErr == nil && !leftInfo.ModTime().Equal(rightInfo.ModTime()) {
+			return leftInfo.ModTime().After(rightInfo.ModTime())
+		}
+		return strings.ToLower(candidates[i]) < strings.ToLower(candidates[j])
 	})
 	return candidates[0]
 }

@@ -36,6 +36,38 @@ func TestDetectPathPrefersCountryOverCity(t *testing.T) {
 	}
 }
 
+func TestDetectPathFollowsManifestSource(t *testing.T) {
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, "geoip")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dbip := filepath.Join(dir, "dbip-country-lite.mmdb")
+	maxmind := filepath.Join(dir, "GeoLite2-Country.mmdb")
+	for _, path := range []string{dbip, maxmind} {
+		if err := os.WriteFile(path, []byte("not a real mmdb"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(dbip, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteManifest(dataDir, Manifest{Source: SourceDBIP, CheckedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := detectPath(dataDir); got != dbip {
+		t.Fatalf("detectPath = %q, want manifest source %q", got, dbip)
+	}
+
+	if err := WriteManifest(dataDir, Manifest{Source: SourceMaxMind, CheckedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := detectPath(dataDir); got != maxmind {
+		t.Fatalf("detectPath = %q, want manifest source %q", got, maxmind)
+	}
+}
+
 func TestOpenConfiguredPathMissingFails(t *testing.T) {
 	t.Setenv("SUNCROW_GEOIP_DB", filepath.Join(t.TempDir(), "missing.mmdb"))
 	if _, err := Open(t.TempDir()); err == nil {
