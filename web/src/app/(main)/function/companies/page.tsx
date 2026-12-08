@@ -36,15 +36,6 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { parseCompanyScopeText } from "@/lib/company-scope";
@@ -385,45 +376,57 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
   };
 
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
         <Button size="sm">
           <BuildingIcon data-icon="inline-start" /> {t("Add company")}
         </Button>
-      </SheetTrigger>
-      <SheetContent className="w-full! max-w-none! gap-0 p-0 sm:w-[520px]! sm:max-w-[520px]!">
-        <SheetHeader className="border-b p-6">
-          <SheetTitle>{t("Add company")}</SheetTitle>
-          <SheetDescription>
+      </DialogTrigger>
+      <DialogContent className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]">
+        <DialogHeader className="border-b px-5 py-4">
+          <DialogTitle className="flex items-center gap-2">
+            <BuildingIcon className="size-4 text-primary" />
+            {t("Add company")}
+          </DialogTitle>
+          <DialogDescription>
             {t(
               "Configure the company and its asset scope. Keywords only serve as agent hints and do not automatically assign assets.",
             )}
-          </SheetDescription>
-        </SheetHeader>
-        <div className="flex-1 overflow-y-auto p-6">
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="company-name">{t("Company name")}</FieldLabel>
-              <Input
-                id="company-name"
-                placeholder={t("e.g. Acme Corp (name must be unique)")}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
-            <ScopeTextEditor id="company-scope" value={scopeText} onValueChange={setScopeText} parsed={parsedScope} />
-          </FieldGroup>
-        </div>
-        <SheetFooter className="flex-row justify-end gap-2 border-t p-4">
-          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
-            {t("Cancel")}
-          </Button>
-          <Button onClick={submit} disabled={busy || !name.trim() || parsedScope.errors.length > 0}>
-            {busy ? t("Saving…") : t("Save")}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="company-name">{t("Company name")}</FieldLabel>
+                <Input
+                  id="company-name"
+                  autoFocus
+                  placeholder={t("e.g. Acme Corp (name must be unique)")}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </Field>
+              <ScopeTextEditor id="company-scope" value={scopeText} onValueChange={setScopeText} parsed={parsedScope} />
+            </FieldGroup>
+          </div>
+          <DialogFooter className="mx-0 mb-0 rounded-none px-5 py-3">
+            <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+              {t("Cancel")}
+            </Button>
+            <Button type="submit" disabled={busy || !name.trim() || parsedScope.errors.length > 0}>
+              {busy ? t("Saving…") : t("Save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
