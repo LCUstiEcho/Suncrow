@@ -397,7 +397,7 @@ UPDATE assets SET
     icp = COALESCE(NULLIF(assets.icp,''), NULLIF($12,'')),
     extra = assets.extra || $13::jsonb,
     favicon_mmh3 = COALESCE(NULLIF(assets.favicon_mmh3,''), NULLIF($14,'')),
-    favicon_url = COALESCE(NULLIF(assets.favicon_url,''), NULLIF($15,''))
+    favicon_url = COALESCE(NULLIF(assets.favicon_url,''), NULLIF($15,''), '')
 WHERE id=$1`,
 		assetID, strings.TrimSpace(e.WebServer), strings.TrimSpace(e.CDNName), strings.TrimSpace(e.JARM),
 		tags, tls, strings.TrimSpace(e.ResponseBodyHash), firstSeen, e.ScreenshotArtifactID,

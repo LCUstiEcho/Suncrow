@@ -32,6 +32,15 @@ func TestAssetEnrichmentExposedAndFilterable(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Assets without a favicon (FOFA rows, plain scanner output) must keep the
+	// NOT NULL default instead of writing an explicit NULL.
+	if err := assets.UpdateAssetEnrichment(id, AssetEnrichment{
+		WebServer:  "nginx",
+		FaviconURL: "https://enrich.example.com/favicon.ico",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	got, err := assets.GetByIDs([]int64{id})
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +54,9 @@ func TestAssetEnrichmentExposedAndFilterable(t *testing.T) {
 	}
 	if len(a.TLS) == 0 || len(a.Tags) != 2 || a.FirstSeen == "" {
 		t.Fatalf("tls/tags/first_seen missing: %+v", a)
+	}
+	if a.FaviconURL != "https://enrich.example.com/favicon.ico" {
+		t.Fatalf("favicon_url = %q", a.FaviconURL)
 	}
 
 	facets, err := assets.FacetCounts("service", 0, 12)
