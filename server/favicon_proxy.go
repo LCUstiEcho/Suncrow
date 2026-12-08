@@ -27,7 +27,11 @@ func (s *Server) assetFavicon(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "url required")
 		return
 	}
-	guard := &modelURLGuard{s: s}
+	// Reuse the model URL guard's address rules. Fake-IP DNS (Clash/Mihomo) is
+	// common on operator workstations; a domain resolving to 198.18.0.0/15 is
+	// routed by the host's transparent proxy, so allow that HTTPS case here.
+	// IP-literal URLs stay blocked, and the address is re-checked at dial time.
+	guard := &modelURLGuard{s: s, trustFakeIP: true}
 	u, err := guard.validateURL(r.Context(), raw, "favicon")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "favicon URL is not allowed")

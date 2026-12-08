@@ -120,3 +120,21 @@ func TestAssetFaviconRejectsRedirectToPrivateTarget(t *testing.T) {
 		t.Fatalf("status = %d, want 404", res.Code)
 	}
 }
+
+// Clash/Mihomo fake-IP DNS is common on operator hosts. A domain may resolve
+// to 198.18.0.0/15 over HTTPS, but a literal fake-IP address must never be
+// usable as a target.
+func TestFaviconGuardAllowsFakeIPDomainOnly(t *testing.T) {
+	s := &Server{
+		modelLookupIP: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("198.18.0.76")}, nil
+		},
+	}
+	guard := &modelURLGuard{s: s, trustFakeIP: true}
+	if _, err := guard.validateURL(context.Background(), "https://icons.test/favicon.ico", "favicon"); err != nil {
+		t.Errorf("fake-IP domain rejected: %v", err)
+	}
+	if _, err := guard.validateURL(context.Background(), "https://198.18.0.76/favicon.ico", "favicon"); err == nil {
+		t.Error("fake-IP literal was allowed")
+	}
+}
