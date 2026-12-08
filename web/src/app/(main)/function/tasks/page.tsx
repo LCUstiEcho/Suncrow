@@ -969,9 +969,9 @@ export default function TasksPage() {
                 {t("No matching tasks.")}
               </div>
             ) : (
-              <Table className="**:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
+              <Table className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
                 <TableHeader className="[&_tr]:border-t">
-                  <TableRow>
+                  <TableRow className="group">
                     <TableHead className="w-10">
                       <Checkbox
                         checked={headerChecked}
@@ -1019,7 +1019,7 @@ export default function TasksPage() {
                       onSort={sortTasksBy}
                     />
                     <TableHead className="text-right">{t("Token")}</TableHead>
-                    <TableHead className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)]">
+                    <TableHead className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] group-hover:bg-[color-mix(in_srgb,var(--muted)_50%,var(--card))]">
                       {t("Actions")}
                     </TableHead>
                   </TableRow>
@@ -1341,7 +1341,7 @@ const TaskRow = React.memo(function TaskRow({
           "—"
         )}
       </TableCell>
-      <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] group-hover:bg-muted/50">
+      <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] transition-colors group-hover:bg-[color-mix(in_srgb,var(--muted)_50%,var(--card))] group-data-[state=selected]:bg-muted">
         <div className="flex items-center justify-end gap-0.5">
           <Button
             size="icon"
@@ -1943,7 +1943,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
             </EmptyHeader>
           </Empty>
         ) : (
-          <Table className="**:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
+          <Table className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
             <TableHeader className="[&_tr]:border-t">
               <TableRow>
                 <TableHead className="w-10">
