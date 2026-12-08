@@ -342,7 +342,7 @@ All application settings use the `SUNCROW_*` namespace. The most important varia
 
 | Variable | Purpose |
 | --- | --- |
-| `SUNCROW_BIND_ADDR` | Console bind address; default `127.0.0.1` |
+| `SUNCROW_BIND_ADDR` | Console bind address; default `0.0.0.0` (LAN reachable; use `127.0.0.1` for host-only) |
 | `SUNCROW_RUNNER_TOKEN` | Shared secret between the control plane and runner |
 | `POSTGRES_PASSWORD` | PostgreSQL password used by the Compose stack |
 | `POSTGRES_USER` / `POSTGRES_DB` | PostgreSQL identity and database name; default `suncrow` |
@@ -385,18 +385,18 @@ the named volumes before switching; see [`INSTALL.md`](INSTALL.md#docker-desktop
 
 ## Access from another machine
 
-The console binds to `127.0.0.1` by default. For a remote host, either keep the loopback binding and
-use an SSH tunnel, or expose it deliberately:
+The console binds to `0.0.0.0` by default, so other machines on the LAN can reach
+`http://<host-ip>:8787`. To keep it host-only, set the loopback address in `.env`:
 
 ```dotenv
-SUNCROW_BIND_ADDR=0.0.0.0
+SUNCROW_BIND_ADDR=127.0.0.1
 ```
 
 ```bash
 docker compose up -d suncrow
 ```
 
-Only expose the console behind a firewall or reverse proxy. The setup token protects the first-run
+When exposed to the LAN, restrict access with a firewall or reverse proxy. The setup token protects the first-run
 claim, not the console afterward.
 
 ## Backups

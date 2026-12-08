@@ -319,7 +319,7 @@ GHCR 镜像尚未发布。在首个发布工作流运行前，`docker-compose.gh
 
 | 变量 | 用途 |
 | --- | --- |
-| `SUNCROW_BIND_ADDR` | 控制台绑定地址，默认 `127.0.0.1` |
+| `SUNCROW_BIND_ADDR` | 控制台绑定地址，默认 `0.0.0.0`（局域网可访问；只允许本机时改为 `127.0.0.1`） |
 | `SUNCROW_RUNNER_TOKEN` | 控制平面与 Runner 之间的共享密钥 |
 | `POSTGRES_PASSWORD` | Compose 栈使用的 PostgreSQL 密码 |
 | `POSTGRES_USER` / `POSTGRES_DB` | PostgreSQL 用户和数据库名，默认 `suncrow` |
@@ -360,17 +360,19 @@ docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d --build
 
 ## 从其他机器访问
 
-控制台默认只绑定 `127.0.0.1`。远程访问时，建议保留回环绑定并使用 SSH 隧道，或者显式开放：
+控制台默认绑定 `0.0.0.0`，局域网内可直接访问 `http://<主机IP>:8787`。如果只允许本机访问，
+在 `.env` 中改回回环地址：
 
 ```dotenv
-SUNCROW_BIND_ADDR=0.0.0.0
+SUNCROW_BIND_ADDR=127.0.0.1
 ```
 
 ```bash
 docker compose up -d suncrow
 ```
 
-控制台必须放在防火墙或反向代理之后。初始化令牌只保护首次认领，不保护后续登录。
+默认开放到局域网时，必须用防火墙限制来源，或放在反向代理之后。初始化令牌只保护首次认领，
+不保护后续登录。
 
 ## 备份
 

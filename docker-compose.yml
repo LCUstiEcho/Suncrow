@@ -122,7 +122,7 @@ services:
       # Require every claiming node to declare a non-direct egress label.
       SUNCROW_SCAN_REQUIRE_EGRESS: ${SUNCROW_SCAN_REQUIRE_EGRESS:-}
     ports:
-      - "${SUNCROW_BIND_ADDR:-127.0.0.1}:${SUNCROW_PUBLISH_PORT:-8787}:8787"
+      - "${SUNCROW_BIND_ADDR:-0.0.0.0}:${SUNCROW_PUBLISH_PORT:-8787}:8787"
       - "127.0.0.1:${SUNCROW_PROXY_PUBLISH_PORT:-8788}:8788"
       # Reachable by agents inside company networks. Keep SUNCROW_AGENT_ADDR on
       # :8443 when using this mapping.

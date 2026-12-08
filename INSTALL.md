@@ -96,7 +96,7 @@ curl -sS http://127.0.0.1:8787/api/health
 ```
 
 `/api/health` answers `{"ok":true}` without a session. `docker compose port` should show
-`127.0.0.1:8787`.
+`0.0.0.0:8787` by default.
 
 ### Docker Desktop on Windows and macOS
 
@@ -115,25 +115,25 @@ migration of an existing `keys` and `data` directory.
 
 ### Access from another machine
 
-The console binds `127.0.0.1` by default. To reach it from Windows when Suncrow runs in WSL, from a
-remote server, or from another host, either keep the loopback binding and use a tunnel:
+The console binds `0.0.0.0` by default, so another machine on the LAN can open
+`http://<host-ip>:8787`. To keep it host-local, set the loopback binding:
+
+```dotenv
+# .env
+SUNCROW_BIND_ADDR=127.0.0.1
+```
+
+Then keep using an SSH tunnel if needed:
 
 ```bash
 ssh -L 8787:127.0.0.1:8787 user@server
-```
-
-then open <http://localhost:8787> on your machine, or expose it deliberately:
-
-```bash
-# .env
-SUNCROW_BIND_ADDR=0.0.0.0
 ```
 
 ```bash
 docker compose up -d suncrow
 ```
 
-Only expose it behind a firewall or a reverse proxy. The setup token protects the first-run claim,
+When exposed to the LAN, restrict access with a firewall or a reverse proxy. The setup token protects the first-run claim,
 not the console afterwards.
 
 ## Other installation paths
