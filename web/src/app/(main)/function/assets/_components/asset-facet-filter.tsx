@@ -39,25 +39,25 @@ export type FacetSelection = Record<string, string[]>;
 
 type GroupMeta = { label: string; icon: LucideIcon; mono?: boolean };
 
-// The panel is ordered like the FOFA filter rail: the icon dimension comes
-// first because it is the fastest visual way to recognise a product, then
-// ports, protocols and the remaining inventory dimensions.
+// The panel is ordered like the FOFA filter rail: the visual identity (icon)
+// and the geography come first, then the dimensions operators reach for most
+// often, with the long-tail inventory dimensions last.
 const GROUP_META: Record<string, GroupMeta> = {
   favicon: { label: t("Icon"), icon: FingerprintIcon, mono: true },
+  country: { label: t("Country / region ranking"), icon: Globe2Icon },
   port: { label: t("Port ranking"), icon: NetworkIcon, mono: true },
   service_type: { label: t("Protocol ranking"), icon: LayersIcon },
   technology: { label: t("Technology ranking"), icon: CpuIcon },
   web_server: { label: t("Web server ranking"), icon: ServerIcon },
-  cdn_name: { label: t("CDN ranking"), icon: Globe2Icon },
-  country: { label: t("Country / region ranking"), icon: Globe2Icon },
-  jarm: { label: t("JARM ranking"), icon: HashIcon, mono: true },
-  tag: { label: t("Tag ranking"), icon: TagIcon },
-  source_kind: { label: t("Source ranking"), icon: TagIcon },
   status_code: { label: t("Status code ranking"), icon: HashIcon, mono: true },
+  cdn_name: { label: t("CDN ranking"), icon: Globe2Icon },
   service_name: { label: t("Service name ranking"), icon: ServerIcon },
+  source_kind: { label: t("Source ranking"), icon: TagIcon },
+  tag: { label: t("Tag ranking"), icon: TagIcon },
+  jarm: { label: t("JARM ranking"), icon: HashIcon, mono: true },
+  category: { label: t("Category ranking"), icon: TagIcon },
   record_type: { label: t("Record type ranking"), icon: FileTextIcon },
   method: { label: t("Method ranking"), icon: SlidersHorizontalIcon },
-  category: { label: t("Category ranking"), icon: TagIcon },
   c_segment: { label: t("C-segment ranking"), icon: GlobeIcon, mono: true },
   icp: { label: t("ICP ranking"), icon: FileTextIcon },
   app_icp: { label: t("App ICP ranking"), icon: FileTextIcon },
@@ -187,7 +187,7 @@ function FacetFavicon({ url, selected }: { url?: string; selected: boolean }) {
         loading="lazy"
         onError={() => setBroken(true)}
         className={cn(
-          "size-5 shrink-0 rounded-[4px] border bg-background object-contain",
+          "size-6 shrink-0 rounded-[5px] border bg-background object-contain",
           selected && "border-primary/40",
         )}
       />
@@ -196,7 +196,7 @@ function FacetFavicon({ url, selected }: { url?: string; selected: boolean }) {
   return (
     <span
       className={cn(
-        "flex size-5 shrink-0 items-center justify-center rounded-[4px] border bg-muted/40",
+        "flex size-6 shrink-0 items-center justify-center rounded-[5px] border bg-muted/40",
         loading && "animate-pulse",
         failed && "opacity-70",
       )}
@@ -308,21 +308,18 @@ function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollap
                   )}
                 >
                   {group.key === "favicon" ? (
-                    <FacetFavicon url={item.icon} selected={selected} />
+                    <>
+                      <FacetFavicon url={item.icon} selected={selected} />
+                      <span className="min-w-0 flex-1" />
+                    </>
                   ) : (
-                    <ChevronRightIcon
-                      className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
-                    />
+                    <>
+                      <ChevronRightIcon
+                        className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
+                      />
+                      <span className={cn("min-w-0 flex-1 truncate", meta?.mono && "font-mono")}>{label}</span>
+                    </>
                   )}
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate",
-                      meta?.mono && "font-mono",
-                      group.key === "favicon" && "text-muted-foreground text-[11px]",
-                    )}
-                  >
-                    {label}
-                  </span>
                   <span className={cn("shrink-0 tabular-nums", selected ? "text-primary/70" : "text-muted-foreground")}>
                     {item.count.toLocaleString()}
                   </span>
