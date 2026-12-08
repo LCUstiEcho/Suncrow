@@ -506,7 +506,8 @@ func (e *Engine) doDNS(id int64, host string) (string, error) {
 				return "", err
 			}
 		case "service", "endpoint":
-			if net.ParseIP(host) == nil {
+			root, _ := db.RootDomain(host)
+			if net.ParseIP(host) == nil && root != host {
 				if _, err := e.as.UpsertSubdomain(db.UpsertSubdomainReq{
 					Domain:      host,
 					RecordType:  recordType,
