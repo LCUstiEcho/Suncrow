@@ -3508,5 +3508,17 @@
   "This asset has no domain or HTTP URL.": "Este ativo não tem domínio nem URL HTTP.",
   "Enrichment finished": "Enriquecimento concluído",
   "Enrich DNS and HTTP metadata. HTTP probes need a linked task.": "Enriquece metadados DNS e HTTP. As sondagens HTTP precisam de uma tarefa vinculada.",
-  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "Vincule este ativo a uma tarefa para que o enriquecimento possa sondar HTTP no escopo de destino."
+  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "Vincule este ativo a uma tarefa para que o enriquecimento possa sondar HTTP no escopo de destino.",
+  "Auto completion": "Enriquecimento automático",
+  "Immediate enrich": "Enriquecer agora",
+  "Re-enrich": "Enriquecer novamente",
+  "No domain": "Sem domínio",
+  "No URL": "Sem URL",
+  "No linked task": "Sem tarefa vinculada",
+  "No DNS records": "Sem registros DNS",
+  "DNS resolution is disabled": "A resolução DNS está desativada",
+  "Enrichment queue is busy": "A fila de enriquecimento está ocupada",
+  "Awaiting automatic capture": "Aguardando captura automática",
+  "Waiting for the automatic pass": "Aguardando a passagem automática",
+  "Enrichment runs automatically; use this button to retry now.": "O enriquecimento é automático; este botão tenta novamente agora."
 }

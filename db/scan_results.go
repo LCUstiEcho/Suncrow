@@ -432,7 +432,7 @@ func (s *AssetStore) SetAssetDNS(assetID int64, recordType string, values []stri
 	_, err := s.execer().Exec(`
 UPDATE assets SET
     record_type = COALESCE(NULLIF($2,''), record_type),
-    record_value = (SELECT ARRAY(SELECT DISTINCT unnest(assets.record_value || $3::text[]))),
+    record_value = (SELECT ARRAY(SELECT DISTINCT unnest(COALESCE(assets.record_value,'{}') || $3::text[]))),
     ip = COALESCE(NULLIF(assets.ip,''), NULLIF($4,'')),
     c_segment = COALESCE(assets.c_segment, $5::cidr),
     updated_at = now()
@@ -444,6 +444,30 @@ WHERE id=$1`, assetID, recordType, values, ip, csegVal)
 		s.setCountryCode(assetID, ip)
 	}
 	return nil
+}
+
+// SetAssetHTTP writes probe metadata onto the asset the probe was queued for.
+// UpsertHTTPService keys by URL and would create a service row for an app or
+// endpoint, leaving the original asset's status empty.
+func (s *AssetStore) SetAssetHTTP(assetID int64, statusCode *int, contentLength *int64, title string) error {
+	if assetID <= 0 {
+		return nil
+	}
+	if err := ValidateAssetStatusCode(statusCode); err != nil {
+		return err
+	}
+	if err := ValidateAssetContentLength(contentLength); err != nil {
+		return err
+	}
+	title = SanitizeAssetText(title, 512)
+	_, err := s.execer().Exec(`
+UPDATE assets SET
+    status_code = COALESCE($2, status_code),
+    content_length = COALESCE($3, content_length),
+    page_title = COALESCE(NULLIF($4,''), page_title),
+    updated_at = now()
+WHERE id=$1`, assetID, statusCode, contentLength, title)
+	return err
 }
 
 // SetAssetIP fills an empty service/endpoint IP from an asynchronous DNS

@@ -118,6 +118,9 @@ type Server struct {
 	// scheduler tick and an HTTP settings change / task creation can't both count
 	// free slots off the same snapshot and over-promote past the limit.
 	concMu sync.Mutex
+	// completionMu keeps the startup tick, the periodic tick and the post-ingest
+	// wake-up from claiming the same batch concurrently.
+	completionMu sync.Mutex
 
 	readyPG readyCache
 
@@ -364,6 +367,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.seedPythonInterpreter()     // custom script tool: detect the python interpreter at boot and store it (only when empty)
 		go newScheduler(s).Run(s.ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
 		s.initScanPlane()
+		go s.runAssetCompletion(s.ctx)
 		go newScanScheduleScheduler(s).Run(s.ctx)
 		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
@@ -1060,6 +1064,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "PATCH /api/assets/{id}/tags", perm.Operate, s.updateAssetTags)
 	s.handle(mux, "GET /api/assets/{id}/provenance", perm.View, s.assetProvenance)
 	s.handle(mux, "GET /api/assets/{id}/scan-history", perm.View, s.assetScanHistory)
+	s.handle(mux, "GET /api/assets/{id}/completion", perm.View, s.assetCompletionStatus)
 	s.handle(mux, "POST /api/assets", perm.Operate, s.insertAssets)
 	s.handle(mux, "POST /api/assets/enrich", perm.Operate, s.enrichAssets)
 	s.handle(mux, "DELETE /api/assets", perm.Operate, s.deleteAssets)

@@ -31,6 +31,7 @@ import (
 
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
+	"github.com/projectdiscovery/retryabledns"
 )
 
 // dnsResolversEnv selects the resolvers DNS enrichment may query. DNS leaves the
@@ -60,6 +61,17 @@ type job struct {
 	id   int64           // asset id (domain for DNS, site for HTTP)
 	arg  string          // host (DNS) or url (HTTP)
 	ctx  context.Context // HTTP: carries the target scope the probe dials under
+	// force bypasses the in-memory cooldown. The durable asset_completion row
+	// already decides when an automatic retry is due; manual retries must not be
+	// swallowed by a cooldown left over from an earlier run.
+	force bool
+}
+
+// CompletionObserver receives lane state transitions. The server implements it
+// with asset_completion; tests and other callers may leave it nil.
+type CompletionObserver interface {
+	CompletionStarted(kind string, assetID int64)
+	CompletionFinished(kind string, assetID int64, outcome string, err error)
 }
 
 // Engine owns the resolver, the proxy-routed HTTP client, and the worker pool.
@@ -74,6 +86,7 @@ type Engine struct {
 
 	jobs   chan job
 	cool   sync.Map // dedup/cooldown: "kind:id" -> time.Time (last run)
+	observer CompletionObserver
 	once   sync.Once
 	closed chan struct{}
 }
@@ -309,7 +322,14 @@ func sandboxClient(policy *sandbox.EgressPolicy) *http.Client {
 // FQDN. It reports whether the job was accepted; a full queue or a job for the same
 // asset inside the cooldown window is rejected.
 func (e *Engine) ResolveDomain(id int64, host string) bool {
-	return e.enqueue(job{jobDNS, id, host, nil})
+	return e.enqueue(job{kind: jobDNS, id: id, arg: host})
+}
+
+// ResolveDomainForce is ResolveDomain without the in-memory cooldown, for the
+// automatic collector and the manual retry button. The DB completion state is
+// the dedupe source for those callers.
+func (e *Engine) ResolveDomainForce(id int64, host string) bool {
+	return e.enqueue(job{kind: jobDNS, id: id, arg: host, force: true})
 }
 
 // ProbeSite enqueues an HTTP probe for a web-asset (site). rawURL is the site URL.
@@ -317,14 +337,26 @@ func (e *Engine) ResolveDomain(id int64, host string) bool {
 // connects under that scope (see buildClient). It reports whether the job was
 // accepted; a full queue or a repeat inside the cooldown window is rejected.
 func (e *Engine) ProbeSite(ctx context.Context, id int64, rawURL string) bool {
-	return e.enqueue(job{jobHTTP, id, rawURL, ctx})
+	return e.enqueue(job{kind: jobHTTP, id: id, arg: rawURL, ctx: ctx})
+}
+
+// ProbeSiteForce is ProbeSite without the in-memory cooldown.
+func (e *Engine) ProbeSiteForce(ctx context.Context, id int64, rawURL string) bool {
+	return e.enqueue(job{kind: jobHTTP, id: id, arg: rawURL, ctx: ctx, force: true})
+}
+
+// SetObserver wires completion-state updates. Call before enqueuing jobs.
+func (e *Engine) SetObserver(o CompletionObserver) {
+	if e != nil {
+		e.observer = o
+	}
 }
 
 func (e *Engine) enqueue(j job) bool {
 	if e == nil || id0(j.id) || j.arg == "" {
 		return false
 	}
-	if e.coolingDown(j) {
+	if !j.force && e.coolingDown(j) {
 		slog.Info("[enrich] job is cooling down, dropping", "kind", j.kind, "id", j.id)
 		return false
 	}
@@ -369,17 +401,35 @@ func (e *Engine) worker() {
 		case <-e.closed:
 			return
 		case j := <-e.jobs:
-			if e.onCooldown(j) {
+			if j.force {
+				e.cool.Store(string(rune(j.kind))+":"+itoa(j.id), time.Now())
+			} else if e.onCooldown(j) {
 				continue
 			}
+			kind := jobKindName(j.kind)
+			if e.observer != nil {
+				e.observer.CompletionStarted(kind, j.id)
+			}
+			var outcome string
+			var err error
 			switch j.kind {
 			case jobDNS:
-				e.doDNS(j.id, j.arg)
+				outcome, err = e.doDNS(j.id, j.arg)
 			case jobHTTP:
-				e.doHTTP(j.ctx, j.id, j.arg)
+				outcome, err = e.doHTTP(j.ctx, j.id, j.arg)
+			}
+			if e.observer != nil {
+				e.observer.CompletionFinished(kind, j.id, outcome, err)
 			}
 		}
 	}
+}
+
+func jobKindName(k jobKind) string {
+	if k == jobDNS {
+		return db.CompletionKindDNS
+	}
+	return db.CompletionKindHTTP
 }
 
 // onCooldown returns true (skip) if this (kind,id) ran within the cooldown window.
@@ -398,48 +448,105 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 // ---- DNS ----
 
-func (e *Engine) doDNS(id int64, host string) {
+func (e *Engine) doDNS(id int64, host string) (string, error) {
 	if e.resolv == nil {
-		return
+		return "disabled", nil
 	}
 	data, err := e.resolv.QueryMultiple(host)
 	if err != nil {
 		slog.Warn("[enrich] DNS resolve failed", "host", host, "err", err)
-		return
+		return "", err
 	}
 	if data == nil {
 		slog.Info("[enrich] DNS resolve returned no records", "host", host)
-		return
+		return "empty", nil
 	}
 	ips := uniq(append(append([]string{}, data.A...), data.AAAA...))
+	recordType, recordValues := primaryDNSRecord(data)
+	if len(ips) == 0 && recordType == "" {
+		slog.Info("[enrich] DNS resolve returned no records", "host", host)
+		return "empty", nil
+	}
+
+	var sourceType string
+	var taskID int64
+	if e.as != nil {
+		assets, err := e.as.GetByIDs([]int64{id})
+		if err != nil {
+			return "", err
+		}
+		if len(assets) > 0 {
+			sourceType = assets[0].Type
+			if len(assets[0].TaskIDs) > 0 {
+				taskID = assets[0].TaskIDs[0]
+			}
+		}
+	}
+	var firstIP string
+	if len(ips) > 0 {
+		firstIP = ips[0]
+	}
+
 	// Upsert resolved IPs into the asset store.
-	for _, ip := range ips {
-		_, _ = e.as.UpsertIP(db.UpsertIPReq{
-			IP:           ip,
-			BoundDomains: []string{host},
-		})
+	if e.as != nil {
+		for _, ip := range ips {
+			if _, err := e.as.UpsertIP(db.UpsertIPReq{
+				IP:           ip,
+				BoundDomains: []string{host},
+				TaskID:       taskID,
+			}); err != nil {
+				slog.Warn("[enrich] storing resolved IP failed", "host", host, "ip", ip, "err", err)
+			}
+		}
+		switch sourceType {
+		case "root_domain":
+			// Write the records onto the root asset itself instead of creating a
+			// same-name subdomain just to hold them.
+			if err := e.as.SetAssetDNS(id, recordType, recordValues, firstIP); err != nil {
+				return "", err
+			}
+		case "service", "endpoint":
+			if net.ParseIP(host) == nil {
+				if _, err := e.as.UpsertSubdomain(db.UpsertSubdomainReq{
+					Domain:      host,
+					RecordType:  recordType,
+					RecordValue: recordValues,
+					TaskID:      taskID,
+				}); err != nil {
+					slog.Warn("[enrich] storing host records failed", "host", host, "err", err)
+				}
+			}
+			if firstIP != "" {
+				if err := e.as.SetAssetIP(id, firstIP); err != nil {
+					slog.Warn("[enrich] storing service IP failed", "asset", id, "ip", firstIP, "err", err)
+				}
+			}
+		default:
+			if _, err := e.as.UpsertSubdomain(db.UpsertSubdomainReq{
+				Domain:      host,
+				RecordType:  recordType,
+				RecordValue: recordValues,
+				TaskID:      taskID,
+			}); err != nil {
+				return "", err
+			}
+		}
 	}
-	// Record A records as subdomains if host looks like a subdomain.
-	for _, a := range data.A {
-		_, _ = e.as.UpsertSubdomain(db.UpsertSubdomainReq{
-			Domain:      host,
-			RecordType:  "A",
-			RecordValue: []string{a},
-		})
-	}
-	for _, aaaa := range data.AAAA {
-		_, _ = e.as.UpsertSubdomain(db.UpsertSubdomainReq{
-			Domain:      host,
-			RecordType:  "AAAA",
-			RecordValue: []string{aaaa},
-		})
-	}
-	for _, cname := range data.CNAME {
-		_, _ = e.as.UpsertSubdomain(db.UpsertSubdomainReq{
-			Domain:      host,
-			RecordType:  "CNAME",
-			RecordValue: []string{cname},
-		})
+	return "done", nil
+}
+
+// primaryDNSRecord picks the record type the asset row can display. A host with
+// both A and AAAA keeps A; the full address set still lands in the IP assets.
+func primaryDNSRecord(data *retryabledns.DNSData) (string, []string) {
+	switch {
+	case len(data.A) > 0:
+		return "A", data.A
+	case len(data.AAAA) > 0:
+		return "AAAA", data.AAAA
+	case len(data.CNAME) > 0:
+		return "CNAME", data.CNAME
+	default:
+		return "", nil
 	}
 }
 
@@ -447,15 +554,15 @@ func (e *Engine) doDNS(id int64, host string) {
 
 var reTitle = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
-func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
+func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) (string, error) {
 	host := hostOf(rawURL)
 	if host == "" {
-		return
+		return "", fmt.Errorf("invalid URL %q", rawURL)
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
 	if err != nil {
 		slog.Warn("[enrich] build HTTP probe request failed", "url", rawURL, "err", err)
-		return
+		return "", err
 	}
 	intercept.ApplyAssessmentUserAgent(req)
 	client := e.client
@@ -463,7 +570,7 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 		if policy := e.sandboxPolicy(ctx); policy != nil {
 			if err := policy.CheckURL(ctx, rawURL); err != nil {
 				slog.Warn("[enrich] HTTP probe blocked by sandbox egress policy", "url", rawURL, "err", err)
-				return
+				return "", err
 			}
 			client = sandboxClient(policy)
 		}
@@ -471,7 +578,7 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 	resp, err := client.Do(req)
 	if err != nil {
 		slog.Warn("[enrich] HTTP probe failed", "url", rawURL, "err", err)
-		return
+		return "", err
 	}
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // cap 1 MiB
@@ -481,14 +588,25 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 	statusCode := resp.StatusCode
 	bodyLen := int64(len(body))
 	title := extractTitle(body)
-	if _, err := e.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
-		URL:           rawURL,
-		StatusCode:    &statusCode,
-		ContentLength: &bodyLen,
-		PageTitle:     title,
-	}); err != nil {
-		slog.Warn("[enrich] storing HTTP probe result failed", "url", rawURL, "err", err)
+	if e.as != nil {
+		if id > 0 {
+			if err := e.as.SetAssetHTTP(id, &statusCode, &bodyLen, title); err != nil {
+				slog.Warn("[enrich] storing HTTP probe result failed", "asset", id, "url", rawURL, "err", err)
+				return "", err
+			}
+		} else {
+			if _, err := e.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
+				URL:           rawURL,
+				StatusCode:    &statusCode,
+				ContentLength: &bodyLen,
+				PageTitle:     title,
+			}); err != nil {
+				slog.Warn("[enrich] storing HTTP probe result failed", "url", rawURL, "err", err)
+				return "", err
+			}
+		}
 	}
+	return "done", nil
 }
 
 func extractTitle(body []byte) string {

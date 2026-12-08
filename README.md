@@ -86,7 +86,9 @@ circling one solar core.
   `ffuf`, `dalfox`, `sqlmap` and BBOT.
 - A PostgreSQL-backed asset and findings workspace exposed through a Next.js console.
 - Asset metadata enrichment: DNS records for domains and URL hosts plus HTTP status, title and
-  content length; HTTP probes run under the linked task's target scope.
+  content length; HTTP probes run under the linked task's target scope. Missing DNS/HTTP data is
+  completed automatically in the background, with per-lane status and a manual retry in the asset
+  drawer.
 - Native scan jobs, cron schedules, isolated scan-engine images and local/remote scan nodes, plus
   scan-result ingestion for external scanners.
 
@@ -351,6 +353,7 @@ All application settings use the `SUNCROW_*` namespace. The most important varia
 | `SUNCROW_SECRET_KEY` | Optional key for encrypted secrets; generated under `keys/` when empty |
 | `SUNCROW_SANDBOX` | `required` by default; `off` is an explicit degraded mode |
 | `SUNCROW_GEOIP_DB` | Optional MaxMind-compatible MMDB; otherwise `<data>/geoip` is auto-detected and DB-IP Lite is downloaded/updated weekly |
+| `SUNCROW_ASSET_AUTO_ENRICH` | Background DNS/HTTP completion for assets; on by default, `0` disables it (manual Enrich still works) |
 | `SUNCROW_NOISE_PROFILE` | Target-request pacing: `off`, `quiet`, `balanced` or `aggressive`; Compose defaults to `balanced` |
 | `SUNCROW_TARGET_USER_AGENT` | Contact User-Agent used by non-`off` profiles; defaults to the Suncrow assessment label |
 | `SUNCROW_LLM_PROVIDER` | Optional default model provider |

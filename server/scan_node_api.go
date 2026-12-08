@@ -182,6 +182,9 @@ func (s *Server) scanNodeWorkResult(w http.ResponseWriter, r *http.Request) {
 		writeScanNodeErr(w, err)
 		return
 	}
+	if len(result.AssetIDs) > 0 {
+		s.notifyAssetCompletion()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": result})
 }
 

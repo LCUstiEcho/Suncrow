@@ -72,6 +72,9 @@ Suncrow 是一个面向授权安全测试的独立开源平台。它把 AI 规�
 - 内置常见侦察与测试工具，包括 ProjectDiscovery 常用工具、`ffuf`、`dalfox`、`sqlmap`
   和 BBOT。
 - 通过 Next.js 控制台访问 PostgreSQL 中的资产与漏洞工作区。
+- 资产元数据补全：域名的 DNS 记录与 URL 主机的 HTTP 状态、标题和内容长度；HTTP 探测在关联
+  任务的目标范围内执行。缺失的 DNS/HTTP 数据由后台自动补全，资产抽屉显示各通道状态并支持
+  手动重试。
 - 原生扫描作业、cron 计划、隔离的扫描引擎镜像和本机/远程扫描节点，以及面向外部扫描器的
   结果导入。
 
@@ -326,6 +329,7 @@ GHCR 镜像尚未发布。在首个发布工作流运行前，`docker-compose.gh
 | `SUNCROW_SECRET_KEY` | 可选的加密密钥；为空时在 `keys/` 下自动生成 |
 | `SUNCROW_SANDBOX` | 默认 `required`；`off` 是显式降级模式 |
 | `SUNCROW_GEOIP_DB` | 可选 MaxMind 兼容 MMDB；未设置时自动检测 `<data>/geoip`，默认下载并每周更新 DB-IP Lite |
+| `SUNCROW_ASSET_AUTO_ENRICH` | 资产的 DNS/HTTP 自动补全；默认开启，设为 `0` 只关闭后台采集（手动“补全”按钮仍可用） |
 | `SUNCROW_NOISE_PROFILE` | 目标请求节流档位：`off`、`quiet`、`balanced`、`aggressive`；Compose 默认 `balanced` |
 | `SUNCROW_TARGET_USER_AGENT` | 非 `off` 档位使用的联系型 User-Agent，默认使用 Suncrow 评估标识 |
 | `SUNCROW_LLM_PROVIDER` | 可选的默认模型提供商 |

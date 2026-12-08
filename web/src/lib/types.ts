@@ -287,6 +287,21 @@ export interface Asset {
   quality_reason?: string;
 }
 
+export type AssetCompletionState = "pending" | "queued" | "running" | "done" | "skipped" | "failed";
+
+export interface AssetCompletionLane {
+  state: AssetCompletionState;
+  reason?: string;
+  attempts: number;
+  last_attempt_at?: string | null;
+}
+
+export interface AssetCompletion {
+  dns: AssetCompletionLane;
+  http: AssetCompletionLane;
+  screenshot: AssetCompletionLane;
+}
+
 export interface AssetProvenance {
   id: number;
   asset_id: number;

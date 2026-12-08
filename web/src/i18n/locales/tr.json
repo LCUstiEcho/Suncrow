@@ -3508,5 +3508,17 @@
   "This asset has no domain or HTTP URL.": "Bu varlığın alan adı veya HTTP URL'si yok.",
   "Enrichment finished": "Zenginleştirme tamamlandı",
   "Enrich DNS and HTTP metadata. HTTP probes need a linked task.": "DNS ve HTTP meta verilerini zenginleştirir. HTTP sondaları bağlı bir görev gerektirir.",
-  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "Zenginleştirmenin hedef kapsamında HTTP sondası yapabilmesi için bu varlığı bir göreve bağlayın."
+  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "Zenginleştirmenin hedef kapsamında HTTP sondası yapabilmesi için bu varlığı bir göreve bağlayın.",
+  "Auto completion": "Otomatik tamamlama",
+  "Immediate enrich": "Hemen zenginleştir",
+  "Re-enrich": "Yeniden zenginleştir",
+  "No domain": "Alan adı yok",
+  "No URL": "URL yok",
+  "No linked task": "Bağlı görev yok",
+  "No DNS records": "DNS kaydı yok",
+  "DNS resolution is disabled": "DNS çözümleme devre dışı",
+  "Enrichment queue is busy": "Zenginleştirme kuyruğu meşgul",
+  "Awaiting automatic capture": "Otomatik yakalamayı bekliyor",
+  "Waiting for the automatic pass": "Otomatik geçişi bekliyor",
+  "Enrichment runs automatically; use this button to retry now.": "Zenginleştirme otomatik çalışır; bu düğme hemen yeniden dener."
 }

@@ -6,7 +6,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/intercept"
 )
 
@@ -26,7 +28,18 @@ func (s *Server) enrichAssets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "ids must contain 1..200 asset ids")
 		return
 	}
+	if s.m == nil || s.m.PG() == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
 	assets, err := s.m.Assets().GetByIDs(req.IDs)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	completion := s.m.PG().Completion()
+	states := map[int64]map[string]db.CompletionRow{}
+	states, err = completion.States(req.IDs)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -35,6 +48,7 @@ func (s *Server) enrichAssets(w http.ResponseWriter, r *http.Request) {
 	skipped := make([]string, 0)
 	dropped := make([]string, 0)
 	for _, asset := range assets {
+		assetStates := states[asset.ID]
 		domain := strings.TrimSpace(asset.Domain)
 		if domain == "" {
 			domain = strings.TrimSpace(asset.RootDomain)
@@ -45,10 +59,15 @@ func (s *Server) enrichAssets(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if domain != "" {
-			if s.m.Enrich().ResolveDomain(asset.ID, domain) {
+			if completionActive(assetStates[db.CompletionKindDNS]) {
+				skipped = append(skipped, "dns:"+strconv.FormatInt(asset.ID, 10))
+			} else if err := completion.Reset(db.CompletionKindDNS, asset.ID); err != nil {
+				dropped = append(dropped, "dns:"+strconv.FormatInt(asset.ID, 10))
+			} else if s.m.Enrich().ResolveDomainForce(asset.ID, domain) {
 				queued = append(queued, "dns:"+strconv.FormatInt(asset.ID, 10))
 			} else {
 				dropped = append(dropped, "dns:"+strconv.FormatInt(asset.ID, 10))
+				_ = completion.MarkFailed(db.CompletionKindDNS, asset.ID, "queue_full")
 			}
 		}
 		if strings.TrimSpace(asset.URL) == "" {
@@ -65,15 +84,31 @@ func (s *Server) enrichAssets(w http.ResponseWriter, r *http.Request) {
 			skipped = append(skipped, "http:"+strconv.FormatInt(asset.ID, 10))
 			continue
 		}
+		if completionActive(assetStates[db.CompletionKindHTTP]) {
+			skipped = append(skipped, "http:"+strconv.FormatInt(asset.ID, 10))
+			continue
+		}
+		if err := completion.Reset(db.CompletionKindHTTP, asset.ID); err != nil {
+			dropped = append(dropped, "http:"+strconv.FormatInt(asset.ID, 10))
+			continue
+		}
 		// The probe runs on the enrichment worker after this response returns,
 		// so it must not inherit the request context. The client's own timeout
 		// bounds the detached probe.
 		ctx := intercept.WithTargetScope(context.Background(), task.targetScope(intercept.DefaultTargetWaitBound))
-		if s.m.Enrich().ProbeSite(ctx, asset.ID, asset.URL) {
+		if s.m.Enrich().ProbeSiteForce(ctx, asset.ID, asset.URL) {
 			queued = append(queued, "http:"+strconv.FormatInt(asset.ID, 10))
 		} else {
 			dropped = append(dropped, "http:"+strconv.FormatInt(asset.ID, 10))
+			_ = completion.MarkFailed(db.CompletionKindHTTP, asset.ID, "queue_full")
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"queued": queued, "skipped": skipped, "dropped": dropped})
+}
+
+func completionActive(row db.CompletionRow) bool {
+	if row.State != db.CompletionQueued && row.State != db.CompletionRunning {
+		return false
+	}
+	return row.LastAttemptAt != nil && time.Since(*row.LastAttemptAt) <= assetCompletionStaleAfter
 }

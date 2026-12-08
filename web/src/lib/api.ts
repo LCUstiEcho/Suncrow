@@ -19,6 +19,7 @@ import type {
   AgentTrigger,
   ArchiveBatchItem,
   Asset,
+  AssetCompletion,
   AssetFacets,
   AssetInterceptRule,
   AssetInterceptRuleInput,
@@ -702,6 +703,8 @@ export const api = {
       `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   asset: (id: number) => get<{ asset: Asset }>(`/assets/${id}`).then((r) => r.asset),
+  assetCompletion: (id: number) =>
+    get<{ completion: AssetCompletion }>(`/assets/${id}/completion`).then((r) => r.completion),
   updateAssetTags: (id: number, tags: string[]) =>
     patch<{ asset: Asset }>(`/assets/${id}/tags`, { tags }).then((r) => r.asset),
   searchAssets: (dsl: string, type = "", limit = 50, offset = 0, companyId: number | null = null, unassigned = false) =>

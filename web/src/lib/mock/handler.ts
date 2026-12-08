@@ -13,6 +13,7 @@ import type {
   Activity,
   ArchiveBatchItem,
   Asset,
+  AssetCompletion,
   AssetFacetGroup,
   AssetFacets,
   AssetProvenance,
@@ -695,6 +696,34 @@ function mockAssetFacets(type: string, companyID: number, limit: number): AssetF
     });
   }
   return { groups: out };
+}
+
+function mockAssetCompletion(asset: Asset): AssetCompletion {
+  const hasURL = /^https?:\/\//i.test(asset.url ?? "");
+  const dnsEligible = ["root_domain", "subdomain", "service", "endpoint"].includes(asset.type);
+  const dnsDone =
+    asset.type === "root_domain" || asset.type === "subdomain"
+      ? (asset.record_value?.length ?? 0) > 0
+      : Boolean(asset.ip);
+  const dns: AssetCompletion["dns"] = !dnsEligible
+    ? { state: "skipped", reason: "no_domain", attempts: 0 }
+    : dnsDone
+      ? { state: "done", attempts: 1 }
+      : { state: "pending", attempts: 0 };
+  const http: AssetCompletion["http"] = !hasURL
+    ? { state: "skipped", reason: "no_url", attempts: 0 }
+    : asset.status_code != null
+      ? { state: "done", attempts: 1 }
+      : (asset.task_ids?.length ?? 0) === 0
+        ? { state: "skipped", reason: "no_task", attempts: 0 }
+        : { state: "pending", attempts: 0 };
+  const screenshot: AssetCompletion["screenshot"] =
+    asset.type !== "service" || !hasURL
+      ? { state: "skipped", reason: "no_url", attempts: 0 }
+      : asset.screenshot_artifact_id
+        ? { state: "done", attempts: 1 }
+        : { state: "pending", reason: "awaiting_capture", attempts: 0 };
+  return { dns, http, screenshot };
 }
 
 function mockAssetProvenance(asset: Asset): AssetProvenance[] {
@@ -2231,6 +2260,15 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (seg[0] === "assets" && seg.length === 3 && seg[2] === "provenance" && m === "GET") {
     const asset = mockAssets.find((item) => item.id === Number(seg[1]));
     return { asset_id: Number(seg[1]), provenance: asset ? mockAssetProvenance(asset) : [] };
+  }
+  if (seg[0] === "assets" && seg.length === 3 && seg[2] === "completion" && m === "GET") {
+    const asset = mockAssets.find((item) => item.id === Number(seg[1]));
+    if (!asset) throw new Error("asset not found");
+    return { completion: mockAssetCompletion(asset) };
+  }
+  if (path === "/assets/enrich" && m === "POST") {
+    const ids = Array.isArray(b.ids) ? b.ids.map(Number) : [];
+    return { queued: ids.flatMap((id) => [`dns:${id}`, `http:${id}`]), skipped: [], dropped: [] };
   }
   if (path === "/assets" && m === "GET") {
     const type = q.get("type") ?? "";

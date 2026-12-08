@@ -72,6 +72,8 @@ import { countryLabel } from "@/lib/region";
 import { httpStatusTone } from "@/lib/status";
 import type {
   Asset,
+  AssetCompletion,
+  AssetCompletionLane,
   AssetOverview,
   AssetProvenance,
   AssetQualityReport,
@@ -1453,6 +1455,82 @@ function SourceBadge({ kind, count }: { kind: AssetSourceKind; count?: number })
   );
 }
 
+function completionIsActive(completion: AssetCompletion | null): boolean {
+  if (!completion) return false;
+  return [completion.dns, completion.http].some(
+    (lane) => lane.state === "queued" || lane.state === "running",
+  );
+}
+
+function completionStateLabel(state: AssetCompletionLane["state"]): string {
+  switch (state) {
+    case "queued":
+      return t("Queued");
+    case "running":
+      return t("Running");
+    case "done":
+      return t("Done");
+    case "skipped":
+      return t("Skipped");
+    case "failed":
+      return t("Failed");
+    default:
+      return t("Pending");
+  }
+}
+
+function completionReasonLabel(reason?: string): string {
+  switch (reason) {
+    case "no_domain":
+      return t("No domain");
+    case "no_url":
+      return t("No URL");
+    case "no_task":
+      return t("No linked task");
+    case "no_records":
+      return t("No DNS records");
+    case "queue_full":
+      return t("Enrichment queue is busy");
+    case "disabled":
+      return t("DNS resolution is disabled");
+    case "awaiting_capture":
+      return t("Awaiting automatic capture");
+    default:
+      return reason ?? "";
+  }
+}
+
+function completionTone(state: AssetCompletionLane["state"]): string {
+  if (state === "done") return "border-emerald-500/30 text-emerald-700 dark:text-emerald-400";
+  if (state === "failed") return "border-destructive/30 text-destructive";
+  if (state === "queued" || state === "running") return "border-sky-500/30 text-sky-700 dark:text-sky-400";
+  return "text-muted-foreground";
+}
+
+function completionDot(state: AssetCompletionLane["state"]): string {
+  if (state === "done") return "bg-emerald-500";
+  if (state === "failed") return "bg-destructive";
+  if (state === "queued" || state === "running") return "animate-pulse bg-sky-500";
+  return "bg-muted-foreground/40";
+}
+
+function CompletionLaneBadge({ label, lane }: { label: string; lane: AssetCompletionLane }) {
+  const detail = completionReasonLabel(lane.reason);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge variant="outline" className={cn("gap-1 text-[10px] font-normal", completionTone(lane.state))}>
+          <span className={cn("size-1.5 rounded-full", completionDot(lane.state))} />
+          {label} · {completionStateLabel(lane.state)}
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent>
+        {detail || (lane.state === "pending" ? t("Waiting for the automatic pass") : completionStateLabel(lane.state))}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function AssetDetailSheet({
   asset,
   companyName,
@@ -1478,7 +1556,29 @@ function AssetDetailSheet({
   const [detailTab, setDetailTab] = React.useState<"overview" | "details" | "history">("overview");
   const [screenshotBusy, setScreenshotBusy] = React.useState(false);
   const [enrichBusy, setEnrichBusy] = React.useState(false);
+  const [completion, setCompletion] = React.useState<AssetCompletion | null>(null);
   const iconURL = asset ? assetIconURL(asset) : undefined;
+  const refreshCompletion = React.useCallback(async () => {
+    if (!assetID) {
+      setCompletion(null);
+      return null;
+    }
+    try {
+      const next = await api.assetCompletion(assetID);
+      setCompletion(next);
+      return next;
+    } catch {
+      return null;
+    }
+  }, [assetID]);
+  React.useEffect(() => {
+    void refreshCompletion();
+  }, [refreshCompletion]);
+  React.useEffect(() => {
+    if (!completionIsActive(completion)) return;
+    const timer = window.setInterval(() => void refreshCompletion(), 3000);
+    return () => window.clearInterval(timer);
+  }, [completion, refreshCompletion]);
   React.useEffect(() => {
     if (!assetID) {
       setProvenance([]);
@@ -1574,7 +1674,6 @@ function AssetDetailSheet({
       const queued = result.queued ?? [];
       const skipped = result.skipped ?? [];
       const dropped = result.dropped ?? [];
-      const queuedHTTP = queued.some((item) => item.startsWith("http:"));
       const skippedHTTP = skipped.some((item) => item.startsWith("http:"));
       if (queued.length === 0) {
         if (dropped.length > 0) {
@@ -1592,6 +1691,7 @@ function AssetDetailSheet({
             description: t("This asset has no domain or HTTP URL."),
           });
         }
+        await refreshCompletion();
         return;
       }
       toast.success(
@@ -1609,28 +1709,15 @@ function AssetDetailSheet({
           description: t("The enrichment queue is busy or this asset was enriched recently. Try again shortly."),
         });
       }
-      if (queuedHTTP) {
-        let updated = false;
-        for (let attempt = 0; attempt < 8; attempt++) {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
-          try {
-            const next = await api.asset(asset.id);
-            if (
-              next.status_code !== asset.status_code ||
-              next.page_title !== asset.page_title ||
-              next.content_length !== asset.content_length
-            ) {
-              onAssetUpdated(next);
-              updated = true;
-              break;
-            }
-          } catch {
-            // Keep polling: the probe is detached and may still be running.
-          }
-        }
-        if (updated) toast.success(t("Enrichment finished"));
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, 800));
+      let latest = await refreshCompletion();
+      for (let attempt = 0; attempt < 10 && completionIsActive(latest); attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        latest = await refreshCompletion();
+      }
+      const nextAsset = await api.asset(asset.id).catch(() => null);
+      if (nextAsset) onAssetUpdated(nextAsset);
+      if (latest && (latest.dns.state === "done" || latest.http.state === "done")) {
+        toast.success(t("Enrichment finished"));
       }
       onRefresh();
     } catch (err) {
@@ -1645,8 +1732,12 @@ function AssetDetailSheet({
   const href = httpHref(asset.url);
   const hasDomainOrURL = Boolean(asset.domain || asset.root_domain || asset.url);
   const missingTaskForURL = Boolean(asset.url) && (asset.task_ids?.length ?? 0) === 0;
-  const enrichDisabled = enrichBusy || !hasDomainOrURL || missingTaskForURL;
-  let enrichHint = t("Enrich DNS and HTTP metadata. HTTP probes need a linked task.");
+  const autoRunning = completionIsActive(completion);
+  const enrichDisabled = enrichBusy || autoRunning || !hasDomainOrURL;
+  const enrichAttempted = Boolean(completion && (completion.dns.attempts > 0 || completion.http.attempts > 0));
+  const enrichLabel =
+    enrichBusy || autoRunning ? t("Enriching…") : enrichAttempted ? t("Re-enrich") : t("Immediate enrich");
+  let enrichHint = t("Enrichment runs automatically; use this button to retry now.");
   if (!hasDomainOrURL) enrichHint = t("This asset has no domain or HTTP URL.");
   else if (missingTaskForURL) {
     enrichHint = t("Link this asset to a task so Enrich can probe HTTP under its target scope.");
@@ -1672,6 +1763,14 @@ function AssetDetailSheet({
                 <span>{firstNonEmpty(companyName(asset.company_id)) ?? t("Unassigned")}</span>
                 <span>#{asset.id}</span>
               </SheetDescription>
+              {completion && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] text-muted-foreground">{t("Auto completion")}</span>
+                  <CompletionLaneBadge label="DNS" lane={completion.dns} />
+                  <CompletionLaneBadge label="HTTP" lane={completion.http} />
+                  <CompletionLaneBadge label={t("Screenshot")} lane={completion.screenshot} />
+                </div>
+              )}
             </div>
           </div>
           {(href || asset.url || asset.domain) && (
@@ -1712,7 +1811,7 @@ function AssetDetailSheet({
                   <span className="inline-flex">
                     <Button variant="outline" size="sm" disabled={enrichDisabled} onClick={() => void enrichAsset()}>
                       <SparklesIcon className={cn("size-3.5", enrichBusy && "animate-pulse")} />
-                      {enrichBusy ? t("Enriching…") : t("Enrich")}
+                      {enrichLabel}
                     </Button>
                   </span>
                 </TooltipTrigger>

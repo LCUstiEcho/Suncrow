@@ -4024,5 +4024,17 @@
   "This asset has no domain or HTTP URL.": "该资产没有域名或 HTTP URL。",
   "Enrichment finished": "补全完成",
   "Enrich DNS and HTTP metadata. HTTP probes need a linked task.": "补全 DNS 与 HTTP 元数据；HTTP 探测需要资产已关联任务。",
-  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "请先将该资产关联到任务，补全功能才能在该任务的目标范围内执行 HTTP 探测。"
+  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "请先将该资产关联到任务，补全功能才能在该任务的目标范围内执行 HTTP 探测。",
+  "Auto completion": "自动补全",
+  "Immediate enrich": "立即补全",
+  "Re-enrich": "重新补全",
+  "No domain": "无域名",
+  "No URL": "无 URL",
+  "No linked task": "未关联任务",
+  "No DNS records": "无 DNS 记录",
+  "DNS resolution is disabled": "DNS 解析已关闭",
+  "Enrichment queue is busy": "补全队列繁忙",
+  "Awaiting automatic capture": "等待自动截图",
+  "Waiting for the automatic pass": "等待自动补全",
+  "Enrichment runs automatically; use this button to retry now.": "自动补全会持续运行；此按钮用于立即重试。"
 }

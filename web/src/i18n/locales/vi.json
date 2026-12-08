@@ -3508,5 +3508,17 @@
   "This asset has no domain or HTTP URL.": "Tài sản này không có tên miền hoặc URL HTTP.",
   "Enrichment finished": "Làm giàu hoàn tất",
   "Enrich DNS and HTTP metadata. HTTP probes need a linked task.": "Làm giàu siêu dữ liệu DNS và HTTP. Thăm dò HTTP cần một nhiệm vụ được liên kết.",
-  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "Liên kết tài sản này với một nhiệm vụ để tính năng làm giàu có thể thăm dò HTTP trong phạm vi mục tiêu."
+  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "Liên kết tài sản này với một nhiệm vụ để tính năng làm giàu có thể thăm dò HTTP trong phạm vi mục tiêu.",
+  "Auto completion": "Tự động hoàn tất",
+  "Immediate enrich": "Làm giàu ngay",
+  "Re-enrich": "Làm giàu lại",
+  "No domain": "Không có tên miền",
+  "No URL": "Không có URL",
+  "No linked task": "Không có nhiệm vụ liên kết",
+  "No DNS records": "Không có bản ghi DNS",
+  "DNS resolution is disabled": "Phân giải DNS đang bị tắt",
+  "Enrichment queue is busy": "Hàng đợi làm giàu đang bận",
+  "Awaiting automatic capture": "Đang chờ chụp tự động",
+  "Waiting for the automatic pass": "Đang chờ lượt tự động",
+  "Enrichment runs automatically; use this button to retry now.": "Tính năng làm giàu chạy tự động; nút này để thử lại ngay."
 }
