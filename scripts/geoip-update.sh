@@ -107,23 +107,28 @@ fi
 SUM="$(sha256sum "$SRC" | awk '{print $1}')"
 OLD_SUM=""
 [[ -f "$DEST" ]] && OLD_SUM="$(sha256sum "$DEST" | awk '{print $1}')"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+FETCHED_AT="$NOW"
 
 if [[ "$SUM" == "$OLD_SUM" && "$FORCE" -ne 1 ]]; then
   echo "GeoIP database is already current ($SUM)"
+  if [[ -f "$GEO_DIR/geoip.json" ]]; then
+    OLD_FETCHED="$(sed -n 's/.*"fetched_at"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$GEO_DIR/geoip.json" | head -n1)"
+    [[ -n "$OLD_FETCHED" ]] && FETCHED_AT="$OLD_FETCHED"
+  fi
 else
   chmod 644 "$SRC"
   mv -f "$SRC" "$DEST"
   echo "installed $DEST ($SIZE bytes, sha256 $SUM)"
 fi
 
-NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 cat > "$WORK/geoip.json" <<JSON
 {
   "source": "$SOURCE",
   "edition": "$EDITION",
   "url": "${URL:-manual}",
   "sha256": "$SUM",
-  "fetched_at": "$NOW",
+  "fetched_at": "$FETCHED_AT",
   "checked_at": "$NOW",
   "license": "$LICENSE"
 }
