@@ -56,6 +56,37 @@ SELECT EXISTS(
 	return active, err
 }
 
+// StaleScreenshotJobs lists automatic screenshot jobs that have been queued or
+// running for too long. A node restart can leave the job's work items without a
+// live lease; without this guard HasActiveScreenshotJob would block every later
+// batch forever.
+func (s *ScanStore) StaleScreenshotJobs(olderThan time.Duration) ([]int64, error) {
+	if olderThan <= 0 {
+		olderThan = time.Hour
+	}
+	rows, err := s.db.Query(`
+SELECT j.id
+FROM scan_jobs j
+JOIN scan_profiles p ON p.id=j.profile_id
+WHERE p.name='http-screenshot'
+  AND j.status IN ('queued','running')
+  AND COALESCE(j.started_at, j.created_at) < now() - ($1::int * interval '1 second')
+ORDER BY j.id`, int(olderThan/time.Second))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // LinkHTTPScreenshotSiblings reuses the captured HTTPS screenshot for the
 // equivalent HTTP asset on the same host. httpx follows the redirect and keys
 // the screenshot by the final URL, which would otherwise leave the 80/443
@@ -78,6 +109,40 @@ WHERE a.type='service'
   AND EXISTS (SELECT 1 FROM scan_artifacts sa WHERE sa.id=s.screenshot_artifact_id AND sa.size_bytes > 0)
   AND a.company_id IS NOT DISTINCT FROM s.company_id
   AND a.domain = s.domain`)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// LinkRedirectScreenshotSiblings reuses a www page screenshot for its apex
+// redirect asset. Jobs such as avepoint.com -> www.avepoint.com render only the
+// destination; without this the 3xx row stays in the missing queue even though
+// the operator sees the page in the sibling row.
+func (s *ScanStore) LinkRedirectScreenshotSiblings() (int64, error) {
+	res, err := s.db.Exec(`
+UPDATE assets a
+SET screenshot_artifact_id=s.screenshot_artifact_id
+FROM assets s
+WHERE a.type='service'
+  AND a.service_type='http'
+  AND a.screenshot_artifact_id IS NULL
+  AND COALESCE(a.status_code,0) BETWEEN 300 AND 399
+  AND COALESCE(a.root_domain,'') <> ''
+  AND a.root_domain = s.root_domain
+  AND a.company_id IS NOT DISTINCT FROM s.company_id
+  AND s.type='service'
+  AND s.service_type='http'
+  AND s.screenshot_artifact_id IS NOT NULL
+  AND EXISTS (SELECT 1 FROM scan_artifacts sa WHERE sa.id=s.screenshot_artifact_id AND sa.size_bytes > 0)
+  AND (
+      (a.domain = a.root_domain AND s.domain = 'www.' || a.root_domain)
+      OR (s.domain = s.root_domain AND a.domain = 'www.' || s.root_domain)
+  )`)
 	if err != nil {
 		return 0, err
 	}
@@ -172,7 +237,10 @@ WITH candidates AS (
       )
       AND (
           a.screenshot_attempted_at IS NULL
-          OR a.screenshot_attempted_at < now() - ($2::int * interval '1 second')
+          OR a.screenshot_attempted_at < now() - (
+              CASE WHEN COALESCE(a.status_code,0) BETWEEN 200 AND 399
+                   THEN LEAST($2::int, 7200)
+                   ELSE $2::int END * interval '1 second')
       )
       AND NOT EXISTS (
           SELECT 1
