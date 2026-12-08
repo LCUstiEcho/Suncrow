@@ -336,6 +336,36 @@ func TestMigrationsFailClosed(t *testing.T) {
 	}
 }
 
+// Renaming a migration file after it shipped can leave the old version row in
+// the database. If its checksum is identical to a shipped, applied migration,
+// Open must treat it as the same SQL instead of refusing to start forever.
+func TestMigrationsAllowAppliedChecksumAlias(t *testing.T) {
+	dsn := scratchDSN(t, "alias")
+	fsys := withEmbedded(t, fstest.MapFS{"0003_probe.sql": probeMigration})
+	d, err := openWithMigrations(dsn, fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`
+INSERT INTO schema_migrations(version, name, checksum)
+SELECT 4, '0004_renamed.sql', checksum FROM schema_migrations WHERE version = 3
+`); err != nil {
+		d.Close()
+		t.Fatal(err)
+	}
+	d.Close()
+
+	d, err = openWithMigrations(dsn, fsys)
+	if err != nil {
+		t.Fatalf("Open with an identical-checksum alias: %v", err)
+	}
+	defer d.Close()
+	applied := readApplied(t, d)
+	if len(applied) != 4 || applied[3].version != 4 {
+		t.Fatalf("schema_migrations = %+v, want the alias row preserved", applied)
+	}
+}
+
 func TestFailingMigrationRollsBackAndBlocksOpen(t *testing.T) {
 	dsn := scratchDSN(t, "fail")
 	fsys := withEmbedded(t, fstest.MapFS{

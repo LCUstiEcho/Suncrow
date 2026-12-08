@@ -55,6 +55,8 @@ type migration struct {
 	checksum string // hex SHA-256 of the file content
 }
 
+type appliedRow struct{ name, checksum string }
+
 // loadMigrations reads every *.sql file at the root of fsys, sorted by version.
 // A .sql file that does not follow NNNN_slug.sql, or a duplicated version, is
 // an error so a typo cannot silently skip a migration.
@@ -111,7 +113,6 @@ func applyMigrations(ctx context.Context, conn *sql.Conn, fsys fs.FS) error {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
-	type appliedRow struct{ name, checksum string }
 	applied := map[int]appliedRow{}
 	rows, err := conn.QueryContext(ctx, `SELECT version, COALESCE(name,''), COALESCE(checksum,'') FROM schema_migrations ORDER BY version`)
 	if err != nil {
@@ -143,6 +144,14 @@ func applyMigrations(ctx context.Context, conn *sql.Conn, fsys fs.FS) error {
 		r := applied[v]
 		m, ok := byVersion[v]
 		if !ok {
+			// A migration file that was renamed after it shipped can leave the
+			// database holding both the old and new version rows. When the old
+			// row's checksum is byte-identical to a shipped, applied migration,
+			// the SQL has already run under the new name: ignore the alias
+			// instead of refusing to start on an otherwise healthy database.
+			if appliedDuplicate(byVersion, applied, r.checksum) {
+				continue
+			}
 			return fmt.Errorf("migration %04d (%s) is applied in the database but missing from this binary", v, r.name)
 		}
 		if r.name != m.name {
@@ -174,6 +183,24 @@ func applyMigrations(ctx context.Context, conn *sql.Conn, fsys fs.FS) error {
 		}
 	}
 	return nil
+}
+
+// appliedDuplicate reports whether checksum belongs to a migration this binary
+// ships and that the database already records as applied. An empty checksum
+// never matches.
+func appliedDuplicate(byVersion map[int]migration, applied map[int]appliedRow, checksum string) bool {
+	if checksum == "" {
+		return false
+	}
+	for version, m := range byVersion {
+		if m.checksum != checksum {
+			continue
+		}
+		if row, ok := applied[version]; ok && row.checksum == checksum {
+			return true
+		}
+	}
+	return false
 }
 
 func applyMigration(ctx context.Context, conn *sql.Conn, m migration) error {
