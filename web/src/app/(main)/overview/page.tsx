@@ -143,11 +143,11 @@ function SectionTitle({
 }) {
   return (
     <div className="mb-3 flex items-center justify-between">
-      <div className="flex items-center gap-1.5 text-xs font-semibold">
+      <div className="flex items-center gap-1.5 text-[13px] font-semibold">
         <Icon className="size-3.5 text-muted-foreground" />
         {children}
       </div>
-      {sub && <span className="text-[10px] text-muted-foreground">{sub}</span>}
+      {sub && <span className="text-[11px] text-muted-foreground">{sub}</span>}
     </div>
   );
 }
@@ -165,9 +165,9 @@ function MetricTile({
 }) {
   return (
     <div className="rounded-md border bg-muted/20 px-2.5 py-2">
-      <div className={cn("text-lg font-semibold leading-6 tabular-nums", tone)}>{value}</div>
-      <div className="text-[9px] font-medium text-muted-foreground">{label}</div>
-      {sub && <div className="mt-0.5 truncate text-[9px] text-muted-foreground/80">{sub}</div>}
+      <div className={cn("text-xl font-semibold leading-7 tabular-nums", tone)}>{value}</div>
+      <div className="text-[10px] font-medium text-muted-foreground">{label}</div>
+      {sub && <div className="mt-0.5 truncate text-[10px] text-muted-foreground/80">{sub}</div>}
     </div>
   );
 }
@@ -175,7 +175,7 @@ function MetricTile({
 function ResourceBar({ label, value, detail }: { label: string; value: number | null; detail: string }) {
   return (
     <div>
-      <div className="flex items-center justify-between text-[10px]">
+      <div className="flex items-center justify-between text-[11px]">
         <span className="text-muted-foreground">{label}</span>
         <span className="font-mono tabular-nums">{value == null ? "—" : `${value}%`}</span>
       </div>
@@ -194,7 +194,7 @@ function ResourceBar({ label, value, detail }: { label: string; value: number | 
           style={{ width: `${value ?? 0}%` }}
         />
       </div>
-      <div className="mt-0.5 truncate text-[9px] text-muted-foreground">{detail}</div>
+      <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{detail}</div>
     </div>
   );
 }
@@ -208,7 +208,7 @@ export default function DashboardPage() {
   const companyId = useActiveCompanyID();
   const [state, dispatch] = React.useReducer(dashboardPageReducer, initialDashboardPageState);
   const { tasks, live, system, ops, tokenView } = state;
-  const { findings, stats, settings, pending, activity } = live;
+  const { findings, findingStats, stats, settings, pending, activity } = live;
   const { traffic, assetCounts, tools, llmProfiles, usageStats } = system;
   const { tab: tokenTab, days: tokenDays } = tokenView;
 
@@ -251,8 +251,9 @@ export default function DashboardPage() {
       if (loading) return;
       loading = true;
       try {
-        const [findings, stats, settings, pending, activity, tokens] = await Promise.all([
+        const [findings, findingStats, stats, settings, pending, activity, tokens] = await Promise.all([
           api.findings(undefined, company),
+          api.findingStats(company),
           api.stats(),
           api.settings(),
           api.interceptPending(),
@@ -264,6 +265,7 @@ export default function DashboardPage() {
           type: "liveLoaded",
           live: {
             findings,
+            findingStats,
             stats,
             settings,
             pending,
@@ -427,27 +429,70 @@ export default function DashboardPage() {
   );
 
   const risk = React.useMemo(() => {
+    const severity = {
+      critical: findingStats?.critical ?? findingsBySev.critical,
+      high: findingStats?.high ?? findingsBySev.high,
+      medium: findingStats?.medium ?? findingsBySev.medium,
+      low: findingStats?.low ?? findingsBySev.low,
+    };
     const segments = [
-      { key: "critical", label: t("Critical"), count: findingsBySev.critical, color: "#e11d48", dot: "bg-rose-600" },
-      { key: "high", label: t("High"), count: findingsBySev.high, color: "#ef4444", dot: "bg-red-500" },
-      { key: "medium", label: t("Medium"), count: findingsBySev.medium, color: "#f59e0b", dot: "bg-amber-500" },
-      { key: "low", label: t("Low"), count: findingsBySev.low, color: "#64748b", dot: "bg-slate-500" },
+      { key: "critical", label: t("Critical"), count: severity.critical, color: "#e11d48", dot: "bg-rose-600" },
+      { key: "high", label: t("High"), count: severity.high, color: "#ef4444", dot: "bg-red-500" },
+      { key: "medium", label: t("Medium"), count: severity.medium, color: "#f59e0b", dot: "bg-amber-500" },
+      { key: "low", label: t("Low"), count: severity.low, color: "#64748b", dot: "bg-slate-500" },
     ];
-    const total = segments.reduce((sum, segment) => sum + segment.count, 0);
-    if (total === 0) {
-      return { segments, total, background: "conic-gradient(var(--muted) 0deg 360deg)" };
+    const severityTotal = segments.reduce((sum, segment) => sum + segment.count, 0);
+    const total = findingStats?.total ?? severityTotal;
+    const withShare = segments.map((segment) => ({
+      ...segment,
+      share: severityTotal > 0 ? Math.round((segment.count / severityTotal) * 100) : 0,
+    }));
+    if (severityTotal === 0) {
+      return {
+        segments: withShare,
+        total,
+        background: "conic-gradient(var(--muted) 0deg 360deg)",
+      };
     }
     let offset = 0;
-    const stops = segments
+    const stops = withShare
       .filter((segment) => segment.count > 0)
       .map((segment) => {
-        const start = (offset / total) * 360;
+        const start = (offset / severityTotal) * 360;
         offset += segment.count;
-        const end = (offset / total) * 360;
+        const end = (offset / severityTotal) * 360;
         return `${segment.color} ${start}deg ${end}deg`;
       });
-    return { segments, total, background: `conic-gradient(${stops.join(", ")})` };
-  }, [findingsBySev]);
+    return { segments: withShare, total, background: `conic-gradient(${stops.join(", ")})` };
+  }, [findingsBySev, findingStats]);
+
+  const triage = React.useMemo(() => {
+    if (!findingStats) return null;
+    const share = (count: number) => (findingStats.total > 0 ? (count / findingStats.total) * 100 : 0);
+    return [
+      {
+        key: "pending",
+        label: t("Pending"),
+        count: findingStats.pending,
+        width: share(findingStats.pending),
+        bar: "bg-amber-500",
+      },
+      {
+        key: "submitted",
+        label: t("Submitted"),
+        count: findingStats.submitted,
+        width: share(findingStats.submitted),
+        bar: "bg-sky-500",
+      },
+      {
+        key: "accepted",
+        label: t("Accepted"),
+        count: findingStats.accepted,
+        width: share(findingStats.accepted),
+        bar: "bg-emerald-500",
+      },
+    ];
+  }, [findingStats]);
   const findings24h = React.useMemo(
     () => findings.filter((finding) => Date.now() - Date.parse(finding.ts) < 86_400_000).length,
     [findings],
@@ -660,7 +705,7 @@ export default function DashboardPage() {
 
       {/* ── Command center: risk / scan plane / resources / assets ── */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <Card className="p-4">
+        <Card className="flex h-full flex-col p-4">
           <SectionTitle icon={ShieldAlertIcon} sub={company ? t("Selected company") : t("All companies")}>
             {t("Risk overview")}
           </SectionTitle>
@@ -671,26 +716,53 @@ export default function DashboardPage() {
             >
               <div className="grid size-16 place-items-center rounded-full bg-card text-center">
                 <div>
-                  <div className="text-xl font-semibold tabular-nums">{risk.total}</div>
-                  <div className="text-[8px] text-muted-foreground">{t("Findings")}</div>
+                  <div className="text-2xl font-semibold tabular-nums">{risk.total}</div>
+                  <div className="text-[9px] text-muted-foreground">{t("Findings")}</div>
                 </div>
               </div>
             </div>
             <div className="min-w-0 flex-1 space-y-1.5">
               {risk.segments.map((segment) => (
-                <div key={segment.key} className="flex items-center justify-between gap-2 text-[10px]">
-                  <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <span className={cn("size-1.5 rounded-full", segment.dot)} />
-                    {segment.label}
+                <div key={segment.key} className="flex items-center gap-2 text-[11px]">
+                  <span className={cn("size-1.5 shrink-0 rounded-full", segment.dot)} />
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{segment.label}</span>
+                  <span className="font-semibold tabular-nums">{segment.count}</span>
+                  <span className="w-7 text-right text-[10px] tabular-nums text-muted-foreground">
+                    {segment.share}%
                   </span>
-                  <span className="font-mono tabular-nums">{segment.count}</span>
                 </div>
               ))}
             </div>
           </div>
-          <div className="mt-3 flex items-center justify-between border-t pt-2 text-[10px]">
+
+          {triage && (
+            <div className="mb-3 mt-3 border-t pt-2.5">
+              <div className="text-[10px]">
+                <span className="font-medium text-muted-foreground">{t("Triage status")}</span>
+              </div>
+              <div className="mt-1.5 space-y-1.5">
+                {triage.map((segment) => (
+                  <div key={segment.key} className="flex items-center gap-2 text-[10px]">
+                    <span className="w-9 shrink-0 text-muted-foreground">{segment.label}</span>
+                    <span className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
+                      <span
+                        className={cn("block h-full rounded-full", segment.bar)}
+                        style={{ width: `${segment.width}%` }}
+                      />
+                    </span>
+                    <span className="w-5 shrink-0 text-right font-medium tabular-nums">{segment.count}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-auto flex items-center justify-between border-t pt-2 text-[11px]">
             <span className="text-muted-foreground">
-              {t("New in 24h")} <strong className="text-rose-400">+{findings24h}</strong>
+              {t("New in 24h")}{" "}
+              <strong className={cn("tabular-nums", findings24h > 0 ? "text-rose-500" : "text-muted-foreground")}>
+                +{findings24h}
+              </strong>
             </span>
             <Link
               href="/function/findings"
@@ -701,7 +773,7 @@ export default function DashboardPage() {
           </div>
         </Card>
 
-        <Card className="p-4">
+        <Card className="flex h-full flex-col p-4">
           <SectionTitle icon={ServerIcon} sub={t("{count} nodes", { count: scanNodeStats.nodes })}>
             {t("Scan plane")}
           </SectionTitle>
@@ -730,7 +802,7 @@ export default function DashboardPage() {
               sub={t("{count} total", { count: ops.scanJobTotal })}
             />
           </div>
-          <div className="mt-3 flex items-center justify-between border-t pt-2 text-[10px]">
+          <div className="mt-auto flex items-center justify-between border-t pt-2 text-[11px]">
             <span className="flex items-center gap-1.5 text-muted-foreground">
               <span className="size-1.5 rounded-full bg-emerald-500" />
               {t("Online")} {scanNodeStats.online}
@@ -741,7 +813,7 @@ export default function DashboardPage() {
           </div>
         </Card>
 
-        <Card className="p-4">
+        <Card className="flex h-full flex-col p-4">
           <SectionTitle icon={GaugeIcon} sub={resourceNode?.name ?? t("No node")}>
             {t("System resources")}
           </SectionTitle>
@@ -750,7 +822,7 @@ export default function DashboardPage() {
             <ResourceBar label={t("Memory")} value={memPct} detail={memDetail} />
             <ResourceBar label={t("Disk")} value={diskPct} detail={diskDetail} />
           </div>
-          <div className="mt-3 flex items-center justify-between border-t pt-2 text-[10px] text-muted-foreground">
+          <div className="mt-auto flex items-center justify-between border-t pt-2 text-[11px] text-muted-foreground">
             <span>
               {resourceNode
                 ? `${resourceNode.kind === "local" ? t("Local") : t("Remote")} · ${resourceNode.status}`
@@ -762,17 +834,17 @@ export default function DashboardPage() {
           </div>
         </Card>
 
-        <Card className="p-4">
+        <Card className="flex h-full flex-col p-4">
           <SectionTitle icon={DatabaseIcon} sub={company ? t("Selected company") : t("All companies")}>
             {t("Asset overview")}
           </SectionTitle>
           <div className="flex items-baseline gap-2">
             <span className="text-2xl font-semibold tabular-nums">{ops.assetOverview?.total ?? totalAssets}</span>
-            <span className="text-[10px] text-emerald-400">
+            <span className="text-[11px] text-emerald-400">
               {ops.assetOverview ? `+${ops.assetOverview.new_last_7_days ?? 0} ${t("in 7d")}` : "—"}
             </span>
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px] text-muted-foreground">
+          <div className="mt-2.5 grid grid-cols-2 gap-2 text-[11px] text-muted-foreground">
             <span>
               {t("Assigned")} <strong className="text-foreground">{ops.assetOverview?.assigned ?? "—"}</strong>
             </span>
@@ -789,7 +861,7 @@ export default function DashboardPage() {
           </div>
           <div className="mt-3 space-y-1">
             {overviewAssetByType.slice(0, 3).map(([type, count]) => (
-              <div key={type} className="flex items-center gap-2 text-[10px]">
+              <div key={type} className="flex items-center gap-2 text-[11px]">
                 <span className="w-12 shrink-0 truncate text-muted-foreground">{ASSET_TYPE_LABELS[type] ?? type}</span>
                 <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
                   <div
@@ -801,7 +873,7 @@ export default function DashboardPage() {
               </div>
             ))}
           </div>
-          <div className="mt-3 flex items-center justify-between border-t pt-2 text-[10px]">
+          <div className="mt-auto flex items-center justify-between border-t pt-2 text-[11px]">
             <span className="text-muted-foreground">
               {t("{count} companies", { count: ops.assetOverview?.companies ?? 0 })}
             </span>
