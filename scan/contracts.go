@@ -109,6 +109,7 @@ const (
 	ScheduleRunSkippedMissed  = "skipped_missed"
 	ScheduleRunBlockedScope   = "blocked_scope"
 	ScheduleRunFailed         = "failed"
+	ScheduleRunManual         = "manual"
 )
 
 // ErrStaleLease means a node returned work after its lease was superseded.
@@ -573,7 +574,8 @@ func ValidCandidateState(v string) bool {
 func ValidScheduleRunState(v string) bool {
 	switch v {
 	case ScheduleRunFired, ScheduleRunSkippedOverlap,
-		ScheduleRunSkippedMissed, ScheduleRunBlockedScope, ScheduleRunFailed:
+		ScheduleRunSkippedMissed, ScheduleRunBlockedScope, ScheduleRunFailed,
+		ScheduleRunManual:
 		return true
 	}
 	return false

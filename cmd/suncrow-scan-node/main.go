@@ -509,14 +509,37 @@ func (c *nodeClient) finish(ctx context.Context, claim scan.WorkClaim, status st
 		EngineVersion: claim.EnginePack.Version, Status: status, ExitCode: &exitCode,
 		Error: errText, Observations: observations,
 	}
-	code, body, err := c.postJSON(ctx, fmt.Sprintf("/work/%d/result", claim.WorkItem.ID), batch, true)
-	if err != nil {
-		return err
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(attempt) * 2 * time.Second):
+			}
+		}
+		code, body, err := c.postJSON(ctx, fmt.Sprintf("/work/%d/result", claim.WorkItem.ID), batch, true)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		switch {
+		case code == http.StatusOK:
+			return nil
+		case code == http.StatusConflict || code == http.StatusGone:
+			// The control plane already finalized this lease (for example the
+			// first POST committed but its response was lost) or cancelled the
+			// job. Retrying cannot help.
+			log.Printf("[scan-node] work %d result not applied: %s", claim.WorkItem.ID, strings.TrimSpace(string(body)))
+			return nil
+		case code >= 500:
+			lastErr = fmt.Errorf("result status %d: %s", code, strings.TrimSpace(string(body)))
+			continue
+		default:
+			return fmt.Errorf("result status %d: %s", code, strings.TrimSpace(string(body)))
+		}
 	}
-	if code != http.StatusOK {
-		return fmt.Errorf("result status %d: %s", code, strings.TrimSpace(string(body)))
-	}
-	return nil
+	return lastErr
 }
 
 func (c *nodeClient) engineImage(claim scan.WorkClaim) string {
@@ -964,7 +987,11 @@ func (c *nodeClient) uploadScreenshots(ctx context.Context, claim scan.WorkClaim
 		if inside, err := filepath.Rel(root, path); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
 			continue
 		}
-		if _, err := os.Stat(path); err != nil {
+		info, err := os.Stat(path)
+		if err != nil || info.Size() == 0 {
+			// httpx keeps screenshot_path in its JSONL even when the headless
+			// browser produced no image. Uploading the zero-byte file only
+			// produces a 400 and a noisy log line, so skip it.
 			continue
 		}
 		id, err := c.uploadArtifact(ctx, claim, path, "screenshot")

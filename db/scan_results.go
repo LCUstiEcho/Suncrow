@@ -383,7 +383,7 @@ UPDATE assets SET
     first_seen = CASE WHEN $8::timestamptz IS NULL THEN first_seen ELSE LEAST(first_seen, $8::timestamptz) END,
     screenshot_artifact_id = COALESCE(NULLIF($9::bigint,0), screenshot_artifact_id),
     record_value = (SELECT ARRAY(SELECT DISTINCT unnest(assets.record_value || $10::text[]))),
-    country_code = COALESCE(NULLIF(assets.country_code,''), NULLIF($11,'')),
+    country_code = COALESCE(NULLIF(assets.country_code,''), NULLIF($11,''), ''),
     icp = COALESCE(NULLIF(assets.icp,''), NULLIF($12,'')),
     extra = assets.extra || $13::jsonb,
     favicon_mmh3 = COALESCE(NULLIF(assets.favicon_mmh3,''), NULLIF($14,''))

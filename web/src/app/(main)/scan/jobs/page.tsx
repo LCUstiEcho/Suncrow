@@ -468,6 +468,11 @@ function JobRow({
             {progress.work_failed} {t("Failed work")}
           </div>
         ) : null}
+        {job.error ? (
+          <div className="mt-1 max-w-[190px] truncate text-[10px] text-destructive" title={job.error}>
+            {job.error}
+          </div>
+        ) : null}
       </TableCell>
       <TableCell>
         <ScanTime value={job.created_at} />

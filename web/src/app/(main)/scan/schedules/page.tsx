@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import {
   CalendarClockIcon,
@@ -126,11 +127,22 @@ function overlapPolicyLabel(policy: ScanSchedule["overlap_policy"]): string {
   return policy === "queue_one" ? t("Queue one") : t("Skip while running");
 }
 
+const RUN_STATE_META: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
+  fired: { label: "Fired", variant: "default" },
+  manual: { label: "Manual run", variant: "outline" },
+  skipped_overlap: { label: "Skipped · overlap", variant: "secondary" },
+  skipped_missed: { label: "Skipped · missed", variant: "secondary" },
+  blocked_scope: { label: "Blocked · scope", variant: "destructive" },
+  failed: { label: "Failed", variant: "destructive" },
+};
+
 export default function ScanSchedulesPage() {
+  const router = useRouter();
   const [schedules, setSchedules] = React.useState<ScanSchedule[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [dialog, setDialog] = React.useState<{ open: boolean; edit?: ScanSchedule }>({ open: false });
   const [history, setHistory] = React.useState<ScanSchedule | null>(null);
+  const [runningId, setRunningId] = React.useState<number | null>(null);
 
   const load = React.useCallback(async () => {
     try {
@@ -166,6 +178,20 @@ export default function ScanSchedulesPage() {
       await load();
     } catch (err) {
       toast.error((err as Error).message);
+    }
+  };
+
+  const runNow = async (sc: ScanSchedule) => {
+    if (runningId) return;
+    setRunningId(sc.id);
+    try {
+      const r = await api.scanRunScheduleNow(sc.id);
+      toast.success(t("Scan job #{id} started", { id: r.job.id }));
+      router.push(`/scan/jobs/detail?id=${r.job.id}`);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setRunningId(null);
     }
   };
 
@@ -241,9 +267,10 @@ export default function ScanSchedulesPage() {
                 <ScheduleRow
                   key={sc.id}
                   schedule={sc}
+                  running={runningId === sc.id}
                   onEdit={() => setDialog({ open: true, edit: sc })}
                   onHistory={() => setHistory(sc)}
-                  onRun={() => act(() => api.scanRunScheduleNow(sc.id), t("Job started"))}
+                  onRun={() => void runNow(sc)}
                   onToggle={() =>
                     act(
                       () => (sc.enabled ? api.scanPauseSchedule(sc.id) : api.scanResumeSchedule(sc.id)),
@@ -271,6 +298,7 @@ export default function ScanSchedulesPage() {
 
 function ScheduleRow({
   schedule,
+  running,
   onEdit,
   onHistory,
   onRun,
@@ -278,6 +306,7 @@ function ScheduleRow({
   onDelete,
 }: {
   schedule: ScanSchedule;
+  running: boolean;
   onEdit: () => void;
   onHistory: () => void;
   onRun: () => void;
@@ -352,9 +381,10 @@ function ScheduleRow({
             className="size-7"
             title={t("Run now")}
             aria-label={t("Run now")}
+            disabled={running}
             onClick={onRun}
           >
-            <ZapIcon className="size-3.5" />
+            <ZapIcon className={running ? "size-3.5 animate-pulse" : "size-3.5"} />
           </Button>
           <Button
             variant="ghost"
@@ -904,8 +934,8 @@ function HistoryDialog({
                   <ScanTime value={run.scheduled_for} className="text-xs text-foreground" />
                 </TableCell>
                 <TableCell>
-                  <Badge variant="outline" className="text-[10px]">
-                    {run.state}
+                  <Badge variant={RUN_STATE_META[run.state]?.variant ?? "outline"} className="text-[10px]">
+                    {t(RUN_STATE_META[run.state]?.label ?? run.state)}
                   </Badge>
                 </TableCell>
                 <TableCell>

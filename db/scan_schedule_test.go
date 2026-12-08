@@ -165,6 +165,13 @@ func TestRunScanScheduleNowQueuesJob(t *testing.T) {
 	if steps == 0 {
 		t.Fatal("run-now job has no materialized steps")
 	}
+	runs, err := store.ListScanScheduleRuns(sc.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].State != scan.ScheduleRunManual || runs[0].JobID == nil || *runs[0].JobID != job.ID {
+		t.Fatalf("manual run audit = %+v", runs)
+	}
 }
 
 func TestScanScheduleOverlapSkip(t *testing.T) {

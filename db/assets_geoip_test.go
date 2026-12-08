@@ -74,6 +74,31 @@ func TestGeoIPCountryEnrichmentOnUpsertAndFacets(t *testing.T) {
 	}
 }
 
+func TestUpdateAssetEnrichmentKeepsCountryCodeNotNull(t *testing.T) {
+	d, assets, _ := testSetup(t)
+	defer d.Close()
+
+	id, err := assets.UpsertSubdomain(UpsertSubdomainReq{
+		Domain: "null-country.example.com", TaskID: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deleteAsset(d, id)
+
+	if _, err := d.Exec(`UPDATE assets SET country_code = '' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	// A scanner observation without GeoIP data must not turn the NOT NULL
+	// column into NULL; this used to fail every subfinder result batch.
+	if err := assets.UpdateAssetEnrichment(id, AssetEnrichment{}); err != nil {
+		t.Fatalf("update enrichment: %v", err)
+	}
+	if got := readCountryCode(t, d, id); got != "" {
+		t.Fatalf("country_code = %q, want empty string", got)
+	}
+}
+
 func TestGeoIPBackfillCountryCodes(t *testing.T) {
 	d, assets, _ := testSetup(t)
 	defer d.Close()
