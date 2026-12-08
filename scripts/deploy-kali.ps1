@@ -29,7 +29,7 @@ if ($dirty -and -not $Force) {
   throw "Kali has tracked changes; commit or stash them, or rerun with -Force.`n$dirty"
 }
 
-$scanNodeRunning = (ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$' && echo yes || true").Trim()
+$scanNodeRunning = "$(ssh -o BatchMode=yes $HostAlias "cd $RemotePath && docker compose ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$' && echo yes || true")".Trim()
 
 ssh -o BatchMode=yes $HostAlias "cd $RemotePath && git fetch origin $Branch && git reset --hard origin/$Branch && docker compose build suncrow && docker compose up -d --no-deps suncrow"
 if ($LASTEXITCODE -ne 0) {
@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $healthy = $false
 for ($attempt = 1; $attempt -le 20; $attempt++) {
-  $code = (ssh -o BatchMode=yes $HostAlias "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/overview").Trim()
+  $code = "$(ssh -o BatchMode=yes $HostAlias "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/overview")".Trim()
   if ($LASTEXITCODE -eq 0 -and $code -eq '200') {
     $healthy = $true
     break

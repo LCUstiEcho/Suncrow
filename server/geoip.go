@@ -101,19 +101,20 @@ func (m *Manager) ReloadGeoIP(ctx context.Context) (int64, error) {
 }
 
 func (m *Manager) reloadGeoIPLocked() error {
+	path := geoip.DetectPath(m.dir)
+	if path == "" {
+		return errors.New("no GeoIP database is installed")
+	}
 	if m.geoip == nil {
-		resolver, err := geoip.Open(m.dir)
+		resolver, err := geoip.OpenPath(path)
 		if err != nil {
 			return err
-		}
-		if resolver == nil {
-			return errors.New("no GeoIP database is installed")
 		}
 		m.geoip = resolver
 		m.pg.SetCountryResolver(resolver)
 		return nil
 	}
-	return m.geoip.Reload()
+	return m.geoip.ReloadPath(path)
 }
 
 // UpdateGeoIP downloads an updated database and swaps it into the running

@@ -178,23 +178,35 @@ func (r *Resolver) Close() error {
 	return err
 }
 
-// Reload reopens the current path and atomically swaps the reader. A failure
-// leaves the previous database serving lookups.
+// Reload reopens the current path and atomically swaps the reader.
 func (r *Resolver) Reload() error {
+	return r.ReloadPath("")
+}
+
+// ReloadPath reopens path and atomically swaps the reader. An empty path
+// reopens the current file. A failure leaves the previous database serving
+// lookups. This is how the updater switches from one source file to another
+// (for example GeoLite2 to DB-IP) without a restart.
+func (r *Resolver) ReloadPath(path string) error {
 	if r == nil {
 		return fmt.Errorf("geoip: no resolver")
 	}
+	path = strings.TrimSpace(path)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if strings.TrimSpace(r.path) == "" {
+	if path == "" {
+		path = r.path
+	}
+	if path == "" {
 		return fmt.Errorf("geoip: no database path")
 	}
-	reader, err := maxminddb.Open(r.path)
+	reader, err := maxminddb.Open(path)
 	if err != nil {
 		return err
 	}
 	old := r.reader
 	r.reader = reader
+	r.path = path
 	r.openedAt = time.Now()
 	if old != nil {
 		_ = old.Close()
