@@ -161,6 +161,11 @@ type targetCheck struct {
 	direct bool
 	// checked is what the run decided about each target, read by dialTarget.
 	checked []*checkedTarget
+	// dialPre is the name and address a caller resolved before the dial. It is
+	// set by dialTarget for the single address net/http asks it to connect to,
+	// so grants and pins decide on the name while the connection stays bound to
+	// the address that was already checked.
+	dialPre *preResolvedTarget
 	// pins are the active pins of the scope, read once per run (pinsRead).
 	pins     []*db.TargetPin
 	pinsRead bool
@@ -217,6 +222,9 @@ type checkedTarget struct {
 	// unresolved: a name no stored exemption, grant or pin names. It is never
 	// resolved by the check and is requested by name.
 	unresolved bool
+	// preResolved: the addresses come from the caller's egress check, not from
+	// the gate's resolver. The check must not look the name up again.
+	preResolved bool
 }
 
 func (t Target) String() string {
@@ -273,6 +281,12 @@ func (c *targetCheck) run(targets []Target) ([]TargetRequest, TargetResult) {
 	for n, t := range targets {
 		ct := &checkedTarget{Target: t}
 		checked[n] = ct
+		if n == 0 && c.dialPre != nil && t.Kind == TargetDomain && t.Host == c.dialPre.host {
+			ct.ips = []string{c.dialPre.ip}
+			ct.resolver = "sandbox"
+			ct.resolvedAt = c.dialPre.at
+			ct.preResolved = true
+		}
 		if t.Kind != TargetDomain {
 			ct.ips, ct.resolver, ct.resolvedAt = []string{t.Host}, literalResolver, time.Now().UTC()
 		}
@@ -426,7 +440,9 @@ func (c *targetCheck) run(targets []Target) ([]TargetRequest, TargetResult) {
 	// the addresses, before any of them is decided.
 	for _, n := range named {
 		ct := checked[n]
-		c.resolve(ct, c.fresh)
+		if !ct.preResolved {
+			c.resolve(ct, c.fresh)
+		}
 		if rule, hit := blockRule(rules, ct); hit {
 			return c.block(TargetRuleBlocked, "rule_blocked", ct, fmt.Sprintf("%s is blocked by an asset rule. %s", ct.Target, rule.Reason()))
 		}

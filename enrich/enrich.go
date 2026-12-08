@@ -308,6 +308,7 @@ func sandboxClient(policy *sandbox.EgressPolicy) *http.Client {
 			if err != nil {
 				return nil, fmt.Errorf("sandbox enrich blocked: %w", err)
 			}
+			ctx = intercept.WithPreResolvedTarget(ctx, host, ip.String())
 			return gate(ctx, network, net.JoinHostPort(ip.String(), portStr))
 		},
 	}

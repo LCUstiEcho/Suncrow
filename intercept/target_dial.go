@@ -100,10 +100,16 @@ func (i *Interceptor) dialTarget(ctx context.Context, scope TargetScope, toolNam
 		res := undeterminedTarget(ctx, scope, toolName, input, "the address of the connection could not be read ("+err.Error()+")")
 		return nil, &dialError{code: res.Code, target: addr, reason: res.Reason}
 	}
+	c := &targetCheck{i: i, ctx: ctx, scope: scope, tool: toolName, input: input, fresh: true, direct: true}
+	if p, ok := preResolvedFromContext(ctx); ok {
+		if a, aerr := netip.ParseAddr(t.Host); aerr == nil && a.Unmap().String() == p.ip {
+			t = Target{Kind: TargetDomain, Host: p.host, Port: t.Port}
+			c.dialPre = &p
+		}
+	}
 	blocked := func(res TargetResult) error {
 		return &dialError{code: res.Code, target: t.String(), reason: res.Reason}
 	}
-	c := &targetCheck{i: i, ctx: ctx, scope: scope, tool: toolName, input: input, fresh: true, direct: true}
 	unpinned, res := c.run([]Target{t})
 	if res.Code != "" {
 		return nil, blocked(res)

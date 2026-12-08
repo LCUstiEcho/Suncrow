@@ -333,6 +333,34 @@ func TestPinnedDialScopeGrantDialsResolvedAddress(t *testing.T) {
 	}
 }
 
+// A sandbox egress policy resolves and approves a name before the connection
+// reaches PinnedDialer. The gate must decide on that name (a domain grant
+// cannot match an IP literal) and dial only the address the policy checked,
+// without a second lookup that could answer differently.
+func TestPinnedDialUsesSandboxPreResolvedAddress(t *testing.T) {
+	g, rec := dialGate(t)
+	srv, _, port := pinnedServer(t, "pre-resolved")
+	rec.route("127.0.0.1:"+port, srv.Listener.Addr().String())
+	g.res.set("app.lab.test", "203.0.113.9")
+	g.store.grants = []db.ScopeEgress{{Kind: "domain", Value: "lab.test"}}
+
+	ctx := WithPreResolvedTarget(g.ctx(), "app.lab.test", "127.0.0.1")
+	conn, err := PinnedDialer("enrich", true)(ctx, "tcp", "127.0.0.1:"+port)
+	if err != nil {
+		t.Fatalf("pre-resolved granted target refused: %v", err)
+	}
+	conn.Close()
+	if got := rec.calls(); !slices.Equal(got, []string{"127.0.0.1:" + port}) {
+		t.Fatalf("dialled %v, want only the pre-resolved address", got)
+	}
+	if n := g.res.calls["app.lab.test"]; n != 0 {
+		t.Fatalf("gate looked the name up %d time(s), want none", n)
+	}
+	if outs := g.store.outcomes(); len(outs) != 1 || outs[0] != "allowed/scope_grant" {
+		t.Fatalf("logged %v, want one scope_grant allow", outs)
+	}
+}
+
 // The dial reads its address as the check reads the URL: same key for case,
 // trailing dot, Unicode, IPv6 brackets and IPv4-mapped IPv6. net/http dials the
 // ASCII form of a Unicode name with the scheme's port written (S3).
