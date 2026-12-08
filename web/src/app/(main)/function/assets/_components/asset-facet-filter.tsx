@@ -106,10 +106,13 @@ function facetValueLabel(key: string, value: string): string {
   return value;
 }
 
-// A raw MMH3 hash reads as a wall of digits; keep a short tail so the icon
-// stays the recognisable part of a favicon row or chip.
+// A raw MMH3 hash reads as a wall of digits; keep only a short tail so the
+// icon stays the recognisable part of a favicon row or chip.
 function facetDisplayLabel(key: string, value: string): string {
-  if (key === "favicon" && value.length > 9) return `…${value.slice(-6)}`;
+  if (key === "favicon" && value.length > 6) {
+    const tail = value.replace(/^-/, "").slice(-6);
+    return `…${tail}`;
+  }
   return facetValueLabel(key, value);
 }
 
