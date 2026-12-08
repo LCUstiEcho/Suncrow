@@ -126,16 +126,16 @@ permissions. The choice is stored in a cookie and applied before first paint.
 | Theme | `theme_preset` | Character |
 | --- | --- | --- |
 | Suncrow Mono | `default` | Neutral black, white and grey; the default palette. |
-| Suncrow Aurora | `neon` | Dark surfaces with bright teal accents and a neon glow. |
-| Suncrow Citrus | `tangerine` | Orange accent with a lighter, friendlier tone. |
+| Suncrow Aurora | `suncrow-aurora` | Dark surfaces with bright teal accents and a neon glow. |
+| Suncrow Citrus | `suncrow-citrus` | Orange accent with a lighter, friendlier tone. |
 | Suncrow Cyan | `suncrow-cyan` | Cool cyan accent on neutral light or dark surfaces. |
 | Suncrow Dawn | `suncrow-dawn` | Rose and peach morning light over warm ivory surfaces. |
 | Suncrow Dusk | `suncrow-dusk` | Indigo and violet twilight with a soft periwinkle glow. |
 | Suncrow Ember | `suncrow-ember` | Burnt clay and ember orange over grounded stone surfaces. |
 | Suncrow Gold | `suncrow-gold` | Warm copper and gold palette that matches the burnished mark. |
-| Suncrow Iris | `soft-pop` | Soft violet accents and rounded surfaces. |
+| Suncrow Iris | `suncrow-iris` | Soft violet accents and rounded surfaces. |
 | Suncrow Jade | `suncrow-jade` | Calm tea-green and pine tones with a cool mineral edge. |
-| Suncrow Signal | `brutalist` | High-contrast red-orange accents and hard edges. |
+| Suncrow Signal | `suncrow-signal` | High-contrast red-orange accents and hard edges. |
 
 Light and dark comparisons for every preset, captured from the same page and demo data:
 
@@ -147,16 +147,16 @@ Light and dark comparisons for every preset, captured from the same page and dem
 </details>
 
 <details>
-<summary><strong>Suncrow Aurora</strong> · neon</summary>
+<summary><strong>Suncrow Aurora</strong> · teal glow</summary>
 
-![Suncrow Aurora light and dark comparison](screenshots/themes/neon.png)
+![Suncrow Aurora light and dark comparison](screenshots/themes/suncrow-aurora.png)
 
 </details>
 
 <details>
 <summary><strong>Suncrow Citrus</strong> · light orange</summary>
 
-![Suncrow Citrus light and dark comparison](screenshots/themes/tangerine.png)
+![Suncrow Citrus light and dark comparison](screenshots/themes/suncrow-citrus.png)
 
 </details>
 
@@ -198,7 +198,7 @@ Light and dark comparisons for every preset, captured from the same page and dem
 <details>
 <summary><strong>Suncrow Iris</strong> · soft violet</summary>
 
-![Suncrow Iris light and dark comparison](screenshots/themes/soft-pop.png)
+![Suncrow Iris light and dark comparison](screenshots/themes/suncrow-iris.png)
 
 </details>
 
@@ -212,7 +212,7 @@ Light and dark comparisons for every preset, captured from the same page and dem
 <details>
 <summary><strong>Suncrow Signal</strong> · high contrast</summary>
 
-![Suncrow Signal light and dark comparison](screenshots/themes/brutalist.png)
+![Suncrow Signal light and dark comparison](screenshots/themes/suncrow-signal.png)
 
 </details>
 

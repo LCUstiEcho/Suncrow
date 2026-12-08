@@ -7,6 +7,7 @@
  * preventing layout or theme flicker and keeping RootLayout fully static.
  */
 import { PREFERENCE_DEFAULTS, PREFERENCE_PERSISTENCE } from "@/lib/preferences/preferences-config";
+import { LEGACY_THEME_PRESET_VALUES, SUNCROW_FAMILY_PRESETS } from "@/lib/preferences/theme";
 
 export function ThemeBootScript() {
   const persistence = JSON.stringify({
@@ -29,12 +30,17 @@ export function ThemeBootScript() {
     sidebar_collapsible: PREFERENCE_DEFAULTS.sidebar_collapsible,
   });
 
+  const legacyPresets = JSON.stringify(LEGACY_THEME_PRESET_VALUES);
+  const familyPresets = JSON.stringify(SUNCROW_FAMILY_PRESETS);
+
   const code = `
     (function () {
       try {
         var root = document.documentElement;
         var PERSISTENCE = ${persistence};
         var DEFAULTS = ${defaults};
+        var LEGACY_PRESETS = ${legacyPresets};
+        var FAMILY_PRESETS = ${familyPresets};
 
         function readCookie(name) {
           var match = document.cookie.split("; ").find(function(c) {
@@ -84,7 +90,8 @@ export function ThemeBootScript() {
           mode === "system" && window.matchMedia
             ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
             : mode;
-        var preset = rawPreset || DEFAULTS.theme_preset;
+        var preset = LEGACY_PRESETS[rawPreset] || rawPreset || DEFAULTS.theme_preset;
+        var family = FAMILY_PRESETS.indexOf(preset) >= 0 ? "suncrow" : "";
         var font = rawFont || DEFAULTS.font;
         var contentLayout = rawContentLayout || DEFAULTS.content_layout;
         var navbarStyle = rawNavbarStyle || DEFAULTS.navbar_style;
@@ -94,6 +101,8 @@ export function ThemeBootScript() {
         root.classList.toggle("dark", resolvedMode === "dark");
         root.setAttribute("data-theme-mode", mode);
         root.setAttribute("data-theme-preset", preset);
+        if (family) root.setAttribute("data-theme-family", family);
+        else root.removeAttribute("data-theme-family");
         root.setAttribute("data-font", font);
         root.setAttribute("data-content-layout", contentLayout);
         root.setAttribute("data-navbar-style", navbarStyle);

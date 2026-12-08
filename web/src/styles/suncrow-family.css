@@ -6,7 +6,7 @@
  * Suncrow palette inherits the same finish without duplicating component CSS.
  */
 
-:root[data-theme-preset^="suncrow-"] {
+:root[data-theme-family="suncrow"] {
   --shadow-2xs: 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent);
   --shadow-xs: 0 1px 3px color-mix(in srgb, var(--foreground) 6%, transparent);
   --shadow-sm:
@@ -27,7 +27,7 @@
   --shadow-2xl: 0 16px 40px color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 
-:root[data-theme-preset^="suncrow-"].dark {
+:root[data-theme-family="suncrow"].dark {
   --shadow-2xs: 0 1px 2px rgb(0 0 0 / 28%);
   --shadow-xs: 0 1px 3px rgb(0 0 0 / 32%);
   --shadow-sm: 0 1px 3px rgb(0 0 0 / 36%), 0 1px 2px -1px rgb(0 0 0 / 30%);
@@ -39,28 +39,28 @@
 }
 
 /* Sidebar typography: Latin from the selected font, CJK from a modern UI stack. */
-:root[data-theme-preset^="suncrow-"] [data-slot="sidebar-inner"] {
+:root[data-theme-family="suncrow"] [data-slot="sidebar-inner"] {
   font-family:
     var(--font-sans), "Noto Sans SC", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Source Han Sans SC",
     "Microsoft YaHei", system-ui, sans-serif;
 }
 
 /* Layered surfaces: a faint solar wash instead of flat blocks of colour. */
-:root[data-theme-preset^="suncrow-"] [data-slot="sidebar-inset"] {
+:root[data-theme-family="suncrow"] [data-slot="sidebar-inset"] {
   background-image:
     radial-gradient(860px 500px at 80% -16%, color-mix(in srgb, var(--primary) 7%, transparent), transparent 64%),
     radial-gradient(560px 380px at -8% 108%, color-mix(in srgb, var(--chart-2) 3%, transparent), transparent 70%),
     linear-gradient(180deg, color-mix(in srgb, var(--background) 96%, var(--primary) 4%) 0%, var(--background) 72%);
 }
 
-:root[data-theme-preset^="suncrow-"].dark [data-slot="sidebar-inset"] {
+:root[data-theme-family="suncrow"].dark [data-slot="sidebar-inset"] {
   background-image:
     radial-gradient(860px 500px at 80% -16%, color-mix(in srgb, var(--primary) 10%, transparent), transparent 64%),
     radial-gradient(560px 380px at -8% 108%, color-mix(in srgb, var(--chart-2) 4%, transparent), transparent 72%),
     linear-gradient(180deg, color-mix(in srgb, var(--background) 95%, var(--primary) 5%) 0%, var(--background) 72%);
 }
 
-:root[data-theme-preset^="suncrow-"] [data-slot="sidebar-inner"] {
+:root[data-theme-family="suncrow"] [data-slot="sidebar-inner"] {
   background-image: linear-gradient(
     180deg,
     color-mix(in srgb, var(--sidebar) 96%, var(--primary) 4%) 0%,
@@ -69,7 +69,7 @@
   box-shadow: inset -1px 0 0 color-mix(in srgb, var(--sidebar-border) 70%, transparent);
 }
 
-:root[data-theme-preset^="suncrow-"].dark [data-slot="sidebar-inner"] {
+:root[data-theme-family="suncrow"].dark [data-slot="sidebar-inner"] {
   background-image: linear-gradient(
     180deg,
     color-mix(in srgb, var(--sidebar) 94%, var(--primary) 6%) 0%,
@@ -78,7 +78,7 @@
   box-shadow: inset -1px 0 0 color-mix(in srgb, var(--sidebar-border) 80%, transparent);
 }
 
-:root[data-theme-preset^="suncrow-"] [data-slot="card"] {
+:root[data-theme-family="suncrow"] [data-slot="card"] {
   background-image:
     radial-gradient(300px 170px at 100% 0%, color-mix(in srgb, var(--primary) 4.5%, transparent), transparent 72%),
     linear-gradient(180deg, color-mix(in srgb, var(--card) 98%, white 2%), var(--card));
@@ -88,7 +88,7 @@
     box-shadow 160ms ease;
 }
 
-:root[data-theme-preset^="suncrow-"].dark [data-slot="card"] {
+:root[data-theme-family="suncrow"].dark [data-slot="card"] {
   background-image:
     radial-gradient(260px 150px at 100% 0%, color-mix(in srgb, var(--primary) 9%, transparent), transparent 72%),
     linear-gradient(180deg, color-mix(in srgb, var(--card) 95%, white 5%), var(--card));
@@ -215,7 +215,7 @@
 }
 
 /* Controls: soft metal rather than a flat block of the primary colour. */
-:root[data-theme-preset^="suncrow-"] [data-slot="button"][data-variant="default"]:not([data-size^="icon"]) {
+:root[data-theme-family="suncrow"] [data-slot="button"][data-variant="default"]:not([data-size^="icon"]) {
   border-color: color-mix(in srgb, var(--primary) 76%, black 24%);
   background-image: linear-gradient(
     180deg,
@@ -230,7 +230,7 @@
     0 4px 14px color-mix(in srgb, var(--primary) 16%, transparent);
 }
 
-:root[data-theme-preset^="suncrow-"] [data-slot="button"][data-variant="default"]:not([data-size^="icon"]):hover {
+:root[data-theme-family="suncrow"] [data-slot="button"][data-variant="default"]:not([data-size^="icon"]):hover {
   background-image: linear-gradient(
     180deg,
     color-mix(in srgb, var(--primary) 96%, white 4%) 0%,
@@ -238,7 +238,7 @@
   );
 }
 
-:root[data-theme-preset^="suncrow-"].dark [data-slot="button"][data-variant="default"]:not([data-size^="icon"]) {
+:root[data-theme-family="suncrow"].dark [data-slot="button"][data-variant="default"]:not([data-size^="icon"]) {
   border-color: color-mix(in srgb, var(--primary) 76%, white 24%);
   box-shadow:
     var(--tw-ring-offset-shadow, 0 0 #0000),
@@ -247,34 +247,34 @@
     inset 0 1px 0 rgb(255 245 220 / 24%);
 }
 
-:root[data-theme-preset^="suncrow-"] [data-slot="tabs-list"][data-variant="default"] {
+:root[data-theme-family="suncrow"] [data-slot="tabs-list"][data-variant="default"] {
   background-color: color-mix(in srgb, var(--muted) 90%, var(--primary) 4%);
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--border) 82%, var(--primary) 18%),
     inset 0 1px 2px color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
-:root[data-theme-preset^="suncrow-"] [data-slot="tabs-trigger"][data-state="active"],
-:root[data-theme-preset^="suncrow-"] [data-slot="tabs-trigger"][data-active] {
+:root[data-theme-family="suncrow"] [data-slot="tabs-trigger"][data-state="active"],
+:root[data-theme-family="suncrow"] [data-slot="tabs-trigger"][data-active] {
   border-color: color-mix(in srgb, var(--border) 72%, var(--primary) 28%);
   background-color: var(--card);
   color: var(--foreground);
   box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--shadow-2xs);
 }
 
-:root[data-theme-preset^="suncrow-"] [data-slot="quota-track"] {
+:root[data-theme-family="suncrow"] [data-slot="quota-track"] {
   background-color: color-mix(in srgb, var(--muted) 82%, var(--foreground) 6%);
   box-shadow: inset 0 1px 2px color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 
-:root[data-theme-preset^="suncrow-"] [data-slot="quota-bar"] {
+:root[data-theme-family="suncrow"] [data-slot="quota-bar"] {
   background-image: linear-gradient(90deg, color-mix(in srgb, var(--primary) 72%, white 12%) 0%, var(--primary) 100%);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 22%),
     0 0 8px color-mix(in srgb, var(--primary) 20%, transparent);
 }
 
-:root[data-theme-preset^="suncrow-"] [data-slot="quota-bar"][data-level="high"] {
+:root[data-theme-family="suncrow"] [data-slot="quota-bar"][data-level="high"] {
   background-image: linear-gradient(
     90deg,
     color-mix(in srgb, var(--chart-2) 82%, white 10%) 0%,
@@ -285,7 +285,7 @@
     0 0 8px color-mix(in srgb, var(--chart-2) 22%, transparent);
 }
 
-:root[data-theme-preset^="suncrow-"] [data-slot="quota-bar"][data-level="critical"] {
+:root[data-theme-family="suncrow"] [data-slot="quota-bar"][data-level="critical"] {
   background-image: linear-gradient(
     90deg,
     color-mix(in srgb, var(--destructive) 86%, white 8%) 0%,
@@ -296,7 +296,7 @@
     0 0 8px color-mix(in srgb, var(--destructive) 22%, transparent);
 }
 
-:root[data-theme-preset^="suncrow-"] ::selection {
+:root[data-theme-family="suncrow"] ::selection {
   background: color-mix(in srgb, var(--primary) 28%, transparent);
   color: inherit;
 }

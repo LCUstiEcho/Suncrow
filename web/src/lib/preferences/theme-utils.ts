@@ -1,4 +1,4 @@
-import type { ResolvedThemeMode, ThemeMode } from "./theme";
+import { normalizeThemePreset, type ResolvedThemeMode, type ThemeMode, themePresetFamily } from "./theme";
 
 export function resolveThemeMode(mode: ThemeMode): ResolvedThemeMode {
   if (mode === "system") {
@@ -22,7 +22,12 @@ export function applyThemeMode(mode: ThemeMode): ResolvedThemeMode {
 }
 
 export function applyThemePreset(value: string) {
-  document.documentElement.setAttribute("data-theme-preset", value);
+  const preset = normalizeThemePreset(value);
+  const doc = document.documentElement;
+  doc.setAttribute("data-theme-preset", preset);
+  const family = themePresetFamily(preset);
+  if (family) doc.setAttribute("data-theme-family", family);
+  else doc.removeAttribute("data-theme-family");
 }
 
 export function subscribeToSystemTheme(onChange: (mode: ResolvedThemeMode) => void): () => void {

@@ -21,7 +21,8 @@ import {
   applySidebarVariant,
 } from "@/lib/preferences/layout-utils";
 import { PREFERENCE_DEFAULTS, PREFERENCE_PERSISTENCE, type PreferenceKey } from "@/lib/preferences/preferences-config";
-import { THEME_MODE_VALUES, THEME_PRESET_VALUES } from "@/lib/preferences/theme";
+import { persistPreference } from "@/lib/preferences/preferences-storage";
+import { normalizeThemePreset, THEME_MODE_VALUES, THEME_PRESET_VALUES } from "@/lib/preferences/theme";
 import { applyThemeMode, applyThemePreset, subscribeToSystemTheme } from "@/lib/preferences/theme-utils";
 
 import { createPreferencesStore, type PreferencesState } from "./preferences-store";
@@ -51,7 +52,9 @@ type SavedPreferences = Pick<
 function readSavedState(): SavedPreferences {
   return {
     themeMode: getSafeValue(readPersisted("theme_mode"), THEME_MODE_VALUES) ?? PREFERENCE_DEFAULTS.theme_mode,
-    themePreset: getSafeValue(readPersisted("theme_preset"), THEME_PRESET_VALUES) ?? PREFERENCE_DEFAULTS.theme_preset,
+    themePreset:
+      getSafeValue(normalizeThemePreset(readPersisted("theme_preset")), THEME_PRESET_VALUES) ??
+      PREFERENCE_DEFAULTS.theme_preset,
     font: getSafeValue(readPersisted("font"), FONT_VALUES) ?? PREFERENCE_DEFAULTS.font,
     contentLayout:
       getSafeValue(readPersisted("content_layout"), CONTENT_LAYOUT_VALUES) ?? PREFERENCE_DEFAULTS.content_layout,
@@ -92,6 +95,7 @@ export const PreferencesStoreProvider = ({
   const domSnapshotRef = useRef<Partial<PreferencesState> | null>(null);
 
   useIsomorphicLayoutEffect(() => {
+    const rawPreset = readPersisted("theme_preset");
     const saved = readSavedState();
     const resolved = applyThemeMode(saved.themeMode);
     applyThemePreset(saved.themePreset);
@@ -100,6 +104,9 @@ export const PreferencesStoreProvider = ({
     applySidebarVariant(saved.sidebarVariant);
     applySidebarCollapsible(saved.sidebarCollapsible);
     applyFont(saved.font);
+    if (rawPreset && rawPreset !== saved.themePreset) {
+      void persistPreference("theme_preset", saved.themePreset);
+    }
 
     const domState = { ...saved, resolvedThemeMode: resolved, isSynced: true };
     domSnapshotRef.current = domState;

@@ -1,9 +1,9 @@
 /*
 label: Suncrow Aurora
-value: neon
+value: suncrow-aurora
 */
 
-:root[data-theme-preset="neon"] {
+:root[data-theme-preset="suncrow-aurora"] {
   --background: #f3f8f9;
   --foreground: #14252d;
   --card: #ffffff;
@@ -45,7 +45,7 @@ value: neon
   --shadow-2xl: 0 16px 40px rgb(20 55 62 / 16%);
 }
 
-.dark:root[data-theme-preset="neon"] {
+.dark:root[data-theme-preset="suncrow-aurora"] {
   --background: #0e181f;
   --foreground: #e8f6f3;
   --card: #16252d;

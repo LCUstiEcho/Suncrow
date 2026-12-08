@@ -40,16 +40,16 @@ Theme presets live in `web/src/styles/presets/` and are listed in
 | Value | Character |
 | --- | --- |
 | `default` | Suncrow Mono: neutral black, white and grey; the default palette. |
-| `brutalist` | Suncrow Signal: high-contrast red-orange accents and hard edges. |
-| `neon` | Suncrow Aurora: dark surfaces with bright teal accents. |
-| `soft-pop` | Suncrow Iris: soft violet accents and rounded surfaces. |
+| `suncrow-signal` | Suncrow Signal: high-contrast red-orange accents and hard edges. |
+| `suncrow-aurora` | Suncrow Aurora: dark surfaces with bright teal accents. |
+| `suncrow-iris` | Suncrow Iris: soft violet accents and rounded surfaces. |
 | `suncrow-cyan` | Cool cyan accent on neutral light or dark surfaces. |
 | `suncrow-gold` | Warm copper and gold palette that matches the burnished mark. |
 | `suncrow-dawn` | Rose and peach morning light over warm ivory surfaces. |
 | `suncrow-jade` | Calm tea-green and pine tones with a cool mineral edge. |
 | `suncrow-dusk` | Indigo and violet twilight with a soft periwinkle glow. |
 | `suncrow-ember` | Burnt clay and ember orange over grounded stone surfaces. |
-| `tangerine` | Suncrow Citrus: orange accent with a lighter, friendlier tone. |
+| `suncrow-citrus` | Suncrow Citrus: orange accent with a lighter, friendlier tone. |
 
 Every preset provides both light and dark token sets. Presets only change CSS custom
 properties (colours, borders, shadows and chart colours). They do not change routes, data,
@@ -60,9 +60,10 @@ Light and dark comparison captures for all 11 presets live in `screenshots/theme
 section of the README embeds them as a collapsible gallery. Add a matching capture when you add
 a preset.
 
-Every preset now uses a `Suncrow <semantic name>` display name. The internal `value` is
-unchanged (`brutalist`, `neon`, `soft-pop`, `tangerine` and so on), so existing theme cookies
-keep working without a migration.
+Every preset uses a `Suncrow <semantic name>` display name and the matching `value` slug
+(`suncrow-aurora`, `suncrow-citrus`, `suncrow-iris`, `suncrow-signal` and so on). Theme cookies
+written before the rename (`neon`, `tangerine`, `soft-pop`, `brutalist`) are mapped to the new
+values by the boot script and rewritten automatically.
 
 The Suncrow presets share `web/src/styles/suncrow-family.css`. Each preset supplies only its
 colour tokens; the family layer adds the common sidebar finish, active navigation, card
@@ -90,8 +91,8 @@ style.
    ```
 
 3. Define the light palette under `:root[data-theme-preset="display-name"]` and the dark
-   palette under `.dark:root[data-theme-preset="display-name"]`. Presets whose value starts
-   with `suncrow-` automatically inherit the shared family finish.
+   palette under `.dark:root[data-theme-preset="display-name"]`. Add family palettes to
+   `SUNCROW_FAMILY_PRESETS` in `theme.ts` to inherit the shared family finish.
 4. Keep the semantic token names used by the default theme (`--background`, `--foreground`,
    `--card`, `--primary`, `--sidebar-*`, `--chart-*`, shadows and so on). Do not hard-code
    colours in components.

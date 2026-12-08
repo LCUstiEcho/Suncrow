@@ -1,9 +1,9 @@
 /* 
 label: Suncrow Signal
-value: brutalist 
+value: suncrow-signal
 */
 
-:root[data-theme-preset="brutalist"] {
+:root[data-theme-preset="suncrow-signal"] {
   --radius: 0.625rem;
   --card: oklch(1 0 0);
   --card-foreground: oklch(0 0 0);
@@ -56,7 +56,7 @@ value: brutalist
   --shadow-2xl: 0 16px 40px color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 
-.dark:root[data-theme-preset="brutalist"] {
+.dark:root[data-theme-preset="suncrow-signal"] {
   --background: oklch(0 0 0);
   --foreground: oklch(1 0 0);
   --card: oklch(0.3211 0 0);

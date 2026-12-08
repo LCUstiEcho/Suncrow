@@ -37,16 +37,16 @@ Next.js 会给输出的图标 URL 附加内容哈希，因此新构建通常会�
 | 值 | 风格 |
 | --- | --- |
 | `default` | Suncrow Mono：中性黑白灰，作为默认配色。 |
-| `brutalist` | Suncrow Signal：高对比红橙色强调和硬朗边界。 |
-| `neon` | Suncrow Aurora：深色底配亮青色强调。 |
-| `soft-pop` | Suncrow Iris：柔和紫色强调和圆润表面。 |
+| `suncrow-signal` | Suncrow Signal：高对比红橙色强调和硬朗边界。 |
+| `suncrow-aurora` | Suncrow Aurora：深色底配亮青色强调。 |
+| `suncrow-iris` | Suncrow Iris：柔和紫色强调和圆润表面。 |
 | `suncrow-cyan` | 冷青色强调，保留中性明暗底。 |
 | `suncrow-gold` | 与铜质标识呼应的暖铜 / 金色配色。 |
 | `suncrow-dawn` | 玫瑰与蜜桃色的晨光，搭配暖象牙底色。 |
 | `suncrow-jade` | 安静的茶绿与松柏色，带一点矿物冷感。 |
 | `suncrow-dusk` | 靛蓝与紫色暮光，叠加柔和的蓝紫微光。 |
 | `suncrow-ember` | 陶土红与余烬橙，落在温暖的石质底色上。 |
-| `tangerine` | Suncrow Citrus：橙色强调，整体更轻快。 |
+| `suncrow-citrus` | Suncrow Citrus：橙色强调，整体更轻快。 |
 
 每个预设都同时提供亮色和深色令牌。预设只改变 CSS 自定义属性（颜色、边框、阴影和图表色），
 不会改变路由、数据、权限或组件行为。所选预设保存在客户端 Cookie 中，并由主题启动脚本在
@@ -55,8 +55,9 @@ Next.js 会给输出的图标 URL 附加内容哈希，因此新构建通常会�
 全部 11 套主题的亮色 / 深色对比截图存放在 `screenshots/themes/`；README 的“界面主题”一节
 以可折叠画廊的形式嵌入了这些图片，新增预设时请同步补一张对比图。
 
-所有预设的显示名统一为 `Suncrow <语义名>`。内部 `value` 保持原样（例如 `brutalist`、
-`neon`、`soft-pop`、`tangerine`），因此升级后已有的主题 Cookie 仍然有效，不需要迁移。
+所有预设的显示名统一为 `Suncrow <语义名>`，内部 `value` 使用同名 slug（例如
+`suncrow-aurora`、`suncrow-citrus`、`suncrow-iris`、`suncrow-signal`）。改名前的主题 Cookie
+（`neon`、`tangerine`、`soft-pop`、`brutalist`）会由启动脚本映射到新值并自动改写。
 
 Suncrow 系列共用 `web/src/styles/suncrow-family.css`。每个预设只负责颜色令牌，共享层统一
 处理侧边栏质感、选中导航、卡片表面、主按钮、标签页和额度条。这样 Cyan、Gold、Dawn、Jade、
@@ -81,8 +82,8 @@ Suncrow Signal、圆润的 Suncrow Iris 和铜色的 Suncrow Gold 会得到各�
    ```
 
 3. 在 `:root[data-theme-preset="display-name"]` 下定义亮色配色，在
-   `.dark:root[data-theme-preset="display-name"]` 下定义深色配色。值以 `suncrow-` 开头的
-   预设会自动继承共享视觉层。
+   `.dark:root[data-theme-preset="display-name"]` 下定义深色配色。需要共享视觉层的新预设请
+   加入 `theme.ts` 的 `SUNCROW_FAMILY_PRESETS`。
 4. 沿用默认主题的语义令牌名称（`--background`、`--foreground`、`--card`、`--primary`、
    `--sidebar-*`、`--chart-*`、各类阴影等），不要在组件中写死颜色。
 5. 在 `web/` 目录执行 `npm run generate:presets`，更新生成的预设列表。

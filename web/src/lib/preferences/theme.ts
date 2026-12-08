@@ -23,7 +23,7 @@ export const THEME_PRESET_OPTIONS = [
   },
   {
     label: "Suncrow Aurora",
-    value: "neon",
+    value: "suncrow-aurora",
     primary: {
       light: "#00685f",
       dark: "#54eccd",
@@ -31,7 +31,7 @@ export const THEME_PRESET_OPTIONS = [
   },
   {
     label: "Suncrow Citrus",
-    value: "tangerine",
+    value: "suncrow-citrus",
     primary: {
       light: "oklch(0.64 0.17 36.44)",
       dark: "oklch(0.64 0.17 36.44)",
@@ -79,7 +79,7 @@ export const THEME_PRESET_OPTIONS = [
   },
   {
     label: "Suncrow Iris",
-    value: "soft-pop",
+    value: "suncrow-iris",
     primary: {
       light: "oklch(0.5106 0.2301 276.9656)",
       dark: "oklch(0.6801 0.1583 276.9349)",
@@ -95,7 +95,7 @@ export const THEME_PRESET_OPTIONS = [
   },
   {
     label: "Suncrow Signal",
-    value: "brutalist",
+    value: "suncrow-signal",
     primary: {
       light: "oklch(0.6489 0.237 26.9728)",
       dark: "oklch(0.7044 0.1872 23.1858)",
@@ -108,3 +108,32 @@ export const THEME_PRESET_VALUES = THEME_PRESET_OPTIONS.map((p) => p.value);
 export type ThemePreset = (typeof THEME_PRESET_OPTIONS)[number]["value"];
 
 // --- generated:themePresets:end ---
+
+// The first four presets shipped with legacy cookie values. Keep reading them
+// so a theme chosen before the rename survives the upgrade.
+export const LEGACY_THEME_PRESET_VALUES: Record<string, ThemePreset> = {
+  neon: "suncrow-aurora",
+  tangerine: "suncrow-citrus",
+  "soft-pop": "suncrow-iris",
+  brutalist: "suncrow-signal",
+};
+
+export function normalizeThemePreset(value: string | null | undefined): string {
+  if (!value) return value ?? "";
+  return LEGACY_THEME_PRESET_VALUES[value] ?? value;
+}
+
+// Aurora, Citrus, Iris and Signal keep their own surfaces; the remaining
+// palettes share the Suncrow family finish.
+export const SUNCROW_FAMILY_PRESETS: readonly ThemePreset[] = [
+  "suncrow-cyan",
+  "suncrow-dawn",
+  "suncrow-dusk",
+  "suncrow-ember",
+  "suncrow-gold",
+  "suncrow-jade",
+];
+
+export function themePresetFamily(value: string): "suncrow" | undefined {
+  return (SUNCROW_FAMILY_PRESETS as readonly string[]).includes(value) ? "suncrow" : undefined;
+}

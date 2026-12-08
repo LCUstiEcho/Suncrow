@@ -111,16 +111,16 @@ Suncrow 内置 11 套主题预设，每套都提供亮色与深色两套令牌�
 | 主题 | `theme_preset` | 风格 |
 | --- | --- | --- |
 | Suncrow Mono | `default` | 中性黑白灰，默认配色。 |
-| Suncrow Aurora | `neon` | 深色底配亮青色强调，带霓虹感。 |
-| Suncrow Citrus | `tangerine` | 橙色强调，整体更轻快。 |
+| Suncrow Aurora | `suncrow-aurora` | 深色底配亮青色强调，带霓虹感。 |
+| Suncrow Citrus | `suncrow-citrus` | 橙色强调，整体更轻快。 |
 | Suncrow Cyan | `suncrow-cyan` | 冷青色强调，保留中性的明暗底。 |
 | Suncrow Dawn | `suncrow-dawn` | 玫瑰与蜜桃色的晨光，搭配暖象牙底。 |
 | Suncrow Dusk | `suncrow-dusk` | 靛蓝与紫色暮光，叠加柔和的蓝紫微光。 |
 | Suncrow Ember | `suncrow-ember` | 陶土红与余烬橙，落在温暖的石质底色上。 |
 | Suncrow Gold | `suncrow-gold` | 与铜质标识呼应的暖铜 / 金色配色。 |
-| Suncrow Iris | `soft-pop` | 柔和紫色强调和圆润表面。 |
+| Suncrow Iris | `suncrow-iris` | 柔和紫色强调和圆润表面。 |
 | Suncrow Jade | `suncrow-jade` | 安静的茶绿与松柏色，带一点矿物冷感。 |
-| Suncrow Signal | `brutalist` | 高对比红橙色强调和硬朗边界。 |
+| Suncrow Signal | `suncrow-signal` | 高对比红橙色强调和硬朗边界。 |
 
 下面是全部主题的亮色 / 深色对比图（同一页面、同一组演示数据），点击主题名展开：
 
@@ -134,14 +134,14 @@ Suncrow 内置 11 套主题预设，每套都提供亮色与深色两套令牌�
 <details>
 <summary><strong>Suncrow Aurora</strong> · 深色霓虹</summary>
 
-![Suncrow Aurora 亮色与深色对比](screenshots/themes/neon.zh-CN.png)
+![Suncrow Aurora 亮色与深色对比](screenshots/themes/suncrow-aurora.zh-CN.png)
 
 </details>
 
 <details>
 <summary><strong>Suncrow Citrus</strong> · 轻快橙</summary>
 
-![Suncrow Citrus 亮色与深色对比](screenshots/themes/tangerine.zh-CN.png)
+![Suncrow Citrus 亮色与深色对比](screenshots/themes/suncrow-citrus.zh-CN.png)
 
 </details>
 
@@ -183,7 +183,7 @@ Suncrow 内置 11 套主题预设，每套都提供亮色与深色两套令牌�
 <details>
 <summary><strong>Suncrow Iris</strong> · 柔和紫</summary>
 
-![Suncrow Iris 亮色与深色对比](screenshots/themes/soft-pop.zh-CN.png)
+![Suncrow Iris 亮色与深色对比](screenshots/themes/suncrow-iris.zh-CN.png)
 
 </details>
 
@@ -197,7 +197,7 @@ Suncrow 内置 11 套主题预设，每套都提供亮色与深色两套令牌�
 <details>
 <summary><strong>Suncrow Signal</strong> · 高对比信号</summary>
 
-![Suncrow Signal 亮色与深色对比](screenshots/themes/brutalist.zh-CN.png)
+![Suncrow Signal 亮色与深色对比](screenshots/themes/suncrow-signal.zh-CN.png)
 
 </details>
 

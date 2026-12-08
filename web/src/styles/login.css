@@ -17,29 +17,29 @@
 }
 
 /* Suncrow Signal uses a warm primary-tinted glow like the other presets. */
-:root[data-theme-preset="brutalist"] {
+:root[data-theme-preset="suncrow-signal"] {
   --login-card-shadow: 0 24px 70px -30px color-mix(in srgb, var(--primary) 38%, transparent);
 }
 
-.dark:root[data-theme-preset="brutalist"] {
+.dark:root[data-theme-preset="suncrow-signal"] {
   --login-card-shadow: 0 28px 80px -32px color-mix(in srgb, var(--primary) 42%, transparent);
 }
 
-:root[data-theme-preset="brutalist"] [data-slot="login-brand-glow"] {
+:root[data-theme-preset="suncrow-signal"] [data-slot="login-brand-glow"] {
   display: none;
 }
 
 /* Each remaining preset gets a depth cue tinted by its own primary colour. */
-:root[data-theme-preset="neon"] {
+:root[data-theme-preset="suncrow-aurora"] {
   --login-card-shadow:
     0 24px 70px -30px color-mix(in srgb, var(--primary) 42%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--primary) 16%, transparent);
 }
 
-:root[data-theme-preset="soft-pop"] {
+:root[data-theme-preset="suncrow-iris"] {
   --login-card-shadow: 0 26px 70px -26px color-mix(in srgb, var(--primary) 38%, transparent);
 }
 
-:root[data-theme-preset="tangerine"] {
+:root[data-theme-preset="suncrow-citrus"] {
   --login-card-shadow: 0 24px 70px -28px color-mix(in srgb, var(--primary) 42%, transparent);
 }
