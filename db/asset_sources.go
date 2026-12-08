@@ -1031,11 +1031,14 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 	var assetID int64
 	switch {
 	case hostDomain != "" && (scheme == "http" || scheme == "https"):
+		statusCode, contentLength := parseFOFAHTTPHeader(rawValues["header"])
 		assetID, err = as.UpsertHTTPService(UpsertHTTPServiceReq{
-			URL:         target,
-			IP:          ip,
-			PageTitle:   item.Title,
-			FaviconMMH3: rawValues["icon_hash"],
+			URL:           target,
+			IP:            ip,
+			StatusCode:    statusCode,
+			ContentLength: contentLength,
+			PageTitle:     item.Title,
+			FaviconMMH3:   rawValues["icon_hash"],
 		})
 	case hostDomain != "":
 		if rootDomain == hostDomain {
@@ -1097,6 +1100,39 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 		return 0, "", err
 	}
 	return assetID, target, nil
+}
+
+// parseFOFAHTTPHeader extracts the status code and Content-Length from the raw
+// response header FOFA returns for the "header" field. Imported rows often have
+// no linked task, so the normal HTTP completion lane cannot probe them under a
+// task target scope; recording what FOFA already observed keeps status and size
+// useful without an extra request.
+func parseFOFAHTTPHeader(raw string) (*int, *int64) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	statusFields := strings.Fields(strings.TrimSpace(lines[0]))
+	if len(statusFields) < 2 || !strings.HasPrefix(strings.ToUpper(statusFields[0]), "HTTP/") {
+		return nil, nil
+	}
+	status, err := strconv.Atoi(statusFields[1])
+	if err != nil || status < 100 || status > 599 {
+		return nil, nil
+	}
+	var contentLength *int64
+	for _, line := range lines[1:] {
+		name, value, ok := strings.Cut(line, ":")
+		if !ok || !strings.EqualFold(strings.TrimSpace(name), "Content-Length") {
+			continue
+		}
+		if length, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && length >= 0 {
+			contentLength = &length
+		}
+		break
+	}
+	return &status, contentLength
 }
 
 // assignFOFADerivedCompany gives the host wrapper assets (root domain and

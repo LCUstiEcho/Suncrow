@@ -35,7 +35,7 @@ const (
 // DroppedFields instead of failing the whole query.
 var DefaultFields = []string{
 	"host", "ip", "port", "protocol", "domain", "title", "server", "icp", "link",
-	"icon_hash", "jarm", "cname", "country", "province", "city", "os",
+	"icon_hash", "jarm", "cname", "country", "province", "city", "os", "header",
 }
 
 // AllowedFields is the server-side whitelist. Unknown fields are rejected so a
