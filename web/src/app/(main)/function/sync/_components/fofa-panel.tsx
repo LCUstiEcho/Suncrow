@@ -1289,12 +1289,12 @@ export function FofaPanel() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={historyBusy}>{t("Cancel")}</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={(event) => {
                 event.preventDefault();
                 void deleteRun();
               }}
               disabled={historyBusy}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {historyBusy ? t("Deleting…") : t("Confirm delete")}
             </AlertDialogAction>
@@ -1315,12 +1315,12 @@ export function FofaPanel() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={historyBusy}>{t("Cancel")}</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={(event) => {
                 event.preventDefault();
                 void clearHistory();
               }}
               disabled={historyBusy}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {historyBusy ? t("Clearing…") : t("Clear history")}
             </AlertDialogAction>
