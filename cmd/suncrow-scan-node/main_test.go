@@ -32,6 +32,39 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	}
 }
 
+func TestHttpxScreenshotThreadsAreCapped(t *testing.T) {
+	t.Setenv("SUNCROW_SCAN_THREADS", "10")
+	t.Setenv("SUNCROW_SCAN_SCREENSHOT_THREADS", "2")
+	args, _, err := engineCommand("httpx", json.RawMessage(`{"screenshot":true}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.Index(args, "-threads")
+	if idx < 0 || idx+1 >= len(args) || args[idx+1] != "2" {
+		t.Fatalf("screenshot threads = %v, want 2 in %v", args, args)
+	}
+
+	args, _, err = engineCommand("httpx", json.RawMessage(`{"screenshot":false}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx = slices.Index(args, "-threads")
+	if idx < 0 || idx+1 >= len(args) || args[idx+1] != "10" {
+		t.Fatalf("non-screenshot threads = %v, want 10 in %v", args, args)
+	}
+}
+
+func TestDockerArgsApplyEngineResourceLimits(t *testing.T) {
+	cfg := config{instanceID: "test", dockerNetwork: "bridge", engineMemory: "1g", engineCPUs: "2"}
+	args := dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", "direct", nil)
+	for _, want := range [][2]string{{"--memory", "1g"}, {"--memory-swap", "1g"}, {"--cpus", "2"}} {
+		idx := slices.Index(args, want[0])
+		if idx < 0 || idx+1 >= len(args) || args[idx+1] != want[1] {
+			t.Fatalf("%s %s missing from %v", want[0], want[1], args)
+		}
+	}
+}
+
 func TestScanNoiseProfileControlsUserAgentAndRate(t *testing.T) {
 	t.Setenv("SUNCROW_TARGET_USER_AGENT", "")
 	t.Setenv("SUNCROW_SCAN_RATE", "")

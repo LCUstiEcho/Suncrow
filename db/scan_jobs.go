@@ -1104,10 +1104,7 @@ func createWorkItemsTx(tx *sql.Tx, jobID int64, st scan.Step, targets []string) 
 	if !ok {
 		return fmt.Errorf("unknown scan engine %q", cfg.Engine)
 	}
-	batch := cfg.BatchSize
-	if batch <= 0 {
-		batch = 50
-	}
+	batch := workItemBatchSize(cfg)
 	targets, err := filterCDNTargetsTx(tx, cfg.Engine, cfg.Params, targets)
 	if err != nil {
 		return err
@@ -1145,6 +1142,20 @@ ON CONFLICT (job_id, step_id, engine, input_key) DO NOTHING`,
 		}
 	}
 	return nil
+}
+
+func workItemBatchSize(cfg stepConfig) int {
+	batch := cfg.BatchSize
+	if batch <= 0 {
+		batch = 50
+	}
+	// httpx screenshots spawn one headless browser per target. Large batches
+	// exhaust small hosts, which then stalls the control plane and expires
+	// otherwise healthy leases, so keep each screenshot work item bounded.
+	if cfg.Engine == "httpx" && scanParamBool(cfg.Params, "screenshot", true) && batch > 20 {
+		batch = 20
+	}
+	return batch
 }
 
 // scanParamBool reads a boolean scan-template parameter. JSON numbers and the

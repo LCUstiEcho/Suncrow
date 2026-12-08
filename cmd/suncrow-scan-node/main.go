@@ -52,6 +52,8 @@ type config struct {
 	dockerNetwork     string
 	egressProxy       string
 	requireEgress     bool
+	engineMemory      string
+	engineCPUs        string
 	workRoot          string
 	workTimeout       time.Duration
 }
@@ -74,6 +76,8 @@ func main() {
 	flag.StringVar(&cfg.dockerNetwork, "docker-network", envOr("SUNCROW_SCAN_DOCKER_NETWORK", "bridge"), "docker network for engine containers")
 	flag.StringVar(&cfg.egressProxy, "egress-proxy", os.Getenv("SUNCROW_SCAN_EGRESS_PROXY"), "per-work-item egress proxy URL")
 	flag.BoolVar(&cfg.requireEgress, "require-egress", os.Getenv("SUNCROW_SCAN_REQUIRE_EGRESS") == "1", "refuse work that would run with direct egress")
+	flag.StringVar(&cfg.engineMemory, "engine-memory", envOr("SUNCROW_SCAN_ENGINE_MEMORY", "1g"), "memory limit for an engine container")
+	flag.StringVar(&cfg.engineCPUs, "engine-cpus", envOr("SUNCROW_SCAN_ENGINE_CPUS", "2"), "CPU limit for an engine container")
 	flag.StringVar(&cfg.workRoot, "work-root", envOr("SUNCROW_SCAN_WORK_ROOT", os.TempDir()), "parent directory for engine work dirs")
 	flag.DurationVar(&cfg.workTimeout, "work-timeout", envDuration("SUNCROW_SCAN_WORK_TIMEOUT", 2*time.Hour), "maximum runtime for one work item; screenshot jobs are capped lower")
 	flag.Parse()
@@ -564,7 +568,9 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, ar
 	out := []string{
 		"run", "--rm", "--name", name,
 		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-		"--pids-limit", "256", "--memory", "2g", "--cpus", "2",
+		"--pids-limit", "256",
+		"--memory", cfg.engineMemory, "--memory-swap", cfg.engineMemory,
+		"--cpus", cfg.engineCPUs,
 		// Chromium extracts and execs its leakless helper under TMPDIR. The
 		// container still has a read-only rootfs, no-new-privileges and all
 		// capabilities dropped, so the tmpfs must allow execution.
@@ -597,6 +603,9 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		return []string{"-dL", "/work/input.txt", "-silent", "-o", "/work/output.txt"}, "output.txt", nil
 	case "httpx":
 		threads := paramInt(p, "threads", defaultScanThreads())
+		if screenshotRequested(params) {
+			threads = min(threads, defaultScreenshotThreads())
+		}
 		args := []string{"-l", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl",
 			"-threads", strconv.Itoa(threads)}
 		if ua := scanUserAgent(); ua != "" {
@@ -780,7 +789,55 @@ func defaultScanThreads() int {
 			return n
 		}
 	}
+	// Engine concurrency is the main memory multiplier. Chromium-backed
+	// screenshot runs on a small host must not be allowed to exhaust RAM and
+	// stall the control plane, which would also break lease heartbeats.
+	total := hostMemoryMiB()
+	switch {
+	case total > 0 && total < 3072:
+		return 3
+	case total > 0 && total < 6144:
+		return 6
+	}
 	return 10
+}
+
+func defaultScreenshotThreads() int {
+	if raw := strings.TrimSpace(os.Getenv("SUNCROW_SCAN_SCREENSHOT_THREADS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	total := hostMemoryMiB()
+	switch {
+	case total > 0 && total < 3072:
+		return 2
+	case total > 0 && total < 6144:
+		return 3
+	}
+	return 5
+}
+
+func hostMemoryMiB() int {
+	data, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "MemTotal:") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return 0
+		}
+		kb, err := strconv.Atoi(fields[1])
+		if err != nil {
+			return 0
+		}
+		return kb / 1024
+	}
+	return 0
 }
 
 func paramBool(params map[string]any, key string, fallback bool) bool {
