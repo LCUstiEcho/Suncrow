@@ -57,6 +57,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { useActiveCompanyID } from "@/stores/company/company-store";
 import type {
   AssetSourceConfig,
   AssetSourceImportResult,
@@ -98,11 +99,12 @@ const FIELD_OPTIONS = [
 ];
 
 export function FofaPanel() {
+  const activeCompanyID = useActiveCompanyID();
   const [status, setStatus] = React.useState<AssetSourceConfig | null>(null);
   const [companies, setCompanies] = React.useState<Company[]>([]);
   const [queries, setQueries] = React.useState<AssetSourceQuery[]>([]);
   const [runs, setRuns] = React.useState<AssetSourceRun[]>([]);
-  const [companyId, setCompanyId] = React.useState("");
+  const [companyId, setCompanyId] = React.useState(() => (activeCompanyID ? String(activeCompanyID) : ""));
   const [baseURL, setBaseURL] = React.useState("https://fofa.info");
   const [apiKey, setApiKey] = React.useState("");
   const [showKey, setShowKey] = React.useState(false);
@@ -162,6 +164,14 @@ export function FofaPanel() {
   React.useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Follow the sidebar switcher; the local select still allows a one-off override.
+  const lastActiveCompany = React.useRef(activeCompanyID);
+  React.useEffect(() => {
+    if (lastActiveCompany.current === activeCompanyID) return;
+    lastActiveCompany.current = activeCompanyID;
+    setCompanyId(activeCompanyID ? String(activeCompanyID) : "");
+  }, [activeCompanyID]);
 
   const configured = !!status?.configured;
   const company = companies.find((c) => String(c.id) === companyId);
