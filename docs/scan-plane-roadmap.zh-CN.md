@@ -1046,6 +1046,22 @@ stages:
 
 后续如果镜像过大，再拆成 `discovery`、`web`、`vuln` 三个引擎包。拆分依据应该是构建体积、更新频率和权限差异，而不是“一个工具一个镜像”的形式。
 
+#### 6.4.1 nuclei 模板集与速率
+
+引擎镜像里的 `nuclei-templates` 是完整模板库（约 8000+ 个模板，含 CVE、指纹、面板、
+fuzzing、headless、DAST、OSINT、token-spray 等）。默认全量扫描会让一个 3 目标的基础
+作业跑上接近一小时，看起来像卡死。因此扫描节点默认只加载基础 Web 漏洞面目录：
+
+- `http/cves`、`http/cnvd`：已知漏洞
+- `http/exposures`、`http/misconfiguration`：暴露面与配置缺陷
+- `http/takeovers`、`http/vulnerabilities`：接管与通用漏洞
+
+指纹、面板枚举、fuzzing、headless、DAST、OSINT、口令喷洒等属于深度扫描内容，需要时
+在工作项 `params.templates` 中显式指定，或用 `NUCLEI_TEMPLATES` 覆盖整个节点的模板集。
+
+速率方面，通用噪声档位（balanced = 5 req/s）对几千个模板来说过慢，nuclei 单独使用
+`SUNCROW_SCAN_NUCLEI_RATE`，默认 25 req/s；工作项 `params.rate` 优先级最高。
+
 镜像要求：
 
 - 非 root 用户运行；

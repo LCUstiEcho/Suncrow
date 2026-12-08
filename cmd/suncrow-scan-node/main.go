@@ -696,11 +696,11 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		if ua := scanUserAgent(); ua != "" {
 			args = append(args, "-H", "User-Agent: "+ua)
 		}
-		if rate := paramInt(p, "rate", defaultScanRate()); rate > 0 {
+		if rate := paramInt(p, "rate", defaultNucleiRate()); rate > 0 {
 			args = append(args, "-rl", strconv.Itoa(rate))
 		}
-		if templates := strings.TrimSpace(os.Getenv("NUCLEI_TEMPLATES")); templates != "" {
-			args = append(args, "-t", templates)
+		if templates := nucleiTemplateSet(p); len(templates) > 0 {
+			args = append(args, "-t", strings.Join(templates, ","))
 		}
 		if sev, ok := p["severity"].([]any); ok && len(sev) > 0 {
 			vals := make([]string, 0, len(sev))
@@ -806,6 +806,79 @@ func defaultScanRate() int {
 	default:
 		return 5
 	}
+}
+
+// defaultNucleiTemplates is the baseline Web vulnerability surface shipped in
+// the engine image. The full nuclei-templates tree also carries technology
+// fingerprinting, panel enumeration, fuzzing, headless, DAST, OSINT and token
+// spraying templates; those multiply requests per target (the tree is eight
+// thousand templates) and made a three-host baseline job look hung. Operators
+// can still run them by naming templates on the work item or in
+// NUCLEI_TEMPLATES.
+var defaultNucleiTemplates = []string{
+	"/opt/nuclei-templates/http/cves",
+	"/opt/nuclei-templates/http/cnvd",
+	"/opt/nuclei-templates/http/exposures",
+	"/opt/nuclei-templates/http/misconfiguration",
+	"/opt/nuclei-templates/http/takeovers",
+	"/opt/nuclei-templates/http/vulnerabilities",
+}
+
+// nucleiTemplateSet resolves the template paths for one work item: explicit
+// params win over the deployment override, which wins over the built-in
+// baseline set.
+func nucleiTemplateSet(p map[string]any) []string {
+	if v, ok := p["templates"]; ok {
+		if list := splitTemplateList(v); len(list) > 0 {
+			return list
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("NUCLEI_TEMPLATES")); raw != "" {
+		if list := splitTemplateList(raw); len(list) > 0 {
+			return list
+		}
+	}
+	return defaultNucleiTemplates
+}
+
+func splitTemplateList(v any) []string {
+	var parts []string
+	switch t := v.(type) {
+	case string:
+		parts = strings.Split(t, ",")
+	case []any:
+		for _, item := range t {
+			if s, ok := item.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+	case []string:
+		parts = t
+	}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// defaultNucleiRate is separate from defaultScanRate because nuclei multiplies
+// every target by thousands of templates. The generic balanced brake (5 req/s)
+// turns a normal baseline job into an hour-long run, so nuclei defaults to a
+// rate that still stays gentle for in-scope assets. A work-item "rate" param or
+// SUNCROW_SCAN_NUCLEI_RATE wins.
+func defaultNucleiRate() int {
+	if raw := strings.TrimSpace(os.Getenv("SUNCROW_SCAN_NUCLEI_RATE")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	if rate := defaultScanRate(); rate > 25 {
+		return rate
+	}
+	return 25
 }
 
 func defaultScanThreads() int {

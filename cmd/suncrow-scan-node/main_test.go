@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -117,6 +118,72 @@ func TestScanNoiseProfileControlsUserAgentAndRate(t *testing.T) {
 	}
 	if !slices.Contains(args, "-H") || !slices.Contains(args, "-rl") || !slices.Contains(args, "5") {
 		t.Fatalf("balanced profile missing UA/rate: %v", args)
+	}
+}
+
+func flagValue(args []string, flag string) string {
+	for i, arg := range args {
+		if arg == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func TestNucleiRunsTheBaselineTemplateSet(t *testing.T) {
+	t.Setenv("NUCLEI_TEMPLATES", "")
+	t.Setenv("SUNCROW_SCAN_NUCLEI_RATE", "")
+	t.Setenv("SUNCROW_SCAN_RATE", "")
+	t.Setenv("SUNCROW_NOISE_PROFILE", "balanced")
+
+	args, _, err := engineCommand("nuclei", json.RawMessage(`{}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates := flagValue(args, "-t")
+	if templates == "" {
+		t.Fatalf("nuclei must always name its template set: %v", args)
+	}
+	for _, want := range []string{"http/cves", "http/exposures", "http/misconfiguration"} {
+		if !strings.Contains(templates, want) {
+			t.Fatalf("baseline template set is missing %s: %s", want, templates)
+		}
+	}
+	for _, unwanted := range []string{"fuzzing", "headless", "osint", "token-spray", "technologies"} {
+		if strings.Contains(templates, unwanted) {
+			t.Fatalf("baseline template set must not include %s: %s", unwanted, templates)
+		}
+	}
+	if got := flagValue(args, "-rl"); got != "25" {
+		t.Fatalf("balanced noise profile must not cap nuclei at the generic 5 req/s: -rl %q", got)
+	}
+}
+
+func TestNucleiTemplateAndRateOverrides(t *testing.T) {
+	t.Setenv("SUNCROW_NOISE_PROFILE", "balanced")
+
+	t.Setenv("NUCLEI_TEMPLATES", "/custom/one,/custom/two")
+	t.Setenv("SUNCROW_SCAN_NUCLEI_RATE", "40")
+	args, _, err := engineCommand("nuclei", json.RawMessage(`{}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := flagValue(args, "-t"); got != "/custom/one,/custom/two" {
+		t.Fatalf("deployment template override = %q", got)
+	}
+	if got := flagValue(args, "-rl"); got != "40" {
+		t.Fatalf("deployment rate override = %q", got)
+	}
+
+	args, _, err = engineCommand("nuclei", json.RawMessage(`{"templates":["/job/only"],"rate":3}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := flagValue(args, "-t"); got != "/job/only" {
+		t.Fatalf("work item template override = %q", got)
+	}
+	if got := flagValue(args, "-rl"); got != "3" {
+		t.Fatalf("work item rate override = %q", got)
 	}
 }
 

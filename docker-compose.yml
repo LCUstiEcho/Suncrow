@@ -223,6 +223,7 @@ services:
       SUNCROW_NOISE_PROFILE: ${SUNCROW_NOISE_PROFILE:-balanced}
       SUNCROW_TARGET_USER_AGENT: ${SUNCROW_TARGET_USER_AGENT:-Suncrow-Assessment/1.0 (+https://github.com/LCUstiEcho/suncrow)}
       SUNCROW_SCAN_RATE: ${SUNCROW_SCAN_RATE:-}
+      SUNCROW_SCAN_NUCLEI_RATE: ${SUNCROW_SCAN_NUCLEI_RATE:-}
       SUNCROW_SCAN_THREADS: ${SUNCROW_SCAN_THREADS:-}
     logging: *default-logging
     restart: unless-stopped
