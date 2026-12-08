@@ -51,7 +51,7 @@ import type {
   ProxyNode,
   ProxyNodeSummary,
 } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, copyText } from "@/lib/utils";
 
 type ActionKind = "reject" | "drain" | "revoke";
 
@@ -1016,11 +1016,10 @@ function EnrollmentDialog({
   }, [nodeId]);
 
   async function copyCommand(kind: "linux" | "windows", command: string) {
-    try {
-      await navigator.clipboard.writeText(command);
+    if (await copyText(command)) {
       setCopied(kind);
       window.setTimeout(() => setCopied((current) => (current === kind ? null : current)), 1500);
-    } catch {
+    } else {
       toast.error(t("Copy failed; select the command manually."));
     }
   }

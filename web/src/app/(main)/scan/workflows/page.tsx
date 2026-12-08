@@ -60,7 +60,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { ScanEnginePack, ScanProfile } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, copyText } from "@/lib/utils";
 
 import { JsonBlock, ScanTime } from "../_components/scan-shared";
 
@@ -958,13 +958,12 @@ function WorkflowDialog({
   };
 
   const copyDefinition = async () => {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(preview, null, 2));
+    if (await copyText(JSON.stringify(preview, null, 2))) {
       setCopied(true);
       toast.success(t("Definition copied"));
       window.setTimeout(() => setCopied(false), 1500);
-    } catch (err) {
-      toast.error(t("Copy failed: {error}", { error: (err as Error).message }));
+    } else {
+      toast.error(t("Copy failed; select the content manually to copy"));
     }
   };
 

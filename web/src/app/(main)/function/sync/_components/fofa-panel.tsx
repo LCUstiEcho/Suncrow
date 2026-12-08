@@ -57,6 +57,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { copyText } from "@/lib/utils";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 import type {
   AssetSourceConfig,
@@ -476,12 +477,9 @@ export function FofaPanel() {
       .map((item) => item.host || item.domain || item.ip)
       .filter(Boolean);
     if (hosts.length === 0) return toast.error(t("Nothing to copy"));
-    try {
-      await navigator.clipboard.writeText(Array.from(new Set(hosts)).join("\n"));
-      toast.success(t("Copied {count} hosts", { count: new Set(hosts).size }));
-    } catch {
-      toast.error(t("Clipboard is unavailable"));
-    }
+    const unique = Array.from(new Set(hosts));
+    if (await copyText(unique.join("\n"))) toast.success(t("Copied {count} hosts", { count: unique.length }));
+    else toast.error(t("Copy failed; select the content manually to copy"));
   };
 
   const toggleSelected = (externalID: string) => {

@@ -22,7 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { ProxyNode, TaskExecutionBinding, TaskPreflightResult } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, copyText } from "@/lib/utils";
 
 const STATE_LABEL: Record<string, string> = {
   unbound: "Unbound",
@@ -206,9 +206,9 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
                 type="button"
                 variant="outline"
                 size="icon"
-                onClick={() => {
-                  void navigator.clipboard.writeText(result.egress_token);
-                  toast.success(t("Token copied"));
+                onClick={async () => {
+                  if (await copyText(result.egress_token)) toast.success(t("Token copied"));
+                  else toast.error(t("Copy failed; select the text manually to copy"));
                 }}
               >
                 <CopyIcon className="size-4" />

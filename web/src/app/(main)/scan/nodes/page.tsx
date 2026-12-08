@@ -53,7 +53,7 @@ import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import type { ScanEnginePack, ScanNode, ScanNodeDesiredState, ScanNodeEvent, ScanRegistrationToken } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, copyText } from "@/lib/utils";
 
 import { ScanArchitectureDialog } from "../_components/scan-architecture-dialog";
 import { JsonBlock, ScanNodeStatusBadge, ScanTime } from "../_components/scan-shared";
@@ -447,9 +447,9 @@ export default function ScanNodesPage() {
                 <Input readOnly value={rotatedToken} className="font-mono text-xs" />
                 <Button
                   variant="outline"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(rotatedToken);
-                    toast.success(t("Token copied"));
+                  onClick={async () => {
+                    if (await copyText(rotatedToken)) toast.success(t("Token copied"));
+                    else toast.error(t("Copy failed; select the text manually to copy"));
                   }}
                 >
                   <CopyIcon className="size-4" /> {t("Copy")}
@@ -1188,12 +1188,8 @@ function NodeEventsDialog({ node, onOpenChange }: { node: ScanNode | null; onOpe
 
   const copyInstance = async () => {
     if (!node?.instance_id) return;
-    try {
-      await navigator.clipboard.writeText(node.instance_id);
-      toast.success(t("Copied"));
-    } catch {
-      toast.error(t("Copy failed; select the text manually to copy"));
-    }
+    if (await copyText(node.instance_id)) toast.success(t("Copied"));
+    else toast.error(t("Copy failed; select the text manually to copy"));
   };
 
   return (
@@ -1530,13 +1526,12 @@ function DeployDialog({
     : "";
 
   const copy = async (value: string, message: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    if (await copyText(value)) {
       setCopied(true);
       toast.success(message);
       window.setTimeout(() => setCopied(false), 1500);
-    } catch (err) {
-      toast.error(t("Copy failed: {error}", { error: (err as Error).message }));
+    } else {
+      toast.error(t("Copy failed; select the content manually to copy"));
     }
   };
 

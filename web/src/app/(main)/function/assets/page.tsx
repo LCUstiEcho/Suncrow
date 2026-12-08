@@ -76,7 +76,7 @@ import type {
   AssetSourceKind,
   Company,
 } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, copyText } from "@/lib/utils";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
 
 import { ArtifactImage } from "./_components/artifact-image";
@@ -1614,9 +1614,9 @@ function AssetDetailSheet({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(asset.url ?? "");
-                    toast.success(t("Copied"));
+                  onClick={async () => {
+                    if (await copyText(asset.url ?? "")) toast.success(t("Copied"));
+                    else toast.error(t("Copy failed; select the content manually to copy"));
                   }}
                 >
                   <CopyIcon className="size-3.5" />

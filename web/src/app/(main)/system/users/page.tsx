@@ -30,7 +30,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { AdminUserSummary, User, UserAuditEvent, UserRole, UserSession } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, copyText } from "@/lib/utils";
 
 function roleLabel(role: string) {
   return role === "admin" ? t("Administrator") : t("Operator");
@@ -746,9 +746,9 @@ export default function UsersPage() {
             <Input readOnly value={tempPassword} className="font-mono" />
             <Button
               variant="outline"
-              onClick={() => {
-                void navigator.clipboard.writeText(tempPassword);
-                toast.success(t("Copied"));
+              onClick={async () => {
+                if (await copyText(tempPassword)) toast.success(t("Copied"));
+                else toast.error(t("Copy failed; select the content manually to copy"));
               }}
             >
               {t("Copy")}
