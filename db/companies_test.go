@@ -431,6 +431,84 @@ func TestRecomputeAttribution(t *testing.T) {
 	}
 }
 
+// An IP created by DNS completion carries the domains that answer from it.
+// When those domains all belong to one company, the IP belongs there too; a
+// shared address that names two companies stays unassigned instead of being
+// guessed into one of them.
+func TestAttributeIPByBoundDomain(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+	cs := d.Companies()
+	as := d.Assets()
+
+	a, _, err := cs.UpsertCompany("IPBoundAttrA", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanupCompany(d, a)
+	b, _, err := cs.UpsertCompany("IPBoundAttrB", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanupCompany(d, b)
+	if _, _, _, errs := cs.AddScope(a, []string{"ipbound-a.test"}, "test", true); len(errs) > 0 {
+		t.Fatalf("scope a: %v", errs)
+	}
+	if _, _, _, errs := cs.AddScope(b, []string{"ipbound-b.test"}, "test", true); len(errs) > 0 {
+		t.Fatalf("scope b: %v", errs)
+	}
+	defer d.Exec(`DELETE FROM assets WHERE ip IN ('203.0.113.201','203.0.113.202')`)
+
+	// Insert path: the bound domain attributes the IP immediately.
+	id, err := as.UpsertIP(UpsertIPReq{IP: "203.0.113.201", BoundDomains: []string{"api.ipbound-a.test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var companyID *int64
+	if err := d.QueryRow(`SELECT company_id FROM assets WHERE id=$1`, id).Scan(&companyID); err != nil {
+		t.Fatal(err)
+	}
+	if companyID == nil || *companyID != a {
+		t.Fatalf("insert attribution = %v, want company %d", companyID, a)
+	}
+
+	// Recompute path: an existing unowned IP is attributed from its bound domain.
+	var existing int64
+	if err := d.QueryRow(`
+INSERT INTO assets(type, ip, bound_domains, company_source)
+VALUES ('ip', '203.0.113.202', '{host.ipbound-a.test}', 'scope')
+RETURNING id`).Scan(&existing); err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.RecomputeAttribution(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT company_id FROM assets WHERE id=$1`, existing).Scan(&companyID); err != nil {
+		t.Fatal(err)
+	}
+	if companyID == nil || *companyID != a {
+		t.Fatalf("recompute attribution = %v, want company %d", companyID, a)
+	}
+
+	// Ambiguous: the same address now names two companies.
+	if _, err := d.Exec(`UPDATE assets SET company_id=NULL, company_source='scope',
+		bound_domains='{host.ipbound-a.test,host.ipbound-b.test}' WHERE id=$1`, existing); err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.RecomputeAttribution(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT company_id FROM assets WHERE id=$1`, existing).Scan(&companyID); err != nil {
+		t.Fatal(err)
+	}
+	if companyID != nil {
+		t.Fatalf("ambiguous IP attributed to %d, want unassigned", *companyID)
+	}
+}
+
 func TestListCompanies(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {

@@ -415,7 +415,7 @@ func (s *AssetStore) UpsertIP(req UpsertIPReq) (int64, error) {
 		})
 	}
 	cseg := calcCSegment(req.IP)
-	companyID, err := s.resolveCompanyWithICP("", req.IP, "")
+	companyID, err := s.resolveIPCompany(req.IP, req.BoundDomains)
 	if err != nil {
 		return 0, err
 	}
@@ -474,6 +474,20 @@ RETURNING id`, req.IP, csegVal, boundDomains, openPortsJSON, companyID, taskIDs,
 	}
 	s.setCountryCode(id, req.IP)
 	return id, nil
+}
+
+// resolveIPCompany attributes an IP through its bound domains when they name
+// exactly one company, then falls back to the IP/CIDR and ICP rules. Domain
+// precedence matches recomputeAttributionTx: a hostname is a stronger statement
+// than the network it currently answers from.
+func (s *AssetStore) resolveIPCompany(ip string, domains []string) (*int64, error) {
+	if s.tx != nil && len(domains) > 0 {
+		companyID, err := resolveUniqueCompanyByDomains(s.tx, domains)
+		if err != nil || companyID != nil {
+			return companyID, err
+		}
+	}
+	return s.resolveCompanyWithICP("", ip, "")
 }
 
 // AppendIPPort appends a {port, service} entry to an existing IP asset's open_ports.

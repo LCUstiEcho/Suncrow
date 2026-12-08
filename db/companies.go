@@ -545,6 +545,33 @@ WHERE a.id = matched.asset_id`); err != nil {
 		return "", err
 	}
 
+	// An IP first inherits the company of the domains that answer from it, but
+	// only when every matching domain belongs to one company. This keeps an IP
+	// created by DNS completion inside the same company as the subdomain that
+	// produced it without guessing when the address is shared.
+	if _, err := tx.Exec(`
+WITH ip_domains AS (
+    SELECT a.id AS asset_id, cs.company_id
+    FROM assets a
+    CROSS JOIN LATERAL unnest(COALESCE(a.bound_domains,'{}')) AS d(domain)
+    JOIN company_scope cs
+      ON cs.kind = 'domain'
+     AND (d.domain = cs.domain OR d.domain LIKE '%.' || cs.domain)
+    WHERE a.company_id IS NULL
+      AND a.type = 'ip'
+), unique_ip AS (
+    SELECT asset_id, min(company_id) AS company_id
+    FROM ip_domains
+    GROUP BY asset_id
+    HAVING count(DISTINCT company_id) = 1
+)
+UPDATE assets a
+SET company_id = unique_ip.company_id, company_source = 'scope'
+FROM unique_ip
+WHERE a.id = unique_ip.asset_id`); err != nil {
+		return "", err
+	}
+
 	// IP/CIDR attribution for still-unowned assets.
 	if _, err := tx.Exec(`
 WITH matched AS (
@@ -792,4 +819,42 @@ LIMIT 1`, normalized).Scan(&cid)
 		}
 	}
 	return nil, nil
+}
+
+// resolveUniqueCompanyByDomains returns the company that owns every bound
+// domain when there is exactly one. An IP can host domains of several
+// companies; attributing it to one of them would be a guess, so an ambiguous
+// answer stays unowned and can still be decided by an IP/CIDR rule.
+func resolveUniqueCompanyByDomains(q interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}, domains []string) (*int64, error) {
+	if len(domains) == 0 {
+		return nil, nil
+	}
+	rows, err := q.Query(`
+SELECT DISTINCT cs.company_id
+FROM unnest($1::text[]) AS d(domain)
+JOIN company_scope cs
+  ON cs.kind = 'domain'
+ AND (d.domain = cs.domain OR d.domain LIKE '%.' || cs.domain)
+LIMIT 2`, domains)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) != 1 {
+		return nil, nil
+	}
+	return &ids[0], nil
 }
