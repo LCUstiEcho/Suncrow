@@ -73,6 +73,13 @@ func (m *Manager) GeoIPStatus(ctx context.Context) GeoIPStatus {
 	if v, _, _ := m.pg.GetSetting(settingGeoIPLastCheck); v != "" {
 		st.LastCheckedAt = v
 	}
+	// The standalone updater writes the manifest but cannot update the settings
+	// table, so prefer the newer of the two timestamps for the "Checked" label.
+	if manifest, ok := geoip.ReadManifest(m.dir); ok && !manifest.CheckedAt.IsZero() {
+		if checked := manifest.CheckedAt.UTC().Format(time.RFC3339); checked > st.LastCheckedAt {
+			st.LastCheckedAt = checked
+		}
+	}
 	if v, _, _ := m.pg.GetSetting(settingGeoIPLastError); v != "" {
 		st.LastError = v
 	}
