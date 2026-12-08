@@ -57,8 +57,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { copyText } from "@/lib/utils";
-import { useActiveCompanyID } from "@/stores/company/company-store";
 import type {
   AssetSourceConfig,
   AssetSourceImportResult,
@@ -68,6 +66,8 @@ import type {
   Company,
   FofaAccountInfo,
 } from "@/lib/types";
+import { copyText } from "@/lib/utils";
+import { useActiveCompanyID } from "@/stores/company/company-store";
 
 const DEFAULT_FIELDS =
   "host,ip,port,protocol,domain,title,server,icp,link,icon_hash,jarm,cname,country,province,city,os";
@@ -123,7 +123,8 @@ export function FofaPanel() {
   const [itemsTotal, setItemsTotal] = React.useState(0);
   const [itemOffset, setItemOffset] = React.useState(0);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
-  const [confirmed, setConfirmed] = React.useState(false);
+  const [authAction, setAuthAction] = React.useState<null | "sync" | "import-selected" | "import-all">(null);
+  const [authChecked, setAuthChecked] = React.useState(false);
   const [importResult, setImportResult] = React.useState<AssetSourceImportResult | null>(null);
   const [scanBusy, setScanBusy] = React.useState(false);
   const [accountInfo, setAccountInfo] = React.useState<FofaAccountInfo | null>(null);
@@ -210,7 +211,8 @@ export function FofaPanel() {
     setItemsTotal(itemResult.total ?? 0);
     setItemOffset(offset);
     setSelected(new Set());
-    setConfirmed(false);
+    setAuthAction(null);
+    setAuthChecked(false);
     setImportResult(null);
   }, []);
 
@@ -236,7 +238,8 @@ export function FofaPanel() {
     setSelected(new Set());
     setImportResult(null);
     setSyncSummary(null);
-    setConfirmed(false);
+    setAuthAction(null);
+    setAuthChecked(false);
     setEffectiveFields([]);
     setDroppedFields([]);
     setOnlyUnimported(false);
@@ -300,7 +303,8 @@ export function FofaPanel() {
     setBusy("search");
     setImportResult(null);
     setSyncSummary(null);
-    setConfirmed(false);
+    setAuthAction(null);
+    setAuthChecked(false);
     setSelected(new Set());
     try {
       const r = await api.fofaSearch({
@@ -340,10 +344,6 @@ export function FofaPanel() {
   const syncAll = async () => {
     if (!companyId) {
       toast.error(t("Select the target company before searching"));
-      return;
-    }
-    if (!confirmed) {
-      toast.error(t("Confirm these assets are authorized for the selected company"));
       return;
     }
     setBusy("sync");
@@ -517,7 +517,6 @@ export function FofaPanel() {
 
   const importSelected = async () => {
     if (!run || !companyId) return;
-    if (!confirmed) return toast.error(t("Confirm these assets are authorized for the selected company"));
     const externalIDs =
       selected.size > 0 ? Array.from(selected) : selectableItems.map((item) => item.external_id).filter(Boolean);
     if (externalIDs.length === 0) return toast.error(t("Select at least one row"));
@@ -544,7 +543,6 @@ export function FofaPanel() {
 
   const importAllRemaining = async () => {
     if (!run || !companyId) return;
-    if (!confirmed) return toast.error(t("Confirm these assets are authorized for the selected company"));
     setBusy("import");
     try {
       const result = await api.fofaImport({
@@ -564,6 +562,29 @@ export function FofaPanel() {
     } finally {
       setBusy("");
     }
+  };
+
+  // Importing third-party index rows needs an explicit authorization check. The
+  // panel only appears after the operator picks an action, so the checkbox is
+  // never a dead gate that the preview dialog cannot reach.
+  const requestAuth = (action: "sync" | "import-selected" | "import-all") => {
+    setAuthChecked(false);
+    setAuthAction(action);
+  };
+
+  const cancelAuth = () => {
+    setAuthAction(null);
+    setAuthChecked(false);
+  };
+
+  const runAuthorized = async () => {
+    const action = authAction;
+    if (!action || !authChecked) return;
+    setAuthAction(null);
+    setAuthChecked(false);
+    if (action === "sync") await syncAll();
+    else if (action === "import-selected") await importSelected();
+    else await importAllRemaining();
   };
 
   const createScan = async () => {
@@ -877,8 +898,8 @@ export function FofaPanel() {
               </Button>
               <Button
                 size="sm"
-                onClick={() => void syncAll()}
-                disabled={busy === "sync" || !configured || !enabled || !confirmed || !companyId}
+                onClick={() => requestAuth("sync")}
+                disabled={busy === "sync" || !configured || !enabled || !companyId}
               >
                 {busy === "sync" ? (
                   <Loader2Icon className="size-4 animate-spin" />
@@ -901,22 +922,17 @@ export function FofaPanel() {
                     pages,
                   })}
             </p>
-            <label
-              htmlFor="fofa-confirm"
-              className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs"
-            >
-              <Checkbox
-                id="fofa-confirm"
-                checked={confirmed}
-                onCheckedChange={(v) => setConfirmed(v === true)}
-                className="mt-0.5"
+            {authAction === "sync" && (
+              <AuthorizePanel
+                id="fofa-authorize-sync"
+                companyName={company?.name ?? t("the selected company")}
+                checked={authChecked}
+                onCheckedChange={setAuthChecked}
+                busy={busy === "sync"}
+                onConfirm={() => void runAuthorized()}
+                onCancel={cancelAuth}
               />
-              <span>
-                {t("I confirm these assets are authorized for {company}.", {
-                  company: company?.name ?? t("the selected company"),
-                })}
-              </span>
-            </label>
+            )}
             {queries.length > 0 && (
               <div className="space-y-2">
                 <p className="flex items-center gap-1 font-medium text-xs">
@@ -1150,14 +1166,27 @@ export function FofaPanel() {
                   </div>
                 )}
                 {run.raw_uri && (
-                  <p className="text-muted-foreground text-[11px]">{t("Raw response: {path}", { path: run.raw_uri })}</p>
+                  <p className="text-muted-foreground text-[11px]">
+                    {t("Raw response: {path}", { path: run.raw_uri })}
+                  </p>
+                )}
+                {(authAction === "import-selected" || authAction === "import-all") && (
+                  <AuthorizePanel
+                    id="fofa-authorize-import"
+                    companyName={company?.name ?? t("the selected company")}
+                    checked={authChecked}
+                    onCheckedChange={setAuthChecked}
+                    busy={busy === "import"}
+                    onConfirm={() => void runAuthorized()}
+                    onCancel={cancelAuth}
+                  />
                 )}
               </div>
               <DialogFooter className="mx-0 mb-0 rounded-none px-5 py-3">
                 <Button
                   size="sm"
-                  onClick={() => void importSelected()}
-                  disabled={busy === "import" || !confirmed || selectableItems.length === 0}
+                  onClick={() => requestAuth("import-selected")}
+                  disabled={busy === "import" || selectableItems.length === 0}
                 >
                   {busy === "import" ? (
                     <Loader2Icon className="size-4 animate-spin" />
@@ -1170,8 +1199,8 @@ export function FofaPanel() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => void importAllRemaining()}
-                    disabled={busy === "import" || !confirmed}
+                    onClick={() => requestAuth("import-all")}
+                    disabled={busy === "import"}
                   >
                     <DownloadIcon className="size-4" />
                     {t("Import all remaining ({count})", { count: itemsTotal - run.imported_count })}
@@ -1197,7 +1226,9 @@ export function FofaPanel() {
               </Badge>
             </CardTitle>
             <div className="flex items-center gap-2">
-              <span className="text-muted-foreground text-xs">{t("Deleting a run never removes imported assets.")}</span>
+              <span className="text-muted-foreground text-xs">
+                {t("Deleting a run never removes imported assets.")}
+              </span>
               <Button
                 variant="ghost"
                 size="sm"
@@ -1275,13 +1306,9 @@ export function FofaPanel() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Delete run #{id}", { id: deleteRunTarget?.id ?? "" })}
-            </AlertDialogTitle>
+            <AlertDialogTitle>{t("Delete run #{id}", { id: deleteRunTarget?.id ?? "" })}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t(
-                "The preview rows of this run are removed. Assets already imported into the company are kept.",
-              )}
+              {t("The preview rows of this run are removed. Assets already imported into the company are kept.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1338,6 +1365,59 @@ function formatTime(value?: string) {
 function formatNumber(value?: number) {
   if (value === undefined || value === null) return "-";
   return new Intl.NumberFormat().format(value);
+}
+
+function AuthorizePanel({
+  id,
+  companyName,
+  checked,
+  onCheckedChange,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  id: string;
+  companyName: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="space-y-2.5 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2.5">
+      <div className="flex items-start gap-2">
+        <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600" />
+        <div className="min-w-0 space-y-1">
+          <p className="font-medium text-xs">{t("Confirm authorization before importing")}</p>
+          <p className="text-muted-foreground text-xs">
+            {t(
+              "FOFA results are third-party data. Confirm the operator holds written authorization for {company} before these rows enter the asset library.",
+              { company: companyName },
+            )}
+          </p>
+        </div>
+      </div>
+      <label htmlFor={id} className="flex cursor-pointer items-start gap-2 text-xs">
+        <Checkbox
+          id={id}
+          checked={checked}
+          onCheckedChange={(value) => onCheckedChange(value === true)}
+          className="mt-0.5"
+        />
+        <span>{t("I confirm the written authorization for {company}.", { company: companyName })}</span>
+      </label>
+      <div className="flex items-center gap-2">
+        <Button size="sm" className="h-7" onClick={onConfirm} disabled={!checked || busy}>
+          {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : <CheckCircle2Icon className="size-3.5" />}
+          {t("Confirm and continue")}
+        </Button>
+        <Button variant="ghost" size="sm" className="h-7" onClick={onCancel} disabled={busy}>
+          {t("Cancel")}
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 function InfoStat({ label, value }: { label: string; value: string | number }) {
