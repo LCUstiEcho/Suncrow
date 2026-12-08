@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,45 @@ import (
 
 	"github.com/LCUstiEcho/suncrow/scan/fofa"
 )
+
+func TestParseFOFAHTTPHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		raw          string
+		wantStatus   int
+		wantLength   int64
+		wantNoStatus bool
+		wantNoLength bool
+	}{
+		{name: "status and length", raw: "HTTP/1.1 200 OK\r\nContent-Length: 4321\r\n", wantStatus: 200, wantLength: 4321},
+		{name: "lowercase length", raw: "HTTP/2 301\r\ncontent-length: 0\r\n", wantStatus: 301, wantLength: 0},
+		{name: "no length", raw: "HTTP/1.1 404 Not Found\r\n", wantStatus: 404, wantNoLength: true},
+		{name: "not a header", raw: "nginx\r\nContent-Length: 1\r\n", wantNoStatus: true},
+		{name: "empty", raw: "  ", wantNoStatus: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, length := parseFOFAHTTPHeader(tc.raw)
+			if tc.wantNoStatus {
+				if status != nil || length != nil {
+					t.Fatalf("status=%v length=%v, want no match", status, length)
+				}
+				return
+			}
+			if status == nil || *status != tc.wantStatus {
+				t.Fatalf("status=%v, want %d", status, tc.wantStatus)
+			}
+			if tc.wantNoLength {
+				if length != nil {
+					t.Fatalf("length=%v, want nil", length)
+				}
+				return
+			}
+			if length == nil || *length != tc.wantLength {
+				t.Fatalf("length=%v, want %d", length, tc.wantLength)
+			}
+		})
+	}
+}
 
 func TestAssetSourceConfigRoundTrip(t *testing.T) {
 	d, err := Open(testDSN(t))
@@ -185,6 +225,7 @@ func TestAssetSourceImportRun(t *testing.T) {
 			"host": "https://" + host, "ip": ip, "port": "443",
 			"protocol": "https", "title": "Imported FOFA", "server": "nginx",
 			"link": "https://fofa.info/result?qbase64=x", "icp": "京ICP备1号",
+			"header":         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 4321\r\n",
 			"lastupdatetime": "2026-12-01 10:00:00",
 		},
 	}}); err != nil {
@@ -214,11 +255,15 @@ func TestAssetSourceImportRun(t *testing.T) {
 	var (
 		sourceKind, sourceRef, webServer, pageTitle, companySource string
 		assetCompany                                               int64
+		statusCode                                                 sql.NullInt64
+		contentLength                                              sql.NullInt64
 	)
 	if err := d.QueryRow(`
-SELECT primary_source_kind, primary_source_ref, web_server, page_title, company_id, company_source
+SELECT primary_source_kind, primary_source_ref, web_server, page_title, company_id, company_source,
+       status_code, content_length
 FROM assets WHERE id=$1`, result.AssetIDs[0]).Scan(
 		&sourceKind, &sourceRef, &webServer, &pageTitle, &assetCompany, &companySource,
+		&statusCode, &contentLength,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +272,9 @@ FROM assets WHERE id=$1`, result.AssetIDs[0]).Scan(
 	}
 	if webServer != "nginx" || pageTitle != "Imported FOFA" || assetCompany != companyID || companySource != "explicit" {
 		t.Fatalf("asset = web=%q title=%q company=%d source=%q", webServer, pageTitle, assetCompany, companySource)
+	}
+	if !statusCode.Valid || statusCode.Int64 != 200 || !contentLength.Valid || contentLength.Int64 != 4321 {
+		t.Fatalf("FOFA header completion = status %v length %v", statusCode, contentLength)
 	}
 	for _, tc := range []struct {
 		name  string
