@@ -241,12 +241,23 @@ backup_state(){
 }
 
 remove_path(){
-  local path="$1"
+  local path="$1" parent base
   [ -e "$path" ] || [ -L "$path" ] || return 0
   validate_path "$path"
   info "removing $path"
   if rm -rf -- "$path" 2>/dev/null; then
     return 0
+  fi
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    parent="$(dirname "$path")"
+    base="$(basename "$path")"
+    info "retrying $path through a temporary container..."
+    if docker run --rm -v "$parent:/work" alpine:latest \
+      sh -c 'rm -rf -- "/work/$1"' _ "$base" >/dev/null 2>&1 \
+      && [ ! -e "$path" ] && [ ! -L "$path" ]; then
+      return 0
+    fi
+    warn "container-side removal failed for $path"
   fi
   if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
     warn "permission denied; retrying with sudo"
@@ -261,7 +272,7 @@ cleanup_docker(){
 
   if detect_compose && [ -f .env ] && "${COMPOSE_CMD[@]}" config --quiet >/dev/null 2>&1; then
     info "removing the Compose stack and pgdata volume..."
-    "${COMPOSE_CMD[@]}" --profile scan down --remove-orphans --volumes \
+    "${COMPOSE_CMD[@]}" --profile scan --profile registry down --remove-orphans --volumes \
       || warn "compose down reported an error; continuing with label-based cleanup"
   else
     warn "Compose config is unavailable; removing project resources by Docker labels"
