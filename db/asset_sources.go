@@ -538,6 +538,39 @@ func (s *AssetSourceStore) DeleteQuery(id int64) error {
 	return nil
 }
 
+// DeleteRun removes one preview batch and its rows. Imported assets keep their
+// provenance independently, so clearing history never removes assets that were
+// already written into the library.
+func (s *AssetSourceStore) DeleteRun(id int64) error {
+	res, err := s.db.Exec(`DELETE FROM asset_source_runs WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrAssetSourceNotFound
+	}
+	return nil
+}
+
+// DeleteRuns clears preview history, optionally scoped to one company.
+func (s *AssetSourceStore) DeleteRuns(companyID int64) (int64, error) {
+	if companyID < 0 {
+		return 0, fmt.Errorf("%w: company_id must be positive", ErrAssetSourceValidation)
+	}
+	var res sql.Result
+	var err error
+	if companyID > 0 {
+		res, err = s.db.Exec(`DELETE FROM asset_source_runs WHERE company_id=$1`, companyID)
+	} else {
+		res, err = s.db.Exec(`DELETE FROM asset_source_runs`)
+	}
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 func (s *AssetSourceStore) requireCompany(companyID int64) error {
 	var exists bool
 	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM companies WHERE id=$1)`, companyID).Scan(&exists); err != nil {

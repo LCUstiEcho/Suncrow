@@ -7,10 +7,12 @@ import {
   CheckCircle2Icon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CopyIcon,
   DatabaseIcon,
   DownloadIcon,
   EyeIcon,
   EyeOffIcon,
+  FilterIcon,
   HistoryIcon,
   Loader2Icon,
   PlayIcon,
@@ -26,14 +28,31 @@ import {
 import { toast } from "sonner";
 
 import { scopeFromLines } from "@/app/(main)/scan/_components/scan-shared";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
@@ -115,6 +134,10 @@ export function FofaPanel() {
     imported?: number;
     skipped?: number;
   } | null>(null);
+  const [onlyUnimported, setOnlyUnimported] = React.useState(false);
+  const [deleteRunTarget, setDeleteRunTarget] = React.useState<AssetSourceRun | null>(null);
+  const [clearHistoryOpen, setClearHistoryOpen] = React.useState(false);
+  const [historyBusy, setHistoryBusy] = React.useState(false);
 
   const refresh = React.useCallback(async () => {
     try {
@@ -143,6 +166,10 @@ export function FofaPanel() {
   const configured = !!status?.configured;
   const company = companies.find((c) => String(c.id) === companyId);
   const selectableItems = React.useMemo(() => items.filter((item) => !item.imported), [items]);
+  const visibleItems = React.useMemo(
+    () => (onlyUnimported ? items.filter((item) => !item.imported) : items),
+    [items, onlyUnimported],
+  );
   const fieldTokens = React.useMemo(
     () =>
       fields
@@ -201,6 +228,7 @@ export function FofaPanel() {
     setConfirmed(false);
     setEffectiveFields([]);
     setDroppedFields([]);
+    setOnlyUnimported(false);
   }, []);
 
   const closePreview = React.useCallback(() => {
@@ -400,6 +428,52 @@ export function FofaPanel() {
     }
   };
 
+  const deleteRun = async () => {
+    if (!deleteRunTarget) return;
+    const target = deleteRunTarget;
+    setHistoryBusy(true);
+    try {
+      await api.fofaDeleteRun(target.id);
+      setRuns((prev) => prev.filter((item) => item.id !== target.id));
+      if (run?.id === target.id) closePreview();
+      setDeleteRunTarget(null);
+      toast.success(t("Deleted run #{id}", { id: target.id }));
+    } catch (e) {
+      toast.error(t("Failed to delete run: {error}", { error: (e as Error).message }));
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const clearHistory = async () => {
+    setHistoryBusy(true);
+    try {
+      const res = await api.fofaClearRuns(companyId ? Number(companyId) : undefined);
+      setRuns([]);
+      setClearHistoryOpen(false);
+      closePreview();
+      toast.success(t("Cleared {count} runs", { count: res.deleted }));
+    } catch (e) {
+      toast.error(t("Failed to clear run history: {error}", { error: (e as Error).message }));
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const copyVisibleHosts = async () => {
+    const hosts = visibleItems
+      .filter((item) => !item.imported)
+      .map((item) => item.host || item.domain || item.ip)
+      .filter(Boolean);
+    if (hosts.length === 0) return toast.error(t("Nothing to copy"));
+    try {
+      await navigator.clipboard.writeText(Array.from(new Set(hosts)).join("\n"));
+      toast.success(t("Copied {count} hosts", { count: new Set(hosts).size }));
+    } catch {
+      toast.error(t("Clipboard is unavailable"));
+    }
+  };
+
   const toggleSelected = (externalID: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -511,45 +585,46 @@ export function FofaPanel() {
 
   return (
     <div className="space-y-4">
-      <Card className="border-primary/20 bg-primary/[0.03]">
-        <CardContent className="flex flex-col gap-4 py-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="rounded-lg bg-primary/10 p-2 text-primary">
-              <Building2Icon className="size-5" />
-            </div>
-            <div className="min-w-0 space-y-1.5">
-              <p className="font-medium text-sm">{t("Target company")}</p>
-              <Select
-                value={companyId}
-                onValueChange={(value) => {
-                  setCompanyId(value);
-                  resetPreview();
-                }}
-              >
-                <SelectTrigger className="h-8 w-64 max-w-full">
-                  <SelectValue placeholder={t("Select a company")} />
-                </SelectTrigger>
-                <SelectContent>
-                  {companies.map((c) => (
-                    <SelectItem key={c.id} value={String(c.id)}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {!companyId && (
-                <p className="text-amber-600 text-xs">{t("Select a company to search, import and scan.")}</p>
-              )}
-            </div>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:self-auto">
-            <Badge variant={fofaBadgeVariant(status, configured)}>{fofaStatusText(status, configured)}</Badge>
-            <Button variant="ghost" size="sm" onClick={() => void refresh()}>
-              <RefreshCwIcon className="size-4" /> {t("Refresh")}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-muted/20 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+            <Building2Icon className="size-4" />
+          </span>
+          <span className="whitespace-nowrap text-muted-foreground text-xs">{t("Target company")}</span>
+          <Select
+            value={companyId || undefined}
+            onValueChange={(value) => {
+              setCompanyId(value);
+              resetPreview();
+            }}
+          >
+            <SelectTrigger size="sm" className="w-56 max-w-full">
+              <SelectValue placeholder={t("Select a company")} />
+            </SelectTrigger>
+            <SelectContent className="min-w-64">
+              {companies.map((c) => (
+                <SelectItem key={c.id} value={String(c.id)}>
+                  <span className="flex w-full items-center justify-between gap-3">
+                    <span className="truncate">{c.name}</span>
+                    <span className="text-muted-foreground text-xs tabular-nums">
+                      {t("{count} assets", { count: c.asset_count })}
+                    </span>
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {!companyId && (
+            <span className="text-amber-600 text-xs">{t("Select a company to search, import and scan.")}</span>
+          )}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <Badge variant={fofaBadgeVariant(status, configured)}>{fofaStatusText(status, configured)}</Badge>
+          <Button variant="ghost" size="sm" className="h-7" onClick={() => void refresh()}>
+            <RefreshCwIcon className="size-3.5" /> {t("Refresh")}
+          </Button>
+        </div>
+      </div>
 
       <div className="grid items-stretch gap-4 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-4">
@@ -873,46 +948,43 @@ export function FofaPanel() {
         </Card>
       </div>
 
-      <Sheet
+      <Dialog
         open={!!run}
         onOpenChange={(open) => {
           if (!open) closePreview();
         }}
       >
-        <SheetContent side="right" className="w-[min(96vw,76rem)] overflow-y-auto p-0 sm:max-w-[76rem]">
-          <SheetHeader className="sr-only">
-            <SheetTitle>{t("FOFA preview")}</SheetTitle>
-            <SheetDescription>
-              {t("Review indexed rows before importing them into the selected company.")}
-            </SheetDescription>
-          </SheetHeader>
+        <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1180px]">
+          <DialogHeader className="border-b px-5 py-4">
+            <DialogTitle className="flex flex-wrap items-center gap-2 pr-8 text-base">
+              <DatabaseIcon className="size-4 text-primary" />
+              {run ? t("Preview run #{id}", { id: run.id }) : t("FOFA preview")}
+              {run && <Badge variant={run.status === "failed" ? "destructive" : "outline"}>{run.status}</Badge>}
+              {run && (
+                <Badge variant="secondary">
+                  {t("Imported {imported} / {total}", { imported: run.imported_count, total: itemsTotal })}
+                </Badge>
+              )}
+            </DialogTitle>
+            <DialogDescription className="truncate font-mono text-xs" title={run?.query}>
+              {run?.query}
+            </DialogDescription>
+            {run && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span className="rounded-full border px-2 py-0.5 tabular-nums">
+                  {t("Returned {returned} / total {total}", { returned: run.returned_count, total: run.total })}
+                </span>
+                <span className="rounded-full border px-2 py-0.5 tabular-nums">
+                  {t("Quota used: {points}", { points: run.consumed_fpoint })}
+                </span>
+                <span className="rounded-full border px-2 py-0.5">{t("Page {page}", { page: run.page })}</span>
+                <span className="rounded-full border px-2 py-0.5">{formatTime(run.started_at)}</span>
+              </div>
+            )}
+          </DialogHeader>
           {run && (
-            <Card className="min-h-full rounded-none border-0 shadow-none">
-              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <DatabaseIcon className="size-4" /> {t("Preview run #{id}", { id: run.id })}
-                  <Badge variant="outline">{run.status}</Badge>
-                  <Badge variant="secondary">
-                    {t("Imported {imported} / {total}", { imported: run.imported_count, total: itemsTotal })}
-                  </Badge>
-                </CardTitle>
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-muted-foreground text-xs">
-                    {t("Returned {returned} / total {total} · quota {points}", {
-                      returned: run.returned_count,
-                      total: run.total,
-                      points: run.consumed_fpoint,
-                    })}
-                    {" · "}
-                    {t("Page {page}", { page: run.page })}
-                  </p>
-                  <Button variant="ghost" size="sm" onClick={closePreview} aria-label={t("Close preview")}>
-                    <XIcon className="size-4" />
-                    {t("Close preview")}
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
+            <>
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
                 {syncSummary && (
                   <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
                     <DownloadIcon className="size-4 text-emerald-600" />
@@ -957,15 +1029,28 @@ export function FofaPanel() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-muted-foreground">
-                    {itemsTotal > 0
-                      ? t("Showing {from}-{to} of {total}", {
-                          from: itemOffset + 1,
-                          to: Math.min(itemOffset + items.length, itemsTotal),
-                          total: itemsTotal,
-                        })
-                      : t("No rows")}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant={onlyUnimported ? "secondary" : "outline"}
+                      size="sm"
+                      className="h-7"
+                      onClick={() => setOnlyUnimported((value) => !value)}
+                    >
+                      <FilterIcon className="size-3.5" /> {t("Only unimported")}
+                    </Button>
+                    <Button variant="outline" size="sm" className="h-7" onClick={() => void copyVisibleHosts()}>
+                      <CopyIcon className="size-3.5" /> {t("Copy hosts")}
+                    </Button>
+                    <span className="text-muted-foreground">
+                      {itemsTotal > 0
+                        ? t("Showing {from}-{to} of {total}", {
+                            from: visibleItems.length === 0 ? 0 : itemOffset + 1,
+                            to: itemOffset + visibleItems.length,
+                            total: itemsTotal,
+                          })
+                        : t("No rows")}
+                    </span>
+                  </div>
                   <div className="flex items-center gap-1">
                     <Button
                       variant="outline"
@@ -985,7 +1070,7 @@ export function FofaPanel() {
                     </Button>
                   </div>
                 </div>
-                <div className="max-h-[32rem] overflow-auto rounded-md border [&_th]:bg-background [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10">
+                <div className="max-h-[46vh] overflow-auto rounded-md border [&_th]:bg-background [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -1008,7 +1093,7 @@ export function FofaPanel() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {items.map((item) => (
+                      {visibleItems.map((item) => (
                         <TableRow key={item.id}>
                           <TableCell>
                             <Checkbox
@@ -1040,40 +1125,6 @@ export function FofaPanel() {
                     </TableBody>
                   </Table>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    onClick={() => void importSelected()}
-                    disabled={busy === "import" || !confirmed || selectableItems.length === 0}
-                  >
-                    {busy === "import" ? (
-                      <Loader2Icon className="size-4 animate-spin" />
-                    ) : (
-                      <DatabaseIcon className="size-4" />
-                    )}
-                    {t("Import {count} rows", { count: selected.size > 0 ? selected.size : selectableItems.length })}
-                  </Button>
-                  {itemsTotal - run.imported_count > 0 && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void importAllRemaining()}
-                      disabled={busy === "import" || !confirmed}
-                    >
-                      <DownloadIcon className="size-4" />
-                      {t("Import all remaining ({count})", { count: itemsTotal - run.imported_count })}
-                    </Button>
-                  )}
-                  {run.raw_uri && (
-                    <span className="text-muted-foreground text-xs">
-                      {t("Raw response: {path}", { path: run.raw_uri })}
-                    </span>
-                  )}
-                  <Button variant="ghost" size="sm" className="ml-auto" onClick={closePreview}>
-                    <XIcon className="size-4" />
-                    {t("Close preview")}
-                  </Button>
-                </div>
                 {importResult && (
                   <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 px-3 py-2">
                     <CheckCircle2Icon className="size-4 text-emerald-600" />
@@ -1090,18 +1141,65 @@ export function FofaPanel() {
                     </Button>
                   </div>
                 )}
-              </CardContent>
-            </Card>
+                {run.raw_uri && (
+                  <p className="text-muted-foreground text-[11px]">{t("Raw response: {path}", { path: run.raw_uri })}</p>
+                )}
+              </div>
+              <DialogFooter className="mx-0 mb-0 rounded-none px-5 py-3">
+                <Button
+                  size="sm"
+                  onClick={() => void importSelected()}
+                  disabled={busy === "import" || !confirmed || selectableItems.length === 0}
+                >
+                  {busy === "import" ? (
+                    <Loader2Icon className="size-4 animate-spin" />
+                  ) : (
+                    <DatabaseIcon className="size-4" />
+                  )}
+                  {t("Import {count} rows", { count: selected.size > 0 ? selected.size : selectableItems.length })}
+                </Button>
+                {itemsTotal - run.imported_count > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void importAllRemaining()}
+                    disabled={busy === "import" || !confirmed}
+                  >
+                    <DownloadIcon className="size-4" />
+                    {t("Import all remaining ({count})", { count: itemsTotal - run.imported_count })}
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" className="ml-auto" onClick={closePreview}>
+                  <XIcon className="size-4" />
+                  {t("Close preview")}
+                </Button>
+              </DialogFooter>
+            </>
           )}
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       {runs.length > 0 && (
         <Card>
-          <CardHeader>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
             <CardTitle className="flex items-center gap-2 text-base">
               <HistoryIcon className="size-4" /> {t("Query history")}
+              <Badge variant="secondary" className="tabular-nums">
+                {runs.length}
+              </Badge>
             </CardTitle>
+            <div className="flex items-center gap-2">
+              <span className="text-muted-foreground text-xs">{t("Deleting a run never removes imported assets.")}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 text-muted-foreground hover:text-destructive"
+                onClick={() => setClearHistoryOpen(true)}
+                disabled={historyBusy}
+              >
+                <Trash2Icon className="size-3.5" /> {t("Clear history")}
+              </Button>
+            </div>
           </CardHeader>
           <CardContent>
             <Table>
@@ -1132,14 +1230,26 @@ export function FofaPanel() {
                       {formatTime(r.started_at)}
                     </TableCell>
                     <TableCell>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void previewRun(r.id)}
-                        disabled={busy === "preview"}
-                      >
-                        <HistoryIcon className="size-3.5" /> {t("Preview")}
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void previewRun(r.id)}
+                          disabled={busy === "preview"}
+                        >
+                          <HistoryIcon className="size-3.5" /> {t("Preview")}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() => setDeleteRunTarget(r)}
+                          disabled={historyBusy}
+                          aria-label={t("Delete run #{id}", { id: r.id })}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -1148,6 +1258,65 @@ export function FofaPanel() {
           </CardContent>
         </Card>
       )}
+
+      <AlertDialog
+        open={!!deleteRunTarget}
+        onOpenChange={(open) => {
+          if (!open) setDeleteRunTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("Delete run #{id}", { id: deleteRunTarget?.id ?? "" })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(
+                "The preview rows of this run are removed. Assets already imported into the company are kept.",
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={historyBusy}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                void deleteRun();
+              }}
+              disabled={historyBusy}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {historyBusy ? t("Deleting…") : t("Confirm delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={clearHistoryOpen} onOpenChange={setClearHistoryOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Clear FOFA query history?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(
+                "All preview runs of the selected company are deleted. Assets already imported into the company are kept.",
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={historyBusy}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                void clearHistory();
+              }}
+              disabled={historyBusy}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {historyBusy ? t("Clearing…") : t("Clear history")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

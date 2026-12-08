@@ -362,3 +362,86 @@ func TestAssetSourceImportCountsAreCumulative(t *testing.T) {
 		}
 	}
 }
+
+func TestAssetSourceDeleteRunKeepsImportedAssets(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("fofa-delete-%d", time.Now().UnixNano()), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := fmt.Sprintf("fofa-delete-%d", time.Now().UnixNano())
+	defer func() {
+		_, _ = d.Exec(`DELETE FROM asset_source_runs WHERE company_id=$1`, companyID)
+		_, _ = d.Exec(`DELETE FROM assets WHERE domain LIKE $1 OR root_domain LIKE $1 OR url LIKE $2`, prefix+"%", "%"+prefix+"%")
+		_, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
+	}()
+	store := d.AssetSources()
+	run, err := store.CreateRun(CreateAssetSourceRunReq{
+		CompanyID: companyID, Query: `domain="` + prefix + `.example"`,
+		Fields: []string{"host", "ip", "port", "protocol"}, Page: 1, Size: 10, CreatedBy: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := prefix + "-keep.example"
+	if err := store.InsertRunItems(run.ID, []fofa.Item{{
+		ExternalID: "delete-1", Host: host, IP: "203.0.113.31", Protocol: "http",
+		Raw: map[string]string{"host": host},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishRun(run.ID, 1, 1, 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.ImportRun(ImportAssetSourceRunReq{
+		RunID: run.ID, CompanyID: companyID, ConfirmAuthorized: true, CreatedBy: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Imported != 1 {
+		t.Fatalf("import = %+v", result)
+	}
+
+	if err := store.DeleteRun(run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetRun(run.ID); !errors.Is(err, ErrAssetSourceNotFound) {
+		t.Fatalf("run still readable after delete: %v", err)
+	}
+	if n := countRows(t, d, fmt.Sprintf(`SELECT count(*) FROM asset_source_run_items WHERE run_id=%d`, run.ID)); n != 0 {
+		t.Fatalf("run items left behind: %d", n)
+	}
+	var kept int
+	if err := d.QueryRow(`SELECT count(*) FROM assets WHERE id=$1`, result.AssetIDs[0]).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept != 1 {
+		t.Fatal("imported asset was removed with the preview batch")
+	}
+	if err := store.DeleteRun(run.ID); !errors.Is(err, ErrAssetSourceNotFound) {
+		t.Fatalf("second delete = %v", err)
+	}
+
+	second, err := store.CreateRun(CreateAssetSourceRunReq{
+		CompanyID: companyID, Query: `domain="` + prefix + `.example"`,
+		Fields: []string{"host"}, Page: 1, Size: 10, CreatedBy: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := store.DeleteRuns(companyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 1 {
+		t.Fatalf("DeleteRuns removed %d rows, want 1", deleted)
+	}
+	if _, err := store.GetRun(second.ID); !errors.Is(err, ErrAssetSourceNotFound) {
+		t.Fatalf("clear history left a run behind: %v", err)
+	}
+}

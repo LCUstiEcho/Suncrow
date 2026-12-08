@@ -630,6 +630,43 @@ func (s *Server) listFofaRunItems(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "count": len(items), "total": total})
 }
 
+// DELETE /api/asset-sources/fofa/runs/{id}
+func (s *Server) deleteFofaRun(w http.ResponseWriter, r *http.Request) {
+	store := s.assetSources(w)
+	if store == nil {
+		return
+	}
+	id, ok := assetSourceID(w, r, "invalid FOFA run id")
+	if !ok {
+		return
+	}
+	if err := store.DeleteRun(id); err != nil {
+		writeAssetSourceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+// DELETE /api/asset-sources/fofa/runs?company_id=N clears preview history for
+// one company, or every company when the parameter is omitted.
+func (s *Server) clearFofaRuns(w http.ResponseWriter, r *http.Request) {
+	store := s.assetSources(w)
+	if store == nil {
+		return
+	}
+	companyID, err := optionalPositiveInt64(r.URL.Query(), "company_id")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	deleted, err := store.DeleteRuns(companyID)
+	if err != nil {
+		writeAssetSourceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
+
 func assetSourceID(w http.ResponseWriter, r *http.Request, message string) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {

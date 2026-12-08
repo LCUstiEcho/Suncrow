@@ -1973,6 +1973,9 @@ export const api = {
       `/asset-sources/fofa/runs${companyId ? `?company_id=${companyId}` : ""}`,
     ),
   fofaRun: (id: number) => get<{ run: AssetSourceRun }>(`/asset-sources/fofa/runs/${id}`),
+  fofaDeleteRun: (id: number) => del<{ deleted: boolean }>(`/asset-sources/fofa/runs/${id}`),
+  fofaClearRuns: (companyId?: number) =>
+    del<{ deleted: number }>(`/asset-sources/fofa/runs${companyId ? `?company_id=${companyId}` : ""}`),
   fofaRunItems: (id: number, limit = 200, offset = 0) =>
     get<{ items: AssetSourceRunItem[]; count: number; total: number }>(
       `/asset-sources/fofa/runs/${id}/items?limit=${limit}&offset=${offset}`,
