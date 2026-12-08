@@ -1004,12 +1004,6 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 			PageTitle:   item.Title,
 			FaviconMMH3: rawValues["icon_hash"],
 		})
-		if err == nil {
-			_ = as.UpdateAssetEnrichment(assetID, AssetEnrichment{
-				WebServer: item.Server,
-				JARM:      rawValues["jarm"],
-			})
-		}
 	case hostDomain != "":
 		if rootDomain == hostDomain {
 			assetID, err = as.UpsertRootDomain(UpsertRootDomainReq{Domain: hostDomain, ICP: rawValues["icp"]})
@@ -1021,9 +1015,6 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 			assetID, err = as.UpsertSubdomain(UpsertSubdomainReq{
 				Domain: hostDomain, RecordType: "A", RecordValue: records, ICP: rawValues["icp"],
 			})
-		}
-		if err == nil && port > 0 {
-			_ = as.UpdateAssetEnrichment(assetID, AssetEnrichment{WebServer: item.Server})
 		}
 	case ip != "":
 		var ports []PortService
@@ -1041,6 +1032,26 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 	}
 	if assetID == 0 {
 		return 0, "", errors.New("FOFA row did not map to an asset")
+	}
+	enrichment := AssetEnrichment{
+		WebServer:   item.Server,
+		JARM:        rawValues["jarm"],
+		FaviconMMH3: rawValues["icon_hash"],
+		ICP:         rawValues["icp"],
+		CountryCode: fofaCountryCode(rawValues["country"]),
+		Metadata:    map[string]any{},
+	}
+	if cname := strings.TrimSpace(rawValues["cname"]); cname != "" {
+		enrichment.RecordValues = []string{cname}
+		enrichment.Metadata["cname"] = cname
+	}
+	for _, key := range []string{"country", "province", "city", "os", "icon_hash", "jarm"} {
+		if v := strings.TrimSpace(rawValues[key]); v != "" {
+			enrichment.Metadata["fofa_"+key] = v
+		}
+	}
+	if err := as.UpdateAssetEnrichment(assetID, enrichment); err != nil {
+		return 0, "", err
 	}
 	ok, err := assignAssetCompanyExplicit(tx, assetID, companyID)
 	if err != nil {
@@ -1169,6 +1180,31 @@ func normalizeFOFAHost(item AssetSourceRunItem) (host, domain, ip string, port i
 		}
 	}
 	return host, domain, ip, port, scheme, target, nil
+}
+
+// fofaCountryCode accepts both ISO codes and the Chinese country names FOFA
+// commonly returns. Unknown values stay empty; the MMDB lookup still fills the
+// code from the asset IP.
+func fofaCountryCode(raw string) string {
+	v := strings.ToUpper(strings.TrimSpace(raw))
+	if v == "" {
+		return ""
+	}
+	if len(v) == 2 {
+		for i := 0; i < len(v); i++ {
+			if v[i] < 'A' || v[i] > 'Z' {
+				return ""
+			}
+		}
+		return v
+	}
+	names := map[string]string{
+		"中国": "CN", "中国大陆": "CN", "香港": "HK", "中国香港": "HK", "澳门": "MO", "中国澳门": "MO",
+		"台湾": "TW", "中国台湾": "TW", "美国": "US", "日本": "JP", "韩国": "KR", "新加坡": "SG",
+		"英国": "GB", "德国": "DE", "法国": "FR", "俄罗斯": "RU", "加拿大": "CA", "澳大利亚": "AU",
+		"印度": "IN", "荷兰": "NL", "越南": "VN", "泰国": "TH", "马来西亚": "MY", "印度尼西亚": "ID",
+	}
+	return names[strings.TrimSpace(raw)]
 }
 
 func assignAssetCompanyExplicit(tx *sql.Tx, assetID, companyID int64) (bool, error) {

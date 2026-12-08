@@ -32,6 +32,28 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	}
 }
 
+func TestScanNoiseProfileControlsUserAgentAndRate(t *testing.T) {
+	t.Setenv("SUNCROW_TARGET_USER_AGENT", "")
+	t.Setenv("SUNCROW_SCAN_RATE", "")
+	t.Setenv("SUNCROW_NOISE_PROFILE", "off")
+	args, _, err := engineCommand("httpx", json.RawMessage(`{}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(args, "-H") || slices.Contains(args, "-rl") {
+		t.Fatalf("off profile must not inject a UA or rate limit: %v", args)
+	}
+
+	t.Setenv("SUNCROW_NOISE_PROFILE", "balanced")
+	args, _, err = engineCommand("httpx", json.RawMessage(`{}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-H") || !slices.Contains(args, "-rl") || !slices.Contains(args, "5") {
+		t.Fatalf("balanced profile missing UA/rate: %v", args)
+	}
+}
+
 func TestNaabuEngineCommandPortSelection(t *testing.T) {
 	args, _, err := engineCommand("naabu", json.RawMessage(`{"top_ports":"1000"}`), "")
 	if err != nil {

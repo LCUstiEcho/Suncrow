@@ -1182,7 +1182,7 @@ function ProfileDialog({
                                 aria-label={t("Search models")}
                               />
                             </div>
-                            <div className="scrollbar-thin max-h-64 overflow-y-auto overscroll-contain p-1">
+                            <div className="scrollbar-soft max-h-64 overflow-y-auto overscroll-contain p-1">
                               {filteredModels.length === 0 ? (
                                 <p className="px-2 py-6 text-center text-muted-foreground text-xs">
                                   {t("No model matches “{query}”", { query: modelQuery.trim() })}

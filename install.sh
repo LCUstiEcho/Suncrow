@@ -83,13 +83,18 @@ scan_node_requested(){
 install_scan_node(){
   mkdir -p data
   if [ ! -e data/scan-node-token ]; then
-    install -m 600 /dev/null data/scan-node-token
+    install -m 644 /dev/null data/scan-node-token
   fi
   local work_root="${SUNCROW_SCAN_WORK_ROOT:-$(pwd)/data/scan-work}"
   mkdir -p "$work_root"
-  chmod 755 "$work_root" 2>/dev/null || true
+  # The node runs as 65532 and must read the token and write work items. A
+  # sticky world-writable work root keeps that possible when the installer is
+  # not root; root installs still hand ownership to the node user.
+  chmod 1777 "$work_root" 2>/dev/null || true
   if [ "$(id -u)" = 0 ]; then
     chown -R 65532:65532 "$work_root" 2>/dev/null || true
+    chown 65532:65532 data/scan-node-token 2>/dev/null || true
+    chmod 600 data/scan-node-token 2>/dev/null || true
   fi
   local sock="${DOCKER_SOCK_RESOLVED:-/var/run/docker.sock}"
   local sock_gid=""
@@ -111,6 +116,24 @@ install_scan_node(){
   else
     warn "scan node did not stay running; recent logs:"
     "${COMPOSE_CMD[@]}" logs --tail=40 suncrow-scan-node || true
+  fi
+}
+
+# install_geoip installs the keyless DB-IP Lite country database so a fresh
+# deployment can rank assets by country without an operator account. The
+# control plane also checks weekly and can be updated from Settings.
+install_geoip(){
+  [ "${SUNCROW_GEOIP_SKIP_INSTALL:-}" = "1" ] && return 0
+  local source="${SUNCROW_GEOIP_SOURCE:-dbip}"
+  local args=(--source "$source" --data-dir "$(pwd)/data")
+  if [ -n "${SUNCROW_MAXMIND_LICENSE_KEY:-}" ]; then
+    args+=(--license-key "$SUNCROW_MAXMIND_LICENSE_KEY")
+  fi
+  info "installing GeoIP data ($source)..."
+  if bash scripts/geoip-update.sh "${args[@]}"; then
+    ok "GeoIP data installed"
+  else
+    warn "GeoIP install failed; the server will retry automatically, or update it from Settings"
   fi
 }
 
@@ -344,6 +367,7 @@ install_docker(){
   ensure_runner_token
   persist_docker_sock
   mkdir -p data keys
+  install_geoip
   info "building the panel and the sandbox images from this checkout..."
   "${COMPOSE_CMD[@]}" build suncrow suncrow-runner
   "${COMPOSE_CMD[@]}" --profile build-only build suncrow-worker suncrow-egress-proxy

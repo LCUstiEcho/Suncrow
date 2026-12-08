@@ -51,6 +51,9 @@ var knownStringFields = map[string]string{
 	"cdn":          "cdn_name",
 	"country":      "country_code",
 	"jarm":         "jarm",
+	"favicon":      "favicon_mmh3",
+	"icon":         "favicon_mmh3",
+	"icon_hash":    "favicon_mmh3",
 }
 
 // knownArrayFields maps DSL field name → SQL column name (array).

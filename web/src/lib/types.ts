@@ -273,6 +273,7 @@ export interface Asset {
   jarm?: string;
   tls?: Record<string, unknown>;
   tags?: string[];
+  response_body_hash?: string;
   screenshot_artifact_id?: number | null;
   country_code?: string;
   source_kind: AssetSourceKind;
@@ -1416,6 +1417,38 @@ export interface NoiseStatus {
     inflight: number;
     duplicates_avoided: number;
   }[];
+}
+
+// GET /api/system/geoip: installed country database, update state and coverage.
+export interface GeoIPStatus {
+  configured: boolean;
+  path?: string;
+  source: "dbip" | "maxmind";
+  edition?: string;
+  updated_at?: string;
+  size_bytes: number;
+  license?: string;
+  manifest_ok: boolean;
+  env_override: boolean;
+  auto_update: boolean;
+  license_key_set: boolean;
+  last_checked_at?: string;
+  last_error?: string;
+  update_running: boolean;
+  assets_total: number;
+  assets_with_ip: number;
+  assets_with_country: number;
+}
+
+export interface GeoIPUpdateResult {
+  source: string;
+  edition: string;
+  path: string;
+  sha256: string;
+  size_bytes: number;
+  updated: boolean;
+  fetched_at: string;
+  checked_at: string;
 }
 
 // ---- Vulnerability IM push ----

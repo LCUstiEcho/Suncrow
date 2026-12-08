@@ -193,7 +193,7 @@ function AssetCard({
   }
   return (
     <Card className="flex min-h-0 flex-1 flex-col py-0">
-      <CardContent className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 overflow-auto p-0">
+      <CardContent className="scrollbar-soft min-h-0 flex-1 overflow-auto p-0">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-card">
             <TableRow>

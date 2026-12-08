@@ -29,11 +29,13 @@ const (
 	maxResponseBytes = 16 << 20
 )
 
-// DefaultFields is the conservative field set requested by the UI. Paid fields
-// (lastupdatetime, icon_hash, product, ...) are left out because many plans
-// reject them; Search automatically drops fields the account cannot query.
+// DefaultFields is the enrichment-oriented field set requested by the UI.
+// Icon/JARM/CNAME/geography fields are included; when an account's plan
+// rejects one, Search automatically drops just that field and reports it in
+// DroppedFields instead of failing the whole query.
 var DefaultFields = []string{
 	"host", "ip", "port", "protocol", "domain", "title", "server", "icp", "link",
+	"icon_hash", "jarm", "cname", "country", "province", "city", "os",
 }
 
 // AllowedFields is the server-side whitelist. Unknown fields are rejected so a

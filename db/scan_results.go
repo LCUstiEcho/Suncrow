@@ -337,11 +337,16 @@ type AssetEnrichment struct {
 	WebServer            string
 	CDNName              string
 	JARM                 string
+	FaviconMMH3          string
 	Tags                 []string
 	TLS                  json.RawMessage
 	ResponseBodyHash     string
 	FirstSeen            *time.Time
 	ScreenshotArtifactID int64
+	RecordValues         []string
+	CountryCode          string
+	ICP                  string
+	Metadata             map[string]any
 }
 
 // UpdateAssetEnrichment merges enrichment fields onto one asset.
@@ -354,11 +359,20 @@ func (s *AssetStore) UpdateAssetEnrichment(assetID int64, e AssetEnrichment) err
 		tls = []byte(`{}`)
 	}
 	tags := SanitizeAssetStringList(e.Tags, 64, 128)
+	recordValues := SanitizeAssetStringList(e.RecordValues, 100, 2048)
+	metadata := e.Metadata
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metadataJSON, err := json.Marshal(metadata)
+	if err != nil {
+		return err
+	}
 	firstSeen := any(nil)
 	if e.FirstSeen != nil && !e.FirstSeen.IsZero() {
 		firstSeen = *e.FirstSeen
 	}
-	_, err := s.execer().Exec(`
+	_, err = s.execer().Exec(`
 UPDATE assets SET
     web_server = COALESCE(NULLIF($2,''), web_server),
     cdn_name = COALESCE(NULLIF($3,''), cdn_name),
@@ -367,10 +381,17 @@ UPDATE assets SET
     tls = assets.tls || $6::jsonb,
     response_body_hash = COALESCE(NULLIF($7,''), response_body_hash),
     first_seen = CASE WHEN $8::timestamptz IS NULL THEN first_seen ELSE LEAST(first_seen, $8::timestamptz) END,
-    screenshot_artifact_id = COALESCE(NULLIF($9::bigint,0), screenshot_artifact_id)
+    screenshot_artifact_id = COALESCE(NULLIF($9::bigint,0), screenshot_artifact_id),
+    record_value = (SELECT ARRAY(SELECT DISTINCT unnest(assets.record_value || $10::text[]))),
+    country_code = COALESCE(NULLIF(assets.country_code,''), NULLIF($11,'')),
+    icp = COALESCE(NULLIF(assets.icp,''), NULLIF($12,'')),
+    extra = assets.extra || $13::jsonb,
+    favicon_mmh3 = COALESCE(NULLIF(assets.favicon_mmh3,''), NULLIF($14,''))
 WHERE id=$1`,
 		assetID, strings.TrimSpace(e.WebServer), strings.TrimSpace(e.CDNName), strings.TrimSpace(e.JARM),
-		tags, tls, strings.TrimSpace(e.ResponseBodyHash), firstSeen, e.ScreenshotArtifactID)
+		tags, tls, strings.TrimSpace(e.ResponseBodyHash), firstSeen, e.ScreenshotArtifactID,
+		recordValues, strings.ToUpper(strings.TrimSpace(e.CountryCode)), SanitizeAssetText(e.ICP, 64), string(metadataJSON),
+		SanitizeAssetText(e.FaviconMMH3, 128))
 	return err
 }
 

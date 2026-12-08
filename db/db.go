@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/config"
@@ -133,7 +134,8 @@ func SuffixTestDatabase(suffix string) {
 // (MVCC), so unlike the old SQLite store there is no process-wide write mutex.
 type DB struct {
 	*sql.DB
-	countryResolver CountryResolver
+	countryResolverMu sync.RWMutex
+	countryResolver   CountryResolver
 }
 
 // ensureDatabase connects to the postgres system database and creates the target

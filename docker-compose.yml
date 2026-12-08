@@ -88,6 +88,10 @@ services:
       SUNCROW_TRUSTED_PROXIES: ${SUNCROW_TRUSTED_PROXIES:-}
       # Optional MaxMind-compatible MMDB. Unset: auto-detect <data>/geoip/*.mmdb.
       SUNCROW_GEOIP_DB: ${SUNCROW_GEOIP_DB:-}
+      # Identifiable assessment traffic. See egress.DefaultUserAgent; engines
+      # receive the same value as an explicit User-Agent header.
+      SUNCROW_NOISE_PROFILE: ${SUNCROW_NOISE_PROFILE:-balanced}
+      SUNCROW_TARGET_USER_AGENT: ${SUNCROW_TARGET_USER_AGENT:-Suncrow-Assessment/1.0 (+https://github.com/LCUstiEcho/suncrow)}
       # Untrusted-output boundary: on by default (empty = on); SUNCROW_UNTRUSTED_BOUNDARY=0 in .env
       # disables it. Cost: about 154 bytes per tool result plus one system note.
       SUNCROW_UNTRUSTED_BOUNDARY: ${SUNCROW_UNTRUSTED_BOUNDARY:-}
@@ -219,6 +223,10 @@ services:
       SUNCROW_SCAN_DOCKER_NETWORK: ${SUNCROW_SCAN_DOCKER_NETWORK:-bridge}
       SUNCROW_SCAN_EGRESS_PROXY: ${SUNCROW_SCAN_EGRESS_PROXY:-}
       SUNCROW_SCAN_REQUIRE_EGRESS: ${SUNCROW_SCAN_REQUIRE_EGRESS:-}
+      SUNCROW_NOISE_PROFILE: ${SUNCROW_NOISE_PROFILE:-balanced}
+      SUNCROW_TARGET_USER_AGENT: ${SUNCROW_TARGET_USER_AGENT:-Suncrow-Assessment/1.0 (+https://github.com/LCUstiEcho/suncrow)}
+      SUNCROW_SCAN_RATE: ${SUNCROW_SCAN_RATE:-}
+      SUNCROW_SCAN_THREADS: ${SUNCROW_SCAN_THREADS:-}
     logging: *default-logging
     restart: unless-stopped
 

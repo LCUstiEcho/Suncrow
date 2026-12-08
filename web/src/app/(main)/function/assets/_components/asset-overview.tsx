@@ -103,7 +103,7 @@ export function AssetOverviewPanel({
   const assignedPct = total > 0 ? Math.round((overview.assigned / total) * 100) : 0;
 
   return (
-    <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-3 overflow-y-auto pb-2">
+    <div className="scrollbar-soft min-h-0 flex-1 space-y-3 overflow-y-auto pb-2">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
           icon={BoxesIcon}

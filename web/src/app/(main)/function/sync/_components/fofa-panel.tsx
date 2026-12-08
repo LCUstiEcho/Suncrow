@@ -33,6 +33,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
@@ -47,7 +48,8 @@ import type {
   FofaAccountInfo,
 } from "@/lib/types";
 
-const DEFAULT_FIELDS = "host,ip,port,protocol,domain,title,server,icp,link";
+const DEFAULT_FIELDS =
+  "host,ip,port,protocol,domain,title,server,icp,link,icon_hash,jarm,cname,country,province,city,os";
 const RUN_ITEMS_PAGE = 100;
 const SYNC_MAX_ROWS = 5000;
 const FIELD_OPTIONS = [
@@ -138,14 +140,6 @@ export function FofaPanel() {
     void refresh();
   }, [refresh]);
 
-  React.useEffect(() => {
-    if (!run?.id) return;
-    const frame = requestAnimationFrame(() => {
-      document.getElementById("fofa-preview-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [run?.id]);
-
   const configured = !!status?.configured;
   const company = companies.find((c) => String(c.id) === companyId);
   const selectableItems = React.useMemo(() => items.filter((item) => !item.imported), [items]);
@@ -211,9 +205,6 @@ export function FofaPanel() {
 
   const closePreview = React.useCallback(() => {
     resetPreview();
-    requestAnimationFrame(() => {
-      document.getElementById("fofa-search-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
   }, [resetPreview]);
 
   const saveConfig = async () => {
@@ -882,211 +873,228 @@ export function FofaPanel() {
         </Card>
       </div>
 
-      {run && (
-        <Card id="fofa-preview-card" className="scroll-mt-4">
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <DatabaseIcon className="size-4" /> {t("Preview run #{id}", { id: run.id })}
-              <Badge variant="outline">{run.status}</Badge>
-              <Badge variant="secondary">
-                {t("Imported {imported} / {total}", { imported: run.imported_count, total: itemsTotal })}
-              </Badge>
-            </CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-muted-foreground text-xs">
-                {t("Returned {returned} / total {total} · quota {points}", {
-                  returned: run.returned_count,
-                  total: run.total,
-                  points: run.consumed_fpoint,
-                })}
-                {" · "}
-                {t("Page {page}", { page: run.page })}
-              </p>
-              <Button variant="ghost" size="sm" onClick={closePreview} aria-label={t("Close preview")}>
-                <XIcon className="size-4" />
-                {t("Close preview")}
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {syncSummary && (
-              <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
-                <DownloadIcon className="size-4 text-emerald-600" />
-                <span>
-                  {t("Synced {pages} page(s), fetched {rows} rows / total {total}", {
-                    pages: syncSummary.pages,
-                    rows: syncSummary.rows,
-                    total: syncSummary.total,
-                  })}
-                </span>
-                {typeof syncSummary.imported === "number" && (
+      <Sheet
+        open={!!run}
+        onOpenChange={(open) => {
+          if (!open) closePreview();
+        }}
+      >
+        <SheetContent side="right" className="w-[min(96vw,76rem)] overflow-y-auto p-0 sm:max-w-[76rem]">
+          <SheetHeader className="sr-only">
+            <SheetTitle>{t("FOFA preview")}</SheetTitle>
+            <SheetDescription>
+              {t("Review indexed rows before importing them into the selected company.")}
+            </SheetDescription>
+          </SheetHeader>
+          {run && (
+            <Card className="min-h-full rounded-none border-0 shadow-none">
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <DatabaseIcon className="size-4" /> {t("Preview run #{id}", { id: run.id })}
+                  <Badge variant="outline">{run.status}</Badge>
                   <Badge variant="secondary">
-                    {t("Imported {imported}, skipped {skipped}", {
-                      imported: syncSummary.imported,
-                      skipped: syncSummary.skipped ?? 0,
+                    {t("Imported {imported} / {total}", { imported: run.imported_count, total: itemsTotal })}
+                  </Badge>
+                </CardTitle>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-muted-foreground text-xs">
+                    {t("Returned {returned} / total {total} · quota {points}", {
+                      returned: run.returned_count,
+                      total: run.total,
+                      points: run.consumed_fpoint,
                     })}
-                  </Badge>
+                    {" · "}
+                    {t("Page {page}", { page: run.page })}
+                  </p>
+                  <Button variant="ghost" size="sm" onClick={closePreview} aria-label={t("Close preview")}>
+                    <XIcon className="size-4" />
+                    {t("Close preview")}
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {syncSummary && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
+                    <DownloadIcon className="size-4 text-emerald-600" />
+                    <span>
+                      {t("Synced {pages} page(s), fetched {rows} rows / total {total}", {
+                        pages: syncSummary.pages,
+                        rows: syncSummary.rows,
+                        total: syncSummary.total,
+                      })}
+                    </span>
+                    {typeof syncSummary.imported === "number" && (
+                      <Badge variant="secondary">
+                        {t("Imported {imported}, skipped {skipped}", {
+                          imported: syncSummary.imported,
+                          skipped: syncSummary.skipped ?? 0,
+                        })}
+                      </Badge>
+                    )}
+                    {syncSummary.truncated && <Badge variant="destructive">{t("Truncated at safety limit")}</Badge>}
+                  </div>
                 )}
-                {syncSummary.truncated && <Badge variant="destructive">{t("Truncated at safety limit")}</Badge>}
-              </div>
-            )}
-            {(effectiveFields.length > 0 || droppedFields.length > 0) && (
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                {effectiveFields.length > 0 && (
+                {(effectiveFields.length > 0 || droppedFields.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {effectiveFields.length > 0 && (
+                      <span className="text-muted-foreground">
+                        {t("Effective fields: {fields}", { fields: effectiveFields.join(", ") })}
+                      </span>
+                    )}
+                    {droppedFields.length > 0 && (
+                      <Badge variant="outline" className="border-amber-500/40 text-amber-600">
+                        {t("Skipped: {fields}", { fields: droppedFields.join(", ") })}
+                      </Badge>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2">
+                  <ShieldAlertIcon className="size-4 text-amber-600" />
+                  <p className="min-w-64 flex-1 text-xs">
+                    {t(
+                      "FOFA is a third-party index. Import does not add these assets to the company scope; confirm the operator authorization before importing or scanning.",
+                    )}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-muted-foreground">
-                    {t("Effective fields: {fields}", { fields: effectiveFields.join(", ") })}
+                    {itemsTotal > 0
+                      ? t("Showing {from}-{to} of {total}", {
+                          from: itemOffset + 1,
+                          to: Math.min(itemOffset + items.length, itemsTotal),
+                          total: itemsTotal,
+                        })
+                      : t("No rows")}
                   </span>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={itemOffset === 0 || busy === "preview"}
+                      onClick={() => void loadItems(run.id, Math.max(0, itemOffset - RUN_ITEMS_PAGE))}
+                    >
+                      <ChevronLeftIcon className="size-4" /> {t("Previous")}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={itemOffset + RUN_ITEMS_PAGE >= itemsTotal || busy === "preview"}
+                      onClick={() => void loadItems(run.id, itemOffset + RUN_ITEMS_PAGE)}
+                    >
+                      {t("Next")} <ChevronRightIcon className="size-4" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="max-h-[32rem] overflow-auto rounded-md border [&_th]:bg-background [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-8">
+                          <Checkbox
+                            checked={selectableItems.length > 0 && selected.size === selectableItems.length}
+                            onCheckedChange={selectAll}
+                            disabled={selectableItems.length === 0}
+                            aria-label={t("Select all")}
+                          />
+                        </TableHead>
+                        <TableHead>{t("Host")}</TableHead>
+                        <TableHead>{t("IP")}</TableHead>
+                        <TableHead>{t("Port")}</TableHead>
+                        <TableHead>{t("Protocol")}</TableHead>
+                        <TableHead>{t("Title")}</TableHead>
+                        <TableHead>{t("Server")}</TableHead>
+                        <TableHead>{t("Indexed at")}</TableHead>
+                        <TableHead>{t("Imported")}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {items.map((item) => (
+                        <TableRow key={item.id}>
+                          <TableCell>
+                            <Checkbox
+                              checked={item.imported || selected.has(item.external_id)}
+                              onCheckedChange={() => {
+                                if (!item.imported) toggleSelected(item.external_id);
+                              }}
+                              disabled={item.imported}
+                              title={item.imported ? t("Already imported") : undefined}
+                              aria-label={t("Select row")}
+                            />
+                          </TableCell>
+                          <TableCell className="max-w-72 truncate font-mono text-xs">
+                            {item.host || item.domain || item.ip}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs">{item.ip}</TableCell>
+                          <TableCell className="tabular-nums text-xs">{item.port ?? ""}</TableCell>
+                          <TableCell className="text-xs">{item.protocol}</TableCell>
+                          <TableCell className="max-w-64 truncate text-xs">{item.title}</TableCell>
+                          <TableCell className="text-xs">{item.server}</TableCell>
+                          <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
+                            {formatTime(item.observed_at)}
+                          </TableCell>
+                          <TableCell>
+                            {item.imported ? <Badge variant="secondary">{t("Imported")}</Badge> : null}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => void importSelected()}
+                    disabled={busy === "import" || !confirmed || selectableItems.length === 0}
+                  >
+                    {busy === "import" ? (
+                      <Loader2Icon className="size-4 animate-spin" />
+                    ) : (
+                      <DatabaseIcon className="size-4" />
+                    )}
+                    {t("Import {count} rows", { count: selected.size > 0 ? selected.size : selectableItems.length })}
+                  </Button>
+                  {itemsTotal - run.imported_count > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void importAllRemaining()}
+                      disabled={busy === "import" || !confirmed}
+                    >
+                      <DownloadIcon className="size-4" />
+                      {t("Import all remaining ({count})", { count: itemsTotal - run.imported_count })}
+                    </Button>
+                  )}
+                  {run.raw_uri && (
+                    <span className="text-muted-foreground text-xs">
+                      {t("Raw response: {path}", { path: run.raw_uri })}
+                    </span>
+                  )}
+                  <Button variant="ghost" size="sm" className="ml-auto" onClick={closePreview}>
+                    <XIcon className="size-4" />
+                    {t("Close preview")}
+                  </Button>
+                </div>
+                {importResult && (
+                  <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 px-3 py-2">
+                    <CheckCircle2Icon className="size-4 text-emerald-600" />
+                    <p className="flex-1 text-xs">
+                      {t("Imported {imported} rows into {company}; skipped {skipped}.", {
+                        imported: importResult.imported,
+                        company: company?.name ?? "",
+                        skipped: importResult.skipped,
+                      })}
+                    </p>
+                    <Button variant="outline" size="sm" onClick={() => void createScan()} disabled={scanBusy}>
+                      {scanBusy ? <Loader2Icon className="size-4 animate-spin" /> : <PlayIcon className="size-4" />}
+                      {t("Create FOFA scan job")}
+                    </Button>
+                  </div>
                 )}
-                {droppedFields.length > 0 && (
-                  <Badge variant="outline" className="border-amber-500/40 text-amber-600">
-                    {t("Skipped: {fields}", { fields: droppedFields.join(", ") })}
-                  </Badge>
-                )}
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2">
-              <ShieldAlertIcon className="size-4 text-amber-600" />
-              <p className="min-w-64 flex-1 text-xs">
-                {t(
-                  "FOFA is a third-party index. Import does not add these assets to the company scope; confirm the operator authorization before importing or scanning.",
-                )}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="text-muted-foreground">
-                {itemsTotal > 0
-                  ? t("Showing {from}-{to} of {total}", {
-                      from: itemOffset + 1,
-                      to: Math.min(itemOffset + items.length, itemsTotal),
-                      total: itemsTotal,
-                    })
-                  : t("No rows")}
-              </span>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={itemOffset === 0 || busy === "preview"}
-                  onClick={() => void loadItems(run.id, Math.max(0, itemOffset - RUN_ITEMS_PAGE))}
-                >
-                  <ChevronLeftIcon className="size-4" /> {t("Previous")}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={itemOffset + RUN_ITEMS_PAGE >= itemsTotal || busy === "preview"}
-                  onClick={() => void loadItems(run.id, itemOffset + RUN_ITEMS_PAGE)}
-                >
-                  {t("Next")} <ChevronRightIcon className="size-4" />
-                </Button>
-              </div>
-            </div>
-            <div className="max-h-[32rem] overflow-auto rounded-md border [&_th]:bg-background [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-8">
-                      <Checkbox
-                        checked={selectableItems.length > 0 && selected.size === selectableItems.length}
-                        onCheckedChange={selectAll}
-                        disabled={selectableItems.length === 0}
-                        aria-label={t("Select all")}
-                      />
-                    </TableHead>
-                    <TableHead>{t("Host")}</TableHead>
-                    <TableHead>{t("IP")}</TableHead>
-                    <TableHead>{t("Port")}</TableHead>
-                    <TableHead>{t("Protocol")}</TableHead>
-                    <TableHead>{t("Title")}</TableHead>
-                    <TableHead>{t("Server")}</TableHead>
-                    <TableHead>{t("Indexed at")}</TableHead>
-                    <TableHead>{t("Imported")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell>
-                        <Checkbox
-                          checked={item.imported || selected.has(item.external_id)}
-                          onCheckedChange={() => {
-                            if (!item.imported) toggleSelected(item.external_id);
-                          }}
-                          disabled={item.imported}
-                          title={item.imported ? t("Already imported") : undefined}
-                          aria-label={t("Select row")}
-                        />
-                      </TableCell>
-                      <TableCell className="max-w-72 truncate font-mono text-xs">
-                        {item.host || item.domain || item.ip}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{item.ip}</TableCell>
-                      <TableCell className="tabular-nums text-xs">{item.port ?? ""}</TableCell>
-                      <TableCell className="text-xs">{item.protocol}</TableCell>
-                      <TableCell className="max-w-64 truncate text-xs">{item.title}</TableCell>
-                      <TableCell className="text-xs">{item.server}</TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
-                        {formatTime(item.observed_at)}
-                      </TableCell>
-                      <TableCell>{item.imported ? <Badge variant="secondary">{t("Imported")}</Badge> : null}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                onClick={() => void importSelected()}
-                disabled={busy === "import" || !confirmed || selectableItems.length === 0}
-              >
-                {busy === "import" ? (
-                  <Loader2Icon className="size-4 animate-spin" />
-                ) : (
-                  <DatabaseIcon className="size-4" />
-                )}
-                {t("Import {count} rows", { count: selected.size > 0 ? selected.size : selectableItems.length })}
-              </Button>
-              {itemsTotal - run.imported_count > 0 && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void importAllRemaining()}
-                  disabled={busy === "import" || !confirmed}
-                >
-                  <DownloadIcon className="size-4" />
-                  {t("Import all remaining ({count})", { count: itemsTotal - run.imported_count })}
-                </Button>
-              )}
-              {run.raw_uri && (
-                <span className="text-muted-foreground text-xs">
-                  {t("Raw response: {path}", { path: run.raw_uri })}
-                </span>
-              )}
-              <Button variant="ghost" size="sm" className="ml-auto" onClick={closePreview}>
-                <XIcon className="size-4" />
-                {t("Close preview")}
-              </Button>
-            </div>
-            {importResult && (
-              <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 px-3 py-2">
-                <CheckCircle2Icon className="size-4 text-emerald-600" />
-                <p className="flex-1 text-xs">
-                  {t("Imported {imported} rows into {company}; skipped {skipped}.", {
-                    imported: importResult.imported,
-                    company: company?.name ?? "",
-                    skipped: importResult.skipped,
-                  })}
-                </p>
-                <Button variant="outline" size="sm" onClick={() => void createScan()} disabled={scanBusy}>
-                  {scanBusy ? <Loader2Icon className="size-4 animate-spin" /> : <PlayIcon className="size-4" />}
-                  {t("Create FOFA scan job")}
-                </Button>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+              </CardContent>
+            </Card>
+          )}
+        </SheetContent>
+      </Sheet>
 
       {runs.length > 0 && (
         <Card>

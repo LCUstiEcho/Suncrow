@@ -71,7 +71,7 @@ WHERE a.type='service'
   AND s.url LIKE 'https://%'
   AND (s.port IS NULL OR s.port=443)
   AND s.screenshot_artifact_id IS NOT NULL
-  AND EXISTS (SELECT 1 FROM scan_artifacts sa WHERE sa.id=s.screenshot_artifact_id)
+  AND EXISTS (SELECT 1 FROM scan_artifacts sa WHERE sa.id=s.screenshot_artifact_id AND sa.size_bytes > 0)
   AND a.company_id IS NOT DISTINCT FROM s.company_id
   AND a.domain = s.domain`)
 	if err != nil {
@@ -110,7 +110,10 @@ WITH candidates AS (
       AND a.company_id IS NOT NULL
       AND (
           a.screenshot_artifact_id IS NULL
-          OR NOT EXISTS (SELECT 1 FROM scan_artifacts sa WHERE sa.id=a.screenshot_artifact_id)
+          OR NOT EXISTS (
+              SELECT 1 FROM scan_artifacts sa
+              WHERE sa.id=a.screenshot_artifact_id AND sa.size_bytes > 0
+          )
       )
       AND (
           a.screenshot_attempted_at IS NULL
@@ -168,4 +171,3 @@ ORDER BY a.company_id, a.id`, limit, int(retryAfter/time.Second))
 	})
 	return out, nil
 }
-

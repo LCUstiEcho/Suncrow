@@ -29,6 +29,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/LCUstiEcho/suncrow/scan"
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
@@ -572,9 +573,15 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 	case "subfinder":
 		return []string{"-dL", "/work/input.txt", "-silent", "-o", "/work/output.txt"}, "output.txt", nil
 	case "httpx":
-		threads := paramInt(p, "threads", 50)
+		threads := paramInt(p, "threads", defaultScanThreads())
 		args := []string{"-l", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl",
 			"-threads", strconv.Itoa(threads)}
+		if ua := scanUserAgent(); ua != "" {
+			args = append(args, "-H", "User-Agent: "+ua)
+		}
+		if rate := paramInt(p, "rate", defaultScanRate()); rate > 0 {
+			args = append(args, "-rl", strconv.Itoa(rate))
+		}
 		if v := paramInt(p, "timeout", 0); v > 0 {
 			args = append(args, "-timeout", strconv.Itoa(v))
 		}
@@ -607,6 +614,9 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		return args, "output.jsonl", nil
 	case "naabu":
 		args := []string{"-list", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl"}
+		if rate := paramInt(p, "rate", defaultScanRate()); rate > 0 {
+			args = append(args, "-rate", strconv.Itoa(rate))
+		}
 		if ports := paramString(p, "ports"); ports != "" {
 			args = append(args, "-p", ports)
 		} else if top := paramString(p, "top_ports"); top != "" {
@@ -614,9 +624,24 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		}
 		return args, "output.jsonl", nil
 	case "katana":
-		return []string{"-list", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl"}, "output.jsonl", nil
+		args := []string{"-list", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl",
+			"-c", strconv.Itoa(paramInt(p, "threads", defaultScanThreads()))}
+		if ua := scanUserAgent(); ua != "" {
+			args = append(args, "-H", "User-Agent: "+ua)
+		}
+		if rate := paramInt(p, "rate", defaultScanRate()); rate > 0 {
+			args = append(args, "-rl", strconv.Itoa(rate))
+		}
+		return args, "output.jsonl", nil
 	case "nuclei":
-		args := []string{"-l", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl"}
+		args := []string{"-l", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl",
+			"-c", strconv.Itoa(paramInt(p, "threads", defaultScanThreads()))}
+		if ua := scanUserAgent(); ua != "" {
+			args = append(args, "-H", "User-Agent: "+ua)
+		}
+		if rate := paramInt(p, "rate", defaultScanRate()); rate > 0 {
+			args = append(args, "-rl", strconv.Itoa(rate))
+		}
 		if templates := strings.TrimSpace(os.Getenv("NUCLEI_TEMPLATES")); templates != "" {
 			args = append(args, "-t", templates)
 		}
@@ -667,6 +692,9 @@ func ffufCommand(targets []string, params json.RawMessage) ([]string, string, er
 		target = strings.TrimRight(target, "/") + "/FUZZ"
 	}
 	args := []string{"-u", target, "-w", wordlist, "-of", "json", "-o", "/work/output.json", "-noninteractive"}
+	if ua := scanUserAgent(); ua != "" {
+		args = append(args, "-H", "User-Agent: "+ua)
+	}
 	if mc := paramString(p, "match_codes"); mc != "" {
 		args = append(args, "-mc", mc)
 	} else {
@@ -681,6 +709,55 @@ func ffufCommand(targets []string, params json.RawMessage) ([]string, string, er
 		args = append(args, "-t", strconv.Itoa(threads))
 	}
 	return args, "output.json", nil
+}
+
+const defaultScanUserAgent = "Suncrow-Assessment/1.0 (+https://github.com/LCUstiEcho/suncrow)"
+
+func scanUserAgent() string {
+	if noiseProfile() == "off" {
+		return ""
+	}
+	if ua := strings.TrimSpace(os.Getenv("SUNCROW_TARGET_USER_AGENT")); ua != "" && !strings.ContainsFunc(ua, unicode.IsControl) {
+		return ua
+	}
+	return defaultScanUserAgent
+}
+
+func noiseProfile() string {
+	name := strings.ToLower(strings.TrimSpace(os.Getenv("SUNCROW_NOISE_PROFILE")))
+	if name == "" {
+		return "off"
+	}
+	return name
+}
+
+// defaultScanRate mirrors the control plane's balanced noise profile unless
+// the deployment overrides SUNCROW_SCAN_RATE. Explicit work-item params win.
+func defaultScanRate() int {
+	if raw := strings.TrimSpace(os.Getenv("SUNCROW_SCAN_RATE")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	switch noiseProfile() {
+	case "off":
+		return 0
+	case "quiet":
+		return 2
+	case "aggressive":
+		return 20
+	default:
+		return 5
+	}
+}
+
+func defaultScanThreads() int {
+	if raw := strings.TrimSpace(os.Getenv("SUNCROW_SCAN_THREADS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 10
 }
 
 func paramBool(params map[string]any, key string, fallback bool) bool {

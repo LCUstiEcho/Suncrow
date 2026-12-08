@@ -61,6 +61,7 @@ type Asset struct {
 	JARM                 string          `json:"jarm,omitempty"`
 	TLS                  json.RawMessage `json:"tls,omitempty"`
 	Tags                 []string        `json:"tags,omitempty"`
+	ResponseBodyHash     string          `json:"response_body_hash,omitempty"`
 	ScreenshotArtifactID *int64          `json:"screenshot_artifact_id,omitempty"`
 	CountryCode          string          `json:"country_code,omitempty"`
 	SourceKind           string          `json:"source_kind"`
@@ -193,6 +194,14 @@ func normalizeURL(raw string) string {
 	u.Scheme = strings.ToLower(u.Scheme)
 	u.Host = strings.ToLower(u.Host)
 	u.User = nil
+	// Fold the scheme's default port so https://x:443 and https://x are one
+	// asset. Non-default ports stay explicit.
+	if (u.Scheme == "http" && u.Port() == "80") || (u.Scheme == "https" && u.Port() == "443") {
+		u.Host = u.Hostname()
+		if strings.Contains(u.Host, ":") {
+			u.Host = "[" + u.Host + "]"
+		}
+	}
 	s := u.String()
 	if strings.HasSuffix(s, "/") && u.Path == "/" && u.RawQuery == "" {
 		s = strings.TrimSuffix(s, "/")
@@ -597,7 +606,7 @@ func (s *AssetStore) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err erro
 	err = s.tx.QueryRow(`
 INSERT INTO assets(type, domain, root_domain, record_type, record_value, ip, c_segment, icp, company_id, company_source, task_ids)
 VALUES ('subdomain', $1, $2, $3, $4::text[], $5, $6::cidr, $7, $8, 'scope', $9::bigint[])
-ON CONFLICT (domain, COALESCE(record_type,'')) WHERE type = 'subdomain' DO UPDATE SET
+ON CONFLICT (domain) WHERE type = 'subdomain' DO UPDATE SET
     ip           = COALESCE(EXCLUDED.ip, assets.ip),
     c_segment    = COALESCE(EXCLUDED.c_segment, assets.c_segment),
     icp          = COALESCE(EXCLUDED.icp, assets.icp),
@@ -1514,7 +1523,7 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
        COALESCE(primary_source_kind,'legacy'), COALESCE(primary_source_ref,''), COALESCE(source_count,1),
        last_seen::text, COALESCE(first_seen::text,''),
        COALESCE(web_server,''), COALESCE(cdn_name,''), COALESCE(jarm,''),
-       COALESCE(tls,'{}'::jsonb), array_to_json(tags)::text, screenshot_artifact_id,
+       COALESCE(tls,'{}'::jsonb), array_to_json(tags)::text, COALESCE(response_body_hash,''), screenshot_artifact_id,
        COALESCE(country_code,'')
 FROM assets`
 
@@ -1781,7 +1790,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 			&a.PageTitle, &techsRaw, &authRaw,
 			&a.Method, &paramsRaw, &extraRaw, &a.Quality, &a.QualityReason,
 			&a.SourceKind, &a.SourceRef, &a.SourceCount, &a.LastSeen,
-			&a.FirstSeen, &a.WebServer, &a.CDNName, &a.JARM, &tlsRaw, &tagsRaw, &screenshotArtifactID,
+			&a.FirstSeen, &a.WebServer, &a.CDNName, &a.JARM, &tlsRaw, &tagsRaw, &a.ResponseBodyHash, &screenshotArtifactID,
 			&a.CountryCode,
 		); err != nil {
 			return nil, err

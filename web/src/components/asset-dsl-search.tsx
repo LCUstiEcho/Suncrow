@@ -402,7 +402,7 @@ export function AssetDslSearch({
           )}
         </div>
         {open && suggestions.length > 0 && (
-          <div className="scrollbar-thin absolute top-[calc(100%+0.5rem)] left-0 z-50 max-h-72 w-full overflow-y-auto rounded-xl border border-border/80 bg-popover/95 p-1 shadow-xl backdrop-blur">
+          <div className="scrollbar-soft absolute top-[calc(100%+0.5rem)] left-0 z-50 max-h-72 w-full overflow-y-auto rounded-xl border border-border/80 bg-popover/95 p-1 shadow-xl backdrop-blur">
             {suggestions.map((s, i) => (
               <button
                 type="button"

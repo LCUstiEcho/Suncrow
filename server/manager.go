@@ -267,13 +267,16 @@ type DeleteTaskResult struct {
 // Manager owns the PostgreSQL data source (asset graph + every task's exploration
 // graph + config) and the in-memory set of task handles.
 type Manager struct {
-	dir         string
-	pg          *pgdb.DB
-	assets      *pgdb.AssetStore
-	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
-	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
-	geoip       *geoip.Resolver        // optional country enrichment for asset rankings
-	interceptor *intercept.Interceptor // user-configured tool-call interception rules
+	dir           string
+	pg            *pgdb.DB
+	assets        *pgdb.AssetStore
+	traffic       *traffic.Traffic // process-wide recording proxy (may be nil)
+	enrich        *enrich.Engine   // engine-side asset auto-completion (DNS/HTTP)
+	geoip         *geoip.Resolver  // optional country enrichment for asset rankings
+	geoipMu       sync.Mutex       // serializes update/reload/close
+	geoipCancel   context.CancelFunc
+	geoipUpdating atomic.Bool
+	interceptor   *intercept.Interceptor // user-configured tool-call interception rules
 
 	taskUserAgents config.TaskUserAgents // existing tasks verified at startup
 
@@ -514,6 +517,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			log.Printf("[geoip] backfilled %d assets", updated)
 		}
 	}
+	m.startGeoIPAutoUpdate()
 	// Load the global egress proxy before starting listeners so a read error
 	// fails closed instead of silently serving direct egress.
 	if err := m.loadGlobalProxy(pg); err != nil {
@@ -1069,10 +1073,15 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.geoipCancel != nil {
+		m.geoipCancel()
+	}
 	if m.traffic != nil {
 		m.traffic.Close()
 	}
 	if m.geoip != nil {
+		m.geoipMu.Lock()
+		defer m.geoipMu.Unlock()
 		_ = m.geoip.Close()
 	}
 	return m.pg.Close()

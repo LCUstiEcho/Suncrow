@@ -10,6 +10,7 @@ import {
   EyeIcon,
   EyeOffIcon,
   FileTextIcon,
+  FingerprintIcon,
   Globe2Icon,
   GlobeIcon,
   HashIcon,
@@ -47,6 +48,7 @@ const GROUP_META: Record<string, GroupMeta> = {
   cdn_name: { label: t("CDN ranking"), icon: Globe2Icon },
   country: { label: t("Country / region ranking"), icon: Globe2Icon },
   jarm: { label: t("JARM ranking"), icon: HashIcon, mono: true },
+  favicon: { label: t("Favicon hash ranking"), icon: FingerprintIcon, mono: true },
   tag: { label: t("Tag ranking"), icon: TagIcon },
   source_kind: { label: t("Source ranking"), icon: TagIcon },
   status_code: { label: t("Status code ranking"), icon: HashIcon, mono: true },
@@ -72,6 +74,7 @@ const GROUP_SHORT_LABELS: Record<string, string> = {
   cdn_name: t("CDN"),
   country: t("Country / region"),
   jarm: t("JARM"),
+  favicon: t("Favicon hash"),
   tag: t("Tag"),
   source_kind: t("Source"),
   status_code: t("Status code"),
@@ -338,7 +341,7 @@ function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollap
         </div>
       )}
 
-      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-2">
+      <div className="scrollbar-soft min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-2">
         {body}
 
         {!normalizedTerm && !hasCountryRanking && (

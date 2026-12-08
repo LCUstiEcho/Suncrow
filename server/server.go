@@ -1051,11 +1051,14 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/assets/overview", perm.View, s.assetOverview)
 	s.handle(mux, "GET /api/assets/facets", perm.View, s.assetFacets)
 	s.handle(mux, "GET /api/assets/quality", perm.View, s.assetQualityReport)
+	s.handle(mux, "GET /api/assets/duplicates", perm.View, s.listAssetDuplicates)
+	s.handle(mux, "POST /api/assets/merge", perm.SystemAdmin, s.mergeAssetDuplicates)
 	s.handle(mux, "GET /api/assets/{id}", perm.View, s.getAsset)
 	s.handle(mux, "PATCH /api/assets/{id}/tags", perm.Operate, s.updateAssetTags)
 	s.handle(mux, "GET /api/assets/{id}/provenance", perm.View, s.assetProvenance)
 	s.handle(mux, "GET /api/assets/{id}/scan-history", perm.View, s.assetScanHistory)
 	s.handle(mux, "POST /api/assets", perm.Operate, s.insertAssets)
+	s.handle(mux, "POST /api/assets/enrich", perm.Operate, s.enrichAssets)
 	s.handle(mux, "DELETE /api/assets", perm.Operate, s.deleteAssets)
 
 	// company system
@@ -1141,6 +1144,10 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/settings", perm.SystemAdmin, s.getSettings)
 	s.handle(mux, "PUT /api/settings", perm.SystemAdmin, s.putSettings)
 	s.handle(mux, "GET /api/settings/noise", perm.SystemAdmin, s.noiseStatus) // current noise profile + per-host counters (no reset)
+	s.handle(mux, "GET /api/system/geoip", perm.SystemAdmin, s.getGeoIPStatus)
+	s.handle(mux, "PUT /api/system/geoip", perm.SystemAdmin, s.putGeoIPSettings)
+	s.handle(mux, "POST /api/system/geoip/update", perm.SystemAdmin, s.updateGeoIPNow)
+	s.handle(mux, "POST /api/system/geoip/reload", perm.SystemAdmin, s.reloadGeoIP)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
 	// REST endpoints instead of being stuffed into the flat /api/settings key-value store.
 	s.handle(mux, "GET /api/notify/meta", perm.SystemAdmin, s.notifyMeta)

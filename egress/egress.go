@@ -51,6 +51,12 @@ type Profile struct {
 // MaxJitter caps the jitter of one send.
 const MaxJitter = 250 * time.Millisecond
 
+// DefaultUserAgent identifies Suncrow's assessment traffic. It is deliberately
+// a stable, honest label rather than a browser or scanner signature, so target
+// owners can recognize and allow-list it. SUNCROW_TARGET_USER_AGENT overrides
+// it when an engagement requires a different contact string.
+const DefaultUserAgent = "Suncrow-Assessment/1.0 (+https://github.com/LCUstiEcho/suncrow)"
+
 // Profiles are the values of SUNCROW_NOISE_PROFILE besides off (the default).
 var Profiles = map[string]Profile{
 	"quiet":      {Name: "quiet", RPS: 2, Burst: 4, MaxPerHost: 1, MaxGlobal: 8, Jitter: 0.5, CacheTTL: time.Minute, MaxRetries: 3, BaseDelay: 2 * time.Second, MaxDelay: time.Minute},
@@ -71,8 +77,11 @@ func ProfileByName(name string) (p Profile, ok bool) {
 	}
 	if ua := strings.TrimSpace(os.Getenv("SUNCROW_TARGET_USER_AGENT")); strings.ContainsFunc(ua, unicode.IsControl) {
 		slog.Warn("[egress] SUNCROW_TARGET_USER_AGENT contains a control character, ignored")
-	} else {
+		p.UserAgent = DefaultUserAgent
+	} else if ua != "" {
 		p.UserAgent = ua
+	} else {
+		p.UserAgent = DefaultUserAgent
 	}
 	return p, true
 }

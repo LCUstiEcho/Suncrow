@@ -31,7 +31,6 @@ import type {
   AssetSourceQuery,
   AssetSourceRun,
   AssetSourceRunItem,
-  FofaAccountInfo,
   Audit,
   AuthAuditSummary,
   AuthMe,
@@ -69,6 +68,7 @@ import type {
   FindingsPage,
   FindingTraffic,
   FindingTrafficDetail,
+  FofaAccountInfo,
   IntentAsset,
   InterceptApprovalFilter,
   InterceptApprovalRow,
@@ -103,8 +103,6 @@ import type {
   ProxyNode,
   ProxyNodeSummary,
   ProxyProbeResult,
-  TaskExecutionBinding,
-  TaskPreflightResult,
   ScanArtifact,
   ScanCandidate,
   ScanEnginePack,
@@ -147,9 +145,11 @@ import type {
   TaskConstraint,
   TaskCredential,
   TaskCredentialInput,
+  TaskExecutionBinding,
   TaskGoal,
   TaskLLMResolutions,
   TaskNode,
+  TaskPreflightResult,
   TaskScopeRow,
   TaskTemplate,
   TokenTotal,
@@ -747,6 +747,7 @@ export const api = {
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   deleteAssets: (ids: number[]) =>
     http<{ deleted: number }>("/assets", { method: "DELETE", body: JSON.stringify({ ids }) }),
+  enrichAssets: (ids: number[]) => post<{ queued: string[]; skipped: string[] }>("/assets/enrich", { ids }),
   // task-scoped view of the same endpoint — server-side paginated like `assets`
   taskAssets: (taskId: string, type = "", limit = 50, offset = 0) =>
     get<{ count: number; total: number; assets: Asset[] }>(
@@ -883,8 +884,7 @@ export const api = {
     scheme: "http-connect" | "socks5";
   }) => post<ProxyProbeResult>("/proxy/reachability/probe", body),
 
-  taskExecution: (taskId: string | number) =>
-    get<TaskExecutionBinding>(`/tasks/${taskId}/execution`),
+  taskExecution: (taskId: string | number) => get<TaskExecutionBinding>(`/tasks/${taskId}/execution`),
   taskPreflight: (
     taskId: string | number,
     input?: {
@@ -1296,6 +1296,15 @@ export const api = {
   settings: () => get<Settings>(`/settings`),
   setSettings: (patch: Partial<Settings>) => put<Settings>(`/settings`, patch),
   noiseStatus: () => get<import("@/lib/types").NoiseStatus>(`/settings/noise`),
+  geoipStatus: () => get<import("@/lib/types").GeoIPStatus>(`/system/geoip`),
+  setGeoipSettings: (patch: { auto_update?: boolean; source?: string; license_key?: string }) =>
+    put<import("@/lib/types").GeoIPStatus>(`/system/geoip`, patch),
+  updateGeoip: (patch: { source?: string; license_key?: string }) =>
+    post<{ result: import("@/lib/types").GeoIPUpdateResult; status: import("@/lib/types").GeoIPStatus }>(
+      `/system/geoip/update`,
+      patch,
+    ),
+  reloadGeoip: () => post<{ refreshed: number; status: import("@/lib/types").GeoIPStatus }>(`/system/geoip/reload`, {}),
   // Run a real "test" search with the given (or saved) config to verify it works.
   testWebSearch: (patch: {
     web_search_backend?: string;
@@ -1895,8 +1904,7 @@ export const api = {
   fofaStatus: () => get<AssetSourceConfig>("/asset-sources/fofa/status"),
   fofaConfig: (body: { enabled: boolean; base_url?: string; email?: string; api_key?: string }) =>
     put<AssetSourceConfig>("/asset-sources/fofa/config", body),
-  fofaTest: () =>
-    post<{ ok: boolean; info?: FofaAccountInfo; error?: string }>("/asset-sources/fofa/test"),
+  fofaTest: () => post<{ ok: boolean; info?: FofaAccountInfo; error?: string }>("/asset-sources/fofa/test"),
   fofaQueries: (companyId?: number) =>
     get<{ queries: AssetSourceQuery[]; count: number }>(
       `/asset-sources/fofa/queries${companyId ? `?company_id=${companyId}` : ""}`,

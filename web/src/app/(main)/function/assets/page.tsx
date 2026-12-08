@@ -25,6 +25,7 @@ import {
   ServerIcon,
   ShieldAlertIcon,
   SmartphoneIcon,
+  SparklesIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -46,8 +47,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -66,6 +74,7 @@ import type {
   AssetQualityReport,
   AssetScanHistoryItem,
   AssetSourceKind,
+  Company,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
@@ -82,6 +91,13 @@ import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.
 
 type AssetTypeTab = Asset["type"];
 type AssetTab = "overview" | AssetTypeTab;
+type CompanyFilterOption = {
+  id: string;
+  label: string;
+  kind: "all" | "unassigned" | "company";
+  count?: number;
+  company?: Company;
+};
 
 const DATA_TABS: { key: AssetTypeTab; label: string; icon: LucideIcon; tone: string }[] = [
   { key: "root_domain", label: t("Root domains"), icon: GlobeIcon, tone: "bg-emerald-500/12 text-emerald-600" },
@@ -386,6 +402,24 @@ export default function AssetsPage() {
   }, [page, size, total, setPage]);
 
   const companyById = React.useMemo(() => new Map(companies.map((company) => [company.id, company.name])), [companies]);
+  const companyFilterOptions = React.useMemo<CompanyFilterOption[]>(
+    () => [
+      { id: "all", label: t("All companies"), kind: "all" },
+      { id: "unassigned", label: t("Unassigned"), kind: "unassigned" },
+      ...companies.map((company) => ({
+        id: String(company.id),
+        label: company.name,
+        kind: "company" as const,
+        count: company.asset_count,
+        company,
+      })),
+    ],
+    [companies],
+  );
+  const selectedCompanyFilter =
+    companyFilterOptions.find(
+      (option) => option.id === (unassignedOnly ? "unassigned" : companyId ? String(companyId) : "all"),
+    ) ?? companyFilterOptions[0];
   const companyName = (id?: number) => (id ? (companyById.get(id) ?? "") : "");
   const totalAssets = Object.values(counts).reduce((sum, count) => sum + count, 0);
 
@@ -499,37 +533,55 @@ export default function AssetsPage() {
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/20 px-3 py-2">
         <BuildingIcon className="size-4 text-muted-foreground" />
         <span className="text-muted-foreground text-xs">{t("Filter by company")}</span>
-        <Select
-          value={unassignedOnly ? "unassigned" : companyId ? String(companyId) : "all"}
-          onValueChange={(value) => {
-            if (value === "unassigned") {
+        <Combobox
+          items={companyFilterOptions}
+          value={selectedCompanyFilter}
+          onValueChange={(option) => {
+            if (!option || option.kind === "all") {
+              setUrlUnassigned("");
+              setCompany(null);
+              return;
+            }
+            if (option.kind === "unassigned") {
               setUrlUnassigned("1");
               setCompany(null);
               return;
             }
             setUrlUnassigned("");
-            if (value === "all") {
-              setCompany(null);
-              return;
-            }
-            const company = companies.find((item) => item.id === Number(value));
-            setCompany(Number(value), company?.name ?? "");
+            if (option.company) setCompany(option.company.id, option.company.name);
           }}
+          itemToStringLabel={(option) => option.label}
+          itemToStringValue={(option) => option.id}
         >
-          <SelectTrigger size="sm" className="h-8 min-w-44 bg-background" aria-label={t("Filter by company")}>
-            <SelectValue placeholder={t("All companies")} />
-          </SelectTrigger>
-          <SelectContent align="start">
-            <SelectItem value="all">{t("All companies")}</SelectItem>
-            <SelectItem value="unassigned">{t("Unassigned")}</SelectItem>
-            {companies.map((company) => (
-              <SelectItem key={company.id} value={String(company.id)}>
-                {company.name}
-                <span className="text-muted-foreground tabular-nums">{company.asset_count}</span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          <ComboboxInput
+            className="h-9 w-60 bg-background sm:w-64"
+            placeholder={t("Search companies…")}
+            showClear
+            aria-label={t("Filter by company")}
+          />
+          <ComboboxContent align="start">
+            <ComboboxEmpty>{t("No matching companies")}</ComboboxEmpty>
+            <ComboboxList>
+              {(option) => (
+                <ComboboxItem key={option.id} value={option}>
+                  {option.kind === "company" && option.company ? (
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded bg-primary/10 text-[10px] font-semibold text-primary">
+                      {option.company.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  ) : (
+                    <BuildingIcon className="size-4 text-muted-foreground" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  {option.kind === "company" && (
+                    <Badge variant="secondary" className="ml-auto tabular-nums">
+                      {option.count}
+                    </Badge>
+                  )}
+                </ComboboxItem>
+              )}
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
         {(companyId !== null || unassignedOnly) && (
           <Button
             variant="ghost"
@@ -546,11 +598,7 @@ export default function AssetsPage() {
         <span className="ml-auto text-muted-foreground text-xs">{t("Applies to all asset tabs")}</span>
       </div>
 
-      <Tabs
-        value={tab}
-        onValueChange={selectTab}
-        className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
-      >
+      <Tabs value={tab} onValueChange={selectTab} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
         <div className="no-scrollbar -mx-1 overflow-x-auto overflow-y-hidden px-1">
           <TabsList
             variant="line"
@@ -1414,6 +1462,7 @@ function AssetDetailSheet({
   const [savedTags, setSavedTags] = React.useState<string[] | null>(null);
   const [detailTab, setDetailTab] = React.useState<"overview" | "details" | "history">("overview");
   const [screenshotBusy, setScreenshotBusy] = React.useState(false);
+  const [enrichBusy, setEnrichBusy] = React.useState(false);
   React.useEffect(() => {
     if (!assetID) {
       setProvenance([]);
@@ -1501,6 +1550,29 @@ function AssetDetailSheet({
       setScreenshotBusy(false);
     }
   };
+  const enrichAsset = async () => {
+    if (!asset || enrichBusy) return;
+    setEnrichBusy(true);
+    try {
+      const result = await api.enrichAssets([asset.id]);
+      if (result.queued.length > 0) {
+        toast.success(t("Enrichment queued"));
+      } else {
+        toast.message(t("Nothing to enrich"), {
+          description: t("This asset has no domain or HTTP URL, or no linked task scope for an HTTP probe."),
+        });
+      }
+      if (result.skipped.length > 0) {
+        toast.message(t("HTTP enrichment skipped"), {
+          description: t("Link the asset to a task so the probe can run under its target scope."),
+        });
+      }
+    } catch (err) {
+      toast.error(t("Failed to queue enrichment: {error}", { error: (err as Error).message }));
+    } finally {
+      setEnrichBusy(false);
+    }
+  };
   if (!asset) {
     return <Sheet open={false} onOpenChange={(open) => !open && onClose()} />;
   }
@@ -1528,7 +1600,7 @@ function AssetDetailSheet({
               </SheetDescription>
             </div>
           </div>
-          {(href || asset.url) && (
+          {(href || asset.url || asset.domain) && (
             <div className="flex flex-wrap gap-2 pt-1">
               {href && (
                 <Button variant="outline" size="sm" asChild>
@@ -1561,16 +1633,22 @@ function AssetDetailSheet({
                   {screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}
                 </Button>
               )}
+              <Button variant="outline" size="sm" disabled={enrichBusy} onClick={() => void enrichAsset()}>
+                <SparklesIcon className={cn("size-3.5", enrichBusy && "animate-pulse")} />
+                {enrichBusy ? t("Enriching…") : t("Enrich")}
+              </Button>
             </div>
           )}
         </SheetHeader>
         <div className="flex-1 overflow-y-auto p-5">
           <div className="mb-4 flex gap-1 rounded-lg border bg-muted/20 p-1">
-            {([
-              ["overview", t("Overview")],
-              ["details", t("HTTP & TLS")],
-              ["history", t("History")],
-            ] as const).map(([key, label]) => (
+            {(
+              [
+                ["overview", t("Overview")],
+                ["details", t("HTTP & TLS")],
+                ["history", t("History")],
+              ] as const
+            ).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
@@ -1585,218 +1663,241 @@ function AssetDetailSheet({
             ))}
           </div>
           {detailTab === "overview" && (
-          <div className="space-y-6">
-          {asset.screenshot_artifact_id && (
-            <section>
-              <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Screenshot")}</h3>
-              <div className="overflow-hidden rounded-lg border bg-muted/20">
-                <ArtifactImage
-                  artifactId={asset.screenshot_artifact_id}
-                  alt={t("Screenshot")}
-                  expandable
-                  className="max-h-48 w-full object-contain"
-                />
-              </div>
-            </section>
-          )}
-          <section>
-            <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Overview")}</h3>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {fields.map((field) => (
-                <DetailField
-                  key={field.label}
-                  label={field.label}
-                  value={field.value}
-                  mono={field.mono}
-                  wide={field.wide}
-                />
-              ))}
-            </div>
-          </section>
-
-          {asset.bound_domains && asset.bound_domains.length > 0 && (
-            <DetailList title={t("Bound domains")} items={asset.bound_domains} mono />
-          )}
-          {asset.open_ports && asset.open_ports.length > 0 && (
-            <DetailList
-              title={t("Open ports")}
-              items={asset.open_ports.map((port) =>
-                port.service ? `${port.port}/${port.service}` : String(port.port),
+            <div className="space-y-6">
+              {asset.screenshot_artifact_id && (
+                <section>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                    {t("Screenshot")}
+                  </h3>
+                  <div className="overflow-hidden rounded-lg border bg-muted/20">
+                    <ArtifactImage
+                      artifactId={asset.screenshot_artifact_id}
+                      alt={t("Screenshot")}
+                      expandable
+                      className="max-h-48 w-full object-contain"
+                    />
+                  </div>
+                </section>
               )}
-              mono
-            />
-          )}
-          {asset.technologies && asset.technologies.length > 0 && (
-            <DetailList title={t("Technologies")} items={asset.technologies} />
-          )}
-          <section>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Tags")}</h3>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 px-2 text-xs"
-                onClick={() => {
-                  setTagDraft((savedTags ?? asset.tags ?? []).join(", "));
-                  setEditingTags((v) => !v);
-                }}
-              >
-                {editingTags ? t("Cancel") : t("Edit tags")}
-              </Button>
-            </div>
-            {editingTags ? (
-              <div className="space-y-2">
-                <Input
-                  value={tagDraft}
-                  onChange={(event) => setTagDraft(event.target.value)}
-                  placeholder="exposed, admin, staging"
-                  className="text-xs"
+              <section>
+                <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                  {t("Overview")}
+                </h3>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {fields.map((field) => (
+                    <DetailField
+                      key={field.label}
+                      label={field.label}
+                      value={field.value}
+                      mono={field.mono}
+                      wide={field.wide}
+                    />
+                  ))}
+                </div>
+              </section>
+
+              {asset.bound_domains && asset.bound_domains.length > 0 && (
+                <DetailList title={t("Bound domains")} items={asset.bound_domains} mono />
+              )}
+              {asset.open_ports && asset.open_ports.length > 0 && (
+                <DetailList
+                  title={t("Open ports")}
+                  items={asset.open_ports.map((port) =>
+                    port.service ? `${port.port}/${port.service}` : String(port.port),
+                  )}
+                  mono
                 />
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[10px] text-muted-foreground">{t("Comma-separated tags.")}</p>
+              )}
+              {asset.technologies && asset.technologies.length > 0 && (
+                <DetailList title={t("Technologies")} items={asset.technologies} />
+              )}
+              <section>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Tags")}</h3>
                   <Button
+                    variant="ghost"
                     size="sm"
-                    className="h-7 px-2 text-xs"
+                    className="h-6 px-2 text-xs"
                     onClick={() => {
-                      const tags = [...new Set(tagDraft.split(",").map((tag) => tag.trim()).filter(Boolean))];
-                      api
-                        .updateAssetTags(asset.id, tags)
-                        .then((updated) => {
-                          setSavedTags(updated.tags ?? tags);
-                          setEditingTags(false);
-                          toast.success(t("Tags updated"));
-                        })
-                        .catch((err) => toast.error(t("Failed to update tags: {error}", { error: (err as Error).message })));
+                      setTagDraft((savedTags ?? asset.tags ?? []).join(", "));
+                      setEditingTags((v) => !v);
                     }}
                   >
-                    {t("Save tags")}
+                    {editingTags ? t("Cancel") : t("Edit tags")}
                   </Button>
                 </div>
-              </div>
-            ) : (savedTags ?? asset.tags) && (savedTags ?? asset.tags)!.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {(savedTags ?? asset.tags)!.map((tag) => (
-                  <Badge key={tag} variant="outline" className="max-w-full text-[10px]">
-                    <span className="truncate" title={tag}>{tag}</span>
-                  </Badge>
-                ))}
-              </div>
-            ) : (
-              <p className="rounded-lg border border-dashed bg-muted/15 p-2 text-muted-foreground text-xs">
-                {t("No tags yet.")}
-              </p>
-            )}
-          </section>
-          </div>
+                {editingTags ? (
+                  <div className="space-y-2">
+                    <Input
+                      value={tagDraft}
+                      onChange={(event) => setTagDraft(event.target.value)}
+                      placeholder="exposed, admin, staging"
+                      className="text-xs"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] text-muted-foreground">{t("Comma-separated tags.")}</p>
+                      <Button
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => {
+                          const tags = [
+                            ...new Set(
+                              tagDraft
+                                .split(",")
+                                .map((tag) => tag.trim())
+                                .filter(Boolean),
+                            ),
+                          ];
+                          api
+                            .updateAssetTags(asset.id, tags)
+                            .then((updated) => {
+                              setSavedTags(updated.tags ?? tags);
+                              setEditingTags(false);
+                              toast.success(t("Tags updated"));
+                            })
+                            .catch((err) =>
+                              toast.error(t("Failed to update tags: {error}", { error: (err as Error).message })),
+                            );
+                        }}
+                      >
+                        {t("Save tags")}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (savedTags ?? asset.tags) && (savedTags ?? asset.tags)!.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(savedTags ?? asset.tags)!.map((tag) => (
+                      <Badge key={tag} variant="outline" className="max-w-full text-[10px]">
+                        <span className="truncate" title={tag}>
+                          {tag}
+                        </span>
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-dashed bg-muted/15 p-2 text-muted-foreground text-xs">
+                    {t("No tags yet.")}
+                  </p>
+                )}
+              </section>
+            </div>
           )}
           {detailTab === "details" && (
-          <div className="space-y-6">
-          <section>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Screenshot")}</h3>
-              <span className="text-[11px] text-muted-foreground">{t("Missing screenshots are captured automatically.")}</span>
-            </div>
-            {asset.screenshot_artifact_id ? (
-              <div className="overflow-hidden rounded-lg border bg-muted/20">
-                <ArtifactImage
-                  artifactId={asset.screenshot_artifact_id}
-                  alt={t("Screenshot")}
-                  expandable
-                  className="max-h-80 w-full object-contain"
-                />
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/15 px-4 py-8 text-center">
-                <ImageOffIcon className="size-6 text-muted-foreground/60" />
-                <p className="text-muted-foreground text-xs">
-                  {href
-                    ? t("The system will capture this screenshot automatically. You can also retry now.")
-                    : t("This asset has no HTTP URL to capture.")}
-                </p>
-                {href && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2 text-xs"
-                    disabled={screenshotBusy}
-                    onClick={() => void captureScreenshot()}
-                  >
-                    {screenshotBusy ? (
-                      <RefreshCwIcon className="size-3 animate-spin" />
-                    ) : (
-                      <CameraIcon className="size-3" />
+            <div className="space-y-6">
+              <section>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                    {t("Screenshot")}
+                  </h3>
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("Missing screenshots are captured automatically.")}
+                  </span>
+                </div>
+                {asset.screenshot_artifact_id ? (
+                  <div className="overflow-hidden rounded-lg border bg-muted/20">
+                    <ArtifactImage
+                      artifactId={asset.screenshot_artifact_id}
+                      alt={t("Screenshot")}
+                      expandable
+                      className="max-h-80 w-full object-contain"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/15 px-4 py-8 text-center">
+                    <ImageOffIcon className="size-6 text-muted-foreground/60" />
+                    <p className="text-muted-foreground text-xs">
+                      {href
+                        ? t("The system will capture this screenshot automatically. You can also retry now.")
+                        : t("This asset has no HTTP URL to capture.")}
+                    </p>
+                    {href && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        disabled={screenshotBusy}
+                        onClick={() => void captureScreenshot()}
+                      >
+                        {screenshotBusy ? (
+                          <RefreshCwIcon className="size-3 animate-spin" />
+                        ) : (
+                          <CameraIcon className="size-3" />
+                        )}
+                        {screenshotBusy ? t("Capturing…") : t("Capture now")}
+                      </Button>
                     )}
-                    {screenshotBusy ? t("Capturing…") : t("Capture now")}
-                  </Button>
+                  </div>
                 )}
-              </div>
-            )}
-          </section>
-          {asset.tls && Object.keys(asset.tls).length > 0 && (
-            <section>
-              <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>
-              <pre className="overflow-x-auto rounded-lg border bg-muted/20 p-3 text-xs">
-                {JSON.stringify(asset.tls, null, 2)}
-              </pre>
-            </section>
-          )}
-          {asset.auth && asset.auth.length > 0 && (
-            <DetailList
-              title={t("Auth")}
-              items={asset.auth.map((item) => {
-                const record = item as Record<string, unknown>;
-                return firstValue(record.type, record.username, record.name) ?? t("Auth");
-              })}
-            />
-          )}
-          {asset.params && asset.params.length > 0 && (
-            <DetailList
-              title={t("Params")}
-              items={asset.params.map((item) => {
-                const record = item as Record<string, unknown>;
-                const name = firstValue(record.name) ?? "?";
-                const location = firstValue(record.location, record.in) ?? "?";
-                return `${name} (${location})`;
-              })}
-              mono
-            />
-          )}
-          {asset.app_description && (
-            <section>
-              <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                {t("Description")}
-              </h3>
-              <p className="whitespace-pre-wrap rounded-lg border bg-muted/20 p-3 text-sm">{asset.app_description}</p>
-            </section>
-          )}
-          {asset.task_ids.length > 0 && (
-            <DetailList title={t("Tasks")} items={asset.task_ids.map((id) => `#${id}`)} mono />
-          )}
-          {asset.task_source_summary && (
-            <section>
-              <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Source")}</h3>
-              <p className="rounded-lg border bg-muted/20 p-3 text-xs">{asset.task_source_summary}</p>
-            </section>
-          )}
-          {asset.quality === "suspicious" && (
-            <section className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3">
-              <div className="flex items-center gap-2 font-medium text-sm">
-                <ShieldAlertIcon className="size-4 text-amber-600" />
-                {t("Quality")}: {t("Suspicious")}
-              </div>
-              <p className="mt-1 text-muted-foreground text-xs">
-                {QUALITY_REASON_LABEL[asset.quality_reason ?? ""] ?? t("Unspecified")}
-              </p>
-            </section>
-          )}
-          </div>
+              </section>
+              {asset.tls && Object.keys(asset.tls).length > 0 && (
+                <section>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>
+                  <pre className="overflow-x-auto rounded-lg border bg-muted/20 p-3 text-xs">
+                    {JSON.stringify(asset.tls, null, 2)}
+                  </pre>
+                </section>
+              )}
+              {asset.auth && asset.auth.length > 0 && (
+                <DetailList
+                  title={t("Auth")}
+                  items={asset.auth.map((item) => {
+                    const record = item as Record<string, unknown>;
+                    return firstValue(record.type, record.username, record.name) ?? t("Auth");
+                  })}
+                />
+              )}
+              {asset.params && asset.params.length > 0 && (
+                <DetailList
+                  title={t("Params")}
+                  items={asset.params.map((item) => {
+                    const record = item as Record<string, unknown>;
+                    const name = firstValue(record.name) ?? "?";
+                    const location = firstValue(record.location, record.in) ?? "?";
+                    return `${name} (${location})`;
+                  })}
+                  mono
+                />
+              )}
+              {asset.app_description && (
+                <section>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                    {t("Description")}
+                  </h3>
+                  <p className="whitespace-pre-wrap rounded-lg border bg-muted/20 p-3 text-sm">
+                    {asset.app_description}
+                  </p>
+                </section>
+              )}
+              {asset.task_ids.length > 0 && (
+                <DetailList title={t("Tasks")} items={asset.task_ids.map((id) => `#${id}`)} mono />
+              )}
+              {asset.task_source_summary && (
+                <section>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                    {t("Source")}
+                  </h3>
+                  <p className="rounded-lg border bg-muted/20 p-3 text-xs">{asset.task_source_summary}</p>
+                </section>
+              )}
+              {asset.quality === "suspicious" && (
+                <section className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3">
+                  <div className="flex items-center gap-2 font-medium text-sm">
+                    <ShieldAlertIcon className="size-4 text-amber-600" />
+                    {t("Quality")}: {t("Suspicious")}
+                  </div>
+                  <p className="mt-1 text-muted-foreground text-xs">
+                    {QUALITY_REASON_LABEL[asset.quality_reason ?? ""] ?? t("Unspecified")}
+                  </p>
+                </section>
+              )}
+            </div>
           )}
           {detailTab === "history" && (
-          <div className="space-y-6">
-            <AssetProvenanceTimeline items={provenance} loading={provenanceLoading} />
-            <AssetServiceTimeline items={scanHistory} loading={scanHistoryLoading} />
-            <AssetScanHistoryTimeline items={scanHistory} loading={scanHistoryLoading} />
-          </div>
+            <div className="space-y-6">
+              <AssetProvenanceTimeline items={provenance} loading={provenanceLoading} />
+              <AssetServiceTimeline items={scanHistory} loading={scanHistoryLoading} />
+              <AssetScanHistoryTimeline items={scanHistory} loading={scanHistoryLoading} />
+            </div>
           )}
         </div>
       </SheetContent>
@@ -1906,9 +2007,14 @@ function AssetServiceTimeline({ items, loading }: { items: AssetScanHistoryItem[
           const tech = Array.isArray(asset.technologies) ? asset.technologies.join(", ") : "";
           const url = firstValue(asset.url) ?? item.asset_key;
           return (
-            <div key={item.id} className="grid grid-cols-[minmax(0,1fr)_64px_90px] items-center gap-2 border-b px-3 py-2 last:border-b-0">
+            <div
+              key={item.id}
+              className="grid grid-cols-[minmax(0,1fr)_64px_90px] items-center gap-2 border-b px-3 py-2 last:border-b-0"
+            >
               <div className="min-w-0">
-                <p className="truncate font-mono text-[11px]" title={url}>{url}</p>
+                <p className="truncate font-mono text-[11px]" title={url}>
+                  {url}
+                </p>
                 <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
                   {[title, server, cdn, tech].filter(Boolean).join(" · ") || t("No HTTP metadata")}
                 </p>
@@ -1967,7 +2073,9 @@ function AssetScanHistoryTimeline({ items, loading }: { items: AssetScanHistoryI
                 href={`/scan/jobs/detail?id=${item.job_id}`}
                 className="flex min-w-0 items-center gap-1.5 font-medium text-xs hover:underline"
               >
-                <span className="truncate">#{item.job_id} {item.job_name}</span>
+                <span className="truncate">
+                  #{item.job_id} {item.job_name}
+                </span>
                 <ArrowUpRightIcon className="size-3 shrink-0" />
               </Link>
               <span className="text-[10px] text-muted-foreground tabular-nums">
@@ -1981,8 +2089,12 @@ function AssetScanHistoryTimeline({ items, loading }: { items: AssetScanHistoryI
               <span>
                 {t("Engine")}: <span className="font-mono text-foreground">{item.engine || "—"}</span>
               </span>
-              <Badge variant="outline" className="h-5 px-1.5 text-[9px]">{item.kind}</Badge>
-              <Badge variant="secondary" className="h-5 px-1.5 text-[9px]">{item.run_status || "—"}</Badge>
+              <Badge variant="outline" className="h-5 px-1.5 text-[9px]">
+                {item.kind}
+              </Badge>
+              <Badge variant="secondary" className="h-5 px-1.5 text-[9px]">
+                {item.run_status || "—"}
+              </Badge>
             </div>
             <details className="mt-2">
               <summary className="cursor-pointer text-[10px] text-muted-foreground">{t("Data")}</summary>
@@ -2098,6 +2210,7 @@ function detailFields(
         { label: t("Page title"), value: asset.page_title, wide: true },
         { label: t("URL"), value: asset.url, mono: true, wide: true },
         { label: t("Fingerprint"), value: asset.favicon_mmh3, mono: true },
+        { label: t("Response hash"), value: asset.response_body_hash, mono: true },
         { label: t("Web server"), value: asset.web_server },
         { label: t("CDN"), value: asset.cdn_name },
         { label: t("JARM"), value: asset.jarm, mono: true },
