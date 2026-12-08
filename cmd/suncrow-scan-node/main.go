@@ -595,12 +595,14 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, sc
 	pidsLimit := "256"
 	if screenshot {
 		memory = screenshotEngineMemory(memory)
-		pidsLimit = "1024"
+		// Chromium's renderer/zygote tree silently produces a zero-byte PNG
+		// under a pids cgroup on image-heavy pages. Memory and CPU limits still
+		// bound the engine, and the engine image is trusted.
+		pidsLimit = ""
 	}
 	out := []string{
 		"run", "--rm", "--name", name,
 		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-		"--pids-limit", pidsLimit,
 		"--memory", memory, "--memory-swap", memory,
 		"--cpus", cfg.engineCPUs,
 		// Chromium extracts and execs its leakless helper under TMPDIR. The
@@ -611,6 +613,9 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, sc
 		"-v", workDir + ":/work:rw", "-w", "/work",
 		"--label", "suncrow.scan=true",
 		"--label", "suncrow.node_instance_id=" + cfg.instanceID,
+	}
+	if pidsLimit != "" {
+		out = append(out, "--pids-limit", pidsLimit)
 	}
 	if screenshot {
 		// Chromium crashes to a zero-byte PNG when its shared-memory segment is
