@@ -455,12 +455,17 @@ install_docker(){
   "${COMPOSE_CMD[@]}" build suncrow suncrow-runner
   "${COMPOSE_CMD[@]}" --profile build-only build suncrow-worker suncrow-egress-proxy
   if [ "$enable_scan" -eq 1 ]; then
-    build_scan_node
+    if ! build_scan_node; then
+      warn "scan node build failed; continuing with the control plane only"
+      enable_scan=0
+    fi
   fi
   info "starting..."
   "${COMPOSE_CMD[@]}" up -d
   if [ "$enable_scan" -eq 1 ]; then
-    start_scan_node
+    if ! start_scan_node; then
+      warn "scan node did not start; the control plane is running and can be used"
+    fi
   else
     info "scan node skipped; rerun ./install.sh and answer Y when you want to prepare and start it"
   fi
