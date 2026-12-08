@@ -291,42 +291,69 @@ function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollap
             <Icon className="size-3" />
             {meta?.label ?? group.key}
           </h3>
-          <div className="space-y-px">
-            {group.values.map((item) => {
-              const selected = (selection[group.key] ?? []).includes(item.value);
-              const label = facetDisplayLabel(group.key, item.value);
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  aria-pressed={selected}
-                  title={item.value}
-                  onClick={() => toggle(group.key, item.value)}
-                  className={cn(
-                    "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors",
-                    selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
-                  )}
-                >
-                  {group.key === "favicon" ? (
-                    <>
-                      <FacetFavicon url={item.icon} selected={selected} />
-                      <span className="min-w-0 flex-1" />
-                    </>
-                  ) : (
-                    <>
-                      <ChevronRightIcon
-                        className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
-                      />
-                      <span className={cn("min-w-0 flex-1 truncate", meta?.mono && "font-mono")}>{label}</span>
-                    </>
-                  )}
-                  <span className={cn("shrink-0 tabular-nums", selected ? "text-primary/70" : "text-muted-foreground")}>
-                    {item.count.toLocaleString()}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {group.key === "favicon" ? (
+            <div className="grid grid-cols-4 gap-1">
+              {group.values.map((item) => {
+                const selected = (selection[group.key] ?? []).includes(item.value);
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    aria-pressed={selected}
+                    title={item.value}
+                    onClick={() => toggle(group.key, item.value)}
+                    className={cn(
+                      "relative flex h-[52px] flex-col items-center justify-center gap-1 rounded-lg border px-1 transition-colors",
+                      selected
+                        ? "border-primary/50 bg-primary/10 ring-1 ring-primary/20"
+                        : "border-border/70 bg-background/40 hover:border-primary/30 hover:bg-muted/60",
+                    )}
+                  >
+                    {selected && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />}
+                    <FacetFavicon url={item.icon} selected={selected} />
+                    <span
+                      className={cn(
+                        "font-medium text-[9px] leading-none tabular-nums",
+                        selected ? "text-primary/80" : "text-muted-foreground",
+                      )}
+                    >
+                      {item.count.toLocaleString()}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-px">
+              {group.values.map((item) => {
+                const selected = (selection[group.key] ?? []).includes(item.value);
+                const label = facetDisplayLabel(group.key, item.value);
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    aria-pressed={selected}
+                    title={item.value}
+                    onClick={() => toggle(group.key, item.value)}
+                    className={cn(
+                      "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors",
+                      selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
+                    )}
+                  >
+                    <ChevronRightIcon
+                      className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
+                    />
+                    <span className={cn("min-w-0 flex-1 truncate", meta?.mono && "font-mono")}>{label}</span>
+                    <span
+                      className={cn("shrink-0 tabular-nums", selected ? "text-primary/70" : "text-muted-foreground")}
+                    >
+                      {item.count.toLocaleString()}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
       );
     });
