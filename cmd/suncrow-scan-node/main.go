@@ -247,7 +247,7 @@ func egressMode(cfg config) string {
 func (c *nodeClient) run(ctx context.Context, cancel context.CancelFunc) error {
 	sem := make(chan struct{}, c.cfg.maxConcurrency)
 	var wg sync.WaitGroup
-	if err := c.heartbeat(ctx); err != nil {
+	if err := c.awaitControlPlane(ctx); err != nil {
 		return fmt.Errorf("initial heartbeat: %w", err)
 	}
 	hbErr := make(chan error, 1)
@@ -284,6 +284,31 @@ func (c *nodeClient) run(ctx context.Context, cancel context.CancelFunc) error {
 					}
 				}(claim)
 			}
+		}
+	}
+}
+
+var controlPlaneStartupTimeout = 2 * time.Minute
+var controlPlaneRetryInterval = 5 * time.Second
+
+// awaitControlPlane tolerates a control plane that is still starting. The scan
+// node container is often recreated together with the panel; exiting on the
+// first EOF would burn a restart and discard a freshly leased work item.
+func (c *nodeClient) awaitControlPlane(ctx context.Context) error {
+	deadline := time.Now().Add(controlPlaneStartupTimeout)
+	for {
+		err := c.heartbeat(ctx)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, errFatalNode) || time.Now().After(deadline) {
+			return err
+		}
+		log.Printf("[scan-node] waiting for control plane: %v", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(controlPlaneRetryInterval):
 		}
 	}
 }

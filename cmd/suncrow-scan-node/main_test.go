@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
@@ -62,6 +67,34 @@ func TestDockerArgsApplyEngineResourceLimits(t *testing.T) {
 		if idx < 0 || idx+1 >= len(args) || args[idx+1] != want[1] {
 			t.Fatalf("%s %s missing from %v", want[0], want[1], args)
 		}
+	}
+}
+
+func TestAwaitControlPlaneRetriesUntilReady(t *testing.T) {
+	oldTimeout, oldInterval := controlPlaneStartupTimeout, controlPlaneRetryInterval
+	controlPlaneStartupTimeout = 2 * time.Second
+	controlPlaneRetryInterval = 10 * time.Millisecond
+	t.Cleanup(func() {
+		controlPlaneStartupTimeout = oldTimeout
+		controlPlaneRetryInterval = oldInterval
+	})
+
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := &nodeClient{cfg: config{controlPlane: srv.URL, instanceID: "test"}, http: srv.Client()}
+	if err := c.awaitControlPlane(context.Background()); err != nil {
+		t.Fatalf("awaitControlPlane: %v", err)
+	}
+	if got := atomic.LoadInt32(&calls); got < 2 {
+		t.Fatalf("heartbeat calls = %d, want at least 2", got)
 	}
 }
 
