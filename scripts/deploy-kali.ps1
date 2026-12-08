@@ -88,9 +88,8 @@ docker compose up -d suncrow suncrow-runner
 if [ "$scan_node" -eq 1 ]; then
   docker compose --profile scan up -d --no-deps suncrow-scan-node
 fi
-trap - EXIT
 '@
-$remoteDeploy = $remoteDeploy.Replace("`r`n", "`n")
+$remoteDeploy = $remoteDeploy.Replace("`r`n", "`n") + "`n"
 $remoteDeploy | ssh -o BatchMode=yes $HostAlias "REMOTE_PATH='$RemotePath' BRANCH='$Branch' bash -s"
 if ($LASTEXITCODE -ne 0) {
   throw 'Kali deploy failed'
