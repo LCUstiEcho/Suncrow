@@ -34,7 +34,7 @@ if ($dirty -and -not $Force) {
 $remoteDeploy = @'
 set -euo pipefail
 case "$REMOTE_PATH" in
-  "~/"*) cd "$HOME/${REMOTE_PATH#~/}" ;;
+  "~/"*) cd "$HOME/${REMOTE_PATH:2}" ;;
   *) cd "$REMOTE_PATH" ;;
 esac
 git fetch origin "$BRANCH"
