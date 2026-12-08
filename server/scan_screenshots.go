@@ -19,6 +19,7 @@ const (
 	scanScreenshotCollectorDelay     = 20 * time.Second
 	scanScreenshotCollectorBatch     = 200
 	scanScreenshotCollectorRetry     = 6 * time.Hour
+	scanScreenshotCollectorStale     = time.Hour
 	scanScreenshotCollectorCreatedBy = "screenshot-collector"
 )
 
@@ -60,6 +61,22 @@ func (s *Server) collectMissingScreenshots() {
 		log.Printf("[screenshots] link https siblings: %v", err)
 	} else if n > 0 {
 		log.Printf("[screenshots] linked %d http asset(s) to https screenshots", n)
+	}
+	if n, err := store.LinkRedirectScreenshotSiblings(); err != nil {
+		log.Printf("[screenshots] link redirect siblings: %v", err)
+	} else if n > 0 {
+		log.Printf("[screenshots] linked %d redirect asset(s) to www screenshots", n)
+	}
+	if ids, err := store.StaleScreenshotJobs(scanScreenshotCollectorStale); err != nil {
+		log.Printf("[screenshots] list stale jobs: %v", err)
+	} else {
+		for _, id := range ids {
+			if err := store.CancelScanJob(id); err != nil {
+				log.Printf("[screenshots] cancel stale job=%d: %v", id, err)
+				continue
+			}
+			log.Printf("[screenshots] cancelled stale job=%d", id)
+		}
 	}
 	active, err := store.HasActiveScreenshotJob()
 	if err != nil {
