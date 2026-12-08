@@ -24,6 +24,7 @@ import {
   ServerOffIcon,
   Settings2Icon,
   ShieldCheckIcon,
+  SquareTerminalIcon,
   Trash2Icon,
   WrenchIcon,
 } from "lucide-react";
@@ -31,18 +32,10 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
@@ -429,43 +422,54 @@ export default function ScanNodesPage() {
           }
         }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("Rotate node token")}</DialogTitle>
-            <DialogDescription>
-              {rotatedToken
-                ? t("This is the only time the token is shown. Store it securely.")
-                : t(
-                    "Rotating the token invalidates the current token immediately. Deploy the new token to the node and restart it.",
-                  )}
-            </DialogDescription>
-          </DialogHeader>
-          {rotatedToken ? (
-            <div className="space-y-2">
-              <Label>{t("New node token")}</Label>
-              <div className="flex gap-2">
-                <Input readOnly value={rotatedToken} className="font-mono text-xs" />
-                <Button
-                  variant="outline"
-                  onClick={async () => {
-                    if (await copyText(rotatedToken)) toast.success(t("Token copied"));
-                    else toast.error(t("Copy failed; select the text manually to copy"));
-                  }}
-                >
-                  <CopyIcon className="size-4" /> {t("Copy")}
-                </Button>
-              </div>
+        <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+          <div className="flex items-start gap-3 border-b bg-muted/20 px-5 py-4">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 ring-1 ring-amber-500/20 dark:text-amber-400">
+              <KeyRoundIcon className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1 pr-6">
+              <DialogHeader className="gap-1 text-left">
+                <DialogTitle className="text-base">{t("Rotate node token")}</DialogTitle>
+                <DialogDescription className="text-[11px] leading-relaxed">
+                  {rotatedToken
+                    ? t("This is the only time the token is shown. Store it securely.")
+                    : t(
+                        "Rotating the token invalidates the current token immediately. Deploy the new token to the node and restart it.",
+                      )}
+                </DialogDescription>
+              </DialogHeader>
             </div>
-          ) : (
-            <Alert variant="destructive">
-              <CircleAlertIcon />
-              <AlertTitle>{rotateNode?.name}</AlertTitle>
-              <AlertDescription>
-                {t("The node will stop authenticating until the new token is deployed.")}
-              </AlertDescription>
-            </Alert>
-          )}
-          <DialogFooter>
+          </div>
+          <div className="px-5 py-4">
+            {rotatedToken ? (
+              <div className="space-y-2">
+                <Label className="text-xs">{t("New node token")}</Label>
+                <div className="flex gap-2">
+                  <Input readOnly value={rotatedToken} className="h-9 font-mono text-xs" />
+                  <Button
+                    variant="outline"
+                    onClick={async () => {
+                      if (await copyText(rotatedToken)) toast.success(t("Token copied"));
+                      else toast.error(t("Copy failed; select the text manually to copy"));
+                    }}
+                  >
+                    <CopyIcon className="size-4" /> {t("Copy")}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-start gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3.5">
+                <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium">{rotateNode?.name}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                    {t("The node will stop authenticating until the new token is deployed.")}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end gap-2 border-t bg-muted/20 px-5 py-3">
             <Button
               variant="outline"
               onClick={() => {
@@ -497,7 +501,7 @@ export default function ScanNodesPage() {
                 <KeyRoundIcon className="size-4" /> {t("Rotate token")}
               </Button>
             )}
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
 
@@ -507,30 +511,39 @@ export default function ScanNodesPage() {
           if (!open) setLabelsNode(null);
         }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("Edit node labels")}</DialogTitle>
-            <DialogDescription>
-              {t(
-                "Labels control placement and egress. Set egress=proxy-a to mark the node as proxy-backed, or egress=direct for direct egress.",
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-1.5">
-            <Label>{t("Labels")}</Label>
-            <Input
-              value={labelsDraft}
-              onChange={(event) => setLabelsDraft(event.target.value)}
-              className="font-mono text-xs"
-              placeholder="region=hk,egress=proxy-a"
-            />
-            <p className="text-[10px] text-muted-foreground">
-              {t(
-                "Comma-separated key=value pairs. Changing egress applies to the next lease; work already running keeps its label.",
-              )}
-            </p>
+        <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+          <div className="flex items-start gap-3 border-b bg-muted/20 px-5 py-4">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">
+              <Settings2Icon className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1 pr-6">
+              <DialogHeader className="gap-1 text-left">
+                <DialogTitle className="text-base">{t("Edit node labels")}</DialogTitle>
+                <DialogDescription className="text-[11px] leading-relaxed">
+                  {t(
+                    "Labels control placement and egress. Set egress=proxy-a to mark the node as proxy-backed, or egress=direct for direct egress.",
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+            </div>
           </div>
-          <DialogFooter>
+          <div className="px-5 py-4">
+            <div className="grid gap-1.5">
+              <Label className="text-xs">{t("Labels")}</Label>
+              <Input
+                value={labelsDraft}
+                onChange={(event) => setLabelsDraft(event.target.value)}
+                className="h-9 font-mono text-xs"
+                placeholder="region=hk,egress=proxy-a"
+              />
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {t(
+                  "Comma-separated key=value pairs. Changing egress applies to the next lease; work already running keeps its label.",
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t bg-muted/20 px-5 py-3">
             <Button variant="outline" onClick={() => setLabelsNode(null)}>
               {t("Cancel")}
             </Button>
@@ -560,28 +573,39 @@ export default function ScanNodesPage() {
             >
               {savingLabels ? t("Saving…") : t("Save labels")}
             </Button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
 
       <Dialog open={!!decommissionNode} onOpenChange={(open) => !open && setDecommissionNode(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("Decommission remote node")}</DialogTitle>
-            <DialogDescription>
-              {t(
-                "This removes the node registration and token. Historical jobs and artifacts remain. The built-in local node cannot be decommissioned.",
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <Alert variant="destructive">
-            <CircleAlertIcon />
-            <AlertTitle>{decommissionNode?.name}</AlertTitle>
-            <AlertDescription>
-              {t("The node must not be actively executing work. Drain it first when possible.")}
-            </AlertDescription>
-          </Alert>
-          <DialogFooter>
+        <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+          <div className="flex items-start gap-3 border-b bg-muted/20 px-5 py-4">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive ring-1 ring-destructive/20">
+              <Trash2Icon className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1 pr-6">
+              <DialogHeader className="gap-1 text-left">
+                <DialogTitle className="text-base">{t("Decommission remote node")}</DialogTitle>
+                <DialogDescription className="text-[11px] leading-relaxed">
+                  {t(
+                    "This removes the node registration and token. Historical jobs and artifacts remain. The built-in local node cannot be decommissioned.",
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+            </div>
+          </div>
+          <div className="px-5 py-4">
+            <div className="flex items-start gap-3 rounded-xl border border-destructive/25 bg-destructive/[0.05] p-3.5">
+              <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <div className="min-w-0">
+                <p className="text-xs font-medium">{decommissionNode?.name}</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                  {t("The node must not be actively executing work. Drain it first when possible.")}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t bg-muted/20 px-5 py-3">
             <Button variant="outline" onClick={() => setDecommissionNode(null)}>
               {t("Cancel")}
             </Button>
@@ -595,7 +619,7 @@ export default function ScanNodesPage() {
             >
               <Trash2Icon className="size-4" /> {t("Decommission")}
             </Button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
@@ -1537,142 +1561,174 @@ function DeployDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{t("Deploy remote scan node")}</DialogTitle>
-          <DialogDescription>
-            {t(
-              "Generate a short-lived token, run the command on a host with Docker, then wait for the first heartbeat. The token is shown only once.",
-            )}
-          </DialogDescription>
-        </DialogHeader>
-
-        {!issued ? (
-          <div className="grid gap-4">
-            <Alert>
-              <ShieldCheckIcon />
-              <AlertTitle>{t("Outbound-only enrollment")}</AlertTitle>
-              <AlertDescription>
-                {t(
-                  "The node receives only work claims and scoped engine metadata. It never receives PostgreSQL credentials, the operator JWT or LLM keys.",
-                )}
-              </AlertDescription>
-            </Alert>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="grid gap-1.5">
-                <Label>{t("Node name hint")}</Label>
-                <Input
-                  value={nameHint}
-                  onChange={(event) => setNameHint(event.target.value)}
-                  placeholder="scan-hk-01"
-                />
-              </div>
-              <div className="grid gap-1.5">
-                <Label>{t("Token lifetime")}</Label>
-                <Select value={ttl} onValueChange={setTtl}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="900">{t("15 minutes")}</SelectItem>
-                    <SelectItem value="1800">{t("30 minutes")}</SelectItem>
-                    <SelectItem value="3600">{t("60 minutes")}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid gap-1.5">
-              <Label>{t("Labels")}</Label>
-              <Input
-                value={labels}
-                onChange={(event) => setLabels(event.target.value)}
-                className="font-mono text-xs"
-                placeholder="region=hk,egress=proxy-a"
-              />
-              <p className="text-[10px] text-muted-foreground">
-                {t("Comma-separated key=value pairs. Labels are copied to the node when it registers.")}
-              </p>
-            </div>
-            {!pack?.image_digest.startsWith("sha256:") && (
-              <Alert variant="destructive">
-                <CircleAlertIcon />
-                <AlertTitle>{t("No pinned engine digest")}</AlertTitle>
-                <AlertDescription>
+      <DialogContent className="max-w-[min(52rem,calc(100%-2rem))] gap-0 overflow-hidden p-0">
+        <div className="border-b bg-gradient-to-br from-primary/[0.07] via-background to-background px-6 pt-5 pb-4">
+          <div className="flex items-start gap-3.5">
+            <span className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/15">
+              <ServerIcon className="size-5" />
+            </span>
+            <div className="min-w-0 flex-1 pr-7">
+              <DialogHeader className="gap-1 text-left">
+                <DialogTitle className="text-lg">{t("Deploy remote scan node")}</DialogTitle>
+                <DialogDescription className="max-w-[44rem] text-xs leading-relaxed">
                   {t(
-                    "Configure SUNCROW_SCAN_ENGINE_DIGEST with a sha256 digest before using remote nodes in production.",
+                    "Generate a short-lived token, run the command on a host with Docker, then wait for the first heartbeat. The token is shown only once.",
                   )}
-                </AlertDescription>
-              </Alert>
-            )}
-            <div className="rounded-lg border bg-muted/20 p-3 text-xs">
-              <p className="font-medium">{t("Engine image")}</p>
-              <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
-                {pack ? `${pack.image}@${pack.image_digest}` : t("No engine pack configured")}
-              </p>
+                </DialogDescription>
+              </DialogHeader>
             </div>
           </div>
-        ) : (
-          <div className="grid gap-4">
-            <Alert>
-              <KeyRoundIcon />
-              <AlertTitle>{t("One-time token issued")}</AlertTitle>
-              <AlertDescription>
-                {t(
-                  "Copy this command now. The plaintext token is not stored and cannot be shown again. It expires at {time}.",
-                  {
-                    time: new Date(issued.expires).toLocaleString(),
-                  },
-                )}
-              </AlertDescription>
-            </Alert>
-            <div className="rounded-lg border bg-muted/20 p-3">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <p className="font-medium text-xs">{t("Registration token")}</p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => void copy(issued.token, t("Token copied"))}
-                >
-                  {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-                  {t("Copy")}
-                </Button>
+          <DeploySteps current={enrolledNode ? 3 : issued ? 2 : 1} />
+        </div>
+
+        <div className="max-h-[58vh] overflow-y-auto px-6 py-5">
+          {!issued ? (
+            <div className="grid gap-4">
+              <div className="flex items-start gap-3 rounded-xl border border-primary/15 bg-primary/[0.04] p-3.5">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <ShieldCheckIcon className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium">{t("Outbound-only enrollment")}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                    {t(
+                      "The node receives only work claims and scoped engine metadata. It never receives PostgreSQL credentials, the operator JWT or LLM keys.",
+                    )}
+                  </p>
+                </div>
               </div>
-              <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[10px]">{issued.token}</pre>
-            </div>
-            <div className="rounded-lg border bg-muted/20 p-3">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <p className="font-medium text-xs">{t("Installation command")}</p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => void copy(installCommand, t("Installation command copied"))}
-                >
-                  <CopyIcon className="size-3.5" /> {t("Copy")}
-                </Button>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-1.5">
+                  <Label className="text-xs">{t("Node name hint")}</Label>
+                  <Input
+                    value={nameHint}
+                    onChange={(event) => setNameHint(event.target.value)}
+                    placeholder="scan-hk-01"
+                    className="h-9"
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label className="text-xs">{t("Token lifetime")}</Label>
+                  <Select value={ttl} onValueChange={setTtl}>
+                    <SelectTrigger className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="900">{t("15 minutes")}</SelectItem>
+                      <SelectItem value="1800">{t("30 minutes")}</SelectItem>
+                      <SelectItem value="3600">{t("60 minutes")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
-              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md bg-background/60 p-2 font-mono text-[10px]">
-                {installCommand}
-              </pre>
-            </div>
-            <div className="flex items-center gap-2 rounded-lg border p-3 text-xs">
-              {enrolledNode ? (
-                <>
-                  <CheckIcon className="size-4 text-emerald-500" />
-                  <span>{t("Node {name} registered and sent its first heartbeat.", { name: enrolledNode.name })}</span>
-                </>
-              ) : (
-                <>
-                  <RefreshCwIcon className="size-4 animate-spin text-muted-foreground" />
-                  <span>{t("Waiting for first heartbeat. This page refreshes automatically.")}</span>
-                </>
+
+              <div className="grid gap-1.5">
+                <Label className="text-xs">{t("Labels")}</Label>
+                <Input
+                  value={labels}
+                  onChange={(event) => setLabels(event.target.value)}
+                  className="h-9 font-mono text-xs"
+                  placeholder="region=hk,egress=proxy-a"
+                />
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {t("Comma-separated key=value pairs. Labels are copied to the node when it registers.")}
+                </p>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-xl border bg-muted/20 p-3">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground ring-1 ring-border">
+                  <CpuIcon className="size-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-[11px] font-medium">{t("Engine image")}</p>
+                    {pack?.version && (
+                      <Badge variant="outline" className="text-[10px]">
+                        {pack.version}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
+                    {pack ? `${pack.image}@${pack.image_digest}` : t("No engine pack configured")}
+                  </p>
+                </div>
+              </div>
+
+              {!pack?.image_digest.startsWith("sha256:") && (
+                <div className="flex items-start gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3.5">
+                  <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium">{t("No pinned engine digest")}</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                      {t(
+                        "Configure SUNCROW_SCAN_ENGINE_DIGEST with a sha256 digest before using remote nodes in production.",
+                      )}
+                    </p>
+                  </div>
+                </div>
               )}
             </div>
-          </div>
-        )}
+          ) : (
+            <div className="grid gap-4">
+              <div className="flex items-start gap-3 rounded-xl border border-primary/15 bg-primary/[0.04] p-3.5">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <KeyRoundIcon className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium">{t("One-time token issued")}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                    {t(
+                      "Copy this command now. The plaintext token is not stored and cannot be shown again. It expires at {time}.",
+                      { time: new Date(issued.expires).toLocaleString() },
+                    )}
+                  </p>
+                </div>
+              </div>
 
-        <DialogFooter>
+              <DeployCodePanel
+                icon={<KeyRoundIcon className="size-3.5" />}
+                title={t("Registration token")}
+                value={issued.token}
+                onCopy={() => void copy(issued.token, t("Token copied"))}
+                copied={copied}
+                maxHeight="max-h-24"
+              />
+
+              <DeployCodePanel
+                icon={<SquareTerminalIcon className="size-3.5" />}
+                title={t("Installation command")}
+                value={installCommand}
+                onCopy={() => void copy(installCommand, t("Installation command copied"))}
+                maxHeight="max-h-64"
+              />
+
+              <div
+                className={cn(
+                  "flex items-center gap-3 rounded-xl border px-3.5 py-3",
+                  enrolledNode ? "border-emerald-500/25 bg-emerald-500/[0.06]" : "bg-muted/20",
+                )}
+              >
+                {enrolledNode ? (
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckIcon className="size-4" />
+                  </span>
+                ) : (
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <RefreshCwIcon className="size-4 animate-spin" />
+                  </span>
+                )}
+                <p className="min-w-0 text-xs leading-relaxed">
+                  {enrolledNode
+                    ? t("Node {name} registered and sent its first heartbeat.", { name: enrolledNode.name })
+                    : t("Waiting for first heartbeat. This page refreshes automatically.")}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t bg-muted/30 px-6 py-3">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {issued ? t("Close") : t("Cancel")}
           </Button>
@@ -1681,9 +1737,88 @@ function DeployDialog({
               {busy ? t("Generating…") : t("Generate token and command")}
             </Button>
           )}
-        </DialogFooter>
+        </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function DeploySteps({ current }: { current: 1 | 2 | 3 }) {
+  const steps = [
+    { id: 1, label: t("Token") },
+    { id: 2, label: t("Command") },
+    { id: 3, label: t("Online") },
+  ];
+  return (
+    <ol className="mt-4 flex items-center gap-2">
+      {steps.map((step, index) => {
+        const complete = step.id < current;
+        const active = step.id === current;
+        return (
+          <li key={step.id} className="flex min-w-0 items-center gap-2">
+            <span
+              className={cn(
+                "flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-medium ring-1 transition-colors",
+                complete
+                  ? "bg-emerald-500/15 text-emerald-600 ring-emerald-500/25 dark:text-emerald-400"
+                  : active
+                    ? "bg-primary text-primary-foreground ring-primary/40"
+                    : "bg-background text-muted-foreground ring-border",
+              )}
+            >
+              {complete ? <CheckIcon className="size-3.5" /> : step.id}
+            </span>
+            <span
+              className={cn("truncate text-[11px]", active ? "font-medium text-foreground" : "text-muted-foreground")}
+            >
+              {step.label}
+            </span>
+            {index < steps.length - 1 && (
+              <span className={cn("mx-1 h-px w-8 shrink-0 sm:w-14", complete ? "bg-emerald-500/30" : "bg-border")} />
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function DeployCodePanel({
+  icon,
+  title,
+  value,
+  onCopy,
+  copied,
+  maxHeight,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  value: string;
+  onCopy: () => void;
+  copied?: boolean;
+  maxHeight: string;
+}) {
+  return (
+    <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
+        <p className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          {icon}
+          <span className="truncate">{title}</span>
+        </p>
+        <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={onCopy}>
+          {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+          {t("Copy")}
+        </Button>
+      </div>
+      <pre
+        className={cn(
+          "overflow-auto bg-zinc-950 px-3 py-2.5 font-mono text-[11px] whitespace-pre-wrap break-all text-zinc-100 leading-relaxed selection:bg-primary/40",
+          maxHeight,
+        )}
+      >
+        {value}
+      </pre>
+    </div>
   );
 }
 
