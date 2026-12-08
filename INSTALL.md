@@ -243,6 +243,12 @@ Update a checkout build with `./update.sh`, or rebuild with `docker compose up -
 `git pull`. Back up PostgreSQL, `./data` and `./keys`: see [Backups](README.md#backups). A database
 dump without `keys/secret.key` cannot restore the encrypted secrets.
 
+To discard the old runtime state and start over, run `./reinstall.sh`. It backs up first, requires
+typing `RESET`, removes the Compose stack, `pgdata`, `data/`, `keys/`, `.env` and scan work
+directories, then runs `./install.sh` again. Use `--dry-run` to preview, `--no-backup` to skip the
+backup, `--no-install` to reset only, and `--purge-external` to include custom working directories
+outside the checkout.
+
 ## Getting help
 
 Open an installation issue with your OS, Docker setup, installation method, `docker compose ps`,

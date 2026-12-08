@@ -373,6 +373,32 @@ docker compose up -d suncrow
 
 需要任务和运行时数据时使用 `--with-data`。丢失 `keys/` 后，数据库中的加密密钥将无法恢复。
 
+## 重装 / 清空环境
+
+想把当前实例恢复到全新状态时，使用：
+
+```bash
+./reinstall.sh
+```
+
+脚本会先备份数据库、`data/`、`.env` 和 `keys/` 到 `backups/reinstall-*`，然后要求输入 `RESET` 确认。
+确认后会删除 Compose 容器、网络、PostgreSQL 的 `pgdata` 卷、`data/`、`keys/`、`.env`、
+`scan-work/` 等运行时数据，最后重新执行 `./install.sh`。源码、`skills/`、`backups/` 和
+Docker 镜像缓存会保留。
+
+常用选项：
+
+```bash
+./reinstall.sh --dry-run    # 只预览将删除的内容
+./reinstall.sh --no-backup  # 不备份，直接清空
+./reinstall.sh --no-install # 只清空，不自动重装
+./reinstall.sh --purge-external # 同时清理 .env 指向仓库外的扫描/工作目录
+./reinstall.sh --yes        # 非交互确认；重装时使用默认选项
+```
+
+该操作不可恢复。若旧数据还需要保留，先确认 `backups/reinstall-*` 中的数据库、`data` 和
+`suncrow-secrets-*.tar.gz` 已生成。
+
 ## 安全
 
 - 仅在你拥有或获得明确授权的系统上使用 Suncrow。

@@ -401,6 +401,32 @@ Back up PostgreSQL, `./data` and `./keys` before upgrades or destructive changes
 Use `--with-data` when you also need the task and runtime data. Losing `keys/` makes encrypted
 secrets in the database unrecoverable.
 
+## Reinstall / reset
+
+To return an installation to a clean state:
+
+```bash
+./reinstall.sh
+```
+
+The script backs up the database, `data/`, `.env` and `keys/` under `backups/reinstall-*`, asks you to type
+`RESET`, then removes the Compose containers, networks, the PostgreSQL `pgdata` volume, `data/`,
+`keys/`, `.env`, `scan-work/` and the other runtime state. It finally runs `./install.sh` again.
+Source files, `skills/`, `backups/` and the Docker image cache are kept.
+
+Useful options:
+
+```bash
+./reinstall.sh --dry-run         # show what would be removed
+./reinstall.sh --no-backup       # skip the automatic backup
+./reinstall.sh --no-install      # reset only
+./reinstall.sh --purge-external  # also remove custom roots outside the checkout
+./reinstall.sh --yes             # non-interactive; use install defaults
+```
+
+This is irreversible. Keep the generated database, data and `suncrow-secrets-*.tar.gz` backups
+when the old instance may still be needed.
+
 ## Security
 
 - Use Suncrow only against systems you own or are explicitly authorized to test.
