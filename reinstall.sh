@@ -76,6 +76,18 @@ absolute_path(){
   esac
 }
 
+normalize_path(){
+  local p="$1"
+  if command -v realpath >/dev/null 2>&1 && realpath -m -- "$p" >/dev/null 2>&1; then
+    realpath -m -- "$p"
+    return
+  fi
+  case "/$p/" in
+    *'/../'*|*'/..'*) die "refusing to remove a path containing '..': $p" ;;
+  esac
+  printf '%s\n' "$p"
+}
+
 validate_path(){
   local p="$1"
   case "$p" in
@@ -118,6 +130,7 @@ for key in SUNCROW_SCAN_WORK_ROOT SUNCROW_HOST_WORKSPACE_ROOT SUNCROW_HOST_AUDIT
   value="$(env_value "$key")"
   [ -n "$value" ] || continue
   path="$(absolute_path "$value")" || continue
+  path="$(normalize_path "$path")"
   case "$path" in
     "$PWD"/*) continue ;;
   esac
@@ -126,6 +139,9 @@ for key in SUNCROW_SCAN_WORK_ROOT SUNCROW_HOST_WORKSPACE_ROOT SUNCROW_HOST_AUDIT
     [ "$existing" = "$path" ] && duplicate=1
   done
   [ "$duplicate" -eq 1 ] || EXTERNAL_PATHS+=("$path")
+done
+for path in "${EXTERNAL_PATHS[@]:-}"; do
+  [ -n "$path" ] && validate_path "$path"
 done
 
 echo "Suncrow reinstall"
@@ -170,13 +186,14 @@ fi
 
 backup_state(){
   [ "$BACKUP" -eq 1 ] || { info "automatic backup disabled"; return 0; }
-  local ts out dir items=() db_running=0
+  local ts out dir items=() db_running=0 services
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
   dir="backups/reinstall-$ts"
   mkdir -p "$dir"
 
   if command -v docker >/dev/null 2>&1 && detect_compose && [ -f .env ]; then
-    if "${COMPOSE_CMD[@]}" ps --status running --services 2>/dev/null | grep -qx 'postgres'; then
+    services="$("${COMPOSE_CMD[@]}" ps --status running --services 2>/dev/null || true)"
+    if grep -qx 'postgres' <<<"$services"; then
       db_running=1
     fi
   fi
@@ -250,20 +267,39 @@ cleanup_docker(){
     warn "Compose config is unavailable; removing project resources by Docker labels"
   fi
 
-  docker ps -aq --filter 'label=suncrow.managed_by=suncrow-runner' 2>/dev/null \
-    | xargs -r docker rm -fv >/dev/null || warn "could not remove all runner task containers"
-  docker ps -aq --filter 'label=suncrow.scan=true' 2>/dev/null \
-    | xargs -r docker rm -fv >/dev/null || warn "could not remove all scan engine containers"
-  docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null \
-    | xargs -r docker rm -fv >/dev/null || warn "could not remove all project containers"
+  remove_containers(){
+    local filter="$1" ids id
+    ids="$(docker ps -aq --filter "$filter" 2>/dev/null || true)"
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      docker rm -fv "$id" >/dev/null || warn "could not remove container $id"
+    done <<<"$ids"
+  }
 
-  docker network ls -q --filter 'label=suncrow.managed_by=suncrow-runner' 2>/dev/null \
-    | xargs -r docker network rm >/dev/null || warn "could not remove all task networks"
-  docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null \
-    | xargs -r docker network rm >/dev/null || warn "could not remove all project networks"
+  remove_networks(){
+    local filter="$1" ids id
+    ids="$(docker network ls -q --filter "$filter" 2>/dev/null || true)"
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      docker network rm "$id" >/dev/null || warn "could not remove network $id"
+    done <<<"$ids"
+  }
 
-  docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null \
-    | xargs -r docker volume rm >/dev/null || warn "could not remove all project volumes"
+  remove_volumes(){
+    local filter="$1" ids id
+    ids="$(docker volume ls -q --filter "$filter" 2>/dev/null || true)"
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      docker volume rm "$id" >/dev/null || warn "could not remove volume $id"
+    done <<<"$ids"
+  }
+
+  remove_containers 'label=suncrow.managed_by=suncrow-runner'
+  remove_containers 'label=suncrow.scan=true'
+  remove_containers "label=com.docker.compose.project=$PROJECT"
+  remove_networks 'label=suncrow.managed_by=suncrow-runner'
+  remove_networks "label=com.docker.compose.project=$PROJECT"
+  remove_volumes "label=com.docker.compose.project=$PROJECT"
 }
 
 backup_state

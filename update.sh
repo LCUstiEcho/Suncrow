@@ -13,17 +13,21 @@ die(){  printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 ask(){  local p="$1" d="${2:-}" a; read -rp "$p${d:+ [$d]}: " a; echo "${a:-$d}"; }
 rand(){ head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24; }
 
-# warn_low_memory makes the main build failure mode explicit. Updating while the
-# panel is running is usually fine, but a 2 GiB host can OOM when an active
-# browser/task workload overlaps the compiler and engine image build.
-warn_low_memory(){
-  [ -r /proc/meminfo ] || return 0
+# low_memory reports whether the host is below the recommended build size.
+low_memory(){
+  [ -r /proc/meminfo ] || return 1
   local kb
   kb="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo)"
-  case "$kb" in ''|*[!0-9]*) return 0 ;; esac
-  if [ "$kb" -lt 4194304 ]; then
-    warn "host has $((kb / 1024)) MiB RAM; stop active tasks/browser sessions if the image build is killed"
+  case "$kb" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$kb" -lt 4194304 ]
+}
+
+# warn_low_memory keeps the recommendation visible without failing the update.
+warn_low_memory(){
+  if low_memory; then
+    warn "host has less than 4 GiB RAM; the panel and scan node will be stopped during the build"
   fi
+  return 0
 }
 
 # ── Build identity: keep .env and the binary in step with the checkout ─────────
@@ -83,7 +87,10 @@ ensure_runner_token(){
 
 # ── Optional: sync the repo to the latest code (compose/scripts/local build sources all update through it) ───────
 sync_repo(){
-  [ -d .git ] && command -v git >/dev/null 2>&1 || { warn "not a git working copy, skipping git pull"; return 0; }
+  if [ ! -d .git ] || ! command -v git >/dev/null 2>&1; then
+    warn "not a git working copy, skipping git pull"
+    return 0
+  fi
   if [ "$(ask 'Pull the latest code (git pull --ff-only)? (y/n)' y)" = y ]; then
     if ! git pull --ff-only; then
       # Continuing would rebuild the OLD tree and still print "Build complete":
@@ -225,6 +232,77 @@ scan_node_enabled(){
   grep -qx 'suncrow-scan-node' <<<"$services"
 }
 
+service_running(){
+  local service="$1" services
+  services="$("${COMPOSE_CMD[@]}" ps --status running --services 2>/dev/null || true)"
+  grep -qx "$service" <<<"$services"
+}
+
+scan_service_running(){
+  local services
+  services="$("${COMPOSE_CMD[@]}" --profile scan ps --status running --services 2>/dev/null || true)"
+  grep -qx 'suncrow-scan-node' <<<"$services"
+}
+
+panel_port(){
+  local port=""
+  if [ -f .env ]; then
+    port="$(sed -n 's/^SUNCROW_PUBLISH_PORT=//p' .env | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  fi
+  printf '%s\n' "${port:-8787}"
+}
+
+panel_host(){
+  local host=""
+  if [ -f .env ]; then
+    host="$(sed -n 's/^SUNCROW_BIND_ADDR=//p' .env | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  fi
+  case "$host" in
+    ''|0.0.0.0|::|'[::]') host=127.0.0.1 ;;
+  esac
+  printf '%s\n' "$host"
+}
+
+wait_for_panel(){
+  command -v curl >/dev/null 2>&1 || {
+    warn "curl not found; skipping the panel health check"
+    return 0
+  }
+  local host port url attempt
+  host="$(panel_host)"
+  port="$(panel_port)"
+  url="http://${host}:${port}/api/health"
+  for ((attempt = 1; attempt <= 15; attempt++)); do
+    if curl -fsS --max-time 2 --noproxy '*' "$url" >/dev/null 2>&1; then
+      ok "panel health OK"
+      return 0
+    fi
+    sleep 2
+  done
+  warn "panel did not answer $url"
+  return 1
+}
+
+UPDATE_LOW_MEMORY=0
+UPDATE_PANEL_WAS_RUNNING=0
+UPDATE_SCAN_ENABLED=0
+UPDATE_SCAN_WAS_RUNNING=0
+
+restore_after_failure(){
+  local status=$?
+  trap - EXIT
+  if [ "$status" -ne 0 ] && [ "$UPDATE_LOW_MEMORY" -eq 1 ]; then
+    warn "update failed; restarting the previous containers"
+    if [ "$UPDATE_PANEL_WAS_RUNNING" -eq 1 ]; then
+      "${COMPOSE_CMD[@]}" up -d suncrow suncrow-runner || true
+    fi
+    if [ "$UPDATE_SCAN_WAS_RUNNING" -eq 1 ]; then
+      "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node || true
+    fi
+  fi
+  exit "$status"
+}
+
 # ── (1) Docker update ───────────────────────────────
 update_docker(){
   command -v docker >/dev/null 2>&1 \
@@ -242,6 +320,31 @@ update_docker(){
   normalize_env
   ensure_runner_token
   persist_docker_sock
+  UPDATE_LOW_MEMORY=0
+  UPDATE_PANEL_WAS_RUNNING=0
+  UPDATE_SCAN_ENABLED=0
+  UPDATE_SCAN_WAS_RUNNING=0
+  if low_memory; then
+    UPDATE_LOW_MEMORY=1
+  fi
+  if scan_node_enabled; then
+    UPDATE_SCAN_ENABLED=1
+  fi
+  if service_running suncrow; then
+    UPDATE_PANEL_WAS_RUNNING=1
+  fi
+  if [ "$UPDATE_SCAN_ENABLED" -eq 1 ] \
+    && scan_service_running; then
+    UPDATE_SCAN_WAS_RUNNING=1
+  fi
+  if [ "$UPDATE_LOW_MEMORY" -eq 1 ]; then
+    trap restore_after_failure EXIT
+    info "low-memory host: stopping the panel and scan node before the build..."
+    "${COMPOSE_CMD[@]}" stop suncrow || true
+    if [ "$UPDATE_SCAN_ENABLED" -eq 1 ]; then
+      "${COMPOSE_CMD[@]}" --profile scan stop suncrow-scan-node || true
+    fi
+  fi
   # Touch only suncrow and suncrow-runner: postgres is pinned to 16-alpine and does not
   # need upgrading along (pulling it wastes bandwidth, and a major version bump
   # risks compatibility). The worker and proxy images are built locally because the
@@ -249,15 +352,36 @@ update_docker(){
   info "Building the panel and the sandbox images from this checkout…"
   "${COMPOSE_CMD[@]}" build suncrow suncrow-runner
   "${COMPOSE_CMD[@]}" --profile build-only build suncrow-worker suncrow-egress-proxy
-  if scan_node_enabled; then
+  if [ "$UPDATE_SCAN_ENABLED" -eq 1 ]; then
     info "Rebuilding the enabled scan node…"
     "${COMPOSE_CMD[@]}" --profile scan build suncrow-scan-node
   fi
   info "Recreating suncrow and suncrow-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d suncrow suncrow-runner
-  if scan_node_enabled; then
+  if [ "$UPDATE_SCAN_ENABLED" -eq 1 ]; then
     "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node
   fi
+  wait_for_panel || die "update finished building but the panel did not become healthy"
+  if [ "$UPDATE_SCAN_ENABLED" -eq 1 ]; then
+    local scan_ready=0 attempt state
+    for ((attempt = 1; attempt <= 12; attempt++)); do
+      state="$("${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
+      if grep -q '^suncrow-scan-node running$' <<<"$state"; then
+        sleep 2
+        state="$("${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
+        if grep -q '^suncrow-scan-node running$' <<<"$state"; then
+          scan_ready=1
+          break
+        fi
+      fi
+      sleep 2
+    done
+    if [ "$scan_ready" -ne 1 ]; then
+      "${COMPOSE_CMD[@]}" logs --tail=60 suncrow-scan-node || true
+      die "scan node did not stay running after the update"
+    fi
+  fi
+  trap - EXIT
   ok "Update complete → http://localhost:8787"
   info "View logs: ${COMPOSE_CMD[*]} logs -f suncrow"
   info "Clean up old images (optional): docker image prune -f"

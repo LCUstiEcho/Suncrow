@@ -295,6 +295,15 @@ Choose the all-Docker path when prompted. The script creates `.env`, starts the 
 the console URL. It also downloads the keyless DB-IP Lite country database and offers to build
 the optional local scan node.
 
+### Script flows
+
+| Script | Purpose | Key behavior |
+| --- | --- | --- |
+| `./install.sh` | First install | Checks Docker, Compose v2, buildx and the socket; creates `.env`; prepares the scan node; downloads GeoIP; builds and starts; waits for `/api/health`. A failed scan-node build or start only warns and keeps the panel available. |
+| `./update.sh` | Upgrade while keeping data | Optional `git pull --ff-only`; rebuilds panel, runner, worker, proxy and an enabled scan node; on hosts below 4 GiB it stops the panel/scan node first and restores them on failure; waits for panel health and a stable scan node. |
+| `./reinstall.sh` | Full reset | Backs up by default, requires `RESET`, removes the Compose stack, `pgdata`, `.env`, `data/`, `keys/` and scan work directories, then runs `install.sh` again. |
+| `./scripts/deploy-kali.ps1` | Remote Kali deploy | Checks tracked changes, syncs `origin/main`, stops services on low-memory hosts, rebuilds images, waits for the scan node and `/overview` HTTP 200. |
+
 ### Option 3: local development
 
 Install Go, Node.js and PostgreSQL 16, create the database, then configure the connection with

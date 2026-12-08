@@ -275,6 +275,15 @@ cd Suncrow
 按提示选择全 Docker 模式。脚本会创建 `.env`、下载免密钥的 DB-IP Lite 国家库、询问是否构建
 本地扫描节点，然后启动整套服务并输出控制台地址。
 
+### 脚本流程
+
+| 脚本 | 用途 | 关键行为 |
+| --- | --- | --- |
+| `./install.sh` | 首次安装 | 检查 Docker、Compose v2、buildx 和 socket；生成 `.env`；准备扫描节点；下载 GeoIP；构建并启动；等待 `/api/health`。扫描节点构建或启动失败只告警，不阻断面板。 |
+| `./update.sh` | 保留数据的升级 | 可选 `git pull --ff-only`；重建面板、runner、worker、proxy 和已启用的扫描节点；低于 4 GiB 内存时先停面板/扫描节点，失败自动恢复；等待面板 health 和扫描节点连续稳定运行。 |
+| `./reinstall.sh` | 彻底重置 | 默认先备份，要求输入 `RESET`，删除 Compose 栈、`pgdata`、`.env`、`data/`、`keys/` 和扫描工作目录，然后自动重新执行 `install.sh`。 |
+| `./scripts/deploy-kali.ps1` | Kali 远端部署 | 检查 Kali tracked changes；同步 `origin/main`；低内存时停服构建；重建镜像；等待扫描节点稳定和 `/overview` 返回 200。 |
+
 ### 方式 3：本地开发
 
 安装 Go、Node.js 和 PostgreSQL 16，创建数据库，然后通过 `SUNCROW_PG_*` 环境变量或

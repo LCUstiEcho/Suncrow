@@ -101,6 +101,45 @@ scan_node_requested(){
   esac
 }
 
+panel_host(){
+  local host=""
+  if [ -f .env ]; then
+    host="$(sed -n 's/^SUNCROW_BIND_ADDR=//p' .env | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  fi
+  case "$host" in
+    ''|0.0.0.0|::|'[::]') host=127.0.0.1 ;;
+  esac
+  printf '%s\n' "$host"
+}
+
+panel_port(){
+  local port=""
+  if [ -f .env ]; then
+    port="$(sed -n 's/^SUNCROW_PUBLISH_PORT=//p' .env | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  fi
+  printf '%s\n' "${port:-8787}"
+}
+
+wait_for_panel(){
+  command -v curl >/dev/null 2>&1 || {
+    warn "curl not found; skipping the panel health check"
+    return 0
+  }
+  local host port url attempt
+  host="$(panel_host)"
+  port="$(panel_port)"
+  url="http://${host}:${port}/api/health"
+  for ((attempt = 1; attempt <= 15; attempt++)); do
+    if curl -fsS --max-time 2 --noproxy '*' "$url" >/dev/null 2>&1; then
+      ok "panel health OK"
+      return 0
+    fi
+    sleep 2
+  done
+  warn "panel did not answer $url"
+  return 1
+}
+
 # scan_work_root resolves the host work directory from the environment or an
 # existing .env before falling back to the installer's data directory.
 scan_work_root(){
@@ -118,13 +157,13 @@ scan_work_root(){
 # the node's unprivileged work directory in ways that are hard to diagnose
 # after the fact.
 prepare_scan_node(){
-  mkdir -p data
+  mkdir -p data || return 1
   if [ ! -e data/scan-node-token ]; then
-    install -m 644 /dev/null data/scan-node-token
+    install -m 644 /dev/null data/scan-node-token || return 1
   fi
   local work_root
-  work_root="$(scan_work_root)"
-  mkdir -p "$work_root"
+  work_root="$(scan_work_root)" || return 1
+  mkdir -p "$work_root" || return 1
   # The node runs as 65532 and must read the token and write work items. A
   # sticky world-writable work root keeps that possible when the installer is
   # not root; root installs still hand ownership to the node user.
@@ -139,11 +178,16 @@ prepare_scan_node(){
   if [ -S "$sock" ]; then
     sock_gid="$(stat -c '%g' "$sock" 2>/dev/null || true)"
   fi
-  set_env SUNCROW_SCAN_WORK_ROOT "\"$work_root\""
-  [ -n "$sock_gid" ] && set_env SUNCROW_SCAN_DOCKER_GID "$sock_gid"
-  grep -q '^SUNCROW_SCAN_ENGINE_IMAGE=' .env || set_env SUNCROW_SCAN_ENGINE_IMAGE "suncrow-scan-engine:local"
-  grep -q '^SUNCROW_SCAN_ENGINE_DIGEST=' .env || set_env SUNCROW_SCAN_ENGINE_DIGEST "local-dev"
-  grep -q '^SUNCROW_SCAN_ALLOW_UNPINNED=' .env || set_env SUNCROW_SCAN_ALLOW_UNPINNED "1"
+  set_env SUNCROW_SCAN_WORK_ROOT "\"$work_root\"" || return 1
+  if [ -n "$sock_gid" ]; then
+    set_env SUNCROW_SCAN_DOCKER_GID "$sock_gid" || return 1
+  fi
+  grep -q '^SUNCROW_SCAN_ENGINE_IMAGE=' .env \
+    || set_env SUNCROW_SCAN_ENGINE_IMAGE "suncrow-scan-engine:local" || return 1
+  grep -q '^SUNCROW_SCAN_ENGINE_DIGEST=' .env \
+    || set_env SUNCROW_SCAN_ENGINE_DIGEST "local-dev" || return 1
+  grep -q '^SUNCROW_SCAN_ALLOW_UNPINNED=' .env \
+    || set_env SUNCROW_SCAN_ALLOW_UNPINNED "1" || return 1
 }
 
 # build_scan_node runs before the main stack starts. Building the panel, scan
@@ -156,15 +200,16 @@ build_scan_node(){
 
 # start_scan_node starts the node only after the control plane is up.
 start_scan_node(){
-  local work_root
+  local work_root attempt state
   work_root="$(scan_work_root)"
   info "starting the scan node..."
   "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node
-  local attempt
-  for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if "${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
+  for ((attempt = 1; attempt <= 10; attempt++)); do
+    state="$("${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
+    if grep -q '^suncrow-scan-node running$' <<<"$state"; then
       sleep 2
-      if "${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
+      state="$("${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
+      if grep -q '^suncrow-scan-node running$' <<<"$state"; then
         ok "scan node running (work root: ${work_root})"
         return 0
       fi
@@ -276,8 +321,19 @@ ensure_docker(){
 # and leaves apt broken. Other apt-based distros get the distro's own packages.
 install_docker_linux(){
   local id="" id_like=""
+  if ! command -v curl >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      info "curl is required for the Docker installer; installing it..."
+      as_root apt-get update
+      as_root apt-get install -y curl
+    else
+      die "curl is required to install Docker automatically; install curl and rerun"
+    fi
+  fi
   if [ -r /etc/os-release ]; then
+    # shellcheck disable=SC1091
     id="$(. /etc/os-release && echo "${ID:-}")"
+    # shellcheck disable=SC1091
     id_like="$(. /etc/os-release && echo "${ID_LIKE:-}")"
   fi
   case "$id" in
@@ -454,8 +510,11 @@ install_docker(){
   mkdir -p data keys
   local enable_scan=0
   if scan_node_requested; then
-    enable_scan=1
-    prepare_scan_node
+    if prepare_scan_node; then
+      enable_scan=1
+    else
+      warn "scan node preparation failed; continuing with the control plane only"
+    fi
   fi
   install_geoip
   info "building the panel and the sandbox images from this checkout..."
@@ -468,7 +527,12 @@ install_docker(){
     fi
   fi
   info "starting..."
-  "${COMPOSE_CMD[@]}" up -d
+  "${COMPOSE_CMD[@]}" up -d --remove-orphans
+  if ! wait_for_panel; then
+    warn "panel did not become healthy; recent logs:"
+    "${COMPOSE_CMD[@]}" logs --tail=40 suncrow || true
+    die "installation stopped before the scan node was started"
+  fi
   if [ "$enable_scan" -eq 1 ]; then
     if ! start_scan_node; then
       warn "scan node did not start; the control plane is running and can be used"
