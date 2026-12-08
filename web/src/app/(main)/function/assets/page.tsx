@@ -1495,6 +1495,8 @@ function completionReasonLabel(reason?: string): string {
       return t("DNS resolution is disabled");
     case "awaiting_capture":
       return t("Awaiting automatic capture");
+    case "screenshot_unavailable":
+      return t("The saved screenshot is unavailable and will be captured again");
     default:
       return reason ?? "";
   }

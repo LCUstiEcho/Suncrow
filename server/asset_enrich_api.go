@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
-	"github.com/LCUstiEcho/suncrow/intercept"
 )
 
 // enrichAssets queues DNS/HTTP completion for the given assets. It resolves the
@@ -82,6 +80,9 @@ func (s *Server) enrichAssets(w http.ResponseWriter, r *http.Request) {
 		}
 		if task == nil {
 			skipped = append(skipped, "http:"+strconv.FormatInt(asset.ID, 10))
+			// Persist the reason so the drawer explains why a manual retry did
+			// not queue an HTTP probe instead of leaving the lane pending.
+			_ = completion.MarkSkipped(db.CompletionKindHTTP, asset.ID, "no_task")
 			continue
 		}
 		if completionActive(assetStates[db.CompletionKindHTTP]) {
@@ -94,8 +95,9 @@ func (s *Server) enrichAssets(w http.ResponseWriter, r *http.Request) {
 		}
 		// The probe runs on the enrichment worker after this response returns,
 		// so it must not inherit the request context. The client's own timeout
-		// bounds the detached probe.
-		ctx := intercept.WithTargetScope(context.Background(), task.targetScope(intercept.DefaultTargetWaitBound))
+		// bounds the detached probe. assetProbeContext carries both the target
+		// gate scope and the task's sandbox egress allowlist.
+		ctx := s.assetProbeContext(task)
 		if s.m.Enrich().ProbeSiteForce(ctx, asset.ID, asset.URL) {
 			queued = append(queued, "http:"+strconv.FormatInt(asset.ID, 10))
 		} else {

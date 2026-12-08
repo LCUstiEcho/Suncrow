@@ -38,9 +38,11 @@ LIMIT 1`).Scan(&id)
 	return id, nil
 }
 
-// HasActiveScreenshotJob reports whether a screenshot job is still queued,
-// running or paused. The collector waits for it before claiming another batch
-// so a slow page cannot make the queue grow without bound.
+// HasActiveScreenshotJob reports whether a screenshot job is still queued or
+// running. A paused job is intentionally not treated as active: otherwise one
+// operator-paused batch would stop automatic screenshot collection forever.
+// ClaimScreenshotCandidates still excludes URLs inside paused jobs, so the
+// collector never creates a duplicate capture for them.
 func (s *ScanStore) HasActiveScreenshotJob() (bool, error) {
 	var active bool
 	err := s.db.QueryRow(`
@@ -49,7 +51,7 @@ SELECT EXISTS(
     FROM scan_jobs j
     JOIN scan_profiles p ON p.id=j.profile_id
     WHERE p.name='http-screenshot'
-      AND j.status IN ('queued','running','paused')
+      AND j.status IN ('queued','running')
 )`).Scan(&active)
 	return active, err
 }
@@ -70,6 +72,8 @@ WHERE a.type='service'
   AND s.type='service'
   AND s.url LIKE 'https://%'
   AND (s.port IS NULL OR s.port=443)
+  AND s.url ~ '^https://[^/]+/?$'
+  AND a.url ~ '^http://[^/]+/?$'
   AND s.screenshot_artifact_id IS NOT NULL
   AND EXISTS (SELECT 1 FROM scan_artifacts sa WHERE sa.id=s.screenshot_artifact_id AND sa.size_bytes > 0)
   AND a.company_id IS NOT DISTINCT FROM s.company_id
@@ -82,6 +86,57 @@ WHERE a.type='service'
 		return 0, err
 	}
 	return n, nil
+}
+
+// ClearInvalidScreenshotRefs drops references to artifacts that no longer
+// exist or have no bytes. The assets page then renders "missing" instead of a
+// permanently broken image, and the screenshot collector can claim them again.
+func (s *ScanStore) ClearInvalidScreenshotRefs() (int64, error) {
+	res, err := s.db.Exec(`
+UPDATE assets a
+SET screenshot_artifact_id=NULL, screenshot_attempted_at=NULL
+WHERE a.screenshot_artifact_id IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM scan_artifacts sa
+      WHERE sa.id=a.screenshot_artifact_id AND sa.size_bytes > 0
+  )`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ScreenshotArtifactAvailable reports whether an asset's screenshot reference
+// still points at a readable artifact. The completion drawer uses it so a
+// dangling reference is not shown as a completed capture.
+func (s *ScanStore) ScreenshotArtifactAvailable(assetID int64) (bool, error) {
+	if assetID <= 0 {
+		return false, nil
+	}
+	var ok bool
+	err := s.db.QueryRow(`
+SELECT EXISTS(
+    SELECT 1
+    FROM assets a
+    JOIN scan_artifacts sa ON sa.id=a.screenshot_artifact_id
+    WHERE a.id=$1 AND sa.size_bytes > 0
+)`, assetID).Scan(&ok)
+	return ok, err
+}
+
+// ReleaseScreenshotCandidates makes assets claimable again after a screenshot
+// job could not be created or started. Without this, a transient control-plane
+// error would suppress retries for the whole retry window.
+func (s *ScanStore) ReleaseScreenshotCandidates(assetIDs []int64) error {
+	if len(assetIDs) == 0 {
+		return nil
+	}
+	_, err := s.db.Exec(`
+UPDATE assets
+SET screenshot_attempted_at=NULL
+WHERE id = ANY($1::bigint[])
+  AND screenshot_artifact_id IS NULL`, assetIDs)
+	return err
 }
 
 // ClaimScreenshotCandidates atomically selects assets missing a screenshot and

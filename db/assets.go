@@ -1530,7 +1530,15 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
        COALESCE(primary_source_kind,'legacy'), COALESCE(primary_source_ref,''), COALESCE(source_count,1),
        last_seen::text, COALESCE(first_seen::text,''),
        COALESCE(web_server,''), COALESCE(cdn_name,''), COALESCE(jarm,''),
-       COALESCE(tls,'{}'::jsonb), array_to_json(tags)::text, COALESCE(response_body_hash,''), screenshot_artifact_id,
+       COALESCE(tls,'{}'::jsonb), array_to_json(tags)::text, COALESCE(response_body_hash,''),
+       CASE
+           WHEN screenshot_artifact_id IS NOT NULL
+                AND EXISTS (
+                    SELECT 1 FROM scan_artifacts sa
+                    WHERE sa.id=assets.screenshot_artifact_id AND sa.size_bytes > 0
+                )
+           THEN screenshot_artifact_id
+       END,
        COALESCE(country_code,'')
 FROM assets`
 
@@ -1658,15 +1666,20 @@ type AssetCompanyCount struct {
 // AssetOverview is the aggregate shown on the assets page landing tab. It
 // deliberately excludes suspicious rows, matching the counts and list views.
 type AssetOverview struct {
-	Total           int                 `json:"total"`
-	Assigned        int                 `json:"assigned"`
-	Unassigned      int                 `json:"unassigned"`
-	Companies       int                 `json:"companies"`
-	NewLast7Days    int                 `json:"new_last_7_days"`
-	StaleLast30Days int                 `json:"stale_last_30_days"`
-	ByType          map[string]int      `json:"by_type"`
-	BySource        map[string]int      `json:"by_source"`
-	TopCompanies    []AssetCompanyCount `json:"top_companies"`
+	Total             int                 `json:"total"`
+	Assigned          int                 `json:"assigned"`
+	Unassigned        int                 `json:"unassigned"`
+	Companies         int                 `json:"companies"`
+	NewLast7Days      int                 `json:"new_last_7_days"`
+	StaleLast30Days   int                 `json:"stale_last_30_days"`
+	ServiceTotal      int                 `json:"service_total"`
+	ScreenshotReady   int                 `json:"screenshot_ready"`
+	ScreenshotMissing int                 `json:"screenshot_missing"`
+	HTTPFailed        int                 `json:"http_failed"`
+	DNSPending        int                 `json:"dns_pending"`
+	ByType            map[string]int      `json:"by_type"`
+	BySource          map[string]int      `json:"by_source"`
+	TopCompanies      []AssetCompanyCount `json:"top_companies"`
 }
 
 // Overview aggregates the current company/unassigned scope in one request.
@@ -1683,11 +1696,41 @@ SELECT count(*),
        count(*) FILTER (WHERE company_id IS NULL),
        count(DISTINCT company_id),
        count(*) FILTER (WHERE created_at >= now() - interval '7 days'),
-       count(*) FILTER (WHERE last_seen < now() - interval '30 days')
+       count(*) FILTER (WHERE last_seen < now() - interval '30 days'),
+       count(*) FILTER (WHERE type = 'service' AND COALESCE(url,'') ~* '^https?://'),
+       count(*) FILTER (
+           WHERE type = 'service' AND COALESCE(url,'') ~* '^https?://'
+             AND EXISTS (
+                 SELECT 1 FROM scan_artifacts sa
+                 WHERE sa.id = assets.screenshot_artifact_id AND sa.size_bytes > 0
+             )
+       ),
+       count(*) FILTER (
+           WHERE type = 'service' AND COALESCE(url,'') ~* '^https?://'
+             AND NOT EXISTS (
+                 SELECT 1 FROM scan_artifacts sa
+                 WHERE sa.id = assets.screenshot_artifact_id AND sa.size_bytes > 0
+             )
+       ),
+       count(*) FILTER (
+           WHERE EXISTS (
+               SELECT 1 FROM asset_completion c
+               WHERE c.asset_id = assets.id AND c.kind = 'http' AND c.state = 'failed'
+           )
+       ),
+       count(*) FILTER (
+           WHERE EXISTS (
+               SELECT 1 FROM asset_completion c
+               WHERE c.asset_id = assets.id AND c.kind = 'dns'
+                 AND c.state IN ('pending','queued','running','failed')
+           )
+       )
 FROM assets
 WHERE `+where, args...).Scan(
 		&out.Total, &out.Assigned, &out.Unassigned, &out.Companies,
 		&out.NewLast7Days, &out.StaleLast30Days,
+		&out.ServiceTotal, &out.ScreenshotReady, &out.ScreenshotMissing,
+		&out.HTTPFailed, &out.DNSPending,
 	); err != nil {
 		return nil, err
 	}

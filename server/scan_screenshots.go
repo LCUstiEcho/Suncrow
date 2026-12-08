@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strconv"
 	"strings"
@@ -50,6 +51,11 @@ func (s *Server) collectMissingScreenshots() {
 	if store == nil {
 		return
 	}
+	if n, err := store.ClearInvalidScreenshotRefs(); err != nil {
+		log.Printf("[screenshots] clear invalid references: %v", err)
+	} else if n > 0 {
+		log.Printf("[screenshots] cleared %d unreadable screenshot reference(s)", n)
+	}
 	if n, err := store.LinkHTTPScreenshotSiblings(); err != nil {
 		log.Printf("[screenshots] link https siblings: %v", err)
 	} else if n > 0 {
@@ -92,25 +98,28 @@ func (s *Server) collectMissingScreenshots() {
 			end++
 		}
 		if len(urls) > 0 {
-			s.startAutoScreenshotJob(store, profileID, companyID, candidates[start].CompanyName, urls, assetIDs)
+			if err := s.startAutoScreenshotJob(store, profileID, companyID, candidates[start].CompanyName, urls, assetIDs); err != nil {
+				log.Printf("[screenshots] start company=%d assets=%d: %v", companyID, len(assetIDs), err)
+				if releaseErr := store.ReleaseScreenshotCandidates(assetIDs); releaseErr != nil {
+					log.Printf("[screenshots] release company=%d assets=%d: %v", companyID, len(assetIDs), releaseErr)
+				}
+			}
 		}
 		start = end
 	}
 }
 
-func (s *Server) startAutoScreenshotJob(store *db.ScanStore, profileID, companyID int64, companyName string, urls []string, assetIDs []int64) {
+func (s *Server) startAutoScreenshotJob(store *db.ScanStore, profileID, companyID int64, companyName string, urls []string, assetIDs []int64) error {
 	scope, err := json.Marshal(map[string]any{"urls": urls})
 	if err != nil {
-		log.Printf("[screenshots] scope company=%d: %v", companyID, err)
-		return
+		return fmt.Errorf("encode scope: %w", err)
 	}
 	ref, err := json.Marshal(map[string]any{
 		"mode":      "automatic",
 		"asset_ids": assetIDs,
 	})
 	if err != nil {
-		log.Printf("[screenshots] target ref company=%d: %v", companyID, err)
-		return
+		return fmt.Errorf("encode target ref: %w", err)
 	}
 	job, err := store.CreateScanJob(db.CreateScanJobReq{
 		CompanyID:       companyID,
@@ -123,14 +132,16 @@ func (s *Server) startAutoScreenshotJob(store *db.ScanStore, profileID, companyI
 		CreatedBy:       scanScreenshotCollectorCreatedBy,
 	})
 	if err != nil {
-		log.Printf("[screenshots] create company=%d urls=%d: %v", companyID, len(urls), err)
-		return
+		return fmt.Errorf("create job: %w", err)
 	}
 	if _, err := store.StartScanJob(job.ID); err != nil {
-		log.Printf("[screenshots] start job=%d company=%d: %v", job.ID, companyID, err)
-		return
+		if cancelErr := store.CancelScanJob(job.ID); cancelErr != nil {
+			log.Printf("[screenshots] cancel job=%d after start failure: %v", job.ID, cancelErr)
+		}
+		return fmt.Errorf("start job %d: %w", job.ID, err)
 	}
 	log.Printf("[screenshots] queued job=%d company=%d urls=%d", job.ID, companyID, len(urls))
+	return nil
 }
 
 func autoScreenshotJobName(company string, count int) string {

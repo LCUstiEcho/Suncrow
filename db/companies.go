@@ -265,7 +265,7 @@ func (s *CompanyStore) ListCompanies() ([]*CompanyWithScope, error) {
 SELECT c.id, c.name, c.nkey, c.logo, c.created_at::text, c.updated_at::text,
        COUNT(DISTINCT a.id) AS asset_count
 FROM companies c
-LEFT JOIN assets a ON a.company_id = c.id
+LEFT JOIN assets a ON a.company_id = c.id AND COALESCE(a.quality,'ok') = 'ok'
 GROUP BY c.id
 ORDER BY c.name`)
 	if err != nil {

@@ -3668,6 +3668,13 @@
   "Hidden suspicious records": "隐藏的可疑记录",
   "Asset surface": "资产分布",
   "Source provenance": "来源构成",
+  "Collection health": "采集健康度",
+  "Automatic": "自动",
+  "Screenshot coverage": "截图覆盖率",
+  "{ready} of {total} services": "{ready}/{total} 个服务",
+  "No services yet": "暂无服务资产",
+  "HTTP enrichment failures": "HTTP 补全失败",
+  "DNS completion pending": "DNS 补全待处理",
   "No source data.": "暂无来源数据。",
   "New · 7d": "新增 · 7 天",
   "Stale · 30d": "陈旧 · 30 天",
@@ -4035,6 +4042,7 @@
   "DNS resolution is disabled": "DNS 解析已关闭",
   "Enrichment queue is busy": "补全队列繁忙",
   "Awaiting automatic capture": "等待自动截图",
+  "The saved screenshot is unavailable and will be captured again": "已保存的截图不可用，系统会重新捕获",
   "Waiting for the automatic pass": "等待自动补全",
   "Enrichment runs automatically; use this button to retry now.": "自动补全会持续运行；此按钮用于立即重试。"
 }

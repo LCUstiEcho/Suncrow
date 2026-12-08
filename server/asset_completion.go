@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
-	"github.com/LCUstiEcho/suncrow/intercept"
 )
 
 const (
@@ -88,7 +87,11 @@ func (s *Server) notifyAssetCompletion() {
 }
 
 func (s *Server) collectAssetCompletion() {
-	s.completionMu.Lock()
+	if !s.completionMu.TryLock() {
+		// Scan ingestion can notify several times in a burst. Let the running
+		// pass finish instead of piling up goroutines on the mutex.
+		return
+	}
 	defer s.completionMu.Unlock()
 	if !assetCompletionEnabled() || s.m == nil || s.m.PG() == nil {
 		return
@@ -128,6 +131,7 @@ func (s *Server) collectHTTPCompletion(store *db.CompletionStore) {
 		log.Printf("[completion] claim http: %v", err)
 		return
 	}
+	probeCtx := make(map[string]context.Context)
 	for _, item := range candidates {
 		var task *Task
 		for _, taskID := range item.TaskIDs {
@@ -140,7 +144,11 @@ func (s *Server) collectHTTPCompletion(store *db.CompletionStore) {
 			_ = store.MarkSkipped(db.CompletionKindHTTP, item.AssetID, "no_task")
 			continue
 		}
-		ctx := intercept.WithTargetScope(context.Background(), task.targetScope(intercept.DefaultTargetWaitBound))
+		ctx, ok := probeCtx[task.ID]
+		if !ok {
+			ctx = s.assetProbeContext(task)
+			probeCtx[task.ID] = ctx
+		}
 		if !s.m.Enrich().ProbeSiteForce(ctx, item.AssetID, item.URL) {
 			_ = store.MarkFailed(db.CompletionKindHTTP, item.AssetID, "queue_full")
 		}
@@ -185,8 +193,16 @@ func (s *Server) assetCompletionStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	screenshotOK := false
+	if assets[0].ScreenshotArtifactID != nil && *assets[0].ScreenshotArtifactID > 0 {
+		screenshotOK, err = s.m.PG().Scans().ScreenshotArtifactAvailable(id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"completion": buildAssetCompletion(assets[0], states[id]),
+		"completion": buildAssetCompletion(assets[0], states[id], screenshotOK),
 	})
 }
 
@@ -197,11 +213,11 @@ type completionLane struct {
 	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
 }
 
-func buildAssetCompletion(asset *db.Asset, states map[string]db.CompletionRow) map[string]completionLane {
+func buildAssetCompletion(asset *db.Asset, states map[string]db.CompletionRow, screenshotOK bool) map[string]completionLane {
 	return map[string]completionLane{
 		"dns":        dnsCompletionLane(asset, states[db.CompletionKindDNS]),
 		"http":       httpCompletionLane(asset, states[db.CompletionKindHTTP]),
-		"screenshot": screenshotCompletionLane(asset),
+		"screenshot": screenshotCompletionLane(asset, screenshotOK),
 	}
 }
 
@@ -256,12 +272,15 @@ func completionRowStale(row db.CompletionRow) bool {
 	return row.LastAttemptAt == nil || time.Since(*row.LastAttemptAt) > assetCompletionStaleAfter
 }
 
-func screenshotCompletionLane(asset *db.Asset) completionLane {
+func screenshotCompletionLane(asset *db.Asset, artifactAvailable bool) completionLane {
 	if asset.Type != "service" || strings.TrimSpace(asset.URL) == "" {
 		return completionLane{State: db.CompletionSkipped, Reason: "no_url"}
 	}
-	if asset.ScreenshotArtifactID != nil && *asset.ScreenshotArtifactID > 0 {
+	if asset.ScreenshotArtifactID != nil && *asset.ScreenshotArtifactID > 0 && artifactAvailable {
 		return completionLane{State: db.CompletionDone}
+	}
+	if asset.ScreenshotArtifactID != nil && *asset.ScreenshotArtifactID > 0 {
+		return completionLane{State: db.CompletionPending, Reason: "screenshot_unavailable"}
 	}
 	return completionLane{State: db.CompletionPending, Reason: "awaiting_capture"}
 }

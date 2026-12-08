@@ -5,6 +5,7 @@ import {
   ArrowRightIcon,
   BoxesIcon,
   BuildingIcon,
+  CameraIcon,
   ClockIcon,
   DatabaseIcon,
   type LucideIcon,
@@ -102,6 +103,9 @@ export function AssetOverviewPanel({
   const sourceRows = Object.entries(bySource).sort((a, b) => b[1] - a[1]);
   const maxCompany = Math.max(1, ...topCompanies.map((item) => item.count));
   const assignedPct = total > 0 ? Math.round(((overview.assigned ?? 0) / total) * 100) : 0;
+  const serviceTotal = overview.service_total ?? 0;
+  const screenshotReady = overview.screenshot_ready ?? 0;
+  const screenshotPct = serviceTotal > 0 ? Math.round((screenshotReady / serviceTotal) * 100) : 0;
 
   return (
     <div className="scrollbar-soft min-h-0 flex-1 space-y-3 overflow-y-auto pb-2">
@@ -271,6 +275,72 @@ export function AssetOverviewPanel({
                   );
                 })
               )}
+            </CardContent>
+          </Card>
+
+          <Card className="gap-0 py-0">
+            <CardHeader className="border-b px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <CameraIcon className="size-4 text-sky-500" />
+                  {t("Collection health")}
+                </CardTitle>
+                <Badge variant="outline" className="text-[10px]">
+                  {t("Automatic")}
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3 p-3">
+              <button
+                type="button"
+                onClick={() => onOpenType("service")}
+                className="group w-full space-y-1.5 rounded-lg px-1 py-1 text-left transition-colors hover:bg-muted/40"
+              >
+                <span className="flex items-center justify-between gap-2 text-xs">
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <CameraIcon className="size-3.5 text-muted-foreground" />
+                    {t("Screenshot coverage")}
+                  </span>
+                  <span className="flex items-center gap-1 text-muted-foreground tabular-nums">
+                    {serviceTotal > 0
+                      ? t("{ready} of {total} services", { ready: screenshotReady, total: serviceTotal })
+                      : t("No services yet")}
+                    <ArrowRightIcon className="size-3 opacity-50 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </span>
+                <span className="block h-1.5 overflow-hidden rounded-full bg-muted">
+                  <span
+                    className="block h-full rounded-full bg-sky-500 transition-[width]"
+                    style={{ width: `${Math.max(screenshotReady > 0 ? 3 : 0, screenshotPct)}%` }}
+                  />
+                </span>
+              </button>
+              <div className="flex items-center justify-between gap-2 border-t pt-3 text-xs">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <ActivityIcon className="size-3.5" />
+                  {t("HTTP enrichment failures")}
+                </span>
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "text-[10px] tabular-nums",
+                    (overview.http_failed ?? 0) > 0
+                      ? "border-rose-500/30 text-rose-700 dark:text-rose-400"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {overview.http_failed ?? 0}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <ClockIcon className="size-3.5" />
+                  {t("DNS completion pending")}
+                </span>
+                <Badge variant="outline" className="text-[10px] tabular-nums text-muted-foreground">
+                  {overview.dns_pending ?? 0}
+                </Badge>
+              </div>
             </CardContent>
           </Card>
 

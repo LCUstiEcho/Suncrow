@@ -347,6 +347,11 @@ export interface AssetOverview {
   companies: number;
   new_last_7_days: number;
   stale_last_30_days: number;
+  service_total: number;
+  screenshot_ready: number;
+  screenshot_missing: number;
+  http_failed: number;
+  dns_pending: number;
   by_type: Record<string, number>;
   by_source: Record<string, number>;
   top_companies: AssetCompanyCount[];
