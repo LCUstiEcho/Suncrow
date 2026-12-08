@@ -85,6 +85,8 @@ circling one solar core.
 - Recon and testing tooling packaged with the runtime, including common ProjectDiscovery tools,
   `ffuf`, `dalfox`, `sqlmap` and BBOT.
 - A PostgreSQL-backed asset and findings workspace exposed through a Next.js console.
+- Asset metadata enrichment: DNS records for domains and URL hosts plus HTTP status, title and
+  content length; HTTP probes run under the linked task's target scope.
 - Native scan jobs, cron schedules, isolated scan-engine images and local/remote scan nodes, plus
   scan-result ingestion for external scanners.
 

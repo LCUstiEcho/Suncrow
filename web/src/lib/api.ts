@@ -747,7 +747,8 @@ export const api = {
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   deleteAssets: (ids: number[]) =>
     http<{ deleted: number }>("/assets", { method: "DELETE", body: JSON.stringify({ ids }) }),
-  enrichAssets: (ids: number[]) => post<{ queued: string[]; skipped: string[] }>("/assets/enrich", { ids }),
+  enrichAssets: (ids: number[]) =>
+    post<{ queued: string[]; skipped: string[]; dropped: string[] }>("/assets/enrich", { ids }),
   // task-scoped view of the same endpoint — server-side paginated like `assets`
   taskAssets: (taskId: string, type = "", limit = 50, offset = 0) =>
     get<{ count: number; total: number; assets: Asset[] }>(

@@ -59,6 +59,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -702,7 +703,13 @@ export default function AssetsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AssetDetailSheet asset={detail} companyName={companyName} onClose={() => setDetail(null)} />
+      <AssetDetailSheet
+        asset={detail}
+        companyName={companyName}
+        onClose={() => setDetail(null)}
+        onAssetUpdated={(next) => setDetail((current) => (current?.id === next.id ? next : current))}
+        onRefresh={refresh}
+      />
 
       <Sheet open={qualityOpen} onOpenChange={setQualityOpen}>
         <SheetContent className="w-full! max-w-none! gap-0 p-0 sm:w-[720px]! sm:max-w-[720px]!">
@@ -1446,10 +1453,14 @@ function AssetDetailSheet({
   asset,
   companyName,
   onClose,
+  onAssetUpdated,
+  onRefresh,
 }: {
   asset: Asset | null;
   companyName: (id?: number) => string;
   onClose: () => void;
+  onAssetUpdated: (asset: Asset) => void;
+  onRefresh: () => void;
 }) {
   const router = useRouter();
   const assetID = asset?.id ?? 0;
@@ -1555,18 +1566,68 @@ function AssetDetailSheet({
     setEnrichBusy(true);
     try {
       const result = await api.enrichAssets([asset.id]);
-      if (result.queued.length > 0) {
-        toast.success(t("Enrichment queued"));
+      const queued = result.queued ?? [];
+      const skipped = result.skipped ?? [];
+      const dropped = result.dropped ?? [];
+      const queuedHTTP = queued.some((item) => item.startsWith("http:"));
+      const skippedHTTP = skipped.some((item) => item.startsWith("http:"));
+      if (queued.length === 0) {
+        if (dropped.length > 0) {
+          toast.error(t("Some enrichment jobs were not queued"), {
+            description: t("The enrichment queue is busy or this asset was enriched recently. Try again shortly."),
+          });
+        } else if (skippedHTTP) {
+          toast.message(t("Nothing to enrich"), {
+            description: t(
+              "HTTP enrichment skipped: link the asset to a task so the probe can run under its target scope.",
+            ),
+          });
+        } else {
+          toast.message(t("Nothing to enrich"), {
+            description: t("This asset has no domain or HTTP URL."),
+          });
+        }
+        return;
+      }
+      toast.success(
+        t("Enrichment queued"),
+        skippedHTTP
+          ? {
+              description: t(
+                "HTTP enrichment skipped: link the asset to a task so the probe can run under its target scope.",
+              ),
+            }
+          : undefined,
+      );
+      if (dropped.length > 0) {
+        toast.message(t("Some enrichment jobs were not queued"), {
+          description: t("The enrichment queue is busy or this asset was enriched recently. Try again shortly."),
+        });
+      }
+      if (queuedHTTP) {
+        let updated = false;
+        for (let attempt = 0; attempt < 8; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          try {
+            const next = await api.asset(asset.id);
+            if (
+              next.status_code !== asset.status_code ||
+              next.page_title !== asset.page_title ||
+              next.content_length !== asset.content_length
+            ) {
+              onAssetUpdated(next);
+              updated = true;
+              break;
+            }
+          } catch {
+            // Keep polling: the probe is detached and may still be running.
+          }
+        }
+        if (updated) toast.success(t("Enrichment finished"));
       } else {
-        toast.message(t("Nothing to enrich"), {
-          description: t("This asset has no domain or HTTP URL, or no linked task scope for an HTTP probe."),
-        });
+        await new Promise((resolve) => setTimeout(resolve, 800));
       }
-      if (result.skipped.length > 0) {
-        toast.message(t("HTTP enrichment skipped"), {
-          description: t("Link the asset to a task so the probe can run under its target scope."),
-        });
-      }
+      onRefresh();
     } catch (err) {
       toast.error(t("Failed to queue enrichment: {error}", { error: (err as Error).message }));
     } finally {
@@ -1577,6 +1638,14 @@ function AssetDetailSheet({
     return <Sheet open={false} onOpenChange={(open) => !open && onClose()} />;
   }
   const href = httpHref(asset.url);
+  const hasDomainOrURL = Boolean(asset.domain || asset.root_domain || asset.url);
+  const missingTaskForURL = Boolean(asset.url) && (asset.task_ids?.length ?? 0) === 0;
+  const enrichDisabled = enrichBusy || !hasDomainOrURL || missingTaskForURL;
+  let enrichHint = t("Enrich DNS and HTTP metadata. HTTP probes need a linked task.");
+  if (!hasDomainOrURL) enrichHint = t("This asset has no domain or HTTP URL.");
+  else if (missingTaskForURL) {
+    enrichHint = t("Link this asset to a task so Enrich can probe HTTP under its target scope.");
+  }
   const fields = detailFields(asset, companyName(asset.company_id));
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
@@ -1633,10 +1702,17 @@ function AssetDetailSheet({
                   {screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}
                 </Button>
               )}
-              <Button variant="outline" size="sm" disabled={enrichBusy} onClick={() => void enrichAsset()}>
-                <SparklesIcon className={cn("size-3.5", enrichBusy && "animate-pulse")} />
-                {enrichBusy ? t("Enriching…") : t("Enrich")}
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">
+                    <Button variant="outline" size="sm" disabled={enrichDisabled} onClick={() => void enrichAsset()}>
+                      <SparklesIcon className={cn("size-3.5", enrichBusy && "animate-pulse")} />
+                      {enrichBusy ? t("Enriching…") : t("Enrich")}
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>{enrichHint}</TooltipContent>
+              </Tooltip>
             </div>
           )}
         </SheetHeader>

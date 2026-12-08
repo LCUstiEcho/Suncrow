@@ -14,13 +14,15 @@ type fakeEnrich struct {
 	probeCtx []context.Context
 }
 
-func (f *fakeEnrich) ResolveDomain(id int64, host string) {
+func (f *fakeEnrich) ResolveDomain(id int64, host string) bool {
 	f.resolved = append(f.resolved, host)
+	return true
 }
 
-func (f *fakeEnrich) ProbeSite(ctx context.Context, id int64, url string) {
+func (f *fakeEnrich) ProbeSite(ctx context.Context, id int64, url string) bool {
 	f.probed = append(f.probed, url)
 	f.probeCtx = append(f.probeCtx, ctx)
+	return true
 }
 
 // TestInsertAssetsTriggersEnrichment pins which inserted asset types start an

@@ -3496,5 +3496,17 @@
   "GeoIP database is already current": "Cơ sở dữ liệu GeoIP đã là mới nhất",
   "GeoIP update failed: {error}": "Cập nhật GeoIP thất bại: {error}",
   "GeoIP reloaded; refreshed {count} assets": "Đã tải lại GeoIP; đã làm mới {count} tài sản",
-  "GeoIP reload failed: {error}": "Tải lại GeoIP thất bại: {error}"
+  "GeoIP reload failed: {error}": "Tải lại GeoIP thất bại: {error}",
+  "Enrich": "Làm giàu",
+  "Enriching…": "Đang làm giàu…",
+  "Enrichment queued": "Đã xếp hàng làm giàu",
+  "Nothing to enrich": "Không có gì để làm giàu",
+  "Failed to queue enrichment: {error}": "Không thể xếp hàng làm giàu: {error}",
+  "Some enrichment jobs were not queued": "Một số tác vụ làm giàu chưa được xếp hàng",
+  "The enrichment queue is busy or this asset was enriched recently. Try again shortly.": "Hàng đợi làm giàu đang bận hoặc tài sản này vừa được làm giàu gần đây. Hãy thử lại sau.",
+  "HTTP enrichment skipped: link the asset to a task so the probe can run under its target scope.": "Đã bỏ qua làm giàu HTTP: hãy liên kết tài sản với một nhiệm vụ để lần thăm dò chạy trong phạm vi mục tiêu của nhiệm vụ đó.",
+  "This asset has no domain or HTTP URL.": "Tài sản này không có tên miền hoặc URL HTTP.",
+  "Enrichment finished": "Làm giàu hoàn tất",
+  "Enrich DNS and HTTP metadata. HTTP probes need a linked task.": "Làm giàu siêu dữ liệu DNS và HTTP. Thăm dò HTTP cần một nhiệm vụ được liên kết.",
+  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "Liên kết tài sản này với một nhiệm vụ để tính năng làm giàu có thể thăm dò HTTP trong phạm vi mục tiêu."
 }

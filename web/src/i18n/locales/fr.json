@@ -3496,5 +3496,17 @@
   "GeoIP database is already current": "La base GeoIP est déjà à jour",
   "GeoIP update failed: {error}": "Échec de la mise à jour GeoIP : {error}",
   "GeoIP reloaded; refreshed {count} assets": "GeoIP rechargé ; {count} actifs actualisés",
-  "GeoIP reload failed: {error}": "Échec du rechargement GeoIP : {error}"
+  "GeoIP reload failed: {error}": "Échec du rechargement GeoIP : {error}",
+  "Enrich": "Compléter",
+  "Enriching…": "Complétion…",
+  "Enrichment queued": "Enrichissement mis en file",
+  "Nothing to enrich": "Rien à enrichir",
+  "Failed to queue enrichment: {error}": "Échec de la mise en file de l'enrichissement : {error}",
+  "Some enrichment jobs were not queued": "Certaines tâches d'enrichissement n'ont pas été mises en file",
+  "The enrichment queue is busy or this asset was enriched recently. Try again shortly.": "La file d'enrichissement est occupée ou cet actif a été enrichi récemment. Réessayez bientôt.",
+  "HTTP enrichment skipped: link the asset to a task so the probe can run under its target scope.": "Enrichissement HTTP ignoré : associez l'actif à une tâche pour que la sonde s'exécute dans la portée cible de cette tâche.",
+  "This asset has no domain or HTTP URL.": "Cet actif n'a ni domaine ni URL HTTP.",
+  "Enrichment finished": "Enrichissement terminé",
+  "Enrich DNS and HTTP metadata. HTTP probes need a linked task.": "Enrichit les métadonnées DNS et HTTP. Les sondes HTTP nécessitent une tâche associée.",
+  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "Associez cet actif à une tâche pour que l'enrichissement puisse sonder HTTP dans sa portée cible."
 }

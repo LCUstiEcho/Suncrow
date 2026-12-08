@@ -3496,5 +3496,17 @@
   "GeoIP database is already current": "GeoIP veritabanı zaten güncel",
   "GeoIP update failed: {error}": "GeoIP güncellemesi başarısız: {error}",
   "GeoIP reloaded; refreshed {count} assets": "GeoIP yeniden yüklendi; {count} varlık yenilendi",
-  "GeoIP reload failed: {error}": "GeoIP yeniden yüklemesi başarısız: {error}"
+  "GeoIP reload failed: {error}": "GeoIP yeniden yüklemesi başarısız: {error}",
+  "Enrich": "Zenginleştir",
+  "Enriching…": "Zenginleştiriliyor…",
+  "Enrichment queued": "Zenginleştirme kuyruğa alındı",
+  "Nothing to enrich": "Zenginleştirilecek bir şey yok",
+  "Failed to queue enrichment: {error}": "Zenginleştirme kuyruğa alınamadı: {error}",
+  "Some enrichment jobs were not queued": "Bazı zenginleştirme işleri kuyruğa alınmadı",
+  "The enrichment queue is busy or this asset was enriched recently. Try again shortly.": "Zenginleştirme kuyruğu meşgul veya bu varlık yakın zamanda zenginleştirildi. Kısa süre sonra tekrar deneyin.",
+  "HTTP enrichment skipped: link the asset to a task so the probe can run under its target scope.": "HTTP zenginleştirme atlandı: sondanın hedef kapsamında çalışabilmesi için varlığı bir göreve bağlayın.",
+  "This asset has no domain or HTTP URL.": "Bu varlığın alan adı veya HTTP URL'si yok.",
+  "Enrichment finished": "Zenginleştirme tamamlandı",
+  "Enrich DNS and HTTP metadata. HTTP probes need a linked task.": "DNS ve HTTP meta verilerini zenginleştirir. HTTP sondaları bağlı bir görev gerektirir.",
+  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "Zenginleştirmenin hedef kapsamında HTTP sondası yapabilmesi için bu varlığı bir göreve bağlayın."
 }

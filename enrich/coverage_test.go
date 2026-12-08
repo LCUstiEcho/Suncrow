@@ -192,6 +192,28 @@ func TestEnqueueFullQueue(t *testing.T) {
 	}
 }
 
+func TestEnqueueReportsDroppedJobs(t *testing.T) {
+	e := &Engine{jobs: make(chan job, 1), closed: make(chan struct{})}
+	if !e.ResolveDomain(1, "a.com") {
+		t.Error("first job should be accepted")
+	}
+	if e.ResolveDomain(2, "b.com") {
+		t.Error("full queue should report the job as dropped")
+	}
+}
+
+func TestEnqueueRejectsCoolingDownJob(t *testing.T) {
+	e := &Engine{jobs: make(chan job, 8), closed: make(chan struct{})}
+	j := job{kind: jobDNS, id: 7, arg: "cooling.example"}
+	if !e.ResolveDomain(j.id, j.arg) {
+		t.Fatal("first job should be accepted")
+	}
+	e.cool.Store(string(rune(j.kind))+":"+itoa(j.id), time.Now())
+	if e.ResolveDomain(j.id, j.arg) {
+		t.Error("a job inside the cooldown window should be reported as dropped")
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Engine lifecycle: cooldown
 // ---------------------------------------------------------------------------

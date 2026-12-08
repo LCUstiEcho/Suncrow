@@ -4012,5 +4012,17 @@
   "GeoIP database is already current": "GeoIP 数据库已是最新",
   "GeoIP update failed: {error}": "GeoIP 更新失败：{error}",
   "GeoIP reloaded; refreshed {count} assets": "GeoIP 已重新加载，刷新了 {count} 个资产",
-  "GeoIP reload failed: {error}": "GeoIP 重新加载失败：{error}"
+  "GeoIP reload failed: {error}": "GeoIP 重新加载失败：{error}",
+  "Enrich": "补全信息",
+  "Enriching…": "补全中…",
+  "Enrichment queued": "已提交补全任务",
+  "Nothing to enrich": "暂无可补全的信息",
+  "Failed to queue enrichment: {error}": "提交补全任务失败：{error}",
+  "Some enrichment jobs were not queued": "部分补全任务未入队",
+  "The enrichment queue is busy or this asset was enriched recently. Try again shortly.": "补全队列繁忙，或该资产刚刚补全过，请稍后再试。",
+  "HTTP enrichment skipped: link the asset to a task so the probe can run under its target scope.": "已跳过 HTTP 补全：请先将资产关联到任务，探测才能在该任务的目标范围内运行。",
+  "This asset has no domain or HTTP URL.": "该资产没有域名或 HTTP URL。",
+  "Enrichment finished": "补全完成",
+  "Enrich DNS and HTTP metadata. HTTP probes need a linked task.": "补全 DNS 与 HTTP 元数据；HTTP 探测需要资产已关联任务。",
+  "Link this asset to a task so Enrich can probe HTTP under its target scope.": "请先将该资产关联到任务，补全功能才能在该任务的目标范围内执行 HTTP 探测。"
 }

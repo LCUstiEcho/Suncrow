@@ -306,28 +306,54 @@ func sandboxClient(policy *sandbox.EgressPolicy) *http.Client {
 }
 
 // ResolveDomain enqueues a DNS resolution for a domain asset (ungated). host is the
-// FQDN. No-op for an empty engine.
-func (e *Engine) ResolveDomain(id int64, host string) { e.enqueue(job{jobDNS, id, host, nil}) }
+// FQDN. It reports whether the job was accepted; a full queue or a job for the same
+// asset inside the cooldown window is rejected.
+func (e *Engine) ResolveDomain(id int64, host string) bool {
+	return e.enqueue(job{jobDNS, id, host, nil})
+}
 
 // ProbeSite enqueues an HTTP probe for a web-asset (site). rawURL is the site URL.
 // ctx carries the target scope of the call that asks for the probe: the probe
-// connects under that scope (see buildClient).
-func (e *Engine) ProbeSite(ctx context.Context, id int64, rawURL string) {
-	e.enqueue(job{jobHTTP, id, rawURL, ctx})
+// connects under that scope (see buildClient). It reports whether the job was
+// accepted; a full queue or a repeat inside the cooldown window is rejected.
+func (e *Engine) ProbeSite(ctx context.Context, id int64, rawURL string) bool {
+	return e.enqueue(job{jobHTTP, id, rawURL, ctx})
 }
 
-func (e *Engine) enqueue(j job) {
+func (e *Engine) enqueue(j job) bool {
 	if e == nil || id0(j.id) || j.arg == "" {
-		return
+		return false
+	}
+	if e.coolingDown(j) {
+		slog.Info("[enrich] job is cooling down, dropping", "kind", j.kind, "id", j.id)
+		return false
 	}
 	select {
 	case e.jobs <- j:
+		return true
 	default: // queue full → drop (best-effort enrichment)
 		slog.Warn("[enrich] enrich queue full, dropping job", "kind", j.kind, "id", j.id)
+		return false
 	}
 }
 
 func id0(id int64) bool { return id <= 0 }
+
+// coolingDown reports whether this (kind,id) ran inside the cooldown window. The
+// worker still records the timestamp on execution; this read-only check keeps the
+// API response honest about whether a repeat click actually queued anything.
+func (e *Engine) coolingDown(j job) bool {
+	if e == nil {
+		return false
+	}
+	key := string(rune(j.kind)) + ":" + itoa(j.id)
+	v, ok := e.cool.Load(key)
+	if !ok {
+		return false
+	}
+	t, ok := v.(time.Time)
+	return ok && time.Since(t) < cooldown
+}
 
 // Close stops the workers (idempotent).
 func (e *Engine) Close() {
@@ -377,7 +403,12 @@ func (e *Engine) doDNS(id int64, host string) {
 		return
 	}
 	data, err := e.resolv.QueryMultiple(host)
-	if err != nil || data == nil {
+	if err != nil {
+		slog.Warn("[enrich] DNS resolve failed", "host", host, "err", err)
+		return
+	}
+	if data == nil {
+		slog.Info("[enrich] DNS resolve returned no records", "host", host)
 		return
 	}
 	ips := uniq(append(append([]string{}, data.A...), data.AAAA...))
@@ -423,6 +454,7 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
 	if err != nil {
+		slog.Warn("[enrich] build HTTP probe request failed", "url", rawURL, "err", err)
 		return
 	}
 	intercept.ApplyAssessmentUserAgent(req)
@@ -438,19 +470,25 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		slog.Warn("[enrich] HTTP probe failed", "url", rawURL, "err", err)
 		return
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // cap 1 MiB
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // cap 1 MiB
+	if readErr != nil {
+		slog.Warn("[enrich] reading HTTP probe body failed", "url", rawURL, "err", readErr)
+	}
 	statusCode := resp.StatusCode
 	bodyLen := int64(len(body))
 	title := extractTitle(body)
-	_, _ = e.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
+	if _, err := e.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
 		URL:           rawURL,
 		StatusCode:    &statusCode,
 		ContentLength: &bodyLen,
 		PageTitle:     title,
-	})
+	}); err != nil {
+		slog.Warn("[enrich] storing HTTP probe result failed", "url", rawURL, "err", err)
+	}
 }
 
 func extractTitle(body []byte) string {
