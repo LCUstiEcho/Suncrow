@@ -3519,6 +3519,10 @@
   "DNS resolution is disabled": "A resolução DNS está desativada",
   "Enrichment queue is busy": "A fila de enriquecimento está ocupada",
   "Awaiting automatic capture": "Aguardando captura automática",
+  "No renderable content": "Sem conteúdo renderizável",
+  "Redirect-only response; no page to capture": "Resposta apenas de redirecionamento; nenhuma página para capturar",
+  "No automatic capture is available for this response.": "Nenhuma captura automática está disponível para esta resposta.",
+  "This response has no renderable page to capture.": "Esta resposta não tem nenhuma página renderizável para capturar.",
   "Waiting for the automatic pass": "Aguardando a passagem automática",
   "Enrichment runs automatically; use this button to retry now.": "O enriquecimento é automático; este botão tenta novamente agora."
 }

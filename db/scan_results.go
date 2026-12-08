@@ -392,6 +392,7 @@ UPDATE assets SET
     response_body_hash = COALESCE(NULLIF($7,''), response_body_hash),
     first_seen = CASE WHEN $8::timestamptz IS NULL THEN first_seen ELSE LEAST(first_seen, $8::timestamptz) END,
     screenshot_artifact_id = COALESCE(NULLIF($9::bigint,0), screenshot_artifact_id),
+    screenshot_attempts = CASE WHEN NULLIF($9::bigint,0) IS NULL THEN screenshot_attempts ELSE 0 END,
     record_value = (SELECT ARRAY(SELECT DISTINCT unnest(assets.record_value || $10::text[]))),
     country_code = COALESCE(NULLIF(assets.country_code,''), NULLIF($11,''), ''),
     icp = COALESCE(NULLIF(assets.icp,''), NULLIF($12,'')),

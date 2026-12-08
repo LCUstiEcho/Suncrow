@@ -94,7 +94,8 @@ ORDER BY j.id`, int(olderThan/time.Second))
 func (s *ScanStore) LinkHTTPScreenshotSiblings() (int64, error) {
 	res, err := s.db.Exec(`
 UPDATE assets a
-SET screenshot_artifact_id=s.screenshot_artifact_id
+SET screenshot_artifact_id=s.screenshot_artifact_id,
+    screenshot_attempts=0
 FROM assets s
 WHERE a.type='service'
   AND a.screenshot_artifact_id IS NULL
@@ -126,7 +127,8 @@ WHERE a.type='service'
 func (s *ScanStore) LinkRedirectScreenshotSiblings() (int64, error) {
 	res, err := s.db.Exec(`
 UPDATE assets a
-SET screenshot_artifact_id=s.screenshot_artifact_id
+SET screenshot_artifact_id=s.screenshot_artifact_id,
+    screenshot_attempts=0
 FROM assets s
 WHERE a.type='service'
   AND a.service_type='http'
@@ -159,7 +161,7 @@ WHERE a.type='service'
 func (s *ScanStore) ClearInvalidScreenshotRefs() (int64, error) {
 	res, err := s.db.Exec(`
 UPDATE assets a
-SET screenshot_artifact_id=NULL, screenshot_attempted_at=NULL
+SET screenshot_artifact_id=NULL, screenshot_attempted_at=NULL, screenshot_attempts=0
 WHERE a.screenshot_artifact_id IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM scan_artifacts sa
@@ -198,7 +200,8 @@ func (s *ScanStore) ReleaseScreenshotCandidates(assetIDs []int64) error {
 	}
 	_, err := s.db.Exec(`
 UPDATE assets
-SET screenshot_attempted_at=NULL
+SET screenshot_attempted_at=NULL,
+    screenshot_attempts=GREATEST(screenshot_attempts-1, 0)
 WHERE id = ANY($1::bigint[])
   AND screenshot_artifact_id IS NULL`, assetIDs)
 	return err
@@ -242,6 +245,11 @@ WITH candidates AS (
                    THEN LEAST($2::int, 7200)
                    ELSE $2::int END * interval '1 second')
       )
+      AND COALESCE(a.status_code,0) <> 204
+      AND NOT (
+          a.screenshot_attempts >= 3
+          AND COALESCE(a.status_code,0) BETWEEN 300 AND 399
+      )
       AND NOT EXISTS (
           SELECT 1
           FROM scan_jobs j
@@ -255,7 +263,8 @@ WITH candidates AS (
     FOR UPDATE OF a SKIP LOCKED
 ), claimed AS (
     UPDATE assets a
-    SET screenshot_attempted_at=now()
+    SET screenshot_attempted_at=now(),
+        screenshot_attempts=a.screenshot_attempts+1
     FROM candidates c
     WHERE a.id=c.id
     RETURNING a.id, a.company_id, a.url

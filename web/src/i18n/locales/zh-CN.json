@@ -4043,6 +4043,10 @@
   "Enrichment queue is busy": "补全队列繁忙",
   "Awaiting automatic capture": "等待自动截图",
   "The saved screenshot is unavailable and will be captured again": "已保存的截图不可用，系统会重新捕获",
+  "No renderable content": "无可渲染内容",
+  "Redirect-only response; no page to capture": "仅重定向响应，没有可截取的页面",
+  "No automatic capture is available for this response.": "该响应不支持自动截图。",
+  "This response has no renderable page to capture.": "该响应没有可截取的可渲染页面。",
   "Waiting for the automatic pass": "等待自动补全",
   "Enrichment runs automatically; use this button to retry now.": "自动补全会持续运行；此按钮用于立即重试。"
 }
