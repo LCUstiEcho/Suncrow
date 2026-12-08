@@ -691,12 +691,22 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		}
 		return args, "output.jsonl", nil
 	case "nuclei":
+		// nuclei multiplexes thousands of templates over one target. With fewer
+		// workers than the rate limit allows, per-request latency (not the rate
+		// limit) becomes the ceiling: at -rl 25 and -c 6 a single host took almost
+		// eight minutes. Keep the worker count at or above the rate so -rl is the
+		// brake that actually paces the scan.
+		rate := paramInt(p, "rate", defaultNucleiRate())
+		threads := paramInt(p, "threads", defaultScanThreads())
+		if rate > threads {
+			threads = rate
+		}
 		args := []string{"-l", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl",
-			"-c", strconv.Itoa(paramInt(p, "threads", defaultScanThreads()))}
+			"-c", strconv.Itoa(threads)}
 		if ua := scanUserAgent(); ua != "" {
 			args = append(args, "-H", "User-Agent: "+ua)
 		}
-		if rate := paramInt(p, "rate", defaultNucleiRate()); rate > 0 {
+		if rate > 0 {
 			args = append(args, "-rl", strconv.Itoa(rate))
 		}
 		if templates := nucleiTemplateSet(p); len(templates) > 0 {

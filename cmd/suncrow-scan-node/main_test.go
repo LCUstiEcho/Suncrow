@@ -157,6 +157,18 @@ func TestNucleiRunsTheBaselineTemplateSet(t *testing.T) {
 	if got := flagValue(args, "-rl"); got != "25" {
 		t.Fatalf("balanced noise profile must not cap nuclei at the generic 5 req/s: -rl %q", got)
 	}
+	if got := flagValue(args, "-c"); got != "25" {
+		t.Fatalf("nuclei workers must not sit below the rate limit: -c %q", got)
+	}
+
+	t.Setenv("SUNCROW_SCAN_THREADS", "40")
+	args, _, err = engineCommand("nuclei", json.RawMessage(`{}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := flagValue(args, "-c"); got != "40" {
+		t.Fatalf("explicit worker setting must win: -c %q", got)
+	}
 }
 
 func TestNucleiTemplateAndRateOverrides(t *testing.T) {

@@ -76,8 +76,7 @@ COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 RUN mkdir -p /opt/suncrow/wordlists
 COPY scan/wordlists/common.txt /opt/suncrow/wordlists/common.txt
 COPY --from=nodebuild /out/suncrow-scan-node /usr/local/bin/suncrow-scan-node
-ENV NUCLEI_TEMPLATES=/opt/nuclei-templates \
-    HOME=/tmp
+ENV HOME=/tmp
 WORKDIR /work
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/suncrow-scan-node"]
