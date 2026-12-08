@@ -655,7 +655,7 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			{"jarm", []string{"-jarm"}},
 			{"tls", []string{"-tls-grab"}},
 			{"favicon", []string{"-favicon"}},
-			{"screenshot", []string{"-ss", "-esb", "-system-chrome", "-ho=-no-sandbox"}},
+			{"screenshot", []string{"-ss", "-esb", "-ehb", "-system-chrome", "-ho=-no-sandbox"}},
 		} {
 			if paramBool(p, flag.key, true) {
 				args = append(args, flag.args...)
@@ -1143,11 +1143,19 @@ func (c *nodeClient) uploadScreenshots(ctx context.Context, claim scan.WorkClaim
 	}
 	defer f.Close()
 	root := filepath.Join(workDir, "output", "screenshot")
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4<<20)
-	for sc.Scan() {
+	// Decode objects instead of scanning lines: httpx can emit multi-megabyte
+	// JSON when a rendered page embeds large data URIs, and a fixed line cap
+	// would silently drop the screenshot path for exactly those pages.
+	dec := json.NewDecoder(bufio.NewReaderSize(f, 1<<20))
+	for {
 		var line httpxScreenshotLine
-		if json.Unmarshal(sc.Bytes(), &line) != nil || line.ScreenshotPathRel == "" {
+		if err := dec.Decode(&line); err != nil {
+			if !errors.Is(err, io.EOF) {
+				log.Printf("[scan-node] screenshot decode work %d: %v", claim.WorkItem.ID, err)
+			}
+			break
+		}
+		if line.ScreenshotPathRel == "" {
 			continue
 		}
 		key, _ := ingest.URL(line.URL)
@@ -1186,9 +1194,6 @@ func (c *nodeClient) uploadScreenshots(ctx context.Context, claim scan.WorkClaim
 				}
 			}
 		}
-	}
-	if err := sc.Err(); err != nil {
-		log.Printf("[scan-node] screenshot scan work %d: %v", claim.WorkItem.ID, err)
 	}
 	return ids
 }
