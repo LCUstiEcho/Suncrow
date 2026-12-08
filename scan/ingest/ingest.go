@@ -90,6 +90,7 @@ type Asset struct {
 	ContentLength *int64           `json:"content_length,omitempty"`
 	PageTitle     string           `json:"page_title,omitempty"`
 	FaviconMMH3   string           `json:"favicon_mmh3,omitempty"`
+	FaviconURL    string           `json:"favicon_url,omitempty"`
 	Auth          []map[string]any `json:"auth,omitempty"`
 	ServiceName   string           `json:"service_name,omitempty"`
 	ServiceIP     string           `json:"service_ip,omitempty"`
@@ -529,10 +530,34 @@ type httpxResult struct {
 	CDNName       string          `json:"cdn_name"`
 	JARMHash      string          `json:"jarm_hash"`
 	Favicon       string          `json:"favicon"`
+	FaviconURL    string          `json:"favicon_url"`
+	FaviconPath   string          `json:"favicon_path"`
 	ContentLength int64           `json:"content_length"`
 	Host          string          `json:"host"`
 	IP            string          `json:"ip"`
 	TLS           json.RawMessage `json:"tls"`
+}
+
+// faviconURL keeps the absolute favicon location httpx reports. Older httpx
+// builds only emit the path, so resolve that against the page origin. Anything
+// that is not http(s) is dropped: the asset page renders this value as an
+// image source.
+func faviconURL(page, absolute, path string) string {
+	clean := strings.TrimSpace(absolute)
+	if clean != "" {
+		if u, err := url.Parse(clean); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			return clean
+		}
+	}
+	rel := strings.TrimSpace(path)
+	if !strings.HasPrefix(rel, "/") {
+		return ""
+	}
+	base, err := url.Parse(page)
+	if err != nil || base.Host == "" {
+		return ""
+	}
+	return base.Scheme + "://" + base.Host + rel
 }
 
 func (s *Result) addHttpx(line []byte) {
@@ -553,7 +578,8 @@ func (s *Result) addHttpx(line []byte) {
 	s.hosts[host] = true
 	s.urls[u] = true
 	item := Asset{Type: "service", URL: u, PageTitle: r.Title, Technologies: r.Tech,
-		WebServer: r.Webserver, CDNName: r.CDNName, JARM: r.JARMHash, FaviconMMH3: r.Favicon, TLS: r.TLS}
+		WebServer: r.Webserver, CDNName: r.CDNName, JARM: r.JARMHash, FaviconMMH3: r.Favicon,
+		FaviconURL: faviconURL(u, r.FaviconURL, r.FaviconPath), TLS: r.TLS}
 	for _, c := range []string{r.IP, r.Host} {
 		if ip := net.ParseIP(strings.TrimSpace(c)); ip != nil {
 			item.IP = ip.String()

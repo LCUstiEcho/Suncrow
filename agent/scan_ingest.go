@@ -75,6 +75,7 @@ func (s *scanIngest) merge(res *ingest.Result) {
 			ContentLength: a.ContentLength,
 			PageTitle:     a.PageTitle,
 			FaviconMMH3:   a.FaviconMMH3,
+			FaviconURL:    a.FaviconURL,
 			Auth:          a.Auth,
 			ServiceName:   a.ServiceName,
 			ServiceIP:     a.ServiceIP,

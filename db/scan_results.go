@@ -28,6 +28,10 @@ type CompleteScanWorkResult struct {
 	Candidates   int    `json:"candidates"`
 	Duplicate    bool   `json:"duplicate"`
 	JobStatus    string `json:"job_status"`
+	// AssetIDs is returned to the server layer so newly ingested assets can be
+	// handed to the automatic completion collector immediately. It is not part
+	// of the scan-node wire response.
+	AssetIDs []int64 `json:"-"`
 }
 
 // CompleteScanWork applies a result batch under the work-item row lock. The
@@ -189,6 +193,9 @@ RETURNING id`,
 		}
 		if applied.Asset {
 			result.Assets++
+			if applied.AssetID > 0 {
+				result.AssetIDs = append(result.AssetIDs, applied.AssetID)
+			}
 		}
 		if applied.Candidate {
 			result.Candidates++
@@ -222,6 +229,7 @@ WHERE id=$4`, workState, summary, batch.Error, batch.WorkItemID); err != nil {
 
 type observationApplied struct {
 	Asset     bool
+	AssetID   int64
 	Candidate bool
 }
 
@@ -250,6 +258,7 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID 
 		}
 		if id > 0 {
 			out.Asset = true
+			out.AssetID = id
 			if err := as.UpdateAssetEnrichment(id, AssetEnrichment{
 				WebServer:            payload.WebServer,
 				CDNName:              payload.CDNName,
@@ -304,7 +313,7 @@ func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int6
 			return as.UpsertHTTPService(UpsertHTTPServiceReq{
 				URL: a.URL, Technologies: a.Technologies, StatusCode: a.StatusCode,
 				ContentLength: a.ContentLength, PageTitle: a.PageTitle,
-				FaviconMMH3: a.FaviconMMH3, Auth: a.Auth, IP: a.IP, TaskID: taskID,
+				FaviconMMH3: a.FaviconMMH3, FaviconURL: a.FaviconURL, Auth: a.Auth, IP: a.IP, TaskID: taskID,
 			})
 		}
 		// A port-only observation is still useful evidence even when the
@@ -338,6 +347,7 @@ type AssetEnrichment struct {
 	CDNName              string
 	JARM                 string
 	FaviconMMH3          string
+	FaviconURL           string
 	Tags                 []string
 	TLS                  json.RawMessage
 	ResponseBodyHash     string
@@ -386,13 +396,84 @@ UPDATE assets SET
     country_code = COALESCE(NULLIF(assets.country_code,''), NULLIF($11,''), ''),
     icp = COALESCE(NULLIF(assets.icp,''), NULLIF($12,'')),
     extra = assets.extra || $13::jsonb,
-    favicon_mmh3 = COALESCE(NULLIF(assets.favicon_mmh3,''), NULLIF($14,''))
+    favicon_mmh3 = COALESCE(NULLIF(assets.favicon_mmh3,''), NULLIF($14,'')),
+    favicon_url = COALESCE(NULLIF(assets.favicon_url,''), NULLIF($15,''))
 WHERE id=$1`,
 		assetID, strings.TrimSpace(e.WebServer), strings.TrimSpace(e.CDNName), strings.TrimSpace(e.JARM),
 		tags, tls, strings.TrimSpace(e.ResponseBodyHash), firstSeen, e.ScreenshotArtifactID,
 		recordValues, strings.ToUpper(strings.TrimSpace(e.CountryCode)), SanitizeAssetText(e.ICP, 64), string(metadataJSON),
-		SanitizeAssetText(e.FaviconMMH3, 128))
+		SanitizeAssetText(e.FaviconMMH3, 128), SanitizeAssetText(e.FaviconURL, 2048))
 	return err
+}
+
+// SetAssetDNS writes resolved DNS records back onto the source asset. Root
+// domains are updated in place so automatic completion does not create a
+// separate same-name subdomain just to hold the records.
+func (s *AssetStore) SetAssetDNS(assetID int64, recordType string, values []string, ip string) error {
+	if assetID <= 0 {
+		return nil
+	}
+	recordType = strings.ToUpper(SanitizeAssetText(recordType, 16))
+	values = SanitizeAssetStringList(values, 100, 2048)
+	ip = strings.TrimSpace(ip)
+	if ip != "" {
+		if err := ValidateAssetIP(ip); err != nil {
+			return err
+		}
+	}
+	var cseg string
+	if ip != "" {
+		cseg = calcCSegment(ip)
+	}
+	var csegVal any
+	if cseg != "" {
+		csegVal = cseg
+	}
+	_, err := s.execer().Exec(`
+UPDATE assets SET
+    record_type = COALESCE(NULLIF($2,''), record_type),
+    record_value = (SELECT ARRAY(SELECT DISTINCT unnest(assets.record_value || $3::text[]))),
+    ip = COALESCE(NULLIF(assets.ip,''), NULLIF($4,'')),
+    c_segment = COALESCE(assets.c_segment, $5::cidr),
+    updated_at = now()
+WHERE id=$1`, assetID, recordType, values, ip, csegVal)
+	if err != nil {
+		return err
+	}
+	if ip != "" {
+		s.setCountryCode(assetID, ip)
+	}
+	return nil
+}
+
+// SetAssetIP fills an empty service/endpoint IP from an asynchronous DNS
+// lookup. Existing scanner data always wins.
+func (s *AssetStore) SetAssetIP(assetID int64, ip string) error {
+	if assetID <= 0 {
+		return nil
+	}
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return nil
+	}
+	if err := ValidateAssetIP(ip); err != nil {
+		return err
+	}
+	var csegVal any
+	if cseg := calcCSegment(ip); cseg != "" {
+		csegVal = cseg
+	}
+	_, err := s.execer().Exec(`
+UPDATE assets SET
+    ip = COALESCE(NULLIF(assets.ip,''), NULLIF($2,'')),
+    c_segment = COALESCE(assets.c_segment, $3::cidr),
+    updated_at = now()
+WHERE id=$1`, assetID, ip, csegVal)
+	if err != nil {
+		return err
+	}
+	s.setCountryCode(assetID, ip)
+	return nil
 }
 
 func nullableInt64(v sql.NullInt64) any {

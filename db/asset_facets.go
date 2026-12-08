@@ -1,9 +1,14 @@
 package db
 
+import "time"
+
 // AssetFacetValue is one selectable value inside a facet group.
 type AssetFacetValue struct {
 	Value string `json:"value"`
 	Count int    `json:"count"`
+	// Icon is an optional representative image URL. The favicon dimension uses
+	// it so the ranking shows the real site icon instead of only its hash.
+	Icon string `json:"icon,omitempty"`
 }
 
 // AssetFacetGroup is a named dimension (technology, port, ...) and its most
@@ -110,5 +115,57 @@ func (s *AssetStore) FacetCountsScoped(typ string, companyID int64, unassigned b
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := s.attachFaviconIcons(out, typ, companyID, unassigned); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+const faviconIconSQL = `
+SELECT DISTINCT ON (favicon_mmh3) favicon_mmh3,
+       COALESCE(NULLIF(favicon_url,''), substring(url from '^(https?://[^/]+)') || '/favicon.ico') AS icon_url,
+       last_seen
+FROM assets
+WHERE favicon_mmh3 <> ''
+  AND (favicon_url <> '' OR url ~ '^https?://')
+  AND COALESCE(quality,'ok') = 'ok'
+  AND ($1 = '' OR type = $1)
+  AND ($2 = 0 OR company_id = $2)
+  AND (NOT $3::boolean OR company_id IS NULL)
+ORDER BY favicon_mmh3, last_seen DESC`
+
+// attachFaviconIcons fills the icon dimension with one recent URL per hash.
+// The facet query only counts values; the hash alone cannot be rendered.
+func (s *AssetStore) attachFaviconIcons(facets *AssetFacets, typ string, companyID int64, unassigned bool) error {
+	var target *AssetFacetGroup
+	for i := range facets.Groups {
+		if facets.Groups[i].Key == "favicon" {
+			target = &facets.Groups[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil
+	}
+	rows, err := s.db.Query(faviconIconSQL, typ, companyID, unassigned)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	icons := map[string]string{}
+	for rows.Next() {
+		var hash, url string
+		var lastSeen time.Time
+		if err := rows.Scan(&hash, &url, &lastSeen); err != nil {
+			return err
+		}
+		icons[hash] = url
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range target.Values {
+		target.Values[i].Icon = icons[target.Values[i].Value]
+	}
+	return nil
 }

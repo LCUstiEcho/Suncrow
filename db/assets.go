@@ -44,6 +44,7 @@ type Asset struct {
 	ServiceType   string           `json:"service_type,omitempty"`
 	ServiceName   string           `json:"service_name,omitempty"`
 	FaviconMMH3   string           `json:"favicon_mmh3,omitempty"`
+	FaviconURL    string           `json:"favicon_url,omitempty"`
 	StatusCode    *int             `json:"status_code,omitempty"`
 	ContentLength *int64           `json:"content_length,omitempty"`
 	PageTitle     string           `json:"page_title,omitempty"`
@@ -770,6 +771,7 @@ type UpsertHTTPServiceReq struct {
 	ContentLength *int64
 	PageTitle     string
 	FaviconMMH3   string
+	FaviconURL    string
 	Auth          []map[string]any
 	IP            string // optional, from async DNS
 	TaskID        int64
@@ -794,6 +796,7 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 	}
 	req.PageTitle = SanitizeAssetText(req.PageTitle, 512)
 	req.FaviconMMH3 = SanitizeAssetText(req.FaviconMMH3, 128)
+	req.FaviconURL = SanitizeAssetText(req.FaviconURL, 2048)
 	req.Technologies = SanitizeAssetStringList(req.Technologies, 64, 128)
 	req.Auth = CapAssetRecords(req.Auth, 32)
 	if s.tx == nil {
@@ -826,7 +829,7 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 		return 0, err
 	}
 
-	var domainVal, ipVal, csegVal, titleVal, faviconVal any
+	var domainVal, ipVal, csegVal, titleVal, faviconVal, faviconURLVal any
 	if domain != "" {
 		domainVal = domain
 	}
@@ -842,6 +845,9 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 	if req.FaviconMMH3 != "" {
 		faviconVal = req.FaviconMMH3
 	}
+	if req.FaviconURL != "" {
+		faviconURLVal = req.FaviconURL
+	}
 
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
 	var id int64
@@ -849,18 +855,19 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 INSERT INTO assets(
     type, url, service_type, service_name, domain, ip, port, root_domain,
     c_segment, favicon_mmh3, technologies, status_code, content_length, page_title,
-    auth, company_id, company_source, task_ids
+    auth, company_id, company_source, task_ids, favicon_url
 )
 VALUES (
     'service', $1, 'http', $2, $3, $4, $5, $6,
     $7::cidr, $8, $9::text[], $10, $11, $12,
-    $13::jsonb[], $14, 'scope', $15::bigint[]
+    $13::jsonb[], $14, 'scope', $15::bigint[], $17
 )
 ON CONFLICT (url) WHERE type = 'service' AND service_type = 'http' DO UPDATE SET
     status_code    = COALESCE(EXCLUDED.status_code,    assets.status_code),
     content_length = COALESCE(EXCLUDED.content_length, assets.content_length),
     page_title     = COALESCE(EXCLUDED.page_title,     assets.page_title),
     favicon_mmh3   = COALESCE(EXCLUDED.favicon_mmh3,   assets.favicon_mmh3),
+    favicon_url    = COALESCE(NULLIF(EXCLUDED.favicon_url,''), assets.favicon_url),
     ip             = COALESCE(EXCLUDED.ip,             assets.ip),
     c_segment      = COALESCE(EXCLUDED.c_segment,      assets.c_segment),
     technologies   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.technologies || EXCLUDED.technologies))),
@@ -884,7 +891,7 @@ ON CONFLICT (url) WHERE type = 'service' AND service_type = 'http' DO UPDATE SET
 RETURNING id`,
 		normURL, serviceName, domainVal, ipVal, nullableInt(port), rootDomain,
 		csegVal, faviconVal, techsArr, req.StatusCode, req.ContentLength, titleVal,
-		authJSON, companyID, taskIDs, bumpLastSeen,
+		authJSON, companyID, taskIDs, bumpLastSeen, faviconURLVal,
 	).Scan(&id)
 	if err != nil {
 		return 0, err
@@ -1516,7 +1523,7 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
        array_to_json(record_value)::text, COALESCE(bundle_id,''), COALESCE(app_name,''),
        COALESCE(category,''), COALESCE(app_description,''), COALESCE(app_icp,''),
        COALESCE(url,''), COALESCE(service_type,''), COALESCE(service_name,''),
-       COALESCE(favicon_mmh3,''), status_code, content_length,
+       COALESCE(favicon_mmh3,''), COALESCE(favicon_url,''), status_code, content_length,
        COALESCE(page_title,''), array_to_json(technologies)::text, array_to_json(auth)::text,
        COALESCE(method,''), array_to_json(params)::text, extra,
        COALESCE(quality,'ok'), COALESCE(quality_reason,''),
@@ -1786,7 +1793,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 			&recordValueRaw, &a.BundleID, &a.AppName,
 			&a.Category, &a.AppDescription, &a.AppICP,
 			&a.URL, &a.ServiceType, &a.ServiceName,
-			&a.FaviconMMH3, &statusCode, &contentLength,
+			&a.FaviconMMH3, &a.FaviconURL, &statusCode, &contentLength,
 			&a.PageTitle, &techsRaw, &authRaw,
 			&a.Method, &paramsRaw, &extraRaw, &a.Quality, &a.QualityReason,
 			&a.SourceKind, &a.SourceRef, &a.SourceCount, &a.LastSeen,

@@ -48,7 +48,7 @@ const GROUP_META: Record<string, GroupMeta> = {
   cdn_name: { label: t("CDN ranking"), icon: Globe2Icon },
   country: { label: t("Country / region ranking"), icon: Globe2Icon },
   jarm: { label: t("JARM ranking"), icon: HashIcon, mono: true },
-  favicon: { label: t("Favicon hash ranking"), icon: FingerprintIcon, mono: true },
+  favicon: { label: t("Icon"), icon: FingerprintIcon, mono: true },
   tag: { label: t("Tag ranking"), icon: TagIcon },
   source_kind: { label: t("Source ranking"), icon: TagIcon },
   status_code: { label: t("Status code ranking"), icon: HashIcon, mono: true },
@@ -74,7 +74,7 @@ const GROUP_SHORT_LABELS: Record<string, string> = {
   cdn_name: t("CDN"),
   country: t("Country / region"),
   jarm: t("JARM"),
-  favicon: t("Favicon hash"),
+  favicon: t("Icon"),
   tag: t("Tag"),
   source_kind: t("Source"),
   status_code: t("Status code"),
@@ -160,7 +160,7 @@ function useAssetFacets(type: NewAssetType, companyId: number | null, unassigned
   return { groups, loading, geoipConfigured };
 }
 
-type RankedValue = { value: string; count: number };
+type RankedValue = { value: string; count: number; icon?: string };
 
 // A value can stay selected after it falls out of the top-N payload (or after
 // the tab changes). Keep it visible with a zero count so it can be removed.
@@ -263,9 +263,25 @@ function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollap
                     selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
                   )}
                 >
-                  <ChevronRightIcon
-                    className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
-                  />
+                  {group.key === "favicon" ? (
+                    item.icon ? (
+                      <img
+                        src={item.icon}
+                        alt=""
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="size-4 shrink-0 rounded-[3px] border bg-background object-contain"
+                      />
+                    ) : (
+                      <span className="flex size-4 shrink-0 items-center justify-center rounded-[3px] border bg-muted/40">
+                        <FingerprintIcon className="size-2.5 text-muted-foreground" />
+                      </span>
+                    )
+                  ) : (
+                    <ChevronRightIcon
+                      className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
+                    />
+                  )}
                   <span className={cn("min-w-0 flex-1 truncate", meta?.mono && "font-mono")}>{label}</span>
                   <span className={cn("shrink-0 tabular-nums", selected ? "text-primary/70" : "text-muted-foreground")}>
                     {item.count.toLocaleString()}

@@ -727,6 +727,7 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 			ContentLength *int64           `json:"content_length"`
 			PageTitle     string           `json:"page_title"`
 			FaviconMMH3   string           `json:"favicon_mmh3"`
+			FaviconURL    string           `json:"favicon_url"`
 			Auth          []map[string]any `json:"auth"`
 			ServiceIP     string           `json:"service_ip"`
 			// service other
@@ -787,7 +788,7 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 				if svcIP == "" {
 					svcIP = a.IP
 				}
-				id, err = as.UpsertHTTPService(db.UpsertHTTPServiceReq{URL: a.URL, Technologies: a.Technologies, StatusCode: a.StatusCode, ContentLength: a.ContentLength, PageTitle: a.PageTitle, FaviconMMH3: a.FaviconMMH3, Auth: a.Auth, IP: svcIP, TaskID: req.TaskID})
+				id, err = as.UpsertHTTPService(db.UpsertHTTPServiceReq{URL: a.URL, Technologies: a.Technologies, StatusCode: a.StatusCode, ContentLength: a.ContentLength, PageTitle: a.PageTitle, FaviconMMH3: a.FaviconMMH3, FaviconURL: a.FaviconURL, Auth: a.Auth, IP: svcIP, TaskID: req.TaskID})
 			} else {
 				id, err = as.UpsertOtherService(db.UpsertOtherServiceReq{Domain: a.Domain, IP: a.IP, Port: a.Port, ServiceName: a.ServiceName, Auth: a.Auth, TaskID: req.TaskID})
 			}

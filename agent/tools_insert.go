@@ -109,6 +109,7 @@ type assetInputItem struct {
 	ContentLength *int64           `json:"content_length"`
 	PageTitle     string           `json:"page_title"`
 	FaviconMMH3   string           `json:"favicon_mmh3"`
+	FaviconURL    string           `json:"favicon_url"`
 	Auth          []map[string]any `json:"auth"`
 	ServiceName   string           `json:"service_name"`
 	ServiceIP     string           `json:"service_ip"` // optional enrichment IP
@@ -355,6 +356,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 							ContentLength: item.ContentLength,
 							PageTitle:     item.PageTitle,
 							FaviconMMH3:   item.FaviconMMH3,
+							FaviconURL:    item.FaviconURL,
 							Auth:          item.Auth,
 							IP:            svcIP,
 							TaskID:        taskID,

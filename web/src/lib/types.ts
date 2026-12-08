@@ -258,6 +258,7 @@ export interface Asset {
   service_type?: string;
   service_name?: string;
   favicon_mmh3?: string;
+  favicon_url?: string;
   status_code?: number;
   content_length?: number;
   page_title?: string;
@@ -339,6 +340,8 @@ export interface AssetOverview {
 export interface AssetFacetValue {
   value: string;
   count: number;
+  /** Representative image for dimensions that render one (favicon). */
+  icon?: string;
 }
 
 export interface AssetFacetGroup {

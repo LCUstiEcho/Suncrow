@@ -93,6 +93,39 @@ not-json
 	}
 }
 
+func TestFaviconURLPrefersAbsoluteAndResolvesPath(t *testing.T) {
+	if got := faviconURL("https://app.example.com/login", "https://cdn.example.com/i.png", "/favicon.ico"); got != "https://cdn.example.com/i.png" {
+		t.Fatalf("absolute favicon = %q", got)
+	}
+	if got := faviconURL("http://app.example.com/login", "", "/static/favicon.ico"); got != "http://app.example.com/static/favicon.ico" {
+		t.Fatalf("resolved favicon = %q", got)
+	}
+	for _, bad := range []string{"javascript:alert(1)", "data:image/png;base64,AA", "favicon.ico"} {
+		if got := faviconURL("https://app.example.com/", bad, bad); got != "" {
+			t.Fatalf("faviconURL(%q) = %q, want empty", bad, got)
+		}
+	}
+}
+
+func TestReadHttpxJSONLKeepsFaviconURL(t *testing.T) {
+	res, err := Parse("httpx-jsonl", strings.NewReader(`
+{"url":"https://app.example.com/","favicon":"-123","favicon_url":"https://app.example.com/icon.png"}
+{"url":"https://other.example.com/","favicon":"456","favicon_path":"/fav.ico"}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Assets) != 2 {
+		t.Fatalf("assets = %+v", res.Assets)
+	}
+	if res.Assets[0].FaviconURL != "https://app.example.com/icon.png" {
+		t.Fatalf("absolute favicon = %q", res.Assets[0].FaviconURL)
+	}
+	if res.Assets[1].FaviconURL != "https://other.example.com/fav.ico" {
+		t.Fatalf("path favicon = %q", res.Assets[1].FaviconURL)
+	}
+}
+
 func TestReadNucleiJSONLProducesCandidateNotFinding(t *testing.T) {
 	res, err := Parse("nuclei-jsonl", strings.NewReader(`
 {"template-id":"CVE-2026-0001","info":{"name":"Example RCE","severity":"HIGH"},"host":"https://user:pass@app.example.com","matched-at":"https://app.example.com/x","matcher-name":"body","extracted-results":["root"]}

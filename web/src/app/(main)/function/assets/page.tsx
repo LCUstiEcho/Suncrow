@@ -14,6 +14,7 @@ import {
   ClockIcon,
   CopyIcon,
   ExternalLinkIcon,
+  FingerprintIcon,
   FolderSync,
   GlobeIcon,
   ImageOffIcon,
@@ -1476,6 +1477,7 @@ function AssetDetailSheet({
   const [detailTab, setDetailTab] = React.useState<"overview" | "details" | "history">("overview");
   const [screenshotBusy, setScreenshotBusy] = React.useState(false);
   const [enrichBusy, setEnrichBusy] = React.useState(false);
+  const iconURL = asset ? assetIconURL(asset) : undefined;
   React.useEffect(() => {
     if (!assetID) {
       setProvenance([]);
@@ -1754,6 +1756,32 @@ function AssetDetailSheet({
                       expandable
                       className="max-h-48 w-full object-contain"
                     />
+                  </div>
+                </section>
+              )}
+              {(asset.favicon_url || asset.favicon_mmh3) && (
+                <section>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                    {t("Icon")}
+                  </h3>
+                  <div className="flex items-center gap-3 rounded-lg border bg-muted/20 p-3">
+                    <AssetFavicon
+                      asset={asset}
+                      className="size-10 rounded-lg border bg-background object-contain p-1"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-mono text-[11px]">{asset.favicon_mmh3 || "—"}</p>
+                      {iconURL && (
+                        <a
+                          href={iconURL}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-0.5 block truncate text-[10px] text-muted-foreground underline-offset-2 hover:underline"
+                        >
+                          {iconURL}
+                        </a>
+                      )}
+                    </div>
                   </div>
                 </section>
               )}
@@ -2308,6 +2336,49 @@ function detailFields(
         { label: t("Last seen"), value: lastSeen },
       ];
   }
+}
+
+// assetIconURL resolves the image the icon filter shows: the URL httpx stored,
+// otherwise the conventional /favicon.ico of the asset's own origin.
+function assetIconURL(asset: Asset): string | undefined {
+  const stored = asset.favicon_url?.trim();
+  if (stored && /^https?:\/\//i.test(stored)) return stored;
+  if (!asset.url) return undefined;
+  try {
+    const parsed = new URL(asset.url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    return `${parsed.origin}/favicon.ico`;
+  } catch {
+    return undefined;
+  }
+}
+
+function AssetFavicon({ asset, className }: { asset: Asset; className?: string }) {
+  const [failed, setFailed] = React.useState(false);
+  const src = assetIconURL(asset);
+  React.useEffect(() => setFailed(false), [src]);
+  if (!src || failed) {
+    return (
+      <span
+        className={cn(
+          "flex items-center justify-center rounded-md border bg-muted/40 text-muted-foreground",
+          className,
+        )}
+      >
+        <FingerprintIcon className="size-4" />
+      </span>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={cn("object-contain", className)}
+    />
+  );
 }
 
 function assetPrimary(asset: Asset): string {
