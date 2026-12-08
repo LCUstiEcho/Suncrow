@@ -491,6 +491,7 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 							res.Assets[i].ScreenshotArtifactID = ids[key]
 						}
 					}
+					attachInputScreenshots(res, targets, ids)
 				}
 			}
 			observations = observationsFromResult(res)
@@ -1126,11 +1127,14 @@ func recordHash(kind, key string, data []byte) string {
 
 type httpxScreenshotLine struct {
 	URL               string `json:"url"`
+	Input             string `json:"input"`
 	ScreenshotPathRel string `json:"screenshot_path_rel"`
 }
 
 // uploadScreenshots uploads the PNG files httpx wrote next to its JSONL output
-// and returns a map from the normalized service URL to the artifact id.
+// and returns a map from the normalized service URL and the input URL to the
+// artifact id. httpx follows redirects and names the file after the final URL,
+// so the input mapping is what lets a redirected asset keep its screenshot.
 func (c *nodeClient) uploadScreenshots(ctx context.Context, claim scan.WorkClaim, workDir, outputPath string) map[string]int64 {
 	ids := map[string]int64{}
 	f, err := os.Open(outputPath)
@@ -1174,13 +1178,45 @@ func (c *nodeClient) uploadScreenshots(ctx context.Context, claim scan.WorkClaim
 			continue
 		}
 		if id > 0 {
-			ids[key] = id
+			for _, raw := range []string{line.Input, line.URL} {
+				if k, _ := ingest.URL(raw); k != "" {
+					if _, exists := ids[k]; !exists {
+						ids[k] = id
+					}
+				}
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
 		log.Printf("[scan-node] screenshot scan work %d: %v", claim.WorkItem.ID, err)
 	}
 	return ids
+}
+
+// attachInputScreenshots adds the screenshot of a redirect destination to the
+// asset the operator actually scanned. The parser reports the final URL, which
+// may have no asset row; without this the input URL stays in the missing queue
+// forever even though a usable screenshot was captured.
+func attachInputScreenshots(res *ingest.Result, targets []string, ids map[string]int64) {
+	if res == nil || len(ids) == 0 {
+		return
+	}
+	present := make(map[string]bool, len(res.Assets))
+	for _, asset := range res.Assets {
+		if key, _ := ingest.URL(asset.URL); key != "" {
+			present[key] = true
+		}
+	}
+	for _, target := range targets {
+		key, _ := ingest.URL(target)
+		if key == "" || present[key] {
+			continue
+		}
+		if id := ids[key]; id > 0 {
+			res.Assets = append(res.Assets, ingest.Asset{Type: "service", URL: key, ScreenshotArtifactID: id})
+			present[key] = true
+		}
+	}
 }
 
 func (c *nodeClient) uploadArtifact(ctx context.Context, claim scan.WorkClaim, path, kind string) (int64, error) {

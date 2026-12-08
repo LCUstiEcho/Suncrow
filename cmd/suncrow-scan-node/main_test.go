@@ -10,7 +10,34 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/LCUstiEcho/suncrow/scan/ingest"
 )
+
+func TestAttachInputScreenshotsAfterRedirect(t *testing.T) {
+	res := &ingest.Result{Assets: []ingest.Asset{{
+		Type: "service", URL: "https://final.example/", ScreenshotArtifactID: 9,
+	}}}
+	targets := []string{"http://start.example/", "https://final.example/"}
+	ids := map[string]int64{
+		"http://start.example/":  7,
+		"https://final.example/": 9,
+	}
+	attachInputScreenshots(res, targets, ids)
+	if len(res.Assets) != 2 {
+		t.Fatalf("assets = %+v, want the final and the input asset", res.Assets)
+	}
+	if res.Assets[1].URL != "http://start.example/" || res.Assets[1].ScreenshotArtifactID != 7 {
+		t.Fatalf("redirected input asset = %+v, want screenshot 7", res.Assets[1])
+	}
+
+	// The helper must not duplicate an asset the parser already reported.
+	res = &ingest.Result{Assets: []ingest.Asset{{Type: "service", URL: "http://start.example/"}}}
+	attachInputScreenshots(res, []string{"http://start.example/"}, ids)
+	if len(res.Assets) != 1 || res.Assets[0].ScreenshotArtifactID != 0 {
+		t.Fatalf("duplicate input asset was added: %+v", res.Assets)
+	}
+}
 
 func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	args, out, err := engineCommand("httpx", json.RawMessage(`{}`), "")
