@@ -6,9 +6,9 @@
 # fails. The running server detects the new file within its check interval;
 # use the Settings > GeoIP "Reload" button to apply it immediately.
 #
-# Usage:
-#   scripts/geoip-update.sh [--source dbip|maxmind] [--license-key KEY]
-#                           [--data-dir DIR] [--force]
+# Usage (the data directory is root-owned in the Compose deployment):
+#   sudo scripts/geoip-update.sh [--source dbip|maxmind] [--license-key KEY]
+#                                [--data-dir DIR] [--force]
 set -euo pipefail
 
 SOURCE="dbip"
@@ -37,13 +37,17 @@ if [[ "$SOURCE" == "maxmind" && -z "$LICENSE_KEY" ]]; then
   exit 2
 fi
 
-for bin in curl sha256sum tar gzip od date mktemp mv; do
+for bin in curl sha256sum tar gzip date mktemp mv grep tail; do
   command -v "$bin" >/dev/null || { echo "missing required command: $bin" >&2; exit 1; }
 done
 
 GEO_DIR="$DATA_DIR/geoip"
 mkdir -p "$GEO_DIR"
 chmod 755 "$GEO_DIR" || true
+if [[ ! -w "$GEO_DIR" ]]; then
+  echo "no write permission to $GEO_DIR; run with sudo or use Settings > GeoIP update" >&2
+  exit 1
+fi
 
 WORK="$(mktemp -d "$GEO_DIR/.update.XXXXXX")"
 cleanup() { rm -rf "$WORK"; }
@@ -55,7 +59,7 @@ fetch_dbip() {
     month="$(date -u -d "-${offset} month" +%Y-%m 2>/dev/null || date -u -v-"${offset}"m +%Y-%m)"
     url="https://download.db-ip.com/free/dbip-country-lite-${month}.mmdb.gz"
     if curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 -o "$WORK/dbip.mmdb.gz" "$url"; then
-      gzip -dc "$WORK/dbip.mmdb.gz" > "$out"
+      gzip -dc "$WORK/dbip.mmdb.gz" > "$out" || return 1
       URL="$url"
       return 0
     fi
@@ -94,9 +98,10 @@ if [[ "$SIZE" -lt 1024 ]]; then
   echo "downloaded database is too small ($SIZE bytes)" >&2
   exit 1
 fi
-MAGIC="$(od -An -tx1 -N3 "$SRC" | tr -d ' \n')"
-if [[ "$MAGIC" != "abcdef" ]]; then
-  echo "downloaded file is not an MMDB (magic $MAGIC)" >&2
+# MMDB files start with a metadata offset, not a fixed magic; the metadata
+# marker lives near EOF. OpenSSL/od-based magic checks reject valid DB-IP files.
+if ! tail -c 4096 "$SRC" | grep -aq 'MaxMind.com'; then
+  echo "downloaded file is not an MMDB (missing MaxMind.com marker)" >&2
   exit 1
 fi
 SUM="$(sha256sum "$SRC" | awk '{print $1}')"
