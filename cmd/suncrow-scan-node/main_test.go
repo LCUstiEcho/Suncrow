@@ -89,12 +89,30 @@ func TestHttpxScreenshotThreadsAreCapped(t *testing.T) {
 
 func TestDockerArgsApplyEngineResourceLimits(t *testing.T) {
 	cfg := config{instanceID: "test", dockerNetwork: "bridge", engineMemory: "1g", engineCPUs: "2"}
-	args := dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", "direct", nil)
+	args := dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", "direct", false, nil)
 	for _, want := range [][2]string{{"--memory", "1g"}, {"--memory-swap", "1g"}, {"--cpus", "2"}} {
 		idx := slices.Index(args, want[0])
 		if idx < 0 || idx+1 >= len(args) || args[idx+1] != want[1] {
 			t.Fatalf("%s %s missing from %v", want[0], want[1], args)
 		}
+	}
+}
+
+func TestScreenshotContainerGetsSharedMemoryAndMemoryFloor(t *testing.T) {
+	cfg := config{instanceID: "test", dockerNetwork: "bridge", engineMemory: "1g", engineCPUs: "2"}
+	args := dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", "direct", true, nil)
+	for _, want := range [][2]string{{"--memory", "2g"}, {"--memory-swap", "2g"}, {"--shm-size", "512m"}} {
+		idx := slices.Index(args, want[0])
+		if idx < 0 || idx+1 >= len(args) || args[idx+1] != want[1] {
+			t.Fatalf("%s = %v, want %s in %v", want[0], args, want[1], args)
+		}
+	}
+
+	cfg.engineMemory = "3g"
+	args = dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", "direct", true, nil)
+	idx := slices.Index(args, "--memory")
+	if idx < 0 || idx+1 >= len(args) || args[idx+1] != "3g" {
+		t.Fatalf("configured memory was lowered: %v", args)
 	}
 }
 
@@ -296,14 +314,14 @@ func TestNmapUsesDiscoveredPorts(t *testing.T) {
 
 func TestDockerArgsApplyProxyOnlyForProxyEgress(t *testing.T) {
 	cfg := config{instanceID: "node-1", dockerNetwork: "bridge", egressProxy: "http://proxy:3128"}
-	direct := dockerArgs(cfg, "c1", "/tmp/work", "image", "httpx", "direct", []string{"-l", "x"})
+	direct := dockerArgs(cfg, "c1", "/tmp/work", "image", "httpx", "direct", false, []string{"-l", "x"})
 	if !slices.Contains(direct, "/tmp:rw,exec,nosuid,nodev,size=256m") {
 		t.Fatalf("engine tmpfs must allow Chromium helper execution: %v", direct)
 	}
 	if slices.Contains(direct, "HTTP_PROXY=http://proxy:3128") {
 		t.Fatalf("direct egress got proxy env: %v", direct)
 	}
-	proxy := dockerArgs(cfg, "c2", "/tmp/work", "image", "httpx", "proxy-a", []string{"-l", "x"})
+	proxy := dockerArgs(cfg, "c2", "/tmp/work", "image", "httpx", "proxy-a", false, []string{"-l", "x"})
 	if !slices.Contains(proxy, "HTTP_PROXY=http://proxy:3128") ||
 		!slices.Contains(proxy, "HTTPS_PROXY=http://proxy:3128") ||
 		!slices.Contains(proxy, "ALL_PROXY=http://proxy:3128") {
