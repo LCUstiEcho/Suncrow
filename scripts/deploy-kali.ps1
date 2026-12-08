@@ -87,6 +87,21 @@ fi
 docker compose up -d suncrow suncrow-runner
 if [ "$scan_node" -eq 1 ]; then
   docker compose --profile scan up -d --no-deps suncrow-scan-node
+  scan_ready=0
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if docker compose --profile scan ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
+      sleep 2
+      if docker compose --profile scan ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
+        scan_ready=1
+        break
+      fi
+    fi
+    sleep 2
+  done
+  if [ "$scan_ready" -ne 1 ]; then
+    docker compose --profile scan logs --tail=60 suncrow-scan-node >&2 || true
+    exit 1
+  fi
 fi
 '@
 $remoteDeploy = $remoteDeploy.Replace("`r`n", "`n")

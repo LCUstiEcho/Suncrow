@@ -160,13 +160,20 @@ start_scan_node(){
   work_root="$(scan_work_root)"
   info "starting the scan node..."
   "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node
-  sleep 3
-  if "${COMPOSE_CMD[@]}" ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
-    ok "scan node running (work root: ${work_root})"
-  else
-    warn "scan node did not stay running; recent logs:"
-    "${COMPOSE_CMD[@]}" logs --tail=40 suncrow-scan-node || true
-  fi
+  local attempt
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if "${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
+      sleep 2
+      if "${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
+        ok "scan node running (work root: ${work_root})"
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  warn "scan node did not stay running; recent logs:"
+  "${COMPOSE_CMD[@]}" logs --tail=40 suncrow-scan-node || true
+  return 1
 }
 
 # install_geoip installs the keyless DB-IP Lite country database so a fresh
