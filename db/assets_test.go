@@ -335,6 +335,57 @@ func TestUpsertHTTPService(t *testing.T) {
 	}
 }
 
+func TestUpsertHTTPServiceWithoutFavicon(t *testing.T) {
+	d, av2, _ := testSetup(t)
+	defer d.Close()
+
+	id, err := av2.UpsertHTTPService(UpsertHTTPServiceReq{
+		URL:    "https://nofavicon.httptest.example.com/",
+		TaskID: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Exec(`DELETE FROM assets WHERE url = 'https://nofavicon.httptest.example.com' OR domain IN ('nofavicon.httptest.example.com', 'httptest.example.com')`)
+
+	var faviconURL string
+	if err := d.QueryRow(`SELECT favicon_url FROM assets WHERE id = $1`, id).Scan(&faviconURL); err != nil {
+		t.Fatal(err)
+	}
+	if faviconURL != "" {
+		t.Errorf("favicon_url: want empty string, got %q", faviconURL)
+	}
+
+	// A later upsert that carries a favicon should fill the empty value in.
+	id2, err := av2.UpsertHTTPService(UpsertHTTPServiceReq{
+		URL:        "https://nofavicon.httptest.example.com/",
+		FaviconURL: "https://nofavicon.httptest.example.com/favicon.ico",
+		TaskID:     2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id2 != id {
+		t.Fatalf("http service dedup failed: %d vs %d", id2, id)
+	}
+	d.QueryRow(`SELECT favicon_url FROM assets WHERE id = $1`, id).Scan(&faviconURL)
+	if faviconURL != "https://nofavicon.httptest.example.com/favicon.ico" {
+		t.Errorf("favicon_url after update: got %q", faviconURL)
+	}
+
+	// An upsert without a favicon must not clear the stored value.
+	if _, err := av2.UpsertHTTPService(UpsertHTTPServiceReq{
+		URL:    "https://nofavicon.httptest.example.com/",
+		TaskID: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d.QueryRow(`SELECT favicon_url FROM assets WHERE id = $1`, id).Scan(&faviconURL)
+	if faviconURL != "https://nofavicon.httptest.example.com/favicon.ico" {
+		t.Errorf("favicon_url was cleared by later upsert: got %q", faviconURL)
+	}
+}
+
 func TestUpsertHTTPServiceAuthAppend(t *testing.T) {
 	d, av2, _ := testSetup(t)
 	defer d.Close()

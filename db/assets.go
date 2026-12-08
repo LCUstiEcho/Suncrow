@@ -843,7 +843,7 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 		return 0, err
 	}
 
-	var domainVal, ipVal, csegVal, titleVal, faviconVal, faviconURLVal any
+	var domainVal, ipVal, csegVal, titleVal, faviconVal any
 	if domain != "" {
 		domainVal = domain
 	}
@@ -859,10 +859,6 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 	if req.FaviconMMH3 != "" {
 		faviconVal = req.FaviconMMH3
 	}
-	if req.FaviconURL != "" {
-		faviconURLVal = req.FaviconURL
-	}
-
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
 	var id int64
 	err = s.tx.QueryRow(`
@@ -905,7 +901,7 @@ ON CONFLICT (url) WHERE type = 'service' AND service_type = 'http' DO UPDATE SET
 RETURNING id`,
 		normURL, serviceName, domainVal, ipVal, nullableInt(port), rootDomain,
 		csegVal, faviconVal, techsArr, req.StatusCode, req.ContentLength, titleVal,
-		authJSON, companyID, taskIDs, bumpLastSeen, faviconURLVal,
+		authJSON, companyID, taskIDs, bumpLastSeen, req.FaviconURL,
 	).Scan(&id)
 	if err != nil {
 		return 0, err
