@@ -96,9 +96,6 @@ services:
       # disables it. Cost: about 154 bytes per tool result plus one system note.
       SUNCROW_UNTRUSTED_BOUNDARY: ${SUNCROW_UNTRUSTED_BOUNDARY:-}
       SUNCROW_UPDATE_CHECK: ${SUNCROW_UPDATE_CHECK:-}
-      # Noise profile for target requests: off (default) | quiet | balanced | aggressive.
-      SUNCROW_NOISE_PROFILE: ${SUNCROW_NOISE_PROFILE:-}
-      SUNCROW_TARGET_USER_AGENT: ${SUNCROW_TARGET_USER_AGENT:-}
       # Hierarchical run budgets: unset or 0 = unlimited (no change). See README.
       SUNCROW_TASK_BUDGET_TOKENS: ${SUNCROW_TASK_BUDGET_TOKENS:-}
       SUNCROW_TASK_BUDGET_TURNS: ${SUNCROW_TASK_BUDGET_TURNS:-}
