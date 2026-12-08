@@ -64,6 +64,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { useAssetFavicon } from "@/lib/asset-icons";
 import { formatShortDateTime } from "@/lib/format";
 import { httpHref } from "@/lib/http-href";
 import { readQuery, updateQuery } from "@/lib/navigation";
@@ -2354,10 +2355,10 @@ function assetIconURL(asset: Asset): string | undefined {
 }
 
 function AssetFavicon({ asset, className }: { asset: Asset; className?: string }) {
-  const [failed, setFailed] = React.useState(false);
-  const src = assetIconURL(asset);
-  React.useEffect(() => setFailed(false), [src]);
-  if (!src || failed) {
+  const { src, failed } = useAssetFavicon(assetIconURL(asset));
+  const [broken, setBroken] = React.useState(false);
+  React.useEffect(() => setBroken(false), [src]);
+  if (!src || failed || broken) {
     return (
       <span
         className={cn(
@@ -2374,8 +2375,7 @@ function AssetFavicon({ asset, className }: { asset: Asset; className?: string }
       src={src}
       alt=""
       loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setBroken(true)}
       className={cn("object-contain", className)}
     />
   );

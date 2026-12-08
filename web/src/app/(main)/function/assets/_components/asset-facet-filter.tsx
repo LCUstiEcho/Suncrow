@@ -30,6 +30,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { useAssetFavicon } from "@/lib/asset-icons";
 import { countryLabel } from "@/lib/region";
 import type { AssetFacetGroup, NewAssetType } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -38,9 +39,11 @@ export type FacetSelection = Record<string, string[]>;
 
 type GroupMeta = { label: string; icon: LucideIcon; mono?: boolean };
 
-// The panel is ordered like an internet-wide ranking: ports and protocols
-// first, then fingerprints and the remaining inventory dimensions.
+// The panel is ordered like the FOFA filter rail: the icon dimension comes
+// first because it is the fastest visual way to recognise a product, then
+// ports, protocols and the remaining inventory dimensions.
 const GROUP_META: Record<string, GroupMeta> = {
+  favicon: { label: t("Icon"), icon: FingerprintIcon, mono: true },
   port: { label: t("Port ranking"), icon: NetworkIcon, mono: true },
   service_type: { label: t("Protocol ranking"), icon: LayersIcon },
   technology: { label: t("Technology ranking"), icon: CpuIcon },
@@ -48,7 +51,6 @@ const GROUP_META: Record<string, GroupMeta> = {
   cdn_name: { label: t("CDN ranking"), icon: Globe2Icon },
   country: { label: t("Country / region ranking"), icon: Globe2Icon },
   jarm: { label: t("JARM ranking"), icon: HashIcon, mono: true },
-  favicon: { label: t("Icon"), icon: FingerprintIcon, mono: true },
   tag: { label: t("Tag ranking"), icon: TagIcon },
   source_kind: { label: t("Source ranking"), icon: TagIcon },
   status_code: { label: t("Status code ranking"), icon: HashIcon, mono: true },
@@ -102,6 +104,13 @@ function facetValueLabel(key: string, value: string): string {
   if (key === "source_kind") return SOURCE_VALUE_LABELS[value] ?? value;
   if (key === "country") return countryLabel(value) ?? value;
   return value;
+}
+
+// A raw MMH3 hash reads as a wall of digits; keep a short tail so the icon
+// stays the recognisable part of a favicon row or chip.
+function facetDisplayLabel(key: string, value: string): string {
+  if (key === "favicon" && value.length > 9) return `…${value.slice(-6)}`;
+  return facetValueLabel(key, value);
 }
 
 function usableValue(key: string, value: string): boolean {
@@ -161,6 +170,38 @@ function useAssetFacets(type: NewAssetType, companyId: number | null, unassigned
 }
 
 type RankedValue = { value: string; count: number; icon?: string };
+
+function FacetFavicon({ url, selected }: { url?: string; selected: boolean }) {
+  const { src, failed, loading } = useAssetFavicon(url);
+  const [broken, setBroken] = React.useState(false);
+  React.useEffect(() => setBroken(false), [src]);
+
+  if (src && !broken) {
+    return (
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        onError={() => setBroken(true)}
+        className={cn(
+          "size-5 shrink-0 rounded-[4px] border bg-background object-contain",
+          selected && "border-primary/40",
+        )}
+      />
+    );
+  }
+  return (
+    <span
+      className={cn(
+        "flex size-5 shrink-0 items-center justify-center rounded-[4px] border bg-muted/40",
+        loading && "animate-pulse",
+        failed && "opacity-70",
+      )}
+    >
+      <FingerprintIcon className="size-3 text-muted-foreground" />
+    </span>
+  );
+}
 
 // A value can stay selected after it falls out of the top-N payload (or after
 // the tab changes). Keep it visible with a zero count so it can be removed.
@@ -250,7 +291,7 @@ function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollap
           <div className="space-y-px">
             {group.values.map((item) => {
               const selected = (selection[group.key] ?? []).includes(item.value);
-              const label = facetValueLabel(group.key, item.value);
+              const label = facetDisplayLabel(group.key, item.value);
               return (
                 <button
                   key={item.value}
@@ -264,25 +305,21 @@ function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollap
                   )}
                 >
                   {group.key === "favicon" ? (
-                    item.icon ? (
-                      <img
-                        src={item.icon}
-                        alt=""
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        className="size-4 shrink-0 rounded-[3px] border bg-background object-contain"
-                      />
-                    ) : (
-                      <span className="flex size-4 shrink-0 items-center justify-center rounded-[3px] border bg-muted/40">
-                        <FingerprintIcon className="size-2.5 text-muted-foreground" />
-                      </span>
-                    )
+                    <FacetFavicon url={item.icon} selected={selected} />
                   ) : (
                     <ChevronRightIcon
                       className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
                     />
                   )}
-                  <span className={cn("min-w-0 flex-1 truncate", meta?.mono && "font-mono")}>{label}</span>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate",
+                      meta?.mono && "font-mono",
+                      group.key === "favicon" && "text-muted-foreground text-[11px]",
+                    )}
+                  >
+                    {label}
+                  </span>
                   <span className={cn("shrink-0 tabular-nums", selected ? "text-primary/70" : "text-muted-foreground")}>
                     {item.count.toLocaleString()}
                   </span>
@@ -524,7 +561,7 @@ export function AssetFacetFilter({ type, companyId, unassigned, selection, onCha
             key,
             label: GROUP_SHORT_LABELS[key] ?? key,
             icon: GROUP_META[key]?.icon ?? TagIcon,
-            values: values.map((value) => ({ value, label: facetValueLabel(key, value) })),
+            values: values.map((value) => ({ value, label: facetDisplayLabel(key, value) })),
           },
         ];
       }),

@@ -1055,6 +1055,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/assets/quality", perm.View, s.assetQualityReport)
 	s.handle(mux, "GET /api/assets/duplicates", perm.View, s.listAssetDuplicates)
 	s.handle(mux, "POST /api/assets/merge", perm.SystemAdmin, s.mergeAssetDuplicates)
+	s.handle(mux, "GET /api/assets/favicon", perm.View, s.assetFavicon)
 	s.handle(mux, "GET /api/assets/{id}", perm.View, s.getAsset)
 	s.handle(mux, "PATCH /api/assets/{id}/tags", perm.Operate, s.updateAssetTags)
 	s.handle(mux, "GET /api/assets/{id}/provenance", perm.View, s.assetProvenance)
