@@ -1032,6 +1032,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/asset-sources/fofa/refresh-plans/{id}/pause", perm.SystemAdmin, s.pauseFofaRefreshPlan)
 	s.handle(mux, "POST /api/asset-sources/fofa/refresh-plans/{id}/resume", perm.SystemAdmin, s.resumeFofaRefreshPlan)
 	s.handle(mux, "DELETE /api/asset-sources/fofa/cache/expired", perm.SystemAdmin, s.clearFofaCache)
+	s.handle(mux, "GET /api/asset-sources/fofa/diffs/{id}", perm.SystemAdmin, s.getFofaRunDiff)
 	s.handle(mux, "GET /api/asset-sources/fofa/queries", perm.SystemAdmin, s.listFofaQueries)
 	s.handle(mux, "POST /api/asset-sources/fofa/queries", perm.SystemAdmin, s.createFofaQuery)
 	s.handle(mux, "PUT /api/asset-sources/fofa/queries/{id}", perm.SystemAdmin, s.updateFofaQuery)

@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；控制面高可用仍属后续。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；控制面高可用仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 ## 1. 先说结论
@@ -62,7 +62,7 @@ Suncrow 单一控制面
 仍未落地（后续或可选）：
 
 - 控制面高可用和多控制面协调；
-- FOFA 结果的跨批次变更检测与失败告警；
+- FOFA 定时刷新失败告警（跨批次变更差异告警已落地）；
 - 子域接管、历史 URL、敏感信息、页面监控、被动扫描和插件市场等专项能力。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API 和运维演练已落地，控制面高可用仍属于路线图。
@@ -198,6 +198,14 @@ FOFA 已作为“外部资产索引”接入，不是扫描引擎，也不是授
 - **定时刷新**：`asset_source_refresh_plans` 保存目标企业、查询、间隔、自动导入和授权确认；后台调度器每 30 秒领取到期计划，最多并发 2 个；
 - **运行归因**：`asset_source_runs` 记录 `account_id`、`refresh_plan_id`、`api_query_count`、`cached_page_count`、`cache_hit` 和 `origin`；
 - **API**：账户、刷新计划和过期缓存清理接口挂在 `/api/asset-sources/fofa/*` 下，资产同步页的 FOFA Tab 已提供账户池、缓存开关和定时刷新管理。
+
+`0072_asset_source_diffs.sql` 增加了按刷新计划保存的跨批次差异：
+
+- 每个成功 run 与同一计划的上一次成功 run 比较，按 FOFA `external_id` 对齐，缺失时回退到 host/IP/port；
+- 差异分为 added、removed、changed，`observed_at` 不参与比较，避免 FOFA 每次刷新时间变化导致整批误报；
+- 计数精确，样本每个分组最多保存 100 条；`asset_source_refresh_plans` 冗余保存最近一次差异计数，列表页无需展开即可展示；
+- `GET /api/asset-sources/fofa/diffs/{id}` 返回差异详情；资产同步页的计划卡片可打开差异弹窗；
+- 只有后台定时刷新会在存在非基线变化时写入 `asset_source_diff` 通知事件；手动 `run-now` 只记录差异，不主动推送。通知渠道需显式开启 `on_asset_source_diff`。
 
 点数预算按 FOFA 实际返回的 `consumed_fpoint` 累计，无法在查询前精确预知单页消耗，因此点数预算可能出现一页级误差；查询次数预算不受此影响。自动范围批准仍未实现：导入不会自动写企业 scope、不会创建 finding，也不会更新既有资产的 `last_seen`。FOFA 的 API Key、查询额度和商业条款由部署方自行提供和承担，不能内置公共 Key。
 

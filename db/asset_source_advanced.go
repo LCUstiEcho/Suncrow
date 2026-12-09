@@ -87,30 +87,35 @@ type assetSourceCachePayload struct {
 // AssetSourceRefreshPlan is a scheduled FOFA query that creates a preview run
 // and, when authorized, imports its rows into the target company.
 type AssetSourceRefreshPlan struct {
-	ID              int64      `json:"id"`
-	Source          string     `json:"source"`
-	CompanyID       int64      `json:"company_id"`
-	QueryID         *int64     `json:"query_id,omitempty"`
-	Name            string     `json:"name"`
-	Query           string     `json:"query"`
-	Fields          string     `json:"fields"`
-	Full            bool       `json:"full"`
-	Page            int        `json:"page"`
-	Pages           int        `json:"pages"`
-	Size            int        `json:"size"`
-	IntervalMinutes int        `json:"interval_minutes"`
-	AutoImport      bool       `json:"auto_import"`
-	Authorized      bool       `json:"authorized"`
-	AuthorizedBy    string     `json:"authorized_by"`
-	Enabled         bool       `json:"enabled"`
-	NextRunAt       time.Time  `json:"next_run_at"`
-	LastRunAt       *time.Time `json:"last_run_at,omitempty"`
-	LastRunID       *int64     `json:"last_run_id,omitempty"`
-	LastStatus      string     `json:"last_status"`
-	LastError       string     `json:"last_error"`
-	CreatedBy       string     `json:"created_by"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID               int64      `json:"id"`
+	Source           string     `json:"source"`
+	CompanyID        int64      `json:"company_id"`
+	QueryID          *int64     `json:"query_id,omitempty"`
+	Name             string     `json:"name"`
+	Query            string     `json:"query"`
+	Fields           string     `json:"fields"`
+	Full             bool       `json:"full"`
+	Page             int        `json:"page"`
+	Pages            int        `json:"pages"`
+	Size             int        `json:"size"`
+	IntervalMinutes  int        `json:"interval_minutes"`
+	AutoImport       bool       `json:"auto_import"`
+	Authorized       bool       `json:"authorized"`
+	AuthorizedBy     string     `json:"authorized_by"`
+	Enabled          bool       `json:"enabled"`
+	NextRunAt        time.Time  `json:"next_run_at"`
+	LastRunAt        *time.Time `json:"last_run_at,omitempty"`
+	LastRunID        *int64     `json:"last_run_id,omitempty"`
+	LastStatus       string     `json:"last_status"`
+	LastError        string     `json:"last_error"`
+	LastDiffID       *int64     `json:"last_diff_id,omitempty"`
+	LastDiffBaseline bool       `json:"last_diff_baseline"`
+	LastAddedCount   int        `json:"last_added_count"`
+	LastRemovedCount int        `json:"last_removed_count"`
+	LastChangedCount int        `json:"last_changed_count"`
+	CreatedBy        string     `json:"created_by"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 // AssetSourceRefreshPlanInput creates or updates a refresh plan.
@@ -774,20 +779,25 @@ const assetSourceRefreshPlanSelect = `
 SELECT id, source, company_id, query_id, name, query, fields, is_full,
        page, pages, size, interval_minutes, auto_import, authorized,
        authorized_by, enabled, next_run_at, last_run_at, last_run_id,
-       last_status, last_error, created_by, created_at, updated_at
+       last_status, last_error, last_diff_id, last_diff_baseline,
+       last_added_count, last_removed_count, last_changed_count,
+       created_by, created_at, updated_at
 FROM asset_source_refresh_plans `
 
 func scanAssetSourceRefreshPlan(sc interface{ Scan(...any) error }) (*AssetSourceRefreshPlan, error) {
 	var (
 		item               AssetSourceRefreshPlan
 		queryID, lastRunID sql.NullInt64
+		lastDiffID         sql.NullInt64
 		lastRunAt          sql.NullTime
 	)
 	if err := sc.Scan(&item.ID, &item.Source, &item.CompanyID, &queryID, &item.Name,
 		&item.Query, &item.Fields, &item.Full, &item.Page, &item.Pages, &item.Size,
 		&item.IntervalMinutes, &item.AutoImport, &item.Authorized, &item.AuthorizedBy,
 		&item.Enabled, &item.NextRunAt, &lastRunAt, &lastRunID, &item.LastStatus,
-		&item.LastError, &item.CreatedBy, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		&item.LastError, &lastDiffID, &item.LastDiffBaseline, &item.LastAddedCount,
+		&item.LastRemovedCount, &item.LastChangedCount, &item.CreatedBy,
+		&item.CreatedAt, &item.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrAssetSourceNotFound
 		}
@@ -801,6 +811,9 @@ func scanAssetSourceRefreshPlan(sc interface{ Scan(...any) error }) (*AssetSourc
 	}
 	if lastRunAt.Valid {
 		item.LastRunAt = &lastRunAt.Time
+	}
+	if lastDiffID.Valid {
+		item.LastDiffID = &lastDiffID.Int64
 	}
 	return &item, nil
 }
@@ -862,7 +875,9 @@ WHERE p.id=due.id
 RETURNING p.id, p.source, p.company_id, p.query_id, p.name, p.query, p.fields,
           p.is_full, p.page, p.pages, p.size, p.interval_minutes, p.auto_import,
           p.authorized, p.authorized_by, p.enabled, p.next_run_at, p.last_run_at,
-          p.last_run_id, p.last_status, p.last_error, p.created_by, p.created_at, p.updated_at`,
+          p.last_run_id, p.last_status, p.last_error, p.last_diff_id,
+          p.last_diff_baseline, p.last_added_count, p.last_removed_count,
+          p.last_changed_count, p.created_by, p.created_at, p.updated_at`,
 		now, limit)
 	if err != nil {
 		return nil, err

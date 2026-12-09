@@ -12,6 +12,7 @@ import {
   DatabaseIcon,
   DownloadIcon,
   FilterIcon,
+  GitCompareIcon,
   HistoryIcon,
   KeyRoundIcon,
   Loader2Icon,
@@ -62,10 +63,12 @@ import { api } from "@/lib/api";
 import type {
   AssetSourceConfig,
   AssetSourceAccount,
+  AssetSourceDiffItem,
   AssetSourceImportResult,
   AssetSourceQuery,
   AssetSourceRefreshPlan,
   AssetSourceRun,
+  AssetSourceRunDiff,
   AssetSourceRunItem,
   Company,
   FofaAccountInfo,
@@ -1764,6 +1767,10 @@ function FofaRefreshPlansCard({
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<AssetSourceRefreshPlan | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<AssetSourceRefreshPlan | null>(null);
+  const [diffOpen, setDiffOpen] = React.useState(false);
+  const [diffPlan, setDiffPlan] = React.useState<AssetSourceRefreshPlan | null>(null);
+  const [diff, setDiff] = React.useState<AssetSourceRunDiff | null>(null);
+  const [diffLoading, setDiffLoading] = React.useState(false);
   const [form, setForm] = React.useState({
     name: "",
     query: "",
@@ -1884,11 +1891,22 @@ function FofaRefreshPlansCard({
     setBusy(`run-${plan.id}`);
     try {
       const result = await api.fofaRunRefreshPlan(plan.id);
+      const diff = result.diff;
+      const diffSummary = diff
+        ? diff.baseline
+          ? t("Baseline recorded. Changes appear from the next run.")
+          : t("+{added} new, -{removed} removed, ~{changed} changed", {
+              added: diff.added_count,
+              removed: diff.removed_count,
+              changed: diff.changed_count,
+            })
+        : undefined;
       toast.success(
         t("Refresh plan ran: {rows} rows, {imported} imported", {
           rows: result.run.returned_count,
           imported: result.import?.imported ?? 0,
         }),
+        { description: diffSummary },
       );
       await load();
       onChanged();
@@ -1897,6 +1915,23 @@ function FofaRefreshPlansCard({
       await load();
     } finally {
       setBusy("");
+    }
+  };
+
+  const openDiff = async (plan: AssetSourceRefreshPlan) => {
+    if (!plan.last_diff_id) return;
+    setDiffPlan(plan);
+    setDiff(null);
+    setDiffOpen(true);
+    setDiffLoading(true);
+    try {
+      const result = await api.fofaRunDiff(plan.last_diff_id);
+      setDiff(result.diff);
+    } catch (e) {
+      toast.error(t("Failed to load refresh changes: {error}", { error: (e as Error).message }));
+      setDiffOpen(false);
+    } finally {
+      setDiffLoading(false);
     }
   };
 
@@ -2024,6 +2059,22 @@ function FofaRefreshPlansCard({
                     <span className={plan.last_status === "failed" ? "text-amber-600" : ""}>
                       {t("Last: {status}", { status: plan.last_status })}
                     </span>
+                  )}
+                  {plan.last_diff_id && (
+                    <button
+                      type="button"
+                      onClick={() => void openDiff(plan)}
+                      className="inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                    >
+                      <GitCompareIcon className="size-3" />
+                      {plan.last_diff_baseline
+                        ? t("Baseline")
+                        : t("+{added} / -{removed} / ~{changed}", {
+                            added: plan.last_added_count,
+                            removed: plan.last_removed_count,
+                            changed: plan.last_changed_count,
+                          })}
+                    </button>
                   )}
                 </div>
                 {plan.last_error && <p className="mt-1 text-amber-600 text-[11px]">{plan.last_error}</p>}
@@ -2162,6 +2213,90 @@ function FofaRefreshPlansCard({
         </DialogContent>
       </Dialog>
 
+      <Dialog open={diffOpen} onOpenChange={setDiffOpen}>
+        <DialogContent className="sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <GitCompareIcon className="size-4" />
+              {t("Refresh plan changes")}
+            </DialogTitle>
+            <DialogDescription>
+              {diffPlan?.name || (diffPlan ? `#${diffPlan.id}` : "")}
+              {diffPlan ? ` · ${diffPlan.query}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {diffLoading ? (
+            <div className="flex items-center justify-center py-12 text-muted-foreground text-sm">
+              <Loader2Icon className="mr-2 size-4 animate-spin" /> {t("Loading changes…")}
+            </div>
+          ) : diff ? (
+            <div className="space-y-4">
+              {diff.baseline ? (
+                <div className="rounded-md border border-dashed px-3 py-3 text-muted-foreground text-xs">
+                  {t("This is the baseline run. Added, removed and changed rows are compared from the next successful run onward.")}
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-md border bg-emerald-500/5 px-3 py-2">
+                    <p className="text-muted-foreground text-[11px]">{t("Added")}</p>
+                    <p className="font-semibold text-emerald-600 text-lg tabular-nums">
+                      +{formatNumber(diff.added_count)}
+                    </p>
+                  </div>
+                  <div className="rounded-md border bg-rose-500/5 px-3 py-2">
+                    <p className="text-muted-foreground text-[11px]">{t("Removed")}</p>
+                    <p className="font-semibold text-lg text-rose-600 tabular-nums">
+                      -{formatNumber(diff.removed_count)}
+                    </p>
+                  </div>
+                  <div className="rounded-md border bg-amber-500/5 px-3 py-2">
+                    <p className="text-muted-foreground text-[11px]">{t("Changed")}</p>
+                    <p className="font-semibold text-amber-600 text-lg tabular-nums">
+                      ~{formatNumber(diff.changed_count)}
+                    </p>
+                  </div>
+                </div>
+              )}
+              {!diff.baseline && (
+                <>
+                  <p className="text-muted-foreground text-[11px]">
+                    {t("Samples show at most 100 rows per section; the counts above are exact.")}
+                  </p>
+                  <div className="max-h-[55vh] space-y-3 overflow-y-auto pr-1">
+                    <FofaDiffSection
+                      title={t("Added")}
+                      items={diff.added}
+                      empty={t("No new rows.")}
+                      tone="emerald"
+                    />
+                    <FofaDiffSection
+                      title={t("Removed")}
+                      items={diff.removed}
+                      empty={t("No removed rows.")}
+                      tone="rose"
+                    />
+                    <FofaDiffSection
+                      title={t("Changed")}
+                      items={diff.changed}
+                      empty={t("No changed rows.")}
+                      tone="amber"
+                      showChanges
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <p className="py-8 text-center text-muted-foreground text-sm">{t("No changes available.")}</p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDiffOpen(false)}>
+              {t("Close")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -2186,6 +2321,73 @@ function FofaRefreshPlansCard({
         </AlertDialogContent>
       </AlertDialog>
     </Card>
+  );
+}
+
+function FofaDiffSection({
+  title,
+  items,
+  empty,
+  tone,
+  showChanges = false,
+}: {
+  title: string;
+  items: AssetSourceDiffItem[];
+  empty: string;
+  tone: "emerald" | "rose" | "amber";
+  showChanges?: boolean;
+}) {
+  const toneClass =
+    tone === "emerald"
+      ? "text-emerald-600"
+      : tone === "rose"
+        ? "text-rose-600"
+        : "text-amber-600";
+  return (
+    <section className="overflow-hidden rounded-md border">
+      <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5">
+        <p className={`font-medium text-xs ${toneClass}`}>{title}</p>
+        <Badge variant="secondary" className="tabular-nums">
+          {items.length}
+        </Badge>
+      </div>
+      {items.length === 0 ? (
+        <p className="px-3 py-3 text-muted-foreground text-xs">{empty}</p>
+      ) : (
+        <div className="divide-y">
+          {items.map((item, index) => {
+            const target = item.host || item.ip || item.external_id || item.key;
+            const meta = [item.ip, item.port, item.protocol, item.title, item.server]
+              .filter((value) => value !== undefined && value !== null && value !== "")
+              .join(" · ");
+            return (
+              <div key={`${item.key}-${index}`} className="px-3 py-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                  <p className="truncate font-mono text-xs">{target}</p>
+                  {meta && (
+                    <p className="truncate text-[11px] text-muted-foreground" title={meta}>
+                      {meta}
+                    </p>
+                  )}
+                </div>
+                {showChanges && item.changes && item.changes.length > 0 && (
+                  <div className="mt-1 space-y-0.5">
+                    {item.changes.map((change) => (
+                      <p key={change.field} className="text-[11px] text-muted-foreground">
+                        <span className="rounded bg-muted px-1 py-0.5 font-mono">{change.field}</span>{" "}
+                        <span className="line-through">{change.before || "—"}</span>
+                        <span className="mx-1">→</span>
+                        <span className="text-foreground">{change.after || "—"}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 

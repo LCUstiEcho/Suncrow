@@ -50,6 +50,13 @@ type Snapshot struct {
 	// Page content monitor alerts.
 	PageMonitorID int64  `json:"page_monitor_id,omitempty"`
 	PageURL       string `json:"page_url,omitempty"`
+	// External asset-source refresh diff alerts.
+	AssetSourceDiffID int64  `json:"asset_source_diff_id,omitempty"`
+	RefreshPlanID     int64  `json:"refresh_plan_id,omitempty"`
+	RefreshPlanName   string `json:"refresh_plan_name,omitempty"`
+	AddedCount        int    `json:"added_count,omitempty"`
+	RemovedCount      int    `json:"removed_count,omitempty"`
+	ChangedCount      int    `json:"changed_count,omitempty"`
 }
 
 // Item is a single vulnerability to be pushed, rendered by channels.

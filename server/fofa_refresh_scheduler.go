@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/notify"
 )
 
 const (
@@ -97,7 +100,49 @@ func (f *FofaRefreshScheduler) runOne(ctx context.Context, store *db.AssetSource
 	if result.Import != nil {
 		status = "imported"
 	}
+	if result.Diff != nil && !result.Diff.Baseline &&
+		result.Diff.AddedCount+result.Diff.RemovedCount+result.Diff.ChangedCount > 0 {
+		f.notifyDiff(ctx, plan, result.Diff)
+	}
 	_ = store.FinishRefreshPlan(plan.ID, result.Run.ID, status, "")
 	log.Printf("[fofa-refresh] plan=%d run=%d rows=%d cached=%d api=%d",
 		plan.ID, result.Run.ID, result.Run.ReturnedCount, result.CachedPages, result.APIQueries)
+}
+
+func (f *FofaRefreshScheduler) notifyDiff(ctx context.Context, plan db.AssetSourceRefreshPlan, diff *db.AssetSourceRunDiff) {
+	if f.s.m == nil || f.s.m.pg == nil || diff == nil {
+		return
+	}
+	var company string
+	_ = f.s.m.pg.QueryRow(`SELECT COALESCE(name,'') FROM companies WHERE id=$1`, plan.CompanyID).Scan(&company)
+	if company == "" {
+		company = "-"
+	}
+	planName := plan.Name
+	if planName == "" {
+		planName = fmt.Sprintf("#%d", plan.ID)
+	}
+	sample := ""
+	if len(diff.Added) > 0 && diff.Added[0].Host != "" {
+		sample = " · new: " + diff.Added[0].Host
+	}
+	detailURL := ""
+	if base := notifyPublicBaseURL(f.s.m.pg); base != "" {
+		detailURL = strings.TrimRight(base, "/") + "/function/sync"
+	}
+	snap := notify.Snapshot{
+		Kind:              notify.EventAssetSourceDiff,
+		Headline:          fmt.Sprintf("FOFA refresh: %d new, %d removed, %d changed", diff.AddedCount, diff.RemovedCount, diff.ChangedCount),
+		Summary:           fmt.Sprintf("Company: %s · Plan: %s · Query: %s%s", company, planName, plan.Query, sample),
+		DetailURL:         detailURL,
+		AssetSourceDiffID: diff.ID,
+		RefreshPlanID:     plan.ID,
+		RefreshPlanName:   planName,
+		AddedCount:        diff.AddedCount,
+		RemovedCount:      diff.RemovedCount,
+		ChangedCount:      diff.ChangedCount,
+	}
+	if _, _, err := f.s.m.pg.AddNotificationEventDeduped(ctx, notify.EventAssetSourceDiff, 0, snap, fmt.Sprintf("fofa-diff:%d", diff.ID)); err != nil {
+		log.Printf("[fofa-refresh] notify diff=%d: %v", diff.ID, err)
+	}
 }

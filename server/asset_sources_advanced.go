@@ -42,6 +42,7 @@ type fofaExecutionResult struct {
 	Fields        []string
 	DroppedFields []string
 	Import        *db.ImportAssetSourceRunResult
+	Diff          *db.AssetSourceRunDiff
 }
 
 const fofaSyncMaxRows = 5000
@@ -235,6 +236,14 @@ func (s *Server) executeFofaRun(ctx context.Context, store *db.AssetSourceStore,
 	items, stored, err := store.ListRunItems(run.ID, 200, 0)
 	if err != nil {
 		return fail(err)
+	}
+	if in.RefreshPlanID > 0 {
+		diff, diffErr := store.CreateRefreshPlanDiff(in.RefreshPlanID, run.ID)
+		if diffErr != nil {
+			log.Printf("[fofa] diff run=%d plan=%d: %v", run.ID, in.RefreshPlanID, diffErr)
+		} else {
+			result.Diff = diff
+		}
 	}
 	result.Run = run
 	result.Items = items
@@ -545,7 +554,7 @@ func (s *Server) runFofaRefreshPlanNow(w http.ResponseWriter, r *http.Request) {
 		"stored": run.Stored, "total": run.Total, "pages_fetched": run.PagesFetched,
 		"cached_pages": run.CachedPages, "api_queries": run.APIQueries,
 		"fields": run.Fields, "dropped_fields": run.DroppedFields,
-		"truncated": run.Truncated, "import": run.Import,
+		"truncated": run.Truncated, "import": run.Import, "diff": run.Diff,
 	})
 }
 
@@ -560,6 +569,23 @@ func (s *Server) clearFofaCache(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
+
+func (s *Server) getFofaRunDiff(w http.ResponseWriter, r *http.Request) {
+	store := s.assetSources(w)
+	if store == nil {
+		return
+	}
+	id, ok := assetSourceID(w, r, "invalid FOFA diff id")
+	if !ok {
+		return
+	}
+	diff, err := store.GetRunDiff(id)
+	if err != nil {
+		writeAssetSourceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"diff": diff})
 }
 
 func splitCSVFofa(raw string) []string {

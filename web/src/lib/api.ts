@@ -34,6 +34,7 @@ import type {
   AssetSourceQuery,
   AssetSourceRefreshPlan,
   AssetSourceRun,
+  AssetSourceRunDiff,
   AssetSourceRunItem,
   Audit,
   AuthAuditSummary,
@@ -2062,6 +2063,7 @@ export const api = {
       dropped_fields?: string[];
       truncated: boolean;
       import?: AssetSourceImportResult | null;
+      diff?: AssetSourceRunDiff | null;
     }>(`/asset-sources/fofa/refresh-plans/${id}/run-now`),
   fofaPauseRefreshPlan: (id: number) =>
     post<{ plan: AssetSourceRefreshPlan }>(`/asset-sources/fofa/refresh-plans/${id}/pause`),
@@ -2148,6 +2150,7 @@ export const api = {
     get<{ items: AssetSourceRunItem[]; count: number; total: number }>(
       `/asset-sources/fofa/runs/${id}/items?limit=${limit}&offset=${offset}`,
     ),
+  fofaRunDiff: (id: number) => get<{ diff: AssetSourceRunDiff }>(`/asset-sources/fofa/diffs/${id}`),
   scanJobDiff: (id: number, baseID: number, limit = 500) =>
     get<{ diff: ScanJobAssetDiff }>(`/scan/jobs/${id}/diff?base=${baseID}&limit=${limit}`),
   scanArtifactBlob: async (id: number, inline = false, thumb = false) => {

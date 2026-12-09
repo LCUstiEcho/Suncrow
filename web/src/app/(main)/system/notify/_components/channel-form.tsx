@@ -155,6 +155,7 @@ export function FilterSummary({ filter }: { filter: NotificationFilter }) {
   if (filter.on_scan_node_offline) parts.push(t("includes scan node offline alerts"));
   if (filter.on_scan_job_finished) parts.push(t("includes scan job completion alerts"));
   if (filter.on_page_change) parts.push(t("includes page change alerts"));
+  if (filter.on_asset_source_diff) parts.push(t("includes asset source diff alerts"));
   if (parts.length === 0) {
     return <p className="text-muted-foreground text-sm">{t("All vulnerabilities")}</p>;
   }

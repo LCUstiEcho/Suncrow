@@ -1511,6 +1511,7 @@ export interface NotificationFilter {
   on_scan_node_offline?: boolean; // whether to also receive scan node liveness alerts
   on_scan_job_finished?: boolean; // whether to also receive scan job completion alerts
   on_page_change?: boolean; // whether to also receive page content change alerts
+  on_asset_source_diff?: boolean; // whether to also receive external asset-source refresh diff alerts
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and
@@ -2756,9 +2757,50 @@ export interface AssetSourceRefreshPlan {
   last_run_id?: number;
   last_status: string;
   last_error: string;
+  last_diff_id?: number;
+  last_diff_baseline: boolean;
+  last_added_count: number;
+  last_removed_count: number;
+  last_changed_count: number;
   created_by: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface AssetSourceDiffChange {
+  field: string;
+  before: string;
+  after: string;
+}
+
+export interface AssetSourceDiffItem {
+  key: string;
+  external_id?: string;
+  host: string;
+  domain?: string;
+  ip?: string;
+  port?: number;
+  protocol?: string;
+  title?: string;
+  server?: string;
+  changes?: AssetSourceDiffChange[];
+}
+
+export interface AssetSourceRunDiff {
+  id: number;
+  source: string;
+  refresh_plan_id: number;
+  company_id: number;
+  run_id: number;
+  previous_run_id?: number;
+  baseline: boolean;
+  added_count: number;
+  removed_count: number;
+  changed_count: number;
+  added: AssetSourceDiffItem[];
+  removed: AssetSourceDiffItem[];
+  changed: AssetSourceDiffItem[];
+  created_at: string;
 }
 
 export interface ScanProfile {
