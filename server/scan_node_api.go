@@ -412,6 +412,11 @@ case "$arch" in x86_64|amd64|aarch64|arm64) ;; *) echo "unsupported architecture
 state_dir="${SUNCROW_SCAN_STATE_DIR:-/var/lib/suncrow}"
 work_root="$state_dir/work"
 token_file="$state_dir/scan-node-token"
+node_network="${SUNCROW_SCAN_NODE_NETWORK:-bridge}"
+case "$node_network" in
+  bridge|host|none) ;;
+  *) echo "unsupported SUNCROW_SCAN_NODE_NETWORK: $node_network" >&2; exit 1 ;;
+esac
 mkdir -p "$work_root"
 chown -R 65532:65532 "$state_dir" 2>/dev/null || true
 chmod 700 "$state_dir"
@@ -422,6 +427,7 @@ docker pull "$SUNCROW_SCAN_ENGINE_IMAGE@$SUNCROW_SCAN_ENGINE_DIGEST"
 docker rm -f suncrow-scan-node >/dev/null 2>&1 || true
 docker run -d --restart=unless-stopped \
   --name suncrow-scan-node \
+  --network "$node_network" \
   --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   --tmpfs /tmp:rw,exec,nosuid,size=256m \
   --group-add "$(stat -c '%g' "$docker_socket")" \
@@ -429,6 +435,7 @@ docker run -d --restart=unless-stopped \
   -v "$state_dir:$state_dir" \
   -e HOME=/tmp -e DOCKER_CONFIG=/tmp/.docker \
   -e SUNCROW_SCAN_CONTROL_PLANE="$SUNCROW_SCAN_CONTROL_PLANE" \
+  -e SUNCROW_SCAN_NODE_NAME="${SUNCROW_SCAN_NODE_NAME:-}" \
   -e SUNCROW_SCAN_REGISTRATION_TOKEN="$SUNCROW_SCAN_REGISTRATION_TOKEN" \
   -e SUNCROW_SCAN_NODE_TOKEN_FILE="$token_file" \
   -e SUNCROW_SCAN_WORK_ROOT="$work_root" \

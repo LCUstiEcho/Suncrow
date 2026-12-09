@@ -12,7 +12,10 @@ func TestScanNodeInstallScriptContract(t *testing.T) {
 	for _, want := range []string{
 		"/var/run/docker.sock",
 		"SUNCROW_SCAN_DOCKER_SOCKET",
+		"SUNCROW_SCAN_NODE_NETWORK",
+		"SUNCROW_SCAN_NODE_NAME",
 		"--group-add",
+		`--network "$node_network"`,
 		"SUNCROW_SCAN_WORK_ROOT",
 		"SUNCROW_SCAN_NODE_TOKEN_FILE",
 		"SUNCROW_SCAN_EGRESS_PROXY",

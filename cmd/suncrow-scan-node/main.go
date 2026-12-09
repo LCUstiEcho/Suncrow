@@ -40,6 +40,7 @@ type config struct {
 	nodeToken         string
 	registrationToken string
 	tokenFile         string
+	name              string
 	instanceID        string
 	version           string
 	pollInterval      time.Duration
@@ -69,6 +70,7 @@ func main() {
 	flag.StringVar(&cfg.nodeToken, "token", "", "node token (or use --token-file)")
 	flag.StringVar(&cfg.registrationToken, "registration-token", os.Getenv("SUNCROW_SCAN_REGISTRATION_TOKEN"), "one-time registration token")
 	flag.StringVar(&cfg.tokenFile, "token-file", envOr("SUNCROW_SCAN_NODE_TOKEN_FILE", "/run/suncrow/scan-node-token"), "node token file")
+	flag.StringVar(&cfg.name, "name", os.Getenv("SUNCROW_SCAN_NODE_NAME"), "node name (default: registration token name hint)")
 	flag.StringVar(&cfg.instanceID, "instance-id", "", "instance id (default random per process)")
 	flag.StringVar(&cfg.version, "version", version, "node version")
 	flag.DurationVar(&cfg.pollInterval, "poll", 3*time.Second, "claim poll interval")
@@ -104,8 +106,8 @@ func main() {
 			cfg.nodeToken = strings.TrimSpace(string(b))
 		}
 	}
-	log.Printf("[scan-node] starting version=%s control-plane=%s work-root=%s engine-image=%s concurrency=%d",
-		cfg.version, cfg.controlPlane, cfg.workRoot, cfg.engineImage, cfg.maxConcurrency)
+	log.Printf("[scan-node] starting version=%s name=%q control-plane=%s work-root=%s engine-image=%s concurrency=%d",
+		cfg.version, cfg.name, cfg.controlPlane, cfg.workRoot, cfg.engineImage, cfg.maxConcurrency)
 	client := &nodeClient{cfg: cfg, http: &http.Client{Timeout: 30 * time.Second}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -228,7 +230,7 @@ func (c *nodeClient) setNodeToken(token string) {
 func (c *nodeClient) register(ctx context.Context) error {
 	caps := capabilities(c.cfg)
 	req := scan.NodeRegisterRequest{
-		Name: "node-" + c.cfg.instanceID[:8], InstanceID: c.cfg.instanceID,
+		Name: strings.TrimSpace(c.cfg.name), InstanceID: c.cfg.instanceID,
 		Version: c.cfg.version, Capabilities: caps,
 	}
 	body, _ := json.Marshal(req)
