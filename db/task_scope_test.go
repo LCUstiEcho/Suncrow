@@ -2,6 +2,75 @@ package db
 
 import "testing"
 
+func TestNormalizeDeclaredDomainScope(t *testing.T) {
+	cases := []struct {
+		name    string
+		kind    string
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{name: "bare label", kind: "root_domain", input: "111", wantErr: true},
+		{name: "bare label subdomain", kind: "subdomain", input: "111", wantErr: true},
+		{name: "invalid characters", kind: "root_domain", input: "bad_value", wantErr: true},
+		{name: "ip is not a domain", kind: "root_domain", input: "198.51.100.10", wantErr: true},
+		{name: "bare public suffix", kind: "root_domain", input: "co.uk", wantErr: true},
+		{name: "root domain", kind: "root_domain", input: "example.com", want: "example.com"},
+		{name: "root domain from subdomain", kind: "root_domain", input: "a.example.com", want: "example.com"},
+		{name: "root domain from url", kind: "root_domain", input: "https://a.example.com/path", want: "example.com"},
+		{name: "root domain wildcard", kind: "root_domain", input: "*.example.com", want: "example.com"},
+		{name: "internal root domain", kind: "root_domain", input: "example.test", want: "example.test"},
+		{name: "subdomain", kind: "subdomain", input: "api.example.com", want: "api.example.com"},
+		{name: "subdomain from url", kind: "subdomain", input: "https://api.example.com/path", want: "api.example.com"},
+		{name: "subdomain wildcard rejected", kind: "subdomain", input: "*.example.com", wantErr: true},
+		{name: "internal subdomain", kind: "subdomain", input: "api.example.test", want: "api.example.test"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := normalizeDeclaredDomainScope(tc.kind, tc.input)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("normalizeDeclaredDomainScope(%q, %q) = %q, want error", tc.kind, tc.input, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("normalizeDeclaredDomainScope(%q, %q): %v", tc.kind, tc.input, err)
+			}
+			if got != tc.want {
+				t.Fatalf("normalizeDeclaredDomainScope(%q, %q) = %q, want %q", tc.kind, tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestOperatorScopeRejectsMalformedDomain pins the API/DB boundary: the UI can
+// validate early, but a direct API caller must not be able to declare "111" as
+// a root domain or subdomain.
+func TestOperatorScopeRejectsMalformedDomain(t *testing.T) {
+	d, assets, _ := testSetup(t)
+	t.Cleanup(func() { d.Close() })
+
+	task, err := d.CreateTask("operator scope domain validation", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupErr(t, "task", d.DeleteTask(task.ID)) })
+
+	for _, kind := range []string{"root_domain", "subdomain"} {
+		if ts, err := assets.AddOperatorScope(task.ID, kind, "111", "test"); err == nil {
+			t.Fatalf("AddOperatorScope(%q, 111) = %+v, want error", kind, ts)
+		}
+	}
+	ts, err := assets.AddOperatorScope(task.ID, "root_domain", "a.Sub.Example.com", "test")
+	if err != nil {
+		t.Fatalf("valid root domain: %v", err)
+	}
+	if ts.Domain != "example.com" {
+		t.Fatalf("root domain normalized to %q, want example.com", ts.Domain)
+	}
+}
+
 func TestCoverageEnabledWithoutTask(t *testing.T) {
 	on, err := (&AssetStore{}).CoverageEnabled(0)
 	if err != nil || !on {

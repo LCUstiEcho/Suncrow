@@ -31,6 +31,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
+import { taskScopeDomainError } from "@/lib/company-scope";
 import { formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import { taskAssetTypeLabel } from "@/lib/task-assets";
@@ -257,26 +258,38 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   const addScope = async () => {
     const values = splitScopeValues(scopeKind, scopeValueInput);
     if (!values.length) return;
+    const localErrors: string[] = [];
+    const accepted =
+      scopeKind === "root_domain" || scopeKind === "subdomain"
+        ? values.filter((value) => {
+            const error = taskScopeDomainError(scopeKind, value);
+            if (error) localErrors.push(`${value}: ${error}`);
+            return !error;
+          })
+        : values;
+    if (!accepted.length) {
+      dispatch({ type: "request/failed", key: "scope", error: localErrors.join("; ") });
+      return;
+    }
     dispatch({ type: "request/started", key: "scope" });
     try {
-      if (values.length === 1) {
-        await api.addTaskScope(taskId, scopeKind, values[0]);
+      if (accepted.length === 1) {
+        await api.addTaskScope(taskId, scopeKind, accepted[0]);
       } else {
-        const result = await api.addTaskScopeBatch(taskId, scopeKind, values);
+        const result = await api.addTaskScopeBatch(taskId, scopeKind, accepted);
         if (result.failed > 0) {
           const first = result.errors[0];
-          dispatch({
-            type: "request/failed",
-            key: "scope",
-            error: t("Added {added}, failed {failed}: {error}", {
+          localErrors.push(
+            t("Added {added}, failed {failed}: {error}", {
               added: result.added,
               failed: result.failed,
               error: `${first?.value ?? ""} ${first?.error ?? ""}`.trim(),
             }),
-          });
+          );
         }
       }
       dispatch({ type: "scopeAdded" });
+      if (localErrors.length) dispatch({ type: "request/failed", key: "scope", error: localErrors.join("; ") });
       await loadScope();
     } catch (e) {
       dispatch({ type: "request/failed", key: "scope", error: e instanceof Error ? e.message : t("Failed to add") });

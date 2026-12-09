@@ -61,6 +61,33 @@ func ipToHostCIDR(ip string) string {
 	return ip + "/128"
 }
 
+// normalizeDeclaredDomainScope validates an explicitly declared root_domain or
+// subdomain task scope. RootDomain's permissive fallback is useful for asset
+// attribution, but it must not turn an operator typo such as "111" into a
+// declared root domain. ParseScopeLine supplies hostname syntax, IDNA handling,
+// bare-TLD rejection, and URL normalization; this helper only adds the
+// task-scope-specific kind checks.
+func normalizeDeclaredDomainScope(kind, value string) (string, error) {
+	parsed, err := ParseScopeLine(value)
+	if err != nil || parsed.Kind != "domain" || parsed.Domain == "" {
+		return "", fmt.Errorf(
+			"invalid %s %q: enter a domain name such as example.com",
+			kind, strings.TrimSpace(value),
+		)
+	}
+	if kind == "subdomain" && strings.Contains(value, "*") {
+		return "", fmt.Errorf("invalid subdomain %q: wildcards are only valid for a root domain", strings.TrimSpace(value))
+	}
+	if kind == "root_domain" {
+		root, _ := RootDomain(parsed.Domain)
+		if root == "" {
+			return "", fmt.Errorf("invalid root_domain %q", strings.TrimSpace(value))
+		}
+		return root, nil
+	}
+	return parsed.Domain, nil
+}
+
 // upsertTaskScope inserts one scope row idempotently (uq_task_scope). A duplicate is
 // silently ignored. taskID<=0 or empty kind → no-op.
 func (s *AssetStore) upsertTaskScopeResult(ts TaskScope) (bool, error) {
@@ -226,19 +253,15 @@ func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source 
 		}
 		ts.CompanyID = &comp.ID
 	case "root_domain":
-		d := DomainKey(stripHostPort(value))
-		root, _ := RootDomain(d)
-		if root == "" {
-			root = d
-		}
-		if root == "" {
-			return ts, fmt.Errorf("invalid root domain: %s", value)
+		root, err := normalizeDeclaredDomainScope(kind, value)
+		if err != nil {
+			return ts, err
 		}
 		ts.Domain = root
 	case "subdomain":
-		d := DomainKey(stripHostPort(value))
-		if d == "" {
-			return ts, fmt.Errorf("invalid subdomain: %s", value)
+		d, err := normalizeDeclaredDomainScope(kind, value)
+		if err != nil {
+			return ts, err
 		}
 		ts.Domain = d
 	case "ip", "cidr":
