@@ -81,7 +81,7 @@ func (s *Server) backfillScreenshotThumbnails() {
 				skipped++
 				continue
 			}
-			if fileExists(path + ".thumb.jpg") {
+			if fileExists(path+".thumb.jpg") && !screenshotThumbnailStale(path) {
 				skipped++
 				continue
 			}

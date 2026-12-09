@@ -14,6 +14,8 @@ import (
 const (
 	screenshotThumbMaxWidth  = 480
 	screenshotThumbMaxHeight = 320
+	screenshotThumbAspectW   = 16
+	screenshotThumbAspectH   = 9
 )
 
 // decodeScanImage decodes the raster formats accepted by the scan artifact
@@ -105,6 +107,7 @@ func writeScreenshotThumbnail(img image.Image, originalPath string) (string, err
 	if img == nil {
 		return "", fmt.Errorf("empty image")
 	}
+	img = cropThumbnailTop(img)
 	b := img.Bounds()
 	sw, sh := b.Dx(), b.Dy()
 	if sw <= 0 || sh <= 0 {
@@ -144,6 +147,40 @@ func writeScreenshotThumbnail(img image.Image, originalPath string) (string, err
 		return "", err
 	}
 	return thumbPath, nil
+}
+
+// cropThumbnailTop keeps the top viewport of a full-page capture. A full-page
+// screenshot can be 10k+ pixels tall; scaling the whole page into a 480x320
+// thumbnail produces a few-pixel-wide strip that looks broken in the table.
+func cropThumbnailTop(img image.Image) image.Image {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return img
+	}
+	want := int(math.Round(float64(w) * screenshotThumbAspectH / screenshotThumbAspectW))
+	if want < 1 || h <= want {
+		return img
+	}
+	cropper, ok := img.(interface {
+		SubImage(image.Rectangle) image.Image
+	})
+	if !ok {
+		return img
+	}
+	return cropper.SubImage(image.Rect(b.Min.X, b.Min.Y, b.Max.X, b.Min.Y+want))
+}
+
+// screenshotThumbnailStale reports whether an existing thumbnail was produced
+// by the old full-page scaling and should be regenerated. Only extreme narrow
+// thumbnails are refreshed, so the daily pass stays cheap.
+func screenshotThumbnailStale(path string) bool {
+	img, _, err := decodeScanImage(path + ".thumb.jpg")
+	if err != nil {
+		return true
+	}
+	b := img.Bounds()
+	return b.Dx() < screenshotThumbMaxWidth/3 || b.Dy() > screenshotThumbMaxHeight
 }
 
 func scaleBilinear(src image.Image, dw, dh int) *image.RGBA {
