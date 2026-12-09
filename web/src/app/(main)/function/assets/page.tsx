@@ -2106,7 +2106,7 @@ function AssetDetailSheet({
               )}
               {detailGroups.map((section) => (
                 <section key={section.title}>
-                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs tracking-wide">
                     {section.title}
                   </h3>
                   <div className="grid gap-2 sm:grid-cols-2">
@@ -2116,7 +2116,7 @@ function AssetDetailSheet({
                         label={field.label}
                         value={field.value}
                         mono={field.mono}
-                        wide={field.wide}
+                        wide={field.wide || section.fields.length === 1}
                       />
                     ))}
                   </div>
