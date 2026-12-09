@@ -3572,5 +3572,6 @@
   "Logo upload failed: {error}": "Échec de l'import du logo : {error}",
   "Company logo restored to default": "Logo de l'entreprise restauré par défaut",
   "Logo reset failed: {error}": "Échec de la restauration du logo : {error}",
-  "Upload image": "Importer une image"
+  "Upload image": "Importer une image",
+  "Not removable": "Non supprimable"
 }

@@ -3572,5 +3572,6 @@
   "Logo upload failed: {error}": "Logo yüklenemedi: {error}",
   "Company logo restored to default": "Şirket logosu varsayılana geri yüklendi",
   "Logo reset failed: {error}": "Logo geri yüklenemedi: {error}",
-  "Upload image": "Görsel yükle"
+  "Upload image": "Görsel yükle",
+  "Not removable": "Kaldırılamaz"
 }
