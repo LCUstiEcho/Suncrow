@@ -44,12 +44,20 @@ type AssetFamilyDetail struct {
 }
 
 func assetFamilyScope(companyID int64, unassigned bool, args []any) (string, []any) {
+	return assetScopePredicate("", companyID, unassigned, args)
+}
+
+func assetScopePredicate(alias string, companyID int64, unassigned bool, args []any) (string, []any) {
+	prefix := ""
+	if alias != "" {
+		prefix = alias
+	}
 	if companyID > 0 {
 		args = append(args, companyID)
-		return fmt.Sprintf(" AND company_id = $%d", len(args)), args
+		return fmt.Sprintf(" AND %scompany_id = $%d", prefix, len(args)), args
 	}
 	if unassigned {
-		return " AND company_id IS NULL", args
+		return " AND " + prefix + "company_id IS NULL", args
 	}
 	return "", args
 }
@@ -130,7 +138,71 @@ LIMIT $`+fmt.Sprint(len(args)+1)+` OFFSET $`+fmt.Sprint(len(args)+2), listArgs..
 		}
 		out = append(out, item)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	rows.Close()
+	if err := s.fillAssetFamilyIPCounts(ctx, companyID, unassigned, out); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
+}
+
+// fillAssetFamilyIPCounts replaces the direct-resolution count with the full
+// related-IP count: IPs observed on family assets plus IP assets whose
+// bound_domains point into the family. IP is a shared node, so it stays out of
+// Total but is counted here for the family relationship view.
+func (s *AssetStore) fillAssetFamilyIPCounts(ctx context.Context, companyID int64, unassigned bool, items []AssetFamilySummary) error {
+	if len(items) == 0 {
+		return nil
+	}
+	keys := make([]string, len(items))
+	index := make(map[string]int, len(items))
+	for i, item := range items {
+		keys[i] = item.RootDomain
+		index[item.RootDomain] = i
+	}
+	args := []any{marshalStringArray(keys)}
+	directWhere, directArgs := assetScopePredicate("a.", companyID, unassigned, args)
+	ipWhere, ipArgs := assetScopePredicate("i.", companyID, unassigned, directArgs)
+	rows, err := s.db.QueryContext(ctx, `
+WITH keys AS (SELECT unnest($1::text[]) AS key)
+SELECT k.key, count(DISTINCT u.ip)::int
+FROM keys k
+LEFT JOIN LATERAL (
+    SELECT a.ip
+    FROM assets a
+    WHERE COALESCE(a.quality,'ok')='ok'
+      AND COALESCE(a.ip,'')<>''
+      AND a.type IN ('root_domain','subdomain','service','endpoint')
+      AND (a.root_domain = k.key OR a.domain = k.key)`+directWhere+`
+    UNION
+    SELECT i.ip
+    FROM assets i
+    WHERE i.type='ip'
+      AND COALESCE(i.quality,'ok')='ok'
+      AND COALESCE(i.ip,'')<>''`+ipWhere+`
+      AND EXISTS (
+        SELECT 1 FROM unnest(i.bound_domains) bd
+        WHERE bd = k.key OR bd LIKE '%.' || k.key
+      )
+) u ON true
+GROUP BY k.key`, ipArgs...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var count int
+		if err := rows.Scan(&key, &count); err != nil {
+			return err
+		}
+		if i, ok := index[key]; ok {
+			items[i].IPCount = count
+		}
+	}
+	return rows.Err()
 }
 
 // GetAssetFamily returns exact type counts and a bounded sample of each asset
@@ -145,10 +217,8 @@ func (s *AssetStore) GetAssetFamily(ctx context.Context, companyID int64, unassi
 	}
 	familyPredicate := func(alias string, queryArgs []any) (string, []any) {
 		where := `COALESCE(` + alias + `quality,'ok') = 'ok'
-AND (
-    ` + alias + `root_domain = $1
-    OR (` + alias + `domain = $1 AND ` + alias + `type IN ('root_domain','subdomain','service','endpoint'))
-)`
+AND ` + alias + `type IN ('root_domain','subdomain','service','endpoint')
+AND (` + alias + `root_domain = $1 OR ` + alias + `domain = $1)`
 		if companyID > 0 {
 			queryArgs = append(queryArgs, companyID)
 			where += fmt.Sprintf(" AND %scompany_id = $%d", alias, len(queryArgs))
@@ -238,50 +308,69 @@ WHERE `+familyWhere+` AND COALESCE(ip,'') <> ''`, args...)
 	if err := familyIPRows.Err(); err != nil {
 		return nil, err
 	}
-	if len(ips) > 0 {
-		ipArgs := []any{marshalStringArray(ips)}
-		ipWhere := `type='ip' AND COALESCE(quality,'ok') = 'ok' AND ip = ANY($1::text[])`
-		if companyID > 0 {
-			ipArgs = append(ipArgs, companyID)
-			ipWhere += fmt.Sprintf(" AND company_id = $%d", len(ipArgs))
-		} else if unassigned {
-			ipWhere += " AND company_id IS NULL"
-		}
-		ipArgs = append(ipArgs, perType)
-		ipRows, err := s.db.QueryContext(ctx, `
+	directIPs := make(map[string]struct{}, len(ips))
+	for _, ip := range ips {
+		directIPs[ip] = struct{}{}
+	}
+	ipArgs := []any{marshalStringArray(ips), key}
+	ipWhere := `type='ip'
+AND COALESCE(quality,'ok') = 'ok'
+AND COALESCE(ip,'') <> ''
+AND (
+    ip = ANY($1::text[])
+    OR EXISTS (
+        SELECT 1 FROM unnest(bound_domains) bd
+        WHERE bd = $2 OR bd LIKE '%.' || $2
+    )
+)`
+	if companyID > 0 {
+		ipArgs = append(ipArgs, companyID)
+		ipWhere += fmt.Sprintf(" AND company_id = $%d", len(ipArgs))
+	} else if unassigned {
+		ipWhere += " AND company_id IS NULL"
+	}
+	var boundOnly int
+	if err := s.db.QueryRowContext(ctx, `
+SELECT count(*)::int FROM assets
+WHERE `+ipWhere+` AND ip <> ALL($1::text[])`, ipArgs...).Scan(&boundOnly); err != nil {
+		return nil, err
+	}
+	detail.IPCount = len(directIPs) + boundOnly
+
+	ipArgs = append(ipArgs, perType)
+	ipRows, err := s.db.QueryContext(ctx, `
 SELECT id FROM assets WHERE `+ipWhere+`
 ORDER BY last_seen DESC, id DESC LIMIT $`+fmt.Sprint(len(ipArgs)), ipArgs...)
+	if err != nil {
+		return nil, err
+	}
+	ipIDs := []int64{}
+	for ipRows.Next() {
+		var id int64
+		if err := ipRows.Scan(&id); err != nil {
+			ipRows.Close()
+			return nil, err
+		}
+		ipIDs = append(ipIDs, id)
+	}
+	ipRows.Close()
+	if err := ipRows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ipIDs) > 0 {
+		ipAssets, err := s.GetByIDs(ipIDs)
 		if err != nil {
 			return nil, err
 		}
-		ipIDs := []int64{}
-		for ipRows.Next() {
-			var id int64
-			if err := ipRows.Scan(&id); err != nil {
-				ipRows.Close()
-				return nil, err
-			}
-			ipIDs = append(ipIDs, id)
+		seen := map[int64]struct{}{}
+		for _, asset := range assets {
+			seen[asset.ID] = struct{}{}
 		}
-		ipRows.Close()
-		if err := ipRows.Err(); err != nil {
-			return nil, err
-		}
-		if len(ipIDs) > 0 {
-			ipAssets, err := s.GetByIDs(ipIDs)
-			if err != nil {
-				return nil, err
+		for _, asset := range ipAssets {
+			if _, ok := seen[asset.ID]; ok {
+				continue
 			}
-			seen := map[int64]struct{}{}
-			for _, asset := range assets {
-				seen[asset.ID] = struct{}{}
-			}
-			for _, asset := range ipAssets {
-				if _, ok := seen[asset.ID]; ok {
-					continue
-				}
-				assets = append(assets, asset)
-			}
+			assets = append(assets, asset)
 		}
 	}
 	detail.Assets = assets
