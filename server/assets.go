@@ -489,6 +489,11 @@ func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "format must be csv or json")
 		return
 	}
+	firstPage, total, err := queryAssetList(as, aq, assetExportPageSize, 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	name := "suncrow-assets"
 	if aq.companyID > 0 {
 		name += "-company-" + strconv.FormatInt(aq.companyID, 10)
@@ -501,6 +506,9 @@ func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	} else {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	}
+	if total > assetExportMaxRows {
+		w.Header().Set("X-Suncrow-Truncated", "1")
 	}
 
 	var csvw *csv.Writer
@@ -519,14 +527,8 @@ func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
 
 	written := 0
 	firstJSON := true
+	page := firstPage
 	for offset := 0; offset < assetExportMaxRows; offset += assetExportPageSize {
-		page, total, err := queryAssetList(as, aq, assetExportPageSize, offset)
-		if err != nil {
-			if format == "json" {
-				_, _ = w.Write([]byte("]"))
-			}
-			return
-		}
 		for _, a := range page {
 			if written >= assetExportMaxRows {
 				break
@@ -549,14 +551,15 @@ func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
 		if len(page) < assetExportPageSize || offset+assetExportPageSize >= total {
 			break
 		}
+		page, _, err = queryAssetList(as, aq, assetExportPageSize, offset+assetExportPageSize)
+		if err != nil {
+			break
+		}
 	}
 	if format == "csv" {
 		csvw.Flush()
 	} else {
 		_, _ = w.Write([]byte("]"))
-	}
-	if written >= assetExportMaxRows {
-		w.Header().Set("X-Suncrow-Truncated", "1")
 	}
 }
 

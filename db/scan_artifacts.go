@@ -164,6 +164,34 @@ FROM scan_artifacts WHERE id=$1`, id).
 	return &a, nil
 }
 
+// ListScreenshotStoragePaths returns distinct screenshot storage paths after
+// the given cursor in ascending order. The thumbnail backfill uses it so
+// content-addressed duplicate rows are only processed once.
+func (s *ScanStore) ListScreenshotStoragePaths(after string, limit int) ([]string, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := s.db.Query(`
+SELECT DISTINCT storage_path
+FROM scan_artifacts
+WHERE kind = 'screenshot' AND storage_path <> '' AND storage_path > $1
+ORDER BY storage_path
+LIMIT $2`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0, limit)
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // PurgedScanArtifact is one artifact row removed by the retention task. The
 // caller removes StoragePath from disk after the transaction commits.
 type PurgedScanArtifact struct {

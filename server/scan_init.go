@@ -36,6 +36,77 @@ func (s *Server) initScanPlane() {
 	go s.runScanArtifactGC(s.ctx)
 	go s.runScreenshotCollector(s.ctx)
 	go s.runAssetProbeCollector(s.ctx)
+	go s.runScreenshotThumbnailBackfill(s.ctx)
+}
+
+const (
+	screenshotThumbBackfillBatch    = 200
+	screenshotThumbBackfillInterval = 24 * time.Hour
+)
+
+// runScreenshotThumbnailBackfill generates thumbnails for screenshots stored
+// before lazy thumbnails existed. It is idempotent: existing .thumb.jpg files
+// are left alone, so the daily pass only costs a few directory stats.
+func (s *Server) runScreenshotThumbnailBackfill(ctx context.Context) {
+	timer := time.NewTimer(2 * time.Minute)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		s.backfillScreenshotThumbnails()
+		timer.Reset(screenshotThumbBackfillInterval)
+	}
+}
+
+func (s *Server) backfillScreenshotThumbnails() {
+	store := s.scanStore()
+	if store == nil {
+		return
+	}
+	after := ""
+	created, skipped, failed := 0, 0, 0
+	for {
+		paths, err := store.ListScreenshotStoragePaths(after, screenshotThumbBackfillBatch)
+		if err != nil {
+			log.Printf("[scan] thumbnail backfill: %v", err)
+			return
+		}
+		for _, p := range paths {
+			after = p
+			path, err := s.confineScanArtifactPath(p)
+			if err != nil || !fileExists(path) {
+				skipped++
+				continue
+			}
+			if fileExists(path + ".thumb.jpg") {
+				skipped++
+				continue
+			}
+			img, _, err := decodeScanImage(path)
+			if err != nil {
+				// Formats the standard library cannot decode, such as WebP,
+				// simply keep serving the original.
+				skipped++
+				continue
+			}
+			if _, err := writeScreenshotThumbnail(img, path); err != nil {
+				failed++
+				log.Printf("[scan] thumbnail backfill %s: %v", p, err)
+				continue
+			}
+			created++
+		}
+		if len(paths) < screenshotThumbBackfillBatch {
+			break
+		}
+	}
+	if created > 0 || failed > 0 {
+		log.Printf("[scan] screenshot thumbnails: created=%d skipped=%d failed=%d",
+			created, skipped, failed)
+	}
 }
 
 // runScanArtifactGC removes scan artifacts older than the configured
