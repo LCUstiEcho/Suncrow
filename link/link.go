@@ -78,6 +78,18 @@ type Heartbeat struct {
 	Capabilities       []string `json:"capabilities,omitempty"`
 }
 
+// ControlEnvelope is the persisted panel -> agent control message. Body is the
+// typed control payload. Seq is allocated by the panel per agent and is the
+// only replay/deduplication key.
+type ControlEnvelope struct {
+	V      int             `json:"v"`
+	Seq    uint64          `json:"seq"`
+	ID     string          `json:"id"`
+	Type   string          `json:"type"`
+	SentAt time.Time       `json:"sent_at"`
+	Body   json.RawMessage `json:"body"`
+}
+
 // Agent control message types. They travel as newline-delimited JSON on the
 // control stream in the panel -> agent direction. Heartbeats travel in the
 // opposite direction on the same stream.
@@ -86,7 +98,8 @@ const (
 	ControlEgressRelease     = "egress_release"
 	ControlEgressReservation = "egress_reservation"
 	ControlScopeUpdate       = "scope_update"
-	ControlEgressAck         = "egress_ack"
+	ControlEgressAck         = "ack"
+	ControlOutOfOrder        = "control_out_of_order"
 )
 
 // EgressPrepare installs a tunnel-side reservation. TokenHash, not the token,
@@ -148,12 +161,16 @@ type ScopeUpdate struct {
 // agent rejected the instruction.
 type EgressAck struct {
 	Type      string `json:"type"`
-	RequestID string `json:"request_id"`
+	V         int    `json:"v,omitempty"`
+	Seq       uint64 `json:"seq,omitempty"`
+	ID        string `json:"id,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
 	Error     string `json:"error,omitempty"`
 	// Status is "applied" for scope updates and "stale" when the agent already
 	// holds a higher revision. AppliedRevision and ClosedStreams make the
 	// scope-update result auditable instead of a bare success.
 	Status          string `json:"status,omitempty"`
+	AppliedSeq      uint64 `json:"applied_seq,omitempty"`
 	AppliedRevision int64  `json:"applied_revision,omitempty"`
 	ClosedStreams   int    `json:"closed_streams,omitempty"`
 	// ProxyURL and Socks5URL are returned by a worker after its per-task

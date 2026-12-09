@@ -306,6 +306,10 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 	if err != nil {
 		return err
 	}
+	controlSeq, err := loadControlSequencer(opts.DataDir)
+	if err != nil {
+		return err
+	}
 	var workerHandler http.Handler
 	if identity.ExecutionMode == "worker" && opts.WorkerRunner != nil {
 		workerHandler, err = opts.WorkerRunner(ctx)
@@ -356,23 +360,24 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 		return err
 	}
 	hello := link.Hello{
-		Type:          "hello",
-		Protocol:      link.ProtocolVersion,
-		AgentID:       identity.RunnerID,
-		CompanyID:     identity.CompanyID,
-		Epoch:         epoch,
-		BootID:        bootID,
-		Version:       opts.Version,
-		BuildChannel:  identity.BuildChannel,
-		GoVersion:     runtime.Version(),
-		OSBuild:       OSBuild(),
-		Platform:      runtime.GOOS + "/" + runtime.GOARCH,
-		ExecutionMode: identity.ExecutionMode,
-		Backend:       workerBackend(identity.ExecutionMode),
-		Labels:        identity.Labels,
-		Capacity:      identity.Capacity,
-		Capabilities:  agentCapabilities(identity.ExecutionMode),
-		StartedAt:     opts.StartedAt.UTC(),
+		Type:           "hello",
+		Protocol:       link.ProtocolVersion,
+		AgentID:        identity.RunnerID,
+		CompanyID:      identity.CompanyID,
+		Epoch:          epoch,
+		BootID:         bootID,
+		Version:        opts.Version,
+		BuildChannel:   identity.BuildChannel,
+		GoVersion:      runtime.Version(),
+		OSBuild:        OSBuild(),
+		Platform:       runtime.GOOS + "/" + runtime.GOARCH,
+		ExecutionMode:  identity.ExecutionMode,
+		Backend:        workerBackend(identity.ExecutionMode),
+		Labels:         identity.Labels,
+		Capacity:       identity.Capacity,
+		Capabilities:   agentCapabilities(identity.ExecutionMode),
+		LastControlSeq: controlSeq.Last(),
+		StartedAt:      opts.StartedAt.UTC(),
 	}
 	enc := json.NewEncoder(control)
 	dec := json.NewDecoder(control)
@@ -412,7 +417,7 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 	if bridges != nil {
 		defer bridges.close()
 	}
-	go serveControlMessages(ctx, dec, identity, registry, writer, bridges, tracker)
+	go serveControlMessages(ctx, dec, identity, registry, writer, bridges, tracker, controlSeq)
 	go serveProxyStreams(ctx, session, identity, stats, registry, tracker)
 	if workerHandler != nil {
 		go serveRunnerHTTPStreams(ctx, session, identity, workerHandler)

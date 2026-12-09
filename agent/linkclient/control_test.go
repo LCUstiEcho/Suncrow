@@ -254,7 +254,7 @@ func TestWorkerReservationRejectedWithoutBridge(t *testing.T) {
 	writer := &controlWriter{conn: agent, enc: json.NewEncoder(agent)}
 	go serveControlMessages(
 		ctx, json.NewDecoder(agent), testIdentity("worker"), registry, writer, nil,
-		newActiveProxyRegistry(),
+		newActiveProxyRegistry(), nil,
 	)
 
 	grant := link.EgressReservation{

@@ -1,4 +1,4 @@
-# 内网代理落地状态（2026-12-07）
+# 内网代理落地状态（2026-12-09）
 
 本稿描述“内网代理 / 远程 Agent”当前实现状态；协议、数据模型和验收细节以
 [remote-agent.md](remote-agent.md) 为准。
@@ -10,8 +10,9 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
 最小 UI。它已经不是只有注册和展示页面的骨架。
 
 但按 `remote-agent.md` 的 P1 退出标准，仍不能称为完整交付：
-控制 outbox/重放、Windows legacy、真实 Docker/Windows Server 端到端验收仍未
-完成。当前状态适合内部演示和受控试用，不应直接宣称生产级内网渗透代理。
+`state_snapshot` 全量对齐、Windows legacy、真实 Docker/Windows Server
+端到端验收仍未完成。当前状态适合内部演示和受控试用，不应直接宣称生产级
+内网渗透代理。
 
 ## 已落地
 
@@ -37,6 +38,11 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
   worker 关闭该任务 bridge 连接；ack 返回 `applied_revision` 和
   `closed_streams`。任一侧失败时撤销 reservation、保留 runner 绑定并置为
   `paused_scope_update`，不会回退到 panel 本地直连路径。
+- **控制 outbox**：panel 在 `runners.control_seq` 行锁内分配 agent 级单调
+  `seq`，先写 `runner_control_outbox` 再发送；agent 持久化
+  `last_control_seq`，Hello 上报 ack 水位，跳号返回
+  `control_out_of_order` 且不执行，重复序号返回 `duplicate`。断线重连后
+  panel 从 outbox 重放未确认消息，并用 ack 水位清理丢失的单条 ack。
 - **远程执行**：panel 通过已认证 link 的 `kind=8` HTTP 流调用 worker 现有
   runner API，不新增 worker 入站端口；任务按绑定路由到远程 worker 或 panel
   本地 worker。
@@ -56,9 +62,10 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
 
 ## 仍需后续
 
-- **控制 outbox/重放**：控制消息仍只有 `request_id` ack，没有 `seq`、持久化
-  outbox、跳号检测和断线重放；`scope_update` 失败时会撤销 reservation 并暂停
-  任务，而不是在重连后补发。
+- **`state_snapshot` 全量对齐**：outbox 保留 7 天；agent 的
+  `last_control_seq` 早于保留窗口时，当前直接拒绝建立可执行 link 并记录
+  `state_snapshot is required`，避免用不完整增量状态继续运行。下一步需要
+  实现任务、scope、reservation、lease 的快照和分片 ack。
 - **公司级 scope 传播**：公司 scope 编辑不会自动重写已冻结的
   `task_scope_egress`；运行中任务要由操作员显式编辑任务 scope 或重新 preflight
   才更新。当前保证的是“不静默扩大”，不是“公司一改全量实时传播”。
@@ -77,10 +84,12 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
 
 - TaskFS 提交 `6cd4f052` 已合入 `origin/main`，包含 runner TaskFS、agent
   文件工具路由、远程 ingest 和 256 MiB/32 MiB 读写上限。
-- 本轮的 reachability 硬门禁和 `scope_update` 已通过 Kali 上的
-  `go build ./agent ./sandbox ./server ./cmd/... ./link` 以及
-  `agent/linkclient`、`db`、`server`、`link` 相关测试；尚未做真实 Docker
-  tunnel + worker 的 60 秒越界连接验收。
+- 本轮的 reachability 硬门禁、`scope_update` 和控制 outbox 已通过 Kali 上的
+  `go build ./db ./link ./agent/linkclient ./server`、目标包 `go vet`、
+  `agent/linkclient` 全量测试，以及真实 PostgreSQL 上的
+  `TestControlOutboxReplayAckAndExpiry` /
+  `TestControlOutboxConcurrentSequenceIsUnique`；尚未做真实 Docker tunnel +
+  worker 的 60 秒越界连接验收。
 - 提交前已通过 link/agent/db/server/sandbox 相关测试和 `web` 构建。
 - 本机没有 Go 工具链；全量 `go test ./...` 仍受 Windows symlink 权限、无真实
   Docker/Python、PG 集成测试跳过等环境因素影响，不能等同于 P1 验收通过。
