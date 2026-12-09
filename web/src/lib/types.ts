@@ -2944,6 +2944,41 @@ export interface ScanNode {
   drained_at?: string;
   deleted_at?: string;
   created_at: string;
+  health?: ScanNodeHealth;
+  last_command?: ScanNodeCommand;
+}
+
+export type ScanNodeResourceState = "unknown" | "ok" | "warning" | "critical";
+
+export interface ScanNodeHealth {
+  expected_version: string;
+  version_drift: boolean;
+  effective_concurrency: number;
+  configured_concurrency: number;
+  resource_state: ScanNodeResourceState;
+  resource_warnings?: string[];
+  cpu_cores?: number;
+  load_1?: number;
+  memory_available_pct?: number;
+  disk_free_pct?: number;
+  network_up: number;
+}
+
+export type ScanNodeCommandStatus = "pending" | "claimed" | "succeeded" | "failed" | "cancelled";
+
+export interface ScanNodeCommand {
+  id: number;
+  node_id: number;
+  kind: "upgrade";
+  target_version: string;
+  image?: string;
+  image_digest?: string;
+  status: ScanNodeCommandStatus;
+  requested_by: string;
+  error: string;
+  created_at: string;
+  claimed_at?: string;
+  finished_at?: string;
 }
 
 export interface ScanNodeEvent {

@@ -305,7 +305,9 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID 
 				return out, err
 			}
 			if skipReason != "" {
-				if err := as.Scans().MarkScreenshotSkipped(id, skipReason); err != nil {
+				// Stay on the ingestion transaction: a second connection would
+				// block on the row lock this transaction already holds.
+				if err := as.MarkScreenshotSkipped(id, skipReason); err != nil {
 					return out, err
 				}
 			}

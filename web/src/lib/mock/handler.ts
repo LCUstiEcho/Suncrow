@@ -16,6 +16,10 @@ import type {
   AssetCompletion,
   AssetFacetGroup,
   AssetFacets,
+  AssetFamilyDetail,
+  AssetFamilySummary,
+  AssetHealth,
+  AssetOverview,
   AssetProvenance,
   BatchControlItem,
   Company,
@@ -27,6 +31,7 @@ import type {
   FindingTrafficBinding,
   IntentAsset,
   ScopeRow,
+  ScanNodeCommand,
   Task,
   TaskArchive,
   TaskAssetMutation,
@@ -643,6 +648,121 @@ function mockAssetCounts(taskID?: string | null, companyID = 0): Record<string, 
     counts[asset.type] = (counts[asset.type] ?? 0) + 1;
     return counts;
   }, {});
+}
+
+function mockAssetRootDomain(asset: Asset): string {
+  if (asset.root_domain) return asset.root_domain.toLowerCase();
+  let host = asset.domain ?? "";
+  if (!host && asset.url) {
+    try {
+      host = new URL(asset.url).hostname;
+    } catch {
+      host = "";
+    }
+  }
+  if (!host) return "";
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":")) return "";
+  const labels = host.toLowerCase().split(".").filter(Boolean);
+  if (labels.length <= 2) return labels.join(".");
+  return labels.slice(-2).join(".");
+}
+
+function mockAssetFamilyIPs(assets: Asset[]): Set<string> {
+  const ips = new Set<string>();
+  for (const asset of assets) {
+    if (asset.ip) ips.add(asset.ip);
+    const records = Array.isArray(asset.record_value)
+      ? asset.record_value
+      : asset.record_value
+        ? [asset.record_value]
+        : [];
+    for (const value of records) if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) ips.add(value);
+  }
+  return ips;
+}
+
+function mockAssetFamilyGroups(companyID: number, unassignedOnly: boolean): Map<string, Asset[]> {
+  const scoped = mockAssets.filter((asset) => {
+    if (companyID > 0 && asset.company_id !== companyID) return false;
+    if (unassignedOnly && asset.company_id != null) return false;
+    return asset.quality !== "suspicious";
+  });
+  const groups = new Map<string, Asset[]>();
+  for (const asset of scoped) {
+    const root = mockAssetRootDomain(asset);
+    if (!root) continue;
+    const list = groups.get(root) ?? [];
+    list.push(asset);
+    groups.set(root, list);
+  }
+  for (const [root, list] of groups) {
+    const ips = mockAssetFamilyIPs(list);
+    for (const asset of scoped) {
+      if (!asset.ip) continue;
+      const inherited = !mockAssetRootDomain(asset);
+      if (asset.type !== "ip" && !inherited) continue;
+      if (!ips.has(asset.ip) && !(asset.bound_domains ?? []).some((domain) => domain.toLowerCase() === root)) continue;
+      if (!list.some((candidate) => candidate.id === asset.id)) list.push(asset);
+    }
+  }
+  return groups;
+}
+
+function mockAssetFamilySummary(root: string, assets: Asset[]): AssetFamilySummary {
+  const counts: Record<string, number> = {};
+  const sources = new Set<AssetFamilySummary["sources"][number]>();
+  let lastSeen = "";
+  for (const asset of assets) {
+    counts[asset.type] = (counts[asset.type] ?? 0) + 1;
+    sources.add(asset.source_kind);
+    if (asset.last_seen && asset.last_seen > lastSeen) lastSeen = asset.last_seen;
+  }
+  return {
+    root_domain: root,
+    root_domain_count: counts.root_domain ?? 0,
+    subdomain_count: counts.subdomain ?? 0,
+    service_count: counts.service ?? 0,
+    endpoint_count: counts.endpoint ?? 0,
+    ip_count: counts.ip ?? 0,
+    total:
+      (counts.root_domain ?? 0) +
+      (counts.subdomain ?? 0) +
+      (counts.service ?? 0) +
+      (counts.endpoint ?? 0) +
+      (counts.app ?? 0),
+    sources: [...sources],
+    last_seen: lastSeen,
+  };
+}
+
+function mockFofaQueryItems(query: string): typeof D.fofaRunItems {
+  const normalized = query.toLowerCase();
+  if (!normalized.includes("acme.com")) return D.fofaRunItems;
+  const hosts: Array<[string, string, string, number, string, string]> = [
+    ["https://www.acme.com", "www.acme.com", "203.0.113.10", 443, "Acme Corp — Official Website", "nginx"],
+    ["https://admin.acme.com", "admin.acme.com", "203.0.113.10", 443, "Acme Admin Login", "nginx"],
+    ["https://api.acme.com", "api.acme.com", "203.0.113.11", 443, "", "Kong"],
+    ["https://shop.acme.com", "shop.acme.com", "203.0.113.12", 443, "Acme Shop", "Cloudflare"],
+    ["https://vpn.acme.com", "vpn.acme.com", "198.51.100.20", 443, "Acme VPN Portal", "Cisco ASA"],
+    ["https://support.acme.com", "support.acme.com", "203.0.113.13", 443, "Acme Support", "nginx"],
+  ];
+  return hosts.map(([host, domain, ip, port, title, server], index) => ({
+    id: 700 + index,
+    run_id: 504,
+    ordinal: index + 1,
+    external_id: `fofa:${host}`,
+    host,
+    domain,
+    ip,
+    port,
+    protocol: "https",
+    title,
+    server,
+    observed_at: "2026-12-09T06:30:00Z",
+    raw: { host, domain: "acme.com", title, server },
+    imported: false,
+    created_at: "2026-12-09T06:30:00Z",
+  }));
 }
 
 function mockAssetFacets(type: string, companyID: number, limit: number): AssetFacets {
@@ -1330,6 +1450,8 @@ function parseBody(body?: BodyInit | null): Record<string, unknown> {
     return {};
   }
 }
+
+const mockNodeCommands = new Map<number, ScanNodeCommand[]>();
 
 export async function mockHandle<T>(method: string, rawPath: string, body?: BodyInit | null): Promise<T> {
   advanceMockRetests();
@@ -2162,19 +2284,460 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       ],
     };
 
+  // ── scan plane (jobs / nodes / workflows / schedules / fingerprints / page monitors) ──
+  if (path === "/scan/jobs" && m === "GET") {
+    const status = q.get("status") ?? "";
+    const origin = q.get("origin") ?? "";
+    const targetSource = q.get("target_source") ?? "";
+    const placement = q.get("node_placement") ?? "";
+    const companyID = Number(q.get("company_id") ?? 0);
+    const scheduleID = Number(q.get("schedule_id") ?? 0);
+    const taskID = Number(q.get("task_id") ?? 0);
+    const limit = Math.min(200, Math.max(1, Number(q.get("limit") ?? 50)));
+    const offset = Math.max(0, Number(q.get("offset") ?? 0));
+    const jobs = D.scanJobs.filter((job) => {
+      if (status && job.status !== status) return false;
+      if (origin && job.origin !== origin) return false;
+      if (targetSource && job.target_source !== targetSource) return false;
+      if (placement && job.node_placement !== placement) return false;
+      if (companyID > 0 && job.company_id !== companyID) return false;
+      if (scheduleID > 0 && job.schedule_id !== scheduleID) return false;
+      if (taskID > 0 && job.task_id !== taskID) return false;
+      return true;
+    });
+    return {
+      jobs: jobs.slice(offset, offset + limit),
+      count: jobs.slice(offset, offset + limit).length,
+      total: jobs.length,
+      progress: D.scanJobProgress,
+    };
+  }
+  if (seg[0] === "scan" && seg[1] === "jobs" && seg.length === 3 && m === "GET") {
+    const job = D.scanJobs.find((candidate) => candidate.id === Number(seg[2]));
+    if (!job) throw new Error("scan job not found");
+    return { job, steps: [], work_items: [] };
+  }
+  if (seg[0] === "scan" && seg[1] === "jobs" && seg[3] === "steps") {
+    return { steps: [] };
+  }
+  if (seg[0] === "scan" && seg[1] === "jobs" && seg[3] === "work-items") {
+    return { work_items: [] };
+  }
+  if (seg[0] === "scan" && seg[1] === "jobs" && seg[3] === "observations") {
+    return { observations: [], count: 0, total: 0 };
+  }
+  if (seg[0] === "scan" && seg[1] === "jobs" && seg[3] === "candidates") {
+    return { candidates: [], count: 0 };
+  }
+  if (seg[0] === "scan" && seg[1] === "jobs" && seg[3] === "artifacts") {
+    return { artifacts: [], count: 0 };
+  }
+  if (path === "/scan/templates" && m === "GET") {
+    return { templates: D.scanProfiles, count: D.scanProfiles.length };
+  }
+  if (path === "/scan/engine-packs" && m === "GET") {
+    return { engine_packs: D.scanEnginePacks, count: D.scanEnginePacks.length };
+  }
+  if (path === "/scan/schedules" && m === "GET") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const schedules = D.scanSchedules.filter((schedule) => companyID <= 0 || schedule.company_id === companyID);
+    return { schedules, count: schedules.length };
+  }
+  if (seg[0] === "scan" && seg[1] === "schedules" && seg.length === 3 && m === "GET") {
+    const schedule = D.scanSchedules.find((candidate) => candidate.id === Number(seg[2]));
+    if (!schedule) throw new Error("scan schedule not found");
+    return { schedule };
+  }
+  if (seg[0] === "scan" && seg[1] === "schedules" && seg[3] === "runs") {
+    return { runs: [], count: 0 };
+  }
+  if (path === "/scan/nodes" && m === "GET") {
+    const nodes = D.scanNodes;
+    return {
+      nodes,
+      count: nodes.length,
+      stats: {
+        nodes: nodes.length,
+        online: nodes.filter((node) => node.status === "online").length,
+        active_leases: nodes.filter((node) => node.status === "online").reduce((sum, node) => sum + 1, 0),
+        running_runs: D.scanJobs.filter((job) => job.status === "running").length,
+      },
+    };
+  }
+  if (seg[0] === "scan" && seg[1] === "nodes" && seg.length === 3 && m === "GET") {
+    const node = D.scanNodes.find((candidate) => candidate.id === Number(seg[2]));
+    if (!node) throw new Error("scan node not found");
+    return { node, events: [] };
+  }
+  if (seg[0] === "scan" && seg[1] === "nodes" && seg[3] === "events") {
+    return { events: [], count: 0 };
+  }
+  if (seg[0] === "scan" && seg[1] === "nodes" && seg[3] === "commands" && m === "GET") {
+    const commands = mockNodeCommands.get(Number(seg[2])) ?? [];
+    return { commands, count: commands.length };
+  }
+  if (seg[0] === "scan" && seg[1] === "nodes" && seg[3] === "upgrade" && m === "POST") {
+    const node = D.scanNodes.find((candidate) => candidate.id === Number(seg[2]));
+    if (!node) throw new Error("scan node not found");
+    const now = new Date().toISOString();
+    const command: ScanNodeCommand = {
+      id: 7001 + (mockNodeCommands.get(node.id)?.length ?? 0),
+      node_id: node.id,
+      kind: "upgrade",
+      target_version: String(b.target_version ?? node.health?.expected_version ?? ""),
+      image: String(b.image ?? "ghcr.io/lcustiecho/suncrow-scan-engine"),
+      image_digest: String(b.image_digest ?? `sha256:${"0".repeat(64)}`),
+      status: "pending",
+      requested_by: "operator",
+      error: "",
+      created_at: now,
+    };
+    mockNodeCommands.set(node.id, [command, ...(mockNodeCommands.get(node.id) ?? [])]);
+    const updated = { ...node, desired_state: "draining" as const, last_command: command };
+    return { node: updated, command, created: true };
+  }
+  if (path === "/scan/node-registration-tokens" && m === "GET") {
+    return { tokens: D.scanRegistrationTokens, count: D.scanRegistrationTokens.length };
+  }
+  if (path === "/scan/fingerprints" && m === "GET") {
+    return { rules: D.fingerprintRules };
+  }
+  if (path === "/page-monitors" && m === "GET") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const monitors = D.pageMonitors.filter((monitor) => companyID <= 0 || monitor.company_id === companyID);
+    return { monitors, count: monitors.length };
+  }
+  if (seg[0] === "page-monitors" && seg.length === 2 && m === "GET") {
+    const monitor = D.pageMonitors.find((candidate) => candidate.id === Number(seg[1]));
+    if (!monitor) throw new Error("page monitor not found");
+    return { monitor };
+  }
+  if (path === "/proxy/coverage" && m === "GET") {
+    return {
+      summary: { covered: 46, gaps: 5, unverified: 2, overreach: 1 },
+      authorizations: 3,
+      items: [
+        {
+          company_id: 1,
+          company_name: "Acme Corp",
+          scope: "acme.com",
+          port: 443,
+          nodes: ["proxy-us-east"],
+          status: "covered",
+          last_verified_at: "2026-12-09T04:40:00Z",
+        },
+        {
+          company_id: 2,
+          company_name: "Globex Labs",
+          scope: "globex.dev",
+          port: 443,
+          nodes: ["proxy-eu-central"],
+          status: "covered",
+          last_verified_at: "2026-12-09T05:05:00Z",
+        },
+        {
+          company_id: 3,
+          company_name: "Initech Cloud",
+          scope: "auth.initech.cloud",
+          port: 443,
+          nodes: [],
+          status: "gap",
+        },
+      ],
+      note: "Coverage is based on the latest reachability probes.",
+    };
+  }
+
+  // ── FOFA asset source ──
+  if (path === "/asset-sources/fofa/status" && m === "GET") return D.fofaConfig;
+  if (path === "/asset-sources/fofa/config" && m === "PUT") return { ...D.fofaConfig, ...b };
+  if (path === "/asset-sources/fofa/test" && m === "POST") {
+    return { ok: true, info: D.fofaConfig.last_info };
+  }
+  if (path === "/asset-sources/fofa/accounts" && m === "GET") {
+    return { accounts: D.fofaAccounts, count: D.fofaAccounts.length };
+  }
+  if (seg[0] === "asset-sources" && seg[1] === "fofa" && seg[2] === "accounts" && seg.length === 3 && m === "POST") {
+    return {
+      account: {
+        ...D.fofaAccounts[0],
+        id: Math.max(...D.fofaAccounts.map((account) => account.id)) + 1,
+        ...b,
+      },
+    };
+  }
+  if (seg[0] === "asset-sources" && seg[2] === "accounts" && seg.length === 4 && m === "PUT") {
+    const account = D.fofaAccounts.find((candidate) => candidate.id === Number(seg[3]));
+    return { account: { ...(account ?? D.fofaAccounts[0]), ...b } };
+  }
+  if (seg[0] === "asset-sources" && seg[2] === "accounts" && seg[4] === "test") {
+    const account = D.fofaAccounts.find((candidate) => candidate.id === Number(seg[3]));
+    return { ok: true, info: account?.last_info ?? D.fofaConfig.last_info };
+  }
+  if (path === "/asset-sources/fofa/queries" && m === "GET") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const queries = D.fofaQueries.filter((item) => companyID <= 0 || item.company_id === companyID);
+    return { queries, count: queries.length };
+  }
+  if (path === "/asset-sources/fofa/queries" && m === "POST") {
+    return {
+      query: { ...D.fofaQueries[0], id: Math.max(...D.fofaQueries.map((item) => item.id)) + 1, ...b },
+    };
+  }
+  if (path === "/asset-sources/fofa/refresh-plans" && m === "GET") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const plans = D.fofaRefreshPlans.filter((plan) => companyID <= 0 || plan.company_id === companyID);
+    return { plans, count: plans.length };
+  }
+  if (path === "/asset-sources/fofa/refresh-plans" && m === "POST") {
+    return {
+      plan: {
+        ...D.fofaRefreshPlans[0],
+        id: Math.max(...D.fofaRefreshPlans.map((plan) => plan.id)) + 1,
+        ...b,
+      },
+    };
+  }
+  if (seg[0] === "asset-sources" && seg[2] === "refresh-plans" && seg[4] === "run-now") {
+    const plan = D.fofaRefreshPlans.find((candidate) => candidate.id === Number(seg[3])) ?? D.fofaRefreshPlans[0];
+    const run = D.fofaRuns[0];
+    const items = D.fofaRunItems.filter((item) => item.run_id === run.id);
+    return {
+      run: { ...run, origin: "refresh-plan", refresh_plan_id: plan.id },
+      items,
+      count: items.length,
+      stored: items.length,
+      total: items.length,
+      pages_fetched: 1,
+      cached_pages: 0,
+      api_queries: 1,
+      truncated: false,
+      import: null,
+      diff: { added: plan.last_added_count, removed: plan.last_removed_count, changed: plan.last_changed_count },
+    };
+  }
+  if (path === "/asset-sources/fofa/runs" && m === "GET") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const runs = D.fofaRuns.filter((run) => companyID <= 0 || run.company_id === companyID);
+    return { runs, count: runs.length };
+  }
+  if (seg[0] === "asset-sources" && seg[2] === "runs" && seg.length === 4 && m === "GET") {
+    const run = D.fofaRuns.find((candidate) => candidate.id === Number(seg[3]));
+    if (!run) throw new Error("FOFA run not found");
+    return { run };
+  }
+  if (seg[0] === "asset-sources" && seg[2] === "runs" && seg[4] === "items") {
+    const runID = Number(seg[3]);
+    const items = D.fofaRunItems.filter((item) => item.run_id === runID);
+    return { items, count: items.length, total: items.length };
+  }
+  if (path === "/asset-sources/fofa/search" && m === "POST") {
+    const query = String(b.query ?? "");
+    const items = mockFofaQueryItems(query);
+    const acme = query.toLowerCase().includes("acme.com");
+    return {
+      run: {
+        ...D.fofaRuns[0],
+        ...(acme ? { id: 504, company_id: Number(b.company_id ?? 1) } : {}),
+        query,
+        origin: "search",
+        status: "succeeded",
+        total: items.length,
+        returned_count: items.length,
+        imported_count: 0,
+        skipped_count: 0,
+        cache_hit: false,
+        cached_page_count: 0,
+      },
+      items,
+      count: items.length,
+      stored: items.length,
+      total: items.length,
+      page: 1,
+      size: 100,
+      pages_fetched: 1,
+      cached_pages: 0,
+      api_queries: 1,
+    };
+  }
+  if (path === "/asset-sources/fofa/sync" && m === "POST") {
+    const companyID = Number(b.company_id ?? 2);
+    const query = String(b.query ?? "");
+    const items = mockFofaQueryItems(query);
+    return {
+      run: {
+        ...D.fofaRuns[0],
+        ...(query.toLowerCase().includes("acme.com") ? { id: 504, company_id: companyID } : { company_id: companyID }),
+        query,
+        origin: "sync",
+        status: "succeeded",
+        total: items.length,
+        returned_count: items.length,
+      },
+      items,
+      count: items.length,
+      stored: items.length,
+      total: items.length,
+      pages_fetched: 1,
+      cached_pages: 1,
+      api_queries: 1,
+      truncated: false,
+      import: null,
+    };
+  }
+  if (path === "/asset-sources/fofa/import" && m === "POST") {
+    const acme = Number(b.run_id) === 504;
+    const run = acme
+      ? { ...D.fofaRuns[0], id: 504, company_id: Number(b.company_id ?? 1), query: 'domain="acme.com"' }
+      : (D.fofaRuns.find((candidate) => candidate.id === Number(b.run_id)) ?? D.fofaRuns[0]);
+    const items = acme ? mockFofaQueryItems("acme.com") : D.fofaRunItems.filter((item) => item.run_id === run.id);
+    const imported = items.filter((item) => item.imported);
+    return {
+      run,
+      imported: imported.length,
+      skipped: items.length - imported.length,
+      asset_ids: imported.map((item) => item.id),
+      targets: imported.map((item) => item.host),
+    };
+  }
+  if (path === "/asset-sources/fofa/cache/expired" && m === "DELETE") return { deleted: 3 };
+  if (seg[0] === "asset-sources" && seg[2] === "diffs") {
+    return { diff: { added: 4, removed: 1, changed: 3, items: [] } };
+  }
+
   // ── Workspace file manager (demo: static sample tree; writes/creates/deletes hit the {ok:true} write fallback below) ──
-  // Empty notification fixtures keep the settings tabs usable in mock navigation tests.
+  // Notification fixtures keep the settings tabs and message-center screenshots representative.
   if (path === "/notify/meta")
     return {
-      kinds: [],
-      enabled: false,
-      public_base_url: "",
+      kinds: [
+        { kind: "dingtalk", default_rate_per_min: 20, secret_keys: ["webhook", "secret"] },
+        { kind: "feishu", default_rate_per_min: 20, secret_keys: ["webhook", "secret"] },
+        { kind: "wecom", default_rate_per_min: 20, secret_keys: ["webhook"] },
+        { kind: "webhook", default_rate_per_min: 30, secret_keys: ["webhook", "secret"] },
+        { kind: "telegram", default_rate_per_min: 30, secret_keys: ["bot_token"] },
+        { kind: "slack", default_rate_per_min: 20, secret_keys: ["webhook"] },
+      ],
+      enabled: true,
+      public_base_url: "https://suncrow.example.com",
       digest_interval_min: "10",
       defaults: { digest_interval_min: 10 },
-      stats: { channels: 0, channels_on: 0, pending: 0, failed: 0, sent_today: 0, backlog_age_ms: 0 },
+      stats: { channels: 3, channels_on: 3, pending: 2, failed: 1, sent_today: 47, backlog_age_ms: 126_000 },
     };
-  if (path === "/notify/channels") return { channels: [] };
-  if (path === "/notify/deliveries") return { deliveries: [], total: 0, page: 1, page_size: 50 };
+  if (path === "/notify/channels") {
+    return {
+      channels: [
+        {
+          id: 1,
+          name: "#secops-alerts",
+          kind: "slack",
+          enabled: true,
+          mode: "realtime",
+          config: { webhook: "__masked__" },
+          filter: { min_severity: "high", on_status_change: true, on_scan_job_finished: true },
+          rate_per_min: 20,
+          created_at: "2026-12-01T08:00:00Z",
+          updated_at: "2026-12-09T05:10:00Z",
+          secret_keys: ["webhook"],
+        },
+        {
+          id: 2,
+          name: "Feishu · security response",
+          kind: "feishu",
+          enabled: true,
+          mode: "digest",
+          config: { webhook: "__masked__", secret: "__masked__" },
+          filter: { min_severity: "medium", on_page_change: true, on_asset_source_diff: true },
+          rate_per_min: 20,
+          created_at: "2026-12-02T09:00:00Z",
+          updated_at: "2026-12-08T11:30:00Z",
+          secret_keys: ["webhook", "secret"],
+        },
+        {
+          id: 3,
+          name: "Telegram · SOC bot",
+          kind: "telegram",
+          enabled: true,
+          mode: "realtime",
+          config: { chat_id: "-1002481630091", base_url: "https://api.telegram.org", bot_token: "__masked__" },
+          filter: { min_severity: "critical", on_scan_node_offline: true, on_quota_alert: true },
+          rate_per_min: 30,
+          created_at: "2026-12-03T10:00:00Z",
+          updated_at: "2026-12-09T04:50:00Z",
+          secret_keys: ["bot_token"],
+        },
+      ],
+    };
+  }
+  if (path === "/notify/deliveries")
+    return {
+      deliveries: [
+        {
+          id: 901,
+          finding_id: "f-1",
+          event_kind: "finding_created",
+          channel_id: 1,
+          channel_name: "#secops-alerts",
+          channel_kind: "slack",
+          state: "sent",
+          attempts: 1,
+          last_error: "",
+          created_at: "2026-12-09T05:15:00Z",
+          sent_at: "2026-12-09T05:15:02Z",
+          next_attempt_at: "2026-12-09T05:15:00Z",
+          title: "Error-based SQL injection in the site search API",
+          severity: "high",
+        },
+        {
+          id: 900,
+          finding_id: "f-6",
+          event_kind: "finding_created",
+          channel_id: 3,
+          channel_name: "Telegram · SOC bot",
+          channel_kind: "telegram",
+          state: "sent",
+          attempts: 1,
+          last_error: "",
+          created_at: "2026-12-09T04:42:00Z",
+          sent_at: "2026-12-09T04:42:01Z",
+          next_attempt_at: "2026-12-09T04:42:00Z",
+          title: "Full domain controller takeover via Jenkins credential theft",
+          severity: "critical",
+        },
+        {
+          id: 899,
+          finding_id: "f-2",
+          event_kind: "finding_status_changed",
+          channel_id: 2,
+          channel_name: "Feishu · security response",
+          channel_kind: "feishu",
+          state: "pending",
+          attempts: 0,
+          last_error: "",
+          created_at: "2026-12-09T04:20:00Z",
+          next_attempt_at: "2026-12-09T04:30:00Z",
+          title: "IDOR in api.acme.com/v1/orders",
+          severity: "high",
+        },
+        {
+          id: 898,
+          finding_id: "f-4",
+          event_kind: "finding_status_changed",
+          channel_id: 1,
+          channel_name: "#secops-alerts",
+          channel_kind: "slack",
+          state: "failed",
+          attempts: 3,
+          last_error: "slack webhook returned 429 (rate limited)",
+          created_at: "2026-12-09T03:55:00Z",
+          next_attempt_at: "2026-12-09T04:05:00Z",
+          title: "Reflected XSS on the Acme search page",
+          severity: "medium",
+        },
+      ],
+      total: 4,
+      page: 1,
+      page_size: 50,
+    };
   if (path === "/workspace/list") return D.workspaceList(q.get("path") ?? "");
   if (path === "/workspace/read") return D.workspaceRead(q.get("path") ?? "");
 
@@ -2203,10 +2766,16 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     let unassigned = 0;
     let newLast7Days = 0;
     let staleLast30Days = 0;
+    let serviceTotal = 0;
+    let screenshotReady = 0;
+    let httpFailed = 0;
     const now = Date.now();
     for (const asset of rows) {
       byType[asset.type] = (byType[asset.type] ?? 0) + 1;
       bySource[asset.source_kind] = (bySource[asset.source_kind] ?? 0) + 1;
+      if (asset.type === "service") serviceTotal++;
+      if (asset.type === "app" && (asset.status_code ?? 0) > 0 && (asset.status_code ?? 0) < 400) screenshotReady++;
+      if ((asset.status_code ?? 0) >= 400) httpFailed++;
       if (asset.company_id == null) {
         unassigned++;
       } else {
@@ -2227,6 +2796,11 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       companies: companyCounts.size,
       new_last_7_days: newLast7Days,
       stale_last_30_days: staleLast30Days,
+      service_total: serviceTotal,
+      screenshot_ready: screenshotReady,
+      screenshot_missing: Math.max(0, serviceTotal - screenshotReady),
+      http_failed: httpFailed,
+      dns_pending: rows.filter((asset) => asset.type === "root_domain" && !asset.record_value).length,
       by_type: byType,
       by_source: bySource,
       top_companies: [...companyCounts.entries()]
@@ -2237,6 +2811,98 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
         }))
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
         .slice(0, 8),
+    } satisfies AssetOverview;
+  }
+  if (path === "/assets/health") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const unassignedOnly = q.get("unassigned") === "1";
+    const rows = mockAssets.filter((asset) => {
+      if (companyID > 0 && asset.company_id !== companyID) return false;
+      if (unassignedOnly && asset.company_id != null) return false;
+      return asset.quality !== "suspicious";
+    });
+    const httpRows = rows.filter((asset) => asset.type === "app" || asset.type === "service");
+    const apps = rows.filter((asset) => asset.type === "app");
+    const appStatus = (predicate: (asset: Asset) => boolean) => apps.filter(predicate).length;
+    return {
+      http_total: httpRows.length,
+      status_covered: appStatus((asset) => asset.status_code != null),
+      title_covered: appStatus((asset) => Boolean(asset.page_title)),
+      favicon_covered: appStatus((asset) => Boolean(asset.favicon_url || asset.favicon_mmh3)),
+      screenshot_covered: appStatus((asset) => (asset.status_code ?? 0) > 0 && (asset.status_code ?? 0) < 400),
+      screenshot_pending: Math.max(0, apps.length - appStatus((asset) => Boolean(asset.page_title))),
+      screenshot_skipped: 1,
+      probe_pending: 2,
+      probe_backoff: 1,
+      invalid_screenshot_refs: 0,
+      stale_screenshot_jobs: 0,
+      screenshot_artifacts: appStatus((asset) => Boolean(asset.page_title)),
+      screenshot_zero_bytes: 0,
+      screenshot_bytes: appStatus((asset) => Boolean(asset.page_title)) * 184_320,
+    } satisfies AssetHealth;
+  }
+  if (path === "/assets/families" && m === "GET") {
+    const companyID = Number(q.get("company_id") ?? 0);
+    const unassignedOnly = q.get("unassigned") === "1";
+    const query = (q.get("q") ?? "").trim().toLowerCase();
+    const limit = Math.min(200, Math.max(1, Number(q.get("limit") ?? 25)));
+    const offset = Math.max(0, Number(q.get("offset") ?? 0));
+    const families = [...mockAssetFamilyGroups(companyID, unassignedOnly).entries()]
+      .filter(([root]) => !query || root.includes(query))
+      .map(([root, assets]) => mockAssetFamilySummary(root, assets))
+      .sort((a, b) => b.total - a.total || a.root_domain.localeCompare(b.root_domain));
+    return {
+      count: families.slice(offset, offset + limit).length,
+      total: families.length,
+      families: families.slice(offset, offset + limit),
+    };
+  }
+  if (path === "/assets/family" && m === "GET") {
+    const root = (q.get("root_domain") ?? "").trim().toLowerCase();
+    if (!root) throw new Error("root_domain is required");
+    const companyID = Number(q.get("company_id") ?? 0);
+    const unassignedOnly = q.get("unassigned") === "1";
+    const assets = mockAssetFamilyGroups(companyID, unassignedOnly).get(root) ?? [];
+    if (assets.length === 0) throw new Error("asset family not found");
+    const summary = mockAssetFamilySummary(root, assets);
+    const sources = new Map<string, { source_kind: Asset["source_kind"]; asset_count: number; observation_count: number }>();
+    for (const asset of assets) {
+      const source = sources.get(asset.source_kind) ?? {
+        source_kind: asset.source_kind,
+        asset_count: 0,
+        observation_count: 0,
+      };
+      source.asset_count++;
+      source.observation_count += asset.source_count ?? 1;
+      sources.set(asset.source_kind, source);
+    }
+    const perType = Math.min(100, Math.max(1, Number(q.get("per_type") ?? 20)));
+    const picked: Asset[] = [];
+    const seen = new Set<number>();
+    for (const type of ["root_domain", "subdomain", "service", "endpoint", "app", "ip"] as const) {
+      for (const asset of assets.filter((candidate) => candidate.type === type).slice(0, perType)) {
+        if (seen.has(asset.id)) continue;
+        seen.add(asset.id);
+        picked.push(asset);
+      }
+    }
+    return {
+      family: {
+        root_domain: root,
+        counts: {
+          root_domain: summary.root_domain_count,
+          subdomain: summary.subdomain_count,
+          service: summary.service_count,
+          endpoint: summary.endpoint_count,
+          app: assets.filter((asset) => asset.type === "app").length,
+          ip: summary.ip_count,
+        },
+        ip_count: summary.ip_count,
+        total: summary.total,
+        last_seen: summary.last_seen,
+        sources: [...sources.values()],
+        assets: picked,
+      } satisfies AssetFamilyDetail,
     };
   }
   if (path === "/assets/quality") {

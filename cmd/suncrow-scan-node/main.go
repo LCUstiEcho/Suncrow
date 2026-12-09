@@ -65,6 +65,12 @@ type config struct {
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "upgrade-helper" {
+		if err := runUpgradeHelper(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	cfg := config{}
 	flag.StringVar(&cfg.controlPlane, "control-plane", envOr("SUNCROW_SCAN_CONTROL_PLANE", "http://localhost:8080"), "Suncrow control plane URL")
 	flag.StringVar(&cfg.nodeToken, "token", "", "node token (or use --token-file)")
@@ -194,11 +200,12 @@ func randomID() string {
 }
 
 type nodeClient struct {
-	cfg     config
-	http    *http.Client
-	tokenMu sync.Mutex
-	token   string
-	fails   atomic.Int32
+	cfg       config
+	http      *http.Client
+	tokenMu   sync.Mutex
+	token     string
+	fails     atomic.Int32
+	upgrading atomic.Bool
 }
 
 func (c *nodeClient) apiBase() string {
@@ -390,6 +397,13 @@ func (c *nodeClient) heartbeat(ctx context.Context) error {
 	}
 	switch status {
 	case http.StatusOK:
+		var out struct {
+			Commands []scan.NodeCommand `json:"commands"`
+		}
+		_ = json.Unmarshal(body, &out)
+		for _, command := range out.Commands {
+			go c.handleNodeCommand(ctx, command)
+		}
 		return nil
 	case http.StatusForbidden:
 		return fmt.Errorf("%w: node_revoked", errFatalNode)

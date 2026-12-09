@@ -33,6 +33,7 @@ var wantPublicRoutes = []string{
 	"POST /api/scan-node/v1/work/{id}/heartbeat",
 	"POST /api/scan-node/v1/work/{id}/result",
 	"POST /api/scan-node/v1/work/{id}/artifact",
+	"POST /api/scan-node/v1/commands/{id}/result",
 }
 
 // Every API route is registered with exactly one capability, and the public
