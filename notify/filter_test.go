@@ -111,6 +111,19 @@ func TestMatchAssetSourceDiffOptIn(t *testing.T) {
 	}
 }
 
+func TestMatchAssetSourceFailedOptIn(t *testing.T) {
+	ev := Snapshot{Kind: EventAssetSourceFailed}
+	if Match(Filter{}, ev) {
+		t.Fatal("asset source failure alerts must be opt-in")
+	}
+	if !Match(Filter{OnAssetSourceFailed: true}, ev) {
+		t.Fatal("opted-in channel should receive asset source failure alerts")
+	}
+	if Match(Filter{OnAssetSourceDiff: true}, ev) {
+		t.Fatal("diff opt-in must not imply failure opt-in")
+	}
+}
+
 func TestMatchScopeRestrictions(t *testing.T) {
 	ev := Snapshot{
 		Kind:      EventFindingCreated,

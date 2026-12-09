@@ -81,6 +81,7 @@ function formFromChannel(ch: NotificationChannel): ChannelForm {
     onScanJobFinished: f.on_scan_job_finished ?? false,
     onPageChange: f.on_page_change ?? false,
     onAssetSourceDiff: f.on_asset_source_diff ?? false,
+    onAssetSourceFailed: f.on_asset_source_refresh_failed ?? false,
   };
 }
 
