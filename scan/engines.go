@@ -25,6 +25,9 @@ var Engines = []EngineSpec{
 	// nmap comes from the Debian package and lives in /usr/bin, unlike the
 	// ProjectDiscovery tools installed under /usr/local/bin.
 	{Engine: "nmap", Version: "7.95", Binary: "/usr/bin/nmap", OutputFormat: "nmap-xml", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".xml"},
+	// gau answers passive URL discovery. It only sees the domain name, so a
+	// work item gets the root domain plus known subdomains and nothing else.
+	{Engine: "urls", Version: "2.2.4", Binary: "gau", OutputFormat: "urls-plain", Inputs: []string{"domain", "root_domain", "subdomain"}, OutputSuffix: ".txt"},
 }
 
 // EngineSpecFor returns the built-in spec for engine.

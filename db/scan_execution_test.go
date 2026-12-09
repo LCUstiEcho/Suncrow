@@ -156,7 +156,7 @@ func TestScanExecutionLeaseAndObservations(t *testing.T) {
 	if job.Status != scan.JobStatusCompleted {
 		t.Fatalf("job status = %q, want completed", job.Status)
 	}
-	candidates, err := store.ListScanJobCandidates(job.ID, 10)
+	candidates, err := store.ListScanJobCandidates(job.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}

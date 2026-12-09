@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/scan"
 )
 
 // POST /api/scan/jobs
@@ -275,7 +276,12 @@ func (s *Server) listScanJobCandidates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := store.ListScanJobCandidates(id, limit)
+	category := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("category")))
+	if category != "" && !scan.ValidCandidateCategory(category) {
+		writeErr(w, http.StatusBadRequest, "invalid candidate category")
+		return
+	}
+	items, err := store.ListScanJobCandidates(id, limit, category)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

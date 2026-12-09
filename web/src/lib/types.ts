@@ -257,6 +257,9 @@ export interface Asset {
   url?: string;
   service_type?: string;
   service_name?: string;
+  service_product?: string;
+  service_version?: string;
+  service_cpe?: string[];
   favicon_mmh3?: string;
   favicon_url?: string;
   status_code?: number;
@@ -2581,6 +2584,7 @@ export interface ScanCandidate {
   severity: string;
   title: string;
   asset_key: string;
+  category?: string;
   state: string;
   data?: Record<string, unknown>;
   created_at: string;

@@ -44,6 +44,9 @@ type Asset struct {
 	URL           string           `json:"url,omitempty"`
 	ServiceType   string           `json:"service_type,omitempty"`
 	ServiceName   string           `json:"service_name,omitempty"`
+	ServiceProduct string          `json:"service_product,omitempty"`
+	ServiceVersion string          `json:"service_version,omitempty"`
+	ServiceCPE     []string        `json:"service_cpe,omitempty"`
 	FaviconMMH3   string           `json:"favicon_mmh3,omitempty"`
 	FaviconURL    string           `json:"favicon_url,omitempty"`
 	StatusCode    *int             `json:"status_code,omitempty"`
@@ -791,6 +794,9 @@ type UpsertHTTPServiceReq struct {
 	PageTitle     string
 	FaviconMMH3   string
 	FaviconURL    string
+	Product       string
+	Version       string
+	CPE           []string
 	Auth          []map[string]any
 	IP            string // optional, from async DNS
 	TaskID        int64
@@ -816,6 +822,9 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 	req.PageTitle = SanitizeAssetText(req.PageTitle, 512)
 	req.FaviconMMH3 = SanitizeAssetText(req.FaviconMMH3, 128)
 	req.FaviconURL = SanitizeAssetText(req.FaviconURL, 2048)
+	req.Product = SanitizeAssetText(req.Product, 128)
+	req.Version = SanitizeAssetText(req.Version, 128)
+	req.CPE = SanitizeAssetStringList(req.CPE, 8, 128)
 	req.Technologies = SanitizeAssetStringList(req.Technologies, 64, 128)
 	req.Auth = CapAssetRecords(req.Auth, 32)
 	if s.tx == nil {
@@ -843,6 +852,7 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 	}
 
 	techsArr := marshalStringArray(req.Technologies)
+	cpeArr := marshalStringArray(req.CPE)
 	authJSON, err := marshalJSONBArray(req.Auth)
 	if err != nil {
 		return 0, err
@@ -870,12 +880,13 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 INSERT INTO assets(
     type, url, service_type, service_name, domain, ip, port, root_domain,
     c_segment, favicon_mmh3, technologies, status_code, content_length, page_title,
-    auth, company_id, company_source, task_ids, favicon_url
+    auth, company_id, company_source, task_ids, favicon_url,
+    service_product, service_version, service_cpe
 )
 VALUES (
     'service', $1, 'http', $2, $3, $4, $5, $6,
     $7::cidr, $8, $9::text[], $10, $11, $12,
-    $13::jsonb[], $14, 'scope', $15::bigint[], $17
+    $13::jsonb[], $14, 'scope', $15::bigint[], $17, $18, $19, $20::text[]
 )
 ON CONFLICT (url) WHERE type = 'service' AND service_type = 'http' DO UPDATE SET
     status_code    = COALESCE(EXCLUDED.status_code,    assets.status_code),
@@ -883,6 +894,13 @@ ON CONFLICT (url) WHERE type = 'service' AND service_type = 'http' DO UPDATE SET
     page_title     = COALESCE(EXCLUDED.page_title,     assets.page_title),
     favicon_mmh3   = COALESCE(EXCLUDED.favicon_mmh3,   assets.favicon_mmh3),
     favicon_url    = COALESCE(NULLIF(EXCLUDED.favicon_url,''), assets.favicon_url),
+    service_product = COALESCE(NULLIF(EXCLUDED.service_product,''), assets.service_product),
+    service_version = COALESCE(NULLIF(EXCLUDED.service_version,''), assets.service_version),
+    service_cpe = (
+        SELECT ARRAY(
+            SELECT DISTINCT unnest(assets.service_cpe || EXCLUDED.service_cpe)
+        )
+    ),
     ip             = COALESCE(EXCLUDED.ip,             assets.ip),
     c_segment      = COALESCE(EXCLUDED.c_segment,      assets.c_segment),
     technologies   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.technologies || EXCLUDED.technologies))),
@@ -907,6 +925,7 @@ RETURNING id`,
 		normURL, serviceName, domainVal, ipVal, nullableInt(port), rootDomain,
 		csegVal, faviconVal, techsArr, req.StatusCode, req.ContentLength, titleVal,
 		authJSON, companyID, taskIDs, bumpLastSeen, req.FaviconURL,
+		req.Product, req.Version, cpeArr,
 	).Scan(&id)
 	if err != nil {
 		return 0, err
@@ -947,6 +966,9 @@ type UpsertOtherServiceReq struct {
 	IP          string
 	Port        int
 	ServiceName string
+	Product     string
+	Version     string
+	CPE         []string
 	Auth        []map[string]any
 	TaskID      int64
 }
@@ -978,6 +1000,9 @@ func (s *AssetStore) UpsertOtherService(req UpsertOtherServiceReq) (int64, error
 	if serviceName == "" {
 		return 0, fmt.Errorf("service_name is required")
 	}
+	product := SanitizeAssetText(req.Product, 128)
+	version := SanitizeAssetText(req.Version, 128)
+	cpe := SanitizeAssetStringList(req.CPE, 8, 128)
 	req.Auth = CapAssetRecords(req.Auth, 32)
 
 	domain := ""
@@ -1013,6 +1038,7 @@ func (s *AssetStore) UpsertOtherService(req UpsertOtherServiceReq) (int64, error
 	if err != nil {
 		return 0, err
 	}
+	cpeArr := marshalStringArray(cpe)
 
 	var domainVal, rootDomainVal, ipVal, csegVal any
 	if domain != "" {
@@ -1032,14 +1058,21 @@ func (s *AssetStore) UpsertOtherService(req UpsertOtherServiceReq) (int64, error
 	var id int64
 	err = s.tx.QueryRow(`
 INSERT INTO assets(
-    type, service_type, service_name, domain, ip, port, root_domain,
-    c_segment, auth, company_id, company_source, task_ids
+    type, service_type, service_name, service_product, service_version, service_cpe,
+    domain, ip, port, root_domain, c_segment, auth, company_id, company_source, task_ids
 )
-VALUES ('service', 'other', $1, $2, $3, $4, $5, $6::cidr, $7::jsonb[], $8, 'scope', $9::bigint[])
+VALUES ('service', 'other', $1, $2, $3, $4::text[], $5, $6, $7, $8, $9::cidr, $10::jsonb[], $11, 'scope', $12::bigint[])
 ON CONFLICT (COALESCE(domain,''), COALESCE(ip,''), port, service_name) WHERE type = 'service' AND service_type = 'other' DO UPDATE SET
     domain     = COALESCE(EXCLUDED.domain,     assets.domain),
     ip         = COALESCE(EXCLUDED.ip,         assets.ip),
     c_segment  = COALESCE(EXCLUDED.c_segment,  assets.c_segment),
+    service_product = COALESCE(NULLIF(EXCLUDED.service_product,''), assets.service_product),
+    service_version = COALESCE(NULLIF(EXCLUDED.service_version,''), assets.service_version),
+    service_cpe = (
+        SELECT ARRAY(
+            SELECT DISTINCT unnest(assets.service_cpe || EXCLUDED.service_cpe)
+        )
+    ),
     auth       = (
         SELECT ARRAY(
             SELECT DISTINCT ON (elem::text) elem
@@ -1056,9 +1089,9 @@ ON CONFLICT (COALESCE(domain,''), COALESCE(ip,''), port, service_name) WHERE typ
         WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
         ELSE assets.company_source
     END,
-    last_seen  = CASE WHEN $10::boolean THEN now() ELSE assets.last_seen END
+    last_seen  = CASE WHEN $13::boolean THEN now() ELSE assets.last_seen END
 RETURNING id`,
-		serviceName, domainVal, ipVal, req.Port, rootDomainVal,
+		serviceName, product, version, cpeArr, domainVal, ipVal, req.Port, rootDomainVal,
 		csegVal, authJSON, companyID, taskIDs, bumpLastSeen,
 	).Scan(&id)
 	if err != nil {
@@ -1538,6 +1571,7 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
        array_to_json(record_value)::text, COALESCE(bundle_id,''), COALESCE(app_name,''),
        COALESCE(category,''), COALESCE(app_description,''), COALESCE(app_icp,''),
        COALESCE(url,''), COALESCE(service_type,''), COALESCE(service_name,''),
+       COALESCE(service_product,''), COALESCE(service_version,''), array_to_json(service_cpe)::text,
        COALESCE(favicon_mmh3,''), COALESCE(favicon_url,''), status_code, content_length,
        COALESCE(page_title,''), array_to_json(technologies)::text, array_to_json(auth)::text,
        COALESCE(method,''), array_to_json(params)::text, extra,
@@ -1842,7 +1876,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 	var out []*Asset
 	for rows.Next() {
 		a := &Asset{}
-		var taskIDsRaw, boundDomainsRaw, openPortsRaw, recordValueRaw, techsRaw, authRaw, paramsRaw, extraRaw, tlsRaw, tagsRaw []byte
+		var taskIDsRaw, boundDomainsRaw, openPortsRaw, recordValueRaw, techsRaw, authRaw, paramsRaw, extraRaw, tlsRaw, tagsRaw, serviceCPERaw []byte
 		var port, statusCode, screenshotArtifactID, screenshotAttempts, probeAttempts sql.NullInt64
 		var contentLength sql.NullInt64
 		var companyID sql.NullInt64
@@ -1854,6 +1888,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 			&recordValueRaw, &a.BundleID, &a.AppName,
 			&a.Category, &a.AppDescription, &a.AppICP,
 			&a.URL, &a.ServiceType, &a.ServiceName,
+			&a.ServiceProduct, &a.ServiceVersion, &serviceCPERaw,
 			&a.FaviconMMH3, &a.FaviconURL, &statusCode, &contentLength,
 			&a.PageTitle, &techsRaw, &authRaw,
 			&a.Method, &paramsRaw, &extraRaw, &a.Quality, &a.QualityReason,
@@ -1909,6 +1944,9 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 		}
 		if len(techsRaw) > 0 {
 			_ = json.Unmarshal(techsRaw, &a.Technologies)
+		}
+		if len(serviceCPERaw) > 0 {
+			_ = json.Unmarshal(serviceCPERaw, &a.ServiceCPE)
 		}
 		if len(authRaw) > 0 {
 			_ = json.Unmarshal(authRaw, &a.Auth)

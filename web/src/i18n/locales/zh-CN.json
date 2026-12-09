@@ -966,6 +966,7 @@
   "Export scope": "导出范围",
   "Export the {count} selected items": "导出选中的 {count} 项",
   "Export the current filter results ({count} items)": "导出当前筛选结果（{count} 项）",
+  "Exposure": "暴露面",
   "Exported {count} exchanges to HAR": "已将 {count} 条流量交互导出为 HAR",
   "Exported {exported} of {matched} matching exchanges (truncated: {reason})": "已导出 {matched} 条匹配流量中的 {exported} 条（已截断：{reason}）",
   "Exporting HAR…": "正在导出 HAR…",
@@ -1787,6 +1788,7 @@
   "Priority": "优先级",
   "Priority (higher numbers match first)": "优先级（数字越大越先匹配）",
   "Priority {priority}": "优先级 {priority}",
+  "Product": "产品",
   "Profile": "配置",
   "Profile #{id}": "模型配置 #{id}",
   "Profile recovered": "已恢复该配置",
@@ -2338,6 +2340,7 @@
   "{count} authorizations": "{count} 个授权",
   "Tag": "标签",
   "Tag ranking": "标签排名",
+  "Takeover": "子域接管",
   "CDN": "CDN",
   "CDN ranking": "CDN 排名",
   "First seen": "首次发现",
@@ -2929,6 +2932,7 @@
   "The gate is off and this task has block rules: they will be stored but never evaluated for network targets.": "门禁已关闭，但该任务带有阻止规则：这些规则会被保存，但不会针对网络目标进行评估。",
   "Target approvals are off for {count} unfinished tasks ({optOut} explicit opt-outs). Other network controls apply separately.": "有 {count} 个未完成任务关闭了目标审批（其中 {optOut} 个为明确关闭）。其他网络控制仍单独生效。",
   "Target-gate status is unavailable. Check task settings before proceeding.": "目标审批状态暂时不可用。继续之前请检查任务设置。",
+  "Secret": "敏感信息",
   "Security alerts": "安全提醒",
   "{count} active": "{count} 条提醒",
   "All clear": "全部正常",
@@ -4138,5 +4142,6 @@
   "Logo upload failed: {error}": "Logo 上传失败：{error}",
   "Company logo restored to default": "企业 Logo 已恢复默认",
   "Logo reset failed: {error}": "Logo 恢复失败：{error}",
-  "Upload image": "上传图片"
+  "Upload image": "上传图片",
+  "Not removable": "不可注销"
 }
