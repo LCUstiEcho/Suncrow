@@ -47,10 +47,12 @@ func (s *Server) getAssetFamily(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "root_domain is required")
 		return
 	}
-	if db.DomainKey(root) == "" {
-		writeErr(w, http.StatusBadRequest, "invalid root_domain")
+	normalized, err := db.NormalizeAssetDomain(root)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid root_domain: "+err.Error())
 		return
 	}
+	root = normalized
 	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
 	unassigned := q.Get("unassigned") == "1"
 	if unassigned && companyID > 0 {
