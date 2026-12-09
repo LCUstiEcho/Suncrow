@@ -12,6 +12,7 @@ import {
   ClockIcon,
   DownloadIcon,
   FileUpIcon,
+  FilterXIcon,
   InfoIcon,
   SearchIcon,
   ShieldAlertIcon,
@@ -111,6 +112,31 @@ export default function FindingsPage() {
   const { page: flatPage, size: flatPageSize } = state.pagination;
   const { tree: assetTree, scope: assetScope } = asset;
   const { groups, groupTotal, expanded: expandedGroups, findings: groupFindings } = grouped;
+  const hasActiveFilters =
+    severity !== "all" ||
+    status !== "all" ||
+    reportState !== "all" ||
+    verificationStatus !== "all" ||
+    vulnclass !== "all" ||
+    task !== "all" ||
+    search.trim() !== "" ||
+    (view === "asset" && assetScope !== null);
+  const clearFilters = () => {
+    dispatch({
+      type: "filterChanged",
+      patch: {
+        severity: "all",
+        status: "all",
+        reportState: "all",
+        verificationStatus: "all",
+        vulnclass: "all",
+        task: "all",
+        search: "",
+        query: "",
+      },
+    });
+    dispatch({ type: "assetScopeSelected", scope: null });
+  };
   const { page, size: pageSize } = state.groupPagination;
   const { data: stats, loaded: statsLoaded } = state.stats;
   const { preferencesHydrated } = state;
@@ -1087,6 +1113,13 @@ export default function FindingsPage() {
               <SelectItem value="time">{t("By time")}</SelectItem>
             </SelectContent>
           </Select>
+
+          {hasActiveFilters && (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              <FilterXIcon className="size-3.5" />
+              {t("Clear filters")}
+            </Button>
+          )}
 
           <div className="ml-auto flex items-center gap-3">
             {selectedIds.size > 0 && (
