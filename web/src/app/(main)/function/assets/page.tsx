@@ -1951,8 +1951,11 @@ function AssetDetailSheet({
   const autoRunning = completionIsActive(completion);
   const enrichDisabled = enrichBusy || autoRunning || !hasDomainOrURL;
   const enrichAttempted = Boolean(completion && (completion.dns.attempts > 0 || completion.http.attempts > 0));
-  const screenshotSkipReason =
-    completion?.screenshot.state === "skipped" ? completion.screenshot.reason : "";
+  const screenshotReasonHint = !asset.screenshot_artifact_id && completion?.screenshot.reason
+    ? completionReasonLabel(completion.screenshot.reason)
+    : asset.status_code != null && asset.status_code >= 400 && !asset.screenshot_artifact_id
+      ? t("Error responses usually cannot be rendered; automatic capture will keep retrying in the background.")
+      : "";
   const enrichLabel =
     enrichBusy || autoRunning ? t("Enriching…") : enrichAttempted ? t("Re-enrich") : t("Immediate enrich");
   let enrichHint = t("Enrichment runs automatically; use this button to retry now.");
@@ -2133,6 +2136,19 @@ function AssetDetailSheet({
                   </div>
                 </section>
               )}
+              {isReservedAssetIP(asset.ip) && (
+                <section className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-2.5">
+                  <div className="flex items-center gap-1.5 font-medium text-[11px] text-amber-700 dark:text-amber-400">
+                    <ShieldAlertIcon className="size-3.5 shrink-0" />
+                    {t("Private or reserved IP")}
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted-foreground leading-relaxed">
+                    {t(
+                      "This IP is private or reserved. Ignore this for internal assets; if a public domain resolves here, a proxy fake-IP or DNS interception is the usual cause, so GeoIP, CDN and some fingerprints cannot be completed. Use real DNS and direct egress on the scan node.",
+                    )}
+                  </p>
+                </section>
+              )}
               <section>
                 <div className="grid grid-cols-2 gap-2">
                   {metrics.map((metric) => (
@@ -2201,6 +2217,7 @@ function AssetDetailSheet({
                         value={field.value}
                         mono={field.mono}
                         wide={field.wide || section.fields.length === 1}
+                        empty={field.empty}
                       />
                     ))}
                   </div>
@@ -2301,9 +2318,7 @@ function AssetDetailSheet({
                     {t("Screenshot")}
                   </h3>
                   <span className="text-[11px] text-muted-foreground">
-                    {screenshotSkipReason
-                      ? t("No automatic capture is available for this response.")
-                      : t("Missing screenshots are captured automatically.")}
+                    {screenshotReasonHint || t("Missing screenshots are captured automatically.")}
                   </span>
                 </div>
                 {asset.screenshot_artifact_id ? (
@@ -2319,11 +2334,10 @@ function AssetDetailSheet({
                   <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/15 px-4 py-8 text-center">
                     <ImageOffIcon className="size-6 text-muted-foreground/60" />
                     <p className="text-muted-foreground text-xs">
-                      {screenshotSkipReason
-                        ? t("This response has no renderable page to capture.")
-                        : href
-                        ? t("The system will capture this screenshot automatically. You can also retry now.")
-                        : t("This asset has no HTTP URL to capture.")}
+                      {screenshotReasonHint ||
+                        (href
+                          ? t("The system will capture this screenshot automatically. You can also retry now.")
+                          : t("This asset has no HTTP URL to capture."))}
                     </p>
                     {href && (
                       <Button
@@ -2669,12 +2683,39 @@ function MetricTile({
   );
 }
 
-function DetailField({ label, value, mono, wide }: { label: string; value?: string; mono?: boolean; wide?: boolean }) {
+function DetailField({
+  label,
+  value,
+  mono,
+  wide,
+  empty,
+}: {
+  label: string;
+  value?: string;
+  mono?: boolean;
+  wide?: boolean;
+  empty?: DetailEmptyState;
+}) {
+  let body: React.ReactNode;
+  if (value) {
+    body = textOrDash(value);
+  } else if (empty) {
+    body = (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="cursor-help border-muted-foreground/40 border-b border-dotted">{empty.label}</span>
+        </TooltipTrigger>
+        <TooltipContent>{empty.hint ?? empty.label}</TooltipContent>
+      </Tooltip>
+    );
+  } else {
+    body = textOrDash(value);
+  }
   return (
     <div className={cn("rounded-lg border bg-muted/15 p-2.5", wide && "sm:col-span-2")}>
       <p className="mb-1 text-[10px] text-muted-foreground uppercase tracking-wide">{label}</p>
       <p className={cn("break-all text-xs", mono && "font-mono", !value && "text-muted-foreground")}>
-        {textOrDash(value)}
+        {body}
       </p>
     </div>
   );
@@ -2710,7 +2751,14 @@ type AssetMetric = {
   valueClass?: string;
 };
 
-type DetailFieldDef = { label: string; value?: string; mono?: boolean; wide?: boolean };
+type DetailEmptyState = { label: string; hint?: string };
+type DetailFieldDef = {
+  label: string;
+  value?: string;
+  mono?: boolean;
+  wide?: boolean;
+  empty?: DetailEmptyState;
+};
 type DetailSection = { title: string; fields: DetailFieldDef[] };
 
 function assetMetrics(asset: Asset, company: string): AssetMetric[] {
@@ -2783,10 +2831,87 @@ function assetMetrics(asset: Asset, company: string): AssetMetric[] {
   }
 }
 
+// isReservedAssetIP marks addresses that can never be mapped by GeoIP. The
+// 198.18.0.0/15 range is the common proxy "fake-IP" pool, which otherwise hides
+// the real reason a country flag is missing.
+function isReservedAssetIP(ip?: string): boolean {
+  const value = (ip ?? "").trim();
+  if (!value) return false;
+  if (value.includes(":")) {
+    const lower = value.toLowerCase();
+    return lower === "::1" || lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("fe80");
+  }
+  const parts = value.split(".").map((part) => Number(part));
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return false;
+  }
+  const [a, b, c] = parts;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 192 && b === 0) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    a >= 224
+  );
+}
+
+function httpFieldEmpty(asset: Asset): DetailEmptyState {
+  if (!asset.url) return { label: t("Not applicable"), hint: t("No URL") };
+  if (asset.status_code == null) {
+    return {
+      label: t("Not collected"),
+      hint: t("The HTTP probe has not finished; the automatic pass will retry it."),
+    };
+  }
+  if (asset.status_code >= 400) {
+    return {
+      label: `HTTP ${asset.status_code}`,
+      hint: t("The probe failed or returned an error, so this field was not captured."),
+    };
+  }
+  return {
+    label: t("Not returned"),
+    hint: t("The probe succeeded, but the target did not return this field."),
+  };
+}
+
+function serviceDetectionEmpty(): DetailEmptyState {
+  return {
+    label: t("Requires service detection"),
+    hint: t("Filled by nmap service/version detection; an HTTP probe does not provide it."),
+  };
+}
+
+function geoFieldEmpty(asset: Asset): DetailEmptyState {
+  if (!asset.ip) {
+    return { label: t("No data"), hint: t("No IP has been resolved for this asset yet.") };
+  }
+  if (isReservedAssetIP(asset.ip)) {
+    return {
+      label: t("IP not locatable"),
+      hint: t("Private or reserved IP (such as a proxy fake-IP); GeoIP cannot map it."),
+    };
+  }
+  return {
+    label: t("Unknown"),
+    hint: t("GeoIP is not configured, or the database has no country for this IP."),
+  };
+}
+
 function detailSections(asset: Asset, company: string): DetailSection[] {
   const firstSeen = formatShortDateTime(asset.first_seen, { seconds: false, empty: "—" });
   const lastSeen = formatShortDateTime(asset.last_seen, { seconds: false, empty: "—" });
   const companyValue = firstNonEmpty(company) ?? t("Unassigned");
+  const probeEmpty = httpFieldEmpty(asset);
+  const geoEmpty = geoFieldEmpty(asset);
+  const serviceEmpty = serviceDetectionEmpty();
   switch (asset.type) {
     case "root_domain":
       return [
@@ -2808,7 +2933,7 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
           fields: [
             { label: "IP", value: asset.ip, mono: true },
             { label: t("C-segment"), value: asset.c_segment, mono: true },
-            { label: t("Country / region"), value: countryLabel(asset.country_code) },
+            { label: t("Country / region"), value: countryLabel(asset.country_code), empty: geoEmpty },
             { label: t("Company"), value: companyValue },
             { label: t("First seen"), value: firstSeen },
             { label: t("Last seen"), value: lastSeen },
@@ -2824,7 +2949,7 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
             { label: t("Root domain"), value: asset.root_domain, mono: true },
             { label: t("Record type"), value: asset.record_type },
             { label: t("Record value"), value: recordValueText(asset), mono: true, wide: true },
-            { label: t("Country / region"), value: countryLabel(asset.country_code) },
+            { label: t("Country / region"), value: countryLabel(asset.country_code), empty: geoEmpty },
             { label: t("ICP filing"), value: asset.icp },
             { label: t("Company"), value: companyValue },
             { label: t("First seen"), value: firstSeen },
@@ -2852,35 +2977,45 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
         {
           title: t("Request"),
           fields: [
-            { label: t("Page title"), value: asset.page_title, wide: true },
+            { label: t("Page title"), value: asset.page_title, wide: true, empty: probeEmpty },
             { label: t("URL"), value: asset.url, mono: true, wide: true },
-            { label: "IP", value: asset.ip, mono: true },
-            { label: t("Port"), value: asset.port != null ? String(asset.port) : undefined, mono: true },
+            { label: "IP", value: asset.ip, mono: true, empty: geoEmpty },
+            {
+              label: t("Port"),
+              value: asset.port != null ? String(asset.port) : undefined,
+              mono: true,
+              empty: probeEmpty,
+            },
           ],
         },
         {
           title: t("Fingerprint"),
           fields: [
-            { label: t("Fingerprint"), value: asset.favicon_mmh3, mono: true },
-            { label: t("Response hash"), value: asset.response_body_hash, mono: true },
-            { label: t("Web server"), value: asset.web_server },
-            { label: t("CDN"), value: asset.cdn_name },
-            { label: t("JARM"), value: asset.jarm, mono: true },
+            { label: t("Fingerprint"), value: asset.favicon_mmh3, mono: true, empty: probeEmpty },
+            { label: t("Response hash"), value: asset.response_body_hash, mono: true, empty: probeEmpty },
+            { label: t("Web server"), value: asset.web_server, empty: probeEmpty },
+            { label: t("CDN"), value: asset.cdn_name, empty: probeEmpty },
+            { label: t("JARM"), value: asset.jarm, mono: true, empty: probeEmpty },
           ],
         },
         {
           title: t("Details"),
           fields: [
-            { label: t("Service"), value: firstNonEmpty(asset.service_name, asset.service_type) },
-            { label: t("Product"), value: asset.service_product },
-            { label: t("Version"), value: asset.service_version, mono: true },
-            { label: "CPE", value: asset.service_cpe?.join(", "), mono: true, wide: true },
+            {
+              label: t("Service"),
+              value: firstNonEmpty(asset.service_name, asset.service_type),
+              empty: probeEmpty,
+            },
+            { label: t("Product"), value: asset.service_product, empty: serviceEmpty },
+            { label: t("Version"), value: asset.service_version, mono: true, empty: serviceEmpty },
+            { label: "CPE", value: asset.service_cpe?.join(", "), mono: true, wide: true, empty: serviceEmpty },
             {
               label: t("Status"),
               value: asset.status_code != null ? String(asset.status_code) : undefined,
               mono: true,
+              empty: probeEmpty,
             },
-            { label: t("Country / region"), value: countryLabel(asset.country_code) },
+            { label: t("Country / region"), value: countryLabel(asset.country_code), empty: geoEmpty },
             { label: t("Company"), value: companyValue },
             { label: t("First seen"), value: firstSeen },
             { label: t("Last seen"), value: lastSeen },
@@ -2903,9 +3038,10 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
               label: t("Status"),
               value: asset.status_code != null ? String(asset.status_code) : undefined,
               mono: true,
+              empty: probeEmpty,
             },
-            { label: "IP", value: asset.ip, mono: true },
-            { label: t("Country / region"), value: countryLabel(asset.country_code) },
+            { label: "IP", value: asset.ip, mono: true, empty: geoEmpty },
+            { label: t("Country / region"), value: countryLabel(asset.country_code), empty: geoEmpty },
             { label: t("Company"), value: companyValue },
             { label: t("First seen"), value: firstSeen },
             { label: t("Last seen"), value: lastSeen },

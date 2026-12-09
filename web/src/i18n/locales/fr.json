@@ -3581,5 +3581,19 @@
   "Company logo restored to default": "Logo de l'entreprise restauré par défaut",
   "Logo reset failed: {error}": "Échec de la restauration du logo : {error}",
   "Upload image": "Importer une image",
-  "Not removable": "Non supprimable"
+  "Not removable": "Non supprimable",
+  "Not collected": "Non collecté",
+  "Not returned": "Non renvoyé",
+  "Requires service detection": "Nécessite une détection de service",
+  "IP not locatable": "IP non localisable",
+  "Private or reserved IP": "IP privée ou réservée",
+  "The HTTP probe has not finished; the automatic pass will retry it.": "La sonde HTTP n'est pas terminée ; la passe automatique réessaiera.",
+  "The probe failed or returned an error, so this field was not captured.": "La sonde a échoué ou renvoyé une erreur ; ce champ n'a pas été collecté.",
+  "The probe succeeded, but the target did not return this field.": "La sonde a réussi, mais la cible n'a pas renvoyé ce champ.",
+  "Filled by nmap service/version detection; an HTTP probe does not provide it.": "Rempli par la détection de service/version nmap ; une sonde HTTP ne le fournit pas.",
+  "Private or reserved IP (such as a proxy fake-IP); GeoIP cannot map it.": "IP privée ou réservée (par exemple un fake-IP de proxy) ; GeoIP ne peut pas la localiser.",
+  "GeoIP is not configured, or the database has no country for this IP.": "GeoIP n'est pas configuré, ou la base ne contient pas de pays pour cette IP.",
+  "No IP has been resolved for this asset yet.": "Aucune IP n'a encore été résolue pour cet actif.",
+  "This IP is private or reserved. Ignore this for internal assets; if a public domain resolves here, a proxy fake-IP or DNS interception is the usual cause, so GeoIP, CDN and some fingerprints cannot be completed. Use real DNS and direct egress on the scan node.": "Cette IP est privée ou réservée. Ignorez ceci pour les actifs internes ; si un domaine public résout ici, un fake-IP de proxy ou une interception DNS en est la cause habituelle, donc GeoIP, CDN et certaines empreintes ne peuvent pas être complétées. Utilisez un DNS réel et une sortie directe sur le nœud de scan.",
+  "Error responses usually cannot be rendered; automatic capture will keep retrying in the background.": "Les réponses d'erreur ne peuvent généralement pas être rendues ; la capture automatique continuera en arrière-plan."
 }

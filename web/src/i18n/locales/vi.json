@@ -3581,5 +3581,19 @@
   "Company logo restored to default": "Đã khôi phục logo công ty về mặc định",
   "Logo reset failed: {error}": "Khôi phục logo thất bại: {error}",
   "Upload image": "Tải ảnh lên",
-  "Not removable": "Không thể gỡ"
+  "Not removable": "Không thể gỡ",
+  "Not collected": "Chưa thu thập",
+  "Not returned": "Không trả về",
+  "Requires service detection": "Cần nhận diện dịch vụ",
+  "IP not locatable": "Không định vị được IP",
+  "Private or reserved IP": "IP riêng tư hoặc dành riêng",
+  "The HTTP probe has not finished; the automatic pass will retry it.": "Lần dò HTTP chưa hoàn tất; lượt tự động sẽ thử lại.",
+  "The probe failed or returned an error, so this field was not captured.": "Lần dò thất bại hoặc trả về lỗi nên trường này chưa được thu thập.",
+  "The probe succeeded, but the target did not return this field.": "Lần dò thành công nhưng mục tiêu không trả về trường này.",
+  "Filled by nmap service/version detection; an HTTP probe does not provide it.": "Được điền bởi nhận diện dịch vụ/phiên bản nmap; dò HTTP không cung cấp trường này.",
+  "Private or reserved IP (such as a proxy fake-IP); GeoIP cannot map it.": "IP riêng tư hoặc dành riêng (ví dụ fake-IP của proxy); GeoIP không thể định vị.",
+  "GeoIP is not configured, or the database has no country for this IP.": "GeoIP chưa được cấu hình hoặc cơ sở dữ liệu không có quốc gia cho IP này.",
+  "No IP has been resolved for this asset yet.": "Chưa phân giải được IP cho tài sản này.",
+  "This IP is private or reserved. Ignore this for internal assets; if a public domain resolves here, a proxy fake-IP or DNS interception is the usual cause, so GeoIP, CDN and some fingerprints cannot be completed. Use real DNS and direct egress on the scan node.": "IP này là riêng tư hoặc dành riêng. Bỏ qua điều này với tài sản nội bộ; nếu một tên miền công khai phân giải về đây, nguyên nhân thường là fake-IP của proxy hoặc DNS bị chặn, nên GeoIP, CDN và một số dấu vân tay không thể hoàn tất. Hãy dùng DNS thật và lối ra trực tiếp trên nút quét.",
+  "Error responses usually cannot be rendered; automatic capture will keep retrying in the background.": "Phản hồi lỗi thường không thể kết xuất; chụp tự động sẽ tiếp tục thử lại ở nền."
 }

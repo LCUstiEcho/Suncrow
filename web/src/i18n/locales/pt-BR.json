@@ -3581,5 +3581,19 @@
   "Company logo restored to default": "Logo da empresa restaurado para o padrão",
   "Logo reset failed: {error}": "Falha ao restaurar o logo: {error}",
   "Upload image": "Enviar imagem",
-  "Not removable": "Não removível"
+  "Not removable": "Não removível",
+  "Not collected": "Não coletado",
+  "Not returned": "Não retornado",
+  "Requires service detection": "Requer detecção de serviço",
+  "IP not locatable": "IP não localizável",
+  "Private or reserved IP": "IP privado ou reservado",
+  "The HTTP probe has not finished; the automatic pass will retry it.": "A sondagem HTTP ainda não terminou; a passagem automática tentará novamente.",
+  "The probe failed or returned an error, so this field was not captured.": "A sondagem falhou ou retornou um erro, então este campo não foi coletado.",
+  "The probe succeeded, but the target did not return this field.": "A sondagem foi bem-sucedida, mas o alvo não retornou este campo.",
+  "Filled by nmap service/version detection; an HTTP probe does not provide it.": "Preenchido pela detecção de serviço/versão do nmap; uma sondagem HTTP não fornece isso.",
+  "Private or reserved IP (such as a proxy fake-IP); GeoIP cannot map it.": "IP privado ou reservado (como um fake-IP de proxy); o GeoIP não consegue mapeá-lo.",
+  "GeoIP is not configured, or the database has no country for this IP.": "O GeoIP não está configurado ou o banco não tem país para este IP.",
+  "No IP has been resolved for this asset yet.": "Nenhum IP foi resolvido para este ativo ainda.",
+  "This IP is private or reserved. Ignore this for internal assets; if a public domain resolves here, a proxy fake-IP or DNS interception is the usual cause, so GeoIP, CDN and some fingerprints cannot be completed. Use real DNS and direct egress on the scan node.": "Este IP é privado ou reservado. Ignore isto para ativos internos; se um domínio público resolver para cá, um fake-IP de proxy ou interceptação de DNS costuma ser a causa, então GeoIP, CDN e algumas impressões digitais não podem ser completados. Use DNS real e saída direta no nó de varredura.",
+  "Error responses usually cannot be rendered; automatic capture will keep retrying in the background.": "Respostas de erro geralmente não podem ser renderizadas; a captura automática continuará tentando em segundo plano."
 }
