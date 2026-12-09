@@ -1863,6 +1863,22 @@ export interface Tool {
   calls?: number; // persistent runtime invocation count (older APIs may omit it)
 }
 
+// Runtime environment behind the tool catalog: what the panel image ships and
+// what a task's Bash (the worker image) can actually call.
+export interface ToolEnvironmentBinary {
+  name: string;
+  layer: string; // recon | web | network | dns | cracking | browser | reverse | runtime
+  available: boolean;
+  path?: string; // panel only: resolved path
+}
+
+export interface ToolEnvironment {
+  sandbox_mode: "required" | "off";
+  panel: ToolEnvironmentBinary[];
+  worker: ToolEnvironmentBinary[];
+  worker_image_source: string;
+}
+
 // ---- Stats ----
 export interface Stats {
   assets: number;
