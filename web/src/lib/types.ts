@@ -2714,6 +2714,19 @@ export interface ScanProfile {
   updated_at: string;
 }
 
+export interface WebFingerprintRule {
+  id: number;
+  name: string;
+  field: "title" | "webserver" | "technology" | "url" | "favicon";
+  match_type: "contains" | "equals" | "prefix" | "regex";
+  pattern: string;
+  technology: string;
+  enabled: boolean;
+  priority: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ScanEnginePack {
   id: number;
   engine: string;

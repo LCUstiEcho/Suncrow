@@ -108,10 +108,12 @@ type PortService struct {
 
 // AssetStore operates on the assets table.
 type AssetStore struct {
-	db      *DB
-	company *CompanyStore
-	tx      *sql.Tx
-	source  *AssetProvenanceInput
+	db            *DB
+	company       *CompanyStore
+	tx            *sql.Tx
+	source        *AssetProvenanceInput
+	fpRules       []WebFingerprintRule
+	fpRulesLoaded bool
 }
 
 // Assets returns the asset store.

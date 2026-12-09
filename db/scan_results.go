@@ -366,6 +366,11 @@ func screenshotIsGenericErrorPage(a *ingest.Asset) bool {
 }
 
 func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int64, error) {
+	if a.Type == "service" && a.URL != "" {
+		if extra := matchWebFingerprintRules(as.loadWebFingerprintRules(), a); len(extra) > 0 {
+			a.Technologies = append(a.Technologies, extra...)
+		}
+	}
 	switch a.Type {
 	case "root_domain":
 		return as.UpsertRootDomain(UpsertRootDomainReq{Domain: a.Domain, ICP: a.ICP, TaskID: taskID})
