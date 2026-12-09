@@ -39,6 +39,9 @@ type Filter struct {
 	OnScanJobFinished bool `json:"on_scan_job_finished"`
 	// OnPageChange opts this channel into page content change alerts.
 	OnPageChange bool `json:"on_page_change"`
+	// OnAssetSourceDiff opts this channel into external asset-source refresh
+	// diff alerts (currently FOFA refresh plans).
+	OnAssetSourceDiff bool `json:"on_asset_source_diff"`
 }
 
 // ParseFilter parses a channel's filter configuration.
@@ -109,6 +112,9 @@ func Match(f Filter, s Snapshot) bool {
 	}
 	if s.Kind == EventPageChanged {
 		return f.OnPageChange
+	}
+	if s.Kind == EventAssetSourceDiff {
+		return f.OnAssetSourceDiff
 	}
 	// Status-change events are only received by channels that explicitly opted
 	// in. Default is off, because the vast majority of users expect "push" to

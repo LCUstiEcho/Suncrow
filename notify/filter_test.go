@@ -98,6 +98,19 @@ func TestMatchPageChangedOptIn(t *testing.T) {
 	}
 }
 
+func TestMatchAssetSourceDiffOptIn(t *testing.T) {
+	ev := Snapshot{Kind: EventAssetSourceDiff}
+	if Match(Filter{}, ev) {
+		t.Fatal("asset source diff alerts must be opt-in")
+	}
+	if !Match(Filter{OnAssetSourceDiff: true}, ev) {
+		t.Fatal("opted-in channel should receive asset source diff alerts")
+	}
+	if Match(Filter{OnPageChange: true}, ev) {
+		t.Fatal("page-change opt-in must not imply asset source diff opt-in")
+	}
+}
+
 func TestMatchScopeRestrictions(t *testing.T) {
 	ev := Snapshot{
 		Kind:      EventFindingCreated,
