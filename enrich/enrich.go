@@ -590,11 +590,15 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) (string, e
 	statusCode := resp.StatusCode
 	bodyLen := int64(len(body))
 	title := extractTitle(body)
+	faviconHash, faviconURL := e.fetchFavicon(ctx, client, rawURL, body)
 	if e.as != nil {
 		if id > 0 {
 			if err := e.as.SetAssetHTTP(id, &statusCode, &bodyLen, title); err != nil {
 				slog.Warn("[enrich] storing HTTP probe result failed", "asset", id, "url", rawURL, "err", err)
 				return "", err
+			}
+			if err := e.as.SetAssetFavicon(id, faviconHash, faviconURL); err != nil {
+				slog.Warn("[enrich] storing favicon failed", "asset", id, "url", rawURL, "err", err)
 			}
 		} else {
 			if _, err := e.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
@@ -602,6 +606,8 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) (string, e
 				StatusCode:    &statusCode,
 				ContentLength: &bodyLen,
 				PageTitle:     title,
+				FaviconMMH3:   faviconHash,
+				FaviconURL:    faviconURL,
 			}); err != nil {
 				slog.Warn("[enrich] storing HTTP probe result failed", "url", rawURL, "err", err)
 				return "", err

@@ -14,6 +14,7 @@ export function ArtifactImage({
   className,
   expandable = false,
   deferLoad = false,
+  thumbnail = false,
 }: {
   artifactId: number;
   alt: string;
@@ -26,6 +27,8 @@ export function ArtifactImage({
    * the artifact endpoint busy for no benefit.
    */
   deferLoad?: boolean;
+  /** Fetch the small list thumbnail instead of the full screenshot. */
+  thumbnail?: boolean;
 }) {
   const [src, setSrc] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
@@ -63,7 +66,7 @@ export function ArtifactImage({
     setDecodeFailed(false);
     setFailure("");
     api
-      .scanArtifactBlob(artifactId, true)
+      .scanArtifactBlob(artifactId, true, thumbnail)
       .then((blob) => {
         if (!active) return;
         objectURL = URL.createObjectURL(blob);
@@ -79,7 +82,7 @@ export function ArtifactImage({
       active = false;
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [artifactId, visible]);
+  }, [artifactId, visible, thumbnail]);
 
   if (!visible) {
     return <span ref={hostRef} className={cn("block bg-muted/30", className)} aria-hidden />;

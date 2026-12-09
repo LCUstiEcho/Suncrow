@@ -95,7 +95,8 @@ func (s *ScanStore) LinkHTTPScreenshotSiblings() (int64, error) {
 	res, err := s.db.Exec(`
 UPDATE assets a
 SET screenshot_artifact_id=s.screenshot_artifact_id,
-    screenshot_attempts=0
+    screenshot_attempts=0,
+    screenshot_skip_reason=''
 FROM assets s
 WHERE a.type='service'
   AND a.screenshot_artifact_id IS NULL
@@ -128,7 +129,8 @@ func (s *ScanStore) LinkRedirectScreenshotSiblings() (int64, error) {
 	res, err := s.db.Exec(`
 UPDATE assets a
 SET screenshot_artifact_id=s.screenshot_artifact_id,
-    screenshot_attempts=0
+    screenshot_attempts=0,
+    screenshot_skip_reason=''
 FROM assets s
 WHERE a.type='service'
   AND a.service_type='http'
@@ -161,7 +163,8 @@ WHERE a.type='service'
 func (s *ScanStore) ClearInvalidScreenshotRefs() (int64, error) {
 	res, err := s.db.Exec(`
 UPDATE assets a
-SET screenshot_artifact_id=NULL, screenshot_attempted_at=NULL, screenshot_attempts=0
+SET screenshot_artifact_id=NULL, screenshot_attempted_at=NULL, screenshot_attempts=0,
+    screenshot_skip_reason=''
 WHERE a.screenshot_artifact_id IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM scan_artifacts sa
@@ -207,6 +210,38 @@ WHERE id = ANY($1::bigint[])
 	return err
 }
 
+// MarkScreenshotSkipped records a terminal quality decision (for example a
+// generic 404 error page) so the automatic collector does not keep capturing
+// the same non-useful page. A manual screenshot job clears the marker.
+func (s *ScanStore) MarkScreenshotSkipped(assetID int64, reason string) error {
+	if assetID <= 0 {
+		return nil
+	}
+	_, err := s.db.Exec(`
+UPDATE assets
+SET screenshot_artifact_id=NULL,
+    screenshot_attempted_at=now(),
+    screenshot_attempts=GREATEST(screenshot_attempts, 3),
+    screenshot_skip_reason=$2
+WHERE id=$1`, assetID, strings.TrimSpace(reason))
+	return err
+}
+
+// ResetScreenshotAttempts makes a manual capture a real retry. Automatic
+// collectors keep their attempt counters so backoff cannot be bypassed.
+func (s *ScanStore) ResetScreenshotAttempts(assetIDs []int64) error {
+	if len(assetIDs) == 0 {
+		return nil
+	}
+	_, err := s.db.Exec(`
+UPDATE assets
+SET screenshot_attempted_at=NULL,
+    screenshot_attempts=0,
+    screenshot_skip_reason=''
+WHERE id = ANY($1::bigint[])`, assetIDs)
+	return err
+}
+
 // ClaimScreenshotCandidates atomically selects assets missing a screenshot and
 // stamps their last attempt. Active screenshot jobs are excluded by scope URL,
 // and a failed capture is retried only after retryAfter elapses.
@@ -246,9 +281,10 @@ WITH candidates AS (
                    ELSE $2::int END * interval '1 second')
       )
       AND COALESCE(a.status_code,0) <> 204
+      AND COALESCE(a.screenshot_skip_reason,'') = ''
       AND NOT (
           a.screenshot_attempts >= 3
-          AND COALESCE(a.status_code,0) BETWEEN 300 AND 399
+          AND COALESCE(a.status_code,0) NOT BETWEEN 200 AND 299
       )
       AND NOT EXISTS (
           SELECT 1

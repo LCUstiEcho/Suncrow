@@ -259,6 +259,14 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID 
 		if id > 0 {
 			out.Asset = true
 			out.AssetID = id
+			screenshotID := payload.ScreenshotArtifactID
+			skipReason := ""
+			if screenshotID > 0 && screenshotIsGenericErrorPage(payload.Asset) {
+				// A generic 404/403/5xx page is not useful evidence. Drop the
+				// reference and let the quality lane explain why.
+				screenshotID = 0
+				skipReason = "error_page"
+			}
 			if err := as.UpdateAssetEnrichment(id, AssetEnrichment{
 				WebServer:            payload.WebServer,
 				CDNName:              payload.CDNName,
@@ -267,9 +275,14 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID 
 				TLS:                  payload.TLS,
 				ResponseBodyHash:     payload.ResponseBodyHash,
 				FirstSeen:            payload.FirstSeen,
-				ScreenshotArtifactID: payload.ScreenshotArtifactID,
+				ScreenshotArtifactID: screenshotID,
 			}); err != nil {
 				return out, err
+			}
+			if skipReason != "" {
+				if err := as.Scans().MarkScreenshotSkipped(id, skipReason); err != nil {
+					return out, err
+				}
 			}
 		}
 	}
@@ -292,6 +305,29 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'new',$8::jsonb)`,
 		out.Candidate = true
 	}
 	return out, nil
+}
+
+// screenshotIsGenericErrorPage identifies the default server/vendor error
+// pages that carry no asset-specific evidence. Custom-branded error pages and
+// login walls are intentionally kept.
+func screenshotIsGenericErrorPage(a *ingest.Asset) bool {
+	if a == nil || a.StatusCode == nil || *a.StatusCode < 400 {
+		return false
+	}
+	title := strings.ToLower(strings.Join(strings.Fields(a.PageTitle), " "))
+	if title == "" {
+		return a.ContentLength != nil && *a.ContentLength > 0 && *a.ContentLength < 512
+	}
+	for _, marker := range []string{
+		"400 bad request", "401 unauthorized", "403 forbidden", "404 not found",
+		"500 internal server error", "502 bad gateway", "503 service unavailable",
+		"504 gateway timeout", "access denied", "page not found", "not found",
+	} {
+		if title == marker || strings.HasPrefix(title, marker+" ") || strings.HasSuffix(title, " "+marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int64, error) {
@@ -393,6 +429,7 @@ UPDATE assets SET
     first_seen = CASE WHEN $8::timestamptz IS NULL THEN first_seen ELSE LEAST(first_seen, $8::timestamptz) END,
     screenshot_artifact_id = COALESCE(NULLIF($9::bigint,0), screenshot_artifact_id),
     screenshot_attempts = CASE WHEN NULLIF($9::bigint,0) IS NULL THEN screenshot_attempts ELSE 0 END,
+    screenshot_skip_reason = CASE WHEN NULLIF($9::bigint,0) IS NULL THEN screenshot_skip_reason ELSE '' END,
     record_value = (SELECT ARRAY(SELECT DISTINCT unnest(assets.record_value || $10::text[]))),
     country_code = COALESCE(NULLIF(assets.country_code,''), NULLIF($11,''), ''),
     icp = COALESCE(NULLIF(assets.icp,''), NULLIF($12,'')),
@@ -468,6 +505,27 @@ UPDATE assets SET
     page_title = COALESCE(NULLIF($4,''), page_title),
     updated_at = now()
 WHERE id=$1`, assetID, statusCode, contentLength, title)
+	return err
+}
+
+// SetAssetFavicon fills favicon metadata without replacing a scanner-provided
+// value. The HTTP completion probe uses it so one request yields status, title
+// and an icon hash.
+func (s *AssetStore) SetAssetFavicon(assetID int64, hash, iconURL string) error {
+	if assetID <= 0 {
+		return nil
+	}
+	hash = SanitizeAssetText(hash, 128)
+	iconURL = SanitizeAssetText(iconURL, 2048)
+	if hash == "" && iconURL == "" {
+		return nil
+	}
+	_, err := s.execer().Exec(`
+UPDATE assets SET
+    favicon_mmh3 = COALESCE(NULLIF(favicon_mmh3,''), NULLIF($2,'')),
+    favicon_url = COALESCE(NULLIF(favicon_url,''), NULLIF($3,'')),
+    updated_at = now()
+WHERE id=$1`, assetID, hash, iconURL)
 	return err
 }
 

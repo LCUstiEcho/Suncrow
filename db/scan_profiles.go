@@ -211,6 +211,33 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "asset-refresh",
+			description: "Refresh HTTP status, title, web server and favicon for library assets",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{
+						ID:        "refresh",
+						Stage:     "websites",
+						Engine:    "httpx",
+						Input:     "http_url",
+						BatchSize: 100,
+						Params: map[string]any{
+							"web_server": true,
+							"cdn":        false,
+							"jarm":       false,
+							"tls":        false,
+							"favicon":    true,
+							"screenshot": false,
+							"threads":    8,
+							"timeout":    10,
+							"retries":    0,
+						},
+					},
+				},
+			},
+		},
+		{
 			name:        "full-surface",
 			description: "Discovery, HTTP probe, port scan, service detection and vulnerability candidates",
 			definition: scan.ProfileDefinition{

@@ -57,6 +57,13 @@ func (s *Server) createScanJob(w http.ResponseWriter, r *http.Request) {
 		writeScanValidationErr(w, err)
 		return
 	}
+	if profile, profileErr := store.GetScanProfile(req.ProfileID); profileErr == nil && profile != nil && profile.Name == "http-screenshot" {
+		if ids := scanAssetIDsFromRef(req.TargetSourceRef); len(ids) > 0 {
+			if err := store.ResetScreenshotAttempts(ids); err != nil {
+				log.Printf("[screenshots] reset manual attempt state job=%d: %v", job.ID, err)
+			}
+		}
+	}
 	if req.Start {
 		job, err = store.StartScanJob(job.ID)
 		if err != nil {
@@ -65,6 +72,21 @@ func (s *Server) createScanJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"job": job})
+}
+
+// scanAssetIDsFromRef extracts the optional asset_ids array from a manual
+// screenshot target reference without rejecting unrelated job sources.
+func scanAssetIDsFromRef(raw json.RawMessage) []int64 {
+	if len(raw) == 0 {
+		return nil
+	}
+	var ref struct {
+		AssetIDs []int64 `json:"asset_ids"`
+	}
+	if json.Unmarshal(raw, &ref) != nil {
+		return nil
+	}
+	return ref.AssetIDs
 }
 
 // POST /api/scan/jobs/{id}/start
@@ -168,6 +190,7 @@ func (s *Server) deleteScanJob(w http.ResponseWriter, r *http.Request) {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			log.Printf("[scan] delete job %d artifact %d: %v", id, artifact.ID, err)
 		}
+		_ = os.Remove(path + ".thumb.jpg")
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
@@ -308,22 +331,37 @@ func (s *Server) downloadScanArtifact(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	f, err := os.Open(path)
+	servePath := path
+	serveName := a.Filename
+	serveType := a.ContentType
+	if r.URL.Query().Get("thumb") == "1" && a.Kind == "screenshot" {
+		if thumb := path + ".thumb.jpg"; fileExists(thumb) {
+			servePath = thumb
+			serveName = strings.TrimSuffix(a.Filename, filepath.Ext(a.Filename)) + ".thumb.jpg"
+			serveType = "image/jpeg"
+		}
+	}
+	f, err := os.Open(servePath)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "artifact file not found")
 		return
 	}
 	defer f.Close()
-	if a.ContentType != "" {
-		w.Header().Set("Content-Type", a.ContentType)
+	if serveType != "" {
+		w.Header().Set("Content-Type", serveType)
 	}
 	disposition := "attachment"
-	if r.URL.Query().Get("inline") == "1" && strings.HasPrefix(strings.ToLower(a.ContentType), "image/") {
+	if r.URL.Query().Get("inline") == "1" && strings.HasPrefix(strings.ToLower(serveType), "image/") {
 		disposition = "inline"
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disposition, a.Filename))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disposition, serveName))
 	w.Header().Set("X-Content-SHA256", a.SHA256)
-	http.ServeContent(w, r, a.Filename, a.CreatedAt, f)
+	http.ServeContent(w, r, serveName, a.CreatedAt, f)
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 func (s *Server) confineScanArtifactPath(p string) (string, error) {

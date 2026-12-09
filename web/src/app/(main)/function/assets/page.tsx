@@ -13,7 +13,9 @@ import {
   ChevronRightIcon,
   ClockIcon,
   CopyIcon,
+  DownloadIcon,
   ExternalLinkIcon,
+  FileJsonIcon,
   FingerprintIcon,
   FolderSync,
   GlobeIcon,
@@ -49,6 +51,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Combobox,
   ComboboxContent,
   ComboboxEmpty,
@@ -74,6 +82,7 @@ import type {
   Asset,
   AssetCompletion,
   AssetCompletionLane,
+  AssetHealth,
   AssetOverview,
   AssetProvenance,
   AssetQualityReport,
@@ -291,6 +300,7 @@ export default function AssetsPage() {
   const [qualityLoading, setQualityLoading] = React.useState(false);
   const [qualitySelected, setQualitySelected] = React.useState<Set<number>>(() => new Set());
   const [overview, setOverview] = React.useState<AssetOverview | null>(null);
+  const [health, setHealth] = React.useState<AssetHealth | null>(null);
   const [overviewLoading, setOverviewLoading] = React.useState(false);
 
   const setQuery = React.useCallback((value: string) => dispatch({ type: "queryChanged", query: value }), []);
@@ -338,6 +348,15 @@ export default function AssetsPage() {
       .finally(() => setOverviewLoading(false));
   }, [companyId, unassignedOnly]);
 
+  const loadHealth = React.useCallback(() => {
+    api
+      .assetHealth(companyId, unassignedOnly)
+      .then(setHealth)
+      .catch(() => {
+        /* Health is advisory; keep the last snapshot on transient errors. */
+      });
+  }, [companyId, unassignedOnly]);
+
   const loadQualityRows = React.useCallback(async () => {
     setQualityLoading(true);
     try {
@@ -355,15 +374,17 @@ export default function AssetsPage() {
     loadMeta();
     loadQuality();
     loadOverview();
+    loadHealth();
     dispatch({ type: "refreshRequested" });
     if (qualityOpen) void loadQualityRows();
-  }, [loadMeta, loadQuality, loadOverview, loadQualityRows, qualityOpen]);
+  }, [loadMeta, loadQuality, loadOverview, loadHealth, loadQualityRows, qualityOpen]);
 
   React.useEffect(() => {
     loadMeta();
     loadQuality();
     loadOverview();
-  }, [loadMeta, loadQuality, loadOverview]);
+    loadHealth();
+  }, [loadMeta, loadQuality, loadOverview, loadHealth]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a company or quick-filter change intentionally resets server pagination.
   React.useEffect(() => dispatch({ type: "pagination/pageChanged", page: 0 }), [companyId, unassignedOnly, facets]);
@@ -467,6 +488,34 @@ export default function AssetsPage() {
     });
   };
 
+  const [exporting, setExporting] = React.useState(false);
+  const exportAssets = async (format: "csv" | "json") => {
+    if (exporting || tab === "overview") return;
+    setExporting(true);
+    try {
+      const { blob, filename } = await api.exportAssets({
+        format,
+        type: tab,
+        dsl: effectiveQuery || undefined,
+        companyId,
+        unassigned: unassignedOnly,
+      });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(href);
+      toast.success(t("Assets exported"));
+    } catch (error) {
+      toast.error(t("Failed to export assets: {error}", { error: (error as Error).message }));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const searchBox = (
     <div className="w-full min-w-0 max-w-2xl">
       <AssetDslSearch
@@ -501,6 +550,26 @@ export default function AssetsPage() {
                 {t("Asset Sync")}
               </Link>
             </Button>
+            {tab !== "overview" && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" disabled={exporting}>
+                    <DownloadIcon className="size-4" />
+                    {exporting ? t("Exporting…") : t("Export")}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => void exportAssets("csv")}>
+                    <DownloadIcon className="size-4" />
+                    {t("Export CSV")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void exportAssets("json")}>
+                    <FileJsonIcon className="size-4" />
+                    {t("Export JSON")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             <RefreshButton busy={loading} onClick={refresh} />
           </>
         }
@@ -648,6 +717,7 @@ export default function AssetsPage() {
         {tab === "overview" ? (
           <AssetOverviewPanel
             overview={overview}
+            health={health}
             quality={qualityReport}
             tabs={DATA_TABS}
             companyName={companyId ? companyName(companyId) : undefined}
@@ -1013,6 +1083,7 @@ export default function AssetsPage() {
                           alt={t("Screenshot of {name}", { name: firstNonEmpty(asset.domain, asset.ip) ?? "service" })}
                           className="h-full w-full object-cover"
                           deferLoad
+                          thumbnail
                         />
                       ) : (
                         <span className="flex h-full items-center justify-center text-muted-foreground/60">
@@ -1500,8 +1571,14 @@ function completionReasonLabel(reason?: string): string {
       return t("The saved screenshot is unavailable and will be captured again");
     case "no_content":
       return t("No renderable content");
+    case "error_page":
+      return t("Generic error page; screenshot not retained");
+    case "awaiting_probe":
+      return t("Waiting for the automatic HTTP refresh");
+    case "probe_backoff":
+      return t("HTTP refresh is backing off after repeated failures");
     case "no_renderable_page":
-      return t("Redirect-only response; no page to capture");
+      return t("No renderable page");
     default:
       return reason ?? "";
   }

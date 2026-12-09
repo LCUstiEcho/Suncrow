@@ -35,13 +35,23 @@ func (s *Server) initScanPlane() {
 	}
 	go s.runScanArtifactGC(s.ctx)
 	go s.runScreenshotCollector(s.ctx)
+	go s.runAssetProbeCollector(s.ctx)
 }
 
 // runScanArtifactGC removes scan artifacts older than the configured
 // retention window. A zero or negative retention disables the task.
 func (s *Server) runScanArtifactGC(ctx context.Context) {
-	days, err := strconv.Atoi(strings.TrimSpace(os.Getenv("SUNCROW_SCAN_ARTIFACT_RETENTION_DAYS")))
-	if err != nil || days <= 0 {
+	raw := strings.TrimSpace(os.Getenv("SUNCROW_SCAN_ARTIFACT_RETENTION_DAYS"))
+	days := 30
+	if raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			log.Printf("[scan] artifact GC disabled: invalid SUNCROW_SCAN_ARTIFACT_RETENTION_DAYS=%q", raw)
+			return
+		}
+		days = parsed
+	}
+	if days == 0 {
 		return
 	}
 	retention := time.Duration(days) * 24 * time.Hour
@@ -77,6 +87,7 @@ func (s *Server) purgeScanArtifacts(cutoff time.Time) {
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				log.Printf("[scan] artifact GC: remove %d: %v", item.ID, err)
 			}
+			_ = os.Remove(path + ".thumb.jpg")
 		}
 		if len(items) < 500 {
 			return

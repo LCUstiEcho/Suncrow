@@ -17,7 +17,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { t } from "@/i18n";
-import type { Asset, AssetOverview, AssetQualityReport, AssetSourceKind } from "@/lib/types";
+import { formatBytes } from "@/lib/format";
+import type { Asset, AssetHealth, AssetOverview, AssetQualityReport, AssetSourceKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type OverviewTab = {
@@ -62,6 +63,7 @@ const QUALITY_LABEL: Record<string, string> = {
 
 export function AssetOverviewPanel({
   overview,
+  health,
   quality,
   tabs,
   companyName,
@@ -74,6 +76,7 @@ export function AssetOverviewPanel({
   onRefresh,
 }: {
   overview: AssetOverview | null;
+  health?: AssetHealth | null;
   quality: AssetQualityReport | null;
   tabs: OverviewTab[];
   companyName?: string;
@@ -106,6 +109,7 @@ export function AssetOverviewPanel({
   const serviceTotal = overview.service_total ?? 0;
   const screenshotReady = overview.screenshot_ready ?? 0;
   const screenshotPct = serviceTotal > 0 ? Math.round((screenshotReady / serviceTotal) * 100) : 0;
+  const pct = (value: number, total: number) => (total > 0 ? Math.round((value / total) * 100) : 0);
 
   return (
     <div className="scrollbar-soft min-h-0 flex-1 space-y-3 overflow-y-auto pb-2">
@@ -341,6 +345,65 @@ export function AssetOverviewPanel({
                   {overview.dns_pending ?? 0}
                 </Badge>
               </div>
+              {health && (
+                <>
+                  <div className="grid grid-cols-3 gap-2 border-t pt-3 text-center">
+                    <HealthStat label={t("Status")} value={`${pct(health.status_covered, health.http_total)}%`} />
+                    <HealthStat label={t("Title")} value={`${pct(health.title_covered, health.http_total)}%`} />
+                    <HealthStat label={t("Icons")} value={`${pct(health.favicon_covered, health.http_total)}%`} />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 text-muted-foreground">
+                      <RefreshCwIcon className="size-3.5" />
+                      {t("HTTP refresh queue")}
+                    </span>
+                    <span className="flex items-center gap-1.5 tabular-nums">
+                      <Badge variant="outline" className="text-[10px]">
+                        {t("{count} pending", { count: health.probe_pending })}
+                      </Badge>
+                      {(health.probe_backoff ?? 0) > 0 && (
+                        <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                          {t("{count} backoff", { count: health.probe_backoff })}
+                        </Badge>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 text-muted-foreground">
+                      <CameraIcon className="size-3.5" />
+                      {t("Screenshot queue")}
+                    </span>
+                    <span className="flex items-center gap-1.5 tabular-nums">
+                      <Badge variant="outline" className="text-[10px]">
+                        {t("{count} pending", { count: health.screenshot_pending })}
+                      </Badge>
+                      {(health.screenshot_skipped ?? 0) > 0 && (
+                        <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                          {t("{count} skipped", { count: health.screenshot_skipped })}
+                        </Badge>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t pt-3 text-xs">
+                    <span className="flex items-center gap-1.5 text-muted-foreground">
+                      <DatabaseIcon className="size-3.5" />
+                      {t("Screenshot storage")}
+                    </span>
+                    <span className="text-muted-foreground tabular-nums">
+                      {t("{count} files · {size}", {
+                        count: health.screenshot_artifacts,
+                        size: formatBytes(health.screenshot_bytes),
+                      })}
+                    </span>
+                  </div>
+                  {((health.invalid_screenshot_refs ?? 0) > 0 || (health.stale_screenshot_jobs ?? 0) > 0) && (
+                    <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-2.5 py-2 text-[11px] text-amber-700 dark:text-amber-400">
+                      {t("Invalid screenshot refs")}: {health.invalid_screenshot_refs ?? 0} ·{" "}
+                      {t("Stale jobs")}: {health.stale_screenshot_jobs ?? 0}
+                    </div>
+                  )}
+                </>
+              )}
             </CardContent>
           </Card>
 
@@ -441,4 +504,13 @@ function MetricCard({
     );
   }
   return <div className="flex min-h-28 items-start gap-3 rounded-xl border bg-card p-3">{content}</div>;
+}
+
+function HealthStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border bg-muted/15 px-2 py-1.5">
+      <div className="font-semibold text-sm tabular-nums">{value}</div>
+      <div className="text-[10px] text-muted-foreground">{label}</div>
+    </div>
+  );
 }

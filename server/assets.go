@@ -1,13 +1,16 @@
 package server
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
 )
@@ -345,14 +348,99 @@ const (
 	maxAssetPageSize     = 200
 )
 
+type assetListQuery struct {
+	typ        string
+	quality    string
+	dsl        string
+	taskID     int64
+	companyID  int64
+	unassigned bool
+}
+
+func parseAssetListQuery(q url.Values) (assetListQuery, error) {
+	aq := assetListQuery{
+		typ:        q.Get("type"),
+		quality:    q.Get("quality"),
+		dsl:        q.Get("dsl"),
+		unassigned: q.Get("unassigned") == "1",
+	}
+	aq.taskID, _ = strconv.ParseInt(q.Get("task_id"), 10, 64)
+	aq.companyID, _ = strconv.ParseInt(q.Get("company_id"), 10, 64)
+	if aq.unassigned && aq.companyID > 0 {
+		return aq, errors.New("unassigned and company_id are mutually exclusive")
+	}
+	if aq.quality != "" && aq.quality != db.AssetQualityOK && aq.quality != db.AssetQualitySuspicious {
+		return aq, errors.New("quality must be ok or suspicious")
+	}
+	if aq.dsl != "" {
+		if err := db.ValidateDSL(aq.dsl); err != nil {
+			return aq, err
+		}
+	}
+	return aq, nil
+}
+
+func queryAssetList(as *db.AssetStore, aq assetListQuery, limit, offset int) ([]*db.Asset, int, error) {
+	assets := []*db.Asset{}
+	total := 0
+	var err error
+	switch {
+	case aq.quality != "":
+		total, err = as.CountByQuality(aq.quality, aq.typ, aq.companyID, aq.taskID)
+		if err == nil && offset < total {
+			assets, err = as.QueryByQuality(aq.quality, aq.typ, limit, offset, aq.companyID, aq.taskID)
+		}
+	case aq.dsl != "":
+		if aq.unassigned {
+			total, err = as.CountDSLUnassigned(aq.dsl, aq.typ)
+			if err == nil && offset < total {
+				assets, err = as.QueryDSLUnassigned(aq.dsl, aq.typ, limit, offset)
+			}
+		} else {
+			total, err = as.CountDSLForCompany(aq.dsl, aq.typ, aq.taskID, aq.companyID)
+			if err == nil && offset < total {
+				assets, err = as.QueryDSLForCompany(aq.dsl, aq.typ, aq.taskID, aq.companyID, limit, offset)
+			}
+		}
+	case aq.unassigned:
+		total, err = as.CountUnassigned(aq.typ)
+		if err == nil && offset < total {
+			assets, err = as.QueryUnassigned(aq.typ, limit, offset)
+		}
+	case aq.companyID > 0:
+		total, err = as.CountByCompany(aq.companyID, aq.typ)
+		if err == nil && offset < total {
+			assets, err = as.QueryByCompany(aq.companyID, aq.typ, limit, offset)
+		}
+	case aq.taskID > 0:
+		total, err = as.CountByTask(aq.taskID, aq.typ)
+		if err == nil && offset < total {
+			assets, err = as.QueryByTask(aq.taskID, aq.typ, limit, offset)
+		}
+	default:
+		if aq.typ == "" {
+			aq.typ = "root_domain"
+		}
+		total, err = as.CountByType(aq.typ)
+		if err == nil && offset < total {
+			assets, err = as.QueryByType(aq.typ, limit, offset)
+		}
+	}
+	return assets, total, err
+}
+
 func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 	as := s.assetStore()
 	if as == nil {
 		writeErr(w, 503, "database unavailable")
 		return
 	}
+	aq, err := parseAssetListQuery(r.URL.Query())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	q := r.URL.Query()
-	typ := q.Get("type")
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	if limit <= 0 {
@@ -363,78 +451,7 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 	if offset < 0 {
 		offset = 0
 	}
-
-	assets := []*db.Asset{}
-	var err error
-	// total is the full match count ignoring limit/offset. Count first so an offset
-	// beyond the last row can return an empty page without an expensive scan.
-	total := 0
-	quality := q.Get("quality")
-	taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
-	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
-	unassigned := q.Get("unassigned") == "1"
-	if unassigned && companyID > 0 {
-		writeErr(w, http.StatusBadRequest, "unassigned and company_id are mutually exclusive")
-		return
-	}
-
-	if quality != "" {
-		if quality != db.AssetQualityOK && quality != db.AssetQualitySuspicious {
-			writeErr(w, http.StatusBadRequest, "quality must be ok or suspicious")
-			return
-		}
-		total, err = as.CountByQuality(quality, typ, companyID, taskID)
-		if err == nil && offset < total {
-			assets, err = as.QueryByQuality(quality, typ, limit, offset, companyID, taskID)
-		}
-	} else if dsl := q.Get("dsl"); dsl != "" {
-		if err := db.ValidateDSL(dsl); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		// task_id scopes the DSL search to a task's assets (the task detail
-		// "test assets" search); 0 means the global asset view. company_id
-		// narrows it to one company (the sidebar switcher). Both are applied as
-		// SQL clauses next to the compiled DSL, never pasted into the DSL text.
-		if unassigned {
-			total, err = as.CountDSLUnassigned(dsl, typ)
-			if err == nil && offset < total {
-				assets, err = as.QueryDSLUnassigned(dsl, typ, limit, offset)
-			}
-		} else {
-			total, err = as.CountDSLForCompany(dsl, typ, taskID, companyID)
-			if err == nil && offset < total {
-				assets, err = as.QueryDSLForCompany(dsl, typ, taskID, companyID, limit, offset)
-			}
-		}
-	} else {
-		switch {
-		case unassigned:
-			total, err = as.CountUnassigned(typ)
-			if err == nil && offset < total {
-				assets, err = as.QueryUnassigned(typ, limit, offset)
-			}
-		case companyID > 0:
-			total, err = as.CountByCompany(companyID, typ)
-			if err == nil && offset < total {
-				assets, err = as.QueryByCompany(companyID, typ, limit, offset)
-			}
-		case taskID > 0:
-			total, err = as.CountByTask(taskID, typ)
-			if err == nil && offset < total {
-				assets, err = as.QueryByTask(taskID, typ, limit, offset)
-			}
-		default:
-			if typ == "" {
-				typ = "root_domain"
-			}
-			total, err = as.CountByType(typ)
-			if err == nil && offset < total {
-				assets, err = as.QueryByType(typ, limit, offset)
-			}
-		}
-	}
-
+	assets, total, err := queryAssetList(as, aq, limit, offset)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -444,6 +461,131 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 		"total":  total,
 		"assets": assets,
 	})
+}
+
+const (
+	assetExportPageSize = 500
+	assetExportMaxRows  = 200000
+)
+
+// GET /api/assets/export?format=csv|json
+func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	q := r.URL.Query()
+	aq, err := parseAssetListQuery(q)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(q.Get("format")))
+	if format == "" {
+		format = "csv"
+	}
+	if format != "csv" && format != "json" {
+		writeErr(w, http.StatusBadRequest, "format must be csv or json")
+		return
+	}
+	name := "suncrow-assets"
+	if aq.companyID > 0 {
+		name += "-company-" + strconv.FormatInt(aq.companyID, 10)
+	} else if aq.unassigned {
+		name += "-unassigned"
+	}
+	name += "-" + time.Now().UTC().Format("20060102-150405") + "." + format
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	if format == "json" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	} else {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	}
+
+	var csvw *csv.Writer
+	if format == "csv" {
+		w.Write([]byte{0xEF, 0xBB, 0xBF})
+		csvw = csv.NewWriter(w)
+		_ = csvw.Write([]string{
+			"id", "type", "company_id", "domain", "root_domain", "ip", "port", "url",
+			"service_type", "service_name", "status_code", "page_title", "technologies",
+			"web_server", "cdn_name", "jarm", "country_code", "source_kind", "source_ref",
+			"screenshot_artifact_id", "last_seen", "first_seen",
+		})
+	} else {
+		_, _ = w.Write([]byte("["))
+	}
+
+	written := 0
+	firstJSON := true
+	for offset := 0; offset < assetExportMaxRows; offset += assetExportPageSize {
+		page, total, err := queryAssetList(as, aq, assetExportPageSize, offset)
+		if err != nil {
+			if format == "json" {
+				_, _ = w.Write([]byte("]"))
+			}
+			return
+		}
+		for _, a := range page {
+			if written >= assetExportMaxRows {
+				break
+			}
+			if format == "csv" {
+				_ = csvw.Write(assetCSVRow(a))
+			} else {
+				raw, err := json.Marshal(a)
+				if err != nil {
+					continue
+				}
+				if !firstJSON {
+					_, _ = w.Write([]byte(","))
+				}
+				firstJSON = false
+				_, _ = w.Write(raw)
+			}
+			written++
+		}
+		if len(page) < assetExportPageSize || offset+assetExportPageSize >= total {
+			break
+		}
+	}
+	if format == "csv" {
+		csvw.Flush()
+	} else {
+		_, _ = w.Write([]byte("]"))
+	}
+	if written >= assetExportMaxRows {
+		w.Header().Set("X-Suncrow-Truncated", "1")
+	}
+}
+
+func assetCSVRow(a *db.Asset) []string {
+	val := func(s string) string { return strings.TrimSpace(s) }
+	optInt := func(v *int) string {
+		if v == nil {
+			return ""
+		}
+		return strconv.Itoa(*v)
+	}
+	optInt64 := func(v *int64) string {
+		if v == nil {
+			return ""
+		}
+		return strconv.FormatInt(*v, 10)
+	}
+	companyID := ""
+	if a.CompanyID != nil {
+		companyID = strconv.FormatInt(*a.CompanyID, 10)
+	}
+	return []string{
+		strconv.FormatInt(a.ID, 10), val(a.Type), companyID, val(a.Domain), val(a.RootDomain),
+		val(a.IP), optInt(a.Port), val(a.URL), val(a.ServiceType), val(a.ServiceName),
+		optInt(a.StatusCode), val(a.PageTitle), strings.Join(a.Technologies, ";"),
+		val(a.WebServer), val(a.CDNName), val(a.JARM), val(a.CountryCode),
+		val(a.SourceKind), val(a.SourceRef), optInt64(a.ScreenshotArtifactID),
+		val(a.LastSeen), val(a.FirstSeen),
+	}
 }
 
 // GET /api/assets/{id}
@@ -611,6 +753,28 @@ func (s *Server) assetOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, overview)
+}
+
+// GET /api/assets/health
+func (s *Server) assetHealth(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	q := r.URL.Query()
+	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
+	unassigned := q.Get("unassigned") == "1"
+	if unassigned && companyID > 0 {
+		writeErr(w, http.StatusBadRequest, "unassigned and company_id are mutually exclusive")
+		return
+	}
+	health, err := as.Health(r.Context(), companyID, unassigned)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, health)
 }
 
 func (s *Server) assetCounts(w http.ResponseWriter, r *http.Request) {

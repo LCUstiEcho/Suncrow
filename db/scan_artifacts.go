@@ -186,8 +186,12 @@ func (s *ScanStore) PurgeScanArtifactsBefore(cutoff time.Time, limit int) ([]Pur
 	defer tx.Rollback() //nolint:errcheck
 	rows, err := tx.Query(`
 SELECT id, storage_path, size_bytes
-FROM scan_artifacts
+FROM scan_artifacts sa
 WHERE created_at < $1
+  AND NOT EXISTS (
+      SELECT 1 FROM assets a
+      WHERE a.screenshot_artifact_id = sa.id
+  )
 ORDER BY created_at, id
 FOR UPDATE SKIP LOCKED
 LIMIT $2`, cutoff, limit)
