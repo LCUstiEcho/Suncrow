@@ -351,16 +351,21 @@ func (s *ScanStore) CancelScanJob(id int64) error {
 	case scan.JobStatusCancelled, scan.JobStatusCompleted, scan.JobStatusFailed, scan.JobStatusPartial:
 		return fmt.Errorf("%w: cancel %s", ErrScanJobState, status)
 	}
-	if _, err := tx.Exec(`
-UPDATE scan_runs SET status='cancelled', finished_at=now(), error='job cancelled'
-WHERE status='running' AND work_item_id IN (SELECT id FROM scan_work_items WHERE job_id=$1)`, id); err != nil {
-		return err
-	}
+	// Stop the work items before closing their runs. A claim holds the work
+	// item row lock while inserting the run; updating runs first lets that
+	// claim commit afterwards and leaves an orphan run that stays 'running'
+	// forever. This order makes the claim finish first so the run update below
+	// always sees it.
 	if _, err := tx.Exec(`
 UPDATE scan_work_items
 SET state='cancelled', lease_expires_at=NULL, updated_at=now(),
     error=CASE WHEN error='' THEN 'job cancelled' ELSE error END
 WHERE job_id=$1 AND state IN ('pending','leased','running')`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+UPDATE scan_runs SET status='cancelled', finished_at=now(), error='job cancelled'
+WHERE status='running' AND work_item_id IN (SELECT id FROM scan_work_items WHERE job_id=$1)`, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`

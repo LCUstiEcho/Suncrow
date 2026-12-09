@@ -74,7 +74,7 @@ func main() {
 	flag.DurationVar(&cfg.pollInterval, "poll", 3*time.Second, "claim poll interval")
 	flag.DurationVar(&cfg.heartbeatInterval, "heartbeat", 10*time.Second, "node heartbeat interval")
 	flag.DurationVar(&cfg.leaseHeartbeat, "lease-heartbeat", 15*time.Second, "work item heartbeat interval")
-	flag.IntVar(&cfg.maxConcurrency, "concurrency", 2, "maximum concurrent engines")
+	flag.IntVar(&cfg.maxConcurrency, "concurrency", envInt("SUNCROW_SCAN_CONCURRENCY", 0), "maximum concurrent engines (0 = auto from host CPU/memory)")
 	flag.StringVar(&cfg.docker, "docker", "docker", "docker CLI path")
 	flag.StringVar(&cfg.engineImage, "engine-image", os.Getenv("SUNCROW_SCAN_ENGINE_IMAGE"), "fallback engine image when the pack has none")
 	flag.BoolVar(&cfg.allowUnpinned, "allow-unpinned", os.Getenv("SUNCROW_SCAN_ALLOW_UNPINNED") == "1", "allow a local image without a sha256 digest")
@@ -96,12 +96,16 @@ func main() {
 	if cfg.instanceID == "" {
 		cfg.instanceID = randomID()
 	}
+	if cfg.maxConcurrency <= 0 {
+		cfg.maxConcurrency = autoConcurrency(runtime.NumCPU(), hostMemoryMiB())
+	}
 	if cfg.nodeToken == "" && cfg.tokenFile != "" {
 		if b, err := os.ReadFile(cfg.tokenFile); err == nil {
 			cfg.nodeToken = strings.TrimSpace(string(b))
 		}
 	}
-	log.Printf("[scan-node] starting version=%s control-plane=%s work-root=%s engine-image=%s", cfg.version, cfg.controlPlane, cfg.workRoot, cfg.engineImage)
+	log.Printf("[scan-node] starting version=%s control-plane=%s work-root=%s engine-image=%s concurrency=%d",
+		cfg.version, cfg.controlPlane, cfg.workRoot, cfg.engineImage, cfg.maxConcurrency)
 	client := &nodeClient{cfg: cfg, http: &http.Client{Timeout: 30 * time.Second}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -124,6 +128,32 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return fallback
+	}
+	return n
+}
+
+// autoConcurrency leaves CPU and memory headroom for the panel, PostgreSQL and
+// the Docker daemon. Two concurrent engines at two CPUs each can otherwise
+// saturate a four-core host, which delays lease heartbeats and makes a healthy
+// job look stuck.
+func autoConcurrency(cpus, memMiB int) int {
+	if cpus > 0 && cpus <= 4 {
+		return 1
+	}
+	if memMiB > 0 && memMiB < 8192 {
+		return 1
+	}
+	return 2
 }
 
 func envDuration(key string, fallback time.Duration) time.Duration {
@@ -330,11 +360,12 @@ func (c *nodeClient) heartbeatLoop(ctx context.Context) error {
 			}
 			n := c.fails.Add(1)
 			log.Printf("[scan-node] heartbeat failed (%d): %v", n, err)
-			if n >= 3 {
-				return fmt.Errorf("self-fence: %d consecutive heartbeat failures: %w", n, err)
-			}
-		} else {
-			c.fails.Store(0)
+			// A transient panel stall must not restart the node: every restart
+			// changes the instance id, expires the leases held by running
+			// engines, and turns one slow result write into a retry storm.
+			// Keep retrying; the control plane fences stale results by epoch.
+		} else if n := c.fails.Swap(0); n > 0 {
+			log.Printf("[scan-node] heartbeat recovered after %d failures", n)
 		}
 		select {
 		case <-ctx.Done():
@@ -477,6 +508,9 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 			exitCode = -1
 		}
 		errText = runErr.Error()
+		if exitCode == 137 {
+			errText = strings.TrimSpace(errText + " (engine container killed, likely OOM)")
+		}
 	}
 	var observations []scan.ScanObservation
 	status := scan.RunStatusSucceeded
@@ -984,11 +1018,14 @@ func defaultScreenshotThreads() int {
 			return n
 		}
 	}
-	total := hostMemoryMiB()
+	return screenshotThreadsFor(hostMemoryMiB())
+}
+
+func screenshotThreadsFor(total int) int {
 	switch {
-	case total > 0 && total < 3072:
+	case total > 0 && total < 8192:
 		return 2
-	case total > 0 && total < 6144:
+	case total > 0 && total < 16384:
 		return 3
 	}
 	return 5

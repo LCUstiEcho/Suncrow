@@ -1105,6 +1105,17 @@ VALUES ($1,'lease_expired','work item lease expired',$2::jsonb)`, e.node.Int64, 
 			return err
 		}
 	}
+	// Heal runs left behind by a claim or result write that raced with
+	// cancellation or a lease transition. A work item that is no longer
+	// leased/running cannot legitimately own a running run.
+	if _, err := tx.Exec(`
+UPDATE scan_runs r
+SET status='lost', lost_at=now(), finished_at=now(), error='work item no longer active'
+FROM scan_work_items w
+WHERE r.work_item_id=w.id AND r.status='running'
+  AND w.state NOT IN ('leased','running')`); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
