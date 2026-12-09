@@ -32,10 +32,40 @@ import {
 } from "./_state/custom-tool-dialog.reducer";
 import { createToolEditorState, type ParamRow, toolEditorReducer } from "./_state/tool-editor.reducer";
 import { initialToolsPageState, toolsPageReducer } from "./_state/tools-page.reducer";
+import { EnvironmentTab } from "./environment-tab";
 
 // Traffic tools are host tools gated by the global traffic capture switch: bindable, but
 // only usable when capture is on. Keep in sync with traffic.SeedToolMetas.
 const TRAFFIC_TOOL_KEYS = new Set(["traffic_search", "traffic_get"]);
+
+// Execution-layer hints. Most catalog entries are host-side Go handlers, so they
+// need no badge; these three groups run somewhere else and an operator debugging
+// "the tool is installed but the agent cannot use it" should see that up front.
+const SCAN_NODE_TOOLS = new Set(["create_scan_job", "get_scan_status", "list_scan_results", "ingest_scan_output"]);
+
+function runtimeBadge(tool: Tool): { label: string; title: string } | null {
+  if (SCAN_NODE_TOOLS.has(tool.key)) {
+    return {
+      label: t("Scan node"),
+      title: t("Runs on a scan node through the scan plane, not in the task worker."),
+    };
+  }
+  if (tool.key.startsWith("ghidra_")) {
+    return {
+      label: t("Ghidra sidecar"),
+      title: t("Needs the optional Ghidra sidecar; it is not part of the default deployment."),
+    };
+  }
+  if (tool.key === "ingest_bbot") {
+    return {
+      label: t("Panel image only"),
+      title: t(
+        "bbot is installed in the panel image, not in the task worker image, so Bash inside a task cannot run it.",
+      ),
+    };
+  }
+  return null;
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toRows(schema: Record<string, any>): ParamRow[] {
@@ -308,6 +338,7 @@ function ToolEditor({
 
 // ToolGridCard is one clickable tile in the catalog grid.
 function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
+  const runtime = runtimeBadge(tool);
   return (
     <button
       type="button"
@@ -335,6 +366,11 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
             {t("Disabled")}
           </Badge>
         )}
+        {runtime && (
+          <Badge variant="outline" className="px-1.5 py-0 text-[10px]" title={runtime.title}>
+            {runtime.label}
+          </Badge>
+        )}
         <Badge
           variant="secondary"
           className="ml-auto px-1.5 py-0 text-[10px] tabular-nums"
@@ -359,7 +395,7 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
 }
 
 export default function ToolsPage() {
-  const [tab, setTab] = useQueryState("tab", "system", ["system", "custom"]);
+  const [tab, setTab] = useQueryState("tab", "system", ["system", "custom", "environment"]);
   const [state, dispatch] = React.useReducer(toolsPageReducer, initialToolsPageState);
   const { tools, agents, captureOn } = state.data;
   const { query } = state;
@@ -425,6 +461,7 @@ export default function ToolsPage() {
         <TabsList>
           <TabsTrigger value="system">{t("System tools")}</TabsTrigger>
           <TabsTrigger value="custom">{t("Custom tools")}</TabsTrigger>
+          <TabsTrigger value="environment">{t("Runtime environment")}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="system">
@@ -499,6 +536,10 @@ export default function ToolsPage() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="environment">
+          <EnvironmentTab />
         </TabsContent>
       </Tabs>
 
