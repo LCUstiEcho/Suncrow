@@ -147,6 +147,74 @@ func TestAwaitControlPlaneRetriesUntilReady(t *testing.T) {
 	}
 }
 
+func TestHeartbeatLoopToleratesTransientPanelStalls(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) <= 6 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	c := &nodeClient{
+		cfg:  config{controlPlane: srv.URL, instanceID: "test", heartbeatInterval: 5 * time.Millisecond},
+		http: srv.Client(),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.heartbeatLoop(ctx) }()
+
+	time.Sleep(120 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("heartbeat loop exited during a transient failure: %v", err)
+	default:
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("heartbeat loop did not stop after cancel")
+	}
+}
+
+func TestAutoConcurrencyLeavesControlPlaneHeadroom(t *testing.T) {
+	cases := []struct {
+		cpus, memMiB, want int
+	}{
+		{2, 2048, 1},
+		{4, 7700, 1},
+		{4, 16384, 1},
+		{8, 7700, 1},
+		{8, 16384, 2},
+		{16, 32768, 2},
+	}
+	for _, tc := range cases {
+		if got := autoConcurrency(tc.cpus, tc.memMiB); got != tc.want {
+			t.Errorf("autoConcurrency(%d, %d) = %d, want %d", tc.cpus, tc.memMiB, got, tc.want)
+		}
+	}
+}
+
+func TestScreenshotThreadsGuardSmallHosts(t *testing.T) {
+	cases := []struct {
+		memMiB, want int
+	}{
+		{2048, 2},
+		{7790, 2},
+		{8192, 3},
+		{16384, 5},
+		{0, 5},
+	}
+	for _, tc := range cases {
+		if got := screenshotThreadsFor(tc.memMiB); got != tc.want {
+			t.Errorf("screenshotThreadsFor(%d) = %d, want %d", tc.memMiB, got, tc.want)
+		}
+	}
+}
+
 func TestScanNoiseProfileControlsUserAgentAndRate(t *testing.T) {
 	t.Setenv("SUNCROW_TARGET_USER_AGENT", "")
 	t.Setenv("SUNCROW_SCAN_RATE", "")
