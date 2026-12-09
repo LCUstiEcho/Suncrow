@@ -20,6 +20,7 @@ const form = (kind) => ({
   onScanJobFinished: false,
   onPageChange: false,
   onAssetSourceDiff: false,
+  onAssetSourceFailed: false,
 });
 const initial = initNotifyPageState(form("dingtalk"));
 const reduce = (actions, state = initial) => actions.reduce(notifyPageReducer, state);

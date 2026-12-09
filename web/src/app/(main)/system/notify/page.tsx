@@ -167,6 +167,7 @@ export default function NotifyPage() {
       on_scan_job_finished: form.onScanJobFinished,
       on_page_change: form.onPageChange,
       on_asset_source_diff: form.onAssetSourceDiff,
+      on_asset_source_refresh_failed: form.onAssetSourceFailed,
     };
   }
 
@@ -704,6 +705,14 @@ export default function NotifyPage() {
                       aria-label={t("Include asset source diff alerts")}
                     />
                     {t("Also push FOFA scheduled refresh changes (realtime mode only)")}
+                  </div>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Switch
+                      checked={form.onAssetSourceFailed}
+                      onCheckedChange={(v) => setF({ onAssetSourceFailed: v })}
+                      aria-label={t("Include asset source failure alerts")}
+                    />
+                    {t("Also push FOFA scheduled refresh failures (realtime mode only)")}
                   </div>
                 </div>
               </div>

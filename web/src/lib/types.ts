@@ -1512,6 +1512,7 @@ export interface NotificationFilter {
   on_scan_job_finished?: boolean; // whether to also receive scan job completion alerts
   on_page_change?: boolean; // whether to also receive page content change alerts
   on_asset_source_diff?: boolean; // whether to also receive external asset-source refresh diff alerts
+  on_asset_source_refresh_failed?: boolean; // whether to also receive external asset-source refresh failure alerts
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and

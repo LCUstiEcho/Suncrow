@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log"
 	"strings"
@@ -94,6 +95,7 @@ func (f *FofaRefreshScheduler) runOne(ctx context.Context, store *db.AssetSource
 	if err != nil {
 		log.Printf("[fofa-refresh] plan=%d: %v", plan.ID, err)
 		_ = store.FinishRefreshPlan(plan.ID, 0, "failed", err.Error())
+		f.notifyFailure(ctx, plan, err)
 		return
 	}
 	status := "succeeded"
@@ -107,6 +109,52 @@ func (f *FofaRefreshScheduler) runOne(ctx context.Context, store *db.AssetSource
 	_ = store.FinishRefreshPlan(plan.ID, result.Run.ID, status, "")
 	log.Printf("[fofa-refresh] plan=%d run=%d rows=%d cached=%d api=%d",
 		plan.ID, result.Run.ID, result.Run.ReturnedCount, result.CachedPages, result.APIQueries)
+}
+
+func (f *FofaRefreshScheduler) notifyFailure(ctx context.Context, plan db.AssetSourceRefreshPlan, cause error) {
+	if f.s.m == nil || f.s.m.pg == nil || cause == nil || ctx.Err() != nil {
+		return
+	}
+	var company string
+	_ = f.s.m.pg.QueryRow(`SELECT COALESCE(name,'') FROM companies WHERE id=$1`, plan.CompanyID).Scan(&company)
+	if company == "" {
+		company = "-"
+	}
+	planName := plan.Name
+	if planName == "" {
+		planName = fmt.Sprintf("#%d", plan.ID)
+	}
+	summary := fmt.Sprintf("Company: %s · Plan: %s · Query: %s · Error: %s", company, planName, plan.Query, cause.Error())
+	detailURL := ""
+	if base := notifyPublicBaseURL(f.s.m.pg); base != "" {
+		detailURL = strings.TrimRight(base, "/") + "/function/sync"
+	}
+	snap := notify.Snapshot{
+		Kind:            notify.EventAssetSourceFailed,
+		Headline:        fmt.Sprintf("FOFA refresh failed: %s", planName),
+		Summary:         summary,
+		DetailURL:       detailURL,
+		RefreshPlanID:   plan.ID,
+		RefreshPlanName: planName,
+		RefreshError:    cause.Error(),
+	}
+	if _, _, err := f.s.m.pg.AddNotificationEventDeduped(
+		ctx, notify.EventAssetSourceFailed, 0, snap, fofaFailureDedupeKey(plan.ID, cause, time.Now()),
+	); err != nil {
+		log.Printf("[fofa-refresh] notify failure plan=%d: %v", plan.ID, err)
+	}
+}
+
+// fofaFailureDedupeKey keeps a persistently failing plan to at most one alert
+// per error signature per UTC day. Changing the error (for example quota
+// exhausted -> network failure) is a new signal and alerts again.
+func fofaFailureDedupeKey(planID int64, cause error, now time.Time) string {
+	signature := ""
+	if cause != nil {
+		sum := sha256.Sum256([]byte(strings.TrimSpace(cause.Error())))
+		signature = fmt.Sprintf("%x", sum[:8])
+	}
+	return fmt.Sprintf("fofa-refresh-failed:%d:%s:%s", planID, signature, now.UTC().Format("20060102"))
 }
 
 func (f *FofaRefreshScheduler) notifyDiff(ctx context.Context, plan db.AssetSourceRefreshPlan, diff *db.AssetSourceRunDiff) {

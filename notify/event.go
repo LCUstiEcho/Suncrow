@@ -54,6 +54,7 @@ type Snapshot struct {
 	AssetSourceDiffID int64  `json:"asset_source_diff_id,omitempty"`
 	RefreshPlanID     int64  `json:"refresh_plan_id,omitempty"`
 	RefreshPlanName   string `json:"refresh_plan_name,omitempty"`
+	RefreshError      string `json:"refresh_error,omitempty"`
 	AddedCount        int    `json:"added_count,omitempty"`
 	RemovedCount      int    `json:"removed_count,omitempty"`
 	ChangedCount      int    `json:"changed_count,omitempty"`

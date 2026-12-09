@@ -42,6 +42,9 @@ type Filter struct {
 	// OnAssetSourceDiff opts this channel into external asset-source refresh
 	// diff alerts (currently FOFA refresh plans).
 	OnAssetSourceDiff bool `json:"on_asset_source_diff"`
+	// OnAssetSourceFailed opts this channel into external asset-source refresh
+	// failure alerts.
+	OnAssetSourceFailed bool `json:"on_asset_source_refresh_failed"`
 }
 
 // ParseFilter parses a channel's filter configuration.
@@ -115,6 +118,9 @@ func Match(f Filter, s Snapshot) bool {
 	}
 	if s.Kind == EventAssetSourceDiff {
 		return f.OnAssetSourceDiff
+	}
+	if s.Kind == EventAssetSourceFailed {
+		return f.OnAssetSourceFailed
 	}
 	// Status-change events are only received by channels that explicitly opted
 	// in. Default is off, because the vast majority of users expect "push" to
