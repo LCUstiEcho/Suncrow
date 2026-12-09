@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"image"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -255,10 +257,22 @@ func (s *Server) scanNodeWorkArtifact(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "artifact is empty")
 		return
 	}
-	if strings.HasPrefix(strings.ToLower(contentType), "image/") || kind == "screenshot" {
+	isScreenshot := kind == "screenshot" || strings.HasPrefix(strings.ToLower(contentType), "image/")
+	if isScreenshot {
 		if !fileHasImageMagic(tmpName) {
 			writeErr(w, http.StatusBadRequest, "artifact is not a valid image")
 			return
+		}
+	}
+	var decoded image.Image
+	if isScreenshot {
+		img, _, decodeErr := decodeScanImage(tmpName)
+		if decodeErr == nil {
+			if blank, reason := screenshotLooksBlank(img); blank {
+				writeErr(w, http.StatusUnprocessableEntity, "screenshot rejected: "+reason)
+				return
+			}
+			decoded = img
 		}
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
@@ -275,6 +289,13 @@ func (s *Server) scanNodeWorkArtifact(w http.ResponseWriter, r *http.Request) {
 		// Store a data-dir-relative path so moving the deployment to a new host
 		// or data directory does not break every screenshot at once.
 		storagePath = rel
+	}
+	if decoded != nil {
+		if _, thumbErr := writeScreenshotThumbnail(decoded, final); thumbErr != nil {
+			// A thumbnail is an optimization. Never reject an otherwise valid
+			// screenshot because the encoder failed.
+			log.Printf("[scan] screenshot thumbnail %s: %v", final, thumbErr)
+		}
 	}
 	artifact, err := store.InsertScanArtifact(id, node.ID, epoch, instance, kind, header.Filename,
 		contentType, size, sum, storagePath)

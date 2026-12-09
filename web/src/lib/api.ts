@@ -21,6 +21,7 @@ import type {
   Asset,
   AssetCompletion,
   AssetFacets,
+  AssetHealth,
   AssetInterceptRule,
   AssetInterceptRuleInput,
   AssetOverview,
@@ -725,6 +726,33 @@ export const api = {
     if (unassigned) p.set("unassigned", "1");
     const qs = p.toString();
     return get<AssetOverview>(`/assets/overview${qs ? `?${qs}` : ""}`);
+  },
+  assetHealth: (companyId: number | null = null, unassigned = false) => {
+    const p = new URLSearchParams();
+    if (companyId) p.set("company_id", String(companyId));
+    if (unassigned) p.set("unassigned", "1");
+    const qs = p.toString();
+    return get<AssetHealth>(`/assets/health${qs ? `?${qs}` : ""}`);
+  },
+  exportAssets: async (params: {
+    format: "csv" | "json";
+    type?: string;
+    dsl?: string;
+    quality?: string;
+    companyId?: number | null;
+    unassigned?: boolean;
+  }) => {
+    const q = new URLSearchParams({ format: params.format });
+    if (params.type) q.set("type", params.type);
+    if (params.dsl) q.set("dsl", params.dsl);
+    if (params.quality) q.set("quality", params.quality);
+    if (params.companyId) q.set("company_id", String(params.companyId));
+    if (params.unassigned) q.set("unassigned", "1");
+    const r = await apiFetch(`/assets/export?${q.toString()}`);
+    if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
+    const disposition = r.headers.get("Content-Disposition") ?? "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    return { blob: await r.blob(), filename: match?.[1] ?? `suncrow-assets.${params.format}` };
   },
   assetQuality: (companyId: number | null = null) =>
     get<AssetQualityReport>(`/assets/quality${companyId ? `?company_id=${companyId}` : ""}`),
@@ -1986,8 +2014,12 @@ export const api = {
     ),
   scanJobDiff: (id: number, baseID: number, limit = 500) =>
     get<{ diff: ScanJobAssetDiff }>(`/scan/jobs/${id}/diff?base=${baseID}&limit=${limit}`),
-  scanArtifactBlob: async (id: number, inline = false) => {
-    const r = await apiFetch(`/scan/artifacts/${id}/download${inline ? "?inline=1" : ""}`);
+  scanArtifactBlob: async (id: number, inline = false, thumb = false) => {
+    const query = new URLSearchParams();
+    if (inline) query.set("inline", "1");
+    if (thumb) query.set("thumb", "1");
+    const suffix = query.size > 0 ? `?${query.toString()}` : "";
+    const r = await apiFetch(`/scan/artifacts/${id}/download${suffix}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to load screenshot")));
     return r.blob();
   },

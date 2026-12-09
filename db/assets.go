@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 )
 
 // =====================================================================
@@ -65,6 +66,9 @@ type Asset struct {
 	ResponseBodyHash     string          `json:"response_body_hash,omitempty"`
 	ScreenshotArtifactID *int64          `json:"screenshot_artifact_id,omitempty"`
 	ScreenshotAttempts   int             `json:"screenshot_attempts,omitempty"`
+	ScreenshotSkipReason string          `json:"screenshot_skip_reason,omitempty"`
+	ProbeAttemptedAt     *time.Time      `json:"probe_attempted_at,omitempty"`
+	ProbeAttempts        int             `json:"probe_attempts,omitempty"`
 	CountryCode          string          `json:"country_code,omitempty"`
 	SourceKind           string          `json:"source_kind"`
 	SourceRef            string          `json:"source_ref,omitempty"`
@@ -1551,7 +1555,8 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
            THEN screenshot_artifact_id
        END,
        COALESCE(country_code,''),
-       screenshot_attempts
+       screenshot_attempts, COALESCE(screenshot_skip_reason,''),
+       probe_attempted_at, probe_attempts
 FROM assets`
 
 // GetByIDs returns assets with the given ids (order preserved by id array order).
@@ -1838,9 +1843,10 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 	for rows.Next() {
 		a := &Asset{}
 		var taskIDsRaw, boundDomainsRaw, openPortsRaw, recordValueRaw, techsRaw, authRaw, paramsRaw, extraRaw, tlsRaw, tagsRaw []byte
-		var port, statusCode, screenshotArtifactID, screenshotAttempts sql.NullInt64
+		var port, statusCode, screenshotArtifactID, screenshotAttempts, probeAttempts sql.NullInt64
 		var contentLength sql.NullInt64
 		var companyID sql.NullInt64
+		var probeAttemptedAt sql.NullTime
 		if err := rows.Scan(
 			&a.ID, &a.Type, &companyID, &taskIDsRaw,
 			&a.Domain, &a.RootDomain, &a.IP, &a.CSegment, &port,
@@ -1853,7 +1859,8 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 			&a.Method, &paramsRaw, &extraRaw, &a.Quality, &a.QualityReason,
 			&a.SourceKind, &a.SourceRef, &a.SourceCount, &a.LastSeen,
 			&a.FirstSeen, &a.WebServer, &a.CDNName, &a.JARM, &tlsRaw, &tagsRaw, &a.ResponseBodyHash, &screenshotArtifactID,
-			&a.CountryCode, &screenshotAttempts,
+			&a.CountryCode, &screenshotAttempts, &a.ScreenshotSkipReason,
+			&probeAttemptedAt, &probeAttempts,
 		); err != nil {
 			return nil, err
 		}
@@ -1879,6 +1886,13 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 		}
 		if screenshotAttempts.Valid {
 			a.ScreenshotAttempts = int(screenshotAttempts.Int64)
+		}
+		if probeAttempts.Valid {
+			a.ProbeAttempts = int(probeAttempts.Int64)
+		}
+		if probeAttemptedAt.Valid {
+			t := probeAttemptedAt.Time
+			a.ProbeAttemptedAt = &t
 		}
 		// parse arrays
 		if len(taskIDsRaw) > 0 {

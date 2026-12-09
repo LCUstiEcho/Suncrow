@@ -357,6 +357,23 @@ export interface AssetOverview {
   top_companies: AssetCompanyCount[];
 }
 
+export interface AssetHealth {
+  http_total: number;
+  status_covered: number;
+  title_covered: number;
+  favicon_covered: number;
+  screenshot_covered: number;
+  screenshot_pending: number;
+  screenshot_skipped: number;
+  probe_pending: number;
+  probe_backoff: number;
+  invalid_screenshot_refs: number;
+  stale_screenshot_jobs: number;
+  screenshot_artifacts: number;
+  screenshot_zero_bytes: number;
+  screenshot_bytes: number;
+}
+
 export interface AssetFacetValue {
   value: string;
   count: number;

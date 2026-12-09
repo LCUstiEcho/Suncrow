@@ -251,7 +251,10 @@ func httpCompletionLane(asset *db.Asset, row db.CompletionRow) completionLane {
 		return completionLane{State: db.CompletionDone}
 	}
 	if len(asset.TaskIDs) == 0 {
-		return completionLane{State: db.CompletionSkipped, Reason: "no_task"}
+		if asset.ProbeAttempts >= 3 {
+			return completionLane{State: db.CompletionPending, Reason: "probe_backoff"}
+		}
+		return completionLane{State: db.CompletionPending, Reason: "awaiting_probe"}
 	}
 	if row.State != "" {
 		if completionRowStale(row) {
@@ -285,7 +288,10 @@ func screenshotCompletionLane(asset *db.Asset, artifactAvailable bool) completio
 	if asset.StatusCode != nil && *asset.StatusCode == 204 {
 		return completionLane{State: db.CompletionSkipped, Reason: "no_content"}
 	}
-	if asset.StatusCode != nil && *asset.StatusCode >= 300 && *asset.StatusCode <= 399 && asset.ScreenshotAttempts >= 3 {
+	if reason := strings.TrimSpace(asset.ScreenshotSkipReason); reason != "" {
+		return completionLane{State: db.CompletionSkipped, Reason: reason}
+	}
+	if asset.StatusCode != nil && (*asset.StatusCode < 200 || *asset.StatusCode > 299) && asset.ScreenshotAttempts >= 3 {
 		return completionLane{State: db.CompletionSkipped, Reason: "no_renderable_page"}
 	}
 	return completionLane{State: db.CompletionPending, Reason: "awaiting_capture"}
