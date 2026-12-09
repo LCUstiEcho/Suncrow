@@ -1601,12 +1601,31 @@ function completionDot(state: AssetCompletionLane["state"]): string {
   return "bg-muted-foreground/40";
 }
 
-function CompletionLaneBadge({ label, lane }: { label: string; lane: AssetCompletionLane }) {
+function statusPillClass(code: number): string {
+  if (code >= 500) return "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400";
+  if (code >= 400) return "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+  if (code >= 300) return "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400";
+  if (code >= 200) return "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+  return "border-border bg-muted/40 text-muted-foreground";
+}
+
+function CompletionLaneBadge({
+  label,
+  lane,
+  className,
+}: {
+  label: string;
+  lane: AssetCompletionLane;
+  className?: string;
+}) {
   const detail = completionReasonLabel(lane.reason);
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge variant="outline" className={cn("gap-1 text-[10px] font-normal", completionTone(lane.state))}>
+        <Badge
+          variant="outline"
+          className={cn("gap-1 text-[10px] font-normal", completionTone(lane.state), className)}
+        >
           <span className={cn("size-1.5 rounded-full", completionDot(lane.state))} />
           {label} · {completionStateLabel(lane.state)}
         </Badge>
@@ -1857,41 +1876,56 @@ function AssetDetailSheet({
   else if (missingTaskForURL) {
     enrichHint = t("Link this asset to a task so Enrich can probe HTTP under its target scope.");
   }
-  const fields = detailFields(asset, companyName(asset.company_id));
+  const metrics = assetMetrics(asset, companyName(asset.company_id));
+  const metricLabels = new Set(metrics.map((metric) => metric.label));
+  const detailGroups = detailSections(asset, companyName(asset.company_id))
+    .map((section) => ({
+      ...section,
+      fields: section.fields.filter((field) => !metricLabels.has(field.label)),
+    }))
+    .filter((section) => section.fields.length > 0);
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full! max-w-none! gap-0 p-0 sm:w-[560px]! sm:max-w-[560px]!">
-        <SheetHeader className="border-b p-5">
-          <div className="flex items-start gap-3 pr-8">
+      <SheetContent className="w-full! max-w-none! gap-0 overflow-hidden p-0 sm:w-[600px]! sm:max-w-[600px]!">
+        <SheetHeader className="shrink-0 border-b bg-gradient-to-b from-muted/35 to-background px-5 pt-5 pb-4">
+          <div className="flex items-start gap-3 pr-10">
             <span
               className={cn(
-                "flex size-10 shrink-0 items-center justify-center rounded-xl",
+                "flex size-11 shrink-0 items-center justify-center rounded-xl ring-1 ring-border/50",
                 TAB_META.get(asset.type)?.tone ?? "bg-muted text-muted-foreground",
               )}
             >
               {React.createElement(TAB_META.get(asset.type)?.icon ?? ServerIcon, { className: "size-5" })}
             </span>
             <div className="min-w-0 flex-1">
-              <SheetTitle className="truncate font-mono text-base">{assetPrimary(asset)}</SheetTitle>
-              <SheetDescription className="mt-1 flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <SheetTitle className="truncate font-mono text-[17px] leading-6">{assetPrimary(asset)}</SheetTitle>
+                {asset.status_code != null && (
+                  <span
+                    className={cn(
+                      "shrink-0 rounded-md border px-1.5 py-0.5 font-mono font-semibold text-[11px] tabular-nums",
+                      statusPillClass(asset.status_code),
+                    )}
+                  >
+                    {asset.status_code}
+                  </span>
+                )}
+              </div>
+              <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
                 <TypeBadge type={asset.type} />
-                <span>{firstNonEmpty(companyName(asset.company_id)) ?? t("Unassigned")}</span>
-                <span>#{asset.id}</span>
+                <span className="inline-flex min-w-0 items-center gap-1">
+                  <BuildingIcon className="size-3 shrink-0" />
+                  <span className="truncate">{firstNonEmpty(companyName(asset.company_id)) ?? t("Unassigned")}</span>
+                </span>
+                <span className="text-muted-foreground/40">·</span>
+                <span className="font-mono">#{asset.id}</span>
               </SheetDescription>
-              {completion && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] text-muted-foreground">{t("Auto completion")}</span>
-                  <CompletionLaneBadge label="DNS" lane={completion.dns} />
-                  <CompletionLaneBadge label="HTTP" lane={completion.http} />
-                  <CompletionLaneBadge label={t("Screenshot")} lane={completion.screenshot} />
-                </div>
-              )}
             </div>
           </div>
           {(href || asset.url || asset.domain) && (
-            <div className="flex flex-wrap gap-2 pt-1">
+            <div className="mt-3 flex items-center gap-1">
               {href && (
-                <Button variant="outline" size="sm" asChild>
+                <Button size="sm" asChild>
                   <a href={href} target="_blank" rel="noreferrer">
                     <ExternalLinkIcon className="size-3.5" />
                     {t("Open URL")}
@@ -1899,32 +1933,53 @@ function AssetDetailSheet({
                 </Button>
               )}
               {asset.url && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={async () => {
-                    if (await copyText(asset.url ?? "")) toast.success(t("Copied"));
-                    else toast.error(t("Copy failed; select the content manually to copy"));
-                  }}
-                >
-                  <CopyIcon className="size-3.5" />
-                  {t("Copy")}
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t("Copy")}
+                      onClick={async () => {
+                        if (await copyText(asset.url ?? "")) toast.success(t("Copied"));
+                        else toast.error(t("Copy failed; select the content manually to copy"));
+                      }}
+                    >
+                      <CopyIcon className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("Copy")}</TooltipContent>
+                </Tooltip>
               )}
               {href && (
-                <Button variant="outline" size="sm" disabled={screenshotBusy} onClick={() => void captureScreenshot()}>
-                  {screenshotBusy ? (
-                    <RefreshCwIcon className="size-3.5 animate-spin" />
-                  ) : (
-                    <CameraIcon className="size-3.5" />
-                  )}
-                  {screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}
+                      disabled={screenshotBusy}
+                      onClick={() => void captureScreenshot()}
+                    >
+                      {screenshotBusy ? (
+                        <RefreshCwIcon className="size-3.5 animate-spin" />
+                      ) : (
+                        <CameraIcon className="size-3.5" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}</TooltipContent>
+                </Tooltip>
               )}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="inline-flex">
-                    <Button variant="outline" size="sm" disabled={enrichDisabled} onClick={() => void enrichAsset()}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="gap-1.5"
+                      disabled={enrichDisabled}
+                      onClick={() => void enrichAsset()}
+                    >
                       <SparklesIcon className={cn("size-3.5", enrichBusy && "animate-pulse")} />
                       {enrichLabel}
                     </Button>
@@ -1935,8 +1990,8 @@ function AssetDetailSheet({
             </div>
           )}
         </SheetHeader>
-        <div className="flex-1 overflow-y-auto p-5">
-          <div className="mb-4 flex gap-1 rounded-lg border bg-muted/20 p-1">
+        <div className="flex shrink-0 gap-1 border-b bg-muted/10 px-5 py-2">
+          <div className="flex flex-1 gap-1">
             {(
               [
                 ["overview", t("Overview")],
@@ -1950,15 +2005,64 @@ function AssetDetailSheet({
                 onClick={() => setDetailTab(key)}
                 className={cn(
                   "flex-1 rounded-md px-3 py-1.5 font-medium text-xs transition-colors",
-                  detailTab === key ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  detailTab === key
+                    ? "bg-background text-foreground shadow-sm ring-1 ring-border"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {label}
               </button>
             ))}
           </div>
+        </div>
+        <div className="flex-1 overflow-y-auto px-5 py-4">
           {detailTab === "overview" && (
-            <div className="space-y-6">
+            <div className="space-y-5">
+              {completion && (
+                <section className="rounded-xl border bg-muted/15 p-2.5">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <h3 className="font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+                      {t("Auto completion")}
+                    </h3>
+                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                      {[completion.dns, completion.http, completion.screenshot].filter((lane) => lane.state === "done")
+                        .length}
+                      /3
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <CompletionLaneBadge
+                      className="h-6 w-full justify-start overflow-hidden"
+                      label="DNS"
+                      lane={completion.dns}
+                    />
+                    <CompletionLaneBadge
+                      className="h-6 w-full justify-start overflow-hidden"
+                      label="HTTP"
+                      lane={completion.http}
+                    />
+                    <CompletionLaneBadge
+                      className="h-6 w-full justify-start overflow-hidden"
+                      label={t("Screenshot")}
+                      lane={completion.screenshot}
+                    />
+                  </div>
+                </section>
+              )}
+              <section>
+                <div className="grid grid-cols-2 gap-2">
+                  {metrics.map((metric) => (
+                    <MetricTile
+                      key={metric.label}
+                      label={metric.label}
+                      value={metric.value}
+                      hint={metric.hint}
+                      mono={metric.mono}
+                      valueClass={metric.valueClass}
+                    />
+                  ))}
+                </div>
+              </section>
               {asset.screenshot_artifact_id && (
                 <section>
                   <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
@@ -2000,22 +2104,24 @@ function AssetDetailSheet({
                   </div>
                 </section>
               )}
-              <section>
-                <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                  {t("Overview")}
-                </h3>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {fields.map((field) => (
-                    <DetailField
-                      key={field.label}
-                      label={field.label}
-                      value={field.value}
-                      mono={field.mono}
-                      wide={field.wide}
-                    />
-                  ))}
-                </div>
-              </section>
+              {detailGroups.map((section) => (
+                <section key={section.title}>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                    {section.title}
+                  </h3>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {section.fields.map((field) => (
+                      <DetailField
+                        key={field.label}
+                        label={field.label}
+                        value={field.value}
+                        mono={field.mono}
+                        wide={field.wide}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
 
               {asset.bound_domains && asset.bound_domains.length > 0 && (
                 <DetailList title={t("Bound domains")} items={asset.bound_domains} mono />
@@ -2447,6 +2553,38 @@ function AssetScanHistoryTimeline({ items, loading }: { items: AssetScanHistoryI
   );
 }
 
+function MetricTile({
+  label,
+  value,
+  hint,
+  mono,
+  valueClass,
+}: {
+  label: string;
+  value?: string;
+  hint?: string;
+  mono?: boolean;
+  valueClass?: string;
+}) {
+  return (
+    <div className="min-w-0 rounded-xl border bg-muted/15 px-3 py-2.5">
+      <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">{label}</p>
+      <p
+        className={cn(
+          "mt-1 truncate font-semibold text-sm tabular-nums",
+          mono && "font-mono",
+          valueClass,
+          !value && "font-normal text-muted-foreground",
+        )}
+        title={value}
+      >
+        {textOrDash(value)}
+      </p>
+      {hint ? <p className="mt-0.5 truncate text-[10px] text-muted-foreground">{hint}</p> : null}
+    </div>
+  );
+}
+
 function DetailField({ label, value, mono, wide }: { label: string; value?: string; mono?: boolean; wide?: boolean }) {
   return (
     <div className={cn("rounded-lg border bg-muted/15 p-2.5", wide && "sm:col-span-2")}>
@@ -2480,79 +2618,208 @@ function DetailList({ title, items, mono }: { title: string; items: string[]; mo
   );
 }
 
-function detailFields(
-  asset: Asset,
-  company: string,
-): { label: string; value?: string; mono?: boolean; wide?: boolean }[] {
+type AssetMetric = {
+  label: string;
+  value?: string;
+  hint?: string;
+  mono?: boolean;
+  valueClass?: string;
+};
+
+type DetailFieldDef = { label: string; value?: string; mono?: boolean; wide?: boolean };
+type DetailSection = { title: string; fields: DetailFieldDef[] };
+
+function assetMetrics(asset: Asset, company: string): AssetMetric[] {
+  const companyValue = firstNonEmpty(company) ?? t("Unassigned");
+  const status = asset.status_code != null ? String(asset.status_code) : undefined;
+  const statusMetric: AssetMetric = {
+    label: t("Status"),
+    value: status,
+    mono: true,
+    valueClass: asset.status_code != null && status ? httpStatusTone(asset.status_code) : undefined,
+  };
   const lastSeen = formatShortDateTime(asset.last_seen, { seconds: false, empty: "—" });
+  const firstSeen = formatShortDateTime(asset.first_seen, { seconds: false });
+  const lastSeenMetric: AssetMetric = {
+    label: t("Last seen"),
+    value: lastSeen,
+    hint: firstSeen ? `${t("First seen")} ${firstSeen}` : undefined,
+  };
   switch (asset.type) {
     case "root_domain":
       return [
         { label: t("Domain"), value: asset.domain, mono: true },
         { label: t("ICP filing"), value: asset.icp },
-        { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
-        { label: t("First seen"), value: asset.first_seen },
-        { label: t("Last seen"), value: lastSeen },
+        { label: t("Company"), value: companyValue },
+        lastSeenMetric,
       ];
     case "ip":
       return [
         { label: "IP", value: asset.ip, mono: true },
         { label: t("C-segment"), value: asset.c_segment, mono: true },
         { label: t("Country / region"), value: countryLabel(asset.country_code) },
-        { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
-        { label: t("First seen"), value: asset.first_seen },
-        { label: t("Last seen"), value: lastSeen },
+        lastSeenMetric,
       ];
     case "subdomain":
       return [
-        { label: t("Domain"), value: asset.domain, mono: true },
-        { label: t("Root domain"), value: asset.root_domain, mono: true },
-        { label: t("Record type"), value: asset.record_type },
-        { label: t("Record value"), value: recordValueText(asset), mono: true, wide: true },
+        { label: t("Record type"), value: asset.record_type, mono: true },
         { label: t("Country / region"), value: countryLabel(asset.country_code) },
         { label: t("ICP filing"), value: asset.icp },
-        { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
-        { label: t("First seen"), value: asset.first_seen },
-        { label: t("Last seen"), value: lastSeen },
+        lastSeenMetric,
       ];
     case "app":
       return [
-        { label: t("App name"), value: asset.app_name },
-        { label: t("Bundle ID"), value: asset.bundle_id, mono: true },
         { label: t("Category"), value: asset.category },
         { label: t("ICP filing"), value: asset.app_icp },
-        { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
-        { label: t("First seen"), value: asset.first_seen },
-        { label: t("Last seen"), value: lastSeen },
+        { label: t("Company"), value: companyValue },
+        lastSeenMetric,
       ];
     case "service":
       return [
-        { label: t("Service"), value: firstNonEmpty(asset.service_name, asset.service_type) },
-        { label: t("Status"), value: asset.status_code != null ? String(asset.status_code) : undefined, mono: true },
+        statusMetric,
+        {
+          label: t("Service"),
+          value: firstNonEmpty(asset.service_name, asset.service_type),
+          hint: asset.port != null ? `${t("Port")} ${asset.port}` : undefined,
+        },
         { label: "IP", value: asset.ip, mono: true },
-        { label: t("Port"), value: asset.port != null ? String(asset.port) : undefined, mono: true },
-        { label: t("Country / region"), value: countryLabel(asset.country_code) },
-        { label: t("Page title"), value: asset.page_title, wide: true },
-        { label: t("URL"), value: asset.url, mono: true, wide: true },
-        { label: t("Fingerprint"), value: asset.favicon_mmh3, mono: true },
-        { label: t("Response hash"), value: asset.response_body_hash, mono: true },
-        { label: t("Web server"), value: asset.web_server },
-        { label: t("CDN"), value: asset.cdn_name },
-        { label: t("JARM"), value: asset.jarm, mono: true },
-        { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
-        { label: t("First seen"), value: asset.first_seen },
-        { label: t("Last seen"), value: lastSeen },
+        lastSeenMetric,
       ];
     case "endpoint":
       return [
+        statusMetric,
         { label: t("Method"), value: asset.method, mono: true },
-        { label: t("Status"), value: asset.status_code != null ? String(asset.status_code) : undefined, mono: true },
-        { label: t("URL"), value: asset.url, mono: true, wide: true },
         { label: "IP", value: asset.ip, mono: true },
-        { label: t("Country / region"), value: countryLabel(asset.country_code) },
-        { label: t("Company"), value: firstNonEmpty(company) ?? t("Unassigned") },
-        { label: t("First seen"), value: asset.first_seen },
-        { label: t("Last seen"), value: lastSeen },
+        lastSeenMetric,
+      ];
+  }
+}
+
+function detailSections(asset: Asset, company: string): DetailSection[] {
+  const firstSeen = formatShortDateTime(asset.first_seen, { seconds: false, empty: "—" });
+  const lastSeen = formatShortDateTime(asset.last_seen, { seconds: false, empty: "—" });
+  const companyValue = firstNonEmpty(company) ?? t("Unassigned");
+  switch (asset.type) {
+    case "root_domain":
+      return [
+        {
+          title: t("Details"),
+          fields: [
+            { label: t("Domain"), value: asset.domain, mono: true },
+            { label: t("ICP filing"), value: asset.icp },
+            { label: t("Company"), value: companyValue },
+            { label: t("First seen"), value: firstSeen },
+            { label: t("Last seen"), value: lastSeen },
+          ],
+        },
+      ];
+    case "ip":
+      return [
+        {
+          title: t("Details"),
+          fields: [
+            { label: "IP", value: asset.ip, mono: true },
+            { label: t("C-segment"), value: asset.c_segment, mono: true },
+            { label: t("Country / region"), value: countryLabel(asset.country_code) },
+            { label: t("Company"), value: companyValue },
+            { label: t("First seen"), value: firstSeen },
+            { label: t("Last seen"), value: lastSeen },
+          ],
+        },
+      ];
+    case "subdomain":
+      return [
+        {
+          title: t("Details"),
+          fields: [
+            { label: t("Domain"), value: asset.domain, mono: true },
+            { label: t("Root domain"), value: asset.root_domain, mono: true },
+            { label: t("Record type"), value: asset.record_type },
+            { label: t("Record value"), value: recordValueText(asset), mono: true, wide: true },
+            { label: t("Country / region"), value: countryLabel(asset.country_code) },
+            { label: t("ICP filing"), value: asset.icp },
+            { label: t("Company"), value: companyValue },
+            { label: t("First seen"), value: firstSeen },
+            { label: t("Last seen"), value: lastSeen },
+          ],
+        },
+      ];
+    case "app":
+      return [
+        {
+          title: t("Details"),
+          fields: [
+            { label: t("App name"), value: asset.app_name },
+            { label: t("Bundle ID"), value: asset.bundle_id, mono: true },
+            { label: t("Category"), value: asset.category },
+            { label: t("ICP filing"), value: asset.app_icp },
+            { label: t("Company"), value: companyValue },
+            { label: t("First seen"), value: firstSeen },
+            { label: t("Last seen"), value: lastSeen },
+          ],
+        },
+      ];
+    case "service":
+      return [
+        {
+          title: t("Request"),
+          fields: [
+            { label: t("Page title"), value: asset.page_title, wide: true },
+            { label: t("URL"), value: asset.url, mono: true, wide: true },
+            { label: "IP", value: asset.ip, mono: true },
+            { label: t("Port"), value: asset.port != null ? String(asset.port) : undefined, mono: true },
+          ],
+        },
+        {
+          title: t("Fingerprint"),
+          fields: [
+            { label: t("Fingerprint"), value: asset.favicon_mmh3, mono: true },
+            { label: t("Response hash"), value: asset.response_body_hash, mono: true },
+            { label: t("Web server"), value: asset.web_server },
+            { label: t("CDN"), value: asset.cdn_name },
+            { label: t("JARM"), value: asset.jarm, mono: true },
+          ],
+        },
+        {
+          title: t("Details"),
+          fields: [
+            { label: t("Service"), value: firstNonEmpty(asset.service_name, asset.service_type) },
+            {
+              label: t("Status"),
+              value: asset.status_code != null ? String(asset.status_code) : undefined,
+              mono: true,
+            },
+            { label: t("Country / region"), value: countryLabel(asset.country_code) },
+            { label: t("Company"), value: companyValue },
+            { label: t("First seen"), value: firstSeen },
+            { label: t("Last seen"), value: lastSeen },
+          ],
+        },
+      ];
+    case "endpoint":
+      return [
+        {
+          title: t("Request"),
+          fields: [
+            { label: t("Method"), value: asset.method, mono: true },
+            { label: t("URL"), value: asset.url, mono: true, wide: true },
+          ],
+        },
+        {
+          title: t("Details"),
+          fields: [
+            {
+              label: t("Status"),
+              value: asset.status_code != null ? String(asset.status_code) : undefined,
+              mono: true,
+            },
+            { label: "IP", value: asset.ip, mono: true },
+            { label: t("Country / region"), value: countryLabel(asset.country_code) },
+            { label: t("Company"), value: companyValue },
+            { label: t("First seen"), value: firstSeen },
+            { label: t("Last seen"), value: lastSeen },
+          ],
+        },
       ];
   }
 }
