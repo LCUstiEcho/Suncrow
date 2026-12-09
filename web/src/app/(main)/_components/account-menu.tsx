@@ -1,0 +1,106 @@
+"use client";
+
+import * as React from "react";
+
+import Link from "next/link";
+
+import { ChevronDown, KeyRound, LogOut, UserRound } from "lucide-react";
+
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useCurrentUser } from "@/hooks/use-current-user";
+import { t } from "@/i18n";
+import { api } from "@/lib/api";
+import { auth } from "@/lib/auth";
+import { getInitials } from "@/lib/utils";
+
+import { ChangePasswordDialog } from "./sidebar/change-password-dialog";
+
+export function AccountMenu() {
+  const user = useCurrentUser();
+  const [pwOpen, setPwOpen] = React.useState(false);
+
+  async function handleLogout() {
+    try {
+      await api.logout();
+    } catch {
+      // The server may already consider the session gone; still clear locally.
+    }
+    auth.clearToken();
+    // Hard navigation: let the browser start a fresh request with the cleared cookie,
+    // so middleware reads the empty token correctly and lets /login through
+    window.location.href = "/login";
+  }
+
+  const roleLabel = user.role === "admin" ? t("Administrator") : t("Operator");
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            className="h-8 gap-1.5 rounded-full px-1 xl:pr-2"
+            aria-label={t("Account settings")}
+            title={user.name}
+          >
+            <Avatar className="size-6 rounded-full">
+              <AvatarImage src={user.avatar || undefined} alt={user.name} />
+              <AvatarFallback className="rounded-full text-[10px]">{getInitials(user.name)}</AvatarFallback>
+            </Avatar>
+            <span className="hidden min-w-0 max-w-28 text-left leading-tight xl:grid">
+              <span className="truncate font-medium text-xs">{user.name}</span>
+              <span className="truncate text-[10px] text-muted-foreground">{roleLabel}</span>
+            </span>
+            <ChevronDown className="hidden size-3.5 text-muted-foreground xl:block" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={8} className="w-64">
+          <DropdownMenuLabel className="p-0 font-normal">
+            <div className="flex items-center gap-2.5 px-1 py-1.5 text-left text-sm">
+              <Avatar className="size-9 rounded-full">
+                <AvatarImage src={user.avatar || undefined} alt={user.name} />
+                <AvatarFallback className="rounded-full text-xs">{getInitials(user.name)}</AvatarFallback>
+              </Avatar>
+              <div className="grid min-w-0 flex-1 leading-tight">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-medium">{user.name}</span>
+                  <Badge variant="secondary" className="px-1.5 py-0 font-normal text-[10px]">
+                    {roleLabel}
+                  </Badge>
+                </span>
+                <span className="truncate text-muted-foreground text-xs">{user.email || user.username}</span>
+              </div>
+            </div>
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem asChild>
+            <Link href="/profile">
+              <UserRound />
+              {t("Account settings")}
+            </Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setPwOpen(true)}>
+            <KeyRound />
+            {t("Change password")}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => void handleLogout()} className="text-destructive focus:text-destructive">
+            <LogOut />
+            {t("Sign out")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} username={user.username} />
+    </>
+  );
+}

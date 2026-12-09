@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { cn } from "@/lib/utils";
 
+import { AccountMenu } from "./account-menu";
 import { LayoutControls } from "./sidebar/layout-controls";
 import { LocaleSwitcher } from "./sidebar/locale-switcher";
 import { SearchDialog } from "./sidebar/search-dialog";
@@ -125,7 +126,7 @@ export function MainContent({ children }: { children: ReactNode }) {
           </div>
           <div className="flex items-center gap-2">
             {version && (
-              <span className="font-medium text-muted-foreground text-xs tabular-nums">
+              <span className="hidden font-medium text-muted-foreground text-xs tabular-nums xl:inline">
                 {t("Version · {version}", { version })}
               </span>
             )}
@@ -133,6 +134,7 @@ export function MainContent({ children }: { children: ReactNode }) {
             <LayoutControls />
             <ThemeSwitcher />
             <TargetGatePostureBell />
+            <AccountMenu />
           </div>
         </div>
       </header>
