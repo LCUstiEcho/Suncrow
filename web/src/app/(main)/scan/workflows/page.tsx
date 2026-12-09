@@ -93,7 +93,7 @@ type EditableStage = {
 
 const INPUT_KINDS = ["root_domain", "domain", "subdomain", "host", "ip", "cidr", "http_url", "url", "service"];
 
-const KNOWN_ENGINES = ["subfinder", "httpx", "naabu", "katana", "nuclei", "ffuf", "nmap", "urls"];
+const KNOWN_ENGINES = ["subfinder", "dnsx", "httpx", "naabu", "katana", "nuclei", "ffuf", "nmap", "urls"];
 
 const SEVERITY_PARAMS = { severity: ["low", "medium", "high", "critical"] };
 
@@ -167,6 +167,76 @@ const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }
     id: "domain-sweep",
     label: "Subdomain sweep",
     stages: [{ id: "discovery", stage: "discovery", engine: "subfinder", input: "root_domain", batch_size: 1 }],
+  },
+  {
+    id: "subdomain-bruteforce",
+    label: "Subdomain brute force",
+    stages: [
+      {
+        id: "bruteforce",
+        stage: "bruteforce",
+        engine: "dnsx",
+        input: "root_domain",
+        batch_size: 1,
+        params: { auto_wildcard: true },
+      },
+    ],
+  },
+  {
+    id: "domain-full-discovery",
+    label: "Passive + brute-force discovery",
+    stages: [
+      { id: "discovery", stage: "discovery", engine: "subfinder", input: "root_domain", batch_size: 1 },
+      {
+        id: "bruteforce",
+        stage: "bruteforce",
+        engine: "dnsx",
+        input: "root_domain",
+        batch_size: 1,
+        params: { auto_wildcard: true },
+      },
+      {
+        id: "websites",
+        stage: "websites",
+        engine: "httpx",
+        input: "subdomain",
+        batch_size: 100,
+        depends_on: ["discovery", "bruteforce"],
+      },
+      {
+        id: "vulnerability",
+        stage: "vulnerability",
+        engine: "nuclei",
+        input: "http_url",
+        batch_size: 50,
+        depends_on: ["websites"],
+        params: SEVERITY_PARAMS,
+      },
+    ],
+  },
+  {
+    id: "web-dir",
+    label: "Directory discovery (ffuf)",
+    stages: [
+      { id: "discovery", stage: "discovery", engine: "subfinder", input: "root_domain", batch_size: 1 },
+      {
+        id: "websites",
+        stage: "websites",
+        engine: "httpx",
+        input: "subdomain",
+        batch_size: 100,
+        depends_on: ["discovery"],
+      },
+      {
+        id: "directories",
+        stage: "directories",
+        engine: "ffuf",
+        input: "http_url",
+        batch_size: 1,
+        depends_on: ["websites"],
+        params: { auto_calibrate: true, recursion: true, recursion_depth: 1 },
+      },
+    ],
   },
   {
     id: "full-surface",
