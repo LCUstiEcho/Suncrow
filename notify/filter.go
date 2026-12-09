@@ -107,7 +107,7 @@ func Match(f Filter, s Snapshot) bool {
 	if s.Kind == EventLLMQuotaAlert {
 		return f.OnQuotaAlert
 	}
-	if s.Kind == EventScanNodeOffline {
+	if s.Kind == EventScanNodeOffline || s.Kind == EventScanNodeHealth {
 		return f.OnScanNodeOffline
 	}
 	if s.Kind == EventScanJobFinished {

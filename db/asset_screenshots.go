@@ -217,7 +217,22 @@ func (s *ScanStore) MarkScreenshotSkipped(assetID int64, reason string) error {
 	if assetID <= 0 {
 		return nil
 	}
-	_, err := s.db.Exec(`
+	return markScreenshotSkipped(s.db, assetID, reason)
+}
+
+// MarkScreenshotSkipped is the transaction-aware variant used while result
+// ingestion already holds an asset row lock. Opening a second connection here
+// would deadlock: the outer transaction cannot commit until this call returns,
+// and this call waits for the outer transaction's row lock.
+func (s *AssetStore) MarkScreenshotSkipped(assetID int64, reason string) error {
+	if assetID <= 0 {
+		return nil
+	}
+	return markScreenshotSkipped(s.execer(), assetID, reason)
+}
+
+func markScreenshotSkipped(exec assetExecer, assetID int64, reason string) error {
+	_, err := exec.Exec(`
 UPDATE assets
 SET screenshot_artifact_id=NULL,
     screenshot_attempted_at=now(),

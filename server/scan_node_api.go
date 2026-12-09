@@ -103,7 +103,16 @@ func (s *Server) scanNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeScanNodeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"node": updated})
+	commands, err := s.scanStore().ClaimScanNodeCommands(node.ID, req.InstanceID)
+	if err != nil {
+		writeScanNodeErr(w, err)
+		return
+	}
+	s.enrichOneScanNode(updated)
+	if commands == nil {
+		commands = []scan.NodeCommand{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"node": updated, "commands": commands})
 }
 
 // POST /api/scan-node/v1/claim

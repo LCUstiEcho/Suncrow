@@ -678,9 +678,9 @@ export default function NotifyPage() {
                     <Switch
                       checked={form.onScanNodeOffline}
                       onCheckedChange={(v) => setF({ onScanNodeOffline: v })}
-                      aria-label={t("Include scan node offline alerts")}
+                      aria-label={t("Include scan node health alerts")}
                     />
-                    {t("Also push scan node offline alerts (realtime mode only)")}
+                    {t("Also push scan node health alerts: offline, build drift and resource pressure (realtime mode only)")}
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <Switch

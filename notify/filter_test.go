@@ -72,6 +72,9 @@ func TestMatchScanNodeOfflineOptIn(t *testing.T) {
 	if !Match(Filter{OnScanNodeOffline: true}, ev) {
 		t.Fatal("opted-in channel should receive scan node offline alerts")
 	}
+	if !Match(Filter{OnScanNodeOffline: true}, Snapshot{Kind: EventScanNodeHealth}) {
+		t.Fatal("the node-health opt-in must cover drift and resource alerts")
+	}
 }
 
 func TestMatchScanJobFinishedOptIn(t *testing.T) {

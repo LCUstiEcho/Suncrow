@@ -24,6 +24,7 @@ func (s *Server) listScanNodes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.enrichScanNodes(items)
 	stats, _ := store.ScanNodeStats()
 	writeJSON(w, http.StatusOK, map[string]any{"nodes": items, "count": len(items), "stats": stats})
 }
@@ -48,6 +49,7 @@ func (s *Server) getScanNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.enrichOneScanNode(node)
 	events, err := store.ListScanNodeEvents(id, 100)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

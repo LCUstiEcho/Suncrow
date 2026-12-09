@@ -11,27 +11,34 @@ type EngineSpec struct {
 	OutputFormat string   `json:"output_format"`
 	Inputs       []string `json:"inputs"`
 	OutputSuffix string   `json:"output_suffix"`
+	// Placement floors. They are deliberately conservative: a node can always
+	// be told not to advertise an engine, and these floors only prevent work
+	// from being leased to a node that plainly cannot run it.
+	NeedsNetwork     bool   `json:"needs_network,omitempty"`
+	MinCPUCores      int    `json:"min_cpu_cores,omitempty"`
+	MinMemBytes      uint64 `json:"min_mem_bytes,omitempty"`
+	MinDiskFreeBytes uint64 `json:"min_disk_free_bytes,omitempty"`
 }
 
 // Engines is the built-in engine contract shipped by Dockerfile.scan-engine.
 // Versions are pinned deliberately; upgrade them together with the image.
 var Engines = []EngineSpec{
-	{Engine: "subfinder", Version: "2.6.6", Binary: "subfinder", OutputFormat: "subfinder-plain", Inputs: []string{"root_domain"}, OutputSuffix: ".txt"},
+	{Engine: "subfinder", Version: "2.6.6", Binary: "subfinder", OutputFormat: "subfinder-plain", Inputs: []string{"root_domain"}, OutputSuffix: ".txt", NeedsNetwork: true, MinDiskFreeBytes: 64 << 20},
 	// dnsx performs dictionary-based DNS brute force. Auto-wildcard filtering is
 	// applied by the node adapter by default so a wildcard root cannot flood the
 	// asset graph with synthetic subdomains.
-	{Engine: "dnsx", Version: "1.3.1", Binary: "dnsx", OutputFormat: "subfinder-plain", Inputs: []string{"root_domain"}, OutputSuffix: ".txt"},
-	{Engine: "httpx", Version: "1.6.9", Binary: "httpx", OutputFormat: "httpx-jsonl", Inputs: []string{"host", "subdomain", "url"}, OutputSuffix: ".jsonl"},
-	{Engine: "naabu", Version: "2.3.5", Binary: "naabu", OutputFormat: "naabu-jsonl", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".jsonl"},
-	{Engine: "katana", Version: "1.1.2", Binary: "katana", OutputFormat: "katana-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl"},
-	{Engine: "nuclei", Version: "3.3.7", Binary: "nuclei", OutputFormat: "nuclei-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl"},
-	{Engine: "ffuf", Version: "2.3.0", Binary: "ffuf", OutputFormat: "ffuf-json", Inputs: []string{"url"}, OutputSuffix: ".json"},
+	{Engine: "dnsx", Version: "1.3.1", Binary: "dnsx", OutputFormat: "subfinder-plain", Inputs: []string{"root_domain"}, OutputSuffix: ".txt", NeedsNetwork: true, MinDiskFreeBytes: 64 << 20},
+	{Engine: "httpx", Version: "1.6.9", Binary: "httpx", OutputFormat: "httpx-jsonl", Inputs: []string{"host", "subdomain", "url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinDiskFreeBytes: 128 << 20},
+	{Engine: "naabu", Version: "2.3.5", Binary: "naabu", OutputFormat: "naabu-jsonl", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinDiskFreeBytes: 128 << 20},
+	{Engine: "katana", Version: "1.1.2", Binary: "katana", OutputFormat: "katana-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},
+	{Engine: "nuclei", Version: "3.3.7", Binary: "nuclei", OutputFormat: "nuclei-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 512 << 20, MinDiskFreeBytes: 512 << 20},
+	{Engine: "ffuf", Version: "2.3.0", Binary: "ffuf", OutputFormat: "ffuf-json", Inputs: []string{"url"}, OutputSuffix: ".json", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},
 	// nmap comes from the Debian package and lives in /usr/bin, unlike the
 	// ProjectDiscovery tools installed under /usr/local/bin.
-	{Engine: "nmap", Version: "7.95", Binary: "/usr/bin/nmap", OutputFormat: "nmap-xml", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".xml"},
+	{Engine: "nmap", Version: "7.95", Binary: "/usr/bin/nmap", OutputFormat: "nmap-xml", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".xml", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},
 	// gau answers passive URL discovery. It only sees the domain name, so a
 	// work item gets the root domain plus known subdomains and nothing else.
-	{Engine: "urls", Version: "2.2.4", Binary: "gau", OutputFormat: "urls-plain", Inputs: []string{"domain", "root_domain", "subdomain"}, OutputSuffix: ".txt"},
+	{Engine: "urls", Version: "2.2.4", Binary: "gau", OutputFormat: "urls-plain", Inputs: []string{"domain", "root_domain", "subdomain"}, OutputSuffix: ".txt", NeedsNetwork: true, MinDiskFreeBytes: 64 << 20},
 }
 
 // EngineSpecFor returns the built-in spec for engine.

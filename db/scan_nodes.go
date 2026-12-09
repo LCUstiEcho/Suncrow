@@ -163,32 +163,6 @@ func newOpaqueToken(prefix string) (string, error) {
 	return prefix + hex.EncodeToString(b), nil
 }
 
-// nodeEngines returns the engines a node reported, or nil when the node did not
-// report a capability list (unknown/legacy nodes stay eligible). A non-empty
-// list is enforced when leasing so work never goes to a node that cannot run
-// the pinned engine pack.
-func nodeEngines(n *scan.Node) any {
-	if n == nil || len(n.Capabilities) == 0 {
-		return nil
-	}
-	var caps struct {
-		Engines []string `json:"engines"`
-	}
-	if err := json.Unmarshal(n.Capabilities, &caps); err != nil {
-		return nil
-	}
-	out := make([]string, 0, len(caps.Engines))
-	for _, e := range caps.Engines {
-		if e = strings.TrimSpace(e); e != "" {
-			out = append(out, e)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // ListScanNodes returns non-deleted nodes first.
 func (s *ScanStore) ListScanNodes(includeDeleted bool) ([]scan.Node, error) {
 	where := `WHERE deleted_at IS NULL`
@@ -639,6 +613,9 @@ WHERE id=$6`, status, strings.TrimSpace(req.Version), rawJSONOrObject(req.Capabi
 			return nil, err
 		}
 	}
+	if err := finishNodeUpgradeTx(tx, nodeID, req.Version); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -789,10 +766,24 @@ SELECT count(*) FROM scan_work_items
 WHERE lease_node_id=$1 AND state IN ('leased','running')`, node.ID).Scan(&active); err != nil {
 		return nil, err
 	}
-	if active >= node.MaxConcurrency {
+	// Placement uses observed capacity, not just the operator-set ceiling: a
+	// node under CPU/memory/disk pressure or without a usable NIC reports an
+	// effective concurrency of zero and simply idles instead of being marked
+	// offline or receiving work it cannot run.
+	health := scan.EvaluateNodeHealth(node, "")
+	if health.EffectiveConcurrency <= 0 {
+		return nil, nil
+	}
+	if active >= health.EffectiveConcurrency {
 		return nil, nil
 	}
 	limit -= active
+	if limit > health.EffectiveConcurrency-active {
+		limit = health.EffectiveConcurrency - active
+	}
+	if limit <= 0 {
+		return nil, nil
+	}
 	var localSaturated = false
 	if node.Kind == scan.NodeKindRemote {
 		var onlineLocal, localActive, localCap int
@@ -826,7 +817,7 @@ WHERE w.state='pending'
   AND `+placement+`
 ORDER BY w.priority DESC, w.id
 FOR UPDATE OF w SKIP LOCKED
-LIMIT $2`, node.ID, limit, nodeEngines(node))
+LIMIT $2`, node.ID, limit, scan.EligibleEngines(node))
 	if err != nil {
 		return nil, err
 	}

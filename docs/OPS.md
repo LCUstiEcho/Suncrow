@@ -123,6 +123,21 @@ The node image and the engine image must be pullable on the node host. Keep
 control plane's enabled `scan_engine_packs` row, or preload the same image tag
 on the node for a local unpinned deployment.
 
+Node lifecycle is operator-visible. The control plane compares every remote
+node's reported build with its own version, and the scan scheduler raises one
+deduplicated alert per drift/resource episode on the channel that opts into
+"scan node health". CPU, memory, disk and NIC telemetry also bounds effective
+concurrency and engine eligibility, so a saturated node idles instead of
+failing work.
+
+Upgrading a remote node is a pinned-digest operation: `POST
+/api/scan/nodes/{id}/upgrade` accepts a repository and `sha256:` digest (or the
+`SUNCROW_SCAN_NODE_UPGRADE_IMAGE` / `SUNCROW_SCAN_NODE_UPGRADE_DIGEST`
+defaults). The node drains active leases, then starts a short-lived helper
+container that recreates its own container from the same mounts/env with the
+new image. The built-in local node is upgraded by `./update.sh` (or the Kali
+deploy script) and rejects the remote path with `local_node_managed_by_deploy`.
+
 ## 4. Key rotation
 
 - **`jwt.key`** — signing key for the 7-day HS256 session tokens. Replacing it

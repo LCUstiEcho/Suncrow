@@ -1065,6 +1065,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/scan/nodes/{id}/resume", perm.SystemAdmin, s.resumeScanNode)
 	s.handle(mux, "POST /api/scan/nodes/{id}/rotate-token", perm.SystemAdmin, s.rotateScanNodeToken)
 	s.handle(mux, "POST /api/scan/nodes/{id}/decommission", perm.SystemAdmin, s.decommissionScanNode)
+	s.handle(mux, "POST /api/scan/nodes/{id}/upgrade", perm.SystemAdmin, s.upgradeScanNode)
+	s.handle(mux, "GET /api/scan/nodes/{id}/commands", perm.Operate, s.listScanNodeCommands)
 	s.handle(mux, "POST /api/scan/node-registration-tokens", perm.SystemAdmin, s.createScanRegistrationToken)
 	s.handle(mux, "GET /api/scan/node-registration-tokens", perm.SystemAdmin, s.listScanRegistrationTokens)
 	s.handle(mux, "GET /api/scan/node-registration-tokens/{id}", perm.SystemAdmin, s.getScanRegistrationToken)
@@ -1078,6 +1080,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/scan-node/v1/work/{id}/heartbeat", perm.Public, s.scanNodeWorkHeartbeat)
 	s.handle(mux, "POST /api/scan-node/v1/work/{id}/result", perm.Public, s.scanNodeWorkResult)
 	s.handle(mux, "POST /api/scan-node/v1/work/{id}/artifact", perm.Public, s.scanNodeWorkArtifact)
+	s.handle(mux, "POST /api/scan-node/v1/commands/{id}/result", perm.Public, s.scanNodeCommandResult)
 
 	// asset system
 	s.handle(mux, "GET /api/assets", perm.View, s.listAssets)

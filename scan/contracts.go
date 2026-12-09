@@ -334,6 +334,10 @@ type Node struct {
 	DrainedAt      *time.Time      `json:"drained_at,omitempty"`
 	DeletedAt      *time.Time      `json:"deleted_at,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
+	// Health and LastCommand are computed by the HTTP layer from the last
+	// heartbeat and the command queue. They are not stored columns.
+	Health      *NodeHealth  `json:"health,omitempty"`
+	LastCommand *NodeCommand `json:"last_command,omitempty"`
 }
 
 // NodeEvent is append-only node lifecycle history.

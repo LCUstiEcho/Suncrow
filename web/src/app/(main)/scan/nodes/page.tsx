@@ -4,6 +4,7 @@ import * as React from "react";
 
 import {
   ActivityIcon,
+  ArrowUpCircleIcon,
   CheckIcon,
   ChevronDownIcon,
   CircleAlertIcon,
@@ -26,6 +27,7 @@ import {
   ShieldCheckIcon,
   SquareTerminalIcon,
   Trash2Icon,
+  TriangleAlertIcon,
   WrenchIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -115,6 +117,7 @@ export default function ScanNodesPage() {
   const [eventNode, setEventNode] = React.useState<ScanNode | null>(null);
   const [decommissionNode, setDecommissionNode] = React.useState<ScanNode | null>(null);
   const [rotateNode, setRotateNode] = React.useState<ScanNode | null>(null);
+  const [upgradeNode, setUpgradeNode] = React.useState<ScanNode | null>(null);
   const [rotatedToken, setRotatedToken] = React.useState("");
   const [rotating, setRotating] = React.useState(false);
   const [labelsNode, setLabelsNode] = React.useState<ScanNode | null>(null);
@@ -363,6 +366,7 @@ export default function ScanNodesPage() {
                 setRotatedToken("");
                 setRotateNode(node);
               }}
+              onUpgrade={() => setUpgradeNode(node)}
               onEditLabels={() => {
                 setLabelsDraft(formatLabelInput(node.labels));
                 setLabelsNode(node);
@@ -497,6 +501,16 @@ export default function ScanNodesPage() {
       />
 
       <NodeEventsDialog node={eventNode} onOpenChange={(open) => !open && setEventNode(null)} />
+
+      <UpgradeNodeDialog
+        node={upgradeNode}
+        enginePacks={enginePacks}
+        onOpenChange={(open) => !open && setUpgradeNode(null)}
+        onQueued={async () => {
+          setUpgradeNode(null);
+          await load();
+        }}
+      />
 
       <Dialog
         open={!!rotateNode}
@@ -828,6 +842,7 @@ function NodeCard({
   onAction,
   onDecommission,
   onRotate,
+  onUpgrade,
   onEditLabels,
 }: {
   node: ScanNode;
@@ -835,9 +850,11 @@ function NodeCard({
   onAction: (action: "disable" | "enable" | "drain" | "maintenance" | "resume", ok: string) => void;
   onDecommission: () => void;
   onRotate: () => void;
+  onUpgrade: () => void;
   onEditLabels: () => void;
 }) {
   const caps = capabilitiesOf(node);
+  const health = node.health;
   const labels = Object.entries((node.labels ?? {}) as Record<string, unknown>).filter(([, value]) => value !== "");
   const lastHeartbeat = relativeTime(node.last_heartbeat);
   const maxConcurrency = caps.max_concurrency ?? node.max_concurrency;
@@ -869,10 +886,47 @@ function NodeCard({
               )}
               <ScanNodeStatusBadge status={node.status} />
               <DesiredStateBadge state={node.desired_state} />
+              {health?.version_drift && node.kind === "remote" && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Badge
+                      variant="outline"
+                      className="cursor-help border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-400"
+                      tabIndex={0}
+                    >
+                      <ArrowUpCircleIcon className="size-3" /> {t("Update available")}
+                    </Badge>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-64">
+                    {t("Node runs {node}; the control plane expects {expected}.", {
+                      node: node.version || t("unknown"),
+                      expected: health.expected_version,
+                    })}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              {health && health.resource_state !== "ok" && health.resource_state !== "unknown" && (
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "text-[10px]",
+                    health.resource_state === "critical"
+                      ? "border-destructive/30 bg-destructive/10 text-destructive"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+                  )}
+                >
+                  <TriangleAlertIcon className="size-3" />
+                  {health.resource_state === "critical" ? t("Resource critical") : t("Resource pressure")}
+                </Badge>
+              )}
             </CardTitle>
             <p className="mt-1 text-[10px] text-muted-foreground">
               {node.managed_by} · {node.version || t("version unknown")} · {t("instance")}{" "}
               {node.instance_id ? node.instance_id.slice(0, 12) : "—"}
+              {health ? ` · ${t("{effective}/{configured} effective slots", {
+                effective: health.effective_concurrency,
+                configured: health.configured_concurrency,
+              })}` : ""}
             </p>
           </div>
           <div className="text-right">
@@ -891,10 +945,20 @@ function NodeCard({
 
         <div>
           <div className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
-            <span>{t("Configured capacity")}</span>
-            <span className="tabular-nums">{maxConcurrency}</span>
+            <span>{t("Effective capacity")}</span>
+            <span className="tabular-nums">
+              {health?.effective_concurrency ?? maxConcurrency}/{health?.configured_concurrency ?? maxConcurrency}
+            </span>
           </div>
-          <Progress value={Math.min(100, maxConcurrency > 0 ? (maxConcurrency / 8) * 100 : 0)} className="h-1.5" />
+          <Progress
+            value={Math.min(
+              100,
+              ((health?.effective_concurrency ?? maxConcurrency) /
+                Math.max(1, health?.configured_concurrency ?? maxConcurrency)) *
+                100,
+            )}
+            className="h-1.5"
+          />
         </div>
 
         <HardwarePanel hardware={caps.hardware} />
@@ -923,6 +987,37 @@ function NodeCard({
         {node.last_error && (
           <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-destructive text-xs">
             {node.last_error}
+          </div>
+        )}
+
+        {health && (health.resource_warnings?.length ?? 0) > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {health.resource_warnings?.map((warning) => (
+              <Badge
+                key={warning}
+                variant="outline"
+                className={cn(
+                  "text-[10px]",
+                  health.resource_state === "critical"
+                    ? "border-destructive/30 text-destructive"
+                    : "border-amber-500/30 text-amber-700 dark:text-amber-400",
+                )}
+              >
+                {resourceWarningLabel(warning)}
+              </Badge>
+            ))}
+          </div>
+        )}
+
+        {node.last_command && node.last_command.status !== "succeeded" && (
+          <div className="flex items-center gap-1.5 rounded-md border bg-muted/20 px-2 py-1.5 text-[10px] text-muted-foreground">
+            <ArrowUpCircleIcon className="size-3 shrink-0" />
+            <span className="truncate">
+              {t("Upgrade {status} → {version}", {
+                status: node.last_command.status,
+                version: node.last_command.target_version,
+              })}
+            </span>
           </div>
         )}
 
@@ -991,9 +1086,14 @@ function NodeCard({
               </Button>
             )}
             {node.kind === "remote" && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onRotate}>
-                <KeyRoundIcon className="size-3.5" /> {t("Rotate token")}
-              </Button>
+              <>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onUpgrade}>
+                  <ArrowUpCircleIcon className="size-3.5" /> {t("Upgrade")}
+                </Button>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onRotate}>
+                  <KeyRoundIcon className="size-3.5" /> {t("Rotate token")}
+                </Button>
+              </>
             )}
             {node.deletable && node.kind === "remote" && (
               <Button variant="ghost" size="sm" className="h-7 px-2 text-destructive text-xs" onClick={onDecommission}>
@@ -1212,6 +1312,27 @@ function formatBytes(value: number): string {
   return `${scaled >= 100 ? Math.round(scaled) : scaled.toFixed(1)} ${units[idx]}`;
 }
 
+function resourceWarningLabel(code: string): string {
+  switch (code) {
+    case "cpu_pressure":
+      return t("CPU pressure");
+    case "cpu_saturated":
+      return t("CPU saturated");
+    case "memory_pressure":
+      return t("Memory low");
+    case "memory_saturated":
+      return t("Memory critical");
+    case "disk_pressure":
+      return t("Disk low");
+    case "disk_saturated":
+      return t("Disk critical");
+    case "network_unavailable":
+      return t("No usable NIC");
+    default:
+      return code;
+  }
+}
+
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md border bg-muted/20 px-2 py-1.5">
@@ -1359,6 +1480,180 @@ function tokenState(token: ScanRegistrationToken): "active" | "used" | "expired"
   if (token.used_count >= token.max_uses) return "used";
   if (new Date(token.expires_at).getTime() <= Date.now()) return "expired";
   return "active";
+}
+
+function UpgradeNodeDialog({
+  node,
+  enginePacks,
+  onOpenChange,
+  onQueued,
+}: {
+  node: ScanNode | null;
+  enginePacks: ScanEnginePack[];
+  onOpenChange: (open: boolean) => void;
+  onQueued: () => Promise<void>;
+}) {
+  const [targetVersion, setTargetVersion] = React.useState("");
+  const [image, setImage] = React.useState("");
+  const [digest, setDigest] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const initializedFor = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    if (!node) {
+      initializedFor.current = null;
+      return;
+    }
+    if (initializedFor.current === node.id) return;
+    initializedFor.current = node.id;
+    const pack = [...enginePacks].sort((a, b) => b.id - a.id).find((item) => item.image);
+    setTargetVersion(node.health?.expected_version || node.version || "");
+    setImage(pack?.image || "ghcr.io/lcustiecho/suncrow-scan-engine");
+    setDigest(pack?.image_digest?.startsWith("sha256:") ? pack.image_digest : "");
+  }, [node, enginePacks]);
+
+  const submit = async () => {
+    if (!node) return;
+    setBusy(true);
+    try {
+      const resp = await api.scanUpgradeNode(node.id, {
+        target_version: targetVersion.trim(),
+        image: image.trim(),
+        image_digest: digest.trim(),
+      });
+      toast.success(
+        resp.created
+          ? t("Upgrade queued; the node drains before replacing its image.")
+          : t("Upgrade request updated."),
+      );
+      await onQueued();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const commandInFlight =
+    node?.last_command && (node.last_command.status === "pending" || node.last_command.status === "claimed");
+
+  return (
+    <Dialog open={!!node} onOpenChange={onOpenChange}>
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-xl">
+        <div className="flex items-start gap-3 border-b bg-muted/20 px-5 py-4">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 ring-1 ring-sky-500/20 dark:text-sky-400">
+            <ArrowUpCircleIcon className="size-4" />
+          </span>
+          <div className="min-w-0 flex-1 pr-6">
+            <DialogHeader className="gap-1 text-left">
+              <DialogTitle className="text-base">{t("Upgrade scan node")}</DialogTitle>
+              <DialogDescription className="text-[11px] leading-relaxed">
+                {t(
+                  "The node drains first, then replaces its container with the pinned image digest. The new process must report the target version.",
+                )}
+              </DialogDescription>
+            </DialogHeader>
+          </div>
+        </div>
+        <div className="space-y-3 px-5 py-4">
+          <div className="grid gap-2 rounded-lg border bg-muted/15 p-3 text-xs sm:grid-cols-2">
+            <div>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Node")}</p>
+              <p className="mt-0.5 truncate font-medium">{node?.name}</p>
+            </div>
+            <div>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Current build")}</p>
+              <p className="mt-0.5 truncate font-mono">{node?.version || "—"}</p>
+            </div>
+            <div>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Effective slots")}</p>
+              <p className="mt-0.5 tabular-nums">
+                {node?.health?.effective_concurrency ?? node?.max_concurrency ?? "—"}
+                {" / "}
+                {node?.health?.configured_concurrency ?? node?.max_concurrency ?? "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Active leases")}</p>
+              <p className="mt-0.5">{t("Upgrade waits for leases to finish")}</p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs">{t("Target version")}</Label>
+            <Input
+              value={targetVersion}
+              onChange={(event) => setTargetVersion(event.target.value)}
+              className="h-9 font-mono text-xs"
+              placeholder="v1.2.3"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs">{t("Image repository")}</Label>
+            <Input
+              value={image}
+              onChange={(event) => setImage(event.target.value)}
+              className="h-9 font-mono text-xs"
+              placeholder="ghcr.io/org/suncrow-scan-engine"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs">{t("Pinned image digest")}</Label>
+            <Input
+              value={digest}
+              onChange={(event) => setDigest(event.target.value)}
+              className="h-9 font-mono text-xs"
+              placeholder="sha256:…"
+            />
+            <p className="text-[10px] leading-relaxed text-muted-foreground">
+              {t(
+                "Only a sha256 digest is accepted. The control plane never sends an arbitrary shell command to a node.",
+              )}
+            </p>
+          </div>
+
+          {commandInFlight && (
+            <div className="flex items-start gap-2 rounded-lg border border-sky-500/25 bg-sky-500/[0.06] p-2.5 text-[11px]">
+              <ClockIcon className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+              <span>
+                {t("An upgrade is already {status}. Re-submitting updates the pending target.", {
+                  status: node?.last_command?.status ?? "",
+                })}
+              </span>
+            </div>
+          )}
+          {node?.kind === "local" && (
+            <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-2.5 text-[11px] text-amber-800 dark:text-amber-300">
+              {t("The local node is upgraded by the deployment script, not by a remote image pull.")}
+            </div>
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-2 border-t bg-muted/20 px-5 py-3">
+          <p className="text-[10px] text-muted-foreground">
+            {node?.health?.version_drift
+              ? t("Drift detected: {current} → {expected}", {
+                  current: node.version || t("unknown"),
+                  expected: node.health.expected_version,
+                })
+              : t("Node already matches the control-plane build.")}
+          </p>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy || node?.kind === "local" || !image.trim() || !digest.trim()}
+              onClick={() => void submit()}
+            >
+              <ArrowUpCircleIcon className="size-4" />
+              {busy ? t("Queuing…") : t("Queue upgrade")}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function NodeEventsDialog({ node, onOpenChange }: { node: ScanNode | null; onOpenChange: (open: boolean) => void }) {
@@ -1531,6 +1826,54 @@ function eventMeta(event: string): { label: string; icon: React.ReactNode; tone:
         label: t("Node offline"),
         icon: <ServerOffIcon className="size-3.5" />,
         tone: cn(base, "bg-destructive/10 text-destructive"),
+      };
+    case "version_drift":
+      return {
+        label: t("Build drift detected"),
+        icon: <ArrowUpCircleIcon className="size-3.5" />,
+        tone: cn(base, "bg-amber-500/10 text-amber-600 dark:text-amber-400"),
+      };
+    case "version_recovered":
+      return {
+        label: t("Build matches control plane"),
+        icon: <CheckIcon className="size-3.5" />,
+        tone: cn(base, "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"),
+      };
+    case "upgrade_queued":
+      return {
+        label: t("Upgrade queued"),
+        icon: <ArrowUpCircleIcon className="size-3.5" />,
+        tone: cn(base, "bg-sky-500/10 text-sky-600 dark:text-sky-400"),
+      };
+    case "upgrade_claimed":
+      return {
+        label: t("Upgrade claimed"),
+        icon: <ArrowUpCircleIcon className="size-3.5" />,
+        tone: cn(base, "bg-sky-500/10 text-sky-600 dark:text-sky-400"),
+      };
+    case "upgrade_succeeded":
+      return {
+        label: t("Upgrade succeeded"),
+        icon: <CheckIcon className="size-3.5" />,
+        tone: cn(base, "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"),
+      };
+    case "upgrade_failed":
+      return {
+        label: t("Upgrade failed"),
+        icon: <TriangleAlertIcon className="size-3.5" />,
+        tone: cn(base, "bg-destructive/10 text-destructive"),
+      };
+    case "resource_pressure":
+      return {
+        label: t("Resource pressure"),
+        icon: <TriangleAlertIcon className="size-3.5" />,
+        tone: cn(base, "bg-amber-500/10 text-amber-600 dark:text-amber-400"),
+      };
+    case "resource_recovered":
+      return {
+        label: t("Resource pressure cleared"),
+        icon: <CheckIcon className="size-3.5" />,
+        tone: cn(base, "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"),
       };
     case "online":
       return {

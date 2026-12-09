@@ -116,6 +116,7 @@ import type {
   ScanJob,
   ScanJobAssetDiff,
   ScanNode,
+  ScanNodeCommand,
   ScanNodeEvent,
   ScanObservation,
   ScanProfile,
@@ -2252,6 +2253,12 @@ export const api = {
   scanUpdateNodeLabels: (id: number, labels: Record<string, string>) =>
     put<{ node: ScanNode }>(`/scan/nodes/${id}/labels`, { labels }),
   scanDecommissionNode: (id: number) => post<{ deleted: boolean }>(`/scan/nodes/${id}/decommission`),
+  scanUpgradeNode: (
+    id: number,
+    body: { target_version?: string; image?: string; image_digest?: string },
+  ) => post<{ node: ScanNode; command: ScanNodeCommand; created: boolean }>(`/scan/nodes/${id}/upgrade`, body),
+  scanNodeCommands: (id: number) =>
+    get<{ commands: ScanNodeCommand[]; count: number }>(`/scan/nodes/${id}/commands`),
   scanRegistrationTokens: () =>
     get<{ tokens: ScanRegistrationToken[]; count: number }>("/scan/node-registration-tokens"),
   scanCreateRegistrationToken: (body: {
