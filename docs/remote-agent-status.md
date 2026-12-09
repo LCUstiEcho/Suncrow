@@ -95,6 +95,12 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   `TestBuildSnapshotChunks*` / `TestStateSnapshot*` 覆盖，
   `go test -race ./agent/linkclient` 通过；尚未做真实 Docker tunnel +
   worker 的 60 秒越界连接验收。
+- 2026-12-09 在 Kali 上做了真实 agent 往返验收：用一次性 token 完成
+  enroll，离线时写入 `egress_release`，agent 上线后 panel 重放并由 agent
+  ack；随后写入一条已过期的未确认控制消息并重启 agent，panel 生成
+  `state_snapshot`，agent 应用 1 条 tunnel reservation（`worker_runner_id`
+  为空，即 panel 本地 worker 绑定）并推进 `control.seq`，所有 outbox 行
+  转为已确认。测试节点和 reservation 已清理。
 - 提交前已通过 link/agent/db/server/sandbox 相关测试和 `web` 构建。
 - 本机没有 Go 工具链；全量 `go test ./...` 仍受 Windows symlink 权限、无真实
   Docker/Python、PG 集成测试跳过等环境因素影响，不能等同于 P1 验收通过。
