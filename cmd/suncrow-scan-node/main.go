@@ -730,6 +730,33 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 	switch engine {
 	case "subfinder":
 		return []string{"-dL", "/work/input.txt", "-silent", "-o", "/work/output.txt"}, "output.txt", nil
+	case "dnsx":
+		wordlist := paramString(p, "wordlist")
+		if wordlist == "" {
+			wordlist = defaultDNSXWordlist
+		}
+		args := []string{"-d", "/work/input.txt", "-w", wordlist, "-silent", "-o", "/work/output.txt"}
+		// A wildcard root resolves every invented label. Auto-wildcard keeps the
+		// dictionary run useful without reporting thousands of fake hosts.
+		if paramBool(p, "auto_wildcard", true) {
+			args = append(args, "-auto-wildcard")
+			if threshold := paramInt(p, "wildcard_threshold", 0); threshold > 0 {
+				args = append(args, "-wt", strconv.Itoa(threshold))
+			}
+		}
+		if resolvers := paramString(p, "resolvers"); resolvers != "" {
+			args = append(args, "-r", resolvers)
+		}
+		if threads := paramInt(p, "threads", 0); threads > 0 {
+			args = append(args, "-t", strconv.Itoa(threads))
+		}
+		if rate := paramInt(p, "rate", 0); rate > 0 {
+			args = append(args, "-rl", strconv.Itoa(rate))
+		}
+		if retries := paramInt(p, "retries", 0); retries > 0 {
+			args = append(args, "-retry", strconv.Itoa(retries))
+		}
+		return args, "output.txt", nil
 	case "httpx":
 		threads := paramInt(p, "threads", defaultScanThreads())
 		if screenshotRequested(params) {
@@ -858,6 +885,10 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 // defaultFFUFWordlist is baked into Dockerfile.scan-engine. A work item names
 // its own wordlist when the operator wants a larger or task-specific list.
 const defaultFFUFWordlist = "/opt/suncrow/wordlists/common.txt"
+
+// defaultDNSXWordlist is baked into Dockerfile.scan-engine. Operators can
+// override it per stage with params.wordlist.
+const defaultDNSXWordlist = "/opt/suncrow/wordlists/subdomains.txt"
 
 // ffufCommand builds one ffuf invocation. Unlike the other engines ffuf does
 // not accept a target list: the node runs one ffuf work item per URL and

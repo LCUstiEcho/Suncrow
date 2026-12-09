@@ -82,22 +82,25 @@ Agent 工具调用
 
 ## 6. 扫描节点
 
-### 6.1 引擎契约（`scan/engines.go`，7 个，版本锁定）
+### 6.1 引擎契约（`scan/engines.go`，9 个，版本锁定）
 
 | 引擎 | 版本 | 输入 | 用途 |
 |---|---|---|---|
 | subfinder | 2.6.6 | 根域名 | 子域名发现 |
+| dnsx | 1.3.1 | 根域名 | 字典式 DNS 爆破，默认自动泛解析过滤 |
 | httpx | 1.6.9 | host / 子域 / URL | HTTP 探测、截图 |
 | naabu | 2.3.5 | IP / CIDR / host | 端口扫描 |
 | katana | 1.1.2 | URL | Web 爬虫 |
 | nuclei | 3.3.7 | URL | 模板漏洞扫描 |
 | ffuf | 2.3.0 | URL | 目录 / 参数爆破 |
 | nmap | 7.95 | IP / CIDR / host | 服务与版本识别 |
+| urls | 2.2.4 | domain / root_domain / subdomain | gau 被动 URL 收集 |
 
-节点镜像（`Dockerfile.scan-engine`）另含 Chromium、字体、`common.txt` 字典与
+节点镜像（`Dockerfile.scan-engine`）另含 Chromium、字体、`common.txt` /
+`subdomains.txt` 字典与
 `nuclei-templates`（基线快照 9,642 个 YAML，2024-12-04）。模板随镜像构建固定，不自动更新。
 
-### 6.2 内置工作流（9 条）
+### 6.2 内置工作流（14 条）
 
 | 名称 | 阶段 |
 |---|---|
@@ -107,14 +110,19 @@ Agent 工具调用
 | `port-surface-1000` | naabu top-1000 → nmap |
 | `full-port-surface` | naabu 1-65535 → nmap |
 | `domain-sweep` | subfinder |
+| `subdomain-bruteforce` | dnsx（自动泛解析过滤） |
+| `domain-full-discovery` | subfinder + dnsx → httpx → nuclei |
 | `http-screenshot` | httpx（截图） |
 | `asset-refresh` | httpx（刷新标题/状态/服务器/favicon） |
 | `full-surface` | subfinder → httpx → naabu → nmap → nuclei |
+| `web-dir` | subfinder → httpx → ffuf（自动校准 + 一层递归） |
+| `web-full` | subfinder → httpx + urls + takeover → katana → secrets + nuclei |
+| `port-deep` | naabu top-1000 → nmap 深度版本识别 |
 
 ### 6.3 节点
 
 节点在注册时上报 `capabilities.engines`；作业只会租给上报了对应引擎的在线节点。
-基线环境：`local`（kind=local）与 `kali-132`（kind=remote）均在线，均上报全部 7 个引擎。
+基线环境：`local`（kind=local）与 `kali-132`（kind=remote）均在线，均上报契约内全部引擎。
 
 ## 7. 面板主镜像工具箱
 
@@ -180,7 +188,7 @@ Python 依赖：`requests` `beautifulsoup4` `lxml` `urllib3` `pyyaml` `jinja2` `
 docker exec suncrow-suncrow-1 sh -lc 'for b in subfinder httpx naabu nuclei ffuf nmap dalfox sqlmap bbot; do printf "%-10s " $b; command -v $b >/dev/null && echo yes || echo no; done'
 
 # 扫描节点引擎与模板
-docker exec suncrow-suncrow-scan-node-1 sh -lc 'for b in subfinder httpx naabu katana nuclei ffuf nmap chromium; do printf "%-10s " $b; command -v $b >/dev/null && echo yes || echo no; done; find /opt/nuclei-templates -name "*.yaml" | wc -l'
+docker exec suncrow-suncrow-scan-node-1 sh -lc 'for b in subfinder dnsx httpx naabu katana nuclei ffuf nmap gau chromium; do printf "%-10s " $b; command -v $b >/dev/null && echo yes || echo no; done; find /opt/nuclei-templates -name "*.yaml" | wc -l'
 
 # 目录 / 工作流 / 节点
 docker exec -i suncrow-postgres-1 sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB' <<'SQL'

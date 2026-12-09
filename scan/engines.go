@@ -17,6 +17,10 @@ type EngineSpec struct {
 // Versions are pinned deliberately; upgrade them together with the image.
 var Engines = []EngineSpec{
 	{Engine: "subfinder", Version: "2.6.6", Binary: "subfinder", OutputFormat: "subfinder-plain", Inputs: []string{"root_domain"}, OutputSuffix: ".txt"},
+	// dnsx performs dictionary-based DNS brute force. Auto-wildcard filtering is
+	// applied by the node adapter by default so a wildcard root cannot flood the
+	// asset graph with synthetic subdomains.
+	{Engine: "dnsx", Version: "1.3.1", Binary: "dnsx", OutputFormat: "subfinder-plain", Inputs: []string{"root_domain"}, OutputSuffix: ".txt"},
 	{Engine: "httpx", Version: "1.6.9", Binary: "httpx", OutputFormat: "httpx-jsonl", Inputs: []string{"host", "subdomain", "url"}, OutputSuffix: ".jsonl"},
 	{Engine: "naabu", Version: "2.3.5", Binary: "naabu", OutputFormat: "naabu-jsonl", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".jsonl"},
 	{Engine: "katana", Version: "1.1.2", Binary: "katana", OutputFormat: "katana-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl"},
