@@ -34,28 +34,33 @@ var (
 
 // AssetSourceConfig is the public, non-secret view of a connector config.
 type AssetSourceConfig struct {
-	Source     string          `json:"source"`
-	Exists     bool            `json:"exists"`
-	Enabled    bool            `json:"enabled"`
-	BaseURL    string          `json:"base_url"`
-	Configured bool            `json:"configured"`
-	Email      string          `json:"email,omitempty"`
-	LastInfo   json.RawMessage `json:"last_info,omitempty"`
-	LastTestAt *time.Time      `json:"last_test_at,omitempty"`
-	LastTestOK bool            `json:"last_test_ok"`
-	LastError  string          `json:"last_error"`
-	UpdatedBy  string          `json:"updated_by,omitempty"`
-	UpdatedAt  time.Time       `json:"updated_at"`
+	Source          string          `json:"source"`
+	Exists          bool            `json:"exists"`
+	Enabled         bool            `json:"enabled"`
+	BaseURL         string          `json:"base_url"`
+	Configured      bool            `json:"configured"`
+	CacheEnabled    bool            `json:"cache_enabled"`
+	CacheTTLSeconds int             `json:"cache_ttl_seconds"`
+	AccountCount    int             `json:"account_count"`
+	Email           string          `json:"email,omitempty"`
+	LastInfo        json.RawMessage `json:"last_info,omitempty"`
+	LastTestAt      *time.Time      `json:"last_test_at,omitempty"`
+	LastTestOK      bool            `json:"last_test_ok"`
+	LastError       string          `json:"last_error"`
+	UpdatedBy       string          `json:"updated_by,omitempty"`
+	UpdatedAt       time.Time       `json:"updated_at"`
 }
 
 // AssetSourceConfigInput updates one config. Empty Email/APIKey keep the
 // existing value; BaseURL empty resets to the default.
 type AssetSourceConfigInput struct {
-	Enabled   bool
-	BaseURL   string
-	Email     string
-	APIKey    string
-	UpdatedBy string
+	Enabled         bool
+	BaseURL         string
+	Email           string
+	APIKey          string
+	CacheEnabled    bool
+	CacheTTLSeconds int
+	UpdatedBy       string
 }
 
 type assetSourceCredential struct {
@@ -92,27 +97,33 @@ type AssetSourceQueryInput struct {
 // AssetSourceRun is one preview batch. Import uses the run id, never raw rows
 // supplied by the browser.
 type AssetSourceRun struct {
-	ID             int64      `json:"id"`
-	Source         string     `json:"source"`
-	QueryID        *int64     `json:"query_id,omitempty"`
-	CompanyID      *int64     `json:"company_id,omitempty"`
-	Query          string     `json:"query"`
-	QBase64        string     `json:"qbase64"`
-	Fields         string     `json:"fields"`
-	Full           bool       `json:"full"`
-	Page           int        `json:"page"`
-	Size           int        `json:"size"`
-	Status         string     `json:"status"`
-	Total          int        `json:"total"`
-	ReturnedCount  int        `json:"returned_count"`
-	ImportedCount  int        `json:"imported_count"`
-	SkippedCount   int        `json:"skipped_count"`
-	ConsumedFPoint float64    `json:"consumed_fpoint"`
-	Error          string     `json:"error"`
-	RawURI         string     `json:"raw_uri,omitempty"`
-	CreatedBy      string     `json:"created_by"`
-	StartedAt      time.Time  `json:"started_at"`
-	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+	ID              int64      `json:"id"`
+	Source          string     `json:"source"`
+	QueryID         *int64     `json:"query_id,omitempty"`
+	CompanyID       *int64     `json:"company_id,omitempty"`
+	AccountID       *int64     `json:"account_id,omitempty"`
+	RefreshPlanID   *int64     `json:"refresh_plan_id,omitempty"`
+	Query           string     `json:"query"`
+	QBase64         string     `json:"qbase64"`
+	Fields          string     `json:"fields"`
+	Full            bool       `json:"full"`
+	Page            int        `json:"page"`
+	Size            int        `json:"size"`
+	Status          string     `json:"status"`
+	Total           int        `json:"total"`
+	ReturnedCount   int        `json:"returned_count"`
+	ImportedCount   int        `json:"imported_count"`
+	SkippedCount    int        `json:"skipped_count"`
+	ConsumedFPoint  float64    `json:"consumed_fpoint"`
+	APIQueryCount   int        `json:"api_query_count"`
+	CachedPageCount int        `json:"cached_page_count"`
+	CacheHit        bool       `json:"cache_hit"`
+	Origin          string     `json:"origin"`
+	Error           string     `json:"error"`
+	RawURI          string     `json:"raw_uri,omitempty"`
+	CreatedBy       string     `json:"created_by"`
+	StartedAt       time.Time  `json:"started_at"`
+	FinishedAt      *time.Time `json:"finished_at,omitempty"`
 }
 
 // AssetSourceRunItem is one preview row with its normalized/truncated fields.
@@ -137,14 +148,16 @@ type AssetSourceRunItem struct {
 
 // CreateAssetSourceRunReq starts a preview batch.
 type CreateAssetSourceRunReq struct {
-	QueryID   int64
-	CompanyID int64
-	Query     string
-	Fields    []string
-	Full      bool
-	Page      int
-	Size      int
-	CreatedBy string
+	QueryID       int64
+	CompanyID     int64
+	Query         string
+	Fields        []string
+	Full          bool
+	Page          int
+	Size          int
+	CreatedBy     string
+	Origin        string
+	RefreshPlanID int64
 }
 
 // ImportAssetSourceRunReq imports selected rows from a preview batch.
@@ -265,15 +278,18 @@ func (s *AssetSourceStore) GetConfig(source string) (*AssetSourceConfig, error) 
 	)
 	err = s.db.QueryRow(`
 SELECT source, enabled, base_url, credential, last_test_at, last_test_ok,
-       last_error, updated_by, updated_at, last_info
+       last_error, updated_by, updated_at, last_info, cache_enabled, cache_ttl_seconds
 FROM asset_source_configs WHERE source=$1`, source).Scan(
 		&cfg.Source, &cfg.Enabled, &cfg.BaseURL, &credential, &lastTest,
 		&cfg.LastTestOK, &cfg.LastError, &cfg.UpdatedBy, &cfg.UpdatedAt, &lastInfo,
+		&cfg.CacheEnabled, &cfg.CacheTTLSeconds,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &AssetSourceConfig{
-			Source:  source,
-			BaseURL: fofa.DefaultBaseURL,
+			Source:          source,
+			BaseURL:         fofa.DefaultBaseURL,
+			CacheEnabled:    true,
+			CacheTTLSeconds: 900,
 		}, nil
 	}
 	if err != nil {
@@ -291,6 +307,20 @@ FROM asset_source_configs WHERE source=$1`, source).Scan(
 	cfg.Configured = cred.APIKey != ""
 	if len(lastInfo) > 0 && string(lastInfo) != "{}" {
 		cfg.LastInfo = json.RawMessage(lastInfo)
+	}
+	if err := s.db.QueryRow(`
+SELECT count(*) FROM asset_source_accounts
+WHERE source=$1 AND credential <> ''`, source).Scan(&cfg.AccountCount); err != nil {
+		return nil, err
+	}
+	if cfg.AccountCount > 0 {
+		cfg.Configured = true
+		if cfg.Email == "" {
+			_ = s.db.QueryRow(`
+SELECT email FROM asset_source_accounts
+WHERE source=$1 AND credential <> '' AND email <> ''
+ORDER BY enabled DESC, priority DESC, id LIMIT 1`, source).Scan(&cfg.Email)
+		}
 	}
 	return &cfg, nil
 }
@@ -321,6 +351,13 @@ func (s *AssetSourceStore) SaveConfig(source string, in AssetSourceConfigInput) 
 	if err != nil {
 		return nil, err
 	}
+	cacheTTL := in.CacheTTLSeconds
+	if cacheTTL == 0 {
+		cacheTTL = 900
+	}
+	if cacheTTL < 0 || cacheTTL > 86400 {
+		return nil, fmt.Errorf("%w: cache TTL must be between 0 and 86400 seconds", ErrAssetSourceValidation)
+	}
 	var existing string
 	err = s.db.QueryRow(`SELECT credential FROM asset_source_configs WHERE source=$1`, source).Scan(&existing)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -347,14 +384,16 @@ func (s *AssetSourceStore) SaveConfig(source string, in AssetSourceConfigInput) 
 		return nil, err
 	}
 	_, err = s.db.Exec(`
-INSERT INTO asset_source_configs(source, enabled, base_url, credential, updated_by)
-VALUES ($1,$2,$3,$4,$5)
+INSERT INTO asset_source_configs(source, enabled, base_url, credential, updated_by, cache_enabled, cache_ttl_seconds)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
 ON CONFLICT (source) DO UPDATE SET
     enabled=$2, base_url=$3, credential=$4, updated_by=$5, updated_at=now(),
-    last_test_ok=CASE WHEN $6 THEN false ELSE asset_source_configs.last_test_ok END,
-    last_error=CASE WHEN $6 THEN '' ELSE asset_source_configs.last_error END,
-    last_info=CASE WHEN $6 THEN '{}'::jsonb ELSE asset_source_configs.last_info END`,
-		source, in.Enabled, baseURL, sealed, strings.TrimSpace(in.UpdatedBy), keyChanged)
+    cache_enabled=$6, cache_ttl_seconds=$7,
+    last_test_ok=CASE WHEN $8 THEN false ELSE asset_source_configs.last_test_ok END,
+    last_error=CASE WHEN $8 THEN '' ELSE asset_source_configs.last_error END,
+    last_info=CASE WHEN $8 THEN '{}'::jsonb ELSE asset_source_configs.last_info END`,
+		source, in.Enabled, baseURL, sealed, strings.TrimSpace(in.UpdatedBy),
+		in.CacheEnabled, cacheTTL, keyChanged)
 	if err != nil {
 		return nil, err
 	}
@@ -616,15 +655,22 @@ func (s *AssetSourceStore) CreateRun(in CreateAssetSourceRunReq) (*AssetSourceRu
 			return nil, fmt.Errorf("%w: saved query belongs to another company", ErrAssetSourceConflict)
 		}
 	}
+	origin := strings.TrimSpace(in.Origin)
+	if origin == "" {
+		origin = "manual"
+	}
 	var id int64
 	err = s.db.QueryRow(`
 INSERT INTO asset_source_runs(
-    source, query_id, company_id, query, qbase64, fields, full_search, page, size, created_by
+    source, query_id, company_id, query, qbase64, fields, full_search, page, size, created_by,
+    origin, refresh_plan_id
 ) VALUES (
-    'fofa', NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, $7, $8, $9
+    'fofa', NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, $7, $8, $9,
+    $10, NULLIF($11,0)
 ) RETURNING id`,
 		in.QueryID, in.CompanyID, in.Query, encodeFOFAQuery(in.Query),
-		strings.Join(fields, ","), in.Full, in.Page, in.Size, strings.TrimSpace(in.CreatedBy)).Scan(&id)
+		strings.Join(fields, ","), in.Full, in.Page, in.Size, strings.TrimSpace(in.CreatedBy),
+		origin, in.RefreshPlanID).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -690,11 +736,23 @@ func (s *AssetSourceStore) UpdateRunFields(runID int64, fields []string) error {
 
 // FinishRun records a successful search page.
 func (s *AssetSourceStore) FinishRun(runID int64, total, returned int, consumed float64, rawURI string) error {
+	return s.FinishRunWithStats(runID, total, returned, consumed, rawURI, 0, 0)
+}
+
+// FinishRunWithStats records cache and API usage for one completed run.
+func (s *AssetSourceStore) FinishRunWithStats(runID int64, total, returned int, consumed float64, rawURI string, apiQueries, cachedPages int) error {
+	if apiQueries < 0 {
+		apiQueries = 0
+	}
+	if cachedPages < 0 {
+		cachedPages = 0
+	}
 	_, err := s.db.Exec(`
 UPDATE asset_source_runs
 SET status='succeeded', total=$2, returned_count=$3, consumed_fpoint=$4,
-    raw_uri=$5, finished_at=now()
-WHERE id=$1`, runID, total, returned, consumed, strings.TrimSpace(rawURI))
+    raw_uri=$5, api_query_count=$6, cached_page_count=$7,
+    cache_hit=($6=0 AND $7>0), finished_at=now()
+WHERE id=$1`, runID, total, returned, consumed, strings.TrimSpace(rawURI), apiQueries, cachedPages)
 	return err
 }
 
@@ -715,21 +773,25 @@ WHERE id=$1`, runID, message)
 }
 
 const assetSourceRunSelect = `
-SELECT id, source, query_id, company_id, query, qbase64, fields, full_search, page, size,
+SELECT id, source, query_id, company_id, account_id, refresh_plan_id,
+       query, qbase64, fields, full_search, page, size,
        status, total, returned_count, imported_count, skipped_count,
-       consumed_fpoint, error, raw_uri, created_by, started_at, finished_at
+       consumed_fpoint, api_query_count, cached_page_count, cache_hit, origin,
+       error, raw_uri, created_by, started_at, finished_at
 FROM asset_source_runs `
 
 func scanAssetSourceRun(sc interface{ Scan(...any) error }) (*AssetSourceRun, error) {
 	var (
-		item               AssetSourceRun
-		queryID, companyID sql.NullInt64
-		finished           sql.NullTime
+		item                     AssetSourceRun
+		queryID, companyID       sql.NullInt64
+		accountID, refreshPlanID sql.NullInt64
+		finished                 sql.NullTime
 	)
-	if err := sc.Scan(&item.ID, &item.Source, &queryID, &companyID, &item.Query,
-		&item.QBase64, &item.Fields, &item.Full, &item.Page, &item.Size, &item.Status,
+	if err := sc.Scan(&item.ID, &item.Source, &queryID, &companyID, &accountID, &refreshPlanID,
+		&item.Query, &item.QBase64, &item.Fields, &item.Full, &item.Page, &item.Size, &item.Status,
 		&item.Total, &item.ReturnedCount, &item.ImportedCount, &item.SkippedCount,
-		&item.ConsumedFPoint, &item.Error, &item.RawURI, &item.CreatedBy,
+		&item.ConsumedFPoint, &item.APIQueryCount, &item.CachedPageCount, &item.CacheHit, &item.Origin,
+		&item.Error, &item.RawURI, &item.CreatedBy,
 		&item.StartedAt, &finished); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrAssetSourceNotFound
@@ -741,6 +803,12 @@ func scanAssetSourceRun(sc interface{ Scan(...any) error }) (*AssetSourceRun, er
 	}
 	if companyID.Valid {
 		item.CompanyID = &companyID.Int64
+	}
+	if accountID.Valid {
+		item.AccountID = &accountID.Int64
+	}
+	if refreshPlanID.Valid {
+		item.RefreshPlanID = &refreshPlanID.Int64
 	}
 	if finished.Valid {
 		item.FinishedAt = &finished.Time

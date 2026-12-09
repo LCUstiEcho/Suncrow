@@ -62,7 +62,7 @@ Suncrow 单一控制面
 仍未落地（后续或可选）：
 
 - 控制面高可用和多控制面协调；
-- FOFA 查询预算、缓存、定时刷新和多账户；
+- FOFA 结果的跨批次变更检测与失败告警；
 - 子域接管、历史 URL、敏感信息、页面监控、被动扫描和插件市场等专项能力。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API 和运维演练已落地，控制面高可用仍属于路线图。
@@ -190,7 +190,16 @@ FOFA 已作为“外部资产索引”接入，不是扫描引擎，也不是授
 - 导入必须提交 `confirm_authorized=true`，不会自动写企业 scope、不会创建 finding、不会更新既有资产的 `last_seen`；
 - provenance 记录 `source_kind = fofa`、`source_ref = fofa:run:<id>`、FOFA 索引时间和查询元数据。
 
-当前不包含 FOFA 查询预算、缓存、定时刷新、多账户和自动范围批准；这些仍是后续能力。FOFA 的 API Key、查询额度和商业条款由部署方自行提供和承担，不能内置公共 Key。
+`0071_asset_source_advanced.sql` 进一步补齐了 FOFA 的运营能力：
+
+- **多账户池**：`asset_source_accounts` 保存多个 FOFA 账户，按 `priority` 降序、同优先级按最久未使用选择；旧的单 Key 配置在首次读取时自动迁移为账户；
+- **月度预算**：`asset_source_account_usage` 按月累计查询次数与 FOFA 点数。查询次数是硬限制，预算耗尽的账户会被跳过；全部账户耗尽返回 `429`；
+- **短 TTL 缓存**：`asset_source_query_cache` 以查询、字段、页码、每页条数和 `full` 为键缓存分页结果，命中缓存不消耗 FOFA API 查询；
+- **定时刷新**：`asset_source_refresh_plans` 保存目标企业、查询、间隔、自动导入和授权确认；后台调度器每 30 秒领取到期计划，最多并发 2 个；
+- **运行归因**：`asset_source_runs` 记录 `account_id`、`refresh_plan_id`、`api_query_count`、`cached_page_count`、`cache_hit` 和 `origin`；
+- **API**：账户、刷新计划和过期缓存清理接口挂在 `/api/asset-sources/fofa/*` 下，资产同步页的 FOFA Tab 已提供账户池、缓存开关和定时刷新管理。
+
+点数预算按 FOFA 实际返回的 `consumed_fpoint` 累计，无法在查询前精确预知单页消耗，因此点数预算可能出现一页级误差；查询次数预算不受此影响。自动范围批准仍未实现：导入不会自动写企业 scope、不会创建 finding，也不会更新既有资产的 `last_seen`。FOFA 的 API Key、查询额度和商业条款由部署方自行提供和承担，不能内置公共 Key。
 
 ### 2.6 当前容器镜像的真实差异
 
@@ -1838,16 +1847,16 @@ FOFA API 调用由控制面执行，不放进扫描容器：
 - 查询语句长度、字段数量、页码和每页大小都有上限；
 - 默认 `full = false`，全文搜索必须由操作员显式开启；
 - 默认每页 100 条，硬上限 200 条；
-- 当前实现为单次查询、60 秒超时、16 MiB 响应上限；没有并发队列、月度预算或自动退避；
+- 当前实现为单次查询、60 秒超时、16 MiB 响应上限；刷新计划由后台调度器串行领取，没有通用并发队列或自动退避；
 - 记录 FOFA 返回的 `consumed_fpoint` 或等价配额字段；
-- 月度查询预算、短 TTL 缓存和定时刷新仍未实现；导入必须绑定具体 `run_id`；
+- 月度查询预算、FOFA 点数预算、短 TTL 缓存和定时刷新已实现；缓存命中不会重复调用 FOFA API；导入必须绑定具体 `run_id`；
 - FOFA 原始响应写入 `data/fofa/`；当前没有自动清理，部署方需按保留策略定期清理；
 - 凭据使用服务端主密钥加密存储；API 只返回 email 和 `configured` 状态，从不返回 API Key；
 - 日志中去除 email、key、完整查询结果和 Header/Body。
 
 FOFA 的免费/付费额度、可查数据范围和字段权限由 FOFA 当前套餐与条款决定，Suncrow 不承诺固定额度，也不内置公共账号。
 
-第一版定时扫描不直接绑定 FOFA 查询，避免每个时间槽静默消耗查询点数。定时扫描使用已经导入的资产；如果后续需要“定时刷新 FOFA 目标”，必须单独设计查询预算、缓存 TTL、变更检测和失败告警，不能把 FOFA API 当成普通扫描引擎直接塞进 cron。
+扫描计划（ScanSchedule）仍然不直接绑定 FOFA 查询，避免每个时间槽静默消耗查询点数；定时扫描使用已经导入的资产。FOFA 的定时刷新走独立的 `asset_source_refresh_plans`，具备账户预算、缓存 TTL、自动导入授权确认和失败记录，不复用扫描计划的 cron 语义。跨批次变更检测和失败告警仍属于后续能力。
 
 #### 7.7.7 UI 与 API
 
@@ -1857,9 +1866,12 @@ FOFA 的免费/付费额度、可查数据范围和字段权限由 FOFA 当前�
 /function/sync
   ├─ FOFA
   │    ├─ 连接状态
+  │    ├─ 账户池 / 月度预算
+  │    ├─ 查询缓存（TTL）
   │    ├─ 查询编辑器 / 已保存查询
   │    ├─ 结果预览与勾选
   │    ├─ 导入公司
+  │    ├─ 定时刷新计划
   │    └─ 查询历史
   └─ ScopeSentry
 ```
@@ -1893,6 +1905,19 @@ POST   /api/asset-sources/fofa/import
 GET    /api/asset-sources/fofa/runs
 GET    /api/asset-sources/fofa/runs/{id}
 GET    /api/asset-sources/fofa/runs/{id}/items
+GET    /api/asset-sources/fofa/accounts
+POST   /api/asset-sources/fofa/accounts
+PUT    /api/asset-sources/fofa/accounts/{id}
+DELETE /api/asset-sources/fofa/accounts/{id}
+POST   /api/asset-sources/fofa/accounts/{id}/test
+GET    /api/asset-sources/fofa/refresh-plans
+POST   /api/asset-sources/fofa/refresh-plans
+PUT    /api/asset-sources/fofa/refresh-plans/{id}
+DELETE /api/asset-sources/fofa/refresh-plans/{id}
+POST   /api/asset-sources/fofa/refresh-plans/{id}/run-now
+POST   /api/asset-sources/fofa/refresh-plans/{id}/pause
+POST   /api/asset-sources/fofa/refresh-plans/{id}/resume
+DELETE /api/asset-sources/fofa/cache/expired
 ```
 
 `search` 返回 `run`、`page/size` 和归一化结果；`import` 接收 `run_id + external_ids + company_id + confirm_authorized`，由服务端从 run items 读取并写入资产，不接受客户端直接提交任意资产 JSON。资产同步页的查询历史可以重新加载 `runs/{id}/items` 继续预览和导入。
@@ -3436,7 +3461,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 | FOFA 结果被当成授权资产 | 扫描第三方资产 | 导入标记来源；进入扫描前必须 operator 确认范围 |
 | FOFA 索引过期或错误 | 误判资产存活/归属 | 保留 `source_observed_at`；直接扫描优先；UI 显示来源时间 |
 | FOFA Key 泄露 | 查询额度被盗用 | 服务端加密存储；日志脱敏；不下发前端和模型 |
-| FOFA 配额耗尽 | 扫描目标无法准备 | 查询预算、缓存、配额阈值告警和明确错误 |
+| FOFA 配额耗尽 | 扫描目标无法准备 | 账户池按预算切换；查询次数硬限制；缓存命中免计费；全部耗尽返回 `429` 和明确错误 |
 | FOFA API 变更 | 查询或字段映射失效 | 客户端隔离、字段白名单、契约测试和可停用开关 |
 
 ---

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,21 +48,40 @@ func (s *Server) fofaConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Enabled bool   `json:"enabled"`
-		BaseURL string `json:"base_url"`
-		Email   string `json:"email"`
-		APIKey  string `json:"api_key"`
+		Enabled         bool   `json:"enabled"`
+		BaseURL         string `json:"base_url"`
+		Email           string `json:"email"`
+		APIKey          string `json:"api_key"`
+		CacheEnabled    *bool  `json:"cache_enabled"`
+		CacheTTLSeconds *int   `json:"cache_ttl_seconds"`
 	}
 	if !decodeAssetSourceBody(w, r, &body) {
 		return
 	}
+	current, err := store.GetConfig(db.AssetSourceFOFAKey)
+	if err != nil {
+		writeAssetSourceErr(w, err)
+		return
+	}
+	cacheEnabled := current.CacheEnabled
+	if body.CacheEnabled != nil {
+		cacheEnabled = *body.CacheEnabled
+	}
+	cacheTTL := current.CacheTTLSeconds
+	if body.CacheTTLSeconds != nil {
+		cacheTTL = *body.CacheTTLSeconds
+	}
 	cfg, err := store.SaveConfig(db.AssetSourceFOFAKey, db.AssetSourceConfigInput{
 		Enabled: body.Enabled, BaseURL: body.BaseURL, Email: body.Email,
 		APIKey: body.APIKey, UpdatedBy: s.approver(r),
+		CacheEnabled: cacheEnabled, CacheTTLSeconds: cacheTTL,
 	})
 	if err != nil {
 		writeAssetSourceErr(w, err)
 		return
+	}
+	if err := store.EnsureLegacyAccount(); err != nil {
+		log.Printf("[fofa] migrate saved credential: %v", err)
 	}
 	writeJSON(w, http.StatusOK, cfg)
 }
@@ -73,13 +93,29 @@ func (s *Server) fofaTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email, key, baseURL, err := store.Credentials(db.AssetSourceFOFAKey)
-	if err != nil {
+	if err != nil && !errors.Is(err, db.ErrAssetSourceNotFound) {
 		writeAssetSourceErr(w, err)
 		return
 	}
 	if key == "" {
-		writeErr(w, http.StatusBadRequest, "FOFA API key is not configured")
-		return
+		accounts, listErr := store.ListAccounts()
+		if listErr != nil {
+			writeErr(w, http.StatusInternalServerError, listErr.Error())
+			return
+		}
+		for _, account := range accounts {
+			if !account.Enabled || !account.Configured {
+				continue
+			}
+			email, key, baseURL, err = store.CredentialsForAccount(account.ID)
+			if err == nil && key != "" {
+				break
+			}
+		}
+		if key == "" {
+			writeErr(w, http.StatusBadRequest, "FOFA API key is not configured")
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
@@ -208,78 +244,33 @@ func (s *Server) fofaSearch(w http.ResponseWriter, r *http.Request) {
 	if body.Size == 0 {
 		body.Size = 100
 	}
-	cfg, err := store.GetConfig(db.AssetSourceFOFAKey)
-	if err != nil {
-		writeAssetSourceErr(w, err)
-		return
-	}
-	if !cfg.Enabled || !cfg.Configured {
-		writeErr(w, http.StatusBadRequest, "FOFA asset source is disabled or not configured")
-		return
-	}
 	if err := s.applySavedFofaQuery(store, &body); err != nil {
 		writeAssetSourceErr(w, err)
 		return
 	}
-	run, err := store.CreateRun(db.CreateAssetSourceRunReq{
-		QueryID: body.QueryID, CompanyID: body.CompanyID, Query: body.Query,
-		Fields: body.Fields, Full: body.Full, Page: body.Page, Size: body.Size,
-		CreatedBy: s.approver(r),
-	})
-	if err != nil {
-		writeAssetSourceErr(w, err)
-		return
-	}
-	email, key, baseURL, err := store.Credentials(db.AssetSourceFOFAKey)
-	if err != nil || key == "" {
-		if err == nil {
-			err = fmt.Errorf("FOFA API key is not configured")
-		}
-		_ = store.FailRun(run.ID, err)
-		run, _ = store.GetRun(run.ID)
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "run": run})
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	client := fofa.Client{BaseURL: baseURL, Email: email, APIKey: key}
-	result, err := client.Search(ctx, body.Query, body.Fields, body.Page, body.Size, body.Full)
+	result, err := s.executeFofaRun(ctx, store, fofaExecutionInput{
+		QueryID: body.QueryID, CompanyID: body.CompanyID, Query: body.Query,
+		Fields: body.Fields, Full: body.Full, Page: body.Page, Pages: 1,
+		Size: body.Size, CreatedBy: s.approver(r), Origin: "manual",
+	})
 	if err != nil {
-		_ = store.FailRun(run.ID, err)
-		run, _ = store.GetRun(run.ID)
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "run": run})
-		return
-	}
-	if len(result.Fields) > 0 {
-		_ = store.UpdateRunFields(run.ID, result.Fields)
-	}
-	rawURI := ""
-	if saved, saveErr := s.saveFofaRaw(run.ID, result.Raw); saveErr == nil {
-		rawURI = saved
-	}
-	if err := store.InsertRunItems(run.ID, result.Items); err != nil {
-		_ = store.FailRun(run.ID, err)
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := store.FinishRun(run.ID, result.Total, len(result.Items), result.ConsumedFPoint, rawURI); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	run, err = store.GetRun(run.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	items, total, err := store.ListRunItems(run.ID, body.Size, 0)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		if result == nil {
+			writeAssetSourceErr(w, err)
+		} else if errors.Is(err, db.ErrAssetSourceValidation) || errors.Is(err, db.ErrAssetSourceQuota) {
+			writeAssetSourceErr(w, err)
+		} else {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "run": result.Run})
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"run": run, "items": items, "count": len(items), "stored": total,
+		"run": result.Run, "items": result.Items, "count": len(result.Items), "stored": result.Stored,
 		"total": result.Total, "page": body.Page, "size": body.Size,
-		"fields": result.Fields, "dropped_fields": result.DroppedFields,
+		"pages_fetched": result.PagesFetched, "cached_pages": result.CachedPages,
+		"api_queries": result.APIQueries,
+		"fields":      result.Fields, "dropped_fields": result.DroppedFields,
 	})
 }
 
@@ -370,145 +361,34 @@ func (s *Server) fofaSync(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "operator authorization confirmation is required for auto import")
 		return
 	}
-	cfg, err := store.GetConfig(db.AssetSourceFOFAKey)
-	if err != nil {
-		writeAssetSourceErr(w, err)
-		return
-	}
-	if !cfg.Enabled || !cfg.Configured {
-		writeErr(w, http.StatusBadRequest, "FOFA asset source is disabled or not configured")
-		return
-	}
 	if err := s.applySavedFofaQuery(store, &body.fofaSearchBody); err != nil {
 		writeAssetSourceErr(w, err)
 		return
 	}
-	run, err := store.CreateRun(db.CreateAssetSourceRunReq{
-		QueryID: body.QueryID, CompanyID: body.CompanyID, Query: body.Query,
-		Fields: body.Fields, Full: body.Full, Page: body.Page, Size: body.Size,
-		CreatedBy: s.approver(r),
-	})
-	if err != nil {
-		writeAssetSourceErr(w, err)
-		return
-	}
-	email, key, baseURL, err := store.Credentials(db.AssetSourceFOFAKey)
-	if err != nil || key == "" {
-		if err == nil {
-			err = fmt.Errorf("FOFA API key is not configured")
-		}
-		_ = store.FailRun(run.ID, err)
-		run, _ = store.GetRun(run.ID)
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "run": run})
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	client := fofa.Client{BaseURL: baseURL, Email: email, APIKey: key}
-
-	const maxSyncRows = 5000
-	var (
-		all       []fofa.Item
-		rawPages  [][]byte
-		dropped   []string
-		effective []string
-		total     int
-		consumed  float64
-		fetched   int
-		truncated bool
-	)
-	seen := map[string]bool{}
-	for offset := 0; offset < body.Pages; offset++ {
-		page := body.Page + offset
-		if page > 100 {
-			truncated = true
-			break
-		}
-		if offset > 0 {
-			if err := sleepBetweenFofaPages(ctx); err != nil {
-				_ = store.FailRun(run.ID, err)
-				writeJSON(w, http.StatusGatewayTimeout, map[string]any{"error": err.Error(), "run": run})
-				return
-			}
-		}
-		result, err := client.Search(ctx, body.Query, body.Fields, page, body.Size, body.Full)
-		if err != nil {
-			_ = store.FailRun(run.ID, err)
-			run, _ = store.GetRun(run.ID)
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "run": run})
-			return
-		}
-		fetched++
-		if offset == 0 {
-			effective = result.Fields
-			dropped = result.DroppedFields
-			if len(effective) > 0 {
-				body.Fields = append([]string(nil), effective...)
-			}
-		}
-		total = result.Total
-		consumed += result.ConsumedFPoint
-		rawPages = append(rawPages, result.Raw)
-		for _, item := range result.Items {
-			if item.ExternalID != "" {
-				if seen[item.ExternalID] {
-					continue
-				}
-				seen[item.ExternalID] = true
-			}
-			all = append(all, item)
-		}
-		if len(result.Items) < body.Size || len(all) >= maxSyncRows {
-			if len(all) >= maxSyncRows && offset+1 < body.Pages {
-				truncated = true
-			}
-			break
-		}
-	}
-	if len(effective) > 0 {
-		_ = store.UpdateRunFields(run.ID, effective)
-	}
-	rawURI := ""
-	if raw := joinFofaRawPages(rawPages); len(raw) > 0 {
-		if saved, saveErr := s.saveFofaRaw(run.ID, raw); saveErr == nil {
-			rawURI = saved
-		}
-	}
-	if err := store.InsertRunItemsFrom(run.ID, 0, all); err != nil {
-		_ = store.FailRun(run.ID, err)
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := store.FinishRun(run.ID, total, len(all), consumed, rawURI); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	var importResult *db.ImportAssetSourceRunResult
-	if body.AutoImport && len(all) > 0 {
-		importResult, err = store.ImportRun(db.ImportAssetSourceRunReq{
-			RunID: run.ID, CompanyID: body.CompanyID, ConfirmAuthorized: true,
-			CreatedBy: s.approver(r),
-		})
-		if err != nil {
+	result, err := s.executeFofaRun(ctx, store, fofaExecutionInput{
+		QueryID: body.QueryID, CompanyID: body.CompanyID, Query: body.Query,
+		Fields: body.Fields, Full: body.Full, Page: body.Page, Pages: body.Pages,
+		Size: body.Size, AutoImport: body.AutoImport, Authorized: body.ConfirmAuthorized,
+		CreatedBy: s.approver(r), Origin: "manual",
+	})
+	if err != nil {
+		if result == nil {
 			writeAssetSourceErr(w, err)
-			return
+		} else if errors.Is(err, db.ErrAssetSourceValidation) || errors.Is(err, db.ErrAssetSourceQuota) {
+			writeAssetSourceErr(w, err)
+		} else {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "run": result.Run})
 		}
-	}
-	run, err = store.GetRun(run.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	items, stored, err := store.ListRunItems(run.ID, 200, 0)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"run": run, "items": items, "count": len(items), "stored": stored,
-		"total": total, "pages_fetched": fetched, "truncated": truncated,
-		"fields": effective, "dropped_fields": dropped,
-		"import": importResult,
+		"run": result.Run, "items": result.Items, "count": len(result.Items), "stored": result.Stored,
+		"total": result.Total, "pages_fetched": result.PagesFetched,
+		"cached_pages": result.CachedPages, "api_queries": result.APIQueries,
+		"truncated": result.Truncated, "fields": result.Fields,
+		"dropped_fields": result.DroppedFields, "import": result.Import,
 	})
 }
 
@@ -698,6 +578,8 @@ func writeAssetSourceErr(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case errors.Is(err, db.ErrAssetSourceConflict):
 		status = http.StatusConflict
+	case errors.Is(err, db.ErrAssetSourceQuota):
+		status = http.StatusTooManyRequests
 	case errors.Is(err, fofa.ErrInvalidQuery):
 		status = http.StatusBadRequest
 	}

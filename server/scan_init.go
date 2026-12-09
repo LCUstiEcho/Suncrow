@@ -19,6 +19,11 @@ func (s *Server) initScanPlane() {
 	if store == nil {
 		return
 	}
+	if s.m != nil && s.m.pg != nil {
+		if err := s.m.pg.AssetSources().EnsureLegacyAccount(); err != nil {
+			log.Printf("[fofa] migrate legacy account: %v", err)
+		}
+	}
 	if err := store.EnsureBuiltinProfiles(); err != nil {
 		log.Printf("[scan] seed profiles: %v", err)
 	}
