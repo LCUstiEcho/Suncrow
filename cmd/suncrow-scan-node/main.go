@@ -882,6 +882,27 @@ func ffufCommand(targets []string, params json.RawMessage) ([]string, string, er
 	if threads := paramInt(p, "threads", 0); threads > 0 {
 		args = append(args, "-t", strconv.Itoa(threads))
 	}
+	// Auto-calibration is what makes ffuf usable against wildcard DNS / soft-404
+	// pages: ffuf fingerprints the "everything returns 200" baseline and filters
+	// those responses instead of reporting thousands of fake hits. It is on by
+	// default because a directory scan without it is mostly noise.
+	if paramBool(p, "auto_calibrate", true) {
+		args = append(args, "-ac")
+		if calibration := paramString(p, "calibration_string"); calibration != "" {
+			args = append(args, "-acc", calibration)
+		}
+	}
+	if paramBool(p, "recursion", false) {
+		args = append(args, "-recursion")
+		depth := paramInt(p, "recursion_depth", 1)
+		if depth < 1 {
+			depth = 1
+		}
+		args = append(args, "-recursion-depth", strconv.Itoa(depth))
+		if strategy := paramString(p, "recursion_strategy"); strategy != "" {
+			args = append(args, "-recursion-strategy", strategy)
+		}
+	}
 	return args, "output.json", nil
 }
 

@@ -111,7 +111,10 @@ panel_port="$(env_value SUNCROW_PUBLISH_PORT 8787)"
 
 wait_panel(){
   local attempt code
-  for ((attempt = 1; attempt <= 30; attempt++)); do
+  # Migrations and the first GeoIP load can take well over a minute on a cold
+  # container. 90 attempts (~3 minutes) avoids a false failure that leaves the
+  # freshly started panel looking "down" while it is still booting.
+  for ((attempt = 1; attempt <= 90; attempt++)); do
     code="$(curl -s -o /dev/null -w '%{http_code}' "http://${panel_host}:${panel_port}/api/health" 2>/dev/null || true)"
     if [ "$code" = 200 ]; then
       sleep 3
@@ -140,7 +143,7 @@ start_scan_node(){
   local attempt state dbrow status age node_version
   echo "recreating the scan node..."
   docker compose --profile scan up -d --no-deps --force-recreate suncrow-scan-node
-  for ((attempt = 1; attempt <= 20; attempt++)); do
+  for ((attempt = 1; attempt <= 40; attempt++)); do
     state="$(docker compose --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
     if grep -q '^suncrow-scan-node running$' <<<"$state"; then
       if dbrow="$(scan_node_db_status)"; then
