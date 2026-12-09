@@ -7,14 +7,16 @@ import {
   CheckCircle2Icon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  Clock3Icon,
   CopyIcon,
   DatabaseIcon,
   DownloadIcon,
-  EyeIcon,
-  EyeOffIcon,
   FilterIcon,
   HistoryIcon,
+  KeyRoundIcon,
   Loader2Icon,
+  PencilIcon,
+  PlusIcon,
   PlayIcon,
   PlugZapIcon,
   RefreshCwIcon,
@@ -59,8 +61,10 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type {
   AssetSourceConfig,
+  AssetSourceAccount,
   AssetSourceImportResult,
   AssetSourceQuery,
+  AssetSourceRefreshPlan,
   AssetSourceRun,
   AssetSourceRunItem,
   Company,
@@ -107,8 +111,8 @@ export function FofaPanel() {
   const [runs, setRuns] = React.useState<AssetSourceRun[]>([]);
   const [companyId, setCompanyId] = React.useState(() => (activeCompanyID ? String(activeCompanyID) : ""));
   const [baseURL, setBaseURL] = React.useState("https://fofa.info");
-  const [apiKey, setApiKey] = React.useState("");
-  const [showKey, setShowKey] = React.useState(false);
+  const [cacheEnabled, setCacheEnabled] = React.useState(true);
+  const [cacheTTLSeconds, setCacheTTLSeconds] = React.useState(900);
   const [enabled, setEnabled] = React.useState(false);
   const [queryText, setQueryText] = React.useState("");
   const [fields, setFields] = React.useState(DEFAULT_FIELDS);
@@ -155,6 +159,8 @@ export function FofaPanel() {
       setBaseURL(s.base_url || "https://fofa.info");
       setAccountInfo(s.last_info ?? null);
       setEnabled(s.enabled);
+      setCacheEnabled(s.cache_enabled ?? true);
+      setCacheTTLSeconds(s.cache_ttl_seconds ?? 900);
       setCompanies(c);
       setQueries(q.queries ?? []);
       setRuns(r.runs ?? []);
@@ -255,10 +261,10 @@ export function FofaPanel() {
       const cfg = await api.fofaConfig({
         enabled,
         base_url: baseURL.trim(),
-        api_key: apiKey.trim() || undefined,
+        cache_enabled: cacheEnabled,
+        cache_ttl_seconds: cacheTTLSeconds,
       });
       setStatus(cfg);
-      setApiKey("");
       toast.success(t("FOFA settings saved"));
       await refresh();
     } catch (e) {
@@ -274,10 +280,10 @@ export function FofaPanel() {
       const cfg = await api.fofaConfig({
         enabled,
         base_url: baseURL.trim(),
-        api_key: apiKey.trim() || undefined,
+        cache_enabled: cacheEnabled,
+        cache_ttl_seconds: cacheTTLSeconds,
       });
       setStatus(cfg);
-      setApiKey("");
       const r = await api.fofaTest();
       setAccountInfo(r.info ?? null);
       toast.success(
@@ -683,27 +689,35 @@ export function FofaPanel() {
                   <Input value={baseURL} onChange={(e) => setBaseURL(e.target.value)} placeholder="https://fofa.info" />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>{t("API key (leave empty to keep the current value)")}</Label>
-                  <div className="relative">
-                    <Input
-                      type={showKey ? "text" : "password"}
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder="••••••••"
-                      className="pr-9"
-                      autoComplete="new-password"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowKey((v) => !v)}
-                      className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground hover:text-foreground"
-                      aria-label={showKey ? t("Hide API key") : t("Show API key")}
+                  <Label>{t("Query cache")}</Label>
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="fofa-cache-enabled" className="flex flex-1 items-center gap-2 text-sm">
+                      <Checkbox
+                        id="fofa-cache-enabled"
+                        checked={cacheEnabled}
+                        onCheckedChange={(v) => setCacheEnabled(v === true)}
+                      />
+                      {t("Reuse identical queries")}
+                    </label>
+                    <Select
+                      value={String(cacheTTLSeconds)}
+                      onValueChange={(v) => setCacheTTLSeconds(Number(v))}
+                      disabled={!cacheEnabled}
                     >
-                      {showKey ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}
-                    </button>
+                      <SelectTrigger className="w-28">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {[300, 900, 1800, 3600, 21600].map((seconds) => (
+                          <SelectItem key={seconds} value={String(seconds)}>
+                            {cacheTTLLabel(seconds)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                   <p className="text-muted-foreground text-[11px]">
-                    {t("API Key authentication only; no email is required.")}
+                    {t("Cached pages do not consume FOFA API queries until the TTL expires.")}
                   </p>
                 </div>
                 <label htmlFor="fofa-enabled" className="flex items-center gap-2 self-end pb-2 text-sm">
@@ -719,13 +733,15 @@ export function FofaPanel() {
                   variant="outline"
                   size="sm"
                   onClick={() => void testConnection()}
-                  disabled={busy === "test" || (!configured && !apiKey.trim())}
+                  disabled={busy === "test" || !configured}
                 >
                   <CheckCircle2Icon className="size-4" /> {t("Test connection")}
                 </Button>
               </div>
             </CardContent>
           </Card>
+
+          <FofaAccountsCard configured={configured} onChanged={() => void refresh()} />
 
           <Card className="flex flex-1 flex-col">
             <CardHeader className="flex flex-row items-center justify-between gap-2">
@@ -970,6 +986,16 @@ export function FofaPanel() {
             )}
           </CardContent>
         </Card>
+        <FofaRefreshPlansCard
+          companyId={companyId}
+          queryText={queryText}
+          fields={fields}
+          full={full}
+          page={page}
+          pages={pages}
+          pageSize={pageSize}
+          onChanged={() => void refresh()}
+        />
       </div>
 
       <Dialog
@@ -1264,7 +1290,17 @@ export function FofaPanel() {
                     </TableCell>
                     <TableCell className="tabular-nums text-xs">{r.returned_count}</TableCell>
                     <TableCell className="tabular-nums text-xs">{r.imported_count}</TableCell>
-                    <TableCell className="tabular-nums text-xs">{r.consumed_fpoint}</TableCell>
+                    <TableCell className="text-xs">
+                      <div className="tabular-nums">{r.consumed_fpoint}</div>
+                      {(r.api_query_count > 0 || r.cached_page_count > 0) && (
+                        <div className="text-[10px] text-muted-foreground">
+                          {t("API {api} · cache {cached}", {
+                            api: r.api_query_count,
+                            cached: r.cached_page_count,
+                          })}
+                        </div>
+                      )}
+                    </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
                       {formatTime(r.started_at)}
                     </TableCell>
@@ -1354,6 +1390,809 @@ export function FofaPanel() {
       </AlertDialog>
     </div>
   );
+}
+
+function cacheTTLLabel(seconds: number) {
+  if (seconds < 3600) return t("{minutes} min", { minutes: Math.round(seconds / 60) });
+  return t("{hours} h", { hours: Math.round(seconds / 3600) });
+}
+
+function FofaAccountsCard({ configured, onChanged }: { configured: boolean; onChanged: () => void }) {
+  const [accounts, setAccounts] = React.useState<AssetSourceAccount[]>([]);
+  const [loading, setLoading] = React.useState(false);
+  const [busy, setBusy] = React.useState("");
+  const [dialogOpen, setDialogOpen] = React.useState(false);
+  const [editing, setEditing] = React.useState<AssetSourceAccount | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<AssetSourceAccount | null>(null);
+  const [form, setForm] = React.useState({
+    label: "",
+    email: "",
+    api_key: "",
+    enabled: true,
+    priority: 0,
+    monthly_query_budget: 0,
+    monthly_fpoint_budget: 0,
+  });
+
+  const load = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await api.fofaAccounts();
+      setAccounts(result.accounts ?? []);
+    } catch (e) {
+      toast.error(t("Failed to load FOFA accounts: {error}", { error: (e as Error).message }));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({
+      label: "",
+      email: "",
+      api_key: "",
+      enabled: true,
+      priority: 0,
+      monthly_query_budget: 0,
+      monthly_fpoint_budget: 0,
+    });
+    setDialogOpen(true);
+  };
+
+  const openEdit = (account: AssetSourceAccount) => {
+    setEditing(account);
+    setForm({
+      label: account.label,
+      email: account.email ?? "",
+      api_key: "",
+      enabled: account.enabled,
+      priority: account.priority,
+      monthly_query_budget: account.monthly_query_budget,
+      monthly_fpoint_budget: account.monthly_fpoint_budget,
+    });
+    setDialogOpen(true);
+  };
+
+  const save = async () => {
+    if (!form.api_key.trim() && !editing?.configured) {
+      toast.error(t("API key is required for a new account"));
+      return;
+    }
+    setBusy("save");
+    try {
+      if (editing) {
+        await api.fofaUpdateAccount(editing.id, {
+          label: form.label.trim(),
+          email: form.email.trim(),
+          api_key: form.api_key.trim() || undefined,
+          enabled: form.enabled,
+          priority: form.priority,
+          monthly_query_budget: form.monthly_query_budget,
+          monthly_fpoint_budget: form.monthly_fpoint_budget,
+        });
+      } else {
+        await api.fofaCreateAccount({
+          label: form.label.trim(),
+          email: form.email.trim(),
+          api_key: form.api_key.trim(),
+          enabled: form.enabled,
+          priority: form.priority,
+          monthly_query_budget: form.monthly_query_budget,
+          monthly_fpoint_budget: form.monthly_fpoint_budget,
+        });
+      }
+      setDialogOpen(false);
+      toast.success(t("FOFA account saved"));
+      await load();
+      onChanged();
+    } catch (e) {
+      toast.error(t("Failed to save FOFA account: {error}", { error: (e as Error).message }));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const test = async (account: AssetSourceAccount) => {
+    setBusy(`test-${account.id}`);
+    try {
+      await api.fofaTestAccount(account.id);
+      toast.success(t("FOFA account verified: {label}", { label: account.label }));
+      await load();
+      onChanged();
+    } catch (e) {
+      toast.error(t("FOFA account test failed: {error}", { error: (e as Error).message }));
+      await load();
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const remove = async () => {
+    if (!deleteTarget) return;
+    setBusy("delete");
+    try {
+      await api.fofaDeleteAccount(deleteTarget.id);
+      setDeleteTarget(null);
+      toast.success(t("FOFA account deleted"));
+      await load();
+      onChanged();
+    } catch (e) {
+      toast.error(t("Failed to delete FOFA account: {error}", { error: (e as Error).message }));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <KeyRoundIcon className="size-4" /> {t("Account pool")}
+          <Badge variant="secondary" className="tabular-nums">
+            {accounts.length}
+          </Badge>
+        </CardTitle>
+        <Button size="sm" className="h-7" onClick={openCreate}>
+          <PlusIcon className="size-3.5" /> {t("Add account")}
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {!configured && accounts.length === 0 && (
+          <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-700 text-xs dark:text-amber-400">
+            {t("Add at least one FOFA account before searching or scheduling refreshes.")}
+          </p>
+        )}
+        {loading && accounts.length === 0 ? (
+          <div className="flex items-center justify-center py-6 text-muted-foreground text-xs">
+            <Loader2Icon className="mr-2 size-4 animate-spin" /> {t("Loading accounts…")}
+          </div>
+        ) : accounts.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-6 text-center">
+            <KeyRoundIcon className="size-7 text-muted-foreground/40" />
+            <p className="text-muted-foreground text-xs">{t("No FOFA accounts configured.")}</p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {accounts.map((account) => (
+              <div key={account.id} className="rounded-lg border bg-muted/15 px-3 py-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate font-medium text-sm">{account.label || account.email || `#${account.id}`}</p>
+                      {account.enabled ? (
+                        <Badge variant="secondary">{t("Enabled")}</Badge>
+                      ) : (
+                        <Badge variant="outline">{t("Disabled")}</Badge>
+                      )}
+                      {account.last_test_ok && (
+                        <Badge variant="outline" className="border-emerald-500/40 text-emerald-600">
+                          {t("Verified")}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="truncate text-muted-foreground text-xs">{account.email || t("Key-only account")}</p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7"
+                      onClick={() => void test(account)}
+                      disabled={busy === `test-${account.id}`}
+                    >
+                      {busy === `test-${account.id}` ? (
+                        <Loader2Icon className="size-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2Icon className="size-3.5" />
+                      )}
+                      {t("Test")}
+                    </Button>
+                    <Button variant="ghost" size="icon-sm" onClick={() => openEdit(account)} aria-label={t("Edit")}>
+                      <PencilIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:text-destructive"
+                      onClick={() => setDeleteTarget(account)}
+                      aria-label={t("Delete")}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                  <span>
+                    {t("Priority {priority}", { priority: account.priority })}
+                  </span>
+                  <span>
+                    {t("This month: {used} queries", { used: account.month_queries })}
+                    {account.monthly_query_budget > 0
+                      ? ` / ${account.monthly_query_budget}`
+                      : ` / ${t("unlimited")}`}
+                  </span>
+                  <span>
+                    {t("FOFA points: {used}", { used: formatNumber(account.month_fpoints) })}
+                    {account.monthly_fpoint_budget > 0
+                      ? ` / ${formatNumber(account.monthly_fpoint_budget)}`
+                      : ""}
+                  </span>
+                  {account.last_used_at && <span>{t("Last used {time}", { time: formatTime(account.last_used_at) })}</span>}
+                </div>
+                {account.last_error && <p className="mt-1 text-amber-600 text-[11px]">{account.last_error}</p>}
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{editing ? t("Edit FOFA account") : t("Add FOFA account")}</DialogTitle>
+            <DialogDescription>
+              {t("Accounts are tried by priority, then by least recent use. Monthly budgets are enforced per account.")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>{t("Label")}</Label>
+              <Input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder={t("Primary account")} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("Email (optional)")}</Label>
+              <Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="ops@example.com" />
+            </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label>{t("API key")}{editing ? ` (${t("leave empty to keep current")})` : ""}</Label>
+              <Input
+                type="password"
+                value={form.api_key}
+                onChange={(e) => setForm({ ...form, api_key: e.target.value })}
+                placeholder="••••••••"
+                autoComplete="new-password"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("Monthly query budget")}</Label>
+              <Input
+                type="number"
+                min={0}
+                value={form.monthly_query_budget}
+                onChange={(e) => setForm({ ...form, monthly_query_budget: Math.max(0, Number(e.target.value) || 0) })}
+              />
+              <p className="text-muted-foreground text-[11px]">{t("0 means unlimited.")}</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("Monthly FOFA point budget")}</Label>
+              <Input
+                type="number"
+                min={0}
+                value={form.monthly_fpoint_budget}
+                onChange={(e) => setForm({ ...form, monthly_fpoint_budget: Math.max(0, Number(e.target.value) || 0) })}
+              />
+              <p className="text-muted-foreground text-[11px]">{t("0 means unlimited.")}</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("Priority")}</Label>
+              <Input
+                type="number"
+                value={form.priority}
+                onChange={(e) => setForm({ ...form, priority: Number(e.target.value) || 0 })}
+              />
+            </div>
+            <label className="flex items-center gap-2 self-end pb-2 text-sm">
+              <Checkbox checked={form.enabled} onCheckedChange={(v) => setForm({ ...form, enabled: v === true })} />
+              {t("Enabled")}
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={busy === "save"}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void save()} disabled={busy === "save"}>
+              {busy === "save" ? <Loader2Icon className="size-4 animate-spin" /> : <SaveIcon className="size-4" />}
+              {t("Save account")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete this FOFA account?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("The account and its local monthly usage record are removed. Existing runs and imported assets are kept.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy === "delete"}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={(event) => {
+                event.preventDefault();
+                void remove();
+              }}
+              disabled={busy === "delete"}
+            >
+              {busy === "delete" ? t("Deleting…") : t("Delete account")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Card>
+  );
+}
+
+const REFRESH_INTERVALS = [
+  { value: 15, label: "15 min" },
+  { value: 60, label: "1 hour" },
+  { value: 360, label: "6 hours" },
+  { value: 720, label: "12 hours" },
+  { value: 1440, label: "24 hours" },
+  { value: 10080, label: "7 days" },
+];
+
+function FofaRefreshPlansCard({
+  companyId,
+  queryText,
+  fields,
+  full,
+  page,
+  pages,
+  pageSize,
+  onChanged,
+}: {
+  companyId: string;
+  queryText: string;
+  fields: string;
+  full: boolean;
+  page: number;
+  pages: number;
+  pageSize: number;
+  onChanged: () => void;
+}) {
+  const [plans, setPlans] = React.useState<AssetSourceRefreshPlan[]>([]);
+  const [loading, setLoading] = React.useState(false);
+  const [busy, setBusy] = React.useState("");
+  const [dialogOpen, setDialogOpen] = React.useState(false);
+  const [editing, setEditing] = React.useState<AssetSourceRefreshPlan | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<AssetSourceRefreshPlan | null>(null);
+  const [form, setForm] = React.useState({
+    name: "",
+    query: "",
+    fields: "",
+    full: false,
+    page: 1,
+    pages: 1,
+    size: 100,
+    interval_minutes: 360,
+    auto_import: true,
+    authorized: false,
+    enabled: true,
+  });
+
+  const load = React.useCallback(async () => {
+    if (!companyId) {
+      setPlans([]);
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await api.fofaRefreshPlans(Number(companyId));
+      setPlans(result.plans ?? []);
+    } catch (e) {
+      toast.error(t("Failed to load refresh plans: {error}", { error: (e as Error).message }));
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const openCreate = () => {
+    if (!companyId) {
+      toast.error(t("Select the target company before creating a refresh plan"));
+      return;
+    }
+    setEditing(null);
+    setForm({
+      name: queryText.trim().slice(0, 60),
+      query: queryText,
+      fields,
+      full,
+      page,
+      pages,
+      size: pageSize,
+      interval_minutes: 360,
+      auto_import: true,
+      authorized: false,
+      enabled: true,
+    });
+    setDialogOpen(true);
+  };
+
+  const openEdit = (plan: AssetSourceRefreshPlan) => {
+    setEditing(plan);
+    setForm({
+      name: plan.name,
+      query: plan.query,
+      fields: plan.fields,
+      full: plan.full,
+      page: plan.page,
+      pages: plan.pages,
+      size: plan.size,
+      interval_minutes: plan.interval_minutes,
+      auto_import: plan.auto_import,
+      authorized: plan.authorized,
+      enabled: plan.enabled,
+    });
+    setDialogOpen(true);
+  };
+
+  const save = async () => {
+    if (!companyId) return;
+    if (!form.query.trim()) {
+      toast.error(t("Query is required"));
+      return;
+    }
+    if (form.auto_import && !form.authorized) {
+      toast.error(t("Confirm authorization before enabling scheduled import"));
+      return;
+    }
+    setBusy("save");
+    try {
+      const body = {
+        company_id: Number(companyId),
+        name: form.name.trim(),
+        query: form.query.trim(),
+        fields: form.fields
+          .split(",")
+          .map((value) => value.trim())
+          .filter(Boolean),
+        full: form.full,
+        page: form.page,
+        pages: form.pages,
+        size: form.size,
+        interval_minutes: form.interval_minutes,
+        auto_import: form.auto_import,
+        authorized: form.authorized,
+        enabled: form.enabled,
+      };
+      if (editing) await api.fofaUpdateRefreshPlan(editing.id, body);
+      else await api.fofaCreateRefreshPlan(body);
+      setDialogOpen(false);
+      toast.success(t("Refresh plan saved"));
+      await load();
+      onChanged();
+    } catch (e) {
+      toast.error(t("Failed to save refresh plan: {error}", { error: (e as Error).message }));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const runNow = async (plan: AssetSourceRefreshPlan) => {
+    setBusy(`run-${plan.id}`);
+    try {
+      const result = await api.fofaRunRefreshPlan(plan.id);
+      toast.success(
+        t("Refresh plan ran: {rows} rows, {imported} imported", {
+          rows: result.run.returned_count,
+          imported: result.import?.imported ?? 0,
+        }),
+      );
+      await load();
+      onChanged();
+    } catch (e) {
+      toast.error(t("Refresh plan failed: {error}", { error: (e as Error).message }));
+      await load();
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const toggle = async (plan: AssetSourceRefreshPlan) => {
+    setBusy(`toggle-${plan.id}`);
+    try {
+      if (plan.enabled) await api.fofaPauseRefreshPlan(plan.id);
+      else await api.fofaResumeRefreshPlan(plan.id);
+      await load();
+    } catch (e) {
+      toast.error(t("Failed to change refresh plan: {error}", { error: (e as Error).message }));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const remove = async () => {
+    if (!deleteTarget) return;
+    setBusy("delete");
+    try {
+      await api.fofaDeleteRefreshPlan(deleteTarget.id);
+      setDeleteTarget(null);
+      toast.success(t("Refresh plan deleted"));
+      await load();
+    } catch (e) {
+      toast.error(t("Failed to delete refresh plan: {error}", { error: (e as Error).message }));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <Card className="xl:col-span-2">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <div>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Clock3Icon className="size-4" /> {t("Scheduled refresh")}
+            <Badge variant="secondary" className="tabular-nums">
+              {plans.length}
+            </Badge>
+          </CardTitle>
+          <p className="mt-1 text-muted-foreground text-xs">
+            {t("Reuse the current query and cache. Auto-import requires a saved authorization confirmation.")}
+          </p>
+        </div>
+        <Button size="sm" className="h-7" onClick={openCreate} disabled={!companyId}>
+          <PlusIcon className="size-3.5" /> {t("New refresh plan")}
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {!companyId ? (
+          <p className="rounded-md border border-dashed px-3 py-3 text-muted-foreground text-xs">
+            {t("Select a company to view or create refresh plans.")}
+          </p>
+        ) : loading && plans.length === 0 ? (
+          <div className="flex items-center justify-center py-8 text-muted-foreground text-xs">
+            <Loader2Icon className="mr-2 size-4 animate-spin" /> {t("Loading refresh plans…")}
+          </div>
+        ) : plans.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-8 text-center">
+            <Clock3Icon className="size-8 text-muted-foreground/40" />
+            <p className="text-muted-foreground text-xs">{t("No refresh plans yet.")}</p>
+          </div>
+        ) : (
+          <div className="grid gap-2 lg:grid-cols-2">
+            {plans.map((plan) => (
+              <div key={plan.id} className="rounded-lg border bg-muted/15 px-3 py-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate font-medium text-sm">{plan.name || `#${plan.id}`}</p>
+                      {plan.enabled ? (
+                        <Badge variant="secondary">{t("Active")}</Badge>
+                      ) : (
+                        <Badge variant="outline">{t("Paused")}</Badge>
+                      )}
+                      {plan.auto_import && <Badge variant="outline">{t("Auto import")}</Badge>}
+                    </div>
+                    <p className="mt-0.5 truncate font-mono text-muted-foreground text-[11px]" title={plan.query}>
+                      {plan.query}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => void runNow(plan)}
+                      disabled={busy === `run-${plan.id}`}
+                      aria-label={t("Run now")}
+                    >
+                      {busy === `run-${plan.id}` ? (
+                        <Loader2Icon className="size-3.5 animate-spin" />
+                      ) : (
+                        <PlayIcon className="size-3.5" />
+                      )}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => void toggle(plan)}
+                      disabled={busy === `toggle-${plan.id}`}
+                      aria-label={plan.enabled ? t("Pause") : t("Resume")}
+                    >
+                      <RefreshCwIcon className="size-3.5" />
+                    </Button>
+                    <Button variant="ghost" size="icon-sm" onClick={() => openEdit(plan)} aria-label={t("Edit")}>
+                      <PencilIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:text-destructive"
+                      onClick={() => setDeleteTarget(plan)}
+                      aria-label={t("Delete")}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                  <span>{t("Every {interval}", { interval: refreshIntervalLabel(plan.interval_minutes) })}</span>
+                  <span>{t("Next {time}", { time: formatTime(plan.next_run_at) })}</span>
+                  <span>{t("{pages} page(s), {size} rows/page", { pages: plan.pages, size: plan.size })}</span>
+                  {plan.last_status && (
+                    <span className={plan.last_status === "failed" ? "text-amber-600" : ""}>
+                      {t("Last: {status}", { status: plan.last_status })}
+                    </span>
+                  )}
+                </div>
+                {plan.last_error && <p className="mt-1 text-amber-600 text-[11px]">{plan.last_error}</p>}
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{editing ? t("Edit refresh plan") : t("New refresh plan")}</DialogTitle>
+            <DialogDescription>
+              {t("Scheduled refresh uses the account pool and short-lived cache. Query pages are charged only when the cache misses.")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>{t("Name")}</Label>
+                <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("Interval")}</Label>
+                <Select
+                  value={String(form.interval_minutes)}
+                  onValueChange={(value) => setForm({ ...form, interval_minutes: Number(value) })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {REFRESH_INTERVALS.map((interval) => (
+                      <SelectItem key={interval.value} value={String(interval.value)}>
+                        {t(interval.label)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("FOFA query")}</Label>
+              <Textarea
+                rows={3}
+                value={form.query}
+                onChange={(e) => setForm({ ...form, query: e.target.value })}
+                className="max-h-24 resize-none font-mono text-xs"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("Fields")}</Label>
+              <Input
+                value={form.fields}
+                onChange={(e) => setForm({ ...form, fields: e.target.value })}
+                className="font-mono text-xs"
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div className="space-y-1.5">
+                <Label>{t("Start page")}</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={form.page}
+                  onChange={(e) => setForm({ ...form, page: Math.max(1, Number(e.target.value) || 1) })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("Pages")}</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={form.pages}
+                  onChange={(e) => setForm({ ...form, pages: Math.max(1, Number(e.target.value) || 1) })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("Rows per page")}</Label>
+                <Select value={String(form.size)} onValueChange={(value) => setForm({ ...form, size: Number(value) })}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[50, 100, 200].map((size) => (
+                      <SelectItem key={size} value={String(size)}>
+                        {size}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <label className="flex items-center gap-2 self-end pb-2 text-sm">
+                <Checkbox checked={form.full} onCheckedChange={(v) => setForm({ ...form, full: v === true })} />
+                {t("Full search")}
+              </label>
+            </div>
+            <div className="grid gap-2 rounded-md border bg-muted/20 px-3 py-2 text-sm sm:grid-cols-3">
+              <label className="flex items-center gap-2">
+                <Checkbox
+                  checked={form.auto_import}
+                  onCheckedChange={(v) => setForm({ ...form, auto_import: v === true })}
+                />
+                {t("Auto import")}
+              </label>
+              <label className="flex items-center gap-2">
+                <Checkbox
+                  checked={form.authorized}
+                  onCheckedChange={(v) => setForm({ ...form, authorized: v === true })}
+                />
+                {t("Import authorized")}
+              </label>
+              <label className="flex items-center gap-2">
+                <Checkbox checked={form.enabled} onCheckedChange={(v) => setForm({ ...form, enabled: v === true })} />
+                {t("Enabled")}
+              </label>
+            </div>
+            {form.auto_import && !form.authorized && (
+              <p className="text-amber-600 text-xs">
+                {t("Confirm that the operator is authorized to import these FOFA rows before saving.")}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={busy === "save"}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void save()} disabled={busy === "save" || (form.auto_import && !form.authorized)}>
+              {busy === "save" ? <Loader2Icon className="size-4 animate-spin" /> : <SaveIcon className="size-4" />}
+              {t("Save plan")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete this refresh plan?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("Only the schedule is removed. Preview runs and imported assets are kept.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy === "delete"}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={(event) => {
+                event.preventDefault();
+                void remove();
+              }}
+              disabled={busy === "delete"}
+            >
+              {busy === "delete" ? t("Deleting…") : t("Delete plan")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Card>
+  );
+}
+
+function refreshIntervalLabel(minutes: number) {
+  if (minutes < 60) return t("{minutes} min", { minutes });
+  if (minutes < 1440) return t("{hours} h", { hours: Math.round(minutes / 60) });
+  return t("{days} d", { days: Math.round(minutes / 1440) });
 }
 
 function formatTime(value?: string) {

@@ -2614,6 +2614,9 @@ export interface AssetSourceConfig {
   enabled: boolean;
   base_url: string;
   configured: boolean;
+  cache_enabled: boolean;
+  cache_ttl_seconds: number;
+  account_count: number;
   email?: string;
   last_info?: FofaAccountInfo;
   last_test_at?: string;
@@ -2639,6 +2642,27 @@ export interface FofaAccountInfo {
   message?: string;
 }
 
+export interface AssetSourceAccount {
+  id: number;
+  source: string;
+  label: string;
+  email?: string;
+  enabled: boolean;
+  priority: number;
+  monthly_query_budget: number;
+  monthly_fpoint_budget: number;
+  configured: boolean;
+  last_used_at?: string;
+  last_test_at?: string;
+  last_test_ok: boolean;
+  last_error: string;
+  last_info?: FofaAccountInfo;
+  month_queries: number;
+  month_fpoints: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AssetSourceQuery {
   id: number;
   source: string;
@@ -2658,6 +2682,8 @@ export interface AssetSourceRun {
   source: string;
   query_id?: number;
   company_id?: number;
+  account_id?: number;
+  refresh_plan_id?: number;
   query: string;
   qbase64: string;
   fields: string;
@@ -2670,6 +2696,10 @@ export interface AssetSourceRun {
   imported_count: number;
   skipped_count: number;
   consumed_fpoint: number;
+  api_query_count: number;
+  cached_page_count: number;
+  cache_hit: boolean;
+  origin: string;
   error: string;
   raw_uri?: string;
   created_by: string;
@@ -2702,6 +2732,33 @@ export interface AssetSourceImportResult {
   skipped: number;
   asset_ids: number[];
   targets: string[];
+}
+
+export interface AssetSourceRefreshPlan {
+  id: number;
+  source: string;
+  company_id: number;
+  query_id?: number;
+  name: string;
+  query: string;
+  fields: string;
+  full: boolean;
+  page: number;
+  pages: number;
+  size: number;
+  interval_minutes: number;
+  auto_import: boolean;
+  authorized: boolean;
+  authorized_by: string;
+  enabled: boolean;
+  next_run_at: string;
+  last_run_at?: string;
+  last_run_id?: number;
+  last_status: string;
+  last_error: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ScanProfile {

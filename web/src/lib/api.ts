@@ -29,8 +29,10 @@ import type {
   AssetQualityReport,
   AssetScanHistoryItem,
   AssetSourceConfig,
+  AssetSourceAccount,
   AssetSourceImportResult,
   AssetSourceQuery,
+  AssetSourceRefreshPlan,
   AssetSourceRun,
   AssetSourceRunItem,
   Audit,
@@ -1971,9 +1973,101 @@ export const api = {
     get<{ candidates: ScanCandidate[]; count: number }>(`/scan/jobs/${id}/candidates?limit=${limit}`),
   scanJobArtifacts: (id: number) => get<{ artifacts: ScanArtifact[]; count: number }>(`/scan/jobs/${id}/artifacts`),
   fofaStatus: () => get<AssetSourceConfig>("/asset-sources/fofa/status"),
-  fofaConfig: (body: { enabled: boolean; base_url?: string; email?: string; api_key?: string }) =>
+  fofaConfig: (body: {
+    enabled: boolean;
+    base_url?: string;
+    email?: string;
+    api_key?: string;
+    cache_enabled?: boolean;
+    cache_ttl_seconds?: number;
+  }) =>
     put<AssetSourceConfig>("/asset-sources/fofa/config", body),
   fofaTest: () => post<{ ok: boolean; info?: FofaAccountInfo; error?: string }>("/asset-sources/fofa/test"),
+  fofaAccounts: () => get<{ accounts: AssetSourceAccount[]; count: number }>("/asset-sources/fofa/accounts"),
+  fofaCreateAccount: (body: {
+    label?: string;
+    email?: string;
+    api_key: string;
+    enabled?: boolean;
+    priority?: number;
+    monthly_query_budget?: number;
+    monthly_fpoint_budget?: number;
+  }) => post<{ account: AssetSourceAccount }>("/asset-sources/fofa/accounts", body),
+  fofaUpdateAccount: (
+    id: number,
+    body: {
+      label?: string;
+      email?: string;
+      api_key?: string;
+      enabled?: boolean;
+      priority?: number;
+      monthly_query_budget?: number;
+      monthly_fpoint_budget?: number;
+    },
+  ) => put<{ account: AssetSourceAccount }>(`/asset-sources/fofa/accounts/${id}`, body),
+  fofaDeleteAccount: (id: number) => del<{ deleted: boolean }>(`/asset-sources/fofa/accounts/${id}`),
+  fofaTestAccount: (id: number) =>
+    post<{ ok: boolean; info?: FofaAccountInfo; error?: string }>(`/asset-sources/fofa/accounts/${id}/test`),
+  fofaRefreshPlans: (companyId?: number) =>
+    get<{ plans: AssetSourceRefreshPlan[]; count: number }>(
+      `/asset-sources/fofa/refresh-plans${companyId ? `?company_id=${companyId}` : ""}`,
+    ),
+  fofaCreateRefreshPlan: (body: {
+    company_id: number;
+    query_id?: number;
+    name?: string;
+    query: string;
+    fields?: string[];
+    full?: boolean;
+    page?: number;
+    pages?: number;
+    size?: number;
+    interval_minutes?: number;
+    auto_import?: boolean;
+    authorized?: boolean;
+    enabled?: boolean;
+    next_run_at?: string;
+  }) => post<{ plan: AssetSourceRefreshPlan }>("/asset-sources/fofa/refresh-plans", body),
+  fofaUpdateRefreshPlan: (
+    id: number,
+    body: {
+      company_id: number;
+      query_id?: number;
+      name?: string;
+      query: string;
+      fields?: string[];
+      full?: boolean;
+      page?: number;
+      pages?: number;
+      size?: number;
+      interval_minutes?: number;
+      auto_import?: boolean;
+      authorized?: boolean;
+      enabled?: boolean;
+      next_run_at?: string;
+    },
+  ) => put<{ plan: AssetSourceRefreshPlan }>(`/asset-sources/fofa/refresh-plans/${id}`, body),
+  fofaDeleteRefreshPlan: (id: number) => del<{ deleted: boolean }>(`/asset-sources/fofa/refresh-plans/${id}`),
+  fofaRunRefreshPlan: (id: number) =>
+    post<{
+      run: AssetSourceRun;
+      items: AssetSourceRunItem[];
+      count: number;
+      stored: number;
+      total: number;
+      pages_fetched: number;
+      cached_pages: number;
+      api_queries: number;
+      fields?: string[];
+      dropped_fields?: string[];
+      truncated: boolean;
+      import?: AssetSourceImportResult | null;
+    }>(`/asset-sources/fofa/refresh-plans/${id}/run-now`),
+  fofaPauseRefreshPlan: (id: number) =>
+    post<{ plan: AssetSourceRefreshPlan }>(`/asset-sources/fofa/refresh-plans/${id}/pause`),
+  fofaResumeRefreshPlan: (id: number) =>
+    post<{ plan: AssetSourceRefreshPlan }>(`/asset-sources/fofa/refresh-plans/${id}/resume`),
+  fofaClearExpiredCache: () => del<{ deleted: number }>("/asset-sources/fofa/cache/expired"),
   fofaQueries: (companyId?: number) =>
     get<{ queries: AssetSourceQuery[]; count: number }>(
       `/asset-sources/fofa/queries${companyId ? `?company_id=${companyId}` : ""}`,
@@ -2008,6 +2102,9 @@ export const api = {
       total: number;
       page: number;
       size: number;
+      pages_fetched?: number;
+      cached_pages?: number;
+      api_queries?: number;
       fields?: string[];
       dropped_fields?: string[];
     }>("/asset-sources/fofa/search", body),
@@ -2030,6 +2127,8 @@ export const api = {
       stored: number;
       total: number;
       pages_fetched: number;
+      cached_pages?: number;
+      api_queries?: number;
       truncated: boolean;
       fields?: string[];
       dropped_fields?: string[];
