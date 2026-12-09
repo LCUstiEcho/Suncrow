@@ -343,6 +343,51 @@ func TestNaabuEngineCommandPortSelection(t *testing.T) {
 	}
 }
 
+func TestDNSXEngineCommandBruteforce(t *testing.T) {
+	args, out, err := engineCommand("dnsx", json.RawMessage(`{}`), "")
+	if err != nil || out != "output.txt" {
+		t.Fatalf("dnsxCommand: out=%q err=%v", out, err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"-d /work/input.txt",
+		"-w " + defaultDNSXWordlist,
+		"-auto-wildcard",
+		"-o /work/output.txt",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("dnsx args missing %q: %v", want, args)
+		}
+	}
+
+	args, _, err = engineCommand("dnsx", json.RawMessage(`{
+		"wordlist":"/tmp/words.txt",
+		"auto_wildcard":false,
+		"resolvers":"1.1.1.1",
+		"threads":25,
+		"rate":50,
+		"retries":2
+	}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(args, " ")
+	if strings.Contains(joined, "-auto-wildcard") {
+		t.Fatalf("auto wildcard should be disabled: %v", args)
+	}
+	for _, want := range []string{
+		"-w /tmp/words.txt",
+		"-r 1.1.1.1",
+		"-t 25",
+		"-rl 50",
+		"-retry 2",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("dnsx custom args missing %q: %v", want, args)
+		}
+	}
+}
+
 func TestFFUFCommandUsesTargetAndDefaultWordlist(t *testing.T) {
 	args, out, err := ffufCommand([]string{"https://example.com/"}, json.RawMessage(`{}`))
 	if err != nil || out != "output.json" {

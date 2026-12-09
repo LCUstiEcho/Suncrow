@@ -23,17 +23,19 @@ func TestEnsureBuiltinProfilesSeedsLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{
-		"web-baseline":      false,
-		"web-deep":          false,
-		"web-dir":           false,
-		"port-surface":      false,
-		"port-surface-1000": false,
-		"full-port-surface": false,
-		"domain-sweep":      false,
-		"http-screenshot":   false,
-		"full-surface":      false,
-		"web-full":          false,
-		"port-deep":         false,
+		"web-baseline":          false,
+		"web-deep":              false,
+		"web-dir":               false,
+		"port-surface":          false,
+		"port-surface-1000":     false,
+		"full-port-surface":     false,
+		"domain-sweep":          false,
+		"subdomain-bruteforce":  false,
+		"domain-full-discovery": false,
+		"http-screenshot":       false,
+		"full-surface":          false,
+		"web-full":              false,
+		"port-deep":             false,
 	}
 	for _, profile := range profiles {
 		seen, ok := want[profile.Name]

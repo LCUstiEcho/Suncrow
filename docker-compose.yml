@@ -192,6 +192,7 @@ services:
         # Pinned ProjectDiscovery release checksums. Bump versions in the
         # Dockerfile and replace these together.
         SUBFINDER_SHA256: ${SUBFINDER_SHA256:-6fda32fe1f5750e63fa07c112b1b615d033e425c6dc6659ed8ec61035eb8eba2}
+        DNSX_SHA256: ${DNSX_SHA256:-438b964653056dd51dcfe614b1a16f8bced3cc48a1d27bc07cc6fdf2ef2a9533}
         HTTPX_SHA256: ${HTTPX_SHA256:-c8d36461b5d736e88c3f9104fed15f2112eb7263dbda35fd08aa5a771bddfb5f}
         NAABU_SHA256: ${NAABU_SHA256:-b9bdd64883b3f8e3962794889f234ec84e4a563b348ba757a715ee44500e39b5}
         KATANA_SHA256: ${KATANA_SHA256:-710205030c3d07a23d86fe11dac595a3c681ab5fa8daad679c752cbfd4ee0425}

@@ -18,7 +18,7 @@
 | 维度 | Suncrow | ScopeSentry |
 |---|---|---|
 | 定位 | Agent 原生渗透平台，扫描是工具之一 | 分布式资产测绘与漏洞扫描平台 |
-| 扫描引擎 | 固定 7 个，强类型契约（无 shell） | 插件化，任意二进制/脚本可接入 |
+| 扫描引擎 | 固定 9 个，强类型契约（无 shell） | 插件化，任意二进制/脚本可接入 |
 | 编排 | DAG 工作流（stage + depends_on + input + batch） | 固定模块流水线 + 每模块插件开关与参数 |
 | 节点 | PostgreSQL 租约、标签、优先级、排空/维护、出网模式 | MongoDB/Redis 队列、节点模块配置、最大任务数 |
 | 数据 | 资产图谱（来源、质量、多源归一）+ 观测/候选/产物 | 项目/资产分组 + 各类型资产集合 |
@@ -30,7 +30,7 @@
 
 | 能力 | Suncrow | ScopeSentry | 说明 |
 |---|---|---|---|
-| 子域名枚举 | ✅ subfinder | ✅ subfinder + ksubdomain | 对方多一个爆破式枚举与泛解析处理 |
+| 子域名枚举 | ✅ subfinder + dnsx 字典爆破 | ✅ subfinder + ksubdomain | dnsx 默认开启自动泛解析过滤，并可指定字典、解析器、并发与限速 |
 | 被动 URL / 历史数据 | ✅ gau（wayback/commoncrawl/OTX/urlscan） | ✅ wayback、commoncrawl、alienvault | 作用域/静态后缀/去重/上限在节点侧完成 |
 | 子域接管检测 | ✅ nuclei 接管模板 + 悬挂 CNAME | ✅ 独立模块 | 候选分类 `takeover`，不进 finding |
 | 端口扫描 | ✅ naabu | ✅ rustscan | 对方更快，我们靠 naabu + nmap |
@@ -105,10 +105,15 @@ P0 四项已于 2026-12-09 落地，实现与验证记录见
 
 ### P2：扩展性
 
-10. **爆破式子域枚举**（ksubdomain 类）与泛解析处理。
-11. **ICP / APP / 小程序自动收集**：目前只有字段与导入能力。
-12. **插件体系**：固定 7 引擎安全但扩展慢；短期可用「自定义工具 + MCP」替代，
-    中长期再评估是否引入受控插件协议。
+10. **爆破式子域枚举** ✅：新增 `dnsx 1.3.1` 引擎与内置
+    `subdomains.txt` 字典；节点默认使用 `-auto-wildcard`，支持按阶段覆盖
+    `wordlist` / `resolvers` / `threads` / `rate` / `retries`。新增
+    `subdomain-bruteforce` 与 `domain-full-discovery` 两个内置工作流。
+11. **ICP / APP / 小程序自动收集**：ICP 已随 FOFA 同步落库，并参与企业
+    scope 归属；APP / 小程序目前仍以资产模型与导入为主。自动采集依赖应用商店
+    或微信侧接口与授权，暂不把未经验证的第三方抓取逻辑塞进控制面。
+12. **插件体系**：继续坚持固定、强类型引擎契约；短期通过「自定义工具 + MCP」
+    扩展，长期只评估可签名、带出网策略的声明式 stage，不引入任意 shell 插件。
 
 ## 6. 建议路线
 

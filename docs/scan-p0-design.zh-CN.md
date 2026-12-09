@@ -324,7 +324,7 @@ API：
 
 **回归**
 
-- 现有 7 引擎的 work item、ingest、diff 测试不变。
+- 现有引擎的 work item、ingest、diff 测试不变。
 
 ## 10. 交付顺序与工期
 
@@ -390,7 +390,9 @@ P0 四项已全部落地：
 - `NEXT_EXPORT=1 next build` 通过。
 - 扫描引擎镜像构建通过，镜像内 `gau 2.2.4`、接管 DNS 模板与 4 个自研 secrets 模板存在且 nuclei 校验通过。
 
-后续（P1/P2）仍按 §1 的范围外清单推进：content 监控、fingerprintx、ICP/APP/小程序采集。
+后续（P1/P2）进展：页面内容监控、ffuf 自动校准、在线 nuclei 模板、扫描作业通知、
+自定义 Web 指纹与 dnsx 子域爆破均已落地。仍待补的是 fingerprintx 级协议指纹提速，
+以及依赖外部应用商店/微信接口授权的 APP/小程序自动采集。
 
 兼容性：候选分类与脱敏的控制面兜底从 work item 参数读取，因此旧版节点即使不上报
 `category` 也不会把接管/敏感信息记成普通漏洞；但旧节点不会上报 `urls` 引擎，

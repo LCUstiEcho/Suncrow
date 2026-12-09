@@ -47,6 +47,7 @@ var Formats = []string{
 	"httpx-jsonl",
 	"ffuf-json",
 	"subfinder-plain",
+	"urls-plain",
 	"naabu-jsonl",
 	"katana-jsonl",
 }

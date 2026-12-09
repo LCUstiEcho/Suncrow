@@ -195,6 +195,31 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "subdomain-bruteforce",
+			description: "Dictionary-based DNS brute force with automatic wildcard filtering",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "bruteforce", Stage: "bruteforce", Engine: "dnsx", Input: "root_domain", BatchSize: 1,
+						Params: map[string]any{"auto_wildcard": true}},
+				},
+			},
+		},
+		{
+			name:        "domain-full-discovery",
+			description: "Passive and brute-force subdomain discovery, HTTP probe and vulnerability candidates",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "bruteforce", Stage: "bruteforce", Engine: "dnsx", Input: "root_domain", BatchSize: 1,
+						Params: map[string]any{"auto_wildcard": true}},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery", "bruteforce"}, Input: "subdomain", BatchSize: 100},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50, Params: severity},
+				},
+			},
+		},
+		{
 			name:        "http-screenshot",
 			description: "Capture a browser screenshot for one or more HTTP URLs",
 			definition: scan.ProfileDefinition{
