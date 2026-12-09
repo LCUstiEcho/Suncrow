@@ -65,6 +65,7 @@ import {
   ComboboxList,
 } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1261,17 +1262,19 @@ function AssetTable({
             {start}–{end} / {total}
           </span>
           <div className="ml-auto flex items-center gap-2">
-            <select
+            <NativeSelect
+              size="sm"
+              className="w-fit"
+              selectClassName="text-xs"
               value={size}
               onChange={(event) => onSize(Number(event.target.value))}
-              className="h-7 rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               {PAGE_SIZES.map((value) => (
-                <option key={value} value={value}>
+                <NativeSelectOption key={value} value={value}>
                   {t("{count} / page", { count: value })}
-                </option>
+                </NativeSelectOption>
               ))}
-            </select>
+            </NativeSelect>
             {pageCount > 1 && (
               <>
                 <Button

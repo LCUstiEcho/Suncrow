@@ -42,12 +42,12 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { ScanJob, ScanProfile } from "@/lib/types";
 
+import { ScanPlacementSelect, TargetScopeField, WorkflowSelect } from "../_components/scan-form";
 import {
   SCAN_JOB_STATUS_META,
   ScanSourceBadge,
@@ -666,69 +666,65 @@ function CreateScanDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{t("New one-shot scan")}</DialogTitle>
-          <DialogDescription>
-            {t("Targets must already be operator-approved in the task or company scope. The server snapshots the resolved scope on the job.")}
-          </DialogDescription>
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="flex-row items-start gap-3 border-b bg-muted/20 px-5 py-4">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+            <ScanLineIcon className="size-4" />
+          </span>
+          <div className="grid min-w-0 flex-1 gap-1 pr-7">
+            <DialogTitle className="text-base">{t("New one-shot scan")}</DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed">
+              {t("Targets must already be operator-approved in the task or company scope. The server snapshots the resolved scope on the job.")}
+            </DialogDescription>
+          </div>
         </DialogHeader>
-        <div className="grid gap-4">
-          <div className="grid gap-1.5">
-            <Label>{t("Name")}</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("Optional; generated when empty")} />
-          </div>
-          <div className="grid gap-1.5">
-            <Label>{t("Targets (one per line)")}</Label>
-            <Textarea
-              value={targets}
-              onChange={(e) => setTargets(e.target.value)}
-              rows={7}
-              placeholder={"example.com\n*.example.com\n198.51.100.10\nhttps://app.example.com/"}
-              className="font-mono text-xs"
-            />
-            <p className="text-muted-foreground text-xs">
-              {t("Domains, IPs or URLs. Lines starting with # are ignored.")}
-            </p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid gap-1.5">
-              <Label>{t("Workflow")}</Label>
-              <Select value={profileId} onValueChange={setProfileId}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t("Built-in web baseline")} />
-                </SelectTrigger>
-                <SelectContent>
-                  {templates.map((p) => (
-                    <SelectItem key={p.id} value={String(p.id)}>
-                      {p.name} v{p.version}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-4">
+          <div className="grid gap-4">
+            <div className="grid gap-2">
+              <Label htmlFor="scan-job-name">{t("Name")}</Label>
+              <Input
+                id="scan-job-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t("Optional; generated when empty")}
+                className="h-9 rounded-lg bg-background/70"
+              />
             </div>
-            <div className="grid gap-1.5">
-              <Label>{t("Node placement")}</Label>
-              <Select value={placement} onValueChange={setPlacement}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="local_only">{t("Local node only")}</SelectItem>
-                  <SelectItem value="local_first">{t("Local first")}</SelectItem>
-                  <SelectItem value="auto">{t("Any online node")}</SelectItem>
-                </SelectContent>
-              </Select>
+            <TargetScopeField id="scan-job-targets" value={targets} onValueChange={setTargets} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <Label>{t("Workflow")}</Label>
+                <WorkflowSelect
+                  value={profileId}
+                  onValueChange={setProfileId}
+                  templates={templates}
+                  placeholder={t("Built-in web baseline")}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label>{t("Node placement")}</Label>
+                <ScanPlacementSelect value={placement} onValueChange={setPlacement} />
+              </div>
             </div>
+            {placement === "local_first" && (
+              <label
+                htmlFor="scan-job-overflow"
+                className="flex items-start gap-3 rounded-xl border border-border/70 bg-muted/20 p-3"
+              >
+                <Checkbox
+                  id="scan-job-overflow"
+                  checked={overflow}
+                  onCheckedChange={(v) => setOverflow(v === true)}
+                  className="mt-0.5"
+                />
+                <span className="text-xs leading-relaxed">
+                  {t("Allow remote overflow when the local node is busy or offline")}
+                </span>
+              </label>
+            )}
           </div>
-          {placement === "local_first" && (
-            <label htmlFor="scan-job-overflow" className="flex items-center gap-2 text-sm">
-              <Checkbox id="scan-job-overflow" checked={overflow} onCheckedChange={(v) => setOverflow(v === true)} />
-              {t("Allow remote overflow when the local node is busy or offline")}
-            </label>
-          )}
         </div>
-        <DialogFooter>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-t bg-muted/30 px-5 py-3">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
             {t("Cancel")}
           </Button>

@@ -32,6 +32,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -1272,9 +1273,9 @@ function ProfileDialog({
                     {format === "bedrock-gateway" && (
                       <div className="grid gap-2">
                         <Label htmlFor="p-custom-headers">Custom gateway headers (optional)</Label>
-                        <textarea
+                        <Textarea
                           id="p-custom-headers"
-                          className="min-h-20 w-full rounded-md border bg-background px-3 py-2 font-mono text-sm"
+                          className="h-20 max-h-20 min-h-20 resize-none font-mono [field-sizing:fixed]"
                           placeholder="X-Example-Route: demo"
                           value={customHeaders}
                           onChange={(e) => dispatch({ type: "customHeadersChanged", customHeaders: e.target.value })}

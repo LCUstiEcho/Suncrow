@@ -48,7 +48,7 @@ export function ScopeTextEditor({
         value={value}
         aria-invalid={parsed.errors.length > 0}
         placeholder={`example.com\n203.0.113.10\n198.51.100.0/24\nBeijing ICP 12345678-1\n${t("Company name keyword")}`}
-        className="min-h-36 resize-y font-mono text-sm"
+        className="h-36 max-h-36 min-h-36 resize-none font-mono text-sm [field-sizing:fixed]"
         onChange={(event) => onValueChange(event.target.value)}
       />
       {parsed.rules.length > 0 && (
