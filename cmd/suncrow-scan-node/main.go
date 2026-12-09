@@ -101,6 +101,7 @@ func main() {
 			cfg.nodeToken = strings.TrimSpace(string(b))
 		}
 	}
+	log.Printf("[scan-node] starting version=%s control-plane=%s work-root=%s engine-image=%s", cfg.version, cfg.controlPlane, cfg.workRoot, cfg.engineImage)
 	client := &nodeClient{cfg: cfg, http: &http.Client{Timeout: 30 * time.Second}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -255,6 +256,7 @@ func (c *nodeClient) run(ctx context.Context, cancel context.CancelFunc) error {
 	if err := c.awaitControlPlane(ctx); err != nil {
 		return fmt.Errorf("initial heartbeat: %w", err)
 	}
+	log.Printf("[scan-node] control plane reachable; heartbeat every %s", c.cfg.heartbeatInterval)
 	hbErr := make(chan error, 1)
 	go func() { hbErr <- c.heartbeatLoop(ctx) }()
 	ticker := time.NewTicker(c.cfg.pollInterval)
