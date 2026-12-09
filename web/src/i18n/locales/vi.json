@@ -3572,5 +3572,6 @@
   "Logo upload failed: {error}": "Tải logo thất bại: {error}",
   "Company logo restored to default": "Đã khôi phục logo công ty về mặc định",
   "Logo reset failed: {error}": "Khôi phục logo thất bại: {error}",
-  "Upload image": "Tải ảnh lên"
+  "Upload image": "Tải ảnh lên",
+  "Not removable": "Không thể gỡ"
 }

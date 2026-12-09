@@ -980,6 +980,16 @@ function NodeCard({
             <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEditLabels}>
               <Settings2Icon className="size-3.5" /> {t("Labels")}
             </Button>
+            {node.kind === "local" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-muted-foreground text-xs"
+                disabled
+              >
+                <Trash2Icon className="size-3.5" /> {t("Not removable")}
+              </Button>
+            )}
             {node.kind === "remote" && (
               <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onRotate}>
                 <KeyRoundIcon className="size-3.5" /> {t("Rotate token")}

@@ -3572,5 +3572,6 @@
   "Logo upload failed: {error}": "Falha no envio do logo: {error}",
   "Company logo restored to default": "Logo da empresa restaurado para o padrão",
   "Logo reset failed: {error}": "Falha ao restaurar o logo: {error}",
-  "Upload image": "Enviar imagem"
+  "Upload image": "Enviar imagem",
+  "Not removable": "Não removível"
 }
