@@ -4123,5 +4123,19 @@
   "Skills": "技能",
   "MCP enabled": "MCP 已启用",
   "Task Bash runs in {source}; panel-only binaries are therefore not callable from a task. Bulk scanning belongs in create_scan_job.": "任务 Bash 运行在 {source} 里，因此仅面板镜像安装的二进制无法在任务中调用。批量扫描请走 create_scan_job。",
-  "Skills waiting on a disabled MCP: {names}": "等待 MCP 启用的技能：{names}"
+  "Skills waiting on a disabled MCP: {names}": "等待 MCP 启用的技能：{names}",
+  "Change company logo": "更换企业 Logo",
+  "Company logo": "企业 Logo",
+  "Use an automatically discovered favicon, upload an image, or paste an image URL.": "使用自动检索的站点图标，也可以上传图片或粘贴图片 URL。",
+  "Automatic logos come from this company's assets or primary scope domain.": "自动 Logo 来自该企业关联资产或主范围域名。",
+  "Image URL": "图片 URL",
+  "PNG, JPEG or WebP up to 512 KB. The image is fetched through the console proxy.": "支持 PNG、JPEG 或 WebP，最大 512 KB。图片会通过控制台代理获取。",
+  "Choose a PNG, JPEG or WebP image": "请选择 PNG、JPEG 或 WebP 图片",
+  "Logo file is too large (max 512 KB)": "Logo 文件过大（最大 512 KB）",
+  "Enter a valid HTTP(S) image URL": "请输入有效的 HTTP(S) 图片 URL",
+  "Company logo updated": "企业 Logo 已更新",
+  "Logo upload failed: {error}": "Logo 上传失败：{error}",
+  "Company logo restored to default": "企业 Logo 已恢复默认",
+  "Logo reset failed: {error}": "Logo 恢复失败：{error}",
+  "Upload image": "上传图片"
 }

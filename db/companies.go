@@ -16,12 +16,15 @@ import (
 
 // Company is a row in the companies table.
 type Company struct {
-	ID        int64   `json:"id"`
-	Name      string  `json:"name"`
-	NKey      string  `json:"nkey"`
-	Logo      *string `json:"logo,omitempty"`
-	CreatedAt string  `json:"created_at"`
-	UpdatedAt string  `json:"updated_at"`
+	ID          int64   `json:"id"`
+	Name        string  `json:"name"`
+	NKey        string  `json:"nkey"`
+	Logo        *string `json:"logo,omitempty"`
+	LogoURL     string  `json:"logo_url,omitempty"`
+	LogoSource  string  `json:"logo_source,omitempty"`
+	AutoLogoURL string  `json:"-"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
 }
 
 // CompanyWithScope extends Company with its scope rules and asset count.
@@ -278,6 +281,9 @@ ORDER BY c.name`)
 		cws := &CompanyWithScope{}
 		if err := rows.Scan(&cws.ID, &cws.Name, &cws.NKey, &cws.Logo,
 			&cws.CreatedAt, &cws.UpdatedAt, &cws.AssetCount); err != nil {
+			return nil, err
+		}
+		if err := s.EnrichCompanyLogo(&cws.Company); err != nil {
 			return nil, err
 		}
 		out = append(out, cws)

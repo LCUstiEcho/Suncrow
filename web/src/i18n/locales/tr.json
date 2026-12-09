@@ -3557,5 +3557,19 @@
   "No automatic capture is available for this response.": "Bu yanıt için otomatik yakalama kullanılamıyor.",
   "This response has no renderable page to capture.": "Bu yanıtın yakalanacak işlenebilir bir sayfası yok.",
   "Waiting for the automatic pass": "Otomatik geçişi bekliyor",
-  "Enrichment runs automatically; use this button to retry now.": "Zenginleştirme otomatik çalışır; bu düğme hemen yeniden dener."
+  "Enrichment runs automatically; use this button to retry now.": "Zenginleştirme otomatik çalışır; bu düğme hemen yeniden dener.",
+  "Change company logo": "Şirket logosunu değiştir",
+  "Company logo": "Şirket logosu",
+  "Use an automatically discovered favicon, upload an image, or paste an image URL.": "Otomatik bulunan bir favicon kullanın, görsel yükleyin veya görsel URL'si yapıştırın.",
+  "Automatic logos come from this company's assets or primary scope domain.": "Otomatik logolar bu şirketin varlıklarından veya birincil kapsam alan adından gelir.",
+  "Image URL": "Görsel URL'si",
+  "PNG, JPEG or WebP up to 512 KB. The image is fetched through the console proxy.": "512 KB'a kadar PNG, JPEG veya WebP. Görsel konsol proxy'si üzerinden alınır.",
+  "Choose a PNG, JPEG or WebP image": "PNG, JPEG veya WebP görsel seçin",
+  "Logo file is too large (max 512 KB)": "Logo dosyası çok büyük (en fazla 512 KB)",
+  "Enter a valid HTTP(S) image URL": "Geçerli bir HTTP(S) görsel URL'si girin",
+  "Company logo updated": "Şirket logosu güncellendi",
+  "Logo upload failed: {error}": "Logo yüklenemedi: {error}",
+  "Company logo restored to default": "Şirket logosu varsayılana geri yüklendi",
+  "Logo reset failed: {error}": "Logo geri yüklenemedi: {error}",
+  "Upload image": "Görsel yükle"
 }

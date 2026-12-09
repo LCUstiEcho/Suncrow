@@ -3557,5 +3557,19 @@
   "No automatic capture is available for this response.": "Aucune capture automatique n'est disponible pour cette réponse.",
   "This response has no renderable page to capture.": "Cette réponse n'a aucune page affichable à capturer.",
   "Waiting for the automatic pass": "En attente du passage automatique",
-  "Enrichment runs automatically; use this button to retry now.": "L'enrichissement est automatique ; ce bouton relance immédiatement."
+  "Enrichment runs automatically; use this button to retry now.": "L'enrichissement est automatique ; ce bouton relance immédiatement.",
+  "Change company logo": "Changer le logo de l'entreprise",
+  "Company logo": "Logo de l'entreprise",
+  "Use an automatically discovered favicon, upload an image, or paste an image URL.": "Utilisez un favicon détecté automatiquement, importez une image ou collez l'URL d'une image.",
+  "Automatic logos come from this company's assets or primary scope domain.": "Les logos automatiques proviennent des actifs de cette entreprise ou de son domaine de périmètre principal.",
+  "Image URL": "URL de l'image",
+  "PNG, JPEG or WebP up to 512 KB. The image is fetched through the console proxy.": "PNG, JPEG ou WebP jusqu'à 512 Ko. L'image est récupérée via le proxy de la console.",
+  "Choose a PNG, JPEG or WebP image": "Choisissez une image PNG, JPEG ou WebP",
+  "Logo file is too large (max 512 KB)": "Le fichier logo est trop volumineux (512 Ko max.)",
+  "Enter a valid HTTP(S) image URL": "Saisissez une URL d'image HTTP(S) valide",
+  "Company logo updated": "Logo de l'entreprise mis à jour",
+  "Logo upload failed: {error}": "Échec de l'import du logo : {error}",
+  "Company logo restored to default": "Logo de l'entreprise restauré par défaut",
+  "Logo reset failed: {error}": "Échec de la restauration du logo : {error}",
+  "Upload image": "Importer une image"
 }

@@ -3557,5 +3557,19 @@
   "No automatic capture is available for this response.": "Nenhuma captura automática está disponível para esta resposta.",
   "This response has no renderable page to capture.": "Esta resposta não tem nenhuma página renderizável para capturar.",
   "Waiting for the automatic pass": "Aguardando a passagem automática",
-  "Enrichment runs automatically; use this button to retry now.": "O enriquecimento é automático; este botão tenta novamente agora."
+  "Enrichment runs automatically; use this button to retry now.": "O enriquecimento é automático; este botão tenta novamente agora.",
+  "Change company logo": "Alterar logo da empresa",
+  "Company logo": "Logo da empresa",
+  "Use an automatically discovered favicon, upload an image, or paste an image URL.": "Use um favicon descoberto automaticamente, envie uma imagem ou cole uma URL de imagem.",
+  "Automatic logos come from this company's assets or primary scope domain.": "Logos automáticos vêm dos ativos desta empresa ou do domínio principal do escopo.",
+  "Image URL": "URL da imagem",
+  "PNG, JPEG or WebP up to 512 KB. The image is fetched through the console proxy.": "PNG, JPEG ou WebP até 512 KB. A imagem é obtida pelo proxy do console.",
+  "Choose a PNG, JPEG or WebP image": "Escolha uma imagem PNG, JPEG ou WebP",
+  "Logo file is too large (max 512 KB)": "O arquivo de logo é muito grande (máx. 512 KB)",
+  "Enter a valid HTTP(S) image URL": "Informe uma URL de imagem HTTP(S) válida",
+  "Company logo updated": "Logo da empresa atualizado",
+  "Logo upload failed: {error}": "Falha no envio do logo: {error}",
+  "Company logo restored to default": "Logo da empresa restaurado para o padrão",
+  "Logo reset failed: {error}": "Falha ao restaurar o logo: {error}",
+  "Upload image": "Enviar imagem"
 }

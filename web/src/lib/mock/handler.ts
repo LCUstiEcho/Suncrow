@@ -2461,6 +2461,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (path === "/companies" && m === "GET") {
     return mockCompanies.map((company) => ({
       ...structuredClone(company),
+      logo_url: company.logo || company.logo_url,
       asset_count: mockAssets.filter((asset) => asset.company_id === company.id).length,
     }));
   }
@@ -2491,6 +2492,22 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       throw new Error("company scope contains invalid rules; the original scope was not overwritten");
     company.scope = reset ? scopeResult.rows : [...(company.scope ?? []), ...scopeResult.rows];
     return { added: scopeResult.rows.length, skipped: scopeResult.skipped, invalid: scopeResult.invalid };
+  }
+  if (seg[0] === "companies" && seg[2] === "logo" && m === "PUT") {
+    const company = mockCompanies.find((item) => item.id === Number(seg[1]));
+    if (!company) throw new Error("company not found");
+    if (b.reset === true) {
+      company.logo = "";
+      company.logo_url = undefined;
+      company.logo_source = "default";
+      return { logo_source: "default" };
+    }
+    const url = String(b.url ?? "").trim();
+    if (!url) throw new Error("logo URL is required");
+    company.logo = url;
+    company.logo_url = url;
+    company.logo_source = "custom";
+    return { logo_source: "custom" };
   }
   if (seg[0] === "companies" && seg.length === 2 && m === "DELETE") {
     const id = Number(seg[1]);

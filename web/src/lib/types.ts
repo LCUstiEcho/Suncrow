@@ -532,7 +532,9 @@ export interface ScopeRow {
 export interface Company {
   id: number;
   name: string;
-  logo?: string; // remote logo URL; when empty the frontend uses the first letter of the name
+  logo?: string; // custom remote logo URL
+  logo_url?: string; // same-origin display URL for custom or auto-detected logos
+  logo_source?: "auto" | "custom" | "default";
   asset_count: number;
   scope?: ScopeRow[];
 }
