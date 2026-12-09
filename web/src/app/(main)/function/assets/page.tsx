@@ -1145,19 +1145,16 @@ export default function AssetsPage() {
             {...common}
             columns={[
               { label: t("Preview"), className: "w-24" },
-              { label: t("Service"), className: "w-[31%]" },
+              { label: t("Service"), className: "w-[34%]" },
               { label: t("Status"), className: "w-32" },
-              { label: t("Fingerprint"), className: "w-64" },
+              { label: t("Fingerprint"), className: "w-56" },
               { label: t("Company"), className: "w-36" },
               { label: t("Last seen"), className: "w-28" },
             ]}
           >
             {data.map((asset) => {
               const href = httpHref(asset.url);
-              const serviceLabel =
-                [firstNonEmpty(asset.service_name, asset.service_type), asset.service_product, asset.service_version]
-                  .filter(Boolean)
-                  .join(" ") || "HTTP";
+              const serviceParts = serviceRowParts(asset);
               return (
                 <AssetRow key={asset.id} asset={asset} {...common}>
                   <TableCell>
@@ -1180,10 +1177,8 @@ export default function AssetsPage() {
                   <TableCell className="min-w-0">
                     <AssetIdentity
                       asset={asset}
-                      title={firstNonEmpty(asset.domain, asset.url, asset.ip) ?? "—"}
-                      subtitle={[asset.ip, asset.port ? `:${asset.port}` : "", serviceLabel]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      title={serviceParts.title}
+                      subtitle={serviceParts.subtitle}
                       href={href}
                       tone={TAB_META.get(asset.type)?.tone}
                     />
@@ -1501,6 +1496,39 @@ function AssetIdentity({
     );
   }
   return <span className="flex min-w-0 items-center gap-2.5">{content}</span>;
+}
+
+// serviceRowParts turns a service URL into a list label that actually
+// distinguishes rows: the shared host alone is identical for every path under
+// the same site, so the path becomes part of the title and IP/port/protocol
+// stay in the muted subtitle.
+function serviceRowParts(asset: Asset): { title: string; subtitle: string } {
+  const raw = (asset.url ?? "").trim();
+  let host = firstNonEmpty(asset.domain, asset.ip) ?? "";
+  let path = "";
+  let scheme = "";
+  if (raw) {
+    try {
+      const parsed = new URL(raw);
+      host = parsed.hostname || host;
+      path = `${parsed.pathname}${parsed.search}`;
+      if (path === "/") path = "";
+      scheme = parsed.protocol.replace(":", "").toUpperCase();
+    } catch {
+      /* keep the field fallbacks */
+    }
+  }
+  const title = [host, path].filter(Boolean).join("") || firstNonEmpty(asset.url, asset.service_name) || "—";
+  const ipPort = asset.ip ? (asset.port ? `${asset.ip}:${asset.port}` : asset.ip) : "";
+  const serviceLabel =
+    [firstNonEmpty(asset.service_name, asset.service_type), asset.service_product, asset.service_version]
+      .filter(Boolean)
+      .join(" ") || scheme;
+  const parts = [ipPort, serviceLabel].filter(Boolean);
+  const subtitle = parts
+    .filter((value, index) => parts.findIndex((other) => other.toLowerCase() === value.toLowerCase()) === index)
+    .join(" · ");
+  return { title, subtitle };
 }
 
 function CappedBadges({ items, max, mono }: { items: string[]; max: number; mono?: boolean }) {
