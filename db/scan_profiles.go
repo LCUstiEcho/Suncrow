@@ -251,6 +251,73 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 				},
 			},
 		},
+		{
+			name:        "web-full",
+			description: "Discovery, HTTP probe, passive URLs, subdomain takeover, crawl, secret exposure and vulnerability candidates",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{
+						// Passive sources only see the domain. Running the stage
+						// without dependencies gives it the job scope roots and
+						// subdomains; gau --subs expands below each root.
+						ID: "urls", Stage: "urls", Engine: "urls", Input: "domain", BatchSize: 10,
+						Params: map[string]any{
+							"providers":      "wayback,commoncrawl,otx,urlscan",
+							"max_urls":       2000,
+							"exclude_static": true,
+							"threads":        10,
+						},
+					},
+					{
+						ID: "takeover", Stage: "takeover", Engine: "nuclei",
+						DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100,
+						Params: map[string]any{
+							"templates": []string{
+								"/opt/nuclei-templates/http/takeovers/",
+								"/opt/nuclei-templates/dns/detect-dangling-cname.yaml",
+							},
+							"severity":          []string{"low", "medium", "high", "critical"},
+							"rate":              30,
+							"candidate_category": "takeover",
+						},
+					},
+					{ID: "crawl", Stage: "crawl", Engine: "katana", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50},
+					{
+						ID: "secrets", Stage: "secrets", Engine: "nuclei",
+						DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 50,
+						Params: map[string]any{
+							"templates": []string{
+								"/opt/nuclei-templates/http/exposures/tokens/",
+								"/opt/nuclei-templates/http/exposures/configs/",
+								"/opt/nuclei-templates/http/exposures/logs/",
+								"/opt/suncrow/templates/secrets/",
+							},
+							"severity":          []string{"medium", "high", "critical"},
+							"rate":              25,
+							"redact":            true,
+							"candidate_category": "secret",
+						},
+					},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites", "crawl"}, Input: "http_url", BatchSize: 50, Params: severity},
+				},
+			},
+		},
+		{
+			name:        "port-deep",
+			description: "Port discovery plus aggressive nmap service detection with persisted product/version/CPE fingerprint",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "ports", Stage: "ports", Engine: "naabu", Input: "host", BatchSize: 1,
+						Params: map[string]any{"top_ports": "1000", "skip_cdn": true}},
+					{ID: "services", Stage: "services", Engine: "nmap", DependsOn: []string{"ports"}, Input: "host", BatchSize: 10,
+						Params: map[string]any{"version_intensity": 9}},
+				},
+			},
+		},
 	}
 	for _, builtin := range builtins {
 		if err := builtin.definition.Validate(); err != nil {

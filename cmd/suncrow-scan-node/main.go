@@ -474,6 +474,8 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	var outputName string
 	if item.Engine == "ffuf" {
 		engineArgs, outputName, err = ffufCommand(targets, item.Params)
+	} else if item.Engine == "urls" {
+		engineArgs, outputName, err = urlsCommand(targets, item.Params)
 	} else {
 		engineArgs, outputName, err = engineCommand(item.Engine, item.Params, unionPortList(inputs.Ports))
 	}
@@ -537,10 +539,17 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 					attachInputScreenshots(res, targets, ids)
 				}
 			}
-			observations = observationsFromResult(res)
+			if item.Engine == "urls" {
+				filterURLResult(res, targets, item.Params)
+			}
+			observations = observationsFromResult(res, item.Params)
 		}
-		if _, err := c.uploadArtifact(ctx, claim, outputPath, "raw"); err != nil {
-			log.Printf("[scan-node] artifact work %d: %v", item.ID, err)
+		// A redacting stage (secrets) must not persist the raw engine output:
+		// it contains the plaintext values the parser just masked.
+		if !paramsRedact(item.Params) {
+			if _, err := c.uploadArtifact(ctx, claim, outputPath, "raw"); err != nil {
+				log.Printf("[scan-node] artifact work %d: %v", item.ID, err)
+			}
 		}
 	} else if runErr == nil {
 		status = scan.RunStatusFailed
@@ -824,6 +833,9 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		if strings.TrimSpace(discoveredPorts) != "" {
 			args = append(args, "-p", discoveredPorts)
 		}
+		if intensity := paramInt(p, "version_intensity", 0); intensity > 0 && intensity <= 9 {
+			args = append(args, "--version-intensity", strconv.Itoa(intensity))
+		}
 		return args, "output.xml", nil
 	}
 	return nil, "", fmt.Errorf("unsupported engine %q", engine)
@@ -871,6 +883,34 @@ func ffufCommand(targets []string, params json.RawMessage) ([]string, string, er
 		args = append(args, "-t", strconv.Itoa(threads))
 	}
 	return args, "output.json", nil
+}
+
+// urlsCommand runs gau. Unlike the other engines it takes one domain per
+// argument instead of reading /work/input.txt, because the engine container is
+// started without stdin.
+func urlsCommand(targets []string, params json.RawMessage) ([]string, string, error) {
+	if len(targets) == 0 {
+		return nil, "", errors.New("urls requires at least one domain")
+	}
+	var p map[string]any
+	_ = json.Unmarshal(params, &p)
+	providers := paramString(p, "providers")
+	if providers == "" {
+		providers = "wayback,commoncrawl,otx,urlscan"
+	}
+	args := []string{
+		"--subs",
+		"--threads", strconv.Itoa(paramInt(p, "threads", 10)),
+		"--timeout", strconv.Itoa(paramInt(p, "timeout", 30)),
+		"--retries", strconv.Itoa(paramInt(p, "retries", 1)),
+		"--providers", providers,
+		"-o", "/work/output.txt",
+	}
+	if paramBool(p, "exclude_static", true) {
+		args = append(args, "--blacklist",
+			"png,jpg,jpeg,gif,bmp,svg,ico,webp,avif,css,woff,woff2,ttf,otf,eot,mp3,mp4,webm,wav,map")
+	}
+	return append(args, targets...), "output.txt", nil
 }
 
 const defaultScanUserAgent = "Suncrow-Assessment/1.0 (+https://github.com/LCUstiEcho/suncrow)"
@@ -1160,9 +1200,40 @@ func unionPortList(ports map[string]string) string {
 	return strings.Join(out, ",")
 }
 
-func observationsFromResult(res *ingest.Result) []scan.ScanObservation {
+// filterURLResult enforces the target scope and volume cap before passive URLs
+// become observations. Third-party hosts appear in every passive source, so
+// scope must be checked here and not trusted to the upstream provider.
+func filterURLResult(res *ingest.Result, targets []string, params json.RawMessage) {
+	if res == nil {
+		return
+	}
+	var p map[string]any
+	_ = json.Unmarshal(params, &p)
+	res.FilterURLAssets(targets, paramBool(p, "exclude_static", true),
+		paramInt(p, "max_urls", ingest.DefaultMaxURLAssets))
+}
+
+func paramsRedact(params json.RawMessage) bool {
+	var p map[string]any
+	if json.Unmarshal(params, &p) != nil {
+		return false
+	}
+	return paramBool(p, "redact", false)
+}
+
+func observationsFromResult(res *ingest.Result, params json.RawMessage) []scan.ScanObservation {
 	if res == nil {
 		return nil
+	}
+	category := scan.CandidateCategoryVulnerability
+	var p map[string]any
+	if json.Unmarshal(params, &p) == nil {
+		if v, ok := p["candidate_category"].(string); ok {
+			category = scan.NormalizeCandidateCategory(v)
+		}
+		if paramsRedact(params) {
+			res.RedactCandidateSecrets()
+		}
 	}
 	now := time.Now().UTC()
 	out := make([]scan.ScanObservation, 0, len(res.Assets)+len(res.Candidates))
@@ -1186,6 +1257,7 @@ func observationsFromResult(res *ingest.Result) []scan.ScanObservation {
 	for _, cand := range res.Candidates {
 		payload := scan.ObservationPayload{Candidate: &scan.CandidatePayload{
 			TemplateID: cand.TemplateID, Severity: cand.Severity, Title: cand.Title, Data: cand.Data,
+			Category: category,
 		}}
 		raw, _ := json.Marshal(payload)
 		key := cand.AssetKey

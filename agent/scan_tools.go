@@ -85,7 +85,7 @@ func (t *ToolSet) scanStatus(store *db.ScanStore, job *scan.Job) (map[string]any
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := store.ListScanJobCandidates(job.ID, 500)
+	candidates, err := store.ListScanJobCandidates(job.ID, 500, "")
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +295,7 @@ func (t *ToolSet) listScanResultsTool() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf("observations: " + err.Error()), nil
 			}
-			candidates, err := store.ListScanJobCandidates(job.ID, 100)
+			candidates, err := store.ListScanJobCandidates(job.ID, 100, "")
 			if err != nil {
 				return actool.Errorf("candidates: " + err.Error()), nil
 			}

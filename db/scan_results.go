@@ -297,9 +297,10 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID 
 			title = strings.TrimSpace(c.TemplateID)
 		}
 		if _, err := tx.Exec(`
-INSERT INTO scan_candidates(job_id, run_id, observation_id, engine, severity, title, asset_key, state, data)
-VALUES ($1,$2,$3,$4,$5,$6,$7,'new',$8::jsonb)`,
-			jobID, runID, obsID, engine, strings.ToLower(c.Severity), title, obs.AssetKey, data); err != nil {
+INSERT INTO scan_candidates(job_id, run_id, observation_id, engine, severity, title, asset_key, category, state, data)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9::jsonb)`,
+			jobID, runID, obsID, engine, strings.ToLower(c.Severity), title, obs.AssetKey,
+			scan.NormalizeCandidateCategory(c.Category), data); err != nil {
 			return out, err
 		}
 		out.Candidate = true
@@ -349,7 +350,8 @@ func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int6
 			return as.UpsertHTTPService(UpsertHTTPServiceReq{
 				URL: a.URL, Technologies: a.Technologies, StatusCode: a.StatusCode,
 				ContentLength: a.ContentLength, PageTitle: a.PageTitle,
-				FaviconMMH3: a.FaviconMMH3, FaviconURL: a.FaviconURL, Auth: a.Auth, IP: a.IP, TaskID: taskID,
+				FaviconMMH3: a.FaviconMMH3, FaviconURL: a.FaviconURL, Auth: a.Auth, IP: a.IP,
+				Product: a.ServiceProduct, Version: a.ServiceVersion, CPE: a.ServiceCPE, TaskID: taskID,
 			})
 		}
 		// A port-only observation is still useful evidence even when the
@@ -365,7 +367,9 @@ func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int6
 			})
 		}
 		return as.UpsertOtherService(UpsertOtherServiceReq{
-			Domain: a.Domain, IP: a.IP, Port: a.Port, ServiceName: a.ServiceName, Auth: a.Auth, TaskID: taskID,
+			Domain: a.Domain, IP: a.IP, Port: a.Port, ServiceName: a.ServiceName,
+			Product: a.ServiceProduct, Version: a.ServiceVersion, CPE: a.ServiceCPE,
+			Auth: a.Auth, TaskID: taskID,
 		})
 	case "endpoint":
 		return as.UpsertEndpoint(UpsertEndpointReq{URL: a.URL, Method: a.Method, Params: a.Params, IP: a.IP, TaskID: taskID})
