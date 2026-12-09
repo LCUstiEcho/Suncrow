@@ -2,22 +2,15 @@
 
 import * as React from "react";
 
-import { AlertTriangleIcon, CheckCircle2Icon, CircleSlashIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type {
-  MCPServer,
-  ScanEnginePack,
-  ScanNode,
-  SkillItem,
-  ToolEnvironment,
-  ToolEnvironmentBinary,
-} from "@/lib/types";
+import type { MCPServer, ScanEnginePack, SkillItem, ToolEnvironment } from "@/lib/types";
 
-const LAYER_ORDER = ["recon", "web", "network", "dns", "cracking", "browser", "reverse", "runtime"];
+const LAYER_ORDER = ["recon", "web", "network", "dns", "cracking", "browser", "reverse", "runtime", "scan"];
 
 const LAYER_LABEL: Record<string, string> = {
   recon: "Recon",
@@ -28,78 +21,75 @@ const LAYER_LABEL: Record<string, string> = {
   browser: "Browser",
   reverse: "Reverse engineering",
   runtime: "Runtime",
+  scan: "Scan node",
 };
 
-function groupByLayer(bins: ToolEnvironmentBinary[]): [string, ToolEnvironmentBinary[]][] {
-  const groups = new Map<string, ToolEnvironmentBinary[]>();
-  for (const bin of bins) {
-    const layer = LAYER_LABEL[bin.layer] ? bin.layer : "runtime";
-    const list = groups.get(layer) ?? [];
-    list.push(bin);
-    groups.set(layer, list);
+type MatrixRow = {
+  name: string;
+  layer: string;
+  panel: boolean;
+  worker: boolean;
+  engineVersion?: string;
+};
+
+// buildMatrix unions the three execution surfaces so the table answers one
+// question per row: can this binary run on the panel, in a task, or on a node?
+function buildMatrix(env: ToolEnvironment | null, packs: ScanEnginePack[]): MatrixRow[] {
+  const panel = new Map((env?.panel ?? []).map((bin) => [bin.name, bin]));
+  const worker = new Set((env?.worker ?? []).map((bin) => bin.name));
+  const engines = new Map<string, string>();
+  for (const pack of packs) {
+    if (!engines.has(pack.engine)) engines.set(pack.engine, pack.version);
   }
-  return [...groups.entries()].sort(
-    (a, b) => LAYER_ORDER.indexOf(a[0]) - LAYER_ORDER.indexOf(b[0]),
-  );
+
+  const names = new Set<string>([...panel.keys(), ...worker, ...engines.keys()]);
+  const rows: MatrixRow[] = [...names].map((name) => ({
+    name,
+    layer: panel.get(name)?.layer ?? (engines.has(name) ? "scan" : "runtime"),
+    panel: panel.get(name)?.available ?? false,
+    worker: worker.has(name),
+    engineVersion: engines.get(name),
+  }));
+  rows.sort((a, b) => {
+    const rank = LAYER_ORDER.indexOf(a.layer) - LAYER_ORDER.indexOf(b.layer);
+    return rank !== 0 ? rank : a.name.localeCompare(b.name);
+  });
+  return rows;
 }
 
-function BinaryChip({ bin }: { bin: ToolEnvironmentBinary }) {
-  return (
-    <span
-      className={
-        bin.available
-          ? "bg-muted/60 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[11px]"
-          : "text-muted-foreground inline-flex items-center gap-1 rounded-md bg-destructive/10 px-1.5 py-0.5 font-mono text-[11px] line-through"
-      }
-      title={bin.path ?? t("not installed")}
-    >
-      {bin.name}
-    </span>
-  );
+function groupRows(rows: MatrixRow[]): [string, MatrixRow[]][] {
+  const groups = new Map<string, MatrixRow[]>();
+  for (const row of rows) {
+    const list = groups.get(row.layer) ?? [];
+    list.push(row);
+    groups.set(row.layer, list);
+  }
+  return [...groups.entries()];
 }
 
-function BinaryGroups({ bins }: { bins: ToolEnvironmentBinary[] }) {
-  return (
-    <div className="flex flex-col gap-2">
-      {groupByLayer(bins).map(([layer, list]) => (
-        <div key={layer} className="flex flex-wrap items-baseline gap-1.5">
-          <span className="text-muted-foreground w-28 shrink-0 text-[11px] uppercase tracking-wide">
-            {t(LAYER_LABEL[layer] ?? layer)}
-          </span>
-          <div className="flex flex-1 flex-wrap gap-1">
-            {list.map((bin) => (
-              <BinaryChip key={bin.name} bin={bin} />
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
+function Yes() {
+  return <CheckIcon className="mx-auto size-3.5 text-emerald-600" aria-label={t("available")} />;
+}
+
+function No() {
+  return <span className="text-muted-foreground/40">—</span>;
 }
 
 export function EnvironmentTab() {
   const [env, setEnv] = React.useState<ToolEnvironment | null>(null);
   const [engines, setEngines] = React.useState<ScanEnginePack[]>([]);
-  const [nodes, setNodes] = React.useState<ScanNode[]>([]);
   const [skills, setSkills] = React.useState<SkillItem[]>([]);
   const [mcp, setMcp] = React.useState<MCPServer[]>([]);
   const [failed, setFailed] = React.useState(false);
 
   React.useEffect(() => {
     let cancelled = false;
-    Promise.allSettled([
-      api.toolEnvironment(),
-      api.scanEnginePacks(),
-      api.scanNodes(),
-      api.skills(),
-      api.mcpServers(),
-    ]).then((results) => {
+    Promise.allSettled([api.toolEnvironment(), api.scanEnginePacks(), api.skills(), api.mcpServers()]).then((results) => {
       if (cancelled) return;
       if (results[0].status === "fulfilled") setEnv(results[0].value);
       if (results[1].status === "fulfilled") setEngines(results[1].value.engine_packs ?? []);
-      if (results[2].status === "fulfilled") setNodes(results[2].value.nodes ?? []);
-      if (results[3].status === "fulfilled") setSkills(results[3].value);
-      if (results[4].status === "fulfilled") setMcp(results[4].value);
+      if (results[2].status === "fulfilled") setSkills(results[2].value);
+      if (results[3].status === "fulfilled") setMcp(results[3].value);
       if (results.some((r) => r.status === "rejected")) setFailed(true);
     });
     return () => {
@@ -107,172 +97,117 @@ export function EnvironmentTab() {
     };
   }, []);
 
-  const onlineNodes = nodes.filter((n) => n.status === "online");
-  const enabledMcp = mcp.filter((m) => m.enabled);
-  const mcpToolCount = enabledMcp.reduce((sum, m) => sum + (m.tools?.length ?? 0), 0);
-  const enabledMcpNames = new Set(enabledMcp.map((m) => m.name));
+  const rows = React.useMemo(() => buildMatrix(env, engines), [env, engines]);
+  const groups = React.useMemo(() => groupRows(rows), [rows]);
 
-  const engineNodes = (engine: string) =>
-    onlineNodes.filter((n) => {
-      const caps = (n.capabilities ?? {}) as { engines?: unknown };
-      return Array.isArray(caps.engines) && caps.engines.includes(engine);
-    }).length;
-
-  const panelMissing = (env?.panel ?? []).filter((b) => !b.available);
+  const panelTotal = env?.panel.length ?? 0;
+  const panelReady = (env?.panel ?? []).filter((bin) => bin.available).length;
+  const workerCount = env?.worker.length ?? 0;
+  const enabledMcp = mcp.filter((server) => server.enabled);
+  const enabledMcpNames = new Set(enabledMcp.map((server) => server.name));
+  const blockedSkills = skills.filter((skill) =>
+    (skill.mcps ?? []).some((name) => !enabledMcpNames.has(name)),
+  );
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            {t("Panel image toolbox")}
-            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-              {t("{count} tools", { count: env?.panel.length ?? 0 })}
-            </Badge>
-          </CardTitle>
-          <CardDescription>
-            {t(
-              "Probed live with PATH lookup. These binaries run in the panel container — agent-generated scripts can use them only through the paths below.",
-            )}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          {env ? <BinaryGroups bins={env.panel} /> : <p className="text-muted-foreground text-sm">{t("Loading…")}</p>}
-          {panelMissing.length > 0 && (
-            <p className="text-destructive flex items-center gap-1.5 text-xs">
-              <AlertTriangleIcon className="size-3.5" />
-              {t("{count} declared binaries are missing from this image", { count: panelMissing.length })}
-            </p>
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("Execution surfaces")}</CardTitle>
+        <CardDescription>
+          {t(
+            "One row per binary: whether it is installed in the panel image, callable from a task's Bash (worker image), or shipped by a scan node. A check means that layer can run it today.",
           )}
-        </CardContent>
-      </Card>
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4 p-0">
+        <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 px-6 text-xs">
+          <span>
+            {t("Sandbox")} <span className="text-foreground font-mono">{env?.sandbox_mode ?? "required"}</span>
+          </span>
+          <span>
+            {t("Panel image")}{" "}
+            <span className="text-foreground font-mono">
+              {panelReady}/{panelTotal}
+            </span>
+          </span>
+          <span>
+            {t("Task worker")} <span className="text-foreground font-mono">{workerCount}</span>
+          </span>
+          <span>
+            {t("Scan engines")} <span className="text-foreground font-mono">{engines.length}</span>
+          </span>
+          <span>
+            {t("Skills")} <span className="text-foreground font-mono">{skills.length}</span>
+          </span>
+          <span>
+            {t("MCP enabled")}{" "}
+            <span className="text-foreground font-mono">
+              {enabledMcp.length}/{mcp.length}
+            </span>
+          </span>
+        </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            {t("Task worker sandbox")}
-            <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-              {env?.sandbox_mode ?? "required"}
-            </Badge>
-          </CardTitle>
-          <CardDescription>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[40%]">{t("Binary")}</TableHead>
+              <TableHead className="text-center">{t("Panel image")}</TableHead>
+              <TableHead className="text-center">{t("Task worker")}</TableHead>
+              <TableHead className="text-center">{t("Scan node")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={4} className="text-muted-foreground py-8 text-center text-sm">
+                  {t("Loading…")}
+                </TableCell>
+              </TableRow>
+            ) : (
+              groups.map(([layer, list]) => (
+                <React.Fragment key={layer}>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableCell colSpan={4} className="text-muted-foreground py-1.5 text-[11px] uppercase tracking-wide">
+                      {t(LAYER_LABEL[layer] ?? layer)}
+                    </TableCell>
+                  </TableRow>
+                  {list.map((row) => (
+                    <TableRow key={row.name}>
+                      <TableCell className="font-mono text-xs">{row.name}</TableCell>
+                      <TableCell className="text-center">{row.panel ? <Yes /> : <No />}</TableCell>
+                      <TableCell className="text-center">{row.worker ? <Yes /> : <No />}</TableCell>
+                      <TableCell className="text-center">
+                        {row.engineVersion ? (
+                          <span className="text-muted-foreground font-mono text-[11px]">{row.engineVersion}</span>
+                        ) : (
+                          <No />
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </React.Fragment>
+              ))
+            )}
+          </TableBody>
+        </Table>
+
+        <div className="text-muted-foreground flex flex-col gap-1.5 border-t px-6 pb-5 pt-3 text-xs">
+          <p>
             {t(
-              "Bash inside a task runs in the worker image ({source}). Anything not listed here is NOT callable from a task, even when the panel image ships it.",
+              "Task Bash runs in {source}; panel-only binaries are therefore not callable from a task. Bulk scanning belongs in create_scan_job.",
               { source: env?.worker_image_source ?? "Dockerfile.worker" },
             )}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          {env ? <BinaryGroups bins={env.worker} /> : <p className="text-muted-foreground text-sm">{t("Loading…")}</p>}
-          <p className="text-muted-foreground flex items-start gap-1.5 text-xs">
-            <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
-            {t(
-              "Bulk scanning belongs in create_scan_job (scan plane), not in task Bash: subfinder/httpx/nuclei/ffuf are only on scan nodes.",
-            )}
           </p>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            {t("Scan engines")}
-            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-              {t("{count} engines", { count: engines.length })}
-            </Badge>
-          </CardTitle>
-          <CardDescription>
-            {t("{online} / {total} nodes online. A job is leased only to a node that reports the engine.", {
-              online: onlineNodes.length,
-              total: nodes.length,
-            })}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-1.5">
-          {engines.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{t("No engine packs registered yet")}</p>
-          ) : (
-            engines.map((engine) => {
-              const avail = engineNodes(engine.engine);
-              return (
-                <div key={engine.id} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-mono">
-                    {engine.engine} <span className="text-muted-foreground">{engine.version}</span>
-                  </span>
-                  <span
-                    className={
-                      avail > 0
-                        ? "text-muted-foreground flex items-center gap-1"
-                        : "text-destructive flex items-center gap-1"
-                    }
-                  >
-                    {avail > 0 ? <CheckCircle2Icon className="size-3.5" /> : <CircleSlashIcon className="size-3.5" />}
-                    {t("{count} nodes", { count: avail })}
-                  </span>
-                </div>
-              );
-            })
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            {t("Skills and MCP")}
-            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-              {t("{skills} skills · {mcp} MCP tools", { skills: skills.length, mcp: mcpToolCount })}
-            </Badge>
-          </CardTitle>
-          <CardDescription>
-            {t("Skills are workflow knowledge; an MCP-backed skill only works when its server is enabled.")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-2">
-          <div className="flex flex-wrap gap-1">
-            {skills.map((skill) => {
-              const missing = (skill.mcps ?? []).filter((name) => !enabledMcpNames.has(name));
-              return (
-                <Badge
-                  key={skill.name}
-                  variant={missing.length > 0 ? "outline" : "secondary"}
-                  className={
-                    missing.length > 0
-                      ? "border-destructive/50 text-destructive px-1.5 py-0 font-mono text-[10px]"
-                      : "px-1.5 py-0 font-mono text-[10px]"
-                  }
-                  title={
-                    missing.length > 0
-                      ? t("Needs MCP: {names}", { names: missing.join(", ") })
-                      : (skill.description ?? "")
-                  }
-                >
-                  {skill.name}
-                </Badge>
-              );
-            })}
-          </div>
-          <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
-            {mcp.map((server) => (
-              <span key={server.id} className="flex items-center gap-1">
-                {server.enabled ? (
-                  <CheckCircle2Icon className="size-3" />
-                ) : (
-                  <CircleSlashIcon className="size-3" />
-                )}
-                {server.name}
-                <span className="opacity-70">({server.tools?.length ?? 0})</span>
-              </span>
-            ))}
-          </div>
-          {failed && (
-            <p className="text-destructive flex items-center gap-1.5 text-xs">
-              <AlertTriangleIcon className="size-3.5" />
-              {t("Some runtime data could not be loaded.")}
+          {blockedSkills.length > 0 && (
+            <p>
+              {t("Skills waiting on a disabled MCP: {names}", {
+                names: blockedSkills.map((skill) => skill.name).join(", "),
+              })}
             </p>
           )}
-        </CardContent>
-      </Card>
-    </div>
+          {failed && <p className="text-destructive">{t("Some runtime data could not be loaded.")}</p>}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

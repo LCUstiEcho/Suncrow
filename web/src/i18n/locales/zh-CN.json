@@ -4112,5 +4112,16 @@
   "Network": "网络",
   "DNS": "DNS",
   "Cracking": "口令破解",
-  "Reverse engineering": "逆向工程"
+  "Reverse engineering": "逆向工程",
+  "Execution surfaces": "执行面",
+  "One row per binary: whether it is installed in the panel image, callable from a task's Bash (worker image), or shipped by a scan node. A check means that layer can run it today.": "一个二进制一行：是否装在面板镜像、任务 Bash（Worker 镜像）能否调用、扫描节点是否提供。打勾表示该层当前可以直接运行。",
+  "Sandbox": "沙箱",
+  "Panel image": "面板镜像",
+  "Task worker": "任务 Worker",
+  "Binary": "二进制",
+  "available": "可用",
+  "Skills": "技能",
+  "MCP enabled": "MCP 已启用",
+  "Task Bash runs in {source}; panel-only binaries are therefore not callable from a task. Bulk scanning belongs in create_scan_job.": "任务 Bash 运行在 {source} 里，因此仅面板镜像安装的二进制无法在任务中调用。批量扫描请走 create_scan_job。",
+  "Skills waiting on a disabled MCP: {names}": "等待 MCP 启用的技能：{names}"
 }
