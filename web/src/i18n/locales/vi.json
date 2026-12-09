@@ -3557,5 +3557,19 @@
   "No automatic capture is available for this response.": "Không có tính năng chụp tự động cho phản hồi này.",
   "This response has no renderable page to capture.": "Phản hồi này không có trang hiển thị để chụp.",
   "Waiting for the automatic pass": "Đang chờ lượt tự động",
-  "Enrichment runs automatically; use this button to retry now.": "Tính năng làm giàu chạy tự động; nút này để thử lại ngay."
+  "Enrichment runs automatically; use this button to retry now.": "Tính năng làm giàu chạy tự động; nút này để thử lại ngay.",
+  "Change company logo": "Đổi logo công ty",
+  "Company logo": "Logo công ty",
+  "Use an automatically discovered favicon, upload an image, or paste an image URL.": "Dùng favicon được tự động phát hiện, tải ảnh lên hoặc dán URL ảnh.",
+  "Automatic logos come from this company's assets or primary scope domain.": "Logo tự động lấy từ tài sản của công ty này hoặc tên miền phạm vi chính.",
+  "Image URL": "URL ảnh",
+  "PNG, JPEG or WebP up to 512 KB. The image is fetched through the console proxy.": "PNG, JPEG hoặc WebP tối đa 512 KB. Ảnh được tải qua proxy của bảng điều khiển.",
+  "Choose a PNG, JPEG or WebP image": "Chọn ảnh PNG, JPEG hoặc WebP",
+  "Logo file is too large (max 512 KB)": "Tệp logo quá lớn (tối đa 512 KB)",
+  "Enter a valid HTTP(S) image URL": "Nhập URL ảnh HTTP(S) hợp lệ",
+  "Company logo updated": "Đã cập nhật logo công ty",
+  "Logo upload failed: {error}": "Tải logo thất bại: {error}",
+  "Company logo restored to default": "Đã khôi phục logo công ty về mặc định",
+  "Logo reset failed: {error}": "Khôi phục logo thất bại: {error}",
+  "Upload image": "Tải ảnh lên"
 }

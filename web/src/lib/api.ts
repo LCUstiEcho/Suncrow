@@ -228,6 +228,24 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   return r.json();
 }
 
+async function httpMultipart<T>(path: string, body: FormData): Promise<T> {
+  const r = await apiFetch(path, { method: "POST", body });
+  if (!r.ok) {
+    throw new ApiError(await errorMessage(r, `POST ${path}: ${r.status}`), r.status);
+  }
+  if (r.status === 204) return undefined as T;
+  return r.json();
+}
+
+function fileAsDataURL(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("cannot read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
 // sseUrl builds a URL for Server-Sent Events streams.
 //
 // Production (static export / Docker): the Go backend serves the web UI *and* the
@@ -814,6 +832,20 @@ export const api = {
         scope,
       },
     ),
+  setCompanyLogo: (id: number, url: string) =>
+    put<{ logo_source: string }>(`/companies/${id}/logo`, { url }),
+  resetCompanyLogo: (id: number) =>
+    put<{ logo_source: string }>(`/companies/${id}/logo`, { reset: true }),
+  uploadCompanyLogo: (id: number, file: File) => {
+    if (MOCK) {
+      return fileAsDataURL(file).then((url) =>
+        put<{ logo_source: string }>(`/companies/${id}/logo`, { url }),
+      );
+    }
+    const form = new FormData();
+    form.append("file", file);
+    return httpMultipart<{ logo_source: string }>(`/companies/${id}/logo`, form);
+  },
   addCompanyScope: (id: number, scope: CompanyScopeRule[], reason = "") =>
     post<CompanyScopeMutation>(`/companies/${id}/scope`, {
       scope,

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -21,26 +23,43 @@ const (
 	faviconTimeout  = 8 * time.Second
 )
 
+var errInvalidFaviconTarget = errors.New("favicon URL is not allowed")
+
 func (s *Server) assetFavicon(w http.ResponseWriter, r *http.Request) {
 	raw := strings.TrimSpace(r.URL.Query().Get("url"))
 	if raw == "" {
 		writeErr(w, http.StatusBadRequest, "url required")
 		return
 	}
+	contentType, body, err := s.fetchRemoteFavicon(r.Context(), raw)
+	if err != nil {
+		if errors.Is(err, errInvalidFaviconTarget) {
+			writeErr(w, http.StatusBadRequest, "favicon URL is not allowed")
+		} else {
+			writeErr(w, http.StatusNotFound, "favicon unavailable")
+		}
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(body)
+}
+
+// fetchRemoteFavicon re-reads one image through the same public-address guard
+// used for model endpoints. It is shared by asset icons and company logos.
+func (s *Server) fetchRemoteFavicon(ctx context.Context, raw string) (string, []byte, error) {
 	// Reuse the model URL guard's address rules. Fake-IP DNS (Clash/Mihomo) is
 	// common on operator workstations; a domain resolving to 198.18.0.0/15 is
 	// routed by the host's transparent proxy, so allow that HTTPS case here.
 	// IP-literal URLs stay blocked, and the address is re-checked at dial time.
 	guard := &modelURLGuard{s: s, trustFakeIP: true}
-	u, err := guard.validateURL(r.Context(), raw, "favicon")
+	u, err := guard.validateURL(ctx, raw, "favicon")
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "favicon URL is not allowed")
-		return
+		return "", nil, errInvalidFaviconTarget
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid favicon URL")
-		return
+		return "", nil, errInvalidFaviconTarget
 	}
 	req.Header.Set("Accept", "image/*")
 	req.Header.Set("User-Agent", "Suncrow-Favicon/1.0")
@@ -52,32 +71,24 @@ func (s *Server) assetFavicon(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		writeErr(w, http.StatusNotFound, "favicon unavailable")
-		return
+		return "", nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		writeErr(w, http.StatusNotFound, "favicon unavailable")
-		return
+		return "", nil, errors.New("favicon unavailable")
 	}
 	contentType, ok := faviconContentType(resp.Header.Get("Content-Type"))
 	if !ok {
-		writeErr(w, http.StatusNotFound, "favicon unavailable")
-		return
+		return "", nil, errors.New("favicon content type is not allowed")
 	}
 	if resp.ContentLength > maxFaviconBytes {
-		writeErr(w, http.StatusNotFound, "favicon too large")
-		return
+		return "", nil, errors.New("favicon too large")
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFaviconBytes+1))
 	if err != nil || len(body) == 0 || len(body) > maxFaviconBytes {
-		writeErr(w, http.StatusNotFound, "favicon unavailable")
-		return
+		return "", nil, errors.New("favicon unavailable")
 	}
-
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = w.Write(body)
+	return contentType, body, nil
 }
 
 // faviconContentType accepts raster icons only. SVG is deliberately excluded:

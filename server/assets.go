@@ -197,6 +197,10 @@ func (s *Server) getCompany(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "company not found")
 		return
 	}
+	if err := cs.EnrichCompanyLogo(c); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	scope, err := cs.GetScope(id)
 	if err != nil {
 		writeErr(w, 500, err.Error())

@@ -4,7 +4,17 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { BuildingIcon, NetworkIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import {
+  BuildingIcon,
+  ImageIcon,
+  LinkIcon,
+  LoaderCircleIcon,
+  NetworkIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  Trash2Icon,
+  UploadIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
@@ -36,9 +46,11 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { parseCompanyScopeText } from "@/lib/company-scope";
+import { useCompanyLogo } from "@/lib/company-logo";
 import type { Company, CompanyScopeRule } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -226,7 +238,7 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
   return (
     <Card className="flex flex-col gap-4 p-4">
       <div className="flex items-start gap-3">
-        <CompanyAvatar name={company.name} logo={company.logo} />
+        <CompanyLogoDialog company={company} onSaved={onSaved} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-semibold text-sm">
             <Link href={`/function/companies/detail?id=${company.id}`} className="hover:underline">
@@ -303,16 +315,237 @@ const AVATAR_TONES = [
   "bg-gradient-to-br from-blue-500/25 to-indigo-500/5 text-blue-600 dark:text-blue-300",
 ];
 
-function CompanyAvatar({ name, logo }: { name: string; logo?: string }) {
+function CompanyAvatar({
+  name,
+  logo,
+  className,
+}: {
+  name: string;
+  logo?: string;
+  className?: string;
+}) {
   const initial = (name.trim()[0] ?? "?").toUpperCase();
   let hash = 0;
   for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   const tone = AVATAR_TONES[hash % AVATAR_TONES.length];
+  const { src, loading } = useCompanyLogo(logo);
+  const [broken, setBroken] = React.useState(false);
+  React.useEffect(() => setBroken(false), [src]);
   return (
-    <Avatar className="size-9 shrink-0">
-      {logo ? <AvatarImage src={logo} alt={name} loading="lazy" referrerPolicy="no-referrer" /> : null}
+    <Avatar className={cn("size-9 shrink-0", className, loading && "animate-pulse")}>
+      {src && !broken ? (
+        <AvatarImage
+          src={src}
+          alt={name}
+          loading="lazy"
+          onError={() => setBroken(true)}
+          className="bg-background object-contain p-1"
+        />
+      ) : null}
       <AvatarFallback className={cn("font-semibold text-[13px]", tone)}>{initial}</AvatarFallback>
     </Avatar>
+  );
+}
+
+const COMPANY_LOGO_MAX_BYTES = 512 << 10;
+const COMPANY_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+function CompanyLogoDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
+  const [open, setOpen] = React.useState(false);
+  const [url, setUrl] = React.useState("");
+  const [file, setFile] = React.useState<File | null>(null);
+  const [filePreview, setFilePreview] = React.useState<string | undefined>();
+  const [busy, setBusy] = React.useState(false);
+  const fileInput = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setUrl(company.logo ?? "");
+    setFile(null);
+  }, [open, company.logo]);
+
+  React.useEffect(() => {
+    if (!file) {
+      setFilePreview(undefined);
+      return;
+    }
+    const preview = URL.createObjectURL(file);
+    setFilePreview(preview);
+    return () => URL.revokeObjectURL(preview);
+  }, [file]);
+
+  const source = file ? "custom" : url.trim() ? "custom" : (company.logo_source ?? "default");
+  const previewLogo = filePreview ?? (url.trim() || (file ? undefined : company.logo_url));
+  const { loading: previewLoading } = useCompanyLogo(previewLogo);
+  const dirty = Boolean(file) || url.trim() !== (company.logo ?? "");
+
+  const chooseFile = (picked: File | null) => {
+    if (!picked) return;
+    if (!COMPANY_LOGO_TYPES.includes(picked.type)) {
+      toast.error(t("Choose a PNG, JPEG or WebP image"));
+      return;
+    }
+    if (picked.size > COMPANY_LOGO_MAX_BYTES) {
+      toast.error(t("Logo file is too large (max 512 KB)"));
+      return;
+    }
+    setFile(picked);
+    setUrl("");
+  };
+
+  const save = async () => {
+    if (!dirty) {
+      setOpen(false);
+      return;
+    }
+    setBusy(true);
+    try {
+      if (file) {
+        await api.uploadCompanyLogo(company.id, file);
+      } else {
+        const value = url.trim();
+        if (!/^https?:\/\//i.test(value)) {
+          toast.error(t("Enter a valid HTTP(S) image URL"));
+          return;
+        }
+        await api.setCompanyLogo(company.id, value);
+      }
+      toast.success(t("Company logo updated"));
+      setOpen(false);
+      onSaved();
+    } catch (error) {
+      toast.error(t("Logo upload failed: {error}", { error: String((error as Error)?.message ?? error) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restoreDefault = async () => {
+    setBusy(true);
+    try {
+      await api.resetCompanyLogo(company.id);
+      toast.success(t("Company logo restored to default"));
+      setOpen(false);
+      onSaved();
+    } catch (error) {
+      toast.error(t("Logo reset failed: {error}", { error: String((error as Error)?.message ?? error) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+      <DialogTrigger asChild>
+        <button
+          type="button"
+          className="group/logo relative rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          aria-label={t("Change company logo")}
+          title={t("Change company logo")}
+        >
+          <CompanyAvatar name={company.name} logo={company.logo_url} />
+          <span className="absolute inset-0 grid place-items-center rounded-full bg-background/75 opacity-0 transition-opacity group-hover/logo:opacity-100 group-focus-visible/logo:opacity-100">
+            <ImageIcon className="size-3.5 text-foreground" />
+          </span>
+        </button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ImageIcon className="size-4 text-primary" />
+            {t("Company logo")}
+          </DialogTitle>
+          <DialogDescription>
+            {t("Use an automatically discovered favicon, upload an image, or paste an image URL.")}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-4">
+          <div className="flex items-center gap-4 rounded-xl border bg-muted/20 p-4">
+            <div className="relative">
+              <CompanyAvatar name={company.name} logo={previewLogo} className="size-16 text-lg" />
+              {previewLoading ? (
+                <span className="absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full border bg-background">
+                  <LoaderCircleIcon className="size-3 animate-spin text-muted-foreground" />
+                </span>
+              ) : null}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate font-medium text-sm">{company.name}</p>
+              <Badge variant="outline" className="mt-1.5 text-[10px]">
+                {source === "custom"
+                  ? t("Custom")
+                  : source === "auto"
+                    ? t("Automatic")
+                    : t("Default")}
+              </Badge>
+              <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                {t("Automatic logos come from this company's assets or primary scope domain.")}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-2">
+            <Label htmlFor={`company-logo-url-${company.id}`}>{t("Image URL")}</Label>
+            <div className="relative">
+              <LinkIcon className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                id={`company-logo-url-${company.id}`}
+                value={url}
+                onChange={(event) => {
+                  setFile(null);
+                  setUrl(event.target.value);
+                }}
+                className="h-9 pl-9"
+                placeholder="https://example.com/logo.png"
+                inputMode="url"
+              />
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {t("PNG, JPEG or WebP up to 512 KB. The image is fetched through the console proxy.")}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="sr-only"
+              onChange={(event) => {
+                chooseFile(event.target.files?.[0] ?? null);
+                event.target.value = "";
+              }}
+            />
+            <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
+              <UploadIcon className="size-3.5" />
+              {t("Upload image")}
+            </Button>
+            {file ? <span className="truncate text-xs text-muted-foreground">{file.name}</span> : null}
+          </div>
+        </div>
+
+        <DialogFooter className="gap-2 sm:justify-between">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mr-auto text-muted-foreground"
+            onClick={() => void restoreDefault()}
+            disabled={busy || company.logo_source === "default"}
+          >
+            <RotateCcwIcon className="size-3.5" />
+            {t("Restore default")}
+          </Button>
+          <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+            {t("Cancel")}
+          </Button>
+          <Button type="button" onClick={() => void save()} disabled={busy || !dirty || (!file && !url.trim())}>
+            {busy ? t("Saving…") : t("Save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

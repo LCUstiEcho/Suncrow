@@ -260,6 +260,7 @@ export const companies: Company[] = [
     id: 1,
     name: "Acme Corp",
     logo: "",
+    logo_source: "default",
     asset_count: 18,
     scope: [
       { id: 1, company_id: 1, kind: "domain", domain: "acme.com", raw: "acme.com", reason: "primary domain" },
