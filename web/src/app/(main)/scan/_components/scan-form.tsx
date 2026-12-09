@@ -188,9 +188,11 @@ export function WorkflowSelect({
 export function ScanPlacementSelect({
   value,
   onValueChange,
+  showDescription = true,
 }: {
   value: string;
   onValueChange: (value: string) => void;
+  showDescription?: boolean;
 }) {
   const selected = PLACEMENTS.find((placement) => placement.value === value) ?? PLACEMENTS[0];
   const SelectedIcon = selected.icon;
@@ -234,7 +236,13 @@ export function ScanPlacementSelect({
           })}
         </SelectContent>
       </Select>
-      <p className="line-clamp-1 min-h-4 text-[11px] text-muted-foreground">{t(selected.description)}</p>
+      {showDescription ? (
+        <p className="line-clamp-1 min-h-4 text-[11px] text-muted-foreground">{t(selected.description)}</p>
+      ) : null}
     </div>
   );
+}
+
+export function scanPlacementDescription(value: string) {
+  return (PLACEMENTS.find((placement) => placement.value === value) ?? PLACEMENTS[0]).description;
 }

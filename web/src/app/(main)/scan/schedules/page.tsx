@@ -46,7 +46,13 @@ import { setVisibleInterval } from "@/lib/polling";
 import type { ScanProfile, ScanSchedule, ScanScheduleRun } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-import { ScanFormSection, ScanPlacementSelect, TargetScopeField, WorkflowSelect } from "../_components/scan-form";
+import {
+  ScanFormSection,
+  ScanPlacementSelect,
+  TargetScopeField,
+  WorkflowSelect,
+  scanPlacementDescription,
+} from "../_components/scan-form";
 import { ScanTime, scanTargets, scopeFromLines } from "../_components/scan-shared";
 
 type ScheduleMode = "interval" | "daily" | "weekly" | "monthly" | "custom";
@@ -631,7 +637,7 @@ function ScheduleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
         <DialogHeader className="flex-row items-start gap-3 border-b bg-muted/20 px-5 py-4">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
             <CalendarClockIcon className="size-4" />
@@ -648,7 +654,7 @@ function ScheduleDialog({
           </div>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-4">
-          <div className="grid gap-3">
+          <div className="grid items-start gap-3 lg:grid-cols-2">
             <ScanFormSection icon={WorkflowIcon} title={t("Basics")}>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="grid gap-2">
@@ -836,11 +842,20 @@ function ScheduleDialog({
             </ScanFormSection>
 
             <ScanFormSection icon={ServerIcon} title={t("Execution")}>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                <div className="grid gap-2">
+              <div className="grid gap-2">
+                <div className="flex min-h-4 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <Label>{t("Node placement")}</Label>
-                  <ScanPlacementSelect value={placement} onValueChange={setPlacement} />
+                  <span className="text-[11px] text-muted-foreground">
+                    {t(scanPlacementDescription(placement))}
+                  </span>
                 </div>
+                <ScanPlacementSelect
+                  value={placement}
+                  onValueChange={setPlacement}
+                  showDescription={false}
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="grid gap-2">
                   <Label>{t("Missed policy")}</Label>
                   <Select value={missed} onValueChange={setMissed}>
