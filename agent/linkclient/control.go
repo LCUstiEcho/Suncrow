@@ -41,8 +41,11 @@ func (w *controlWriter) write(v any) error {
 func serveControlMessages(
 	ctx context.Context, dec *json.Decoder, identity *Identity,
 	registry *reservationRegistry, writer *controlWriter, bridges *bridgeManager,
-	tracker *activeProxyRegistry,
+	tracker *activeProxyRegistry, sequencer *controlSequencer,
 ) {
+	if sequencer == nil {
+		sequencer = &controlSequencer{}
+	}
 	for {
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
@@ -52,15 +55,91 @@ func serveControlMessages(
 			return
 		}
 		var envelope struct {
-			Type      string `json:"type"`
-			RequestID string `json:"request_id"`
+			V         int             `json:"v"`
+			Seq       uint64          `json:"seq"`
+			ID        string          `json:"id"`
+			Type      string          `json:"type"`
+			RequestID string          `json:"request_id"`
+			Body      json.RawMessage `json:"body"`
 		}
 		if err := json.Unmarshal(raw, &envelope); err != nil {
 			log.Printf("[agent] invalid control message: %v", err)
 			continue
 		}
+		payload := raw
+		wrapped := len(envelope.Body) > 0
+		if wrapped {
+			payload = envelope.Body
+			var body struct {
+				RequestID string `json:"request_id"`
+			}
+			if err := json.Unmarshal(payload, &body); err != nil {
+				log.Printf("[agent] invalid control body for seq=%d: %v", envelope.Seq, err)
+				if envelope.Seq > 0 {
+					if err := sequencer.commit(envelope.Seq); err != nil {
+						log.Printf("[agent] persist rejected control seq %d: %v", envelope.Seq, err)
+						return
+					}
+				}
+				if err := writer.write(link.EgressAck{
+					Type: link.ControlEgressAck, V: 1, Seq: envelope.Seq,
+					ID: envelope.ID, Status: "rejected", Error: err.Error(),
+					AppliedSeq: sequencer.Last(),
+				}); err != nil {
+					log.Printf("[agent] rejected ack write: %v", err)
+					return
+				}
+				continue
+			}
+			envelope.RequestID = body.RequestID
+		}
+		if strings.TrimSpace(envelope.Type) == "" {
+			log.Printf("[agent] control message has no type")
+			if envelope.Seq > 0 {
+				if err := sequencer.commit(envelope.Seq); err != nil {
+					log.Printf("[agent] persist rejected control seq %d: %v", envelope.Seq, err)
+					return
+				}
+			}
+			if err := writer.write(link.EgressAck{
+				Type: link.ControlEgressAck, V: 1, Seq: envelope.Seq,
+				ID: envelope.ID, Status: "rejected", Error: "control message has no type",
+				AppliedSeq: sequencer.Last(),
+			}); err != nil {
+				log.Printf("[agent] rejected ack write: %v", err)
+				return
+			}
+			continue
+		}
+		ack := link.EgressAck{
+			Type: link.ControlEgressAck, RequestID: envelope.RequestID,
+			Seq: envelope.Seq, ID: envelope.ID, AppliedSeq: sequencer.Last(),
+		}
+		if wrapped || envelope.Seq > 0 {
+			ack.V = 1
+		}
+		if envelope.Seq > 0 {
+			switch sequencer.accept(envelope.Seq) {
+			case "duplicate":
+				ack.Status = "duplicate"
+				if err := writer.write(ack); err != nil {
+					log.Printf("[agent] duplicate ack write: %v", err)
+					return
+				}
+				continue
+			case link.ControlOutOfOrder:
+				ack.Status = link.ControlOutOfOrder
+				ack.Error = fmt.Sprintf(
+					"expected control seq %d, got %d", sequencer.Last()+1, envelope.Seq,
+				)
+				if err := writer.write(ack); err != nil {
+					log.Printf("[agent] out-of-order ack write: %v", err)
+					return
+				}
+				continue
+			}
+		}
 		var handleErr error
-		ack := link.EgressAck{Type: link.ControlEgressAck, RequestID: envelope.RequestID}
 		switch envelope.Type {
 		case link.ControlEgressPrepare:
 			if identity.ExecutionMode != "tunnel" {
@@ -68,14 +147,14 @@ func serveControlMessages(
 				break
 			}
 			var msg link.EgressPrepare
-			if err := json.Unmarshal(raw, &msg); err != nil {
+			if err := json.Unmarshal(payload, &msg); err != nil {
 				handleErr = err
 				break
 			}
 			handleErr = registry.installTunnelReservation(msg, identity)
 		case link.ControlEgressRelease:
 			var msg link.EgressRelease
-			if err := json.Unmarshal(raw, &msg); err != nil {
+			if err := json.Unmarshal(payload, &msg); err != nil {
 				handleErr = err
 				break
 			}
@@ -93,7 +172,7 @@ func serveControlMessages(
 				break
 			}
 			var msg link.EgressReservation
-			if err := json.Unmarshal(raw, &msg); err != nil {
+			if err := json.Unmarshal(payload, &msg); err != nil {
 				handleErr = err
 				break
 			}
@@ -110,7 +189,7 @@ func serveControlMessages(
 			}
 		case link.ControlScopeUpdate:
 			var msg link.ScopeUpdate
-			if err := json.Unmarshal(raw, &msg); err != nil {
+			if err := json.Unmarshal(payload, &msg); err != nil {
 				handleErr = err
 				break
 			}
@@ -161,9 +240,17 @@ func serveControlMessages(
 		}
 		if handleErr != nil {
 			ack.Error = handleErr.Error()
+			ack.Status = "rejected"
 			log.Printf("[agent] %s rejected: %v", envelope.Type, handleErr)
 		}
-		if envelope.RequestID != "" {
+		if envelope.Seq > 0 {
+			if err := sequencer.commit(envelope.Seq); err != nil {
+				log.Printf("[agent] persist control seq %d: %v", envelope.Seq, err)
+				return
+			}
+			ack.AppliedSeq = sequencer.Last()
+		}
+		if envelope.RequestID != "" || wrapped {
 			if err := writer.write(ack); err != nil {
 				log.Printf("[agent] ack write: %v", err)
 				return

@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,13 +36,18 @@ const (
 )
 
 type agentLinkSession struct {
-	session       *yamux.Session
-	control       net.Conn
-	writeMu       sync.Mutex
-	epoch         uint64
-	companyID     int64
-	executionMode string
+	session         *yamux.Session
+	control         net.Conn
+	writeMu         sync.Mutex
+	nodeID          string
+	lastAckedSeq    atomic.Uint64
+	replayScheduled atomic.Bool
+	epoch           uint64
+	companyID       int64
+	executionMode   string
 }
+
+var agentControlMu sync.Mutex
 
 // WithAgentEndpoint configures the independent agent listener and the public
 // URL written into enrollment commands. An empty address disables the listener
@@ -386,9 +392,11 @@ func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
 	_ = control.SetReadDeadline(time.Time{})
 
 	linkSession := &agentLinkSession{
-		session: session, control: control, epoch: hello.Epoch,
+		session: session, control: control, nodeID: node.ID, epoch: hello.Epoch,
 		companyID: node.CompanyID, executionMode: node.ExecutionMode,
 	}
+	linkSession.lastAckedSeq.Store(hello.LastControlSeq)
+	agentControlMu.Lock()
 	s.agentLinksMu.Lock()
 	if previous := s.agentLinks[agentID]; previous != nil {
 		_ = previous.session.Close()
@@ -412,6 +420,12 @@ func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
 			cancel()
 		}
 	}()
+	if err := s.replayPendingControlsLocked(linkSession); err != nil {
+		agentControlMu.Unlock()
+		log.Printf("[agent-link] node=%s control replay rejected: %v", agentID, err)
+		return
+	}
+	agentControlMu.Unlock()
 	if node.ExecutionMode == "tunnel" {
 		go s.reinstallTunnelReservations(agentID)
 	} else if node.ExecutionMode == "worker" {
@@ -462,6 +476,7 @@ func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			s.deliverAgentAck(ack)
+			s.recordAgentControlAck(store, linkSession, agentID, ack)
 		default:
 			log.Printf("[agent-link] node=%s unexpected control message %q", agentID, envelope.Type)
 			return
@@ -518,25 +533,151 @@ func (s *Server) agentLinkFor(nodeID string) *agentLinkSession {
 	return s.agentLinks[nodeID]
 }
 
-// sendAgentControl writes one control message to an agent. The caller supplies
-// requestID when it intends to wait for an ack.
-func (s *Server) sendAgentControl(nodeID, requestID string, msg any) error {
-	linkSession := s.agentLinkFor(nodeID)
-	if linkSession == nil || linkSession.control == nil {
-		return link.ErrProxyLinkOffline
-	}
-	linkSession.writeMu.Lock()
-	defer linkSession.writeMu.Unlock()
-	_ = linkSession.control.SetWriteDeadline(time.Now().Add(link.DefaultHandshakeTimeout))
-	err := link.WriteJSON(linkSession.control, msg)
-	_ = linkSession.control.SetWriteDeadline(time.Time{})
+func controlMessageType(msg any) (string, error) {
+	raw, err := json.Marshal(msg)
 	if err != nil {
-		return fmt.Errorf("%w: write control: %v", link.ErrProxyLinkOffline, err)
+		return "", err
+	}
+	var probe struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(probe.Type) == "" {
+		return "", errors.New("control message type is required")
+	}
+	return probe.Type, nil
+}
+
+func controlEnvelopeBuilder(kind string, msg any) func(uint64, string, time.Time) (any, error) {
+	return func(seq uint64, id string, sentAt time.Time) (any, error) {
+		body, err := json.Marshal(msg)
+		if err != nil {
+			return nil, err
+		}
+		return link.ControlEnvelope{
+			V: 1, Seq: seq, ID: id, Type: kind, SentAt: sentAt.UTC(),
+			Body: json.RawMessage(body),
+		}, nil
+	}
+}
+
+func writeRawControl(conn net.Conn, payload []byte) error {
+	if len(payload) == 0 {
+		return errors.New("empty control payload")
+	}
+	buf := make([]byte, len(payload)+1)
+	copy(buf, payload)
+	buf[len(payload)] = '\n'
+	if err := conn.SetWriteDeadline(time.Now().Add(link.DefaultHandshakeTimeout)); err != nil {
+		return err
+	}
+	defer conn.SetWriteDeadline(time.Time{})
+	for len(buf) > 0 {
+		n, err := conn.Write(buf)
+		if err != nil {
+			return err
+		}
+		if n <= 0 {
+			return io.ErrShortWrite
+		}
+		buf = buf[n:]
 	}
 	return nil
 }
 
-// sendAgentControlWait sends a message and waits for its egress_ack. A missing
+// sendAgentControl persists one control message before writing it. Persisting
+// first means a crash or disconnect between the database commit and the socket
+// write is recovered by replay instead of silently losing the instruction.
+func (s *Server) sendAgentControl(nodeID, _ string, msg any) error {
+	_, err := s.sendAgentControlPersisted(nodeID, msg)
+	return err
+}
+
+func (s *Server) sendAgentControlPersisted(nodeID string, msg any) (db.ControlOutboxEntry, error) {
+	kind, err := controlMessageType(msg)
+	if err != nil {
+		return db.ControlOutboxEntry{}, err
+	}
+	store := s.proxyNodeStore()
+	if store == nil {
+		return db.ControlOutboxEntry{}, errors.New("control outbox: database unavailable")
+	}
+	agentControlMu.Lock()
+	defer agentControlMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	entry, err := store.EnqueueControl(ctx, nodeID, kind, controlEnvelopeBuilder(kind, msg))
+	cancel()
+	if err != nil {
+		return db.ControlOutboxEntry{}, fmt.Errorf("persist control message: %w", err)
+	}
+	linkSession := s.agentLinkFor(nodeID)
+	if linkSession == nil || linkSession.control == nil {
+		return entry, link.ErrProxyLinkOffline
+	}
+	linkSession.writeMu.Lock()
+	err = writeRawControl(linkSession.control, entry.Payload)
+	linkSession.writeMu.Unlock()
+	if err != nil {
+		return entry, fmt.Errorf("%w: write control: %v", link.ErrProxyLinkOffline, err)
+	}
+	return entry, nil
+}
+
+// replayPendingControls sends every unacked, unexpired message after the seq
+// reported by the agent. Messages are at-least-once; the agent deduplicates.
+func (s *Server) replayPendingControls(linkSession *agentLinkSession) error {
+	if linkSession == nil || linkSession.control == nil {
+		return link.ErrProxyLinkOffline
+	}
+	store := s.proxyNodeStore()
+	if store == nil {
+		return errors.New("control outbox: database unavailable")
+	}
+	agentControlMu.Lock()
+	defer agentControlMu.Unlock()
+	return s.replayPendingControlsLocked(linkSession)
+}
+
+func (s *Server) replayPendingControlsLocked(linkSession *agentLinkSession) error {
+	store := s.proxyNodeStore()
+	if store == nil {
+		return errors.New("control outbox: database unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	after := linkSession.lastAckedSeq.Load()
+	if err := store.AckControlThrough(ctx, linkSession.nodeID, after); err != nil {
+		return fmt.Errorf("ack control watermark %d: %w", after, err)
+	}
+	expired, err := store.HasExpiredUnacked(ctx, linkSession.nodeID, after)
+	if err != nil {
+		return fmt.Errorf("check expired controls: %w", err)
+	}
+	if expired {
+		return errors.New("control outbox expired before acknowledgement; state_snapshot is required")
+	}
+	linkSession.writeMu.Lock()
+	defer linkSession.writeMu.Unlock()
+	for {
+		entries, err := store.PendingControls(ctx, linkSession.nodeID, after, 200)
+		if err != nil {
+			return fmt.Errorf("load pending controls: %w", err)
+		}
+		if len(entries) == 0 {
+			return nil
+		}
+		for _, entry := range entries {
+			if err := writeRawControl(linkSession.control, entry.Payload); err != nil {
+				return fmt.Errorf("%w: replay control: %v", link.ErrProxyLinkOffline, err)
+			}
+			after = entry.Seq
+		}
+	}
+}
+
+// sendAgentControlWait sends a message and waits for its ack. A missing
 // ack fails the operation: preflight must not report success if the tunnel did
 // not install the reservation.
 func (s *Server) sendAgentControlWait(
@@ -570,6 +711,56 @@ func (s *Server) sendAgentControlWait(
 			return ack, errors.New(ack.Error)
 		}
 		return ack, nil
+	}
+}
+
+func (s *Server) recordAgentControlAck(
+	store *db.ProxyNodeStore, linkSession *agentLinkSession, nodeID string, ack link.EgressAck,
+) {
+	if store == nil || linkSession == nil || ack.Seq == 0 {
+		return
+	}
+	if ack.Status == link.ControlOutOfOrder {
+		if ack.AppliedSeq > 0 && advanceControlAck(linkSession, ack.AppliedSeq) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if err := store.AckControlThrough(ctx, nodeID, ack.AppliedSeq); err != nil {
+				log.Printf("[agent-link] node=%s ack through seq=%d: %v", nodeID, ack.AppliedSeq, err)
+			}
+			cancel()
+		}
+		if linkSession.replayScheduled.CompareAndSwap(false, true) {
+			go func() {
+				defer linkSession.replayScheduled.Store(false)
+				if err := s.replayPendingControls(linkSession); err != nil {
+					log.Printf("[agent-link] node=%s replay after out-of-order ack: %v", nodeID, err)
+					_ = linkSession.session.Close()
+				}
+			}()
+		}
+		return
+	}
+	if ack.Status == "applying" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err := store.AckControl(ctx, nodeID, ack.Seq)
+	cancel()
+	if err != nil {
+		log.Printf("[agent-link] node=%s ack control seq=%d: %v", nodeID, ack.Seq, err)
+		return
+	}
+	advanceControlAck(linkSession, ack.Seq)
+}
+
+func advanceControlAck(linkSession *agentLinkSession, seq uint64) bool {
+	for {
+		current := linkSession.lastAckedSeq.Load()
+		if seq <= current {
+			return false
+		}
+		if linkSession.lastAckedSeq.CompareAndSwap(current, seq) {
+			return true
+		}
 	}
 }
 
@@ -630,6 +821,11 @@ func validateAgentHello(hello link.Hello, agentID string, node *db.ProxyNode) er
 		return errors.New("execution_mode does not match the node record")
 	case hello.Capacity != node.Capacity:
 		return fmt.Errorf("capacity %d does not match the node record (%d)", hello.Capacity, node.Capacity)
+	case hello.LastControlSeq > uint64(max(node.ControlSeq, 0)):
+		return fmt.Errorf(
+			"last_control_seq %d is ahead of the panel sequence %d",
+			hello.LastControlSeq, node.ControlSeq,
+		)
 	}
 	return nil
 }

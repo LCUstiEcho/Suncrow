@@ -1,15 +1,21 @@
 # 内网代理（Remote Agent）设计
 
-状态：设计稿 v2.6（P1 远程执行、TaskFS、reachability 硬门禁和实时
-`scope_update` 已接线）。更新：2026-12-07。
+状态：设计稿 v2.7（P1 远程执行、TaskFS、reachability 硬门禁、实时
+`scope_update` 和控制 outbox 已接线）。更新：2026-12-09。
 本文统一描述单租户、多公司、多网段场景下的内网代理与远程执行能力。
+
+v2.7 补齐控制消息的持久化投递语义。panel 用 `runners.control_seq` 在事务内
+分配 agent 级单调 `seq`，先写 `runner_control_outbox` 再发送；agent 将
+`last_control_seq` 落盘并在 Hello 上报，收到跳号返回 `control_out_of_order`
+且不执行，重复序号幂等 ack，panel 重连后从 outbox 重放未确认消息。outbox
+超过 7 天且未确认时当前失败关闭；`state_snapshot` 全量对齐仍是后续项。
 
 v2.6 补齐两处 P1 安全语义。preflight 在创建 reservation 前要求所选 tunnel
 有 24 小时内新鲜的 `runner_reachability`：CIDR scope 必须被同宽或更宽的探活
 网段覆盖，domain scope 必须有成功的域名探活且解析地址满足 12.2。任务 scope
 新增/删除会重算有效 scope、递增 revision，并向 worker/tunnel 下发
-`scope_update`；agent 在 ack 前更新策略并关闭越界活跃连接。控制消息仍按
-`request_id` 确认，尚未实现 seq/outbox 重放。
+`scope_update`；agent 在 ack 前更新策略并关闭越界活跃连接。v2.7 起控制消息
+同时携带 `seq` 并进入持久化 outbox，`request_id` 只用于定位当前等待的调用。
 
 v2.5 接通 TaskFS。worker 的 runner HTTP API 新增受限于
 `<workspace-root>/<task-id>` 的 `fs/stat|list|read|write|mkdir` 接口；panel
@@ -45,7 +51,8 @@ v2.0 补齐 P1 任务级数据面：公司授权 CRUD、execution preflight、sc
 revision、egress reservation、panel EgressConnector、worker egress 流、
 tunnel 任务级 proxy 校验、Linux systemd 安装。v2.0 时真实任务执行器仍需读取 worker
 写入的 bridge mapping 文件并把 `HTTP_PROXY`/`HTTPS_PROXY`/`SOCKS5` 注入任务容器。
-v2.2 起该注入改由 `egress_ack` 返回 bridge URL，mapping 文件降级为诊断/兼容用途。
+v2.2 起该注入改由 `ack` 返回 bridge URL（当时称 `egress_ack`），mapping
+文件降级为诊断/兼容用途。
 
 v1.9 记录了 reachability 数据面切片：SCRL 流、tunnel `proxy` 流、公司绑定、
 真实覆盖矩阵与探活 API。
@@ -68,7 +75,7 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 本文中的代码标识保持英文；业务术语使用中文。文中“公司”指资产图里已有的
 `companies` 行，不引入“子公司”实体。
 
-## 当前落地状态（2026-12-07）
+## 当前落地状态（2026-12-09）
 
 本仓库已经落地“代理节点入网闭环 + 任务级 egress + 远程执行 + TaskFS”，
 但仍不是完整的内网代理产品：
@@ -110,6 +117,10 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   旧版 `agent.json` 没有该字段，升级后需要重新生成一次性 token 并 enroll。
 - 心跳持久化 `running_tasks`、`active_proxy_streams`、`proxy_rejected_total`
   （迁移 `0046_runner_runtime.sql`）；节点离线/吊销时活跃计数归零。
+- 控制 outbox：`runner_control_outbox` + `runners.control_seq` 提供 agent 级
+  单调 `seq`、ack 水位和断线重放；agent 落盘 `control.seq`，Hello 上报
+  `last_control_seq`，跳号不执行、重复幂等。outbox 过期暂按失败关闭，
+  `state_snapshot` 待补。
 - 审计：token 生成、入网、批准、上线、排水、吊销、心跳超时离线写入
   `audit_events`。
 
@@ -131,7 +142,8 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   绑定 task + worker + tunnel + revision + scope + expiry；panel 侧
   `active_streams` 计数并与 tunnel 双重限流。
 - control 消息：`egress_prepare` / `egress_release` / `egress_reservation` /
-  `scope_update` / `egress_ack`。tunnel 重连后 panel 重放 active reservation；
+  `scope_update` / `ack`，统一封装为 `v/seq/id/type/sent_at/body` envelope。
+  panel 先持久化后发送，tunnel 重连后 panel 从 outbox 重放未确认消息；
   worker 断线暂停绑定任务并撤销 reservation（token 明文不落库，重连必须重新
   preflight）。
 - 实时 scope 更新：任务 scope 新增/删除成功后重算有效 scope，写新
@@ -147,7 +159,7 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   同一时刻只允许一个 origin；拒绝重复 `Content-Length`、CL/TE 冲突、未请求的
   `101` 和未知 Upgrade，正文不缓存、不写审计。
 - worker egress bridge：每个 grant 在 worker 上启动 per-task listener，盲转发
-  到 panel。worker 在 `egress_ack` 中返回实际可用的 `proxy_url`/`socks5_url`，
+  到 panel。worker 在 `ack` 中返回实际可用的 `proxy_url`/`socks5_url`，
   panel 把二者写入 reservation（`worker_proxy_url`/`worker_socks5_url`），再在
   创建任务容器时注入 `HTTP_PROXY`/`HTTPS_PROXY`/`SOCKS5`。bridge 同时把映射
   写入 `<data-dir>/egress/<task_id>.json`（0600），仅用于本机诊断和兼容旧执行
@@ -208,9 +220,9 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   不能把随机端口当作硬隔离。
 - 远程 evidence、browser/MCP/WebFetch 工具流仍按后续切片落地；当前
   `kind=8` 已接线 TaskFS 和 runner 的 exec/kill/delete/health。
-- 控制消息仍没有 `seq`、持久化 outbox 和断线重放；`scope_update` /
-  `egress_prepare` 依赖当前在线 link 和 `request_id` ack，重连后由
-  reservation 重放兜底，不能替代设计中的控制 outbox。
+- 控制消息已有 `seq`、持久化 outbox、ack 水位、跳号检测和断线重放；
+  7 天 outbox 过期后的 `state_snapshot` 全量对齐尚未实现，当前按失败关闭
+  处理，不允许以不完整增量状态继续执行。
 - 公司级 scope 编辑不会自动重写已冻结的 `task_scope_egress`；运行中任务要在
   操作员显式编辑任务 scope 或重新 preflight 后才更新。P1 的安全边界是
   “不允许静默扩大”，不是“公司 scope 一改就自动传播”。
@@ -715,7 +727,7 @@ P1 实际使用 `kind=8`（不是另起一个 RPC 协议）；worker 侧把该�
 才生效，否则 scope 收窄和吊销会留下窗口。
 
 `egress_prepare` / `egress_reservation` 是带 `request_id` 的控制消息，panel 只有在
-收到对应 `egress_ack` 后才认为安装成功；tunnel 出口的预留、token hash、revision
+收到对应 `ack` 后才认为安装成功；tunnel 出口的预留、token hash、revision
 和 scope 都走这条同步确认。`egress_release` 不需要 ack，失败由 reservation 过期
 和 `reconcile` 兜底。避免同一语义同时存在 HTTP 与 control 两条写入路径。
 
@@ -1306,7 +1318,7 @@ Windows 10/Server 2016），只保留 `tunnel` 模式，不提供 worker/native�
 - 只出站；Windows Firewall 只需出站规则，不开入站。
 - 支持通过 Basic 认证的 HTTP CONNECT 企业代理连接 panel；NTLM 代理暂不支持。
 - `tunnel` 的 egress 只服务已绑定的 `task_id`，不是通用代理；scope 由 panel 的
-  control stream `egress_prepare` 消息下发，agent 回 `egress_ack`，并在每次
+  control stream `egress_prepare` 消息下发，agent 回 `ack`，并在每次
   `proxy` 流上再次校验 task/revision/scope 后记录拒绝原因。
 - 目标地址解析使用 DNS pinning；metadata、loopback、link-local、multicast 和
   未授权 CIDR 永远拒绝。
@@ -1772,7 +1784,7 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 - link 协议、mTLS、enroll/approve/revoke。
 - `runners.execution_mode`、`tasks.runner_id`、`tasks.egress_runner_id`、Router。
 - worker/tunnel 双绑定、断线暂停、重连恢复、exec 幂等。
-- 控制消息：`scope_update`、`egress_prepare`、`egress_reservation`、`egress_ack`、
+- 控制消息：`scope_update`、`egress_prepare`、`egress_reservation`、`ack`、
   `egress_release`、`drain`、`revoke`、`kill_task`、`delete_task`、`reconcile`、
   `revoke_secrets`。
 - 任务级 secret lease：短期有效、env/文件注入、任务结束/吊销即清除。
@@ -3330,7 +3342,7 @@ Agent                         Panel
   |<--- control scope_update -----|
   |---- ack --------------------->|
   |<--- control egress_prepare --|
-  |---- egress_ack ------------->|
+  |---- ack --------------------->|
   |<=== proxy stream (SCRL/HTTP CONNECT or SOCKS5) ===>|
 ```
 
@@ -3386,7 +3398,9 @@ Windows 默认：`%ProgramData%\Suncrow\agent`
 <data-dir>/
 ├── agent.json
 ├── identity/{agent.crt,agent.key,secret.key,panel-ca.pem}
-├── state/{epoch,control.seq,reservations.json,local.token}
+├── epoch
+├── control.seq
+├── state/{reservations.json,local.token}
 ├── tasks/<task_id>/{main,i<run_id>/,uploads/,evidence/,tmp/}
 ├── evidence/{manifests/,blobs/<sha256[:2]>/<sha256>}
 ├── spool/exec/
@@ -3401,7 +3415,9 @@ Windows 默认：`%ProgramData%\Suncrow\agent`
 <data-dir>/
 ├── agent.json
 ├── identity/{agent.crt,agent.key,secret.key,panel-ca.pem}
-├── state/{epoch,control.seq,egress_reservations.json,local.token}
+├── epoch
+├── control.seq
+├── state/{egress_reservations.json,local.token}
 ├── audit/proxy-connections.jsonl
 └── logs/
 ```
@@ -4157,7 +4173,7 @@ reservation 前原子安装该 revision 和新 scope；低于本地值返回
 `scope_update` 与 HTTP prepare 到达顺序不同造成误拒。
 
 任务级出口不经过 runner HTTP API，而是 panel 在已认证 control 流上下发两条
-带 `request_id` 的控制消息，并等待对应 `egress_ack`：
+带 `request_id` 的控制消息，并等待对应 `ack`：
 
 - tunnel：`egress_prepare`，只携带 token 的 SHA-256、reservation、task、
   company、revision、scope、expiry 和 `max_streams`；
@@ -4180,7 +4196,7 @@ reservation 前原子安装该 revision 和新 scope；低于本地值返回
 }
 ```
 
-`egress_ack` 包含 `type/request_id/error`；worker 安装成功时还会返回
+`ack` 包含 `type/seq/request_id/error`；worker 安装成功时还会返回
 `proxy_url` / `socks5_url`，指向已经启动的 per-task bridge。空 `error` 表示安装
 成功；worker 没有返回 HTTP bridge URL 时 panel 同样回滚，不能把“listener 已
 启动但地址不可达”当成成功。
@@ -4327,8 +4343,8 @@ UI/API: create task
   -> panel: write tasks.runner_id/egress_runner_id, execution_state=assigned
   -> worker（远程时）: POST /v1/tasks/{id}/prepare
   -> panel: panel local worker admission（runner_id 为空时）
-  -> tunnel: egress_prepare（control）-> egress_ack
-  -> worker: egress_reservation（control）-> egress_ack after bridge listen
+  -> tunnel: egress_prepare（control）-> ack
+  -> worker: egress_reservation（control）-> ack after bridge listen
   -> panel: execution_state=dispatched
   -> worker: POST /v1/tasks/{id}/exec (exec_id)
   -> panel local worker: local proxy -> EgressConnector
@@ -5495,7 +5511,7 @@ P1-07 DB 迁移
 | P1-09 | Router：按 `tasks.runner_id` 选 client、缓存、健康/可达性聚合 | P1-06/08 | 4 | 两公司两 agent 不串；离线/目标不可达原因可见 |
 | P1-10 | 绑定/prepare：调度、容量、reachability、`execution_state`、错误原因 | P1-09 | 5 | 无 runner/目标不可达不启动；prepare 拒绝有 code |
 | P1-11 | exec 幂等：`exec_id`、结果缓存、spool、重放 | P1-10 | 4 | 同 exec_id 不跑第二次；断线结果可回传 |
-| P1-12 | 控制 outbox：seq、ack、重放、scope_update/drain/revoke/kill/delete | P1-08/10 | 4 | scope 收窄不等下一次 exec；outbox 过期走 snapshot |
+| P1-12 | 控制 outbox：seq、ack、重放、scope_update/drain/revoke/kill/delete | P1-08/10 | 4 | 已实现 seq/ack/重放；outbox 过期暂失败关闭，snapshot 待补 |
 | P1-13 | 重连/reconcile：接管容器、暂停/恢复、needs_attention | P1-11/12 | 5 | agent 崩溃重启接管；不可重试不自动重跑 |
 | P1-14 | TaskFS agent：根约束、stat/list/read/write/rename/delete、配额 | P1-06 | 6 | 路径穿越/UNC/ADS/符号链接测试通过 |
 | P1-15 | TaskFS panel：接口、远端 adapter、filetools/上传/下载/截图 | P1-14 | 5 | Bash 与文件工具同一工作区；不再写 panel |
