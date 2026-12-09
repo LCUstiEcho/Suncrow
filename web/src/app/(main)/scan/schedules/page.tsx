@@ -16,6 +16,7 @@ import {
   TargetIcon,
   Trash2Icon,
   WorkflowIcon,
+  XIcon,
   ZapIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -154,6 +155,10 @@ export default function ScanSchedulesPage() {
   const [dialog, setDialog] = React.useState<{ open: boolean; edit?: ScanSchedule }>({ open: false });
   const [history, setHistory] = React.useState<ScanSchedule | null>(null);
   const [runningId, setRunningId] = React.useState<number | null>(null);
+  const [selected, setSelected] = React.useState<Set<number>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = React.useState(false);
+  const [deleteTargets, setDeleteTargets] = React.useState<ScanSchedule[]>([]);
+  const [deleteBusy, setDeleteBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -171,6 +176,24 @@ export default function ScanSchedulesPage() {
     void load();
   }, [load]);
   React.useEffect(() => setVisibleInterval(load, 15000), [load]);
+
+  React.useEffect(() => {
+    setSelected((current) => {
+      if (current.size === 0) return current;
+      const visible = new Set(schedules.map((schedule) => schedule.id));
+      const next = new Set([...current].filter((id) => visible.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [schedules]);
+
+  const selectedSchedules = React.useMemo(
+    () => schedules.filter((schedule) => selected.has(schedule.id)),
+    [schedules, selected],
+  );
+  const enabledSelected = selectedSchedules.filter((schedule) => schedule.enabled);
+  const pausedSelected = selectedSchedules.filter((schedule) => !schedule.enabled);
+  const allSelected = schedules.length > 0 && schedules.every((schedule) => selected.has(schedule.id));
+  const someSelected = schedules.some((schedule) => selected.has(schedule.id));
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try {
@@ -206,6 +229,55 @@ export default function ScanSchedulesPage() {
     }
   };
 
+  const bulkApply = async (
+    items: ScanSchedule[],
+    action: (id: number) => Promise<unknown>,
+    successMessage: string,
+  ) => {
+    if (items.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    let done = 0;
+    let firstError = "";
+    for (const schedule of items) {
+      try {
+        await action(schedule.id);
+        done += 1;
+      } catch (err) {
+        if (!firstError) firstError = (err as Error).message;
+      }
+    }
+    if (done > 0) {
+      toast.success(successMessage);
+      setSelected(new Set());
+    }
+    if (firstError) toast.error(firstError);
+    await load();
+    setBulkBusy(false);
+  };
+
+  const confirmBulkDelete = async () => {
+    if (deleteTargets.length === 0) return;
+    setDeleteBusy(true);
+    let done = 0;
+    let firstError = "";
+    for (const schedule of deleteTargets) {
+      try {
+        await api.scanDeleteSchedule(schedule.id);
+        done += 1;
+      } catch (err) {
+        if (!firstError) firstError = (err as Error).message;
+      }
+    }
+    if (done > 0) {
+      toast.success(t("Schedule deleted"));
+      setSelected(new Set());
+    }
+    if (firstError) toast.error(firstError);
+    setDeleteTargets([]);
+    await load();
+    setDeleteBusy(false);
+  };
+
   return (
     <div>
       <PageHeader
@@ -223,6 +295,63 @@ export default function ScanSchedulesPage() {
           </>
         }
       />
+
+      {selected.size > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-primary/20 bg-primary/[0.045] px-3 py-1.5"
+        >
+          <Badge variant="secondary" className="h-6 px-2 font-medium tabular-nums">
+            {t("{count} selected", { count: selected.size })}
+          </Badge>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs text-muted-foreground"
+            onClick={() => setSelected(new Set())}
+          >
+            <XIcon className="size-3.5" />
+            {t("Clear selection")}
+          </Button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {enabledSelected.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={bulkBusy}
+                onClick={() => void bulkApply(enabledSelected, api.scanPauseSchedule, t("Schedule paused"))}
+              >
+                <PauseIcon className="size-3.5" />
+                {t("Pause")}
+                <span className="text-muted-foreground tabular-nums">{enabledSelected.length}</span>
+              </Button>
+            )}
+            {pausedSelected.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={bulkBusy}
+                onClick={() => void bulkApply(pausedSelected, api.scanResumeSchedule, t("Schedule resumed"))}
+              >
+                <PlayIcon className="size-3.5" />
+                {t("Resume")}
+                <span className="text-muted-foreground tabular-nums">{pausedSelected.length}</span>
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              disabled={bulkBusy}
+              onClick={() => setDeleteTargets(selectedSchedules)}
+            >
+              <Trash2Icon className="size-3.5" />
+              {t("Delete selected ({count})", { count: selectedSchedules.length })}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <Card className="overflow-hidden py-0">
@@ -260,10 +389,19 @@ export default function ScanSchedulesPage() {
         </Card>
       ) : (
         <Card className="overflow-hidden py-0">
-          <Table className="min-w-[1180px]">
+          <Table className="min-w-[1220px]">
             <TableHeader className="bg-muted/35">
               <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[230px] pl-4">{t("Schedules")}</TableHead>
+                <TableHead className="w-9 pl-4">
+                  <Checkbox
+                    checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                    onCheckedChange={(checked) =>
+                      setSelected(checked ? new Set(schedules.map((schedule) => schedule.id)) : new Set())
+                    }
+                    aria-label={t("Select all")}
+                  />
+                </TableHead>
+                <TableHead className="w-[230px]">{t("Schedules")}</TableHead>
                 <TableHead className="w-[100px]">{t("Status")}</TableHead>
                 <TableHead className="w-[240px]">{t("Run frequency")}</TableHead>
                 <TableHead className="w-[190px]">{t("Targets")}</TableHead>
@@ -278,6 +416,15 @@ export default function ScanSchedulesPage() {
                 <ScheduleRow
                   key={sc.id}
                   schedule={sc}
+                  selected={selected.has(sc.id)}
+                  onSelect={() =>
+                    setSelected((current) => {
+                      const next = new Set(current);
+                      if (next.has(sc.id)) next.delete(sc.id);
+                      else next.add(sc.id);
+                      return next;
+                    })
+                  }
                   running={runningId === sc.id}
                   onEdit={() => setDialog({ open: true, edit: sc })}
                   onHistory={() => setHistory(sc)}
@@ -296,6 +443,26 @@ export default function ScanSchedulesPage() {
         </Card>
       )}
 
+      <Dialog
+        open={deleteTargets.length > 0}
+        onOpenChange={(open) => !open && !deleteBusy && setDeleteTargets([])}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("Permanently delete {count}", { count: deleteTargets.length })}</DialogTitle>
+            <DialogDescription>{t("This action cannot be undone.")}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTargets([])} disabled={deleteBusy}>
+              {t("Cancel")}
+            </Button>
+            <Button variant="destructive" onClick={() => void confirmBulkDelete()} disabled={deleteBusy}>
+              {deleteBusy ? t("Deleting…") : t("Delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <ScheduleDialog
         open={dialog.open}
         edit={dialog.edit}
@@ -309,6 +476,8 @@ export default function ScanSchedulesPage() {
 
 function ScheduleRow({
   schedule,
+  selected,
+  onSelect,
   running,
   onEdit,
   onHistory,
@@ -317,6 +486,8 @@ function ScheduleRow({
   onDelete,
 }: {
   schedule: ScanSchedule;
+  selected: boolean;
+  onSelect: () => void;
   running: boolean;
   onEdit: () => void;
   onHistory: () => void;
@@ -326,8 +497,11 @@ function ScheduleRow({
 }) {
   const targets = scanTargets(schedule.scope as Record<string, unknown> | undefined);
   return (
-    <TableRow>
-      <TableCell className="min-w-0 pl-4">
+    <TableRow className={selected ? "bg-muted/45" : undefined}>
+      <TableCell className="pl-4">
+        <Checkbox checked={selected} onCheckedChange={onSelect} aria-label={schedule.name} />
+      </TableCell>
+      <TableCell className="min-w-0">
         <div className="flex min-w-0 items-center gap-2">
           <span className="max-w-[190px] truncate font-medium">{schedule.name}</span>
           <span className="shrink-0 font-mono text-[11px] text-muted-foreground">#{schedule.id}</span>

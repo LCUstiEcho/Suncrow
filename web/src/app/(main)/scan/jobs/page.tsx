@@ -18,6 +18,7 @@ import {
   ServerIcon,
   SquareIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -90,8 +91,10 @@ export default function ScanJobsPage() {
   const [origin, setOrigin] = React.useState("all");
   const [loading, setLoading] = React.useState(true);
   const [createOpen, setCreateOpen] = React.useState(false);
-  const [deleteTarget, setDeleteTarget] = React.useState<ScanJob | null>(null);
+  const [selected, setSelected] = React.useState<Set<number>>(() => new Set());
+  const [deleteTargets, setDeleteTargets] = React.useState<ScanJob[]>([]);
   const [deleteBusy, setDeleteBusy] = React.useState(false);
+  const [bulkBusy, setBulkBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -116,6 +119,26 @@ export default function ScanJobsPage() {
   }, [load]);
   React.useEffect(() => setVisibleInterval(load, 5000), [load]);
 
+  React.useEffect(() => {
+    setSelected((current) => {
+      if (current.size === 0) return current;
+      const visible = new Set(jobs.map((job) => job.id));
+      const next = new Set([...current].filter((id) => visible.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [jobs]);
+
+  const selectedJobs = React.useMemo(() => jobs.filter((job) => selected.has(job.id)), [jobs, selected]);
+  const startable = selectedJobs.filter((job) => job.status === "draft");
+  const pausable = selectedJobs.filter((job) => job.status === "running");
+  const resumable = selectedJobs.filter((job) => job.status === "paused");
+  const cancellable = selectedJobs.filter((job) => ["queued", "running", "paused"].includes(job.status));
+  const deletable = selectedJobs.filter((job) =>
+    ["completed", "partial", "failed", "cancelled"].includes(job.status),
+  );
+  const allSelected = jobs.length > 0 && jobs.every((job) => selected.has(job.id));
+  const someSelected = jobs.some((job) => selected.has(job.id));
+
   const counts = React.useMemo(() => {
     const out = { running: 0, queued: 0, terminal: 0 };
     for (const job of jobs) {
@@ -126,19 +149,53 @@ export default function ScanJobsPage() {
     return out;
   }, [jobs]);
 
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleteBusy(true);
-    try {
-      await api.scanDeleteJob(deleteTarget.id);
-      toast.success(t("Scan job deleted"));
-      setDeleteTarget(null);
-      await load();
-    } catch (err) {
-      toast.error(t("Delete failed: {error}", { error: (err as Error).message }));
-    } finally {
-      setDeleteBusy(false);
+  const bulkAct = async (
+    jobsToUpdate: ScanJob[],
+    action: (id: number) => Promise<unknown>,
+    successMessage: string,
+  ) => {
+    if (jobsToUpdate.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    let done = 0;
+    let firstError = "";
+    for (const job of jobsToUpdate) {
+      try {
+        await action(job.id);
+        done += 1;
+      } catch (err) {
+        if (!firstError) firstError = (err as Error).message;
+      }
     }
+    if (done > 0) {
+      toast.success(successMessage, { description: t("{count} jobs", { count: done }) });
+      setSelected(new Set());
+    }
+    if (firstError) toast.error(firstError);
+    await load();
+    setBulkBusy(false);
+  };
+
+  const confirmDelete = async () => {
+    if (deleteTargets.length === 0) return;
+    setDeleteBusy(true);
+    let done = 0;
+    let firstError = "";
+    for (const job of deleteTargets) {
+      try {
+        await api.scanDeleteJob(job.id);
+        done += 1;
+      } catch (err) {
+        if (!firstError) firstError = (err as Error).message;
+      }
+    }
+    if (done > 0) {
+      toast.success(t("Scan job deleted"));
+      setSelected(new Set());
+    }
+    if (firstError) toast.error(t("Delete failed: {error}", { error: firstError }));
+    setDeleteTargets([]);
+    await load();
+    setDeleteBusy(false);
   };
 
   return (
@@ -227,6 +284,90 @@ export default function ScanJobsPage() {
         </span>
       </div>
 
+      {selected.size > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-primary/20 bg-primary/[0.045] px-3 py-1.5"
+        >
+          <Badge variant="secondary" className="h-6 px-2 font-medium tabular-nums">
+            {t("{count} selected", { count: selected.size })}
+          </Badge>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs text-muted-foreground"
+            onClick={() => setSelected(new Set())}
+          >
+            <XIcon className="size-3.5" />
+            {t("Clear selection")}
+          </Button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {startable.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={bulkBusy}
+                onClick={() => void bulkAct(startable, api.scanStartJob, t("Scan started"))}
+              >
+                <PlayIcon className="size-3.5" />
+                {t("Start scan")}
+                <span className="text-muted-foreground tabular-nums">{startable.length}</span>
+              </Button>
+            )}
+            {pausable.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={bulkBusy}
+                onClick={() => void bulkAct(pausable, api.scanPauseJob, t("Scan paused"))}
+              >
+                <PauseIcon className="size-3.5" />
+                {t("Pause")}
+                <span className="text-muted-foreground tabular-nums">{pausable.length}</span>
+              </Button>
+            )}
+            {resumable.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={bulkBusy}
+                onClick={() => void bulkAct(resumable, api.scanResumeJob, t("Scan resumed"))}
+              >
+                <PlayIcon className="size-3.5" />
+                {t("Resume")}
+                <span className="text-muted-foreground tabular-nums">{resumable.length}</span>
+              </Button>
+            )}
+            {cancellable.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                disabled={bulkBusy}
+                onClick={() => void bulkAct(cancellable, api.scanCancelJob, t("Scan cancelled"))}
+              >
+                <SquareIcon className="size-3.5" />
+                {t("Cancel")}
+                <span className="tabular-nums">{cancellable.length}</span>
+              </Button>
+            )}
+            {deletable.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                disabled={bulkBusy}
+                onClick={() => setDeleteTargets(deletable)}
+              >
+                <Trash2Icon className="size-3.5" />
+                {t("Delete selected ({count})", { count: deletable.length })}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <Card className="overflow-hidden py-0">
           <div className="flex items-center gap-2 border-b px-4 py-3 text-muted-foreground text-xs">
@@ -262,10 +403,19 @@ export default function ScanJobsPage() {
         </Card>
       ) : (
         <Card className="overflow-hidden py-0">
-          <Table className="min-w-[1080px]">
+          <Table className="min-w-[1120px]">
             <TableHeader className="bg-muted/35">
               <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[260px] pl-4">{t("Job")}</TableHead>
+                <TableHead className="w-9 pl-4">
+                  <Checkbox
+                    checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                    onCheckedChange={(checked) =>
+                      setSelected(checked ? new Set(jobs.map((job) => job.id)) : new Set())
+                    }
+                    aria-label={t("Select all")}
+                  />
+                </TableHead>
+                <TableHead className="w-[260px]">{t("Job")}</TableHead>
                 <TableHead className="w-[130px]">{t("Status")}</TableHead>
                 <TableHead className="w-[190px]">{t("Progress")}</TableHead>
                 <TableHead className="w-[210px]">{t("Targets")}</TableHead>
@@ -280,8 +430,17 @@ export default function ScanJobsPage() {
                   key={job.id}
                   job={job}
                   progress={progress[String(job.id)]}
+                  selected={selected.has(job.id)}
+                  onToggle={() =>
+                    setSelected((current) => {
+                      const next = new Set(current);
+                      if (next.has(job.id)) next.delete(job.id);
+                      else next.add(job.id);
+                      return next;
+                    })
+                  }
                   onChanged={load}
-                  onDelete={() => setDeleteTarget(job)}
+                  onDelete={() => setDeleteTargets([job])}
                 />
               ))}
             </TableBody>
@@ -298,18 +457,27 @@ export default function ScanJobsPage() {
         }}
       />
 
-      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && !deleteBusy && setDeleteTarget(null)}>
+      <Dialog
+        open={deleteTargets.length > 0}
+        onOpenChange={(open) => !open && !deleteBusy && setDeleteTargets([])}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{t("Delete scan job #{id}", { id: deleteTarget?.id ?? "" })}</DialogTitle>
+            <DialogTitle>
+              {deleteTargets.length === 1
+                ? t("Delete scan job #{id}", { id: deleteTargets[0]?.id ?? "" })
+                : t("Permanently delete {count}", { count: deleteTargets.length })}
+            </DialogTitle>
             <DialogDescription>
-              {t(
-                "Remove this job and its work items, observations, candidates and artifacts? Discovered assets and findings are kept. This action cannot be undone.",
-              )}
+              {deleteTargets.length === 1
+                ? t(
+                    "Remove this job and its work items, observations, candidates and artifacts? Discovered assets and findings are kept. This action cannot be undone.",
+                  )
+                : t("This action cannot be undone.")}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleteBusy}>
+            <Button variant="outline" onClick={() => setDeleteTargets([])} disabled={deleteBusy}>
               {t("Cancel")}
             </Button>
             <Button variant="destructive" onClick={() => void confirmDelete()} disabled={deleteBusy}>
@@ -325,11 +493,15 @@ export default function ScanJobsPage() {
 function JobRow({
   job,
   progress,
+  selected,
+  onToggle,
   onChanged,
   onDelete,
 }: {
   job: ScanJob;
   progress?: ProgressMap[string];
+  selected: boolean;
+  onToggle: () => void;
   onChanged: () => void;
   onDelete: () => void;
 }) {
@@ -388,8 +560,8 @@ function JobRow({
   return (
     <TableRow
       className={`cursor-pointer border-l-2 ${
-        job.status === "running" ? "border-l-primary bg-primary/[0.035]" : "border-l-transparent"
-      }`}
+        job.status === "running" ? "border-l-primary" : "border-l-transparent"
+      } ${selected ? "bg-muted/45" : job.status === "running" ? "bg-primary/[0.035]" : ""}`}
       onClick={() => router.push(detailHref)}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -399,7 +571,15 @@ function JobRow({
       }}
       tabIndex={0}
     >
-      <TableCell className="min-w-0 pl-4">
+      <TableCell className="pl-4">
+        <Checkbox
+          checked={selected}
+          onClick={(event) => event.stopPropagation()}
+          onCheckedChange={onToggle}
+          aria-label={job.name}
+        />
+      </TableCell>
+      <TableCell className="min-w-0">
         <div className="flex min-w-0 items-center gap-2">
           <Link
             href={detailHref}
