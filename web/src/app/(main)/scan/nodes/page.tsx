@@ -41,6 +41,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
@@ -840,6 +841,9 @@ function NodeCard({
   const labels = Object.entries((node.labels ?? {}) as Record<string, unknown>).filter(([, value]) => value !== "");
   const lastHeartbeat = relativeTime(node.last_heartbeat);
   const maxConcurrency = caps.max_concurrency ?? node.max_concurrency;
+  const localNote = t(
+    "Runs on the control-plane host. It is built in, cannot be deleted, and shares CPU, memory and disk with Suncrow.",
+  );
 
   return (
     <Card className={cn("overflow-hidden", node.kind === "local" && "border-primary/25")}>
@@ -849,9 +853,20 @@ function NodeCard({
             <CardTitle className="flex min-w-0 flex-wrap items-center gap-2 text-base">
               <span className="truncate">{node.name}</span>
               <span className="font-mono text-muted-foreground text-xs">#{node.id}</span>
-              <Badge variant={node.kind === "local" ? "default" : "outline"} className="text-[10px]">
-                {node.kind === "local" ? t("Local") : t("Remote")}
-              </Badge>
+              {node.kind === "local" ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Badge variant="default" className="cursor-help text-[10px]" tabIndex={0}>
+                      {t("Local")}
+                    </Badge>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-64">{localNote}</TooltipContent>
+                </Tooltip>
+              ) : (
+                <Badge variant="outline" className="text-[10px]">
+                  {t("Remote")}
+                </Badge>
+              )}
               <ScanNodeStatusBadge status={node.status} />
               <DesiredStateBadge state={node.desired_state} />
             </CardTitle>
@@ -866,15 +881,7 @@ function NodeCard({
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-2">
-        {node.kind === "local" && (
-          <div className="rounded-md bg-primary/5 px-2 py-1.5 text-[10px] text-muted-foreground">
-            {t(
-              "Runs on the control-plane host. It is built in, cannot be deleted, and shares CPU, memory and disk with Suncrow.",
-            )}
-          </div>
-        )}
-
+      <CardContent className="flex flex-1 flex-col gap-2">
         <div className="grid grid-cols-2 gap-2">
           <Field label={t("Architecture")} value={caps.arch ?? "—"} />
           <Field label={t("Runtime")} value={caps.runtime ?? "—"} />
@@ -919,7 +926,7 @@ function NodeCard({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t pt-2">
           <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
             <ClockIcon className="size-3" />
             {t("Registered")} <ScanTime value={node.registered_at} />
