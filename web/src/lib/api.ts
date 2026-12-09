@@ -120,6 +120,7 @@ import type {
   ScanStep,
   ScanWorkItem,
   ScopeRow,
+  WebFingerprintRule,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -2060,6 +2061,14 @@ export const api = {
   },
   scanArtifactUrl: (id: number) => `/api/scan/artifacts/${id}/download`,
   scanTemplates: () => get<{ templates: ScanProfile[]; count: number }>("/scan/templates"),
+  scanFingerprints: () => get<{ rules: WebFingerprintRule[] }>("/scan/fingerprints"),
+  scanCreateFingerprint: (body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">) =>
+    post<{ rule: WebFingerprintRule }>("/scan/fingerprints", body),
+  scanUpdateFingerprint: (
+    id: number,
+    body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">,
+  ) => put<{ rule: WebFingerprintRule }>(`/scan/fingerprints/${id}`, body),
+  scanDeleteFingerprint: (id: number) => del<{ deleted: boolean }>(`/scan/fingerprints/${id}`),
   scanCreateTemplate: (body: {
     name: string;
     description?: string;

@@ -7,6 +7,7 @@ import {
   CalendarClock,
   ClipboardList,
   FolderOpen,
+  Fingerprint,
   Globe,
   LayoutDashboard,
   type LucideIcon,
@@ -99,6 +100,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "scan-schedules", title: t("Schedules"), url: "/scan/schedules", icon: CalendarClock },
       { id: "scan-nodes", title: t("Nodes"), url: "/scan/nodes", icon: Server },
       { id: "scan-workflows", title: t("Workflows"), url: "/scan/workflows", icon: Workflow },
+      { id: "scan-fingerprints", title: t("Fingerprints"), url: "/scan/fingerprints", icon: Fingerprint },
     ],
   },
   {

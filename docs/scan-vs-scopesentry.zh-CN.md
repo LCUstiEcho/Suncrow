@@ -42,7 +42,7 @@
 | 漏洞扫描 | ✅ nuclei（内置模板 + 在线 `template_urls`/`workflow_urls`） | ✅ nuclei + POC 导入 | 在线模板无需重建镜像；管理页仍可后续增强 |
 | 敏感信息泄露 | 🟡 nuclei exposures + 自研模板 + 强制脱敏 | ✅ 正则 + trufflehog（含 PDF） | 已覆盖 Web 面；PDF/大文件与验证型扫描仍缺 |
 | 页面监控/内容差异 | — | ✅ 页面监控 | 我们的 diff 是资产级，不是页面内容级 |
-| 自定义 Web 指纹 | — | ✅ 指纹规则管理 | 我们只有 httpx 技术栈 + favicon/icon |
+| 自定义 Web 指纹 | ✅ 规则表 + 管理页 | ✅ 指纹规则管理 | 可匹配标题/Web 服务器/技术栈/URL/favicon mmh3，入库时生效 |
 | Web 资产识别 | ✅ httpx + favicon + icon | ✅ webfingerprint | 持平，路线不同 |
 | ICP 自动收集 | 🟡 仅字段，靠导入/Agent | ✅ 自动收集 | 缺数据源 |
 | APP 自动收集 | 🟡 仅资产类型与字段 | ✅ 自动收集 | 缺数据源 |
@@ -91,7 +91,9 @@ P0 四项已于 2026-12-09 落地，实现与验证记录见
 7. **扫描完成通知** ✅：`scan_job_finished` 事件接入作业状态机终态
    （completed/partial/failed），消息含企业、资产/候选数量与耗时；渠道需开启
    “扫描作业完成通知”开关（实时模式）。
-8. **自定义指纹**：无法在 UI 维护技术栈/产品识别规则。
+8. **自定义指纹** ✅：`web_fingerprint_rules` + `/scan/fingerprints` 管理页；
+   支持 title / webserver / technology / url / favicon 字段，contains /
+   equals / prefix / regex 匹配，扫描结果入库时自动补充技术标签。
 9. **页面监控**：没有内容级差异，只有资产级 diff。
 
 补充已落地：扫描作业支持 `options.exclude_patterns`（大小写不敏感子串）与
