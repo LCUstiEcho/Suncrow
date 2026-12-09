@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { PlusIcon, SearchIcon } from "lucide-react";
+import { BracesIcon, SearchIcon } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
@@ -35,8 +35,14 @@ export function ProviderIcon({ preset, className }: { preset?: ProviderPreset; c
 
   if (!preset || !src) {
     return (
-      <span className={cn(tile, "bg-muted text-muted-foreground")} aria-hidden>
-        <PlusIcon className="size-3.5" />
+      <span
+        className={cn(
+          tile,
+          "bg-gradient-to-br from-sky-500/15 via-violet-500/10 to-transparent text-sky-600 ring-1 ring-border/70 ring-inset dark:text-sky-400",
+        )}
+        aria-hidden
+      >
+        <BracesIcon className="size-1/2" strokeWidth={2.25} />
       </span>
     );
   }
@@ -95,7 +101,7 @@ export function ProviderPicker({ onPick }: { onPick: (preset: ProviderPreset | n
         onClick={() => onPick(null)}
         className="flex items-center gap-2 rounded-lg border border-dashed p-3 text-left text-sm transition-colors hover:border-foreground/30 hover:bg-accent/40"
       >
-        <ProviderIcon className="bg-muted text-muted-foreground" />
+        <ProviderIcon className="size-7" />
         <span className="min-w-0">
           <span className="block font-medium">{t("Custom OpenAI-compatible")}</span>
           <span className="block truncate text-muted-foreground text-xs">
