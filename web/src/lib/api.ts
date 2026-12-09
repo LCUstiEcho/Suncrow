@@ -121,6 +121,7 @@ import type {
   ScanWorkItem,
   ScopeRow,
   WebFingerprintRule,
+  PageMonitor,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -2069,6 +2070,21 @@ export const api = {
     body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">,
   ) => put<{ rule: WebFingerprintRule }>(`/scan/fingerprints/${id}`, body),
   scanDeleteFingerprint: (id: number) => del<{ deleted: boolean }>(`/scan/fingerprints/${id}`),
+  pageMonitors: (companyId?: number) =>
+    get<{ monitors: PageMonitor[]; count: number }>(
+      `/page-monitors${companyId ? `?company_id=${companyId}` : ""}`,
+    ),
+  pageMonitor: (id: number) => get<{ monitor: PageMonitor }>(`/page-monitors/${id}`),
+  pageCreateMonitor: (body: {
+    company_id: number;
+    url: string;
+    interval_minutes: number;
+    enabled?: boolean;
+  }) => post<{ monitor: PageMonitor }>("/page-monitors", body),
+  pageUpdateMonitor: (id: number, body: { interval_minutes: number; enabled: boolean }) =>
+    put<{ monitor: PageMonitor }>(`/page-monitors/${id}`, body),
+  pageDeleteMonitor: (id: number) => del<{ deleted: boolean }>(`/page-monitors/${id}`),
+  pageCheckMonitor: (id: number) => post<{ queued: boolean }>(`/page-monitors/${id}/check`),
   scanCreateTemplate: (body: {
     name: string;
     description?: string;

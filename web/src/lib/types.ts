@@ -1510,6 +1510,7 @@ export interface NotificationFilter {
   on_quota_alert?: boolean; // whether to also receive LLM quota / balance alerts (realtime channels only)
   on_scan_node_offline?: boolean; // whether to also receive scan node liveness alerts
   on_scan_job_finished?: boolean; // whether to also receive scan job completion alerts
+  on_page_change?: boolean; // whether to also receive page content change alerts
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and
@@ -2723,6 +2724,25 @@ export interface WebFingerprintRule {
   technology: string;
   enabled: boolean;
   priority: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PageMonitor {
+  id: number;
+  company_id: number;
+  asset_id?: number;
+  url: string;
+  enabled: boolean;
+  interval_minutes: number;
+  last_hash: string;
+  last_content?: string;
+  previous_hash: string;
+  previous_content?: string;
+  last_checked_at?: string;
+  last_changed_at?: string;
+  last_error: string;
+  created_by: string;
   created_at: string;
   updated_at: string;
 }

@@ -37,6 +37,8 @@ type Filter struct {
 	OnScanNodeOffline bool `json:"on_scan_node_offline"`
 	// OnScanJobFinished opts this channel into scan job completion alerts.
 	OnScanJobFinished bool `json:"on_scan_job_finished"`
+	// OnPageChange opts this channel into page content change alerts.
+	OnPageChange bool `json:"on_page_change"`
 }
 
 // ParseFilter parses a channel's filter configuration.
@@ -104,6 +106,9 @@ func Match(f Filter, s Snapshot) bool {
 	}
 	if s.Kind == EventScanJobFinished {
 		return f.OnScanJobFinished
+	}
+	if s.Kind == EventPageChanged {
+		return f.OnPageChange
 	}
 	// Status-change events are only received by channels that explicitly opted
 	// in. Default is off, because the vast majority of users expect "push" to

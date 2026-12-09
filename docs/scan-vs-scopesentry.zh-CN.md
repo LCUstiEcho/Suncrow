@@ -41,7 +41,7 @@
 | 目录扫描 | ✅ ffuf（默认 `-ac` 自动校准 + 可选递归） | ✅ sentrydir | 内置 `web-dir` 预设；泛解析/软 404 由自动校准过滤 |
 | 漏洞扫描 | ✅ nuclei（内置模板 + 在线 `template_urls`/`workflow_urls`） | ✅ nuclei + POC 导入 | 在线模板无需重建镜像；管理页仍可后续增强 |
 | 敏感信息泄露 | 🟡 nuclei exposures + 自研模板 + 强制脱敏 | ✅ 正则 + trufflehog（含 PDF） | 已覆盖 Web 面；PDF/大文件与验证型扫描仍缺 |
-| 页面监控/内容差异 | — | ✅ 页面监控 | 我们的 diff 是资产级，不是页面内容级 |
+| 页面监控/内容差异 | ✅ 页面监控（快照 diff + 变化通知） | ✅ 页面监控 | 抓取前强制校验企业 scope，只允许授权范围内的 HTTP(S) 目标 |
 | 自定义 Web 指纹 | ✅ 规则表 + 管理页 | ✅ 指纹规则管理 | 可匹配标题/Web 服务器/技术栈/URL/favicon mmh3，入库时生效 |
 | Web 资产识别 | ✅ httpx + favicon + icon | ✅ webfingerprint | 持平，路线不同 |
 | ICP 自动收集 | 🟡 仅字段，靠导入/Agent | ✅ 自动收集 | 缺数据源 |
@@ -53,7 +53,7 @@
 | 扫描差异 | ✅ 作业间资产 diff | 🟡 以资产变化为主 | 我们更强 |
 | 结果导入 | ✅ 扫描产物导入 + FOFA 同步 | 🟡 以平台内采集为主 | 我们更强 |
 | 资产多源归一 | ✅ source_count / primary_source / quality | 🟡 以集合去重为主 | 我们更强 |
-| 通知 | ✅ 漏洞事件 + 扫描作业终态 + 节点离线 + 额度告警 | ✅ 任务 webhook | 作业完成通知默认关闭，按渠道 opt-in |
+| 通知 | ✅ 漏洞事件 + 扫描作业终态 + 页面变化 + 节点离线 + 额度告警 | ✅ 任务 webhook | 作业完成与页面变化通知默认关闭，按渠道 opt-in |
 | 数据导出 | ✅ | ✅ | 持平 |
 | 弱口令爆破 | — | —（其 README 仍列为 To Do） | 双方都没有 |
 | Agent/LLM 消费结果 | ✅ 原生 | —（仅提供 MCP 接口给外部 Agent） | 我们的核心差异 |
@@ -94,7 +94,10 @@ P0 四项已于 2026-12-09 落地，实现与验证记录见
 8. **自定义指纹** ✅：`web_fingerprint_rules` + `/scan/fingerprints` 管理页；
    支持 title / webserver / technology / url / favicon 字段，contains /
    equals / prefix / regex 匹配，扫描结果入库时自动补充技术标签。
-9. **页面监控**：没有内容级差异，只有资产级 diff。
+9. **页面监控** ✅：`page_monitors` + `/scan/page-monitors` 管理页；保存当前与
+   上一份归一化文本快照，按 5–10080 分钟周期调度，支持手动立即检查与页面变化
+   通知。抓取前重新校验企业 scope，URL 主机必须命中 domain / IP / CIDR 规则；
+   单次响应上限 512 KiB，不跟随跨主机重定向，不使用系统代理。
 
 补充已落地：扫描作业支持 `options.exclude_patterns`（大小写不敏感子串）与
 `options.exclude_known_assets`（跳过目标企业资产库中已存在的目标），创建作业

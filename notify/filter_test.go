@@ -88,6 +88,16 @@ func TestMatchScanJobFinishedOptIn(t *testing.T) {
 	}
 }
 
+func TestMatchPageChangedOptIn(t *testing.T) {
+	ev := Snapshot{Kind: EventPageChanged}
+	if Match(Filter{}, ev) {
+		t.Fatal("page change alerts must be opt-in")
+	}
+	if !Match(Filter{OnPageChange: true}, ev) {
+		t.Fatal("opted-in channel should receive page change alerts")
+	}
+}
+
 func TestMatchScopeRestrictions(t *testing.T) {
 	ev := Snapshot{
 		Kind:      EventFindingCreated,
