@@ -37,3 +37,18 @@ func TestScopeTargetsDomainMergesRootsAndSubdomains(t *testing.T) {
 		t.Fatalf("scopeTargets(domain) = %v", got)
 	}
 }
+
+func TestCandidatePolicyFromWorkItemParams(t *testing.T) {
+	category, redact := candidatePolicy([]byte(`{"candidate_category":"secret","redact":true}`))
+	if category != "secret" || !redact {
+		t.Fatalf("policy = %q %v", category, redact)
+	}
+	category, redact = candidatePolicy([]byte(`{}`))
+	if category != "vulnerability" || redact {
+		t.Fatalf("default policy = %q %v", category, redact)
+	}
+	category, redact = candidatePolicy([]byte(`{"candidate_category":"made-up","redact":false}`))
+	if category != "vulnerability" || redact {
+		t.Fatalf("unknown category policy = %q %v", category, redact)
+	}
+}

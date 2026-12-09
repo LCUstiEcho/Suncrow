@@ -61,12 +61,13 @@ func (s *ScanStore) CompleteScanWorkForNode(nodeID int64, batch scan.ScanResultB
 		leaseEpoch    int64
 		leaseExpires  sql.NullTime
 		taskID        sql.NullInt64
+		paramsRaw     []byte
 	)
 	err = tx.QueryRow(`
 SELECT job_id, step_id, engine, state, lease_node_id, lease_instance_id,
-       lease_epoch, lease_expires_at
+       lease_epoch, lease_expires_at, params
 FROM scan_work_items WHERE id=$1 FOR UPDATE`, batch.WorkItemID).
-		Scan(&jobID, &stepID, &engine, &state, &leaseNodeID, &leaseInstance, &leaseEpoch, &leaseExpires)
+		Scan(&jobID, &stepID, &engine, &state, &leaseNodeID, &leaseInstance, &leaseEpoch, &leaseExpires, &paramsRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrScanWorkCancelled
 	}
@@ -167,6 +168,9 @@ WHERE id=$5`,
 			Metadata:   provenanceMeta,
 		},
 	}
+	// The work item is the source of truth for candidate policy: an older or
+	// remote node may not stamp the category or redact secrets itself.
+	defaultCategory, redact := candidatePolicy(paramsRaw)
 	for i, obs := range batch.Observations {
 		if strings.TrimSpace(obs.RecordHash) == "" {
 			obs.RecordHash = observationHash(obs)
@@ -187,7 +191,7 @@ RETURNING id`,
 			return nil, fmt.Errorf("observation %d: %w", i, err)
 		}
 		result.Observations++
-		applied, err := applyObservationTx(as, tx, jobID, runID, obsID, taskID.Int64, batch.Engine, obs)
+		applied, err := applyObservationTx(as, tx, jobID, runID, obsID, taskID.Int64, batch.Engine, defaultCategory, redact, obs)
 		if err != nil {
 			return nil, fmt.Errorf("observation %d: %w", i, err)
 		}
@@ -243,7 +247,28 @@ func observationHash(obs scan.ScanObservation) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID int64, engine string, obs scan.ScanObservation) (observationApplied, error) {
+// candidatePolicy derives the category and redaction flag from the work item
+// params. Nodes set both, but the control plane must not trust them to.
+func candidatePolicy(params []byte) (string, bool) {
+	category := scan.CandidateCategoryVulnerability
+	redact := false
+	if len(params) == 0 {
+		return category, redact
+	}
+	var p map[string]any
+	if json.Unmarshal(params, &p) != nil {
+		return category, redact
+	}
+	if v, ok := p["candidate_category"].(string); ok {
+		category = scan.NormalizeCandidateCategory(v)
+	}
+	if v, ok := p["redact"].(bool); ok {
+		redact = v
+	}
+	return category, redact
+}
+
+func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID int64, engine, defaultCategory string, redact bool, obs scan.ScanObservation) (observationApplied, error) {
 	var out observationApplied
 	var payload scan.ObservationPayload
 	if len(obs.Data) > 0 {
@@ -292,15 +317,24 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID 
 		if len(data) == 0 {
 			data = []byte(`{}`)
 		}
+		if redact {
+			masked := &ingest.Result{Candidates: []ingest.Candidate{{Data: data}}}
+			masked.RedactCandidateSecrets()
+			data = masked.Candidates[0].Data
+		}
 		title := strings.TrimSpace(c.Title)
 		if title == "" {
 			title = strings.TrimSpace(c.TemplateID)
+		}
+		category := scan.NormalizeCandidateCategory(c.Category)
+		if strings.TrimSpace(c.Category) == "" {
+			category = defaultCategory
 		}
 		if _, err := tx.Exec(`
 INSERT INTO scan_candidates(job_id, run_id, observation_id, engine, severity, title, asset_key, category, state, data)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9::jsonb)`,
 			jobID, runID, obsID, engine, strings.ToLower(c.Severity), title, obs.AssetKey,
-			scan.NormalizeCandidateCategory(c.Category), data); err != nil {
+			category, data); err != nil {
 			return out, err
 		}
 		out.Candidate = true
