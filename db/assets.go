@@ -41,19 +41,19 @@ type Asset struct {
 	AppDescription string `json:"app_description,omitempty"`
 	AppICP         string `json:"app_icp,omitempty"`
 	// service fields
-	URL           string           `json:"url,omitempty"`
-	ServiceType   string           `json:"service_type,omitempty"`
-	ServiceName   string           `json:"service_name,omitempty"`
-	ServiceProduct string          `json:"service_product,omitempty"`
-	ServiceVersion string          `json:"service_version,omitempty"`
-	ServiceCPE     []string        `json:"service_cpe,omitempty"`
-	FaviconMMH3   string           `json:"favicon_mmh3,omitempty"`
-	FaviconURL    string           `json:"favicon_url,omitempty"`
-	StatusCode    *int             `json:"status_code,omitempty"`
-	ContentLength *int64           `json:"content_length,omitempty"`
-	PageTitle     string           `json:"page_title,omitempty"`
-	Technologies  []string         `json:"technologies,omitempty"`
-	Auth          []map[string]any `json:"auth,omitempty"`
+	URL            string           `json:"url,omitempty"`
+	ServiceType    string           `json:"service_type,omitempty"`
+	ServiceName    string           `json:"service_name,omitempty"`
+	ServiceProduct string           `json:"service_product,omitempty"`
+	ServiceVersion string           `json:"service_version,omitempty"`
+	ServiceCPE     []string         `json:"service_cpe,omitempty"`
+	FaviconMMH3    string           `json:"favicon_mmh3,omitempty"`
+	FaviconURL     string           `json:"favicon_url,omitempty"`
+	StatusCode     *int             `json:"status_code,omitempty"`
+	ContentLength  *int64           `json:"content_length,omitempty"`
+	PageTitle      string           `json:"page_title,omitempty"`
+	Technologies   []string         `json:"technologies,omitempty"`
+	Auth           []map[string]any `json:"auth,omitempty"`
 	// endpoint fields
 	Method string           `json:"method,omitempty"`
 	Params []map[string]any `json:"params,omitempty"`
