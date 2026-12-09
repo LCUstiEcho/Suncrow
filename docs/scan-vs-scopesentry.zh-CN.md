@@ -31,16 +31,16 @@
 | 能力 | Suncrow | ScopeSentry | 说明 |
 |---|---|---|---|
 | 子域名枚举 | ✅ subfinder | ✅ subfinder + ksubdomain | 对方多一个爆破式枚举与泛解析处理 |
-| 被动 URL / 历史数据 | — | ✅ wayback、commoncrawl、alienvault | 我们只能靠 katana 主动爬 |
-| 子域接管检测 | — | ✅ 独立模块 | 常见高价值低噪声漏洞类型 |
+| 被动 URL / 历史数据 | ✅ gau（wayback/commoncrawl/OTX/urlscan） | ✅ wayback、commoncrawl、alienvault | 作用域/静态后缀/去重/上限在节点侧完成 |
+| 子域接管检测 | ✅ nuclei 接管模板 + 悬挂 CNAME | ✅ 独立模块 | 候选分类 `takeover`，不进 finding |
 | 端口扫描 | ✅ naabu | ✅ rustscan | 对方更快，我们靠 naabu + nmap |
-| 服务/协议指纹 | 🟡 nmap `-sV` | ✅ fingerprintx | 缺少专门的协议指纹器 |
+| 服务/协议指纹 | ✅ nmap `-sV` + product/version/CPE 持久化 | ✅ fingerprintx | fingerprintx 仍可作为 P1 提速项 |
 | CDN 跳过 | 🟡 naabu `skip_cdn` 参数 | ✅ 独立 skipcdn 模块 | 我们只有端口阶段的粗粒度开关 |
 | HTTP 探测/截图 | ✅ httpx（含截图） | ✅ httpx（含截图） | 持平 |
 | Web 爬虫 | ✅ katana | ✅ katana + rad | 对方多一个 rad |
 | 目录扫描 | 🟡 ffuf | ✅ sentrydir | 对方有泛解析/动态内容对比/递归 |
 | 漏洞扫描 | ✅ nuclei（模板随镜像固定） | ✅ nuclei + POC 导入 | 我们换模板要重建镜像 |
-| 敏感信息泄露 | — | ✅ 正则 + trufflehog（含 PDF） | 完全缺失 |
+| 敏感信息泄露 | 🟡 nuclei exposures + 自研模板 + 强制脱敏 | ✅ 正则 + trufflehog（含 PDF） | 已覆盖 Web 面；PDF/大文件与验证型扫描仍缺 |
 | 页面监控/内容差异 | — | ✅ 页面监控 | 我们的 diff 是资产级，不是页面内容级 |
 | 自定义 Web 指纹 | — | ✅ 指纹规则管理 | 我们只有 httpx 技术栈 + favicon/icon |
 | Web 资产识别 | ✅ httpx + favicon + icon | ✅ webfingerprint | 持平，路线不同 |
@@ -71,10 +71,13 @@
 
 ### P0：直接影响发现率
 
-1. **子域接管**：没有该检测，等于少一类高性价比漏洞。
-2. **被动 URL 源**：没有 wayback / commoncrawl / alienvault，历史端点覆盖率明显低于对方。
-3. **敏感信息**：没有 trufflehog / 正则引擎，泄漏类风险完全看不见。
-4. **服务指纹**：只有 nmap `-sV`，协议识别粒度和速度都不如 fingerprintx。
+P0 四项已于 2026-12-09 落地，实现与验证记录见
+`docs/scan-p0-design.zh-CN.md` §14：
+
+1. **子域接管** ✅：`takeover` stage，候选分类 `takeover`。
+2. **被动 URL 源** ✅：`urls` stage（gau 2.2.4），输入类型 `domain`。
+3. **敏感信息** ✅：`secrets` stage，节点侧强制脱敏，不落原文与原始产物。
+4. **服务指纹** ✅：nmap product/version/CPE 写入 `assets` 并在资产页展示。
 
 ### P1：影响扫描质量与运维
 
