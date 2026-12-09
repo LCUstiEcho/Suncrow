@@ -156,6 +156,14 @@ func TestScanExecutionLeaseAndObservations(t *testing.T) {
 	if job.Status != scan.JobStatusCompleted {
 		t.Fatalf("job status = %q, want completed", job.Status)
 	}
+	var finishEvents int
+	if err := d.QueryRow(`SELECT count(*) FROM notification_events
+WHERE kind='scan_job_finished' AND snapshot->>'job_id'=$1`, fmt.Sprint(job.ID)).Scan(&finishEvents); err != nil {
+		t.Fatal(err)
+	}
+	if finishEvents != 1 {
+		t.Fatalf("scan_job_finished events for job %d = %d, want 1", job.ID, finishEvents)
+	}
 	candidates, err := store.ListScanJobCandidates(job.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)

@@ -78,6 +78,7 @@ function formFromChannel(ch: NotificationChannel): ChannelForm {
     onStatusChange: f.on_status_change ?? false,
     onQuotaAlert: f.on_quota_alert ?? false,
     onScanNodeOffline: f.on_scan_node_offline ?? false,
+    onScanJobFinished: f.on_scan_job_finished ?? false,
   };
 }
 

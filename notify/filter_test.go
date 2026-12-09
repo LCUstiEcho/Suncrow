@@ -74,6 +74,20 @@ func TestMatchScanNodeOfflineOptIn(t *testing.T) {
 	}
 }
 
+func TestMatchScanJobFinishedOptIn(t *testing.T) {
+	ev := Snapshot{Kind: EventScanJobFinished}
+	if Match(Filter{}, ev) {
+		t.Fatal("scan job completion alerts must be opt-in")
+	}
+	if !Match(Filter{OnScanJobFinished: true}, ev) {
+		t.Fatal("opted-in channel should receive scan job completion alerts")
+	}
+	// A channel that only opted into node alerts must not receive job alerts.
+	if Match(Filter{OnScanNodeOffline: true}, ev) {
+		t.Fatal("node-offline opt-in must not imply job-completion opt-in")
+	}
+}
+
 func TestMatchScopeRestrictions(t *testing.T) {
 	ev := Snapshot{
 		Kind:      EventFindingCreated,

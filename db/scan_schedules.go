@@ -538,7 +538,7 @@ RETURNING id`,
 		if err := ensureScanSteps(tx, &scan.Job{ID: jobID, ProfileID: &profileID}); err != nil {
 			return fired, err
 		}
-		if err := advanceScanJob(tx, jobID); err != nil {
+		if err := advanceScanJob(tx, jobID, true); err != nil {
 			return fired, err
 		}
 		if _, err := tx.Exec(`UPDATE scan_schedule_runs SET job_id=$1 WHERE id=$2`, jobID, runID); err != nil {

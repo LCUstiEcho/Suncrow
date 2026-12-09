@@ -848,6 +848,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <NativeSelect
               size="sm"
+              className="shrink-0"
               value={scopeKind}
               onChange={(e) =>
                 dispatch({ type: "scopeFormChanged", patch: { kind: e.target.value as TaskScopeRow["kind"] } })
@@ -862,7 +863,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               <NativeSelectOption value="company">{t("Company")}</NativeSelectOption>
             </NativeSelect>
             <Textarea
-              className="h-9 max-h-9 min-h-9 w-72 resize-none py-1 text-sm [field-sizing:fixed]"
+              className="h-9 max-h-9 min-h-9 min-w-0 flex-1 basis-64 resize-none py-1 text-sm [field-sizing:fixed]"
               rows={1}
               placeholder={
                 scopeKind === "company"
@@ -885,6 +886,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <Button
               size="sm"
               variant="outline"
+              className="shrink-0"
               disabled={scopeBusy || !scopeValueInput.trim()}
               onClick={() => void addScope()}
             >
