@@ -12,7 +12,10 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  ServerIcon,
+  TargetIcon,
   Trash2Icon,
+  WorkflowIcon,
   ZapIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -35,13 +38,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { ScanProfile, ScanSchedule, ScanScheduleRun } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
+import { ScanFormSection, ScanPlacementSelect, TargetScopeField, WorkflowSelect } from "../_components/scan-form";
 import { ScanTime, scanTargets, scopeFromLines } from "../_components/scan-shared";
 
 type ScheduleMode = "interval" | "daily" | "weekly" | "monthly" | "custom";
@@ -626,259 +631,285 @@ function ScheduleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader>
-          <DialogTitle>{edit ? t("Edit scan schedule") : t("New scan schedule")}</DialogTitle>
-          <DialogDescription>
-            {t(
-              "Choose a recurring time or use advanced Cron in an IANA timezone. The schedule creates jobs; execution still uses the same lease queue and node placement.",
-            )}
-          </DialogDescription>
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+        <DialogHeader className="flex-row items-start gap-3 border-b bg-muted/20 px-5 py-4">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+            <CalendarClockIcon className="size-4" />
+          </span>
+          <div className="grid min-w-0 flex-1 gap-1 pr-7">
+            <DialogTitle className="text-base">
+              {edit ? t("Edit scan schedule") : t("New scan schedule")}
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed">
+              {t(
+                "Choose a recurring time or use advanced Cron in an IANA timezone. The schedule creates jobs; execution still uses the same lease queue and node placement.",
+              )}
+            </DialogDescription>
+          </div>
         </DialogHeader>
-        <div className="grid gap-4">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid gap-1.5">
-              <Label>{t("Name")}</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="grid gap-1.5">
-              <Label>{t("Workflow")}</Label>
-              <Select value={profileId} onValueChange={setProfileId}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {templates.map((p) => (
-                    <SelectItem key={p.id} value={String(p.id)}>
-                      {p.name} v{p.version}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <div className="grid gap-1.5">
-            <Label>{t("Targets (one per line)")}</Label>
-            <Textarea
-              value={targets}
-              onChange={(e) => setTargets(e.target.value)}
-              rows={6}
-              className="font-mono text-xs"
-            />
-          </div>
-          <div className="rounded-xl border bg-muted/20 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <CalendarClockIcon className="size-4 text-primary" />
-                <span className="font-medium text-sm">{t("Run frequency")}</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Quick presets")}</span>
-                {presets.map((preset) => (
-                  <Button
-                    key={preset.label}
-                    type="button"
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => applyPreset(preset.value)}
-                  >
-                    {preset.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
-              {modes.map((item) => (
-                <Button
-                  key={item.value}
-                  type="button"
-                  variant={mode === item.value ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => selectMode(item.value)}
-                >
-                  {item.label}
-                </Button>
-              ))}
-            </div>
-
-            <div className={["mt-3 grid gap-3", mode === "daily" ? "sm:grid-cols-2" : "sm:grid-cols-3"].join(" ")}>
-              {mode === "interval" && (
-                <>
-                  <div className="grid gap-1.5">
-                    <Label>{t("Every N hours")}</Label>
-                    <Select value={intervalHours} onValueChange={setIntervalHours}>
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {intervalOptions.map((value) => (
-                          <SelectItem key={value} value={value}>
-                            {value}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label>{t("At minute")}</Label>
-                    <Select value={minute} onValueChange={setMinute}>
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {minuteOptions.map((value) => (
-                          <SelectItem key={value} value={value}>
-                            {value}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </>
-              )}
-              {mode === "weekly" && (
-                <div className="grid gap-1.5">
-                  <Label>{t("Weekday")}</Label>
-                  <Select value={weekday} onValueChange={setWeekday}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {WEEKDAYS.map((value) => (
-                        <SelectItem key={value} value={value}>
-                          {t(WEEKDAY_KEYS[Number(value)] ?? "Monday")}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-              {mode === "monthly" && (
-                <div className="grid gap-1.5">
-                  <Label>{t("Day of month")}</Label>
-                  <Select value={monthDay} onValueChange={setMonthDay}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MONTH_DAYS.map((value) => (
-                        <SelectItem key={value} value={value}>
-                          {value}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-              {(mode === "daily" || mode === "weekly" || mode === "monthly") && (
-                <div className="grid gap-1.5">
-                  <Label>{t("Time of day")}</Label>
-                  <Input type="time" value={time} onChange={(e) => setTime(e.target.value || "02:00")} />
-                </div>
-              )}
-              {mode === "custom" && (
-                <div className="grid gap-1.5 sm:col-span-2">
-                  <Label>{t("Cron expression")}</Label>
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-4">
+          <div className="grid gap-3">
+            <ScanFormSection icon={WorkflowIcon} title={t("Basics")}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-2">
+                  <Label htmlFor="scan-schedule-name">{t("Name")}</Label>
                   <Input
-                    value={customCron}
-                    onChange={(e) => setCustomCron(e.target.value)}
-                    className="font-mono"
-                    placeholder="0 2 * * *"
+                    id="scan-schedule-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="h-9 rounded-lg bg-background/70"
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    {t("Use five fields: minute hour day month weekday.")}
-                  </p>
                 </div>
-              )}
-              <div className="grid gap-1.5">
-                <Label>{t("Timezone")}</Label>
-                <Input
-                  value={timezone}
-                  onChange={(e) => setTimezone(e.target.value)}
-                  className="font-mono"
-                  placeholder="Asia/Shanghai"
-                />
+                <div className="grid gap-2">
+                  <Label>{t("Workflow")}</Label>
+                  <WorkflowSelect
+                    value={profileId}
+                    onValueChange={setProfileId}
+                    templates={templates}
+                    placeholder={t("Built-in web baseline")}
+                  />
+                </div>
               </div>
-            </div>
+            </ScanFormSection>
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/60 px-3 py-2">
-              <span className="flex items-center gap-1.5 text-xs">
-                <CalendarClockIcon className="size-3.5 text-primary" />
-                <span className="font-medium">{summary}</span>
-              </span>
-              <code className="font-mono text-[10px] text-muted-foreground">{cron}</code>
-            </div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid gap-1.5">
-              <Label>{t("Node placement")}</Label>
-              <Select value={placement} onValueChange={setPlacement}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="local_only">{t("Local node only")}</SelectItem>
-                  <SelectItem value="local_first">{t("Local first")}</SelectItem>
-                  <SelectItem value="auto">{t("Any online node")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid gap-1.5">
-              <Label>{t("Grace seconds")}</Label>
-              <Input type="number" value={grace} onChange={(e) => setGrace(e.target.value)} />
-            </div>
-          </div>
-          {placement === "local_first" && (
-            <label htmlFor="scan-schedule-overflow" className="flex items-center gap-2 text-sm">
-              <Checkbox
-                id="scan-schedule-overflow"
-                checked={overflow}
-                onCheckedChange={(v) => setOverflow(v === true)}
+            <ScanFormSection icon={TargetIcon} title={t("Targets")}>
+              <TargetScopeField
+                id="scan-schedule-targets"
+                value={targets}
+                onValueChange={setTargets}
               />
-              {t("Allow remote overflow when the local node is busy or offline")}
-            </label>
-          )}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="grid gap-1.5">
-              <Label>{t("Missed policy")}</Label>
-              <Select value={missed} onValueChange={setMissed}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="skip">{t("Skip missed runs")}</SelectItem>
-                  <SelectItem value="catch_up_once">{t("Catch up once")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid gap-1.5">
-              <Label>{t("Overlap policy")}</Label>
-              <Select value={overlap} onValueChange={setOverlap}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="skip">{t("Skip while running")}</SelectItem>
-                  <SelectItem value="queue_one">{t("Queue one")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid gap-1.5">
-              <Label>{t("Max runtime seconds")}</Label>
-              <Input type="number" value={maxRuntime} onChange={(e) => setMaxRuntime(e.target.value)} />
-            </div>
+            </ScanFormSection>
+
+            <ScanFormSection icon={CalendarClockIcon} title={t("Run frequency")}>
+              <div className="grid gap-2">
+                <div className="grid grid-cols-5 gap-1 rounded-lg bg-muted/60 p-1">
+                  {modes.map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      aria-pressed={mode === item.value}
+                      onClick={() => selectMode(item.value)}
+                      className={cn(
+                        "h-7 rounded-md px-1 text-xs font-medium transition-all",
+                        mode === item.value
+                          ? "bg-background text-foreground shadow-sm ring-1 ring-border dark:bg-primary/15 dark:text-primary dark:ring-primary/30"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                    {t("Quick presets")}
+                  </span>
+                  {presets.map((preset) => (
+                    <Button
+                      key={preset.label}
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="h-6 rounded-full bg-background/60 px-2.5 text-[10px] font-normal"
+                      onClick={() => applyPreset(preset.value)}
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className={cn("grid gap-3", mode === "daily" ? "sm:grid-cols-2" : "sm:grid-cols-3")}>
+                {mode === "interval" && (
+                  <>
+                    <div className="grid gap-2">
+                      <Label>{t("Every N hours")}</Label>
+                      <Select value={intervalHours} onValueChange={setIntervalHours}>
+                        <SelectTrigger size="lg" className="w-full rounded-lg bg-background/70">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="min-w-(--radix-select-trigger-width)">
+                          {intervalOptions.map((value) => (
+                            <SelectItem key={value} value={value}>
+                              {value}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label>{t("At minute")}</Label>
+                      <Select value={minute} onValueChange={setMinute}>
+                        <SelectTrigger size="lg" className="w-full rounded-lg bg-background/70">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="min-w-(--radix-select-trigger-width)">
+                          {minuteOptions.map((value) => (
+                            <SelectItem key={value} value={value}>
+                              {value}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </>
+                )}
+                {mode === "weekly" && (
+                  <div className="grid gap-2">
+                    <Label>{t("Weekday")}</Label>
+                    <Select value={weekday} onValueChange={setWeekday}>
+                      <SelectTrigger size="lg" className="w-full rounded-lg bg-background/70">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="min-w-(--radix-select-trigger-width)">
+                        {WEEKDAYS.map((value) => (
+                          <SelectItem key={value} value={value}>
+                            {t(WEEKDAY_KEYS[Number(value)] ?? "Monday")}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                {mode === "monthly" && (
+                  <div className="grid gap-2">
+                    <Label>{t("Day of month")}</Label>
+                    <Select value={monthDay} onValueChange={setMonthDay}>
+                      <SelectTrigger size="lg" className="w-full rounded-lg bg-background/70">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="min-w-(--radix-select-trigger-width)">
+                        {MONTH_DAYS.map((value) => (
+                          <SelectItem key={value} value={value}>
+                            {value}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                {(mode === "daily" || mode === "weekly" || mode === "monthly") && (
+                  <div className="grid gap-2">
+                    <Label>{t("Time of day")}</Label>
+                    <Input
+                      type="time"
+                      value={time}
+                      onChange={(e) => setTime(e.target.value || "02:00")}
+                      className="h-9 rounded-lg bg-background/70"
+                    />
+                  </div>
+                )}
+                {mode === "custom" && (
+                  <div className="grid gap-2 sm:col-span-2">
+                    <Label>{t("Cron expression")}</Label>
+                    <Input
+                      value={customCron}
+                      onChange={(e) => setCustomCron(e.target.value)}
+                      className="h-9 rounded-lg bg-background/70 font-mono"
+                      placeholder="0 2 * * *"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      {t("Use five fields: minute hour day month weekday.")}
+                    </p>
+                  </div>
+                )}
+                <div className="grid gap-2">
+                  <Label>{t("Timezone")}</Label>
+                  <Input
+                    value={timezone}
+                    onChange={(e) => setTimezone(e.target.value)}
+                    className="h-9 rounded-lg bg-background/70 font-mono"
+                    placeholder="Asia/Shanghai"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/15 bg-primary/5 px-3 py-2">
+                <span className="flex min-w-0 items-center gap-1.5 text-xs">
+                  <CalendarClockIcon className="size-3.5 shrink-0 text-primary" />
+                  <span className="truncate font-medium">{summary}</span>
+                </span>
+                <code className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {cron}
+                </code>
+              </div>
+            </ScanFormSection>
+
+            <ScanFormSection icon={ServerIcon} title={t("Execution")}>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid gap-2">
+                  <Label>{t("Node placement")}</Label>
+                  <ScanPlacementSelect value={placement} onValueChange={setPlacement} />
+                </div>
+                <div className="grid gap-2">
+                  <Label>{t("Missed policy")}</Label>
+                  <Select value={missed} onValueChange={setMissed}>
+                    <SelectTrigger size="lg" className="w-full rounded-lg bg-background/70">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="min-w-(--radix-select-trigger-width)">
+                      <SelectItem value="skip">{t("Skip missed runs")}</SelectItem>
+                      <SelectItem value="catch_up_once">{t("Catch up once")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid gap-2">
+                  <Label>{t("Overlap policy")}</Label>
+                  <Select value={overlap} onValueChange={setOverlap}>
+                    <SelectTrigger size="lg" className="w-full rounded-lg bg-background/70">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="min-w-(--radix-select-trigger-width)">
+                      <SelectItem value="skip">{t("Skip while running")}</SelectItem>
+                      <SelectItem value="queue_one">{t("Queue one")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid gap-2">
+                  <Label>{t("Grace seconds")}</Label>
+                  <Input
+                    type="number"
+                    value={grace}
+                    onChange={(e) => setGrace(e.target.value)}
+                    className="h-9 rounded-lg bg-background/70"
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label>{t("Max runtime seconds")}</Label>
+                  <Input
+                    type="number"
+                    value={maxRuntime}
+                    onChange={(e) => setMaxRuntime(e.target.value)}
+                    className="h-9 rounded-lg bg-background/70"
+                  />
+                </div>
+              </div>
+              {placement === "local_first" && (
+                <label
+                  htmlFor="scan-schedule-overflow"
+                  className="flex items-start gap-3 rounded-lg border border-border/70 bg-background/50 p-3"
+                >
+                  <Checkbox
+                    id="scan-schedule-overflow"
+                    checked={overflow}
+                    onCheckedChange={(v) => setOverflow(v === true)}
+                    className="mt-0.5"
+                  />
+                  <span className="text-xs leading-relaxed">
+                    {t("Allow remote overflow when the local node is busy or offline")}
+                  </span>
+                </label>
+              )}
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/50 px-3 py-2.5">
+                <Label htmlFor="scan-schedule-enabled" className="text-sm font-medium">
+                  {t("Enabled")}
+                </Label>
+                <Switch id="scan-schedule-enabled" checked={enabled} onCheckedChange={setEnabled} />
+              </div>
+            </ScanFormSection>
           </div>
-          <label htmlFor="scan-schedule-enabled" className="flex items-center gap-2 text-sm">
-            <Checkbox
-              id="scan-schedule-enabled"
-              checked={enabled}
-              onCheckedChange={(v) => setEnabled(v === true)}
-            />
-            {t("Enabled")}
-          </label>
         </div>
-        <DialogFooter>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-t bg-muted/30 px-5 py-3">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
             {t("Cancel")}
           </Button>

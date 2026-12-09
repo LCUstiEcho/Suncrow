@@ -53,6 +53,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -561,18 +562,25 @@ function WorkflowGroup({
           </Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            className="h-7 rounded-md border bg-background px-2 font-mono text-[10px]"
+          <Select
             value={selectedID}
-            onChange={(event) => setSelectedID(event.target.value)}
-            aria-label={t("Workflow version")}
+            onValueChange={setSelectedID}
           >
-            {versions.map((version) => (
-              <option key={version.id} value={version.id}>
-                v{version.version} · #{version.id}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              size="sm"
+              className="w-fit gap-1 font-mono text-[10px]"
+              aria-label={t("Workflow version")}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {versions.map((version) => (
+                <SelectItem key={version.id} value={String(version.id)} className="font-mono text-[10px]">
+                  v{version.version} · #{version.id}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <span className="text-[10px] text-muted-foreground">
             {t("Updated")} <ScanTime value={selected?.updated_at} />
           </span>
@@ -1095,17 +1103,21 @@ function WorkflowDialog({
                 </Field>
                 <div className="grid grid-cols-2 gap-2">
                   <Field label={t("Input")}>
-                    <select
-                      className="h-8 w-full rounded-md border bg-background px-2 font-mono text-xs"
+                    <Select
                       value={selected.input}
-                      onChange={(event) => updateStage(selected.key, { input: event.target.value })}
+                      onValueChange={(value) => updateStage(selected.key, { input: value })}
                     >
-                      {INPUT_KINDS.map((input) => (
-                        <option key={input} value={input}>
-                          {input}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger className="w-full font-mono text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {INPUT_KINDS.map((input) => (
+                          <SelectItem key={input} value={input} className="font-mono text-xs">
+                            {input}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </Field>
                   <Field label={t("Batch size")}>
                     <Input

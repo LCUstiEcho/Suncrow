@@ -862,7 +862,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               <NativeSelectOption value="company">{t("Company")}</NativeSelectOption>
             </NativeSelect>
             <Textarea
-              className="min-h-7 w-72 resize-y py-1 text-sm"
+              className="h-9 max-h-9 min-h-9 w-72 resize-none py-1 text-sm [field-sizing:fixed]"
               rows={1}
               placeholder={
                 scopeKind === "company"
