@@ -21,6 +21,8 @@ import type {
   Asset,
   AssetCompletion,
   AssetFacets,
+  AssetFamilyDetail,
+  AssetFamilySummary,
   AssetHealth,
   AssetInterceptRule,
   AssetInterceptRuleInput,
@@ -795,6 +797,37 @@ export const api = {
     p.set("limit", String(limit));
     if (unassigned) p.set("unassigned", "1");
     return get<AssetFacets>(`/assets/facets?${p.toString()}`);
+  },
+  assetFamilies: (q = "", limit = 25, offset = 0, companyId: number | null = null, unassigned = false) => {
+    const p = new URLSearchParams();
+    if (q) p.set("q", q);
+    if (companyId) p.set("company_id", String(companyId));
+    if (unassigned) p.set("unassigned", "1");
+    p.set("limit", String(limit));
+    p.set("offset", String(offset));
+    return get<{ count: number; total: number; families: AssetFamilySummary[] }>(
+      `/assets/families?${p.toString()}`,
+    ).then((r) => ({
+      families: (r?.families ?? []).map((family) => ({ ...family, sources: family.sources ?? [] })),
+      total: r?.total ?? r?.count ?? 0,
+    }));
+  },
+  assetFamily: (rootDomain: string, companyId: number | null = null, perType = 20, unassigned = false) => {
+    const p = new URLSearchParams({ root_domain: rootDomain, per_type: String(perType) });
+    if (companyId) p.set("company_id", String(companyId));
+    if (unassigned) p.set("unassigned", "1");
+    return get<{ family: AssetFamilyDetail }>(`/assets/family?${p.toString()}`).then((r) => {
+      const family = r?.family;
+      return {
+        root_domain: family?.root_domain ?? rootDomain,
+        counts: family?.counts ?? {},
+        ip_count: family?.ip_count ?? 0,
+        total: family?.total ?? 0,
+        last_seen: family?.last_seen ?? "",
+        assets: family?.assets ?? [],
+        sources: family?.sources ?? [],
+      };
+    });
   },
   suspiciousAssets: (type = "", limit = 50, offset = 0, companyId: number | null = null) =>
     get<{ count: number; total: number; assets: Asset[] }>(

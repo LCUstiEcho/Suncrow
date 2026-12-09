@@ -30,6 +30,7 @@ import {
   SmartphoneIcon,
   SparklesIcon,
   Trash2Icon,
+  WaypointsIcon,
   XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -84,6 +85,7 @@ import type {
   Asset,
   AssetCompletion,
   AssetCompletionLane,
+  AssetFamilyDetail,
   AssetHealth,
   AssetOverview,
   AssetProvenance,
@@ -91,6 +93,7 @@ import type {
   AssetScanHistoryItem,
   AssetSourceKind,
   Company,
+  NewAssetType,
 } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
@@ -103,10 +106,11 @@ import {
   type FacetSelection,
 } from "./_components/asset-facet-filter";
 import { AssetOverviewPanel } from "./_components/asset-overview";
+import { AssetFamiliesPanel, FamilyDetailBody, familyKey } from "./_components/asset-families";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
-type AssetTab = "overview" | AssetTypeTab;
+type AssetTab = "overview" | "families" | AssetTypeTab;
 type CompanyFilterOption = {
   id: string;
   label: string;
@@ -125,6 +129,7 @@ const DATA_TABS: { key: AssetTypeTab; label: string; icon: LucideIcon; tone: str
 ];
 const TABS: { key: AssetTab; label: string; icon: LucideIcon; tone: string }[] = [
   { key: "overview", label: t("Overview"), icon: LayoutDashboardIcon, tone: "bg-cyan-500/12 text-cyan-600" },
+  { key: "families", label: t("Asset families"), icon: WaypointsIcon, tone: "bg-emerald-500/12 text-emerald-600" },
   ...DATA_TABS,
 ];
 const TAB_KEYS = TABS.map((item) => item.key);
@@ -398,7 +403,7 @@ export default function AssetsPage() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is an explicit manual-reload trigger.
   React.useEffect(() => {
-    if (tab === "overview") return;
+    if (tab === "overview" || tab === "families") return;
     const request = ++assetsRequestRef.current;
     const dsl = effectiveQuery;
     dispatch({ type: "list/loadStarted" });
@@ -537,7 +542,7 @@ export default function AssetsPage() {
 
   const [exporting, setExporting] = React.useState(false);
   const exportAssets = async (format: "csv" | "json") => {
-    if (exporting || tab === "overview") return;
+    if (exporting || tab === "overview" || tab === "families") return;
     setExporting(true);
     try {
       const { blob, filename } = await api.exportAssets({
@@ -597,7 +602,7 @@ export default function AssetsPage() {
                 {t("Asset Sync")}
               </Link>
             </Button>
-            {tab !== "overview" && (
+            {tab !== "overview" && tab !== "families" && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm" disabled={exporting}>
@@ -733,17 +738,19 @@ export default function AssetsPage() {
               >
                 <item.icon className="size-3.5" />
                 <span>{item.label}</span>
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
-                  {item.key === "overview" ? totalAssets : (counts[item.key] ?? 0)}
-                </span>
+                {item.key !== "families" && (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+                    {item.key === "overview" ? totalAssets : (counts[item.key] ?? 0)}
+                  </span>
+                )}
               </TabsTrigger>
             ))}
           </TabsList>
         </div>
 
         <div className="flex flex-wrap items-start gap-2">
-          {tab !== "overview" && searchBox}
-          {tab !== "overview" && (
+          {tab !== "overview" && tab !== "families" && searchBox}
+          {tab !== "overview" && tab !== "families" && (
             <div className="mt-[5px] flex min-w-0 flex-wrap items-center gap-2">
               <AssetFacetFilter
                 type={tab}
@@ -754,7 +761,7 @@ export default function AssetsPage() {
               />
             </div>
           )}
-          {tab !== "overview" && (
+          {tab !== "overview" && tab !== "families" && (
             <div className="ml-auto mt-[5px] shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
               {t("{count} assets", { count: total })}
             </div>
@@ -783,6 +790,16 @@ export default function AssetsPage() {
             }}
             onReviewQuality={openQuality}
             onRefresh={refresh}
+          />
+        ) : tab === "families" ? (
+          <AssetFamiliesPanel
+            companyId={companyId}
+            unassigned={unassignedOnly}
+            onOpenAsset={setDetail}
+            onOpenType={(type, nextQuery) => {
+              selectTab(type);
+              if (nextQuery) setQuery(nextQuery);
+            }}
           />
         ) : (
           <div className="flex min-h-0 min-w-0 flex-1 gap-3">
@@ -863,10 +880,18 @@ export default function AssetsPage() {
 
       <AssetDetailSheet
         asset={detail}
+        companyId={companyId}
+        unassigned={unassignedOnly}
         companyName={companyName}
         onClose={() => setDetail(null)}
         onAssetUpdated={(next) => setDetail((current) => (current?.id === next.id ? next : current))}
         onRefresh={refresh}
+        onOpenAsset={(next) => setDetail(next)}
+        onOpenType={(type, nextQuery) => {
+          setDetail(null);
+          selectTab(type);
+          if (nextQuery) setQuery(nextQuery);
+        }}
       />
 
       <Sheet open={qualityOpen} onOpenChange={setQualityOpen}>
@@ -1751,16 +1776,24 @@ function CompletionLaneBadge({
 
 function AssetDetailSheet({
   asset,
+  companyId,
+  unassigned,
   companyName,
   onClose,
   onAssetUpdated,
   onRefresh,
+  onOpenAsset,
+  onOpenType,
 }: {
   asset: Asset | null;
+  companyId: number | null;
+  unassigned: boolean;
   companyName: (id?: number) => string;
   onClose: () => void;
   onAssetUpdated: (asset: Asset) => void;
   onRefresh: () => void;
+  onOpenAsset: (asset: Asset) => void;
+  onOpenType: (type: NewAssetType, query?: string) => void;
 }) {
   const router = useRouter();
   const assetID = asset?.id ?? 0;
@@ -1771,7 +1804,10 @@ function AssetDetailSheet({
   const [editingTags, setEditingTags] = React.useState(false);
   const [tagDraft, setTagDraft] = React.useState("");
   const [savedTags, setSavedTags] = React.useState<string[] | null>(null);
-  const [detailTab, setDetailTab] = React.useState<"overview" | "details" | "history">("overview");
+  const [detailTab, setDetailTab] = React.useState<"overview" | "details" | "history" | "family">("overview");
+  const [familyDetail, setFamilyDetail] = React.useState<AssetFamilyDetail | null>(null);
+  const [familyLoading, setFamilyLoading] = React.useState(false);
+  const [familyError, setFamilyError] = React.useState("");
   const [screenshotBusy, setScreenshotBusy] = React.useState(false);
   const [enrichBusy, setEnrichBusy] = React.useState(false);
   const [completion, setCompletion] = React.useState<AssetCompletion | null>(null);
@@ -1780,6 +1816,8 @@ function AssetDetailSheet({
     onAssetUpdatedRef.current = onAssetUpdated;
   }, [onAssetUpdated]);
   const iconURL = asset ? assetIconURL(asset) : undefined;
+  const assetFamilyKey = asset ? familyKey(asset) : "";
+  const hasFamily = Boolean(assetFamilyKey) && asset?.type !== "ip";
   const refreshCompletion = React.useCallback(async () => {
     if (!assetID) {
       setCompletion(null);
@@ -1852,7 +1890,29 @@ function AssetDetailSheet({
     setTagDraft("");
     setSavedTags(null);
     setDetailTab("overview");
+    setFamilyDetail(null);
+    setFamilyError("");
   }, [assetID]);
+  React.useEffect(() => {
+    if (!hasFamily || detailTab !== "family") return;
+    let cancelled = false;
+    setFamilyLoading(true);
+    setFamilyError("");
+    api
+      .assetFamily(assetFamilyKey, companyId, 20, unassigned)
+      .then((result) => {
+        if (!cancelled) setFamilyDetail(result);
+      })
+      .catch((error) => {
+        if (!cancelled) setFamilyError(String((error as Error)?.message ?? error));
+      })
+      .finally(() => {
+        if (!cancelled) setFamilyLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [assetFamilyKey, hasFamily, detailTab, companyId, unassigned]);
   React.useEffect(() => {
     if (!assetID) {
       setScanHistory([]);
@@ -1999,6 +2059,12 @@ function AssetDetailSheet({
       fields: section.fields.filter((field) => !metricLabels.has(field.label)),
     }))
     .filter((section) => section.fields.length > 0);
+  const detailTabs: { key: typeof detailTab; label: string }[] = [
+    { key: "overview", label: t("Overview") },
+    { key: "details", label: t("HTTP & TLS") },
+    { key: "history", label: t("History") },
+  ];
+  if (hasFamily) detailTabs.push({ key: "family", label: t("Family") });
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-full! max-w-none! gap-0 overflow-hidden p-0 sm:w-[600px]! sm:max-w-[600px]!">
@@ -2107,13 +2173,7 @@ function AssetDetailSheet({
         </SheetHeader>
         <div className="flex shrink-0 gap-1 border-b bg-muted/10 px-5 py-2">
           <div className="flex flex-1 gap-1">
-            {(
-              [
-                ["overview", t("Overview")],
-                ["details", t("HTTP & TLS")],
-                ["history", t("History")],
-              ] as const
-            ).map(([key, label]) => (
+            {detailTabs.map(({ key, label }) => (
               <button
                 key={key}
                 type="button"
@@ -2336,6 +2396,31 @@ function AssetDetailSheet({
                   </p>
                 )}
               </section>
+            </div>
+          )}
+          {detailTab === "family" && (
+            <div>
+              {familyLoading ? (
+                <div className="flex h-48 items-center justify-center gap-2 text-muted-foreground text-sm">
+                  <RefreshCwIcon className="size-4 animate-spin" />
+                  {t("Loading…")}
+                </div>
+              ) : familyError ? (
+                <div className="rounded-xl border border-destructive/25 bg-destructive/[0.04] p-4 text-destructive text-sm">
+                  {familyError}
+                </div>
+              ) : familyDetail ? (
+                <FamilyDetailBody
+                  detail={familyDetail}
+                  onOpenAsset={onOpenAsset}
+                  onJump={(type) => {
+                    const root = familyDetail.root_domain;
+                    onClose();
+                    if (type === "root_domain") onOpenType("root_domain", `domain=="${root}"`);
+                    else onOpenType(type, `root_domain=="${root}"`);
+                  }}
+                />
+              ) : null}
             </div>
           )}
           {detailTab === "details" && (

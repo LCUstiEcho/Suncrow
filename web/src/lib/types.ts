@@ -394,6 +394,34 @@ export interface AssetFacets {
   geoip_configured?: boolean;
 }
 
+export interface AssetFamilySummary {
+  root_domain: string;
+  root_domain_count: number;
+  subdomain_count: number;
+  service_count: number;
+  endpoint_count: number;
+  ip_count: number;
+  total: number;
+  sources: AssetSourceKind[];
+  last_seen: string;
+}
+
+export interface AssetFamilySource {
+  source_kind: AssetSourceKind;
+  asset_count: number;
+  observation_count: number;
+}
+
+export interface AssetFamilyDetail {
+  root_domain: string;
+  counts: Record<string, number>;
+  ip_count: number;
+  total: number;
+  last_seen: string;
+  sources: AssetFamilySource[];
+  assets: Asset[];
+}
+
 export interface IntentAsset {
   intent_id: number | string;
   asset_id: number;
