@@ -2067,6 +2067,9 @@ export const api = {
   }) => post<{ token: string; registration_token: ScanRegistrationToken }>("/scan/node-registration-tokens", body),
   scanRevokeRegistrationToken: (id: number) =>
     post<{ revoked: boolean }>(`/scan/node-registration-tokens/${id}/revoke`),
+  scanDeleteRegistrationToken: (id: number) =>
+    del<{ deleted: boolean }>(`/scan/node-registration-tokens/${id}`),
+  scanPurgeRegistrationTokens: () => post<{ deleted: number }>("/scan/node-registration-tokens/purge"),
 
   // ---- commands (tool execution history, any tool) ----
   commands: (params?: { task?: string; q?: string; page?: number; size?: number }) => {

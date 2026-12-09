@@ -119,6 +119,7 @@ export default function ScanNodesPage() {
   const [labelsNode, setLabelsNode] = React.useState<ScanNode | null>(null);
   const [labelsDraft, setLabelsDraft] = React.useState("");
   const [savingLabels, setSavingLabels] = React.useState(false);
+  const [showTokenHistory, setShowTokenHistory] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -155,6 +156,16 @@ export default function ScanNodesPage() {
 
   const existingNodeIDs = React.useMemo(() => new Set(nodes.map((node) => node.id)), [nodes]);
 
+  const tokenBuckets = React.useMemo(() => {
+    const active: ScanRegistrationToken[] = [];
+    const inactive: ScanRegistrationToken[] = [];
+    for (const token of tokens) {
+      (tokenState(token) === "active" ? active : inactive).push(token);
+    }
+    const newestFirst = (a: ScanRegistrationToken, b: ScanRegistrationToken) => b.id - a.id;
+    return { active: active.sort(newestFirst), inactive: inactive.sort(newestFirst) };
+  }, [tokens]);
+
   const filtered = React.useMemo(
     () =>
       nodes.filter((node) => {
@@ -183,6 +194,29 @@ export default function ScanNodesPage() {
     try {
       await fn();
       toast.success(ok);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  const deleteTokenRecord = async (token: ScanRegistrationToken) => {
+    if (!window.confirm(t("Delete this registration token record?"))) return;
+    try {
+      await api.scanDeleteRegistrationToken(token.id);
+      toast.success(t("Registration token record deleted"));
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  const purgeTokenRecords = async () => {
+    if (!window.confirm(t("Delete all expired, revoked and used registration token records?"))) return;
+    try {
+      const resp = await api.scanPurgeRegistrationTokens();
+      toast.success(t("Deleted {count} inactive token records", { count: resp.deleted }));
+      setShowTokenHistory(false);
       await load();
     } catch (err) {
       toast.error((err as Error).message);
@@ -338,53 +372,103 @@ export default function ScanNodesPage() {
         </div>
       )}
 
-      <Card className="mt-5">
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <KeyRoundIcon className="size-4" /> {t("Registration tokens")}
-          </CardTitle>
+      <Card className="mt-5 gap-0 py-0">
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 border-b px-5 py-4">
+          <div className="min-w-0">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <KeyRoundIcon className="size-4" /> {t("Registration tokens")}
+              {tokenBuckets.active.length > 0 && (
+                <Badge
+                  variant="outline"
+                  className="border-emerald-500/20 bg-emerald-500/10 text-[10px] text-emerald-600 dark:text-emerald-400"
+                >
+                  {t("Active")} {tokenBuckets.active.length}
+                </Badge>
+              )}
+            </CardTitle>
+            <p className="mt-1 max-w-3xl text-muted-foreground text-xs">
+              {t(
+                "Tokens are hashed at rest, expire quickly, are single-use by default, and can be revoked before first use.",
+              )}
+            </p>
+          </div>
+          {tokenBuckets.inactive.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
+              onClick={() => void purgeTokenRecords()}
+            >
+              <Trash2Icon className="size-3.5" />
+              {t("Clean up inactive")}
+            </Button>
+          )}
         </CardHeader>
-        <CardContent>
-          <p className="mb-3 text-muted-foreground text-xs">
-            {t(
-              "Tokens are hashed at rest, expire quickly, are single-use by default, and can be revoked before first use.",
-            )}
-          </p>
-          {tokens.length === 0 ? (
-            <p className="py-6 text-center text-muted-foreground text-sm">{t("No registration tokens yet.")}</p>
+        <CardContent className="p-0">
+          {tokenBuckets.active.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 px-5 py-8 text-center">
+              <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                <KeyRoundIcon className="size-4" />
+              </span>
+              <p className="text-sm font-medium">
+                {tokens.length === 0 ? t("No registration tokens yet.") : t("No active registration tokens.")}
+              </p>
+              <p className="max-w-md text-xs text-muted-foreground">
+                {t("Create one while deploying a remote node; it is shown only once.")}
+              </p>
+              <Button variant="outline" size="sm" className="mt-1 gap-1.5" onClick={() => setDeployOpen(true)}>
+                <PlusIcon className="size-3.5" />
+                {t("Deploy remote node")}
+              </Button>
+            </div>
           ) : (
-            <div className="space-y-2">
-              {tokens.map((token) => (
-                <div key={token.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-medium text-sm">{token.name_hint || t("Unnamed token")}</span>
-                      <TokenStatusBadge token={token} />
-                      <Badge variant="outline" className="text-[10px]">
-                        {token.used_count}/{token.max_uses} {t("uses")}
-                      </Badge>
-                    </div>
-                    <p className="mt-1 text-[10px] text-muted-foreground">
-                      {t("Expires")} <ScanTime value={token.expires_at} /> · {t("Created")}{" "}
-                      <ScanTime value={token.created_at} />
-                    </p>
-                  </div>
-                  {tokenState(token) === "active" && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-destructive text-xs"
-                      onClick={() =>
-                        act(async () => {
-                          await api.scanRevokeRegistrationToken(token.id);
-                        }, t("Registration token revoked"))
-                      }
-                    >
-                      {t("Revoke")}
-                    </Button>
-                  )}
+            <>
+              <div className="hidden grid-cols-[minmax(0,1.6fr)_7rem_5rem_9rem_9rem_4.5rem] items-center gap-4 border-b bg-muted/30 px-5 py-2 text-[10px] font-medium text-muted-foreground uppercase tracking-wide md:grid">
+                <span>{t("Token")}</span>
+                <span>{t("Status")}</span>
+                <span>{t("Uses")}</span>
+                <span>{t("Expires")}</span>
+                <span>{t("Created")}</span>
+                <span className="text-right">{t("Actions")}</span>
+              </div>
+              <div className="divide-y">
+                {tokenBuckets.active.map((token) => (
+                  <TokenRow
+                    key={token.id}
+                    token={token}
+                    onRevoke={() =>
+                      act(async () => {
+                        await api.scanRevokeRegistrationToken(token.id);
+                      }, t("Registration token revoked"))
+                    }
+                  />
+                ))}
+              </div>
+            </>
+          )}
+          {tokenBuckets.inactive.length > 0 && (
+            <div className="border-t">
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 px-5 py-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/30"
+                onClick={() => setShowTokenHistory((value) => !value)}
+              >
+                <ChevronDownIcon
+                  className={cn("size-3.5 transition-transform", showTokenHistory && "rotate-180")}
+                />
+                <span className="font-medium">{t("Inactive tokens")}</span>
+                <Badge variant="outline" className="text-[10px]">
+                  {tokenBuckets.inactive.length}
+                </Badge>
+                <span className="ml-auto">{showTokenHistory ? t("Collapse") : t("Expand")}</span>
+              </button>
+              {showTokenHistory && (
+                <div className="divide-y border-t bg-muted/10">
+                  {tokenBuckets.inactive.map((token) => (
+                    <TokenRow key={token.id} token={token} onDelete={() => void deleteTokenRecord(token)} />
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           )}
         </CardContent>
@@ -1159,16 +1243,95 @@ function parseLabelInput(raw: string): Record<string, string> | null {
   return out;
 }
 
+function TokenRow({
+  token,
+  onRevoke,
+  onDelete,
+}: {
+  token: ScanRegistrationToken;
+  onRevoke?: () => void;
+  onDelete?: () => void;
+}) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-5 py-3 transition-colors hover:bg-muted/25 md:grid-cols-[minmax(0,1.6fr)_7rem_5rem_9rem_9rem_4.5rem]">
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium text-sm">{token.name_hint || t("Unnamed token")}</span>
+          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            #{token.id}
+          </span>
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 md:hidden">
+          <TokenStatusBadge token={token} />
+          <span className="text-[10px] text-muted-foreground tabular-nums">
+            {token.used_count}/{token.max_uses} {t("uses")}
+          </span>
+          <span className="text-[10px] text-muted-foreground">·</span>
+          <span className="text-[10px] text-muted-foreground">
+            {t("Expires")} <ScanTime value={token.expires_at} className="text-[10px]" />
+          </span>
+        </div>
+      </div>
+      <div className="hidden md:block">
+        <TokenStatusBadge token={token} />
+      </div>
+      <div className="hidden text-xs text-muted-foreground tabular-nums md:block">
+        {token.used_count} / {token.max_uses}
+      </div>
+      <div className="hidden md:block">
+        <ScanTime value={token.expires_at} />
+      </div>
+      <div className="hidden md:block">
+        <ScanTime value={token.created_at} />
+      </div>
+      <div className="justify-self-end">
+        {onRevoke && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-muted-foreground text-xs hover:text-destructive"
+            onClick={onRevoke}
+          >
+            {t("Revoke")}
+          </Button>
+        )}
+        {onDelete && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-destructive"
+            onClick={onDelete}
+          >
+            <Trash2Icon className="size-3.5" />
+            {t("Delete")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function TokenStatusBadge({ token }: { token: ScanRegistrationToken }) {
   const state = tokenState(token);
   const cls =
     state === "active"
       ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-      : state === "expired"
-        ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-        : "bg-muted text-muted-foreground";
+      : state === "used"
+        ? "bg-sky-500/10 text-sky-600 dark:text-sky-400"
+        : state === "expired"
+          ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+          : "bg-muted text-muted-foreground";
+  const dot =
+    state === "active"
+      ? "bg-emerald-500"
+      : state === "used"
+        ? "bg-sky-500"
+        : state === "expired"
+          ? "bg-amber-500"
+          : "bg-muted-foreground/50";
   return (
-    <Badge variant="outline" className={cn("border-transparent text-[10px]", cls)}>
+    <Badge variant="outline" className={cn("gap-1 border-transparent text-[10px]", cls)}>
+      <span className={cn("size-1.5 rounded-full", dot)} />
       {t(state[0].toUpperCase() + state.slice(1))}
     </Badge>
   );

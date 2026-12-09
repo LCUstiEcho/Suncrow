@@ -101,6 +101,26 @@ func TestScanRegistrationTokenLifecycle(t *testing.T) {
 		t.Fatalf("expired token err = %v", err)
 	}
 
+	activeOnly, activeRT, err := store.CreateRegistrationToken(hint+"-active", nil, time.Hour, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM scan_node_registration_tokens WHERE id=$1`, activeRT.ID) })
+	if err := store.DeleteRegistrationToken(activeRT.ID); !errors.Is(err, ErrScanRegistrationTokenActive) {
+		t.Fatalf("delete active token err = %v, want ErrScanRegistrationTokenActive", err)
+	}
+	for name, id := range map[string]int64{"used": rt.ID, "revoked": revokedRT.ID, "expired": expiredRT.ID} {
+		if err := store.DeleteRegistrationToken(id); err != nil {
+			t.Fatalf("delete %s token: %v", name, err)
+		}
+	}
+	if _, err := store.GetRegistrationToken(rt.ID); !errors.Is(err, ErrScanRegistrationToken) {
+		t.Fatalf("deleted token still readable: %v", err)
+	}
+	if err := store.ValidateRegistrationToken(activeOnly); err != nil {
+		t.Fatalf("active token should remain valid: %v", err)
+	}
+
 	nodes, err := store.ListScanNodes(false)
 	if err != nil {
 		t.Fatal(err)

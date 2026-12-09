@@ -1043,6 +1043,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/scan/node-registration-tokens", perm.SystemAdmin, s.listScanRegistrationTokens)
 	s.handle(mux, "GET /api/scan/node-registration-tokens/{id}", perm.SystemAdmin, s.getScanRegistrationToken)
 	s.handle(mux, "POST /api/scan/node-registration-tokens/{id}/revoke", perm.SystemAdmin, s.revokeScanRegistrationToken)
+	s.handle(mux, "DELETE /api/scan/node-registration-tokens/{id}", perm.SystemAdmin, s.deleteScanRegistrationToken)
+	s.handle(mux, "POST /api/scan/node-registration-tokens/purge", perm.SystemAdmin, s.purgeScanRegistrationTokens)
 	s.handle(mux, "GET /api/scan-node/v1/install.sh", perm.Public, s.scanNodeInstallScript)
 	s.handle(mux, "POST /api/scan-node/v1/register", perm.Public, s.registerScanNode)
 	s.handle(mux, "POST /api/scan-node/v1/heartbeat", perm.Public, s.scanNodeHeartbeat)

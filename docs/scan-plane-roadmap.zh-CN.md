@@ -2593,6 +2593,8 @@ POST   /api/scan/node-registration-tokens
 GET    /api/scan/node-registration-tokens
 GET    /api/scan/node-registration-tokens/{id}
 POST   /api/scan/node-registration-tokens/{id}/revoke
+DELETE /api/scan/node-registration-tokens/{id}
+POST   /api/scan/node-registration-tokens/purge
 ```
 
 列表返回 `{jobs,count,total}`，每个作业带 `progress`；详情返回 `{job,steps,work_items}`。`POST /api/scan/jobs` 只创建常规扫描，定时扫描必须创建 `ScanSchedule`。
@@ -2672,6 +2674,8 @@ FOFA 的配置、查询和导入 API 见 7.7.7，已经落地。创建 FOFA 目�
 POST   /api/scan/node-registration-tokens
 GET    /api/scan/node-registration-tokens/{id}
 POST   /api/scan/node-registration-tokens/{id}/revoke
+DELETE /api/scan/node-registration-tokens/{id}
+POST   /api/scan/node-registration-tokens/purge
 GET    /api/scan-node/v1/install.sh
 POST   /api/scan-node/v1/register
 POST   /api/scan-node/v1/heartbeat

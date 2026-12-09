@@ -30,6 +30,9 @@ var (
 	ErrScanNodeEgressRequired = errors.New("scan node requires a non-direct egress label")
 	// ErrScanRegistrationToken is returned for an expired/used/revoked token.
 	ErrScanRegistrationToken = errors.New("scan registration token is invalid")
+	// ErrScanRegistrationTokenActive is returned when deleting a token that
+	// can still enroll a node.
+	ErrScanRegistrationTokenActive = errors.New("scan registration token is still active")
 )
 
 const localScanNodeName = "local"
@@ -427,6 +430,51 @@ WHERE id=$1 AND revoked_at IS NULL`, id)
 		return ErrScanRegistrationToken
 	}
 	return nil
+}
+
+// DeleteRegistrationToken removes an expired, revoked or fully used enrollment
+// token record. Active tokens must be revoked first.
+func (s *ScanStore) DeleteRegistrationToken(id int64) error {
+	res, err := s.db.Exec(`
+DELETE FROM scan_node_registration_tokens
+WHERE id=$1 AND (revoked_at IS NOT NULL OR used_count >= max_uses OR expires_at <= now())`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	var state string
+	err = s.db.QueryRow(`
+SELECT CASE
+    WHEN revoked_at IS NOT NULL THEN 'revoked'
+    WHEN used_count >= max_uses THEN 'used'
+    WHEN expires_at <= now() THEN 'expired'
+    ELSE 'active'
+END
+FROM scan_node_registration_tokens WHERE id=$1`, id).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrScanRegistrationToken
+	}
+	if err != nil {
+		return err
+	}
+	if state == "active" {
+		return ErrScanRegistrationTokenActive
+	}
+	return ErrScanRegistrationToken
+}
+
+// PurgeInactiveRegistrationTokens deletes every token record that can no longer
+// enroll a node and returns the number of removed rows.
+func (s *ScanStore) PurgeInactiveRegistrationTokens() (int64, error) {
+	res, err := s.db.Exec(`
+DELETE FROM scan_node_registration_tokens
+WHERE revoked_at IS NOT NULL OR used_count >= max_uses OR expires_at <= now()`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // ValidateRegistrationToken reports whether token can still enroll a node.

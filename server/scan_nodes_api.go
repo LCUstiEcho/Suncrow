@@ -319,3 +319,43 @@ func (s *Server) revokeScanRegistrationToken(w http.ResponseWriter, r *http.Requ
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": true})
 }
+
+// DELETE /api/scan/node-registration-tokens/{id}
+func (s *Server) deleteScanRegistrationToken(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanPathID(w, r, "id", "registration token")
+	if !ok {
+		return
+	}
+	if err := store.DeleteRegistrationToken(id); err != nil {
+		switch {
+		case errors.Is(err, db.ErrScanRegistrationTokenActive):
+			writeErr(w, http.StatusConflict, "registration token is still active; revoke it first")
+		case errors.Is(err, db.ErrScanRegistrationToken):
+			writeErr(w, http.StatusNotFound, "registration token not found")
+		default:
+			writeErr(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+// POST /api/scan/node-registration-tokens/purge
+func (s *Server) purgeScanRegistrationTokens(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	deleted, err := store.PurgeInactiveRegistrationTokens()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
