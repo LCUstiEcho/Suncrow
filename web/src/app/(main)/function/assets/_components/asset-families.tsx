@@ -78,7 +78,7 @@ const TYPE_META: Record<string, { label: string; icon: typeof GlobeIcon; tone: s
     bar: "bg-rose-500",
   },
   ip: {
-    label: "IP",
+    label: t("Related IPs"),
     icon: NetworkIcon,
     tone: "bg-sky-500/12 text-sky-600",
     bar: "bg-sky-500",
@@ -349,7 +349,12 @@ export function AssetFamiliesPanel({
                 <TableHead className="w-[30%]">{t("Composition")}</TableHead>
                 <TableHead className="w-56">{t("Sources")}</TableHead>
                 <TableHead className="w-24 text-right">{t("Assets")}</TableHead>
-                <TableHead className="w-24 text-right">IP</TableHead>
+                <TableHead
+                  className="w-24 text-right"
+                  title={t("IPs are shared nodes and are not included in the asset total.")}
+                >
+                  {t("Related IPs")}
+                </TableHead>
                 <TableHead className="w-32">{t("Last seen")}</TableHead>
                 <TableHead className="w-10" />
               </TableRow>
@@ -501,7 +506,7 @@ export function AssetFamiliesPanel({
                   </span>
                   <span className="text-muted-foreground/40">·</span>
                   <span className="tabular-nums">
-                    {t("{count} IPs", { count: detail?.ip_count ?? selected?.ip_count ?? 0 })}
+                    {t("{count} related IPs", { count: detail?.ip_count ?? selected?.ip_count ?? 0 })}
                   </span>
                   {nonEmpty(detail?.last_seen, selected?.last_seen) && (
                     <>

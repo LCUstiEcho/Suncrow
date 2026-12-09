@@ -19,12 +19,13 @@ func TestAssetFamilyAggregation(t *testing.T) {
 	root := fmt.Sprintf("family-%d.example", seed)
 	host := "app." + root
 	ip := "203.0.113.77"
+	boundIP := "203.0.113.78"
 	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("family-company-%d", seed), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = d.Exec(`DELETE FROM assets WHERE root_domain=$1 OR domain=$1 OR ip=$2`, root, ip)
+		_, _ = d.Exec(`DELETE FROM assets WHERE root_domain=$1 OR domain=$1 OR ip IN ($2,$3)`, root, ip, boundIP)
 		_, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
 	}()
 
@@ -53,8 +54,13 @@ func TestAssetFamilyAggregation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := as.UpsertIP(UpsertIPReq{
+		IP: boundIP, BoundDomains: []string{"orphan." + root},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.Exec(`UPDATE assets SET company_id=$1, company_source='explicit'
-WHERE root_domain=$2 OR domain=$2 OR (type='ip' AND ip=$3)`, companyID, root, ip); err != nil {
+WHERE root_domain=$2 OR domain=$2 OR (type='ip' AND ip IN ($3,$4))`, companyID, root, ip, boundIP); err != nil {
 		t.Fatal(err)
 	}
 
@@ -68,7 +74,7 @@ WHERE root_domain=$2 OR domain=$2 OR (type='ip' AND ip=$3)`, companyID, root, ip
 	}
 	family := families[0]
 	if family.RootDomain != root || family.RootDomainCount != 1 || family.SubdomainCount != 1 ||
-		family.ServiceCount != 1 || family.EndpointCount != 1 || family.IPCount != 1 || family.Total != 4 {
+		family.ServiceCount != 1 || family.EndpointCount != 1 || family.IPCount != 2 || family.Total != 4 {
 		t.Fatalf("family summary = %+v", family)
 	}
 	if !slices.Contains(family.Sources, AssetSourceScan) || !slices.Contains(family.Sources, AssetSourceFOFA) {
@@ -79,17 +85,20 @@ WHERE root_domain=$2 OR domain=$2 OR (type='ip' AND ip=$3)`, companyID, root, ip
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.Total != 4 || detail.Counts["subdomain"] != 1 || detail.IPCount != 1 {
+	if detail.Total != 4 || detail.Counts["subdomain"] != 1 || detail.IPCount != 2 {
 		t.Fatalf("family detail = %+v", detail)
 	}
-	var sawIP bool
+	var sawIP, sawBoundIP bool
 	for _, asset := range detail.Assets {
 		if asset.Type == "ip" && asset.IP == ip {
 			sawIP = true
 		}
+		if asset.Type == "ip" && asset.IP == boundIP {
+			sawBoundIP = true
+		}
 	}
-	if !sawIP {
-		t.Fatalf("family assets did not include related IP: %+v", detail.Assets)
+	if !sawIP || !sawBoundIP {
+		t.Fatalf("family assets did not include related IPs: %+v", detail.Assets)
 	}
 	var sawFOFA, sawScan bool
 	for _, source := range detail.Sources {
