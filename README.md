@@ -303,10 +303,15 @@ the optional local scan node.
 
 | Script | Purpose | Key behavior |
 | --- | --- | --- |
-| `./install.sh` | First install | Checks Docker, Compose v2, buildx and the socket; creates `.env`; prepares the scan node; downloads GeoIP; builds and starts; waits for `/api/health`. A failed scan-node build or start only warns and keeps the panel available. |
-| `./update.sh` | Upgrade while keeping data | Optional `git pull --ff-only`; rebuilds panel, runner, worker, proxy and an enabled scan node; on hosts below 4 GiB it stops the panel/scan node first and restores them on failure; waits for panel health and a stable scan node. |
+| `./install.sh` | First install | Checks Docker, Compose v2, buildx and the socket; creates `.env`; prepares the scan node and records its opt-in in `COMPOSE_PROFILES`; downloads GeoIP; builds and starts; waits for `/api/health`. A failed scan-node build or start only warns and keeps the panel available. |
+| `./update.sh` | Upgrade while keeping data | Optional `git pull --ff-only`; rebuilds panel, runner, worker, proxy and an enabled scan node; on hosts below 4 GiB it stops the panel/scan node first and restores them on failure; recreates the scan node and waits for its heartbeat and build version. |
 | `./reinstall.sh` | Full reset | Backs up by default, requires `RESET`, removes the Compose stack, `pgdata`, `.env`, `data/`, `keys/` and scan work directories, then runs `install.sh` again. |
-| `./scripts/deploy-kali.ps1` | Remote Kali deploy | Checks tracked changes, syncs `origin/main`, stops services on low-memory hosts, rebuilds images, waits for the scan node and `/overview` HTTP 200. |
+| `./scripts/deploy-kali.ps1` | Remote Kali deploy | Checks tracked changes, syncs `origin/main`, stops services on low-memory hosts, rebuilds images, recreates the scan node and verifies its heartbeat/version, then waits for `/api/health` HTTP 200. |
+
+The scan-node choice is stored as `COMPOSE_PROFILES=scan` in `.env`. Keep it when
+customizing the deployment: without it, removing the node container makes the next
+install/update treat the node as disabled, and an `up --remove-orphans` can delete an
+existing node by mistake.
 
 ### Option 3: local development
 

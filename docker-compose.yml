@@ -188,6 +188,7 @@ services:
       context: .
       dockerfile: Dockerfile.scan-engine
       args:
+        SUNCROW_VERSION: ${SUNCROW_VERSION:-dev}
         # Pinned ProjectDiscovery release checksums. Bump versions in the
         # Dockerfile and replace these together.
         SUBFINDER_SHA256: ${SUBFINDER_SHA256:-6fda32fe1f5750e63fa07c112b1b615d033e425c6dc6659ed8ec61035eb8eba2}

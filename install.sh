@@ -7,7 +7,7 @@ info(){ printf '\033[36m[*]\033[0m %s\n' "$*"; }
 ok(){   printf '\033[32m[+]\033[0m %s\n' "$*"; }
 warn(){ printf '\033[33m[!]\033[0m %s\n' "$*"; }
 die(){  printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
-ask(){  local p="$1" d="${2:-}" a; read -rp "$p${d:+ [$d]}: " a; echo "${a:-$d}"; }
+ask(){  local p="$1" d="${2:-}" a=""; read -rp "$p${d:+ [$d]}: " a || true; echo "${a:-$d}"; }
 rand(){ head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24; }
 
 # as_root runs a privileged setup command directly as root, or through sudo for
@@ -80,6 +80,18 @@ normalize_env(){
   ok ".env converted from CRLF to LF"
 }
 
+# env_value reads a single key from .env with a fallback. The deployment
+# verification uses the same PostgreSQL credentials Compose passes to the
+# database container instead of assuming the defaults.
+env_value(){
+  local key="$1" fallback="${2:-}" value=""
+  if [ -f .env ]; then
+    value="$(sed -n "s/^${key}=//p" .env | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  fi
+  [ -n "$value" ] || value="$fallback"
+  printf '%s\n' "$value"
+}
+
 # ensure_runner_token fills SUNCROW_RUNNER_TOKEN in .env once. The panel and the
 # runner authenticate the internal execution API with it; an empty value makes
 # the panel fail closed, so the token is generated with the rest of the setup.
@@ -90,11 +102,45 @@ ensure_runner_token(){
   ok "SUNCROW_RUNNER_TOKEN generated"
 }
 
+# scan_node_enabled reports whether this deployment already opted into the
+# optional local scan executor. COMPOSE_PROFILES is the persistent record;
+# the container check keeps existing installs working until the next run
+# backfills it.
+scan_node_enabled(){
+  case ",${COMPOSE_PROFILES:-}," in
+    *,scan,*) return 0 ;;
+  esac
+  if [ -f .env ] && grep -Eq '^COMPOSE_PROFILES=.*scan' .env; then
+    return 0
+  fi
+  local services
+  services="$("${COMPOSE_CMD[@]}" --profile scan ps -a --format '{{.Service}}' 2>/dev/null || true)"
+  grep -qx 'suncrow-scan-node' <<<"$services"
+}
+
+# persist_scan_profile records the opt-in in .env. Without it, deleting the
+# node container makes the next install/update think the node was never
+# enabled, and a bare "up --remove-orphans" can delete an existing node.
+persist_scan_profile(){
+  local current
+  current="$(sed -n 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  case ",${current}," in
+    *,scan,*) return 0 ;;
+  esac
+  if [ -n "$current" ]; then
+    set_env COMPOSE_PROFILES "${current},scan"
+  else
+    set_env COMPOSE_PROFILES "scan"
+  fi
+}
+
 # scan_node_requested asks once during the first Docker install. Local scan
 # execution mounts the Docker socket, so it is high privilege and opt-in, but
 # a security product without a working scan node is only half installed: the
-# default is yes.
+# default is yes. A re-run must not ask again and risk disabling an installed
+# node.
 scan_node_requested(){
+  scan_node_enabled && return 0
   case "$(ask 'Enable the local scan node (mounts the Docker socket; high privilege)? (Y/n)' 'Y')" in
     y|Y|yes|YES|Yes) return 0 ;;
     *) return 1 ;;
@@ -198,26 +244,49 @@ build_scan_node(){
   "${COMPOSE_CMD[@]}" --profile scan build suncrow-scan-node
 }
 
-# start_scan_node starts the node only after the control plane is up.
+# scan_node_db_status prints "status age version" for the built-in local node.
+# A running container alone does not prove the node registered: a missing
+# token or a superseded instance also leaves the process running. Returns 2
+# when the query itself is unavailable and 1 when the row does not exist yet.
+scan_node_db_status(){
+  local user db row
+  user="$(env_value POSTGRES_USER suncrow)"
+  db="$(env_value POSTGRES_DB suncrow)"
+  row="$("${COMPOSE_CMD[@]}" exec -T postgres psql -U "$user" -d "$db" -tAc \
+    "SELECT status || ' ' || COALESCE(EXTRACT(EPOCH FROM (now()-last_heartbeat))::bigint, -1) || ' ' || version FROM scan_nodes WHERE kind='local' AND deleted_at IS NULL LIMIT 1" \
+    2>/dev/null | tr -d '\r')" || return 2
+  row="$(printf '%s\n' "$row" | xargs)"
+  [ -n "$row" ] || return 1
+  printf '%s\n' "$row"
+}
+
+# start_scan_node starts the node only after the control plane is healthy and
+# proves it registered with a fresh heartbeat. Recreating instead of a plain
+# "up -d" guarantees the node runs the image that was just built.
 start_scan_node(){
-  local work_root attempt state
+  local verify_version="${1:-1}" work_root attempt state dbrow status age node_version expected
   work_root="$(scan_work_root)"
+  expected="${BUILD_VERSION:-dev}"
   info "starting the scan node..."
-  "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node
-  for ((attempt = 1; attempt <= 10; attempt++)); do
+  "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps --force-recreate suncrow-scan-node
+  for ((attempt = 1; attempt <= 20; attempt++)); do
     state="$("${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
     if grep -q '^suncrow-scan-node running$' <<<"$state"; then
-      sleep 2
-      state="$("${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
-      if grep -q '^suncrow-scan-node running$' <<<"$state"; then
-        ok "scan node running (work root: ${work_root})"
-        return 0
+      if dbrow="$(scan_node_db_status)"; then
+        read -r status age node_version <<<"$dbrow"
+        case "$age" in ''|*[!0-9-]*) age=-1 ;; esac
+        if [ "$status" = "online" ] && [ "$age" -ge 0 ] && [ "$age" -le 90 ]; then
+          if [ "$verify_version" -eq 0 ] || [ -z "$expected" ] || [ "$expected" = "dev" ] || [ "$node_version" = "$expected" ]; then
+            ok "scan node online (work root: ${work_root}, heartbeat ${age}s ago, version ${node_version:-unknown})"
+            return 0
+          fi
+        fi
       fi
     fi
-    sleep 2
+    sleep 3
   done
-  warn "scan node did not stay running; recent logs:"
-  "${COMPOSE_CMD[@]}" logs --tail=40 suncrow-scan-node || true
+  warn "scan node did not register with a fresh heartbeat; recent logs:"
+  "${COMPOSE_CMD[@]}" --profile scan logs --tail=60 suncrow-scan-node || true
   return 1
 }
 
@@ -508,10 +577,15 @@ install_docker(){
   ensure_runner_token
   persist_docker_sock
   mkdir -p data keys
-  local enable_scan=0
+  local enable_scan=0 scan_installed=0 scan_built=1
+  if scan_node_enabled; then
+    scan_installed=1
+  fi
   if scan_node_requested; then
     if prepare_scan_node; then
       enable_scan=1
+    elif [ "$scan_installed" -eq 1 ]; then
+      die "scan node preparation failed; the existing node was left untouched"
     else
       warn "scan node preparation failed; continuing with the control plane only"
     fi
@@ -522,20 +596,36 @@ install_docker(){
   "${COMPOSE_CMD[@]}" --profile build-only build suncrow-worker suncrow-egress-proxy
   if [ "$enable_scan" -eq 1 ]; then
     if ! build_scan_node; then
-      warn "scan node build failed; continuing with the control plane only"
-      enable_scan=0
+      if [ "$scan_installed" -eq 1 ]; then
+        warn "scan node build failed; keeping the existing node on its current image"
+        scan_built=0
+      else
+        warn "scan node build failed; continuing with the control plane only"
+        enable_scan=0
+      fi
+    fi
+    if [ "$enable_scan" -eq 1 ]; then
+      persist_scan_profile || warn "could not persist COMPOSE_PROFILES=scan; the node will still start this run"
     fi
   fi
   info "starting..."
-  "${COMPOSE_CMD[@]}" up -d --remove-orphans
+  # Start the panel and its dependencies first. The scan node is recreated
+  # after /api/health passes, so it does not spend its retry budget waiting for
+  # migrations. Keep the scan profile active whenever a node exists:
+  # --remove-orphans would otherwise delete it.
+  if [ "$enable_scan" -eq 1 ]; then
+    "${COMPOSE_CMD[@]}" --profile scan up -d --remove-orphans suncrow
+  else
+    COMPOSE_PROFILES= "${COMPOSE_CMD[@]}" up -d --remove-orphans suncrow
+  fi
   if ! wait_for_panel; then
     warn "panel did not become healthy; recent logs:"
     "${COMPOSE_CMD[@]}" logs --tail=40 suncrow || true
     die "installation stopped before the scan node was started"
   fi
   if [ "$enable_scan" -eq 1 ]; then
-    if ! start_scan_node; then
-      warn "scan node did not start; the control plane is running and can be used"
+    if ! start_scan_node "$scan_built"; then
+      warn "scan node did not register; the control plane is running and can be used"
     fi
   else
     info "scan node skipped; rerun ./install.sh and answer Y when you want to prepare and start it"

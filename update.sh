@@ -10,7 +10,7 @@ info(){ printf '\033[36m[*]\033[0m %s\n' "$*"; }
 ok(){   printf '\033[32m[+]\033[0m %s\n' "$*"; }
 warn(){ printf '\033[33m[!]\033[0m %s\n' "$*"; }
 die(){  printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
-ask(){  local p="$1" d="${2:-}" a; read -rp "$p${d:+ [$d]}: " a; echo "${a:-$d}"; }
+ask(){  local p="$1" d="${2:-}" a=""; read -rp "$p${d:+ [$d]}: " a || true; echo "${a:-$d}"; }
 rand(){ head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24; }
 
 # low_memory reports whether the host is below the recommended build size.
@@ -73,6 +73,18 @@ normalize_env(){
   grep -q $'\r' .env 2>/dev/null || return 0
   sed -i.bak 's/\r$//' .env && rm -f .env.bak
   ok ".env converted from CRLF to LF"
+}
+
+# env_value reads a single key from .env with a fallback. Scan-node
+# verification uses the same PostgreSQL credentials Compose passes to the
+# database container instead of assuming the defaults.
+env_value(){
+  local key="$1" fallback="${2:-}" value=""
+  if [ -f .env ]; then
+    value="$(sed -n "s/^${key}=//p" .env | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  fi
+  [ -n "$value" ] || value="$fallback"
+  printf '%s\n' "$value"
 }
 
 # ensure_runner_token fills SUNCROW_RUNNER_TOKEN in .env once. The panel and the
@@ -232,6 +244,22 @@ scan_node_enabled(){
   grep -qx 'suncrow-scan-node' <<<"$services"
 }
 
+# persist_scan_profile backfills COMPOSE_PROFILES=scan for installs created
+# before the opt-in was recorded. Without it, removing the container makes the
+# next update skip the node and lets --remove-orphans delete it.
+persist_scan_profile(){
+  local current
+  current="$(sed -n 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  case ",${current}," in
+    *,scan,*) return 0 ;;
+  esac
+  if [ -n "$current" ]; then
+    set_env COMPOSE_PROFILES "${current},scan"
+  else
+    set_env COMPOSE_PROFILES "scan"
+  fi
+}
+
 service_running(){
   local service="$1" services
   services="$("${COMPOSE_CMD[@]}" ps --status running --services 2>/dev/null || true)"
@@ -283,6 +311,49 @@ wait_for_panel(){
   return 1
 }
 
+# scan_node_db_status prints "status age version" for the built-in local node.
+# Returns 2 when the query is unavailable and 1 when the row does not exist.
+scan_node_db_status(){
+  local user db row
+  user="$(env_value POSTGRES_USER suncrow)"
+  db="$(env_value POSTGRES_DB suncrow)"
+  row="$("${COMPOSE_CMD[@]}" exec -T postgres psql -U "$user" -d "$db" -tAc \
+    "SELECT status || ' ' || COALESCE(EXTRACT(EPOCH FROM (now()-last_heartbeat))::bigint, -1) || ' ' || version FROM scan_nodes WHERE kind='local' AND deleted_at IS NULL LIMIT 1" \
+    2>/dev/null | tr -d '\r')" || return 2
+  row="$(printf '%s\n' "$row" | xargs)"
+  [ -n "$row" ] || return 1
+  printf '%s\n' "$row"
+}
+
+# start_scan_node recreates the node and waits for a fresh heartbeat and the
+# current build version. A container that is merely "running" can still have a
+# rejected token or a crashed registration loop.
+start_scan_node(){
+  local attempt state dbrow status age node_version expected
+  expected="${BUILD_VERSION:-dev}"
+  info "starting the scan node..."
+  "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps --force-recreate suncrow-scan-node
+  for ((attempt = 1; attempt <= 20; attempt++)); do
+    state="$("${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
+    if grep -q '^suncrow-scan-node running$' <<<"$state"; then
+      if dbrow="$(scan_node_db_status)"; then
+        read -r status age node_version <<<"$dbrow"
+        case "$age" in ''|*[!0-9-]*) age=-1 ;; esac
+        if [ "$status" = "online" ] && [ "$age" -ge 0 ] && [ "$age" -le 90 ]; then
+          if [ -z "$expected" ] || [ "$expected" = "dev" ] || [ "$node_version" = "$expected" ]; then
+            ok "scan node online (heartbeat ${age}s ago, version ${node_version:-unknown})"
+            return 0
+          fi
+        fi
+      fi
+    fi
+    sleep 3
+  done
+  warn "scan node did not register with a fresh heartbeat; recent logs:"
+  "${COMPOSE_CMD[@]}" --profile scan logs --tail=60 suncrow-scan-node || true
+  return 1
+}
+
 UPDATE_LOW_MEMORY=0
 UPDATE_PANEL_WAS_RUNNING=0
 UPDATE_SCAN_ENABLED=0
@@ -329,6 +400,7 @@ update_docker(){
   fi
   if scan_node_enabled; then
     UPDATE_SCAN_ENABLED=1
+    persist_scan_profile || warn "could not persist COMPOSE_PROFILES=scan; the node will still be updated this run"
   fi
   if service_running suncrow; then
     UPDATE_PANEL_WAS_RUNNING=1
@@ -358,28 +430,9 @@ update_docker(){
   fi
   info "Recreating suncrow and suncrow-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d suncrow suncrow-runner
-  if [ "$UPDATE_SCAN_ENABLED" -eq 1 ]; then
-    "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node
-  fi
   wait_for_panel || die "update finished building but the panel did not become healthy"
   if [ "$UPDATE_SCAN_ENABLED" -eq 1 ]; then
-    local scan_ready=0 attempt state
-    for ((attempt = 1; attempt <= 12; attempt++)); do
-      state="$("${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
-      if grep -q '^suncrow-scan-node running$' <<<"$state"; then
-        sleep 2
-        state="$("${COMPOSE_CMD[@]}" --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
-        if grep -q '^suncrow-scan-node running$' <<<"$state"; then
-          scan_ready=1
-          break
-        fi
-      fi
-      sleep 2
-    done
-    if [ "$scan_ready" -ne 1 ]; then
-      "${COMPOSE_CMD[@]}" logs --tail=60 suncrow-scan-node || true
-      die "scan node did not stay running after the update"
-    fi
+    start_scan_node || die "scan node did not register after the update"
   fi
   trap - EXIT
   ok "Update complete → http://localhost:8787"

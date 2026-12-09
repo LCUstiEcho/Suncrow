@@ -7,7 +7,8 @@
   - Resets Kali to origin/<Branch>, rebuilds the panel, runner and task images.
   - Rebuilds and restarts an installed scan node, whether running or stopped.
   - On hosts under 4 GiB RAM, stops the panel/node during the build.
-  - Verifies the container is running and /overview returns HTTP 200.
+  - Recreates the scan node and verifies its heartbeat and build version.
+  - Verifies /api/health returns HTTP 200 before and after the node starts.
 .EXAMPLE
   ./scripts/deploy-kali.ps1
 .EXAMPLE
@@ -56,6 +57,15 @@ set_env(){
   mv "$tmp" .env
 }
 
+# env_value reads a single key from .env with a fallback.
+env_value(){
+  local key="$1" fallback="${2:-}" value=""
+  value="$(sed -n "s/^${key}=//p" .env 2>/dev/null | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
+  [ -n "$value" ] || value="$fallback"
+  printf '%s\n' "$value"
+}
+
+build_version="dev"
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   build_version="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
   build_revision="$(git rev-parse HEAD 2>/dev/null || true)"
@@ -75,6 +85,80 @@ fi
 if grep -Eq '^COMPOSE_PROFILES=.*scan' .env 2>/dev/null; then
   scan_node=1
 fi
+
+# Existing installs may predate the persisted opt-in (the first Kali deployment
+# did). Backfill it so removing the container later does not silently disable
+# the node or let "up --remove-orphans" delete it.
+if [ "$scan_node" -eq 1 ]; then
+  current_profiles="$(env_value COMPOSE_PROFILES "")"
+  case ",${current_profiles}," in
+    *,scan,*) ;;
+    *)
+      if [ -n "$current_profiles" ]; then
+        set_env COMPOSE_PROFILES "${current_profiles},scan"
+      else
+        set_env COMPOSE_PROFILES "scan"
+      fi
+      ;;
+  esac
+fi
+
+panel_host="$(env_value SUNCROW_BIND_ADDR 127.0.0.1)"
+case "$panel_host" in
+  ''|0.0.0.0|::|'[::]') panel_host=127.0.0.1 ;;
+esac
+panel_port="$(env_value SUNCROW_PUBLISH_PORT 8787)"
+
+wait_panel(){
+  local attempt code
+  for ((attempt = 1; attempt <= 30; attempt++)); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' "http://${panel_host}:${panel_port}/api/health" 2>/dev/null || true)"
+    if [ "$code" = 200 ]; then
+      sleep 3
+      code="$(curl -s -o /dev/null -w '%{http_code}' "http://${panel_host}:${panel_port}/api/health" 2>/dev/null || true)"
+      [ "$code" = 200 ] && return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+# scan_node_db_status prints "status age version" for the built-in local node.
+scan_node_db_status(){
+  local user db row
+  user="$(env_value POSTGRES_USER suncrow)"
+  db="$(env_value POSTGRES_DB suncrow)"
+  row="$(docker compose exec -T postgres psql -U "$user" -d "$db" -tAc \
+    "SELECT status || ' ' || COALESCE(EXTRACT(EPOCH FROM (now()-last_heartbeat))::bigint, -1) || ' ' || version FROM scan_nodes WHERE kind='local' AND deleted_at IS NULL LIMIT 1" \
+    2>/dev/null | tr -d '\r')" || return 2
+  row="$(printf '%s\n' "$row" | xargs)"
+  [ -n "$row" ] || return 1
+  printf '%s\n' "$row"
+}
+
+start_scan_node(){
+  local attempt state dbrow status age node_version
+  echo "recreating the scan node..."
+  docker compose --profile scan up -d --no-deps --force-recreate suncrow-scan-node
+  for ((attempt = 1; attempt <= 20; attempt++)); do
+    state="$(docker compose --profile scan ps --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
+    if grep -q '^suncrow-scan-node running$' <<<"$state"; then
+      if dbrow="$(scan_node_db_status)"; then
+        read -r status age node_version <<<"$dbrow"
+        case "$age" in ''|*[!0-9-]*) age=-1 ;; esac
+        if [ "$status" = "online" ] && [ "$age" -ge 0 ] && [ "$age" -le 90 ]; then
+          if [ -z "$build_version" ] || [ "$build_version" = "dev" ] || [ "$node_version" = "$build_version" ]; then
+            echo "scan node online (heartbeat ${age}s ago, version ${node_version:-unknown})"
+            return 0
+          fi
+        fi
+      fi
+    fi
+    sleep 3
+  done
+  docker compose --profile scan logs --tail=60 suncrow-scan-node >&2 || true
+  return 1
+}
 
 low_memory=0
 mem_kb="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null || true)"
@@ -113,23 +197,14 @@ if [ "$scan_node" -eq 1 ]; then
 fi
 
 docker compose up -d suncrow suncrow-runner
+if ! wait_panel; then
+  echo "panel did not answer http://${panel_host}:${panel_port}/api/health" >&2
+  docker compose logs --tail=60 suncrow >&2 || true
+  exit 1
+fi
+echo "panel health OK (http://${panel_host}:${panel_port}/api/health)"
 if [ "$scan_node" -eq 1 ]; then
-  docker compose --profile scan up -d --no-deps suncrow-scan-node
-  scan_ready=0
-  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    if docker compose --profile scan ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
-      sleep 2
-      if docker compose --profile scan ps --format '{{.Service}} {{.State}}' | grep -q '^suncrow-scan-node running$'; then
-        scan_ready=1
-        break
-      fi
-    fi
-    sleep 2
-  done
-  if [ "$scan_ready" -ne 1 ]; then
-    docker compose --profile scan logs --tail=60 suncrow-scan-node >&2 || true
-    exit 1
-  fi
+  start_scan_node || exit 1
 fi
 '@
 $remoteDeploy = $remoteDeploy.Replace("`r`n", "`n")
@@ -144,16 +219,4 @@ if ($LASTEXITCODE -ne 0) {
   throw 'Kali container status check failed'
 }
 
-$healthy = $false
-for ($attempt = 1; $attempt -le 20; $attempt++) {
-  $code = "$(ssh -o BatchMode=yes $HostAlias "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/overview")".Trim()
-  if ($LASTEXITCODE -eq 0 -and $code -eq '200') {
-    $healthy = $true
-    break
-  }
-  Start-Sleep -Seconds 2
-}
-if (-not $healthy) {
-  throw 'Kali health check failed: /overview did not return 200'
-}
-Write-Host 'overview HTTP 200'
+Write-Host 'deploy verified by remote panel health and scan-node checks'

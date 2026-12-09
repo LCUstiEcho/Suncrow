@@ -58,6 +58,11 @@ type config struct {
 	workTimeout       time.Duration
 }
 
+// version is stamped by Dockerfile.scan-engine (-X main.version=...). It is
+// reported in the node heartbeat so a deployment can prove the node is running
+// the image that was just built instead of a stale container.
+var version = "dev"
+
 func main() {
 	cfg := config{}
 	flag.StringVar(&cfg.controlPlane, "control-plane", envOr("SUNCROW_SCAN_CONTROL_PLANE", "http://localhost:8080"), "Suncrow control plane URL")
@@ -65,7 +70,7 @@ func main() {
 	flag.StringVar(&cfg.registrationToken, "registration-token", os.Getenv("SUNCROW_SCAN_REGISTRATION_TOKEN"), "one-time registration token")
 	flag.StringVar(&cfg.tokenFile, "token-file", envOr("SUNCROW_SCAN_NODE_TOKEN_FILE", "/run/suncrow/scan-node-token"), "node token file")
 	flag.StringVar(&cfg.instanceID, "instance-id", "", "instance id (default random per process)")
-	flag.StringVar(&cfg.version, "version", "dev", "node version")
+	flag.StringVar(&cfg.version, "version", version, "node version")
 	flag.DurationVar(&cfg.pollInterval, "poll", 3*time.Second, "claim poll interval")
 	flag.DurationVar(&cfg.heartbeatInterval, "heartbeat", 10*time.Second, "node heartbeat interval")
 	flag.DurationVar(&cfg.leaseHeartbeat, "lease-heartbeat", 15*time.Second, "work item heartbeat interval")
