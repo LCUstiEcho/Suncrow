@@ -3,6 +3,8 @@ package server
 import (
 	"image"
 	"image/color"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -35,5 +37,42 @@ func TestScreenshotLooksBlank(t *testing.T) {
 	}
 	if blank, reason := screenshotLooksBlank(page); blank {
 		t.Fatalf("content page rejected: %s", reason)
+	}
+}
+
+func TestWriteScreenshotThumbnail(t *testing.T) {
+	dir := t.TempDir()
+	original := filepath.Join(dir, "shot.png")
+	img := image.NewRGBA(image.Rect(0, 0, 1600, 1000))
+	for y := 0; y < 1000; y++ {
+		for x := 0; x < 1600; x++ {
+			img.Set(x, y, color.RGBA{uint8(x % 256), uint8(y % 256), 128, 255})
+		}
+	}
+	thumbPath, err := writeScreenshotThumbnail(img, original)
+	if err != nil {
+		t.Fatalf("write thumbnail: %v", err)
+	}
+	if thumbPath != original+".thumb.jpg" {
+		t.Fatalf("unexpected thumbnail path %q", thumbPath)
+	}
+	f, err := os.Open(thumbPath)
+	if err != nil {
+		t.Fatalf("open thumbnail: %v", err)
+	}
+	defer f.Close()
+	got, format, err := image.Decode(f)
+	if err != nil {
+		t.Fatalf("decode thumbnail: %v", err)
+	}
+	if format != "jpeg" {
+		t.Fatalf("thumbnail format = %q, want jpeg", format)
+	}
+	b := got.Bounds()
+	if b.Dx() > screenshotThumbMaxWidth || b.Dy() > screenshotThumbMaxHeight {
+		t.Fatalf("thumbnail too large: %dx%d", b.Dx(), b.Dy())
+	}
+	if b.Dx() != screenshotThumbMaxWidth {
+		t.Fatalf("thumbnail width = %d, want %d", b.Dx(), screenshotThumbMaxWidth)
 	}
 }

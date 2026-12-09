@@ -97,6 +97,10 @@ func screenshotLooksBlank(img image.Image) (bool, string) {
 // The path is derived from the content-addressed original, so no database
 // schema change is needed and the retention task can remove it with the
 // original.
+//
+// JPEG is deliberate: the standard library encodes it without cgo, while a
+// WebP encoder would add either cgo or a third-party pure-Go dependency for a
+// marginal size win on 480x320 thumbnails.
 func writeScreenshotThumbnail(img image.Image, originalPath string) (string, error) {
 	if img == nil {
 		return "", fmt.Errorf("empty image")
