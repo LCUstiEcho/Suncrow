@@ -392,6 +392,34 @@ func TestFFUFCommandRecursionAndCalibration(t *testing.T) {
 	}
 }
 
+func TestNucleiCommandLoadsOnlineTemplates(t *testing.T) {
+	args, _, err := engineCommand("nuclei", json.RawMessage(`{
+		"template_urls": ["https://example.com/poc/cve-2024-1.yaml", "https://example.com/poc/cve-2024-2.yaml"]
+	}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-turl https://example.com/poc/cve-2024-1.yaml,https://example.com/poc/cve-2024-2.yaml") {
+		t.Fatalf("online template urls missing: %v", args)
+	}
+	if strings.Contains(joined, "-t /opt/nuclei-templates") {
+		t.Fatalf("online templates should replace the default tree by default: %v", args)
+	}
+
+	args, _, err = engineCommand("nuclei", json.RawMessage(`{
+		"template_urls": ["https://example.com/poc.yaml"],
+		"include_default_templates": true
+	}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(args, " ")
+	if !strings.Contains(joined, "-turl https://example.com/poc.yaml") || !strings.Contains(joined, "-t /opt/nuclei-templates") {
+		t.Fatalf("include_default_templates should keep both template sources: %v", args)
+	}
+}
+
 func TestURLsCommandUsesLongOutputFlagAndTargets(t *testing.T) {
 	args, out, err := urlsCommand([]string{"example.com", "example.org"}, json.RawMessage(`{"threads":4,"max_urls":50}`))
 	if err != nil {

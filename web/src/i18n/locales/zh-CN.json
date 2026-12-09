@@ -3553,6 +3553,8 @@
   "Dependency would create a cycle.": "该依赖会形成循环。",
   "Connect a node's right handle to another node's left handle to add a dependency. Select a connection and press Delete to remove it.": "从节点右侧连接点拖到另一节点左侧连接点即可添加依赖；选中连线后按 Delete 可删除。",
   "Select a stage to edit its fields.": "选择一个阶段以编辑其字段。",
+  "Nuclei: set template_urls to run online POC templates without rebuilding the node image.": "Nuclei：配置 template_urls 可直接运行在线 POC 模板，无需重建节点镜像。",
+  "ffuf: auto-calibrate is on by default; set recursion and recursion_depth to crawl deeper.": "ffuf：默认开启自动校准；可设置 recursion 与 recursion_depth 进行递归扫描。",
   "Hardening": "加固",
   "Total rules": "规则总数",
   "Matched in priority order": "按优先级顺序匹配",

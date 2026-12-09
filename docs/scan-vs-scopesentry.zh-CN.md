@@ -39,7 +39,7 @@
 | HTTP 探测/截图 | ✅ httpx（含截图） | ✅ httpx（含截图） | 持平 |
 | Web 爬虫 | ✅ katana | ✅ katana + rad | 对方多一个 rad |
 | 目录扫描 | ✅ ffuf（默认 `-ac` 自动校准 + 可选递归） | ✅ sentrydir | 内置 `web-dir` 预设；泛解析/软 404 由自动校准过滤 |
-| 漏洞扫描 | ✅ nuclei（模板随镜像固定） | ✅ nuclei + POC 导入 | 我们换模板要重建镜像 |
+| 漏洞扫描 | ✅ nuclei（内置模板 + 在线 `template_urls`/`workflow_urls`） | ✅ nuclei + POC 导入 | 在线模板无需重建镜像；管理页仍可后续增强 |
 | 敏感信息泄露 | 🟡 nuclei exposures + 自研模板 + 强制脱敏 | ✅ 正则 + trufflehog（含 PDF） | 已覆盖 Web 面；PDF/大文件与验证型扫描仍缺 |
 | 页面监控/内容差异 | — | ✅ 页面监控 | 我们的 diff 是资产级，不是页面内容级 |
 | 自定义 Web 指纹 | — | ✅ 指纹规则管理 | 我们只有 httpx 技术栈 + favicon/icon |
@@ -84,7 +84,10 @@ P0 四项已于 2026-12-09 落地，实现与验证记录见
 5. **目录扫描** ✅：ffuf 默认开启自动校准（`-ac`，可用 `-acc` 指定校准串），
    支持 `recursion` / `recursion_depth` / `recursion_strategy`；新增内置
    `web-dir` 预设。
-6. **POC/模板管理**：nuclei 模板烤在镜像里，新增/更新要重建节点镜像。
+6. **POC/模板管理** ✅（在线 URL 方式）：nuclei stage 支持
+   `template_urls` / `workflow_urls`（`-turl` / `-wurl`），可直接引用在线
+   POC；设置 `include_default_templates=true` 时同时运行内置模板。完整的
+   模板包管理页仍可作为后续增强。
 7. **扫描完成通知** ✅：`scan_job_finished` 事件接入作业状态机终态
    （completed/partial/failed），消息含企业、资产/候选数量与耗时；渠道需开启
    “扫描作业完成通知”开关（实时模式）。
