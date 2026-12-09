@@ -367,3 +367,27 @@ API：
 | 新工作流 | 扫描 → 「工作流」页 | `web-full` / `port-deep` 作为普通内置模板出现 |
 
 不需要新增侧边栏菜单，也不需要新增 Tab；唯一的结构性新增是候选分类字段与其筛选条。
+
+## 14. 实现状态（2026-12-09）
+
+P0 四项已全部落地：
+
+- 子域接管：新增 `takeover` stage，复用 nuclei 接管模板 + 悬挂 CNAME 模板，候选写入 `category=takeover`。
+- 被动 URL：新增 `urls` 引擎（gau 2.2.4）与 `domain` 输入类型；节点侧做作用域、静态后缀、去重与 `max_urls` 截断。
+- 敏感信息：`secrets` stage 使用 nuclei exposures + 自研模板；命中值在节点侧掩码并附 `sha256[:16]`，原值不写库、不落原始产物。
+- 服务指纹：nmap `-sV` 的 product/version/cpe 持久化到 `assets`，资产页服务行与详情侧栏展示。
+
+配套变更：
+
+- 迁移 `0067_scan_candidate_category.sql`（候选分类 + 索引）、`0068_service_fingerprint.sql`（服务指纹列）。
+- 内置工作流 `web-full`、`port-deep`；工作流编辑器同步 `web-full` 预设与 `domain` 输入。
+- API `GET /api/scan/jobs/{id}/candidates?category=` 支持分类过滤；作业详情候选 Tab 增加分类徽标与筛选。
+
+验证：
+
+- `go build ./...`、`go test ./scan/... ./db/... ./server/... ./cmd/suncrow-scan-node` 通过。
+- 两条迁移在测试库事务中回滚执行，语法与约束校验通过。
+- `NEXT_EXPORT=1 next build` 通过。
+- 扫描引擎镜像构建通过，镜像内 `gau 2.2.4`、接管 DNS 模板与 4 个自研 secrets 模板存在且 nuclei 校验通过。
+
+后续（P1/P2）仍按 §1 的范围外清单推进：content 监控、fingerprintx、ICP/APP/小程序采集。
