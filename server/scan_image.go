@@ -175,12 +175,16 @@ func cropThumbnailTop(img image.Image) image.Image {
 // by the old full-page scaling and should be regenerated. Only extreme narrow
 // thumbnails are refreshed, so the daily pass stays cheap.
 func screenshotThumbnailStale(path string) bool {
-	img, _, err := decodeScanImage(path + ".thumb.jpg")
+	f, err := os.Open(path + ".thumb.jpg")
 	if err != nil {
 		return true
 	}
-	b := img.Bounds()
-	return b.Dx() < screenshotThumbMaxWidth/3 || b.Dy() > screenshotThumbMaxHeight
+	defer f.Close()
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil {
+		return true
+	}
+	return cfg.Width < screenshotThumbMaxWidth/3 || cfg.Height > screenshotThumbMaxHeight
 }
 
 func scaleBilinear(src image.Image, dw, dh int) *image.RGBA {
