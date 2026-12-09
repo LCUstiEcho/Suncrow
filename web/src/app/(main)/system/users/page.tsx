@@ -2,7 +2,16 @@
 
 import * as React from "react";
 
-import { KeyRound, Plus, RefreshCw, Search, ShieldCheck, UserRoundX, Users } from "lucide-react";
+import {
+  ArrowUpRight,
+  History,
+  KeyRound,
+  Plus,
+  Search,
+  ShieldCheck,
+  UserRoundX,
+  Users,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
@@ -27,10 +36,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
+import { updateQuery } from "@/lib/navigation";
 import type { AdminUserSummary, User, UserAuditEvent, UserRole, UserSession } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
+
+import { LoginAuditPanel } from "./_components/login-audit-panel";
+
+const TABS = ["users", "audit"] as const;
+type UsersTab = (typeof TABS)[number];
 
 function roleLabel(role: string) {
   return role === "admin" ? t("Administrator") : t("Operator");
@@ -48,6 +65,10 @@ function initials(user: Pick<User, "display_name" | "username">) {
 }
 
 export default function UsersPage() {
+  const [tab, setTab] = useQueryState("tab", "users", TABS);
+  const [auditQuery] = useQueryState("query", "");
+  const activeTab = tab as UsersTab;
+
   const [users, setUsers] = React.useState<AdminUserSummary[]>([]);
   const [query, setQuery] = React.useState("");
   const [role, setRole] = React.useState("all");
@@ -102,9 +123,10 @@ export default function UsersPage() {
   }, [query, role, status]);
 
   React.useEffect(() => {
+    if (activeTab !== "users") return;
     const timer = window.setTimeout(() => void load(), 200);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [activeTab, load]);
 
   async function openUser(id: number) {
     try {
@@ -206,17 +228,36 @@ export default function UsersPage() {
         <PageHeader
           title={t("User management")}
           description={t("Accounts, roles, sessions and authentication audit.")}
+          tabs={
+            <Tabs value={activeTab} onValueChange={(v) => setTab(v)}>
+              <TabsList>
+                <TabsTrigger value="users">
+                  <Users className="size-4" />
+                  {t("Users")}
+                </TabsTrigger>
+                <TabsTrigger value="audit">
+                  <History className="size-4" />
+                  {t("Login audit")}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          }
           actions={
-            <>
-              <RefreshButton busy={loading} onClick={() => void load()} />
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                <Plus className="size-4" /> {t("New user")}
-              </Button>
-            </>
+            activeTab === "users" ? (
+              <>
+                <RefreshButton busy={loading} onClick={() => void load()} />
+                <Button size="sm" onClick={() => setCreateOpen(true)}>
+                  <Plus className="size-4" /> {t("New user")}
+                </Button>
+              </>
+            ) : undefined
           }
         />
 
-        <div className="grid items-start gap-4 2xl:grid-cols-[minmax(0,1fr)_340px] 2xl:gap-5">
+        {activeTab === "audit" ? (
+          <LoginAuditPanel defaultQuery={auditQuery} />
+        ) : (
+          <div className="grid items-start gap-4 2xl:grid-cols-[minmax(0,1fr)_340px] 2xl:gap-5">
           <div className="flex min-w-0 flex-col gap-4 md:gap-5">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <StatCard
@@ -550,6 +591,7 @@ export default function UsersPage() {
             </Card>
           </aside>
         </div>
+        )}
       </div>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
@@ -717,7 +759,20 @@ export default function UsersPage() {
               </div>
 
               <div className="rounded-xl border p-4">
-                <h3 className="mb-2 font-medium text-sm">{t("Recent activity")}</h3>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="font-medium text-sm">{t("Recent activity")}</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateQuery({ tab: "audit", query: selected.username });
+                      setDetailOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1 text-primary text-xs hover:underline"
+                  >
+                    {t("View all sign-in records")}
+                    <ArrowUpRight className="size-3.5" />
+                  </button>
+                </div>
                 {audit.length === 0 && <p className="text-muted-foreground text-sm">{t("No activity recorded")}</p>}
                 {audit.map((event) => (
                   <div
