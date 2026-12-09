@@ -363,6 +363,29 @@ func TestFFUFCommandUsesTargetAndDefaultWordlist(t *testing.T) {
 	}
 }
 
+func TestURLsCommandUsesLongOutputFlagAndTargets(t *testing.T) {
+	args, out, err := urlsCommand([]string{"example.com", "example.org"}, json.RawMessage(`{"threads":4,"max_urls":50}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "output.txt" {
+		t.Fatalf("output = %q", out)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--o /work/output.txt") {
+		t.Fatalf("missing long output flag: %v", args)
+	}
+	if slices.Contains(args, "-o") {
+		t.Fatalf("gau rejects -o: %v", args)
+	}
+	if !slices.Contains(args, "wayback,commoncrawl,otx,urlscan") {
+		t.Fatalf("default providers missing: %v", args)
+	}
+	if args[len(args)-2] != "example.com" || args[len(args)-1] != "example.org" {
+		t.Fatalf("targets not appended last: %v", args)
+	}
+}
+
 func TestNmapUsesDiscoveredPorts(t *testing.T) {
 	ports := unionPortList(map[string]string{
 		"192.0.2.10": "443,80",

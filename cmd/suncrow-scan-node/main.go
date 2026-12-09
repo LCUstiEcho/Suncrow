@@ -904,7 +904,9 @@ func urlsCommand(targets []string, params json.RawMessage) ([]string, string, er
 		"--timeout", strconv.Itoa(paramInt(p, "timeout", 30)),
 		"--retries", strconv.Itoa(paramInt(p, "retries", 1)),
 		"--providers", providers,
-		"-o", "/work/output.txt",
+		// gau only exposes the long form here: "-o" is parsed as an unknown
+		// shorthand and exits with status 2.
+		"--o", "/work/output.txt",
 	}
 	if paramBool(p, "exclude_static", true) {
 		args = append(args, "--blacklist",
