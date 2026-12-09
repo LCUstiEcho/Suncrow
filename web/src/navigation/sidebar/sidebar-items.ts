@@ -8,6 +8,7 @@ import {
   ClipboardList,
   FolderOpen,
   Fingerprint,
+  FileDiff,
   Globe,
   LayoutDashboard,
   type LucideIcon,
@@ -101,6 +102,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "scan-nodes", title: t("Nodes"), url: "/scan/nodes", icon: Server },
       { id: "scan-workflows", title: t("Workflows"), url: "/scan/workflows", icon: Workflow },
       { id: "scan-fingerprints", title: t("Fingerprints"), url: "/scan/fingerprints", icon: Fingerprint },
+      { id: "scan-page-monitors", title: t("Page monitors"), url: "/scan/page-monitors", icon: FileDiff },
     ],
   },
   {

@@ -47,6 +47,9 @@ type Snapshot struct {
 	AssetCount      int64  `json:"asset_count,omitempty"`
 	CandidateCount  int64  `json:"candidate_count,omitempty"`
 	DurationSeconds int64  `json:"duration_seconds,omitempty"`
+	// Page content monitor alerts.
+	PageMonitorID int64  `json:"page_monitor_id,omitempty"`
+	PageURL       string `json:"page_url,omitempty"`
 }
 
 // Item is a single vulnerability to be pushed, rendered by channels.

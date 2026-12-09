@@ -36,12 +36,14 @@ const (
 	EventLLMQuotaAlert        = "llm_quota_alert"
 	EventScanNodeOffline      = "scan_node_offline"
 	EventScanJobFinished      = "scan_job_finished"
+	EventPageChanged          = "page_changed"
 )
 
 // IsRealtimeOnlyEvent reports whether an event kind is an operational alert
 // that only makes sense in realtime mode; digests are reserved for findings.
 func IsRealtimeOnlyEvent(kind string) bool {
-	return kind == EventLLMQuotaAlert || kind == EventScanNodeOffline || kind == EventScanJobFinished
+	return kind == EventLLMQuotaAlert || kind == EventScanNodeOffline ||
+		kind == EventScanJobFinished || kind == EventPageChanged
 }
 
 // InitKind is the fallback value for an empty kind in config.
