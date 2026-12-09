@@ -373,6 +373,7 @@ function JobRow({
         node_placement: job.node_placement,
         pinned_node_id: job.pinned_node_id,
         allow_remote_overflow: job.allow_remote_overflow,
+        options: job.options,
         start: true,
       });
       toast.success(t("Scan job #{id} started", { id: r.job.id }));
@@ -622,6 +623,8 @@ function CreateScanDialog({
   const [profileId, setProfileId] = React.useState("");
   const [placement, setPlacement] = React.useState("local_only");
   const [overflow, setOverflow] = React.useState(false);
+  const [excludeText, setExcludeText] = React.useState("");
+  const [excludeKnown, setExcludeKnown] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
@@ -644,12 +647,20 @@ function CreateScanDialog({
     }
     setBusy(true);
     try {
+      const excludePatterns = excludeText
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
       const r = await api.scanCreateJob({
         name: name.trim() || undefined,
         profile_id: profileId ? Number(profileId) : undefined,
         scope,
         node_placement: placement,
         allow_remote_overflow: placement === "local_first" && overflow,
+        options:
+          excludePatterns.length > 0 || excludeKnown
+            ? { exclude_patterns: excludePatterns, exclude_known_assets: excludeKnown }
+            : undefined,
         start: true,
       });
       onCreated(r.job);
@@ -657,6 +668,8 @@ function CreateScanDialog({
       setName("");
       setTargets("");
       setOverflow(false);
+      setExcludeText("");
+      setExcludeKnown(false);
     } catch (err) {
       toast.error(t("Create scan failed: {error}", { error: (err as Error).message }));
     } finally {
@@ -722,6 +735,32 @@ function CreateScanDialog({
                 </span>
               </label>
             )}
+            <div className="grid gap-3 rounded-xl border border-border/70 bg-muted/20 p-3 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <Label htmlFor="scan-job-exclude">{t("Exclude patterns")}</Label>
+                <Input
+                  id="scan-job-exclude"
+                  value={excludeText}
+                  onChange={(e) => setExcludeText(e.target.value)}
+                  placeholder={t("dev., staging., 10.0.0.")}
+                  className="h-9 rounded-lg bg-background/70"
+                />
+                <p className="text-[10px] text-muted-foreground">
+                  {t("Case-insensitive substrings; matching targets never enter the job.")}
+                </p>
+              </div>
+              <label htmlFor="scan-job-exclude-known" className="flex items-start gap-3">
+                <Checkbox
+                  id="scan-job-exclude-known"
+                  checked={excludeKnown}
+                  onCheckedChange={(v) => setExcludeKnown(v === true)}
+                  className="mt-0.5"
+                />
+                <span className="text-xs leading-relaxed">
+                  {t("Skip targets already present in this company's asset library")}
+                </span>
+              </label>
+            </div>
           </div>
         </div>
         <DialogFooter className="mx-0 mb-0 rounded-none border-t bg-muted/30 px-5 py-3">

@@ -993,7 +993,7 @@ func finishScanJobTx(tx *sql.Tx, jobID int64, prevStatus, nextStatus string, not
 	var res sql.Result
 	var err error
 	if nextStatus == scan.JobStatusFailed {
-		res, err = tx.Exec(`UPDATE scan_jobs SET status=$1, finished_at=now(), error='no scan targets matched the profile' WHERE id=$2 AND status IN ('queued','running','paused')`, nextStatus, jobID)
+		res, err = tx.Exec(`UPDATE scan_jobs SET status=$1, finished_at=now(), error='no scan targets matched the profile or job filters' WHERE id=$2 AND status IN ('queued','running','paused')`, nextStatus, jobID)
 	} else {
 		res, err = tx.Exec(`UPDATE scan_jobs SET status=$1, finished_at=now() WHERE id=$2 AND status IN ('queued','running','paused')`, nextStatus, jobID)
 	}
@@ -1163,6 +1163,14 @@ func decodeStepConfig(raw json.RawMessage) stepConfig {
 }
 
 func stageInputsTx(tx *sql.Tx, jobID int64, st scan.Step, scope scan.Scope) ([]string, error) {
+	targets, err := stageInputsRawTx(tx, jobID, st, scope)
+	if err != nil {
+		return nil, err
+	}
+	return filterStageTargetsTx(tx, jobID, targets)
+}
+
+func stageInputsRawTx(tx *sql.Tx, jobID int64, st scan.Step, scope scan.Scope) ([]string, error) {
 	cfg := decodeStepConfig(st.Config)
 	if cfg.Input == "root_domain" || cfg.Input == "cidr" {
 		return scopeTargets(scope, cfg.Input), nil
@@ -1201,6 +1209,123 @@ WHERE o.job_id=$1 AND w.step_id = ANY($2::bigint[]) AND r.work_item_id=w.id`, jo
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// jobTargetFilters are the operator-facing knobs stored in scan_jobs.options.
+// ExcludePatterns is a case-insensitive substring list; ExcludeKnownAssets
+// drops targets that already exist in the job company's asset library, which is
+// the task-level "do not scan what we already have" dedupe switch.
+type jobTargetFilters struct {
+	ExcludePatterns    []string `json:"exclude_patterns"`
+	ExcludeKnownAssets bool     `json:"exclude_known_assets"`
+}
+
+func filterStageTargetsTx(tx *sql.Tx, jobID int64, targets []string) ([]string, error) {
+	var (
+		companyID sql.NullInt64
+		raw       []byte
+	)
+	if err := tx.QueryRow(`SELECT company_id, options FROM scan_jobs WHERE id=$1`, jobID).Scan(&companyID, &raw); err != nil {
+		return nil, err
+	}
+	var filters jobTargetFilters
+	_ = json.Unmarshal(raw, &filters)
+	if len(filters.ExcludePatterns) == 0 && !filters.ExcludeKnownAssets {
+		return targets, nil
+	}
+	var known map[string]bool
+	if filters.ExcludeKnownAssets && companyID.Valid {
+		known = map[string]bool{}
+		rows, err := tx.Query(`SELECT COALESCE(domain,''), COALESCE(ip,''), COALESCE(url,'')
+FROM assets WHERE company_id=$1`, companyID.Int64)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var domain, ip, rawURL string
+			if err := rows.Scan(&domain, &ip, &rawURL); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			addKnownAssetKeys(known, domain, ip, rawURL)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return applyJobTargetFilters(targets, filters.ExcludePatterns, known), nil
+}
+
+// applyJobTargetFilters is pure so the matching rules can be unit-tested
+// without a database. Patterns intentionally use substring matching rather
+// than glob/regex: an operator typing "dev." means "anything under the dev
+// namespace", and a typo can never turn the filter into a silently disabled
+// regex.
+func applyJobTargetFilters(targets, patterns []string, known map[string]bool) []string {
+	normalizedPatterns := make([]string, 0, len(patterns))
+	for _, p := range patterns {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			normalizedPatterns = append(normalizedPatterns, p)
+		}
+	}
+	out := make([]string, 0, len(targets))
+	for _, target := range targets {
+		key := normalizeTargetKey(target)
+		hostKey := ""
+		if u, err := url.Parse(target); err == nil && u.Hostname() != "" {
+			hostKey = normalizeTargetKey(u.Hostname())
+		}
+		if known != nil {
+			if key != "" && known[key] {
+				continue
+			}
+			if hostKey != "" && known[hostKey] {
+				continue
+			}
+		}
+		excluded := false
+		for _, p := range normalizedPatterns {
+			if strings.Contains(strings.ToLower(target), p) || (key != "" && strings.Contains(key, p)) {
+				excluded = true
+				break
+			}
+		}
+		if !excluded {
+			out = append(out, target)
+		}
+	}
+	return out
+}
+
+func addKnownAssetKeys(set map[string]bool, domain, ip, rawURL string) {
+	for _, v := range []string{domain, ip} {
+		if k := normalizeTargetKey(v); k != "" {
+			set[k] = true
+		}
+	}
+	if rawURL == "" {
+		return
+	}
+	if k := normalizeTargetKey(rawURL); k != "" {
+		set[k] = true
+	}
+	if u, err := url.Parse(rawURL); err == nil {
+		if host := normalizeTargetKey(u.Hostname()); host != "" {
+			set[host] = true
+		}
+	}
+}
+
+func normalizeTargetKey(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	raw = strings.TrimPrefix(raw, "*.")
+	raw = strings.TrimSuffix(raw, "/")
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		return host
+	}
+	return raw
 }
 
 func scopeTargets(scope scan.Scope, input string) []string {

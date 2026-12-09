@@ -1946,6 +1946,7 @@ export const api = {
     node_placement?: string;
     pinned_node_id?: number;
     allow_remote_overflow?: boolean;
+    options?: Record<string, unknown>;
     start?: boolean;
   }) => post<{ job: ScanJob }>("/scan/jobs", body),
   scanStartJob: (id: number) => post<{ job: ScanJob }>(`/scan/jobs/${id}/start`),
