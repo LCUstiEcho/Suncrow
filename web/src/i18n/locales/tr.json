@@ -3581,5 +3581,19 @@
   "Company logo restored to default": "Şirket logosu varsayılana geri yüklendi",
   "Logo reset failed: {error}": "Logo geri yüklenemedi: {error}",
   "Upload image": "Görsel yükle",
-  "Not removable": "Kaldırılamaz"
+  "Not removable": "Kaldırılamaz",
+  "Not collected": "Toplanmadı",
+  "Not returned": "Döndürülmedi",
+  "Requires service detection": "Servis algılama gerektirir",
+  "IP not locatable": "IP konumlandırılamıyor",
+  "Private or reserved IP": "Özel veya ayrılmış IP",
+  "The HTTP probe has not finished; the automatic pass will retry it.": "HTTP sondası henüz bitmedi; otomatik geçiş yeniden deneyecek.",
+  "The probe failed or returned an error, so this field was not captured.": "Sonda başarısız oldu veya hata döndürdü; bu alan toplanmadı.",
+  "The probe succeeded, but the target did not return this field.": "Sonda başarılı oldu, ancak hedef bu alanı döndürmedi.",
+  "Filled by nmap service/version detection; an HTTP probe does not provide it.": "nmap servis/sürüm algılaması tarafından doldurulur; HTTP sondası bunu sağlamaz.",
+  "Private or reserved IP (such as a proxy fake-IP); GeoIP cannot map it.": "Özel veya ayrılmış IP (örneğin proxy fake-IP); GeoIP bunu eşleyemez.",
+  "GeoIP is not configured, or the database has no country for this IP.": "GeoIP yapılandırılmamış veya veritabanında bu IP için ülke yok.",
+  "No IP has been resolved for this asset yet.": "Bu varlık için henüz bir IP çözümlenmedi.",
+  "This IP is private or reserved. Ignore this for internal assets; if a public domain resolves here, a proxy fake-IP or DNS interception is the usual cause, so GeoIP, CDN and some fingerprints cannot be completed. Use real DNS and direct egress on the scan node.": "Bu IP özel veya ayrılmış. İç varlıklar için bunu yok sayın; genel bir alan adı buraya çözümleniyorsa, genellikle proxy fake-IP veya DNS müdahalesi nedeniyle olur; bu yüzden GeoIP, CDN ve bazı parmak izleri tamamlanamaz. Tarama düğümünde gerçek DNS ve doğrudan çıkış kullanın.",
+  "Error responses usually cannot be rendered; automatic capture will keep retrying in the background.": "Hata yanıtları genellikle işlenemez; otomatik yakalama arka planda yeniden denemeye devam eder."
 }

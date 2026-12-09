@@ -783,6 +783,7 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			{"web_server", []string{"-web-server"}},
 			{"cdn", []string{"-cdn"}},
 			{"jarm", []string{"-jarm"}},
+			{"hash", []string{"-hash", "mmh3"}},
 			{"tls", []string{"-tls-grab"}},
 			{"favicon", []string{"-favicon"}},
 			{"screenshot", []string{"-ss", "-esb", "-ehb", "-system-chrome", "-ho=-no-sandbox"}},

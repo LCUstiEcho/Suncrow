@@ -72,7 +72,7 @@ func TestReadKatanaJSONL(t *testing.T) {
 
 func TestReadHttpxJSONLEnrichmentAndSafety(t *testing.T) {
 	res, err := Parse("httpx-jsonl", strings.NewReader(`
-{"url":"https://user:pass@www.example.com/","status_code":200,"title":"Example","tech":["nginx","react"],"webserver":"nginx","cdn_name":"cdn-x","jarm_hash":"jarm-1","content_length":42,"ip":"198.51.100.20","tls":{"version":"TLSv1.3"}}
+{"url":"https://user:pass@www.example.com/","status_code":200,"title":"Example","tech":["nginx","react"],"webserver":"nginx","cdn_name":"cdn-x","jarm_hash":"jarm-1","hash":{"body_mmh3":"1972340803","header_mmh3":"-900202037"},"content_length":42,"ip":"198.51.100.20","tls":{"version":"TLSv1.3"}}
 {"url":"ftp://www.example.com/"}
 not-json
 `))
@@ -85,7 +85,8 @@ not-json
 	a := res.Assets[0]
 	if a.URL != "https://www.example.com/" || a.WebServer != "nginx" || a.CDNName != "cdn-x" ||
 		a.JARM != "jarm-1" || a.IP != "198.51.100.20" || a.StatusCode == nil || *a.StatusCode != 200 ||
-		a.ContentLength == nil || *a.ContentLength != 42 || len(a.Technologies) != 2 || len(a.TLS) == 0 {
+		a.ResponseBodyHash != "1972340803" || a.ContentLength == nil || *a.ContentLength != 42 ||
+		len(a.Technologies) != 2 || len(a.TLS) == 0 {
 		t.Fatalf("asset = %+v", a)
 	}
 	if strings.Contains(res.Facts[0].Detail, "pass") {

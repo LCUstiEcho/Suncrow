@@ -539,13 +539,16 @@ func (s *Result) addNuclei(line []byte) {
 }
 
 type httpxResult struct {
-	URL           string          `json:"url"`
-	StatusCode    int             `json:"status_code"`
-	Title         string          `json:"title"`
-	Tech          []string        `json:"tech"`
-	Webserver     string          `json:"webserver"`
-	CDNName       string          `json:"cdn_name"`
-	JARMHash      string          `json:"jarm_hash"`
+	URL        string   `json:"url"`
+	StatusCode int      `json:"status_code"`
+	Title      string   `json:"title"`
+	Tech       []string `json:"tech"`
+	Webserver  string   `json:"webserver"`
+	CDNName    string   `json:"cdn_name"`
+	JARMHash   string   `json:"jarm_hash"`
+	Hash       struct {
+		BodyMMH3 string `json:"body_mmh3"`
+	} `json:"hash"`
 	Favicon       string          `json:"favicon"`
 	FaviconURL    string          `json:"favicon_url"`
 	FaviconPath   string          `json:"favicon_path"`
@@ -596,7 +599,7 @@ func (s *Result) addHttpx(line []byte) {
 	s.urls[u] = true
 	item := Asset{Type: "service", URL: u, PageTitle: r.Title, Technologies: r.Tech,
 		WebServer: r.Webserver, CDNName: r.CDNName, JARM: r.JARMHash, FaviconMMH3: r.Favicon,
-		FaviconURL: faviconURL(u, r.FaviconURL, r.FaviconPath), TLS: r.TLS}
+		FaviconURL: faviconURL(u, r.FaviconURL, r.FaviconPath), TLS: r.TLS, ResponseBodyHash: r.Hash.BodyMMH3}
 	for _, c := range []string{r.IP, r.Host} {
 		if ip := net.ParseIP(strings.TrimSpace(c)); ip != nil {
 			item.IP = ip.String()

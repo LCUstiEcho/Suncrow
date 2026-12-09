@@ -4215,5 +4215,19 @@
   "Company logo restored to default": "企业 Logo 已恢复默认",
   "Logo reset failed: {error}": "Logo 恢复失败：{error}",
   "Upload image": "上传图片",
-  "Not removable": "不可注销"
+  "Not removable": "不可注销",
+  "Not collected": "未采集",
+  "Not returned": "未返回",
+  "Requires service detection": "需服务识别",
+  "IP not locatable": "IP 不可定位",
+  "Private or reserved IP": "私有或保留 IP",
+  "The HTTP probe has not finished; the automatic pass will retry it.": "HTTP 探测尚未完成，自动补全会重试。",
+  "The probe failed or returned an error, so this field was not captured.": "本次探测失败或返回异常状态，因此没有采集到该字段。",
+  "The probe succeeded, but the target did not return this field.": "探测成功，但目标没有返回该字段。",
+  "Filled by nmap service/version detection; an HTTP probe does not provide it.": "由 nmap 服务/版本识别填充，HTTP 探测不会提供。",
+  "Private or reserved IP (such as a proxy fake-IP); GeoIP cannot map it.": "私有或保留 IP（例如代理 fake-IP），GeoIP 无法定位。",
+  "GeoIP is not configured, or the database has no country for this IP.": "未配置 GeoIP，或数据库中没有该 IP 的国家/地区数据。",
+  "No IP has been resolved for this asset yet.": "该资产尚未解析出 IP。",
+  "This IP is private or reserved. Ignore this for internal assets; if a public domain resolves here, a proxy fake-IP or DNS interception is the usual cause, so GeoIP, CDN and some fingerprints cannot be completed. Use real DNS and direct egress on the scan node.": "该 IP 属于私有或保留地址。内网资产可忽略；如果公网域名解析到这里，通常是代理 fake-IP 或 DNS 劫持，GeoIP、CDN 和部分指纹无法补全。请让扫描节点使用真实 DNS 和直连出口。",
+  "Error responses usually cannot be rendered; automatic capture will keep retrying in the background.": "异常响应通常无法渲染截图，自动采集会在后台继续重试。"
 }
