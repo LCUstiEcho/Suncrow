@@ -1,14 +1,24 @@
 # 内网代理（Remote Agent）设计
 
-状态：设计稿 v2.7（P1 远程执行、TaskFS、reachability 硬门禁、实时
-`scope_update` 和控制 outbox 已接线）。更新：2026-12-09。
+状态：设计稿 v2.8（P1 远程执行、TaskFS、reachability 硬门禁、实时
+`scope_update`、控制 outbox 和 `state_snapshot` 已接线）。更新：2026-12-09。
 本文统一描述单租户、多公司、多网段场景下的内网代理与远程执行能力。
+
+v2.8 补齐 outbox 过期后的全量对齐。`state_snapshot` 按 48 KiB 分片，agent
+按 `snapshot_id + chunk_index` 顺序缓冲，只有最后一片到达才原子替换
+reservation 状态并推进 `last_control_seq`；中间片 ack `applying` 不落水位。
+断线或重启会从第 0 片重放，panel 发现 outbox 里残留旧快照时直接生成新快照
+覆盖，避免用已过期的 reservation 继续执行。panel 的序号落后于 agent
+（数据库从旧备份恢复）时也会先抬高 `control_seq` 再强制快照，而不是拒绝连接
+或错误确认中间消息。控制帧新增 `control_protocol`：新 agent 用持久化
+envelope，旧 agent 继续收扁平消息并由 panel 接受 `egress_ack` 别名，支持滚动
+升级。
 
 v2.7 补齐控制消息的持久化投递语义。panel 用 `runners.control_seq` 在事务内
 分配 agent 级单调 `seq`，先写 `runner_control_outbox` 再发送；agent 将
 `last_control_seq` 落盘并在 Hello 上报，收到跳号返回 `control_out_of_order`
 且不执行，重复序号幂等 ack，panel 重连后从 outbox 重放未确认消息。outbox
-超过 7 天且未确认时当前失败关闭；`state_snapshot` 全量对齐仍是后续项。
+超过 7 天且未确认时由 v2.8 的 `state_snapshot` 对齐。
 
 v2.6 补齐两处 P1 安全语义。preflight 在创建 reservation 前要求所选 tunnel
 有 24 小时内新鲜的 `runner_reachability`：CIDR scope 必须被同宽或更宽的探活
@@ -119,8 +129,10 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   （迁移 `0046_runner_runtime.sql`）；节点离线/吊销时活跃计数归零。
 - 控制 outbox：`runner_control_outbox` + `runners.control_seq` 提供 agent 级
   单调 `seq`、ack 水位和断线重放；agent 落盘 `control.seq`，Hello 上报
-  `last_control_seq`，跳号不执行、重复幂等。outbox 过期暂按失败关闭，
-  `state_snapshot` 待补。
+  `last_control_seq`，跳号不执行、重复幂等。outbox 过期、序号倒挂或残留
+  未完成快照时，panel 下发分片 `state_snapshot`；agent 全量替换 tunnel
+  reservation、清空不可恢复的 worker grant，再推进水位。新 agent 使用
+  `control_protocol=1` envelope，旧 agent 保持扁平消息兼容。
 - 审计：token 生成、入网、批准、上线、排水、吊销、心跳超时离线写入
   `audit_events`。
 
@@ -220,9 +232,10 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   不能把随机端口当作硬隔离。
 - 远程 evidence、browser/MCP/WebFetch 工具流仍按后续切片落地；当前
   `kind=8` 已接线 TaskFS 和 runner 的 exec/kill/delete/health。
-- 控制消息已有 `seq`、持久化 outbox、ack 水位、跳号检测和断线重放；
-  7 天 outbox 过期后的 `state_snapshot` 全量对齐尚未实现，当前按失败关闭
-  处理，不允许以不完整增量状态继续执行。
+- 控制消息已有 `seq`、持久化 outbox、ack 水位、跳号检测、断线重放和分片
+  `state_snapshot`；tunnel 快照会恢复活跃 reservation，worker 授权因明文
+  token 不落盘而统一收敛为“清空后重新 preflight”。快照不携带任务执行结果或
+  TaskFS 数据，那些仍以任务账本和 worker 工作区为事实源。
 - 公司级 scope 编辑不会自动重写已冻结的 `task_scope_egress`；运行中任务要在
   操作员显式编辑任务 scope 或重新 preflight 后才更新。P1 的安全边界是
   “不允许静默扩大”，不是“公司 scope 一改就自动传播”。
@@ -721,10 +734,21 @@ P1 实际使用 `kind=8`（不是另起一个 RPC 协议）；worker 侧把该�
 | `revoke_secrets` | 立即清除 agent 内存中的指定 secret lease |
 | `evidence_ack` | panel 已验签入库，agent 可 GC 对应 manifest/blob |
 | `reconcile` | 断线后对齐容器、exec、reservation 和活跃 egress/proxy 流 |
-| `state_snapshot` | outbox 过期后的全量状态对齐；超过 64 KiB 分片 |
+| `state_snapshot` | outbox 过期后的全量状态对齐；按 48 KiB 分片 |
 
 控制消息带单调序号；agent 断线重连后从最后 ack 序号继续。不能依赖“下一次 exec”
-才生效，否则 scope 收窄和吊销会留下窗口。
+才生效，否则 scope 收窄和吊销会留下窗口。新 agent 在 Hello 里声明
+`control_protocol=1`，panel 用 `{v,seq,id,type,sent_at,body}` envelope 写入
+outbox；未声明的旧 agent 继续收扁平消息，panel 同时接受 `ack` 和
+`egress_ack` 两种 ack 类型，避免升级窗口内失联。
+
+`state_snapshot` 只在无法证明增量连续时发送：outbox 有已过期未确认消息、
+agent 的 `last_control_seq` 高于 panel、或待重放队列头部是未完成快照。
+消息固定小于 48 KiB，按 `snapshot_id/chunk_index/chunk_total` 分片；中间片
+ack `applying` 且不推进水位，最后一片才应用并 ack 自己的 `seq`。agent 全量
+替换 tunnel reservation 后关闭不再允许的活跃上游；worker 快照清空 grant 和
+bridge，panel 对暂停任务重新 preflight 后再发放新 token。快照失败不推进
+ack 水位，panel 关闭 link 并在下一次连接重新生成，绝不以半套状态继续执行。
 
 `egress_prepare` / `egress_reservation` 是带 `request_id` 的控制消息，panel 只有在
 收到对应 `ack` 后才认为安装成功；tunnel 出口的预留、token hash、revision
@@ -3208,7 +3232,7 @@ agent 回 ack：
 - agent 收到跳号时返回 `control_out_of_order`，不执行后续消息；panel 重放缺口。
 - 同一 `id` 重复投递按幂等处理，返回 `duplicate` 并 ack。
 - outbox 保留 7 天；agent 的 `last_control_seq` 早于保留窗口时，panel 先发
-  `state_snapshot`（当前任务、scope、reservation、lease），再恢复正常增量。
+  `state_snapshot`，再恢复正常增量。
 
 控制类型：
 
@@ -3225,7 +3249,7 @@ agent 回 ack：
 | `revoke_secrets` | `lease_ids` | 清除内存中的 secret |
 | `evidence_ack` | `task_id, sequence, manifest_hash` | panel 已验签入库，agent 可 GC |
 | `reconcile` | `task_ids, exec_ids, reservations, egress_reservations, bridge_ids` | 断线后对齐容器、exec、egress reservation 和 worker 桥 |
-| `state_snapshot` | `tasks, scopes, reservations, egress_reservations, leases` | outbox 过期后的全量对齐 |
+| `state_snapshot` | `snapshot_id, chunk_index, chunk_total, worker_reset, tunnel_reservations` | outbox 过期后的全量对齐 |
 
 `scope_update.revision` 每个任务单调递增。`ExecRequest` 带 `scope_revision`；
 worker 拒绝低于已应用 revision 的 exec；tunnel 拒绝低于已应用 revision 的
@@ -3255,8 +3279,11 @@ revision 才能替换本地 scope。
 `status` 还可以是 `duplicate`（同一 revision 已应用）和 `stale`（低于已应用
 revision）；两种都只回 ack，不改变本地 scope，也不触发重新扫描。
 
-`state_snapshot` 超过 64 KiB 时必须按 `snapshot_id + part/total` 分片，每片单独
-ack；agent 收齐后再应用，避免半截状态。
+`state_snapshot` 每片上限 48 KiB，按 `snapshot_id + chunk_index/chunk_total`
+分片。中间片 ack `applying` 且不推进 `last_control_seq`；agent 收齐后才原子
+替换状态并推进到最后一片的 seq，避免半截状态。tunnel 快照恢复活跃
+reservation；worker 的明文 token 不落盘，因此快照只清空 grant/bridge，
+暂停任务必须重新 preflight。
 
 ### 41.9 心跳、超时与重连
 
@@ -5511,7 +5538,7 @@ P1-07 DB 迁移
 | P1-09 | Router：按 `tasks.runner_id` 选 client、缓存、健康/可达性聚合 | P1-06/08 | 4 | 两公司两 agent 不串；离线/目标不可达原因可见 |
 | P1-10 | 绑定/prepare：调度、容量、reachability、`execution_state`、错误原因 | P1-09 | 5 | 无 runner/目标不可达不启动；prepare 拒绝有 code |
 | P1-11 | exec 幂等：`exec_id`、结果缓存、spool、重放 | P1-10 | 4 | 同 exec_id 不跑第二次；断线结果可回传 |
-| P1-12 | 控制 outbox：seq、ack、重放、scope_update/drain/revoke/kill/delete | P1-08/10 | 4 | 已实现 seq/ack/重放；outbox 过期暂失败关闭，snapshot 待补 |
+| P1-12 | 控制 outbox：seq、ack、重放、snapshot、scope_update/drain/revoke/kill/delete | P1-08/10 | 4 | 已实现 seq/ack/重放/分片 snapshot 与旧 agent 兼容 |
 | P1-13 | 重连/reconcile：接管容器、暂停/恢复、needs_attention | P1-11/12 | 5 | agent 崩溃重启接管；不可重试不自动重跑 |
 | P1-14 | TaskFS agent：根约束、stat/list/read/write/rename/delete、配额 | P1-06 | 6 | 路径穿越/UNC/ADS/符号链接测试通过 |
 | P1-15 | TaskFS panel：接口、远端 adapter、filetools/上传/下载/截图 | P1-14 | 5 | Bash 与文件工具同一工作区；不再写 panel |

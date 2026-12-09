@@ -393,7 +393,7 @@ func (s *Server) reinstallTunnelReservations(tunnelID string) {
 		return
 	}
 	for _, record := range records {
-		if record.WorkerID == "" || record.TokenHash == "" {
+		if record.TokenHash == "" {
 			continue
 		}
 		requestID := uuid.NewString()

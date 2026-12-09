@@ -42,6 +42,9 @@ type agentLinkSession struct {
 	nodeID          string
 	lastAckedSeq    atomic.Uint64
 	replayScheduled atomic.Bool
+	snapshotPending atomic.Bool
+	snapshotEnd     atomic.Uint64
+	controlEnvelope bool
 	epoch           uint64
 	companyID       int64
 	executionMode   string
@@ -382,6 +385,7 @@ func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
 		HeartbeatSeconds: int(link.DefaultHeartbeat / time.Second),
 		MaxStreams:       64,
 		MaxFrameBytes:    1 << 20,
+		ControlProtocol:  link.ControlProtocolEnvelope,
 		ServerTime:       time.Now().UTC(),
 	}
 	_ = control.SetWriteDeadline(time.Now().Add(link.DefaultHandshakeTimeout))
@@ -394,8 +398,28 @@ func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
 	linkSession := &agentLinkSession{
 		session: session, control: control, nodeID: node.ID, epoch: hello.Epoch,
 		companyID: node.CompanyID, executionMode: node.ExecutionMode,
+		controlEnvelope: hello.ControlProtocol >= link.ControlProtocolEnvelope,
 	}
 	linkSession.lastAckedSeq.Store(hello.LastControlSeq)
+	if hello.LastControlSeq > uint64(max(node.ControlSeq, 0)) {
+		// The panel was restored from an older backup, or an agent data dir
+		// moved forward independently. Heal the counter and force a full
+		// snapshot instead of acknowledging state we cannot prove.
+		advanceCtx, advanceCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		advanced, advanceErr := store.AdvanceControlSeq(
+			advanceCtx, node.ID, hello.LastControlSeq,
+		)
+		advanceCancel()
+		if advanceErr != nil {
+			log.Printf("[agent-link] node=%s heal control sequence: %v", agentID, advanceErr)
+			return
+		}
+		log.Printf(
+			"[agent-link] node=%s control sequence advanced to %d (agent reported %d)",
+			agentID, advanced, hello.LastControlSeq,
+		)
+		linkSession.snapshotPending.Store(true)
+	}
 	agentControlMu.Lock()
 	s.agentLinksMu.Lock()
 	if previous := s.agentLinks[agentID]; previous != nil {
@@ -470,7 +494,7 @@ func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
 				log.Printf("[agent-link] node=%s heartbeat rejected: %v", agentID, err)
 				return
 			}
-		case link.ControlEgressAck:
+		case link.ControlEgressAck, link.ControlEgressAckLegacy:
 			var ack link.EgressAck
 			if err := json.Unmarshal(raw, &ack); err != nil {
 				continue
@@ -595,26 +619,66 @@ func (s *Server) sendAgentControl(nodeID, _ string, msg any) error {
 	return err
 }
 
+// enqueueAgentControlLocked allocates the next sequence and stores the
+// envelope. The caller must hold agentControlMu so allocation and socket write
+// order cannot diverge.
+func (s *Server) enqueueAgentControlLocked(
+	nodeID, kind string, build func(uint64, string, time.Time) (any, error),
+) (db.ControlOutboxEntry, error) {
+	store := s.proxyNodeStore()
+	if store == nil {
+		return db.ControlOutboxEntry{}, errors.New("control outbox: database unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	entry, err := store.EnqueueControl(ctx, nodeID, kind, build)
+	if err != nil {
+		return db.ControlOutboxEntry{}, fmt.Errorf("persist control message: %w", err)
+	}
+	return entry, nil
+}
+
 func (s *Server) sendAgentControlPersisted(nodeID string, msg any) (db.ControlOutboxEntry, error) {
 	kind, err := controlMessageType(msg)
 	if err != nil {
 		return db.ControlOutboxEntry{}, err
 	}
-	store := s.proxyNodeStore()
-	if store == nil {
-		return db.ControlOutboxEntry{}, errors.New("control outbox: database unavailable")
-	}
 	agentControlMu.Lock()
 	defer agentControlMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	entry, err := store.EnqueueControl(ctx, nodeID, kind, controlEnvelopeBuilder(kind, msg))
-	cancel()
-	if err != nil {
-		return db.ControlOutboxEntry{}, fmt.Errorf("persist control message: %w", err)
-	}
 	linkSession := s.agentLinkFor(nodeID)
 	if linkSession == nil || linkSession.control == nil {
+		// Legacy agents have no outbox, so there is nothing useful to persist
+		// for a later connection. Envelope agents persist first so a crash
+		// between commit and write is recovered by replay.
+		if linkSession != nil && !linkSession.controlEnvelope {
+			return db.ControlOutboxEntry{}, link.ErrProxyLinkOffline
+		}
+		entry, persistErr := s.enqueueAgentControlLocked(
+			nodeID, kind, controlEnvelopeBuilder(kind, msg),
+		)
+		if persistErr != nil {
+			return db.ControlOutboxEntry{}, persistErr
+		}
 		return entry, link.ErrProxyLinkOffline
+	}
+	if !linkSession.controlEnvelope {
+		payload, err := json.Marshal(msg)
+		if err != nil {
+			return db.ControlOutboxEntry{}, err
+		}
+		linkSession.writeMu.Lock()
+		err = writeRawControl(linkSession.control, payload)
+		linkSession.writeMu.Unlock()
+		if err != nil {
+			return db.ControlOutboxEntry{}, fmt.Errorf("%w: write control: %v", link.ErrProxyLinkOffline, err)
+		}
+		return db.ControlOutboxEntry{}, nil
+	}
+	entry, err := s.enqueueAgentControlLocked(
+		nodeID, kind, controlEnvelopeBuilder(kind, msg),
+	)
+	if err != nil {
+		return db.ControlOutboxEntry{}, err
 	}
 	linkSession.writeMu.Lock()
 	err = writeRawControl(linkSession.control, entry.Payload)
@@ -641,6 +705,10 @@ func (s *Server) replayPendingControls(linkSession *agentLinkSession) error {
 }
 
 func (s *Server) replayPendingControlsLocked(linkSession *agentLinkSession) error {
+	if !linkSession.controlEnvelope {
+		// Pre-outbox agents only have the reservation reinstall path.
+		return nil
+	}
 	store := s.proxyNodeStore()
 	if store == nil {
 		return errors.New("control outbox: database unavailable")
@@ -655,8 +723,17 @@ func (s *Server) replayPendingControlsLocked(linkSession *agentLinkSession) erro
 	if err != nil {
 		return fmt.Errorf("check expired controls: %w", err)
 	}
-	if expired {
-		return errors.New("control outbox expired before acknowledgement; state_snapshot is required")
+	if expired || linkSession.snapshotPending.Load() {
+		return s.sendStateSnapshotLocked(linkSession, "control outbox expired or sequence ahead")
+	}
+	head, err := store.PendingControls(ctx, linkSession.nodeID, after, 1)
+	if err != nil {
+		return fmt.Errorf("load pending controls: %w", err)
+	}
+	if len(head) > 0 && head[0].Kind == link.ControlStateSnapshot {
+		// An interrupted snapshot is always safer to regenerate than to
+		// replay with a reservation that expired while it sat in the outbox.
+		return s.sendStateSnapshotLocked(linkSession, "supersede interrupted snapshot")
 	}
 	linkSession.writeMu.Lock()
 	defer linkSession.writeMu.Unlock()
@@ -720,6 +797,33 @@ func (s *Server) recordAgentControlAck(
 	if store == nil || linkSession == nil || ack.Seq == 0 {
 		return
 	}
+	if linkSession.snapshotPending.Load() &&
+		ack.Seq <= linkSession.snapshotEnd.Load() {
+		switch ack.Status {
+		case "rejected":
+			// A rejected snapshot means the agent did not adopt the state we
+			// are about to retire. Close the link instead of advancing the
+			// watermark; the next connection regenerates a fresh snapshot.
+			log.Printf(
+				"[agent-link] node=%s state snapshot rejected at seq=%d: %s",
+				nodeID, ack.Seq, ack.Error,
+			)
+			_ = linkSession.session.Close()
+			return
+		case "applying":
+			return
+		case "applied":
+			if ack.Seq != linkSession.snapshotEnd.Load() {
+				log.Printf(
+					"[agent-link] node=%s state snapshot applied before final seq=%d (ack=%d)",
+					nodeID, linkSession.snapshotEnd.Load(), ack.Seq,
+				)
+				_ = linkSession.session.Close()
+				return
+			}
+			linkSession.snapshotPending.Store(false)
+		}
+	}
 	if ack.Status == link.ControlOutOfOrder {
 		if ack.AppliedSeq > 0 && advanceControlAck(linkSession, ack.AppliedSeq) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -743,10 +847,10 @@ func (s *Server) recordAgentControlAck(
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	err := store.AckControl(ctx, nodeID, ack.Seq)
+	err := store.AckControlThrough(ctx, nodeID, ack.Seq)
 	cancel()
 	if err != nil {
-		log.Printf("[agent-link] node=%s ack control seq=%d: %v", nodeID, ack.Seq, err)
+		log.Printf("[agent-link] node=%s ack control through seq=%d: %v", nodeID, ack.Seq, err)
 		return
 	}
 	advanceControlAck(linkSession, ack.Seq)
@@ -821,11 +925,6 @@ func validateAgentHello(hello link.Hello, agentID string, node *db.ProxyNode) er
 		return errors.New("execution_mode does not match the node record")
 	case hello.Capacity != node.Capacity:
 		return fmt.Errorf("capacity %d does not match the node record (%d)", hello.Capacity, node.Capacity)
-	case hello.LastControlSeq > uint64(max(node.ControlSeq, 0)):
-		return fmt.Errorf(
-			"last_control_seq %d is ahead of the panel sequence %d",
-			hello.LastControlSeq, node.ControlSeq,
-		)
 	}
 	return nil
 }

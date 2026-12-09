@@ -10,9 +10,8 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
 最小 UI。它已经不是只有注册和展示页面的骨架。
 
 但按 `remote-agent.md` 的 P1 退出标准，仍不能称为完整交付：
-`state_snapshot` 全量对齐、Windows legacy、真实 Docker/Windows Server
-端到端验收仍未完成。当前状态适合内部演示和受控试用，不应直接宣称生产级
-内网渗透代理。
+Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当前状态
+适合内部演示和受控试用，不应直接宣称生产级内网渗透代理。
 
 ## 已落地
 
@@ -38,11 +37,17 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
   worker 关闭该任务 bridge 连接；ack 返回 `applied_revision` 和
   `closed_streams`。任一侧失败时撤销 reservation、保留 runner 绑定并置为
   `paused_scope_update`，不会回退到 panel 本地直连路径。
-- **控制 outbox**：panel 在 `runners.control_seq` 行锁内分配 agent 级单调
+- **控制 outbox 与快照**：panel 在 `runners.control_seq` 行锁内分配 agent 级单调
   `seq`，先写 `runner_control_outbox` 再发送；agent 持久化
   `last_control_seq`，Hello 上报 ack 水位，跳号返回
   `control_out_of_order` 且不执行，重复序号返回 `duplicate`。断线重连后
   panel 从 outbox 重放未确认消息，并用 ack 水位清理丢失的单条 ack。
+  outbox 过期、序号倒挂或残留未完成快照时，panel 发送 48 KiB 分片的
+  `state_snapshot`：tunnel 全量恢复活跃 reservation 并关闭越界上游，
+  worker 清空不可恢复的 grant/bridge 后由 panel 重新 preflight。最后一片
+  才推进 agent 水位；失败不确认，下一次连接重新生成。
+- **滚动升级兼容**：新 agent 在 Hello 声明 `control_protocol=1` 并使用
+  envelope；旧 agent 继续收扁平消息，panel 兼容 `ack`/`egress_ack` 两种 ack。
 - **远程执行**：panel 通过已认证 link 的 `kind=8` HTTP 流调用 worker 现有
   runner API，不新增 worker 入站端口；任务按绑定路由到远程 worker 或 panel
   本地 worker。
@@ -62,10 +67,6 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
 
 ## 仍需后续
 
-- **`state_snapshot` 全量对齐**：outbox 保留 7 天；agent 的
-  `last_control_seq` 早于保留窗口时，当前直接拒绝建立可执行 link 并记录
-  `state_snapshot is required`，避免用不完整增量状态继续运行。下一步需要
-  实现任务、scope、reservation、lease 的快照和分片 ack。
 - **公司级 scope 传播**：公司 scope 编辑不会自动重写已冻结的
   `task_scope_egress`；运行中任务要由操作员显式编辑任务 scope 或重新 preflight
   才更新。当前保证的是“不静默扩大”，不是“公司一改全量实时传播”。
@@ -88,7 +89,11 @@ preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、�
   `go build ./db ./link ./agent/linkclient ./server`、目标包 `go vet`、
   `agent/linkclient` 全量测试，以及真实 PostgreSQL 上的
   `TestControlOutboxReplayAckAndExpiry` /
-  `TestControlOutboxConcurrentSequenceIsUnique`；尚未做真实 Docker tunnel +
+  `TestControlOutboxConcurrentSequenceIsUnique` /
+  `TestAdvanceControlSeqOnlyMovesForward`。`state_snapshot` 的分片打包、
+  缺片拒绝、原子替换和跨序号应用由
+  `TestBuildSnapshotChunks*` / `TestStateSnapshot*` 覆盖，
+  `go test -race ./agent/linkclient` 通过；尚未做真实 Docker tunnel +
   worker 的 60 秒越界连接验收。
 - 提交前已通过 link/agent/db/server/sandbox 相关测试和 `web` 构建。
 - 本机没有 Go 工具链；全量 `go test ./...` 仍受 Windows symlink 权限、无真实

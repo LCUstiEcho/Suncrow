@@ -47,6 +47,10 @@ type Hello struct {
 	Capacity       int               `json:"capacity"`
 	Capabilities   []string          `json:"capabilities,omitempty"`
 	LastControlSeq uint64            `json:"last_control_seq,omitempty"`
+	// ControlProtocol is the panel -> agent control framing version. 1 means
+	// persisted envelopes with seq/ack/replay. Agents that predate the outbox
+	// omit it and keep receiving the legacy flat control messages.
+	ControlProtocol int       `json:"control_protocol,omitempty"`
 	StartedAt      time.Time         `json:"started_at"`
 }
 
@@ -59,6 +63,7 @@ type Welcome struct {
 	HeartbeatSeconds int       `json:"heartbeat_seconds"`
 	MaxStreams       int       `json:"max_streams"`
 	MaxFrameBytes    int       `json:"max_frame_bytes"`
+	ControlProtocol  int       `json:"control_protocol,omitempty"`
 	ServerTime       time.Time `json:"server_time"`
 }
 
@@ -99,8 +104,13 @@ const (
 	ControlEgressReservation = "egress_reservation"
 	ControlScopeUpdate       = "scope_update"
 	ControlEgressAck         = "ack"
+	ControlEgressAckLegacy   = "egress_ack"
 	ControlOutOfOrder        = "control_out_of_order"
+	ControlStateSnapshot     = "state_snapshot"
 )
+
+// ControlProtocolEnvelope is the control framing implemented by this build.
+const ControlProtocolEnvelope = 1
 
 // EgressPrepare installs a tunnel-side reservation. TokenHash, not the token,
 // is sent to the tunnel: the panel forwards the plaintext token only on a
@@ -155,6 +165,30 @@ type ScopeUpdate struct {
 	ScopeRevision int64    `json:"scope_revision"`
 	ScopeDomains  []string `json:"scope_domains,omitempty"`
 	ScopeCIDRs    []string `json:"scope_cidrs,omitempty"`
+}
+
+// StateSnapshot replaces the agent's in-memory control state after the panel's
+// incremental outbox can no longer prove continuity. It is chunked because one
+// tunnel can own many reservations and a control line must stay bounded.
+//
+// Chunks are sent in order. An agent buffers them and only applies the whole
+// snapshot after the final chunk. applied_seq stays at the pre-snapshot
+// watermark for intermediate chunks; the final chunk advances it to its own
+// seq. This makes an interrupted assembly replayable from chunk zero after a
+// reconnect without persisting partial snapshots.
+type StateSnapshot struct {
+	Type        string    `json:"type"`
+	RequestID   string    `json:"request_id"`
+	SnapshotID  string    `json:"snapshot_id"`
+	ChunkIndex  int       `json:"chunk_index"`
+	ChunkTotal  int       `json:"chunk_total"`
+	GeneratedAt time.Time `json:"generated_at"`
+	// WorkerReset clears worker grants and bridges. Worker grants carry a
+	// plaintext token that the panel deliberately does not persist, so a
+	// worker resync always converges to "no grant" and the panel re-runs
+	// preflight for any paused task.
+	WorkerReset        bool            `json:"worker_reset,omitempty"`
+	TunnelReservations []EgressPrepare `json:"tunnel_reservations,omitempty"`
 }
 
 // EgressAck acknowledges one panel control message. Error is non-empty when the
