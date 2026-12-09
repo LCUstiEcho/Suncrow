@@ -219,7 +219,7 @@ SET state=$1, result_summary=$2::jsonb, error=$3, lease_expires_at=NULL, updated
 WHERE id=$4`, workState, summary, batch.Error, batch.WorkItemID); err != nil {
 		return nil, err
 	}
-	if err := advanceScanJob(tx, jobID); err != nil {
+	if err := advanceScanJob(tx, jobID, true); err != nil {
 		return nil, err
 	}
 	if err := tx.QueryRow(`SELECT status FROM scan_jobs WHERE id=$1`, jobID).Scan(&result.JobStatus); err != nil {

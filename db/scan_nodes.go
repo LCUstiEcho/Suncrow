@@ -1149,7 +1149,7 @@ VALUES ($1,'lease_expired','work item lease expired',$2::jsonb)`, e.node.Int64, 
 				return err
 			}
 		}
-		if err := advanceScanJob(tx, e.jobID); err != nil {
+		if err := advanceScanJob(tx, e.jobID, true); err != nil {
 			return err
 		}
 	}

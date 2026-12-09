@@ -1509,6 +1509,7 @@ export interface NotificationFilter {
   on_status_change?: boolean; // whether to also receive vulnerability status change events
   on_quota_alert?: boolean; // whether to also receive LLM quota / balance alerts (realtime channels only)
   on_scan_node_offline?: boolean; // whether to also receive scan node liveness alerts
+  on_scan_job_finished?: boolean; // whether to also receive scan job completion alerts
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and

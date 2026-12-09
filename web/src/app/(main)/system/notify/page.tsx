@@ -164,6 +164,7 @@ export default function NotifyPage() {
       on_status_change: form.onStatusChange,
       on_quota_alert: form.onQuotaAlert,
       on_scan_node_offline: form.onScanNodeOffline,
+      on_scan_job_finished: form.onScanJobFinished,
     };
   }
 
@@ -677,6 +678,14 @@ export default function NotifyPage() {
                       aria-label={t("Include scan node offline alerts")}
                     />
                     {t("Also push scan node offline alerts (realtime mode only)")}
+                  </div>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Switch
+                      checked={form.onScanJobFinished}
+                      onCheckedChange={(v) => setF({ onScanJobFinished: v })}
+                      aria-label={t("Include scan job completion alerts")}
+                    />
+                    {t("Also push scan job completion alerts (realtime mode only)")}
                   </div>
                 </div>
               </div>

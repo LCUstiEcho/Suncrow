@@ -38,6 +38,15 @@ type Snapshot struct {
 	// Scan node liveness alerts.
 	NodeID   int64  `json:"node_id,omitempty"`
 	NodeName string `json:"node_name,omitempty"`
+	// Scan job completion alerts. These are structured for webhook receivers;
+	// Headline/Summary already carry the human-readable version.
+	JobID           int64  `json:"job_id,omitempty"`
+	JobName         string `json:"job_name,omitempty"`
+	JobStatus       string `json:"job_status,omitempty"`
+	CompanyName     string `json:"company_name,omitempty"`
+	AssetCount      int64  `json:"asset_count,omitempty"`
+	CandidateCount  int64  `json:"candidate_count,omitempty"`
+	DurationSeconds int64  `json:"duration_seconds,omitempty"`
 }
 
 // Item is a single vulnerability to be pushed, rendered by channels.

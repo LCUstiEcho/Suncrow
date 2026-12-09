@@ -17,6 +17,7 @@ const form = (kind) => ({
   onStatusChange: false,
   onQuotaAlert: false,
   onScanNodeOffline: false,
+  onScanJobFinished: false,
 });
 const initial = initNotifyPageState(form("dingtalk"));
 const reduce = (actions, state = initial) => actions.reduce(notifyPageReducer, state);

@@ -1,12 +1,14 @@
 package db
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"sort"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LCUstiEcho/suncrow/notify"
 	"github.com/LCUstiEcho/suncrow/scan"
 )
 
@@ -191,7 +194,10 @@ func (s *ScanStore) StartScanJob(id int64) (*scan.Job, error) {
 	if err := ensureScanSteps(tx, job); err != nil {
 		return nil, err
 	}
-	if err := advanceScanJob(tx, id); err != nil {
+	// This early advance runs while the job is still draft/paused; the caller
+	// flips it to queued right below, so a terminal outcome here is not a real
+	// completion and must not emit a notification.
+	if err := advanceScanJob(tx, id, false); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(`
@@ -853,8 +859,9 @@ func scanURLHost(raw string) (string, string) {
 }
 
 // advanceScanJob is the single state machine step used after start and after
-// each result. Callers hold the job row lock.
-func advanceScanJob(tx *sql.Tx, jobID int64) error {
+// each result. Callers hold the job row lock. notifyFinish is false only for the
+// pre-start call, which runs before the job's status is made runnable.
+func advanceScanJob(tx *sql.Tx, jobID int64, notifyFinish bool) error {
 	var jobStatus string
 	var scopeRaw []byte
 	if err := tx.QueryRow(`SELECT status, scope_snapshot FROM scan_jobs WHERE id=$1 FOR UPDATE`, jobID).Scan(&jobStatus, &scopeRaw); err != nil {
@@ -955,15 +962,134 @@ func advanceScanJob(tx *sql.Tx, jobID int64) error {
 			_, err = tx.Exec(`UPDATE scan_jobs SET status='running' WHERE id=$1 AND status IN ('queued','running')`, jobID)
 		}
 	case anyFailed:
-		_, err = tx.Exec(`UPDATE scan_jobs SET status='partial', finished_at=now() WHERE id=$1 AND status NOT IN ('cancelled')`, jobID)
+		err = finishScanJobTx(tx, jobID, jobStatus, scan.JobStatusPartial, notifyFinish)
 	default:
 		if !anyWork {
-			_, err = tx.Exec(`UPDATE scan_jobs SET status='failed', finished_at=now(), error='no scan targets matched the profile' WHERE id=$1 AND status NOT IN ('cancelled')`, jobID)
+			err = finishScanJobTx(tx, jobID, jobStatus, scan.JobStatusFailed, notifyFinish)
 		} else {
-			_, err = tx.Exec(`UPDATE scan_jobs SET status='completed', finished_at=now() WHERE id=$1 AND status NOT IN ('cancelled')`, jobID)
+			err = finishScanJobTx(tx, jobID, jobStatus, scan.JobStatusCompleted, notifyFinish)
 		}
 	}
 	return err
+}
+
+// finishScanJobTx moves a job into a terminal status exactly once and queues the
+// completion notification in the same transaction.
+//
+// The status guard is what makes the event idempotent: later advance calls after
+// the job is already terminal update zero rows and therefore must not queue
+// another notification. Persisting the event in the same transaction as the
+// status change means the message can never describe a completion that did not
+// commit.
+func finishScanJobTx(tx *sql.Tx, jobID int64, prevStatus, nextStatus string, notifyFinish bool) error {
+	if prevStatus == scan.JobStatusCancelled || prevStatus == nextStatus {
+		// A cancelled job must stay cancelled, and a repeated advance on an
+		// already-terminal job must not emit a second notification.
+		return nil
+	}
+	if prevStatus != scan.JobStatusQueued && prevStatus != scan.JobStatusRunning && prevStatus != scan.JobStatusPaused {
+		return nil
+	}
+	var res sql.Result
+	var err error
+	if nextStatus == scan.JobStatusFailed {
+		res, err = tx.Exec(`UPDATE scan_jobs SET status=$1, finished_at=now(), error='no scan targets matched the profile' WHERE id=$2 AND status IN ('queued','running','paused')`, nextStatus, jobID)
+	} else {
+		res, err = tx.Exec(`UPDATE scan_jobs SET status=$1, finished_at=now() WHERE id=$2 AND status IN ('queued','running','paused')`, nextStatus, jobID)
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// Somebody else already moved the job; do not duplicate the event.
+		return nil
+	}
+	if notifyFinish {
+		queueScanJobFinishedTx(tx, jobID, nextStatus)
+	}
+	return nil
+}
+
+// queueScanJobFinishedTx writes a best-effort completion event. It never returns
+// an error: RecordNotificationEventTx already isolates its own failures with a
+// savepoint, and a notification problem must not roll back the scan result.
+func queueScanJobFinishedTx(tx *sql.Tx, jobID int64, status string) {
+	var (
+		jobName    string
+		company    string
+		startedAt  sql.NullTime
+		finishedAt sql.NullTime
+		assets     int64
+		candidates int64
+	)
+	err := tx.QueryRow(`
+SELECT j.name, COALESCE(c.name, ''), j.started_at, j.finished_at,
+       (SELECT count(DISTINCT asset_key) FROM scan_observations WHERE job_id=j.id),
+       (SELECT count(*) FROM scan_candidates WHERE job_id=j.id)
+FROM scan_jobs j
+LEFT JOIN companies c ON c.id=j.company_id
+WHERE j.id=$1`, jobID).Scan(&jobName, &company, &startedAt, &finishedAt, &assets, &candidates)
+	if err != nil {
+		slog.Error("[scan] failed to load job for completion notification", "job", jobID, "err", err)
+		return
+	}
+	duration := int64(0)
+	if startedAt.Valid && finishedAt.Valid {
+		duration = int64(finishedAt.Time.Sub(startedAt.Time).Seconds())
+		if duration < 0 {
+			duration = 0
+		}
+	}
+	var base string
+	_ = tx.QueryRow(`SELECT value FROM settings WHERE key='notify_public_base_url'`).Scan(&base)
+	detailURL := ""
+	if base = strings.TrimRight(strings.TrimSpace(base), "/"); base != "" {
+		detailURL = fmt.Sprintf("%s/scan/jobs/detail?id=%d", base, jobID)
+	}
+	headline := fmt.Sprintf("Scan job %s: %s", status, jobName)
+	parts := []string{
+		fmt.Sprintf("Company: %s", fallbackText(company, "-")),
+		fmt.Sprintf("Status: %s", status),
+		fmt.Sprintf("Assets: %d", assets),
+		fmt.Sprintf("Candidates: %d", candidates),
+		fmt.Sprintf("Duration: %s", formatScanDuration(duration)),
+	}
+	snap := notify.Snapshot{
+		Kind:            notify.EventScanJobFinished,
+		Headline:        headline,
+		Summary:         strings.Join(parts, " · "),
+		DetailURL:       detailURL,
+		JobID:           jobID,
+		JobName:         jobName,
+		JobStatus:       status,
+		CompanyName:     company,
+		AssetCount:      assets,
+		CandidateCount:  candidates,
+		DurationSeconds: duration,
+	}
+	RecordNotificationEventTx(context.Background(), tx, notify.EventScanJobFinished, 0, snap)
+}
+
+func fallbackText(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}
+
+// formatScanDuration renders a duration for notification text, e.g. 45s or 5m32s.
+func formatScanDuration(seconds int64) string {
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", seconds)
+	}
+	minutes := seconds / 60
+	rest := seconds % 60
+	if minutes < 60 {
+		return fmt.Sprintf("%dm%ds", minutes, rest)
+	}
+	hours := minutes / 60
+	minutes %= 60
+	return fmt.Sprintf("%dh%dm", hours, minutes)
 }
 
 func anyRunning(items []scan.WorkItem) bool {
