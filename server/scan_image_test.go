@@ -3,6 +3,7 @@ package server
 import (
 	"image"
 	"image/color"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"testing"
@@ -75,6 +76,9 @@ func TestWriteScreenshotThumbnail(t *testing.T) {
 	if b.Dx() != screenshotThumbMaxWidth || b.Dy() != screenshotThumbMaxWidth*screenshotThumbAspectH/screenshotThumbAspectW {
 		t.Fatalf("thumbnail size = %dx%d, want 480x270", b.Dx(), b.Dy())
 	}
+	if screenshotThumbnailStale(original) {
+		t.Fatal("fresh thumbnail reported as stale")
+	}
 }
 
 func TestWriteScreenshotThumbnailCropsFullPage(t *testing.T) {
@@ -102,5 +106,26 @@ func TestWriteScreenshotThumbnailCropsFullPage(t *testing.T) {
 	b := got.Bounds()
 	if b.Dx() != screenshotThumbMaxWidth || b.Dy() != screenshotThumbMaxWidth*screenshotThumbAspectH/screenshotThumbAspectW {
 		t.Fatalf("full-page thumbnail size = %dx%d, want 480x270", b.Dx(), b.Dy())
+	}
+}
+
+func TestScreenshotThumbnailStaleDetectsNarrowLegacyThumb(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "shot.png")
+	thumb := legacy + ".thumb.jpg"
+	narrow := image.NewRGBA(image.Rect(0, 0, 33, 320))
+	f, err := os.Create(thumb)
+	if err != nil {
+		t.Fatalf("create thumbnail: %v", err)
+	}
+	if err := jpeg.Encode(f, narrow, nil); err != nil {
+		_ = f.Close()
+		t.Fatalf("encode thumbnail: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close thumbnail: %v", err)
+	}
+	if !screenshotThumbnailStale(legacy) {
+		t.Fatal("narrow legacy thumbnail was not reported as stale")
 	}
 }
