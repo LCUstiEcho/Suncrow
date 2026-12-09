@@ -105,6 +105,24 @@ Set `SUNCROW_SCAN_ENGINE_IMAGE` and the resulting `sha256:` digest
 `SUNCROW_SCAN_ENGINE_DIGEST`. The registry listens on loopback by default;
 `SUNCROW_REGISTRY_BIND` / `SUNCROW_REGISTRY_PORT` change the bind address.
 
+### Remote scan node
+
+The control plane serves the remote installer at
+`GET /api/scan-node/v1/install.sh`. Create a short-lived registration token
+(15 minutes, single use by default) and run the installer on the node host.
+The node keeps its long-term token in `/var/lib/suncrow/scan-node-token`.
+
+- `SUNCROW_SCAN_NODE_NAME` sets a stable display name; when empty, the
+  registration token's name hint is used.
+- `SUNCROW_SCAN_NODE_NETWORK` is `bridge` by default. `host` shares the host
+  network namespace, which is useful when the control plane is reached through
+  a loopback tunnel; `none` is accepted for pre-created network namespaces.
+
+The node image and the engine image must be pullable on the node host. Keep
+`SUNCROW_SCAN_ENGINE_IMAGE` / `SUNCROW_SCAN_ENGINE_DIGEST` aligned with the
+control plane's enabled `scan_engine_packs` row, or preload the same image tag
+on the node for a local unpinned deployment.
+
 ## 4. Key rotation
 
 - **`jwt.key`** — signing key for the 7-day HS256 session tokens. Replacing it
