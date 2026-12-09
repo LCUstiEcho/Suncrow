@@ -87,3 +87,27 @@ func (s *controlSequencer) commit(value uint64) error {
 	s.last = value
 	return nil
 }
+
+// commitResync advances the durable watermark across a state snapshot. The
+// panel only emits a snapshot after it has healed its own sequence, so a gap
+// here means the agent must replace state rather than reject the message as
+// out of order.
+func (s *controlSequencer) commitResync(value uint64) error {
+	if value == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if value <= s.last {
+		return nil
+	}
+	if s.path == "" {
+		s.last = value
+		return nil
+	}
+	if err := writePrivateFile(s.path, []byte(fmt.Sprintf("%d\n", value))); err != nil {
+		return err
+	}
+	s.last = value
+	return nil
+}

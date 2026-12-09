@@ -162,3 +162,30 @@ SELECT EXISTS (
 )`, runnerID, int64(afterSeq)).Scan(&exists)
 	return exists, err
 }
+
+// AdvanceControlSeq heals the panel-side sequence after a restore from an
+// older backup while an agent kept a newer durable watermark. It only moves the
+// counter forward and returns the resulting value.
+func (s *ProxyNodeStore) AdvanceControlSeq(
+	ctx context.Context, runnerID string, atLeast uint64,
+) (uint64, error) {
+	if atLeast > math.MaxInt64 {
+		return 0, errors.New("control outbox: sequence is out of range")
+	}
+	var current int64
+	err := s.db.QueryRowContext(ctx, `
+UPDATE runners
+SET control_seq = GREATEST(control_seq, $2)
+WHERE id=$1
+RETURNING control_seq`, runnerID, int64(atLeast)).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("runner %s not found", runnerID)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if current < 0 {
+		return 0, errors.New("control outbox: stored sequence is invalid")
+	}
+	return uint64(current), nil
+}

@@ -46,6 +46,7 @@ func serveControlMessages(
 	if sequencer == nil {
 		sequencer = &controlSequencer{}
 	}
+	var snapshot *snapshotAssembly
 	for {
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
@@ -111,12 +112,61 @@ func serveControlMessages(
 			}
 			continue
 		}
+		if envelope.Type == link.ControlStateSnapshot {
+			ack := link.EgressAck{
+				Type: link.ControlEgressAck, V: 1, RequestID: envelope.RequestID,
+				Seq: envelope.Seq, ID: envelope.ID, AppliedSeq: sequencer.Last(),
+			}
+			var msg link.StateSnapshot
+			if err := json.Unmarshal(payload, &msg); err != nil {
+				ack.Status = "rejected"
+				ack.Error = fmt.Sprintf("invalid state_snapshot: %v", err)
+			} else {
+				if snapshot == nil {
+					snapshot = &snapshotAssembly{}
+				}
+				done, err := snapshot.add(sequencer.Last(), envelope.Seq, msg)
+				switch {
+				case err != nil:
+					ack.Status = "rejected"
+					ack.Error = err.Error()
+					snapshot = nil
+				case !done:
+					ack.Status = "applying"
+				default:
+					if err := applyStateSnapshot(identity, registry, bridges, tracker, msg); err != nil {
+						ack.Status = "rejected"
+						ack.Error = err.Error()
+					} else if err := sequencer.commitResync(envelope.Seq); err != nil {
+						log.Printf("[agent] persist state snapshot seq %d: %v", envelope.Seq, err)
+						return
+					} else {
+						ack.Status = "applied"
+						ack.AppliedSeq = sequencer.Last()
+						log.Printf(
+							"[agent] applied state snapshot %s chunks=%d reservations=%d",
+							msg.SnapshotID, msg.ChunkTotal, len(msg.TunnelReservations),
+						)
+					}
+					snapshot = nil
+				}
+			}
+			if err := writer.write(ack); err != nil {
+				log.Printf("[agent] state snapshot ack write: %v", err)
+				return
+			}
+			continue
+		}
 		ack := link.EgressAck{
 			Type: link.ControlEgressAck, RequestID: envelope.RequestID,
 			Seq: envelope.Seq, ID: envelope.ID, AppliedSeq: sequencer.Last(),
 		}
 		if wrapped || envelope.Seq > 0 {
 			ack.V = 1
+		} else {
+			// Talk to a panel that predates the outbox. It still matches
+			// acknowledgements by the legacy type name.
+			ack.Type = link.ControlEgressAckLegacy
 		}
 		if envelope.Seq > 0 {
 			switch sequencer.accept(envelope.Seq) {
@@ -256,6 +306,108 @@ func serveControlMessages(
 				return
 			}
 		}
+	}
+}
+
+// snapshotAssembly buffers ordered chunks until the final one arrives. The
+// durable control sequence only advances when the whole snapshot applies, so a
+// crash mid-assembly makes the panel replay from chunk zero.
+type snapshotAssembly struct {
+	id           string
+	total        int
+	next         int
+	expectedSeq  uint64
+	generatedAt  time.Time
+	workerReset  bool
+	reservations []link.EgressPrepare
+}
+
+func (a *snapshotAssembly) add(
+	last, seq uint64, msg link.StateSnapshot,
+) (bool, error) {
+	if seq == 0 {
+		return false, errors.New("state_snapshot requires a control sequence")
+	}
+	if strings.TrimSpace(msg.SnapshotID) == "" {
+		return false, errors.New("state_snapshot snapshot_id is required")
+	}
+	if msg.ChunkTotal <= 0 || msg.ChunkTotal > 512 {
+		return false, fmt.Errorf("state_snapshot chunk_total %d is invalid", msg.ChunkTotal)
+	}
+	if msg.ChunkIndex < 0 || msg.ChunkIndex >= msg.ChunkTotal {
+		return false, fmt.Errorf(
+			"state_snapshot chunk_index %d is outside 0..%d",
+			msg.ChunkIndex, msg.ChunkTotal-1,
+		)
+	}
+	switch {
+	case a.id == "" || (a.id != msg.SnapshotID && msg.ChunkIndex == 0):
+		if msg.ChunkIndex != 0 {
+			return false, errors.New("state_snapshot started without chunk zero")
+		}
+		if seq <= last {
+			return false, fmt.Errorf("state_snapshot seq %d is not newer than %d", seq, last)
+		}
+		if a.id != "" {
+			log.Printf("[agent] discarding incomplete state snapshot %s", a.id)
+		}
+		*a = snapshotAssembly{
+			id: msg.SnapshotID, total: msg.ChunkTotal, expectedSeq: seq + 1,
+			generatedAt: msg.GeneratedAt, workerReset: msg.WorkerReset,
+		}
+	case a.id != msg.SnapshotID:
+		return false, errors.New("state_snapshot does not match the assembly in progress")
+	case msg.ChunkTotal != a.total:
+		return false, errors.New("state_snapshot chunk_total changed mid-stream")
+	case msg.ChunkIndex < a.next:
+		return false, nil
+	case msg.ChunkIndex > a.next:
+		return false, fmt.Errorf(
+			"state_snapshot chunk %d arrived before chunk %d", msg.ChunkIndex, a.next,
+		)
+	case seq != a.expectedSeq:
+		return false, fmt.Errorf(
+			"state_snapshot chunk %d has seq %d, expected %d",
+			msg.ChunkIndex, seq, a.expectedSeq,
+		)
+	}
+	if msg.WorkerReset != a.workerReset {
+		return false, errors.New("state_snapshot worker_reset changed mid-stream")
+	}
+	a.reservations = append(a.reservations, msg.TunnelReservations...)
+	a.next++
+	a.expectedSeq = seq + 1
+	return a.next == a.total, nil
+}
+
+func applyStateSnapshot(
+	identity *Identity, registry *reservationRegistry, bridges *bridgeManager,
+	tracker *activeProxyRegistry, msg link.StateSnapshot,
+) error {
+	switch identity.ExecutionMode {
+	case "tunnel":
+		policies, err := registry.applyTunnelSnapshot(msg.TunnelReservations, identity)
+		if err != nil {
+			return err
+		}
+		if tracker != nil {
+			tracker.reconcile(policies)
+		}
+		return nil
+	case "worker":
+		if len(msg.TunnelReservations) > 0 {
+			return errors.New("worker state_snapshot cannot carry tunnel reservations")
+		}
+		if !msg.WorkerReset {
+			return errors.New("worker state_snapshot must reset worker grants")
+		}
+		registry.clear()
+		if bridges != nil {
+			bridges.close()
+		}
+		return nil
+	default:
+		return fmt.Errorf("state_snapshot is not valid for execution mode %q", identity.ExecutionMode)
 	}
 }
 
@@ -408,32 +560,49 @@ func newReservationRegistry() *reservationRegistry {
 	}
 }
 
-func (r *reservationRegistry) installTunnelReservation(msg link.EgressPrepare, identity *Identity) error {
+func newTunnelReservation(
+	msg link.EgressPrepare, identity *Identity, now time.Time,
+) (*tunnelReservation, error) {
 	if strings.TrimSpace(msg.ReservationID) == "" || strings.TrimSpace(msg.TaskID) == "" {
-		return errors.New("reservation_id and task_id are required")
+		return nil, errors.New("reservation_id and task_id are required")
 	}
 	if msg.CompanyID != identity.CompanyID {
-		return errors.New("reservation company does not match the agent company")
+		return nil, errors.New("reservation company does not match the agent company")
 	}
-	if msg.ScopeRevision <= 0 || msg.ExpiresAt.Before(time.Now()) {
-		return errors.New("reservation revision or expiry is invalid")
+	if msg.ScopeRevision <= 0 || !msg.ExpiresAt.After(now) {
+		return nil, errors.New("reservation revision or expiry is invalid")
 	}
 	tokenHash := strings.ToLower(strings.TrimSpace(msg.TokenHash))
 	if len(tokenHash) != 64 {
-		return errors.New("reservation token hash is invalid")
+		return nil, errors.New("reservation token hash is invalid")
 	}
 	if _, err := hex.DecodeString(tokenHash); err != nil {
-		return errors.New("reservation token hash is invalid")
+		return nil, errors.New("reservation token hash is invalid")
 	}
 	if len(msg.ScopeDomains) == 0 && len(msg.ScopeCIDRs) == 0 {
-		return errors.New("reservation scope is empty")
+		return nil, errors.New("reservation scope is empty")
 	}
 	maxStreams := msg.MaxStreams
 	if maxStreams <= 0 {
 		maxStreams = 16
 	}
 	if maxStreams > 64 {
-		return errors.New("reservation max_streams must be between 1 and 64")
+		return nil, errors.New("reservation max_streams must be between 1 and 64")
+	}
+	return &tunnelReservation{
+		ID: msg.ReservationID, TaskID: msg.TaskID, CompanyID: msg.CompanyID,
+		Revision: msg.ScopeRevision, TokenHash: tokenHash,
+		Domains:   append([]string(nil), msg.ScopeDomains...),
+		CIDRs:     append([]string(nil), msg.ScopeCIDRs...),
+		ExpiresAt: msg.ExpiresAt, MaxStreams: maxStreams,
+		RequestSeen: map[string]time.Time{},
+	}, nil
+}
+
+func (r *reservationRegistry) installTunnelReservation(msg link.EgressPrepare, identity *Identity) error {
+	next, err := newTunnelReservation(msg, identity, time.Now())
+	if err != nil {
+		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -446,7 +615,7 @@ func (r *reservationRegistry) installTunnelReservation(msg link.EgressPrepare, i
 		}
 		if existing.Revision == msg.ScopeRevision &&
 			existing.ExpiresAt.Equal(msg.ExpiresAt) &&
-			existing.TokenHash == tokenHash &&
+			existing.TokenHash == next.TokenHash &&
 			slices.Equal(existing.Domains, msg.ScopeDomains) &&
 			slices.Equal(existing.CIDRs, msg.ScopeCIDRs) {
 			return nil
@@ -454,16 +623,59 @@ func (r *reservationRegistry) installTunnelReservation(msg link.EgressPrepare, i
 		if existing.Revision == msg.ScopeRevision {
 			return errors.New("reservation revision is already installed with different content")
 		}
+		next.Active = existing.Active
+		next.RequestSeen = existing.RequestSeen
 	}
-	r.tunnels[msg.ReservationID] = &tunnelReservation{
-		ID: msg.ReservationID, TaskID: msg.TaskID, CompanyID: msg.CompanyID,
-		Revision: msg.ScopeRevision, TokenHash: tokenHash,
-		Domains:   append([]string(nil), msg.ScopeDomains...),
-		CIDRs:     append([]string(nil), msg.ScopeCIDRs...),
-		ExpiresAt: msg.ExpiresAt, MaxStreams: maxStreams,
-		RequestSeen: map[string]time.Time{},
-	}
+	r.tunnels[msg.ReservationID] = next
 	return nil
+}
+
+// applyTunnelSnapshot atomically replaces the tunnel reservation map. Existing
+// streams keep their slot accounting when the reservation id survives; removed
+// tasks are returned as an absent policy so the caller can close them.
+func (r *reservationRegistry) applyTunnelSnapshot(
+	msgs []link.EgressPrepare, identity *Identity,
+) (map[string]*sandbox.EgressPolicy, error) {
+	now := time.Now()
+	next := make(map[string]*tunnelReservation, len(msgs))
+	policies := make(map[string]*sandbox.EgressPolicy)
+	revisions := make(map[string]int64)
+	for _, msg := range msgs {
+		res, err := newTunnelReservation(msg, identity, now)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot reservation %s: %w", msg.ReservationID, err)
+		}
+		if _, exists := next[res.ID]; exists {
+			return nil, fmt.Errorf("snapshot has duplicate reservation %s", res.ID)
+		}
+		next[res.ID] = res
+		if previous, ok := revisions[res.TaskID]; ok && previous > res.Revision {
+			continue
+		}
+		policy, err := sandbox.NewEgressPolicy(res.TaskID, res.Domains, res.CIDRs, nil)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot reservation %s policy: %w", res.ID, err)
+		}
+		policies[res.TaskID] = policy
+		revisions[res.TaskID] = res.Revision
+	}
+	r.mu.Lock()
+	for id, res := range next {
+		if existing := r.tunnels[id]; existing != nil {
+			res.Active = existing.Active
+			res.RequestSeen = existing.RequestSeen
+		}
+	}
+	r.tunnels = next
+	r.mu.Unlock()
+	return policies, nil
+}
+
+func (r *reservationRegistry) clear() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tunnels = map[string]*tunnelReservation{}
+	r.grants = map[string]*workerGrant{}
 }
 
 func (r *reservationRegistry) installWorkerGrant(msg link.EgressReservation, identity *Identity) error {

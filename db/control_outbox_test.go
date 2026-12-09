@@ -130,6 +130,64 @@ WHERE runner_id=$1 AND seq=$2`, node.ID, int64(expired.Seq)); err != nil {
 	}
 }
 
+func TestAdvanceControlSeqOnlyMovesForward(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+	companyID, _, err := d.Companies().UpsertCompany(
+		fmt.Sprintf("Control Seq Heal %d", time.Now().UnixNano()), "",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = d.Exec(`DELETE FROM runners WHERE company_id=$1`, companyID)
+		_, _ = d.Exec(`DELETE FROM company_authorizations WHERE company_id=$1`, companyID)
+		_, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
+	}()
+	if _, err := d.Exec(`
+INSERT INTO company_authorizations
+    (company_id, authorized_by, authorization_ref, starts_at, ends_at)
+VALUES ($1, 'test', $2, now(), now() + interval '1 day')`,
+		companyID, fmt.Sprintf("control-seq-heal-%d", time.Now().UnixNano())); err != nil {
+		t.Fatal(err)
+	}
+	store := d.ProxyNodes()
+	node, err := store.Create(context.Background(), ProxyNodeCreate{
+		Name: "control-seq-heal", CompanyID: companyID, ExecutionMode: "tunnel",
+	}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	got, err := store.AdvanceControlSeq(ctx, node.ID, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 42 {
+		t.Fatalf("advance = %d, want 42", got)
+	}
+	got, err = store.AdvanceControlSeq(ctx, node.ID, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 42 {
+		t.Fatalf("rewind = %d, want 42", got)
+	}
+	entry, err := store.EnqueueControl(ctx, node.ID, "drain",
+		func(seq uint64, id string, sentAt time.Time) (any, error) {
+			return map[string]any{"v": 1, "seq": seq, "id": id, "type": "drain"}, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Seq != 43 {
+		t.Fatalf("next seq = %d, want 43", entry.Seq)
+	}
+}
+
 func TestControlOutboxConcurrentSequenceIsUnique(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {

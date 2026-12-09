@@ -377,6 +377,7 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 		Capacity:       identity.Capacity,
 		Capabilities:   agentCapabilities(identity.ExecutionMode),
 		LastControlSeq: controlSeq.Last(),
+		ControlProtocol: link.ControlProtocolEnvelope,
 		StartedAt:      opts.StartedAt.UTC(),
 	}
 	enc := json.NewEncoder(control)

@@ -91,3 +91,28 @@ func (r *activeProxyRegistry) closeTask(taskID string) int {
 	}
 	return closed
 }
+
+// reconcile makes the live upstream set match a full snapshot. Tasks that no
+// longer have a reservation lose every connection; retained tasks keep only
+// connections the replacement policy still allows.
+func (r *activeProxyRegistry) reconcile(
+	policies map[string]*sandbox.EgressPolicy,
+) int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	closed := 0
+	for taskID, targets := range r.byTask {
+		policy := policies[taskID]
+		for target := range targets {
+			if policy != nil && policy.AllowsResolvedTarget(target.host, target.resolved) {
+				continue
+			}
+			_ = target.conn.Close()
+			closed++
+		}
+	}
+	return closed
+}
