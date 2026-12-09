@@ -2639,11 +2639,9 @@ function assetMetrics(asset: Asset, company: string): AssetMetric[] {
     valueClass: asset.status_code != null && status ? httpStatusTone(asset.status_code) : undefined,
   };
   const lastSeen = formatShortDateTime(asset.last_seen, { seconds: false, empty: "—" });
-  const firstSeen = formatShortDateTime(asset.first_seen, { seconds: false });
   const lastSeenMetric: AssetMetric = {
     label: t("Last seen"),
     value: lastSeen,
-    hint: firstSeen ? `${t("First seen")} ${firstSeen}` : undefined,
   };
   switch (asset.type) {
     case "root_domain":
