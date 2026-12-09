@@ -54,9 +54,11 @@ export function AccountMenu() {
             aria-label={`${user.name} · ${roleLabel}`}
             title={`${user.name} · ${roleLabel}`}
           >
-            <Avatar className="size-7 rounded-full">
+            <Avatar className="size-7 rounded-full ring-1 ring-border/50 transition-shadow after:hidden group-hover/button:ring-primary/30">
               <AvatarImage src={user.avatar || undefined} alt={user.name} />
-              <AvatarFallback className="rounded-full text-[10px]">{getInitials(user.name)}</AvatarFallback>
+              <AvatarFallback className="rounded-full bg-gradient-to-br from-primary/20 via-primary/10 to-primary/5 font-semibold text-[11px] text-primary">
+                {getInitials(user.name)}
+              </AvatarFallback>
             </Avatar>
           </Button>
         </DropdownMenuTrigger>
@@ -65,7 +67,9 @@ export function AccountMenu() {
             <div className="flex items-center gap-2.5 px-1 py-1.5 text-left text-sm">
               <Avatar className="size-9 rounded-full">
                 <AvatarImage src={user.avatar || undefined} alt={user.name} />
-                <AvatarFallback className="rounded-full text-xs">{getInitials(user.name)}</AvatarFallback>
+                <AvatarFallback className="rounded-full bg-gradient-to-br from-primary/20 via-primary/10 to-primary/5 font-semibold text-xs text-primary">
+                  {getInitials(user.name)}
+                </AvatarFallback>
               </Avatar>
               <div className="grid min-w-0 flex-1 leading-tight">
                 <span className="flex min-w-0 items-center gap-2">
