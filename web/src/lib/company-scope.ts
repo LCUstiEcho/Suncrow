@@ -120,6 +120,8 @@ export function companyScopeRuleError(rule: CompanyScopeRule): string {
     ) {
       return t("Enter a valid domain or URL");
     }
+    // A dotted numeric value is a malformed IP, not a domain (e.g. 111.111).
+    if (labels.every((label) => /^\d+$/.test(label))) return t("Enter a valid domain or URL");
   }
   if (rule.kind === "ip" && ipVersion(value) === null) return t("Enter a valid IP");
   if (rule.kind === "cidr") {
@@ -133,6 +135,16 @@ export function companyScopeRuleError(rule: CompanyScopeRule): string {
     if (version === 4 && (prefix < 16 || prefix > 32)) return t("IPv4 prefix must be between /16 and /32");
     if (version === 6 && (prefix < 32 || prefix > 128)) return t("IPv6 prefix must be between /32 and /128");
   }
+  return "";
+}
+
+// taskScopeDomainError mirrors the server-side root_domain/subdomain validation
+// for immediate feedback. The server remains the authority, especially for
+// publicsuffix and IDNA rules the browser does not implement.
+export function taskScopeDomainError(kind: "root_domain" | "subdomain", value: string): string {
+  const error = companyScopeRuleError({ kind: "domain", value });
+  if (error) return error;
+  if (kind === "subdomain" && value.includes("*")) return t("Enter a valid domain or URL");
   return "";
 }
 
