@@ -180,7 +180,7 @@ SELECT a.id, a.source, a.label, a.email, a.enabled,
        a.created_at, a.updated_at
 FROM asset_source_accounts a
 LEFT JOIN asset_source_account_usage u
-  ON u.account_id=a.id AND u.period_month=date_trunc('month', now())::date
+  ON u.account_id=a.id AND u.period_month=date_trunc('month', now() AT TIME ZONE 'UTC')::date
 WHERE a.source=$1
 ORDER BY a.enabled DESC, a.priority DESC, a.id`, AssetSourceFOFAKey)
 	if err != nil {
@@ -207,7 +207,7 @@ SELECT a.id, a.source, a.label, a.email, a.enabled,
        a.created_at, a.updated_at
 FROM asset_source_accounts a
 LEFT JOIN asset_source_account_usage u
-  ON u.account_id=a.id AND u.period_month=date_trunc('month', now())::date
+  ON u.account_id=a.id AND u.period_month=date_trunc('month', now() AT TIME ZONE 'UTC')::date
 `
 
 func scanAssetSourceAccount(sc interface{ Scan(...any) error }) (*AssetSourceAccount, error) {
