@@ -813,8 +813,22 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		if rate > 0 {
 			args = append(args, "-rl", strconv.Itoa(rate))
 		}
-		if templates := nucleiTemplateSet(p); len(templates) > 0 {
-			args = append(args, "-t", strings.Join(templates, ","))
+		templateURLs := splitTemplateList(p["template_urls"])
+		workflowURLs := splitTemplateList(p["workflow_urls"])
+		if len(templateURLs) > 0 {
+			args = append(args, "-turl", strings.Join(templateURLs, ","))
+		}
+		if len(workflowURLs) > 0 {
+			args = append(args, "-wurl", strings.Join(workflowURLs, ","))
+		}
+		// Online templates deliberately replace the baked-in baseline: an
+		// operator who names a specific POC usually wants only that POC, not the
+		// whole default tree running alongside it. include_default_templates
+		// brings the baseline back when both are wanted.
+		if paramBool(p, "include_default_templates", len(templateURLs) == 0 && len(workflowURLs) == 0) {
+			if templates := nucleiTemplateSet(p); len(templates) > 0 {
+				args = append(args, "-t", strings.Join(templates, ","))
+			}
 		}
 		if sev, ok := p["severity"].([]any); ok && len(sev) > 0 {
 			vals := make([]string, 0, len(sev))

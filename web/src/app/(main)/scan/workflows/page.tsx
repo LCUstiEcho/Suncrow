@@ -1218,6 +1218,16 @@ function WorkflowDialog({
                     placeholder={'{\n  "severity": ["low", "medium", "high", "critical"]\n}'}
                   />
                   {paramsError ? <p className="text-[10px] text-destructive">{paramsError}</p> : null}
+                  {selected.engine === "nuclei" ? (
+                    <p className="text-[10px] text-muted-foreground">
+                      {t("Nuclei: set template_urls to run online POC templates without rebuilding the node image.")}
+                    </p>
+                  ) : null}
+                  {selected.engine === "ffuf" ? (
+                    <p className="text-[10px] text-muted-foreground">
+                      {t("ffuf: auto-calibrate is on by default; set recursion and recursion_depth to crawl deeper.")}
+                    </p>
+                  ) : null}
                 </Field>
               </div>
             ) : (
