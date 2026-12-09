@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/LCUstiEcho/suncrow/agent"
 )
 
 // POST /api/llm/test dials the base_url and proxy the form names, and returns
@@ -152,7 +154,7 @@ func TestLLMTestRefusesRedirectToMetadata(t *testing.T) {
 	}
 }
 
-// The code-owned Ollama default (empty base_url) stays testable without an
+// Every form that names the code-owned Ollama default stays testable without an
 // allow-list entry, as it is for the model listing.
 func TestLLMTestDefaultOllamaAllowed(t *testing.T) {
 	t.Setenv(LLMPrivateEndpointsEnv, "")
@@ -169,10 +171,30 @@ func TestLLMTestDefaultOllamaAllowed(t *testing.T) {
 		map[string]string{"127.0.0.1:11434": fake.Listener.Addr().String()},
 		failDials(t, "the guarded transport (unrouted address)"),
 	)
+	for _, base := range []string{
+		"",
+		agent.DefaultOllamaBaseURL,
+		"http://127.0.0.1:11434",
+		"http://127.0.0.1:11434/v1/chat/completions",
+	} {
+		hits.Store(0)
+		resp := postJSON(t, s.testLLM, "/api/llm/test", map[string]any{
+			"provider": "ollama", "model": "llama3.2", "base_url": base, "streaming": false,
+		})
+		if resp["ok"] != true || hits.Load() != 1 {
+			t.Fatalf("base_url %q: resp=%v hits=%d", base, resp, hits.Load())
+		}
+	}
+
+	// The allowance is exact host:port: another loopback port stays refused.
+	hits.Store(0)
 	resp := postJSON(t, s.testLLM, "/api/llm/test", map[string]any{
-		"provider": "ollama", "model": "llama3.2", "base_url": "", "streaming": false,
+		"provider": "ollama", "model": "llama3.2", "base_url": "http://127.0.0.1:11435", "streaming": false,
 	})
-	if resp["ok"] != true || hits.Load() != 1 {
-		t.Fatalf("default ollama: resp=%v hits=%d", resp, hits.Load())
+	if resp["ok"] != false || hits.Load() != 0 {
+		t.Fatalf("non-default loopback port must be refused: resp=%v hits=%d", resp, hits.Load())
+	}
+	if errMsg, _ := resp["error"].(string); !strings.Contains(errMsg, "not allowed") {
+		t.Fatalf("non-default loopback refusal = %q", errMsg)
 	}
 }

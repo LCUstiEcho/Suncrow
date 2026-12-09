@@ -172,8 +172,14 @@ Content-Type: application/json
 ### `endpoint URL host is not allowed`
 
 The base URL does not pass Suncrow's network guard. Check for a typo, a private or loopback host,
-plain HTTP, or a DNS override that resolves to a non-public address. Behind Clash/Mihomo fake-IP DNS,
-set `SUNCROW_LLM_TRUST_FAKE_IP=1` only when that behavior is intentional.
+plain HTTP, or a DNS override that resolves to a non-public address.
+
+- Self-hosted Ollama, one-api, LiteLLM, vLLM, or similar endpoints: add the exact `host:port` to
+  `SUNCROW_LLM_PRIVATE_ENDPOINTS` (comma-separated, for example
+  `host.docker.internal:11434,192.168.1.10:8000`). A hostname without the port does not match.
+- Behind Clash/Mihomo fake-IP DNS, set `SUNCROW_LLM_TRUST_FAKE_IP=1` only when that behavior is
+  intentional. It allows **HTTPS hostnames** resolving to `198.18.0.0/15`; IP literals and plain
+  HTTP stay blocked.
 
 ### Connection works but quota fails
 

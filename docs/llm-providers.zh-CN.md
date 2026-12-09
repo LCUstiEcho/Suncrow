@@ -152,8 +152,13 @@ Content-Type: application/json
 ### `endpoint URL host is not allowed`
 
 Base URL 未通过 Suncrow 网络校验。请检查拼写、私网/回环地址、明文 HTTP，或解析到非公网地址的
-DNS 覆盖。使用 Clash/Mihomo fake-IP DNS 时，只有在明确需要时才设置
-`SUNCROW_LLM_TRUST_FAKE_IP=1`。
+DNS 覆盖。
+
+- 自建 Ollama、one-api、LiteLLM、vLLM 等内网端点：把精确的 `host:port` 加入
+  `SUNCROW_LLM_PRIVATE_ENDPOINTS`（逗号分隔，例如 `host.docker.internal:11434,192.168.1.10:8000`）。
+  只写主机名或漏掉端口不会生效。
+- 使用 Clash/Mihomo fake-IP DNS 时，只有在明确需要时才设置 `SUNCROW_LLM_TRUST_FAKE_IP=1`；
+  该开关只放行解析到 `198.18.0.0/15` 的 **HTTPS 域名**，IP 直连和明文 HTTP 仍会被拒绝。
 
 ### 连接正常但额度失败
 

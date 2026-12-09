@@ -2554,6 +2554,16 @@ type modelURLRefusalError struct {
 
 func (e *modelURLRefusalError) Error() string { return e.msg }
 
+// modelURLHostRefusal is the single refusal message for a host that fails the
+// public-address policy. It names the two opt-ins an operator can use, without
+// echoing the resolved address (which would leak DNS internals).
+func modelURLHostRefusal(role string) error {
+	return &modelURLRefusalError{msg: fmt.Sprintf(
+		"%s URL host is not allowed: self-hosted/private endpoints must list the exact host:port in %s; behind Clash/Mihomo fake-IP DNS, set %s=1 for HTTPS hostnames",
+		role, LLMPrivateEndpointsEnv, LLMTrustFakeIPEnv,
+	)}
+}
+
 func normalizeModelHost(host string) (kind, normalized string, ok bool) {
 	host = strings.TrimSpace(host)
 	if host == "" {
@@ -2790,7 +2800,7 @@ func (g *modelURLGuard) validateURL(ctx context.Context, rawURL, role string) (*
 	if kind == intercept.TargetIP {
 		addr, err := netip.ParseAddr(normHost)
 		if err != nil || g.s.isBlockedModelAddr(addr, allowPrivate) {
-			return nil, &modelURLRefusalError{msg: fmt.Sprintf("%s URL host is not allowed", role)}
+			return nil, modelURLHostRefusal(role)
 		}
 		if allowPrivate {
 			g.allowDialAddr(addr, port)
@@ -2798,7 +2808,7 @@ func (g *modelURLGuard) validateURL(ctx context.Context, rawURL, role string) (*
 		return u, nil
 	}
 	if !allowPrivate && !(g.s != nil && g.s.allowLoopbackModels) && (normHost == "localhost" || strings.HasSuffix(normHost, ".localhost")) {
-		return nil, &modelURLRefusalError{msg: fmt.Sprintf("%s URL host is not allowed", role)}
+		return nil, modelURLHostRefusal(role)
 	}
 	addrs, err := g.s.lookupModelIPs(ctx, normHost)
 	if err != nil || len(addrs) == 0 {
@@ -2811,7 +2821,7 @@ func (g *modelURLGuard) validateURL(ctx context.Context, rawURL, role string) (*
 			continue
 		}
 		if g.s.isBlockedModelAddr(addr, allowPrivate) {
-			return nil, &modelURLRefusalError{msg: fmt.Sprintf("%s URL host is not allowed", role)}
+			return nil, modelURLHostRefusal(role)
 		}
 	}
 	if allowPrivate {
@@ -2889,11 +2899,38 @@ func (s *Server) modelTransport(guard *modelURLGuard, proxyURL *url.URL) *http.T
 	return transport
 }
 
+// isDefaultOllamaBaseURL reports whether raw names the built-in Ollama
+// endpoint. The empty value and every form the UI/provider normalization can
+// produce for 127.0.0.1:11434 are equivalent: leaving the field blank already
+// reaches that exact host:port, so rejecting an explicitly typed copy only
+// breaks the test/list buttons without adding any SSRF protection.
+func isDefaultOllamaBaseURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || !strings.EqualFold(u.Scheme, "http") {
+		return false
+	}
+	if !strings.EqualFold(u.Hostname(), "127.0.0.1") {
+		return false
+	}
+	port, ok := urlEffectivePort(u)
+	if !ok || port != 11434 {
+		return false
+	}
+	switch strings.TrimRight(u.Path, "/") {
+	case "", "/v1", "/v1/chat/completions", "/chat/completions":
+		return true
+	}
+	return false
+}
+
 // isDefaultOllama reports whether cfg is an Ollama config on the built-in
 // default URL, which an empty base URL becomes. That URL is code-owned.
 func isDefaultOllama(cfg agent.Config) bool {
-	base := strings.TrimSpace(cfg.BaseURL)
-	return cfg.Format == agent.FormatOllama && (base == "" || base == agent.DefaultOllamaBaseURL)
+	return cfg.Format == agent.FormatOllama && isDefaultOllamaBaseURL(cfg.BaseURL)
 }
 
 // checkModelRoute applies the connection test's checks to the endpoint and
@@ -3051,7 +3088,7 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 
 	rawBaseURL := strings.TrimSpace(req.BaseURL)
 	baseURL := strings.TrimRight(rawBaseURL, "/")
-	defaultOllama := provider == "ollama" && rawBaseURL == ""
+	defaultOllama := provider == "ollama" && isDefaultOllamaBaseURL(rawBaseURL)
 
 	// Candidate endpoints to try in order. Some Anthropic-compatible providers
 	// (e.g. DeepSeek) implement /v1/messages under an /anthropic path but expose
