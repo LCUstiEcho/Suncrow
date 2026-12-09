@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -144,7 +145,7 @@ func TestLLMModelsListsThroughNAT64Address(t *testing.T) {
 	resp = postJSON(t, s.pgListModels, "/api/llm/models", map[string]any{
 		"provider": "openai", "base_url": "http://[64:ff9b::a9fe:a9fe]/v1", "api_key": "sk-test",
 	})
-	if resp["ok"] != false || resp["error"] != "endpoint URL host is not allowed" || hits.Load() != 0 {
+	if errMsg, _ := resp["error"].(string); resp["ok"] != false || !strings.HasPrefix(errMsg, "endpoint URL host is not allowed") || hits.Load() != 0 {
 		t.Errorf("NAT64 address of the metadata host: answer %v after %d requests, want a refusal and no request", resp, hits.Load())
 	}
 }

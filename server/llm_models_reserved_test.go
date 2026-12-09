@@ -52,7 +52,7 @@ func TestLLMModelsRefusesReservedRanges(t *testing.T) {
 			resp = postJSON(t, rs.pgListModels, "/api/llm/models", map[string]any{
 				"provider": "openai", "base_url": "http://models.example/v1", "api_key": "sk-test",
 			})
-			if errMsg, _ := resp["error"].(string); resp["ok"] != false || errMsg != "endpoint URL host is not allowed" {
+			if errMsg, _ := resp["error"].(string); resp["ok"] != false || !strings.HasPrefix(errMsg, "endpoint URL host is not allowed") {
 				t.Errorf("%s: a name resolving to %s answered %v, want the host refused", name, a, resp)
 			}
 		}
