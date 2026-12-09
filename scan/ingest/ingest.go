@@ -10,6 +10,8 @@ package ingest
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -94,6 +96,9 @@ type Asset struct {
 	Auth          []map[string]any `json:"auth,omitempty"`
 	ServiceName   string           `json:"service_name,omitempty"`
 	ServiceIP     string           `json:"service_ip,omitempty"`
+	ServiceProduct string          `json:"service_product,omitempty"`
+	ServiceVersion string          `json:"service_version,omitempty"`
+	ServiceCPE     []string        `json:"service_cpe,omitempty"`
 	Port          int              `json:"port,omitempty"`
 	Proto         string           `json:"proto,omitempty"`
 
@@ -285,6 +290,8 @@ func Read(format string, r io.Reader, res *Result) error {
 		oversized, err := readJSONLines(r, res.addKatana)
 		res.Oversized += oversized
 		return err
+	case "urls-plain":
+		return ReadURLsPlain(r, res)
 	}
 	return fmt.Errorf("unknown scan output format %q", format)
 }
@@ -408,15 +415,24 @@ func (s *Result) addNmapHost(h nmapHost) {
 		ports = append(ports, map[string]any{"port": pp, "service": p.Svc.Name, "product": p.Svc.Product,
 			"version": p.Svc.Version, "tunnel": p.Svc.Tunnel, "cpe": p.Svc.CPE})
 		s.note("ports", ip+" "+pp+" "+name)
+		product := fingerprintText(p.Svc.Product)
+		version := fingerprintText(p.Svc.Version)
+		cpe := fingerprintList(p.Svc.CPE)
 		if scheme := nmapWebScheme(name, p.Svc.Tunnel); scheme != "" && p.Proto == "tcp" {
 			u := scheme + "://" + net.JoinHostPort(ip, strconv.Itoa(port))
 			s.urls[u] = true
 			s.note("urls", u)
-			s.Assets = append(s.Assets, Asset{Type: "service", URL: u, IP: ip})
+			s.Assets = append(s.Assets, Asset{
+				Type: "service", URL: u, IP: ip,
+				ServiceName: name, ServiceProduct: product, ServiceVersion: version, ServiceCPE: cpe,
+			})
 		} else if name != "" {
 			// Only identified services become service assets. Unidentified
 			// ports stay on the host asset's open_ports list.
-			s.Assets = append(s.Assets, Asset{Type: "service", IP: ip, Port: port, ServiceName: name})
+			s.Assets = append(s.Assets, Asset{
+				Type: "service", IP: ip, Port: port, ServiceName: name,
+				ServiceProduct: product, ServiceVersion: version, ServiceCPE: cpe,
+			})
 		}
 	}
 	s.Assets = append(s.Assets, Asset{Type: "ip", IP: ip, BoundDomains: bound, OpenPorts: open})
@@ -768,4 +784,226 @@ func (s *Result) addKatana(line []byte) {
 	s.Assets = append(s.Assets, Asset{Type: "service", URL: u})
 	s.note("urls", u)
 	s.fact("katana: crawled "+u, map[string]any{"url": u})
+}
+
+// ---- passive URLs (gau) ----
+
+// DefaultMaxURLAssets bounds one passive-URL work item. A root domain with a
+// long history can return tens of thousands of URLs; the cap keeps a single
+// work item from crowding the asset table.
+const DefaultMaxURLAssets = 2000
+
+// staticExtensions are fetched resources that rarely carry findings and
+// dominate passive history. JavaScript is intentionally absent: it is a
+// secret-scanning target.
+var staticExtensions = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".bmp": true,
+	".svg": true, ".ico": true, ".webp": true, ".avif": true, ".css": true,
+	".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".eot": true,
+	".mp3": true, ".mp4": true, ".webm": true, ".wav": true, ".map": true,
+}
+
+// ReadURLsPlain reads one URL per line, which is gau's plain output.
+func ReadURLsPlain(r io.Reader, s *Result) error {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), MaxLineBytes)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		u, host := URL(line)
+		if u == "" {
+			s.Skipped++
+			continue
+		}
+		if s.urls[u] {
+			s.Skipped++
+			continue
+		}
+		if len(s.Assets)+len(s.Facts) >= MaxItems {
+			s.OverCap++
+			s.Truncated = true
+			break
+		}
+		s.Events++
+		s.urls[u] = true
+		s.hosts[host] = true
+		s.Assets = append(s.Assets, Asset{Type: "service", URL: u})
+		s.note("urls", u)
+	}
+	return sc.Err()
+}
+
+// FilterURLAssets drops out-of-scope hosts, static resources and duplicates,
+// then truncates to max. Passive sources return third-party analytics and CDN
+// hosts, so scope is enforced before anything reaches the asset table.
+func (s *Result) FilterURLAssets(domains []string, excludeStatic bool, max int) {
+	allowed := make([]string, 0, len(domains))
+	for _, d := range domains {
+		if h := Host(d); h != "" && net.ParseIP(h) == nil {
+			allowed = append(allowed, h)
+		}
+	}
+	if max <= 0 {
+		max = DefaultMaxURLAssets
+	}
+	kept := make([]Asset, 0, min(len(s.Assets), max))
+	seen := make(map[string]bool, len(s.Assets))
+	dropped := 0
+	for _, a := range s.Assets {
+		if strings.TrimSpace(a.URL) == "" {
+			kept = append(kept, a)
+			continue
+		}
+		u, host := URL(a.URL)
+		switch {
+		case u == "":
+			dropped++
+		case !hostInDomains(host, allowed):
+			dropped++
+		case excludeStatic && staticURLPath(u):
+			dropped++
+		case seen[u]:
+			dropped++
+		case len(kept) >= max:
+			dropped++
+			s.Truncated = true
+		default:
+			seen[u] = true
+			a.URL = u
+			kept = append(kept, a)
+		}
+	}
+	s.Assets = kept
+	s.Skipped += dropped
+}
+
+func hostInDomains(host string, domains []string) bool {
+	for _, d := range domains {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
+func staticURLPath(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	path := strings.ToLower(u.Path)
+	dot := strings.LastIndex(path, ".")
+	if dot < 0 {
+		return false
+	}
+	return staticExtensions[path[dot:]]
+}
+
+func fingerprintText(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) > 128 {
+		v = v[:128]
+	}
+	return v
+}
+
+func fingerprintList(v []string) []string {
+	out := make([]string, 0, len(v))
+	for _, item := range v {
+		if s := fingerprintText(item); s != "" {
+			out = append(out, s)
+		}
+		if len(out) >= 8 {
+			break
+		}
+	}
+	return out
+}
+
+// RedactCandidateSecrets masks extracted values and query parameters before a
+// secret candidate leaves the node. A short hash stays in the payload so
+// repeated hits can be correlated without storing plaintext.
+func (s *Result) RedactCandidateSecrets() {
+	for i := range s.Candidates {
+		var data map[string]any
+		if json.Unmarshal(s.Candidates[i].Data, &data) != nil {
+			continue
+		}
+		redacted := false
+		if raw, ok := data["extracted_results"]; ok {
+			if values, hashes, ok := redactValues(raw); ok {
+				data["extracted_results"] = values
+				data["extracted_hashes"] = hashes
+				redacted = true
+			}
+		}
+		if raw, ok := data["matched_at"].(string); ok {
+			if masked := redactURLQuery(raw); masked != raw {
+				data["matched_at"] = masked
+				redacted = true
+			}
+		}
+		if !redacted {
+			continue
+		}
+		data["redacted"] = true
+		if b, err := json.Marshal(data); err == nil {
+			s.Candidates[i].Data = b
+		}
+	}
+}
+
+func redactValues(raw any) ([]string, []string, bool) {
+	var values []string
+	switch list := raw.(type) {
+	case []string:
+		values = list
+	case []any:
+		for _, item := range list {
+			if s, ok := item.(string); ok {
+				values = append(values, s)
+			}
+		}
+	default:
+		return nil, nil, false
+	}
+	masked := make([]string, 0, len(values))
+	hashes := make([]string, 0, len(values))
+	for _, v := range values {
+		masked = append(masked, maskSecret(v))
+		sum := sha256.Sum256([]byte(v))
+		hashes = append(hashes, hex.EncodeToString(sum[:])[:16])
+	}
+	return masked, hashes, true
+}
+
+func maskSecret(v string) string {
+	runes := []rune(strings.TrimSpace(v))
+	if len(runes) <= 12 {
+		return "***"
+	}
+	return string(runes[:4]) + "***" + string(runes[len(runes)-4:])
+}
+
+// redactURLQuery keeps the path (which locates the leak) and replaces every
+// query value, because those often carry the token itself.
+func redactURLQuery(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.RawQuery == "" {
+		return raw
+	}
+	parts := strings.Split(u.RawQuery, "&")
+	for i, part := range parts {
+		switch {
+		case part == "":
+		case strings.Contains(part, "="):
+			parts[i] = part[:strings.Index(part, "=")] + "=***"
+		default:
+			parts[i] = part + "=***"
+		}
+	}
+	u.RawQuery = strings.Join(parts, "&")
+	return u.String()
 }

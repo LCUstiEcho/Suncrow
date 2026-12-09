@@ -28,6 +28,7 @@ ARG KATANA_VERSION=1.1.2
 ARG NUCLEI_VERSION=3.3.7
 ARG NUCLEI_TEMPLATES_VERSION=v10.1.0
 ARG FFUF_VERSION=v2.3.0
+ARG GAU_VERSION=2.2.4
 ARG SUBFINDER_SHA256
 ARG HTTPX_SHA256
 ARG NAABU_SHA256
@@ -36,6 +37,8 @@ ARG NUCLEI_SHA256
 ARG NUCLEI_TEMPLATES_SHA256
 ARG FFUF_SHA256_AMD64=b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb
 ARG FFUF_SHA256_ARM64=e2d712615d53da797ee929006e41f2df5a7960a5353133db9c150ddaa22ae4e8
+ARG GAU_SHA256_AMD64=10e2e248c37cafb0be3f6d2931125296b95cd4186066d596d47fa417237529a9
+ARG GAU_SHA256_ARM64=c194992df360d3a24e021c6dc5a5a0576cfd769be1d19cccb29adc1d3759637d
 RUN test -n "$SUBFINDER_SHA256" && test -n "$HTTPX_SHA256" && \
     test -n "$NAABU_SHA256" && test -n "$KATANA_SHA256" && \
     test -n "$NUCLEI_SHA256" && test -n "$NUCLEI_TEMPLATES_SHA256"
@@ -60,6 +63,13 @@ RUN set -eux; \
     curl -fsSLo ffuf.tar.gz "https://github.com/ffuf/ffuf/releases/download/${FFUF_VERSION}/ffuf_${FFUF_VERSION#v}_linux_${ffuf_arch}.tar.gz"; \
     echo "$ffuf_sum  ffuf.tar.gz" | sha256sum -c -; \
     tar -xzf ffuf.tar.gz -C /usr/local/bin ffuf; rm ffuf.tar.gz; \
+    case "$arch" in \
+      amd64) gau_sum="$GAU_SHA256_AMD64" ;; \
+      arm64) gau_sum="$GAU_SHA256_ARM64" ;; \
+    esac; \
+    curl -fsSLo gau.tar.gz "https://github.com/lc/gau/releases/download/v${GAU_VERSION}/gau_${GAU_VERSION}_linux_${arch}.tar.gz"; \
+    echo "$gau_sum  gau.tar.gz" | sha256sum -c -; \
+    tar -xzf gau.tar.gz -C /usr/local/bin gau; rm gau.tar.gz; \
     curl -fsSLo templates.zip "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/${NUCLEI_TEMPLATES_VERSION}.zip"; \
     echo "$NUCLEI_TEMPLATES_SHA256  templates.zip" | sha256sum -c -; \
     unzip -q templates.zip -d /opt/nuclei && rm templates.zip; \
@@ -72,10 +82,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     useradd --uid 65532 --gid 65532 --home-dir /nonexistent --shell /usr/sbin/nologin suncrow && \
     mkdir -p /var/lib/suncrow && chown 65532:65532 /var/lib/suncrow
 COPY --from=tools /usr/local/bin/subfinder /usr/local/bin/httpx /usr/local/bin/naabu \
-     /usr/local/bin/katana /usr/local/bin/nuclei /usr/local/bin/ffuf /usr/local/bin/
+     /usr/local/bin/katana /usr/local/bin/nuclei /usr/local/bin/ffuf /usr/local/bin/gau /usr/local/bin/
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 RUN mkdir -p /opt/suncrow/wordlists
 COPY scan/wordlists/common.txt /opt/suncrow/wordlists/common.txt
+COPY scan/templates /opt/suncrow/templates
 COPY --from=nodebuild /out/suncrow-scan-node /usr/local/bin/suncrow-scan-node
 ENV HOME=/tmp
 WORKDIR /work

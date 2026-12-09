@@ -154,7 +154,7 @@ func TestReadNmapAndFfuf(t *testing.T) {
 	nmap := `<nmaprun><host><status state="up"/><address addr="198.51.100.30" addrtype="ipv4"/>` +
 		`<hostnames><hostname name="www.example.com" type="user"/></hostnames>` +
 		`<ports><port protocol="tcp" portid="443"><state state="open"/>` +
-		`<service name="https" product="nginx" version="1.25"/></port></ports></host></nmaprun>`
+		`<service name="https" product="nginx" version="1.25"><cpe>cpe:/a:igor_sysoev:nginx:1.25</cpe></service></port></ports></host></nmaprun>`
 	res, err := Parse("nmap-xml", strings.NewReader(nmap))
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +164,16 @@ func TestReadNmapAndFfuf(t *testing.T) {
 	}
 	if !res.URLs()["https://198.51.100.30:443"] {
 		t.Fatalf("urls = %v", res.URLs())
+	}
+	var webService *Asset
+	for i := range res.Assets {
+		if res.Assets[i].Type == "service" {
+			webService = &res.Assets[i]
+		}
+	}
+	if webService == nil || webService.ServiceProduct != "nginx" || webService.ServiceVersion != "1.25" ||
+		len(webService.ServiceCPE) != 1 || webService.ServiceCPE[0] != "cpe:/a:igor_sysoev:nginx:1.25" {
+		t.Fatalf("nmap service fingerprint = %+v", webService)
 	}
 
 	ffuf := `{"results":[{"input":{"FUZZ":"admin"},"status":200,"length":12,"url":"http://example.com/admin"},` +
@@ -183,5 +193,77 @@ func TestReadNmapAndFfuf(t *testing.T) {
 func TestParseRejectsUnknownFormat(t *testing.T) {
 	if _, err := Parse("made-up", strings.NewReader("")); err == nil {
 		t.Fatal("unknown format accepted")
+	}
+}
+
+func TestReadURLsPlainDeduplicates(t *testing.T) {
+	res, err := Parse("urls-plain", strings.NewReader(`
+https://app.example.com/login?id=1
+https://app.example.com/login?id=1
+not a url
+https://user:pass@api.example.com/v1
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 2 || len(res.Assets) != 2 || res.Skipped != 2 {
+		t.Fatalf("events=%d assets=%+v skipped=%d", res.Events, res.Assets, res.Skipped)
+	}
+	for _, asset := range res.Assets {
+		if strings.Contains(asset.URL, "user:pass") {
+			t.Fatalf("userinfo kept: %s", asset.URL)
+		}
+	}
+}
+
+func TestFilterURLAssetsScopeStaticAndCap(t *testing.T) {
+	res, err := Parse("urls-plain", strings.NewReader(`
+https://app.example.com/a
+https://deep.app.example.com/b
+https://evil-example.com/c
+https://example.com/logo.png
+https://example.com/style.css
+https://example.com/app.js
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.FilterURLAssets([]string{"example.com"}, true, 3)
+	if len(res.Assets) != 3 {
+		t.Fatalf("assets = %+v", res.Assets)
+	}
+	var hosts []string
+	for _, asset := range res.Assets {
+		hosts = append(hosts, asset.URL)
+	}
+	joined := strings.Join(hosts, " ")
+	if strings.Contains(joined, "evil-example.com") {
+		t.Fatalf("out-of-scope host kept: %s", joined)
+	}
+	if strings.Contains(joined, ".png") || strings.Contains(joined, ".css") {
+		t.Fatalf("static resource kept: %s", joined)
+	}
+
+	res.FilterURLAssets([]string{"example.com"}, true, 1)
+	if len(res.Assets) != 1 || !res.Truncated {
+		t.Fatalf("cap not applied: assets=%+v truncated=%v", res.Assets, res.Truncated)
+	}
+}
+
+func TestRedactCandidateSecretsMasksValues(t *testing.T) {
+	res, err := Parse("nuclei-jsonl", strings.NewReader(`{"template-id":"expose-key","info":{"name":"Key","severity":"high"},"host":"https://app.example.com","matched-at":"https://app.example.com/config?token=abcdefghijklmnop","extracted-results":["AKIAIOSFODNN7EXAMPLE"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.RedactCandidateSecrets()
+	data := string(res.Candidates[0].Data)
+	if strings.Contains(data, "AKIAIOSFODNN7EXAMPLE") || strings.Contains(data, "abcdefghijklmnop") {
+		t.Fatalf("plaintext secret survived: %s", data)
+	}
+	if !strings.Contains(data, `"redacted":true`) || !strings.Contains(data, "extracted_hashes") {
+		t.Fatalf("redaction markers missing: %s", data)
+	}
+	if !strings.Contains(data, "AKIA***MPLE") {
+		t.Fatalf("mask shape wrong: %s", data)
 	}
 }

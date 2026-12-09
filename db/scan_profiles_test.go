@@ -31,6 +31,8 @@ func TestEnsureBuiltinProfilesSeedsLibrary(t *testing.T) {
 		"domain-sweep":      false,
 		"http-screenshot":   false,
 		"full-surface":      false,
+		"web-full":          false,
+		"port-deep":         false,
 	}
 	for _, profile := range profiles {
 		seen, ok := want[profile.Name]

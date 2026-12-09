@@ -91,9 +91,9 @@ type EditableStage = {
   params: string;
 };
 
-const INPUT_KINDS = ["root_domain", "subdomain", "host", "ip", "cidr", "http_url", "url", "service"];
+const INPUT_KINDS = ["root_domain", "domain", "subdomain", "host", "ip", "cidr", "http_url", "url", "service"];
 
-const KNOWN_ENGINES = ["subfinder", "httpx", "naabu", "katana", "nuclei", "ffuf", "nmap"];
+const KNOWN_ENGINES = ["subfinder", "httpx", "naabu", "katana", "nuclei", "ffuf", "nmap", "urls"];
 
 const SEVERITY_PARAMS = { severity: ["low", "medium", "high", "critical"] };
 
@@ -190,6 +190,78 @@ const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }
         input: "http_url",
         batch_size: 50,
         depends_on: ["websites"],
+        params: SEVERITY_PARAMS,
+      },
+    ],
+  },
+  {
+    id: "web-full",
+    label: "Web full (passive URLs + takeover + secrets)",
+    stages: [
+      { id: "discovery", stage: "discovery", engine: "subfinder", input: "root_domain", batch_size: 1 },
+      {
+        id: "websites",
+        stage: "websites",
+        engine: "httpx",
+        input: "subdomain",
+        batch_size: 100,
+        depends_on: ["discovery"],
+      },
+      {
+        id: "takeover",
+        stage: "takeover",
+        engine: "nuclei",
+        input: "subdomain",
+        batch_size: 100,
+        depends_on: ["discovery"],
+        params: {
+          templates: ["/opt/nuclei-templates/http/takeovers/", "/opt/nuclei-templates/dns/detect-dangling-cname.yaml"],
+          severity: ["low", "medium", "high", "critical"],
+          rate: 30,
+          candidate_category: "takeover",
+        },
+      },
+      {
+        id: "urls",
+        stage: "urls",
+        engine: "urls",
+        input: "domain",
+        batch_size: 10,
+        params: {
+          providers: "wayback,commoncrawl,otx,urlscan",
+          max_urls: 2000,
+          exclude_static: true,
+          threads: 10,
+        },
+      },
+      { id: "crawl", stage: "crawl", engine: "katana", input: "http_url", batch_size: 50, depends_on: ["websites"] },
+      {
+        id: "secrets",
+        stage: "secrets",
+        engine: "nuclei",
+        input: "http_url",
+        batch_size: 50,
+        depends_on: ["crawl"],
+        params: {
+          templates: [
+            "/opt/nuclei-templates/http/exposures/tokens/",
+            "/opt/nuclei-templates/http/exposures/configs/",
+            "/opt/nuclei-templates/http/exposures/logs/",
+            "/opt/suncrow/templates/secrets/",
+          ],
+          severity: ["medium", "high", "critical"],
+          rate: 25,
+          redact: true,
+          candidate_category: "secret",
+        },
+      },
+      {
+        id: "vulnerability",
+        stage: "vulnerability",
+        engine: "nuclei",
+        input: "http_url",
+        batch_size: 50,
+        depends_on: ["websites", "crawl"],
         params: SEVERITY_PARAMS,
       },
     ],

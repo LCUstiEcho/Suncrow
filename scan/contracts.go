@@ -475,10 +475,41 @@ type Candidate struct {
 	Severity      string          `json:"severity"`
 	Title         string          `json:"title"`
 	AssetKey      string          `json:"asset_key"`
+	Category      string          `json:"category"`
 	State         string          `json:"state"`
 	Data          json.RawMessage `json:"data"`
 	CreatedAt     time.Time       `json:"created_at"`
 	UpdatedAt     time.Time       `json:"updated_at"`
+}
+
+// Candidate categories share one triage flow but answer different questions:
+// a takeover is a dangling CNAME, a secret is exposure rather than a
+// vulnerability, and exposure covers misconfigured artefacts.
+const (
+	CandidateCategoryVulnerability = "vulnerability"
+	CandidateCategoryTakeover      = "takeover"
+	CandidateCategorySecret        = "secret"
+	CandidateCategoryExposure      = "exposure"
+)
+
+// ValidCandidateCategory reports whether v is a known candidate category.
+func ValidCandidateCategory(v string) bool {
+	switch v {
+	case CandidateCategoryVulnerability, CandidateCategoryTakeover,
+		CandidateCategorySecret, CandidateCategoryExposure:
+		return true
+	}
+	return false
+}
+
+// NormalizeCandidateCategory falls back to vulnerability for empty/unknown
+// values so older nodes keep working after the category column is added.
+func NormalizeCandidateCategory(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if ValidCandidateCategory(v) {
+		return v
+	}
+	return CandidateCategoryVulnerability
 }
 
 func ValidJobStatus(v string) bool {
@@ -792,7 +823,7 @@ func (d ProfileDefinition) Validate() error {
 // ValidStageInput reports whether an input kind is supported by the planner.
 func ValidStageInput(v string) bool {
 	switch v {
-	case "root_domain", "subdomain", "host", "ip", "cidr", "url", "http_url", "service":
+	case "root_domain", "subdomain", "host", "ip", "cidr", "url", "http_url", "service", "domain":
 		return true
 	}
 	return false
@@ -850,6 +881,7 @@ type CandidatePayload struct {
 	TemplateID string          `json:"template_id,omitempty"`
 	Severity   string          `json:"severity,omitempty"`
 	Title      string          `json:"title,omitempty"`
+	Category   string          `json:"category,omitempty"`
 	Data       json.RawMessage `json:"data,omitempty"`
 }
 

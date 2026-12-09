@@ -1073,7 +1073,10 @@ export default function AssetsPage() {
           >
             {data.map((asset) => {
               const href = httpHref(asset.url);
-              const serviceLabel = firstNonEmpty(asset.service_name, asset.service_type) ?? "HTTP";
+              const serviceLabel =
+                [firstNonEmpty(asset.service_name, asset.service_type), asset.service_product, asset.service_version]
+                  .filter(Boolean)
+                  .join(" ") || "HTTP";
               return (
                 <AssetRow key={asset.id} asset={asset} {...common}>
                   <TableCell>
@@ -2678,7 +2681,13 @@ function assetMetrics(asset: Asset, company: string): AssetMetric[] {
         {
           label: t("Service"),
           value: firstNonEmpty(asset.service_name, asset.service_type),
-          hint: asset.port != null ? `${t("Port")} ${asset.port}` : undefined,
+          hint:
+            [
+              asset.port != null ? `${t("Port")} ${asset.port}` : "",
+              [asset.service_product, asset.service_version].filter(Boolean).join(" "),
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined,
         },
         { label: "IP", value: asset.ip, mono: true },
         lastSeenMetric,
@@ -2782,6 +2791,9 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
           title: t("Details"),
           fields: [
             { label: t("Service"), value: firstNonEmpty(asset.service_name, asset.service_type) },
+            { label: t("Product"), value: asset.service_product },
+            { label: t("Version"), value: asset.service_version, mono: true },
+            { label: "CPE", value: asset.service_cpe?.join(", "), mono: true, wide: true },
             {
               label: t("Status"),
               value: asset.status_code != null ? String(asset.status_code) : undefined,
@@ -2891,7 +2903,13 @@ function assetSubtitle(asset: Asset): string | undefined {
     case "app":
       return firstNonEmpty(asset.bundle_id, asset.category);
     case "service":
-      return [asset.ip, asset.port ? `:${asset.port}` : "", asset.service_name].filter(Boolean).join(" · ");
+      return [
+        asset.ip,
+        asset.port ? `:${asset.port}` : "",
+        [asset.service_name, asset.service_product, asset.service_version].filter(Boolean).join(" "),
+      ]
+        .filter(Boolean)
+        .join(" · ");
     case "endpoint":
       return firstNonEmpty(asset.method);
   }

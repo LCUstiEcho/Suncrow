@@ -74,6 +74,7 @@ export default function ScanJobDetailPage() {
   const [observations, setObservations] = React.useState<ScanObservation[]>([]);
   const [obsTotal, setObsTotal] = React.useState(0);
   const [candidates, setCandidates] = React.useState<ScanCandidate[]>([]);
+  const [candidateCategory, setCandidateCategory] = React.useState("all");
   const [artifacts, setArtifacts] = React.useState<ScanArtifact[]>([]);
   const [jobOptions, setJobOptions] = React.useState<ScanJob[]>([]);
   const [baseJobID, setBaseJobID] = React.useState(0);
@@ -84,6 +85,14 @@ export default function ScanJobDetailPage() {
   const [busy, setBusy] = React.useState("");
   const [selectedItem, setSelectedItem] = React.useState<ScanWorkItem | null>(null);
   const [selectedData, setSelectedData] = React.useState<{ title: string; value: unknown } | null>(null);
+
+  const visibleCandidates = React.useMemo(
+    () =>
+      candidates.filter(
+        (candidate) => candidateCategory === "all" || (candidate.category || "vulnerability") === candidateCategory,
+      ),
+    [candidates, candidateCategory],
+  );
 
   const load = React.useCallback(async () => {
     if (!jobID) return;
@@ -574,12 +583,42 @@ export default function ScanJobDetailPage() {
           <div className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-amber-700 text-xs dark:text-amber-400">
             {t("Candidates are scanner hints, not findings. Verify with evidence before report_finding.")}
           </div>
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {[
+              { key: "all", label: t("All") },
+              { key: "vulnerability", label: t("Vulnerability") },
+              { key: "takeover", label: t("Takeover") },
+              { key: "secret", label: t("Secret") },
+              { key: "exposure", label: t("Exposure") },
+            ].map((item) => {
+              const count =
+                item.key === "all"
+                  ? candidates.length
+                  : candidates.filter((candidate) => (candidate.category || "vulnerability") === item.key).length;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setCandidateCategory(item.key)}
+                  className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                    candidateCategory === item.key
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  {item.label}
+                  <span className="ml-1.5 opacity-60">{count}</span>
+                </button>
+              );
+            })}
+          </div>
           <Card>
             <CardContent className="pt-4">
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t("Severity")}</TableHead>
+                    <TableHead>{t("Category")}</TableHead>
                     <TableHead>{t("Title")}</TableHead>
                     <TableHead>{t("Asset")}</TableHead>
                     <TableHead>{t("Engine")}</TableHead>
@@ -588,9 +627,10 @@ export default function ScanJobDetailPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {candidates.map((c) => (
+                  {visibleCandidates.map((c) => (
                     <TableRow key={c.id}>
                       <TableCell><SeverityBadge severity={c.severity} /></TableCell>
+                      <TableCell><CandidateCategoryBadge category={c.category} /></TableCell>
                       <TableCell className="max-w-[280px] truncate text-sm">{c.title || "—"}</TableCell>
                       <TableCell className="max-w-[280px] truncate font-mono text-xs">{c.asset_key}</TableCell>
                       <TableCell><Badge variant="secondary" className="font-mono text-[10px]">{c.engine}</Badge></TableCell>
@@ -602,9 +642,9 @@ export default function ScanJobDetailPage() {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {candidates.length === 0 && (
+                  {visibleCandidates.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={6} className="py-8 text-center text-muted-foreground text-sm">
+                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
                         {t("No candidates yet.")}
                       </TableCell>
                     </TableRow>
@@ -767,6 +807,23 @@ function FieldBox({ label, value, mono }: { label: string; value: string; mono?:
       <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{label}</p>
       <p className={cn("mt-1 break-all text-xs", mono && "font-mono")}>{value || "—"}</p>
     </div>
+  );
+}
+
+const CANDIDATE_CATEGORY_CLASS: Record<string, string> = {
+  vulnerability: "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400",
+  takeover: "border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-400",
+  secret: "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  exposure: "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400",
+};
+
+function CandidateCategoryBadge({ category }: { category?: string }) {
+  const key = category || "vulnerability";
+  const label = key === "takeover" ? t("Takeover") : key === "secret" ? t("Secret") : key === "exposure" ? t("Exposure") : t("Vulnerability");
+  return (
+    <Badge variant="outline" className={cn("text-[10px]", CANDIDATE_CATEGORY_CLASS[key])}>
+      {label}
+    </Badge>
   );
 }
 

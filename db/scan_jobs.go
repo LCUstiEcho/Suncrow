@@ -590,15 +590,28 @@ FROM ranked`, jobID, baseJobID, limit).Scan(&total, &added, &changed, &removed, 
 	}, nil
 }
 
-// ListScanJobCandidates returns candidates; none of them is a finding.
-func (s *ScanStore) ListScanJobCandidates(jobID int64, limit int) ([]scan.Candidate, error) {
+// ListScanJobCandidates returns candidates; none of them is a finding. An
+// empty category returns every category, otherwise the result is filtered to
+// vulnerability / takeover / secret / exposure.
+func (s *ScanStore) ListScanJobCandidates(jobID int64, limit int, category string) ([]scan.Candidate, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.db.Query(`
+	query := `
 SELECT id, job_id, run_id, observation_id, finding_id, engine, severity, title,
-       asset_key, state, data, created_at, updated_at
-FROM scan_candidates WHERE job_id=$1 ORDER BY id DESC LIMIT $2`, jobID, limit)
+       asset_key, category, state, data, created_at, updated_at
+FROM scan_candidates WHERE job_id=$1`
+	args := []any{jobID}
+	if category != "" {
+		if !scan.ValidCandidateCategory(category) {
+			return nil, fmt.Errorf("invalid candidate category %q", category)
+		}
+		query += " AND category=$2"
+		args = append(args, category)
+	}
+	query += fmt.Sprintf(" ORDER BY id DESC LIMIT $%d", len(args)+1)
+	args = append(args, limit)
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -612,7 +625,7 @@ FROM scan_candidates WHERE job_id=$1 ORDER BY id DESC LIMIT $2`, jobID, limit)
 			raw     []byte
 		)
 		if err := rows.Scan(&c.ID, &c.JobID, &c.RunID, &obsID, &finding, &c.Engine,
-			&c.Severity, &c.Title, &c.AssetKey, &c.State, &raw, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			&c.Severity, &c.Title, &c.AssetKey, &c.Category, &c.State, &raw, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		c.ObservationID = nullInt64Ptr(obsID)
@@ -1068,6 +1081,8 @@ func scopeTargets(scope scan.Scope, input string) []string {
 	switch input {
 	case "root_domain":
 		return append([]string(nil), scope.RootDomains...)
+	case "domain":
+		return append(append([]string(nil), scope.RootDomains...), scope.Subdomains...)
 	case "subdomain":
 		return append([]string(nil), scope.Subdomains...)
 	case "ip":
@@ -1088,6 +1103,8 @@ func inputKindMatches(input, kind, key string) bool {
 	isURL := strings.HasPrefix(key, "http://") || strings.HasPrefix(key, "https://")
 	isIP := net.ParseIP(key) != nil
 	switch input {
+	case "domain":
+		return (kind == "root_domain" || kind == "subdomain") && !isURL && !isIP
 	case "subdomain":
 		return kind == "subdomain" && !isURL && !isIP
 	case "host":
