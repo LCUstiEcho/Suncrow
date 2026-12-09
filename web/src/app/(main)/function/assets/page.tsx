@@ -30,6 +30,7 @@ import {
   SmartphoneIcon,
   SparklesIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -474,6 +475,51 @@ export default function AssetsPage() {
     }
   };
 
+  const [bulkEnriching, setBulkEnriching] = React.useState(false);
+  const enrichSelected = async () => {
+    const ids = Array.from(selected);
+    if (ids.length === 0 || bulkEnriching) return;
+    setBulkEnriching(true);
+    try {
+      const result = await api.enrichAssets(ids);
+      const queued = result.queued ?? [];
+      const dropped = result.dropped ?? [];
+      const skipped = result.skipped ?? [];
+      if (queued.length === 0) {
+        if (dropped.length > 0) {
+          toast.error(t("Some enrichment jobs were not queued"), {
+            description: t("The enrichment queue is busy or these assets were enriched recently. Try again shortly."),
+          });
+        } else if (skipped.some((item) => item.startsWith("http:"))) {
+          toast.message(t("Nothing to enrich"), {
+            description: t(
+              "HTTP enrichment skipped: link the asset to a task so the probe can run under its target scope.",
+            ),
+          });
+        } else {
+          toast.message(t("Nothing to enrich"), {
+            description: t("These assets have no domain or HTTP URL."),
+          });
+        }
+        return;
+      }
+      const queuedAssets = new Set(queued.map((item) => item.slice(item.indexOf(":") + 1))).size;
+      dispatch({ type: "selection/cleared" });
+      toast.success(t("Enrichment queued"), {
+        description: t("{count} assets", { count: queuedAssets }),
+      });
+      if (dropped.length > 0) {
+        toast.message(t("Some enrichment jobs were not queued"), {
+          description: t("The enrichment queue is busy or these assets were enriched recently. Try again shortly."),
+        });
+      }
+    } catch (e) {
+      toast.error(t("Failed to queue enrichment: {error}", { error: String((e as Error)?.message ?? e) }));
+    } finally {
+      setBulkEnriching(false);
+    }
+  };
+
   const openQuality = () => {
     setQualityOpen(true);
     setQualitySelected(new Set());
@@ -748,6 +794,41 @@ export default function AssetsPage() {
               onChange={setFacets}
             />
             <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
+              {selected.size > 0 && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-primary/20 bg-primary/[0.045] px-3 py-1.5"
+                >
+                  <Badge variant="secondary" className="h-6 px-2 font-medium tabular-nums">
+                    {t("{count} selected", { count: selected.size })}
+                  </Badge>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs text-muted-foreground"
+                    onClick={() => dispatch({ type: "selection/cleared" })}
+                  >
+                    <XIcon className="size-3.5" />
+                    {t("Clear selection")}
+                  </Button>
+                  <div className="ml-auto flex items-center gap-2">
+                    <Button variant="outline" size="sm" disabled={bulkEnriching} onClick={() => void enrichSelected()}>
+                      <SparklesIcon className="size-3.5" />
+                      {bulkEnriching ? t("Enriching…") : t("Enrich")}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      onClick={() => openDelete(Array.from(selected))}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                      {t("Delete selected ({count})", { count: selected.size })}
+                    </Button>
+                  </div>
+                </div>
+              )}
               {renderAssetTable(tab)}
             </TabsContent>
           </div>
