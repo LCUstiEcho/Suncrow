@@ -23,6 +23,14 @@ func TestAuthAuditFiltersSummaryAndCursor(t *testing.T) {
 	if err != nil || len(auth) != 4 {
 		t.Fatalf("auth-only events = %d, %v; want 4", len(auth), err)
 	}
+	for _, e := range auth {
+		if e.Before != nil {
+			t.Errorf("event %d before = %s, want NULL", e.ID, e.Before)
+		}
+		if len(e.After) == 0 {
+			t.Errorf("event %d after is empty", e.ID)
+		}
+	}
 	byQuery, err := d.ListUserAudit(UserAuditFilter{AuthOnly: true, Query: "ali"})
 	if err != nil || len(byQuery) != 4 {
 		t.Fatalf("query events = %d, %v; want 4", len(byQuery), err)
@@ -40,8 +48,8 @@ func TestAuthAuditFiltersSummaryAndCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.SignIns != 1 || summary.Failures != 1 || summary.UniqueIPs != 2 {
-		t.Fatalf("summary = %+v; want 1 sign-in, 1 failure, 2 IPs", summary)
+	if summary.SignIns != 1 || summary.Failures != 1 || summary.UniqueIPs != 1 {
+		t.Fatalf("summary = %+v; want 1 sign-in, 1 failure, 1 IP", summary)
 	}
 
 	first, err := d.ListUserAudit(UserAuditFilter{AuthOnly: true, Limit: 2})

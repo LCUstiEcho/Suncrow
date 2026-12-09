@@ -105,10 +105,13 @@ LIMIT $10`, f.Action, f.Actor, f.Target, before, f.RemoteAddr, f.Query, since, f
 	var out []UserAuditEvent
 	for rows.Next() {
 		var e UserAuditEvent
+		var before, after []byte
 		if err := rows.Scan(&e.ID, &e.OccurredAt, &e.ActorUserID, &e.ActorID, &e.Action,
-			&e.Target, &e.Before, &e.After, &e.RemoteAddr); err != nil {
+			&e.Target, &before, &after, &e.RemoteAddr); err != nil {
 			return nil, err
 		}
+		e.Before = json.RawMessage(before)
+		e.After = json.RawMessage(after)
 		out = append(out, e)
 	}
 	return out, rows.Err()
