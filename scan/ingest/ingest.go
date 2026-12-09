@@ -86,21 +86,21 @@ type Asset struct {
 	Description string `json:"description,omitempty"`
 	AppICP      string `json:"app_icp,omitempty"`
 
-	URL           string           `json:"url,omitempty"`
-	Technologies  []string         `json:"technologies,omitempty"`
-	StatusCode    *int             `json:"status_code,omitempty"`
-	ContentLength *int64           `json:"content_length,omitempty"`
-	PageTitle     string           `json:"page_title,omitempty"`
-	FaviconMMH3   string           `json:"favicon_mmh3,omitempty"`
-	FaviconURL    string           `json:"favicon_url,omitempty"`
-	Auth          []map[string]any `json:"auth,omitempty"`
-	ServiceName   string           `json:"service_name,omitempty"`
-	ServiceIP     string           `json:"service_ip,omitempty"`
-	ServiceProduct string          `json:"service_product,omitempty"`
-	ServiceVersion string          `json:"service_version,omitempty"`
-	ServiceCPE     []string        `json:"service_cpe,omitempty"`
-	Port          int              `json:"port,omitempty"`
-	Proto         string           `json:"proto,omitempty"`
+	URL            string           `json:"url,omitempty"`
+	Technologies   []string         `json:"technologies,omitempty"`
+	StatusCode     *int             `json:"status_code,omitempty"`
+	ContentLength  *int64           `json:"content_length,omitempty"`
+	PageTitle      string           `json:"page_title,omitempty"`
+	FaviconMMH3    string           `json:"favicon_mmh3,omitempty"`
+	FaviconURL     string           `json:"favicon_url,omitempty"`
+	Auth           []map[string]any `json:"auth,omitempty"`
+	ServiceName    string           `json:"service_name,omitempty"`
+	ServiceIP      string           `json:"service_ip,omitempty"`
+	ServiceProduct string           `json:"service_product,omitempty"`
+	ServiceVersion string           `json:"service_version,omitempty"`
+	ServiceCPE     []string         `json:"service_cpe,omitempty"`
+	Port           int              `json:"port,omitempty"`
+	Proto          string           `json:"proto,omitempty"`
 
 	Method string           `json:"method,omitempty"`
 	Params []map[string]any `json:"params,omitempty"`
