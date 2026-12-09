@@ -4,7 +4,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ChevronDown, KeyRound, LogOut, UserRound } from "lucide-react";
+import { KeyRound, LogOut, UserRound } from "lucide-react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -49,19 +49,15 @@ export function AccountMenu() {
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
-            className="h-8 gap-1.5 rounded-full px-1 xl:pr-2"
-            aria-label={t("Account settings")}
-            title={user.name}
+            size="icon"
+            className="rounded-full"
+            aria-label={`${user.name} · ${roleLabel}`}
+            title={`${user.name} · ${roleLabel}`}
           >
-            <Avatar className="size-6 rounded-full">
+            <Avatar className="size-7 rounded-full">
               <AvatarImage src={user.avatar || undefined} alt={user.name} />
               <AvatarFallback className="rounded-full text-[10px]">{getInitials(user.name)}</AvatarFallback>
             </Avatar>
-            <span className="hidden min-w-0 max-w-28 text-left leading-tight xl:grid">
-              <span className="truncate font-medium text-xs">{user.name}</span>
-              <span className="truncate text-[10px] text-muted-foreground">{roleLabel}</span>
-            </span>
-            <ChevronDown className="hidden size-3.5 text-muted-foreground xl:block" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" sideOffset={8} className="w-64">

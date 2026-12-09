@@ -134,6 +134,7 @@ export function MainContent({ children }: { children: ReactNode }) {
             <LayoutControls />
             <ThemeSwitcher />
             <TargetGatePostureBell />
+            <Separator orientation="vertical" className="mx-0.5 data-[orientation=vertical]:h-5" />
             <AccountMenu />
           </div>
         </div>
