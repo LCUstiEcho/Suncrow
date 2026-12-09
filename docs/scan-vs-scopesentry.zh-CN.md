@@ -38,7 +38,7 @@
 | CDN 跳过 | 🟡 naabu `skip_cdn` 参数 | ✅ 独立 skipcdn 模块 | 我们只有端口阶段的粗粒度开关 |
 | HTTP 探测/截图 | ✅ httpx（含截图） | ✅ httpx（含截图） | 持平 |
 | Web 爬虫 | ✅ katana | ✅ katana + rad | 对方多一个 rad |
-| 目录扫描 | 🟡 ffuf | ✅ sentrydir | 对方有泛解析/动态内容对比/递归 |
+| 目录扫描 | ✅ ffuf（默认 `-ac` 自动校准 + 可选递归） | ✅ sentrydir | 内置 `web-dir` 预设；泛解析/软 404 由自动校准过滤 |
 | 漏洞扫描 | ✅ nuclei（模板随镜像固定） | ✅ nuclei + POC 导入 | 我们换模板要重建镜像 |
 | 敏感信息泄露 | 🟡 nuclei exposures + 自研模板 + 强制脱敏 | ✅ 正则 + trufflehog（含 PDF） | 已覆盖 Web 面；PDF/大文件与验证型扫描仍缺 |
 | 页面监控/内容差异 | — | ✅ 页面监控 | 我们的 diff 是资产级，不是页面内容级 |
@@ -81,7 +81,9 @@ P0 四项已于 2026-12-09 落地，实现与验证记录见
 
 ### P1：影响扫描质量与运维
 
-5. **目录扫描**：ffuf 缺泛解析校准、动态内容对比与递归策略。
+5. **目录扫描** ✅：ffuf 默认开启自动校准（`-ac`，可用 `-acc` 指定校准串），
+   支持 `recursion` / `recursion_depth` / `recursion_strategy`；新增内置
+   `web-dir` 预设。
 6. **POC/模板管理**：nuclei 模板烤在镜像里，新增/更新要重建节点镜像。
 7. **扫描完成通知** ✅：`scan_job_finished` 事件接入作业状态机终态
    （completed/partial/failed），消息含企业、资产/候选数量与耗时；渠道需开启

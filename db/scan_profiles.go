@@ -137,6 +137,19 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "web-dir",
+			description: "Discovery -> HTTP probe -> ffuf directory discovery (auto-calibrated, one level of recursion)",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{ID: "directories", Stage: "directories", Engine: "ffuf", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 1,
+						Params: map[string]any{"auto_calibrate": true, "recursion": true, "recursion_depth": 1}},
+				},
+			},
+		},
+		{
 			name:        "port-surface",
 			description: "Host port discovery with naabu, then nmap service and version detection",
 			definition: scan.ProfileDefinition{

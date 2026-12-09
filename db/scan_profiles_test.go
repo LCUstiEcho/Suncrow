@@ -25,6 +25,7 @@ func TestEnsureBuiltinProfilesSeedsLibrary(t *testing.T) {
 	want := map[string]bool{
 		"web-baseline":      false,
 		"web-deep":          false,
+		"web-dir":           false,
 		"port-surface":      false,
 		"port-surface-1000": false,
 		"full-port-surface": false,

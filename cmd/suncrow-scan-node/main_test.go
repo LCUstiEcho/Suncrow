@@ -357,9 +357,38 @@ func TestFFUFCommandUsesTargetAndDefaultWordlist(t *testing.T) {
 	if !slices.Contains(args, "-of") || !slices.Contains(args, "json") {
 		t.Fatalf("ffuf output args = %v", args)
 	}
+	if !slices.Contains(args, "-ac") {
+		t.Fatalf("ffuf should auto-calibrate by default: %v", args)
+	}
 
 	if _, _, err := ffufCommand([]string{"https://a.example", "https://b.example"}, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("ffuf accepted more than one target; want an explicit error")
+	}
+}
+
+func TestFFUFCommandRecursionAndCalibration(t *testing.T) {
+	args, _, err := ffufCommand([]string{"https://example.com/FUZZ"}, json.RawMessage(`{
+		"auto_calibrate": true,
+		"calibration_string": "not-found",
+		"recursion": true,
+		"recursion_depth": 3,
+		"recursion_strategy": "greedy"
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"-ac", "-acc not-found", "-recursion", "-recursion-depth 3", "-recursion-strategy greedy"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("ffuf args missing %q: %v", want, args)
+		}
+	}
+	plain, _, err := ffufCommand([]string{"https://example.com/FUZZ"}, json.RawMessage(`{"auto_calibrate": false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(plain, "-ac") {
+		t.Fatalf("auto_calibrate=false must not add -ac: %v", plain)
 	}
 }
 
