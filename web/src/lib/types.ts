@@ -2785,8 +2785,18 @@ export interface ScanCandidate {
   category?: string;
   state: string;
   data?: Record<string, unknown>;
+  fingerprint?: string;
+  duplicate_of?: number;
+  canonical_job_id?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface TrafficAssetImportResult {
+  hosts: number;
+  services: number;
+  skipped: number;
+  asset_ids: number[];
 }
 
 export interface ScanArtifact {

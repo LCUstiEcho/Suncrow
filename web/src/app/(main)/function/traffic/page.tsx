@@ -12,6 +12,7 @@ import {
   FilterXIcon,
   ListChecksIcon,
   Loader2Icon,
+  PackagePlusIcon,
   RadioTowerIcon,
   SearchIcon,
   Trash2Icon,
@@ -57,6 +58,7 @@ import type { TrafficExchange } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 
+import { ImportTrafficAssetsDialog } from "./_components/import-assets-dialog";
 import { ReplayPanel } from "./_components/replay-panel";
 import { StreamMessagesPanel } from "./_components/stream-messages";
 import { TamperHooksPanel } from "./_components/tamper-hooks-panel";
@@ -115,6 +117,7 @@ export default function TrafficPage() {
   const companyId = useActiveCompanyID();
 
   const [sort, setSort] = useStoredSortPreference<SortField>(SORT_STORAGE_KEY, SORT_FIELDS, "ts", "desc");
+  const [assetImportOpen, setAssetImportOpen] = React.useState(false);
 
   const [urlSelected, setUrlSelected] = useRecordHistory<TrafficExchange>("exchange", traffic?.exchanges ?? []);
   React.useEffect(() => {
@@ -440,6 +443,16 @@ export default function TrafficPage() {
             >
               {harExporting ? <Loader2Icon className="size-3.5 animate-spin" /> : <DownloadIcon className="size-3.5" />}
               {harExporting ? t("Exporting HAR…") : t("Export HAR")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={!traffic?.count}
+              onClick={() => setAssetImportOpen(true)}
+            >
+              <PackagePlusIcon className="size-3.5" />
+              {t("Import assets")}
             </Button>
           </div>
         }
@@ -1099,6 +1112,12 @@ export default function TrafficPage() {
           </AlertDialog>
         </TabsContent>
       </Tabs>
+      <ImportTrafficAssetsDialog
+        open={assetImportOpen}
+        onOpenChange={setAssetImportOpen}
+        hosts={selectedHosts.length > 0 ? selectedHosts : undefined}
+        defaultCompanyID={companyId ?? 0}
+      />
     </div>
   );
 }

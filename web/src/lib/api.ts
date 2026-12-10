@@ -175,6 +175,7 @@ import type {
   ToolEnvironment,
   ToolStat,
   TrafficDetail,
+  TrafficAssetImportResult,
   TrafficEvidenceRef,
   TrafficEvidenceRole,
   TrafficHARExportMeta,
@@ -1404,6 +1405,13 @@ export const api = {
     return { exported, matched, truncated, truncatedReason };
   },
   trafficHosts: () => get<{ hosts: TrafficHost[] }>(`/traffic/hosts`),
+  trafficImportAssets: (body: {
+    company_id: number;
+    hosts?: string[];
+    include_services?: boolean;
+    max_hosts?: number;
+  }) =>
+    post<{ result: TrafficAssetImportResult; truncated?: boolean }>("/traffic/assets/import", body),
   trafficDeleteHost: (host: string) => del<{ deleted: number }>(`/traffic?host=${encodeURIComponent(host)}`),
   trafficDeleteHosts: (hosts: string[]) => del<{ deleted: number }>(`/traffic/hosts`, { hosts }),
   // Purges every exchange and compacts the index; `reclaimed` is the bytes of
@@ -2028,8 +2036,10 @@ export const api = {
       `/scan/jobs/${id}/observations${q ? `?${q}` : ""}`,
     );
   },
-  scanJobCandidates: (id: number, limit = 100) =>
-    get<{ candidates: ScanCandidate[]; count: number }>(`/scan/jobs/${id}/candidates?limit=${limit}`),
+  scanJobCandidates: (id: number, limit = 100, includeDuplicates = false) =>
+    get<{ candidates: ScanCandidate[]; count: number }>(
+      `/scan/jobs/${id}/candidates?limit=${limit}${includeDuplicates ? "&include_duplicates=1" : ""}`,
+    ),
   scanJobArtifacts: (id: number) => get<{ artifacts: ScanArtifact[]; count: number }>(`/scan/jobs/${id}/artifacts`),
   fofaStatus: () => get<AssetSourceConfig>("/asset-sources/fofa/status"),
   fofaConfig: (body: {
@@ -2209,6 +2219,31 @@ export const api = {
       `/asset-sources/fofa/runs/${id}/items?limit=${limit}&offset=${offset}`,
     ),
   fofaRunDiff: (id: number) => get<{ diff: AssetSourceRunDiff }>(`/asset-sources/fofa/diffs/${id}`),
+  hunterStatus: () => get<AssetSourceConfig>("/asset-sources/hunter/status"),
+  hunterConfig: (body: { enabled: boolean; base_url?: string; api_key?: string }) =>
+    put<AssetSourceConfig>("/asset-sources/hunter/config", body),
+  hunterTest: () => post<{ ok: boolean; total?: number; error?: string }>("/asset-sources/hunter/test"),
+  hunterSearch: (body: {
+    company_id: number;
+    query: string;
+    page?: number;
+    size?: number;
+    import?: boolean;
+    confirm_authorized?: boolean;
+  }) =>
+    post<{
+      run: AssetSourceRun;
+      items: AssetSourceRunItem[];
+      stored: number;
+      total: number;
+      import?: AssetSourceImportResult | null;
+    }>("/asset-sources/hunter/search", body),
+  assetSourceImportRun: (body: {
+    run_id: number;
+    company_id: number;
+    external_ids?: string[];
+    confirm_authorized: boolean;
+  }) => post<AssetSourceImportResult>("/asset-sources/runs/import", body),
   scanJobDiff: (id: number, baseID: number, limit = 500) =>
     get<{ diff: ScanJobAssetDiff }>(`/scan/jobs/${id}/diff?base=${baseID}&limit=${limit}`),
   scanArtifactBlob: async (id: number, inline = false, thumb = false) => {

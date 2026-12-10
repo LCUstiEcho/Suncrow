@@ -281,7 +281,8 @@ func (s *Server) listScanJobCandidates(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid candidate category")
 		return
 	}
-	items, err := store.ListScanJobCandidates(id, limit, category)
+	includeDuplicates := r.URL.Query().Get("include_duplicates") == "1"
+	items, err := store.ListScanJobCandidatesFiltered(id, limit, category, includeDuplicates)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

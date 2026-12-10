@@ -14,12 +14,16 @@ import (
 
 	"github.com/LCUstiEcho/suncrow/scan"
 	"github.com/LCUstiEcho/suncrow/scan/fofa"
+	"github.com/LCUstiEcho/suncrow/scan/hunter"
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
 )
 
 const (
 	// AssetSourceFOFAKey is the connector id used by configs, queries and runs.
 	AssetSourceFOFAKey = "fofa"
+	// AssetSourceHunterKey is the second search-engine connector. It reuses the
+	// same preview/import pipeline as FOFA; only field normalization differs.
+	AssetSourceHunterKey = "hunter"
 )
 
 var (
@@ -148,6 +152,7 @@ type AssetSourceRunItem struct {
 
 // CreateAssetSourceRunReq starts a preview batch.
 type CreateAssetSourceRunReq struct {
+	Source        string
 	QueryID       int64
 	CompanyID     int64
 	Query         string
@@ -193,16 +198,23 @@ func normalizeAssetSource(source string) (string, error) {
 	if source == "" {
 		source = AssetSourceFOFAKey
 	}
-	if source != AssetSourceFOFAKey {
+	if source != AssetSourceFOFAKey && source != AssetSourceHunterKey {
 		return "", fmt.Errorf("%w: unsupported source %q", ErrAssetSourceValidation, source)
 	}
 	return source, nil
 }
 
-func validateAssetSourceBaseURL(raw string) (string, error) {
+func defaultAssetSourceBaseURL(source string) string {
+	if source == AssetSourceHunterKey {
+		return hunter.DefaultBaseURL
+	}
+	return fofa.DefaultBaseURL
+}
+
+func validateAssetSourceBaseURL(source, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return fofa.DefaultBaseURL, nil
+		return defaultAssetSourceBaseURL(source), nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
@@ -287,7 +299,7 @@ FROM asset_source_configs WHERE source=$1`, source).Scan(
 	if errors.Is(err, sql.ErrNoRows) {
 		return &AssetSourceConfig{
 			Source:          source,
-			BaseURL:         fofa.DefaultBaseURL,
+			BaseURL:         defaultAssetSourceBaseURL(source),
 			CacheEnabled:    true,
 			CacheTTLSeconds: 900,
 		}, nil
@@ -347,7 +359,7 @@ func (s *AssetSourceStore) SaveConfig(source string, in AssetSourceConfigInput) 
 	if err != nil {
 		return nil, err
 	}
-	baseURL, err := validateAssetSourceBaseURL(in.BaseURL)
+	baseURL, err := validateAssetSourceBaseURL(source, in.BaseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -624,13 +636,23 @@ func (s *AssetSourceStore) requireCompany(companyID int64) error {
 // CreateRun records a preview batch before the FOFA call so failures are
 // auditable too.
 func (s *AssetSourceStore) CreateRun(in CreateAssetSourceRunReq) (*AssetSourceRun, error) {
+	source, err := normalizeAssetSource(in.Source)
+	if err != nil {
+		return nil, err
+	}
 	in.Query = strings.TrimSpace(in.Query)
 	if in.Query == "" {
 		return nil, fmt.Errorf("%w: query is required", ErrAssetSourceValidation)
 	}
-	fields, err := fofa.NormalizeFields(in.Fields)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrAssetSourceValidation, err)
+	var fields []string
+	switch source {
+	case AssetSourceFOFAKey:
+		fields, err = fofa.NormalizeFields(in.Fields)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrAssetSourceValidation, err)
+		}
+	default:
+		fields = in.Fields
 	}
 	if in.Page < 1 || in.Page > 100 {
 		return nil, fmt.Errorf("%w: page must be between 1 and 100", ErrAssetSourceValidation)
@@ -665,12 +687,12 @@ INSERT INTO asset_source_runs(
     source, query_id, company_id, query, qbase64, fields, full_search, page, size, created_by,
     origin, refresh_plan_id
 ) VALUES (
-    'fofa', NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, $7, $8, $9,
+    $12, NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, $7, $8, $9,
     $10, NULLIF($11,0)
 ) RETURNING id`,
 		in.QueryID, in.CompanyID, in.Query, encodeFOFAQuery(in.Query),
 		strings.Join(fields, ","), in.Full, in.Page, in.Size, strings.TrimSpace(in.CreatedBy),
-		origin, in.RefreshPlanID).Scan(&id)
+		origin, in.RefreshPlanID, source).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -995,7 +1017,7 @@ FOR UPDATE`, in.RunID)
 	result := &ImportAssetSourceRunResult{AssetIDs: []int64{}, Targets: []string{}}
 	seenAssets := map[int64]bool{}
 	for _, row := range pending {
-		assetID, target, importErr := importFOFARow(s.db, tx, in.CompanyID, in.RunID, run.Query, row.item, row.raw)
+		assetID, target, importErr := importSourceRow(s.db, tx, in.CompanyID, in.RunID, run.Source, run.Query, row.item, row.raw)
 		if importErr != nil {
 			result.Skipped++
 			continue
@@ -1047,7 +1069,11 @@ WHERE id=$1`, in.RunID, status, importedRows, result.Skipped); err != nil {
 	return result, nil
 }
 
-func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, item AssetSourceRunItem, raw []byte) (int64, string, error) {
+func importSourceRow(d *DB, tx *sql.Tx, companyID, runID int64, runSource, runQuery string, item AssetSourceRunItem, raw []byte) (int64, string, error) {
+	sourceKind := AssetSourceFOFA
+	if runSource == AssetSourceHunterKey {
+		sourceKind = AssetSourceHunter
+	}
 	host, hostDomain, ip, port, scheme, target, err := normalizeFOFAHost(item)
 	if err != nil {
 		return 0, "", err
@@ -1059,6 +1085,7 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 	_ = json.Unmarshal(raw, &rawValues)
 	metadata := map[string]any{
 		"run_id":   runID,
+		"source":   runSource,
 		"query":    runQuery,
 		"host":     item.Host,
 		"ip":       item.IP,
@@ -1074,9 +1101,9 @@ func importFOFARow(d *DB, tx *sql.Tx, companyID, runID int64, runQuery string, i
 		db: d,
 		tx: tx,
 		source: &AssetProvenanceInput{
-			SourceKind:       AssetSourceFOFA,
-			SourceRef:        fmt.Sprintf("fofa:run:%d", runID),
-			Engine:           "fofa",
+			SourceKind:       sourceKind,
+			SourceRef:        fmt.Sprintf("%s:run:%d", runSource, runID),
+			Engine:           runSource,
 			ExternalID:       item.ExternalID,
 			SourceObservedAt: item.ObservedAt,
 			Confidence:       "indexed",

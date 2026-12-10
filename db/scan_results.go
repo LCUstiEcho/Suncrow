@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/scan"
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrScanLeaseStale is returned for a result whose lease was superseded.
@@ -107,9 +110,12 @@ FROM scan_work_items WHERE id=$1 FOR UPDATE`, batch.WorkItemID).
 	if engine != batch.Engine {
 		return nil, fmt.Errorf("engine mismatch: work item is %s", engine)
 	}
-	var jobStatus string
-	if err := tx.QueryRow(`SELECT status, COALESCE(task_id,0) FROM scan_jobs WHERE id=$1 FOR UPDATE`, jobID).
-		Scan(&jobStatus, &taskID); err != nil {
+	var (
+		jobStatus string
+		companyID sql.NullInt64
+	)
+	if err := tx.QueryRow(`SELECT status, COALESCE(task_id,0), company_id FROM scan_jobs WHERE id=$1 FOR UPDATE`, jobID).
+		Scan(&jobStatus, &taskID, &companyID); err != nil {
 		return nil, err
 	}
 	if jobStatus == scan.JobStatusCancelled || jobStatus == scan.JobStatusCancelling {
@@ -191,7 +197,7 @@ RETURNING id`,
 			return nil, fmt.Errorf("observation %d: %w", i, err)
 		}
 		result.Observations++
-		applied, err := applyObservationTx(as, tx, jobID, runID, obsID, taskID.Int64, batch.Engine, defaultCategory, redact, obs)
+		applied, err := applyObservationTx(as, tx, jobID, runID, obsID, taskID.Int64, companyID.Int64, batch.Engine, defaultCategory, redact, obs)
 		if err != nil {
 			return nil, fmt.Errorf("observation %d: %w", i, err)
 		}
@@ -268,7 +274,7 @@ func candidatePolicy(params []byte) (string, bool) {
 	return category, redact
 }
 
-func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID int64, engine, defaultCategory string, redact bool, obs scan.ScanObservation) (observationApplied, error) {
+func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID, companyID int64, engine, defaultCategory string, redact bool, obs scan.ScanObservation) (observationApplied, error) {
 	var out observationApplied
 	var payload scan.ObservationPayload
 	if len(obs.Data) > 0 {
@@ -332,11 +338,8 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID 
 		if strings.TrimSpace(c.Category) == "" {
 			category = defaultCategory
 		}
-		if _, err := tx.Exec(`
-INSERT INTO scan_candidates(job_id, run_id, observation_id, engine, severity, title, asset_key, category, state, data)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9::jsonb)`,
-			jobID, runID, obsID, engine, strings.ToLower(c.Severity), title, obs.AssetKey,
-			category, data); err != nil {
+		if _, err := insertScanCandidate(tx, jobID, runID, obsID, companyID, engine,
+			strings.ToLower(c.Severity), title, obs.AssetKey, category, data, c.TemplateID); err != nil {
 			return out, err
 		}
 		out.Candidate = true
@@ -365,6 +368,120 @@ func screenshotIsGenericErrorPage(a *ingest.Asset) bool {
 		}
 	}
 	return false
+}
+
+// insertScanCandidate writes one candidate and marks it as a duplicate when the
+// same identity was already recorded for the company. The canonical row keeps
+// the unique dedup_key; duplicates keep their own job/observation history and
+// point at it through duplicate_of.
+func insertScanCandidate(tx *sql.Tx, jobID, runID, obsID, companyID int64, engine, severity, title, assetKey, category string, data []byte, templateID string) (int64, error) {
+	fingerprint := scanCandidateFingerprint(companyID, engine, severity, title, assetKey, category, templateID, data)
+	key := scanCandidateDedupKey(companyID, fingerprint)
+
+	var canonical int64
+	err := tx.QueryRow(`SELECT id FROM scan_candidates WHERE dedup_key=$1`, key).Scan(&canonical)
+	if errors.Is(err, sql.ErrNoRows) {
+		var id int64
+		err = tx.QueryRow(`
+INSERT INTO scan_candidates(
+    job_id, run_id, observation_id, engine, severity, title, asset_key, category,
+    state, data, fingerprint, dedup_key)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9::jsonb,$10,$11)
+RETURNING id`,
+			jobID, runID, obsID, engine, severity, title, assetKey, category,
+			data, fingerprint, key).Scan(&id)
+		if err == nil {
+			return id, nil
+		}
+		if !isCandidateUniqueViolation(err) {
+			return 0, err
+		}
+		if err := tx.QueryRow(`SELECT id FROM scan_candidates WHERE dedup_key=$1`, key).Scan(&canonical); err != nil {
+			return 0, err
+		}
+	} else if err != nil {
+		return 0, err
+	}
+
+	_, err = tx.Exec(`
+INSERT INTO scan_candidates(
+    job_id, run_id, observation_id, engine, severity, title, asset_key, category,
+    state, data, fingerprint, duplicate_of)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9::jsonb,$10,$11)`,
+		jobID, runID, obsID, engine, severity, title, assetKey, category,
+		data, fingerprint, canonical)
+	return canonical, err
+}
+
+// scanCandidateFingerprint is the cross-job identity of a scanner hint. It is
+// deliberately conservative: the asset, engine, template, category, severity
+// and the URL path must all match. Query strings and fragments are dropped so
+// per-parameter duplicates do not become separate findings.
+func scanCandidateFingerprint(companyID int64, engine, severity, title, assetKey, category, templateID string, data []byte) string {
+	var raw map[string]any
+	if len(data) > 0 {
+		_ = json.Unmarshal(data, &raw)
+	}
+	template := firstCandidateString(raw, "template-id", "template_id", "templateID")
+	if template == "" {
+		template = templateID
+	}
+	subject := normalizeCandidateSubject(firstCandidateString(raw, "matched-at", "matched_at", "host", "url"))
+	if subject == "" {
+		subject = normalizeCandidateSubject(assetKey)
+	}
+	parts := []string{
+		strconv.FormatInt(companyID, 10),
+		normalizeCandidateToken(assetKey),
+		normalizeCandidateToken(engine),
+		normalizeCandidateToken(template),
+		normalizeCandidateToken(category),
+		normalizeCandidateToken(severity),
+		subject,
+		normalizeCandidateToken(title),
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))
+	return hex.EncodeToString(sum[:])
+}
+
+func scanCandidateDedupKey(companyID int64, fingerprint string) string {
+	sum := sha256.Sum256([]byte(strconv.FormatInt(companyID, 10) + "\x1f" + fingerprint))
+	return hex.EncodeToString(sum[:])
+}
+
+func firstCandidateString(raw map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := raw[key]; ok {
+			if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+func normalizeCandidateSubject(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if u, err := url.Parse(s); err == nil && u.Host != "" {
+		path := strings.TrimSuffix(u.EscapedPath(), "/")
+		if path == "" {
+			path = "/"
+		}
+		return strings.ToLower(u.Hostname()) + path
+	}
+	return strings.ToLower(strings.TrimSuffix(s, "/"))
+}
+
+func normalizeCandidateToken(raw string) string {
+	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(raw)), " "))
+}
+
+func isCandidateUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int64, error) {

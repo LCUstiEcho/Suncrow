@@ -600,22 +600,36 @@ FROM ranked`, jobID, baseJobID, limit).Scan(&total, &added, &changed, &removed, 
 // empty category returns every category, otherwise the result is filtered to
 // vulnerability / takeover / secret / exposure.
 func (s *ScanStore) ListScanJobCandidates(jobID int64, limit int, category string) ([]scan.Candidate, error) {
+	return s.ListScanJobCandidatesFiltered(jobID, limit, category, false)
+}
+
+// ListScanJobCandidatesFiltered additionally decides whether candidates that
+// were already seen by an earlier job are returned. The default view hides
+// duplicates so the list reads as one issue per company; includeDuplicates
+// exposes the per-job rows for audit.
+func (s *ScanStore) ListScanJobCandidatesFiltered(jobID int64, limit int, category string, includeDuplicates bool) ([]scan.Candidate, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	query := `
-SELECT id, job_id, run_id, observation_id, finding_id, engine, severity, title,
-       asset_key, category, state, data, created_at, updated_at
-FROM scan_candidates WHERE job_id=$1`
+SELECT c.id, c.job_id, c.run_id, c.observation_id, c.finding_id, c.engine, c.severity, c.title,
+       c.asset_key, c.category, c.state, c.data, c.fingerprint, c.duplicate_of,
+       canon.job_id, c.created_at, c.updated_at
+FROM scan_candidates c
+LEFT JOIN scan_candidates canon ON canon.id = c.duplicate_of
+WHERE c.job_id=$1`
 	args := []any{jobID}
+	if !includeDuplicates {
+		query += " AND c.duplicate_of IS NULL"
+	}
 	if category != "" {
 		if !scan.ValidCandidateCategory(category) {
 			return nil, fmt.Errorf("invalid candidate category %q", category)
 		}
-		query += " AND category=$2"
+		query += fmt.Sprintf(" AND c.category=$%d", len(args)+1)
 		args = append(args, category)
 	}
-	query += fmt.Sprintf(" ORDER BY id DESC LIMIT $%d", len(args)+1)
+	query += fmt.Sprintf(" ORDER BY c.id DESC LIMIT $%d", len(args)+1)
 	args = append(args, limit)
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
@@ -625,17 +639,22 @@ FROM scan_candidates WHERE job_id=$1`
 	out := []scan.Candidate{}
 	for rows.Next() {
 		var (
-			c       scan.Candidate
-			obsID   sql.NullInt64
-			finding sql.NullInt64
-			raw     []byte
+			c         scan.Candidate
+			obsID     sql.NullInt64
+			finding   sql.NullInt64
+			duplicate sql.NullInt64
+			canonJob  sql.NullInt64
+			raw       []byte
 		)
 		if err := rows.Scan(&c.ID, &c.JobID, &c.RunID, &obsID, &finding, &c.Engine,
-			&c.Severity, &c.Title, &c.AssetKey, &c.Category, &c.State, &raw, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			&c.Severity, &c.Title, &c.AssetKey, &c.Category, &c.State, &raw,
+			&c.Fingerprint, &duplicate, &canonJob, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		c.ObservationID = nullInt64Ptr(obsID)
 		c.FindingID = nullInt64Ptr(finding)
+		c.DuplicateOf = nullInt64Ptr(duplicate)
+		c.CanonicalJobID = nullInt64Ptr(canonJob)
 		c.Data = rawJSONOrObject(raw)
 		out = append(out, c)
 	}
@@ -1025,7 +1044,7 @@ func queueScanJobFinishedTx(tx *sql.Tx, jobID int64, status string) {
 	err := tx.QueryRow(`
 SELECT j.name, COALESCE(c.name, ''), j.started_at, j.finished_at,
        (SELECT count(DISTINCT asset_key) FROM scan_observations WHERE job_id=j.id),
-       (SELECT count(*) FROM scan_candidates WHERE job_id=j.id)
+       (SELECT count(*) FROM scan_candidates WHERE job_id=j.id AND duplicate_of IS NULL)
 FROM scan_jobs j
 LEFT JOIN companies c ON c.id=j.company_id
 WHERE j.id=$1`, jobID).Scan(&jobName, &company, &startedAt, &finishedAt, &assets, &candidates)

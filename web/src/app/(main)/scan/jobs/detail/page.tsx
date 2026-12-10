@@ -75,6 +75,7 @@ export default function ScanJobDetailPage() {
   const [obsTotal, setObsTotal] = React.useState(0);
   const [candidates, setCandidates] = React.useState<ScanCandidate[]>([]);
   const [candidateCategory, setCandidateCategory] = React.useState("all");
+  const [showDuplicates, setShowDuplicates] = React.useState(false);
   const [artifacts, setArtifacts] = React.useState<ScanArtifact[]>([]);
   const [jobOptions, setJobOptions] = React.useState<ScanJob[]>([]);
   const [baseJobID, setBaseJobID] = React.useState(0);
@@ -89,9 +90,11 @@ export default function ScanJobDetailPage() {
   const visibleCandidates = React.useMemo(
     () =>
       candidates.filter(
-        (candidate) => candidateCategory === "all" || (candidate.category || "vulnerability") === candidateCategory,
+        (candidate) =>
+          (showDuplicates || !candidate.duplicate_of) &&
+          (candidateCategory === "all" || (candidate.category || "vulnerability") === candidateCategory),
       ),
-    [candidates, candidateCategory],
+    [candidates, candidateCategory, showDuplicates],
   );
 
   const load = React.useCallback(async () => {
@@ -100,7 +103,7 @@ export default function ScanJobDetailPage() {
       const [detail, obs, cand, art] = await Promise.all([
         api.scanJob(jobID),
         api.scanJobObservations(jobID, { limit: 200 }),
-        api.scanJobCandidates(jobID, 200),
+        api.scanJobCandidates(jobID, 200, true),
         api.scanJobArtifacts(jobID),
       ]);
       setJob(detail.job);
@@ -593,8 +596,11 @@ export default function ScanJobDetailPage() {
             ].map((item) => {
               const count =
                 item.key === "all"
-                  ? candidates.length
-                  : candidates.filter((candidate) => (candidate.category || "vulnerability") === item.key).length;
+                  ? (showDuplicates ? candidates : candidates.filter((candidate) => !candidate.duplicate_of)).length
+                  : candidates.filter(
+                      (candidate) =>
+                        !candidate.duplicate_of && (candidate.category || "vulnerability") === item.key,
+                    ).length;
               return (
                 <button
                   key={item.key}
@@ -611,6 +617,18 @@ export default function ScanJobDetailPage() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setShowDuplicates((value) => !value)}
+              className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                showDuplicates
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border text-muted-foreground hover:bg-muted"
+              }`}
+            >
+              {t("Duplicates")}
+              <span className="ml-1.5 opacity-60">{candidates.filter((candidate) => candidate.duplicate_of).length}</span>
+            </button>
           </div>
           <Card>
             <CardContent className="pt-4">
@@ -634,7 +652,16 @@ export default function ScanJobDetailPage() {
                       <TableCell className="max-w-[280px] truncate text-sm">{c.title || "—"}</TableCell>
                       <TableCell className="max-w-[280px] truncate font-mono text-xs">{c.asset_key}</TableCell>
                       <TableCell><Badge variant="secondary" className="font-mono text-[10px]">{c.engine}</Badge></TableCell>
-                      <TableCell><Badge variant="outline" className="text-[10px]">{c.state}</Badge></TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge variant="outline" className="text-[10px]">{c.state}</Badge>
+                          {c.duplicate_of && (
+                            <Badge variant="secondary" className="text-[10px]">
+                              {t("Duplicate of job #{id}", { id: c.canonical_job_id ?? c.duplicate_of })}
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
                       <TableCell>
                         <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelectedData({ title: c.title || `Candidate ${c.id}`, value: c.data })}>
                           {t("Data")}
