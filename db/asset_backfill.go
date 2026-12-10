@@ -10,7 +10,7 @@ import (
 // 0075 introduced. The completion timestamp acts as a cooldown so a repeated
 // operator click (or a later scheduled pass) does not re-probe the same host
 // every tick when it legitimately has no records.
-func (s *AssetStore) CollectionBackfillCandidates(companyID int64, limit int, cooldown time.Duration) (dns, http, identity []int64, err error) {
+func (s *AssetStore) CollectionBackfillCandidates(companyID int64, limit int, cooldown time.Duration) (dns, http, identity, discovery []int64, err error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
@@ -35,7 +35,7 @@ WHERE NOT EXISTS (
 ORDER BY c.last_attempt_at NULLS FIRST, a.id
 LIMIT $2`, companyID, limit, secs)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("dns backfill candidates: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("dns backfill candidates: %w", err)
 	}
 
 	http, err = s.queryBackfillIDs(`
@@ -49,26 +49,50 @@ WHERE COALESCE(a.url,'') <> ''
 ORDER BY c.last_attempt_at NULLS FIRST, a.id
 LIMIT $2`, companyID, limit, secs)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("http backfill candidates: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("http backfill candidates: %w", err)
 	}
 
 	identity, err = s.queryBackfillIDs(`
 SELECT a.id
 FROM assets a
-JOIN asset_completion c ON c.asset_id=a.id AND c.kind='identity' AND c.state='done'
-WHERE a.type='ip'
-  AND COALESCE(a.ip,'') <> ''
-  AND NOT EXISTS (
-        SELECT 1 FROM asset_identities i WHERE i.asset_id=a.id AND i.kind='asn'
-    )
+LEFT JOIN asset_completion c ON c.asset_id=a.id AND c.kind='identity'
+WHERE (
+        (a.type='ip'
+         AND COALESCE(a.ip,'') <> ''
+         AND NOT EXISTS (
+             SELECT 1 FROM asset_identities i WHERE i.asset_id=a.id AND i.kind='asn'
+         ))
+        OR
+        (a.type IN ('root_domain','subdomain')
+         AND COALESCE(NULLIF(a.root_domain,''), NULLIF(a.domain,'')) IS NOT NULL
+         AND NOT EXISTS (
+             SELECT 1 FROM asset_identities i WHERE i.asset_id=a.id AND i.kind='rdap'
+         ))
+      )
   AND ($1::bigint = 0 OR a.company_id = $1)
-  AND (c.last_attempt_at IS NULL OR c.last_attempt_at < now() - make_interval(secs => $3::int))
+  AND (c.asset_id IS NULL OR c.last_attempt_at IS NULL
+       OR c.last_attempt_at < now() - make_interval(secs => $3::int))
 ORDER BY c.last_attempt_at NULLS FIRST, a.id
 LIMIT $2`, companyID, limit, secs)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("identity backfill candidates: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("identity backfill candidates: %w", err)
 	}
-	return dns, http, identity, nil
+
+	discovery, err = s.queryBackfillIDs(`
+SELECT a.id
+FROM assets a
+LEFT JOIN asset_completion c ON c.asset_id=a.id AND c.kind='discovery'
+WHERE a.type='root_domain'
+  AND COALESCE(a.domain,'') <> ''
+  AND ($1::bigint = 0 OR a.company_id = $1)
+  AND (c.asset_id IS NULL OR c.last_attempt_at IS NULL
+       OR c.last_attempt_at < now() - make_interval(secs => $3::int))
+ORDER BY c.last_attempt_at NULLS FIRST, a.last_seen DESC NULLS LAST, a.id
+LIMIT $2`, companyID, limit, secs)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("discovery backfill candidates: %w", err)
+	}
+	return dns, http, identity, discovery, nil
 }
 
 func (s *AssetStore) queryBackfillIDs(query string, companyID int64, limit, cooldownSecs int) ([]int64, error) {

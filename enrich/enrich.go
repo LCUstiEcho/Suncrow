@@ -55,9 +55,10 @@ const resolvConfPath = "/etc/resolv.conf"
 type jobKind int
 
 const (
-	jobDNS      jobKind = iota // resolve a domain
-	jobHTTP                    // probe a web asset (site)
-	jobIdentity                // ASN/RDAP attribution
+	jobDNS       jobKind = iota // resolve a domain
+	jobHTTP                     // probe a web asset (site)
+	jobIdentity                 // ASN/RDAP attribution
+	jobDiscovery                // certificate transparency / passive DNS
 )
 
 type job struct {
@@ -85,10 +86,14 @@ type Engine struct {
 	client *http.Client
 	// intelClient is for external attribution lookups (RDAP), not target
 	// probing: it must not inherit the recording proxy or a task's target scope.
-	intelClient *http.Client
-	rdapBase    string
-	rdapMu      sync.Mutex
-	rdapNext    time.Time
+	intelClient   *http.Client
+	rdapBase      string
+	rdapMu        sync.Mutex
+	rdapNext      time.Time
+	ctBase        string
+	pdnsBase      string
+	discoveryMu   sync.Mutex
+	discoveryNext time.Time
 	// dnsAddrs is the same resolver list dnsx uses, kept in host:port form for
 	// the record-type collector and ASN lookups.
 	dnsAddrs []string
@@ -129,6 +134,8 @@ func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
 		client:      buildClient(proxy),
 		intelClient: &http.Client{Timeout: 20 * time.Second},
 		rdapBase:    "https://rdap.org",
+		ctBase:      "https://api.certspotter.com/v1/issuances",
+		pdnsBase:    "https://api.hackertarget.com/hostsearch/",
 		dnsAddrs:    resolvers,
 		jobs:        make(chan job, queueSize),
 		closed:      make(chan struct{}),
@@ -376,6 +383,12 @@ func (e *Engine) ResolveIdentityForce(id int64, value string) bool {
 	return e.enqueue(job{kind: jobIdentity, id: id, arg: value, force: true})
 }
 
+// DiscoverRootForce enqueues external asset discovery for a root domain.
+// Certificate transparency and passive DNS only query third-party indexes.
+func (e *Engine) DiscoverRootForce(id int64, root string) bool {
+	return e.enqueue(job{kind: jobDiscovery, id: id, arg: root, force: true})
+}
+
 // SetObserver wires completion-state updates. Call before enqueuing jobs.
 func (e *Engine) SetObserver(o CompletionObserver) {
 	if e != nil {
@@ -450,6 +463,8 @@ func (e *Engine) worker() {
 				outcome, err = e.doHTTP(j.ctx, j.id, j.arg)
 			case jobIdentity:
 				outcome, err = e.doIdentity(j.id, j.arg)
+			case jobDiscovery:
+				outcome, err = e.doDiscovery(j.id, j.arg)
 			}
 			if e.observer != nil {
 				e.observer.CompletionFinished(kind, j.id, outcome, err)
@@ -464,6 +479,8 @@ func jobKindName(k jobKind) string {
 		return db.CompletionKindDNS
 	case jobIdentity:
 		return db.CompletionKindIdentity
+	case jobDiscovery:
+		return db.CompletionKindDiscovery
 	default:
 		return db.CompletionKindHTTP
 	}

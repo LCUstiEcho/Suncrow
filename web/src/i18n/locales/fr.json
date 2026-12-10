@@ -4537,5 +4537,8 @@
   "Start backfill": "Lancer la reconstitution",
   "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "Reconstitution en file : {queued} tâches, {skipped} ignorées, {dropped} abandonnées.",
   "Failed to backfill collection: {error}": "Échec de la reconstitution : {error}",
-  "Backfill structured collection": "Reconstituer la collecte structurée"
+  "Backfill structured collection": "Reconstituer la collecte structurée",
+  "Certificate Transparency": "Certificate Transparency",
+  "Passive DNS": "Passive DNS",
+  "External discovery": "External discovery"
 }

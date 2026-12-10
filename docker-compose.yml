@@ -91,6 +91,7 @@ services:
       # Background DNS/HTTP asset completion. Empty/1 = on; 0 disables the
       # automatic collector (the manual Enrich button still works).
       SUNCROW_ASSET_AUTO_ENRICH: ${SUNCROW_ASSET_AUTO_ENRICH:-1}
+      SUNCROW_CERTSPOTTER_TOKEN: ${SUNCROW_CERTSPOTTER_TOKEN:-}
       # Identifiable assessment traffic. See egress.DefaultUserAgent; engines
       # receive the same value as an explicit User-Agent header.
       SUNCROW_NOISE_PROFILE: ${SUNCROW_NOISE_PROFILE:-balanced}

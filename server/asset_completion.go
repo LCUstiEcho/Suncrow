@@ -106,6 +106,7 @@ func (s *Server) collectAssetCompletion() {
 	s.collectDNSCompletion(store)
 	s.collectHTTPCompletion(store)
 	s.collectIdentityCompletion(store)
+	s.collectDiscoveryCompletion(store)
 }
 
 func (s *Server) resolveAssetRelationships() {
@@ -183,6 +184,9 @@ func (s *Server) collectIdentityCompletion(store *db.CompletionStore) {
 		value := strings.TrimSpace(item.IP)
 		if value == "" {
 			value = strings.TrimSpace(item.Domain)
+			if item.Type == "subdomain" && strings.TrimSpace(item.RootDomain) != "" {
+				value = strings.TrimSpace(item.RootDomain)
+			}
 		}
 		if value == "" {
 			_ = store.MarkSkipped(db.CompletionKindIdentity, item.AssetID, "no_subject")
@@ -190,6 +194,24 @@ func (s *Server) collectIdentityCompletion(store *db.CompletionStore) {
 		}
 		if !s.m.Enrich().ResolveIdentityForce(item.AssetID, value) {
 			_ = store.MarkFailed(db.CompletionKindIdentity, item.AssetID, "queue_full")
+		}
+	}
+}
+
+func (s *Server) collectDiscoveryCompletion(store *db.CompletionStore) {
+	candidates, err := store.ClaimDiscovery(assetCompletionBatch, 10*time.Minute)
+	if err != nil {
+		log.Printf("[completion] claim discovery: %v", err)
+		return
+	}
+	for _, item := range candidates {
+		root := strings.TrimSpace(item.Domain)
+		if root == "" {
+			_ = store.MarkSkipped(db.CompletionKindDiscovery, item.AssetID, "no_domain")
+			continue
+		}
+		if !s.m.Enrich().DiscoverRootForce(item.AssetID, root) {
+			_ = store.MarkFailed(db.CompletionKindDiscovery, item.AssetID, "queue_full")
 		}
 	}
 }
@@ -257,8 +279,22 @@ func buildAssetCompletion(asset *db.Asset, states map[string]db.CompletionRow, s
 		"dns":        dnsCompletionLane(asset, states[db.CompletionKindDNS]),
 		"http":       httpCompletionLane(asset, states[db.CompletionKindHTTP]),
 		"identity":   identityCompletionLane(asset, states[db.CompletionKindIdentity]),
+		"discovery":  discoveryCompletionLane(asset, states[db.CompletionKindDiscovery]),
 		"screenshot": screenshotCompletionLane(asset, screenshotOK),
 	}
+}
+
+func discoveryCompletionLane(asset *db.Asset, row db.CompletionRow) completionLane {
+	if asset.Type != "root_domain" {
+		return completionLane{State: db.CompletionSkipped, Reason: "root_domain_only"}
+	}
+	if row.State != "" {
+		if completionRowStale(row) {
+			return completionLane{State: db.CompletionPending}
+		}
+		return completionLane{State: row.State, Reason: row.LastError, Attempts: row.Attempts, LastAttemptAt: row.LastAttemptAt}
+	}
+	return completionLane{State: db.CompletionPending}
 }
 
 func dnsCompletionLane(asset *db.Asset, row db.CompletionRow) completionLane {

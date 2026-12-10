@@ -4537,5 +4537,8 @@
   "Start backfill": "Bắt đầu bổ sung",
   "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "Đã xếp hàng bổ sung: {queued} tác vụ, bỏ qua {skipped}, loại {dropped}.",
   "Failed to backfill collection: {error}": "Bổ sung thu thập thất bại: {error}",
-  "Backfill structured collection": "Bổ sung thu thập có cấu trúc"
+  "Backfill structured collection": "Bổ sung thu thập có cấu trúc",
+  "Certificate Transparency": "Certificate Transparency",
+  "Passive DNS": "Passive DNS",
+  "External discovery": "External discovery"
 }

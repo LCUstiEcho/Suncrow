@@ -57,6 +57,7 @@ Suncrow 单一控制面
 - 资产总览新增“回填结构化采集”：只选取旧摘要补全已完成、但新表为空的历史资产，按企业范围、单次上限 200 和 7 天冷却入队 DNS/HTTP/ASN 补全；
 - `0076_asset_relationship_resolution.sql` 和关系解析器把 CNAME/跳转的 `to_key` 回填为真实 `to_asset_id`；目标资产晚于关系创建时，后续补全 tick 会自动补链；
 - 域名资产的 `identity` lane 增加 RDAP/WHOIS：通过 rdap.org bootstrap 获取注册商、状态、注册/到期事件和 NS，落 `rdap`/`whois` 身份事实；RDAP 请求串行限速 1 次/秒，不向目标发流量；
+- 根域名新增 `discovery` lane：Cert Spotter 证书透明度发现历史子域，HackerTarget 被动 DNS 补充历史解析地址；结果以 `ct` / `passive_dns` 独立来源写入资产库，不向目标发包，自动按周运行；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；
@@ -228,10 +229,10 @@ FOFA 已作为“外部资产索引”接入，不是扫描引擎，也不是授
 - **HTTP**：请求 URL、最终 URL、状态码、Content-Type、Server、完整响应头、跳转链、安全响应头、TLS 和响应体 SHA-256；
 - **服务**：IP、端口、协议、服务名、产品、版本、CPE、banner、OS，和资产行上的端口摘要并存；
 - **归属与关系**：ASN、RDAP/WHOIS、云和组织的身份事实，以及 `cname_to` / `redirects_to` 等资产边；
-- **补全 lane**：`dns` / `http` / `identity` / `screenshot` 分别记录状态、重试和错误，支持手动补全和后台自动补全；
+- **补全 lane**：`dns` / `http` / `identity` / `discovery` / `screenshot` 分别记录状态、重试和错误，支持手动补全和后台自动补全；
 - **Agent 读取**：`get_asset_context` 支持 `id` / `ids` / `dsl`，返回资产、collection、provenance 和 gaps，默认限制 5 个资产、最多 20 个，避免一次把整库塞进上下文。
 
-TLS 与证书只在直连 pinned dialer（`intercept.GateOn`）时采集。经过 recording proxy 时 TLS 会被重签，落库的将是代理 CA 证书而不是目标证书，因此该路径只记录 HTTP 明细，不写证书和 TLS 字段。ASN 查询使用 Team Cymru 的 DNS 接口，不需要 API Key，也不向目标发送流量。
+TLS 与证书只在直连 pinned dialer（`intercept.GateOn`）时采集。经过 recording proxy 时 TLS 会被重签，落库的将是代理 CA 证书而不是目标证书，因此该路径只记录 HTTP 明细，不写证书和 TLS 字段。ASN 查询使用 Team Cymru 的 DNS 接口，不需要 API Key，也不向目标发送流量。根域名的 `discovery` lane 只访问 Cert Spotter 证书透明度和 HackerTarget 被动 DNS，结果以 `ct` / `passive_dns` 独立 provenance 写入，不向目标发包；`SUNCROW_CERTSPOTTER_TOKEN` 可选，用于提高 Cert Spotter 配额。
 
 ### 2.6 当前容器镜像的真实差异
 

@@ -30,7 +30,7 @@ func (s *Server) backfillAssetCollection(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
-	dns, httpIDs, identity, err := s.m.Assets().CollectionBackfillCandidates(
+	dns, httpIDs, identity, discovery, err := s.m.Assets().CollectionBackfillCandidates(
 		req.CompanyID, req.Limit, assetCollectionBackfillCooldown,
 	)
 	if err != nil {
@@ -38,7 +38,7 @@ func (s *Server) backfillAssetCollection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	seen := map[int64]bool{}
-	ids := make([]int64, 0, len(dns)+len(httpIDs)+len(identity))
+	ids := make([]int64, 0, len(dns)+len(httpIDs)+len(identity)+len(discovery))
 	add := func(values []int64) {
 		for _, id := range values {
 			if id > 0 && !seen[id] {
@@ -50,11 +50,13 @@ func (s *Server) backfillAssetCollection(w http.ResponseWriter, r *http.Request)
 	add(dns)
 	add(httpIDs)
 	add(identity)
+	add(discovery)
 	if len(ids) > req.Limit {
 		ids = ids[:req.Limit]
 	}
 	counts := map[string]int{
-		"dns": len(dns), "http": len(httpIDs), "identity": len(identity), "assets": len(ids),
+		"dns": len(dns), "http": len(httpIDs), "identity": len(identity),
+		"discovery": len(discovery), "assets": len(ids),
 	}
 	if req.DryRun {
 		writeJSON(w, http.StatusOK, map[string]any{

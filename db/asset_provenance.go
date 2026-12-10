@@ -17,6 +17,8 @@ const (
 	AssetSourceAgent       = "agent"
 	AssetSourceFOFA        = "fofa"
 	AssetSourceScopeSentry = "scopesentry"
+	AssetSourceCT          = "ct"
+	AssetSourcePassiveDNS  = "passive_dns"
 	AssetSourceImport      = "import"
 	AssetSourceSystem      = "system"
 	AssetSourceLegacy      = "legacy"
@@ -29,6 +31,8 @@ var assetSourcePriorities = map[string]int{
 	AssetSourceFOFA:        40,
 	AssetSourceScopeSentry: 35,
 	AssetSourceImport:      30,
+	AssetSourceCT:          25,
+	AssetSourcePassiveDNS:  24,
 	AssetSourceSystem:      20,
 	AssetSourceLegacy:      0,
 }
@@ -112,7 +116,7 @@ func (s *AssetStore) bumpsLastSeen(taskID int64) bool {
 		return true
 	}
 	switch kind {
-	case AssetSourceFOFA, AssetSourceScopeSentry, AssetSourceImport:
+	case AssetSourceFOFA, AssetSourceScopeSentry, AssetSourceCT, AssetSourcePassiveDNS, AssetSourceImport:
 		return false
 	default:
 		return true
@@ -194,6 +198,8 @@ UPDATE assets a
                WHEN 'fofa' THEN 40
                WHEN 'scopesentry' THEN 35
                WHEN 'import' THEN 30
+               WHEN 'ct' THEN 25
+               WHEN 'passive_dns' THEN 24
                WHEN 'system' THEN 20
                ELSE 0 END)
            THEN $3 ELSE a.primary_source_kind END,
@@ -205,6 +211,8 @@ UPDATE assets a
                WHEN 'fofa' THEN 40
                WHEN 'scopesentry' THEN 35
                WHEN 'import' THEN 30
+               WHEN 'ct' THEN 25
+               WHEN 'passive_dns' THEN 24
                WHEN 'system' THEN 20
                ELSE 0 END)
            THEN $4 ELSE a.primary_source_ref END,
