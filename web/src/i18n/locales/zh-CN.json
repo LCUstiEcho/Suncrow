@@ -3291,6 +3291,7 @@
   "Start scan": "开始扫描",
   "Failed to load scan nodes: {error}": "加载扫描节点失败：{error}",
   "Scan nodes": "扫描节点",
+  "Scan resources": "扫描资源",
   "The built-in local node is ready without enrollment. Remote nodes pull work with a short-lived, single-use token and never receive database credentials.": "内置本机节点无需注册即可使用。远程节点使用短时、单次令牌拉取工作，且不会获得数据库凭据。",
   "Deploy remote node": "部署远程节点",
   "System architecture": "系统架构",

@@ -3195,6 +3195,7 @@
   "Start scan": "Iniciar scan",
   "Failed to load scan nodes: {error}": "Falha ao carregar nós de scan: {error}",
   "Scan nodes": "Nós de scan",
+  "Scan resources": "Recursos de scan",
   "The built-in local node is ready without enrollment. Remote nodes pull work with a short-lived, single-use token and never receive database credentials.": "O nó local integrado está pronto sem enrollment. Nós remotos buscam trabalho com um token efêmero de uso único e nunca recebem credenciais do banco de dados.",
   "Deploy remote node": "Implantar nó remoto",
   "local": "local",
