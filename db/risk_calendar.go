@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -128,8 +129,21 @@ func (d *DB) RiskCalendar() *RiskCalendarStore { return &RiskCalendarStore{db: d
 // UpsertRiskCVE merges one CVE from NVD or KEV. Empty fields never erase data
 // learned from the other source, and GREATEST keeps the highest known CVSS.
 func (s *RiskCalendarStore) UpsertRiskCVE(ctx context.Context, e RiskCVEWrite) error {
+	// Feeds occasionally contain malformed byte sequences; PostgreSQL rejects
+	// them outright, so normalize every text column at the storage boundary.
+	e.CVEID = cleanRiskText(e.CVEID)
+	e.Title = cleanRiskText(e.Title)
+	e.Description = cleanRiskText(e.Description)
+	e.Vendor = cleanRiskText(e.Vendor)
+	e.Product = cleanRiskText(e.Product)
+	e.Severity = cleanRiskText(e.Severity)
+	e.RansomwareUse = cleanRiskText(e.RansomwareUse)
+	e.Source = cleanRiskText(e.Source)
 	if e.CPEs == nil {
 		e.CPEs = []string{}
+	}
+	for i := range e.CPEs {
+		e.CPEs[i] = cleanRiskText(e.CPEs[i])
 	}
 	cpes, err := json.Marshal(e.CPEs)
 	if err != nil {
@@ -168,6 +182,10 @@ ON CONFLICT (cve_id) DO UPDATE SET
 		e.DisclosedAt, e.KEVAddedAt, e.KEVDueAt, e.RansomwareUse, string(cpes), e.Source,
 	)
 	return err
+}
+
+func cleanRiskText(s string) string {
+	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
 // SetRiskCVEAssets replaces the precomputed asset/company match for one CVE.

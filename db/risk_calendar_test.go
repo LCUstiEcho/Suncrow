@@ -5,7 +5,15 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
+
+func TestCleanRiskTextKeepsValidUTF8(t *testing.T) {
+	got := cleanRiskText("CVE\xc5\xe2文本")
+	if !utf8.ValidString(got) {
+		t.Fatalf("cleanRiskText returned invalid UTF-8: %q", got)
+	}
+}
 
 func TestRiskCalendarAggregatesMonthAndFiltersCompany(t *testing.T) {
 	d, err := Open(testDSN(t))

@@ -701,11 +701,12 @@ func normalizeDate(s string) string {
 }
 
 func truncateText(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
+	s = strings.ToValidUTF8(strings.TrimSpace(s), "\uFFFD")
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return strings.TrimSpace(s[:n]) + "…"
+	return strings.TrimSpace(string(r[:n])) + "…"
 }
 
 func severityFromScore(score float64) string {
