@@ -97,6 +97,10 @@ const KNOWN_ENGINES = ["subfinder", "dnsx", "httpx", "naabu", "katana", "nuclei"
 
 const SEVERITY_PARAMS = { severity: ["low", "medium", "high", "critical"] };
 
+// A remote node can only run an image it can pull by digest. Keep this in sync
+// with db.ValidImageDigest on the server.
+const PINNED_DIGEST = /^sha256:[0-9a-f]{64}$/;
+
 // crypto.randomUUID is only available in secure contexts (https/localhost);
 // it degrades when the UI is opened via IP + http.
 function newStageKey(): string {
@@ -491,7 +495,7 @@ export default function ScanWorkflowsPage() {
   }, [profiles]);
 
   const enabledPacks = packs.filter((pack) => pack.enabled);
-  const pinnedPacks = packs.filter((pack) => pack.image_digest.startsWith("sha256:"));
+  const pinnedPacks = packs.filter((pack) => PINNED_DIGEST.test(pack.image_digest));
   const engineNames = React.useMemo(() => [...new Set(packs.map((pack) => pack.engine))].sort(), [packs]);
   return (
     <div>
@@ -535,7 +539,7 @@ export default function ScanWorkflowsPage() {
           label={t("Pinned digests")}
           value={pinnedPacks.length}
           hint={t("sha256-locked images")}
-          tone="emerald"
+          tone={pinnedPacks.length === 0 ? "amber" : "emerald"}
           icon={<ShieldCheckIcon className="size-4" />}
         />
         <StatCard
@@ -611,7 +615,7 @@ export default function ScanWorkflowsPage() {
             <CardContent>
               <p className="mb-3 text-muted-foreground text-xs">
                 {t(
-                  "Runtime only uses an enabled pack whose image is pinned by sha256 digest. An unpinned local development image must be explicitly allowed on the server.",
+                  "Local runs can use an explicitly allowed unpinned image. Remote nodes only receive packs pinned by a sha256 digest.",
                 )}
               </p>
               <Table>
@@ -621,6 +625,7 @@ export default function ScanWorkflowsPage() {
                     <TableHead>{t("Version")}</TableHead>
                     <TableHead>{t("Image")}</TableHead>
                     <TableHead>{t("Digest")}</TableHead>
+                    <TableHead>{t("Scope")}</TableHead>
                     <TableHead>{t("Enabled")}</TableHead>
                     <TableHead>{t("Created")}</TableHead>
                   </TableRow>
@@ -641,6 +646,19 @@ export default function ScanWorkflowsPage() {
                         <DigestBadge digest={pack.image_digest} />
                       </TableCell>
                       <TableCell>
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "text-[10px]",
+                            PINNED_DIGEST.test(pack.image_digest)
+                              ? "border-emerald-500/30 text-emerald-700 dark:text-emerald-400"
+                              : "border-amber-500/30 text-amber-700 dark:text-amber-400",
+                          )}
+                        >
+                          {PINNED_DIGEST.test(pack.image_digest) ? t("All nodes") : t("Local only")}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
                         <Badge variant={pack.enabled ? "default" : "secondary"} className="text-[10px]">
                           {pack.enabled ? t("Enabled") : t("Disabled")}
                         </Badge>
@@ -652,7 +670,7 @@ export default function ScanWorkflowsPage() {
                   ))}
                   {!loading && packs.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={6} className="py-8 text-center text-muted-foreground text-sm">
+                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
                         {t("No engine packs configured.")}
                       </TableCell>
                     </TableRow>
@@ -1351,7 +1369,7 @@ function Field({ label, className, children }: { label: string; className?: stri
 }
 
 function DigestBadge({ digest }: { digest: string }) {
-  const pinned = digest.startsWith("sha256:");
+  const pinned = PINNED_DIGEST.test(digest);
   return (
     <div className="flex items-center gap-1.5">
       {pinned ? (
@@ -1361,6 +1379,7 @@ function DigestBadge({ digest }: { digest: string }) {
       )}
       <span
         className={cn("max-w-[180px] truncate font-mono text-[10px]", !pinned && "text-amber-600 dark:text-amber-400")}
+        title={pinned ? t("Pinned by sha256") : t("Unpinned local development image")}
       >
         {digest || "—"}
       </span>

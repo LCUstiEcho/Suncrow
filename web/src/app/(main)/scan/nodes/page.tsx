@@ -34,12 +34,23 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -48,7 +59,14 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
-import type { ScanEnginePack, ScanNode, ScanNodeDesiredState, ScanNodeEvent, ScanRegistrationToken } from "@/lib/types";
+import type {
+  ScanEnginePack,
+  ScanInstallContext,
+  ScanNode,
+  ScanNodeDesiredState,
+  ScanNodeEvent,
+  ScanRegistrationToken,
+} from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 
 import { ScanArchitectureDialog } from "../_components/scan-architecture-dialog";
@@ -101,6 +119,7 @@ type NodeInterface = {
 };
 
 const EMPTY_STATS: NodeStats = { nodes: 0, online: 0, active_leases: 0, running_runs: 0 };
+const PINNED_DIGEST = /^sha256:[0-9a-f]{64}$/;
 
 export default function ScanNodesPage() {
   const [nodes, setNodes] = React.useState<ScanNode[]>([]);
@@ -118,6 +137,10 @@ export default function ScanNodesPage() {
   const [decommissionNode, setDecommissionNode] = React.useState<ScanNode | null>(null);
   const [rotateNode, setRotateNode] = React.useState<ScanNode | null>(null);
   const [upgradeNode, setUpgradeNode] = React.useState<ScanNode | null>(null);
+  const [deleteToken, setDeleteToken] = React.useState<ScanRegistrationToken | null>(null);
+  const [revokeToken, setRevokeToken] = React.useState<ScanRegistrationToken | null>(null);
+  const [purgeOpen, setPurgeOpen] = React.useState(false);
+  const [confirmBusy, setConfirmBusy] = React.useState(false);
   const [rotatedToken, setRotatedToken] = React.useState("");
   const [rotating, setRotating] = React.useState(false);
   const [labelsNode, setLabelsNode] = React.useState<ScanNode | null>(null);
@@ -205,25 +228,45 @@ export default function ScanNodesPage() {
   };
 
   const deleteTokenRecord = async (token: ScanRegistrationToken) => {
-    if (!window.confirm(t("Delete this registration token record?"))) return;
+    setConfirmBusy(true);
     try {
       await api.scanDeleteRegistrationToken(token.id);
       toast.success(t("Registration token record deleted"));
+      setDeleteToken(null);
       await load();
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
   const purgeTokenRecords = async () => {
-    if (!window.confirm(t("Delete all expired, revoked and used registration token records?"))) return;
+    setConfirmBusy(true);
     try {
       const resp = await api.scanPurgeRegistrationTokens();
       toast.success(t("Deleted {count} inactive token records", { count: resp.deleted }));
       setShowTokenHistory(false);
+      setPurgeOpen(false);
       await load();
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
+  const revokeTokenRecord = async (token: ScanRegistrationToken) => {
+    setConfirmBusy(true);
+    try {
+      await api.scanRevokeRegistrationToken(token.id);
+      toast.success(t("Registration token revoked"));
+      setRevokeToken(null);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
@@ -402,7 +445,7 @@ export default function ScanNodesPage() {
               variant="outline"
               size="sm"
               className="h-8 gap-1.5 text-xs"
-              onClick={() => void purgeTokenRecords()}
+              onClick={() => setPurgeOpen(true)}
             >
               <Trash2Icon className="size-3.5" />
               {t("Clean up inactive")}
@@ -441,11 +484,7 @@ export default function ScanNodesPage() {
                   <TokenRow
                     key={token.id}
                     token={token}
-                    onRevoke={() =>
-                      act(async () => {
-                        await api.scanRevokeRegistrationToken(token.id);
-                      }, t("Registration token revoked"))
-                    }
+                    onRevoke={() => setRevokeToken(token)}
                   />
                 ))}
               </div>
@@ -470,7 +509,7 @@ export default function ScanNodesPage() {
               {showTokenHistory && (
                 <div className="divide-y border-t bg-muted/10">
                   {tokenBuckets.inactive.map((token) => (
-                    <TokenRow key={token.id} token={token} onDelete={() => void deleteTokenRecord(token)} />
+                      <TokenRow key={token.id} token={token} onDelete={() => setDeleteToken(token)} />
                   ))}
                 </div>
               )}
@@ -721,6 +760,125 @@ export default function ScanNodesPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={!!revokeToken}
+        onOpenChange={(open) => !open && setRevokeToken(null)}
+        title={t("Revoke registration token")}
+        description={t(
+          "Revocation blocks new enrollments with this token. A node that already registered keeps its own node token and stays online.",
+        )}
+        confirmLabel={t("Revoke")}
+        busy={confirmBusy}
+        onConfirm={() => revokeToken && void revokeTokenRecord(revokeToken)}
+      >
+        {revokeToken && <TokenRecordSummary token={revokeToken} />}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={!!deleteToken}
+        onOpenChange={(open) => !open && setDeleteToken(null)}
+        title={t("Delete registration token record")}
+        description={t(
+          "This only removes the historical record. It does not affect nodes that already registered with it.",
+        )}
+        confirmLabel={t("Delete")}
+        busy={confirmBusy}
+        destructive
+        onConfirm={() => deleteToken && void deleteTokenRecord(deleteToken)}
+      >
+        {deleteToken && <TokenRecordSummary token={deleteToken} />}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={purgeOpen}
+        onOpenChange={setPurgeOpen}
+        title={t("Clean up inactive token records")}
+        description={t(
+          "Deletes every expired, revoked and used record. Active tokens are kept, and registered nodes keep working.",
+        )}
+        confirmLabel={t("Delete {count} records", { count: tokenBuckets.inactive.length })}
+        busy={confirmBusy}
+        destructive
+        onConfirm={() => void purgeTokenRecords()}
+      >
+        <div className="rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+          <span className="tabular-nums">{tokenBuckets.inactive.length}</span>{" "}
+          {t("records: {expired} expired, {revoked} revoked, {used} used", {
+            expired: tokenBuckets.inactive.filter((token) => tokenState(token) === "expired").length,
+            revoked: tokenBuckets.inactive.filter((token) => tokenState(token) === "revoked").length,
+            used: tokenBuckets.inactive.filter((token) => tokenState(token) === "used").length,
+          })}
+        </div>
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+function ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  confirmLabel,
+  busy,
+  destructive,
+  onConfirm,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  busy: boolean;
+  destructive?: boolean;
+  onConfirm: () => void;
+  children?: React.ReactNode;
+}) {
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {children}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>{t("Cancel")}</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={busy}
+            className={cn(destructive && "bg-destructive text-white hover:bg-destructive/90")}
+            onClick={(event) => {
+              event.preventDefault();
+              onConfirm();
+            }}
+          >
+            {busy ? t("Working…") : confirmLabel}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function TokenRecordSummary({ token }: { token: ScanRegistrationToken }) {
+  return (
+    <div className="rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="truncate font-medium">{token.name_hint || t("Unnamed token")}</span>
+        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          #{token.id}
+        </span>
+        <TokenStatusBadge token={token} />
+      </div>
+      <p className="mt-1 text-[11px] text-muted-foreground">
+        {t("{used}/{max} uses · expires {time}", {
+          used: token.used_count,
+          max: token.max_uses,
+          time: formatShortDateTime(token.expires_at),
+        })}
+      </p>
     </div>
   );
 }
@@ -858,6 +1016,8 @@ function NodeCard({
   const labels = Object.entries((node.labels ?? {}) as Record<string, unknown>).filter(([, value]) => value !== "");
   const lastHeartbeat = relativeTime(node.last_heartbeat);
   const maxConcurrency = caps.max_concurrency ?? node.max_concurrency;
+  const drift = node.kind === "remote" && !!health?.version_drift;
+  const offline = node.status === "offline";
   const localNote = t(
     "Runs on the control-plane host. It is built in, cannot be deleted, and shares CPU, memory and disk with Suncrow.",
   );
@@ -866,7 +1026,7 @@ function NodeCard({
     <Card className={cn("overflow-hidden", node.kind === "local" && "border-primary/25")}>
       <CardHeader className="gap-2 pb-2">
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <CardTitle className="flex min-w-0 flex-wrap items-center gap-2 text-base">
               <span className="truncate">{node.name}</span>
               <span className="font-mono text-muted-foreground text-xs">#{node.id}</span>
@@ -886,25 +1046,6 @@ function NodeCard({
               )}
               <ScanNodeStatusBadge status={node.status} />
               <DesiredStateBadge state={node.desired_state} />
-              {health?.version_drift && node.kind === "remote" && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Badge
-                      variant="outline"
-                      className="cursor-help border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-400"
-                      tabIndex={0}
-                    >
-                      <ArrowUpCircleIcon className="size-3" /> {t("Update available")}
-                    </Badge>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-64">
-                    {t("Node runs {node}; the control plane expects {expected}.", {
-                      node: node.version || t("unknown"),
-                      expected: health.expected_version,
-                    })}
-                  </TooltipContent>
-                </Tooltip>
-              )}
               {health && health.resource_state !== "ok" && health.resource_state !== "unknown" && (
                 <Badge
                   variant="outline"
@@ -921,17 +1062,39 @@ function NodeCard({
               )}
             </CardTitle>
             <p className="mt-1 text-[10px] text-muted-foreground">
-              {node.managed_by} · {node.version || t("version unknown")} · {t("instance")}{" "}
+              {node.managed_by} · {t("instance")}{" "}
               {node.instance_id ? node.instance_id.slice(0, 12) : "—"}
               {health ? ` · ${t("{effective}/{configured} effective slots", {
                 effective: health.effective_concurrency,
                 configured: health.configured_concurrency,
               })}` : ""}
             </p>
-          </div>
-          <div className="text-right">
-            <p className="text-[10px] text-muted-foreground">{t("Last heartbeat")}</p>
-            <p className="text-xs">{lastHeartbeat}</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-muted-foreground">{t("Version")}</span>
+              <Badge variant="outline" className="font-mono text-[10px]">
+                {node.version || t("unknown")}
+              </Badge>
+              {drift ? (
+                <>
+                  <span className="text-[10px] text-muted-foreground">→</span>
+                  <Badge
+                    variant="outline"
+                    className="border-amber-500/30 bg-amber-500/10 font-mono text-[10px] text-amber-700 dark:text-amber-400"
+                  >
+                    {health?.expected_version}
+                  </Badge>
+                  <span className="text-[10px] text-amber-700 dark:text-amber-400">{t("Upgrade available")}</span>
+                </>
+              ) : node.kind === "local" ? (
+                <span className="text-[10px] text-muted-foreground">{t("Follows the control-plane version")}</span>
+              ) : node.version ? (
+                <span className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400">
+                  <CheckIcon className="size-3" /> {t("Up to date")}
+                </span>
+              ) : (
+                <span className="text-[10px] text-muted-foreground">{t("Version not reported")}</span>
+              )}
+            </div>
           </div>
         </div>
       </CardHeader>
@@ -1021,12 +1184,18 @@ function NodeCard({
           </div>
         )}
 
-        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
-            <ClockIcon className="size-3" />
-            {t("Registered")} <ScanTime value={node.registered_at} />
+        <div className="mt-auto space-y-2 border-t pt-2">
+          <div className="flex min-w-0 items-center gap-2 text-[10px] text-muted-foreground">
+            <ClockIcon className="size-3 shrink-0" />
+            <span className="truncate">
+              {t("Registered")} <ScanTime value={node.registered_at} />
+            </span>
+            <span className="shrink-0 text-border">·</span>
+            <span className="shrink-0">
+              {t("Heartbeat")} {lastHeartbeat}
+            </span>
           </div>
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex min-h-8 flex-wrap items-center gap-1">
             {node.desired_state === "active" ? (
               <>
                 <Button
@@ -1045,14 +1214,11 @@ function NodeCard({
                 >
                   <PauseIcon className="size-3.5" /> {t("Drain")}
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
+                <IconAction
+                  label={t("Maintenance")}
+                  icon={<WrenchIcon className="size-3.5" />}
                   onClick={() => onAction("maintenance", t("Node in maintenance"))}
-                >
-                  <WrenchIcon className="size-3.5" /> {t("Maintenance")}
-                </Button>
+                />
               </>
             ) : (
               <Button
@@ -1072,33 +1238,57 @@ function NodeCard({
             <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEvents}>
               <ActivityIcon className="size-3.5" /> {t("Events")}
             </Button>
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEditLabels}>
-              <Settings2Icon className="size-3.5" /> {t("Labels")}
-            </Button>
+            <IconAction
+              label={t("Labels")}
+              icon={<Settings2Icon className="size-3.5" />}
+              onClick={onEditLabels}
+            />
             {node.kind === "local" && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-muted-foreground text-xs"
+              <IconAction
+                label={t("Not removable")}
+                icon={<Trash2Icon className="size-3.5" />}
                 disabled
-              >
-                <Trash2Icon className="size-3.5" /> {t("Not removable")}
-              </Button>
+              />
             )}
             {node.kind === "remote" && (
               <>
-                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onUpgrade}>
-                  <ArrowUpCircleIcon className="size-3.5" /> {t("Upgrade")}
-                </Button>
-                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onRotate}>
-                  <KeyRoundIcon className="size-3.5" /> {t("Rotate token")}
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className={cn("size-7", drift && "text-amber-600 dark:text-amber-400")}
+                      onClick={onUpgrade}
+                      disabled={offline}
+                      aria-label={
+                        drift ? t("Upgrade to {version}", { version: health?.expected_version ?? "" }) : t("Upgrade")
+                      }
+                    >
+                      <ArrowUpCircleIcon className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {offline
+                      ? t("The node is offline; the upgrade runs after it reconnects.")
+                      : drift
+                        ? t("Upgrade to {version}", { version: health?.expected_version ?? "" })
+                        : t("Upgrade")}
+                  </TooltipContent>
+                </Tooltip>
+                <IconAction
+                  label={t("Rotate token")}
+                  icon={<KeyRoundIcon className="size-3.5" />}
+                  onClick={onRotate}
+                />
               </>
             )}
             {node.deletable && node.kind === "remote" && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-destructive text-xs" onClick={onDecommission}>
-                <Trash2Icon className="size-3.5" /> {t("Decommission")}
-              </Button>
+              <IconAction
+                label={t("Decommission")}
+                icon={<Trash2Icon className="size-3.5" />}
+                onClick={onDecommission}
+                destructive
+              />
             )}
           </div>
         </div>
@@ -1107,8 +1297,39 @@ function NodeCard({
   );
 }
 
+function IconAction({
+  label,
+  icon,
+  onClick,
+  disabled,
+  destructive,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  onClick?: () => void;
+  disabled?: boolean;
+  destructive?: boolean;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn("size-7", destructive && "text-destructive hover:text-destructive")}
+          onClick={onClick}
+          disabled={disabled}
+          aria-label={label}
+        >
+          {icon}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function HardwarePanel({ hardware }: { hardware?: NodeHardware }) {
-  const [expanded, setExpanded] = React.useState(false);
   if (!hardware) return null;
   const memUsed =
     hardware.mem_total_bytes != null && hardware.mem_available_bytes != null
@@ -1167,18 +1388,18 @@ function HardwarePanel({ hardware }: { hardware?: NodeHardware }) {
         {nicSummary && (
           <HardwareChip icon={<NetworkIcon className="size-3" />} label={t("Network interfaces")} value={nicSummary} />
         )}
-        <button
-          type="button"
-          className="ml-auto inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
-          onClick={() => setExpanded((value) => !value)}
-          aria-expanded={expanded}
-        >
-          {t("Details")}
-          <ChevronDownIcon className={cn("size-3 transition-transform", expanded && "rotate-180")} />
-        </button>
-      </div>
-      {expanded && (
-        <div className="mt-2 space-y-2">
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="ml-auto inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              {t("Details")}
+              <ChevronDownIcon className="size-3" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-[22rem] max-w-[calc(100vw-2rem)] p-3">
+            <div className="space-y-2">
           <div className="grid gap-1.5 sm:grid-cols-3">
             <HardwareTile
               icon={<CpuIcon className="size-3.5" />}
@@ -1258,8 +1479,10 @@ function HardwarePanel({ hardware }: { hardware?: NodeHardware }) {
               </div>
             </div>
           )}
-        </div>
-      )}
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
     </div>
   );
 }
@@ -1996,10 +2219,13 @@ function DeployDialog({
   const [issued, setIssued] = React.useState<{ token: string; expires: string; issuedAt: number } | null>(null);
   const [waiting, setWaiting] = React.useState(false);
   const [enrolledNode, setEnrolledNode] = React.useState<ScanNode | null>(null);
-  const [copied, setCopied] = React.useState(false);
+  const [installContext, setInstallContext] = React.useState<ScanInstallContext | null>(null);
+  const [contextError, setContextError] = React.useState("");
+  const [contextLoading, setContextLoading] = React.useState(false);
+  const [contextNonce, setContextNonce] = React.useState(0);
 
   const pack =
-    enginePacks.find((item) => item.enabled && item.image_digest.startsWith("sha256:")) ??
+    enginePacks.find((item) => item.enabled && PINNED_DIGEST.test(item.image_digest)) ??
     enginePacks.find((item) => item.enabled) ??
     enginePacks[0];
 
@@ -2008,12 +2234,38 @@ function DeployDialog({
       setIssued(null);
       setWaiting(false);
       setEnrolledNode(null);
-      setCopied(false);
+      setInstallContext(null);
+      setContextError("");
+      setContextLoading(false);
       setNameHint("");
       setTtl("900");
       setLabels("region=default,egress=direct");
     }
   }, [open]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    // Reviewing a stale readiness result is a manual action: contextNonce is
+    // intentionally read only to re-run this effect when the operator rechecks.
+    void contextNonce;
+    let cancelled = false;
+    setContextLoading(true);
+    setContextError("");
+    api
+      .scanInstallContext()
+      .then((context) => {
+        if (!cancelled) setInstallContext(context);
+      })
+      .catch((err) => {
+        if (!cancelled) setContextError((err as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setContextLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, contextNonce]);
 
   React.useEffect(() => {
     if (!open || !issued || !waiting) return;
@@ -2066,21 +2318,12 @@ function DeployDialog({
 
   const installCommand = issued
     ? buildInstallCommand(
+        installContext?.base_url ?? "",
         issued.token,
-        pack?.image ?? "ghcr.io/example/suncrow-scan-engine",
-        pack?.image_digest ?? "sha256:REPLACE_ME",
+        installContext?.engine_image || pack?.image || "ghcr.io/example/suncrow-scan-engine",
+        installContext?.engine_digest || pack?.image_digest || "sha256:REPLACE_ME",
       )
     : "";
-
-  const copy = async (value: string, message: string) => {
-    if (await copyText(value)) {
-      setCopied(true);
-      toast.success(message);
-      window.setTimeout(() => setCopied(false), 1500);
-    } else {
-      toast.error(t("Copy failed; select the content manually to copy"));
-    }
-  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -2118,6 +2361,92 @@ function DeployDialog({
                       "The node receives only work claims and scoped engine metadata. It never receives PostgreSQL credentials, the operator JWT or LLM keys.",
                     )}
                   </p>
+                </div>
+              </div>
+
+              <div
+                className={cn(
+                  "rounded-xl border p-3.5",
+                  contextError || (installContext && !installContext.remote_allowed)
+                    ? "border-destructive/30 bg-destructive/[0.04]"
+                    : "border-emerald-500/25 bg-emerald-500/[0.05]",
+                )}
+              >
+                <div className="flex items-start gap-3">
+                  <span
+                    className={cn(
+                      "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg",
+                      contextError || (installContext && !installContext.remote_allowed)
+                        ? "bg-destructive/10 text-destructive"
+                        : installContext?.remote_allowed
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                          : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {contextLoading ? (
+                      <RefreshCwIcon className="size-4 animate-spin" />
+                    ) : installContext?.remote_allowed ? (
+                      <ShieldCheckIcon className="size-4" />
+                    ) : (
+                      <CircleAlertIcon className="size-4" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs font-medium">{t("Install readiness")}</p>
+                      {installContext && (
+                        <>
+                          <Badge variant="outline" className="max-w-full truncate font-mono text-[10px]">
+                            {installContext.base_url}
+                          </Badge>
+                          <Badge variant="outline" className="text-[10px]">
+                            {installContext.secure ? "HTTPS" : "HTTP"}
+                          </Badge>
+                          <Badge variant="outline" className="text-[10px]">
+                            {installContext.source === "env" ? t("Configured URL") : t("Request host")}
+                          </Badge>
+                        </>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                      {contextLoading
+                        ? t("Checking the control-plane URL and engine digest…")
+                        : contextError
+                          ? t("Install context unavailable: {error}", { error: contextError })
+                          : installContext?.remote_allowed
+                            ? t("The node can reach this address and pull the pinned engine image.")
+                            : t("Remote installation is blocked until these issues are fixed:")}
+                    </p>
+                    {(installContext?.warnings.length ?? 0) > 0 && (
+                      <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px] text-muted-foreground">
+                        {installContext?.warnings.map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {installContext && (
+                      <p className="mt-1.5 break-all font-mono text-[10px] text-muted-foreground">
+                        {installContext.engine_image || "—"}@{installContext.engine_digest || "—"}
+                      </p>
+                    )}
+                    {(contextError || (installContext && !installContext.remote_allowed)) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 gap-1 px-2 text-[11px]"
+                          onClick={() => setContextNonce((nonce) => nonce + 1)}
+                        >
+                          <RefreshCwIcon className="size-3" /> {t("Re-check")}
+                        </Button>
+                        <span className="text-[10px] text-muted-foreground">
+                          {t(
+                            "Set SUNCROW_SCAN_PUBLIC_URL to an HTTPS URL and pin the engine digest, then restart the server.",
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -2178,7 +2507,7 @@ function DeployDialog({
                 </div>
               </div>
 
-              {!pack?.image_digest.startsWith("sha256:") && (
+              {!PINNED_DIGEST.test(pack?.image_digest ?? "") && (
                 <div className="flex items-start gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3.5">
                   <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
                   <div className="min-w-0">
@@ -2213,8 +2542,7 @@ function DeployDialog({
                 icon={<KeyRoundIcon className="size-3.5" />}
                 title={t("Registration token")}
                 value={issued.token}
-                onCopy={() => void copy(issued.token, t("Token copied"))}
-                copied={copied}
+                successMessage={t("Token copied")}
                 maxHeight="max-h-24"
               />
 
@@ -2222,7 +2550,7 @@ function DeployDialog({
                 icon={<SquareTerminalIcon className="size-3.5" />}
                 title={t("Installation command")}
                 value={installCommand}
-                onCopy={() => void copy(installCommand, t("Installation command copied"))}
+                successMessage={t("Installation command copied")}
                 maxHeight="max-h-64"
               />
 
@@ -2256,7 +2584,10 @@ function DeployDialog({
             {issued ? t("Close") : t("Cancel")}
           </Button>
           {!issued && (
-            <Button onClick={() => void createToken()} disabled={busy}>
+            <Button
+              onClick={() => void createToken()}
+              disabled={busy || contextLoading || !installContext?.remote_allowed}
+            >
               {busy ? t("Generating…") : t("Generate token and command")}
             </Button>
           )}
@@ -2310,17 +2641,47 @@ function DeployCodePanel({
   icon,
   title,
   value,
-  onCopy,
-  copied,
+  successMessage,
   maxHeight,
 }: {
   icon: React.ReactNode;
   title: string;
   value: string;
-  onCopy: () => void;
-  copied?: boolean;
+  successMessage: string;
   maxHeight: string;
 }) {
+  const preRef = React.useRef<HTMLPreElement | null>(null);
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [state, setState] = React.useState<"idle" | "copied" | "failed">("idle");
+
+  React.useEffect(() => {
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    const pre = preRef.current;
+    const container = (pre?.closest('[data-slot="dialog-content"]') as HTMLElement | null) ?? null;
+    const ok = await copyText(value, { container });
+    if (ok) {
+      setState("copied");
+      toast.success(successMessage);
+    } else {
+      setState("failed");
+      if (pre) {
+        const range = document.createRange();
+        range.selectNodeContents(pre);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+      toast.error(t("Copy failed; the text is selected, press Ctrl+C"));
+    }
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 2000);
+  };
+
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
       <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
@@ -2328,12 +2689,19 @@ function DeployCodePanel({
           {icon}
           <span className="truncate">{title}</span>
         </p>
-        <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={onCopy}>
-          {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
-          {t("Copy")}
+        <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => void handleCopy()}>
+          {state === "copied" ? (
+            <CheckIcon className="size-3" />
+          ) : state === "failed" ? (
+            <CircleAlertIcon className="size-3 text-destructive" />
+          ) : (
+            <CopyIcon className="size-3" />
+          )}
+          {state === "copied" ? t("Copied") : state === "failed" ? t("Selected") : t("Copy")}
         </Button>
       </div>
       <pre
+        ref={preRef}
         className={cn(
           "overflow-auto bg-zinc-950 px-3 py-2.5 font-mono text-[11px] whitespace-pre-wrap break-all text-zinc-100 leading-relaxed selection:bg-primary/40",
           maxHeight,
@@ -2345,8 +2713,8 @@ function DeployCodePanel({
   );
 }
 
-function buildInstallCommand(token: string, engineImage: string, engineDigest: string) {
-  const base = typeof window === "undefined" ? "https://suncrow.example.com" : window.location.origin;
+function buildInstallCommand(baseURL: string, token: string, engineImage: string, engineDigest: string) {
+  const base = baseURL.replace(/\/+$/, "");
   return [
     `curl -fsSL \\`,
     `  -H 'X-Scan-Registration-Token: ${token}' \\`,

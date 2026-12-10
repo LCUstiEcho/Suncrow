@@ -2364,6 +2364,20 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       },
     };
   }
+  if (path === "/scan/nodes/install-context" && m === "GET") {
+    return {
+      base_url: "https://suncrow.example.com",
+      source: "env",
+      secure: true,
+      private: false,
+      insecure_override: false,
+      engine_image: "ghcr.io/lcustiecho/suncrow-scan-engine",
+      engine_digest: `sha256:${"a".repeat(64)}`,
+      engine_pinned: true,
+      remote_allowed: true,
+      warnings: [],
+    };
+  }
   if (seg[0] === "scan" && seg[1] === "nodes" && seg.length === 3 && m === "GET") {
     const node = D.scanNodes.find((candidate) => candidate.id === Number(seg[2]));
     if (!node) throw new Error("scan node not found");

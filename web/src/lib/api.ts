@@ -113,6 +113,7 @@ import type {
   ScanArtifact,
   ScanCandidate,
   ScanEnginePack,
+  ScanInstallContext,
   ScanJob,
   ScanJobAssetDiff,
   ScanNode,
@@ -2245,6 +2246,7 @@ export const api = {
       count: number;
       stats: { nodes: number; online: number; active_leases: number; running_runs: number };
     }>("/scan/nodes"),
+  scanInstallContext: () => get<ScanInstallContext>("/scan/nodes/install-context"),
   scanNode: (id: number) => get<{ node: ScanNode; events: ScanNodeEvent[] }>(`/scan/nodes/${id}`),
   scanNodeEvents: (id: number) => get<{ events: ScanNodeEvent[]; count: number }>(`/scan/nodes/${id}/events`),
   scanNodeAction: (id: number, action: "disable" | "enable" | "drain" | "maintenance" | "resume") =>

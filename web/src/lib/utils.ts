@@ -69,8 +69,15 @@ export function preventDismissUnlessOverlayClick(
 
 // copyText writes text to the clipboard and returns whether it succeeded.
 // Background: navigator.clipboard is only available in secure contexts (HTTPS /
-// localhost); it is undefined when accessed via IP + HTTP, so we fall back to execCommand("copy").
-export async function copyText(text: string): Promise<boolean> {
+// localhost); it is undefined when accessed via IP + HTTP, so we fall back to
+// execCommand("copy").
+//
+// The fallback must mount its temporary textarea inside the active dialog.
+// Radix Dialog traps focus inside [data-slot=dialog-content]: a textarea on
+// document.body is immediately blurred by the trap, so the subsequent
+// selection/copy silently fails. `container` lets the caller pass the dialog
+// root (or any element inside it).
+export async function copyText(text: string, options?: { container?: HTMLElement | null }): Promise<boolean> {
   if (navigator.clipboard && window.isSecureContext) {
     try {
       await navigator.clipboard.writeText(text);
@@ -79,20 +86,26 @@ export async function copyText(text: string): Promise<boolean> {
       // continue with the fallback
     }
   }
+  const previousFocus = document.activeElement as HTMLElement | null;
+  const textarea = document.createElement("textarea");
   try {
-    const textarea = document.createElement("textarea");
     textarea.value = text;
+    textarea.readOnly = true;
+    textarea.tabIndex = -1;
+    textarea.setAttribute("aria-hidden", "true");
     textarea.style.position = "fixed";
     textarea.style.left = "-9999px";
     textarea.style.top = "0";
-    document.body.appendChild(textarea);
+    const container = options?.container ?? null;
+    (container ?? document.body).appendChild(textarea);
     textarea.focus();
     textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
+    return document.execCommand("copy");
   } catch {
     return false;
+  } finally {
+    textarea.remove();
+    previousFocus?.focus?.();
   }
 }
 
