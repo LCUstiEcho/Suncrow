@@ -37,6 +37,7 @@
       "!.husky",
       "!node_modules",
       "!.next",
+      "!.next-*",
       "!dist",
       "!out",
       "!src/components/ui",
@@ -61,9 +62,12 @@
     "rules": {
       "preset": "recommended",
       "correctness": {
+        "noProcessGlobal": "off",
         "noUndeclaredVariables": "error",
         "noNestedComponentDefinitions": "error",
-        "noUndeclaredDependencies": "error"
+        "noUndeclaredDependencies": "error",
+        "useImportExtensions": "off",
+        "useQwikValidLexicalScope": "off"
       },
       "nursery": {
         "useSortedClasses": "on",

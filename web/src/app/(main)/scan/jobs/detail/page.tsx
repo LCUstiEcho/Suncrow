@@ -818,7 +818,7 @@ const CANDIDATE_CATEGORY_CLASS: Record<string, string> = {
 };
 
 function CandidateCategoryBadge({ category }: { category?: string }) {
-  const key = category || "vulnerability";
+  const key = category?.trim() ? category : "vulnerability";
   const label = key === "takeover" ? t("Takeover") : key === "secret" ? t("Secret") : key === "exposure" ? t("Exposure") : t("Vulnerability");
   return (
     <Badge variant="outline" className={cn("text-[10px]", CANDIDATE_CATEGORY_CLASS[key])}>
