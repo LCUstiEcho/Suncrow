@@ -124,7 +124,8 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   `install-service` 的服务注册/重启恢复仍需在管理员 Windows Server 上补测。
 - 上述 Windows 验收发现任务出口 deadline 边界缺陷：panel 把 deadline 卡在
   agent 允许的 5 分钟上限，任何时钟偏差都会被拒绝。已改为预留 30 秒余量，
-  并新增 `TestTaskTunnelDeadline*` 覆盖。
+  并新增 `TestTaskTunnelDeadline*` 覆盖；修复已随 `7732f3a` 部署到 Kali，
+  panel health 和 scan node 心跳正常。
 - 2026-12-10 在 Kali 上通过 `go test -run Pivot ./agent/linkclient`、
   `go test -race -run Pivot ./agent/linkclient` 和 Windows amd64 单文件交叉
   编译。P3-lite 单跳、拒绝错误 token、越界目标、来源限制、过期监听器、环路
