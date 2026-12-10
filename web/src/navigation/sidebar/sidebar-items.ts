@@ -102,9 +102,9 @@ export const sidebarItems: NavGroup[] = [
     id: 2,
     label: t("Scan"),
     items: [
-      { id: "scan-jobs", title: t("Jobs"), url: "/scan/jobs", icon: ScanLine },
-      { id: "scan-schedules", title: t("Schedules"), url: "/scan/schedules", icon: CalendarClock },
       { id: "scan-risk-calendar", title: t("Risk calendar"), url: "/scan/risk-calendar", icon: CalendarSearch },
+      { id: "scan-jobs", title: t("On-demand jobs"), url: "/scan/jobs", icon: ScanLine },
+      { id: "scan-schedules", title: t("Scheduled jobs"), url: "/scan/schedules", icon: CalendarClock },
       { id: "scan-nodes", title: t("Scan nodes"), url: "/scan/nodes", icon: Server },
       {
         id: "scan-resources",
