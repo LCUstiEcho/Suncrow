@@ -7,9 +7,30 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
 )
+
+func TestTaskTunnelDeadlineKeepsClockSkewGuard(t *testing.T) {
+	now := time.Date(2026, 12, 10, 13, 0, 0, 0, time.UTC)
+	got := taskTunnelDeadline(now, now.Add(15*time.Minute))
+	want := now.Add(5*time.Minute - 30*time.Second)
+	if !got.Equal(want) {
+		t.Fatalf("deadline=%s, want %s", got, want)
+	}
+	if !got.Before(now.Add(5 * time.Minute)) {
+		t.Fatalf("deadline %s leaves no margin below the agent ceiling", got)
+	}
+}
+
+func TestTaskTunnelDeadlineHonorsEarlierExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 10, 13, 0, 0, 0, time.UTC)
+	expiresAt := now.Add(2 * time.Minute)
+	if got := taskTunnelDeadline(now, expiresAt); !got.Equal(expiresAt) {
+		t.Fatalf("deadline=%s, want reservation expiry %s", got, expiresAt)
+	}
+}
 
 func TestReadSOCKS5Connect(t *testing.T) {
 	raw := []byte{0x05, 0x01, 0x00, 0x05, 0x01, 0x00, 0x03, 0x0b}

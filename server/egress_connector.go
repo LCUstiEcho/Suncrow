@@ -324,7 +324,7 @@ func (s *Server) openTaskTunnel(
 	if s.agentLinkFor(res.TunnelID) == nil {
 		return nil, link.ErrProxyLinkOffline
 	}
-	deadline := minTime(res.ExpiresAt, time.Now().Add(5*time.Minute))
+	deadline := taskTunnelDeadline(time.Now(), res.ExpiresAt)
 	req := link.ProxyRequest{
 		V: 1, Purpose: link.ProxyPurposeTaskEgress,
 		TaskID: strconv.FormatInt(res.TaskID, 10), EgressToken: token,
@@ -342,6 +342,20 @@ func (s *Server) openTaskTunnel(
 	}
 	_ = stream.SetDeadline(deadline)
 	return stream, nil
+}
+
+// taskTunnelMaxLifetime is the agent-side ceiling for a task proxy request.
+// The agent rejects deadlines that land more than five minutes after its own
+// clock. A deadline set exactly at the ceiling is racy: a few milliseconds of
+// clock skew or transit delay is enough to trip the check, so the panel keeps
+// a safety margin inside the window it is allowed to grant.
+const (
+	taskTunnelMaxLifetime    = 5 * time.Minute
+	taskTunnelClockSkewGuard = 30 * time.Second
+)
+
+func taskTunnelDeadline(now, expiresAt time.Time) time.Time {
+	return minTime(expiresAt, now.Add(taskTunnelMaxLifetime-taskTunnelClockSkewGuard))
 }
 
 // dialTaskTunnel opens a task proxy stream and completes an HTTP CONNECT to the
