@@ -4460,5 +4460,7 @@
   "Automatic upgrade queued; waiting for the next heartbeat.": "自动升级已排队，等待下一次心跳。",
   "Manually upgrade to {version}": "手动升级到 {version}",
   "Manual upgrade": "手动升级",
-  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "手动兜底：先排空节点，再使用固定镜像摘要替换容器；新进程必须回报目标版本。"
+  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "手动兜底：先排空节点，再使用固定镜像摘要替换容器；新进程必须回报目标版本。",
+  "nuclei: set dast for fuzzing templates, headless for browser templates, and template_urls for online POCs.": "nuclei：dast 开启模糊测试模板，headless 开启浏览器模板，template_urls 可运行在线 POC。",
+  "Katana: JS/XHR extraction is on by default; set headless for SPA rendering and form_extraction for forms.": "Katana：默认开启 JS/XHR 提取；headless 用于 SPA 渲染，form_extraction 用于表单提取。"
 }

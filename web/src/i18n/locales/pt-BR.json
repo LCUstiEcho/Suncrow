@@ -4441,5 +4441,7 @@
   "Automatic upgrade queued; waiting for the next heartbeat.": "Atualização automática na fila; aguardando o próximo heartbeat.",
   "Manually upgrade to {version}": "Atualizar manualmente para {version}",
   "Manual upgrade": "Atualização manual",
-  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "Alternativa manual: o nó é drenado primeiro e depois substitui o contêiner usando o digest de imagem fixado. O novo processo deve reportar a versão de destino."
+  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "Alternativa manual: o nó é drenado primeiro e depois substitui o contêiner usando o digest de imagem fixado. O novo processo deve reportar a versão de destino.",
+  "nuclei: set dast for fuzzing templates, headless for browser templates, and template_urls for online POCs.": "nuclei: ative dast para templates de fuzzing, headless para templates de navegador e template_urls para POCs online.",
+  "Katana: JS/XHR extraction is on by default; set headless for SPA rendering and form_extraction for forms.": "Katana: a extração JS/XHR vem ativada por padrão; headless renderiza SPAs e form_extraction extrai formulários."
 }

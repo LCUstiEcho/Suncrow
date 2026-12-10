@@ -523,7 +523,7 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	if imageErr != nil {
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, imageErr.Error(), nil)
 	}
-	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, claim.EgressLabel, screenshotRequested(claim.WorkItem.Params), engineArgs)...)
+	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, claim.EgressLabel, browserRequested(claim.WorkItem.Engine, claim.WorkItem.Params), engineArgs)...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	runErr := cmd.Run()
@@ -850,13 +850,75 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		}
 		return args, "output.jsonl", nil
 	case "katana":
+		threads := paramInt(p, "threads", defaultScanThreads())
 		args := []string{"-list", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl",
-			"-c", strconv.Itoa(paramInt(p, "threads", defaultScanThreads()))}
+			"-c", strconv.Itoa(threads)}
 		if ua := scanUserAgent(); ua != "" {
 			args = append(args, "-H", "User-Agent: "+ua)
 		}
 		if rate := paramInt(p, "rate", defaultScanRate()); rate > 0 {
 			args = append(args, "-rl", strconv.Itoa(rate))
+		}
+		// JS endpoint parsing is what exposes SPA routes and API calls that the
+		// rendered HTML never links. It is cheap enough to keep on by default;
+		// jsluice stays opt-in because it is memory intensive.
+		jsCrawl := paramBool(p, "js_crawl", true)
+		if jsCrawl {
+			args = append(args, "-jc")
+		}
+		if paramBool(p, "jsluice", false) {
+			args = append(args, "-jsl")
+		}
+		if paramBool(p, "xhr_extraction", jsCrawl) {
+			args = append(args, "-xhr")
+		}
+		if paramBool(p, "form_extraction", false) {
+			args = append(args, "-fx")
+		}
+		if paramBool(p, "tech_detect", true) {
+			args = append(args, "-td")
+		}
+		if paramBool(p, "headless", false) {
+			args = append(args, "-hl", "-nos")
+			if paramBool(p, "system_chrome", true) {
+				args = append(args, "-sc")
+			}
+		}
+		depth := paramInt(p, "depth", 0)
+		if depth > 10 {
+			depth = 10
+		}
+		if known := allowedList(p["known_files"], map[string]bool{"all": true, "robotstxt": true, "sitemapxml": true}); len(known) > 0 {
+			// Katana only crawls known files reliably at depth >= 3.
+			if depth < 3 {
+				depth = 3
+			}
+			args = append(args, "-kf", strings.Join(known, ","))
+		}
+		if depth > 0 {
+			args = append(args, "-d", strconv.Itoa(depth))
+		}
+		switch strings.ToLower(paramString(p, "field_scope")) {
+		case "rdn", "fqdn", "dn":
+			args = append(args, "-fs", strings.ToLower(paramString(p, "field_scope")))
+		}
+		if exts := splitTemplateList(p["extension_filter"]); len(exts) > 0 {
+			args = append(args, "-ef", strings.Join(exts, ","))
+		}
+		if v := paramInt(p, "timeout", 0); v > 0 {
+			args = append(args, "-timeout", strconv.Itoa(v))
+		}
+		if hasParam(p, "retry") {
+			args = append(args, "-retry", strconv.Itoa(paramInt(p, "retry", 1)))
+		}
+		if dur := paramString(p, "crawl_duration"); validCrawlDuration(dur) {
+			args = append(args, "-ct", dur)
+		}
+		if paramBool(p, "disable_redirects", false) {
+			args = append(args, "-dr")
+		}
+		if paramBool(p, "ignore_query_params", false) {
+			args = append(args, "-iqp")
 		}
 		return args, "output.jsonl", nil
 	case "nuclei":
@@ -891,7 +953,13 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		// whole default tree running alongside it. include_default_templates
 		// brings the baseline back when both are wanted.
 		if paramBool(p, "include_default_templates", len(templateURLs) == 0 && len(workflowURLs) == 0) {
-			if templates := nucleiTemplateSet(p); len(templates) > 0 {
+			templates := nucleiTemplateSet(p)
+			// The baseline set intentionally skips the heavy DAST tree, so an
+			// explicit dast:true must opt that directory back in.
+			if paramBool(p, "dast", false) && len(splitTemplateList(p["templates"])) == 0 {
+				templates = append(templates, dastTemplatesDir)
+			}
+			if len(templates) > 0 {
 				args = append(args, "-t", strings.Join(templates, ","))
 			}
 		}
@@ -905,6 +973,26 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			if len(vals) > 0 {
 				args = append(args, "-severity", strings.Join(vals, ","))
 			}
+		}
+		// DAST fuzzing is deliberately opt-in: it sends mutation payloads and
+		// is much noisier than the baseline template tree.
+		if paramBool(p, "dast", false) {
+			args = append(args, "-dast")
+		}
+		if paramBool(p, "headless", false) {
+			args = append(args, "-headless")
+			if paramBool(p, "system_chrome", true) {
+				args = append(args, "-sc")
+			}
+			if v := paramInt(p, "page_timeout", 0); v > 0 {
+				args = append(args, "-page-timeout", strconv.Itoa(v))
+			}
+		}
+		if v := paramInt(p, "timeout", 0); v > 0 {
+			args = append(args, "-timeout", strconv.Itoa(v))
+		}
+		if hasParam(p, "retry") {
+			args = append(args, "-retries", strconv.Itoa(paramInt(p, "retry", 1)))
 		}
 		return args, "output.jsonl", nil
 	case "nmap":
@@ -1074,6 +1162,8 @@ var defaultNucleiTemplates = []string{
 	"/opt/nuclei-templates/http/takeovers",
 	"/opt/nuclei-templates/http/vulnerabilities",
 }
+
+const dastTemplatesDir = "/opt/nuclei-templates/dast"
 
 // nucleiTemplateSet resolves the template paths for one work item: explicit
 // params win over the deployment override, which wins over the built-in
@@ -1268,12 +1358,58 @@ func hasParam(params map[string]any, key string) bool {
 func screenshotRequested(params json.RawMessage) bool {
 	var p map[string]any
 	if json.Unmarshal(params, &p) != nil {
+		return true
+	}
+	// httpx screenshots are on unless a stage explicitly turns them off, so the
+	// browser resource profile must use the same default.
+	return paramBool(p, "screenshot", true)
+}
+
+// browserRequested reports whether the engine launches Chromium. Those jobs
+// need a larger /dev/shm, a higher memory ceiling and no pids cgroup, which is
+// the same resource profile as an explicit httpx screenshot.
+func browserRequested(engine string, params json.RawMessage) bool {
+	if engine == "httpx" {
+		return screenshotRequested(params)
+	}
+	var p map[string]any
+	if json.Unmarshal(params, &p) != nil {
 		return false
 	}
-	if _, ok := p["screenshot"]; !ok {
+	switch engine {
+	case "katana", "nuclei":
+		return paramBool(p, "headless", false)
+	}
+	return false
+}
+
+// allowedList normalizes a comma-separated or array parameter and drops values
+// that the pinned engine does not understand.
+func allowedList(v any, allowed map[string]bool) []string {
+	items := splitTemplateList(v)
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		key := strings.ToLower(item)
+		if allowed[key] {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// validCrawlDuration accepts katana's `<n><s|m|h|d>` duration syntax.
+func validCrawlDuration(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if len(raw) < 2 {
 		return false
 	}
-	return paramBool(p, "screenshot", false)
+	switch raw[len(raw)-1] {
+	case 's', 'm', 'h', 'd':
+	default:
+		return false
+	}
+	n, err := strconv.Atoi(raw[:len(raw)-1])
+	return err == nil && n > 0 && n <= 1440
 }
 
 // unionPortList merges per-target port lists into one nmap -p argument. The

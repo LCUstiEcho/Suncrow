@@ -538,6 +538,115 @@ func TestNmapUsesDiscoveredPorts(t *testing.T) {
 	}
 }
 
+func TestKatanaHeadlessJSCrawlArgs(t *testing.T) {
+	args, out, err := engineCommand("katana", json.RawMessage(`{
+		"headless": true,
+		"js_crawl": true,
+		"jsluice": true,
+		"xhr_extraction": true,
+		"form_extraction": true,
+		"tech_detect": false,
+		"depth": 4,
+		"known_files": "all",
+		"field_scope": "fqdn",
+		"extension_filter": ["png", "css"],
+		"timeout": 20,
+		"retry": 2,
+		"crawl_duration": "10m",
+		"disable_redirects": true,
+		"ignore_query_params": true
+	}`), "")
+	if err != nil || out != "output.jsonl" {
+		t.Fatalf("katana: out=%q err=%v", out, err)
+	}
+	for _, want := range []string{"-hl", "-nos", "-sc", "-jc", "-jsl", "-xhr", "-fx",
+		"-fs", "fqdn", "-ef", "png,css", "-timeout", "20", "-retry", "2", "-ct", "10m", "-dr", "-iqp"} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("katana args missing %q: %v", want, args)
+		}
+	}
+	if slices.Contains(args, "-td") {
+		t.Fatalf("tech detection should be disabled: %v", args)
+	}
+	if got := args[slices.Index(args, "-d")+1]; got != "4" {
+		t.Fatalf("depth = %q, want 4", got)
+	}
+	if got := args[slices.Index(args, "-kf")+1]; got != "all" {
+		t.Fatalf("known files = %q, want all", got)
+	}
+}
+
+func TestKatanaDefaultsEnableJSCrawlWithoutHeadless(t *testing.T) {
+	args, _, err := engineCommand("katana", json.RawMessage(`{}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-jc") || !slices.Contains(args, "-xhr") {
+		t.Fatalf("default katana should extract JS/XHR endpoints: %v", args)
+	}
+	if slices.Contains(args, "-hl") || slices.Contains(args, "-fx") || slices.Contains(args, "-jsl") {
+		t.Fatalf("expensive katana modes must stay opt-in: %v", args)
+	}
+}
+
+func TestKatanaKnownFilesForcesDepth(t *testing.T) {
+	args, _, err := engineCommand("katana", json.RawMessage(`{"known_files":["robotstxt","sitemapxml"],"depth":1}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := args[slices.Index(args, "-d")+1]; got != "3" {
+		t.Fatalf("known-files depth = %q, want 3", got)
+	}
+	if got := args[slices.Index(args, "-kf")+1]; got != "robotstxt,sitemapxml" {
+		t.Fatalf("known files = %q", got)
+	}
+}
+
+func TestNucleiDastAndHeadlessArgs(t *testing.T) {
+	args, out, err := engineCommand("nuclei", json.RawMessage(`{
+		"dast": true,
+		"headless": true,
+		"system_chrome": true,
+		"page_timeout": 30,
+		"timeout": 15,
+		"retry": 2
+	}`), "")
+	if err != nil || out != "output.jsonl" {
+		t.Fatalf("nuclei: out=%q err=%v", out, err)
+	}
+	for _, want := range []string{"-dast", "-headless", "-sc", "-page-timeout", "30", "-timeout", "15", "-retries", "2"} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("nuclei args missing %q: %v", want, args)
+		}
+	}
+	if got := args[slices.Index(args, "-t")+1]; !strings.Contains(got, dastTemplatesDir) {
+		t.Fatalf("dast templates not selected: %q", got)
+	}
+}
+
+func TestHttpxScreenshotsDefaultToBrowserResources(t *testing.T) {
+	args, _, err := engineCommand("httpx", json.RawMessage(`{}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-ss") {
+		t.Fatalf("default httpx screenshots missing: %v", args)
+	}
+	if !browserRequested("httpx", json.RawMessage(`{}`)) {
+		t.Fatal("default httpx screenshots need browser resources")
+	}
+	args, _, err = engineCommand("httpx", json.RawMessage(`{"screenshot":false}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(args, "-ss") || browserRequested("httpx", json.RawMessage(`{"screenshot":false}`)) {
+		t.Fatalf("disabled screenshots must drop Chromium flags/resources: %v", args)
+	}
+	if !browserRequested("katana", json.RawMessage(`{"headless":true}`)) {
+		t.Fatal("headless katana needs browser resources")
+	}
+}
+
 func TestDockerArgsApplyProxyOnlyForProxyEgress(t *testing.T) {
 	cfg := config{instanceID: "node-1", dockerNetwork: "bridge", egressProxy: "http://proxy:3128"}
 	direct := dockerArgs(cfg, "c1", "/tmp/work", "image", "httpx", "direct", false, []string{"-l", "x"})

@@ -4441,5 +4441,7 @@
   "Automatic upgrade queued; waiting for the next heartbeat.": "Otomatik yükseltme sıraya alındı; sonraki kalp atışı bekleniyor.",
   "Manually upgrade to {version}": "{version} sürümüne manuel yükselt",
   "Manual upgrade": "Manuel yükseltme",
-  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "Manuel yedek yol: düğüm önce boşaltılır, ardından kapsayıcısı sabitlenmiş imaj özetiyle değiştirilir. Yeni süreç hedef sürümü bildirmelidir."
+  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "Manuel yedek yol: düğüm önce boşaltılır, ardından kapsayıcısı sabitlenmiş imaj özetiyle değiştirilir. Yeni süreç hedef sürümü bildirmelidir.",
+  "nuclei: set dast for fuzzing templates, headless for browser templates, and template_urls for online POCs.": "nuclei: fuzzing şablonları için dast, tarayıcı şablonları için headless, çevrimiçi POC'ler için template_urls ayarlayın.",
+  "Katana: JS/XHR extraction is on by default; set headless for SPA rendering and form_extraction for forms.": "Katana: JS/XHR çıkarımı varsayılan olarak açıktır; SPA işleme için headless, formlar için form_extraction ayarlayın."
 }

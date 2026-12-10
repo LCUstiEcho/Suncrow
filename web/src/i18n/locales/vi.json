@@ -4441,5 +4441,7 @@
   "Automatic upgrade queued; waiting for the next heartbeat.": "Đã xếp hàng tự động nâng cấp; đang chờ nhịp tim tiếp theo.",
   "Manually upgrade to {version}": "Nâng cấp thủ công lên {version}",
   "Manual upgrade": "Nâng cấp thủ công",
-  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "Phương án thủ công: nút thoát dần công việc trước, sau đó thay container bằng digest image đã ghim. Tiến trình mới phải báo cáo đúng phiên bản đích."
+  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "Phương án thủ công: nút thoát dần công việc trước, sau đó thay container bằng digest image đã ghim. Tiến trình mới phải báo cáo đúng phiên bản đích.",
+  "nuclei: set dast for fuzzing templates, headless for browser templates, and template_urls for online POCs.": "nuclei: bật dast cho mẫu fuzzing, headless cho mẫu trình duyệt và template_urls cho POC trực tuyến.",
+  "Katana: JS/XHR extraction is on by default; set headless for SPA rendering and form_extraction for forms.": "Katana: trích xuất JS/XHR bật mặc định; đặt headless cho SPA và form_extraction cho biểu mẫu."
 }

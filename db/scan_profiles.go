@@ -150,6 +150,43 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "web-spa",
+			description: "Discovery -> HTTP probe -> headless JS crawl (XHR + forms) -> vulnerability candidates",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{ID: "crawl", Stage: "crawl", Engine: "katana", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 10,
+						Params: map[string]any{
+							"headless": true, "js_crawl": true, "xhr_extraction": true,
+							"form_extraction": true, "depth": 4, "known_files": "all",
+						}},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 50, Params: severity},
+				},
+			},
+		},
+		{
+			name:        "web-api",
+			description: "Discovery -> HTTP probe -> JS/XHR crawl -> DAST and vulnerability candidates",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{ID: "crawl", Stage: "crawl", Engine: "katana", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 25,
+						Params: map[string]any{
+							"js_crawl": true, "xhr_extraction": true, "depth": 3,
+						}},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 50,
+						Params: map[string]any{
+							"severity": []string{"low", "medium", "high", "critical"},
+							"dast":     true,
+						}},
+				},
+			},
+		},
+		{
 			name:        "port-surface",
 			description: "Host port discovery with naabu, then nmap service and version detection",
 			definition: scan.ProfileDefinition{

@@ -37,7 +37,7 @@
 | 服务/协议指纹 | ✅ nmap `-sV` + product/version/CPE 持久化 | ✅ fingerprintx | fingerprintx 仍可作为 P1 提速项 |
 | CDN 跳过 | 🟡 naabu `skip_cdn` 参数 | ✅ 独立 skipcdn 模块 | 我们只有端口阶段的粗粒度开关 |
 | HTTP 探测/截图 | ✅ httpx（含截图） | ✅ httpx（含截图） | 持平 |
-| Web 爬虫 | ✅ katana | ✅ katana + rad | 对方多一个 rad |
+| Web 爬虫 | ✅ katana + headless JS/XHR/表单提取 | ✅ katana + rad | 对方多一个 rad |
 | 目录扫描 | ✅ ffuf（默认 `-ac` 自动校准 + 可选递归） | ✅ sentrydir | 内置 `web-dir` 预设；泛解析/软 404 由自动校准过滤 |
 | 漏洞扫描 | ✅ nuclei（内置模板 + 在线 `template_urls`/`workflow_urls`） | ✅ nuclei + POC 导入 | 在线模板无需重建镜像；管理页仍可后续增强 |
 | 敏感信息泄露 | 🟡 nuclei exposures + 自研模板 + 强制脱敏 | ✅ 正则 + trufflehog（含 PDF） | 已覆盖 Web 面；PDF/大文件与验证型扫描仍缺 |
@@ -102,6 +102,10 @@ P0 四项已于 2026-12-09 落地，实现与验证记录见
 补充已落地：扫描作业支持 `options.exclude_patterns`（大小写不敏感子串）与
 `options.exclude_known_assets`（跳过目标企业资产库中已存在的目标），创建作业
 弹窗可直接配置；该过滤在每个 stage 生成输入时执行。
+
+Web 爬取已支持 `katana` 的 headless、JS 端点解析（`-jc`）、XHR 提取、表单提取、
+已知文件与扩展名过滤；新增内置 `web-spa`（headless）和 `web-api`（JS/XHR +
+可选 nuclei DAST）工作流。nuclei 同时支持可选的 `dast` 与 headless 模板参数。
 
 ### P2：扩展性
 
