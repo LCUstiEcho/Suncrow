@@ -131,6 +131,11 @@ func main() {
 				log.Fatalf("[agent-service] install: %v", err)
 			}
 			return
+		case "pivot-fingerprint":
+			if err := runPivotFingerprint(os.Args[2:]); err != nil {
+				log.Fatalf("[agent] pivot-fingerprint: %v", err)
+			}
+			return
 		case "uninstall-service":
 			if err := uninstallAgentService(os.Args[2:]); err != nil {
 				log.Fatalf("[agent-service] uninstall: %v", err)
@@ -203,6 +208,7 @@ func runEnroll(args []string) error {
 	backend := fs.String("backend", strings.TrimSpace(os.Getenv("SUNCROW_RUNNER_BACKEND")), "worker backend (docker or kubernetes)")
 	egressListen := fs.String("egress-listen", envOr("SUNCROW_EGRESS_BRIDGE_ADDR", ""), "worker task egress listener (e.g. 0.0.0.0:0; empty disables)")
 	egressAdvertise := fs.String("egress-advertise", envOr("SUNCROW_EGRESS_BRIDGE_ADVERTISE", ""), "hostname/IP task containers use to reach the egress bridge (no port)")
+	pf := registerPivotFlags(fs)
 	runAfter := fs.Bool("run", true, "start the persistent link after enrollment")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -239,6 +245,10 @@ func runEnroll(args []string) error {
 	if !*runAfter {
 		return nil
 	}
+	pivotOpts, err := pf.options()
+	if err != nil {
+		return err
+	}
 	log.Printf("[agent] waiting for operator approval, then starting the persistent link")
 	return linkclient.Run(ctx, linkclient.RunOptions{
 		DataDir:         *dataDir,
@@ -248,6 +258,7 @@ func runEnroll(args []string) error {
 		EgressListen:    *egressListen,
 		EgressAdvertise: *egressAdvertise,
 		WorkerRunner:    linkWorkerRunner,
+		Pivot:           pivotOpts,
 	})
 }
 
@@ -257,7 +268,12 @@ func runLink(args []string) error {
 	serverName := fs.String("server-name", envOr("SUNCROW_AGENT_SERVER_NAME", ""), "TLS server name (defaults to the stored panel host)")
 	egressListen := fs.String("egress-listen", envOr("SUNCROW_EGRESS_BRIDGE_ADDR", ""), "worker task egress listener (e.g. 0.0.0.0:0; empty disables)")
 	egressAdvertise := fs.String("egress-advertise", envOr("SUNCROW_EGRESS_BRIDGE_ADVERTISE", ""), "hostname/IP task containers use to reach the egress bridge (no port)")
+	pf := registerPivotFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	pivotOpts, err := pf.options()
+	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -270,6 +286,7 @@ func runLink(args []string) error {
 		EgressListen:    *egressListen,
 		EgressAdvertise: *egressAdvertise,
 		WorkerRunner:    linkWorkerRunner,
+		Pivot:           pivotOpts,
 	})
 }
 

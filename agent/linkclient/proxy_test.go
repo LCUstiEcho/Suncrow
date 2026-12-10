@@ -29,7 +29,7 @@ func TestServeProxyStreamRejectsForeignCompany(t *testing.T) {
 
 	err := serveProxyStream(
 		context.Background(), server, &Identity{CompanyID: 1},
-		newReservationRegistry(), newActiveProxyRegistry(),
+		newReservationRegistry(), newActiveProxyRegistry(), nil, false,
 	)
 	if err == nil || !strings.Contains(err.Error(), "does not match agent company") {
 		t.Fatalf("serveProxyStream = %v, want company mismatch", err)
@@ -46,7 +46,7 @@ func TestServeProxyStreamRequiresIdentityCompany(t *testing.T) {
 
 	err := serveProxyStream(
 		context.Background(), server, &Identity{},
-		newReservationRegistry(), newActiveProxyRegistry(),
+		newReservationRegistry(), newActiveProxyRegistry(), nil, false,
 	)
 	if err == nil || !strings.Contains(err.Error(), "no company binding") {
 		t.Fatalf("serveProxyStream = %v, want missing company binding", err)

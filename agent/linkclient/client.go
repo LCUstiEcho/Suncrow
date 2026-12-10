@@ -80,6 +80,9 @@ type RunOptions struct {
 	StartedAt       time.Time
 	EgressListen    string
 	EgressAdvertise string
+	// Pivot configures this agent as a multi-hop egress entry and/or an
+	// intermediate/final pivot listener. Nil leaves pivot disabled.
+	Pivot *PivotOptions
 	// WorkerRunner builds the embedded runner HTTP handler for a worker-mode
 	// agent. The panel reaches it only through an authenticated link stream, so
 	// the worker does not expose another inbound TCP port. Nil leaves remote
@@ -262,6 +265,9 @@ func Run(ctx context.Context, opts RunOptions) error {
 	if strings.TrimSpace(opts.DataDir) == "" {
 		return errors.New("data dir is required")
 	}
+	if err := validatePivotRunOptions(opts.Pivot); err != nil {
+		return fmt.Errorf("pivot configuration: %w", err)
+	}
 	if opts.StartedAt.IsZero() {
 		opts.StartedAt = time.Now()
 	}
@@ -301,10 +307,34 @@ func Run(ctx context.Context, opts RunOptions) error {
 	}
 }
 
+func validatePivotRunOptions(opts *PivotOptions) error {
+	if opts == nil {
+		return nil
+	}
+	if strings.TrimSpace(opts.Listen) != "" {
+		if _, _, _, _, _, err := normalizePivotOptions(*opts); err != nil {
+			return err
+		}
+	}
+	if opts.Next != nil {
+		if _, err := newPivotClient(opts.Next, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func runOnce(ctx context.Context, opts RunOptions) error {
 	identity, caPEM, cert, err := loadIdentity(opts.DataDir)
 	if err != nil {
 		return err
+	}
+	var pivotNext *pivotClient
+	if opts.Pivot != nil {
+		pivotNext, err = newPivotClient(opts.Pivot.Next, identity.CompanyID)
+		if err != nil {
+			return fmt.Errorf("pivot next hop: %w", err)
+		}
 	}
 	controlSeq, err := loadControlSequencer(opts.DataDir)
 	if err != nil {
@@ -360,25 +390,25 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 		return err
 	}
 	hello := link.Hello{
-		Type:           "hello",
-		Protocol:       link.ProtocolVersion,
-		AgentID:        identity.RunnerID,
-		CompanyID:      identity.CompanyID,
-		Epoch:          epoch,
-		BootID:         bootID,
-		Version:        opts.Version,
-		BuildChannel:   identity.BuildChannel,
-		GoVersion:      runtime.Version(),
-		OSBuild:        OSBuild(),
-		Platform:       runtime.GOOS + "/" + runtime.GOARCH,
-		ExecutionMode:  identity.ExecutionMode,
-		Backend:        workerBackend(identity.ExecutionMode),
-		Labels:         identity.Labels,
-		Capacity:       identity.Capacity,
-		Capabilities:   agentCapabilities(identity.ExecutionMode),
-		LastControlSeq: controlSeq.Last(),
+		Type:            "hello",
+		Protocol:        link.ProtocolVersion,
+		AgentID:         identity.RunnerID,
+		CompanyID:       identity.CompanyID,
+		Epoch:           epoch,
+		BootID:          bootID,
+		Version:         opts.Version,
+		BuildChannel:    identity.BuildChannel,
+		GoVersion:       runtime.Version(),
+		OSBuild:         OSBuild(),
+		Platform:        runtime.GOOS + "/" + runtime.GOARCH,
+		ExecutionMode:   identity.ExecutionMode,
+		Backend:         workerBackend(identity.ExecutionMode),
+		Labels:          identity.Labels,
+		Capacity:        identity.Capacity,
+		Capabilities:    agentCapabilitiesFor(identity.ExecutionMode, opts.Pivot != nil),
+		LastControlSeq:  controlSeq.Last(),
 		ControlProtocol: link.ControlProtocolEnvelope,
-		StartedAt:      opts.StartedAt.UTC(),
+		StartedAt:       opts.StartedAt.UTC(),
 	}
 	enc := json.NewEncoder(control)
 	dec := json.NewDecoder(control)
@@ -418,8 +448,19 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 	if bridges != nil {
 		defer bridges.close()
 	}
+	var pivotSrv *pivotServer
+	if opts.Pivot != nil && strings.TrimSpace(opts.Pivot.Listen) != "" {
+		pivotSrv, err = startPivot(
+			ctx, *opts.Pivot, identity.CompanyID, identity.RunnerID, opts.DataDir, pivotNext,
+		)
+		if err != nil {
+			return fmt.Errorf("pivot listener: %w", err)
+		}
+		defer pivotSrv.Close()
+	}
 	go serveControlMessages(ctx, dec, identity, registry, writer, bridges, tracker, controlSeq)
-	go serveProxyStreams(ctx, session, identity, stats, registry, tracker)
+	probeViaChain := opts.Pivot != nil && opts.Pivot.ProbeViaChain
+	go serveProxyStreams(ctx, session, identity, stats, registry, tracker, pivotNext, probeViaChain)
 	if workerHandler != nil {
 		go serveRunnerHTTPStreams(ctx, session, identity, workerHandler)
 	}
@@ -439,7 +480,7 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 				ProxyRejectedTotal: stats.rejected.Load(),
 				ClockSkewMS:        skew,
 				Version:            opts.Version,
-				Capabilities:       agentCapabilities(identity.ExecutionMode),
+				Capabilities:       agentCapabilitiesFor(identity.ExecutionMode, opts.Pivot != nil),
 				MemoryBytes:        0,
 				DiskFreeBytes:      0,
 			}
@@ -455,6 +496,14 @@ func agentCapabilities(mode string) []string {
 		return []string{"exec", "taskfs", "egress"}
 	}
 	return []string{"proxy", "connect"}
+}
+
+func agentCapabilitiesFor(mode string, pivot bool) []string {
+	caps := agentCapabilities(mode)
+	if pivot {
+		caps = append(caps, "pivot")
+	}
+	return caps
 }
 
 func loadIdentity(dataDir string) (*Identity, []byte, tls.Certificate, error) {

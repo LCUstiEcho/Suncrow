@@ -307,8 +307,8 @@ sudo ./suncrow-runner enroll \
 `suncrow-runner link --data-dir <dir>`。`--labels` 是逗号分隔的 `k=v`，
 节点记录已有标签时必须与其完全一致，记录为空时才允许代理首次自报（仍需人工
 批准）；`--capacity` 为 0 时使用节点记录值。当前二进制提供
-`install-service` / `uninstall-service`；尚未提供 `doctor`、`rotate-cert`
-子命令。
+`pivot-fingerprint`、`install-service` / `uninstall-service`；尚未提供
+`doctor`、`rotate-cert` 子命令。
 
 安装命令内联了一次性 token。它 15 分钟内有效且只能使用一次，但仍应避免把
 命令写进脚本、工单或 shell 历史；需要自动化时用 `--token-file` 从临时文件或
@@ -690,7 +690,7 @@ Panel → Agent: Welcome {
 | `proxy` | 6 | tunnel 输出的受控 HTTP CONNECT/SOCKS5 TCP 流 |
 | `egress` | 7 | worker 发起的任务级上行流：把 task 的 HTTP CONNECT、明文 HTTP 代理或 SOCKS5 字节送到 panel EgressConnector |
 | `http` | 8 | panel 打开的 runner HTTP 请求：`/v1/health`、`/v1/tasks/{id}/exec` 等；一个流承载一个 HTTP/1.1 请求 |
-| `pivot` | 5 | 已批准的多跳 SOCKS5 或端口转发（P3） |
+| `pivot` | 5 | 保留给控制面批准的多跳流；P3-lite 的 agent-to-agent TCP pivot 不复用此编号 |
 | `file` / `tool` | — | 工作区、fetch/browser/MCP 的后续 HTTP/原始流切片；P1 尚未分配 kind |
 
 现有 runner HTTP API 保持向后兼容，只做增量字段和新增命名空间。面板替换传输层：
@@ -904,8 +904,98 @@ preflight 必须按任务端口再次判定，不能把一次 443 探活扩展�
 2. 从能到达的 agent 建一个已批准的 pivot（P3）。
 
 P1 的任务级 tunnel egress 不是 pivot：它只有一跳、只服务一个绑定任务、只支持
-TCP、不能链式转发。多跳 pivot 只允许本机 egress proxy 连接，不对外监听，带
-CIDR allowlist 和过期时间。
+TCP、不能链式转发。
+
+P3-lite 已落地一条 agent-to-agent 的 TCP pivot 链：
+
+```text
+panel → tunnel/agent B（入口）→ pivot agent C → pivot agent D → target
+```
+
+流量不再绕回 panel：每个下游 agent 在自己的内网地址上监听一个 pivot 端口，
+上游 agent 用独立 token 连接下一跳。入口 agent 仍然只通过 panel 下发的
+`proxy` 流接收任务，pivot 端口只承载已经过入口 scope 校验的 TCP 连接。
+
+#### 11.3.1 每跳安全边界
+
+- **默认关闭**：只有显式配置 `SUNCROW_PIVOT_LISTEN` 才监听；只有显式配置
+  `SUNCROW_PIVOT_NEXT` 才把本 agent 的任务 egress 交给下一跳。
+- **TLS 1.3 + 指纹固定**：pivot 监听器首次启动生成自签名证书，上游必须配置
+  `SUNCROW_PIVOT_NEXT_FINGERPRINT=sha256:<hex>`。指纹不匹配直接断开，不降级到
+  明文 TCP。
+- **双向 HMAC 认证**：token 不放在首包，也不写日志。服务端先证明自己持有
+  token，客户端再证明自己持有 token；请求 JSON 参与 HMAC，重放和中间人无法
+  伪造下一跳。
+- **独立 token**：每一跳一个 token 文件，不复用 panel 的 enrollment token、
+  egress token 或 agent 私钥。
+- **独立 scope**：每一跳用自己的 `SUNCROW_PIVOT_SCOPE_DOMAINS/CIDRS` 再做一次
+  `sandbox.EgressPolicy` 校验；入口 scope 和下游 scope 是交集，任何一跳都不能
+  扩大范围。
+- **目标二次校验**：最终跳返回实际解析到的 IP；每一级上游都用
+  `AllowsResolvedTarget` 再检查一次。字面 IP 如果被下游改写成另一个地址，
+  直接拒绝。
+- **来源限制**：非 loopback 监听必须配置
+  `SUNCROW_PIVOT_ALLOWED_SOURCES`；绑定 `0.0.0.0`/公网地址必须显式
+  `--pivot-allow-public`，否则拒绝启动。
+- **生命周期**：每次 link 在线会话的监听器有 `SUNCROW_PIVOT_TTL`（默认 1h，
+  最长 168h），每连接还受请求 deadline 和 24h 上限约束；
+  `SUNCROW_PIVOT_MAX_CONNS` 限制并发。pivot 监听器随 panel link 断开而关闭，
+  不会在 agent 离线时继续转发。
+- **环路与跳数**：请求携带节点链，重复节点返回 `chain_loop`，超过 8 跳返回
+  `hop_limit`。
+- **失败关闭**：下一跳不可达、认证失败、scope 拒绝或 TTL 过期时，当前连接失败；
+  不自动回退到直连，也不把目标改由 panel 直连。
+
+#### 11.3.2 配置
+
+下游/最终跳：
+
+```bash
+openssl rand -base64 32 > /var/lib/suncrow/agent/pivot.token
+chmod 600 /var/lib/suncrow/agent/pivot.token
+
+SUNCROW_PIVOT_LISTEN=10.20.1.15:9443
+SUNCROW_PIVOT_TOKEN_FILE=/var/lib/suncrow/agent/pivot.token
+SUNCROW_PIVOT_SCOPE_CIDRS=10.30.0.0/16
+SUNCROW_PIVOT_ALLOWED_SOURCES=10.20.1.0/24
+SUNCROW_PIVOT_TTL=2h
+
+suncrow-runner pivot-fingerprint --data-dir /var/lib/suncrow/agent
+```
+
+入口/中间跳：
+
+```bash
+SUNCROW_PIVOT_NEXT=10.20.1.15:9443
+SUNCROW_PIVOT_NEXT_TOKEN_FILE=/var/lib/suncrow/agent/next-pivot.token
+SUNCROW_PIVOT_NEXT_FINGERPRINT=sha256:<下游 pivot-fingerprint 输出>
+```
+
+中间跳同时配置 `PIVOT_LISTEN`（供更上游连接）和 `PIVOT_NEXT`（连接更下游）。
+Windows 单 exe 使用同样的参数；`install-service` 只把 token 文件路径写入
+服务命令行，不把 token 本身写进 SCM/systemd。
+
+pivot TLS 证书默认有效 365 天，保存在 agent 数据目录的 `pivot/` 下。删除证书、
+证书过期或更换数据目录都会生成新指纹；上游必须同步更新
+`SUNCROW_PIVOT_NEXT_FINGERPRINT`，不会自动信任新证书。
+Windows 上请把 agent 数据目录（含 `pivot/` 和 token 文件）的 ACL 限制为
+SYSTEM/Administrators；P3-lite 尚未自动设置 pivot 私钥 ACL。
+
+入口 agent 默认让 reachability probe 也走同一 pivot 链，否则 panel 永远拿不到
+可调度证据；需要直连证据时显式设置 `--pivot-probe-direct`。直连和链式探活
+结果在当前 P3-lite 中仍写入同一个 `runner_reachability` 记录，正式控制面
+版本会增加 `chain_id/hop` 维度。
+
+#### 11.3.3 当前边界
+
+P3-lite 的 pivot 配置来自本地参数/环境变量，尚未接入
+`pivot_prepare`/`pivot_release` 控制消息，也没有 `pivot_chains` 表。它适合
+“一个任务窗口内由 IT 放置并配置好一条专用链”的场景；正式版本需要把
+token hash、scope、TTL、max connections 和链状态放进 outbox/`state_snapshot`，
+并在任务详情页显示完整路由。P3-lite 只支持 TCP，不支持 UDP、BIND、raw SYN。
+配置了 `PIVOT_NEXT` 的 agent 会把**所有**任务 egress（以及默认的 reachability
+probe）交给同一条下一跳，没有按目标自动选路；需要多条链时使用多个专用入口
+agent，等待控制面版本再合并调度。
 
 ## 12. 授权范围与出站控制
 
@@ -1855,7 +1945,13 @@ GET    /v1/tasks/{id}/evidence/blobs/{sha256}
 
 ### P3：pivot 与多站点运维（3–4 周）
 
-- SOCKS5/端口转发 pivot，egress 链式上游，scope 不绕过。
+- P3-lite：agent-to-agent TCP pivot 链（TLS 1.3 + 指纹固定、双向 HMAC、
+  每跳独立 scope/TTL/来源限制/连接上限、环路与跳数限制），入口 egress 链式
+  上游，scope 不绕过。
+- 正式控制面：`pivot_prepare`/`pivot_release`/`pivot_scope_update`，pivot
+  链状态进入 outbox 和 `state_snapshot`，任务详情展示完整路由。
+- 后续增强：按目标自动选链、每跳健康状态/告警、Windows pivot 服务模板、
+  SOCKS5/端口转发入口和 UDP 的显式边界。
 - Windows native 模式：PowerShell/cmd、AD/.NET 工具、Job Object 和本地 ACL 隔离。
 - 全局代理节点页的容量趋势、升级编排、告警收敛；多站点调度增强。
 

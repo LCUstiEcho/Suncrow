@@ -58,9 +58,16 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
 - **覆盖与探活**：`POST /api/proxy/reachability/probe` 通过短生命周期
   `proxy` 流做真实 TCP 探活，`GET /api/proxy/coverage` 基于 24 小时证据计算
   `covered/gap/unverified/overreach`。
+- **P3-lite 多跳 pivot**：agent-to-agent TCP 链
+  `panel → 入口 agent → 中间 pivot → 最终 pivot → target`。每跳使用独立 token
+  文件、独立 scope、TTL 和连接上限；pivot 监听器使用 TLS 1.3 自签名证书，
+  上游固定 `sha256` 指纹；协议做双向 HMAC 认证，最终解析 IP 逐跳回传并再次
+  校验。非 loopback 监听要求来源 CIDR，绑定全部接口/公网地址需要显式
+  `--pivot-allow-public`。入口 agent 默认让 reachability probe 走同一链，
+  可用 `--pivot-probe-direct` 强制直连探活。
 - **Agent 交付**：Linux/Windows 共用 `suncrow-runner` 单文件；支持
-  `enroll`、`link`、`install-service`/`uninstall-service`。Windows modern
-  通道可注册为 `SuncrowAgent` 服务。
+  `enroll`、`link`、`pivot-fingerprint`、`install-service`/`uninstall-service`。
+  Windows modern 通道可注册为 `SuncrowAgent` 服务。
 - **UI**：侧边栏“内网代理”下提供“代理节点 / 网络覆盖”；节点页支持入网命令、
   批准、排水、吊销、审计；任务详情提供“远程出口”Tab，可执行 preflight、
   查看绑定和释放 reservation。
@@ -77,9 +84,10 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
 - **bridge 隔离**：worker 的 per-task bridge 使用随机宿主端口，同宿主机其他
   任务容器理论上可以扫描并复用；需要 per-bridge 凭据或独立网络隔离。
 - **调度边界**：一个任务只从主公司选择一个 worker/tunnel；跨子公司网段要求
-  tunnel 自身路由可达，P1 不支持按目标自动选择多个出口或多跳 pivot。
+  tunnel 自身路由可达或预先配置一条 P3-lite pivot 链。当前不能按目标自动选链，
+  pivot 也不进入控制面 outbox。
 - **P2/P3**：正文采集、worker 侧 browser/MCP/WebFetch、证书轮换、Windows
-  私钥 ACL、公司级 RBAC、多跳 pivot。
+  私钥 ACL、公司级 RBAC、pivot 控制面/自动选链。
 
 ## 验证状态
 
@@ -101,6 +109,11 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   `state_snapshot`，agent 应用 1 条 tunnel reservation（`worker_runner_id`
   为空，即 panel 本地 worker 绑定）并推进 `control.seq`，所有 outbox 行
   转为已确认。测试节点和 reservation 已清理。
+- 2026-12-10 在 Kali 上通过 `go test -run Pivot ./agent/linkclient`、
+  `go test -race -run Pivot ./agent/linkclient` 和 Windows amd64 单文件交叉
+  编译。P3-lite 单跳、拒绝错误 token、越界目标、来源限制、过期监听器、环路
+  和三跳链均由本地 TLS 端到端测试覆盖；尚未做跨主机真实 Windows/Linux
+  pivot 链验收。
 - 提交前已通过 link/agent/db/server/sandbox 相关测试和 `web` 构建。
 - 本机没有 Go 工具链；全量 `go test ./...` 仍受 Windows symlink 权限、无真实
   Docker/Python、PG 集成测试跳过等环境因素影响，不能等同于 P1 验收通过。

@@ -38,8 +38,14 @@ func (h *agentServiceHandler) Execute(args []string, requests <-chan svc.ChangeR
 	serverName := fs.String("server-name", "", "TLS server name")
 	egressListen := fs.String("egress-listen", os.Getenv("SUNCROW_EGRESS_BRIDGE_ADDR"), "worker task egress listener")
 	egressAdvertise := fs.String("egress-advertise", os.Getenv("SUNCROW_EGRESS_BRIDGE_ADVERTISE"), "hostname/IP task containers use to reach the egress bridge")
+	pf := registerPivotFlags(fs)
 	if err := fs.Parse(serviceFlagArgs(args)); err != nil {
 		log.Printf("[agent-service] invalid service arguments: %v", err)
+		return false, 1
+	}
+	pivotOpts, err := pf.options()
+	if err != nil {
+		log.Printf("[agent-service] invalid pivot configuration: %v", err)
 		return false, 1
 	}
 
@@ -60,6 +66,7 @@ func (h *agentServiceHandler) Execute(args []string, requests <-chan svc.ChangeR
 			EgressListen:    *egressListen,
 			EgressAdvertise: *egressAdvertise,
 			WorkerRunner:    linkWorkerRunner,
+			Pivot:           pivotOpts,
 		})
 	}()
 
@@ -128,7 +135,12 @@ func installAgentService(args []string) error {
 	serverName := fs.String("server-name", envOr("SUNCROW_AGENT_SERVER_NAME", ""), "TLS server name")
 	egressListen := fs.String("egress-listen", envOr("SUNCROW_EGRESS_BRIDGE_ADDR", ""), "worker task egress listener")
 	egressAdvertise := fs.String("egress-advertise", envOr("SUNCROW_EGRESS_BRIDGE_ADVERTISE", ""), "hostname/IP task containers use to reach the egress bridge")
+	pf := registerPivotFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	pivotArgs, err := pf.serviceArgs()
+	if err != nil {
 		return err
 	}
 	for _, name := range []string{"agent.json", "agent.crt", "agent.key", "ca.crt"} {
@@ -155,6 +167,7 @@ func installAgentService(args []string) error {
 	if *egressAdvertise != "" {
 		serviceArgs = append(serviceArgs, "--egress-advertise", *egressAdvertise)
 	}
+	serviceArgs = append(serviceArgs, pivotArgs...)
 	s, err := m.CreateService(defaultServiceName, exe, mgr.Config{
 		DisplayName: "Suncrow Proxy Agent",
 		Description: "Outbound Suncrow proxy agent with an mTLS link to the panel.",

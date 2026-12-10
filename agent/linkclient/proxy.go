@@ -26,6 +26,7 @@ type proxyRuntime struct {
 func serveProxyStreams(
 	ctx context.Context, session *yamux.Session, identity *Identity,
 	stats *proxyRuntime, registry *reservationRegistry, tracker *activeProxyRegistry,
+	pivotNext *pivotClient, probeViaChain bool,
 ) {
 	if identity.ExecutionMode != "tunnel" {
 		return
@@ -53,7 +54,9 @@ func serveProxyStreams(
 				stats.active.Add(-1)
 				<-slots
 			}()
-			if err := serveProxyStream(ctx, stream, identity, registry, tracker); err != nil {
+			if err := serveProxyStream(
+				ctx, stream, identity, registry, tracker, pivotNext, probeViaChain,
+			); err != nil {
 				stats.rejected.Add(1)
 				log.Printf("[agent] proxy stream rejected: %v", err)
 			}
@@ -64,6 +67,7 @@ func serveProxyStreams(
 func serveProxyStream(
 	ctx context.Context, stream net.Conn, identity *Identity,
 	registry *reservationRegistry, tracker *activeProxyRegistry,
+	pivotNext *pivotClient, probeViaChain bool,
 ) error {
 	defer stream.Close()
 	_ = stream.SetReadDeadline(time.Now().Add(link.DefaultHandshakeTimeout))
@@ -113,15 +117,39 @@ func serveProxyStream(
 	if err != nil {
 		return fmt.Errorf("build probe policy: %w", err)
 	}
+	usePivot := pivotNext != nil && (reservation != nil || probeViaChain)
 	var active *activeProxyTarget
-	if reservation != nil && tracker != nil {
+	if reservation != nil {
 		defer func() {
 			if active == nil {
 				return
 			}
-			tracker.remove(req.TaskID, active)
+			if tracker != nil {
+				tracker.remove(req.TaskID, active)
+			}
 			_ = active.conn.Close()
 		}()
+	}
+	if usePivot {
+		chain := make([]string, 0, 1)
+		if identity.RunnerID != "" {
+			chain = append(chain, identity.RunnerID)
+		}
+		policy.DialVia = func(ctx context.Context, host string, port int, _ string) (net.Conn, netip.Addr, error) {
+			conn, resolved, err := pivotNext.Dial(
+				ctx, chain, req.TaskID, req.RequestID, host, port, "tcp",
+			)
+			if err != nil {
+				return nil, resolved, err
+			}
+			target := &activeProxyTarget{host: host, port: port, resolved: resolved, conn: conn}
+			if tracker != nil && req.TaskID != "" {
+				tracker.add(req.TaskID, target)
+			}
+			active = target
+			return conn, resolved, nil
+		}
+	} else if reservation != nil && tracker != nil {
 		dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 		policy.Dialer = func(ctx context.Context, network, address string) (net.Conn, error) {
 			conn, err := dialer.DialContext(ctx, network, address)
@@ -169,7 +197,14 @@ func serveProxyStream(
 		return err
 	}
 	if reservation != nil {
-		log.Printf("[agent] task egress ok task=%s request=%s target=%s:%d", req.TaskID, req.RequestID, req.Host, req.Port)
+		route := "direct"
+		if usePivot {
+			route = "pivot"
+		}
+		log.Printf(
+			"[agent] task egress ok task=%s request=%s target=%s:%d route=%s",
+			req.TaskID, req.RequestID, req.Host, req.Port, route,
+		)
 	} else {
 		log.Printf("[agent] proxy probe ok request=%s target=%s:%d", req.RequestID, req.Host, req.Port)
 	}
