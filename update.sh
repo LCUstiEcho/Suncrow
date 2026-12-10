@@ -354,6 +354,48 @@ start_scan_node(){
   return 1
 }
 
+# pin_scan_engine republishes the rebuilt toolbox and refreshes the manifest
+# digest. Without this an update would keep the previous digest and silently run
+# the old engine image even though the node image itself was rebuilt.
+pin_scan_engine(){
+  local image port repo_tag local_image digest
+  if [ "$(env_value SUNCROW_SCAN_PIN_LOCAL_REGISTRY 1)" != "1" ]; then
+    info "scan engine pinning disabled (SUNCROW_SCAN_PIN_LOCAL_REGISTRY=0)"
+    return 0
+  fi
+  port="$(env_value SUNCROW_REGISTRY_PORT 5000)"
+  image="$(env_value SUNCROW_SCAN_ENGINE_IMAGE "")"
+  case "$image" in
+    ""|suncrow-scan-engine:*|*"@"*)
+      image="127.0.0.1:${port}/suncrow-scan-engine:local"
+      ;;
+  esac
+  case "$image" in
+    127.0.0.1:*|localhost:*)
+      if ! "${COMPOSE_CMD[@]}" --profile registry up -d registry >/dev/null; then
+        warn "could not start the local engine registry"
+        return 1
+      fi
+      ;;
+  esac
+  repo_tag="${image#*/}"
+  local_image="$(env_value SUNCROW_SCAN_LOCAL_ENGINE_IMAGE "127.0.0.1:${port}/${repo_tag}")"
+  if ! docker tag suncrow-scan-engine:local "$local_image" || ! docker push "$local_image" >/dev/null; then
+    warn "could not publish the scan engine image to the registry"
+    return 1
+  fi
+  digest="$(docker image inspect "$local_image" --format '{{index .RepoDigests 0}}' 2>/dev/null | sed 's/.*@//')"
+  if [ "${digest#sha256:}" = "$digest" ] || [ ${#digest} -ne 71 ]; then
+    warn "the registry did not return a valid sha256 manifest digest"
+    return 1
+  fi
+  set_env SUNCROW_SCAN_ENGINE_IMAGE "$image"
+  set_env SUNCROW_SCAN_ENGINE_DIGEST "$digest"
+  set_env SUNCROW_SCAN_LOCAL_ENGINE_IMAGE "$local_image"
+  set_env SUNCROW_SCAN_ALLOW_UNPINNED "0"
+  ok "scan engine pinned: ${image}@${digest}"
+}
+
 UPDATE_LOW_MEMORY=0
 UPDATE_PANEL_WAS_RUNNING=0
 UPDATE_SCAN_ENABLED=0
@@ -427,6 +469,7 @@ update_docker(){
   if [ "$UPDATE_SCAN_ENABLED" -eq 1 ]; then
     info "Rebuilding the enabled scan node…"
     "${COMPOSE_CMD[@]}" --profile scan build suncrow-scan-node
+    pin_scan_engine || die "scan engine pinning failed; nothing was restarted"
   fi
   info "Recreating suncrow and suncrow-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d suncrow suncrow-runner

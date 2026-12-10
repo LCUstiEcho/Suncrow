@@ -228,12 +228,12 @@ prepare_scan_node(){
   if [ -n "$sock_gid" ]; then
     set_env SUNCROW_SCAN_DOCKER_GID "$sock_gid" || return 1
   fi
+  local registry_port
+  registry_port="$(env_value SUNCROW_REGISTRY_PORT 5000)"
   grep -q '^SUNCROW_SCAN_ENGINE_IMAGE=' .env \
-    || set_env SUNCROW_SCAN_ENGINE_IMAGE "suncrow-scan-engine:local" || return 1
-  grep -q '^SUNCROW_SCAN_ENGINE_DIGEST=' .env \
-    || set_env SUNCROW_SCAN_ENGINE_DIGEST "local-dev" || return 1
-  grep -q '^SUNCROW_SCAN_ALLOW_UNPINNED=' .env \
-    || set_env SUNCROW_SCAN_ALLOW_UNPINNED "1" || return 1
+    || set_env SUNCROW_SCAN_ENGINE_IMAGE "127.0.0.1:${registry_port}/suncrow-scan-engine:local" || return 1
+  grep -q '^SUNCROW_SCAN_PIN_LOCAL_REGISTRY=' .env \
+    || set_env SUNCROW_SCAN_PIN_LOCAL_REGISTRY "1" || return 1
 }
 
 # build_scan_node runs before the main stack starts. Building the panel, scan
@@ -242,6 +242,51 @@ prepare_scan_node(){
 build_scan_node(){
   info "building the scan node image (this also builds the engine toolbox)..."
   "${COMPOSE_CMD[@]}" --profile scan build suncrow-scan-node
+}
+
+# pin_scan_engine publishes the freshly built toolbox to the local registry and
+# records the immutable manifest digest. A plain local tag has no manifest
+# digest, so keeping "local-dev" as the default would leave every new install
+# unpinned and unable to serve a remote node. Set
+# SUNCROW_SCAN_PIN_LOCAL_REGISTRY=0 only when an external release pipeline owns
+# the engine image and digest.
+pin_scan_engine(){
+  local image port repo_tag local_image digest
+  if [ "$(env_value SUNCROW_SCAN_PIN_LOCAL_REGISTRY 1)" != "1" ]; then
+    info "scan engine pinning disabled (SUNCROW_SCAN_PIN_LOCAL_REGISTRY=0)"
+    return 0
+  fi
+  port="$(env_value SUNCROW_REGISTRY_PORT 5000)"
+  image="$(env_value SUNCROW_SCAN_ENGINE_IMAGE "")"
+  case "$image" in
+    ""|suncrow-scan-engine:*|*"@"*)
+      image="127.0.0.1:${port}/suncrow-scan-engine:local"
+      ;;
+  esac
+  case "$image" in
+    127.0.0.1:*|localhost:*)
+      if ! "${COMPOSE_CMD[@]}" --profile registry up -d registry >/dev/null; then
+        warn "could not start the local engine registry"
+        return 1
+      fi
+      ;;
+  esac
+  repo_tag="${image#*/}"
+  local_image="$(env_value SUNCROW_SCAN_LOCAL_ENGINE_IMAGE "127.0.0.1:${port}/${repo_tag}")"
+  if ! docker tag suncrow-scan-engine:local "$local_image" || ! docker push "$local_image" >/dev/null; then
+    warn "could not publish the scan engine image to the registry"
+    return 1
+  fi
+  digest="$(docker image inspect "$local_image" --format '{{index .RepoDigests 0}}' 2>/dev/null | sed 's/.*@//')"
+  if [ "${digest#sha256:}" = "$digest" ] || [ ${#digest} -ne 71 ]; then
+    warn "the registry did not return a valid sha256 manifest digest"
+    return 1
+  fi
+  set_env SUNCROW_SCAN_ENGINE_IMAGE "$image" || return 1
+  set_env SUNCROW_SCAN_ENGINE_DIGEST "$digest" || return 1
+  set_env SUNCROW_SCAN_LOCAL_ENGINE_IMAGE "$local_image" || return 1
+  set_env SUNCROW_SCAN_ALLOW_UNPINNED "0" || return 1
+  ok "scan engine pinned: ${image}@${digest}"
 }
 
 # scan_node_db_status prints "status age version" for the built-in local node.
@@ -601,6 +646,15 @@ install_docker(){
         scan_built=0
       else
         warn "scan node build failed; continuing with the control plane only"
+        enable_scan=0
+      fi
+    fi
+    if [ "$enable_scan" -eq 1 ] && [ "$scan_built" -eq 1 ]; then
+      if ! pin_scan_engine; then
+        if [ "$scan_installed" -eq 1 ]; then
+          die "scan engine pinning failed; the existing node was left untouched"
+        fi
+        warn "scan engine pinning failed; continuing with the control plane only"
         enable_scan=0
       fi
     fi
