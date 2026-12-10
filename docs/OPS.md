@@ -186,9 +186,10 @@ scheduler compares the node build with the panel build; when they differ it
 waits until the node has zero leased/running work, queues the pinned image
 digest, and moves the node into maintenance. No claim poll can race that
 decision. The replacement process must report the target version in its next
-heartbeat, after which the node returns to `active` automatically. A failed or
-recently completed command suppresses automatic retries for 30 minutes so a
-bad image cannot create an upgrade loop. Configure this with
+heartbeat, after which the node returns to `active` automatically. A recent
+failed or completed attempt at the same target version suppresses automatic
+retries for 30 minutes so a bad image cannot create an upgrade loop; a newer
+control-plane release bypasses that cooldown. Configure this with
 `SUNCROW_SCAN_NODE_AUTO_UPGRADE=1|0` and
 `SUNCROW_SCAN_NODE_AUTO_UPGRADE_COOLDOWN=30m`. The Upgrade action in the UI
 remains as a manual fallback for pinning a different image or recovering a

@@ -268,4 +268,9 @@ func TestAutomaticScanNodeUpgradeWaitsForIdleAndRestores(t *testing.T) {
 	if err != nil || created || cmd != nil {
 		t.Fatalf("cooldown should suppress retry = %+v created=%v err=%v", cmd, created, err)
 	}
+	cmd, created, err = store.QueueAutomaticScanNodeUpgrade(
+		node.ID, "v1.2.0", "ghcr.io/example/suncrow-scan-engine", digest, 30*time.Minute)
+	if err != nil || !created || cmd == nil {
+		t.Fatalf("a new target version must bypass the old cooldown = %+v created=%v err=%v", cmd, created, err)
+	}
 }
