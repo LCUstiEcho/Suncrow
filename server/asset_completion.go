@@ -56,9 +56,9 @@ func (o assetCompletionObserver) CompletionFinished(kind string, assetID int64, 
 // collector: wait for startup to settle, then claim a bounded batch every tick.
 // The manual Enrich button reuses the same lanes with force=true.
 func (s *Server) runAssetCompletion(ctx context.Context) {
-	if !assetCompletionEnabled() {
+	auto := assetCompletionEnabled()
+	if !auto {
 		log.Printf("[completion] automatic asset completion disabled by SUNCROW_ASSET_AUTO_ENRICH")
-		return
 	}
 	timer := time.NewTimer(assetCompletionDelay)
 	defer timer.Stop()
@@ -67,7 +67,10 @@ func (s *Server) runAssetCompletion(ctx context.Context) {
 		return
 	case <-timer.C:
 	}
-	s.collectAssetCompletion()
+	s.resolveAssetRelationships()
+	if auto {
+		s.collectAssetCompletion()
+	}
 	ticker := time.NewTicker(assetCompletionTick)
 	defer ticker.Stop()
 	for {
@@ -75,7 +78,10 @@ func (s *Server) runAssetCompletion(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.collectAssetCompletion()
+			s.resolveAssetRelationships()
+			if auto {
+				s.collectAssetCompletion()
+			}
 		}
 	}
 }
@@ -100,6 +106,17 @@ func (s *Server) collectAssetCompletion() {
 	s.collectDNSCompletion(store)
 	s.collectHTTPCompletion(store)
 	s.collectIdentityCompletion(store)
+}
+
+func (s *Server) resolveAssetRelationships() {
+	if s.m == nil || s.m.PG() == nil {
+		return
+	}
+	if resolved, err := s.m.Assets().ResolveAssetRelationships(assetCompletionBatch); err != nil {
+		log.Printf("[completion] resolve relationships: %v", err)
+	} else if resolved > 0 {
+		log.Printf("[completion] resolved %d asset relationships", resolved)
+	}
 }
 
 func (s *Server) collectDNSCompletion(store *db.CompletionStore) {

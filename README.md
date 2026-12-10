@@ -97,7 +97,8 @@ headers, redirect chain, security headers and TLS state, port-level service bann
 product/version/CPE, and ASN/organization attribution from Team Cymru's DNS interface. The asset
 drawer exposes it in a Collection tab, while the agent's `get_asset_context` tool returns the same
 structured context together with provenance and a gaps list. Missing values are shown as gaps with
-retry state, not hidden behind a dash.
+retry state, not hidden behind a dash. Historical assets that only have the old summary fields can be
+queued from the asset overview with a bounded, 7-day-cooled-down backfill.
 
 ### A scan plane you can operate
 

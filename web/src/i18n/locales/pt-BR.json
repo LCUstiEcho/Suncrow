@@ -4528,5 +4528,14 @@
   "Attribution": "Atribuição",
   "Relationships": "Relações",
   "No structured collection data yet.": "Ainda não há dados de coleta estruturados.",
-  "Not collected yet.": "Ainda não coletado."
+  "Not collected yet.": "Ainda não coletado.",
+  "Backfill collection data": "Preencher dados de coleta",
+  "Re-collect structured DNS, HTTP, certificate and ASN data for historical assets. Up to {count} assets are queued per run; completed lanes are cooled down for 7 days.": "Recoletar dados estruturados de DNS, HTTP, certificados e ASN para ativos históricos. Até {count} ativos são enfileirados por execução; faixas concluídas ficam em espera por 7 dias.",
+  "Checking backfill candidates…": "Verificando ativos para preenchimento…",
+  "Assets to backfill": "Ativos para preencher",
+  "Nothing to backfill right now.": "Nada para preencher agora.",
+  "Start backfill": "Iniciar preenchimento",
+  "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "Preenchimento enfileirado: {queued} tarefas, {skipped} ignoradas, {dropped} descartadas.",
+  "Failed to backfill collection: {error}": "Falha ao preencher a coleta: {error}",
+  "Backfill structured collection": "Preencher coleta estruturada"
 }

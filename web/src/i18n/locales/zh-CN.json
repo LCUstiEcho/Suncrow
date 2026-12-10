@@ -4547,5 +4547,14 @@
   "Attribution": "归属信息",
   "Relationships": "资产关系",
   "No structured collection data yet.": "暂无结构化采集数据。",
-  "Not collected yet.": "尚未采集。"
+  "Not collected yet.": "尚未采集。",
+  "Backfill collection data": "回填采集数据",
+  "Re-collect structured DNS, HTTP, certificate and ASN data for historical assets. Up to {count} assets are queued per run; completed lanes are cooled down for 7 days.": "为历史资产重新采集结构化 DNS、HTTP、证书和 ASN 数据。每次最多排队 {count} 个资产；已完成的车道 7 天内不会重复执行。",
+  "Checking backfill candidates…": "正在检查可回填资产…",
+  "Assets to backfill": "待回填资产",
+  "Nothing to backfill right now.": "当前没有需要回填的资产。",
+  "Start backfill": "开始回填",
+  "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "已排队 {queued} 个任务，跳过 {skipped} 个，丢弃 {dropped} 个。",
+  "Failed to backfill collection: {error}": "回填采集数据失败：{error}",
+  "Backfill structured collection": "回填结构化采集"
 }

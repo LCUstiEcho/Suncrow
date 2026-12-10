@@ -20,6 +20,7 @@ import type {
   ArchiveBatchItem,
   Asset,
   AssetCollection,
+  AssetCollectionBackfillResult,
   AssetCompletion,
   AssetFacets,
   AssetFamilyDetail,
@@ -807,6 +808,12 @@ export const api = {
     ),
   assetCollection: (id: number) =>
     get<{ asset: Asset; collection: AssetCollection }>(`/assets/${id}/collection`),
+  assetCollectionBackfill: (params: { companyId?: number | null; limit?: number; dryRun?: boolean }) =>
+    post<AssetCollectionBackfillResult>("/assets/collection-backfill", {
+      company_id: params.companyId ?? 0,
+      limit: params.limit ?? 200,
+      dry_run: params.dryRun ?? false,
+    }),
   assetFacets: (type = "", companyId: number | null = null, limit = 12, unassigned = false) => {
     const p = new URLSearchParams();
     if (type) p.set("type", type);

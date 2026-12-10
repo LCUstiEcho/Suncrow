@@ -54,6 +54,8 @@ Suncrow 单一控制面
 - `0075_asset_collection.sql` 已落地 `asset_dns_records`、`asset_certificates`、`asset_http_details`、`asset_services`、`asset_identities` 和 `asset_relationships`；`GET /api/assets/{id}/collection` 和资产详情“采集详情”页签可查看完整上下文；
 - 资产补全新增 `identity` lane：IP 资产通过 Team Cymru DNS 获取 ASN/组织归属，不产生目标流量；DNS 额外采集 NS/MX/TXT/SOA/SRV/CAA，HTTP 采集跳转链、安全头、TLS 和证书；
 - Agent 新增 `get_asset_context`，按 id/ids/DSL 返回资产、结构化 collection、provenance 和缺口，已绑定 planner/worker/mainagent/pentest/auto；
+- 资产总览新增“回填结构化采集”：只选取旧摘要补全已完成、但新表为空的历史资产，按企业范围、单次上限 200 和 7 天冷却入队 DNS/HTTP/ASN 补全；
+- `0076_asset_relationship_resolution.sql` 和关系解析器把 CNAME/跳转的 `to_key` 回填为真实 `to_asset_id`；目标资产晚于关系创建时，后续补全 tick 会自动补链；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；

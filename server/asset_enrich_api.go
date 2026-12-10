@@ -35,16 +35,29 @@ func (s *Server) enrichAssets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	completion := s.m.PG().Completion()
-	states := map[int64]map[string]db.CompletionRow{}
-	states, err = completion.States(req.IDs)
+	queued, skipped, dropped, err := s.queueAssetEnrichment(assets)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	queued := make([]string, 0, len(assets))
-	skipped := make([]string, 0)
-	dropped := make([]string, 0)
+	writeJSON(w, http.StatusOK, map[string]any{"queued": queued, "skipped": skipped, "dropped": dropped})
+}
+
+// queueAssetEnrichment applies the same DNS/HTTP/identity queue rules used by
+// both the per-asset retry button and the historical backfill endpoint.
+func (s *Server) queueAssetEnrichment(assets []*db.Asset) (queued, skipped, dropped []string, err error) {
+	completion := s.m.PG().Completion()
+	ids := make([]int64, 0, len(assets))
+	for _, asset := range assets {
+		ids = append(ids, asset.ID)
+	}
+	states, err := completion.States(ids)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	queued = make([]string, 0, len(assets))
+	skipped = make([]string, 0)
+	dropped = make([]string, 0)
 	for _, asset := range assets {
 		assetStates := states[asset.ID]
 		domain := strings.TrimSpace(asset.Domain)
@@ -117,7 +130,7 @@ func (s *Server) enrichAssets(w http.ResponseWriter, r *http.Request) {
 			_ = completion.MarkFailed(db.CompletionKindHTTP, asset.ID, "queue_full")
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"queued": queued, "skipped": skipped, "dropped": dropped})
+	return queued, skipped, dropped, nil
 }
 
 func completionActive(row db.CompletionRow) bool {
