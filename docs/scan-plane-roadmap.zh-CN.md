@@ -52,6 +52,8 @@ Suncrow 单一控制面
 - 资产页支持 `unassigned=1` 未归属范围（可与 DSL 组合）、显式标签编辑、服务历史时间表和 HTTP/TLS 页签；企业列表可进入企业详情，查看资产计数、范围规则和最近扫描作业；作业差异支持全部/新增/变更/消失筛选；
 - 资产 DSL 已支持 `first_seen`、`last_seen` 日期比较和 `scan_job_id` 来源过滤，扫描历史查询可复用于资产筛选；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
+- `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
+  工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；
 - `create_scan_job`、`get_scan_status`、`list_scan_results` 三个 AI 工具已落地；
 - `/scan/jobs`、`/scan/jobs/detail`、`/scan/schedules`、`/scan/nodes`、`/scan/workflows` 及独立 Scan 菜单已落地；
 - `scripts/restore-drill.sh` 可把备份恢复到临时库并校验 migration head 与核心表行数；Compose 提供可选的本地 `registry:2` profile；
@@ -62,7 +64,6 @@ Suncrow 单一控制面
 仍未落地（后续或可选）：
 
 - 控制面高可用和多控制面协调；
-- nuclei 模板包与扫描字典的可视化管理（当前镜像内置，支持在线 `template_urls`）；
 - APP / 小程序自动采集与独立 ICP 数据源；
 - UDP 扫描、NSE 脚本与弱口令爆破；
 - 跨作业 finding 级去重与插件市场。

@@ -118,6 +118,69 @@ func TestScanResultBatchValidate(t *testing.T) {
 	}
 }
 
+func TestContentRefs(t *testing.T) {
+	wordlist, templates, err := ContentRefs(map[string]any{
+		ParamWordlistContentID:  float64(7),
+		ParamTemplateContentIDs: []any{float64(11), "12", float64(11)},
+	})
+	if err != nil {
+		t.Fatalf("ContentRefs: %v", err)
+	}
+	if wordlist != 7 {
+		t.Fatalf("wordlist = %d, want 7", wordlist)
+	}
+	if len(templates) != 2 || templates[0] != 11 || templates[1] != 12 {
+		t.Fatalf("templates = %v, want [11 12]", templates)
+	}
+
+	for _, tc := range []struct {
+		name string
+		raw  map[string]any
+	}{
+		{"zero wordlist", map[string]any{ParamWordlistContentID: float64(0)}},
+		{"fractional id", map[string]any{ParamWordlistContentID: 1.5}},
+		{"bad template", map[string]any{ParamTemplateContentIDs: []any{"nope"}}},
+		{"too many templates", map[string]any{ParamTemplateContentIDs: make([]any, MaxScanContentTemplatesPerStage+1)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := ContentRefs(tc.raw); err == nil {
+				t.Fatal("invalid refs accepted")
+			}
+		})
+	}
+}
+
+func TestValidateContentParamsEngine(t *testing.T) {
+	wordlist := map[string]any{ParamWordlistContentID: 3}
+	templates := map[string]any{ParamTemplateContentIDs: []any{4}}
+	for _, tc := range []struct {
+		name   string
+		engine string
+		params map[string]any
+		ok     bool
+	}{
+		{"ffuf wordlist", "ffuf", wordlist, true},
+		{"dnsx wordlist", "dnsx", wordlist, true},
+		{"nuclei templates", "nuclei", templates, true},
+		{"httpx templates", "httpx", templates, false},
+		{"nuclei wordlist", "nuclei", wordlist, false},
+		{"ffuf templates", "ffuf", templates, false},
+		{"both", "ffuf", map[string]any{
+			ParamWordlistContentID: 3, ParamTemplateContentIDs: []any{4},
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateContentParams(tc.engine, tc.params)
+			if tc.ok && err != nil {
+				t.Fatalf("valid params rejected: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("invalid params accepted")
+			}
+		})
+	}
+}
+
 func TestWorkItemAcceptsFencesStaleLease(t *testing.T) {
 	item := WorkItem{ID: 1, LeaseEpoch: 4, LeaseInstanceID: "node-1"}
 	current := ScanResultBatch{WorkItemID: 1, LeaseEpoch: 4, NodeInstanceID: "node-1"}

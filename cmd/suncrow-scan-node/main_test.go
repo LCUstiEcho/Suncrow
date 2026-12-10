@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/LCUstiEcho/suncrow/scan"
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
 )
 
@@ -117,6 +122,92 @@ func TestScreenshotContainerGetsSharedMemoryAndMemoryFloor(t *testing.T) {
 	if idx < 0 || idx+1 >= len(args) || args[idx+1] != "3g" {
 		t.Fatalf("configured memory was lowered: %v", args)
 	}
+}
+
+func TestMaterializeScanContent(t *testing.T) {
+	const wordlist = "admin\napi\nlogin\n"
+	const template = "id: example\ninfo:\n  name: example\n  severity: info\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer node-token" {
+			t.Errorf("authorization = %q", r.Header.Get("Authorization"))
+		}
+		switch r.URL.Path {
+		case "/api/scan-node/v1/content/7":
+			w.Header().Set("X-Content-Kind", "wordlist")
+			w.Header().Set("X-Content-SHA256", sha256Hex([]byte(wordlist)))
+			_, _ = w.Write([]byte(wordlist))
+		case "/api/scan-node/v1/content/9":
+			w.Header().Set("X-Content-Kind", "nuclei_template")
+			w.Header().Set("X-Content-SHA256", sha256Hex([]byte(template)))
+			_, _ = w.Write([]byte(template))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	root := t.TempDir()
+	workDir := t.TempDir()
+	c := &nodeClient{
+		cfg:  config{controlPlane: srv.URL, nodeToken: "node-token", workRoot: root},
+		http: srv.Client(),
+	}
+	raw, err := c.materializeScanContent(context.Background(), json.RawMessage(
+		`{"wordlist_content_id":7}`), workDir)
+	if err != nil {
+		t.Fatalf("materialize wordlist: %v", err)
+	}
+	var p map[string]any
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p["wordlist"] != "/work/content-7.txt" {
+		t.Fatalf("wordlist = %v", p["wordlist"])
+	}
+	if _, ok := p[scan.ParamWordlistContentID]; ok {
+		t.Fatal("wordlist_content_id should be removed from engine params")
+	}
+	if b, err := os.ReadFile(filepath.Join(workDir, "content-7.txt")); err != nil || string(b) != wordlist {
+		t.Fatalf("materialized wordlist = %q, %v", b, err)
+	}
+
+	raw, err = c.materializeScanContent(context.Background(), json.RawMessage(
+		`{"template_content_ids":[9],"templates":["/opt/nuclei-templates/http/cves"]}`), workDir)
+	if err != nil {
+		t.Fatalf("materialize templates: %v", err)
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := p["templates"].([]any)
+	if len(list) != 2 || list[0] != "/opt/nuclei-templates/http/cves" || list[1] != "/work/content-9.yaml" {
+		t.Fatalf("templates = %v", p["templates"])
+	}
+	if b, err := os.ReadFile(filepath.Join(workDir, "content-9.yaml")); err != nil || string(b) != template {
+		t.Fatalf("materialized template = %q, %v", b, err)
+	}
+}
+
+func TestMaterializeScanContentRejectsBadChecksum(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Content-Kind", "wordlist")
+		w.Header().Set("X-Content-SHA256", strings.Repeat("0", 64))
+		_, _ = w.Write([]byte("admin\n"))
+	}))
+	defer srv.Close()
+	c := &nodeClient{
+		cfg:  config{controlPlane: srv.URL, nodeToken: "node-token", workRoot: t.TempDir()},
+		http: srv.Client(),
+	}
+	_, err := c.materializeScanContent(context.Background(),
+		json.RawMessage(`{"wordlist_content_id":7}`), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
+		t.Fatalf("checksum error = %v", err)
+	}
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 func TestAwaitControlPlaneRetriesUntilReady(t *testing.T) {
@@ -492,6 +583,26 @@ func TestNucleiCommandLoadsOnlineTemplates(t *testing.T) {
 	joined = strings.Join(args, " ")
 	if !strings.Contains(joined, "-turl https://example.com/poc.yaml") || !strings.Contains(joined, "-t /opt/nuclei-templates") {
 		t.Fatalf("include_default_templates should keep both template sources: %v", args)
+	}
+}
+
+func TestNucleiRunsUploadedTemplatesAlongsideOnlineURLs(t *testing.T) {
+	args, _, err := engineCommand("nuclei", json.RawMessage(`{
+		"template_urls": ["https://example.com/poc.yaml"],
+		"templates": ["/work/content-9.yaml"]
+	}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-turl https://example.com/poc.yaml") {
+		t.Fatalf("online template url missing: %v", args)
+	}
+	if !strings.Contains(joined, "-t /work/content-9.yaml") {
+		t.Fatalf("uploaded template was skipped: %v", args)
+	}
+	if strings.Contains(joined, "-t /opt/nuclei-templates") {
+		t.Fatalf("uploaded templates must not silently add the default tree: %v", args)
 	}
 }
 

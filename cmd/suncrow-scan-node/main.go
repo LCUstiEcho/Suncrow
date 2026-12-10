@@ -219,6 +219,7 @@ type nodeClient struct {
 	cfg       config
 	http      *http.Client
 	tokenMu   sync.Mutex
+	contentMu sync.Mutex
 	token     string
 	fails     atomic.Int32
 	upgrading atomic.Bool
@@ -496,28 +497,34 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	}
 	defer os.RemoveAll(workDir)
 	_ = os.Chmod(workDir, 0o755)
+	// Content downloads happen before the engine starts and can take longer
+	// than a lease on a slow link, so heartbeat from the moment we own the dir.
+	hbCtx, hbCancel := context.WithCancel(ctx)
+	defer hbCancel()
+	go c.leaseHeartbeat(hbCtx, cancel, item.ID)
 	inputFile := filepath.Join(workDir, "input.txt")
 	if err := os.WriteFile(inputFile, []byte(strings.Join(targets, "\n")+"\n"), 0o644); err != nil {
 		return err
 	}
+	params, err := c.materializeScanContent(ctx, item.Params, workDir)
+	if err != nil {
+		return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
+	}
+	item.Params = params
 	var engineArgs []string
 	var outputName string
 	if item.Engine == "ffuf" {
-		engineArgs, outputName, err = ffufCommand(targets, item.Params)
+		engineArgs, outputName, err = ffufCommand(targets, params)
 	} else if item.Engine == "urls" {
-		engineArgs, outputName, err = urlsCommand(targets, item.Params)
+		engineArgs, outputName, err = urlsCommand(targets, params)
 	} else {
-		engineArgs, outputName, err = engineCommand(item.Engine, item.Params, unionPortList(inputs.Ports))
+		engineArgs, outputName, err = engineCommand(item.Engine, params, unionPortList(inputs.Ports))
 	}
 	if err != nil {
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
 	}
 	outputPath := filepath.Join(workDir, outputName)
 	containerName := fmt.Sprintf("suncrow-scan-%d-%d-%d", item.JobID, item.ID, item.LeaseEpoch)
-
-	hbCtx, hbCancel := context.WithCancel(ctx)
-	defer hbCancel()
-	go c.leaseHeartbeat(hbCtx, cancel, item.ID)
 
 	image, imageErr := c.engineImage(claim)
 	if imageErr != nil {
@@ -592,6 +599,151 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 		status = scan.RunStatusFailed
 	}
 	return c.finish(ctx, claim, status, exitCode, errText, observations)
+}
+
+// materializeScanContent turns operator-managed content ids into files the
+// engine container can read under /work. It must run before the engine args
+// are built: ffuf/dnsx take a wordlist path and nuclei takes template paths.
+func (c *nodeClient) materializeScanContent(ctx context.Context, params json.RawMessage, workDir string) (json.RawMessage, error) {
+	if len(bytes.TrimSpace(params)) == 0 {
+		return params, nil
+	}
+	var p map[string]any
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, fmt.Errorf("scan params: %w", err)
+	}
+	wordlistID, templateIDs, err := scan.ContentRefs(p)
+	if err != nil {
+		return nil, err
+	}
+	if wordlistID == 0 && len(templateIDs) == 0 {
+		return params, nil
+	}
+	if wordlistID > 0 {
+		path, err := c.fetchScanContent(ctx, wordlistID, workDir)
+		if err != nil {
+			return nil, err
+		}
+		delete(p, scan.ParamWordlistContentID)
+		p["wordlist"] = path
+	}
+	if len(templateIDs) > 0 {
+		templates := splitTemplateList(p["templates"])
+		seen := map[string]bool{}
+		out := make([]string, 0, len(templates)+len(templateIDs))
+		for _, existing := range templates {
+			if !seen[existing] {
+				seen[existing] = true
+				out = append(out, existing)
+			}
+		}
+		for _, id := range templateIDs {
+			path, err := c.fetchScanContent(ctx, id, workDir)
+			if err != nil {
+				return nil, err
+			}
+			if !seen[path] {
+				seen[path] = true
+				out = append(out, path)
+			}
+		}
+		delete(p, scan.ParamTemplateContentIDs)
+		p["templates"] = out
+	}
+	return json.Marshal(p)
+}
+
+// fetchScanContent downloads one immutable content row and links it into the
+// work dir. Content is cached per node because the id never changes bytes;
+// concurrent work items share a single download.
+func (c *nodeClient) fetchScanContent(ctx context.Context, id int64, workDir string) (string, error) {
+	c.contentMu.Lock()
+	defer c.contentMu.Unlock()
+	cacheDir := filepath.Join(c.cfg.workRoot, "suncrow-content")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		return "", fmt.Errorf("content cache: %w", err)
+	}
+	var cached string
+	for _, ext := range []string{".yaml", ".txt"} {
+		candidate := filepath.Join(cacheDir, fmt.Sprintf("content-%d%s", id, ext))
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			cached = candidate
+			break
+		}
+	}
+	if cached == "" {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+			fmt.Sprintf("%s/content/%d", c.apiBase(), id), nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.nodeToken())
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return "", fmt.Errorf("content %d: %w", id, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("content %d: %w", id, responseError(resp))
+		}
+		if resp.ContentLength > int64(scan.MaxScanContentBytes) {
+			return "", fmt.Errorf("content %d exceeds the %d byte limit", id, scan.MaxScanContentBytes)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, int64(scan.MaxScanContentBytes)+1))
+		if err != nil {
+			return "", fmt.Errorf("content %d: %w", id, err)
+		}
+		if len(body) == 0 || len(body) > scan.MaxScanContentBytes {
+			return "", fmt.Errorf("content %d is empty or exceeds the %d byte limit", id, scan.MaxScanContentBytes)
+		}
+		want := strings.TrimSpace(resp.Header.Get("X-Content-SHA256"))
+		if want == "" {
+			return "", fmt.Errorf("content %d: control plane did not send a sha256", id)
+		}
+		sum := sha256.Sum256(body)
+		if !strings.EqualFold(want, hex.EncodeToString(sum[:])) {
+			return "", fmt.Errorf("content %d: sha256 mismatch", id)
+		}
+		ext := ".bin"
+		switch resp.Header.Get("X-Content-Kind") {
+		case "wordlist":
+			ext = ".txt"
+		case "nuclei_template":
+			ext = ".yaml"
+		default:
+			return "", fmt.Errorf("content %d: unknown kind %q", id, resp.Header.Get("X-Content-Kind"))
+		}
+		cached = filepath.Join(cacheDir, fmt.Sprintf("content-%d%s", id, ext))
+		tmp := cached + ".tmp"
+		if err := os.WriteFile(tmp, body, 0o600); err != nil {
+			return "", fmt.Errorf("content %d: %w", id, err)
+		}
+		if err := os.Rename(tmp, cached); err != nil {
+			_ = os.Remove(tmp)
+			return "", fmt.Errorf("content %d: %w", id, err)
+		}
+	}
+	name := filepath.Base(cached)
+	dest := filepath.Join(workDir, name)
+	if err := os.Link(cached, dest); err != nil {
+		src, openErr := os.Open(cached)
+		if openErr != nil {
+			return "", fmt.Errorf("content %d: %w", id, openErr)
+		}
+		defer src.Close()
+		dst, createErr := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+		if createErr != nil {
+			return "", fmt.Errorf("content %d: %w", id, createErr)
+		}
+		if _, copyErr := io.Copy(dst, src); copyErr != nil {
+			_ = dst.Close()
+			return "", fmt.Errorf("content %d: %w", id, copyErr)
+		}
+		if closeErr := dst.Close(); closeErr != nil {
+			return "", fmt.Errorf("content %d: %w", id, closeErr)
+		}
+	}
+	return "/work/" + name, nil
 }
 
 func (c *nodeClient) leaseHeartbeat(ctx context.Context, cancel context.CancelFunc, workItemID int64) {
@@ -952,11 +1104,17 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		// operator who names a specific POC usually wants only that POC, not the
 		// whole default tree running alongside it. include_default_templates
 		// brings the baseline back when both are wanted.
-		if paramBool(p, "include_default_templates", len(templateURLs) == 0 && len(workflowURLs) == 0) {
-			templates := nucleiTemplateSet(p)
+		explicitTemplates := splitTemplateList(p["templates"])
+		runTemplateSet := len(explicitTemplates) > 0 ||
+			paramBool(p, "include_default_templates", len(templateURLs) == 0 && len(workflowURLs) == 0)
+		if runTemplateSet {
+			templates := explicitTemplates
+			if len(templates) == 0 {
+				templates = nucleiTemplateSet(p)
+			}
 			// The baseline set intentionally skips the heavy DAST tree, so an
 			// explicit dast:true must opt that directory back in.
-			if paramBool(p, "dast", false) && len(splitTemplateList(p["templates"])) == 0 {
+			if paramBool(p, "dast", false) && len(explicitTemplates) == 0 {
 				templates = append(templates, dastTemplatesDir)
 			}
 			if len(templates) > 0 {

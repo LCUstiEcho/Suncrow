@@ -42,6 +42,7 @@ import type {
   ScanJob,
   ScanNode,
   ScanProfile,
+  ScanContent,
   ScanSchedule,
   SessionTokenUsage,
   Settings,
@@ -5701,6 +5702,29 @@ export const fingerprintRules: WebFingerprintRule[] = [
     priority: 75,
     created_at: T("2026-12-01T08:05:00Z"),
     updated_at: T("2026-12-01T08:05:00Z"),
+  },
+];
+
+export const scanContent: ScanContent[] = [
+  {
+    id: 1,
+    kind: "wordlist",
+    name: "API paths",
+    filename: "api-paths.txt",
+    sha256: "a6f3c1b7d2e4f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081",
+    size_bytes: 18432,
+    created_by: "Suncrow",
+    created_at: T("2026-12-09T08:00:00Z"),
+  },
+  {
+    id: 2,
+    kind: "nuclei_template",
+    name: "Exposed Jenkins",
+    filename: "jenkins-exposed.yaml",
+    sha256: "b7e2d1c0a9f8473625140f1e2d3c4b5a69788796a5b4c3d2e1f001122334455",
+    size_bytes: 1204,
+    created_by: "Suncrow",
+    created_at: T("2026-12-09T08:05:00Z"),
   },
 ];
 

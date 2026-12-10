@@ -2416,6 +2416,11 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (path === "/scan/fingerprints" && m === "GET") {
     return { rules: D.fingerprintRules };
   }
+  if (path === "/scan/content" && m === "GET") {
+    const kind = q.get("kind");
+    const content = D.scanContent.filter((item) => !kind || item.kind === kind);
+    return { content, count: content.length };
+  }
   if (path === "/page-monitors" && m === "GET") {
     const companyID = Number(q.get("company_id") ?? 0);
     const monitors = D.pageMonitors.filter((monitor) => companyID <= 0 || monitor.company_id === companyID);

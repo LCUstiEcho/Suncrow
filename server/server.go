@@ -1021,6 +1021,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/scan/imports", perm.Operate, s.listScanImports)
 	s.handle(mux, "GET /api/scan/imports/{id}", perm.Operate, s.getScanImport)
 	s.handle(mux, "GET /api/scan/imports/{id}/items", perm.Operate, s.listScanImportItems)
+	s.handle(mux, "GET /api/scan/content", perm.Operate, s.listScanContent)
+	s.handle(mux, "POST /api/scan/content", perm.SystemAdmin, s.uploadScanContent)
+	s.handle(mux, "DELETE /api/scan/content/{id}", perm.SystemAdmin, s.deleteScanContent)
 	s.handle(mux, "GET /api/asset-sources/fofa/status", perm.SystemAdmin, s.fofaStatus)
 	s.handle(mux, "PUT /api/asset-sources/fofa/config", perm.SystemAdmin, s.fofaConfig)
 	s.handle(mux, "POST /api/asset-sources/fofa/test", perm.SystemAdmin, s.fofaTest)
@@ -1087,6 +1090,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/scan-node/v1/work/{id}/result", perm.Public, s.scanNodeWorkResult)
 	s.handle(mux, "POST /api/scan-node/v1/work/{id}/artifact", perm.Public, s.scanNodeWorkArtifact)
 	s.handle(mux, "POST /api/scan-node/v1/commands/{id}/result", perm.Public, s.scanNodeCommandResult)
+	s.handle(mux, "GET /api/scan-node/v1/content/{id}", perm.Public, s.scanNodeContent)
 
 	// asset system
 	s.handle(mux, "GET /api/assets", perm.View, s.listAssets)

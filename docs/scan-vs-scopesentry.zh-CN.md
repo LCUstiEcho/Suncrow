@@ -84,10 +84,11 @@ P0 四项已于 2026-12-09 落地，实现与验证记录见
 5. **目录扫描** ✅：ffuf 默认开启自动校准（`-ac`，可用 `-acc` 指定校准串），
    支持 `recursion` / `recursion_depth` / `recursion_strategy`；新增内置
    `web-dir` 预设。
-6. **POC/模板管理** ✅（在线 URL 方式）：nuclei stage 支持
-   `template_urls` / `workflow_urls`（`-turl` / `-wurl`），可直接引用在线
-   POC；设置 `include_default_templates=true` 时同时运行内置模板。完整的
-   模板包管理页仍可作为后续增强。
+6. **POC/模板管理** ✅：`/scan/content` 管理页支持上传不可变的字典与单文件
+   nuclei 模板（2 MiB 上限，SHA-256 校验，引用中的内容禁止删除）。工作流通过
+   `wordlist_content_id`（ffuf/dnsx）和 `template_content_ids`（nuclei）引用；
+   领取作业的节点按需下载并缓存，无需重建镜像或共享卷。nuclei stage 仍支持
+   `template_urls` / `workflow_urls`（`-turl` / `-wurl`）直接引用在线 POC。
 7. **扫描完成通知** ✅：`scan_job_finished` 事件接入作业状态机终态
    （completed/partial/failed），消息含企业、资产/候选数量与耗时；渠道需开启
    “扫描作业完成通知”开关（实时模式）。
