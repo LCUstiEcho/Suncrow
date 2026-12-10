@@ -140,7 +140,27 @@ func (s *Server) scanNodeClaim(w http.ResponseWriter, r *http.Request) {
 		writeScanNodeErr(w, err)
 		return
 	}
+	applyLocalEngineImageAlias(node, claims, os.Getenv("SUNCROW_SCAN_LOCAL_ENGINE_IMAGE"))
 	writeJSON(w, http.StatusOK, map[string]any{"claims": claims, "count": len(claims)})
+}
+
+// applyLocalEngineImageAlias lets the built-in node use the same pinned image
+// through a loopback registry alias. The digest comes from the engine pack and
+// is never changed here; only the registry host differs from the public address
+// workers use.
+func applyLocalEngineImageAlias(node *scan.Node, claims []scan.WorkClaim, alias string) {
+	if node == nil || node.Kind != scan.NodeKindLocal {
+		return
+	}
+	alias = strings.TrimSpace(alias)
+	if alias == "" || strings.Contains(alias, "@") {
+		return
+	}
+	for i := range claims {
+		if claims[i].EnginePack != nil {
+			claims[i].EnginePack.Image = alias
+		}
+	}
 }
 
 // POST /api/scan-node/v1/work/{id}/heartbeat

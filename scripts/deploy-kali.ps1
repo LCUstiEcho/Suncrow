@@ -103,6 +103,44 @@ if [ "$scan_node" -eq 1 ]; then
   esac
 fi
 
+# pin_scan_engine publishes the locally built toolbox to the optional registry
+# and refreshes the immutable digest. The built-in node uses a loopback alias so
+# it is not forced to trust the LAN HTTP registry; both aliases carry the same
+# digest.
+pin_scan_engine(){
+  local canonical local_image repo_tag registry_port digest
+  if [ "$(env_value SUNCROW_SCAN_PIN_LOCAL_REGISTRY 0)" != "1" ]; then
+    echo "scan engine pinning skipped (SUNCROW_SCAN_PIN_LOCAL_REGISTRY != 1)"
+    return 0
+  fi
+  canonical="$(env_value SUNCROW_SCAN_ENGINE_IMAGE "")"
+  case "$canonical" in
+    ""|suncrow-scan-engine:*|*"@"*)
+      echo "scan engine pinning skipped: set SUNCROW_SCAN_ENGINE_IMAGE to a registry repository, got '$canonical'" >&2
+      return 0
+      ;;
+  esac
+  if ! docker compose ps registry --format '{{.State}}' 2>/dev/null | grep -qx 'running'; then
+    echo "scan engine pinning skipped: registry service is not running" >&2
+    return 0
+  fi
+  registry_port="$(env_value SUNCROW_REGISTRY_PORT 5000)"
+  repo_tag="${canonical#*/}"
+  local_image="$(env_value SUNCROW_SCAN_LOCAL_ENGINE_IMAGE "")"
+  [ -n "$local_image" ] || local_image="127.0.0.1:${registry_port}/${repo_tag}"
+  docker tag suncrow-scan-engine:local "$local_image"
+  docker push "$local_image" >/dev/null
+  digest="$(docker image inspect "$local_image" --format '{{index .RepoDigests 0}}' | sed 's/.*@//')"
+  if [ "${digest#sha256:}" = "$digest" ] || [ ${#digest} -ne 71 ]; then
+    echo "scan engine pinning failed: invalid digest '$digest'" >&2
+    return 1
+  fi
+  set_env SUNCROW_SCAN_ENGINE_DIGEST "$digest"
+  set_env SUNCROW_SCAN_LOCAL_ENGINE_IMAGE "$local_image"
+  set_env SUNCROW_SCAN_ALLOW_UNPINNED "0"
+  echo "scan engine pinned: $canonical@$digest (local alias $local_image)"
+}
+
 panel_host="$(env_value SUNCROW_BIND_ADDR 127.0.0.1)"
 case "$panel_host" in
   ''|0.0.0.0|::|'[::]') panel_host=127.0.0.1 ;;
@@ -198,6 +236,7 @@ docker compose --profile build-only build suncrow-worker suncrow-egress-proxy
 if [ "$scan_node" -eq 1 ]; then
   docker compose --profile scan build suncrow-scan-node
 fi
+pin_scan_engine || exit 1
 
 docker compose up -d suncrow suncrow-runner
 if ! wait_panel; then
