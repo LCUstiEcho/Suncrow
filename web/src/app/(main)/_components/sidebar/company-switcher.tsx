@@ -4,9 +4,9 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { BuildingIcon, CheckIcon, ChevronsUpDown, LayersIcon } from "lucide-react";
+import { CheckIcon, ChevronsUpDown, LayersIcon, Settings2Icon } from "lucide-react";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { CompanyAvatar } from "@/components/company-avatar";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -62,6 +62,10 @@ export function CompanySwitcher() {
   }, [open, companyId]);
 
   const active = companyId === null ? null : (companies.find((c) => c.id === companyId) ?? null);
+  let subtitle = t("Every target in view");
+  if (companyId !== null) {
+    subtitle = active ? t("{count} assets", { count: active.asset_count }) : t("Company");
+  }
 
   const select = (id: number | null, name = "") => {
     setCompany(id, name);
@@ -77,44 +81,45 @@ export function CompanySwitcher() {
             <SidebarMenuButton
               size="lg"
               aria-label={t("Switch company")}
-              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              className="group/company h-12 gap-2.5 rounded-xl border border-sidebar-border/60 bg-sidebar-accent/25 px-2 py-1.5 shadow-none transition-colors hover:border-sidebar-border hover:bg-sidebar-accent/60 data-[state=open]:border-sidebar-border data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:p-0"
             >
               {active ? (
-                <Avatar className="size-8 shrink-0 rounded-md">
-                  {active.logo ? <AvatarImage src={active.logo} alt={active.name} /> : null}
-                  <AvatarFallback className="rounded-md text-xs">
-                    {(active.name.trim()[0] ?? "?").toUpperCase()}
-                  </AvatarFallback>
-                </Avatar>
+                <CompanyAvatar
+                  name={active.name}
+                  logo={active.logo_url ?? active.logo}
+                  shape="square"
+                  className="size-8 ring-1 ring-sidebar-border/60"
+                  fallbackClassName="text-xs"
+                />
               ) : (
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-accent">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary/15 to-primary/5 text-primary ring-1 ring-sidebar-border/60">
                   <LayersIcon className="size-4" />
                 </div>
               )}
-              <div className="grid flex-1 text-left leading-tight">
-                <span className="truncate font-medium text-sm">
+              <div className="grid min-w-0 flex-1 gap-0.5 text-left group-data-[collapsible=icon]:hidden">
+                <span className="truncate font-medium text-[13px] leading-tight">
                   {companyName || active?.name || t("All companies")}
                 </span>
-                <span className="truncate text-muted-foreground text-xs">
-                  {companyId === null
-                    ? t("Every target in view")
-                    : active
-                      ? t("{count} assets", { count: active.asset_count })
-                      : t("Company")}
-                </span>
+                <span className="truncate text-[10.5px] text-sidebar-foreground/55 leading-tight">{subtitle}</span>
               </div>
-              <ChevronsUpDown className="ml-auto size-4 shrink-0 opacity-60" />
+              <ChevronsUpDown className="ml-auto size-3.5 shrink-0 text-sidebar-foreground/45 transition-transform group-data-[collapsible=icon]:hidden group-data-[state=open]/company:rotate-180" />
             </SidebarMenuButton>
           </PopoverTrigger>
-          <PopoverContent className="w-64 p-0" align="start">
+          <PopoverContent className="w-72 overflow-hidden p-0 shadow-xl" align="start" sideOffset={6}>
             <Command>
               <CommandInput placeholder={t("Search company…")} />
-              <CommandList>
+              <CommandList className="max-h-80">
                 <CommandEmpty>{error ? t("Failed to load companies") : t("No company found")}</CommandEmpty>
                 <CommandGroup>
-                  <CommandItem value="__all__ all companies" onSelect={() => select(null)}>
-                    <LayersIcon className="size-4" />
-                    <span className="flex-1 truncate">{t("All companies")}</span>
+                  <CommandItem
+                    value="__all__ all companies"
+                    onSelect={() => select(null)}
+                    className="gap-2.5 rounded-lg px-2 py-2"
+                  >
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                      <LayersIcon className="size-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{t("All companies")}</span>
                     <CheckIcon className={cn("size-4", companyId === null ? "opacity-100" : "opacity-0")} />
                   </CommandItem>
                 </CommandGroup>
@@ -127,10 +132,20 @@ export function CompanySwitcher() {
                           key={company.id}
                           value={`${company.name} ${company.id}`}
                           onSelect={() => select(company.id, company.name)}
+                          className="gap-2.5 rounded-lg px-2 py-2"
                         >
-                          <BuildingIcon className="size-4 shrink-0" />
-                          <span className="flex-1 truncate">{company.name}</span>
-                          <span className="text-muted-foreground text-xs tabular-nums">{company.asset_count}</span>
+                          <CompanyAvatar
+                            name={company.name}
+                            logo={company.logo_url ?? company.logo}
+                            shape="square"
+                            className="size-6"
+                            fallbackClassName="text-[10px]"
+                            imageClassName="p-0.5"
+                          />
+                          <span className="min-w-0 flex-1 truncate">{company.name}</span>
+                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+                            {company.asset_count}
+                          </span>
                           <CheckIcon className={cn("size-4", companyId === company.id ? "opacity-100" : "opacity-0")} />
                         </CommandItem>
                       ))}
@@ -142,6 +157,7 @@ export function CompanySwitcher() {
             <div className="border-t p-2">
               <Button variant="ghost" size="sm" className="w-full justify-start" asChild>
                 <Link prefetch={false} href="/function/companies">
+                  <Settings2Icon className="size-3.5" />
                   {t("Manage companies")}
                 </Link>
               </Button>

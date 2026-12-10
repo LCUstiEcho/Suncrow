@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CompanyAvatar } from "@/components/company-avatar";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
@@ -30,7 +31,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -49,10 +49,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { parseCompanyScopeText } from "@/lib/company-scope";
 import { useCompanyLogo } from "@/lib/company-logo";
+import { parseCompanyScopeText } from "@/lib/company-scope";
 import type { Company, CompanyScopeRule } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 const SCOPE_KIND_LABEL: Record<string, string> = {
   domain: t("Domain"),
@@ -306,47 +305,6 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
   );
 }
 
-const AVATAR_TONES = [
-  "bg-gradient-to-br from-sky-500/25 to-cyan-500/5 text-sky-600 dark:text-sky-300",
-  "bg-gradient-to-br from-violet-500/25 to-fuchsia-500/5 text-violet-600 dark:text-violet-300",
-  "bg-gradient-to-br from-emerald-500/25 to-teal-500/5 text-emerald-600 dark:text-emerald-300",
-  "bg-gradient-to-br from-amber-500/25 to-orange-500/5 text-amber-600 dark:text-amber-300",
-  "bg-gradient-to-br from-rose-500/25 to-pink-500/5 text-rose-600 dark:text-rose-300",
-  "bg-gradient-to-br from-blue-500/25 to-indigo-500/5 text-blue-600 dark:text-blue-300",
-];
-
-function CompanyAvatar({
-  name,
-  logo,
-  className,
-}: {
-  name: string;
-  logo?: string;
-  className?: string;
-}) {
-  const initial = (name.trim()[0] ?? "?").toUpperCase();
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  const tone = AVATAR_TONES[hash % AVATAR_TONES.length];
-  const { src, loading } = useCompanyLogo(logo);
-  const [broken, setBroken] = React.useState(false);
-  React.useEffect(() => setBroken(false), [src]);
-  return (
-    <Avatar className={cn("size-9 shrink-0", className, loading && "animate-pulse")}>
-      {src && !broken ? (
-        <AvatarImage
-          src={src}
-          alt={name}
-          loading="lazy"
-          onError={() => setBroken(true)}
-          className="bg-background object-contain p-1"
-        />
-      ) : null}
-      <AvatarFallback className={cn("font-semibold text-[13px]", tone)}>{initial}</AvatarFallback>
-    </Avatar>
-  );
-}
-
 const COMPANY_LOGO_MAX_BYTES = 512 << 10;
 const COMPANY_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
@@ -473,11 +431,7 @@ function CompanyLogoDialog({ company, onSaved }: { company: Company; onSaved: ()
             <div className="min-w-0">
               <p className="truncate font-medium text-sm">{company.name}</p>
               <Badge variant="outline" className="mt-1.5 text-[10px]">
-                {source === "custom"
-                  ? t("Custom")
-                  : source === "auto"
-                    ? t("Automatic")
-                    : t("Default")}
+                {source === "custom" ? t("Custom") : source === "auto" ? t("Automatic") : t("Default")}
               </Badge>
               <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
                 {t("Automatic logos come from this company's assets or primary scope domain.")}
