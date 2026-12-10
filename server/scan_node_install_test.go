@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -27,6 +28,26 @@ func TestScanNodeInstallScriptContract(t *testing.T) {
 		"sha256:<64 lowercase hex>",
 		"preflight:",
 		"SSL_CERT_FILE",
+		"SUNCROW_SCAN_AUTO_INSTALL",
+		"SUNCROW_SCAN_CHECK_ONLY",
+		"${SUNCROW_SCAN_AUTO_INSTALL:-1}",
+		"SUNCROW_SCAN_MIN_DISK_MB",
+		"SUNCROW_SCAN_MIN_MEM_MB",
+		"SUNCROW_SCAN_MIN_DOCKER_MAJOR",
+		"--check|--check-only",
+		"--install-deps",
+		"--no-install-deps",
+		"[PASS]",
+		"[WARN]",
+		"[FAIL]",
+		"apt-get",
+		"dnf",
+		"yum",
+		"apk",
+		"docker info",
+		"docker version --format",
+		"MemTotal",
+		"df -Pk",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("install script is missing %q", want)
@@ -43,6 +64,18 @@ func TestScanNodeInstallScriptContract(t *testing.T) {
 	}
 	if strings.HasSuffix(strings.TrimSpace(script), `\`) {
 		t.Error("install script ends with a dangling shell continuation")
+	}
+}
+
+func TestScanNodeInstallScriptIsValidPOSIXShell(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh is not available on this host")
+	}
+	cmd := exec.Command(sh, "-n")
+	cmd.Stdin = strings.NewReader(scanNodeInstallScriptBody)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install script has a shell syntax error: %v\n%s", err, out)
 	}
 }
 
