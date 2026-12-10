@@ -1113,6 +1113,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/assets/{id}/completion", perm.View, s.assetCompletionStatus)
 	s.handle(mux, "POST /api/assets", perm.Operate, s.insertAssets)
 	s.handle(mux, "POST /api/assets/enrich", perm.Operate, s.enrichAssets)
+	s.handle(mux, "POST /api/assets/collection-backfill", perm.Operate, s.backfillAssetCollection)
 	s.handle(mux, "DELETE /api/assets", perm.Operate, s.deleteAssets)
 
 	// company system

@@ -74,6 +74,7 @@ export function AssetOverviewPanel({
   onOpenUnassigned,
   onReviewQuality,
   onRefresh,
+  onBackfillCollection,
 }: {
   overview: AssetOverview | null;
   health?: AssetHealth | null;
@@ -87,6 +88,7 @@ export function AssetOverviewPanel({
   onOpenUnassigned: () => void;
   onReviewQuality: () => void;
   onRefresh: () => void;
+  onBackfillCollection: () => void;
 }) {
   if (!overview) {
     return (
@@ -404,6 +406,18 @@ export function AssetOverviewPanel({
                   )}
                 </>
               )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full justify-between border-dashed"
+                onClick={onBackfillCollection}
+              >
+                <span className="flex items-center gap-1.5">
+                  <RefreshCwIcon className="size-3.5" />
+                  {t("Backfill structured collection")}
+                </span>
+                <ArrowRightIcon className="size-3.5 opacity-50" />
+              </Button>
             </CardContent>
           </Card>
 

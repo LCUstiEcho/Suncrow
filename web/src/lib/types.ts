@@ -402,6 +402,21 @@ export interface AssetCollection {
   relationships: AssetRelationship[];
 }
 
+export interface AssetCollectionBackfillCounts {
+  dns: number;
+  http: number;
+  identity: number;
+  assets: number;
+}
+
+export interface AssetCollectionBackfillResult {
+  dry_run: boolean;
+  counts: AssetCollectionBackfillCounts;
+  queued: string[];
+  skipped: string[];
+  dropped: string[];
+}
+
 export interface AssetProvenance {
   id: number;
   asset_id: number;

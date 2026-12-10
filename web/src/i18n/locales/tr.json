@@ -4528,5 +4528,14 @@
   "Attribution": "Atıf",
   "Relationships": "İlişkiler",
   "No structured collection data yet.": "Henüz yapılandırılmış koleksiyon verisi yok.",
-  "Not collected yet.": "Henüz toplanmadı."
+  "Not collected yet.": "Henüz toplanmadı.",
+  "Backfill collection data": "Koleksiyon verisini doldur",
+  "Re-collect structured DNS, HTTP, certificate and ASN data for historical assets. Up to {count} assets are queued per run; completed lanes are cooled down for 7 days.": "Geçmiş varlıklar için yapılandırılmış DNS, HTTP, sertifika ve ASN verilerini yeniden topla. Her çalıştırmada en fazla {count} varlık kuyruğa alınır; tamamlanan hatlar 7 gün bekletilir.",
+  "Checking backfill candidates…": "Doldurulacak varlıklar kontrol ediliyor…",
+  "Assets to backfill": "Doldurulacak varlıklar",
+  "Nothing to backfill right now.": "Şu anda doldurulacak bir şey yok.",
+  "Start backfill": "Doldurmayı başlat",
+  "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "Doldurma kuyruğa alındı: {queued} görev, {skipped} atlandı, {dropped} bırakıldı.",
+  "Failed to backfill collection: {error}": "Koleksiyon doldurulamadı: {error}",
+  "Backfill structured collection": "Yapılandırılmış koleksiyonu doldur"
 }

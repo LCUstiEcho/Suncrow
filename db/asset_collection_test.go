@@ -146,3 +146,135 @@ func TestAssetCollectionRoundTrip(t *testing.T) {
 		t.Fatalf("dns after replace = %+v", collection.DNS)
 	}
 }
+
+func TestResolveAssetRelationships(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	suffix := time.Now().UnixNano()
+	as := d.Assets()
+	sourceDomain := fmt.Sprintf("rel-source-%d.example.com", suffix)
+	sourceID, err := as.UpsertRootDomain(UpsertRootDomainReq{Domain: sourceDomain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetDomain := fmt.Sprintf("rel-target-%d.example.com", suffix)
+	targetID, err := as.UpsertSubdomain(UpsertSubdomainReq{Domain: targetDomain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serviceURL := fmt.Sprintf("https://rel-service-%d.example.com/", suffix)
+	serviceID, err := as.UpsertHTTPService(UpsertHTTPServiceReq{URL: serviceURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM assets WHERE id = ANY($1::bigint[])`, []int64{sourceID, targetID, serviceID})
+	})
+
+	if err := as.UpsertAssetRelationship(AssetRelationship{
+		FromAssetID: sourceID, ToKey: targetDomain, Relation: "cname_to", Source: "dns",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := as.UpsertAssetRelationship(AssetRelationship{
+		FromAssetID: sourceID, ToKey: serviceURL, Relation: "redirects_to", Source: "http",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := as.ResolveAssetRelationships(50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved < 2 {
+		t.Fatalf("resolved = %d, want at least 2", resolved)
+	}
+	rels, err := as.ListAssetRelationships(sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := map[string]int64{}
+	for _, rel := range rels {
+		if rel.ToAssetID != nil {
+			linked[rel.Relation] = *rel.ToAssetID
+		}
+	}
+	if linked["cname_to"] != targetID {
+		t.Fatalf("cname_to target = %v, want %d", linked["cname_to"], targetID)
+	}
+	if linked["redirects_to"] != serviceID {
+		t.Fatalf("redirects_to target = %v, want %d", linked["redirects_to"], serviceID)
+	}
+}
+
+func TestCollectionBackfillCandidates(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	suffix := time.Now().UnixNano()
+	as := d.Assets()
+	completion := d.Completion()
+	domain := fmt.Sprintf("backfill-%d.example.com", suffix)
+	dnsID, err := as.UpsertSubdomain(UpsertSubdomainReq{Domain: domain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serviceURL := fmt.Sprintf("https://backfill-svc-%d.example.com/", suffix)
+	httpID, err := as.UpsertHTTPService(UpsertHTTPServiceReq{URL: serviceURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipID, err := as.UpsertIP(UpsertIPReq{IP: fmt.Sprintf("198.51.100.%d", suffix%200+10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM assets WHERE id = ANY($1::bigint[])`, []int64{dnsID, httpID, ipID})
+	})
+
+	for _, item := range []struct {
+		kind string
+		id   int64
+	}{{"dns", dnsID}, {"http", httpID}, {"identity", ipID}} {
+		if err := completion.Reset(item.kind, item.id); err != nil {
+			t.Fatal(err)
+		}
+		if err := completion.MarkDone(item.kind, item.id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Exec(`
+UPDATE asset_completion SET last_attempt_at=now() - interval '30 days'
+WHERE asset_id=$1 AND kind=$2`, item.id, item.kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dns, httpIDs, identity, err := as.CollectionBackfillCandidates(0, 50, 7*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsID(dns, dnsID) {
+		t.Fatalf("dns candidates = %v, want %d", dns, dnsID)
+	}
+	if !containsID(httpIDs, httpID) {
+		t.Fatalf("http candidates = %v, want %d", httpIDs, httpID)
+	}
+	if !containsID(identity, ipID) {
+		t.Fatalf("identity candidates = %v, want %d", identity, ipID)
+	}
+}
+
+func containsID(ids []int64, want int64) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}

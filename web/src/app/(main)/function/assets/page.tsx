@@ -83,6 +83,7 @@ import { httpStatusTone } from "@/lib/status";
 import type {
   Asset,
   AssetCollection,
+  AssetCollectionBackfillResult,
   AssetCompletion,
   AssetCompletionLane,
   AssetFamilyDetail,
@@ -587,6 +588,50 @@ export default function AssetsPage() {
     }
   };
 
+  const [backfillOpen, setBackfillOpen] = React.useState(false);
+  const [backfillPreview, setBackfillPreview] = React.useState<AssetCollectionBackfillResult | null>(null);
+  const [backfillLoading, setBackfillLoading] = React.useState(false);
+  const [backfillRunning, setBackfillRunning] = React.useState(false);
+  const openBackfill = async () => {
+    setBackfillOpen(true);
+    setBackfillPreview(null);
+    setBackfillLoading(true);
+    try {
+      const result = await api.assetCollectionBackfill({ companyId, limit: 200, dryRun: true });
+      setBackfillPreview(result);
+    } catch (error) {
+      setBackfillOpen(false);
+      toast.error(t("Failed to backfill collection: {error}", { error: (error as Error).message }));
+    } finally {
+      setBackfillLoading(false);
+    }
+  };
+  const runBackfill = async () => {
+    if (backfillRunning) return;
+    setBackfillRunning(true);
+    try {
+      const result = await api.assetCollectionBackfill({ companyId, limit: 200, dryRun: false });
+      setBackfillOpen(false);
+      const queued = result.queued.length;
+      if (queued === 0) {
+        toast.info(t("Nothing to backfill right now."));
+      } else {
+        toast.success(
+          t("Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.", {
+            queued,
+            skipped: result.skipped.length,
+            dropped: result.dropped.length,
+          }),
+        );
+        refresh();
+      }
+    } catch (error) {
+      toast.error(t("Failed to backfill collection: {error}", { error: (error as Error).message }));
+    } finally {
+      setBackfillRunning(false);
+    }
+  };
+
   const searchBox = (
     <div className="w-full min-w-0 max-w-2xl">
       <AssetDslSearch
@@ -795,6 +840,7 @@ export default function AssetsPage() {
             }}
             onReviewQuality={openQuality}
             onRefresh={refresh}
+            onBackfillCollection={() => void openBackfill()}
           />
         ) : tab === "families" ? (
           <AssetFamiliesPanel
@@ -878,6 +924,72 @@ export default function AssetsPage() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deleting ? t("Deleting…") : t("Confirm delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={backfillOpen} onOpenChange={(open) => !backfillRunning && setBackfillOpen(open)}>
+        <AlertDialogContent className="sm:max-w-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <RefreshCwIcon className="size-4" />
+              </span>
+              {t("Backfill collection data")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(
+                "Re-collect structured DNS, HTTP, certificate and ASN data for historical assets. Up to {count} assets are queued per run; completed lanes are cooled down for 7 days.",
+                { count: 200 },
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-xl border border-border/70 bg-muted/20 p-4">
+            {backfillLoading ? (
+              <p className="flex items-center gap-2 text-muted-foreground text-sm">
+                <LoaderCircleIcon className="size-4 animate-spin" />
+                {t("Checking backfill candidates…")}
+              </p>
+            ) : backfillPreview && backfillPreview.counts.assets > 0 ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground text-xs">{t("Assets to backfill")}</span>
+                  <Badge variant="secondary" className="font-medium tabular-nums">
+                    {backfillPreview.counts.assets}
+                  </Badge>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    DNS · {backfillPreview.counts.dns}
+                  </Badge>
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    HTTP · {backfillPreview.counts.http}
+                  </Badge>
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    ASN · {backfillPreview.counts.identity}
+                  </Badge>
+                </div>
+              </div>
+            ) : (
+              <p className="text-muted-foreground text-sm">{t("Nothing to backfill right now.")}</p>
+            )}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={backfillRunning}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={backfillLoading || backfillRunning || !backfillPreview || backfillPreview.counts.assets === 0}
+              onClick={(event) => {
+                event.preventDefault();
+                void runBackfill();
+              }}
+            >
+              {backfillRunning ? (
+                <LoaderCircleIcon className="size-4 animate-spin" />
+              ) : (
+                <RefreshCwIcon className="size-4" />
+              )}
+              {t("Start backfill")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

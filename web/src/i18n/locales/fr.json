@@ -4528,5 +4528,14 @@
   "Attribution": "Attribution",
   "Relationships": "Relations",
   "No structured collection data yet.": "Aucune donnée de collecte structurée pour le moment.",
-  "Not collected yet.": "Pas encore collecté."
+  "Not collected yet.": "Pas encore collecté.",
+  "Backfill collection data": "Reconstituer les données de collecte",
+  "Re-collect structured DNS, HTTP, certificate and ASN data for historical assets. Up to {count} assets are queued per run; completed lanes are cooled down for 7 days.": "Recollecter les données DNS, HTTP, certificats et ASN structurées pour les actifs historiques. Jusqu'à {count} actifs sont mis en file par exécution ; les volets terminés sont temporisés 7 jours.",
+  "Checking backfill candidates…": "Vérification des actifs à reconstituer…",
+  "Assets to backfill": "Actifs à reconstituer",
+  "Nothing to backfill right now.": "Rien à reconstituer pour le moment.",
+  "Start backfill": "Lancer la reconstitution",
+  "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "Reconstitution en file : {queued} tâches, {skipped} ignorées, {dropped} abandonnées.",
+  "Failed to backfill collection: {error}": "Échec de la reconstitution : {error}",
+  "Backfill structured collection": "Reconstituer la collecte structurée"
 }

@@ -4528,5 +4528,14 @@
   "Attribution": "Thông tin quy thuộc",
   "Relationships": "Quan hệ",
   "No structured collection data yet.": "Chưa có dữ liệu thu thập có cấu trúc.",
-  "Not collected yet.": "Chưa được thu thập."
+  "Not collected yet.": "Chưa được thu thập.",
+  "Backfill collection data": "Bổ sung dữ liệu thu thập",
+  "Re-collect structured DNS, HTTP, certificate and ASN data for historical assets. Up to {count} assets are queued per run; completed lanes are cooled down for 7 days.": "Thu thập lại dữ liệu DNS, HTTP, chứng chỉ và ASN có cấu trúc cho tài sản cũ. Tối đa {count} tài sản được xếp hàng mỗi lần chạy; các làn đã hoàn tất sẽ tạm nghỉ 7 ngày.",
+  "Checking backfill candidates…": "Đang kiểm tra tài sản cần bổ sung…",
+  "Assets to backfill": "Tài sản cần bổ sung",
+  "Nothing to backfill right now.": "Hiện không có gì cần bổ sung.",
+  "Start backfill": "Bắt đầu bổ sung",
+  "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "Đã xếp hàng bổ sung: {queued} tác vụ, bỏ qua {skipped}, loại {dropped}.",
+  "Failed to backfill collection: {error}": "Bổ sung thu thập thất bại: {error}",
+  "Backfill structured collection": "Bổ sung thu thập có cấu trúc"
 }

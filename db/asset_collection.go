@@ -723,6 +723,76 @@ ORDER BY relation, id`, assetID)
 	return out, rows.Err()
 }
 
+// ResolveAssetRelationships links stored CNAME/redirect keys to the asset row
+// once that target exists. Collection often observes a CNAME or redirect before
+// the target subdomain/service is upserted, so resolution runs separately and
+// repeatedly instead of being a one-shot at relationship-insert time.
+func (s *AssetStore) ResolveAssetRelationships(limit int) (int, error) {
+	if limit <= 0 || limit > 2000 {
+		limit = 200
+	}
+	total := 0
+	for _, query := range []string{
+		`
+UPDATE asset_relationships r
+SET to_asset_id = matched.asset_id
+FROM (
+    SELECT rel.id AS rel_id, (
+        SELECT a.id
+        FROM assets a
+        WHERE a.id <> rel.from_asset_id
+          AND rel.to_key <> ''
+          AND rel.to_key !~* '^https?://'
+          AND (a.domain = rel.to_key OR a.root_domain = rel.to_key)
+        ORDER BY CASE WHEN a.type = 'subdomain' THEN 0 ELSE 1 END, a.id
+        LIMIT 1
+    ) AS asset_id
+    FROM asset_relationships rel
+    WHERE rel.to_asset_id IS NULL
+      AND rel.to_key <> ''
+      AND rel.to_key !~* '^https?://'
+    ORDER BY rel.id
+    LIMIT $1
+) matched
+WHERE r.id = matched.rel_id
+  AND matched.asset_id IS NOT NULL`,
+		`
+UPDATE asset_relationships r
+SET to_asset_id = matched.asset_id
+FROM (
+    SELECT rel.id AS rel_id, (
+        SELECT a.id
+        FROM assets a
+        WHERE a.id <> rel.from_asset_id
+          AND rel.to_key ~* '^https?://'
+          AND (
+              lower(a.url) = lower(rel.to_key)
+              OR lower(a.url) = lower(rel.to_key) || '/'
+              OR lower(a.url) || '/' = lower(rel.to_key)
+          )
+        ORDER BY CASE WHEN a.type = 'service' THEN 0 ELSE 1 END, a.id
+        LIMIT 1
+    ) AS asset_id
+    FROM asset_relationships rel
+    WHERE rel.to_asset_id IS NULL
+      AND rel.to_key ~* '^https?://'
+    ORDER BY rel.id
+    LIMIT $1
+) matched
+WHERE r.id = matched.rel_id
+  AND matched.asset_id IS NOT NULL`,
+	} {
+		res, err := s.execer().Exec(query, limit)
+		if err != nil {
+			return total, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			total += int(n)
+		}
+	}
+	return total, nil
+}
+
 func sanitizeCollectionSource(source, fallback string) string {
 	source = strings.ToLower(SanitizeAssetText(source, 32))
 	if source == "" {
