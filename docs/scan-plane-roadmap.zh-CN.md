@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；控制面高可用仍属后续。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；控制面高可用仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 ## 1. 先说结论
@@ -68,6 +68,9 @@ Suncrow 单一控制面
 - `/scan/jobs`、`/scan/jobs/detail`、`/scan/schedules`、`/scan/nodes`、`/scan/workflows` 及独立 Scan 菜单已落地；
 - `scripts/restore-drill.sh` 可把备份恢复到临时库并校验 migration head 与核心表行数；Compose 提供可选的本地 `registry:2` profile；
 - `POST /api/scan/import` 支持 multipart 导入外部扫描结果，记录导入批次、items 和幂等结果，资产来源标记为 `import`；
+- 跨作业候选去重：`scan_candidates.fingerprint` 按企业、资产、引擎、模板、类别、严重级别和 URL 路径归一，规范行持有唯一 `dedup_key`，重复行保留各自作业/观测历史并指向 `duplicate_of`；默认候选列表隐藏重复项，作业详情可切换显示；
+- 流量资产桥：`POST /api/traffic/assets/import` 把录制代理捕获的主机和 HTTP 响应导入资产库，provenance 标记为 `traffic`；操作员显式选择企业，不会反向覆盖已有的显式归属；
+- Hunter 资产源：`scan/hunter` 客户端、`/api/asset-sources/hunter/*` 配置/测试/搜索接口和资产同步页 Hunter Tab，复用 FOFA 的预览批次与按 run 导入管线，provenance 标记为 `hunter`；
 - 本机扫描节点 token 文件在控制面容器重建后仍保持 `65532:65532 0400`，节点可以继续读取；
 - `db/schema.sql` 已有资产、任务范围、漏洞、证据和任务图。
 
@@ -76,7 +79,7 @@ Suncrow 单一控制面
 - 控制面高可用和多控制面协调；
 - APP / 小程序自动采集与独立 ICP 数据源；
 - UDP 扫描、NSE 脚本与弱口令爆破；
-- 跨作业 finding 级去重与插件市场。
+- 插件市场。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API 和运维演练已落地，控制面高可用仍属于路线图。
 
@@ -236,6 +239,26 @@ FOFA 已作为“外部资产索引”接入，不是扫描引擎，也不是授
 - **Agent 读取**：`get_asset_context` 支持 `id` / `ids` / `dsl`，返回资产、collection、provenance 和 gaps，默认限制 5 个资产、最多 20 个，避免一次把整库塞进上下文。
 
 TLS 与证书只在直连 pinned dialer（`intercept.GateOn`）时采集。经过 recording proxy 时 TLS 会被重签，落库的将是代理 CA 证书而不是目标证书，因此该路径只记录 HTTP 明细，不写证书和 TLS 字段。ASN 查询使用 Team Cymru 的 DNS 接口，不需要 API Key，也不向目标发送流量。根域名的 `discovery` lane 只访问 Cert Spotter 证书透明度和 HackerTarget 被动 DNS，结果以 `ct` / `passive_dns` 独立 provenance 写入，不向目标发包；`SUNCROW_CERTSPOTTER_TOKEN` 可选，用于提高 Cert Spotter 配额。
+
+### 2.5.2 Hunter 资产源
+
+`0084_hunter_asset_source.sql` 把 `asset_source_configs` / `asset_source_queries` / `asset_source_runs` 的 `source` 约束扩到 `('fofa','hunter')`，允许第二个搜索型连接器复用同一套预览批次和按 `run_id` 导入管线。
+
+- **客户端**：`scan/hunter` 调用 `/openApi/search`，查询语句按 Hunter 要求做 base64，返回行归一为 `fofa.Item`（host/domain/ip/port/protocol/title/server/observed_at），因此不需要第二套资产行契约；
+- **控制面 API**：`GET /api/asset-sources/hunter/status`、`PUT .../config`、`POST .../test`、`POST .../search`；搜索接口一次返回预览批次（run + items），可带 `import=true` 直接导入，导入仍要求 `confirm_authorized=true`；
+- **provenance**：`source_kind = hunter`、`source_ref = hunter:run:<id>`，优先级低于 FOFA、高于 ScopeSentry，不会把外部索引时间当成 Suncrow 的直接观测时间；
+- **边界**：与 FOFA 一样，不自动写企业 scope、不创建 finding、不更新既有资产的 `last_seen`；API Key 由部署方自行提供。
+
+### 2.5.3 流量资产桥与跨作业候选去重
+
+录制代理已经保存了主机、URL 和状态码，但此前这些数据不会进入资产库。`POST /api/traffic/assets/import` 把它们桥接进来：
+
+- **主机**：IP 走 `UpsertIP`，域名先补根域再走 `UpsertSubdomain`；RFC 2544 占位地址直接跳过；
+- **服务**：每条捕获 URL 走 `UpsertHTTPService`，保留状态码；单次导入默认最多 500 个主机、每主机 50 条服务，响应里的 `truncated` 会提示被截断；
+- **归属**：操作员显式选择企业，导入后在同一事务里写 `company_source = 'explicit'`；已有其他显式归属不会被覆盖；
+- **provenance**：`source_kind = traffic`、`source_ref = traffic:capture`、`engine = mitmproxy`，优先级 70，低于原生扫描、高于 Agent。
+
+跨作业去重解决同一模板在每个作业重复出现的问题：`0082_scan_candidate_dedup.sql` 增加 `fingerprint`、`dedup_key` 和 `duplicate_of`。指纹由企业、资产、引擎、模板、类别、严重级别、URL 路径和标题归一后哈希；查询参数和 fragment 会被丢弃，避免同一问题因参数不同被拆成多条。规范行持有唯一 `dedup_key`，重复行保留自己的 `job_id` / `observation_id` 并指向规范行。默认候选列表只显示规范行，API 传 `include_duplicates=1` 或作业详情打开“重复项”后可见全部。
 
 ### 2.6 当前容器镜像的真实差异
 
@@ -3329,7 +3352,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 
 ### M6：外部兼容（可选，约 2 周）
 
-状态（2026-12）：ScopeSentry 导入和 provenance 已落地；外部扫描结果导入 API 未实现，保持可选。系统不支持 Suncrow -> ScopeSentry 双向同步。
+状态（2026-12）：ScopeSentry 导入和 provenance 已落地；外部扫描结果导入 API 已落地（`POST /api/scan/import`），保持可选。系统不支持 Suncrow -> ScopeSentry 双向同步。
 
 目标：保留迁移期兼容，不形成依赖。
 

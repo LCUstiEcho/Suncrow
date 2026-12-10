@@ -158,6 +158,10 @@ scan containers. Queries can be saved, cached, previewed and turned into refresh
 keeps the source run and external identifiers, and explicitly does not expand the company scope
 without operator confirmation.
 
+Hunter is available as a second connector on the same preview/import pipeline. Captured proxy
+traffic can also be imported into the asset inventory, and scan candidates are deduplicated across
+jobs by a normalized fingerprint while every per-job observation is kept.
+
 <p align="center">
   <img src="screenshots/fofa-sync.png" alt="FOFA asset sync" width="49%">
   <img src="screenshots/fofa-preview.png" alt="FOFA preview" width="49%">
@@ -181,9 +185,9 @@ from one Message center: push channels, chat bot, delivery records and global se
 | --- | --- |
 | AI runtime | Planner/worker execution, Anthropic and OpenAI-compatible providers, provider pool, quota-aware failover, live model tests |
 | Evidence | Traffic capture/replay, request/response evidence, command output, finding retest and review state |
-| Assets | Unified inventory, source provenance, asset families, DNS/HTTP enrichment, favicons, screenshots, scan history |
-| Scan plane | Jobs, versioned workflows, schedules, local/remote nodes, engine packs, fingerprints, page monitors, job-to-job asset diffs |
-| External sources | FOFA config/accounts/queries/refresh plans, preview/import, ScopeSentry sync, external scan-result ingestion |
+| Assets | Unified inventory, source provenance, asset families, DNS/HTTP enrichment, favicons, screenshots, scan history, traffic-capture import |
+| Scan plane | Jobs, versioned workflows, schedules, local/remote nodes, engine packs, fingerprints, page monitors, job-to-job asset diffs, cross-job candidate dedup |
+| External sources | FOFA config/accounts/queries/refresh plans, Hunter search/import, preview/import, ScopeSentry sync, external scan-result ingestion |
 | Operations | Companies and scopes, tasks, approvals, message center, users, audit logs, backups, reinstall |
 | Deployment | Docker Compose, one-click install/update/reinstall, single binary, remote Kali deploy script |
 

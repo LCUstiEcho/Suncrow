@@ -500,6 +500,9 @@ type Candidate struct {
 	Category      string          `json:"category"`
 	State         string          `json:"state"`
 	Data          json.RawMessage `json:"data"`
+	Fingerprint   string          `json:"fingerprint,omitempty"`
+	DuplicateOf   *int64          `json:"duplicate_of,omitempty"`
+	CanonicalJobID *int64         `json:"canonical_job_id,omitempty"`
 	CreatedAt     time.Time       `json:"created_at"`
 	UpdatedAt     time.Time       `json:"updated_at"`
 }

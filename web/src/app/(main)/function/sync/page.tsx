@@ -28,6 +28,7 @@ import { api } from "@/lib/api";
 import type { SSProject, SSTask } from "@/lib/types";
 
 import { FofaPanel } from "./_components/fofa-panel";
+import { HunterPanel } from "./_components/hunter-panel";
 import { type Dimension, initialSyncWorkbenchState, syncWorkbenchReducer } from "./_state/sync-workbench.reducer";
 
 type SSStatus = {
@@ -61,10 +62,14 @@ export default function AssetSyncPage() {
       <Tabs defaultValue="fofa">
         <TabsList>
           <TabsTrigger value="fofa">FOFA</TabsTrigger>
+          <TabsTrigger value="hunter">Hunter</TabsTrigger>
           <TabsTrigger value="scopesentry">ScopeSentry</TabsTrigger>
         </TabsList>
         <TabsContent value="fofa" className="mt-4">
           <FofaPanel />
+        </TabsContent>
+        <TabsContent value="hunter" className="mt-4">
+          <HunterPanel />
         </TabsContent>
         <TabsContent value="scopesentry" className="mt-4">
           <ScopeSentryPanel />

@@ -15,7 +15,9 @@ const (
 	AssetSourceManual      = "manual"
 	AssetSourceScan        = "scan"
 	AssetSourceAgent       = "agent"
+	AssetSourceTraffic     = "traffic"
 	AssetSourceFOFA        = "fofa"
+	AssetSourceHunter      = "hunter"
 	AssetSourceScopeSentry = "scopesentry"
 	AssetSourceCT          = "ct"
 	AssetSourcePassiveDNS  = "passive_dns"
@@ -27,8 +29,10 @@ const (
 var assetSourcePriorities = map[string]int{
 	AssetSourceManual:      100,
 	AssetSourceScan:        80,
+	AssetSourceTraffic:     70,
 	AssetSourceAgent:       60,
 	AssetSourceFOFA:        40,
+	AssetSourceHunter:      38,
 	AssetSourceScopeSentry: 35,
 	AssetSourceImport:      30,
 	AssetSourceCT:          25,
@@ -116,7 +120,7 @@ func (s *AssetStore) bumpsLastSeen(taskID int64) bool {
 		return true
 	}
 	switch kind {
-	case AssetSourceFOFA, AssetSourceScopeSentry, AssetSourceCT, AssetSourcePassiveDNS, AssetSourceImport:
+	case AssetSourceFOFA, AssetSourceHunter, AssetSourceScopeSentry, AssetSourceCT, AssetSourcePassiveDNS, AssetSourceImport:
 		return false
 	default:
 		return true
@@ -194,8 +198,10 @@ UPDATE assets a
            WHEN $2 >= (CASE COALESCE(a.primary_source_kind, 'legacy')
                WHEN 'manual' THEN 100
                WHEN 'scan' THEN 80
+               WHEN 'traffic' THEN 70
                WHEN 'agent' THEN 60
                WHEN 'fofa' THEN 40
+               WHEN 'hunter' THEN 38
                WHEN 'scopesentry' THEN 35
                WHEN 'import' THEN 30
                WHEN 'ct' THEN 25
@@ -207,8 +213,10 @@ UPDATE assets a
            WHEN $2 >= (CASE COALESCE(a.primary_source_kind, 'legacy')
                WHEN 'manual' THEN 100
                WHEN 'scan' THEN 80
+               WHEN 'traffic' THEN 70
                WHEN 'agent' THEN 60
                WHEN 'fofa' THEN 40
+               WHEN 'hunter' THEN 38
                WHEN 'scopesentry' THEN 35
                WHEN 'import' THEN 30
                WHEN 'ct' THEN 25
