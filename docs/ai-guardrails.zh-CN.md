@@ -70,7 +70,7 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 | 能力 | 默认状态 | 影响 |
 | --- | --- | --- |
 | LLM 法官 | 关闭（`llm_judge_enabled=false`） | 没有命中规则的动作直接放行；法官不是确定性边界 |
-| 第三方代码下载/安装审批 | 已在 Kali 启用（`[hardening]` 5 条） | 下载仓库、安装包、远程脚本管道执行进入审批；读取服务端 key/DSN 仍是硬拒绝 |
+| 第三方代码下载/安装审批 | 已在 Kali 启用（`[hardening]` 4 条） | 下载仓库、安装包、远程脚本管道执行进入审批；读取服务端 key/DSN 由 `[guardrail]` 硬拒绝 |
 | 数据外传管道规则 | 内置但默认禁用 | 误报较高，需按战场环境评估后启用 |
 | 目标审批门 | 有 scope 的任务省略时默认开启，无 scope 任务默认关闭 | 显式 `target_gate=false` 可退出目标审批 |
 | 任务 scope/allowlist | 由操作员配置 | 没有 operator 批准的 scope 时，sandbox egress 默认拒绝 |
@@ -91,7 +91,7 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 1. 保持 `SUNCROW_SANDBOX=required`。仅在隔离的开发环境显式设置 `off`，并接受启动告警和任务事件中的 `sandbox=off` 标记。
 2. 为每个任务配置 operator 批准的 scope/allowlist；不要用扫描器 `output.json` 的 scope 结论替代平台侧授权。
 3. 对有 scope 的任务保持 target gate 开启；只有完成风险评审后才显式设置 `target_gate=false`。
-4. 保持 `[hardening]` 规则启用（Kali 已应用 5 条），把第三方代码下载、`git clone`、包安装和远程脚本执行纳入审批；其中读取服务端 key/DSN 的规则是硬拒绝。
+4. 保持 `[hardening]` 规则启用（Kali 已应用 4 条），把第三方代码下载、`git clone`、包安装和远程脚本执行纳入审批；读取服务端 key/DSN 由 `[guardrail] Server secret or DSN access` 硬拒绝，不在 hardening 中重复。
 5. 在延迟和告警量可接受时启用 closed 模式 LLM 法官，保持失败动作 `ask`、审批超时 `deny`。不要把法官当作唯一控制。
 6. 确认 V5–V8 seed 已执行（`intercept_default_rules_v5..v8=done`、`intercept_default_rules_v6_shell_tools=done`）；检查 `[guardrail]` 规则数量（当前 28 条：V5 4 + V6 16 + V7 5 + persistence 3）。seed 只插入缺失规则，不会覆盖操作员改过的行；V8 原地改名，保留操作员的启用、优先级和超时设置。
 7. 按业务补充任务级 `deny/ask`：生产账号、数据库、CI/CD、云控制面、容器编排、支付/权限接口等应默认审批。
@@ -131,14 +131,14 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | 运行镜像 | `suncrow:local`（镜像 `600d9ad4b9d3`，版本 `34caaad`，由并行 scan 自动升级构建；其历史包含护栏提交 `9738001`）。本次护栏构建保留为 `suncrow:v8-20261210`（`82e3c8ec2a51`） |
 | 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
 | 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；来源徽章区分内置 / 护栏 / 加固 / 自定义；旧深链 `/system/intercept/assets` 保留 |
-| 规则库 | 48 条，47 条启用；21 条 `deny`（20 启用 + 1 禁用），27 条 `ask`，0 条 `allow` |
+| 规则库 | 52 条，51 条启用；21 条 `deny`（20 启用 + 1 禁用），31 条 `ask`，0 条 `allow` |
 | V5 护栏规则 | 4 条，`intercept_default_rules_v5=done` |
 | V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
 | V7 规则 | 5 条（全部审批，`ask/74/600s/deny`）；`intercept_default_rules_v7=done` |
 | V8 命名迁移 | V5–V7 的 24 条审批、V6 密钥硬拒绝和 3 条 persistence 统一为 `[guardrail]`；`intercept_default_rules_v8=done` |
 | `[guardrail]` | 28 条（V5 4 条 + V6 16 条 + V7 5 条 + persistence 3 条） |
 | `[built-in]` | 20 条原始基线拒绝规则（含 1 条默认禁用的 `Data exfiltration pipe`） |
-| `[hardening]` 规则 | 0 条：数据库重建后尚未重新运行 `hardening/apply-intercept-rules.sh`；5 条加固规则当前未启用 |
+| `[hardening]` 规则 | 4 条：已由 `hardening/apply-intercept-rules.sh` 应用，全部为 `ask`（第三方代码下载、`git clone`、包安装、远程脚本管道执行） |
 | LLM 法官 | `llm_judge_enabled` 未设置，按默认关闭 |
 | 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接，isolation self-test 通过；当前 `workers=1` |
 | 全局 egress | `EGRESS_MODE` 未启用，启动日志有 `EGRESS ENFORCEMENT IS OFF` 告警 |
@@ -147,7 +147,7 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | scan-node | 运行中 |
 | 回滚点 | `suncrow:pre-guardrail-20261210`（本次升级前镜像 `c6e5cdefb6ea`）、`suncrow:v8-20261210`（本次护栏构建 `82e3c8ec2a51`）、`suncrow:local`（当前 scan 构建 `600d9ad4b9d3`）、`suncrow:pre-v7-20261206`、`suncrow:v7-20261206`、`suncrow:pre-ui-polish-20261206`、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-20261210-0800-pre-guardrail.sql`、`backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
 
-结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移，规则库共 48 条、47 条启用；`[guardrail]` 28 条，`[built-in]` 基线 20 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。`[hardening]` 5 条因数据库重建尚未重新应用；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
+结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移和 4 条 `[hardening]` 加固规则，规则库共 52 条、51 条启用；`[guardrail]` 28 条，`[built-in]` 基线 20 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。加固规则只把第三方代码下载、`git clone`、包安装和远程脚本执行改为审批；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
 
 ## 7. 选择性上线与回滚
 

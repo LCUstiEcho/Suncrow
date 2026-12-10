@@ -112,6 +112,8 @@ import type {
   ProxyProbeResult,
   ScanArtifact,
   ScanCandidate,
+  ScanContent,
+  ScanContentKind,
   ScanEnginePack,
   ScanInstallContext,
   ScanJob,
@@ -164,6 +166,7 @@ import type {
   TaskPreflightResult,
   TaskScopeRow,
   TaskTemplate,
+  TargetPin,
   TokenTotal,
   TokenUsage,
   Tool,
@@ -686,6 +689,10 @@ export const api = {
     }>(`/tasks/${id}/scope/batch`, { kind, values, reason }),
   // Delete one test scope row of this task.
   deleteTaskScope: (id: string, scopeId: number) => del<{ ok: boolean }>(`/tasks/${id}/scope/${scopeId}`),
+  // Hosts a human approved for this task. Revoking one makes the next call ask again.
+  taskTargetPins: (id: string) => get<{ pins: TargetPin[] }>(`/tasks/${id}/target-pins`),
+  revokeTaskTargetPin: (id: string, pinId: number) =>
+    post<TargetPin>(`/tasks/${id}/target-pins/${pinId}/revoke`, {}),
   // Intents / facts / findings of an asset within this task (for the coverage graph node drawer).
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 
@@ -2200,6 +2207,16 @@ export const api = {
   },
   scanArtifactUrl: (id: number) => `/api/scan/artifacts/${id}/download`,
   scanTemplates: () => get<{ templates: ScanProfile[]; count: number }>("/scan/templates"),
+  scanContent: (kind?: ScanContentKind) =>
+    get<{ content: ScanContent[]; count: number }>(`/scan/content${kind ? `?kind=${kind}` : ""}`),
+  scanUploadContent: (kind: ScanContentKind, name: string, file: File) => {
+    const body = new FormData();
+    body.set("kind", kind);
+    body.set("name", name);
+    body.set("file", file);
+    return httpMultipart<{ content: ScanContent }>("/scan/content", body);
+  },
+  scanDeleteContent: (id: number) => del<{ deleted: number }>(`/scan/content/${id}`),
   scanFingerprints: () => get<{ rules: WebFingerprintRule[] }>("/scan/fingerprints"),
   scanCreateFingerprint: (body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">) =>
     post<{ rule: WebFingerprintRule }>("/scan/fingerprints", body),

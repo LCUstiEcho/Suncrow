@@ -1187,3 +1187,23 @@ func TestTargetGateNoGrantsKeepsPinBehaviour(t *testing.T) {
 	g := newGate(t)
 	g.requests("no grants, no pins", g.check("Bash", `{"command":"curl http://192.0.2.5:8095/api"}`))
 }
+
+// TestTargetDecisionSource keeps the history labels stable: only a standing
+// operator approval gets its own source; requests and blocks stay target.
+func TestTargetDecisionSource(t *testing.T) {
+	cases := map[string]string{
+		"scope_grant":    "grant",
+		"pin_match":      "pin",
+		"exempt":         "exempt",
+		"requested":      "target",
+		"rule_blocked":   "target",
+		"resolve_failed": "target",
+		"too_many":       "target",
+		"":               "target",
+	}
+	for outcome, want := range cases {
+		if got := targetDecisionSource(outcome); got != want {
+			t.Errorf("targetDecisionSource(%q) = %q, want %q", outcome, got, want)
+		}
+	}
+}

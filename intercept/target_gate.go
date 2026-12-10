@@ -509,6 +509,10 @@ func (c *targetCheck) log(status, reason, configDigest string, targets ...db.Int
 	if status == "allowed" {
 		action = "allow"
 	}
+	source := "target"
+	if len(targets) > 0 {
+		source = targetDecisionSource(targets[0].Outcome)
+	}
 	audit := auditFor(c.ctx, Decision{Action: action, Message: reason, ConfigDigest: configDigest}, c.input, status)
 	if status == "allowed" {
 		// The row records that a pin or an exemption was used, not this one call.
@@ -520,7 +524,22 @@ func (c *targetCheck) log(status, reason, configDigest string, targets ...db.Int
 	audit.Targets = targets
 	_, agentName := taskInfoFromCtx(c.ctx)
 	_ = c.i.targets.LogDecision(db.TargetDecision{Scope: c.ref, AgentName: agentName, ToolName: c.tool,
-		ToolInput: c.input, Status: status, Reason: reason, Audit: audit})
+		ToolInput: c.input, Status: status, Reason: reason, Audit: audit, Source: source})
+}
+
+// targetDecisionSource labels the standing approval that let a target pass.
+// Anything else stays target: it either needed a human or was blocked.
+func targetDecisionSource(outcome string) string {
+	switch outcome {
+	case "scope_grant":
+		return "grant"
+	case "pin_match":
+		return "pin"
+	case "exempt":
+		return "exempt"
+	default:
+		return "target"
+	}
 }
 
 // exemptUsed logs the first call of this process that passes through an

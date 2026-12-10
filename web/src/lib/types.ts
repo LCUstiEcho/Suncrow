@@ -529,6 +529,28 @@ export interface TaskScopeRow {
   reason?: string;
 }
 
+// A host and port a human approved for one task, with the addresses shown at
+// approval time. Revoking it makes the next call ask again.
+export interface TargetPin {
+  id: number;
+  task_id: number | null;
+  conversation_id: number | null;
+  host: string;
+  port: number;
+  version: number;
+  pinned_ips: string[];
+  resolver: string;
+  resolved_at: string;
+  status: "active" | "superseded" | "revoked";
+  intercept_id: number | null;
+  decided_by: string;
+  decided_from: string;
+  name_only_effective: boolean;
+  revoked_at?: string;
+  revoked_reason?: string;
+  created_at: string;
+}
+
 export type CompanyScopeKind = "domain" | "ip" | "cidr" | "icp" | "keyword";
 
 // Structured asset scope rules submitted when creating a company.
@@ -2003,7 +2025,7 @@ export interface AssetInterceptRule {
 }
 
 export interface InterceptPending {
-  decision_source?: "rule" | "model" | "unknown" | "";
+  decision_source?: "rule" | "model" | "unknown" | "target" | "grant" | "pin" | "exempt" | "";
   // Actor that settled the request, exactly as stored: "" while pending and on
   // rows decided before the column existed (shown as "Legacy").
   decided_by?: "human" | "rule" | "model" | "system" | "";
@@ -2065,7 +2087,7 @@ export interface JudgeUsage {
 
 export interface InterceptApprovalFilter {
   status?: InterceptPending["status"];
-  decision_source?: "rule" | "model" | "unknown";
+  decision_source?: "rule" | "model" | "unknown" | "target" | "grant" | "pin" | "exempt";
   decided_by?: "human" | "rule" | "model" | "system";
 }
 
@@ -2222,6 +2244,26 @@ export interface InterceptAudit {
   output?: string;
   output_truncated?: boolean;
   execution_ended_at?: string;
+  targets?: InterceptTarget[];
+}
+
+// One asset target of a target-gate decision: what was asked for, the addresses
+// shown to the human, and the pin it relates to.
+export interface InterceptTarget {
+  host: string;
+  port: number;
+  kind?: string;
+  resolved_ips: string[];
+  resolver?: string;
+  resolved_at: string;
+  pin_id?: number;
+  pin_version?: number;
+  pinned_ips?: string[];
+  reason?: string;
+  outcome: string;
+  name_only_effective?: boolean;
+  exempt_void?: boolean;
+  redirect_from?: string;
 }
 export interface InterceptDetail extends InterceptApprovalRow {
   audit: InterceptAudit | null;
@@ -2884,6 +2926,19 @@ export interface ScanEnginePack {
   input_schema?: Record<string, unknown>;
   output_schema?: Record<string, unknown>;
   enabled: boolean;
+  created_at: string;
+}
+
+export type ScanContentKind = "wordlist" | "nuclei_template";
+
+export interface ScanContent {
+  id: number;
+  kind: ScanContentKind;
+  name: string;
+  filename: string;
+  sha256: string;
+  size_bytes: number;
+  created_by: string;
   created_at: string;
 }
 
