@@ -134,6 +134,15 @@ signatures and visible page changes become operator-visible signals instead of s
   <img src="screenshots/scan-page-monitors.png" alt="Page monitors" width="49%">
 </p>
 
+### Risk calendar
+
+The scan group includes a risk calendar that merges external vulnerability intel with internal
+findings by day. A background sync (every six hours) pulls the CISA KEV catalog, recent NVD CVEs
+and EPSS scores, then matches CPE/product fingerprints against the asset inventory. Matches are
+advisory: the calendar points to the CVE for verification and never claims exploitation. The page
+shows daily intel counts, affected assets, new KEV entries and upcoming KEV remediation deadlines;
+the overview carries a seven-day summary. Operators can trigger a manual sync from the calendar.
+
 ### Findings with the proof attached
 
 Findings carry severity, status, report state, verification state, retest history and the asset
@@ -359,6 +368,10 @@ All application settings use the `SUNCROW_*` namespace. The most important varia
 | `SUNCROW_DOH_RESOLVER` | Recovers real addresses over DoH when the resolver returns Clash-style fake IPs (198.18/15); defaults to `https://dns.alidns.com/resolve`, `off` disables |
 | `SUNCROW_NOISE_PROFILE` | Target-request pacing: `off`, `quiet`, `balanced` or `aggressive` |
 | `SUNCROW_LLM_TRUST_FAKE_IP` | Only for Clash/Mihomo fake-IP DNS; never allows IP literals or plain HTTP |
+| `SUNCROW_NVD_API_KEY` | Optional NVD API key; raises the NVD rate limit for risk-calendar syncs |
+| `SUNCROW_KEV_FEED_URL` | Override the CISA KEV feed URL (default: CISA's public JSON feed) |
+| `SUNCROW_NVD_FEED_URL` | Override the NVD CVE API base URL |
+| `SUNCROW_EPSS_FEED_URL` | Override the FIRST EPSS API base URL |
 
 See [`.env.example`](.env.example) for the full list and [`INSTALL.md`](INSTALL.md) for deployment
 details.

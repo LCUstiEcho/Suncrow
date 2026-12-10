@@ -3101,6 +3101,69 @@ export interface ScanScheduleRun {
   created_at: string;
 }
 
+// ── risk calendar ────────────────────────────────────────────────────────────
+
+export interface RiskCalendarDay {
+  date: string; // YYYY-MM-DD
+  intel: number;
+  kev: number;
+  affected: number;
+  findings: number;
+}
+
+export interface RiskCalendarAsset {
+  id: number;
+  name: string;
+  company_id: number;
+  company_name: string;
+}
+
+export interface RiskCalendarEvent {
+  cve_id: string;
+  kind: "intel" | "kev";
+  title: string;
+  vendor: string;
+  product: string;
+  severity: string;
+  cvss: number;
+  epss: number;
+  epss_percentile: number;
+  disclosed_at: string;
+  kev_added_at: string;
+  kev_due_at: string;
+  affected_assets: number;
+  assets: RiskCalendarAsset[];
+}
+
+export interface RiskCalendarFinding {
+  id: number;
+  name: string;
+  vulnclass: string;
+  severity: string;
+  status: string;
+  task_id: number;
+  created_at: string;
+  assets: RiskCalendarAsset[];
+}
+
+export interface RiskCalendarUpcoming {
+  date: string;
+  kev: number;
+  affected: number;
+}
+
+export interface RiskCalendarResponse {
+  month: string;
+  day: string;
+  days: RiskCalendarDay[];
+  distribution: Record<string, number>;
+  events: RiskCalendarEvent[];
+  findings: RiskCalendarFinding[];
+  upcoming: RiskCalendarUpcoming[];
+  totals: { intel: number; kev: number; affected: number; findings: number };
+  sync: { last_sync_at: string; last_error: string };
+}
+
 export interface ScanNode {
   id: number;
   name: string;

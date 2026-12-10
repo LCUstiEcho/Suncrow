@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；控制面高可用仍属后续。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；控制面高可用仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 ## 1. 先说结论
@@ -59,6 +59,7 @@ Suncrow 单一控制面
 - 域名资产的 `identity` lane 增加 RDAP/WHOIS：通过 rdap.org bootstrap 获取注册商、状态、注册/到期事件和 NS，落 `rdap`/`whois` 身份事实；RDAP 请求串行限速 1 次/秒，不向目标发流量；
 - 根域名新增 `discovery` lane：Cert Spotter 证书透明度发现历史子域，HackerTarget 被动 DNS 补充历史解析地址；结果以 `ct` / `passive_dns` 独立来源写入资产库，不向目标发包，自动按周运行；
 - 资产入库拒绝 RFC 2544 占位地址（`198.18.0.0/15`，Clash/Surge fake-IP 默认段）：扫描结果不再写入伪 IP，子域和服务遇到占位解析时自动改用 `SUNCROW_DOH_RESOLVER`（默认阿里 DoH）回补真实地址；`0078_fake_resolver_repair.sql` 清理历史污染并重置受影响的 DNS/identity lane；
+- 风险日历（`0081_risk_calendar.sql`、`db/risk_calendar.go`、`server/risk_intel.go`）：每 6 小时同步 CISA KEV、NVD 增量 CVE 和 FIRST EPSS，按 CPE/产品/版本指纹匹配资产；`GET /api/scan/risk-calendar` 返回月历聚合、当日情报/内部发现和未来 KEV 截止，`POST /api/scan/risk-calendar/sync` 支持手动同步；扫描分组新增风险日历页面，总览新增 7 日摘要卡。匹配结果仅作提示，不声称已验证利用；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；

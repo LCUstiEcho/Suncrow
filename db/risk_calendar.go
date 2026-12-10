@@ -1,0 +1,662 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// RiskIntelAsset is the fingerprint slice used to match CVEs to assets.
+type RiskIntelAsset struct {
+	ID          int64
+	CompanyID   int64
+	Product     string
+	Version     string
+	CPEs        []string
+	Tech        []string
+	AppName     string
+	WebServer   string
+	ServiceName string
+}
+
+// RiskCVEWrite is the upsert payload for one CVE.
+type RiskCVEWrite struct {
+	CVEID         string
+	Title         string
+	Description   string
+	Vendor        string
+	Product       string
+	Severity      string
+	CVSS          float64
+	DisclosedAt   string
+	KEVAddedAt    string
+	KEVDueAt      string
+	RansomwareUse string
+	CPEs          []string
+	Source        string
+}
+
+type RiskCalendarDay struct {
+	Date     string `json:"date"`
+	Intel    int    `json:"intel"`
+	KEV      int    `json:"kev"`
+	Affected int    `json:"affected"`
+	Findings int    `json:"findings"`
+}
+
+type RiskCalendarAsset struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	CompanyID   int64  `json:"company_id"`
+	CompanyName string `json:"company_name"`
+}
+
+type RiskCalendarEvent struct {
+	CVEID          string              `json:"cve_id"`
+	Kind           string              `json:"kind"`
+	Title          string              `json:"title"`
+	Vendor         string              `json:"vendor"`
+	Product        string              `json:"product"`
+	Severity       string              `json:"severity"`
+	CVSS           float64             `json:"cvss"`
+	EPSS           float64             `json:"epss"`
+	EPSSPercentile float64             `json:"epss_percentile"`
+	DisclosedAt    string              `json:"disclosed_at"`
+	KEVAddedAt     string              `json:"kev_added_at"`
+	KEVDueAt       string              `json:"kev_due_at"`
+	AffectedAssets int                 `json:"affected_assets"`
+	Assets         []RiskCalendarAsset `json:"assets"`
+}
+
+type RiskCalendarFinding struct {
+	ID        int64               `json:"id"`
+	Name      string              `json:"name"`
+	VulnClass string              `json:"vulnclass"`
+	Severity  string              `json:"severity"`
+	Status    string              `json:"status"`
+	TaskID    int64               `json:"task_id"`
+	CreatedAt string              `json:"created_at"`
+	Assets    []RiskCalendarAsset `json:"assets"`
+}
+
+type RiskCalendarUpcoming struct {
+	Date     string `json:"date"`
+	KEV      int    `json:"kev"`
+	Affected int    `json:"affected"`
+}
+
+type RiskCalendarTotals struct {
+	Intel    int `json:"intel"`
+	KEV      int `json:"kev"`
+	Affected int `json:"affected"`
+	Findings int `json:"findings"`
+}
+
+type RiskCalendarSync struct {
+	LastSyncAt string `json:"last_sync_at"`
+	LastError  string `json:"last_error"`
+}
+
+// RiskCVEFingerprint is the minimal payload needed to rematch a stored CVE
+// against a changed asset inventory.
+type RiskCVEFingerprint struct {
+	CVEID   string
+	Vendor  string
+	Product string
+	CPEs    []string
+}
+
+type RiskCalendarResponse struct {
+	Month        string                 `json:"month"`
+	Day          string                 `json:"day"`
+	Days         []RiskCalendarDay      `json:"days"`
+	Distribution map[string]int         `json:"distribution"`
+	Events       []RiskCalendarEvent    `json:"events"`
+	Findings     []RiskCalendarFinding  `json:"findings"`
+	Upcoming     []RiskCalendarUpcoming `json:"upcoming"`
+	Totals       RiskCalendarTotals     `json:"totals"`
+	Sync         RiskCalendarSync       `json:"sync"`
+}
+
+// RiskCalendarStore reads the risk-intel tables and aggregates by day.
+type RiskCalendarStore struct{ db *DB }
+
+func (d *DB) RiskCalendar() *RiskCalendarStore { return &RiskCalendarStore{db: d} }
+
+// UpsertRiskCVE merges one CVE from NVD or KEV. Empty fields never erase data
+// learned from the other source, and GREATEST keeps the highest known CVSS.
+func (s *RiskCalendarStore) UpsertRiskCVE(ctx context.Context, e RiskCVEWrite) error {
+	if e.CPEs == nil {
+		e.CPEs = []string{}
+	}
+	cpes, err := json.Marshal(e.CPEs)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO risk_intel_cves
+  (cve_id, title, description, vendor, product, severity, cvss,
+   disclosed_at, kev_added_at, kev_due_at, ransomware_use, cpes, source, updated_at)
+VALUES
+  ($1, $2, $3, $4, $5, $6, $7,
+   NULLIF($8, '')::date, NULLIF($9, '')::date, NULLIF($10, '')::date,
+   $11, ARRAY(SELECT jsonb_array_elements_text($12::jsonb)), $13, now())
+ON CONFLICT (cve_id) DO UPDATE SET
+  title = COALESCE(NULLIF(EXCLUDED.title, ''), risk_intel_cves.title),
+  description = COALESCE(NULLIF(EXCLUDED.description, ''), risk_intel_cves.description),
+  vendor = COALESCE(NULLIF(EXCLUDED.vendor, ''), risk_intel_cves.vendor),
+  product = COALESCE(NULLIF(EXCLUDED.product, ''), risk_intel_cves.product),
+  severity = COALESCE(NULLIF(EXCLUDED.severity, ''), risk_intel_cves.severity),
+  cvss = GREATEST(risk_intel_cves.cvss, EXCLUDED.cvss),
+  disclosed_at = COALESCE(risk_intel_cves.disclosed_at, EXCLUDED.disclosed_at),
+  kev_added_at = COALESCE(EXCLUDED.kev_added_at, risk_intel_cves.kev_added_at),
+  kev_due_at = COALESCE(EXCLUDED.kev_due_at, risk_intel_cves.kev_due_at),
+  ransomware_use = COALESCE(NULLIF(EXCLUDED.ransomware_use, ''), risk_intel_cves.ransomware_use),
+  cpes = CASE
+    WHEN COALESCE(array_length(EXCLUDED.cpes, 1), 0) = 0 THEN risk_intel_cves.cpes
+    ELSE ARRAY(SELECT DISTINCT x FROM unnest(risk_intel_cves.cpes || EXCLUDED.cpes) AS x)
+  END,
+  source = (
+    SELECT string_agg(DISTINCT x, ',')
+    FROM unnest(string_to_array(risk_intel_cves.source || ',' || EXCLUDED.source, ',')) AS x
+    WHERE x <> ''
+  ),
+  updated_at = now()`,
+		e.CVEID, e.Title, e.Description, e.Vendor, e.Product, e.Severity, e.CVSS,
+		e.DisclosedAt, e.KEVAddedAt, e.KEVDueAt, e.RansomwareUse, string(cpes), e.Source,
+	)
+	return err
+}
+
+// SetRiskCVEAssets replaces the precomputed asset/company match for one CVE.
+func (s *RiskCalendarStore) SetRiskCVEAssets(ctx context.Context, cveID string, assets, companies []int64) error {
+	if assets == nil {
+		assets = []int64{}
+	}
+	if companies == nil {
+		companies = []int64{}
+	}
+	ab, _ := json.Marshal(assets)
+	cb, _ := json.Marshal(companies)
+	_, err := s.db.ExecContext(ctx, `
+UPDATE risk_intel_cves
+SET matched_assets = ARRAY(SELECT jsonb_array_elements_text($2::jsonb)::bigint),
+    matched_companies = ARRAY(SELECT jsonb_array_elements_text($3::jsonb)::bigint),
+    updated_at = now()
+WHERE cve_id = $1`, cveID, string(ab), string(cb))
+	return err
+}
+
+// RiskIntelAssets returns the fingerprint columns used for CVE matching.
+func (s *RiskCalendarStore) RiskIntelAssets(ctx context.Context) ([]RiskIntelAsset, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, COALESCE(company_id, 0), COALESCE(service_product, ''), COALESCE(service_version, ''),
+       COALESCE(array_to_json(service_cpe)::text, '[]'),
+       COALESCE(array_to_json(technologies)::text, '[]'),
+       COALESCE(app_name, ''), COALESCE(web_server, ''), COALESCE(service_name, '')
+FROM assets
+WHERE quality = 'ok'
+  AND (COALESCE(array_length(service_cpe, 1), 0) > 0
+       OR COALESCE(service_product, '') <> ''
+       OR COALESCE(array_length(technologies, 1), 0) > 0)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RiskIntelAsset
+	for rows.Next() {
+		var a RiskIntelAsset
+		var cpes, tech string
+		if err := rows.Scan(&a.ID, &a.CompanyID, &a.Product, &a.Version, &cpes, &tech,
+			&a.AppName, &a.WebServer, &a.ServiceName); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(cpes), &a.CPEs)
+		_ = json.Unmarshal([]byte(tech), &a.Tech)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// RiskIntelNeedsEPSS returns KEV or matched CVEs whose EPSS score is missing or
+// stale. Unscored CVEs keep epss = 0, so a checked timestamp is what stops them
+// from occupying every sync's limited batch.
+func (s *RiskCalendarStore) RiskIntelNeedsEPSS(ctx context.Context, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT cve_id FROM risk_intel_cves
+WHERE (kev_added_at IS NOT NULL OR COALESCE(array_length(matched_assets, 1), 0) > 0)
+  AND (epss_checked_at IS NULL OR epss_checked_at < now() - interval '7 days')
+ORDER BY kev_added_at DESC NULLS LAST, cvss DESC
+LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// RiskIntelRecentForMatch returns recent disclosures plus every KEV entry so a
+// newly ingested asset can still be matched to intelligence collected earlier.
+func (s *RiskCalendarStore) RiskIntelRecentForMatch(ctx context.Context, since time.Time, limit int) ([]RiskCVEFingerprint, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT cve_id, vendor, product, COALESCE(array_to_json(cpes)::text, '[]')
+FROM risk_intel_cves
+WHERE (disclosed_at >= $1 OR kev_added_at IS NOT NULL)
+ORDER BY disclosed_at DESC NULLS LAST, kev_added_at DESC NULLS LAST
+LIMIT $2`, since.Format("2006-01-02"), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RiskCVEFingerprint
+	for rows.Next() {
+		var f RiskCVEFingerprint
+		var cpes string
+		if err := rows.Scan(&f.CVEID, &f.Vendor, &f.Product, &cpes); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(cpes), &f.CPEs)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (s *RiskCalendarStore) SetRiskCVEEPSS(ctx context.Context, cveID string, epss, percentile float64) error {
+	_, err := s.db.ExecContext(ctx, `
+UPDATE risk_intel_cves
+SET epss = $2, epss_percentile = $3, epss_checked_at = now(), updated_at = now()
+WHERE cve_id = $1`, cveID, epss, percentile)
+	return err
+}
+
+// MarkRiskEPSSChecked records that the feed was asked for these CVEs even when
+// it returned no row for them, so they are retried in a week rather than in the
+// next six-hour pass.
+func (s *RiskCalendarStore) MarkRiskEPSSChecked(ctx context.Context, cveIDs []string) error {
+	if len(cveIDs) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(cveIDs)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+UPDATE risk_intel_cves
+SET epss_checked_at = now(), updated_at = now()
+WHERE cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))`, string(raw))
+	return err
+}
+
+func (s *RiskCalendarStore) SyncState(ctx context.Context, source string) (time.Time, string, error) {
+	var at sql.NullTime
+	var msg string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT last_sync_at, last_error FROM risk_intel_sync_state WHERE source = $1`, source).
+		Scan(&at, &msg)
+	if err == sql.ErrNoRows {
+		return time.Time{}, "", nil
+	}
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	return at.Time, msg, nil
+}
+
+func (s *RiskCalendarStore) SetSyncState(ctx context.Context, source string, at time.Time, errMsg string) error {
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO risk_intel_sync_state (source, last_sync_at, last_error, updated_at)
+VALUES ($1, $2, $3, now())
+ON CONFLICT (source) DO UPDATE SET
+  last_sync_at = COALESCE(EXCLUDED.last_sync_at, risk_intel_sync_state.last_sync_at),
+  last_error = EXCLUDED.last_error,
+  updated_at = now()`, source, at, errMsg)
+	return err
+}
+
+func companyFilter(companyID int64, arg string) string {
+	// Always reference the placeholder, even when no company is selected, so the
+	// caller can pass a stable argument list ($3 = 0 means "all companies").
+	return fmt.Sprintf(" AND (%s = 0 OR matched_companies @> ARRAY[%s::bigint])", arg, arg)
+}
+
+// Calendar returns one month of aggregates plus the events for day.
+func (s *RiskCalendarStore) Calendar(ctx context.Context, companyID int64, month, day time.Time) (*RiskCalendarResponse, error) {
+	start := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, -1)
+	if day.IsZero() {
+		day = time.Now().UTC()
+	}
+	resp := &RiskCalendarResponse{
+		Month:        start.Format("2006-01"),
+		Day:          day.Format("2006-01-02"),
+		Distribution: map[string]int{},
+		Events:       []RiskCalendarEvent{},
+		Findings:     []RiskCalendarFinding{},
+		Upcoming:     []RiskCalendarUpcoming{},
+	}
+
+	byDay := make(map[string]*RiskCalendarDay)
+	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+		key := d.Format("2006-01-02")
+		byDay[key] = &RiskCalendarDay{Date: key}
+	}
+
+	if err := s.fillIntelDays(ctx, companyID, start, end, byDay); err != nil {
+		return nil, err
+	}
+	if err := s.fillFindingsDays(ctx, companyID, start, end, byDay); err != nil {
+		return nil, err
+	}
+	if err := s.fillDistribution(ctx, companyID, start, end, resp.Distribution); err != nil {
+		return nil, err
+	}
+
+	if err := s.fillDayEvents(ctx, companyID, day, resp); err != nil {
+		return nil, err
+	}
+	if err := s.fillUpcoming(ctx, companyID, day, resp); err != nil {
+		return nil, err
+	}
+
+	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+		key := d.Format("2006-01-02")
+		if row, ok := byDay[key]; ok {
+			resp.Days = append(resp.Days, *row)
+		}
+	}
+	if row, ok := byDay[resp.Day]; ok {
+		resp.Totals = RiskCalendarTotals{Intel: row.Intel, KEV: row.KEV, Affected: row.Affected, Findings: row.Findings}
+	}
+	if at, msg, err := s.SyncState(ctx, "risk-intel"); err == nil {
+		if !at.IsZero() {
+			resp.Sync.LastSyncAt = at.UTC().Format(time.RFC3339)
+		}
+		resp.Sync.LastError = msg
+	}
+	return resp, nil
+}
+
+func (s *RiskCalendarStore) fillIntelDays(ctx context.Context, companyID int64, start, end time.Time, byDay map[string]*RiskCalendarDay) error {
+	from := start.Format("2006-01-02")
+	to := end.Format("2006-01-02")
+	filter := companyFilter(companyID, "$3")
+	rows, err := s.db.QueryContext(ctx, `
+SELECT disclosed_at::text, count(*) FROM risk_intel_cves
+WHERE disclosed_at BETWEEN $1 AND $2`+filter+`
+GROUP BY 1`, from, to, companyID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var d string
+		var n int
+		if err := rows.Scan(&d, &n); err != nil {
+			rows.Close()
+			return err
+		}
+		if row, ok := byDay[d]; ok {
+			row.Intel = n
+		}
+	}
+	rows.Close()
+
+	rows, err = s.db.QueryContext(ctx, `
+SELECT kev_added_at::text, count(*) FROM risk_intel_cves
+WHERE kev_added_at BETWEEN $1 AND $2`+filter+`
+GROUP BY 1`, from, to, companyID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var d string
+		var n int
+		if err := rows.Scan(&d, &n); err != nil {
+			rows.Close()
+			return err
+		}
+		if row, ok := byDay[d]; ok {
+			row.KEV = n
+		}
+	}
+	rows.Close()
+
+	rows, err = s.db.QueryContext(ctx, `
+SELECT day::text, count(DISTINCT aid) FROM (
+  SELECT disclosed_at AS day, unnest(matched_assets) AS aid FROM risk_intel_cves
+  WHERE disclosed_at BETWEEN $1 AND $2
+  UNION ALL
+  SELECT kev_added_at AS day, unnest(matched_assets) AS aid FROM risk_intel_cves
+  WHERE kev_added_at BETWEEN $1 AND $2
+) t JOIN assets a ON a.id = t.aid
+WHERE ($3 = 0 OR a.company_id = $3)
+GROUP BY 1`, from, to, companyID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var d string
+		var n int
+		if err := rows.Scan(&d, &n); err != nil {
+			rows.Close()
+			return err
+		}
+		if row, ok := byDay[d]; ok {
+			row.Affected = n
+		}
+	}
+	return rows.Close()
+}
+
+func (s *RiskCalendarStore) fillFindingsDays(ctx context.Context, companyID int64, start, end time.Time, byDay map[string]*RiskCalendarDay) error {
+	company := findingCompanyFilter(companyID, "$3")
+	rows, err := s.db.QueryContext(ctx, `
+SELECT created_at::date::text, count(*) FROM findings f
+WHERE created_at >= $1 AND created_at < $2`+company+`
+GROUP BY 1`, start, end.AddDate(0, 0, 1), companyID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var n int
+		if err := rows.Scan(&d, &n); err != nil {
+			return err
+		}
+		if row, ok := byDay[d]; ok {
+			row.Findings = n
+		}
+	}
+	return rows.Err()
+}
+
+func (s *RiskCalendarStore) fillDistribution(ctx context.Context, companyID int64, start, end time.Time, out map[string]int) error {
+	from := start.Format("2006-01-02")
+	to := end.Format("2006-01-02")
+	rows, err := s.db.QueryContext(ctx, `
+SELECT COALESCE(NULLIF(severity, ''), 'unknown'), count(*) FROM risk_intel_cves
+WHERE (disclosed_at BETWEEN $1 AND $2 OR kev_added_at BETWEEN $1 AND $2)`+companyFilter(companyID, "$3")+`
+GROUP BY 1`, from, to, companyID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sev string
+		var n int
+		if err := rows.Scan(&sev, &n); err != nil {
+			return err
+		}
+		out[sev] = n
+	}
+	return rows.Err()
+}
+
+func (s *RiskCalendarStore) fillDayEvents(ctx context.Context, companyID int64, day time.Time, resp *RiskCalendarResponse) error {
+	dayKey := day.Format("2006-01-02")
+	var eventIDs [][]int64
+	rows, err := s.db.QueryContext(ctx, `
+SELECT cve_id, title, vendor, product, severity, cvss, epss, epss_percentile,
+       COALESCE(disclosed_at::text, ''), COALESCE(kev_added_at::text, ''), COALESCE(kev_due_at::text, ''),
+       COALESCE(array_to_json(matched_assets)::text, '[]')
+FROM risk_intel_cves
+WHERE (disclosed_at = $1 OR kev_added_at = $1)`+companyFilter(companyID, "$2")+`
+ORDER BY (kev_added_at = $1) DESC, epss DESC, cvss DESC
+LIMIT 40`, dayKey, companyID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var e RiskCalendarEvent
+		var assets string
+		if err := rows.Scan(&e.CVEID, &e.Title, &e.Vendor, &e.Product, &e.Severity, &e.CVSS,
+			&e.EPSS, &e.EPSSPercentile, &e.DisclosedAt, &e.KEVAddedAt, &e.KEVDueAt, &assets); err != nil {
+			rows.Close()
+			return err
+		}
+		e.Kind = "intel"
+		if e.KEVAddedAt == dayKey {
+			e.Kind = "kev"
+		}
+		var ids []int64
+		_ = json.Unmarshal([]byte(assets), &ids)
+		e.AffectedAssets = len(ids)
+		e.Assets = []RiskCalendarAsset{}
+		resp.Events = append(resp.Events, e)
+		eventIDs = append(eventIDs, ids)
+	}
+	rows.Close()
+
+	var allIDs []int64
+	for _, ids := range eventIDs {
+		allIDs = append(allIDs, ids...)
+	}
+
+	var findingIDs [][]int64
+	rows, err = s.db.QueryContext(ctx, `
+SELECT f.id, f.name, f.vulnclass, f.severity, f.status, COALESCE(f.task_id, 0),
+       f.created_at::text, COALESCE(f.asset_ids::text, '[]')
+FROM findings f
+WHERE f.created_at >= $1 AND f.created_at < $2`+findingCompanyFilter(companyID, "$3")+`
+ORDER BY f.created_at DESC LIMIT 20`, day, day.AddDate(0, 0, 1), companyID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var f RiskCalendarFinding
+		var assets string
+		if err := rows.Scan(&f.ID, &f.Name, &f.VulnClass, &f.Severity, &f.Status, &f.TaskID, &f.CreatedAt, &assets); err != nil {
+			rows.Close()
+			return err
+		}
+		var ids []int64
+		_ = json.Unmarshal([]byte(assets), &ids)
+		allIDs = append(allIDs, ids...)
+		f.Assets = []RiskCalendarAsset{}
+		resp.Findings = append(resp.Findings, f)
+		findingIDs = append(findingIDs, ids)
+	}
+	rows.Close()
+
+	names, err := s.assetNames(ctx, allIDs)
+	if err != nil {
+		return err
+	}
+	for i := range resp.Events {
+		resp.Events[i].Assets = namesFor(eventIDs[i], names, companyID)
+		resp.Events[i].AffectedAssets = len(resp.Events[i].Assets)
+	}
+	for i := range resp.Findings {
+		resp.Findings[i].Assets = namesFor(findingIDs[i], names, companyID)
+	}
+	return nil
+}
+
+func findingCompanyFilter(companyID int64, arg string) string {
+	return fmt.Sprintf(` AND (%s = 0 OR EXISTS (
+		SELECT 1 FROM jsonb_array_elements_text(f.asset_ids) x
+		JOIN assets a ON a.id = x::bigint
+		WHERE a.company_id = %s))`, arg, arg)
+}
+
+func (s *RiskCalendarStore) assetNames(ctx context.Context, ids []int64) (map[int64]RiskCalendarAsset, error) {
+	out := map[int64]RiskCalendarAsset{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	raw, _ := json.Marshal(ids)
+	rows, err := s.db.QueryContext(ctx, `
+SELECT a.id, COALESCE(a.company_id, 0),
+       COALESCE(NULLIF(a.domain, ''), NULLIF(a.ip, ''), NULLIF(a.app_name, ''),
+                NULLIF(a.service_name, ''), 'asset #' || a.id),
+       COALESCE(c.name, '')
+FROM assets a LEFT JOIN companies c ON c.id = a.company_id
+WHERE a.id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint)`, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a RiskCalendarAsset
+		if err := rows.Scan(&a.ID, &a.CompanyID, &a.Name, &a.CompanyName); err != nil {
+			return nil, err
+		}
+		out[a.ID] = a
+	}
+	return out, rows.Err()
+}
+
+func namesFor(ids []int64, names map[int64]RiskCalendarAsset, companyID int64) []RiskCalendarAsset {
+	out := make([]RiskCalendarAsset, 0, len(ids))
+	seen := map[int64]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		if a, ok := names[id]; ok {
+			if companyID > 0 && a.CompanyID != companyID {
+				continue
+			}
+			out = append(out, a)
+			seen[id] = true
+		}
+	}
+	return out
+}
+
+func (s *RiskCalendarStore) fillUpcoming(ctx context.Context, companyID int64, day time.Time, resp *RiskCalendarResponse) error {
+	if day.IsZero() {
+		day = time.Now()
+	}
+	from := day.Format("2006-01-02")
+	to := day.AddDate(0, 0, 14).Format("2006-01-02")
+	rows, err := s.db.QueryContext(ctx, `
+SELECT kev_due_at::text, count(DISTINCT c.cve_id), count(DISTINCT aid)
+FROM risk_intel_cves c CROSS JOIN LATERAL unnest(c.matched_assets) AS aid
+JOIN assets a ON a.id = aid
+WHERE c.kev_due_at BETWEEN $1 AND $2
+  AND ($3 = 0 OR a.company_id = $3)
+GROUP BY 1 ORDER BY 1`, from, to, companyID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u RiskCalendarUpcoming
+		if err := rows.Scan(&u.Date, &u.KEV, &u.Affected); err != nil {
+			return err
+		}
+		resp.Upcoming = append(resp.Upcoming, u)
+	}
+	return rows.Err()
+}

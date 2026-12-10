@@ -12,6 +12,7 @@ import {
   DatabaseIcon,
   GaugeIcon,
   NetworkIcon,
+  RadarIcon,
   ScanLineIcon,
   ServerIcon,
   ShieldAlertIcon,
@@ -31,7 +32,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatBytes, formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
-import type { Activity } from "@/lib/types";
+import type { Activity, RiskCalendarDay, RiskCalendarResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompany, useActiveCompanyID } from "@/stores/company/company-store";
 
@@ -211,6 +212,39 @@ export default function DashboardPage() {
   const { findings, findingStats, stats, settings, pending, activity } = live;
   const { traffic, assetCounts, tools, llmProfiles, usageStats } = system;
   const { tab: tokenTab, days: tokenDays } = tokenView;
+  const [riskCal, setRiskCal] = React.useState<RiskCalendarResponse | null>(null);
+
+  // Risk calendar summary: keep the last seven days visible even when a day
+  // has no events, so the strip always reads as a week.
+  React.useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      const now = new Date();
+      const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+        now.getDate(),
+      ).padStart(2, "0")}`;
+      const month = day.slice(0, 7);
+      const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const previousMonth = `${previous.getFullYear()}-${String(previous.getMonth() + 1).padStart(2, "0")}`;
+      try {
+        // Pull the previous month too so the seven-day strip stays complete
+        // across a month boundary.
+        const [current, prior] = await Promise.all([
+          api.riskCalendar({ month, day, companyId }),
+          api.riskCalendar({ month: previousMonth, day, companyId }),
+        ]);
+        if (alive) setRiskCal({ ...current, days: [...prior.days, ...current.days] });
+      } catch {
+        /* the calendar page surfaces sync errors; the summary stays quiet */
+      }
+    };
+    void load();
+    const stopPolling = setVisibleInterval(load, 60_000);
+    return () => {
+      alive = false;
+      stopPolling();
+    };
+  }, [companyId]);
 
   // The task list is the most expensive dashboard source. Poll it independently
   // so a large history cannot hold back every other dashboard panel.
@@ -418,6 +452,22 @@ export default function DashboardPage() {
   const assetMax = assetByType[0]?.[1] ?? 1;
 
   const scanNodeStats = ops.scanNodeStats ?? { nodes: 0, online: 0, active_leases: 0, running_runs: 0 };
+
+  const riskWeek = React.useMemo(() => {
+    const byDate = new Map<string, RiskCalendarDay>((riskCal?.days ?? []).map((d) => [d.date, d]));
+    const now = new Date();
+    return Array.from({ length: 7 }, (_, index) => {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - index));
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+        d.getDate(),
+      ).padStart(2, "0")}`;
+      return { key, row: byDate.get(key) };
+    });
+  }, [riskCal]);
+  const riskMaxIntel = React.useMemo(
+    () => Math.max(1, ...riskWeek.map(({ row }) => row?.intel ?? 0)),
+    [riskWeek],
+  );
   const scanJobCounts = React.useMemo(() => {
     const counts: Record<string, number> = {};
     for (const job of ops.scanJobs) counts[job.status] = (counts[job.status] ?? 0) + 1;
@@ -886,6 +936,85 @@ export default function DashboardPage() {
           </div>
         </Card>
       </div>
+
+      {/* ── Risk calendar: external intel + internal findings by day ── */}
+      <Card className="p-4">
+        <SectionTitle icon={RadarIcon} sub={t("Last 7 days")}>
+          <span className="flex items-center gap-1.5">
+            {t("Risk calendar")}
+            <span className="rounded border border-primary/40 bg-primary/10 px-1 py-px text-[8px] font-semibold tracking-wide text-primary">
+              NEW
+            </span>
+          </span>
+        </SectionTitle>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
+          <div className="grid flex-1 grid-cols-7 gap-1.5">
+            {riskWeek.map(({ key, row }) => {
+              const ratio = (row?.intel ?? 0) / riskMaxIntel;
+              const heat =
+                ratio > 0.75
+                  ? "bg-primary/[0.16]"
+                  : ratio > 0.5
+                    ? "bg-primary/[0.11]"
+                    : ratio > 0.25
+                      ? "bg-primary/[0.07]"
+                      : row?.intel
+                        ? "bg-primary/[0.04]"
+                        : "bg-muted/30";
+              const isToday = key === riskWeek[6]?.key;
+              return (
+                <div key={key} className="flex flex-col items-center gap-1">
+                  <div
+                    className={cn(
+                      "aspect-square w-full max-w-12 rounded-md border",
+                      heat,
+                      isToday ? "border-primary/60 ring-1 ring-primary/30" : "border-border/60",
+                    )}
+                    title={`${key}: ${row?.intel ?? 0}`}
+                  />
+                  <span className={cn("text-[9px] tabular-nums", isToday ? "text-primary" : "text-muted-foreground")}>
+                    {key.slice(5)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 lg:w-64">
+            <div>
+              <div className="text-lg font-semibold tabular-nums">{riskCal?.totals.intel ?? 0}</div>
+              <div className="text-[9px] text-muted-foreground">{t("Today's intel")}</div>
+            </div>
+            <div>
+              <div className="text-lg font-semibold tabular-nums text-primary">{riskCal?.totals.affected ?? 0}</div>
+              <div className="text-[9px] text-muted-foreground">{t("Affected assets")}</div>
+            </div>
+            <div>
+              <div className="text-lg font-semibold tabular-nums text-emerald-500">
+                {riskCal?.totals.findings ?? 0}
+              </div>
+              <div className="text-[9px] text-muted-foreground">{t("New findings")}</div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5 border-t pt-3 lg:w-72 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+            <div className="text-[10px] text-muted-foreground">
+              {riskCal?.upcoming[0]
+                ? t("{count} KEV deadlines by {date}", {
+                    count: riskCal.upcoming[0].kev,
+                    date: riskCal.upcoming[0].date.slice(5),
+                  })
+                : t("No KEV deadlines in the next 14 days")}
+            </div>
+            <Link
+              href="/scan/risk-calendar"
+              className="flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              {t("View calendar")} <ArrowUpRightIcon className="size-3" />
+            </Link>
+          </div>
+        </div>
+      </Card>
 
       {/* ── Recent scan jobs + coverage ── */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">

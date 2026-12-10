@@ -376,6 +376,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		go newScanScheduleScheduler(s).Run(s.ctx)
 		go newFofaRefreshScheduler(s).Run(s.ctx)
 		go newPageMonitorScheduler(s).Run(s.ctx)
+		go newRiskIntelScheduler(s).Run(s.ctx)
 		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
 		go newNotifier(s).Run(s.ctx)
@@ -1005,6 +1006,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/scan/jobs/{id}/artifacts", perm.View, s.listScanJobArtifacts)
 	s.handle(mux, "GET /api/scan/artifacts/{id}/download", perm.Operate, s.downloadScanArtifact)
 	s.handle(mux, "GET /api/scan/templates", perm.View, s.listScanTemplates)
+	s.handle(mux, "GET /api/scan/risk-calendar", perm.View, s.riskCalendar)
+	s.handle(mux, "POST /api/scan/risk-calendar/sync", perm.Operate, s.syncRiskCalendarNow)
 	s.handle(mux, "GET /api/scan/fingerprints", perm.View, s.listWebFingerprintRules)
 	s.handle(mux, "POST /api/scan/fingerprints", perm.Operate, s.createWebFingerprintRule)
 	s.handle(mux, "PUT /api/scan/fingerprints/{id}", perm.Operate, s.updateWebFingerprintRule)
