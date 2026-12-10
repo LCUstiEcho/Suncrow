@@ -26,7 +26,7 @@ export function ScanResourcesTabs({ active }: { active: ScanResourceTab }) {
         if (next) router.push(next.url);
       }}
     >
-      <TabsList aria-label={t("Scan resources")}>
+      <TabsList aria-label={t("Config & monitoring")}>
         {TABS.map(({ value, label, icon: Icon }) => (
           <TabsTrigger key={value} value={value} className="gap-1.5 px-3 text-xs">
             <Icon className="size-3.5" />

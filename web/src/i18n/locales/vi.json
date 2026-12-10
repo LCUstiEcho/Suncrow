@@ -3195,7 +3195,7 @@
   "Start scan": "Bắt đầu quét",
   "Failed to load scan nodes: {error}": "Không tải được nút quét: {error}",
   "Scan nodes": "Nút quét",
-  "Scan resources": "Tài nguyên quét",
+  "Config & monitoring": "Cấu hình và giám sát",
   "The built-in local node is ready without enrollment. Remote nodes pull work with a short-lived, single-use token and never receive database credentials.": "Nút cục bộ tích hợp đã sẵn sàng mà không cần đăng ký. Nút từ xa kéo công việc bằng token ngắn hạn, dùng một lần và không bao giờ nhận thông tin đăng nhập cơ sở dữ liệu.",
   "Deploy remote node": "Triển khai nút từ xa",
   "local": "cục bộ",
