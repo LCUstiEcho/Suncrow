@@ -93,6 +93,8 @@ type Engine struct {
 	rdapCacheMu   sync.Mutex
 	rdapCache     map[string]rdapCacheEntry
 	ctBase        string
+	crtBase       string
+	otxBase       string
 	pdnsBase      string
 	dohBase       string
 	discoveryMu   sync.Mutex
@@ -138,6 +140,8 @@ func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
 		intelClient: &http.Client{Timeout: 20 * time.Second},
 		rdapBase:    "https://rdap.org",
 		ctBase:      "https://api.certspotter.com/v1/issuances",
+		crtBase:     "https://crt.sh/",
+		otxBase:     "https://otx.alienvault.com/api/v1/indicators/domain",
 		pdnsBase:    "https://api.hackertarget.com/hostsearch/",
 		dohBase:     dohBaseFromEnv(),
 		dnsAddrs:    resolvers,

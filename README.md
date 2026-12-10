@@ -366,6 +366,7 @@ All application settings use the `SUNCROW_*` namespace. The most important varia
 | `SUNCROW_GEOIP_DB` | Optional MaxMind-compatible MMDB; DB-IP Lite is downloaded and updated weekly otherwise |
 | `SUNCROW_ASSET_AUTO_ENRICH` | Background DNS/HTTP completion; on by default |
 | `SUNCROW_DOH_RESOLVER` | Recovers real addresses over DoH when the resolver returns Clash-style fake IPs (198.18/15); defaults to `https://dns.alidns.com/resolve`, `off` disables |
+| `SUNCROW_OTX_API_KEY` | Optional; enables AlienVault OTX passive DNS as an extra root-domain discovery source |
 | `SUNCROW_NOISE_PROFILE` | Target-request pacing: `off`, `quiet`, `balanced` or `aggressive` |
 | `SUNCROW_LLM_TRUST_FAKE_IP` | Only for Clash/Mihomo fake-IP DNS; never allows IP literals or plain HTTP |
 | `SUNCROW_NVD_API_KEY` | Optional NVD API key; raises the NVD rate limit for risk-calendar syncs |
