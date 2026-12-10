@@ -113,6 +113,7 @@ import type {
   ProxyNode,
   ProxyNodeSummary,
   ProxyProbeResult,
+  RiskCalendarResponse,
   ScanArtifact,
   ScanCandidate,
   ScanContent,
@@ -2221,6 +2222,25 @@ export const api = {
   },
   scanArtifactUrl: (id: number) => `/api/scan/artifacts/${id}/download`,
   scanTemplates: () => get<{ templates: ScanProfile[]; count: number }>("/scan/templates"),
+  riskCalendar: (params: { month?: string; day?: string; companyId?: number | null } = {}) => {
+    const q = new URLSearchParams();
+    if (params.month) q.set("month", params.month);
+    if (params.day) q.set("day", params.day);
+    if (params.companyId) q.set("company_id", String(params.companyId));
+    const suffix = q.size > 0 ? `?${q.toString()}` : "";
+    return get<RiskCalendarResponse>(`/scan/risk-calendar${suffix}`).then((r) => ({
+      ...r,
+      days: arr(r.days),
+      events: arr(r.events),
+      findings: arr(r.findings),
+      upcoming: arr(r.upcoming),
+      distribution: r.distribution ?? {},
+      totals: r.totals ?? { intel: 0, kev: 0, affected: 0, findings: 0 },
+      sync: r.sync ?? { last_sync_at: "", last_error: "" },
+    }));
+  },
+  syncRiskCalendar: () =>
+    post<{ started: boolean; last_sync_at: string; last_error: string }>("/scan/risk-calendar/sync"),
   scanContent: (kind?: ScanContentKind) =>
     get<{ content: ScanContent[]; count: number }>(`/scan/content${kind ? `?kind=${kind}` : ""}`),
   scanUploadContent: (kind: ScanContentKind, name: string, file: File) => {

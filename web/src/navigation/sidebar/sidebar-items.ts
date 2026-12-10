@@ -5,6 +5,7 @@ import {
   Bug,
   BuildingIcon,
   CalendarClock,
+  CalendarSearch,
   ClipboardList,
   FileDiff,
   Fingerprint,
@@ -103,6 +104,7 @@ export const sidebarItems: NavGroup[] = [
     items: [
       { id: "scan-jobs", title: t("Jobs"), url: "/scan/jobs", icon: ScanLine },
       { id: "scan-schedules", title: t("Schedules"), url: "/scan/schedules", icon: CalendarClock },
+      { id: "scan-risk-calendar", title: t("Risk calendar"), url: "/scan/risk-calendar", icon: CalendarSearch },
       { id: "scan-nodes", title: t("Scan nodes"), url: "/scan/nodes", icon: Server },
       {
         id: "scan-resources",
