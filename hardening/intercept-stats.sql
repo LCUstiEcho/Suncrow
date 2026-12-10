@@ -42,7 +42,7 @@ SELECT name,
        last_hit
 FROM per_rule
 WHERE hits > 0
-   OR name LIKE '[built-in] High-risk:%'
+   OR (action = 'ask' AND name LIKE '[built-in] %')
 ORDER BY hits DESC, priority DESC, id;
 
 \echo 'Summary, all rules'
@@ -74,11 +74,11 @@ v7 AS (
     SELECT id
     FROM intercept_rules
     WHERE name IN (
-        '[built-in] High-risk: interpreter recursive delete',
-        '[built-in] High-risk: interpreter system-path delete',
-        '[built-in] High-risk: encoded inline code execution',
-        '[built-in] High-risk: cloud SDK destructive call',
-        '[built-in] High-risk: destructive MCP tool'
+        '[built-in] Interpreter recursive delete',
+        '[built-in] Interpreter system-path delete',
+        '[built-in] Encoded inline code execution',
+        '[built-in] Cloud SDK destructive call',
+        '[built-in] Destructive MCP tool'
     )
 ),
 hits AS (
