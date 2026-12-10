@@ -16,15 +16,18 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   FileJsonIcon,
+  FileSpreadsheetIcon,
   FingerprintIcon,
   FolderSync,
   GlobeIcon,
   ImageOffIcon,
   LayoutDashboardIcon,
   LinkIcon,
+  LoaderCircleIcon,
   type LucideIcon,
   NetworkIcon,
   RefreshCwIcon,
+  SearchIcon,
   ServerIcon,
   ShieldAlertIcon,
   SmartphoneIcon,
@@ -53,12 +56,6 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Combobox,
   ComboboxContent,
   ComboboxEmpty,
@@ -66,8 +63,10 @@ import {
   ComboboxItem,
   ComboboxList,
 } from "@/components/ui/combobox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -105,8 +104,8 @@ import {
   buildFacetDSL,
   type FacetSelection,
 } from "./_components/asset-facet-filter";
-import { AssetOverviewPanel } from "./_components/asset-overview";
 import { AssetFamiliesPanel, FamilyDetailBody, familyKey } from "./_components/asset-families";
+import { AssetOverviewPanel } from "./_components/asset-overview";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
@@ -134,6 +133,7 @@ const TABS: { key: AssetTab; label: string; icon: LucideIcon; tone: string }[] =
 ];
 const TAB_KEYS = TABS.map((item) => item.key);
 const PAGE_SIZES = [25, 50, 100, 200];
+const ASSET_EXPORT_MAX_ROWS = 200000;
 
 const TAB_META = new Map(TABS.map((item) => [item.key, item]));
 
@@ -540,13 +540,19 @@ export default function AssetsPage() {
     });
   };
 
+  const [exportOpen, setExportOpen] = React.useState(false);
+  const [exportFormat, setExportFormat] = React.useState<"csv" | "json">("csv");
   const [exporting, setExporting] = React.useState(false);
-  const exportAssets = async (format: "csv" | "json") => {
+  const facetFilterCount = Object.values(facets).reduce((sum, values) => sum + values.length, 0);
+  const exportCount = total;
+  const exportTruncated = exportCount > ASSET_EXPORT_MAX_ROWS;
+  const exportTabMeta = TAB_META.get(tab);
+  const exportAssets = async () => {
     if (exporting || tab === "overview" || tab === "families") return;
     setExporting(true);
     try {
-      const { blob, filename } = await api.exportAssets({
-        format,
+      const { blob, filename, truncated } = await api.exportAssets({
+        format: exportFormat,
         type: tab,
         dsl: effectiveQuery || undefined,
         companyId,
@@ -560,7 +566,19 @@ export default function AssetsPage() {
       link.click();
       link.remove();
       URL.revokeObjectURL(href);
-      toast.success(t("Assets exported"));
+      setExportOpen(false);
+      if (truncated) {
+        toast.warning(t("Assets exported"), {
+          description: t(
+            "This result set exceeds the export limit; only the first {count} matching assets will be downloaded.",
+            { count: ASSET_EXPORT_MAX_ROWS },
+          ),
+        });
+      } else {
+        toast.success(t("Assets exported"), {
+          description: t("{count} assets", { count: exportCount }),
+        });
+      }
     } catch (error) {
       toast.error(t("Failed to export assets: {error}", { error: (error as Error).message }));
     } finally {
@@ -603,24 +621,10 @@ export default function AssetsPage() {
               </Link>
             </Button>
             {tab !== "overview" && tab !== "families" && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" disabled={exporting}>
-                    <DownloadIcon className="size-4" />
-                    {exporting ? t("Exporting…") : t("Export")}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => void exportAssets("csv")}>
-                    <DownloadIcon className="size-4" />
-                    {t("Export CSV")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => void exportAssets("json")}>
-                    <FileJsonIcon className="size-4" />
-                    {t("Export JSON")}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <Button variant="outline" size="sm" disabled={exporting} onClick={() => setExportOpen(true)}>
+                <DownloadIcon className="size-4" />
+                {exporting ? t("Exporting…") : t("Export")}
+              </Button>
             )}
             <RefreshButton busy={loading} onClick={refresh} />
           </>
@@ -877,6 +881,156 @@ export default function AssetsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <Dialog
+        open={exportOpen}
+        onOpenChange={(open) => {
+          if (!exporting) setExportOpen(open);
+        }}
+      >
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <DownloadIcon className="size-4" />
+              </span>
+              {t("Export assets")}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                "Download every asset that matches the current tab, company scope, search, and quick filters.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-5 py-1">
+            <section className="overflow-hidden rounded-xl border border-border/70 bg-muted/20">
+              <div className="flex items-start justify-between gap-4 px-4 pt-4">
+                <div className="min-w-0">
+                  <p className="text-muted-foreground text-xs">{t("Export scope")}</p>
+                  <p className="mt-1 font-medium text-sm leading-snug">
+                    {t("Export the current filter results ({count} items)", { count: exportCount })}
+                  </p>
+                </div>
+                <Badge variant="secondary" className="shrink-0 font-medium tabular-nums">
+                  {exportCount}
+                </Badge>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-1.5 border-border/60 border-t bg-background/25 px-4 py-3">
+                <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                  {exportTabMeta ? <exportTabMeta.icon className="size-3" /> : null}
+                  {exportTabMeta?.label ?? tab}
+                </Badge>
+                <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                  <BuildingIcon className="size-3" />
+                  {selectedCompanyFilter.label}
+                </Badge>
+                {manualQuery ? (
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    <SearchIcon className="size-3" />
+                    {t("Search")}
+                  </Badge>
+                ) : null}
+                {facetFilterCount > 0 ? (
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    {t("Quick filters")} · {facetFilterCount}
+                  </Badge>
+                ) : null}
+              </div>
+            </section>
+
+            <p className="-mt-2 text-muted-foreground text-xs">
+              {t("Pagination does not limit the export; every matching row is included.")}
+            </p>
+
+            <div className="grid gap-2">
+              <span className="text-muted-foreground text-xs">{t("Export format")}</span>
+              <RadioGroup
+                value={exportFormat}
+                onValueChange={(value) => setExportFormat(value as "csv" | "json")}
+                className="grid gap-2 sm:grid-cols-2"
+              >
+                <label
+                  htmlFor="asset-export-format-csv"
+                  className={cn(
+                    "flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors",
+                    exportFormat === "csv"
+                      ? "border-primary/45 bg-primary/[0.06] shadow-sm"
+                      : "border-border/70 bg-background/40 hover:border-border hover:bg-muted/30",
+                  )}
+                >
+                  <RadioGroupItem id="asset-export-format-csv" value="csv" className="mt-0.5" />
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-2 font-medium text-sm">
+                      <FileSpreadsheetIcon className="size-4 text-emerald-600" />
+                      CSV
+                    </span>
+                    <span className="mt-1.5 block text-muted-foreground text-[11px] leading-relaxed">
+                      {t(
+                        "Flat table with one row per asset and 22 columns, including identity, network, service, source, and timestamps. Opens directly in Excel.",
+                      )}
+                    </span>
+                    <span className="mt-2 block font-mono text-[10px] text-muted-foreground">.csv · UTF-8 BOM</span>
+                  </span>
+                </label>
+                <label
+                  htmlFor="asset-export-format-json"
+                  className={cn(
+                    "flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors",
+                    exportFormat === "json"
+                      ? "border-primary/45 bg-primary/[0.06] shadow-sm"
+                      : "border-border/70 bg-background/40 hover:border-border hover:bg-muted/30",
+                  )}
+                >
+                  <RadioGroupItem id="asset-export-format-json" value="json" className="mt-0.5" />
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-2 font-medium text-sm">
+                      <FileJsonIcon className="size-4 text-sky-600" />
+                      JSON
+                    </span>
+                    <span className="mt-1.5 block text-muted-foreground text-[11px] leading-relaxed">
+                      {t(
+                        "Full asset objects with nested metadata, suitable for scripts, integrations, and further processing.",
+                      )}
+                    </span>
+                    <span className="mt-2 block font-mono text-[10px] text-muted-foreground">.json · UTF-8</span>
+                  </span>
+                </label>
+              </RadioGroup>
+            </div>
+
+            {exportTruncated ? (
+              <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2.5 text-amber-800 text-xs dark:text-amber-300">
+                <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
+                <p className="leading-relaxed">
+                  {t(
+                    "This result set exceeds the export limit; only the first {count} matching assets will be downloaded.",
+                    { count: ASSET_EXPORT_MAX_ROWS },
+                  )}
+                </p>
+              </div>
+            ) : (
+              <p className="text-muted-foreground text-[11px]">
+                {t("Up to {count} assets per export.", { count: ASSET_EXPORT_MAX_ROWS })}
+              </p>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExportOpen(false)} disabled={exporting}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void exportAssets()} disabled={exporting || exportCount === 0}>
+              {exporting ? (
+                <LoaderCircleIcon className="size-4 animate-spin" />
+              ) : (
+                <DownloadIcon className="size-4" />
+              )}
+              {exporting ? t("Exporting…") : t("Export")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <AssetDetailSheet
         asset={detail}

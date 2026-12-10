@@ -788,7 +788,11 @@ export const api = {
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
     const disposition = r.headers.get("Content-Disposition") ?? "";
     const match = /filename="([^"]+)"/.exec(disposition);
-    return { blob: await r.blob(), filename: match?.[1] ?? `suncrow-assets.${params.format}` };
+    return {
+      blob: await r.blob(),
+      filename: match?.[1] ?? `suncrow-assets.${params.format}`,
+      truncated: r.headers.get("X-Suncrow-Truncated") === "1",
+    };
   },
   assetQuality: (companyId: number | null = null) =>
     get<AssetQualityReport>(`/assets/quality${companyId ? `?company_id=${companyId}` : ""}`),
