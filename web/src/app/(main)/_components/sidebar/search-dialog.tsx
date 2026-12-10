@@ -60,7 +60,7 @@ const searchItems: SearchItem[] = [
           group: getSubItemGroup(group.label, item.title),
           label: sub.title,
           url: sub.url,
-          icon: item.icon,
+          icon: sub.icon ?? item.icon,
           disabled: sub.disabled,
           newTab: sub.newTab,
         }));

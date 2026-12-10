@@ -11,6 +11,7 @@ import {
   FileDiff,
   Globe,
   LayoutDashboard,
+  Layers,
   LibraryBig,
   type LucideIcon,
   MessageSquare,
@@ -102,9 +103,16 @@ export const sidebarItems: NavGroup[] = [
       { id: "scan-schedules", title: t("Schedules"), url: "/scan/schedules", icon: CalendarClock },
       { id: "scan-nodes", title: t("Nodes"), url: "/scan/nodes", icon: Server },
       { id: "scan-workflows", title: t("Workflows"), url: "/scan/workflows", icon: Workflow },
-      { id: "scan-content", title: t("Content library"), url: "/scan/content", icon: LibraryBig },
-      { id: "scan-fingerprints", title: t("Fingerprints"), url: "/scan/fingerprints", icon: Fingerprint },
-      { id: "scan-page-monitors", title: t("Page monitors"), url: "/scan/page-monitors", icon: FileDiff },
+      {
+        id: "scan-resources",
+        title: t("Scan resources"),
+        icon: Layers,
+        subItems: [
+          { id: "scan-content", title: t("Content library"), url: "/scan/content", icon: LibraryBig },
+          { id: "scan-fingerprints", title: t("Fingerprints"), url: "/scan/fingerprints", icon: Fingerprint },
+          { id: "scan-page-monitors", title: t("Page monitors"), url: "/scan/page-monitors", icon: FileDiff },
+        ],
+      },
     ],
   },
   {
