@@ -181,13 +181,7 @@ func (s *Server) collectIdentityCompletion(store *db.CompletionStore) {
 		return
 	}
 	for _, item := range candidates {
-		value := strings.TrimSpace(item.IP)
-		if value == "" {
-			value = strings.TrimSpace(item.Domain)
-			if item.Type == "subdomain" && strings.TrimSpace(item.RootDomain) != "" {
-				value = strings.TrimSpace(item.RootDomain)
-			}
-		}
+		value := completionIdentitySubject(item)
 		if value == "" {
 			_ = store.MarkSkipped(db.CompletionKindIdentity, item.AssetID, "no_subject")
 			continue
@@ -195,6 +189,29 @@ func (s *Server) collectIdentityCompletion(store *db.CompletionStore) {
 		if !s.m.Enrich().ResolveIdentityForce(item.AssetID, value) {
 			_ = store.MarkFailed(db.CompletionKindIdentity, item.AssetID, "queue_full")
 		}
+	}
+}
+
+// completionIdentitySubject picks the attribution subject by asset type. Domain
+// assets usually have a resolved ip too, but their identity lane is RDAP/WHOIS
+// (the IP's ASN is attributed on the IP asset itself); taking the ip first would
+// silently turn every domain lookup into a second ASN lookup.
+func completionIdentitySubject(item db.CompletionCandidate) string {
+	switch item.Type {
+	case "ip":
+		return strings.TrimSpace(item.IP)
+	case "subdomain":
+		if root := strings.TrimSpace(item.RootDomain); root != "" {
+			return root
+		}
+		return strings.TrimSpace(item.Domain)
+	case "root_domain":
+		return strings.TrimSpace(item.Domain)
+	default:
+		if value := strings.TrimSpace(item.IP); value != "" {
+			return value
+		}
+		return strings.TrimSpace(item.Domain)
 	}
 }
 
