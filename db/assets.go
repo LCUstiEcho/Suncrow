@@ -690,7 +690,9 @@ func (s *AssetStore) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err erro
 INSERT INTO assets(type, domain, root_domain, record_type, record_value, ip, c_segment, icp, company_id, company_source, task_ids)
 VALUES ('subdomain', $1, $2, $3, $4::text[], $5, $6::cidr, $7, $8, 'scope', $9::bigint[])
 ON CONFLICT (domain) WHERE type = 'subdomain' DO UPDATE SET
-    ip           = COALESCE(EXCLUDED.ip, assets.ip),
+    ip           = CASE WHEN EXCLUDED.ip IS NOT NULL THEN EXCLUDED.ip
+                        WHEN COALESCE(assets.ip,'') ~ '^198\.1[89]\.' THEN NULL
+                        ELSE assets.ip END,
     c_segment    = COALESCE(EXCLUDED.c_segment, assets.c_segment),
     icp          = COALESCE(EXCLUDED.icp, assets.icp),
     company_id   = CASE
@@ -961,7 +963,9 @@ ON CONFLICT (url) WHERE type = 'service' AND service_type = 'http' DO UPDATE SET
             SELECT DISTINCT unnest(assets.service_cpe || EXCLUDED.service_cpe)
         )
     ),
-    ip             = COALESCE(EXCLUDED.ip,             assets.ip),
+    ip             = CASE WHEN EXCLUDED.ip IS NOT NULL THEN EXCLUDED.ip
+                          WHEN COALESCE(assets.ip,'') ~ '^198\.1[89]\.' THEN NULL
+                          ELSE assets.ip END,
     c_segment      = COALESCE(EXCLUDED.c_segment,      assets.c_segment),
     technologies   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.technologies || EXCLUDED.technologies))),
     auth           = (
@@ -1125,7 +1129,9 @@ INSERT INTO assets(
 VALUES ('service', 'other', $1, $2, $3, $4::text[], $5, $6, $7, $8, $9::cidr, $10::jsonb[], $11, 'scope', $12::bigint[])
 ON CONFLICT (COALESCE(domain,''), COALESCE(ip,''), port, service_name) WHERE type = 'service' AND service_type = 'other' DO UPDATE SET
     domain     = COALESCE(EXCLUDED.domain,     assets.domain),
-    ip         = COALESCE(EXCLUDED.ip,         assets.ip),
+    ip         = CASE WHEN EXCLUDED.ip IS NOT NULL THEN EXCLUDED.ip
+                      WHEN COALESCE(assets.ip,'') ~ '^198\.1[89]\.' THEN NULL
+                      ELSE assets.ip END,
     c_segment  = COALESCE(EXCLUDED.c_segment,  assets.c_segment),
     service_product = COALESCE(NULLIF(EXCLUDED.service_product,''), assets.service_product),
     service_version = COALESCE(NULLIF(EXCLUDED.service_version,''), assets.service_version),
@@ -1280,7 +1286,9 @@ ON CONFLICT (url, method) WHERE type = 'endpoint' DO UPDATE SET
             ORDER BY (elem->>'location'), (elem->>'name'), elem::text DESC
         )
     ),
-    ip         = COALESCE(EXCLUDED.ip,        assets.ip),
+    ip         = CASE WHEN EXCLUDED.ip IS NOT NULL THEN EXCLUDED.ip
+                      WHEN COALESCE(assets.ip,'') ~ '^198\.1[89]\.' THEN NULL
+                      ELSE assets.ip END,
     c_segment  = COALESCE(EXCLUDED.c_segment, assets.c_segment),
     task_ids   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
     company_id = CASE

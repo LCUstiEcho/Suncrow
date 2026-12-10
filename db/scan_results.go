@@ -535,7 +535,8 @@ func (s *AssetStore) SetAssetDNS(assetID int64, recordType string, values []stri
 UPDATE assets SET
     record_type = COALESCE(NULLIF($2,''), record_type),
     record_value = (SELECT ARRAY(SELECT DISTINCT unnest(COALESCE(assets.record_value,'{}') || $3::text[]))),
-    ip = COALESCE(NULLIF(assets.ip,''), NULLIF($4,'')),
+    ip = CASE WHEN COALESCE(assets.ip,'') ~ '^198\.1[89]\.' THEN NULLIF($4,'')
+              ELSE COALESCE(NULLIF(assets.ip,''), NULLIF($4,'')) END,
     c_segment = COALESCE(assets.c_segment, $5::cidr),
     updated_at = now()
 WHERE id=$1`, assetID, recordType, values, ip, csegVal)
@@ -612,7 +613,8 @@ func (s *AssetStore) SetAssetIP(assetID int64, ip string) error {
 	}
 	_, err := s.execer().Exec(`
 UPDATE assets SET
-    ip = COALESCE(NULLIF(assets.ip,''), NULLIF($2,'')),
+    ip = CASE WHEN COALESCE(assets.ip,'') ~ '^198\.1[89]\.' THEN NULLIF($2,'')
+              ELSE COALESCE(NULLIF(assets.ip,''), NULLIF($2,'')) END,
     c_segment = COALESCE(assets.c_segment, $3::cidr),
     updated_at = now()
 WHERE id=$1`, assetID, ip, csegVal)
