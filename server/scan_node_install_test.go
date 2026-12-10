@@ -3,6 +3,8 @@ package server
 import (
 	"strings"
 	"testing"
+
+	"github.com/LCUstiEcho/suncrow/scan"
 )
 
 // The install script is the only supported way to bring up a remote scan node.
@@ -41,5 +43,43 @@ func TestScanNodeInstallScriptContract(t *testing.T) {
 	}
 	if strings.HasSuffix(strings.TrimSpace(script), `\`) {
 		t.Error("install script ends with a dangling shell continuation")
+	}
+}
+
+func TestApplyLocalEngineImageAlias(t *testing.T) {
+	const originalImage = "192.168.1.10:5010/suncrow-scan-engine:local"
+	digest := "sha256:" + strings.Repeat("a", 64)
+	claim := scan.WorkClaim{EnginePack: &scan.EnginePack{
+		Image:       originalImage,
+		ImageDigest: digest,
+	}}
+	claims := []scan.WorkClaim{claim}
+	local := &scan.Node{Kind: scan.NodeKindLocal}
+
+	applyLocalEngineImageAlias(local, claims, "127.0.0.1:5010/suncrow-scan-engine:local")
+	if got := claims[0].EnginePack.Image; got != "127.0.0.1:5010/suncrow-scan-engine:local" {
+		t.Fatalf("local image = %q", got)
+	}
+	if got := claims[0].EnginePack.ImageDigest; got != digest {
+		t.Fatalf("digest changed: %q", got)
+	}
+
+	claims = []scan.WorkClaim{{EnginePack: &scan.EnginePack{
+		Image:       originalImage,
+		ImageDigest: digest,
+	}}}
+	remote := &scan.Node{Kind: scan.NodeKindRemote}
+	applyLocalEngineImageAlias(remote, claims, "127.0.0.1:5010/suncrow-scan-engine:local")
+	if got := claims[0].EnginePack.Image; got != originalImage {
+		t.Fatalf("remote claim changed after local alias application: %q", got)
+	}
+
+	claims = []scan.WorkClaim{{EnginePack: &scan.EnginePack{
+		Image:       originalImage,
+		ImageDigest: digest,
+	}}}
+	applyLocalEngineImageAlias(local, claims, "127.0.0.1:5010/image@sha256:"+strings.Repeat("b", 64))
+	if got := claims[0].EnginePack.Image; got != originalImage {
+		t.Fatalf("unsafe alias was applied: %q", got)
 	}
 }

@@ -105,6 +105,28 @@ Set `SUNCROW_SCAN_ENGINE_IMAGE` and the resulting `sha256:` digest
 `SUNCROW_SCAN_ENGINE_DIGEST`. The registry listens on loopback by default;
 `SUNCROW_REGISTRY_BIND` / `SUNCROW_REGISTRY_PORT` change the bind address.
 
+`local-dev` is a single-host development escape hatch, not a production pin:
+a locally built tag has no registry manifest digest, and the Docker CLI cannot
+run an image by its config ID in place of a repository digest. It is enabled
+only with `SUNCROW_SCAN_ALLOW_UNPINNED=1` and remote nodes refuse it.
+
+For a production pin, publish the toolbox and store the returned manifest
+digest. When the control plane reaches its local registry through a LAN address
+but the built-in node must use loopback, keep the same digest and set a local
+image alias:
+
+```bash
+SUNCROW_SCAN_ENGINE_IMAGE=192.168.1.10:5000/suncrow-scan-engine:local
+SUNCROW_SCAN_ENGINE_DIGEST=sha256:<manifest-digest>
+SUNCROW_SCAN_LOCAL_ENGINE_IMAGE=127.0.0.1:5000/suncrow-scan-engine:local
+SUNCROW_SCAN_ALLOW_UNPINNED=0
+```
+
+`SUNCROW_SCAN_LOCAL_ENGINE_IMAGE` changes only the registry host used by the
+built-in node. The claim still carries the engine pack's `sha256:` digest.
+`scripts/deploy-kali.ps1` refreshes the digest automatically when
+`SUNCROW_SCAN_PIN_LOCAL_REGISTRY=1` and the registry profile is running.
+
 ### Remote scan node
 
 The control plane serves the remote installer at
@@ -120,6 +142,10 @@ The node keeps its long-term token in `/var/lib/suncrow/scan-node-token`.
   and `SUNCROW_SCAN_ALLOW_INSECURE_HTTP=1` is a development-only override.
 - The engine pack must be pinned by a full `sha256:` digest. Remote nodes never
   receive an unpinned local-development image.
+- The registry in `SUNCROW_SCAN_ENGINE_IMAGE` must be reachable from the remote
+  node. For an isolated LAN registry, configure that host as an insecure
+  registry on the node's Docker daemon before enrollment; for public networks,
+  use HTTPS.
 - For a private CA, run the installer with `SUNCROW_SCAN_CA_FILE=/path/ca.pem`.
   The installer preflights `/api/health`, copies the CA into the node state
   directory, mounts it into the node container, and sets `SSL_CERT_FILE`.

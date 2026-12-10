@@ -119,6 +119,7 @@ services:
       # SUNCROW_SCAN_ALLOW_UNPINNED=1.
       SUNCROW_SCAN_ENGINE_IMAGE: ${SUNCROW_SCAN_ENGINE_IMAGE:-}
       SUNCROW_SCAN_ENGINE_DIGEST: ${SUNCROW_SCAN_ENGINE_DIGEST:-}
+      SUNCROW_SCAN_LOCAL_ENGINE_IMAGE: ${SUNCROW_SCAN_LOCAL_ENGINE_IMAGE:-}
       SUNCROW_SCAN_ALLOW_UNPINNED: ${SUNCROW_SCAN_ALLOW_UNPINNED:-}
       # Public base URL written into remote scan-node install commands. Set
       # this when operators reach the panel through a different host than the
