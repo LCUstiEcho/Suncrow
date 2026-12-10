@@ -17,6 +17,7 @@ import (
 	"io"
 	"log"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -185,10 +186,25 @@ func validateControlPlane(raw string) error {
 		return nil
 	}
 	host := u.Hostname()
-	if u.Scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1") {
+	if u.Scheme == "http" && isPrivateControlPlaneHost(host) {
 		return nil
 	}
-	return errors.New("control plane must use HTTPS (HTTP is allowed only for localhost)")
+	return errors.New("control plane must use HTTPS unless it is a loopback or private network address")
+}
+
+// isPrivateControlPlaneHost keeps plain HTTP usable on an isolated LAN while
+// still refusing it for a public host. The remote installer already accepts
+// private HTTP URLs; the node must apply the same rule or a private deployment
+// installs successfully and then fails every heartbeat.
+func isPrivateControlPlaneHost(host string) bool {
+	if strings.EqualFold(strings.TrimSpace(host), "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate()
 }
 
 func randomID() string {

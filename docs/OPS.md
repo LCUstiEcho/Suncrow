@@ -105,10 +105,15 @@ Set `SUNCROW_SCAN_ENGINE_IMAGE` and the resulting `sha256:` digest
 `SUNCROW_SCAN_ENGINE_DIGEST`. The registry listens on loopback by default;
 `SUNCROW_REGISTRY_BIND` / `SUNCROW_REGISTRY_PORT` change the bind address.
 
-`local-dev` is a single-host development escape hatch, not a production pin:
-a locally built tag has no registry manifest digest, and the Docker CLI cannot
-run an image by its config ID in place of a repository digest. It is enabled
-only with `SUNCROW_SCAN_ALLOW_UNPINNED=1` and remote nodes refuse it.
+`local-dev` is an explicit single-host development escape hatch, not a
+production pin: a locally built tag has no registry manifest digest, and the
+Docker CLI cannot run an image by its config ID in place of a repository
+digest. `install.sh` and `update.sh` publish the toolbox to the local registry
+and record a `sha256:` digest by default, so a normal install never uses
+`local-dev`. Set `SUNCROW_SCAN_PIN_LOCAL_REGISTRY=0` only when an external
+pipeline owns the image and digest; use `SUNCROW_SCAN_ALLOW_UNPINNED=1` only
+for a deliberate local-development image. Remote nodes always refuse an
+unpinned pack.
 
 For a production pin, publish the toolbox and store the returned manifest
 digest. When the control plane reaches its local registry through a LAN address
@@ -138,8 +143,9 @@ The node keeps its long-term token in `/var/lib/suncrow/scan-node-token`.
   (for example `https://suncrow.example.com`). Without it the installer uses
   the request host, which may be a browser-only name or reverse-proxy alias.
 - A public control plane must use HTTPS; the installer returns `403` for a
-  public `http://` URL. Private/loopback HTTP is accepted for local installs,
-  and `SUNCROW_SCAN_ALLOW_INSECURE_HTTP=1` is a development-only override.
+  public `http://` URL. Loopback and RFC1918 private HTTP URLs are accepted for
+  isolated LAN installs, and `SUNCROW_SCAN_ALLOW_INSECURE_HTTP=1` is a
+  development-only override for other private hostnames.
 - The engine pack must be pinned by a full `sha256:` digest. Remote nodes never
   receive an unpinned local-development image.
 - The registry in `SUNCROW_SCAN_ENGINE_IMAGE` must be reachable from the remote

@@ -114,9 +114,9 @@ services:
       SUNCROW_LOCAL_EGRESS_ADDR: ${SUNCROW_LOCAL_EGRESS_ADDR:-0.0.0.0:8790}
       SUNCROW_LOCAL_EGRESS_ADVERTISE: ${SUNCROW_LOCAL_EGRESS_ADVERTISE:-suncrow:8790}
       SUNCROW_LOCAL_EGRESS_DOCKER_NET: ${SUNCROW_LOCAL_EGRESS_DOCKER_NET:-suncrow-runner-net}
-      # Scan engine pack. Leave empty to keep packs disabled; a local deployment
-      # can set image=suncrow-scan-engine:local, digest=local-dev and
-      # SUNCROW_SCAN_ALLOW_UNPINNED=1.
+      # Scan engine pack. install.sh/update.sh publish the toolbox to the local
+      # registry and fill image+digest. local-dev plus ALLOW_UNPINNED=1 is only
+      # for a deliberate single-host development image.
       SUNCROW_SCAN_ENGINE_IMAGE: ${SUNCROW_SCAN_ENGINE_IMAGE:-}
       SUNCROW_SCAN_ENGINE_DIGEST: ${SUNCROW_SCAN_ENGINE_DIGEST:-}
       SUNCROW_SCAN_LOCAL_ENGINE_IMAGE: ${SUNCROW_SCAN_LOCAL_ENGINE_IMAGE:-}

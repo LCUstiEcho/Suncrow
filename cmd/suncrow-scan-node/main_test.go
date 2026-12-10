@@ -198,6 +198,36 @@ func TestAutoConcurrencyLeavesControlPlaneHeadroom(t *testing.T) {
 	}
 }
 
+func TestValidateControlPlaneAllowsPrivateHTTP(t *testing.T) {
+	cases := []struct {
+		raw string
+		ok  bool
+	}{
+		{"https://suncrow.example.com", true},
+		{"http://localhost:8787", true},
+		{"http://127.0.0.1:8787", true},
+		{"http://[::1]:8787", true},
+		{"http://10.1.2.3:8787", true},
+		{"http://172.16.0.1:8787", true},
+		{"http://172.31.255.254:8787", true},
+		{"http://192.168.204.131:8787", true},
+		{"http://172.32.0.1:8787", false},
+		{"http://8.8.8.8:8787", false},
+		{"http://suncrow.example.com", false},
+		{"ftp://192.168.1.10:8787", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		err := validateControlPlane(tc.raw)
+		if tc.ok && err != nil {
+			t.Errorf("validateControlPlane(%q) = %v, want nil", tc.raw, err)
+		}
+		if !tc.ok && err == nil {
+			t.Errorf("validateControlPlane(%q) = nil, want an error", tc.raw)
+		}
+	}
+}
+
 func TestScreenshotThreadsGuardSmallHosts(t *testing.T) {
 	cases := []struct {
 		memMiB, want int
