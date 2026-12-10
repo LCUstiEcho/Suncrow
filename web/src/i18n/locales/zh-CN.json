@@ -997,6 +997,7 @@
   "Export scope": "导出范围",
   "Export the {count} selected items": "导出选中的 {count} 项",
   "Export all matching results ({count} items)": "导出全部匹配结果（共 {count} 条）",
+  "Export the current filter results ({count} items)": "导出当前筛选结果（{count} 项）",
   "Exposure": "暴露面",
   "Exported {count} exchanges to HAR": "已将 {count} 条流量交互导出为 HAR",
   "Exported {exported} of {matched} matching exchanges (truncated: {reason})": "已导出 {matched} 条匹配流量中的 {exported} 条（已截断：{reason}）",

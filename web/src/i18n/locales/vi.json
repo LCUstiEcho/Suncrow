@@ -972,6 +972,7 @@
   "Export scope": "Phạm vi xuất",
   "Export the {count} selected items": "Xuất {count} mục đã chọn",
   "Export all matching results ({count} items)": "Xuất tất cả kết quả khớp ({count} mục)",
+  "Export the current filter results ({count} items)": "Xuất kết quả lọc hiện tại ({count} mục)",
   "Exported {count} exchanges to HAR": "Đã xuất {count} lượt trao đổi sang HAR",
   "Exported {exported} of {matched} matching exchanges (truncated: {reason})": "Đã xuất {exported} trong {matched} lượt trao đổi khớp (bị cắt ngắn: {reason})",
   "Exporting HAR…": "Đang xuất HAR…",
