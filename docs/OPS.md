@@ -112,6 +112,17 @@ The control plane serves the remote installer at
 (15 minutes, single use by default) and run the installer on the node host.
 The node keeps its long-term token in `/var/lib/suncrow/scan-node-token`.
 
+- Set `SUNCROW_SCAN_PUBLIC_URL` to the base URL the node can actually reach
+  (for example `https://suncrow.example.com`). Without it the installer uses
+  the request host, which may be a browser-only name or reverse-proxy alias.
+- A public control plane must use HTTPS; the installer returns `403` for a
+  public `http://` URL. Private/loopback HTTP is accepted for local installs,
+  and `SUNCROW_SCAN_ALLOW_INSECURE_HTTP=1` is a development-only override.
+- The engine pack must be pinned by a full `sha256:` digest. Remote nodes never
+  receive an unpinned local-development image.
+- For a private CA, run the installer with `SUNCROW_SCAN_CA_FILE=/path/ca.pem`.
+  The installer preflights `/api/health`, copies the CA into the node state
+  directory, mounts it into the node container, and sets `SSL_CERT_FILE`.
 - `SUNCROW_SCAN_NODE_NAME` sets a stable display name; when empty, the
   registration token's name hint is used.
 - `SUNCROW_SCAN_NODE_NETWORK` is `bridge` by default. `host` shares the host
