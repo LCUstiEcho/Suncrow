@@ -624,6 +624,8 @@ case "$min_disk_mb" in ''|*[!0-9]*) echo "SUNCROW_SCAN_MIN_DISK_MB must be a num
 case "$min_mem_mb" in ''|*[!0-9]*) echo "SUNCROW_SCAN_MIN_MEM_MB must be a number" >&2; exit 1 ;; esac
 case "$min_docker_major" in ''|*[!0-9]*) echo "SUNCROW_SCAN_MIN_DOCKER_MAJOR must be a number" >&2; exit 1 ;; esac
 
+uid="$(id -u 2>/dev/null || echo 1)"
+
 control_plane="${SUNCROW_SCAN_CONTROL_PLANE%/}"
 case "$control_plane" in
   https://?*) ;;
@@ -708,8 +710,83 @@ start_docker() {
 }
 
 can_auto_install() {
-  [ "$auto_install" = "1" ] && [ "$check_only" = "0" ] && [ "$(id -u)" -eq 0 ]
+  [ "$auto_install" = "1" ] && [ "$check_only" = "0" ] && [ "$uid" -eq 0 ]
 }
+
+system_ca_available() {
+  [ -r /etc/ssl/certs/ca-certificates.crt ] || [ -r /etc/pki/tls/certs/ca-bundle.crt ] || [ -r /etc/ssl/cert.pem ]
+}
+
+if [ "$check_only" = "1" ]; then
+  pass "check-only mode does not require root"
+elif [ "$uid" -eq 0 ]; then
+  pass "running as root"
+else
+  fail "installation must run as root; rerun with sudo"
+fi
+
+os_name="$(uname -s 2>/dev/null || echo unknown)"
+case "$os_name" in
+  Linux) pass "operating system is Linux" ;;
+  *) fail "Suncrow scan nodes require Linux (got $os_name)" ;;
+esac
+
+base_ok=1
+for cmd in uname id stat chown chmod mkdir cp sleep; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    base_ok=0
+  fi
+done
+if [ "$base_ok" -eq 0 ]; then
+  if can_auto_install; then
+    info "base commands are missing; installing coreutils"
+    install_packages coreutils || true
+    if [ "$pkg_mgr" = "apk" ]; then
+      install_packages busybox || true
+    fi
+  fi
+  base_ok=1
+  for cmd in uname id stat chown chmod mkdir cp sleep; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      fail "required command is missing: $cmd"
+      base_ok=0
+    fi
+  done
+fi
+if [ "$base_ok" -eq 1 ]; then
+  pass "base Linux commands are available"
+fi
+for cmd in df awk; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    warn "optional command is missing: $cmd (resource checks may be skipped)"
+  fi
+done
+
+if command -v systemctl >/dev/null 2>&1 || command -v service >/dev/null 2>&1 || command -v rc-service >/dev/null 2>&1; then
+  pass "service manager is available"
+else
+  warn "no supported service manager found; Docker must already be running"
+fi
+
+case "$control_plane" in
+  https://*)
+    if [ -n "${SUNCROW_SCAN_CA_FILE:-}" ]; then
+      :
+    elif system_ca_available; then
+      pass "system CA bundle is available"
+    elif can_auto_install; then
+      info "system CA bundle is missing; installing ca-certificates"
+      install_packages ca-certificates || true
+      if system_ca_available; then
+        pass "system CA bundle is available"
+      else
+        warn "system CA bundle not found; install ca-certificates or set SUNCROW_SCAN_CA_FILE"
+      fi
+    else
+      warn "system CA bundle not found; install ca-certificates or set SUNCROW_SCAN_CA_FILE"
+    fi
+    ;;
+esac
 
 if command -v curl >/dev/null 2>&1; then
   pass "curl is installed"
@@ -833,6 +910,24 @@ if command -v docker >/dev/null 2>&1; then
       else
         warn "could not determine the Docker server version"
       fi
+      engine_network="${SUNCROW_SCAN_DOCKER_NETWORK:-bridge}"
+      if [ "$node_network" = "bridge" ] || [ "$engine_network" = "bridge" ]; then
+        if docker network inspect bridge >/dev/null 2>&1; then
+          pass "docker bridge network is available"
+        else
+          fail "docker bridge network is unavailable; check iptables/nftables and Docker networking"
+        fi
+      fi
+      case "$engine_network" in
+        bridge|host|none) pass "engine network mode is $engine_network" ;;
+        *)
+          if docker network inspect "$engine_network" >/dev/null 2>&1; then
+            pass "engine network $engine_network is available"
+          else
+            fail "engine network does not exist: $engine_network"
+          fi
+          ;;
+      esac
     else
       fail "docker daemon is not reachable; check that Docker is running and the current user can access $docker_socket"
     fi
