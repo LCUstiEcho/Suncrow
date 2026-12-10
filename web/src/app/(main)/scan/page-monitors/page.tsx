@@ -74,8 +74,7 @@ export default function PageMonitorsPage() {
 
   React.useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   React.useEffect(() => {
     const timer = setInterval(() => void load(), 15000);
