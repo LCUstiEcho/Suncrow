@@ -101,6 +101,19 @@ if [ "$scan_node" -eq 1 ]; then
       fi
       ;;
   esac
+  if [ "$(env_value SUNCROW_SCAN_PIN_LOCAL_REGISTRY 0)" = "1" ]; then
+    current_profiles="$(env_value COMPOSE_PROFILES "")"
+    case ",${current_profiles}," in
+      *,registry,*) ;;
+      *)
+        if [ -n "$current_profiles" ]; then
+          set_env COMPOSE_PROFILES "${current_profiles},registry"
+        else
+          set_env COMPOSE_PROFILES "registry"
+        fi
+        ;;
+    esac
+  fi
 fi
 
 # pin_scan_engine publishes the locally built toolbox to the optional registry

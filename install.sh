@@ -122,16 +122,20 @@ scan_node_enabled(){
 # node container makes the next install/update think the node was never
 # enabled, and a bare "up --remove-orphans" can delete an existing node.
 persist_scan_profile(){
-  local current
+  local current next
   current="$(sed -n 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tail -n1 | tr -d '\r' | sed 's/^"//; s/"$//')"
-  case ",${current}," in
-    *,scan,*) return 0 ;;
+  next="$current"
+  case ",${next}," in
+    *,scan,*) ;;
+    *) next="${next:+${next},}scan" ;;
   esac
-  if [ -n "$current" ]; then
-    set_env COMPOSE_PROFILES "${current},scan"
-  else
-    set_env COMPOSE_PROFILES "scan"
+  if [ "$(env_value SUNCROW_SCAN_PIN_LOCAL_REGISTRY 1)" = "1" ]; then
+    case ",${next}," in
+      *,registry,*) ;;
+      *) next="${next:+${next},}registry" ;;
+    esac
   fi
+  [ "$next" = "$current" ] || set_env COMPOSE_PROFILES "$next"
 }
 
 # scan_node_requested asks once during the first Docker install. Local scan
