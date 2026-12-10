@@ -14,6 +14,13 @@ import (
 	"github.com/LCUstiEcho/suncrow/db"
 )
 
+const rdapCacheTTL = 24 * time.Hour
+
+type rdapCacheEntry struct {
+	identities []db.AssetIdentity
+	at         time.Time
+}
+
 // collectRDAP resolves domain registration facts through the public RDAP
 // bootstrap. It does not touch the target: rdap.org only redirects to the
 // authoritative registry, and the request carries no target-scoped headers.
@@ -27,6 +34,9 @@ import (
 func (e *Engine) collectRDAP(domain string) ([]db.AssetIdentity, error) {
 	if e == nil || domain == "" {
 		return nil, nil
+	}
+	if cached, ok := e.cachedRDAP(domain); ok {
+		return cached, nil
 	}
 	client := e.intelClient
 	if client == nil {
@@ -52,6 +62,7 @@ func (e *Engine) collectRDAP(domain string) ([]db.AssetIdentity, error) {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusBadRequest, http.StatusUnprocessableEntity:
+		e.storeRDAP(domain, nil)
 		return nil, nil
 	default:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -100,7 +111,31 @@ func (e *Engine) collectRDAP(domain string) ([]db.AssetIdentity, error) {
 			Source: "rdap",
 		})
 	}
+	e.storeRDAP(domain, out)
 	return out, nil
+}
+
+// cachedRDAP serves a registration answer for 24 hours. A domain inventory
+// normally has many subdomains under one registrable root; without this cache
+// the lane issues one identical registry request per subdomain and trips the
+// public rate limit.
+func (e *Engine) cachedRDAP(domain string) ([]db.AssetIdentity, bool) {
+	e.rdapCacheMu.Lock()
+	defer e.rdapCacheMu.Unlock()
+	entry, ok := e.rdapCache[domain]
+	if !ok || time.Since(entry.at) > rdapCacheTTL {
+		return nil, false
+	}
+	return entry.identities, true
+}
+
+func (e *Engine) storeRDAP(domain string, identities []db.AssetIdentity) {
+	e.rdapCacheMu.Lock()
+	defer e.rdapCacheMu.Unlock()
+	if e.rdapCache == nil {
+		e.rdapCache = map[string]rdapCacheEntry{}
+	}
+	e.rdapCache[domain] = rdapCacheEntry{identities: identities, at: time.Now()}
 }
 
 func (e *Engine) waitRDAP() {

@@ -85,3 +85,24 @@ func TestCollectRDAPRateLimitIsRetryable(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestCollectRDAPCachesPerDomain(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/rdap+json")
+		_, _ = w.Write([]byte(`{"handle":"X","ldhName":"EXAMPLE.COM"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	e := &Engine{intelClient: srv.Client(), rdapBase: srv.URL}
+	if _, err := e.collectRDAP("example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.collectRDAP("example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 1 {
+		t.Fatalf("requests = %d, want 1", requests)
+	}
+}
