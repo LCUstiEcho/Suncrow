@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；控制面高可用仍属后续。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；控制面高可用仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 ## 1. 先说结论
@@ -51,6 +51,9 @@ Suncrow 单一控制面
 - `GET /api/assets/{id}` 提供受鉴权的资产详情，`GET /api/assets/{id}/scan-history` 按资产 provenance 的 `scan_job:X/run:Y` 关联观测，资产详情可回到对应扫描作业和运行；
 - 资产页支持 `unassigned=1` 未归属范围（可与 DSL 组合）、显式标签编辑、服务历史时间表和 HTTP/TLS 页签；企业列表可进入企业详情，查看资产计数、范围规则和最近扫描作业；作业差异支持全部/新增/变更/消失筛选；
 - 资产 DSL 已支持 `first_seen`、`last_seen` 日期比较和 `scan_job_id` 来源过滤，扫描历史查询可复用于资产筛选；
+- `0075_asset_collection.sql` 已落地 `asset_dns_records`、`asset_certificates`、`asset_http_details`、`asset_services`、`asset_identities` 和 `asset_relationships`；`GET /api/assets/{id}/collection` 和资产详情“采集详情”页签可查看完整上下文；
+- 资产补全新增 `identity` lane：IP 资产通过 Team Cymru DNS 获取 ASN/组织归属，不产生目标流量；DNS 额外采集 NS/MX/TXT/SOA/SRV/CAA，HTTP 采集跳转链、安全头、TLS 和证书；
+- Agent 新增 `get_asset_context`，按 id/ids/DSL 返回资产、结构化 collection、provenance 和缺口，已绑定 planner/worker/mainagent/pentest/auto；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；
@@ -212,6 +215,20 @@ FOFA 已作为“外部资产索引”接入，不是扫描引擎，也不是授
 - 定时刷新失败会写入 `asset_source_refresh_failed` 事件，按“计划 + 错误摘要 + UTC 日期”去重，避免同一错误每个刷新周期重复轰炸；渠道需显式开启 `on_asset_source_refresh_failed`。
 
 点数预算按 FOFA 实际返回的 `consumed_fpoint` 累计，无法在查询前精确预知单页消耗，因此点数预算可能出现一页级误差；查询次数预算不受此影响。自动范围批准仍未实现：导入不会自动写企业 scope、不会创建 finding，也不会更新既有资产的 `last_seen`。FOFA 的 API Key、查询额度和商业条款由部署方自行提供和承担，不能内置公共 Key。
+
+### 2.5.1 结构化资产采集与 Agent 上下文
+
+`0075_asset_collection.sql` 把“资产摘要”扩展为可被 Agent 直接消费的结构化上下文：
+
+- **DNS**：A/AAAA/CNAME/NS/MX/TXT/SOA/SRV/CAA，保留 TTL、来源、首次/最后发现；CNAME 同时落 `cname_to` 关系；
+- **证书**：SHA-256 指纹、Subject、Issuer、SAN、有效期和证书链，可按指纹/签发者查询；
+- **HTTP**：请求 URL、最终 URL、状态码、Content-Type、Server、完整响应头、跳转链、安全响应头、TLS 和响应体 SHA-256；
+- **服务**：IP、端口、协议、服务名、产品、版本、CPE、banner、OS，和资产行上的端口摘要并存；
+- **归属与关系**：ASN、RDAP/WHOIS、云和组织的身份事实，以及 `cname_to` / `redirects_to` 等资产边；
+- **补全 lane**：`dns` / `http` / `identity` / `screenshot` 分别记录状态、重试和错误，支持手动补全和后台自动补全；
+- **Agent 读取**：`get_asset_context` 支持 `id` / `ids` / `dsl`，返回资产、collection、provenance 和 gaps，默认限制 5 个资产、最多 20 个，避免一次把整库塞进上下文。
+
+TLS 与证书只在直连 pinned dialer（`intercept.GateOn`）时采集。经过 recording proxy 时 TLS 会被重签，落库的将是代理 CA 证书而不是目标证书，因此该路径只记录 HTTP 明细，不写证书和 TLS 字段。ASN 查询使用 Team Cymru 的 DNS 接口，不需要 API Key，也不向目标发送流量。
 
 ### 2.6 当前容器镜像的真实差异
 

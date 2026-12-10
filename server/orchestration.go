@@ -613,6 +613,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedAutoGoalConstraintBindings()
 	s.seedPlannerDefaultBindings()
 	s.seedPlannerListAssetsBinding()
+	s.seedAssetContextBindings()
 	s.seedCompanyScopeRebind()
 	s.seedWorkerReadToolsUnbind()  // list_facts/list_companies/list_worker_traces unbound from worker's defaults (one-time)
 	s.seedWorkerReadbackRebind()   // repairs an old migration's wrong removal: re-binds search_all_worker_traces/get_worker_trace/node_detail back onto worker (one-time)
@@ -1060,6 +1061,24 @@ func (s *Server) seedPlannerListAssetsBinding() {
 	_ = s.m.pg.SetSetting(flag, "true")
 }
 
+// seedAssetContextBindings backfills get_asset_context onto existing databases
+// whose tool rows predate the deep asset-collection read. Fresh databases get
+// the binding from BuiltinToolSeeds(); this only adds the default without
+// undoing a later manual unbind.
+func (s *Server) seedAssetContextBindings() {
+	const flag = "asset_context_bindings_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	for _, agentKey := range []string{"planner", "worker", "mainagent", "pentest", "auto"} {
+		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"get_asset_context"}); err != nil {
+			log.Printf("[assets] get_asset_context binding for %s failed: %v", agentKey, err)
+			return
+		}
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
 // seedCompanyScopeRebind changes add_company_scope's default binding ONCE on
 // existing DBs (guarded by a settings flag): the tool moves off worker and onto
 // planner — defining a company's asset scope is a planning/main/auto concern, not
@@ -1166,7 +1185,7 @@ func (s *Server) seedWorkerReadbackRebind() {
 // before Auto existed still give Auto its default toolset — without re-adding it
 // after a user deliberately unbinds.
 func (s *Server) seedAutoDefaultBindings() {
-	const flag = "auto_default_bindings_v3" // v3: replaces old asset tool names, adds insert_assets/add_company_scope
+	const flag = "auto_default_bindings_v4" // v4: adds get_asset_context
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
@@ -1177,7 +1196,7 @@ func (s *Server) seedAutoDefaultBindings() {
 	keys = append(keys, platformToolKeys...)
 	// Asset & task-goal tools: Auto operating the platform views/registers assets,
 	// manages company scopes, and adds goals/constraints to existing tasks.
-	keys = append(keys, "insert_assets", "add_company_scope", "list_assets", "set_goals", "set_constraints")
+	keys = append(keys, "insert_assets", "add_company_scope", "list_assets", "get_asset_context", "set_goals", "set_constraints")
 	if err := s.m.pg.AddAgentToToolBinding("auto", keys); err != nil {
 		log.Printf("[auto] default binding failed: %v", err)
 		return

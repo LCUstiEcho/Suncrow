@@ -302,7 +302,104 @@ export interface AssetCompletionLane {
 export interface AssetCompletion {
   dns: AssetCompletionLane;
   http: AssetCompletionLane;
+  identity?: AssetCompletionLane;
   screenshot: AssetCompletionLane;
+}
+
+export interface AssetDNSRecord {
+  id?: number;
+  asset_id: number;
+  name: string;
+  record_type: string;
+  value: string;
+  ttl?: number | null;
+  source: string;
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface AssetCertificate {
+  id?: number;
+  asset_id: number;
+  fingerprint_sha256: string;
+  subject: string;
+  issuer: string;
+  serial: string;
+  sans: string[];
+  not_before: string;
+  not_after: string;
+  chain: Record<string, unknown>[];
+  source: string;
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface AssetHTTPDetail {
+  asset_id: number;
+  url: string;
+  final_url: string;
+  status_code?: number | null;
+  content_type?: string;
+  server?: string;
+  headers: Record<string, string>;
+  redirect_chain: { from: string; to: string; status_code: number; location?: string }[];
+  security_headers: Record<string, string>;
+  tls: Record<string, unknown>;
+  body_sha256?: string;
+  observed_at: string;
+  source: string;
+}
+
+export interface AssetServiceDetail {
+  id?: number;
+  asset_id: number;
+  ip?: string;
+  port: number;
+  protocol: string;
+  state: string;
+  service_name?: string;
+  product?: string;
+  version?: string;
+  cpe: string[];
+  banner?: string;
+  os?: string;
+  extra?: Record<string, unknown>;
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface AssetIdentity {
+  id?: number;
+  asset_id: number;
+  kind: "asn" | "rdap" | "whois" | "cloud" | "organization";
+  key: string;
+  value: string;
+  data: Record<string, unknown>;
+  source: string;
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface AssetRelationship {
+  id?: number;
+  from_asset_id: number;
+  to_asset_id?: number | null;
+  to_key?: string;
+  relation: string;
+  source: string;
+  confidence: "observed" | "inferred" | "candidate";
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface AssetCollection {
+  asset_id: number;
+  dns: AssetDNSRecord[];
+  certificates: AssetCertificate[];
+  http?: AssetHTTPDetail;
+  services: AssetServiceDetail[];
+  identities: AssetIdentity[];
+  relationships: AssetRelationship[];
 }
 
 export interface AssetProvenance {

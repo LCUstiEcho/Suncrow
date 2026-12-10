@@ -80,8 +80,11 @@ Suncrow 是一个独立维护的开源授权安全测试平台。它把 AI 规�
   <img src="screenshots/asset-family-detail.zh-CN.png" alt="资产族详情" width="72%">
 </p>
 
-资产补全默认自动运行：域名和 URL 主机的 DNS、HTTP 状态、标题、内容长度、favicon 和截图会在
-后台完成。缺失值会显示为明确的缺口和重试状态，而不是一个没有含义的 `-`。
+资产补全默认自动运行，并保留结构化明细而不只是摘要字段：DNS A/AAAA/CNAME/NS/MX/TXT/SOA/
+SRV/CAA 记录与 TTL、X.509 证书、最新 HTTP 响应头/跳转链/安全头/TLS 状态、端口级服务 banner
+与产品/版本/CPE，以及通过 Team Cymru DNS 接口获取的 ASN/组织归属。资产详情抽屉新增“采集详情”
+页签；智能体的 `get_asset_context` 工具会返回同一份结构化上下文、来源和缺口列表。缺失值会显示
+为明确的缺口和重试状态，而不是一个没有含义的 `-`。
 
 ### 可运营的扫描面
 

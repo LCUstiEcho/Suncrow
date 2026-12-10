@@ -387,31 +387,50 @@ func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int6
 		}
 		return as.UpsertIP(UpsertIPReq{IP: a.IP, BoundDomains: a.BoundDomains, OpenPorts: ports, TaskID: taskID})
 	case "service":
+		var assetID int64
+		var err error
 		if strings.TrimSpace(a.URL) != "" {
-			return as.UpsertHTTPService(UpsertHTTPServiceReq{
+			assetID, err = as.UpsertHTTPService(UpsertHTTPServiceReq{
 				URL: a.URL, Technologies: a.Technologies, StatusCode: a.StatusCode,
 				ContentLength: a.ContentLength, PageTitle: a.PageTitle,
 				FaviconMMH3: a.FaviconMMH3, FaviconURL: a.FaviconURL, Auth: a.Auth, IP: a.IP,
 				Product: a.ServiceProduct, Version: a.ServiceVersion, CPE: a.ServiceCPE, TaskID: taskID,
 			})
-		}
-		// A port-only observation is still useful evidence even when the
-		// scanner could not identify the service. Older nodes send these as
-		// service assets with a placeholder name; keep the port on the host
-		// instead of failing the whole result batch.
-		if strings.TrimSpace(a.ServiceName) == "" {
+		} else if strings.TrimSpace(a.ServiceName) == "" {
+			// A port-only observation is still useful evidence even when the
+			// scanner could not identify the service. Older nodes send these as
+			// service assets with a placeholder name; keep the port on the host
+			// instead of failing the whole result batch.
 			if strings.TrimSpace(a.IP) == "" || a.Port <= 0 {
 				return 0, nil
 			}
-			return as.UpsertIP(UpsertIPReq{
+			assetID, err = as.UpsertIP(UpsertIPReq{
 				IP: a.IP, OpenPorts: []PortService{{Port: a.Port}}, TaskID: taskID,
 			})
+		} else {
+			assetID, err = as.UpsertOtherService(UpsertOtherServiceReq{
+				Domain: a.Domain, IP: a.IP, Port: a.Port, ServiceName: a.ServiceName,
+				Product: a.ServiceProduct, Version: a.ServiceVersion, CPE: a.ServiceCPE,
+				Auth: a.Auth, TaskID: taskID,
+			})
 		}
-		return as.UpsertOtherService(UpsertOtherServiceReq{
-			Domain: a.Domain, IP: a.IP, Port: a.Port, ServiceName: a.ServiceName,
-			Product: a.ServiceProduct, Version: a.ServiceVersion, CPE: a.ServiceCPE,
-			Auth: a.Auth, TaskID: taskID,
-		})
+		if err != nil {
+			return 0, err
+		}
+		if assetID > 0 && a.Port > 0 {
+			proto := strings.ToLower(strings.TrimSpace(a.Proto))
+			if proto == "" {
+				proto = "tcp"
+			}
+			if err := as.UpsertAssetService(AssetServiceDetail{
+				AssetID: assetID, IP: a.IP, Port: a.Port, Protocol: proto,
+				ServiceName: a.ServiceName, Product: a.ServiceProduct,
+				Version: a.ServiceVersion, CPE: a.ServiceCPE,
+			}); err != nil {
+				return 0, err
+			}
+		}
+		return assetID, nil
 	case "endpoint":
 		return as.UpsertEndpoint(UpsertEndpointReq{URL: a.URL, Method: a.Method, Params: a.Params, IP: a.IP, TaskID: taskID})
 	case "app":

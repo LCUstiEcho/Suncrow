@@ -91,9 +91,13 @@ family.
   <img src="screenshots/asset-family-detail.png" alt="Asset family detail" width="72%">
 </p>
 
-Enrichment is automatic by default: DNS records for domains and URL hosts, HTTP status, title,
-content length, favicons and screenshots are completed in the background. Missing values are shown
-as gaps with retry state, not hidden behind a dash.
+Enrichment is automatic by default and now keeps structured detail instead of only summary fields:
+DNS A/AAAA/CNAME/NS/MX/TXT/SOA/SRV/CAA records with TTL, X.509 certificates, the latest HTTP
+headers, redirect chain, security headers and TLS state, port-level service banners with
+product/version/CPE, and ASN/organization attribution from Team Cymru's DNS interface. The asset
+drawer exposes it in a Collection tab, while the agent's `get_asset_context` tool returns the same
+structured context together with provenance and a gaps list. Missing values are shown as gaps with
+retry state, not hidden behind a dash.
 
 ### A scan plane you can operate
 

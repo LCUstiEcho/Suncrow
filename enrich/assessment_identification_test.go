@@ -88,6 +88,16 @@ func TestAssessmentEnrichmentUserAgent(t *testing.T) {
 			default:
 				t.Fatal("local server received no request")
 			}
+			if tc.path == "/redirect" {
+				select {
+				case got := <-received:
+					if want := (observation{"/follow", tc.want}); got != want {
+						t.Errorf("redirect observed %v, want %v", got, want)
+					}
+				default:
+					t.Fatal("redirect target was not followed")
+				}
+			}
 			if len(received) != 0 {
 				t.Fatalf("unexpected additional requests: %d", len(received))
 			}

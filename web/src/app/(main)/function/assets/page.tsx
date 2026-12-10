@@ -82,6 +82,7 @@ import { countryLabel } from "@/lib/region";
 import { httpStatusTone } from "@/lib/status";
 import type {
   Asset,
+  AssetCollection,
   AssetCompletion,
   AssetCompletionLane,
   AssetFamilyDetail,
@@ -909,7 +910,13 @@ export default function AssetsPage() {
                 <div className="min-w-0">
                   <p className="text-muted-foreground text-xs">{t("Export scope")}</p>
                   <p className="mt-1 font-medium text-sm leading-snug">
-                    {t("Export the current filter results ({count} items)", { count: exportCount })}
+                    {t("Export all matching results ({count} items)", { count: exportCount })}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                    {t("Current page shows {shown} of {count} matching assets.", {
+                      shown: rows.length,
+                      count: exportCount,
+                    })}
                   </p>
                 </div>
                 <Badge variant="secondary" className="shrink-0 font-medium tabular-nums">
@@ -940,7 +947,9 @@ export default function AssetsPage() {
             </section>
 
             <p className="-mt-2 text-muted-foreground text-xs">
-              {t("Pagination does not limit the export; every matching row is included.")}
+              {t(
+                "Pagination does not limit the export; every matching row is included, not just the current page.",
+              )}
             </p>
 
             <div className="grid gap-2">
@@ -1958,7 +1967,11 @@ function AssetDetailSheet({
   const [editingTags, setEditingTags] = React.useState(false);
   const [tagDraft, setTagDraft] = React.useState("");
   const [savedTags, setSavedTags] = React.useState<string[] | null>(null);
-  const [detailTab, setDetailTab] = React.useState<"overview" | "details" | "history" | "family">("overview");
+  const [detailTab, setDetailTab] = React.useState<
+    "overview" | "details" | "collection" | "history" | "family"
+  >("overview");
+  const [collection, setCollection] = React.useState<AssetCollection | null>(null);
+  const [collectionLoading, setCollectionLoading] = React.useState(false);
   const [familyDetail, setFamilyDetail] = React.useState<AssetFamilyDetail | null>(null);
   const [familyLoading, setFamilyLoading] = React.useState(false);
   const [familyError, setFamilyError] = React.useState("");
@@ -2071,6 +2084,8 @@ function AssetDetailSheet({
     if (!assetID) {
       setScanHistory([]);
       setScanHistoryLoading(false);
+      setCollection(null);
+      setCollectionLoading(false);
       return;
     }
     let cancelled = false;
@@ -2085,6 +2100,25 @@ function AssetDetailSheet({
       })
       .finally(() => {
         if (!cancelled) setScanHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [assetID]);
+  React.useEffect(() => {
+    if (!assetID) return;
+    let cancelled = false;
+    setCollectionLoading(true);
+    api
+      .assetCollection(assetID)
+      .then((result) => {
+        if (!cancelled) setCollection(result.collection);
+      })
+      .catch(() => {
+        if (!cancelled) setCollection(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCollectionLoading(false);
       });
     return () => {
       cancelled = true;
@@ -2216,6 +2250,7 @@ function AssetDetailSheet({
   const detailTabs: { key: typeof detailTab; label: string }[] = [
     { key: "overview", label: t("Overview") },
     { key: "details", label: t("HTTP & TLS") },
+    { key: "collection", label: t("Collection") },
     { key: "history", label: t("History") },
   ];
   if (hasFamily) detailTabs.push({ key: "family", label: t("Family") });
@@ -2695,9 +2730,256 @@ function AssetDetailSheet({
               <AssetScanHistoryTimeline items={scanHistory} loading={scanHistoryLoading} />
             </div>
           )}
+          {detailTab === "collection" && (
+            <AssetCollectionView collection={collection} loading={collectionLoading} />
+          )}
         </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+function AssetCollectionView({
+  collection,
+  loading,
+}: {
+  collection: AssetCollection | null;
+  loading: boolean;
+}) {
+  if (loading) {
+    return (
+      <div className="space-y-2">
+        <div className="h-24 animate-pulse rounded-lg bg-muted" />
+        <div className="h-24 animate-pulse rounded-lg bg-muted" />
+      </div>
+    );
+  }
+  if (!collection) {
+    return (
+      <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
+        {t("No structured collection data yet.")}
+      </p>
+    );
+  }
+  const formatTime = (value: string) => {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  };
+  return (
+    <div className="space-y-6">
+      <section>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          {t("DNS records")}
+        </h3>
+        {collection.dns.length > 0 ? (
+          <div className="space-y-1.5">
+            {collection.dns.map((record) => (
+              <div
+                key={`${record.record_type}-${record.name}-${record.value}`}
+                className="flex items-start gap-2 rounded-lg border bg-muted/15 px-2.5 py-2"
+              >
+                <Badge variant="outline" className="mt-0.5 shrink-0 font-mono text-[10px]">
+                  {record.record_type}
+                </Badge>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-mono text-[11px]">{record.name}</p>
+                  <p className="break-all font-mono text-[11px] text-muted-foreground">{record.value}</p>
+                </div>
+                {record.ttl != null && (
+                  <span className="shrink-0 text-[10px] text-muted-foreground">TTL {record.ttl}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <CollectionEmpty />
+        )}
+      </section>
+
+      <section>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          {t("Certificates")}
+        </h3>
+        {collection.certificates.length > 0 ? (
+          <div className="space-y-2">
+            {collection.certificates.map((cert) => (
+              <div key={cert.fingerprint_sha256} className="rounded-lg border bg-muted/15 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="min-w-0 truncate font-medium text-xs">{cert.subject || t("Certificate")}</p>
+                  <span className="shrink-0 text-[10px] text-muted-foreground">
+                    {formatTime(cert.not_after)}
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-[11px] text-muted-foreground">{cert.issuer}</p>
+                {cert.sans.length > 0 && (
+                  <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
+                    SAN: {cert.sans.join(", ")}
+                  </p>
+                )}
+                <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
+                  {cert.fingerprint_sha256}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <CollectionEmpty />
+        )}
+      </section>
+
+      <section>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          {t("HTTP detail")}
+        </h3>
+        {collection.http ? (
+          <div className="space-y-2 rounded-lg border bg-muted/15 p-3 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="font-mono text-[10px]">
+                {collection.http.status_code ?? "—"}
+              </Badge>
+              <span className="min-w-0 break-all font-mono">{collection.http.final_url}</span>
+            </div>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              <CollectionKV label={t("Server")} value={collection.http.server} mono />
+              <CollectionKV label={t("Content type")} value={collection.http.content_type} mono />
+              <CollectionKV label={t("Body SHA-256")} value={collection.http.body_sha256} mono />
+              <CollectionKV label={t("Observed")} value={formatTime(collection.http.observed_at)} />
+            </div>
+            {collection.http.redirect_chain.length > 0 && (
+              <div>
+                <p className="mb-1 text-[10px] text-muted-foreground uppercase">{t("Redirects")}</p>
+                <div className="space-y-1">
+                  {collection.http.redirect_chain.map((hop) => (
+                    <p key={`${hop.from}-${hop.to}`} className="break-all font-mono text-[10px]">
+                      {hop.status_code} {hop.from} → {hop.to}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+            {Object.keys(collection.http.security_headers).length > 0 && (
+              <div>
+                <p className="mb-1 text-[10px] text-muted-foreground uppercase">{t("Security headers")}</p>
+                <div className="space-y-1">
+                  {Object.entries(collection.http.security_headers).map(([key, value]) => (
+                    <p key={key} className="break-all font-mono text-[10px]">
+                      {key}: {value}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <CollectionEmpty />
+        )}
+      </section>
+
+      <section>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          {t("Services")}
+        </h3>
+        {collection.services.length > 0 ? (
+          <div className="space-y-1.5">
+            {collection.services.map((svc) => (
+              <div key={`${svc.ip}-${svc.port}-${svc.protocol}`} className="rounded-lg border bg-muted/15 p-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className="font-mono text-[10px]">
+                    {svc.port}/{svc.protocol}
+                  </Badge>
+                  <span className="text-xs">{svc.service_name || t("Unknown service")}</span>
+                  {svc.product && (
+                    <span className="text-[11px] text-muted-foreground">
+                      {svc.product}
+                      {svc.version ? ` ${svc.version}` : ""}
+                    </span>
+                  )}
+                </div>
+                {svc.banner && (
+                  <pre className="mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded bg-background/60 p-1.5 font-mono text-[10px]">
+                    {svc.banner}
+                  </pre>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <CollectionEmpty />
+        )}
+      </section>
+
+      <section>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          {t("Attribution")}
+        </h3>
+        {collection.identities.length > 0 ? (
+          <div className="space-y-1.5">
+            {collection.identities.map((identity) => (
+              <div key={`${identity.kind}-${identity.key}`} className="rounded-lg border bg-muted/15 p-2.5">
+                <div className="flex items-center gap-2">
+                  <Badge variant="outline" className="text-[10px] uppercase">
+                    {identity.kind}
+                  </Badge>
+                  <span className="min-w-0 break-all font-mono text-[11px]">{identity.value}</span>
+                </div>
+                {Object.keys(identity.data).length > 0 && (
+                  <div className="mt-1 grid gap-1 sm:grid-cols-2">
+                    {Object.entries(identity.data).map(([key, value]) => (
+                      <p key={key} className="break-all text-[10px] text-muted-foreground">
+                        <span className="font-mono">{key}</span>: {String(value)}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <CollectionEmpty />
+        )}
+      </section>
+
+      <section>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          {t("Relationships")}
+        </h3>
+        {collection.relationships.length > 0 ? (
+          <div className="space-y-1.5">
+            {collection.relationships.map((rel) => (
+              <div
+                key={`${rel.id}-${rel.relation}`}
+                className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/15 px-2.5 py-2 text-[11px]"
+              >
+                <Badge variant="outline" className="font-mono text-[10px]">
+                  {rel.relation}
+                </Badge>
+                <span className="min-w-0 break-all font-mono">{rel.to_key || `#${rel.to_asset_id}`}</span>
+                <span className="ml-auto text-[10px] text-muted-foreground">{rel.confidence}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <CollectionEmpty />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function CollectionEmpty() {
+  return (
+    <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
+      {t("Not collected yet.")}
+    </p>
+  );
+}
+
+function CollectionKV({ label, value, mono }: { label: string; value?: string; mono?: boolean }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[10px] text-muted-foreground">{label}</p>
+      <p className={cn("break-all", mono && "font-mono text-[10px]")}>{value || "—"}</p>
+    </div>
   );
 }
 

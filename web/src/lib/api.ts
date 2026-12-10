@@ -19,6 +19,7 @@ import type {
   AgentTrigger,
   ArchiveBatchItem,
   Asset,
+  AssetCollection,
   AssetCompletion,
   AssetFacets,
   AssetFamilyDetail,
@@ -30,8 +31,8 @@ import type {
   AssetProvenance,
   AssetQualityReport,
   AssetScanHistoryItem,
-  AssetSourceConfig,
   AssetSourceAccount,
+  AssetSourceConfig,
   AssetSourceImportResult,
   AssetSourceQuery,
   AssetSourceRefreshPlan,
@@ -101,6 +102,7 @@ import type {
   NotificationDelivery,
   NotificationFilter,
   NotificationMeta,
+  PageMonitor,
   PromptVar,
   PromptVersion,
   ProxyAccessAuditItem,
@@ -130,8 +132,6 @@ import type {
   ScanStep,
   ScanWorkItem,
   ScopeRow,
-  WebFingerprintRule,
-  PageMonitor,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -149,6 +149,7 @@ import type {
   TamperHookInput,
   TamperHooksListResp,
   TamperHookVersion,
+  TargetPin,
   Task,
   TaskArchive,
   TaskArchivePage,
@@ -166,7 +167,6 @@ import type {
   TaskPreflightResult,
   TaskScopeRow,
   TaskTemplate,
-  TargetPin,
   TokenTotal,
   TokenUsage,
   Tool,
@@ -188,6 +188,7 @@ import type {
   UserAuditEvent,
   UserRole,
   UserSession,
+  WebFingerprintRule,
   WorkspaceFile,
   WorkspaceListing,
 } from "@/lib/types";
@@ -804,6 +805,8 @@ export const api = {
     get<{ asset_id: number; observations: AssetScanHistoryItem[]; count: number; total: number }>(
       `/assets/${id}/scan-history?limit=${limit}&offset=${offset}`,
     ),
+  assetCollection: (id: number) =>
+    get<{ asset: Asset; collection: AssetCollection }>(`/assets/${id}/collection`),
   assetFacets: (type = "", companyId: number | null = null, limit = 12, unassigned = false) => {
     const p = new URLSearchParams();
     if (type) p.set("type", type);
