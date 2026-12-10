@@ -65,6 +65,7 @@ func (sc *ScanScheduleScheduler) checkNodeHealth(ctx context.Context, store *db.
 		log.Printf("[scan-scheduler] node health: %v", err)
 		return
 	}
+	autoUpgrade := sc.s.scanAutoUpgradeConfig(store)
 	for i := range nodes {
 		node := &nodes[i]
 		health := scan.EvaluateNodeHealth(node, BuildVersion)
@@ -73,10 +74,16 @@ func (sc *ScanScheduleScheduler) checkNodeHealth(ctx context.Context, store *db.
 
 		if node.Kind == scan.NodeKindRemote && executable && enabled {
 			if health.VersionDrift {
+				sc.maybeAutoUpgradeNode(store, node, health, autoUpgrade)
+				summary := fmt.Sprintf("Node is running %s; the control plane expects %s. Use Upgrade to pin the reviewed image digest.",
+					displayVersion(node.Version), displayVersion(health.ExpectedVersion))
+				if autoUpgrade.Enabled && autoUpgrade.Ready {
+					summary = fmt.Sprintf("Node is running %s; the control plane expects %s. Automatic upgrade runs when the node is idle, keeps it in maintenance while replacing, then resumes it after the new build reports back.",
+						displayVersion(node.Version), displayVersion(health.ExpectedVersion))
+				}
 				sc.openNodeAlert(ctx, store, node, "version_drift", node.Version,
 					fmt.Sprintf("Scan node build drift: %s", node.Name),
-					fmt.Sprintf("Node is running %s; the control plane expects %s. Use Upgrade to pin the reviewed image digest.",
-						displayVersion(node.Version), displayVersion(health.ExpectedVersion)),
+					summary,
 					"version_drift")
 			} else if resolved, err := store.ResolveScanNodeAlert(node.ID, "version_drift"); err != nil {
 				log.Printf("[scan-scheduler] resolve drift node=%d: %v", node.ID, err)

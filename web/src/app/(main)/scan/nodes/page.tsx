@@ -65,6 +65,7 @@ import type {
   ScanEnginePack,
   ScanInstallContext,
   ScanNode,
+  ScanNodeAutoUpgrade,
   ScanNodeDesiredState,
   ScanNodeEvent,
   ScanRegistrationToken,
@@ -125,6 +126,7 @@ const PINNED_DIGEST = /^sha256:[0-9a-f]{64}$/;
 
 export default function ScanNodesPage() {
   const [nodes, setNodes] = React.useState<ScanNode[]>([]);
+  const [autoUpgrade, setAutoUpgrade] = React.useState<ScanNodeAutoUpgrade | null>(null);
   const [tokens, setTokens] = React.useState<ScanRegistrationToken[]>([]);
   const [enginePacks, setEnginePacks] = React.useState<ScanEnginePack[]>([]);
   const [stats, setStats] = React.useState<NodeStats>(EMPTY_STATS);
@@ -159,6 +161,7 @@ export default function ScanNodesPage() {
       ]);
       setNodes(nodeResp.nodes ?? []);
       setStats(nodeResp.stats ?? EMPTY_STATS);
+      setAutoUpgrade(nodeResp.auto_upgrade ?? null);
       setTokens(tokenResp.tokens ?? []);
       setEnginePacks(packResp.engine_packs ?? []);
     } catch (err) {
@@ -372,6 +375,7 @@ export default function ScanNodesPage() {
           placeholder={t("Engine capability")}
           options={[["all", t("All engines")], ...engines.map((engine) => [engine, engine] as [string, string])]}
         />
+        {autoUpgrade && <AutoUpgradeBadge settings={autoUpgrade} />}
         <span className="text-muted-foreground text-xs">{t("{count} nodes", { count: filtered.length })}</span>
       </div>
 
@@ -404,6 +408,7 @@ export default function ScanNodesPage() {
             <NodeCard
               key={node.id}
               node={node}
+              autoUpgradeReady={!!autoUpgrade?.enabled && !!autoUpgrade?.ready}
               onEvents={() => setEventNode(node)}
               onAction={(action, ok) => act(() => api.scanNodeAction(node.id, action), ok)}
               onDecommission={() => setDecommissionNode(node)}
@@ -985,8 +990,46 @@ function FilterSelect({
   );
 }
 
+function AutoUpgradeBadge({ settings }: { settings: ScanNodeAutoUpgrade }) {
+  const label = !settings.enabled
+    ? t("Auto-upgrade off")
+    : settings.ready
+      ? t("Auto-upgrade on")
+      : t("Auto-upgrade not configured");
+  const detail = !settings.enabled
+    ? t("Automatic upgrades are disabled. Use the manual Upgrade action.")
+    : settings.ready
+      ? t(
+          "Remote nodes upgrade automatically when idle. They enter maintenance during the upgrade and resume when the new build reports back.",
+        )
+      : t("Automatic upgrades need a pinned scan-engine image and digest.");
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge
+          variant="outline"
+          className={cn(
+            "cursor-help gap-1 text-[10px]",
+            !settings.enabled
+              ? "text-muted-foreground"
+              : settings.ready
+                ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+          )}
+          tabIndex={0}
+        >
+          <ArrowUpCircleIcon className="size-3" />
+          {label}
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72">{detail}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function NodeCard({
   node,
+  autoUpgradeReady,
   onEvents,
   onAction,
   onDecommission,
@@ -995,6 +1038,7 @@ function NodeCard({
   onEditLabels,
 }: {
   node: ScanNode;
+  autoUpgradeReady: boolean;
   onEvents: () => void;
   onAction: (action: "disable" | "enable" | "drain" | "maintenance" | "resume", ok: string) => void;
   onDecommission: () => void;
@@ -1008,6 +1052,7 @@ function NodeCard({
   const lastHeartbeat = relativeTime(node.last_heartbeat);
   const maxConcurrency = caps.max_concurrency ?? node.max_concurrency;
   const drift = node.kind === "remote" && !!health?.version_drift;
+  const automaticCommand = node.last_command?.requested_by === "system:auto-upgrade";
   const offline = node.status === "offline";
   const localNote = t(
     "Runs on the control-plane host. It is built in, cannot be deleted, and shares CPU, memory and disk with Suncrow.",
@@ -1075,7 +1120,9 @@ function NodeCard({
                   >
                     {health?.expected_version}
                   </Badge>
-                  <span className="text-[10px] text-amber-700 dark:text-amber-400">{t("Upgrade available")}</span>
+                  <span className="text-[10px] text-amber-700 dark:text-amber-400">
+                    {autoUpgradeReady ? t("Auto-upgrade when idle") : t("Upgrade available")}
+                  </span>
                 </>
               ) : node.kind === "local" ? (
                 <span className="text-[10px] text-muted-foreground">{t("Follows the control-plane version")}</span>
@@ -1185,10 +1232,14 @@ function NodeCard({
           <div className="flex items-center gap-1.5 rounded-md border bg-muted/20 px-2 py-1.5 text-[10px] text-muted-foreground">
             <ArrowUpCircleIcon className="size-3 shrink-0" />
             <span className="truncate">
-              {t("Upgrade {status} → {version}", {
-                status: node.last_command.status,
-                version: node.last_command.target_version,
-              })}
+              {automaticCommand
+                ? node.last_command.status === "claimed"
+                  ? t("Automatic upgrade in progress; node is in maintenance.")
+                  : t("Automatic upgrade queued; waiting for the next heartbeat.")
+                : t("Upgrade {status} → {version}", {
+                    status: node.last_command.status,
+                    version: node.last_command.target_version,
+                  })}
             </span>
           </div>
         )}
@@ -1251,7 +1302,9 @@ function NodeCard({
                     onClick={onUpgrade}
                     disabled={offline}
                     aria-label={
-                      drift ? t("Upgrade to {version}", { version: health?.expected_version ?? "" }) : t("Upgrade")
+                      drift
+                        ? t("Manually upgrade to {version}", { version: health?.expected_version ?? "" })
+                        : t("Manual upgrade")
                     }
                   >
                     <ArrowUpCircleIcon className="size-3.5" />
@@ -1261,8 +1314,8 @@ function NodeCard({
                   {offline
                     ? t("The node is offline; the upgrade runs after it reconnects.")
                     : drift
-                      ? t("Upgrade to {version}", { version: health?.expected_version ?? "" })
-                      : t("Upgrade")}
+                      ? t("Manually upgrade to {version}", { version: health?.expected_version ?? "" })
+                      : t("Manual upgrade")}
                 </TooltipContent>
               </Tooltip>
               <IconAction label={t("Rotate token")} icon={<KeyRoundIcon className="size-3.5" />} onClick={onRotate} />
@@ -1755,7 +1808,7 @@ function UpgradeNodeDialog({
               <DialogTitle className="text-base">{t("Upgrade scan node")}</DialogTitle>
               <DialogDescription className="text-[11px] leading-relaxed">
                 {t(
-                  "The node drains first, then replaces its container with the pinned image digest. The new process must report the target version.",
+                  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.",
                 )}
               </DialogDescription>
             </DialogHeader>

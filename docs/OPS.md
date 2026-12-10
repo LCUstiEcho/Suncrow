@@ -181,6 +181,19 @@ container that recreates its own container from the same mounts/env with the
 new image. The built-in local node is upgraded by `./update.sh` (or the Kali
 deploy script) and rejects the remote path with `local_node_managed_by_deploy`.
 
+Remote upgrades are automatic by default. On each health pass the scan
+scheduler compares the node build with the panel build; when they differ it
+waits until the node has zero leased/running work, queues the pinned image
+digest, and moves the node into maintenance. No claim poll can race that
+decision. The replacement process must report the target version in its next
+heartbeat, after which the node returns to `active` automatically. A failed or
+recently completed command suppresses automatic retries for 30 minutes so a
+bad image cannot create an upgrade loop. Configure this with
+`SUNCROW_SCAN_NODE_AUTO_UPGRADE=1|0` and
+`SUNCROW_SCAN_NODE_AUTO_UPGRADE_COOLDOWN=30m`. The Upgrade action in the UI
+remains as a manual fallback for pinning a different image or recovering a
+failed automatic upgrade.
+
 ## 4. Key rotation
 
 - **`jwt.key`** — signing key for the 7-day HS256 session tokens. Replacing it

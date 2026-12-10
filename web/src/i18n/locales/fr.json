@@ -4429,5 +4429,17 @@
   "6 hours": "6 hours",
   "12 hours": "12 hours",
   "24 hours": "24 hours",
-  "7 days": "7 days"
+  "7 days": "7 days",
+  "Auto-upgrade off": "Mise à jour automatique désactivée",
+  "Auto-upgrade on": "Mise à jour automatique activée",
+  "Auto-upgrade not configured": "Mise à jour automatique non configurée",
+  "Automatic upgrades are disabled. Use the manual Upgrade action.": "Les mises à jour automatiques sont désactivées. Utilisez l’action de mise à jour manuelle.",
+  "Remote nodes upgrade automatically when idle. They enter maintenance during the upgrade and resume when the new build reports back.": "Les nœuds distants se mettent à jour automatiquement lorsqu’ils sont inactifs. Ils passent en maintenance pendant la mise à jour et reprennent dès que la nouvelle version se manifeste.",
+  "Automatic upgrades need a pinned scan-engine image and digest.": "Les mises à jour automatiques nécessitent une image de moteur de scan et un digest sha256 épinglés.",
+  "Auto-upgrade when idle": "Mise à jour auto si inactif",
+  "Automatic upgrade in progress; node is in maintenance.": "Mise à jour automatique en cours ; le nœud est en maintenance.",
+  "Automatic upgrade queued; waiting for the next heartbeat.": "Mise à jour automatique en file ; en attente du prochain battement.",
+  "Manually upgrade to {version}": "Mettre à jour manuellement vers {version}",
+  "Manual upgrade": "Mise à jour manuelle",
+  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "Solution manuelle : le nœud se vide d’abord, puis remplace son conteneur avec le digest d’image épinglé. Le nouveau processus doit signaler la version cible."
 }

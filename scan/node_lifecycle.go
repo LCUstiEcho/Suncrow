@@ -20,6 +20,11 @@ const (
 	NodeCommandCancelled = "cancelled"
 )
 
+// NodeAutoUpgradeRequester marks commands queued by the idle auto-upgrade
+// scheduler rather than an operator. It is persisted as requested_by so the UI
+// and audit trail can distinguish automatic maintenance from a manual fallback.
+const NodeAutoUpgradeRequester = "system:auto-upgrade"
+
 const (
 	ResourceStateUnknown  = "unknown"
 	ResourceStateOK       = "ok"
