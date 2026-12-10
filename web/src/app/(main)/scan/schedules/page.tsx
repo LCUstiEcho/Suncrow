@@ -911,7 +911,7 @@ function ScheduleDialog({
           </div>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-4">
-          <div className="grid items-start gap-3 lg:grid-cols-2">
+          <div className="grid gap-3 lg:grid-cols-2">
             <div className="contents lg:flex lg:flex-col lg:gap-3">
               <ScanFormSection className="order-1" icon={WorkflowIcon} title={t("Basics")}>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -936,7 +936,11 @@ function ScheduleDialog({
                 </div>
               </ScanFormSection>
 
-              <ScanFormSection className="order-3" icon={CalendarClockIcon} title={t("Run frequency")}>
+              <ScanFormSection
+                className="order-3 flex flex-1 flex-col [&>div:last-child]:flex [&>div:last-child]:flex-1 [&>div:last-child]:flex-col"
+                icon={CalendarClockIcon}
+                title={t("Run frequency")}
+              >
                 <div
                   role="group"
                   aria-label={t("Run frequency")}
@@ -1184,7 +1188,7 @@ function ScheduleDialog({
                   )}
                 </div>
 
-                <div className="overflow-hidden rounded-xl border border-primary/20 bg-primary/[0.055] px-3 py-2.5">
+                <div className="mt-auto overflow-hidden rounded-xl border border-primary/20 bg-primary/[0.055] px-3 py-2.5">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -1213,7 +1217,11 @@ function ScheduleDialog({
                 <TargetScopeField id="scan-schedule-targets" value={targets} onValueChange={setTargets} />
               </ScanFormSection>
 
-              <ScanFormSection className="order-4" icon={ServerIcon} title={t("Execution")}>
+              <ScanFormSection
+                className="order-4 flex flex-1 flex-col [&>div:last-child]:flex [&>div:last-child]:flex-1 [&>div:last-child]:flex-col"
+                icon={ServerIcon}
+                title={t("Execution")}
+              >
                 <div className="grid gap-2">
                   <div className="flex min-h-4 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <Label>{t("Node placement")}</Label>
@@ -1281,7 +1289,7 @@ function ScheduleDialog({
                     </span>
                   </label>
                 )}
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/50 px-3 py-2.5">
+                <div className="mt-auto flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/50 px-3 py-2.5">
                   <Label htmlFor="scan-schedule-enabled" className="text-sm font-medium">
                     {t("Enabled")}
                   </Label>
