@@ -37,16 +37,15 @@ export function RuleStat({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`flex flex-col rounded-xl bg-card px-4 py-3 text-left ring-1 transition-all hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 ${
+      title={hint}
+      aria-label={`${label}: ${value}. ${hint}`}
+      className={`flex min-w-0 items-center gap-2 rounded-lg bg-card px-2.5 py-1.5 text-left ring-1 transition-all hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 ${
         active ? `ring-2 ${RULE_STAT_TONES[tone].active}` : "ring-foreground/10"
       }`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <span className={`rounded-md p-1.5 ${RULE_STAT_TONES[tone].icon}`}>{icon}</span>
-      </div>
-      <span className="mt-1 text-2xl font-semibold leading-none tabular-nums">{value}</span>
-      <span className="mt-1.5 text-[11px] text-muted-foreground">{hint}</span>
+      <span className={`shrink-0 rounded-md p-1 ${RULE_STAT_TONES[tone].icon}`}>{icon}</span>
+      <span className="text-base font-semibold leading-none tabular-nums">{value}</span>
+      <span className="min-w-0 truncate text-[11px] text-muted-foreground">{label}</span>
     </button>
   );
 }
