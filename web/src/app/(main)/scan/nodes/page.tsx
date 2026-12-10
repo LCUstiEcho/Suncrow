@@ -60,6 +60,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
+import { buildInstallCommand } from "@/lib/scan-install";
 import type {
   ScanEnginePack,
   ScanInstallContext,
@@ -2320,7 +2321,12 @@ function DeployDialog({
             </span>
             <div className="min-w-0 flex-1 pr-7">
               <DialogHeader className="gap-1 text-left">
-                <DialogTitle className="text-lg">{t("Deploy remote scan node")}</DialogTitle>
+                <div className="flex flex-wrap items-center gap-2">
+                  <DialogTitle className="text-lg">{t("Deploy remote scan node")}</DialogTitle>
+                  <Badge variant="outline" className="text-[10px]">
+                    Linux
+                  </Badge>
+                </div>
                 <DialogDescription className="max-w-[44rem] text-xs leading-relaxed">
                   {t(
                     "Generate a short-lived token, run the command on a Linux host, then wait for the first heartbeat. The token is shown only once.",
@@ -2492,8 +2498,10 @@ function DeployDialog({
                     </div>
                     <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
                       {autoInstall
-                        ? t("Missing curl and Docker Engine are installed automatically, then Docker is started.")
-                        : t("Only checks the environment; installation stops if curl or Docker is missing.")}
+                        ? t(
+                            "Missing Linux runtime dependencies (curl, Docker Engine, CA certificates and base commands) are installed automatically, then Docker is started.",
+                          )
+                        : t("Only checks the environment; installation stops if a required dependency is missing.")}
                     </p>
                   </div>
                 </div>
@@ -2728,38 +2736,6 @@ function DeployCodePanel({
       </pre>
     </div>
   );
-}
-
-function buildInstallCommand(
-  baseURL: string,
-  token: string,
-  engineImage: string,
-  engineDigest: string,
-  autoInstall: boolean,
-) {
-  const base = baseURL.replace(/\/+$/, "");
-  return [
-    `if command -v curl >/dev/null 2>&1; then`,
-    `  curl -fsSL \\`,
-    `    -H 'X-Scan-Registration-Token: ${token}' \\`,
-    `    ${base}/api/scan-node/v1/install.sh \\`,
-    `    -o /tmp/suncrow-scan-node-install.sh`,
-    `elif command -v wget >/dev/null 2>&1; then`,
-    `  wget -qO /tmp/suncrow-scan-node-install.sh \\`,
-    `    --header='X-Scan-Registration-Token: ${token}' \\`,
-    `    ${base}/api/scan-node/v1/install.sh`,
-    `else`,
-    `  echo 'curl or wget is required to download the installer' >&2`,
-    `  exit 1`,
-    `fi`,
-    ``,
-    `sudo SUNCROW_SCAN_CONTROL_PLANE='${base}' \\`,
-    `  SUNCROW_SCAN_REGISTRATION_TOKEN='${token}' \\`,
-    `  SUNCROW_SCAN_ENGINE_IMAGE='${engineImage}' \\`,
-    `  SUNCROW_SCAN_ENGINE_DIGEST='${engineDigest}' \\`,
-    `  SUNCROW_SCAN_AUTO_INSTALL='${autoInstall ? "1" : "0"}' \\`,
-    `  sh /tmp/suncrow-scan-node-install.sh`,
-  ].join("\n");
 }
 
 function parseLabels(raw: string): Record<string, string> {
