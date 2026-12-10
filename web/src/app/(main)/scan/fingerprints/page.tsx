@@ -27,6 +27,8 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { WebFingerprintRule } from "@/lib/types";
 
+import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
+
 type RuleDraft = {
   name: string;
   field: WebFingerprintRule["field"];
@@ -143,6 +145,7 @@ export default function WebFingerprintsPage() {
         description={t(
           "Rules enrich HTTP assets with product/technology labels during scan ingestion. They run on already-collected fields and need no image rebuild.",
         )}
+        tabs={<ScanResourcesTabs active="fingerprints" />}
         actions={
           <div className="flex items-center gap-2">
             <RefreshButton onClick={() => void load()} />

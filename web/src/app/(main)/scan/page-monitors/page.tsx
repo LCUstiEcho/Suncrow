@@ -27,6 +27,8 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Company, PageMonitor } from "@/lib/types";
 
+import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
+
 function fmtTime(v?: string) {
   if (!v) return "—";
   const d = new Date(v);
@@ -168,6 +170,7 @@ export default function PageMonitorsPage() {
         description={t(
           "Track visible page text over time. Only URLs inside the company's scope rules are fetched; the latest and previous snapshots are kept for diff review.",
         )}
+        tabs={<ScanResourcesTabs active="page-monitors" />}
         actions={
           <div className="flex items-center gap-2">
             <RefreshButton onClick={() => void load()} />

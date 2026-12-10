@@ -32,7 +32,6 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/providers/auth-provider";
 import type {
   NavBadge,
   NavGroup,
@@ -40,6 +39,7 @@ import type {
   NavMainLinkItem,
   NavMainParentItem,
 } from "@/navigation/sidebar/sidebar-items";
+import { useAuth } from "@/providers/auth-provider";
 
 interface NavMainProps {
   readonly items: readonly NavGroup[];
@@ -137,7 +137,7 @@ export function NavMain({ items }: NavMainProps) {
       return item.subItems.some((sub) => isPathWithin(path, sub.url));
     }
 
-    return isPathMatch(path, item.url);
+    return isPathMatch(path, item.url) || (item.matchUrls ?? []).some((url) => isPathWithin(path, url));
   };
 
   const isSubItemActive = (url: string) => {

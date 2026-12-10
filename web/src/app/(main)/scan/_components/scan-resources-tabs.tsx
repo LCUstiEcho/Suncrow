@@ -1,0 +1,39 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+
+import { FileDiff, Fingerprint, LibraryBig } from "lucide-react";
+
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { t } from "@/i18n";
+
+export type ScanResourceTab = "content" | "fingerprints" | "page-monitors";
+
+const TABS = [
+  { value: "content", url: "/scan/content", label: t("Content library"), icon: LibraryBig },
+  { value: "fingerprints", url: "/scan/fingerprints", label: t("Fingerprints"), icon: Fingerprint },
+  { value: "page-monitors", url: "/scan/page-monitors", label: t("Page monitors"), icon: FileDiff },
+] as const;
+
+export function ScanResourcesTabs({ active }: { active: ScanResourceTab }) {
+  const router = useRouter();
+
+  return (
+    <Tabs
+      value={active}
+      onValueChange={(value) => {
+        const next = TABS.find((tab) => tab.value === value);
+        if (next) router.push(next.url);
+      }}
+    >
+      <TabsList aria-label={t("Scan resources")}>
+        {TABS.map(({ value, label, icon: Icon }) => (
+          <TabsTrigger key={value} value={value} className="gap-1.5 px-3 text-xs">
+            <Icon className="size-3.5" />
+            {label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
+  );
+}
