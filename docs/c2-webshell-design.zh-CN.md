@@ -107,10 +107,13 @@ interactive 作为补充路径，直接 `ExecInteractive`，不作为默认执�
 
 - `probe`：探活。
 - `attach/detach`：会话归属。
-- `close/kill/force-close`：关闭会话（进程 `terminate` 属于 `task` 动作）。
-- `sleep/reconfigure`：修改 beacon 参数。
+- `close`：只关闭本地会话/展示状态；不向目标发送 kill。
 - `task_cancel`：取消 provider 任务。
 - `listener/payload`：本设计不提供。
+
+`kill_implant`、`reconfigure`、`terminate_process` 不是控制面：它们会改变目标状态，
+必须写 `action='task'` 并走风险分级/审批。`probe` 是固定的 echo 探活，不接收操作员
+命令，因此只写 `audit_events`；不能把它扩展成任意命令执行。
 
 它们写 `audit_events` + 对应状态表。这样账本回答的是“我们对目标做了什么”，
 而不是“我们点了哪些按钮”。
@@ -199,6 +202,41 @@ flowchart LR
     SVC --> PG["PostgreSQL"]
 ```
 
+部署视图：
+
+```mermaid
+flowchart TB
+    subgraph PANEL["Suncrow Panel（单实例起步）"]
+        UI["Access UI / API / Agent Tools"]
+        SVC["postex.Service<br/>授权 / 风险 / 审批 / 账本"]
+        DISP["Dispatcher<br/>队列 / lease / 对账"]
+        WS["WebShell Transport"]
+        SLAD["Sliver Adapter<br/>独立进程（GPL 边界）"]
+        PG["PostgreSQL<br/>授权 / 动作 / 证据元数据"]
+        ART["Artifact Store<br/>hash + retention"]
+    end
+
+    subgraph EGRESS["可选网络层"]
+        TUN["Tunnel Runner<br/>panel-local reservation"]
+    end
+
+    subgraph C2["每公司/演练独立"]
+        SL["外部 Sliver Server<br/>beacon / interactive"]
+    end
+
+    UI --> SVC
+    SVC --> PG
+    SVC --> DISP
+    DISP --> WS
+    DISP --> SLAD
+    DISP --> ART
+    WS -->|direct| T1["目标 HTTP(S)"]
+    WS -->|task_egress| TUN
+    TUN --> T2["目标 HTTP(S)"]
+    SLAD -->|gRPC + mTLS| SL
+    SL -->|implant 通道| T3["目标主机"]
+```
+
 核心原则：
 
 - **PG 是授权、审批、账本的事实源**；Sliver 是它自己运行时状态的事实源。
@@ -232,8 +270,9 @@ erDiagram
 
 ### 4.2 表设计
 
-目标迁移：`db/migrations/0058_postex_plane.sql`。实际提交可以拆小步；本节给出表、
-约束与索引的完整目标形态。
+目标迁移：下一个空闲编号；当前迁移序列到 `0074`，本文以
+`db/migrations/0075_postex_plane.sql` 为例。迁移必须追加，不能插入旧编号；实际提交
+可以拆小步。本节给出表、约束与索引的完整目标形态。
 
 #### 4.2.1 Sliver Provider
 
@@ -294,6 +333,7 @@ CREATE TABLE webshell_connections (
     tls_mode        TEXT NOT NULL DEFAULT 'verify'
                       CHECK (tls_mode IN ('verify','pinned','insecure')),
     tls_fingerprint TEXT NOT NULL DEFAULT '',
+    allow_unlisted_port BOOLEAN NOT NULL DEFAULT false,
     status          TEXT NOT NULL DEFAULT 'unverified'
                       CHECK (status IN ('unverified','online','offline','revoked')),
     last_error      TEXT NOT NULL DEFAULT '',
@@ -305,7 +345,10 @@ CREATE TABLE webshell_connections (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (url ~* '^https?://'),
-    CHECK (tls_mode <> 'pinned' OR tls_fingerprint <> '')
+    CHECK (url !~ '#'),
+    CHECK (auth_param ~ '^[A-Za-z_][A-Za-z0-9_.-]{0,63}$'),
+    CHECK (cmd_param  ~ '^[A-Za-z_][A-Za-z0-9_.-]{0,63}$'),
+    CHECK (tls_mode NOT IN ('pinned','insecure') OR tls_fingerprint <> '')
 );
 
 CREATE UNIQUE INDEX webshell_connections_company_name_uq
@@ -315,6 +358,8 @@ CREATE UNIQUE INDEX webshell_connections_company_name_uq
 约束：
 
 - `tls_mode='insecure'` 只能由 `SystemAdmin` 设置，UI 持续显示 MITM 警告。
+- `allow_unlisted_port=true` 只能由 `SystemAdmin` 设置并写 audit。它只影响
+  `asset_matches_target` 的端口检查，不绕过 host、公司授权或 target gate；默认关闭。
 - P1 固定 `transport='direct'`；`task_egress` 只有 `access.task_egress.enabled=true`
   且连接显式设置时才可用。只能走平台受控 egress，不接受任意 `proxy_url`。
 - `transport='task_egress'` 时，probe 和 action 都必须带 `task_id`，用于查找该任务的
@@ -322,15 +367,22 @@ CREATE UNIQUE INDEX webshell_connections_company_name_uq
 - `task_egress` 只复用任务 execution preflight 产生的 reservation，不新建第二套
   reservation 表；没有 preflight 就没有 task_egress。远程 worker 的 reservation
   （`worker_runner_id IS NOT NULL`）不可用。
-- `task_egress` 的 probe 也要求 `(task_id, asset_id)` 已在 `task_asset_links` 中；
-  它消耗任务级 egress 配额，不能拿来探测任务范围外的资产。direct probe 不受此限。
+- 所有 WebShell probe 都要求 `task_id`；`asset_id` 从 connection 读取且必须非空，
+  并要求 `(task_id, asset_id)` 已在 `task_asset_links` 中。`target gate` 的
+  `TargetScope` 必须绑定 task，direct probe 也不例外。`task_egress` 的 probe 还消耗
+  任务级 egress 配额，不能拿来探测任务范围外的资产。probe 的 URL host/port 同样要
+  通过 `asset_matches_target`。
 - `transport`、`url`、`tls_mode`、`tls_fingerprint`、`asset_id` 变更必须关闭 active
   WebShell session，并把该连接下 `awaiting_approval/queued/dispatching` 动作置
   `denied` 后重新 probe。在同一个 session 内不混用 direct/task_egress；历史动作保留
   自己的 `network_path` 快照。
+- 保存 connection 时，如果 `asset_id` 非空，URL 的 host/port 必须通过
+  `asset_matches_target`；不匹配拒绝保存。`asset_id` 变更后必须重新做这个校验。
+  connection.asset_id 是 WebShell 归属的唯一事实源；session 只复制，不提供
+  attach/detach。
 - 同一目标需要 direct 和 task_egress 两种路径时建两个连接；不要按 action 临时切换。
 - `url` 不允许 userinfo；query 中出现 `pass/pwd/password/token/key/secret` 等键时拒绝保存。
-- `asset_id` 允许先为空，但动作为空时拒绝；不能“先执行再找资产”。
+- `asset_id` 允许先为空用于登记配置，但 probe/action 时为空一律拒绝；不能“先执行再找资产”。
 - `secret` 注册为 `secretColumn{"webshell_connections","secret",true,""}`。
 
 #### 4.2.3 访问会话
@@ -344,9 +396,12 @@ CREATE TABLE postex_sessions (
     company_id              BIGINT NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
     asset_id                BIGINT REFERENCES assets(id) ON DELETE RESTRICT,
     attribution_status      TEXT NOT NULL DEFAULT 'unattributed'
-                              CHECK (attribution_status IN ('unattributed','confirmed','rejected')),
+                              CHECK (attribution_status IN ('unattributed','confirmed')),
+    attribution_method      TEXT NOT NULL DEFAULT ''
+                              CHECK (attribution_method IN ('','identity_match','operator_attested')),
     attributed_by           TEXT NOT NULL DEFAULT '',
     attributed_at           TIMESTAMPTZ,
+    attribution_note        TEXT NOT NULL DEFAULT '',
     webshell_connection_id  BIGINT REFERENCES webshell_connections(id) ON DELETE RESTRICT,
     c2_provider_id          BIGINT REFERENCES c2_providers(id) ON DELETE RESTRICT,
     external_id             TEXT NOT NULL DEFAULT '',
@@ -366,6 +421,14 @@ CREATE TABLE postex_sessions (
     is_admin                BOOLEAN NOT NULL DEFAULT false,
     internal_ip             INET,
     external_ip             INET,
+    -- The host/port an action is authorized against. For WebShell this is the
+    -- connection URL host/port; for C2 it is derived once from provider data.
+    target_host             TEXT NOT NULL DEFAULT '',
+    target_port             INT CHECK (target_port IS NULL OR target_port BETWEEN 1 AND 65535),
+    target_host_source      TEXT NOT NULL DEFAULT ''
+                              CHECK (target_host_source IN (
+                                '','url','hostname','internal_ip','external_ip','asset'
+                              )),
     sleep_seconds           INT NOT NULL DEFAULT 0 CHECK (sleep_seconds >= 0),
     jitter_percent          INT NOT NULL DEFAULT 0 CHECK (jitter_percent BETWEEN 0 AND 100),
     -- Non-secret runtime state: cwd, probe result, last cursor. No secrets.
@@ -386,11 +449,24 @@ CREATE TABLE postex_sessions (
             AND c2_provider_id IS NOT NULL
             AND webshell_connection_id IS NULL)
     ),
-    CHECK (attribution_status <> 'confirmed' OR asset_id IS NOT NULL)
+    CHECK (attribution_status <> 'confirmed' OR asset_id IS NOT NULL),
+    CHECK (attribution_status = 'unattributed' OR attribution_method <> ''),
+    CHECK (target_host <> '' OR attribution_status = 'unattributed'),
+    -- WebShell sessions never exist without a confirmed connection asset.
+    CHECK (
+        kind <> 'webshell'
+        OR (asset_id IS NOT NULL
+            AND attribution_status = 'confirmed'
+            AND attribution_method = 'identity_match')
+    ),
+    -- A Sliver session has no reliable target service port; host is the identity.
+    CHECK (kind <> 'c2' OR target_port IS NULL),
+    -- killed means the implant was confirmed dead; WebShell force-close is closed.
+    CHECK (kind = 'c2' OR status <> 'killed')
 );
 
 CREATE UNIQUE INDEX postex_sessions_c2_external_uq
-    ON postex_sessions (c2_provider_id, external_id)
+    ON postex_sessions (c2_provider_id, session_kind, external_id)
     WHERE kind = 'c2' AND external_id <> '';
 
 -- One active WebShell session per connection; closed history may remain.
@@ -403,6 +479,9 @@ CREATE INDEX postex_sessions_company_status
 CREATE INDEX postex_sessions_asset
     ON postex_sessions (asset_id, last_seen_at DESC)
     WHERE asset_id IS NOT NULL;
+CREATE INDEX postex_sessions_target
+    ON postex_sessions (company_id, lower(target_host), last_seen_at DESC)
+    WHERE target_host <> '';
 CREATE INDEX postex_sessions_origin_task
     ON postex_sessions (origin_task_id, last_seen_at DESC)
     WHERE origin_task_id IS NOT NULL;
@@ -413,10 +492,25 @@ CREATE INDEX postex_sessions_origin_task
 - `company_id NOT NULL`：WebShell 来自 connection，C2 来自 company-scoped provider。
   不再有“公司未知”的会话。
 - `attribution_status='confirmed'` 只表示**资产已确认**且与公司一致；公司不再靠猜。
-- C2 同步导入的会话默认 `unattributed`；操作员确认资产后才能动作。
+  `attribution_method='identity_match'` 表示目标 host/port 与资产身份自动匹配；
+  `operator_attested` 表示无法自动匹配、由 `SystemAdmin` 书面确认，必须有 note。
+- WebShell 会话只能由已绑定资产的 connection 创建，因此永远是
+  `confirmed + identity_match`；WebShell 不提供 session 级 attach/detach。换资产必须
+  改 connection，并关闭旧 session。
+- C2 同步导入的会话默认 `unattributed`；操作员确认资产后才能动作。C2 的
+  `operator_attested` 是 `asset_matches_target` 的显式例外，详见 4.4。
+- C2 的 `external_id` 只在同一 provider、同一 `session_kind` 内唯一；beacon 与
+  interactive 的 ID 空间不能合并。
+- `target_host`/`target_port` 是动作授权使用的目标事实，不是 UI 展示字段。WebShell 取
+  connection URL；C2 按 `hostname -> internal_ip -> external_ip` 的优先级推导并记录
+  `target_host_source`，推导不出就保持空并拒绝动作。C2 不记录 `target_port`，端口不是
+  Sliver 会话的可靠身份。
+- C2 同步发现 `target_host` 变化时，不能沿用旧归属：立即置
+  `attribution_status='unattributed'`、清空 target，写 `session.target_changed` audit；
+  新动作拒绝，直到重新匹配或人工确认。旧动作保留自己的 target 快照。
 - `state` 不放 secret；provider 返回的敏感字段先 redact 再落库。
 - WebShell 的 session 在第一次 probe/action 时创建；同一 connection 同时只保留一个
-  active session，关闭后可以新建历史会话。
+  active session，关闭后可以新建历史会话。probe 在 target gate 通过前不创建 session。
 
 #### 4.2.4 动作账本
 
@@ -431,12 +525,16 @@ CREATE TABLE postex_actions (
     authorization_ends_at_snapshot TIMESTAMPTZ,
     company_name_snapshot   TEXT NOT NULL DEFAULT '',
     asset_label_snapshot    TEXT NOT NULL DEFAULT '',
+    attribution_method_snapshot TEXT NOT NULL DEFAULT ''
+                              CHECK (attribution_method_snapshot IN ('','identity_match','operator_attested')),
+    attribution_note_snapshot   TEXT NOT NULL DEFAULT '',
+    target_host_source_snapshot TEXT NOT NULL DEFAULT '',
     task_id                 BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
     conversation_id         BIGINT REFERENCES conversations(id) ON DELETE SET NULL,
     task_name_snapshot      TEXT NOT NULL DEFAULT '',
     conversation_title_snapshot TEXT NOT NULL DEFAULT '',
     target_host             TEXT NOT NULL DEFAULT '',
-    target_port             INT,
+    target_port             INT CHECK (target_port IS NULL OR target_port BETWEEN 1 AND 65535),
     network_path            TEXT NOT NULL DEFAULT 'direct'
                               CHECK (network_path IN ('direct','task_egress','provider')),
     egress_reservation_id   UUID,
@@ -448,7 +546,11 @@ CREATE TABLE postex_actions (
                                 'exec','file_list','file_read','file_write','file_delete',
                                 'file_mkdir','file_rename','upload','download','task'
                               )),
-    provider_task_type      TEXT NOT NULL DEFAULT '',
+    provider_task_type      TEXT NOT NULL DEFAULT ''
+                              CHECK (provider_task_type IN (
+                                '','exec','ls','ps','pwd','cd','download','upload',
+                                'terminate_process','kill_implant','reconfigure'
+                              )),
     risk_tier               TEXT NOT NULL DEFAULT 'L3'
                               CHECK (risk_tier IN ('L1','L2','L3','L4','L5')),
     risk_reason             TEXT NOT NULL DEFAULT '',
@@ -461,7 +563,7 @@ CREATE TABLE postex_actions (
     tool_use_id             TEXT NOT NULL DEFAULT '',
     status                  TEXT NOT NULL DEFAULT 'queued'
                               CHECK (status IN (
-                                'awaiting_approval','queued','dispatching','running',
+                                'awaiting_approval','queued','dispatching','running','cancelling',
                                 'success','failed','unknown','denied','timeout','cancelled'
                               )),
     approval_id             BIGINT REFERENCES intercept_pending(id) ON DELETE SET NULL,
@@ -478,6 +580,8 @@ CREATE TABLE postex_actions (
     output_bytes            BIGINT NOT NULL DEFAULT 0,
     output_truncated        BOOLEAN NOT NULL DEFAULT false,
     external_task_id        TEXT NOT NULL DEFAULT '',
+    cancel_requested_at     TIMESTAMPTZ,
+    cancel_requested_by     TEXT NOT NULL DEFAULT '',
     error                   TEXT NOT NULL DEFAULT '',
     policy_epoch            BIGINT NOT NULL DEFAULT 0,
     dispatch_lease_expires_at TIMESTAMPTZ,
@@ -491,11 +595,16 @@ CREATE TABLE postex_actions (
     duration_ms             BIGINT,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (target_host <> ''),
+    CHECK (idempotency_key = '' OR actor_id <> ''),
+    CHECK (idempotency_key = '' OR request_sha256 <> ''),
     CHECK (action <> 'task' OR provider_task_type <> ''),
+    CHECK (network_path <> 'provider' OR target_port IS NULL),
+    CHECK (network_path = 'provider' OR target_port IS NOT NULL),
+    CHECK (attribution_method_snapshot <> ''),
     CHECK (
         network_path <> 'task_egress'
-        OR (task_id IS NOT NULL
-            AND egress_reservation_id IS NOT NULL
+        OR (egress_reservation_id IS NOT NULL
             AND egress_runner_id IS NOT NULL
             AND egress_scope_revision IS NOT NULL
             AND egress_expires_at IS NOT NULL)
@@ -510,7 +619,7 @@ CREATE TABLE postex_actions (
 );
 
 CREATE UNIQUE INDEX postex_actions_idem
-    ON postex_actions (session_id, idempotency_key)
+    ON postex_actions (session_id, actor_id, idempotency_key)
     WHERE idempotency_key <> '';
 
 CREATE UNIQUE INDEX postex_actions_external_task
@@ -532,12 +641,28 @@ CREATE INDEX postex_actions_egress_reservation
     WHERE egress_reservation_id IS NOT NULL;
 CREATE INDEX postex_actions_dispatch
     ON postex_actions (status, next_poll_at, id)
-    WHERE status IN ('queued','dispatching','running');
+    WHERE status IN ('queued','dispatching','running','cancelling');
 ```
 
 规则：
 
 - `task_id` 在服务端插入前必须非空；DB 外键用 `SET NULL` 只是为了任务删除后保留历史。
+  DB 不建 `NOT NULL`，否则任务删除会失败。`task_egress` 的 CHECK 只约束 egress 快照，
+  不依赖 `task_id`，这样任务删除后动作仍可保留。
+- `target_host` 由服务端从 session/connection 推导，不接受请求体传入；C2 的
+  `target_host_source` 必须记录推导来源。`target_host` 为空时拒绝插入。
+- 动作同时快照 `attribution_method`/`attribution_note`/`target_host_source`。之后
+  session 重新归属或目标变化，不改历史动作；报告里能看出这条动作是自动匹配还是
+  `SystemAdmin` 人工确认。
+- `provider` 动作不记录 `target_port`，C2 只按 host 做归属；`direct`/`task_egress`
+  必须有 `target_port`。`provider_task_type` 只能是
+  `exec/ls/ps/pwd/cd/download/upload/terminate_process/kill_implant/reconfigure`。
+- `actor_id` 必须稳定标识请求主体（用户/agent/API client）；幂等键唯一范围是
+  `(session_id, actor_id, idempotency_key)`，不能只按 session 去重。
+- `cancel_requested_at`/`cancel_requested_by` 只表示“已请求取消”，不是终态。running
+  beacon 取消后进入 `cancelling`，直到 provider 确认取消或返回真实结果。取消
+  `awaiting_approval` 动作时，同一事务把对应 `intercept_pending` 置 `denied`，不能留下
+  永远 pending 的审批卡片。
 - `network_path` 由服务端推导，不接受请求体传入：WebShell direct → `direct`，
   WebShell 经内网代理 → `task_egress`，Sliver → `provider`。
 - `task_egress` 动作写入时必须带 `egress_reservation_id`/`egress_runner_id`/
@@ -613,6 +738,10 @@ CREATE TABLE finding_postex_actions (
 
 报告引用“某条命令 + 输出 + 哈希 + 审批人”，而不是只写“通过 WebShell 验证”。
 
+`finding_postex_actions` 不复制 `company_id`，因此关联时必须由服务层校验：
+`finding.task_id` 非空，且 `tasks.company_id = postex_actions.company_id`。finding 没有
+任务或公司不一致时拒绝关联；不允许跨公司引用证据。
+
 #### 4.2.7 审批表与审计表扩展
 
 ```sql
@@ -680,8 +809,9 @@ CREATE TRIGGER trg_postex_actions_upd BEFORE UPDATE ON postex_actions
 
 - **主键**：业务主表用 `BIGSERIAL`；`postex_sessions` 也用 `BIGSERIAL`，需要时再加
   `public_id UUID`，不要改内部主键。
-- **资产合并**：`suncrow_merge_duplicate_assets()`
-  （`db/migrations/0057_asset_canonical_key.sql`）是硬编码表清单。0058 必须重建该函数，
+- **资产合并**：`suncrow_merge_duplicate_assets()` 当前由
+  `db/migrations/0062_merge_asset_refinements.sql` 定义。目标迁移必须基于 0062 的
+  完整函数体重建该函数，不能只 `ALTER`，也不能复制更早版本。
   在 `DELETE FROM assets WHERE id = dup` 前加：
 
 ```sql
@@ -691,17 +821,26 @@ UPDATE postex_actions SET asset_id = keeper WHERE asset_id = dup;
 UPDATE audit_events SET asset_id = keeper WHERE asset_id = dup;
 ```
 
-  0058 里要复制 0057 的完整函数体并用 `CREATE OR REPLACE` 覆盖，不能只 `ALTER`。
   `postex_actions.asset_label_snapshot` 不动；外键指向 canonical，快照保留旧标签。
   `audit_events.asset_id` 不能靠 `ON DELETE SET NULL` 丢掉关联，必须一起改写。
+  合并函数是硬编码表清单，后续任何再次重写该函数的迁移都必须继续包含这四张表；否则
+  资产合并会把 Access 外键留在已删除的 dup 行上。
 - **任务删除**：`tasks` 可以删除（`db/tasks.go:880`），现有代码保留 approval/pins 作为
-  历史。`postex_actions.task_id` 用 `SET NULL`，`task_name_snapshot` 必须保留。
+  历史。`postex_actions.task_id` 用 `SET NULL`，`task_name_snapshot` 必须保留；
+  这是历史快照语义，因此**不要给 `postex_actions.task_id` 加 DB 级 `NOT NULL`**。
+  “动作必须有任务”只在插入时由服务端强制；删除任务后允许 `task_id` 为空。
   删除任务时，若还有 `dispatching/running` 动作，先拒绝删除或等其收敛，不能把
   in-flight 动作的 `task_id` 直接置空。`awaiting_approval/queued` 动作置 `timeout`
   并写 audit；同一事务把对应 `intercept_pending` 也置 `timeout`（按
   `postex_actions.approval_id` 定位），不能只改 action，否则审批页会留下永远 pending
   的卡片。删除前向 tunnel 发 `egress_release` 并撤销该任务的 reservation；
   `ON DELETE CASCADE` 只是兜底，不能让 tunnel 继续持有 token hash。
+- **Access 资产不随任务删除**：`postex_actions.asset_id`、`postex_sessions.asset_id`、
+  `webshell_connections.asset_id` 都是 `ON DELETE RESTRICT` 的当前/历史引用。
+  `DeleteTaskCascade(deleteAssets=true)` 必须跳过被 Access 引用的资产，只解除该任务的
+  `task_ids`/`task_asset_links`，并返回 `access_assets_retained` 计数；不要直接
+  `DELETE FROM assets` 后让事务因 FK 失败。要真正清理这些资产，必须先关闭/吊销相关
+  Access 记录，再走独立的资产清理流程；P1 不提供自动硬删除。
 - **审批行清理**：不要清理被 `postex_actions.approval_id` 引用的行；动作侧同时存
   `approved_by_snapshot`/`approved_at_snapshot`。
 - **软删除**：provider/connection/session 都不硬删；用 `status`/`revoked_at`，
@@ -729,8 +868,9 @@ Session:
   active ──idle timeout──> idle ──action──> active
      ├── heartbeat TTL ───> stale
      ├── provider lost ───> offline
-     ├── close ───────────> closing ──> closed
-     └── kill ────────────> killed
+     ├── WebShell close ──> closing ──> closed
+     ├── WebShell force ──> closed
+     └── C2 kill action ──> killed   (only after provider confirms)
 
 Action:
   awaiting_approval ──allow──> queued
@@ -738,32 +878,89 @@ Action:
   awaiting_approval ──expire─> timeout
 
   queued ──claim──> dispatching ──> running ──> success/failed
-     │                  │
-     │                  └── lease lost / response lost ──> unknown
+     │                  │              │
+     │                  │              ├── cancel requested ──> cancelling
+     │                  │              │        ├── provider confirms ──> cancelled
+     │                  │              │        ├── result arrives ──────> success/failed
+     │                  │              │        └── cannot confirm ──────> unknown
+     │                  │              └── lease lost / response lost ───> unknown
+     │                  └── lease lost / response lost ─────────────────> unknown
      └── cancel/policy ──> cancelled/denied
 
-  unknown ──manual resolve──> success/failed
+  unknown ──provider late result──> success/failed  (resolved_by='provider')
+  unknown ──manual resolve───────> success/failed  (resolved_by=<user>)
 ```
 
-`unknown` 是终态，不是可重试状态。HTTP 请求可能已经到达目标，只是响应丢了；
-对 `rm`、写文件、上传这类非幂等动作，自动重试比失败更危险。
+`unknown` 不是可重试状态：HTTP 请求可能已经到达目标，只是响应丢了；对 `rm`、写文件、
+上传这类非幂等动作，自动重试比失败更危险。但 `unknown` 允许两种**收敛**：
 
-### 4.4 归属与授权规则
+- provider 晚到结果在保留期内写回原 action，`resolved_by='provider'`，并写 audit；
+- 没有 provider 结果时，由 `ApprovePolicy` 人工改判，必须填 note。
 
-- `postex_sessions.company_id` 必须非空；WebShell 从 connection 复制，C2 从 provider 复制。
-  两者一旦有会话，`company_id` 不允许原地改；要换公司就新建 connection/provider。
-- WebShell 创建会话时，如果 connection 已有 `asset_id` 且
-  `asset.company_id = connection.company_id`，自动置 `attribution_status='confirmed'`。
-- C2 的 `asset_id` 由操作员确认；`attribution_status='confirmed'` 表示资产已确认且
-  `asset.company_id = session.company_id`。`asset.company_id IS NULL` 时拒绝，要求先归属公司。
-- 动作必须有 `company_id + asset_id + authorization_id + task_id`。
-- `(task_id, asset_id)` 必须在 `task_asset_links` 中；C2 目标主机必须先登记为 asset。
-- 任务必须属于同一公司（`tasks.company_id = session.company_id`）；任务没有公司时拒绝。
-- 授权校验不只是时间窗，还要校验 `scope_snapshot`：空 scope 表示使用
-  `company_scope`；非空 scope 是与 `company_scope` 的交集上界。
-- session 重新归属要写 audit；历史动作的快照不变。
-- detach 清空 `asset_id`/`attribution_status`/`attributed_by`/`attributed_at`，写 audit；
-  历史动作的资产快照不变。
+`cancelling` 只存在于动作已经发出、但还不能证明停止的情况（beacon 已投递、WebShell
+HTTP 已发出、interactive 正在执行）；`cancelled` 只表示“确认没有执行”或“provider
+确认已取消”，不能因为按钮点击就假定任务停止。WebShell running 取消后通常收敛到
+`unknown`，不是 `cancelled`。
+
+### 4.4 归属与目标身份
+
+本节定义“这个会话到底属于哪台资产”。授权窗口、任务 scope 和出口校验在 8.1 统一定义。
+
+- `postex_sessions.company_id` 必须非空；WebShell 从 connection 复制，C2 从 provider
+  复制。session 一旦创建，`company_id` 不允许原地改；要换公司就新建
+  connection/provider。`webshell_connections.company_id` 和 `c2_providers.company_id`
+  同样不可变。
+- **WebShell 只有 connection 一个归属事实源**。connection 保存时，URL 的 host/port
+  必须通过 `asset_matches_target`；session 创建时复制
+  `asset_id/target_host/target_port`，固定为
+  `attribution_method='identity_match'`。WebShell 不提供 session attach/detach；换资产
+  必须编辑 connection，关闭旧 session，并把未执行动作置 `denied`。
+- **C2 的 target 推导**：按 `hostname -> internal_ip -> external_ip` 取第一个可用值，
+  记录 `target_host_source`；短主机名（不含 `.`）不能单独作为授权目标，必须回退到
+  IP。`target_port` 永远为空，端口不是 Sliver 会话的可靠身份。同步只做建议，不自动
+  确认。
+- C2 的 `external_id` 只在 `(provider_id, session_kind)` 内唯一。beacon 与 interactive
+  不能因为 ID 相同而合并；重新出现时复用同一条 session 行并写 `session.reopened`
+  audit，不新建重复行。
+- C2 同步发现 `target_host` 变化时，立即置 `attribution_status='unattributed'`、
+  清空 target/attribution 字段（包括 `attribution_method`/note/attributed_by），写
+  `session.target_changed` audit；新动作拒绝，直到重新匹配或人工确认。旧动作保留
+  自己的 target 快照，不受影响。
+
+**`asset_matches_target(asset, host, port, allow_unlisted_port)`**
+
+- 先规范化 host（小写、去尾点、IP literal 识别）；不做 DNS 解析。
+- IP literal：匹配 `assets.ip`，或 `assets.c_segment` 包含该 IP；`type='ip'` 的资产
+  可以用 `bound_domains` 关联域名。
+- 域名：匹配 `assets.domain` 或 `assets.url` 的 host；`type='root_domain'` 的资产按
+  `child == root OR child ENDS WITH "." || root` 匹配子域。
+- 端口：`port IS NULL` 只允许 C2 provider 路径；WebShell 必须有端口。
+  - `assets.port` 非空时必须相等。
+  - 否则 `assets.open_ports` 非空时必须包含该端口。
+  - 否则 `service`/`endpoint` 资产按 `assets.url` 的端口规则（无显式端口时为
+    80/443）。
+  - 资产没有端口元数据时，WebShell 只允许 80/443；其他端口要求
+    `webshell_connections.allow_unlisted_port=true`（仅 `SystemAdmin` 可设，写 audit）。
+- 匹配只回答“host/port 是否属于资产”，不回答“当前任务是否有权动作”；后者仍要过
+  `task_asset_links`、公司授权和审批。
+
+**归因结果**
+
+- `attribution_status='confirmed'` 只表示资产已确认且与公司一致；
+  `asset.company_id IS NULL` 时拒绝，要求先归属公司。
+- `identity_match` 必须在 connection 保存、C2 attach、action insert、dispatch 四个位置
+  都能重新通过 `asset_matches_target`；任何一次失败都 fail closed。
+- `operator_attested` 是唯一例外：用于 C2 目标无法被资产元数据自动证明，但
+  `SystemAdmin` 确认“这台会话就是该资产”的情况。它必须带
+  `attribution_note`/`attributed_by`/`attributed_at`，UI 和报告永久显示“人工确认，
+  未经自动匹配”。dispatch 不能再证明身份，但必须重新校验确认人仍是
+  `SystemAdmin`、note 非空、公司/任务/授权仍一致；普通 operator 不能走这条路。
+- attach 时如果 C2 的 `target_host` 为空，可以从所选资产取 canonical host，并置
+  `target_host_source='asset'`；如果已有 target 且自动匹配失败，只能走
+  `operator_attested`，不能偷偷改写 target 去“凑”资产。
+- detach 只用于 C2：清空 asset/attribution 字段和 target，写 audit；历史动作快照不变。
+- 动作必须有 `company_id + asset_id + authorization_id + task_id`；动作同时快照
+  `attribution_method`/`attribution_note`/`target_host_source`。之后重新归属不改历史。
 
 ---
 
@@ -795,10 +992,19 @@ type TaskEgress interface {
 
 type DialContextFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
+// Serialized per connection. The Service loads it from the sealed secret,
+// passes it to one Probe/Exec/FileOp call, then persists changed cookies back.
+type WebshellRuntime struct {
+    CookieJar http.CookieJar
+    Cwd       string
+    TargetOS  string
+    Encoding  string
+}
+
 type WebshellTransport interface {
-    Probe(ctx context.Context, conn *db.WebshellConnection, dial DialContextFunc) (ProbeResult, error)
-    Exec(ctx context.Context, conn *db.WebshellConnection, command string, dial DialContextFunc) (ExecResult, error)
-    FileOp(ctx context.Context, conn *db.WebshellConnection, op FileOp, dial DialContextFunc) (FileResult, error)
+    Probe(ctx context.Context, conn *db.WebshellConnection, rt *WebshellRuntime, dial DialContextFunc) (ProbeResult, error)
+    Exec(ctx context.Context, conn *db.WebshellConnection, rt *WebshellRuntime, command string, dial DialContextFunc) (ExecResult, error)
+    FileOp(ctx context.Context, conn *db.WebshellConnection, rt *WebshellRuntime, op FileOp, dial DialContextFunc) (FileResult, error)
 }
 
 // Sliver-first：不做通用 Provider 框架。
@@ -809,18 +1015,36 @@ type C2 interface {
 }
 
 type InteractiveC2 interface {
+    // argv is executed without an implicit shell. A shell command with
+    // metacharacters must name its shell explicitly and is classified L4+.
     ExecInteractive(ctx context.Context, externalID string, argv []string, timeout time.Duration) (ExecResult, error)
     FileStream(ctx context.Context, externalID string, op FileOp) (ArtifactStream, error)
+}
+
+type TaskSpec struct {
+    // exec | ls | ps | pwd | cd | download | upload |
+    // terminate_process | kill_implant | reconfigure
+    Kind string
+    // Exactly one of Argv/ShellCommand is set.
+    Argv         []string // no implicit shell
+    ShellCommand string   // shell string; classified L4+
+    Path         string
+    Pid          int
+    Data         io.Reader
+    Timeout      time.Duration
 }
 
 type BeaconC2 interface {
     EnqueueTask(ctx context.Context, externalID string, spec TaskSpec) (externalTaskID string, err error)
     PollTask(ctx context.Context, externalTaskID string) (TaskResult, error)
-    CancelTask(ctx context.Context, externalTaskID string) error
+    CancelBeaconTask(ctx context.Context, externalTaskID string) error
 }
 
-type SessionLifecycle interface {
-    CloseSession(ctx context.Context, externalID string, kill bool) error
+type WebshellLifecycle interface {
+    // Local display/session close only. There is no C2 close: Sliver has no
+    // reliable "detach client without killing implant" RPC. C2 kill_implant
+    // is a postex_action and must go through approval.
+    CloseSession(ctx context.Context, externalID string) error
 }
 
 type ArtifactStore interface {
@@ -833,13 +1057,35 @@ type ArtifactStore interface {
 显示哪些按钮；**capability 是服务端校验，不是 UI 隐藏**。WebShell 不接受 `task/persist`；
 Sliver 不支持的动作直接 422，不要落到 provider 里报模糊错误。
 
+`TaskSpec.Kind` 是唯一能力枚举；`Argv` 与 `ShellCommand` 必须二选一，不能混用。
+`Argv` 不经过 shell；需要管道/重定向/命令替换时必须显式写
+`ShellCommand`（或 `Argv=["sh","-c",...]`），风险至少 L4。beacon 的
+`ls/ps/pwd/cd/download/upload` 也走 `TaskSpec`，结果从
+`PollTask`/`GetBeaconTaskContent` 变成 artifact；interactive 的文件流走
+`FileStream`。禁止让 `FileStream` 处理 beacon。
+
+WebShell 的 target gate 由 `postex/target.go` 构造，**不复用 `tasks.target_gate`**：
+
+```go
+scope := intercept.TargetScope{
+    TaskID:       strconv.FormatInt(taskID, 10),
+    Interceptor:  interceptor,
+    Enabled:      func() bool { return true }, // access.enabled 已在更外层检查
+}
+ctx = intercept.WithTargetScope(ctx, scope)
+```
+
+进入 `WebShell.Exec/FileOp` 前必须断言 `intercept.GateOn(ctx)`；scope 缺失、gate 关闭、
+interceptor 为空都直接 deny。`GateRenderedURL` 在 gate 关闭时会返回空结果，不能把
+“空结果”当成“已通过”。
+
 ```go
 type Service struct {
     DB          *db.DB
     Interceptor *intercept.Interceptor
     WebShell    WebshellTransport
     C2          C2
-    Sessions    SessionLifecycle
+    WebShellLifecycle WebshellLifecycle
     Egress      TaskEgress // nil => task_egress disabled
     Artifacts   ArtifactStore
 }
@@ -847,12 +1093,19 @@ type Service struct {
 func (s *Service) Exec(ctx context.Context, req ExecRequest) (*Action, error)
 func (s *Service) FileOp(ctx context.Context, req FileRequest) (*Action, error)
 func (s *Service) SendTask(ctx context.Context, req TaskRequest) (*Action, error)
-func (s *Service) Probe(ctx context.Context, connectionID int64, taskID *int64) (ProbeResult, error)
-func (s *Service) Attach(ctx context.Context, sessionID, assetID int64, actor string) error
+func (s *Service) Probe(ctx context.Context, connectionID, taskID int64) (ProbeResult, error)
+func (s *Service) Preview(ctx context.Context, req PreviewRequest) (PreviewResult, error)
+func (s *Service) Attach(ctx context.Context, sessionID, assetID int64, actor, note string) error
 func (s *Service) Detach(ctx context.Context, sessionID int64, actor string) error
-func (s *Service) CloseSession(ctx context.Context, sessionID int64, kill bool, actor string) error
+func (s *Service) CloseSession(ctx context.Context, sessionID int64, actor string) error
 func (s *Service) WaitAction(ctx context.Context, actionID int64) (*Action, error)
 ```
+
+`Attach`/`Detach` 只接受 C2 session；WebShell 传入直接 422，改资产走 connection
+编辑。`Attach` 先尝试 `identity_match`；失败时只有 `SystemAdmin` 能带 `note` 走
+`operator_attested`。`CloseSession` 只接受 WebShell；C2 的 `kill_implant` /
+`reconfigure` / `terminate_process` 走 `SendTask`，必须审批并进账本。`Preview` 只做
+服务端风险和身份预检，不创建 action，也不消耗 `Idempotency-Key`。
 
 `Service` 只负责入队、授权和审批；`Dispatcher` 单独持有 `InteractiveC2`/`BeaconC2`
 和 `TaskEgress` 执行流式、beacon 或 task_egress 动作，不要把执行接口暴露到 HTTP 层。
@@ -860,7 +1113,8 @@ func (s *Service) WaitAction(ctx context.Context, actionID int64) (*Action, erro
 `DialContextFunc` 由 Service 按 `network_path` 构造：`direct` 用
 `PinnedDialerDirect`，`task_egress` 用 `TaskEgress.Dial(binding, scheme, host, port)`；
 WebShell transport 不自己选择网络路径。`transport='task_egress'` 时 `Probe` 的
-`taskID` 必填，direct 不接受 `taskID`。
+所有 probe 都必须带 `task_id`（direct 也一样），因为 `TargetScope.ref()` 需要 task 或
+conversation 才能建立 target pin；没有任务的 probe 直接拒绝。
 
 `TaskEgress` 的实现放在 `server/access_egress.go`，不要放在 `postex/`：只有 server
 包能同时访问 `localEgressGateway`（明文 token）和 `dialTaskTunnel`。实现必须：
@@ -891,6 +1145,7 @@ sequenceDiagram
     participant API as API
     participant SVC as postex.Service
     participant GATE as Policy Gate
+    participant TG as Target Gate
     participant EGRESS as TaskEgress
     participant RISK as Risk Classifier
     participant APPR as Intercept
@@ -906,6 +1161,11 @@ sequenceDiagram
     GATE-->>SVC: ok / deny
     SVC->>EGRESS: [task_egress] Binding(task_id)
     EGRESS-->>SVC: [task_egress] reservation/tunnel/scope
+    SVC->>TG: [WebShell] preflight target gate
+    TG-->>SVC: ok / target_approval_pending
+    alt target approval pending
+        SVC-->>API: target_approval_id (no action)
+    end
     SVC->>RISK: classify(command, action, target)
     RISK-->>SVC: L1..L5
     alt needs approval
@@ -927,6 +1187,14 @@ sequenceDiagram
 关键要求：
 
 - **Gate 在 insert 之前**；dispatch 前再算一次，防止排队期间授权/资产/任务变化。
+- **目标身份在 insert 之前和 dispatch 前都要再校验**：`identity_match` 必须让
+  `target_host/target_port` 通过 `asset_matches_target`；`operator_attested` 改为校验
+  note、确认人和 `SystemAdmin` 身份，不能假装自动匹配通过。
+- **WebShell target gate preflight 在 insert 之前**：先调用 `GateRenderedURL`；返回
+  `TARGET_APPROVAL_PENDING` 时不创建 action，返回 `target_approval_id` 和重试提示，
+  让操作员先完成 target pin 审批。不要把 target gate pending 当成已拒绝，也不要把
+  action 留在 queued 里空转。`access.enabled` 为 true 时 `Enabled` 恒为 true，绝不
+  复用 `tasks.target_gate`。
 - **task_egress 双重校验**：insert 前解析 reservation 快照，dispatch 前重新校验
   reservation 状态、过期时间、tunnel 健康、scope 和 `scope_revision`；任一失败置
   `denied`，不回落 direct。`binding.ReservationID` 必须等于动作快照，
@@ -937,6 +1205,8 @@ sequenceDiagram
   原授权撤销/过期后，即使另一条授权也覆盖，也不自动切换；动作 `denied`，重新创建并审批。
 - **transport 不漂移**：dispatch 要求 `webshell_connections.transport` 仍与动作的
   `network_path` 一致；连接配置变更后未执行动作一律 `denied`。
+- **目标不漂移**：C2 同步发现 target 变化、WebShell URL 变化或 connection 改资产时，
+  未执行动作 `denied`；旧动作保留 target 快照，不搬到新目标继续执行。
 - **不宣称 IP pin**：task_egress 由 tunnel 出站，只能按 host/scope 校验；UI 和审计必须
   记录 `network_path=task_egress`，不能复用 direct 的 dial-time pin 结论。
 - **容量在 CONNECT 前检查**：task_egress 先 `AcquireEgressStream`；没有空位直接
@@ -946,12 +1216,20 @@ sequenceDiagram
   `denied` 并写 audit，不能留下无主审批。
 - **审批不阻塞 HTTP**；AI 用 `WaitAction`，UI 用 SSE/轮询。
 - **失败也落账本**；HTTP 500 不是“没发生”。
-- **幂等键**：UI/Agent 必须带 `Idempotency-Key`；缺省由服务端生成随机值。
+- **风险分级是服务端下限**：`intercept` 的 allow 规则不能降低服务端风险等级；L3+ 仍
+  必须审批，L4/L5 不能自动放行。未知命令、shell 元字符、编码/解码、复合命令一律
+  fail closed 到 L4+。
+- **Preview 与提交同源**：UI 的风险预览调用 `POST /api/access/actions/preview`，
+  使用同一个 `postex/risk.go`；前端不复制分类逻辑。Preview 只返回
+  `risk_tier/reason/requires_approval/target_status/network_path`，不创建 action。
+- **幂等键**：UI/Agent 必须带 `Idempotency-Key`；缺失返回 400，不生成随机值。
   同 key 不同 `request_sha256` 直接 409。`request_sha256` 用排序键的 canonical JSON 计算。
   文件写入/上传的 canonical request 必须包含 `content_sha256`（内容哈希），否则两份不同
   文件会得到同一个 request hash，幂等键就失效了。
-  同 key 命中已有 action 时，还要校验 `task_id/action/source` 一致；不一致返回 409，
-  不能把别的任务的动作结果返回给当前请求。
+  同 key 命中已有 action 时，还要校验 `actor_id/task_id/action/source` 一致；不一致
+  返回 409，不能把别人的动作结果返回给当前请求。
+- **finding 关联同公司**：`finding.task_id` 必须非空，且其 `tasks.company_id` 等于
+  action 的 `company_id`；否则拒绝，避免跨公司证据引用。
 
 ### 5.3 Dispatcher、lease 与 unknown
 
@@ -980,7 +1258,7 @@ beacon 动作进入 `running` 后由独立的轮询路径领取：
 ```sql
 WITH due AS (
     SELECT id FROM postex_actions
-    WHERE status = 'running'
+    WHERE status IN ('running','cancelling')
       AND external_task_id <> ''
       AND next_poll_at IS NOT NULL
       AND next_poll_at <= now()
@@ -1006,7 +1284,23 @@ RETURNING a.*;
 - beacon 的 lease 至少覆盖到 `next_poll_at + 2 分钟`；lease 过期先向 provider 对账，
   确认任务不存在/无法查询后才置 `unknown`，不能因为 sleep 长就误判。
 - 进入 `unknown` 时写 `unknown_at=now()`，保留 `dispatch_lease_expires_at` 作为证据。
-- `unknown` 只能由人工改判成功/失败；重做必须新建 action。
+- `unknown` 不自动重试；provider 晚到结果在保留期内可以写回 `success/failed`，
+  `resolved_by='provider'` 并写 audit；没有结果时由 `ApprovePolicy` 人工改判。
+  重做必须新建 action。
+- running beacon 取消：写 `cancel_requested_at/by`，状态置 `cancelling`，调用
+  `CancelBeaconTask`。provider 确认取消才置 `cancelled`；如果结果先到，按真实结果写
+  `success/failed`；无法确认则最终 `unknown`。不要点击取消后立即标记 `cancelled`。
+  `CancelBeaconTask` 失败时保持 `cancelling` 并按退避重试，不能改回 `success`。
+- 取消的状态机要分场景：
+  - `awaiting_approval`：action → `cancelled`，同一事务把 pending → `denied`。
+  - `queued`：action → `cancelled`，dispatcher 不再领取。
+  - `dispatching`：还没发包/下发就 `cancelled`；已经发出则按 `unknown` 处理。
+  - running WebShell：取消 request context，已经发出的 HTTP 请求按 `unknown` 记录，
+    不能假定目标没有执行。
+  - running interactive：返回 409，不提供“假装停止”的按钮。
+- provider 晚到结果只能写回 `unknown` 的动作；已经人工 `resolved` 或已经
+  `cancelled` 的动作不能被晚到结果覆盖。写回时同时写 `resolved_by`/`resolved_at`/
+  `resolution_note` 并写 audit。
 - `next_poll_at` 用于 Sliver beacon 轮询；不要忙轮询。
 - `task_egress` 动作 dispatch 前重新取 reservation binding；要求 reservation id、
   revision、tunnel、company 与快照一致，失效直接 `denied`，不执行。执行时用
@@ -1060,14 +1354,18 @@ func (i *Interceptor) Request(ctx context.Context, convID int64, dec Decision,
 
 ```text
 interceptDecide / interceptBatchDecide:
-  1. 读取 pending 详情；如果是 postex 审批，比较 tool_input.requester 与 approver；
-     相同则 403，不调用 Decide。
+  1. 从认证上下文取 approver，不信任请求体；如果是 postex 审批，比较
+     tool_input.requester 与 approver；相同则 403，不调用 Decide。
   2. 调用 s.m.interceptor.Decide(...)。
   3. 成功后调用 Server 持有的 postex service 的 OnApprovalResolved(id)（未启用时可为 nil）。
 ```
 
 自审批必须在**决定写入前**拦截；只在 `OnApprovalResolved` 里补救会让审批页显示
 “已批准”，但动作被拒绝，语义混乱。
+
+reconciler 在把 `allowed` 推进到 `queued` 前，还要重新检查 `access.enabled`、
+`policy_epoch`、公司授权和 session 归属；任一已失效则改为 `denied`，并把 pending
+写成 `denied` 或 `timeout`，不能只依赖 dispatcher 事后拦截。
 
 **DB reconciler（权威）**：
 
@@ -1135,21 +1433,22 @@ WHERE status='pending'
 | --- | --- | --- | --- |
 | GET | `/api/access/sessions` | `View` | 列表；过滤 kind/status/company/task/asset |
 | GET | `/api/access/sessions/{id}` | `View` | 详情 + 最近动作 |
-| POST | `/api/access/sessions/{id}/attach` | `Operate` | 绑定/确认 asset（公司已固定） |
-| POST | `/api/access/sessions/{id}/detach` | `Operate` | 解除资产归属（asset_id/attribution）；历史动作不改 |
-| POST | `/api/access/sessions/{id}/close` | `Operate` | 正常关闭；写 audit，不写 action |
-| POST | `/api/access/sessions/{id}/kill` | `SystemAdmin` | 强制杀死；写 audit |
-| POST | `/api/access/sessions/{id}/actions` | `Operate` | 入队动作；L3+ 审批；`network_path` 服务端推导 |
+| POST | `/api/access/sessions/{id}/attach` | `Operate`/`SystemAdmin` | **仅 C2**；先尝试身份匹配，无匹配时仅 `SystemAdmin` 可带 note 人工确认；WebShell 返回 422 |
+| POST | `/api/access/sessions/{id}/detach` | `Operate` | **仅 C2**；解除资产归属；历史动作不改；WebShell 返回 422 |
+| POST | `/api/access/sessions/{id}/close` | `Operate` | **仅 WebShell**；关闭本地会话/展示状态（`closed`）；写 audit，不写 action |
+| POST | `/api/access/sessions/{id}/kill` | `SystemAdmin` | C2 创建 `kill_implant` task 动作；WebShell 强制关闭本地会话（`closed`，不是 `killed`） |
+| POST | `/api/access/actions/preview` | `Operate` | 风险/身份/出口预检；不创建 action、不需要 `Idempotency-Key` |
+| POST | `/api/access/sessions/{id}/actions` | `Operate` | 入队动作；L3+ 审批；`network_path` 服务端推导；target gate pending 时返回 `target_approval_id` |
 | GET | `/api/access/actions/{id}` | `View` | 动作详情/状态 + `network_path`/egress 快照 |
-| POST | `/api/access/actions/{id}/cancel` | `Operate` | queued/awaiting_approval 直接取消；beacon running 调 `CancelBeaconTask`，已投递任务可能继续执行；interactive running 返回 409 |
+| POST | `/api/access/actions/{id}/cancel` | `Operate` | awaiting/queued → cancelled；running beacon → cancelling；running WebShell → 取消 context 并按 unknown 收敛；running interactive 返回 409 |
 | POST | `/api/access/actions/{id}/resolve-unknown` | `ApprovePolicy` | 人工改判 unknown；必须带 note |
 | GET | `/api/access/sessions/{id}/actions` | `View` | 动作时间线 |
 | GET | `/api/access/sessions/{id}/artifacts` | `View` | 产物列表 |
 | GET | `/api/access/artifacts/{id}/download` | `Operate` | 下载，校验归属，审计 |
 | GET | `/api/access/events` | `View` | SSE 实时事件 |
-| GET/POST/PATCH/DELETE | `/api/webshell/connections...` | `Operate`/`SystemAdmin` | 连接 CRUD；`transport` 只允许 direct/task_egress；task_egress 需功能开关 |
-| POST | `/api/webshell/connections/{id}/probe` | `Operate` | 探活；task_egress 必带 `task_id` 且资产已入任务 scope；写 audit |
-| GET/POST/PATCH/DELETE | `/api/c2/providers...` | `SystemAdmin` | Provider 配置 |
+| GET/POST/PATCH/DELETE | `/api/webshell/connections...` | `Operate`/`SystemAdmin` | 连接 CRUD；DELETE 实际是 revoke（软删除）；`transport` 只允许 direct/task_egress；task_egress 需功能开关 |
+| POST | `/api/webshell/connections/{id}/probe` | `Operate` | 探活；必须带 `task_id`，connection.asset_id 非空且已入任务 scope、身份匹配；task_egress 另需 reservation；写 audit |
+| GET/POST/PATCH/DELETE | `/api/c2/providers...` | `SystemAdmin` | Provider 配置；DELETE 实际是 disable（软删除） |
 | POST | `/api/c2/providers/{id}/sync` | `SystemAdmin` | 手动同步；写 audit |
 
 没有 `/api/c2/listeners`、`/api/c2/payloads`。需要 listener/payload 时用 Sliver 客户端。
@@ -1157,6 +1456,21 @@ WHERE status='pending'
 `network_path`、`egress_reservation_id`、`egress_runner_id` 不允许由 action 请求体指定；
 服务端按 `webshell_connections.transport + task_id` 推导。task_egress 没有 active
 panel-local reservation 时返回 409，不静默改用 direct。
+
+WebShell target gate 在 action 插入前 preflight。返回 `TARGET_APPROVAL_PENDING` 时：
+
+```json
+{
+  "status": "target_approval_pending",
+  "target_approval_id": 321,
+  "retry_after_approval": true
+}
+```
+
+此时不创建 `postex_actions`，避免动作卡在 queued；操作员完成 target pin 审批后用新的
+`Idempotency-Key` 重试。target gate 的审批和动作风险审批是两条独立记录，UI 必须分别展示。
+Probe 也走同一个 preflight；返回 pending 时不创建/更新 session，只返回
+`target_approval_id`，避免 UI 出现“已连接但未授权”的假状态。
 
 `access.task_egress.enabled=false` 时，创建/修改 `transport='task_egress'` 返回 422；
 已有 task_egress 连接的 probe/action 返回 409。task_egress 的失败用稳定错误码：
@@ -1170,6 +1484,30 @@ task_egress 探活：
 POST /api/webshell/connections/9/probe
 
 {"task_id": 123}
+```
+
+风险预览（不创建动作）：
+
+```json
+POST /api/access/actions/preview
+
+{
+  "session_id": 123,
+  "action": "exec",
+  "task_id": 42,
+  "command": "whoami",
+  "reason": "确认当前权限"
+}
+```
+
+```json
+{
+  "risk_tier": "L1",
+  "risk_reason": "exact allowlist: whoami",
+  "requires_approval": false,
+  "target_status": "identity_match",
+  "network_path": "direct"
+}
 ```
 
 请求示例：
@@ -1253,7 +1591,7 @@ SSE 只推摘要；完整输出走 action/artifact。
 | --- | --- | --- |
 | `access_list` | 列出可见会话 | 所有执行 Agent；无 |
 | `access_get` | 会话详情 + 最近动作 | 所有执行 Agent；无 |
-| `access_exec` | 执行命令 | Worker / Pentest；按风险 |
+| `access_exec` | 执行命令 | Worker / Pentest；仅精确 L1/L2 白名单免审批，复合命令 L4+ |
 | `access_file_list` | 列目录 | Worker / Pentest；L2 |
 | `access_file_read` | 读文件 | Worker / Pentest；L3 审批 |
 | `access_file_write` | 写文件 | 不默认绑定；管理员显式勾选，L4 审批 |
@@ -1267,19 +1605,23 @@ SSE 只推摘要；完整输出走 action/artifact。
 - 只接受 `postex_session_id` / `action_id`，不接受 URL/密码/token/provider 地址。
 - **`task_id` 由服务端从 agent run 上下文注入，模型不能传。** 没有任务上下文就报错；
   否则模型可以伪造 task_id 绕过 scope。
-- `access_list` 的过滤条件绑定到 run 的公司/任务；不允许跨公司枚举。
+- `access_list` 和 `access_get` 的过滤条件都绑定到 run 的公司/任务；不允许跨公司或
+  跨任务枚举/读取。
 - 工具描述加 untrusted-output note（复用 `mcpUntrustedNote`）。
 - 输出超过阈值返回 `truncated=true` + `artifact_id`。
 - 连接管理（`manage_webshell`）和 provider 管理不注册给任何 Agent。
 
 ### 5.8 权限映射
 
-第一阶段不新增 `perm` 位，复用现有能力：
+P1/P2 可以复用现有能力；C2 写操作在 P4 前必须新增 `C2Operate`（或暂时只允许
+`SystemAdmin`），不能把“能跑扫描”的 `Operate` 直接当成 C2 写权限：
 
 | 操作 | 权限 |
 | --- | --- |
 | 查看会话/动作/产物 | `View` |
-| 建连接、探活、执行 L1/L2、文件读、正常关闭 | `Operate` |
+| WebShell 建连接、探活、执行 L1/L2、文件读、正常关闭 | `Operate` |
+| C2 会话查看 | `Operate` |
+| C2 执行/文件/任务（P4） | `C2Operate`；未上线前仅 `SystemAdmin` |
 | 批准 L3/L4 动作 | `ApproveTask` |
 | 批准 L5 例外、unknown 对账、策略变更 | `ApprovePolicy` |
 | C2 Provider、WebShell TLS insecure、`transport=task_egress`、强制 kill | `SystemAdmin` |
@@ -1302,12 +1644,16 @@ SSE 只推摘要；完整输出走 action/artifact。
 连接是“配置”，不是“授权”。一个连接：
 
 - 属于一个公司；
-- 绑定一个资产（严格模式必填；宽松模式允许先建，但动作前必须绑定）；
+- 绑定一个资产。P1 **严格模式**要求创建时必填；宽松模式只用于登记配置，probe/action
+  前仍必须绑定并通过身份匹配。严格/宽松是策略，不新增 schema 字段。
+- 连接资产是 WebShell 归属的唯一事实源；session 不提供 attach/detach。改资产必须
+  编辑 connection、关闭旧 session，并拒绝所有未执行动作。
 - 可被多个任务复用；
 - 但每次动作都必须按当前 task/asset 重新校验。
 
 字段尽量少而稳定：`url`、`shell_type`、`auth_param`、`cmd_param`、`secret`、
-`encoding`、`target_os`、`cwd`、`transport`、`tls_mode`/`tls_fingerprint`。
+`encoding`、`target_os`、`cwd`、`transport`、`tls_mode`/`tls_fingerprint`、
+`allow_unlisted_port`。
 
 ### 6.2 P1 协议：固定 POST 表单
 
@@ -1329,6 +1675,8 @@ Content-Type: application/x-www-form-urlencoded
 P2 再支持加密型/自定义型：
 
 - `codec` 枚举：`plain`、`behinder-aes`、`godzilla-aes`、`custom-http`。
+- P2 开启前必须给 `webshell_connections` 加 `codec` 列（默认 `plain`）；目标迁移
+  不预埋这个列，避免 P1 出现无法启用的死字段。
 - 不允许用户上传/执行服务端脚本作为 codec。
 - 自定义 HTTP 模板必须保持变量白名单，不允许模板函数/文件读取。
 
@@ -1337,13 +1685,15 @@ P2 再支持加密型/自定义型：
 ```text
 Resolve session/connection/asset/task
   → policy gate (feature, company auth, task_asset_links, attribution)
+  → target identity (asset_matches_target(target_host, target_port))
   → resolve network_path + egress binding (task_egress only)
   → risk classify
   → approval (if needed)
   → decrypt secret
   → build fixed form request
-  → target gate (scheme/host/port; direct: DNS pin; task_egress: name/scope)
-  → HTTP client (DialContext: direct/task_egress; TLS verify/pin; no arbitrary proxy)
+  → target gate preflight (scheme/host/port; direct: DNS pin; task_egress: name/scope)
+  → fresh HTTP transport (DialContext: direct/task_egress; TLS verify/pin; no proxy)
+  → no redirect (P1) / same-origin only (P2)
   → read limited body
   → decode charset
   → redact/truncate
@@ -1353,10 +1703,14 @@ Resolve session/connection/asset/task
 命令构造原则：
 
 - Linux 用 POSIX 单引号转义；Windows 用 cmd 双引号转义。
+- 风险分类基于**最终发给目标的字符串**，不是用户输入原文；分类器解析失败、包含
+  `; | & && || > <`、反引号、`$()`、换行、编码/解码、未知命令时一律 L4+，不得只升一级。
 - 写文件统一 base64：Linux `echo <b64> | base64 -d > path`；Windows PowerShell
   `[IO.File]::WriteAllBytes`。
 - 不做字符串拼接式“命令模板替换”，至少对路径/内容做明确转义。
 - 不使用 `sh -c` 二次包裹可执行文件路径。
+- 每次 action 使用独立 `http.Transport`（或禁用 keep-alive）；不要复用上一个授权决策
+  建立的连接，否则会绕过 dial-time pin。
 
 ### 6.4 文件操作（P2）
 
@@ -1379,6 +1733,8 @@ Resolve session/connection/asset/task
 - 路径不能为空；`list` 默认 `.`。
 - 目录列表超过 5000 行要分页/截断。
 - 文件写入内容放 artifact，不放 `request`。
+- 上传/写入先落到目标侧临时文件，校验大小/哈希后再 rename；不要直接覆盖目标文件，
+  避免半截文件被后续步骤当成成功产物。
 
 **分块大小要按命令行长限制定**：Windows `cmd.exe` 上限约 8191 字符，base64 膨胀 33%，
 所以 Windows 原块 2 KiB、Linux/POSIX 4 KiB。不要把 32 MiB 塞进一条命令。
@@ -1405,11 +1761,18 @@ echo :OSPROBE_%OS%:END
 很多一句话 WebShell 会 `session_start()`，PHP 会串行化同一 session 的请求。默认：
 
 - **同一连接并发 1**；dispatcher 用 advisory lock/mutex 串行化。
+- probe 也使用同一把连接锁和同一个 cookie jar，不能越过 action 并发更新 secret。
 - 维护 per-connection cookie jar（封在 `secret` JSON 里），否则登录态/CSRF 会丢。
-- cookie jar 更新要重写 sealed secret；不要把 cookie 放进 `state`。
-- `webshell_connections.cwd` 是初始值；运行期当前目录放 `postex_sessions.state.cwd`，
-  `cd` 后更新。两者不要互相覆盖。
+- `WebshellRuntime` 由 Service 从 sealed secret 加载，传给单次 Probe/Exec/FileOp；
+  调用完成后如有变化，Service 在持锁期间重写 sealed secret。不要把 cookie 放进
+  `state`，也不要在 transport 内直接写 DB。
+- 一句话 WebShell 每次请求都是新进程，`cd` 不会跨请求保留。`cwd` 只能作为
+  **命令前缀**使用：Linux `cd <quoted> && <command>`，Windows `cd /d <quoted> && <command>`。
+  `webshell_connections.cwd` 是初始值；`postex_sessions.state.cwd` 只记录当前逻辑目录，
+  不代表目标进程真的改变了目录。两者不要互相覆盖。
 - 命令超时可配置（默认 30s）；超时标 `failed` 或 `unknown`（取决于是否已发出）。
+- `close` 先把 session 置 `closing`，拒绝新动作；等当前动作收敛后置 `closed`。如果
+  HTTP 请求已经发出，关闭本地会话不能证明目标没执行，动作仍按 `unknown`/真实结果记录。
 
 ### 6.7 证据与秘密
 
@@ -1440,7 +1803,8 @@ echo :OSPROBE_%OS%:END
 P1 只做 panel-direct WebShell：
 
 - 连接 CRUD + secret。
-- 探活 + OS/编码（probe 不写动作账本，但仍要过公司授权 scope + target gate）。
+- 探活 + OS/编码（probe 不写动作账本，但必须带 task_id、资产已入任务 scope，并过公司
+  授权 scope + target gate）。
 - `exec`（只允许 L1/L2；L3+ 在 P2 审批接入前一律拒绝）。
 - 目标门禁 + 资源 ACL + task_asset_links。
 - 动作账本 + audit。
@@ -1482,22 +1846,29 @@ Sliver 的 gRPC 服务覆盖：
 | `postex_sessions`（beacon） | `GetBeacons` |
 | `postex_actions`（`exec`，interactive） | session 执行 RPC（流式） |
 | `postex_actions`（`exec`，beacon） | beacon task 入队 + 结果轮询 |
-| `postex_actions`（`file_list`/`download`/`upload`） | `Ls`/`Download`/`Upload` |
-| `postex_actions`（`task`） | `Ps`/`Pwd`/`Cd`/`Terminate`（进程）等原生 RPC + beacon task |
+| `postex_actions`（`file_list`/`download`/`upload`，interactive） | `Ls`/`Download`/`Upload`（流式） |
+| `postex_actions`（`file_list`/`download`/`upload`，beacon） | `TaskSpec{Kind: ls/download/upload}` + `GetBeaconTaskContent` |
+| `postex_actions`（`task`） | `Ps`/`Pwd`/`Cd`/`Terminate`/`Kill`/`Reconfigure` 原生 RPC + beacon task；`provider_task_type` 分别为 `ps`/`pwd`/`cd`/`terminate_process`/`kill_implant`/`reconfigure` |
 
 所有 Sliver 动作写 `network_path='provider'`，不写 egress 快照；Sliver 的出站不能算作
 Access 的 `task_egress`。
 
 `listener_name` 从 Sliver session 对象读取，只用于展示；不建 `c2_listeners` 表。
-`Kill`（结束会话/implant）走控制面 `CloseSession`，不写动作账本；`Terminate`（带 `Pid`，
-结束进程）是目标动作，写 `action='task'`、`provider_task_type='terminate_process'`。
-`CloseSession(kill)` 映射到 Sliver `Kill`：`kill=true` 用 `Force=true`，否则 `Force=false`；
-两者都不写动作账本。适配器必须区分会话生命周期和进程操作。
+`Kill`（结束 implant）和 `Reconfigure`（改 beacon 参数）都会影响目标，必须写
+`postex_actions`：`action='task'`，`provider_task_type='kill_implant'` /
+`'reconfigure'`，走风险分级和审批。`Terminate`（带 `Pid`，结束进程）同样是
+`action='task'`、`provider_task_type='terminate_process'`。
+Sliver 没有可靠的“只关闭客户端会话、不杀死 implant”RPC，因此 **C2 不提供 Close**。
+UI 只提供 `Kill implant`（动作，需审批）；会话自然掉线由 sync 标 `offline/closed`。
+适配器必须区分“provider 同步状态”和“目标动作”，不能把 UI 的关闭按钮映射成 `Kill`。
+Kill 动作成功且 provider 确认后，才把 session 置 `killed`；`unknown`/`failed` 不改
+session 状态。
 
 注意：
 
-- Sliver 是 GPLv3。Sliver server 始终是独立进程，Suncrow 只保留窄 gRPC 客户端；
-  如果生成 stub 的许可证也不能接受，把 adapter 拆成独立进程，主进程走内部 API。
+- Sliver 是 GPLv3。**P4 入场前必须通过法务 gate**：默认把 adapter 作为独立进程，
+  主进程只走内部 API；只有在法务确认“生成的 protobuf stub 可以链接”后，才允许把
+  Sliver 客户端代码放进主进程。不要把这句写成“如果不行再拆”，否则 P4 会返工。
 - provider 凭据用 mTLS 文件，不要用“用户名密码”硬编码。
 - 只读同步可以高频；写操作必须走 Suncrow 审批。
 
@@ -1511,14 +1882,23 @@ Sliver server 是**外部、有状态、由运维独立管理**的 C2 服务。S
 | 外部 Sliver server（二进制/systemd） | 推荐 | 运维独立管理；Suncrow 只通过 gRPC/mTLS 连接 |
 | 独立 Sliver 容器 | 可用 | 单独 compose/profile，持久化数据卷；不要并入 `suncrow` 容器 |
 | Suncrow 内置/同容器 | 不做 | 生命周期、GPL、权限边界都不合适 |
-| 一台 Sliver 多公司共享 | 当前不做 | `c2_providers` 必须 company-scoped |
+| 一个 Sliver server 进程多公司共享 | 当前不做 | 会话/操作员隔离不足；同主机可跑多个独立实例 |
 
 约束：
 
 - 默认不把 Sliver 放进主 `docker-compose.yml`；需要容器化时用独立 compose/profile，
   由运维单独部署。Suncrow 只保存 provider endpoint 和 sealed mTLS 凭据。
-- 每个 provider 绑定一个公司；一个 Sliver server 可以承载多个会话，但不跨公司复用。
-  需要强隔离时，一公司/一次演练一个 Sliver。
+- 每个 provider 绑定一个公司；一个 Sliver server 进程可以承载多个会话，但不跨公司复用。
+- `endpoint` 只接受 `https://host:port`、`grpc+tls://host:port` 或 `unix:///path`；
+  不允许路径/query 注入，不允许明文 `http://`。连接必须走独立 DNS pin/allowlist。
+- provider 的 `company_id` 创建后不可变。修改 `endpoint`、TLS 或凭据会改变信任边界：
+  先把 provider 置 `degraded`，把该 provider 下 active session 置 `offline`，未执行动作
+  `denied`，重新健康检查/同步后才恢复；不能沿用旧会话继续执行。
+- 隔离单元是信任边界，不是公司数量。一台主机可以跑多个独立 Sliver 实例，每个实例有
+  独立容器/数据卷/端口/证书；按活跃公司或演练创建，不要求每家公司永久在线。
+- 同一公司的多个项目可以复用同一实例；只有客户要求项目级隔离时才拆实例。
+- Sliver 实例的资源主要随并发 beacon/session、listener 和 loot 增长；不要按公司总数
+  预分配长期 VM，按活跃演练池化，结束后归档或销毁。
 - Suncrow 只连 gRPC endpoint；listener/implant 端口由 Sliver 自己管理，Suncrow 不建
   listener、不生成/分发 payload。
 - `c2_providers.credential` 只存 sealed mTLS cert/key/CA；证书轮换由运维完成，再通过
@@ -1530,14 +1910,32 @@ Sliver server 是**外部、有状态、由运维独立管理**的 C2 服务。S
 - Sliver 不可达或版本不兼容 → provider degraded，新动作 fail closed；不自动重启、
   不自动升级。
 
+**资源模型**
+
+- 容量按峰值并发的活跃演练数规划，不按公司总数规划；没有 C2 需求的客户不分配实例。
+- 同一公司多个项目复用实例；演练结束后归档或销毁，warm pool 只保留少量干净实例。
+- 空闲实例也有固定开销：进程内存、端口、证书、升级和备份；不能无限堆叠。
+- 如果活跃演练数持续很高，需要实例池/调度和独立 C2 基础设施，这是容量规划问题，
+  不是把一个 Sliver server 进程共享给多个公司。
+- Suncrow 不管理实例生命周期，但运维必须维护一份 **C2 instance inventory**：实例 ID、
+  所属公司/演练、endpoint、证书指纹、数据卷、当前 beacon/session 数、RSS、最后清理时间。
+  `c2_providers` 只存 endpoint/凭据，不假装自己是调度器。
+- 建议的最小容量指标：单实例常驻 RSS、1k beacon 的轮询/任务吞吐、并发 interactive
+  session 数、每轮 sync 耗时、artifact/loot 磁盘增长。超过任一阈值就拆实例或扩磁盘，
+  不要靠把多个公司塞进一个进程解决。
+- warm pool 只保留少量**干净、无客户数据**的实例；演练结束先归档数据卷，再销毁实例。
+  实例复用前必须清空 Sliver 数据、证书和 loot，不能只换 provider 名称。
+
 ### 7.3 同步与归属
 
 ```text
 sync worker (per provider)
   → provider.Sync()
-  → upsert postex_sessions by (provider_id, external_id)
+  → upsert postex_sessions by (provider_id, session_kind, external_id)
   → company_id = provider.company_id
   → map asset by IP/hostname (suggestion only)
+  → derive target_host (hostname -> internal_ip -> external_ip) + target_host_source
+  → target changed? → unattributed + audit, require re-attach
   → if no asset: attribution_status=unattributed
   → emit session.updated
 ```
@@ -1550,7 +1948,17 @@ sync worker (per provider)
 - provider 健康且连续两次同步都看不到某会话 → `closed`。
 - 首次出现 → `audit_events` + SSE critical；普通心跳不写事件。
 - **导入的会话默认 `unattributed`**；操作员确认资产后才能动作。
-- 不猜资产；猜错比不动作更糟。
+- 不猜资产；猜错比不动作更糟。`target_host` 推导不出时保持空，Attach 前拒绝动作。
+- **beacon 与 interactive 分开**：唯一键是 `(provider_id, session_kind, external_id)`；
+  两类 ID 不能互相覆盖。
+- 同一 `(provider_id, session_kind, external_id)` 重新出现时，复用原 session 行并写
+  `session.reopened` audit；不要因为旧行已 `closed` 就插入新行。session 行是长期历史，
+  不在 sync 时物理删除。
+- 同一 session 的 `target_host` 变化时，立即置 `unattributed`、清空
+  target/attribution 字段、写 `session.target_changed` audit；旧的
+  `operator_attested` 也失效，必须重新 Attach。
+- provider 的 endpoint/credential 变化时，先做一次全量 sync；看不到的 session 置
+  `offline`，不沿用旧 target。
 
 ### 7.4 beacon-first 与 interactive
 
@@ -1563,20 +1971,27 @@ beacon 是默认执行模型。它异步、受 sleep/jitter 影响，适合大�
 | 延迟 | 受 sleep/jitter 和下一次 check-in 影响 | 低 |
 | 结果 | `external_task_id` + 轮询/对账 | 直接返回/artifact |
 | 并发 | provider 队列；动作按队列等待 | 受 session 限制 |
-| 取消 | `CancelBeaconTask` 只保证撤销服务端队列；已投递任务可能继续执行，按真实终态记录 | 尽力停止流；running 返回 409 |
+| 取消 | `CancelBeaconTask` 只保证撤销服务端队列；running → `cancelling`，按真实终态记录 | 尽力停止流；running 返回 409 |
 | UI | 打开 Tasks，显示 last check-in / sleep / next poll | 打开 Console |
 
 beacon 动作生命周期：
 
 1. dispatcher `EnqueueTask`，写 `external_task_id`，状态 `running`，写 `next_poll_at`，释放 worker。
 2. 轮询到期后 `PollTask`；未完成就更新 `next_poll_at`，不要忙轮询。
-3. 任务完成写结果/artifact，进入 `success`/`failed`；晚到的结果按 `external_task_id` 归并到原 action。
+3. 任务完成写结果/artifact，进入 `success`/`failed`；晚到的结果按 `external_task_id`
+   归并到原 action，`resolved_by='provider'`。
 4. 动作超时先向 provider `GetBeaconTasks` 对账；确认任务不存在或无法查询后才 `unknown`，
    不能因为 sleep 长直接判未知。
-5. `unknown` 只能人工对账，不自动重试，不新建 action 偷偷重放。
+5. `unknown` 不自动重试，不新建 action 偷偷重放；provider 晚到结果可自动收敛，
+   没有结果时由 `ApprovePolicy` 人工对账。
+6. 取消 running beacon：写 `cancel_requested_at/by`，状态 `cancelling`；provider 确认
+   取消才 `cancelled`，结果先到则 `success/failed`，无法确认则 `unknown`。
 
 两种都写同一种 `postex_actions`，用 `session_kind` 和 `provider_task_type` 区分。
-修改 beacon sleep/jitter 不在 Access 做，用 Sliver 客户端；Suncrow 只展示当前值。
+修改 beacon sleep/jitter 走 `provider_task_type='reconfigure'` 的 `task` 动作，L4 审批；
+Suncrow 只展示当前值，不提供“静默修改”。
+`ps/pwd/cd` 也走 `action='task'`：`ps` L2、`pwd` L1、`cd` L2；`cd` 只改变该
+beacon/session 的默认目录，不保证对后续任务永久生效，UI 必须标明这一点。
 
 ### 7.5 不做 listener/payload 管理
 
@@ -1585,8 +2000,9 @@ beacon 动作生命周期：
 - 不调用 `Generate`/`ImplantBuilds`/`DeleteImplantBuild`。
 - C2 页面只显示 session 的 `listener_name`，不显示 listener 表，不提供 payload 表。
 
-这不是“能力缺失”，而是边界：Sliver 客户端负责基础设施和 implant 生命周期，
-Suncrow 负责“已有访问通道上的动作、审批、证据”。
+这不是“能力缺失”，而是边界：Sliver 客户端负责 listener/payload 基础设施和初始
+implant 投递；Suncrow 只对**已有会话**执行动作、审批和取证，包含受审计的
+`kill_implant`/`reconfigure`，但不创建/分发新的 implant。
 
 ### 7.6 C2 出站的限制
 
@@ -1635,6 +2051,9 @@ WebShell action(task_id)
   丢失，都返回 `egress_token_unavailable`。
 - reservation 属于 `task_id`，不属于 connection/session。同一连接被多个任务复用时，
   每个动作重新 binding；不能复用上一个任务的 token。
+- 现有 `localEgressGateway` 每个 task 只保留一条 reservation（`tasks map`）。如果 DB 中
+  出现同一 task 的多条 active panel-local reservation，`Binding` 必须返回
+  `egress_reservation_ambiguous` 并拒绝，不能任选一条。
 - `scope_revision` 必须与动作快照和当前 `tasks.scope_revision` 一致。scope 更新后旧动作
   `denied`，不会用新 scope 继续执行。
 - probe 走同一路径，额外要求 `task_id` 且 `(task_id, asset_id)` 已在
@@ -1645,6 +2064,8 @@ WebShell action(task_id)
   proxy access audit 记录 `requester=access:<action_id>`，能和 `postex_actions` 对上。
 - 只按 host/scope 校验，不宣称 dial-time IP pin。hostname 必须命中 domain 规则；
   只有 IP literal 才能只靠 CIDR 规则命中。panel 不在本地解析目标 DNS。
+- 端口仍要按 `asset_matches_target` 的资产端口规则校验；reservation scope 只覆盖
+  host，不能替代 Access 的端口约束。
 - tunnel 只接受 panel 为绑定任务打开的 `proxy` 流，不监听 SOCKS/HTTP 代理端口，
   不接受任意客户端连接。
 - **单实例限制**：明文 token 只在执行 preflight 的 panel 实例内存里。当前设计只支持
@@ -1663,15 +2084,20 @@ WebShell action(task_id)
 ```text
 G0. global access.enabled?  (C2 还要 c2.enabled? task_egress 还要 access.task_egress.enabled?)
 G1. policy_epoch 与当前值一致?
-G2. session 存在，status active/idle，attribution confirmed，asset_id 非空?
+G2. session 存在，status active/idle，attribution confirmed，asset_id 非空，
+    attribution_method 为 identity_match 或 operator_attested?
 G3. session.company_id = asset.company_id?
+G3b. 目标身份：
+    identity_match   → asset_matches_target(asset, target_host, target_port, allow_unlisted_port)
+    operator_attested → target_host 非空，attribution_note/attributed_by 非空；
+                        attributed_by 仍是 SystemAdmin；不要求自动匹配
 G4. task 存在、未删除、task.company_id = session.company_id?
 G5. (task_id, asset_id) 在 task_asset_links 中?
 G6. 存在 active company_authorization 覆盖目标 host?
 G7. provider/transport healthy?
 G8. 审批已满足（或动作不需要审批）?
 G9. network_path 出口可用?
-    direct → 允许 pinned dial；
+    direct → access 强制 TargetScope.Enabled=true，GateOn(ctx) 为真，允许 pinned dial；
     task_egress → active panel-local reservation（worker_runner_id IS NULL）
                   + task/company/tunnel company/revision 一致 + tunnel healthy
                   + reservation.scope 命中 host + 本实例有 token；
@@ -1695,10 +2121,20 @@ G9. network_path 出口可用?
 dispatch 还要求动作创建时的 `authorization_id` 仍 active 且覆盖目标；原授权撤销/过期后
 不自动切换到另一条授权，动作 `denied`，重新创建并审批。
 
-`probe`/`close`/`kill`（结束会话）不写动作账本，但 `probe` 仍要过全局开关、公司授权
-scope 和 target gate；task_egress 的 probe 还必须校验 `task_id` 和 active
-panel-local reservation，并要求 `(task_id, asset_id)` 已在 `task_asset_links`。
-`close`/`kill` 仍要校验 session 归属和权限。控制面不等于免检。
+`probe`/`close` 不写动作账本，但 `probe` 仍要过全局开关、公司授权 scope、目标身份和
+target gate；所有 probe 都要求 `task_id`，连接上的 `asset_id` 必须非空，且
+`(task_id, asset_id)` 已在 `task_asset_links`；task_egress 的 probe 还必须校验
+active panel-local reservation。probe 在 target gate 返回 pending 时不创建 session，
+只返回 `target_approval_id`。
+
+`close` 只适用于 WebShell，表示关闭本地会话/展示状态；仍要校验 session 归属和权限。
+C2 没有“关闭会话”这个目标动作：要么等 provider 自然掉线，要么走
+`kill_implant` 任务动作。`kill_implant`/`reconfigure`/`terminate_process` 不是控制面，
+必须走动作账本、风险分级和审批。
+
+`operator_attested` 只跳过 G3b 的自动匹配，不跳过任何其他门禁。它必须在动作插入时
+把 `attribution_method`/`attribution_note` 快照进账本；dispatch 时如果
+`attributed_by` 已不是 `SystemAdmin`、note 被清空或 target 变化，动作直接 `denied`。
 
 **授权覆盖**的实现建议：新增 `db.AuthorizationCovers(ctx, companyID, host)`，复用
 `parseAuthorizationScope` 的归一化规则：
@@ -1708,6 +2144,9 @@ panel-local reservation，并要求 `(task_id, asset_id)` 已在 `task_asset_lin
 - `scope_snapshot` 非空：host 必须同时命中 snapshot 和 `company_scope`（交集上界）。
 - 域名按精确/子域匹配，CIDR 按解析后的 IP 归属匹配。
 - 多条 active 授权都覆盖时，取 `ends_at DESC, id DESC` 的第一条，存 id/ref/ends_at 快照。
+- 公司授权本身只到 host；端口规则见 4.4 的 `asset_matches_target`，不能互相替代。
+- `operator_attested` 的授权仍按 `target_host` 计算；人工确认不能把目标挪到公司授权
+  之外。
 
 ### 8.2 风险分级与审批矩阵
 
@@ -1721,9 +2160,20 @@ panel-local reservation，并要求 `(task_id, asset_id)` 已在 `task_asset_lin
 
 实现建议：
 
-- 复用 `intercept` 的 `allow/ask/deny` 规则，但风险分级独立。
-- WebShell 命令保守解析：argv 解析失败/包含管道/重定向/变量替换时，至少升一级。
-- 对 C2 task type 做映射，但**最终以命令内容和目标为准**。
+- **L1/L2 只做精确白名单**：规范化 argv 后必须完全匹配允许的命令和参数形态；
+  `ls -la`、`ps aux` 这类固定组合可以单独列入 L2，其他参数组合升到 L3。
+- 以下任一情况直接 **L4 起步，不得只升一级**：`;`、`|`、`&`、`&&`、`||`、`>`、`<`、
+  反引号、`$()`、换行、命令替换、base64/xxd/openssl 解码后执行、`sh -c`/`cmd /c`/
+  `powershell -enc`、未知命令、argv 解析失败、无法确定唯一目标。
+- 明显破坏性/持久化/凭据/横向模式直接 L5：`rm -rf`、`del /f`、`format`、`shutdown`、
+  `reg delete`、`net user`、`iptables -F`、`crontab`、`schtasks`、`systemctl`、
+  `service`、`mimikatz`/`sekurlsa`、`procdump`、`certutil -urlcache` 等。
+- 对 C2 task type 做映射，但**最终以命令内容和目标为准**：`ps` L2、`pwd` L1、
+  `cd` L2、`terminate_process`/`reconfigure` 至少 L4、`kill_implant` L5。
+- 复用 `intercept` 的 `allow/ask/deny` 规则；最终决定按“更严格者胜出”组合：
+  `intercept deny` → deny；L5 → 只能 `ApprovePolicy`；L3/L4 → 必须 ask；
+  L1/L2 只有精确白名单且 intercept 不要求 ask 时才可自动放行。intercept allow
+  不能降低服务端风险等级，也不能把 L3+ 变成自动执行。
 - 未知 task type → 默认 L4/L5，不允许自动执行。
 - L5 的“允许”必须是显式策略，不是“审批一次就永久允许”。
 - 新增 `postex/risk.go` 的 `classifier_version`，规则变更要能追溯到动作。
@@ -1752,12 +2202,19 @@ WebShell：
 - 默认 `tls_mode=verify`；`insecure` 需要 `SystemAdmin` + 指纹记录 + UI 警告。
 - 不支持任意 `proxy_url`；P1 固定 direct，task_egress 只能使用服务端解析的
   panel-local reservation，且受 `access.task_egress.enabled` 控制。
-- 重定向：每一跳重新 gate；跨 host 重定向不携带 body/secret。
+- 重定向：P1 直接禁止跟随，返回 `redirect_not_followed` + 脱敏后的 Location；一句话
+  WebShell 不需要重定向。P2 若要支持，只允许 same-origin，逐跳重新 gate；跨 host
+  一律拒绝。不要依赖 Go 默认 redirect 行为：自定义认证头、Cookie、307/308 body 都可能
+  被带到新 host；实现必须在 `CheckRedirect` 里显式清理 `Cookie`、`Authorization`、
+  `Proxy-Authorization` 和自定义 secret 头，并清空 body/GetBody。
+- 每次 action 新建 `http.Transport`，或至少禁用 keep-alive；连接池不能跨授权决策复用。
 
 Sliver Provider：
 
 - `endpoint` 只允许 `https`/`grpc+tls` 或本地 unix socket。
-- provider allowlist + TLS 校验/证书 pin；不允许任意重定向。
+- provider allowlist + TLS 校验/证书 pin；gRPC dial 必须做 DNS pin/IP allowlist，
+  不能只校验 endpoint 字符串；禁用不必要代理环境变量，防止 endpoint 解析漂移。
+- 不允许任意重定向；gRPC 连接失败只记录 host/port/错误类别。
 - 凭据不落日志；连接失败只记录 host/port/错误类别。
 
 C2 出站：见 7.6，不宣称 dial-time pin。
@@ -1829,8 +2286,8 @@ postex.emergency_stop
   awaiting_approval/queued/dispatching 动作全部拒绝，对应 pending 置 `denied`。
   同时撤销该任务的 panel-local egress reservation（若存在），向 tunnel 发
   `egress_release`，并从 `localEgressGateway` unregister token。
-  `running` 动作不能假装撤销：beacon 任务调用 `CancelBeaconTask`，已投递任务仍可能执行，
-  结果按真实终态记录。
+  `running` 动作不能假装撤销：beacon 任务调用 `CancelBeaconTask` 并进入 `cancelling`，
+  已投递任务仍可能执行；provider 确认才 `cancelled`，结果先到则按真实结果记录。
 - **公司急停**：撤销授权 → 动作立即拒绝；awaiting_approval 也置 `denied`；
   对应 pending 置 `denied`；撤销相关 task_egress reservation、发 `egress_release`、
   unregister token；可选关闭会话。
@@ -1843,10 +2300,13 @@ postex.emergency_stop
 - **panel 重启**：启动时 `RevokeLocalReservations` 撤销所有 `worker_runner_id IS NULL`
   的 active reservation 并清空 `localEgressGateway`；queued task_egress 动作在 dispatch
   时 `denied/egress_token_unavailable`，不自动改 direct，要求重新 preflight。
-- **演练结束**：关闭会话 → 清理 artifact → 保留审计摘要。没有 listener/payload 清理，
-  因为本设计不管理它们。
+- **演练结束**：WebShell 关闭本地会话，C2 按需 `kill_implant` 或等自然掉线；然后清理
+  artifact、保留审计摘要。没有 listener/payload 清理，因为本设计不管理它们。
 - **保留策略**：动作元数据默认 180 天；输出/artifact 默认 30 天；按公司/任务可配。
-- **未归属会话的强制关闭**：走 `SystemAdmin` 的 force-close + audit，不写 `postex_actions`。
+- **未归属会话的强制关闭**：WebShell 走 `SystemAdmin` 的 force-close + audit，状态置
+  `closed`，不写 `postex_actions`；C2 没有 close，只能走 `kill_implant` 动作并审批。
+- **provider 信任边界变化**：endpoint/TLS/凭据变更后，provider 置 `degraded`，下属
+  session 置 `offline`，未执行动作 `denied`；重新健康检查和 sync 后才允许新动作。
 
 ### 8.9 RBAC 与资源归属
 
@@ -1857,8 +2317,9 @@ postex.emergency_stop
   对账、强制 kill。
 - 资源归属按 `company_id`；后续再做公司级 RBAC。
 
-不要用 `Operate` 一把梭：能跑扫描不等于能操作 C2。后续新增
-`AccessRead`/`AccessWrite`/`C2Admin` 三个位。
+不要用 `Operate` 一把梭：能跑扫描不等于能操作 C2。P4 前新增
+`AccessRead`/`AccessWrite`/`C2Operate` 三个位；在 `C2Operate` 上线前，C2 执行/文件/
+任务只允许 `SystemAdmin`。
 
 ### 8.10 威胁模型
 
@@ -1890,21 +2351,23 @@ postex.emergency_stop
 Access                         access.enabled
   ├── Overview     /access                 View
   ├── WebShell     /access/webshell       Operate
-  ├── C2           /access/c2             Operate, c2.enabled
-  └── C2 Providers /access/providers      SystemAdmin
+  └── C2           /access/c2             Operate/SystemAdmin
 ```
 
 规则：
 
 - `access.enabled=false` 时隐藏整个 Access 分组；System Settings 增一张
   “Access Plane” 卡片负责启用。不要显示死菜单。
-- `c2.enabled=false` 时隐藏 C2；C2 Providers 仍对 SystemAdmin 可见，便于先配置再开启。
+- `C2 Providers` 不是侧边栏项，是 C2 页面内的 admin tab：
+  `Sessions`（默认）/ `Providers`（`SystemAdmin`）。
+- `c2.enabled=false` 时，普通用户隐藏 C2；SystemAdmin 仍可进入 C2 的
+  `Providers` tab 先配置，`Sessions` 禁用并显示“C2 未启用”。`/access/c2` 对
+  SystemAdmin 默认重定向到 `Providers`；不要先渲染一个空 Sessions 再禁用。
 - 全局 company switcher 是硬过滤；切公司后重置 Access 过滤和选中会话，避免跨公司上下文。
 - 任务/资产/公司详情不新增侧边栏项，用嵌入 tab/区块。
 - 菜单计数需要扩展 `NavSubItem`：`count?: number`、`tone?: "warning"|"danger"`。
   Overview 显示待审批数，C2 显示 degraded provider 数；不要只用颜色表达。
-- 图标建议：Overview `Crosshair`、WebShell `SquareTerminal`、C2 `RadioTower`、
-  C2 Providers `ServerCog`。
+- 图标建议：Overview `Crosshair`、WebShell `SquareTerminal`、C2 `RadioTower`。
 
 路由表：
 
@@ -1913,10 +2376,10 @@ Access                         access.enabled
 | `/access` | Overview | `View` | `access.enabled` |
 | `/access/webshell` | WebShell 连接与会话 | `Operate` | `access.enabled` |
 | `/access/webshell/detail?id=` | WebShell 会话详情 | `Operate` | `access.enabled` |
-| `/access/c2` | C2 会话 | `Operate` | `c2.enabled` |
+| `/access/c2` | C2 › Sessions（默认 tab） | `Operate` | `c2.enabled` 或 `SystemAdmin` |
 | `/access/c2/detail?id=` | C2 会话详情 | `Operate` | `c2.enabled` |
-| `/access/providers` | C2 Provider | `SystemAdmin` | `access.enabled` |
-| `/access/providers/detail?id=` | Provider 详情 | `SystemAdmin` | `access.enabled` |
+| `/access/c2/providers` | C2 › Providers tab | `SystemAdmin` | `access.enabled` |
+| `/access/c2/providers/detail?id=` | Provider 详情 | `SystemAdmin` | `access.enabled` |
 
 详情页用 `?id=`，与现有 `/function/tasks/detail?id=`、`/function/companies/detail?id=`
 保持一致。过滤条件放 URL query：`kind/status/company/task/asset/risk/owner/provider/q/page`，
@@ -1960,6 +2423,8 @@ Card > DataTable
 
 - 行点击进入对应 session detail；行尾只放 Open、Attach asset、Close 等低频操作。
 - `Network` 列显示 `direct`/`task_egress`/`provider`，不把 egress 细节塞进表格。
+- `Risk` 列显示该 session 最近动作的最高风险，并在 tooltip 标明“最近动作”，不是
+  session 自身的永久属性。
 - 默认排序：待审批 > degraded > 最后活动倒序。
 
 **WebShell**
@@ -1980,14 +2445,18 @@ Card > DataTable
 ```
 
 - 连接表单：URL、shell_type、auth_param、cmd_param、密码（只写）、编码、OS、TLS、
-  资产、transport。`secret_set` 只显示“已设置”，不回显。
+  资产、transport、allow_unlisted_port。`secret_set` 只显示“已设置”，不回显。
 - `transport=task_egress` 只有 SystemAdmin 能设置；普通 operator 只读显示。
-- Console 顶部：当前任务选择器 + `AccessContextBar`；没有任务时 Console 禁用，不默认
-  选一个任务。
+- WebShell 没有 Attach/Detach；资产在连接表单里改。保存 URL/资产/transport 后关闭旧
+  session，未执行动作作废，提示重新 probe。
+- Console 顶部：当前任务选择器 + `AccessContextBar`；没有任务时 Console 和 Probe 都
+  禁用，不默认选一个任务。
 - Files：路径面包屑 + 列表 + 上传/下载/删除；每个操作显示风险等级。
 - Settings：连接配置只读摘要；编辑走 dialog，保存后提示需要重新 probe。
 
 **C2**
+
+C2 只有一条侧边栏入口；页面内 tabs：`Sessions`（默认）/ `Providers`（`SystemAdmin`）。
 
 ```text
 PageHeader (Refresh / Sync all)
@@ -2001,9 +2470,11 @@ Card > DataTable
   next poll；不伪装成实时 Console。
 - interactive 行打开 Console，仅作补充；没有 active session 时不显示 Console。
 - 未归属会话在 Asset 列显示“确认资产”，点击打开 attach dialog。
+- C2 没有 Close 按钮。行操作只有 Open、Kill implant（SystemAdmin，L5 动作）和
+  Resolve unknown；`Kill` 必须走审批，成功后 session 才显示 `killed`。
 - 不显示 Listeners/Payloads 任何入口。
 
-**C2 Providers**
+**C2 › Providers（SystemAdmin tab）**
 
 - 表格/卡片：name、company、endpoint、TLS mode、version、health、last sync、last error。
 - 操作：Test、Sync、Edit、Disable；`endpoint` 和 mTLS 凭据只写不回显。
@@ -2013,6 +2484,8 @@ Card > DataTable
 
 - Header：目标、公司、资产、授权、状态、owner、`connection.transport`。
 - Tabs：Tasks（C2 beacon 默认）、Console（C2 interactive）、Files、History、Evidence、Settings。
+- WebShell 的关闭按钮文案是 “Close session”（本地关闭）；C2 的终止按钮文案是
+  “Kill implant”（目标动作）。两者不能共用同一个确认框。
 - Console 顶部固定 `AccessContextBar`：task、asset、授权、network_path、
   task_egress reservation/tunnel/revision/expiry。
 - History：action 时间线，支持按 status/risk/action 过滤；unknown 行动作只显示
@@ -2026,6 +2499,8 @@ Card > DataTable
   风险、命令摘要、requester、network_path/tunnel/reservation、文件 hash/size。
 - L5 卡片显示 `ApprovePolicy` 要求和 typed confirmation；requester 看不到自己的批准按钮。
 - 批准/拒绝后就地刷新 action 状态；提供“Open session”深链。
+- target gate 的 pending 和动作风险审批分开展示；target pending 只提供“去审批 target”
+  和“取消”，不提供“跳过”。
 
 **任务 / 资产 / 公司**
 
@@ -2067,7 +2542,7 @@ Card > DataTable
 **执行命令**
 
 ```text
-选择任务 → 输入命令 → 风险预览（L1-L5）
+选择任务 → 输入命令 → 服务端风险预览（L1-L5）
   → 提交（Idempotency-Key）→ 202 + action_id
   → 卡片内显示 queued/awaiting_approval/running
   → 审批通过后 SSE/轮询更新
@@ -2075,21 +2550,25 @@ Card > DataTable
 ```
 
 - 提交按钮在 L3+ 显示“需要审批”，L5 显示“默认拒绝”；不是提交后才提示。
+- 风险预览调用 `POST /api/access/actions/preview`；前端不用自己的正则猜风险。
 - 不在 HTTP 请求里等待执行结果；AI 用 `WaitAction`，UI 用 SSE/轮询。
 - WebShell 同一 session 串行；遇到锁时显示“等待当前命令完成”，不重复提交。
 
 **Probe**
 
-- direct：直接 probe；task_egress：先要求选任务、资产已入 `task_asset_links`、reservation
-  可用，再 probe。
+- 所有 probe 都要选任务；connection.asset_id 必须非空且已入 `task_asset_links`。
+  direct 直接 probe；task_egress 还要求 active reservation。
+- target gate pending 时显示“先完成 target 审批”，不创建 session、不显示在线。
 - 没有 reservation / token 不在本实例 / 开关关闭：按钮禁用 + 原因 tooltip；
   不提供“改用 direct”的快捷按钮。
 
-**Attach / Detach**
+**Attach / Detach（仅 C2）**
 
 - Attach：显示自动建议 asset（IP/hostname），操作员确认后写
-  `attribution_status=confirmed`；不自动确认。
+  `attribution_status=confirmed`；不自动确认。无匹配时只有 SystemAdmin 能人工确认，
+  必须填 note，之后 UI 持续显示“人工确认”。
 - Detach：AlertDialog 说明“历史动作快照不变，新动作将拒绝”；确认后清空 asset。
+- WebShell 没有 Attach/Detach；改资产走 connection 编辑，并重新 probe。
 
 **Unknown 对账**
 
@@ -2098,8 +2577,12 @@ Card > DataTable
 
 **Close / Kill**
 
-- Close：普通确认；Kill：SystemAdmin + typed confirmation + 原因。
-- 两者都不写 `postex_actions`，但必须写 audit 并刷新 session 状态。
+- WebShell Close：只关闭本地会话/展示状态，状态 `closed`，普通确认 + audit，不写
+  `postex_actions`。
+- WebShell Force close：`SystemAdmin`，状态仍是 `closed`，不叫 Kill。
+- C2 Kill implant：创建 `kill_implant` 任务动作，`SystemAdmin` + typed confirmation +
+  原因，走审批和账本；成功且 provider 确认后 session 才变 `killed`。
+- 两者都必须刷新 session 状态并写 audit。
 
 **Add to finding**
 
@@ -2123,12 +2606,15 @@ Card > DataTable
 | --- | --- | --- |
 | 无 active 授权 | 顶部 Alert + “只读历史” | 打开公司授权 |
 | 未归属 session | Asset 列显示“确认资产” | Attach asset |
+| Target 待审批 | “先完成 target 审批”，不显示在线 | 打开 target approval |
+| 人工确认归属 | `operator_attested` 持续 badge | 重新匹配或保留说明 |
 | Provider degraded | Banner + 红色 health | Test/Sync；禁用新动作 |
 | 无连接/无 session | `AccessEmptyState` | New connection / Sync |
 | task_egress 关闭 | Banner + 禁用 Probe/Console | 联系 SystemAdmin 开启 |
 | task_egress 无 reservation | 禁用 + 说明 | 先做任务 execution preflight |
 | token 不在本实例 | 禁用 + “单实例限制” | 换到 preflight 实例或重新 preflight |
 | revision 变化 | action `denied/egress_revision_changed` | 重新发起动作 |
+| Action cancelling | 蓝色 badge + “等待 provider 确认” | 查看取消结果；不重复点击 |
 | Action unknown | 黄色 badge + “可能已执行” | Resolve（ApprovePolicy） |
 | 输出截断 | `truncated=true` + artifact | 下载 artifact |
 | 无权限 | 按钮隐藏/禁用 + tooltip | 联系管理员 |
@@ -2150,15 +2636,16 @@ Card > DataTable
 - 复用 Suncrow 暗色/金色品牌、`bg-card`/`border`/`text-muted-foreground` 和现有组件。
 - 风险色：L1 中性、L2 蓝、L3 琥珀、L4 橙、L5 红；同时显示 Lx 文本。
 - 状态色：online 绿、idle 蓝、offline 灰、stale 琥珀、closing 橙、closed/killed 灰/红、
-  unverified 灰、revoked 红。
+  unverified 灰、revoked 红；action 的 `cancelling` 用蓝、`unknown` 用黄。
 - network_path：direct 蓝、task_egress 紫、provider 青；始终带文字。
+- `operator_attested` 用独立的“人工确认”badge，不能和自动匹配共用绿色对勾。
 - 权限矩阵：
 
 | UI 操作 | 权限 |
 | --- | --- |
 | 查看 Overview / session / action | `View` |
 | WebShell Probe / Console / 文件读 / 正常关闭 | `Operate` |
-| C2 Console / 文件 / 任务 | `Operate` |
+| C2 Console / 文件 / 任务 | `C2Operate`；上线前仅 `SystemAdmin` |
 | 批准 L3/L4 | `ApproveTask` |
 | 批准 L5 / unknown 对账 / 策略变更 | `ApprovePolicy` |
 | C2 Provider / TLS insecure / `transport=task_egress` / 强制 kill | `SystemAdmin` |
@@ -2173,8 +2660,8 @@ Card > DataTable
 
 | 阶段 | 范围 | 退出标准 | 估算 |
 | --- | --- | --- | --- |
-| P0 | 执行模型与边界、0058 迁移、能力接口、开关/权限、威胁模型 | 空库/旧库迁移可执行；接口单测通过 | 1 周 |
-| P1 | WebShell panel-direct：连接 CRUD、secret、探活、exec、账本、audit、最小 Console | PHP/ASPX 容器可执行；target gate 生效；secret 不出 API | 2 周 |
+| P0 | 执行模型与边界、0075 迁移、能力接口、开关/权限、威胁模型 | 空库/旧库迁移可执行；接口单测通过 | 1 周 |
+| P1 | WebShell panel-direct：连接 CRUD、secret、探活、exec、基线风险白名单、账本、audit、最小 Console | PHP/ASPX 容器可执行；target gate 生效；L3+ 在审批接入前拒绝；secret 不出 API | 2 周 |
 | P2 | WebShell 文件、artifact、异步审批、SSE、activity/finding、任务/资产 Access UI | 文件读写在 L4 审批后执行；动作可进报告 | 2–3 周 |
 | P3 | Agent 工具、风险分级、自审批拦截、脱敏、终端安全、unknown 对账 | AI 只传 session id；L3+ 审批；无 secret 泄露 | 2 周 |
 | P4 | Sliver adapter：provider 配置、beacon 同步/任务/轮询/取消、interactive 补充、文件、C2 UI | 实验室可列 beacon、执行 whoami、取回结果、取消 | 2–3 周 |
@@ -2185,9 +2672,10 @@ Card > DataTable
 只做“能安全地用”：
 
 - 连接表 + sealed secret。
-- 探活 + OS/编码。
-- exec（只允许 L1/L2；L3+ 在 P2 审批接入前一律拒绝）。
+- 探活 + OS/编码（task-scoped）。
+- exec（只允许精确 L1/L2 白名单；复合命令、元字符、未知命令一律 L4+，P2 审批接入前拒绝）。
 - 目标门禁 + 资源 ACL + task_asset_links。
+- `postex/risk.go` 基线：L1/L2 精确白名单、元字符 fail closed；L3+ 在 P2 审批接入前拒绝。
 - 动作账本 + audit。
 - 最小 Console UI。
 
@@ -2205,19 +2693,20 @@ Card > DataTable
 ### 10.3 P3 AI 闭环
 
 - `access_*` 工具。
-- 风险分级 + 审批。
+- 风险分级扩展到 AI/文件动作；审批矩阵和风险预览 API 接线。
 - 自审批拦截 / L5 强确认。
 - 脱敏/终端安全。
 - unknown 对账 UI。
 
 ### 10.4 P4 Sliver 闭环
 
-- Provider 配置 + 健康检查。
+- 法务 gate（GPLv3/生成 stub）通过；Provider 配置 + 健康检查。
 - 同步 beacon 为主，interactive 为辅。
 - beacon：`EnqueueTask` → `PollTask` → 结果/artifact → 取消/对账。
 - interactive：`ExecInteractive` 仅作补充。
 - 文件上传/下载。
 - C2 UI（beacon 默认打开 Tasks）。
+- P4 前新增 `C2Operate`；未上线时 C2 写操作仅 `SystemAdmin`。
 
 ### 10.5 P5 运营化
 
@@ -2237,33 +2726,52 @@ Card > DataTable
 
 - WebShell 命令构造：Linux/Windows、路径引号、base64、分块。
 - OS/encoding 探测：UTF-8/GBK/GB18030、Windows/POSIX。
-- 风险分级：`whoami` L1、`ls` L2、`cat /etc/passwd` L3、`rm -rf` L5、未知命令 L4。
+- 风险分级：`whoami` L1、精确 `ls -la` L2、`cat /etc/passwd` L3、`rm -rf` L5、
+  `whoami; rm -rf /` L5、`whoami | base64 -d | sh` L5、未知命令 L4。
 - Secret 脱敏：API/日志/动作 request 不含密码/cookie。
 - 授权门禁：无授权、过期、越 scope、provider degraded、unattributed、资产/任务公司不一致。
-- 状态机：awaiting_approval→queued→dispatching→unknown、审批超时、cancel。
+- 状态机：awaiting_approval→queued→dispatching→unknown、审批超时、cancel、
+  running→cancelling→cancelled/success/failed/unknown。
+- 取消：awaiting_approval 取消同时把 pending 置 denied；dispatching 未发出为
+  cancelled、已发出为 unknown；running WebShell 取消后按 unknown 收敛；running
+  interactive 返回 409。
 - beacon 调度：enqueue 后释放 worker、`next_poll_at` 不忙轮询、重复轮询结果只终态一次、
   `CancelBeaconTask` 不假设已投递任务一定停止。
-- Idempotency：同 key 同 payload 返回同一 action；同 key 不同 payload 拒绝。
+- `TaskSpec`：`Argv` 与 `ShellCommand` 互斥；`ShellCommand` 含元字符至少 L4；
+  beacon 的 `ps/pwd/cd` 映射到正确的 `provider_task_type`。
+- Idempotency：同 actor/session/key 同 payload 返回同一 action；跨 actor 同 key 不复用；
+  同 key 不同 payload 拒绝；缺 `Idempotency-Key` 返回 400。
 - 网络路径推导：WebShell direct/task_egress、Sliver provider；请求体不能注入
   `network_path`/`proxy_url`；task_egress 缺 reservation 时拒绝。
 - task_egress binding：只接受 panel-local、同公司/同任务、revision 一致的 reservation；
   remote-worker、过期、token 不在本实例、transport 已变化都拒绝。
 - task_egress scope：hostname 只命中 domain 规则，IP literal 才命中 CIDR；hostname +
   CIDR-only 必须拒绝，不能在 panel 本地 DNS 解析。
-- task_egress probe 要求 `task_asset_links` 已包含资产；direct probe 不要求。
+- 所有 probe 都要求 `task_id` 和 `task_asset_links`；direct probe 也要求资产身份匹配。
+- `Preview` 只返回风险/身份/出口结果，不创建 `postex_actions`、不消耗幂等键。
 - 资产合并：外键改写 + `asset_label_snapshot` 保留。
+- 目标身份：URL host/port 与 asset 不匹配拒绝；短主机名 C2 回退 IP；
+  `operator_attested` 必须 SystemAdmin + note，且 dispatch 不会把它当成
+  `identity_match`；目标变化后旧确认失效。
+- `allow_unlisted_port`：默认 false；只有 SystemAdmin 开启后 WebShell 才能使用资产
+  没有端口元数据的非 80/443 端口。
+- C2 唯一性：同 provider 下 beacon 与 interactive 即使 external_id 相同也不合并。
 
 ### 11.2 集成测试（PG）
 
-- 迁移幂等；旧库升级；索引/约束。
+- 迁移幂等；旧库升级；索引/约束；`0075` 必须能在已应用 `0074` 的库上启动，
+  且不能覆盖 `0062` 的资产合并函数。
 - `company_authorizations` 窗口边界 + `scope_snapshot` 空/非空语义。
 - dispatcher `SKIP LOCKED` 并发；lease 过期 → unknown。
 - 审批决定跨实例 → action queued（DB reconciler，不依赖内存）。
 - pending 行被删除 → awaiting 动作 timeout。
-- 任务删除 → action 保留 + `task_name_snapshot`；awaiting 动作和对应 pending 都 timeout。
+- 任务删除 → action 保留 + `task_name_snapshot`；awaiting 动作和对应 pending 都 timeout；
+  被 Access 引用的资产只 detach、不 hard delete；task_egress 动作的 CHECK 不因
+  `task_id` 置空而失败。
 - 资产合并 → `webshell_connections`/`postex_sessions`/`postex_actions`/`audit_events`
   的 asset_id 重写。
 - 会话软删除 → 账本/产物仍可读。
+- WebShell `attach/detach` 返回 422；C2 `close` 返回 422；C2 只能走 `kill_implant`。
 - `RotateSecretKey` 覆盖两个 JSONB secret 列。
 - task_egress 只接受 panel-local reservation；remote-worker reservation 被拒绝。
 - reservation 过期/撤销/重建/revision 变化 → dispatch 前 denied；已建立的流断开 →
@@ -2273,6 +2781,18 @@ Card > DataTable
 - reservation 授权撤销后，即使另一条授权覆盖，旧 action 仍 denied（不漂移 authorization_id）。
 - beacon 长 sleep/jitter 不误判 unknown；超时先向 provider 对账，确认任务不存在后才置 unknown。
 - beacon 结果晚到、页面已关闭或 SSE 断线，仍能按 `external_task_id` 写回原 action。
+- beacon running 取消 → cancelling；provider 确认才 cancelled；结果先到则 success/failed。
+- C2 `kill_implant` 为 unknown/failed 时 session 不能变 `killed`；只有成功且 provider
+  确认才更新。
+- C2 target_host 变化 → session `unattributed`，旧 `operator_attested` 失效，新动作
+  denied；旧动作 target 快照不变。
+- provider endpoint/TLS/credential 变化 → provider degraded、session offline、未执行
+  动作 denied。
+- C2 唯一索引 `(provider_id, session_kind, external_id)` 生效，beacon/interactive 不
+  互相覆盖。
+- 同一 session 不同 actor 使用同一 idempotency key 不会互相命中 action。
+- `asset_matches_target`：域名/IP/端口/root_domain/bound_domains 的匹配和拒绝分支。
+- finding 与 action 跨公司关联被拒绝。
 
 ### 11.3 端到端测试
 
@@ -2281,18 +2801,23 @@ Card > DataTable
 - panel-local tunnel + WebShell：task_egress probe/exec；panel 重启后旧 reservation
   不可用；第二个 panel 实例取不到 token 时 `egress_token_unavailable`。
 - Sliver 实验室：beacon 列取、whoami、轮询、download、cancel；interactive 作为补充路径；
-  不测 listener/payload 管理。
+  target 变化后重新 attach；不测 listener/payload 管理，也不测 C2 close。
 - 权限测试：operator 不能改 provider；AI 不能传 URL/密码/task_id；L5 默认拒绝。
 
 ### 11.4 安全测试
 
 - SSRF：`http://127.0.0.1`、`file://`、重定向到内网、DNS rebinding、代理绕过。
+- 重定向：WebShell 默认不跟随；如果 P2 开启，跨 host、307/308 body、Cookie/
+  Authorization/自定义认证头都不能带到新 host。
 - task_egress：伪造 `proxy_url`、跨任务复用 reservation、scope 外目标、无 reservation
   直连回退、跨公司 reservation、revision race、把“按名称校验”误报成 IP pin。
 - task_egress 多实例：token 不在本实例时不能路由到有 token 的实例后静默成功，也不能
   改 direct；必须显式 `denied`。
 - 路径穿越：`../../etc/passwd`、Windows ADS、符号链接。
 - 跨任务：A 的 task_id 打 B 资产；A 的 session 配 B 的 task。
+- 目标身份：asset A 配 URL/会话 B；任务只含 A，但动作打到 B；必须拒绝。
+- `operator_attested` 滥用：普通 operator、note 为空、确认人被降权、target 变化后
+  继续执行，都必须拒绝。
 - 跨公司：asset.company_id/task.company_id/provider.company_id 不一致。
 - 无 scope：只带 conversation_id 的动作必须被拒绝。
 - 秘密泄露：API 响应、SSE、日志、错误、artifact 元数据、egress reservation token。
@@ -2300,24 +2825,40 @@ Card > DataTable
 - XSS：artifact 下载 HTML/SVG；终端输出 ANSI/OSC 注入。
 - 自审批：requester 尝试批准自己的 L4/L5。
 - 审批行删除：动作不能永远卡在 awaiting_approval。
+- 命令注入：`whoami; ...`、管道、命令替换、base64 解码执行、`sh -c`、`cmd /c` 都不能
+  被 L1/L2 自动放行。
+- C2 provider：endpoint DNS 漂移、代理环境变量、gRPC 重定向/解析绕过。
+- C2 身份：伪造同 ID 的 beacon/interactive、target 变化后复用旧归属、`kill_implant`
+  失败却标记 `killed`。
 
 ### 11.5 验收清单
 
 - [ ] 没有 active 授权时，任何动作都返回 deny。
 - [ ] 没有 task_id 或资产不在 `task_asset_links` 时，任何动作都返回 deny。
+- [ ] URL/session 目标身份与 asset 不匹配时，connection/session/action 三层都拒绝。
+- [ ] WebShell 没有 session attach/detach；C2 没有 close；C2 kill 成功才变 `killed`。
+- [ ] `operator_attested` 只允许 SystemAdmin + note，UI/报告持续标识人工确认。
+- [ ] 目标变化后 C2 session 变 `unattributed`，旧确认/旧动作不漂移。
 - [ ] AI 工具只接受 session/action id，task_id 由 run 上下文注入。
 - [ ] L3+ 动作都有 `intercept_pending` 记录；L5 默认拒绝。
+- [ ] L1/L2 只对精确白名单生效；复合命令/未知命令不会自动执行。
 - [ ] 每个动作都有 `postex_actions` 行和 audit 行。
 - [ ] WebShell secret 不出现在任何 API/日志/动作请求中。
 - [ ] WebShell 请求经过 target gate，重定向/DNS rebinding 被拦截。
+- [ ] Access 的 TargetScope.Enabled 恒为 true；缺 scope/gate off 时 denied，不复用
+  `tasks.target_gate`。
 - [ ] task_egress 无 panel-local reservation 时返回 deny，不静默改 direct。
 - [ ] task_egress 动作带 reservation/tunnel/scope 快照，UI 明确“按名称校验”。
 - [ ] task_egress 功能开关默认关闭；关闭时连接配置和 probe/action 都被拒绝。
 - [ ] task_egress revision/transport/授权变化后旧动作 denied，不复用新 scope。
 - [ ] task_egress 只在单实例 panel 启用；跨实例 token 不可用时明确拒绝。
 - [ ] 崩溃/响应丢失的动作进入 `unknown`，不自动重试。
+- [ ] running beacon 取消进入 `cancelling`；provider 确认才 `cancelled`，结果先到则按真实结果。
+- [ ] awaiting_approval/queued 取消会同时清理对应 pending，不留下永久审批卡片。
 - [ ] 任务删除/资产合并后，历史动作仍能显示公司/资产/任务快照。
+- [ ] 任务删除不会因为 Access 的 asset/task_egress FK 或 CHECK 失败；Access 资产被保留。
 - [ ] 未归属 C2 会话不能执行动作。
+- [ ] Preview 不产生 action；提交与 Preview 使用同一风险分类器。
 - [ ] 报告能引用“命令 + 输出 + 哈希 + 审批人”。
 
 ---
@@ -2331,12 +2872,13 @@ Card > DataTable
 | WebShell 会话粒度 | 一连接一 active 会话 | 关闭后可新建；动作带 task 快照 |
 | L5 强确认 | 单管理员可能误操作 | P3 做 requester != approver；P5 再评估双人/双因素 |
 | 数据保留 | 输出可能含敏感数据 | 默认 30 天 artifact / 180 天元数据，按公司配置 |
-| Sliver 许可证 | GPLv3 | 只走 gRPC 协议；若生成 stub 也不能链接，则拆独立 adapter 进程，分发前法务复核 |
+| Sliver 许可证 | GPLv3；生成 stub 也可能受 GPL 影响 | P4 入场前法务 gate；默认独立 adapter 进程，只有法务确认后才允许链入主进程 |
 | C2 出站控制 | Suncrow 不在 dial 路径 | 明确限制；强控制靠受控 egress/网络层 |
 | task_egress 依赖 | 需要任务 preflight + panel-local reservation + 新鲜 tunnel reachability | 没有 reservation 直接拒绝；默认 direct；不是通用代理 |
 | task_egress 多实例 | 明文 token 只在 preflight 实例内存 | P5 只支持单实例；多实例需 sealed token 或 sticky routing，单独立项 |
 | 多操作员并发 | 同一会话互相打断 | 会话级 advisory lock + UI 提示 |
-| 任务删除 | 动作的 task_id 会置空 | 保留 task_name_snapshot；awaiting 动作 timeout；会话不关闭 |
+| 任务删除 | 动作的 task_id 会置空；Access 资产 RESTRICT | 保留 task_name_snapshot；awaiting 动作 timeout；会话不关闭；Access 资产只 detach、不 hard delete |
+| 目标身份 | URL/session host 与 asset 只做建议匹配会被绕过 | `identity_match` 四层校验；C2 短主机名回退 IP；`operator_attested` 只作显式例外，限 SystemAdmin + note，且不能绕过授权 |
 | 动作账本增长 | 每条命令一行，长期很大 | 按月分区/归档；preview 16 KiB，完整输出进 artifact |
 | unknown 积压 | 崩溃/超时需要人工对账 | unknown badge + 告警 + 定期清理 SLA |
 | 无 AV 扫描 | 下载文件可能带恶意内容 | 一律附件 + 独立 origin；需要时再接扫描器 |
@@ -2348,27 +2890,28 @@ Card > DataTable
 
 | 文件/目录 | 内容 |
 | --- | --- |
-| `db/migrations/0058_postex_plane.sql` | 表、索引、约束、审批/审计扩展、触发器、资产合并函数重建 |
+| `db/migrations/0075_postex_plane.sql` | 表、索引、约束、审批/审计扩展、触发器、基于 0062 的资产合并函数重建 |
 | `db/postex_sessions.go` | 会话 CRUD、归属、状态机、同步 upsert |
 | `db/postex_actions.go` | 动作账本、幂等、队列 claim/lease、unknown 对账 |
 | `db/postex_artifacts.go` | 产物登记、GC、下载查询 |
-| `db/tasks.go` | 任务删除时结算 postex awaiting/queued 动作与对应 pending；拒绝/处理 in-flight；释放 egress |
+| `db/tasks.go` | 任务删除时结算 postex awaiting/queued 动作与对应 pending；拒绝/处理 in-flight；释放 egress；跳过被 Access 引用的资产 |
 | `db/webshell_connections.go` | 连接 CRUD、secret 读写 |
 | `db/c2_sliver.go` | Provider 存储 |
 | `db/access_authorization.go` | `AuthorizationCovers`（空 snapshot → company_scope；非空 → 交集） |
 | `db/task_execution.go` | `ValidateLocalEgressToken` 加 task/company/tunnel-company/revision 一致性校验 |
 | `db/company_authorizations.go` | `AuthorizationScope.AllowsHost`（复用 `ProxyScopeAllowsTarget`） |
+| `db/postex_identity.go` | `asset_matches_target`（域名/IP/端口/root_domain/bound_domains） |
 | `postex/service.go` | 编排、授权、审批、入队 |
 | `postex/dispatcher.go` | claim、lease、执行、unknown |
 | `postex/egress.go` | `EgressBinding`/`TaskEgress` 接口与 scope 校验，不持有 token |
 | `server/access_egress.go` | TaskEgress 实现：local token、ValidateLocalEgressToken、Acquire/Release、dialTaskTunnel |
 | `server/local_egress.go` | token 按 task+reservation 查询；撤销时 unregister |
 | `postex/approval.go` | `OnApprovalResolved`、reconciler、超时 sweeper、幂等 |
-| `postex/risk.go` | L1–L5 分类 |
+| `postex/risk.go` | L1–L5 分类；L1/L2 精确白名单；shell 元字符 fail closed |
 | `postex/webshell.go` | WebShell transport |
-| `postex/target.go` | session→asset→target gate bridge |
+| `postex/target.go` | session→asset→target gate bridge；强制 TargetScope.Enabled=true |
 | `postex/redact.go` | secret/输出脱敏、终端 sanitize |
-| `postex/c2.go` | 窄能力接口 |
+| `postex/c2.go` | 窄能力接口；`CancelBeaconTask`、`TaskSpec` |
 | `postex/sliver.go` | Sliver adapter |
 | `intercept/approval_request.go` | 非阻塞 `Request`（创建 pending + expires_at） |
 | `server/postex_api.go` | `/api/access/*` |
@@ -2403,7 +2946,7 @@ Card > DataTable
 - 证据：`evidence/store.go`、`db/finding_traffic.go`
 - 工具：`agent/tools.go`、`agent/tools_insert.go`、`agent/toolcatalog.go`
 - HTTP 工具安全写法：`server/customtool.go`
-- 资产合并：`db/migrations/0057_asset_canonical_key.sql`
+- 资产合并：`db/migrations/0062_merge_asset_refinements.sql`（当前函数基线）
 - 任务删除：`db/tasks.go`
 - SSE 广播：`server/broadcast.go`
 
@@ -2417,16 +2960,28 @@ Cookie: PHPSESSID=...
 pass=<password>&cmd=whoami
 ```
 
-### 14.3 0058 迁移检查清单
+### 14.3 目标迁移检查清单
 
 - [ ] 所有表/索引/约束在空库可执行。
-- [ ] 旧库升级可重复执行（`IF NOT EXISTS`/`ADD COLUMN IF NOT EXISTS`）。
+- [ ] 旧库升级可重复执行（`IF NOT EXISTS`/`ADD COLUMN IF NOT EXISTS`）；在已应用
+      `0074` 的库上能启动，未插入旧编号迁移。
 - [ ] `intercept_pending.expires_at` 已加，索引已建。
 - [ ] `audit_events` 的 asset/session/action/approval/risk_tier/network_path/egress 列已加
       （含 `egress_scope_revision`）。
 - [ ] `webshell_connections.transport` 已加，默认 `direct`，只允许 direct/task_egress。
+- [ ] `webshell_connections.allow_unlisted_port` 已加，默认 `false`；`insecure`/`pinned`
+      都要求 `tls_fingerprint` 非空；URL 不允许 fragment。
 - [ ] `postex_actions.network_path` 和 `egress_*` 快照列已加；task_egress 的非空约束、
-      索引、`task_id IS NOT NULL` 约束已建；不建指向 reservation/runner 的 FK。
+      索引已建；**不建 `task_id IS NOT NULL`**（任务删除会 SET NULL）；不建指向
+      reservation/runner 的 FK。
+- [ ] `postex_sessions` 已加 `target_host/target_port/target_host_source`、
+      `attribution_method/attribution_note`；C2 唯一索引包含 `session_kind`；C2
+      `target_port` 必须为空；WebShell session 必须有 confirmed asset。
+- [ ] `postex_actions` 已加快照 `attribution_method_snapshot/attribution_note_snapshot/
+      target_host_source_snapshot`；`provider_task_type` 有枚举约束；provider 路径
+      `target_port` 为空，direct/task_egress 非空。
+- [ ] `postex_actions` 已加 `cancel_requested_at/cancel_requested_by`；状态枚举含
+      `cancelling`；幂等索引包含 `actor_id`。
 - [ ] `access.enabled=false`、`access.task_egress.enabled=false`、`c2.enabled=false`、
       `access.policy_epoch=0` 已写入 settings。
 - [ ] `ValidateLocalEgressToken` 已加 task/company/tunnel-company/revision 一致性校验；
@@ -2435,7 +2990,9 @@ pass=<password>&cmd=whoami
       dispatch 校验 revision/transport/授权不漂移。
 - [ ] task_egress 只支持单实例 panel；多实例 token 缺失时返回 `egress_token_unavailable`。
 - [ ] `suncrow_merge_duplicate_assets()` 已重建，包含四张表的 `asset_id` 重写
-      （含 `audit_events`）。
+      （含 `audit_events`），且基于 `0062` 的函数体。
+- [ ] `DeleteTaskCascade(deleteAssets=true)` 会跳过被 Access 引用的资产，返回
+      `access_assets_retained`，不会因 FK 失败。
 - [ ] `postex_actions` 的 append-only/软删除策略已写进代码评审。
 - [ ] `secretColumn` 注册了 `webshell_connections.secret`（JSONB）和
       `c2_providers.credential`（JSONB）。
