@@ -120,32 +120,34 @@ D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
 
 PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳过。
 
-## 6. 当前部署状态（Kali，2026-12-06 21:45 CST）
+## 6. 当前部署状态（Kali，2026-12-10 21:05 CST）
 
 以下状态来自实际运行环境，不是代码默认值：
 
 | 项 | 当前值 |
 | --- | --- |
-| Kali 源码 | 运行镜像仍从干净 worktree `/home/kali/Projects/Suncrow-v7` 构建，HEAD `1eccb0b`；origin main 已推进到 `0322bdc9`（含 FOFA 资产源、统计脚本、危险命令语料）。Kali 主仓 pull 仍被本地 WIP 挡住，但不影响运行镜像 |
-| 与 Windows 关系 | Windows/origin main `0322bdc9`；Kali 主仓待同步，运行镜像保持 V7 构建 |
-| 运行镜像 | `suncrow:local`（别名 `suncrow:v7-20261206`），镜像 ID `33a98fb40daa`，构建于 2026-12-06 21:04 CST；已用 `-tags embedui` 构建，前端已嵌入 |
-| 镜像内护栏 | 已包含 `MatchBlocking`、V5、V6 16 条、V7 5 条规则和 `v6_shell_tools` 升级迁移 |
-| 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；已加删除确认、开关请求中反馈、规则名点击编辑、资产搜索/筛选/概览、模型配置未保存提示；旧深链 `/system/intercept/assets` 保留 |
-| 规则库 | 53 条，52 条启用；22 条 `deny`，31 条 `ask`，0 条 `allow` |
+| Kali 源码 | 主仓 `/home/kali/Projects/Suncrow` 与 origin main 均为 `9738001`；运行镜像从干净 worktree `/home/kali/Projects/Suncrow-guardrail` 的同一提交构建。主仓仍有 scan WIP（未提交），未进入镜像 |
+| 与 Windows 关系 | Windows/origin main `9738001`；与 Kali 运行镜像同提交 |
+| 运行镜像 | `suncrow:local`（别名 `suncrow:v8-20261210`），版本 `9738001`，构建于 2026-12-10 21:02 CST；Dockerfile 已内嵌 `build:static` 前端 |
+| 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
+| 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；来源徽章区分内置 / 护栏 / 加固 / 自定义；旧深链 `/system/intercept/assets` 保留 |
+| 规则库 | 48 条，47 条启用；21 条 `deny`（20 启用 + 1 禁用），27 条 `ask`，0 条 `allow` |
 | V5 护栏规则 | 4 条，`intercept_default_rules_v5=done` |
 | V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
 | V7 规则 | 5 条（全部审批，`ask/74/600s/deny`）；`intercept_default_rules_v7=done` |
 | V8 命名迁移 | V5–V7 的 24 条审批、V6 密钥硬拒绝和 3 条 persistence 统一为 `[guardrail]`；`intercept_default_rules_v8=done` |
 | `[guardrail]` | 28 条（V5 4 条 + V6 16 条 + V7 5 条 + persistence 3 条） |
-| `[hardening]` 规则 | 5 条（4 条审批 + 1 条硬拒绝）；已运行 `hardening/apply-intercept-rules.sh` |
+| `[built-in]` | 20 条原始基线拒绝规则（含 1 条默认禁用的 `Data exfiltration pipe`） |
+| `[hardening]` 规则 | 0 条：数据库重建后尚未重新运行 `hardening/apply-intercept-rules.sh`；5 条加固规则当前未启用 |
 | LLM 法官 | `llm_judge_enabled` 未设置，按默认关闭 |
-| 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接，isolation self-test 通过；当前 `workers=0` |
+| 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接，isolation self-test 通过；当前 `workers=1` |
 | 全局 egress | `EGRESS_MODE` 未启用，启动日志有 `EGRESS ENFORCEMENT IS OFF` 告警 |
+| 目标门 | 启动日志显示 4 个未完成任务显式关闭了 target gate |
 | 控制台监听 | `0.0.0.0:8787`；录制代理仅 `127.0.0.1:8788` |
-| scan-node | 运行中；重建 `suncrow` 期间因心跳失败自动重启，服务恢复后已重新上线 |
-| 回滚点 | `suncrow:pre-v7-20261206`（本次升级前镜像 `a45d116aba37`）、`suncrow:v7-20261206`（当前）、`suncrow:pre-ui-polish-20261206`、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
+| scan-node | 运行中 |
+| 回滚点 | `suncrow:pre-guardrail-20261210`（本次升级前镜像 `c6e5cdefb6ea`）、`suncrow:v8-20261210`（当前）、`suncrow:pre-v7-20261206`、`suncrow:v7-20261206`、`suncrow:pre-ui-polish-20261206`、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-20261210-0800-pre-guardrail.sql`、`backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
 
-结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移和 `[hardening]` 5 条规则，规则库共 53 条、52 条启用。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。仍未启用的是 LLM 法官和全局 egress enforce；这些需要按业务风险单独确认。
+结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移，规则库共 48 条、47 条启用；`[guardrail]` 28 条，`[built-in]` 基线 20 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。`[hardening]` 5 条因数据库重建尚未重新应用；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
 
 ## 7. 选择性上线与回滚
 
@@ -185,6 +187,8 @@ docker tag suncrow:local suncrow:pre-v6
 docker compose build suncrow
 docker compose up -d suncrow
 ```
+
+主仓有未提交 WIP 时，从干净 worktree 构建，避免把 WIP 打进镜像：`git worktree add /home/kali/Projects/Suncrow-guardrail <commit>`，在该目录执行 `SUNCROW_VERSION=$(git rev-parse --short HEAD) SUNCROW_REVISION=$(git rev-parse HEAD) docker compose --env-file /home/kali/Projects/Suncrow/.env build suncrow`，然后回主仓 `docker compose up -d --no-build suncrow` 复用正确的 `./data` 路径。
 
 ### 7.3 上线后验证
 
