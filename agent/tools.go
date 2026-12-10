@@ -2912,7 +2912,7 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// list_assets: DSL search of the whole asset library while planning
 		// (complementing list_untested_assets' "in-scope untested" view with the ability
 		// to "query the whole library by domain/fingerprint/port/status code etc.").
-		t.listAssets(),
+		t.listAssets(), t.getAssetContext(),
 		// add_company_scope: while planning, pull domains/IPs/CIDRs/ICP
 		// registrations/keywords into a company's asset scope (matching assets are
 		// auto-claimed).

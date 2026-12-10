@@ -99,6 +99,7 @@ func (s *Server) collectAssetCompletion() {
 	store := s.m.PG().Completion()
 	s.collectDNSCompletion(store)
 	s.collectHTTPCompletion(store)
+	s.collectIdentityCompletion(store)
 }
 
 func (s *Server) collectDNSCompletion(store *db.CompletionStore) {
@@ -151,6 +152,23 @@ func (s *Server) collectHTTPCompletion(store *db.CompletionStore) {
 		}
 		if !s.m.Enrich().ProbeSiteForce(ctx, item.AssetID, item.URL) {
 			_ = store.MarkFailed(db.CompletionKindHTTP, item.AssetID, "queue_full")
+		}
+	}
+}
+
+func (s *Server) collectIdentityCompletion(store *db.CompletionStore) {
+	candidates, err := store.ClaimIdentity(assetCompletionBatch, 10*time.Minute)
+	if err != nil {
+		log.Printf("[completion] claim identity: %v", err)
+		return
+	}
+	for _, item := range candidates {
+		if strings.TrimSpace(item.IP) == "" {
+			_ = store.MarkSkipped(db.CompletionKindIdentity, item.AssetID, "no_ip")
+			continue
+		}
+		if !s.m.Enrich().ResolveIdentityForce(item.AssetID, item.IP) {
+			_ = store.MarkFailed(db.CompletionKindIdentity, item.AssetID, "queue_full")
 		}
 	}
 }
@@ -217,6 +235,7 @@ func buildAssetCompletion(asset *db.Asset, states map[string]db.CompletionRow, s
 	return map[string]completionLane{
 		"dns":        dnsCompletionLane(asset, states[db.CompletionKindDNS]),
 		"http":       httpCompletionLane(asset, states[db.CompletionKindHTTP]),
+		"identity":   identityCompletionLane(asset, states[db.CompletionKindIdentity]),
 		"screenshot": screenshotCompletionLane(asset, screenshotOK),
 	}
 }
@@ -263,6 +282,19 @@ func httpCompletionLane(asset *db.Asset, row db.CompletionRow) completionLane {
 		return completionLane{State: row.State, Reason: row.LastError, Attempts: row.Attempts, LastAttemptAt: row.LastAttemptAt}
 	}
 	return completionLane{State: db.CompletionPending}
+}
+
+func identityCompletionLane(asset *db.Asset, row db.CompletionRow) completionLane {
+	if asset.Type != "ip" {
+		return completionLane{State: db.CompletionSkipped, Reason: "no_ip"}
+	}
+	if row.State == db.CompletionDone {
+		return completionLane{State: db.CompletionDone}
+	}
+	if row.State == "" {
+		return completionLane{State: db.CompletionPending}
+	}
+	return completionLane{State: row.State, Reason: row.LastError, Attempts: row.Attempts, LastAttemptAt: row.LastAttemptAt}
 }
 
 // completionRowStale treats a queued/running row without a recent heartbeat as

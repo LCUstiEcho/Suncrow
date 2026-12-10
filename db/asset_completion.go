@@ -11,8 +11,9 @@ import (
 // Completion kinds. Screenshot completion keeps its existing columns and scan
 // job pipeline; only the lanes that run in-process are recorded here.
 const (
-	CompletionKindDNS  = "dns"
-	CompletionKindHTTP = "http"
+	CompletionKindDNS      = "dns"
+	CompletionKindHTTP     = "http"
+	CompletionKindIdentity = "identity"
 )
 
 // Completion states shared by the collector, the engine observer and the API.
@@ -46,6 +47,7 @@ type CompletionCandidate struct {
 	Domain     string
 	RootDomain string
 	URL        string
+	IP         string
 }
 
 // CompletionStore owns asset_completion reads and writes.
@@ -82,6 +84,15 @@ func (s *CompletionStore) ClaimHTTP(limit int, retryAfter time.Duration) ([]Comp
         AND cardinality(COALESCE(a.task_ids,'{}')) > 0
     `
 	return s.claim(CompletionKindHTTP, where, limit, retryAfter)
+}
+
+// ClaimIdentity atomically claims IP assets that still need ASN attribution.
+// The lookup is DNS-based (Team Cymru) and does not touch the target.
+func (s *CompletionStore) ClaimIdentity(limit int, retryAfter time.Duration) ([]CompletionCandidate, error) {
+	const where = `
+        a.type='ip' AND COALESCE(a.ip,'') <> ''
+    `
+	return s.claim(CompletionKindIdentity, where, limit, retryAfter)
 }
 
 func (s *CompletionStore) claim(kind, where string, limit int, retryAfter time.Duration) ([]CompletionCandidate, error) {
@@ -121,7 +132,7 @@ WITH candidates AS (
     RETURNING asset_id
 )
 SELECT a.id, a.company_id, COALESCE(array_to_json(a.task_ids)::text, '[]'), a.type,
-       COALESCE(a.domain,''), COALESCE(a.root_domain,''), COALESCE(a.url,'')
+       COALESCE(a.domain,''), COALESCE(a.root_domain,''), COALESCE(a.url,''), COALESCE(a.ip,'')
 FROM assets a
 JOIN claimed ON claimed.asset_id=a.id
 ORDER BY a.id`, kind, limit, int(retryAfter/time.Second))
@@ -136,7 +147,7 @@ ORDER BY a.id`, kind, limit, int(retryAfter/time.Second))
 		var companyID sql.NullInt64
 		var taskIDsRaw string
 		if err := rows.Scan(&item.AssetID, &companyID, &taskIDsRaw, &item.Type,
-			&item.Domain, &item.RootDomain, &item.URL); err != nil {
+			&item.Domain, &item.RootDomain, &item.URL, &item.IP); err != nil {
 			return nil, err
 		}
 		if companyID.Valid {
@@ -149,6 +160,7 @@ ORDER BY a.id`, kind, limit, int(retryAfter/time.Second))
 		item.Domain = strings.TrimSpace(item.Domain)
 		item.RootDomain = strings.TrimSpace(item.RootDomain)
 		item.URL = strings.TrimSpace(item.URL)
+		item.IP = strings.TrimSpace(item.IP)
 		out = append(out, item)
 	}
 	return out, rows.Err()
@@ -272,7 +284,7 @@ WHERE asset_id = ANY($1::bigint[])`, assetIDs)
 // ValidateCompletionKind guards the string columns against caller mistakes.
 func ValidateCompletionKind(kind string) error {
 	switch kind {
-	case CompletionKindDNS, CompletionKindHTTP:
+	case CompletionKindDNS, CompletionKindHTTP, CompletionKindIdentity:
 		return nil
 	default:
 		return fmt.Errorf("invalid completion kind %q", kind)

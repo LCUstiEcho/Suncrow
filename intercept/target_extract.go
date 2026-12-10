@@ -28,8 +28,11 @@ var noTargetTools = toolSet(
 	"add_hint", "add_intent", "upsert_hypothesis", "record_capability", "steer_work", "kill_work",
 	"set_goals", "set_constraints", "list_goals", "prove_goal", "goal_met",
 	"insert_assets", "add_company_scope", "add_task_scope", "list_assets",
-	"list_untested_assets", "list_companies", "report_finding", "record_fact",
+	"get_asset_context", "list_untested_assets", "list_companies", "report_finding", "record_fact",
 	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output", "record_coverage",
+	// scan-plane control tools read/write jobs and results; scan nodes enforce
+	// their own target scope, so a URL in a filter is not a connection here.
+	"create_scan_job", "get_scan_status", "list_scan_results",
 	// taxonomy lookup: the input is an id or a keyword, never a connection
 	"knowledge_lookup",
 	// cross-task orchestration, findings and retests (server)

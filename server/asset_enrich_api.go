@@ -68,6 +68,18 @@ func (s *Server) enrichAssets(w http.ResponseWriter, r *http.Request) {
 				_ = completion.MarkFailed(db.CompletionKindDNS, asset.ID, "queue_full")
 			}
 		}
+		if asset.Type == "ip" && strings.TrimSpace(asset.IP) != "" {
+			if completionActive(assetStates[db.CompletionKindIdentity]) {
+				skipped = append(skipped, "identity:"+strconv.FormatInt(asset.ID, 10))
+			} else if err := completion.Reset(db.CompletionKindIdentity, asset.ID); err != nil {
+				dropped = append(dropped, "identity:"+strconv.FormatInt(asset.ID, 10))
+			} else if s.m.Enrich().ResolveIdentityForce(asset.ID, asset.IP) {
+				queued = append(queued, "identity:"+strconv.FormatInt(asset.ID, 10))
+			} else {
+				dropped = append(dropped, "identity:"+strconv.FormatInt(asset.ID, 10))
+				_ = completion.MarkFailed(db.CompletionKindIdentity, asset.ID, "queue_full")
+			}
+		}
 		if strings.TrimSpace(asset.URL) == "" {
 			continue
 		}

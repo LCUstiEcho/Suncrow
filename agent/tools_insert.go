@@ -655,6 +655,104 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 	)
 }
 
+// getAssetContext returns the complete structured collection context for one or
+// more assets. list_assets is the search/index view; this tool is the deep read
+// used before planning a test: DNS, certificates, HTTP details, services,
+// ASN/RDAP identities, relationships, provenance and missing collection lanes.
+func (t *ToolSet) getAssetContext() actool.CoreTool {
+	return readTool(
+		"get_asset_context",
+		"Read the deep collection context of assets in this task's scope. Use it after list_assets finds a target: it returns DNS records, certificates, the latest HTTP headers/redirect/TLS detail, port-level service banners, ASN/RDAP identities, relationships and provenance, plus a gaps list showing what has not been collected yet. Prefer one id when planning a focused test; ids/dsl are for bounded batches.",
+		obj(map[string]any{
+			"id":    intp("asset id (optional, mutually exclusive with ids/dsl)"),
+			"ids":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "asset ids (optional, mutually exclusive with id/dsl)"},
+			"dsl":   str("DSL query used to select assets when id/ids are not passed (same syntax as list_assets)"),
+			"limit": intp("maximum assets to return, default 5, max 20 (optional)"),
+		}),
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+			if t.as == nil {
+				return actool.Errorf("get_asset_context is not enabled: AssetStore is not initialized"), nil
+			}
+			var a struct {
+				ID    int64   `json:"id"`
+				IDs   []int64 `json:"ids"`
+				DSL   string  `json:"dsl"`
+				Limit int     `json:"limit"`
+			}
+			_ = json.Unmarshal(in, &a)
+			a.Limit = clampToolLimit(a.Limit, 5)
+			if a.Limit > 20 {
+				a.Limit = 20
+			}
+			var assets []*db.Asset
+			var err error
+			switch {
+			case a.ID > 0:
+				assets, err = t.as.GetByIDsInScope(t.taskID, []int64{a.ID})
+			case len(a.IDs) > 0:
+				assets, err = t.as.GetByIDsInScope(t.taskID, a.IDs)
+			case strings.TrimSpace(a.DSL) != "":
+				assets, err = t.as.QueryDSLInScope(a.DSL, "", t.taskID, a.Limit, 0)
+			default:
+				return actool.Errorf("id, ids or dsl is required"), nil
+			}
+			if err != nil {
+				return actool.Errorf("asset query: " + err.Error()), nil
+			}
+			if len(assets) > a.Limit {
+				assets = assets[:a.Limit]
+			}
+			type contextItem struct {
+				Asset      *db.Asset            `json:"asset"`
+				Collection *db.AssetCollection  `json:"collection"`
+				Provenance []db.AssetProvenance `json:"provenance"`
+				Gaps       []string             `json:"gaps"`
+			}
+			items := make([]contextItem, 0, len(assets))
+			for _, asset := range assets {
+				collection, err := t.as.GetAssetCollection(asset.ID)
+				if err != nil {
+					return actool.Errorf("load asset collection: " + err.Error()), nil
+				}
+				provenance, err := t.as.ListAssetProvenance(asset.ID)
+				if err != nil {
+					return actool.Errorf("load asset provenance: " + err.Error()), nil
+				}
+				items = append(items, contextItem{
+					Asset:      asset,
+					Collection: collection,
+					Provenance: provenance,
+					Gaps:       assetCollectionGaps(asset, collection),
+				})
+			}
+			return jsonResult(map[string]any{"count": len(items), "assets": items})
+		},
+	)
+}
+
+func assetCollectionGaps(asset *db.Asset, collection *db.AssetCollection) []string {
+	gaps := make([]string, 0, 4)
+	if collection == nil {
+		return []string{"collection"}
+	}
+	if len(collection.DNS) == 0 {
+		gaps = append(gaps, "dns")
+	}
+	if collection.HTTP == nil && strings.TrimSpace(asset.URL) != "" {
+		gaps = append(gaps, "http")
+	}
+	if len(collection.Certificates) == 0 && strings.HasPrefix(strings.ToLower(asset.URL), "https://") {
+		gaps = append(gaps, "certificate")
+	}
+	if strings.TrimSpace(asset.IP) != "" && len(collection.Identities) == 0 {
+		gaps = append(gaps, "asn")
+	}
+	if asset.Port != nil && len(collection.Services) == 0 {
+		gaps = append(gaps, "services")
+	}
+	return gaps
+}
+
 // listCompanies lets an agent enumerate companies with their scope + asset count.
 func (t *ToolSet) listCompanies() actool.CoreTool {
 	return readTool(
@@ -725,7 +823,7 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// asset management (handlers guard nil store internally).
 		// add_company_scope is not given to workers: defining a company's asset scope is
 		// the duty of planning/main-control/Auto; a worker only executes exploration.
-		t.insertAssets(), t.listAssets(),
+		t.insertAssets(), t.listAssets(), t.getAssetContext(),
 		// bbot output by path: in-scope assets via insert_assets, the rest as
 		// third_party_intel facts (never auto-scoped).
 		t.ingestBbot(),
@@ -778,7 +876,7 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		// runtime, bounding the planner/workers' exploration.
 		t.setConstraints(),
 		// asset management (handlers guard nil store internally)
-		t.insertAssets(), t.addCompanyScope(), t.listAssets(),
+		t.insertAssets(), t.addCompanyScope(), t.listAssets(), t.getAssetContext(),
 		// one-shot native scans from the human-facing chat; schedules remain
 		// operator-only tools in the web console/API.
 		t.createScanJobTool(), t.getScanStatusTool(), t.listScanResultsTool(),
