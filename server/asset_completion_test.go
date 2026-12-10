@@ -6,6 +6,50 @@ import (
 	"github.com/LCUstiEcho/suncrow/db"
 )
 
+func TestScreenshotCompletionLaneRequiresReadableArtifact(t *testing.T) {
+	id := int64(7)
+	asset := &db.Asset{Type: "service", URL: "https://example.com", ScreenshotArtifactID: &id}
+
+	lane := screenshotCompletionLane(asset, false)
+	if lane.State != db.CompletionPending || lane.Reason != "screenshot_unavailable" {
+		t.Fatalf("missing artifact lane = %+v", lane)
+	}
+	if lane := screenshotCompletionLane(asset, true); lane.State != db.CompletionDone {
+		t.Fatalf("readable artifact lane = %+v, want done", lane)
+	}
+}
+
+func TestScreenshotCompletionLaneSkipsNonRenderableResponses(t *testing.T) {
+	noContent := 204
+	redirect := 301
+	asset := &db.Asset{Type: "service", URL: "https://example.com", StatusCode: &noContent}
+	if lane := screenshotCompletionLane(asset, false); lane.State != db.CompletionSkipped || lane.Reason != "no_content" {
+		t.Fatalf("204 lane = %+v", lane)
+	}
+	asset.StatusCode = &redirect
+	asset.ScreenshotAttempts = 2
+	if lane := screenshotCompletionLane(asset, false); lane.State != db.CompletionPending {
+		t.Fatalf("redirect before retry cap = %+v", lane)
+	}
+	asset.ScreenshotAttempts = 3
+	if lane := screenshotCompletionLane(asset, false); lane.State != db.CompletionSkipped || lane.Reason != "no_renderable_page" {
+		t.Fatalf("redirect after retry cap = %+v", lane)
+	}
+}
+
+func TestHTTPCompletionLaneExplainsMissingTask(t *testing.T) {
+	asset := &db.Asset{Type: "service", URL: "https://example.com"}
+	lane := httpCompletionLane(asset, db.CompletionRow{})
+	if lane.State != db.CompletionPending || lane.Reason != "awaiting_probe" {
+		t.Fatalf("no-task lane = %+v", lane)
+	}
+	asset.ProbeAttempts = 3
+	lane = httpCompletionLane(asset, db.CompletionRow{})
+	if lane.State != db.CompletionPending || lane.Reason != "probe_backoff" {
+		t.Fatalf("probe backoff lane = %+v", lane)
+	}
+}
+
 func TestCompletionIdentitySubject(t *testing.T) {
 	cases := []struct {
 		item db.CompletionCandidate
