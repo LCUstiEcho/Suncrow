@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import {
+  ArrowDownIcon,
   ArrowUpIcon,
   Bot,
   ChevronDownIcon,
@@ -615,6 +616,7 @@ function ChatView({
   // ---- transcript auto-scroll (open → bottom; stick to bottom unless scrolled up) ----
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const atBottomRef = React.useRef(true);
+  const [atBottom, setAtBottom] = React.useState(true);
   const viewport = React.useCallback(
     () => (contentRef.current?.closest('[data-slot="scroll-area-viewport"]') as HTMLElement | null) ?? null,
     [],
@@ -648,7 +650,9 @@ function ChatView({
     if (!vp) return;
     const onScroll = () => {
       if (approvalFocus.state && !focusHistory.ready) return;
-      atBottomRef.current = vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 60;
+      const next = vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 60;
+      atBottomRef.current = next;
+      setAtBottom(next);
       if (vp.scrollTop <= 80) void loadEarlier(); // near top → pull an older page
     };
     vp.addEventListener("scroll", onScroll, { passive: true });
@@ -661,6 +665,7 @@ function ChatView({
     if (vp) {
       vp.scrollTop = vp.scrollHeight;
       atBottomRef.current = true;
+      setAtBottom(true);
     }
   }, [conv.id, viewport]);
   // new activity → stick to bottom only if the user is already pinned there
@@ -670,6 +675,14 @@ function ChatView({
     const vp = viewport();
     if (vp) vp.scrollTop = vp.scrollHeight;
   }, [messages, running, viewport, approvalFocus.state]);
+
+  const scrollToLatest = React.useCallback(() => {
+    const vp = viewport();
+    if (!vp) return;
+    vp.scrollTo({ top: vp.scrollHeight, behavior: "smooth" });
+    atBottomRef.current = true;
+    setAtBottom(true);
+  }, [viewport]);
 
   // Per-conversation token total, live — same accounting as the main-agent
   // console: completed runs' `result` sum + the in-progress run's latest `usage`.
@@ -720,6 +733,7 @@ function ChatView({
     const atts = attachments;
     if (side.handleCommand(msg, () => dispatch({ type: "composerChanged", patch: { input: "" } }))) return;
     if ((!msg && atts.length === 0) || sending || running) return;
+    scrollToLatest();
     dispatch({ type: "messageSendStarted" });
     try {
       await api.sendConversationMessage(conv.id, msg, atts.length ? atts : undefined);
@@ -788,7 +802,11 @@ function ChatView({
       <ApprovalExecutionFocus focus={approvalFocus} history={focusHistory} />
 
       {/* messages */}
-      <ScrollArea type="auto" className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
+      <div className="relative min-h-0 min-w-0 flex-1">
+        <ScrollArea
+          type="auto"
+          className="h-full min-w-0 [&_[data-slot=scroll-area-viewport]>div]:block!"
+        >
         <div className="min-w-0 max-w-full px-4 py-3" ref={contentRef}>
           {messages.length === 0 && !running ? (
             <div className="text-muted-foreground py-10 text-center text-sm">
@@ -811,7 +829,20 @@ function ChatView({
             </>
           )}
         </div>
-      </ScrollArea>
+        </ScrollArea>
+        {!atBottom && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="absolute right-4 bottom-4 z-10 gap-1.5 rounded-full shadow-lg"
+            onClick={scrollToLatest}
+          >
+            <ArrowDownIcon className="size-3.5" />
+            {t("Latest messages")}
+          </Button>
+        )}
+      </div>
 
       <Composer
         value={input}

@@ -2,7 +2,7 @@
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { ArrowUpIcon, MessageCircleQuestionIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, MessageCircleQuestionIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
 
 import { Markdown } from "@/components/markdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -59,12 +59,16 @@ function SidePanel({
 }) {
   const inlineComposer = composerLayout === "inline";
   const [confirm, setConfirm] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
   const viewport = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const tail = side.items.at(-1);
   // biome-ignore lint/correctness/useExhaustiveDependencies: New cumulative text scrolls only readers who remain at the bottom.
   useEffect(() => {
-    if (pinned.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
+    if (pinned.current && viewport.current) {
+      viewport.current.scrollTop = viewport.current.scrollHeight;
+      setAtBottom(true);
+    }
   }, [tail?.answer, tail?.id]);
   const status = {
     running: t("Answering"),
@@ -112,14 +116,17 @@ function SidePanel({
           t("Ask anytime after the main agent's first run")
         )}
       </div>
-      <div
-        ref={viewport}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-        className="min-h-0 flex-1 overflow-y-auto p-3"
-      >
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={viewport}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            const next = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            pinned.current = next;
+            setAtBottom(next);
+          }}
+          className="h-full overflow-y-auto p-3"
+        >
         {side.nextCursor > 0 && (
           <Button variant="ghost" size="sm" onClick={() => void side.load(side.nextCursor)}>
             {t("Load earlier side Q&A")}
@@ -168,6 +175,25 @@ function SidePanel({
             </article>
           ))}
         </div>
+        </div>
+        {!atBottom && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="absolute right-3 bottom-3 z-10 gap-1.5 rounded-full shadow-lg"
+            onClick={() => {
+              if (viewport.current) {
+                viewport.current.scrollTo({ top: viewport.current.scrollHeight, behavior: "smooth" });
+              }
+              pinned.current = true;
+              setAtBottom(true);
+            }}
+          >
+            <ArrowDownIcon className="size-3.5" />
+            {t("Latest messages")}
+          </Button>
+        )}
       </div>
       <div className="shrink-0 border-t p-3">
         {(side.error || side.snapshot?.reason) && (
