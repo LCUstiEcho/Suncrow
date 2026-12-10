@@ -54,6 +54,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -2204,6 +2205,7 @@ function DeployDialog({
   const [contextError, setContextError] = React.useState("");
   const [contextLoading, setContextLoading] = React.useState(false);
   const [contextNonce, setContextNonce] = React.useState(0);
+  const [autoInstall, setAutoInstall] = React.useState(true);
 
   const pack =
     enginePacks.find((item) => item.enabled && PINNED_DIGEST.test(item.image_digest)) ??
@@ -2218,6 +2220,7 @@ function DeployDialog({
       setInstallContext(null);
       setContextError("");
       setContextLoading(false);
+      setAutoInstall(true);
       setNameHint("");
       setTtl("900");
       setLabels("region=default,egress=direct");
@@ -2303,12 +2306,13 @@ function DeployDialog({
         issued.token,
         installContext?.engine_image || pack?.image || "ghcr.io/example/suncrow-scan-engine",
         installContext?.engine_digest || pack?.image_digest || "sha256:REPLACE_ME",
+        autoInstall,
       )
     : "";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[min(52rem,calc(100%-2rem))] gap-0 overflow-hidden p-0">
+      <DialogContent className="max-h-[86vh] w-[min(60rem,calc(100%-2rem))] max-w-[calc(100%-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[60rem]">
         <div className="border-b bg-gradient-to-br from-primary/[0.07] via-background to-background px-6 pt-5 pb-4">
           <div className="flex items-start gap-3.5">
             <span className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/15">
@@ -2319,7 +2323,7 @@ function DeployDialog({
                 <DialogTitle className="text-lg">{t("Deploy remote scan node")}</DialogTitle>
                 <DialogDescription className="max-w-[44rem] text-xs leading-relaxed">
                   {t(
-                    "Generate a short-lived token, run the command on a host with Docker, then wait for the first heartbeat. The token is shown only once.",
+                    "Generate a short-lived token, run the command on a Linux host, then wait for the first heartbeat. The token is shown only once.",
                   )}
                 </DialogDescription>
               </DialogHeader>
@@ -2467,6 +2471,38 @@ function DeployDialog({
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
                   {t("Comma-separated key=value pairs. Labels are copied to the node when it registers.")}
                 </p>
+              </div>
+
+              <div className="flex items-start justify-between gap-4 rounded-xl border bg-muted/20 p-3.5">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground ring-1 ring-border">
+                    <WrenchIcon className="size-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs font-medium">{t("Dependency auto-install")}</p>
+                      {autoInstall && (
+                        <Badge
+                          variant="outline"
+                          className="border-emerald-500/30 bg-emerald-500/10 text-[10px] text-emerald-700 dark:text-emerald-400"
+                        >
+                          {t("Recommended")}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                      {autoInstall
+                        ? t("Missing curl and Docker Engine are installed automatically, then Docker is started.")
+                        : t("Only checks the environment; installation stops if curl or Docker is missing.")}
+                    </p>
+                  </div>
+                </div>
+                <Switch
+                  checked={autoInstall}
+                  onCheckedChange={setAutoInstall}
+                  aria-label={t("Dependency auto-install")}
+                  className="mt-1"
+                />
               </div>
 
               <div className="flex items-start gap-3 rounded-xl border bg-muted/20 p-3">
@@ -2694,18 +2730,34 @@ function DeployCodePanel({
   );
 }
 
-function buildInstallCommand(baseURL: string, token: string, engineImage: string, engineDigest: string) {
+function buildInstallCommand(
+  baseURL: string,
+  token: string,
+  engineImage: string,
+  engineDigest: string,
+  autoInstall: boolean,
+) {
   const base = baseURL.replace(/\/+$/, "");
   return [
-    `curl -fsSL \\`,
-    `  -H 'X-Scan-Registration-Token: ${token}' \\`,
-    `  ${base}/api/scan-node/v1/install.sh \\`,
-    `  -o /tmp/suncrow-scan-node-install.sh`,
+    `if command -v curl >/dev/null 2>&1; then`,
+    `  curl -fsSL \\`,
+    `    -H 'X-Scan-Registration-Token: ${token}' \\`,
+    `    ${base}/api/scan-node/v1/install.sh \\`,
+    `    -o /tmp/suncrow-scan-node-install.sh`,
+    `elif command -v wget >/dev/null 2>&1; then`,
+    `  wget -qO /tmp/suncrow-scan-node-install.sh \\`,
+    `    --header='X-Scan-Registration-Token: ${token}' \\`,
+    `    ${base}/api/scan-node/v1/install.sh`,
+    `else`,
+    `  echo 'curl or wget is required to download the installer' >&2`,
+    `  exit 1`,
+    `fi`,
     ``,
     `sudo SUNCROW_SCAN_CONTROL_PLANE='${base}' \\`,
     `  SUNCROW_SCAN_REGISTRATION_TOKEN='${token}' \\`,
     `  SUNCROW_SCAN_ENGINE_IMAGE='${engineImage}' \\`,
     `  SUNCROW_SCAN_ENGINE_DIGEST='${engineDigest}' \\`,
+    `  SUNCROW_SCAN_AUTO_INSTALL='${autoInstall ? "1" : "0"}' \\`,
     `  sh /tmp/suncrow-scan-node-install.sh`,
   ].join("\n");
 }

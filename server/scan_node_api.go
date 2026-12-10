@@ -605,6 +605,25 @@ set -eu
 : "${SUNCROW_SCAN_ENGINE_IMAGE:?set the pinned scan engine image}"
 : "${SUNCROW_SCAN_ENGINE_DIGEST:?set the pinned sha256 image digest}"
 
+auto_install="${SUNCROW_SCAN_AUTO_INSTALL:-1}"
+check_only="${SUNCROW_SCAN_CHECK_ONLY:-0}"
+min_disk_mb="${SUNCROW_SCAN_MIN_DISK_MB:-10240}"
+min_mem_mb="${SUNCROW_SCAN_MIN_MEM_MB:-1024}"
+min_docker_major="${SUNCROW_SCAN_MIN_DOCKER_MAJOR:-24}"
+for arg in "$@"; do
+  case "$arg" in
+    --check|--check-only) check_only=1 ;;
+    --install-deps) auto_install=1 ;;
+    --no-install-deps) auto_install=0 ;;
+    *) echo "unknown argument: $arg" >&2; exit 1 ;;
+  esac
+done
+case "$auto_install" in 0|1) ;; *) echo "SUNCROW_SCAN_AUTO_INSTALL must be 0 or 1" >&2; exit 1 ;; esac
+case "$check_only" in 0|1) ;; *) echo "SUNCROW_SCAN_CHECK_ONLY must be 0 or 1" >&2; exit 1 ;; esac
+case "$min_disk_mb" in ''|*[!0-9]*) echo "SUNCROW_SCAN_MIN_DISK_MB must be a number" >&2; exit 1 ;; esac
+case "$min_mem_mb" in ''|*[!0-9]*) echo "SUNCROW_SCAN_MIN_MEM_MB must be a number" >&2; exit 1 ;; esac
+case "$min_docker_major" in ''|*[!0-9]*) echo "SUNCROW_SCAN_MIN_DOCKER_MAJOR must be a number" >&2; exit 1 ;; esac
+
 control_plane="${SUNCROW_SCAN_CONTROL_PLANE%/}"
 case "$control_plane" in
   https://?*) ;;
@@ -623,36 +642,7 @@ case "$digest_hex" in
   *[!0-9a-f]*) echo "SUNCROW_SCAN_ENGINE_DIGEST must be sha256:<64 lowercase hex>" >&2; exit 1 ;;
 esac
 
-command -v curl >/dev/null 2>&1 || { echo "curl is required for the install preflight" >&2; exit 1; }
-preflight_timeout="${SUNCROW_SCAN_PREFLIGHT_TIMEOUT:-10}"
-preflight() {
-  if [ -n "${SUNCROW_SCAN_CA_FILE:-}" ]; then
-    curl -fsS --max-time "$preflight_timeout" --cacert "$SUNCROW_SCAN_CA_FILE" -o /dev/null "$SUNCROW_SCAN_CONTROL_PLANE/api/health"
-  else
-    curl -fsS --max-time "$preflight_timeout" -o /dev/null "$SUNCROW_SCAN_CONTROL_PLANE/api/health"
-  fi
-}
-set +e
-preflight
-preflight_code=$?
-set -e
-if [ "$preflight_code" -ne 0 ]; then
-  case "$preflight_code" in
-    6) echo "preflight: DNS lookup failed for the control-plane host" >&2 ;;
-    7) echo "preflight: cannot connect to the control plane (check port 443 and firewall/NAT)" >&2 ;;
-    35|60) echo "preflight: TLS handshake failed; set SUNCROW_SCAN_CA_FILE for a private CA" >&2 ;;
-    22) echo "preflight: the control plane returned an HTTP error for /api/health" >&2 ;;
-    *) echo "preflight: /api/health failed (curl exit $preflight_code)" >&2 ;;
-  esac
-  exit 1
-fi
-
-command -v docker >/dev/null 2>&1 || { echo "docker is required" >&2; exit 1; }
 docker_socket="${SUNCROW_SCAN_DOCKER_SOCKET:-/var/run/docker.sock}"
-[ -S "$docker_socket" ] || { echo "container runtime socket is required at $docker_socket" >&2; exit 1; }
-arch=$(uname -m)
-case "$arch" in x86_64|amd64|aarch64|arm64) ;; *) echo "unsupported architecture: $arch" >&2; exit 1;; esac
-
 state_dir="${SUNCROW_SCAN_STATE_DIR:-/var/lib/suncrow}"
 work_root="$state_dir/work"
 token_file="$state_dir/scan-node-token"
@@ -661,6 +651,251 @@ case "$node_network" in
   bridge|host|none) ;;
   *) echo "unsupported SUNCROW_SCAN_NODE_NETWORK: $node_network" >&2; exit 1 ;;
 esac
+
+failures=0
+warnings=0
+pass() { printf '[PASS] %s\n' "$*"; }
+warn() { printf '[WARN] %s\n' "$*"; warnings=$((warnings + 1)); }
+fail() { printf '[FAIL] %s\n' "$*" >&2; failures=$((failures + 1)); }
+info() { printf '[INFO] %s\n' "$*"; }
+
+pkg_mgr=""
+detect_pkg_mgr() {
+  if [ -n "$pkg_mgr" ]; then return 0; fi
+  for candidate in apt-get dnf yum apk; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      pkg_mgr="$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+install_packages() {
+  if ! detect_pkg_mgr; then
+    fail "no supported package manager found (apt-get, dnf, yum or apk)"
+    return 1
+  fi
+  info "installing $* with $pkg_mgr"
+  case "$pkg_mgr" in
+    apt-get)
+      DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null
+      DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
+      ;;
+    dnf) dnf install -y "$@" ;;
+    yum) yum install -y "$@" ;;
+    apk) apk add --no-cache "$@" ;;
+  esac
+}
+
+install_docker() {
+  case "$pkg_mgr" in
+    apt-get) install_packages docker.io ;;
+    dnf|yum) install_packages docker || install_packages moby-engine ;;
+    apk) install_packages docker ;;
+    *) return 1 ;;
+  esac
+}
+
+start_docker() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable --now docker >/dev/null 2>&1 || systemctl start docker >/dev/null 2>&1 || true
+  elif command -v service >/dev/null 2>&1; then
+    service docker start >/dev/null 2>&1 || true
+  elif command -v rc-service >/dev/null 2>&1; then
+    rc-service docker start >/dev/null 2>&1 || true
+  fi
+}
+
+can_auto_install() {
+  [ "$auto_install" = "1" ] && [ "$check_only" = "0" ] && [ "$(id -u)" -eq 0 ]
+}
+
+if command -v curl >/dev/null 2>&1; then
+  pass "curl is installed"
+else
+  if [ "$check_only" = "1" ]; then
+    fail "curl is not installed (check-only mode does not modify the host)"
+  elif can_auto_install; then
+    if install_packages curl && command -v curl >/dev/null 2>&1; then
+      pass "curl installed"
+    else
+      fail "curl is not installed and automatic installation failed"
+    fi
+  else
+    fail "curl is not installed; rerun as root with auto-install enabled or install it manually"
+  fi
+fi
+
+if [ -n "${SUNCROW_SCAN_CA_FILE:-}" ]; then
+  if [ -r "$SUNCROW_SCAN_CA_FILE" ]; then
+    pass "CA file is readable"
+  else
+    fail "SUNCROW_SCAN_CA_FILE is not readable: $SUNCROW_SCAN_CA_FILE"
+  fi
+fi
+
+if command -v curl >/dev/null 2>&1; then
+  preflight_timeout="${SUNCROW_SCAN_PREFLIGHT_TIMEOUT:-10}"
+  preflight() {
+    if [ -n "${SUNCROW_SCAN_CA_FILE:-}" ]; then
+      curl -fsS --max-time "$preflight_timeout" --cacert "$SUNCROW_SCAN_CA_FILE" -o /dev/null "$SUNCROW_SCAN_CONTROL_PLANE/api/health"
+    else
+      curl -fsS --max-time "$preflight_timeout" -o /dev/null "$SUNCROW_SCAN_CONTROL_PLANE/api/health"
+    fi
+  }
+  set +e
+  preflight
+  preflight_code=$?
+  set -e
+  if [ "$preflight_code" -eq 0 ]; then
+    pass "control plane is reachable"
+  else
+    case "$preflight_code" in
+      6) fail "preflight: DNS lookup failed for the control-plane host" ;;
+      7) fail "preflight: cannot connect to the control plane (check port 443 and firewall/NAT)" ;;
+      35|60) fail "preflight: TLS handshake failed; set SUNCROW_SCAN_CA_FILE for a private CA" ;;
+      22) fail "preflight: the control plane returned an HTTP error for /api/health" ;;
+      *) fail "preflight: /api/health failed (curl exit $preflight_code)" ;;
+    esac
+  fi
+fi
+
+arch=$(uname -m)
+case "$arch" in
+  x86_64|amd64|aarch64|arm64) pass "architecture is $arch" ;;
+  *) fail "unsupported architecture: $arch" ;;
+esac
+
+if ! command -v docker >/dev/null 2>&1; then
+  if [ "$check_only" = "1" ]; then
+    fail "docker is not installed (check-only mode does not modify the host)"
+  elif can_auto_install; then
+    if detect_pkg_mgr; then
+      info "docker is missing; installing Docker Engine with $pkg_mgr"
+      if ! install_docker; then
+        fail "automatic Docker installation failed"
+      fi
+    else
+      fail "no supported package manager found; install Docker Engine manually"
+    fi
+  else
+    fail "docker is not installed; rerun as root with auto-install enabled or install Docker Engine manually"
+  fi
+fi
+
+if command -v docker >/dev/null 2>&1; then
+  pass "docker CLI is installed"
+  if [ -S "$docker_socket" ]; then
+    pass "docker socket is present at $docker_socket"
+  else
+    if can_auto_install; then
+      info "docker socket is missing; starting Docker"
+      start_docker
+      attempts=0
+      while [ ! -S "$docker_socket" ] && [ "$attempts" -lt 30 ]; do
+        sleep 1
+        attempts=$((attempts + 1))
+      done
+    fi
+    if [ -S "$docker_socket" ]; then
+      pass "docker socket is present at $docker_socket"
+    else
+      fail "container runtime socket is required at $docker_socket"
+    fi
+  fi
+  if [ -S "$docker_socket" ]; then
+    daemon_ready=0
+    attempts=0
+    while [ "$attempts" -lt 15 ]; do
+      if docker info >/dev/null 2>&1; then
+        daemon_ready=1
+        break
+      fi
+      sleep 1
+      attempts=$((attempts + 1))
+    done
+    if [ "$daemon_ready" -eq 1 ]; then
+      pass "docker daemon is reachable"
+      docker_version="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
+      if [ -n "$docker_version" ]; then
+        docker_major="${docker_version%%.*}"
+        case "$docker_major" in
+          ''|*[!0-9]*) warn "could not parse Docker version: $docker_version" ;;
+          *)
+            if [ "$docker_major" -lt "$min_docker_major" ]; then
+              warn "Docker $docker_version is older than the recommended $min_docker_major"
+            else
+              pass "Docker $docker_version"
+            fi
+            ;;
+        esac
+      else
+        warn "could not determine the Docker server version"
+      fi
+    else
+      fail "docker daemon is not reachable; check that Docker is running and the current user can access $docker_socket"
+    fi
+  fi
+else
+  fail "docker CLI is still unavailable"
+fi
+
+state_parent="$state_dir"
+while [ ! -d "$state_parent" ] && [ "$state_parent" != "/" ]; do
+  state_parent=$(dirname "$state_parent")
+done
+free_mb="$(df -Pk "$state_parent" 2>/dev/null | awk 'NR==2 {print int($4 / 1024)}' || true)"
+case "$free_mb" in
+  ''|*[!0-9]*) warn "could not determine free disk space for $state_parent" ;;
+  *)
+    if [ "$free_mb" -lt "$min_disk_mb" ]; then
+      warn "free disk space ${free_mb}MB is below the recommended ${min_disk_mb}MB"
+    else
+      pass "free disk space ${free_mb}MB"
+    fi
+    ;;
+esac
+
+mem_mb="$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null || true)"
+case "$mem_mb" in
+  ''|*[!0-9]*) warn "could not determine available memory" ;;
+  *)
+    if [ "$mem_mb" -lt "$min_mem_mb" ]; then
+      warn "memory ${mem_mb}MB is below the recommended ${min_mem_mb}MB"
+    else
+      pass "memory ${mem_mb}MB"
+    fi
+    ;;
+esac
+
+if [ -d "$state_dir" ]; then
+  if [ -w "$state_dir" ]; then
+    pass "state directory is writable"
+  else
+    fail "state directory is not writable: $state_dir"
+  fi
+else
+  if [ -w "$state_parent" ]; then
+    pass "state directory can be created"
+  else
+    fail "cannot create state directory: $state_dir"
+  fi
+fi
+
+if [ "$check_only" = "1" ]; then
+  if [ "$failures" -gt 0 ]; then
+    echo "preflight: $failures failed, $warnings warning(s); no changes were made" >&2
+    exit 1
+  fi
+  echo "preflight: passed with $warnings warning(s); no changes were made"
+  exit 0
+fi
+if [ "$failures" -gt 0 ]; then
+  echo "preflight: $failures failed, $warnings warning(s); installation stopped" >&2
+  exit 1
+fi
+
 mkdir -p "$work_root"
 chown -R 65532:65532 "$state_dir" 2>/dev/null || true
 chmod 700 "$state_dir"
@@ -669,7 +904,6 @@ if [ -f "$token_file" ]; then chmod 600 "$token_file"; fi
 
 ca_file=""
 if [ -n "${SUNCROW_SCAN_CA_FILE:-}" ]; then
-  [ -r "$SUNCROW_SCAN_CA_FILE" ] || { echo "SUNCROW_SCAN_CA_FILE is not readable: $SUNCROW_SCAN_CA_FILE" >&2; exit 1; }
   ca_file="$state_dir/ca.pem"
   cp "$SUNCROW_SCAN_CA_FILE" "$ca_file"
   chmod 644 "$ca_file"
