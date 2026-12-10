@@ -393,7 +393,7 @@ func (s *ScanStore) EnsureEnginePacks(cfg ScanEngineConfig) error {
 		image = "suncrow-scan-engine:dev"
 	}
 	digest := strings.TrimSpace(cfg.Digest)
-	pinned := validImageDigest(digest)
+	pinned := ValidImageDigest(digest)
 	enabled := pinned || cfg.AllowUnpinned
 	if digest == "" {
 		digest = "local-dev"
@@ -426,7 +426,10 @@ WHERE engine=$1 AND version=$2 AND image_digest<>$3`, spec.Engine, spec.Version,
 	return nil
 }
 
-func validImageDigest(digest string) bool {
+// ValidImageDigest reports whether digest is a fully pinned sha256 image
+// digest. Remote nodes require a pinned digest; an unpinned local development
+// image is only usable when the operator explicitly allows it.
+func ValidImageDigest(digest string) bool {
 	if !strings.HasPrefix(digest, "sha256:") {
 		return false
 	}

@@ -503,7 +503,10 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	defer hbCancel()
 	go c.leaseHeartbeat(hbCtx, cancel, item.ID)
 
-	image := c.engineImage(claim)
+	image, imageErr := c.engineImage(claim)
+	if imageErr != nil {
+		return c.finish(ctx, claim, scan.RunStatusFailed, -1, imageErr.Error(), nil)
+	}
 	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, claim.EgressLabel, screenshotRequested(claim.WorkItem.Params), engineArgs)...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
@@ -638,7 +641,7 @@ func (c *nodeClient) finish(ctx context.Context, claim scan.WorkClaim, status st
 	return lastErr
 }
 
-func (c *nodeClient) engineImage(claim scan.WorkClaim) string {
+func (c *nodeClient) engineImage(claim scan.WorkClaim) (string, error) {
 	image := c.cfg.engineImage
 	digest := ""
 	if claim.EnginePack != nil {
@@ -648,12 +651,16 @@ func (c *nodeClient) engineImage(claim scan.WorkClaim) string {
 		digest = claim.EnginePack.ImageDigest
 	}
 	if strings.HasPrefix(digest, "sha256:") {
-		return image + "@" + digest
+		return image + "@" + digest, nil
 	}
 	if !c.cfg.allowUnpinned {
-		log.Printf("[scan-node] engine pack %s is unpinned; using image as-is because the server enabled it", claim.WorkItem.Engine)
+		return "", fmt.Errorf(
+			"engine pack %s is not pinned by sha256; set SUNCROW_SCAN_ALLOW_UNPINNED=1 only for a local development image",
+			claim.WorkItem.Engine,
+		)
 	}
-	return image
+	log.Printf("[scan-node] engine pack %s is unpinned; using the local image as allowed by SUNCROW_SCAN_ALLOW_UNPINNED", claim.WorkItem.Engine)
+	return image, nil
 }
 
 func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, screenshot bool, args []string) []string {

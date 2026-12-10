@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -309,5 +310,136 @@ func TestScanClaimHonorsNodeEngineCapabilities(t *testing.T) {
 	claims, err = store.ClaimScanWork(local, instance, 1)
 	if err != nil || len(claims) != 1 || claims[0].WorkItem.Engine != "httpx" {
 		t.Fatalf("claim after capability update: %v %+v", err, claims)
+	}
+}
+
+func TestScanClaimRemoteRequiresPinnedEnginePack(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	resetScanJobs(t, d)
+	store := d.Scans()
+	if err := store.EnsureBuiltinProfiles(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureEnginePacks(ScanEngineConfig{
+		Image: "suncrow-scan-engine:test", Digest: "local-dev", AllowUnpinned: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureLocalScanNode(t.TempDir(), 2, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	suffix := time.Now().UnixNano()
+	token, tokenRecord, err := store.CreateRegistrationToken(
+		fmt.Sprintf("pinned-%d", suffix), nil, time.Hour, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM scan_node_registration_tokens WHERE id=$1`, tokenRecord.ID) })
+	remote, _, err := store.RegisterScanNode(token, scan.NodeRegisterRequest{
+		Name:         fmt.Sprintf("remote-pinned-%d", suffix),
+		InstanceID:   fmt.Sprintf("remote-inst-%d", suffix),
+		Version:      "test",
+		Capabilities: json.RawMessage(`{"engines":["subfinder"]}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DecommissionScanNode(remote.ID, "test cleanup") })
+
+	remoteInstance := fmt.Sprintf("remote-live-%d", suffix)
+	if _, err := store.HeartbeatScanNode(remote.ID, scan.NodeHeartbeatRequest{
+		InstanceID: remoteInstance, Status: scan.NodeStatusOnline,
+		Capabilities: json.RawMessage(`{"engines":["subfinder"]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	localNodes, err := store.ListScanNodes(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local *scan.Node
+	for i := range localNodes {
+		if localNodes[i].Kind == scan.NodeKindLocal {
+			local = &localNodes[i]
+		}
+	}
+	if local == nil {
+		t.Fatal("local node missing")
+	}
+	localInstance := fmt.Sprintf("local-live-%d", suffix)
+	if _, err := store.HeartbeatScanNode(local.ID, scan.NodeHeartbeatRequest{
+		InstanceID: localInstance, Status: scan.NodeStatusOnline,
+		Capabilities: json.RawMessage(`{"engines":["subfinder"]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	autoJob, err := store.CreateScanJob(CreateScanJobReq{
+		Name: "unpinned-auto", TargetSource: scan.TargetSourceManual,
+		Scope: json.RawMessage(fmt.Sprintf(
+			`{"root_domains":["pinned-%d.example.com"]}`, suffix)),
+		NodePlacement: scan.NodePlacementAuto,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM scan_jobs WHERE id=$1`, autoJob.ID) })
+	if _, err := store.StartScanJob(autoJob.ID); err != nil {
+		t.Fatal(err)
+	}
+	remote, _ = store.GetScanNode(remote.ID)
+	claims, err := store.ClaimScanWork(remote, remoteInstance, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 0 {
+		t.Fatalf("remote node claimed unpinned work: %+v", claims)
+	}
+
+	local, _ = store.GetScanNode(local.ID)
+	claims, err = store.ClaimScanWork(local, localInstance, 1)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("local node should claim unpinned work: %v %+v", err, claims)
+	}
+
+	pinnedJob, err := store.CreateScanJob(CreateScanJobReq{
+		Name: "unpinned-pinned-node", TargetSource: scan.TargetSourceManual,
+		Scope: json.RawMessage(fmt.Sprintf(
+			`{"root_domains":["pinned-node-%d.example.com"]}`, suffix)),
+		NodePlacement: scan.NodePlacementPinned,
+		PinnedNodeID:  &remote.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM scan_jobs WHERE id=$1`, pinnedJob.ID) })
+	if _, err := store.StartScanJob(pinnedJob.ID); err != nil {
+		t.Fatal(err)
+	}
+	claims, err = store.ClaimScanWork(remote, remoteInstance, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 0 {
+		t.Fatalf("pinned remote node claimed unpinned work: %+v", claims)
+	}
+
+	pinnedDigest := "sha256:" + strings.Repeat("a", 64)
+	if err := store.EnsureEnginePacks(ScanEngineConfig{
+		Image: "ghcr.io/example/suncrow-scan-engine", Digest: pinnedDigest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claims, err = store.ClaimScanWork(remote, remoteInstance, 1)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("pinned remote claim: %v %+v", err, claims)
+	}
+	if claims[0].EnginePack == nil || claims[0].EnginePack.ImageDigest != pinnedDigest {
+		t.Fatalf("claim pack = %+v, want digest %s", claims[0].EnginePack, pinnedDigest)
 	}
 }
