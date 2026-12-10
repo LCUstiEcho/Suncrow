@@ -71,6 +71,11 @@ type Server struct {
 	agentAckMu       sync.Mutex
 	agentAcks        map[string]chan link.EgressAck
 
+	// scanPublicURL is the public base URL written into remote scan-node
+	// install commands. It must be reachable by the node, not just by the
+	// operator's browser (env SUNCROW_SCAN_PUBLIC_URL).
+	scanPublicURL string
+
 	scrubSecrets bool // drop SUNCROW_PG_DSN and the API keys from the environment once read (binary only)
 
 	execPriv       ExecPrivilege // identity agent processes run under; zero keeps the server's own
@@ -1055,6 +1060,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/scan/schedules/{id}/resume", perm.Operate, s.resumeScanSchedule)
 	s.handle(mux, "GET /api/scan/schedules/{id}/runs", perm.View, s.listScanScheduleRuns)
 	s.handle(mux, "GET /api/scan/nodes", perm.Operate, s.listScanNodes)
+	s.handle(mux, "GET /api/scan/nodes/install-context", perm.SystemAdmin, s.scanNodeInstallContext)
 	s.handle(mux, "GET /api/scan/nodes/{id}", perm.Operate, s.getScanNode)
 	s.handle(mux, "GET /api/scan/nodes/{id}/events", perm.Operate, s.listScanNodeEvents)
 	s.handle(mux, "PUT /api/scan/nodes/{id}/labels", perm.SystemAdmin, s.updateScanNodeLabels)

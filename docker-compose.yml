@@ -120,6 +120,14 @@ services:
       SUNCROW_SCAN_ENGINE_IMAGE: ${SUNCROW_SCAN_ENGINE_IMAGE:-}
       SUNCROW_SCAN_ENGINE_DIGEST: ${SUNCROW_SCAN_ENGINE_DIGEST:-}
       SUNCROW_SCAN_ALLOW_UNPINNED: ${SUNCROW_SCAN_ALLOW_UNPINNED:-}
+      # Public base URL written into remote scan-node install commands. Set
+      # this when operators reach the panel through a different host than the
+      # node does (reverse proxy, private IP, split DNS). Must be HTTPS for a
+      # public host.
+      SUNCROW_SCAN_PUBLIC_URL: ${SUNCROW_SCAN_PUBLIC_URL:-}
+      # Development-only escape hatch for a public HTTP control plane. Leave
+      # unset in production; remote registration tokens travel in a header.
+      SUNCROW_SCAN_ALLOW_INSECURE_HTTP: ${SUNCROW_SCAN_ALLOW_INSECURE_HTTP:-}
       # Retention for raw scan artifacts in days; unset/0 keeps them forever.
       SUNCROW_SCAN_ARTIFACT_RETENTION_DAYS: ${SUNCROW_SCAN_ARTIFACT_RETENTION_DAYS:-30}
       # Require every claiming node to declare a non-direct egress label.

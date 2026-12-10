@@ -9,7 +9,9 @@ import (
 	"io"
 	"log"
 	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -385,8 +387,179 @@ func writeScanNodeErr(w http.ResponseWriter, err error) {
 	}
 }
 
+// WithScanPublicURL configures the base URL written into remote scan-node
+// install commands. An empty value keeps the request host as a fallback, but
+// public HTTP installs are still refused.
+func WithScanPublicURL(publicURL string) Option {
+	return func(s *Server) {
+		s.scanPublicURL = strings.TrimRight(strings.TrimSpace(publicURL), "/")
+	}
+}
+
+type scanInstallContext struct {
+	BaseURL          string   `json:"base_url"`
+	Source           string   `json:"source"`
+	Secure           bool     `json:"secure"`
+	Private          bool     `json:"private"`
+	InsecureOverride bool     `json:"insecure_override"`
+	EngineImage      string   `json:"engine_image"`
+	EngineDigest     string   `json:"engine_digest"`
+	EnginePinned     bool     `json:"engine_pinned"`
+	RemoteAllowed    bool     `json:"remote_allowed"`
+	Warnings         []string `json:"warnings"`
+}
+
+// GET /api/scan/nodes/install-context
+func (s *Server) scanNodeInstallContext(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	base, source := s.scanPublicBaseURL(r)
+	scheme, host, validBase := scanBaseURLParts(base)
+	secure := validBase && scheme == "https"
+	private := validBase && scanHostIsPrivate(host)
+	override := scanInsecureHTTPAllowed()
+
+	image, digest := "", ""
+	packs, err := store.ListScanEnginePacks()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "load engine packs: "+err.Error())
+		return
+	}
+	image, digest = scanDefaultPack(packs)
+	pinned := db.ValidImageDigest(digest)
+	remoteAllowed := pinned && (secure || private || override)
+	if !validBase {
+		remoteAllowed = false
+	}
+
+	warnings := make([]string, 0, 4)
+	if !validBase {
+		warnings = append(warnings, "the configured control-plane URL is not a valid http(s) base URL")
+	}
+	if source == "request" {
+		warnings = append(warnings, "SUNCROW_SCAN_PUBLIC_URL is not set; the command uses this request's host, which may not be reachable from the node")
+	}
+	if validBase && !secure && !private && !override {
+		warnings = append(warnings, "a public control plane must use HTTPS; set SUNCROW_SCAN_PUBLIC_URL to the https URL")
+	}
+	if !pinned {
+		warnings = append(warnings, "the engine image digest is not pinned by sha256; remote nodes need a published image pinned by digest")
+	}
+	if scanLocalOnlyImage(image) {
+		warnings = append(warnings, "the engine image is a local-development image and cannot be pulled by a remote host")
+	}
+
+	writeJSON(w, http.StatusOK, scanInstallContext{
+		BaseURL:          base,
+		Source:           source,
+		Secure:           secure,
+		Private:          private,
+		InsecureOverride: override,
+		EngineImage:      image,
+		EngineDigest:     digest,
+		EnginePinned:     pinned,
+		RemoteAllowed:    remoteAllowed,
+		Warnings:         warnings,
+	})
+}
+
+func scanDefaultPack(packs []scan.EnginePack) (string, string) {
+	for _, pack := range packs {
+		if pack.Enabled && db.ValidImageDigest(pack.ImageDigest) {
+			return pack.Image, pack.ImageDigest
+		}
+	}
+	for _, pack := range packs {
+		if pack.Enabled {
+			return pack.Image, pack.ImageDigest
+		}
+	}
+	return "", ""
+}
+
+func scanBaseURLParts(base string) (string, string, bool) {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || u.Host == "" {
+		return "", "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", "", false
+	}
+	return scheme, u.Hostname(), true
+}
+
+func scanHostIsPrivate(host string) bool {
+	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") ||
+		strings.HasSuffix(host, ".lan") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+	}
+	// A single-label host (for example http://suncrow:8787) is only resolvable
+	// on an internal network, so treat it as private.
+	return !strings.Contains(host, ".")
+}
+
+func scanLocalOnlyImage(image string) bool {
+	image = strings.ToLower(strings.TrimSpace(image))
+	if image == "" {
+		return false
+	}
+	host := image
+	if i := strings.Index(host, "/"); i >= 0 {
+		host = host[:i]
+	} else {
+		host = ""
+	}
+	return strings.HasSuffix(image, ":local") || host == "localhost" ||
+		strings.HasPrefix(host, "127.") || host == "[::1]"
+}
+
+func scanInsecureHTTPAllowed() bool {
+	return strings.TrimSpace(os.Getenv("SUNCROW_SCAN_ALLOW_INSECURE_HTTP")) == "1"
+}
+
+func (s *Server) scanPublicBaseURL(r *http.Request) (string, string) {
+	if s.scanPublicURL != "" {
+		return s.scanPublicURL, "env"
+	}
+	scheme := "http"
+	if r != nil {
+		if r.TLS != nil {
+			scheme = "https"
+		} else if len(s.trustedProxies) > 0 &&
+			strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+			scheme = "https"
+		}
+	}
+	host := ""
+	if r != nil {
+		host = strings.TrimSpace(r.Host)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "localhost"
+	}
+	return scheme + "://" + host, "request"
+}
+
 // GET /api/scan-node/v1/install.sh
 func (s *Server) scanNodeInstallScript(w http.ResponseWriter, r *http.Request) {
+	base, _ := s.scanPublicBaseURL(r)
+	scheme, host, ok := scanBaseURLParts(base)
+	if !ok || (scheme != "https" && !scanHostIsPrivate(host) && !scanInsecureHTTPAllowed()) {
+		writeErr(w, http.StatusForbidden, "remote scan-node install requires HTTPS; set SUNCROW_SCAN_PUBLIC_URL to the public https URL")
+		return
+	}
 	token := strings.TrimSpace(r.Header.Get("X-Scan-Registration-Token"))
 	if token == "" {
 		writeErr(w, http.StatusUnauthorized, "registration token required")
@@ -412,6 +585,48 @@ set -eu
 : "${SUNCROW_SCAN_ENGINE_IMAGE:?set the pinned scan engine image}"
 : "${SUNCROW_SCAN_ENGINE_DIGEST:?set the pinned sha256 image digest}"
 
+control_plane="${SUNCROW_SCAN_CONTROL_PLANE%/}"
+case "$control_plane" in
+  https://?*) ;;
+  http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*|http://\[::1\]|http://\[::1\]:*) ;;
+  http://10.*|http://192.168.*|http://172.1[6-9].*|http://172.2[0-9].*|http://172.3[01].*) ;;
+  *) echo "SUNCROW_SCAN_CONTROL_PLANE must use https for public hosts (got $control_plane)" >&2; exit 1 ;;
+esac
+SUNCROW_SCAN_CONTROL_PLANE="$control_plane"
+
+digest_hex="${SUNCROW_SCAN_ENGINE_DIGEST#sha256:}"
+if [ "$digest_hex" = "$SUNCROW_SCAN_ENGINE_DIGEST" ] || [ ${#digest_hex} -ne 64 ]; then
+  echo "SUNCROW_SCAN_ENGINE_DIGEST must be sha256:<64 lowercase hex>" >&2
+  exit 1
+fi
+case "$digest_hex" in
+  *[!0-9a-f]*) echo "SUNCROW_SCAN_ENGINE_DIGEST must be sha256:<64 lowercase hex>" >&2; exit 1 ;;
+esac
+
+command -v curl >/dev/null 2>&1 || { echo "curl is required for the install preflight" >&2; exit 1; }
+preflight_timeout="${SUNCROW_SCAN_PREFLIGHT_TIMEOUT:-10}"
+preflight() {
+  if [ -n "${SUNCROW_SCAN_CA_FILE:-}" ]; then
+    curl -fsS --max-time "$preflight_timeout" --cacert "$SUNCROW_SCAN_CA_FILE" -o /dev/null "$SUNCROW_SCAN_CONTROL_PLANE/api/health"
+  else
+    curl -fsS --max-time "$preflight_timeout" -o /dev/null "$SUNCROW_SCAN_CONTROL_PLANE/api/health"
+  fi
+}
+set +e
+preflight
+preflight_code=$?
+set -e
+if [ "$preflight_code" -ne 0 ]; then
+  case "$preflight_code" in
+    6) echo "preflight: DNS lookup failed for the control-plane host" >&2 ;;
+    7) echo "preflight: cannot connect to the control plane (check port 443 and firewall/NAT)" >&2 ;;
+    35|60) echo "preflight: TLS handshake failed; set SUNCROW_SCAN_CA_FILE for a private CA" >&2 ;;
+    22) echo "preflight: the control plane returned an HTTP error for /api/health" >&2 ;;
+    *) echo "preflight: /api/health failed (curl exit $preflight_code)" >&2 ;;
+  esac
+  exit 1
+fi
+
 command -v docker >/dev/null 2>&1 || { echo "docker is required" >&2; exit 1; }
 docker_socket="${SUNCROW_SCAN_DOCKER_SOCKET:-/var/run/docker.sock}"
 [ -S "$docker_socket" ] || { echo "container runtime socket is required at $docker_socket" >&2; exit 1; }
@@ -432,9 +647,20 @@ chmod 700 "$state_dir"
 chmod 755 "$work_root"
 if [ -f "$token_file" ]; then chmod 600 "$token_file"; fi
 
-docker pull "$SUNCROW_SCAN_ENGINE_IMAGE@$SUNCROW_SCAN_ENGINE_DIGEST"
+ca_file=""
+if [ -n "${SUNCROW_SCAN_CA_FILE:-}" ]; then
+  [ -r "$SUNCROW_SCAN_CA_FILE" ] || { echo "SUNCROW_SCAN_CA_FILE is not readable: $SUNCROW_SCAN_CA_FILE" >&2; exit 1; }
+  ca_file="$state_dir/ca.pem"
+  cp "$SUNCROW_SCAN_CA_FILE" "$ca_file"
+  chmod 644 "$ca_file"
+fi
+
+if ! docker pull "$SUNCROW_SCAN_ENGINE_IMAGE@$SUNCROW_SCAN_ENGINE_DIGEST"; then
+  echo "failed to pull $SUNCROW_SCAN_ENGINE_IMAGE@$SUNCROW_SCAN_ENGINE_DIGEST; check registry credentials and CA trust" >&2
+  exit 1
+fi
 docker rm -f suncrow-scan-node >/dev/null 2>&1 || true
-docker run -d --restart=unless-stopped \
+set -- docker run -d --restart=unless-stopped \
   --name suncrow-scan-node \
   --network "$node_network" \
   --read-only --cap-drop=ALL --security-opt=no-new-privileges \
@@ -451,6 +677,10 @@ docker run -d --restart=unless-stopped \
   -e SUNCROW_SCAN_ENGINE_IMAGE="$SUNCROW_SCAN_ENGINE_IMAGE" \
   -e SUNCROW_SCAN_EGRESS_PROXY="${SUNCROW_SCAN_EGRESS_PROXY:-}" \
   -e SUNCROW_SCAN_DOCKER_NETWORK="${SUNCROW_SCAN_DOCKER_NETWORK:-bridge}" \
-  -e SUNCROW_SCAN_ALLOW_UNPINNED="${SUNCROW_SCAN_ALLOW_UNPINNED:-0}" \
-  "$SUNCROW_SCAN_ENGINE_IMAGE@$SUNCROW_SCAN_ENGINE_DIGEST"
+  -e SUNCROW_SCAN_ALLOW_UNPINNED="${SUNCROW_SCAN_ALLOW_UNPINNED:-0}"
+if [ -n "$ca_file" ]; then
+  set -- "$@" -v "$ca_file:/etc/ssl/certs/suncrow-ca.pem:ro" -e SSL_CERT_FILE=/etc/ssl/certs/suncrow-ca.pem
+fi
+set -- "$@" "$SUNCROW_SCAN_ENGINE_IMAGE@$SUNCROW_SCAN_ENGINE_DIGEST"
+"$@"
 `

@@ -21,6 +21,10 @@ func TestScanNodeInstallScriptContract(t *testing.T) {
 		"SUNCROW_SCAN_EGRESS_PROXY",
 		`"$state_dir:$state_dir"`,
 		"$SUNCROW_SCAN_ENGINE_IMAGE@$SUNCROW_SCAN_ENGINE_DIGEST",
+		"SUNCROW_SCAN_CA_FILE",
+		"sha256:<64 lowercase hex>",
+		"preflight:",
+		"SSL_CERT_FILE",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("install script is missing %q", want)

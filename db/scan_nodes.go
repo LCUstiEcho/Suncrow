@@ -799,6 +799,7 @@ WHERE n.kind='local' AND w.state IN ('leased','running')`).Scan(&localActive)
 		localSaturated = onlineLocal == 0 || localActive >= localCap
 	}
 	placement := `(j.node_placement IN ('local_only','local_first','auto') OR (j.node_placement='pinned' AND j.pinned_node_id=$1))`
+	requirePinned := node.Kind == scan.NodeKindRemote
 	if node.Kind == scan.NodeKindRemote {
 		if localSaturated {
 			placement = `(j.node_placement='auto' OR (j.node_placement='local_first' AND j.allow_remote_overflow) OR (j.node_placement='pinned' AND j.pinned_node_id=$1))`
@@ -814,10 +815,15 @@ WHERE w.state='pending'
   AND (w.not_before IS NULL OR w.not_before <= now())
   AND j.status IN ('queued','running')
   AND ($3::text[] IS NULL OR w.engine = ANY($3::text[]))
+  AND ($4::bool = false OR EXISTS (
+    SELECT 1 FROM scan_engine_packs p
+    WHERE p.engine = w.engine AND p.enabled
+      AND p.image_digest ~ '^sha256:[0-9a-f]{64}$'
+  ))
   AND `+placement+`
 ORDER BY w.priority DESC, w.id
 FOR UPDATE OF w SKIP LOCKED
-LIMIT $2`, node.ID, limit, scan.EligibleEngines(node))
+LIMIT $2`, node.ID, limit, scan.EligibleEngines(node), requirePinned)
 	if err != nil {
 		return nil, err
 	}
@@ -851,7 +857,7 @@ RETURNING lease_epoch, job_id, engine`, node.ID, instanceID, defaultLeaseTTL.Str
 		if err != nil {
 			return nil, err
 		}
-		pack, perr := loadEnginePackTx(tx, engine)
+		pack, perr := loadEnginePackTx(tx, engine, requirePinned)
 		if perr != nil {
 			return nil, perr
 		}
@@ -896,7 +902,7 @@ FROM scan_work_items WHERE id=$1`, id))
 	return claims, nil
 }
 
-func loadEnginePackTx(tx *sql.Tx, engine string) (*scan.EnginePack, error) {
+func loadEnginePackTx(tx *sql.Tx, engine string, requirePinned bool) (*scan.EnginePack, error) {
 	var (
 		p   scan.EnginePack
 		in  []byte
@@ -904,7 +910,9 @@ func loadEnginePackTx(tx *sql.Tx, engine string) (*scan.EnginePack, error) {
 	)
 	err := tx.QueryRow(`
 SELECT id, engine, version, image, image_digest, input_schema, output_schema, enabled, created_at
-FROM scan_engine_packs WHERE engine=$1 ORDER BY enabled DESC, id DESC LIMIT 1`, engine).
+FROM scan_engine_packs
+WHERE engine=$1 AND ($2::bool = false OR image_digest ~ '^sha256:[0-9a-f]{64}$')
+ORDER BY enabled DESC, id DESC LIMIT 1`, engine, requirePinned).
 		Scan(&p.ID, &p.Engine, &p.Version, &p.Image, &p.ImageDigest, &in, &out, &p.Enabled, &p.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("engine pack %s not configured", engine)

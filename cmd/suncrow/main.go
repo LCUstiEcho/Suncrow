@@ -45,6 +45,7 @@ type configSnapshot struct {
 	Addr              string   `json:"addr"`
 	AgentAddr         string   `json:"agent_addr"`
 	AgentURL          string   `json:"agent_url"`
+	ScanPublicURL     string   `json:"scan_public_url"`
 	Proxy             string   `json:"proxy"`
 	NoiseProfile      string   `json:"noise_profile"`
 	UntrustedBoundary bool     `json:"untrusted_boundary"`
@@ -124,6 +125,7 @@ func run() int {
 		sharedBrowserLockTimeout = flag.Duration("shared-browser-lock-timeout", envDuration("SUNCROW_SHARED_BROWSER_LOCK_TIMEOUT", server.DefaultSharedBrowserLockTimeout), "how long an idle operator take-over or ask_operator hold keeps the shared browser before automatically expiring (env SUNCROW_SHARED_BROWSER_LOCK_TIMEOUT)")
 		agentAddr                = flag.String("agent-addr", envValue("SUNCROW_AGENT_ADDR", ":8443"), "agent enrollment/link mTLS listen address (env SUNCROW_AGENT_ADDR; empty disables it)")
 		agentURL                 = flag.String("agent-url", envValue("SUNCROW_AGENT_URL", ""), "public https base URL written into agent install commands (env SUNCROW_AGENT_URL)")
+		scanPublicURL            = flag.String("scan-public-url", envValue("SUNCROW_SCAN_PUBLIC_URL", ""), "public base URL written into remote scan-node install commands (env SUNCROW_SCAN_PUBLIC_URL)")
 		agentServerNames         = flag.String("agent-server-names", envValue("SUNCROW_AGENT_SERVER_NAMES", ""), "comma-separated extra DNS names for the agent-link TLS certificate")
 		agentServerIPs           = flag.String("agent-server-ips", envValue("SUNCROW_AGENT_SERVER_IPS", ""), "comma-separated extra IP addresses for the agent-link TLS certificate")
 		// Development escape of the isolation self-test, off by default (prefer SUNCROW_ALLOW_UNISOLATED=1).
@@ -206,6 +208,7 @@ func run() int {
 		Addr:              *addr,
 		AgentAddr:         *agentAddr,
 		AgentURL:          *agentURL,
+		ScanPublicURL:     *scanPublicURL,
 		Proxy:             *proxy,
 		NoiseProfile:      egress.ProfileFromEnv().Name,
 		UntrustedBoundary: agent.UntrustedBoundaryEnabled(),
@@ -317,6 +320,7 @@ func run() int {
 		server.WithSharedBrowser(*sharedBrowser),
 		server.WithSharedBrowserLockTimeout(*sharedBrowserLockTimeout),
 		server.WithAgentEndpoint(*agentAddr, *agentURL, splitCSVList(*agentServerNames), splitCSVList(*agentServerIPs)),
+		server.WithScanPublicURL(*scanPublicURL),
 		server.WithLocalEgress(server.LocalEgressConfig{
 			Listen: localEgressAddr, Advertise: localEgressAdvertise, DockerNet: localEgressNet,
 		}),
