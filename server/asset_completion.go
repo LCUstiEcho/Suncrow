@@ -180,11 +180,15 @@ func (s *Server) collectIdentityCompletion(store *db.CompletionStore) {
 		return
 	}
 	for _, item := range candidates {
-		if strings.TrimSpace(item.IP) == "" {
-			_ = store.MarkSkipped(db.CompletionKindIdentity, item.AssetID, "no_ip")
+		value := strings.TrimSpace(item.IP)
+		if value == "" {
+			value = strings.TrimSpace(item.Domain)
+		}
+		if value == "" {
+			_ = store.MarkSkipped(db.CompletionKindIdentity, item.AssetID, "no_subject")
 			continue
 		}
-		if !s.m.Enrich().ResolveIdentityForce(item.AssetID, item.IP) {
+		if !s.m.Enrich().ResolveIdentityForce(item.AssetID, value) {
 			_ = store.MarkFailed(db.CompletionKindIdentity, item.AssetID, "queue_full")
 		}
 	}
@@ -302,8 +306,8 @@ func httpCompletionLane(asset *db.Asset, row db.CompletionRow) completionLane {
 }
 
 func identityCompletionLane(asset *db.Asset, row db.CompletionRow) completionLane {
-	if asset.Type != "ip" {
-		return completionLane{State: db.CompletionSkipped, Reason: "no_ip"}
+	if asset.Type != "ip" && asset.Type != "root_domain" && asset.Type != "subdomain" {
+		return completionLane{State: db.CompletionSkipped, Reason: "no_subject"}
 	}
 	if row.State == db.CompletionDone {
 		return completionLane{State: db.CompletionDone}

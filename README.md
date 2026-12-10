@@ -99,6 +99,8 @@ drawer exposes it in a Collection tab, while the agent's `get_asset_context` too
 structured context together with provenance and a gaps list. Missing values are shown as gaps with
 retry state, not hidden behind a dash. Historical assets that only have the old summary fields can be
 queued from the asset overview with a bounded, 7-day-cooled-down backfill.
+Domain assets also get RDAP/WHOIS registration facts (registrar, status, registration/expiry
+events and nameservers), so the Agent sees ownership context and not only DNS records.
 
 ### A scan plane you can operate
 

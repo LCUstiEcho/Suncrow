@@ -86,11 +86,13 @@ func (s *CompletionStore) ClaimHTTP(limit int, retryAfter time.Duration) ([]Comp
 	return s.claim(CompletionKindHTTP, where, limit, retryAfter)
 }
 
-// ClaimIdentity atomically claims IP assets that still need ASN attribution.
-// The lookup is DNS-based (Team Cymru) and does not touch the target.
+// ClaimIdentity atomically claims IP assets that still need ASN attribution and
+// domain assets that still need RDAP/WHOIS registration facts. Neither lookup
+// touches the target.
 func (s *CompletionStore) ClaimIdentity(limit int, retryAfter time.Duration) ([]CompletionCandidate, error) {
 	const where = `
-        a.type='ip' AND COALESCE(a.ip,'') <> ''
+        (a.type='ip' AND COALESCE(a.ip,'') <> '')
+        OR (a.type IN ('root_domain','subdomain') AND COALESCE(a.domain,'') <> '')
     `
 	return s.claim(CompletionKindIdentity, where, limit, retryAfter)
 }
@@ -192,14 +194,17 @@ WHERE asset_id=$1 AND kind=$2`, assetID, kind)
 }
 
 // MarkSkipped records a non-error outcome (no DNS records, no applicable URL,
-// etc.) and rechecks it daily.
+// etc.). Identity lookups are rechecked weekly because RDAP has no answer for
+// many TLDs and a daily retry across the whole domain inventory is wasteful.
 func (s *CompletionStore) MarkSkipped(kind string, assetID int64, reason string) error {
 	if assetID <= 0 {
 		return nil
 	}
 	_, err := s.db.Exec(`
 UPDATE asset_completion
-SET state='skipped', last_error=$3, next_attempt_at=now() + interval '24 hours', updated_at=now()
+SET state='skipped', last_error=$3,
+    next_attempt_at=now() + CASE WHEN $2='identity' THEN interval '7 days' ELSE interval '24 hours' END,
+    updated_at=now()
 WHERE asset_id=$1 AND kind=$2`, assetID, kind, strings.TrimSpace(reason))
 	return err
 }

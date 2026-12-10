@@ -270,6 +270,41 @@ WHERE asset_id=$1 AND kind=$2`, item.id, item.kind); err != nil {
 	}
 }
 
+func TestClaimIdentityIncludesDomains(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	suffix := time.Now().UnixNano()
+	domain := fmt.Sprintf("rdap-claim-%d.example.com", suffix)
+	id, err := d.Assets().UpsertSubdomain(UpsertSubdomainReq{Domain: domain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM assets WHERE id=$1`, id)
+	})
+	if _, err := d.Exec(`
+DELETE FROM asset_completion WHERE asset_id=$1 AND kind='identity'`, id); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := d.Completion().ClaimIdentity(500, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range candidates {
+		if item.AssetID == id {
+			if item.Domain != domain {
+				t.Fatalf("domain = %q, want %q", item.Domain, domain)
+			}
+			return
+		}
+	}
+	t.Fatalf("asset %d (%s) was not claimed", id, domain)
+}
+
 func containsID(ids []int64, want int64) bool {
 	for _, id := range ids {
 		if id == want {

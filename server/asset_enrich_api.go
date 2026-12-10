@@ -81,12 +81,19 @@ func (s *Server) queueAssetEnrichment(assets []*db.Asset) (queued, skipped, drop
 				_ = completion.MarkFailed(db.CompletionKindDNS, asset.ID, "queue_full")
 			}
 		}
-		if asset.Type == "ip" && strings.TrimSpace(asset.IP) != "" {
+		identityValue := ""
+		switch asset.Type {
+		case "ip":
+			identityValue = strings.TrimSpace(asset.IP)
+		case "root_domain", "subdomain":
+			identityValue = strings.TrimSpace(asset.Domain)
+		}
+		if identityValue != "" {
 			if completionActive(assetStates[db.CompletionKindIdentity]) {
 				skipped = append(skipped, "identity:"+strconv.FormatInt(asset.ID, 10))
 			} else if err := completion.Reset(db.CompletionKindIdentity, asset.ID); err != nil {
 				dropped = append(dropped, "identity:"+strconv.FormatInt(asset.ID, 10))
-			} else if s.m.Enrich().ResolveIdentityForce(asset.ID, asset.IP) {
+			} else if s.m.Enrich().ResolveIdentityForce(asset.ID, identityValue) {
 				queued = append(queued, "identity:"+strconv.FormatInt(asset.ID, 10))
 			} else {
 				dropped = append(dropped, "identity:"+strconv.FormatInt(asset.ID, 10))
