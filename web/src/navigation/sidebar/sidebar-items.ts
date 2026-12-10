@@ -120,6 +120,20 @@ export const sidebarItems: NavGroup[] = [
     ],
   },
   {
+    id: 4,
+    label: t("Internal proxy"),
+    items: [
+      { id: "proxy-nodes", title: t("Proxy nodes"), url: "/proxy/nodes", icon: ServerCog, permission: "operate" },
+      {
+        id: "proxy-coverage",
+        title: t("Network coverage"),
+        url: "/proxy/coverage",
+        icon: Radar,
+        permission: "operate",
+      },
+    ],
+  },
+  {
     id: 6,
     label: t("Runtime"),
     items: [
@@ -145,20 +159,6 @@ export const sidebarItems: NavGroup[] = [
         url: "/function/llm-records",
         icon: Radio,
         permission: "system_admin",
-      },
-    ],
-  },
-  {
-    id: 4,
-    label: t("Internal proxy"),
-    items: [
-      { id: "proxy-nodes", title: t("Proxy nodes"), url: "/proxy/nodes", icon: ServerCog, permission: "operate" },
-      {
-        id: "proxy-coverage",
-        title: t("Network coverage"),
-        url: "/proxy/coverage",
-        icon: Radar,
-        permission: "operate",
       },
     ],
   },
