@@ -4537,5 +4537,8 @@
   "Start backfill": "Iniciar preenchimento",
   "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "Preenchimento enfileirado: {queued} tarefas, {skipped} ignoradas, {dropped} descartadas.",
   "Failed to backfill collection: {error}": "Falha ao preencher a coleta: {error}",
-  "Backfill structured collection": "Preencher coleta estruturada"
+  "Backfill structured collection": "Preencher coleta estruturada",
+  "Certificate Transparency": "Certificate Transparency",
+  "Passive DNS": "Passive DNS",
+  "External discovery": "External discovery"
 }

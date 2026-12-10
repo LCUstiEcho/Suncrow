@@ -220,6 +220,16 @@ func TestCollectionBackfillCandidates(t *testing.T) {
 	suffix := time.Now().UnixNano()
 	as := d.Assets()
 	completion := d.Completion()
+	companyID, _, _, _, _, err := d.Companies().CreateCompanyWithScope(
+		fmt.Sprintf("Backfill %d", suffix),
+		"",
+		[]ScopeInput{{Kind: "domain", Value: fmt.Sprintf("backfill-%d.example.com", suffix)}},
+		"test",
+		true,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 	domain := fmt.Sprintf("backfill-%d.example.com", suffix)
 	dnsID, err := as.UpsertSubdomain(UpsertSubdomainReq{Domain: domain})
 	if err != nil {
@@ -236,7 +246,24 @@ func TestCollectionBackfillCandidates(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = d.Exec(`DELETE FROM assets WHERE id = ANY($1::bigint[])`, []int64{dnsID, httpID, ipID})
+		_, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
 	})
+
+	domainIdentityID, err := as.UpsertRootDomain(UpsertRootDomainReq{
+		Domain: fmt.Sprintf("rdap-backfill-%d.example.com", suffix),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM assets WHERE id=$1`, domainIdentityID)
+	})
+	if _, err := d.Exec(`
+UPDATE assets SET company_id=$1, company_source='explicit'
+WHERE id = ANY($2::bigint[])`,
+		companyID, []int64{dnsID, httpID, ipID, domainIdentityID}); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, item := range []struct {
 		kind string
@@ -255,7 +282,7 @@ WHERE asset_id=$1 AND kind=$2`, item.id, item.kind); err != nil {
 		}
 	}
 
-	dns, httpIDs, identity, err := as.CollectionBackfillCandidates(0, 50, 7*24*time.Hour)
+	dns, httpIDs, identity, discovery, err := as.CollectionBackfillCandidates(companyID, 50, 7*24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +294,12 @@ WHERE asset_id=$1 AND kind=$2`, item.id, item.kind); err != nil {
 	}
 	if !containsID(identity, ipID) {
 		t.Fatalf("identity candidates = %v, want %d", identity, ipID)
+	}
+	if !containsID(identity, domainIdentityID) {
+		t.Fatalf("identity candidates = %v, want domain %d", identity, domainIdentityID)
+	}
+	if !containsID(discovery, domainIdentityID) {
+		t.Fatalf("discovery candidates = %v, want root domain %d", discovery, domainIdentityID)
 	}
 }
 
@@ -303,6 +336,65 @@ DELETE FROM asset_completion WHERE asset_id=$1 AND kind='identity'`, id); err !=
 		}
 	}
 	t.Fatalf("asset %d (%s) was not claimed", id, domain)
+}
+
+func TestExternalDiscoveryProvenance(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	suffix := time.Now().UnixNano()
+	root := fmt.Sprintf("discovery-%d.example.com", suffix)
+	ctHost := "ct." + root
+	pdnsHost := "pdns." + root
+	pdnsIP := fmt.Sprintf("198.51.100.%d", suffix%200+10)
+	as := d.Assets()
+	ctID, err := as.WithSource(AssetProvenanceInput{
+		SourceKind: AssetSourceCT,
+		SourceRef:  "certificate-transparency:certspotter",
+		Engine:     "certspotter",
+		ExternalID: "cert-1",
+	}).UpsertSubdomain(UpsertSubdomainReq{Domain: ctHost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdnsID, err := as.WithSource(AssetProvenanceInput{
+		SourceKind: AssetSourcePassiveDNS,
+		SourceRef:  "passive-dns:hackertarget",
+		Engine:     "hackertarget",
+		ExternalID: pdnsHost,
+	}).UpsertSubdomain(UpsertSubdomainReq{
+		Domain: pdnsHost, RecordType: "A", RecordValue: []string{pdnsIP},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM assets WHERE domain = ANY($1::text[])`, []string{root, ctHost, pdnsHost})
+		_, _ = d.Exec(`DELETE FROM assets WHERE ip = $1`, pdnsIP)
+	})
+
+	for _, item := range []struct {
+		id   int64
+		kind string
+	}{{ctID, AssetSourceCT}, {pdnsID, AssetSourcePassiveDNS}} {
+		rows, err := as.ListAssetProvenance(item.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, row := range rows {
+			if row.SourceKind == item.kind {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("asset %d provenance = %+v, want %s", item.id, rows, item.kind)
+		}
+	}
 }
 
 func containsID(ids []int64, want int64) bool {

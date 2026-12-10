@@ -81,12 +81,29 @@ func (s *Server) queueAssetEnrichment(assets []*db.Asset) (queued, skipped, drop
 				_ = completion.MarkFailed(db.CompletionKindDNS, asset.ID, "queue_full")
 			}
 		}
+		if asset.Type == "root_domain" && domain != "" {
+			if completionActive(assetStates[db.CompletionKindDiscovery]) {
+				skipped = append(skipped, "discovery:"+strconv.FormatInt(asset.ID, 10))
+			} else if err := completion.Reset(db.CompletionKindDiscovery, asset.ID); err != nil {
+				dropped = append(dropped, "discovery:"+strconv.FormatInt(asset.ID, 10))
+			} else if s.m.Enrich().DiscoverRootForce(asset.ID, domain) {
+				queued = append(queued, "discovery:"+strconv.FormatInt(asset.ID, 10))
+			} else {
+				dropped = append(dropped, "discovery:"+strconv.FormatInt(asset.ID, 10))
+				_ = completion.MarkFailed(db.CompletionKindDiscovery, asset.ID, "queue_full")
+			}
+		}
 		identityValue := ""
 		switch asset.Type {
 		case "ip":
 			identityValue = strings.TrimSpace(asset.IP)
-		case "root_domain", "subdomain":
+		case "root_domain":
 			identityValue = strings.TrimSpace(asset.Domain)
+		case "subdomain":
+			identityValue = strings.TrimSpace(asset.RootDomain)
+			if identityValue == "" {
+				identityValue = strings.TrimSpace(asset.Domain)
+			}
 		}
 		if identityValue != "" {
 			if completionActive(assetStates[db.CompletionKindIdentity]) {

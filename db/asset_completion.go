@@ -11,9 +11,10 @@ import (
 // Completion kinds. Screenshot completion keeps its existing columns and scan
 // job pipeline; only the lanes that run in-process are recorded here.
 const (
-	CompletionKindDNS      = "dns"
-	CompletionKindHTTP     = "http"
-	CompletionKindIdentity = "identity"
+	CompletionKindDNS       = "dns"
+	CompletionKindHTTP      = "http"
+	CompletionKindIdentity  = "identity"
+	CompletionKindDiscovery = "discovery"
 )
 
 // Completion states shared by the collector, the engine observer and the API.
@@ -95,6 +96,17 @@ func (s *CompletionStore) ClaimIdentity(limit int, retryAfter time.Duration) ([]
         OR (a.type IN ('root_domain','subdomain') AND COALESCE(a.domain,'') <> '')
     `
 	return s.claim(CompletionKindIdentity, where, limit, retryAfter)
+}
+
+// ClaimDiscovery atomically claims root domains for external discovery.
+// Certificate transparency and passive DNS do not touch the target, so this can
+// run without a task-scoped egress context.
+func (s *CompletionStore) ClaimDiscovery(limit int, retryAfter time.Duration) ([]CompletionCandidate, error) {
+	const where = `
+        a.type='root_domain'
+        AND COALESCE(a.domain,'') <> ''
+    `
+	return s.claim(CompletionKindDiscovery, where, limit, retryAfter)
 }
 
 func (s *CompletionStore) claim(kind, where string, limit int, retryAfter time.Duration) ([]CompletionCandidate, error) {

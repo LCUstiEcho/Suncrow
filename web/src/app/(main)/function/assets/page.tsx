@@ -186,6 +186,16 @@ const SOURCE_META: Record<AssetSourceKind, { label: string; dot: string; badge: 
     dot: "bg-blue-500",
     badge: "border-blue-500/20 bg-blue-500/8 text-blue-700 dark:text-blue-400",
   },
+  ct: {
+    label: t("Certificate Transparency"),
+    dot: "bg-cyan-500",
+    badge: "border-cyan-500/20 bg-cyan-500/8 text-cyan-700 dark:text-cyan-400",
+  },
+  passive_dns: {
+    label: t("Passive DNS"),
+    dot: "bg-indigo-500",
+    badge: "border-indigo-500/20 bg-indigo-500/8 text-indigo-700 dark:text-indigo-400",
+  },
   import: {
     label: t("Import"),
     dot: "bg-slate-500",
@@ -968,6 +978,9 @@ export default function AssetsPage() {
                   </Badge>
                   <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
                     ASN · {backfillPreview.counts.identity}
+                  </Badge>
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    {t("External discovery")} · {backfillPreview.counts.discovery}
                   </Badge>
                 </div>
               </div>

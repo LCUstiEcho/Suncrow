@@ -101,6 +101,9 @@ retry state, not hidden behind a dash. Historical assets that only have the old 
 queued from the asset overview with a bounded, 7-day-cooled-down backfill.
 Domain assets also get RDAP/WHOIS registration facts (registrar, status, registration/expiry
 events and nameservers), so the Agent sees ownership context and not only DNS records.
+Root domains also discover historical subdomains and addresses through Cert Spotter certificate
+transparency and HackerTarget passive DNS. Results carry separate `ct` / `passive_dns` provenance,
+never send traffic to the target, and do not turn an index retrieval time into a fresh observation.
 
 ### A scan plane you can operate
 

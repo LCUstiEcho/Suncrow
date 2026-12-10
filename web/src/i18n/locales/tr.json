@@ -4537,5 +4537,8 @@
   "Start backfill": "Doldurmayı başlat",
   "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "Doldurma kuyruğa alındı: {queued} görev, {skipped} atlandı, {dropped} bırakıldı.",
   "Failed to backfill collection: {error}": "Koleksiyon doldurulamadı: {error}",
-  "Backfill structured collection": "Yapılandırılmış koleksiyonu doldur"
+  "Backfill structured collection": "Yapılandırılmış koleksiyonu doldur",
+  "Certificate Transparency": "Certificate Transparency",
+  "Passive DNS": "Passive DNS",
+  "External discovery": "External discovery"
 }

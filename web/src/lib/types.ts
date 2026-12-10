@@ -232,7 +232,17 @@ export interface TaskAssetView {
 
 // ---- New unified asset model (new backend) ----
 export type NewAssetType = "root_domain" | "ip" | "subdomain" | "app" | "service" | "endpoint";
-export type AssetSourceKind = "manual" | "scan" | "agent" | "fofa" | "scopesentry" | "import" | "system" | "legacy";
+export type AssetSourceKind =
+  | "manual"
+  | "scan"
+  | "agent"
+  | "fofa"
+  | "scopesentry"
+  | "ct"
+  | "passive_dns"
+  | "import"
+  | "system"
+  | "legacy";
 
 export interface Asset {
   id: number;
@@ -303,6 +313,7 @@ export interface AssetCompletion {
   dns: AssetCompletionLane;
   http: AssetCompletionLane;
   identity?: AssetCompletionLane;
+  discovery?: AssetCompletionLane;
   screenshot: AssetCompletionLane;
 }
 
@@ -406,6 +417,7 @@ export interface AssetCollectionBackfillCounts {
   dns: number;
   http: number;
   identity: number;
+  discovery: number;
   assets: number;
 }
 

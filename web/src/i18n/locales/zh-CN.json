@@ -4556,5 +4556,8 @@
   "Start backfill": "开始回填",
   "Backfill queued: {queued} tasks, {skipped} skipped, {dropped} dropped.": "已排队 {queued} 个任务，跳过 {skipped} 个，丢弃 {dropped} 个。",
   "Failed to backfill collection: {error}": "回填采集数据失败：{error}",
-  "Backfill structured collection": "回填结构化采集"
+  "Backfill structured collection": "回填结构化采集",
+  "Certificate Transparency": "证书透明度",
+  "Passive DNS": "被动 DNS",
+  "External discovery": "外部发现"
 }
