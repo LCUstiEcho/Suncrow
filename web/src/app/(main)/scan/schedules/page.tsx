@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 
 import {
   CalendarClockIcon,
+  CheckIcon,
   HistoryIcon,
   PauseIcon,
   PencilIcon,
@@ -27,6 +28,7 @@ import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
   Dialog,
   DialogContent,
@@ -37,6 +39,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -63,6 +66,51 @@ const MINUTE_STEPS = ["0", "15", "30", "45"];
 const WEEKDAYS = ["0", "1", "2", "3", "4", "5", "6"];
 const WEEKDAY_KEYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTH_DAYS = Array.from({ length: 31 }, (_, i) => String(i + 1));
+const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
+const MINUTES_OF_HOUR = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0"));
+const TIME_PRESETS = ["00:00", "02:00", "03:00", "06:00", "09:00", "12:00", "18:00", "22:00"];
+
+// timezoneOptions prefers the runtime's IANA database and keeps a small
+// fallback for browsers that do not implement Intl.supportedValuesOf.
+function timezoneOptions(): string[] {
+  const intl = Intl as typeof Intl & { supportedValuesOf?: (key: "timeZone") => string[] };
+  const supported = intl.supportedValuesOf?.("timeZone") ?? [];
+  const fallback = [
+    "UTC",
+    "Asia/Shanghai",
+    "Asia/Hong_Kong",
+    "Asia/Singapore",
+    "Asia/Tokyo",
+    "Europe/London",
+    "Europe/Berlin",
+    "America/New_York",
+    "America/Los_Angeles",
+  ];
+  return Array.from(new Set([...supported, ...fallback])).sort((a, b) => a.localeCompare(b));
+}
+
+const TIMEZONES = timezoneOptions();
+
+function timezoneOffset(zone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      timeZoneName: "shortOffset",
+    }).formatToParts(new Date());
+    return parts.find((part) => part.type === "timeZoneName")?.value ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function validTimezone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone }).format();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function timeParts(value: string): { hour: string; minute: string } {
   const [hour = "2", minute = "0"] = value.split(":");
@@ -649,6 +697,21 @@ function ScheduleDialog({
   const [enabled, setEnabled] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
 
+  const defaultTimezone = React.useMemo(() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+    } catch {
+      return "Asia/Shanghai";
+    }
+  }, []);
+  const timezoneValid = React.useMemo(() => validTimezone(timezone), [timezone]);
+  const timezoneChoices = React.useMemo(
+    () => Array.from(new Set([timezone, ...TIMEZONES].filter(Boolean))),
+    [timezone],
+  );
+  const timeHour = timeParts(time).hour.padStart(2, "0");
+  const timeMinute = timeParts(time).minute.padStart(2, "0");
+
   React.useEffect(() => {
     if (!open) return;
     api
@@ -695,7 +758,7 @@ function ScheduleDialog({
       setWeekday("1");
       setMonthDay("1");
       setCustomCron("0 2 * * *");
-      setTimezone("Asia/Shanghai");
+      setTimezone(defaultTimezone);
       setPlacement("local_only");
       setOverflow(false);
       setGrace("3600");
@@ -704,7 +767,7 @@ function ScheduleDialog({
       setMaxRuntime("0");
       setEnabled(true);
     }
-  }, [open, edit]);
+  }, [open, edit, defaultTimezone]);
 
   const cron = React.useMemo(() => {
     if (mode === "custom") return customCron.trim() || "0 2 * * *";
@@ -762,6 +825,10 @@ function ScheduleDialog({
     }
     if (!name.trim()) {
       toast.error(t("Name is required"));
+      return;
+    }
+    if (!timezoneValid) {
+      toast.error(t("Unknown timezone; pick one from the list."));
       return;
     }
     const body = {
@@ -971,12 +1038,53 @@ function ScheduleDialog({
                 {(mode === "daily" || mode === "weekly" || mode === "monthly") && (
                   <div className="grid gap-2">
                     <Label>{t("Time of day")}</Label>
-                    <Input
-                      type="time"
-                      value={time}
-                      onChange={(e) => setTime(e.target.value || "02:00")}
-                      className="h-9 rounded-lg bg-background/70"
-                    />
+                    <div className="flex items-center gap-2">
+                      <Select
+                        value={timeHour}
+                        onValueChange={(hour) => setTime(timeValue(hour, timeMinute))}
+                      >
+                        <SelectTrigger size="lg" className="flex-1 rounded-lg bg-background/70 tabular-nums">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-64 min-w-(--radix-select-trigger-width)">
+                          {HOURS.map((hour) => (
+                            <SelectItem key={hour} value={hour} className="tabular-nums">
+                              {hour}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <span className="text-muted-foreground">:</span>
+                      <Select
+                        value={timeMinute}
+                        onValueChange={(minute) => setTime(timeValue(timeHour, minute))}
+                      >
+                        <SelectTrigger size="lg" className="flex-1 rounded-lg bg-background/70 tabular-nums">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-64 min-w-(--radix-select-trigger-width)">
+                          {MINUTES_OF_HOUR.map((minute) => (
+                            <SelectItem key={minute} value={minute} className="tabular-nums">
+                              {minute}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {TIME_PRESETS.map((preset) => (
+                        <Button
+                          key={preset}
+                          type="button"
+                          size="sm"
+                          variant={time === preset ? "secondary" : "outline"}
+                          className="h-6 px-1.5 text-[10px] tabular-nums"
+                          onClick={() => setTime(preset)}
+                        >
+                          {preset}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
                 )}
                 {mode === "custom" && (
@@ -993,14 +1101,42 @@ function ScheduleDialog({
                     </p>
                   </div>
                 )}
-                <div className="grid gap-2">
+                <div className={cn("grid gap-2", mode === "daily" ? "sm:col-span-2" : "sm:col-span-3")}>
                   <Label>{t("Timezone")}</Label>
-                  <Input
-                    value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
-                    className="h-9 rounded-lg bg-background/70 font-mono"
-                    placeholder="Asia/Shanghai"
-                  />
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-9 w-full justify-between rounded-lg bg-background/70 font-mono text-xs font-normal"
+                      >
+                        <span className="truncate">{timezone || t("Select a timezone")}</span>
+                        <span className="ml-2 shrink-0 text-[10px] text-muted-foreground">
+                          {timezoneOffset(timezone)}
+                        </span>
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+                      <Command>
+                        <CommandInput placeholder={t("Search IANA timezone…")} />
+                        <CommandList className="max-h-64">
+                          <CommandEmpty>{t("No timezone found.")}</CommandEmpty>
+                          {timezoneChoices.map((zone) => (
+                            <CommandItem key={zone} value={zone} onSelect={() => setTimezone(zone)}>
+                              <CheckIcon className={cn("size-3.5", zone === timezone ? "opacity-100" : "opacity-0")} />
+                              <span className="flex-1 truncate font-mono text-xs">{zone}</span>
+                              <span className="text-[10px] text-muted-foreground">{timezoneOffset(zone)}</span>
+                            </CommandItem>
+                          ))}
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
+                  <p className={cn("text-[10px]", timezoneValid ? "text-muted-foreground" : "text-destructive")}>
+                    {timezoneValid
+                      ? t("IANA timezone. The schedule runs at this local time.")
+                      : t("Unknown timezone; pick one from the list.")}
+                  </p>
                 </div>
               </div>
 
@@ -1102,7 +1238,7 @@ function ScheduleDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
             {t("Cancel")}
           </Button>
-          <Button onClick={() => void submit()} disabled={busy}>
+          <Button onClick={() => void submit()} disabled={busy || !timezoneValid}>
             {busy ? t("Saving…") : t("Save")}
           </Button>
         </DialogFooter>

@@ -2950,6 +2950,23 @@ export interface ScanNode {
 
 export type ScanNodeResourceState = "unknown" | "ok" | "warning" | "critical";
 
+// ScanInstallContext is the server's view of what a remote node can reach and
+// which engine image it would run. The UI must not build an install command
+// from window.location alone: a browser origin is not necessarily reachable
+// from the node (reverse proxy, split DNS, private IP).
+export interface ScanInstallContext {
+  base_url: string;
+  source: "env" | "request";
+  secure: boolean;
+  private: boolean;
+  insecure_override: boolean;
+  engine_image: string;
+  engine_digest: string;
+  engine_pinned: boolean;
+  remote_allowed: boolean;
+  warnings: string[];
+}
+
 export interface ScanNodeHealth {
   expected_version: string;
   version_drift: boolean;
