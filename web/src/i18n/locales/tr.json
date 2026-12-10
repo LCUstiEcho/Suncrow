@@ -4429,5 +4429,17 @@
   "6 hours": "6 hours",
   "12 hours": "12 hours",
   "24 hours": "24 hours",
-  "7 days": "7 days"
+  "7 days": "7 days",
+  "Auto-upgrade off": "Otomatik yükseltme kapalı",
+  "Auto-upgrade on": "Otomatik yükseltme açık",
+  "Auto-upgrade not configured": "Otomatik yükseltme yapılandırılmadı",
+  "Automatic upgrades are disabled. Use the manual Upgrade action.": "Otomatik yükseltmeler kapalı. Manuel Yükselt işlemini kullanın.",
+  "Remote nodes upgrade automatically when idle. They enter maintenance during the upgrade and resume when the new build reports back.": "Uzak düğümler boştayken otomatik yükseltilir. Yükseltme sırasında bakım moduna girer ve yeni sürüm bildirildiğinde otomatik olarak devam eder.",
+  "Automatic upgrades need a pinned scan-engine image and digest.": "Otomatik yükseltmeler sabitlenmiş bir tarama motoru imajı ve sha256 özeti gerektirir.",
+  "Auto-upgrade when idle": "Boştayken otomatik yükselt",
+  "Automatic upgrade in progress; node is in maintenance.": "Otomatik yükseltme sürüyor; düğüm bakım modunda.",
+  "Automatic upgrade queued; waiting for the next heartbeat.": "Otomatik yükseltme sıraya alındı; sonraki kalp atışı bekleniyor.",
+  "Manually upgrade to {version}": "{version} sürümüne manuel yükselt",
+  "Manual upgrade": "Manuel yükseltme",
+  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "Manuel yedek yol: düğüm önce boşaltılır, ardından kapsayıcısı sabitlenmiş imaj özetiyle değiştirilir. Yeni süreç hedef sürümü bildirmelidir."
 }

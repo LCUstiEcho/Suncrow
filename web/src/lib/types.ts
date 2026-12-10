@@ -2948,6 +2948,13 @@ export interface ScanNode {
   last_command?: ScanNodeCommand;
 }
 
+export interface ScanNodeAutoUpgrade {
+  enabled: boolean;
+  ready: boolean;
+  target_version?: string;
+  cooldown_seconds: number;
+}
+
 export type ScanNodeResourceState = "unknown" | "ok" | "warning" | "critical";
 
 // ScanInstallContext is the server's view of what a remote node can reach and

@@ -4448,5 +4448,17 @@
   "One per line or comma-separated, e.g. a.example.com, b.example.com": "每行一个或用逗号分隔，例如 a.example.com、b.example.com",
   "on": "开启",
   "Last checked": "上次检查",
-  "unlimited": "不限"
+  "unlimited": "不限",
+  "Auto-upgrade off": "自动升级已关闭",
+  "Auto-upgrade on": "自动升级已开启",
+  "Auto-upgrade not configured": "自动升级尚未配置",
+  "Automatic upgrades are disabled. Use the manual Upgrade action.": "自动升级已关闭，请使用“手动升级”。",
+  "Remote nodes upgrade automatically when idle. They enter maintenance during the upgrade and resume when the new build reports back.": "远程节点会在空闲时自动升级，升级期间进入维护状态，并在新版本回报后自动恢复。",
+  "Automatic upgrades need a pinned scan-engine image and digest.": "自动升级需要固定扫描引擎镜像和 sha256 摘要。",
+  "Auto-upgrade when idle": "空闲时自动升级",
+  "Automatic upgrade in progress; node is in maintenance.": "正在自动升级，节点处于维护状态。",
+  "Automatic upgrade queued; waiting for the next heartbeat.": "自动升级已排队，等待下一次心跳。",
+  "Manually upgrade to {version}": "手动升级到 {version}",
+  "Manual upgrade": "手动升级",
+  "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "手动兜底：先排空节点，再使用固定镜像摘要替换容器；新进程必须回报目标版本。"
 }

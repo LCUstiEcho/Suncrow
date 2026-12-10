@@ -41,15 +41,30 @@ func loadNodeCommand(sc interface{ Scan(...any) error }) (*scan.NodeCommand, err
 // QueueScanNodeUpgrade drains a remote node and queues one idempotent upgrade
 // command. The command is only delivered after every active lease is gone.
 func (s *ScanStore) QueueScanNodeUpgrade(nodeID int64, targetVersion, image, imageDigest, requestedBy string) (*scan.NodeCommand, bool, error) {
+	return s.queueScanNodeUpgrade(nodeID, targetVersion, image, imageDigest, requestedBy,
+		scan.NodeDesiredDraining, "operator queued a pinned image upgrade", false, 0)
+}
+
+// QueueAutomaticScanNodeUpgrade queues an upgrade only while the remote node is
+// active, online and has no leased/running work. It enters maintenance before
+// returning so the next claim poll cannot race the upgrade. cooldown suppresses
+// an automatic retry loop after a failed or already-completed attempt.
+func (s *ScanStore) QueueAutomaticScanNodeUpgrade(nodeID int64, targetVersion, image, imageDigest string, cooldown time.Duration) (*scan.NodeCommand, bool, error) {
+	return s.queueScanNodeUpgrade(nodeID, targetVersion, image, imageDigest,
+		scan.NodeAutoUpgradeRequester, scan.NodeDesiredMaintenance,
+		"automatic upgrade queued while the node was idle", true, cooldown)
+}
+
+func (s *ScanStore) queueScanNodeUpgrade(nodeID int64, targetVersion, image, imageDigest, requestedBy, holdState, eventReason string, requireIdle bool, cooldown time.Duration) (*scan.NodeCommand, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, false, err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	var kind, desired string
+	var kind, desired, status string
 	var deleted sql.NullTime
-	if err := tx.QueryRow(`SELECT kind, desired_state, deleted_at FROM scan_nodes WHERE id=$1 FOR UPDATE`, nodeID).
-		Scan(&kind, &desired, &deleted); err != nil {
+	if err := tx.QueryRow(`SELECT kind, desired_state, status, deleted_at FROM scan_nodes WHERE id=$1 FOR UPDATE`, nodeID).
+		Scan(&kind, &desired, &status, &deleted); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, false, ErrScanNodeNotFound
 		}
@@ -61,6 +76,34 @@ func (s *ScanStore) QueueScanNodeUpgrade(nodeID int64, targetVersion, image, ima
 	if kind == scan.NodeKindLocal {
 		return nil, false, ErrScanNodeUpgradeLocal
 	}
+	if requireIdle {
+		if desired != scan.NodeDesiredActive ||
+			(status != scan.NodeStatusOnline && status != scan.NodeStatusDegraded) {
+			return nil, false, tx.Commit()
+		}
+		var active int
+		if err := tx.QueryRow(`
+SELECT count(*) FROM scan_work_items
+WHERE lease_node_id=$1 AND state IN ('leased','running')`, nodeID).Scan(&active); err != nil {
+			return nil, false, err
+		}
+		if active > 0 {
+			return nil, false, tx.Commit()
+		}
+		if cooldown > 0 {
+			var lastFinished sql.NullTime
+			err := tx.QueryRow(`
+SELECT finished_at FROM scan_node_commands
+WHERE node_id=$1 AND kind='upgrade' AND status IN ('succeeded','failed')
+ORDER BY id DESC LIMIT 1`, nodeID).Scan(&lastFinished)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, false, err
+			}
+			if lastFinished.Valid && time.Since(lastFinished.Time) < cooldown {
+				return nil, false, tx.Commit()
+			}
+		}
+	}
 
 	if existing, err := loadNodeCommand(tx.QueryRow(`
 SELECT `+nodeCommandCols+`
@@ -69,6 +112,9 @@ WHERE node_id=$1 AND kind='upgrade' AND status IN ('pending','claimed')
 ORDER BY id DESC LIMIT 1
 FOR UPDATE`, nodeID)); err == nil {
 		if existing.Status == scan.NodeCommandClaimed {
+			if requireIdle {
+				return nil, false, tx.Commit()
+			}
 			return nil, false, ErrScanNodeUpgradeInProgress
 		}
 		if _, err := tx.Exec(`
@@ -82,9 +128,9 @@ WHERE id=$5`, targetVersion, image, imageDigest, requestedBy, existing.ID); err 
 		existing.ImageDigest = imageDigest
 		existing.RequestedBy = requestedBy
 		if _, err := tx.Exec(`
-UPDATE scan_nodes SET desired_state='draining',
+UPDATE scan_nodes SET desired_state=$2,
     drained_at=COALESCE(drained_at, now())
-WHERE id=$1`, nodeID); err != nil {
+WHERE id=$1`, nodeID, holdState); err != nil {
 			return nil, false, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -104,12 +150,12 @@ RETURNING `+nodeCommandCols, nodeID, targetVersion, image, imageDigest, requeste
 		return nil, false, err
 	}
 	if _, err := tx.Exec(`
-UPDATE scan_nodes SET desired_state='draining',
+UPDATE scan_nodes SET desired_state=$2,
     drained_at=COALESCE(drained_at, now())
-WHERE id=$1`, nodeID); err != nil {
+WHERE id=$1`, nodeID, holdState); err != nil {
 		return nil, false, err
 	}
-	if err := insertNodeEvent(tx, nodeID, "upgrade_queued", "operator queued a pinned image upgrade"); err != nil {
+	if err := insertNodeEvent(tx, nodeID, "upgrade_queued", eventReason); err != nil {
 		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -128,6 +174,13 @@ func (s *ScanStore) ClaimScanNodeCommands(nodeID int64, instanceID string) ([]sc
 	defer tx.Rollback() //nolint:errcheck
 	if err := ensureNodeInstanceTx(tx, nodeID, instanceID); err != nil {
 		return nil, err
+	}
+	var desired string
+	if err := tx.QueryRow(`SELECT desired_state FROM scan_nodes WHERE id=$1 FOR UPDATE`, nodeID).Scan(&desired); err != nil {
+		return nil, err
+	}
+	if desired != scan.NodeDesiredDraining && desired != scan.NodeDesiredMaintenance {
+		return nil, tx.Commit()
 	}
 	var active int
 	if err := tx.QueryRow(`
@@ -154,6 +207,14 @@ RETURNING `+nodeCommandCols, nodeID))
 	}
 	if err != nil {
 		return nil, err
+	}
+	if desired == scan.NodeDesiredDraining {
+		if _, err := tx.Exec(`UPDATE scan_nodes SET desired_state='maintenance' WHERE id=$1`, nodeID); err != nil {
+			return nil, err
+		}
+		if err := insertNodeEvent(tx, nodeID, "maintenance_started", "upgrade claimed; node will resume automatically after the new build reports back"); err != nil {
+			return nil, err
+		}
 	}
 	if err := insertNodeEvent(tx, nodeID, "upgrade_claimed", "node claimed the queued upgrade"); err != nil {
 		return nil, err

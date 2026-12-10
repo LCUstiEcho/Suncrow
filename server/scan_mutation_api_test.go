@@ -93,6 +93,9 @@ func TestScanJobAndNodeAPI(t *testing.T) {
 	if len(nodes) == 0 {
 		t.Fatalf("no nodes: %s", rec.Body.String())
 	}
+	if auto, ok := out["auto_upgrade"].(map[string]any); !ok || auto["enabled"] == nil {
+		t.Fatalf("auto_upgrade settings missing: %s", rec.Body.String())
+	}
 	var localID int64
 	for _, raw := range nodes {
 		node := raw.(map[string]any)

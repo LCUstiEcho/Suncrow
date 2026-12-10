@@ -117,6 +117,7 @@ import type {
   ScanJob,
   ScanJobAssetDiff,
   ScanNode,
+  ScanNodeAutoUpgrade,
   ScanNodeCommand,
   ScanNodeEvent,
   ScanObservation,
@@ -2245,6 +2246,7 @@ export const api = {
       nodes: ScanNode[];
       count: number;
       stats: { nodes: number; online: number; active_leases: number; running_runs: number };
+      auto_upgrade: ScanNodeAutoUpgrade;
     }>("/scan/nodes"),
   scanInstallContext: () => get<ScanInstallContext>("/scan/nodes/install-context"),
   scanNode: (id: number) => get<{ node: ScanNode; events: ScanNodeEvent[] }>(`/scan/nodes/${id}`),

@@ -26,7 +26,10 @@ func (s *Server) listScanNodes(w http.ResponseWriter, r *http.Request) {
 	}
 	s.enrichScanNodes(items)
 	stats, _ := store.ScanNodeStats()
-	writeJSON(w, http.StatusOK, map[string]any{"nodes": items, "count": len(items), "stats": stats})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"nodes": items, "count": len(items), "stats": stats,
+		"auto_upgrade": s.scanAutoUpgradeConfig(store),
+	})
 }
 
 // GET /api/scan/nodes/{id}

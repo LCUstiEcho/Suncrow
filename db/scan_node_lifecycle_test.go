@@ -164,3 +164,108 @@ func TestExpireScanNodeUpgradeRestoresDesiredState(t *testing.T) {
 		t.Fatalf("desired state = %s, want active", current.DesiredState)
 	}
 }
+
+func TestAutomaticScanNodeUpgradeWaitsForIdleAndRestores(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	resetScanJobs(t, d)
+	store := d.Scans()
+	if _, err := store.EnsureLocalScanNode(t.TempDir(), 2, nil); err != nil {
+		t.Fatal(err)
+	}
+	suffix := time.Now().UnixNano()
+	token, rt, err := store.CreateRegistrationToken(fmt.Sprintf("auto-upgrade-%d", suffix), nil, time.Hour, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance := fmt.Sprintf("auto-upgrade-inst-%d", suffix)
+	node, _, err := store.RegisterScanNode(token, scan.NodeRegisterRequest{
+		Name: fmt.Sprintf("auto-upgrade-%d", suffix), InstanceID: instance, Version: "v1.0.0",
+		Capabilities: json.RawMessage(`{"engines":["subfinder"],"hardware":{"cpu_cores":2}}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM scan_nodes WHERE id=$1`, node.ID)
+		_, _ = d.Exec(`DELETE FROM scan_node_registration_tokens WHERE id=$1`, rt.ID)
+	})
+	if _, err := store.HeartbeatScanNode(node.ID, scan.NodeHeartbeatRequest{
+		InstanceID: instance, Status: scan.NodeStatusOnline, Version: "v1.0.0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	digest := "sha256:" + fmt.Sprintf("%064d", 3)
+	if err := store.EnsureEnginePacks(ScanEngineConfig{
+		Image: "ghcr.io/example/suncrow-scan-engine", Digest: digest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureBuiltinProfiles(); err != nil {
+		t.Fatal(err)
+	}
+	job, err := store.CreateScanJob(CreateScanJobReq{
+		Name: "auto-upgrade-busy", TargetSource: scan.TargetSourceManual,
+		Scope:         json.RawMessage(fmt.Sprintf(`{"root_domains":["auto-upgrade-%d.example.com"]}`, suffix)),
+		NodePlacement: scan.NodePlacementPinned, PinnedNodeID: &node.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM scan_jobs WHERE id=$1`, job.ID) })
+	if _, err := store.StartScanJob(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	node, _ = store.GetScanNode(node.ID)
+	claims, err := store.ClaimScanWork(node, instance, 1)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claim busy work = %+v err=%v", claims, err)
+	}
+
+	cmd, created, err := store.QueueAutomaticScanNodeUpgrade(
+		node.ID, "v1.1.0", "ghcr.io/example/suncrow-scan-engine", digest, 30*time.Minute)
+	if err != nil || created || cmd != nil {
+		t.Fatalf("auto upgrade while busy = %+v created=%v err=%v", cmd, created, err)
+	}
+	current, _ := store.GetScanNode(node.ID)
+	if current.DesiredState != scan.NodeDesiredActive {
+		t.Fatalf("busy node desired state = %s, want active", current.DesiredState)
+	}
+	if _, err := d.Exec(`DELETE FROM scan_jobs WHERE id=$1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd, created, err = store.QueueAutomaticScanNodeUpgrade(
+		node.ID, "v1.1.0", "ghcr.io/example/suncrow-scan-engine", digest, 30*time.Minute)
+	if err != nil || !created || cmd == nil {
+		t.Fatalf("auto upgrade when idle = %+v created=%v err=%v", cmd, created, err)
+	}
+	if cmd.RequestedBy != scan.NodeAutoUpgradeRequester {
+		t.Fatalf("requested_by = %q", cmd.RequestedBy)
+	}
+	current, _ = store.GetScanNode(node.ID)
+	if current.DesiredState != scan.NodeDesiredMaintenance {
+		t.Fatalf("idle node desired state = %s, want maintenance", current.DesiredState)
+	}
+	claimed, err := store.ClaimScanNodeCommands(node.ID, instance)
+	if err != nil || len(claimed) != 1 || claimed[0].Status != scan.NodeCommandClaimed {
+		t.Fatalf("claim auto command = %+v err=%v", claimed, err)
+	}
+	if _, err := store.HeartbeatScanNode(node.ID, scan.NodeHeartbeatRequest{
+		InstanceID: instance, Status: scan.NodeStatusOnline, Version: "v1.1.0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	current, _ = store.GetScanNode(node.ID)
+	if current.DesiredState != scan.NodeDesiredActive {
+		t.Fatalf("desired state after auto upgrade = %s, want active", current.DesiredState)
+	}
+	cmd, created, err = store.QueueAutomaticScanNodeUpgrade(
+		node.ID, "v1.1.0", "ghcr.io/example/suncrow-scan-engine", digest, 30*time.Minute)
+	if err != nil || created || cmd != nil {
+		t.Fatalf("cooldown should suppress retry = %+v created=%v err=%v", cmd, created, err)
+	}
+}
