@@ -223,7 +223,7 @@ function RulesOverview({
 }) {
   const enabledCount = (action: InterceptAction) => t("{count} enabled", { count: stats.byAction[action].enabled });
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
       <RuleStat
         label={t("Total rules")}
         value={stats.total}
@@ -791,91 +791,94 @@ export default function InterceptPage() {
         className="shrink-0"
         title={t("Interception")}
         description={t("Manage tool call rules, asset blocklists and model fallback in one place")}
+        actions={
+          <div className="flex items-center gap-2">
+            {tab !== "assets" ? (
+              <Button variant="outline" size="sm" onClick={openScope}>
+                <ListFilterIcon className="h-4 w-4" />
+                {t("Adjust scope")}
+              </Button>
+            ) : null}
+            {tab === "rules" ? (
+              <Button size="sm" onClick={openNew}>
+                <PlusIcon className="h-4 w-4" />
+                {t("Create rule")}
+              </Button>
+            ) : null}
+          </div>
+        }
       />
 
-      {/* ---- context bar: one stable row above the tabs, so switching tabs never shifts the page ---- */}
-      <div
-        className={`flex min-h-[52px] shrink-0 items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
-          tab !== "assets" && scopeLoaded && !scopeError && scopeTools.length === 0
-            ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20"
-            : "bg-muted/40"
-        }`}
-      >
-        {tab === "assets" ? (
-          <>
-            <div className="flex min-w-0 items-center gap-2 text-sm">
-              <ShieldCheckIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="shrink-0 font-medium">{t("Asset interception")}</span>
-              <span className="truncate text-muted-foreground">
-                {t("Matches by domain, IP and URL rules; the tool scope does not apply")}
-              </span>
-            </div>
-            <Badge variant="outline" className="shrink-0 text-muted-foreground">
-              {t("Not applicable")}
-            </Badge>
-          </>
-        ) : (
-          <>
-            <div className="flex min-w-0 items-center gap-2 text-sm">
-              <ListFilterIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="shrink-0 font-medium">{t("Interception scope")}</span>
-              {!scopeLoaded ? (
-                <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-                  {t("Loading tool scope…")}
-                </span>
-              ) : scopeError ? (
-                <span className="text-amber-700 dark:text-amber-500">
-                  {t("Could not load the tool scope. Open Adjust scope to retry.")}
-                </span>
-              ) : scopeTools.length === 0 ? (
-                <span className="text-amber-700 dark:text-amber-500">
-                  {t("No tools enabled — neither interception rules nor the model fallback take effect")}
-                </span>
-              ) : (
-                <>
-                  <Badge variant="secondary" className="shrink-0">
-                    {t("{count} tools", { count: scopeTools.length })}
-                  </Badge>
-                  <span className="truncate text-muted-foreground" title={scopeTools.join(", ")}>
-                    {scopeTools.join(", ")}
-                  </span>
-                </>
-              )}
-            </div>
-            <Button
-              variant={scopeLoaded && !scopeError && scopeTools.length === 0 ? "default" : "outline"}
-              size="sm"
-              className="shrink-0"
-              onClick={openScope}
-            >
-              <ListFilterIcon className="h-4 w-4" />
-              {t("Adjust scope")}
-            </Button>
-          </>
-        )}
-      </div>
-
       <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1">
-        <TabsList>
-          <TabsTrigger value="rules">
-            {t("Tool call rules")}
-            {!loading && (
-              <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
-                {rules.length}
-              </Badge>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <TabsList>
+            <TabsTrigger value="rules">
+              {t("Tool call rules")}
+              {!loading && (
+                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
+                  {rules.length}
+                </Badge>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="assets">
+              {t("Asset interception")}
+              {assetCount !== null && (
+                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
+                  {assetCount}
+                </Badge>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="judge">{t("Model config")}</TabsTrigger>
+          </TabsList>
+          <div
+            className={`flex min-w-0 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs ${
+              tab !== "assets" && scopeLoaded && !scopeError && scopeTools.length === 0
+                ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20"
+                : "bg-muted/40"
+            }`}
+          >
+            {tab === "assets" ? (
+              <>
+                <ShieldCheckIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="shrink-0 font-medium">{t("Asset interception")}</span>
+                <span className="hidden truncate text-muted-foreground lg:inline">
+                  {t("Matches by domain, IP and URL rules; the tool scope does not apply")}
+                </span>
+                <Badge variant="outline" className="shrink-0 text-muted-foreground">
+                  {t("Not applicable")}
+                </Badge>
+              </>
+            ) : (
+              <>
+                <ListFilterIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="shrink-0 font-medium">{t("Interception scope")}</span>
+                {!scopeLoaded ? (
+                  <span className="flex items-center gap-1.5 text-muted-foreground">
+                    <Loader2Icon className="h-3 w-3 animate-spin" />
+                    {t("Loading tool scope…")}
+                  </span>
+                ) : scopeError ? (
+                  <span className="truncate text-amber-700 dark:text-amber-500">
+                    {t("Could not load the tool scope. Open Adjust scope to retry.")}
+                  </span>
+                ) : scopeTools.length === 0 ? (
+                  <span className="truncate text-amber-700 dark:text-amber-500">
+                    {t("No tools enabled — neither interception rules nor the model fallback take effect")}
+                  </span>
+                ) : (
+                  <>
+                    <Badge variant="secondary" className="shrink-0">
+                      {t("{count} tools", { count: scopeTools.length })}
+                    </Badge>
+                    <span className="hidden truncate text-muted-foreground xl:inline" title={scopeTools.join(", ")}>
+                      {scopeTools.join(", ")}
+                    </span>
+                  </>
+                )}
+              </>
             )}
-          </TabsTrigger>
-          <TabsTrigger value="assets">
-            {t("Asset interception")}
-            {assetCount !== null && (
-              <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
-                {assetCount}
-              </Badge>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="judge">{t("Model config")}</TabsTrigger>
-        </TabsList>
+          </div>
+        </div>
 
         {/* ---- tab: interception rules ---- */}
         <TabsContent
@@ -883,82 +886,74 @@ export default function InterceptPage() {
           forceMount
           className="mt-4 flex min-h-0 flex-1 flex-col gap-4 overflow-hidden data-[state=inactive]:hidden"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">
-              {t("Rules are matched one by one in priority order (higher numbers first); the first match wins")}
-            </p>
-            <Button onClick={openNew} size="sm" className="shrink-0">
-              <PlusIcon className="h-4 w-4" />
-              {t("Create rule")}
-            </Button>
-          </div>
+          <Card className="flex min-h-[18rem] flex-1 flex-col overflow-hidden py-0">
+            {!loading ? (
+              <div className="shrink-0 border-b px-3 py-2">
+                <RulesOverview
+                  stats={stats}
+                  actionFilter={actionFilter}
+                  statusFilter={statusFilter}
+                  queryActive={queryActive}
+                  onClear={clearFilters}
+                  onAction={filterByAction}
+                  onStatus={filterByStatus}
+                />
+              </div>
+            ) : null}
 
-          {!loading && (
-            <RulesOverview
-              stats={stats}
-              actionFilter={actionFilter}
-              statusFilter={statusFilter}
-              queryActive={queryActive}
-              onClear={clearFilters}
-              onAction={filterByAction}
-              onStatus={filterByStatus}
-            />
-          )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("Search name, pattern or message")}
-                aria-label={t("Search rules")}
-                className="h-8 pr-8 pl-8 text-xs"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery("")}
-                  aria-label={t("Clear search")}
-                  className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
-                >
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
+              <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+                <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t("Search name, pattern or message")}
+                  aria-label={t("Search rules")}
+                  className="h-8 pr-8 pl-8 text-xs"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery("")}
+                    aria-label={t("Clear search")}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <XIcon className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <Select value={actionFilter} onValueChange={(v) => setActionFilter(v as RuleActionFilter)}>
+                <SelectTrigger size="sm" className="w-[128px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t("All actions")}</SelectItem>
+                  <SelectItem value="deny">{t("Block")}</SelectItem>
+                  <SelectItem value="ask">{t("Ask")}</SelectItem>
+                  <SelectItem value="allow">{t("Allow")}</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as RuleStatusFilter)}>
+                <SelectTrigger size="sm" className="w-[128px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t("All statuses")}</SelectItem>
+                  <SelectItem value="enabled">{t("Enabled")}</SelectItem>
+                  <SelectItem value="disabled">{t("Disabled")}</SelectItem>
+                </SelectContent>
+              </Select>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {t("{shown} of {total} rules", { shown: rows.length, total: rules.length })}
+              </span>
+              {filtersActive && (
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={clearFilters}>
                   <XIcon className="h-3.5 w-3.5" />
-                </button>
+                  {t("Clear filters")}
+                </Button>
               )}
             </div>
-            <Select value={actionFilter} onValueChange={(v) => setActionFilter(v as RuleActionFilter)}>
-              <SelectTrigger size="sm" className="w-[128px] text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("All actions")}</SelectItem>
-                <SelectItem value="deny">{t("Block")}</SelectItem>
-                <SelectItem value="ask">{t("Ask")}</SelectItem>
-                <SelectItem value="allow">{t("Allow")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as RuleStatusFilter)}>
-              <SelectTrigger size="sm" className="w-[128px] text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("All statuses")}</SelectItem>
-                <SelectItem value="enabled">{t("Enabled")}</SelectItem>
-                <SelectItem value="disabled">{t("Disabled")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {t("{shown} of {total} rules", { shown: rows.length, total: rules.length })}
-            </span>
-            {filtersActive && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={clearFilters}>
-                <XIcon className="h-3.5 w-3.5" />
-                {t("Clear filters")}
-              </Button>
-            )}
-          </div>
 
-          <Card className="flex min-h-[18rem] flex-1 flex-col overflow-hidden py-0">
             <CardContent className="min-h-0 flex-1 overflow-auto p-0 [&_[data-slot=table-container]]:overflow-visible">
               {loading ? (
                 <p className="p-6 text-sm text-muted-foreground">{t("Loading…")}</p>
@@ -1096,12 +1091,20 @@ export default function InterceptPage() {
         </TabsContent>
 
         {/* ---- tab: asset interception ---- */}
-        <TabsContent value="assets" forceMount className="mt-4 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
+        <TabsContent
+          value="assets"
+          forceMount
+          className="mt-4 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
+        >
           <AssetInterceptPanel onCountChange={setAssetCount} />
         </TabsContent>
 
         {/* ---- tab: model config ---- */}
-        <TabsContent value="judge" forceMount className="mt-4 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
+        <TabsContent
+          value="judge"
+          forceMount
+          className="mt-4 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
+        >
           <JudgeCard />
         </TabsContent>
       </Tabs>
