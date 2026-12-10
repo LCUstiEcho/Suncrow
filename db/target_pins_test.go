@@ -1232,6 +1232,20 @@ func TestLogTargetDecision(t *testing.T) {
 			t.Fatalf("%s: %d open requests, want none", name, n)
 		}
 	}
+	grantID, err := d.LogTargetDecision(TargetDecision{Scope: TargetScopeRef{TaskID: task.ID}, AgentName: "planner", ToolName: "WebFetch",
+		ToolInput: []byte(`{"url":"https://granted.example.com/"}`), Status: "allowed", Reason: "covered by an egress grant", Source: "grant",
+		Audit: &InterceptAudit{Correlation: "unavailable", EffectiveAction: "allow", ExecutionStatus: "unknown",
+			Targets: []InterceptTarget{{Host: "granted.example.com", Port: 443, Kind: "domain", Outcome: "scope_grant"}}}})
+	if err != nil {
+		t.Fatalf("log grant: %v", err)
+	}
+	grantRow, err := d.GetInterceptDetail(grantID)
+	if err != nil || grantRow == nil {
+		t.Fatalf("grant row=%+v err=%v", grantRow, err)
+	}
+	if grantRow.DecisionSource != "grant" || grantRow.Status != "allowed" || grantRow.DecidedBy != "system" {
+		t.Fatalf("grant row = %+v", grantRow.InterceptApprovalRow)
+	}
 	if _, err := d.LogTargetDecision(TargetDecision{Status: "denied"}); err == nil {
 		t.Fatal("a decision without a scope was accepted")
 	}

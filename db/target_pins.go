@@ -546,14 +546,22 @@ type TargetDecision struct {
 	Status    string // allowed | denied
 	Reason    string
 	Audit     *InterceptAudit
+	// Source labels why the gate decided without a human: target (the default),
+	// grant, pin or exempt. It lets the approval history separate standing
+	// operator approvals from target requests that actually needed review.
+	Source string
 }
 
 // LogTargetDecision records a target-gate outcome as an already-decided row
-// (decided_by = system, decision_source = target). It opens no request and
-// never pins.
+// (decided_by = system; decision_source defaults to target). It opens no
+// request and never pins.
 func (d *DB) LogTargetDecision(r TargetDecision) (int64, error) {
 	if err := r.Scope.check(); err != nil {
 		return 0, err
+	}
+	source := r.Source
+	if source == "" {
+		source = "target"
 	}
 	raw := json.RawMessage(r.ToolInput)
 	if len(raw) == 0 {
@@ -563,8 +571,8 @@ func (d *DB) LogTargetDecision(r TargetDecision) (int64, error) {
 	var id int64
 	err := d.QueryRow(`
 INSERT INTO intercept_pending(conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, decision_source, audit, decided_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), 'target', $8, 'system') RETURNING id`,
-		convID, taskID, r.AgentName, r.ToolName, raw, r.Status, r.Reason, firstAudit([]*InterceptAudit{r.Audit})).Scan(&id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), $8, $9, 'system') RETURNING id`,
+		convID, taskID, r.AgentName, r.ToolName, raw, r.Status, r.Reason, source, firstAudit([]*InterceptAudit{r.Audit})).Scan(&id)
 	return id, err
 }
 

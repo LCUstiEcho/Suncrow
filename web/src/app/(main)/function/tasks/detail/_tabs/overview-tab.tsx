@@ -49,6 +49,7 @@ import {
   initialTaskInterceptRulesCardState,
   taskInterceptRulesCardReducer,
 } from "../_state/task-intercept-rules-card.reducer";
+import { TargetPinsCard } from "./target-pins-card";
 import { TaskBudgetCard } from "./task-budget-card";
 
 // Cache hit rate = cache read / input (InputTokens already includes the cache_read subset, so the ratio is 0–100%).
@@ -939,6 +940,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
+      {/* Hosts a human approved for this task; revoking makes the next call ask again. */}
+      <TargetPinsCard taskId={taskId} />
       {/* Heartbeat */}
       <Card>
         <CardHeader>

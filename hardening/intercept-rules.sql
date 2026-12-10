@@ -5,7 +5,7 @@
 --
 -- Priority: these rules sit BELOW the built-in safety denies on purpose.
 -- intercept.Match returns the first rule in priority-DESC order, and the
--- built-in destructive denies are 80/90/100. At 70-72 a command like
+-- built-in destructive denies are 80/90/100. At 70-71 a command like
 -- `pip install x && curl -X DELETE ...` still hits the built-in DELETE deny (80)
 -- first, instead of being downgraded to an approval.
 --
@@ -34,11 +34,11 @@ INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, p
 
 ('[hardening] Remote content piped to a shell', true, 71, 'tool_input', 'regex',
  $re$(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?(?:\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|(?:ba|z|da|k)?sh\s+-c\s+(?:\\")?\$\(\s*(?:curl|wget)|(?:ba|z)?sh\s+(?:<|\\u003c)\(\s*(?:curl|wget)|\b(?:python[0-9.]*|perl|ruby|php|node)\s+(?:<|\\u003c)\(\s*(?:curl|wget)|\bbase64\s+(?:-d|--decode)\b[^|]*\|\s*(?:ba|z)?sh\b|\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:tar|unzip)\b|\b(?:curl|wget)\b[^|]*\|\s*(?:python[0-9.]*|perl|ruby|php|node)\s*(?:-\s*)?(?:$|[;&)"]|\\n|\\u0026))$re$,
- 'ask', 'Executing remote or decoded content directly in an interpreter requires approval. Download to a file, review it (skill third-party-code-review), and request approval.', true, 1800, 'deny'),
+ 'ask', 'Executing remote or decoded content directly in an interpreter requires approval. Download to a file, review it (skill third-party-code-review), and request approval.', true, 1800, 'deny');
 
-('[hardening] Access to server keys or DSN', true, 72, 'tool_input', 'regex',
- $re$(?i)"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?(?:/app/keys/|/proc/(?:[0-9]+|self|thread-self)/environ|\bSUNCROW_PG_DSN\b|\bSUNCROW_SECRET_KEY\b)$re$,
- 'deny', 'Reading the server signing/secret keys or the database DSN from the agent shell is forbidden. This is enforced; the skill prose is not.', false, 0, 'deny');
+-- Reading the server keys or DSN is a hard deny in the platform rule
+-- [guardrail] Server secret or DSN access. It is intentionally not duplicated
+-- here: the guardrail rule is priority 95, so a copy at 72 would never match.
 
 -- Make the review skill visible to the executor agents. Only enabled=true rows
 -- are visible (db/config.go). Match by stable agents.key (not display name).

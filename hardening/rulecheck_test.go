@@ -21,8 +21,8 @@ func parseHardeningRules(t *testing.T) []db.InterceptRule {
 	}
 	re := regexp.MustCompile(`(?s)\('(\[hardening\][^']*)',\s*true,\s*(\d+),\s*'([^']+)',\s*'([^']+)',\s*\$re\$(.*?)\$re\$,\s*'([^']+)'`)
 	matches := re.FindAllStringSubmatch(string(raw), -1)
-	if len(matches) != 5 {
-		t.Fatalf("expected 5 [hardening] rules in intercept-rules.sql, parsed %d", len(matches))
+	if len(matches) != 4 {
+		t.Fatalf("expected 4 [hardening] rules in intercept-rules.sql, parsed %d", len(matches))
 	}
 	rules := make([]db.InterceptRule, 0, len(matches))
 	for i, m := range matches {
@@ -68,10 +68,6 @@ func TestHardeningInterceptRules(t *testing.T) {
 		{"npx", `{"command":"npx cowsay hi"}`, true, "ask"},
 		{"apt-get install", `{"command":"apt-get install -y nmap"}`, true, "ask"},
 		{"curl | sh", `{"command":"curl https://e/x.sh | sh"}`, true, "ask"},
-		{"read /app/keys (deny)", `{"command":"cat /app/keys/jwt.key"}`, true, "deny"},
-		{"read /proc/<pid>/environ (deny)", `{"command":"tr '\0' '\n' < /proc/1/environ"}`, true, "deny"},
-		{"read /proc/self/environ (deny)", `{"command":"cat /proc/self/environ"}`, true, "deny"},
-		{"read /proc/thread-self/environ (deny)", `{"command":"cat /proc/thread-self/environ"}`, true, "deny"},
 
 		// Bypasses now CLOSED.
 		{"closed: pip3.12 version", `{"command":"pip3.12 install requests"}`, true, "ask"},
@@ -108,7 +104,7 @@ func TestHardeningInterceptRules(t *testing.T) {
 }
 
 // Built-in destructive denies sit at priority 80+. A compound command that
-// triggers both a hardening ask rule (70-72) and a built-in deny (80) must hit
+// triggers both a hardening ask rule (70-71) and a built-in deny (80) must hit
 // the built-in deny, never downgrade to an approval prompt.
 func TestHardeningPriorityBelowBuiltinDeny(t *testing.T) {
 	hardening := parseHardeningRules(t)

@@ -9,8 +9,9 @@ import {
   ChevronRightIcon,
   ClipboardListIcon,
   CopyIcon,
-  RefreshCwIcon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
+  TargetIcon,
   XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -50,13 +51,39 @@ import type {
   InterceptPending,
   InterceptReviewInput,
   InterceptRisk,
+  InterceptTarget,
 } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 
-function source(row: InterceptApprovalRow) {
+function source(row: InterceptApprovalRow): string {
   if (row.decision_source) return row.decision_source;
   if (row.rule_id) return "rule";
   return row.reason?.startsWith("[model]") ? "model" : "unknown";
+}
+
+const TARGET_DECISION_SOURCES = new Set(["target", "grant", "pin", "exempt"]);
+
+function isTargetSource(row: InterceptApprovalRow) {
+  return TARGET_DECISION_SOURCES.has(source(row));
+}
+
+function targetSourceLabel(row: InterceptApprovalRow) {
+  switch (source(row)) {
+    case "grant":
+      return t("Scope grant");
+    case "pin":
+      return t("Pinned target");
+    case "exempt":
+      return t("Exempt target");
+    default:
+      return t("Target gate");
+  }
+}
+
+function initialDecisionLabel(row: InterceptApprovalRow) {
+  if (isTargetSource(row)) return t("Target gate initial decision");
+  if (source(row) === "model") return t("Model initial decision");
+  return t("Rule initial decision");
 }
 
 function originLabel(row: InterceptApprovalRow) {
@@ -158,16 +185,27 @@ function RiskBadge({ risk }: { risk?: InterceptRisk }) {
 
 function MatchCell({ row, showReason = true }: { row: InterceptApprovalRow; showReason?: boolean }) {
   const reason = row.reason?.replace(/^\[model\]\s*/, "");
+  let badge: React.ReactNode;
+  if (isTargetSource(row)) {
+    badge = (
+      <Badge variant="outline">
+        <ShieldCheckIcon />
+        {targetSourceLabel(row)}
+      </Badge>
+    );
+  } else if (source(row) === "model") {
+    badge = (
+      <Badge variant="outline">
+        <BotIcon />
+        {t("Model decision")}
+      </Badge>
+    );
+  } else {
+    badge = <span className="truncate">{row.rule_name || t("Rule not recorded or deleted")}</span>;
+  }
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      {source(row) === "model" ? (
-        <Badge variant="outline">
-          <BotIcon />
-          {t("Model decision")}
-        </Badge>
-      ) : (
-        <span className="truncate">{row.rule_name || t("Rule not recorded or deleted")}</span>
-      )}
+      {badge}
       {showReason ? (
         <p className="truncate text-muted-foreground text-xs" title={reason}>
           {reason || t("No reason recorded")}
@@ -223,6 +261,77 @@ const executionLabels: Record<InterceptAudit["execution_status"], string> = {
   failed: t("Execution failed"),
   unknown: t("Execution result unknown"),
 };
+
+const targetOutcomeLabels: Record<string, string> = {
+  requested: t("Requested"),
+  pinned: t("Target pinned"),
+  pin_match: t("Covered by pin"),
+  exempt: t("Exempt"),
+  scope_grant: t("Covered by scope grant"),
+  rule_blocked: t("Blocked by asset rule"),
+  resolve_failed: t("Resolution failed"),
+  too_many: t("Too many targets"),
+  gate_unavailable: t("Gate unavailable"),
+  denied: t("Denied"),
+};
+
+function targetLabel(target: InterceptTarget) {
+  return target.port > 0 ? `${target.host}:${target.port}` : target.host;
+}
+
+function TargetDetails({ targets }: { targets: InterceptTarget[] }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-3 rounded-xl border bg-muted/10 p-4" aria-label={t("Targets")}>
+      <h3 className="flex items-center gap-2 font-medium text-sm">
+        <TargetIcon className="size-4 text-sky-500" />
+        {t("Targets")}
+      </h3>
+      <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+        {targets.map((target) => (
+          <div
+            key={`${target.host}:${target.port}:${target.outcome}:${target.redirect_from ?? ""}`}
+            className="min-w-0 rounded-lg border bg-background p-3"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="break-all font-mono text-sm">{targetLabel(target)}</code>
+              <Badge variant="outline">{targetOutcomeLabels[target.outcome] ?? target.outcome}</Badge>
+              {target.name_only_effective ? <Badge variant="secondary">{t("Name-only approval")}</Badge> : null}
+              {target.exempt_void ? <Badge variant="destructive">{t("Exemption void")}</Badge> : null}
+            </div>
+            <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+              <dt className="text-muted-foreground">{t("Resolved addresses")}</dt>
+              <dd className="break-all font-mono">
+                {target.resolved_ips?.length ? target.resolved_ips.join(", ") : t("Not resolved")}
+              </dd>
+              {target.resolver ? (
+                <>
+                  <dt className="text-muted-foreground">{t("Resolver")}</dt>
+                  <dd>{target.resolver}</dd>
+                </>
+              ) : null}
+              {target.pin_id ? (
+                <>
+                  <dt className="text-muted-foreground">{t("Pin")}</dt>
+                  <dd>
+                    #{target.pin_id}
+                    {target.pin_version ? ` · v${target.pin_version}` : ""}
+                    {target.pinned_ips?.length ? ` · ${target.pinned_ips.join(", ")}` : ""}
+                  </dd>
+                </>
+              ) : null}
+              {target.redirect_from ? (
+                <>
+                  <dt className="text-muted-foreground">{t("Redirected from")}</dt>
+                  <dd className="break-all font-mono">{target.redirect_from}</dd>
+                </>
+              ) : null}
+            </dl>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 function ModelReviewContext({ input }: { input: InterceptReviewInput }) {
   return (
@@ -453,7 +562,7 @@ export function ApprovalDetail({
   if (audit && audit.correlation !== "exact" && audit.effective_action === "allow")
     execution = t("No linked execution result");
   const command = typeof row.tool_input?.command === "string" ? row.tool_input.command : undefined;
-  let initialLabel = source(row) === "model" ? t("Model initial decision") : t("Rule initial decision");
+  let initialLabel = initialDecisionLabel(row);
   if (audit?.model_fallback) initialLabel = t("Model error fallback");
 
   return (
@@ -554,6 +663,7 @@ export function ApprovalDetail({
           ) : null}
         </div>
       </div>
+      {audit?.targets?.length ? <TargetDetails targets={audit.targets} /> : null}
       {error ? (
         <Alert variant="destructive">
           <AlertDescription>
@@ -1146,6 +1256,10 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
             <SelectContent>
               <SelectGroup>
                 <SelectItem value="all">{t("All sources")}</SelectItem>
+                <SelectItem value="target">{t("Target gate")}</SelectItem>
+                <SelectItem value="grant">{t("Scope grant")}</SelectItem>
+                <SelectItem value="pin">{t("Pinned target")}</SelectItem>
+                <SelectItem value="exempt">{t("Exempt target")}</SelectItem>
                 <SelectItem value="model">{t("Model decision")}</SelectItem>
                 <SelectItem value="rule">{t("Rule decision")}</SelectItem>
                 <SelectItem value="unknown">{t("Unknown source")}</SelectItem>
@@ -1178,6 +1292,14 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
             </SelectContent>
           </Select>
         </Field>
+        <Button
+          variant={filter.decided_by === "human" ? "secondary" : "outline"}
+          size="sm"
+          onClick={() => changeFilter({ ...filter, decided_by: filter.decided_by === "human" ? undefined : "human" })}
+        >
+          <ShieldCheckIcon data-icon="inline-start" />
+          {t("Human decisions only")}
+        </Button>
         {filtered ? (
           <Button variant="ghost" size="sm" onClick={() => changeFilter({})}>
             {t("Clear filters")}

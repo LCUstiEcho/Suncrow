@@ -43,7 +43,7 @@ addresses. A large target-only count points to task scope, not rule noise.
 
 ## What this is and is not
 
-- **Priority.** The rules are priority 70-72, **below** the built-in destructive
+- **Priority.** The rules are priority 70-71, **below** the built-in destructive
   denies (80/90/100). `intercept.Match` returns the first rule in priority-DESC
   order, so a command that is also destructive (e.g. `pip install x && curl -X
   DELETE ...`) still hits the built-in DELETE deny first instead of being
@@ -53,13 +53,15 @@ addresses. A large target-only count points to task scope, not rule noise.
   `skills/third-party-code-review/SKILL.md`. The real control is the human
   decision on what they catch; the skill is what makes the agent behave when they
   do not.
-- **One enforced rule.** Reading `/app/keys/*`, `/proc/<pid>/environ`, or the DSN
-  is a `deny` (not an approval). The SHA-256 blocklist and the rest are agent
-  discipline.
+- **Key/DSN deny lives in the platform guardrail.** Reading `/app/keys/*`,
+  `/proc/<pid>/environ`, or the DSN is a `deny` in
+  `[guardrail] Server secret or DSN access`. It is intentionally not duplicated
+  in this package: the guardrail rule is priority 95, so a copy at 72 would
+  never match. The SHA-256 blocklist and the rest are agent discipline.
 - **Target-only mode.** The planner and main agent now apply operator `deny` and
-  `ask` rules, so these acquisition approvals and the key/DSN deny also apply
-  there. Their target-only guard still ignores `allow` rules and the judge; the
-  skill remains the behavioural layer.
+  `ask` rules, so these acquisition approvals also apply there; the key/DSN deny
+  comes from the guardrail rule. Their target-only guard still ignores `allow`
+  rules and the judge; the skill remains the behavioural layer.
 
 ## Tests
 
