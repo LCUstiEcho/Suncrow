@@ -1,4 +1,4 @@
-# 内网代理落地状态（2026-12-09）
+# 内网代理落地状态（2026-12-10）
 
 本稿描述“内网代理 / 远程 Agent”当前实现状态；协议、数据模型和验收细节以
 [remote-agent.md](remote-agent.md) 为准。
@@ -81,6 +81,8 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   Server 2008 R2 / 2012 R2 的构建、签名和真机验收。
 - **真实环境验收**：Docker/Kubernetes 下的 `host.docker.internal`、relay
   双网卡路由、Windows Docker Desktop 和 `socks5h` 兼容性仍需端到端验证。
+  P3-lite 已完成 Linux 三跳和 Windows 双进程链路验收，但 Windows 服务安装
+  仍需在提权后的真实 Windows Server 上补测。
 - **bridge 隔离**：worker 的 per-task bridge 使用随机宿主端口，同宿主机其他
   任务容器理论上可以扫描并复用；需要 per-bridge 凭据或独立网络隔离。
 - **调度边界**：一个任务只从主公司选择一个 worker/tunnel；跨子公司网段要求
@@ -109,11 +111,24 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   `state_snapshot`，agent 应用 1 条 tunnel reservation（`worker_runner_id`
   为空，即 panel 本地 worker 绑定）并推进 `control.seq`，所有 outbox 行
   转为已确认。测试节点和 reservation 已清理。
+- 2026-12-10 在 Kali 的隔离 Docker 网络（`172.31.0.0/24`）上完成真实三跳
+  验收：入口 agent → 中间 pivot → 最终 pivot → 目标 HTTP 服务。panel
+  reachability probe 返回 `reachable=true`；随后通过 panel 本地 egress 前门
+  建立任务出口，HTTP 返回 200、877 字节，三跳审计均记录
+  `decision=allow`、`bytes=1113` 和完整 `chain`，入口日志为
+  `task egress ok route=pivot`。测试任务、节点、scope、授权和会话已清理。
+- 2026-12-10 在真实 Windows 主机上用同一 `suncrow-runner.exe` 跑通双进程
+  pivot：Windows 最终跳监听 `127.0.0.1:19443`，Windows 入口 agent 连接该
+  监听器；panel probe 返回 `reachable=true`，任务出口返回 200、25 字节，
+  两跳审计记录完整 chain 和 `bytes=290`。当前 shell 未提权，因此
+  `install-service` 的服务注册/重启恢复仍需在管理员 Windows Server 上补测。
+- 上述 Windows 验收发现任务出口 deadline 边界缺陷：panel 把 deadline 卡在
+  agent 允许的 5 分钟上限，任何时钟偏差都会被拒绝。已改为预留 30 秒余量，
+  并新增 `TestTaskTunnelDeadline*` 覆盖。
 - 2026-12-10 在 Kali 上通过 `go test -run Pivot ./agent/linkclient`、
   `go test -race -run Pivot ./agent/linkclient` 和 Windows amd64 单文件交叉
   编译。P3-lite 单跳、拒绝错误 token、越界目标、来源限制、过期监听器、环路
-  和三跳链均由本地 TLS 端到端测试覆盖；尚未做跨主机真实 Windows/Linux
-  pivot 链验收。
+  和三跳链均由本地 TLS 端到端测试覆盖。
 - 提交前已通过 link/agent/db/server/sandbox 相关测试和 `web` 构建。
 - 本机没有 Go 工具链；全量 `go test ./...` 仍受 Windows symlink 权限、无真实
   Docker/Python、PG 集成测试跳过等环境因素影响，不能等同于 P1 验收通过。
