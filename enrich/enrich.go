@@ -90,6 +90,8 @@ type Engine struct {
 	rdapBase      string
 	rdapMu        sync.Mutex
 	rdapNext      time.Time
+	rdapCacheMu   sync.Mutex
+	rdapCache     map[string]rdapCacheEntry
 	ctBase        string
 	pdnsBase      string
 	dohBase       string
