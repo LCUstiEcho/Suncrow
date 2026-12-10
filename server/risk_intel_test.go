@@ -3,6 +3,7 @@ package server
 import (
 	"reflect"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/LCUstiEcho/suncrow/db"
 )
@@ -101,5 +102,14 @@ func TestNormalizeDateAndSeverity(t *testing.T) {
 	}
 	if got := severityFromScore(1.0); got != "low" {
 		t.Fatalf("severityFromScore(1.0) = %q", got)
+	}
+}
+
+func TestTruncateTextKeepsValidUTF8(t *testing.T) {
+	if got := truncateText("漏洞\xc5\xe2描述", 4); !utf8.ValidString(got) {
+		t.Fatalf("truncateText returned invalid UTF-8: %q", got)
+	}
+	if got := truncateText("漏洞日历", 2); got != "漏洞…" {
+		t.Fatalf("truncateText cut runes incorrectly: %q", got)
 	}
 }
