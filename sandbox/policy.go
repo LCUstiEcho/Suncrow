@@ -132,7 +132,11 @@ type EgressPolicy struct {
 	CIDRs    []netip.Prefix
 	Resolver func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dialer   func(ctx context.Context, network, addr string) (net.Conn, error)
-	Logger   *EgressLogger
+	// DialVia replaces the direct dial when a task egress is carried by an
+	// agent-to-agent pivot. It receives the unresolved host so the next hop can
+	// resolve it with its own DNS and return the address it actually used.
+	DialVia func(ctx context.Context, host string, port int, protocol string) (net.Conn, netip.Addr, error)
+	Logger  *EgressLogger
 	// Never lists prefixes denied even when a scope CIDR covers them (the
 	// Kubernetes backend passes cluster and metadata ranges here).
 	Never []netip.Prefix
@@ -222,6 +226,21 @@ func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// AllowsHost checks a hostname or literal IP against the scope without doing
+// DNS. Pivot clients use it before handing the name to a downstream hop that
+// owns the target network's resolver.
+func (p *EgressPolicy) AllowsHost(host string) bool {
+	h := strings.TrimSpace(host)
+	h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+	if h == "" {
+		return false
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return p.ipInScopeCIDR(addr.Unmap())
+	}
+	return p.domainAllowed(h)
 }
 
 func isDefaultDeniedAddr(addr netip.Addr) bool {
@@ -339,6 +358,33 @@ func (p *EgressPolicy) DialPinned(ctx context.Context, host string, port int, pr
 		p.logDecision(host, port, "", protocol, "deny", 0)
 		return nil, netip.Addr{}, fmt.Errorf("egress denied: invalid port %d", port)
 	}
+	if p.DialVia != nil {
+		if !p.AllowsHost(host) {
+			p.logDecision(host, port, "", protocol, "deny", 0)
+			return nil, netip.Addr{}, fmt.Errorf("egress denied: %q is not in task scope", host)
+		}
+		conn, resolved, err := p.DialVia(ctx, host, port, protocol)
+		if err != nil {
+			ipStr := ""
+			if resolved.IsValid() {
+				ipStr = resolved.String()
+			}
+			p.logDecision(host, port, ipStr, protocol, "error", 0)
+			return nil, resolved, err
+		}
+		if verifyErr := p.verifyPivotTarget(host, resolved); verifyErr != nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			ipStr := ""
+			if resolved.IsValid() {
+				ipStr = resolved.String()
+			}
+			p.logDecision(host, port, ipStr, protocol, "deny", 0)
+			return nil, resolved, verifyErr
+		}
+		return conn, resolved, nil
+	}
 	addr, err := p.ResolveAndCheck(ctx, host)
 	if err != nil {
 		ipStr := ""
@@ -360,6 +406,29 @@ func (p *EgressPolicy) DialPinned(ctx context.Context, host string, port int, pr
 		return nil, addr, err
 	}
 	return conn, addr, nil
+}
+
+// verifyPivotTarget re-checks the address a downstream pivot reports as the
+// connection it actually established. A pivot is another enforcement point,
+// not a trusted oracle: a buggy or hostile hop must not be able to turn an
+// in-scope name into an out-of-scope address.
+func (p *EgressPolicy) verifyPivotTarget(host string, resolved netip.Addr) error {
+	if !resolved.IsValid() {
+		return fmt.Errorf("egress denied: pivot did not report the resolved target address")
+	}
+	resolved = resolved.Unmap()
+	h := strings.TrimSpace(host)
+	h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+	if literal, err := netip.ParseAddr(h); err == nil && literal.Unmap() != resolved {
+		return fmt.Errorf(
+			"egress denied: pivot resolved literal target %s to different address %s",
+			literal.Unmap(), resolved,
+		)
+	}
+	if !p.AllowsResolvedTarget(host, resolved) {
+		return fmt.Errorf("egress denied: pivot resolved %q to %s outside task scope", host, resolved)
+	}
+	return nil
 }
 
 func (p *EgressPolicy) logDecision(host string, port int, ip, protocol, decision string, n int64) {

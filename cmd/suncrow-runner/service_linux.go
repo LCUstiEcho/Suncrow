@@ -30,7 +30,12 @@ func installAgentService(args []string) error {
 	user := fs.String("user", "root", "system user to run the agent as (empty keeps systemd's default)")
 	egressListen := fs.String("egress-listen", os.Getenv("SUNCROW_EGRESS_BRIDGE_ADDR"), "worker task egress listener")
 	egressAdvertise := fs.String("egress-advertise", os.Getenv("SUNCROW_EGRESS_BRIDGE_ADVERTISE"), "hostname/IP task containers use to reach the egress bridge")
+	pf := registerPivotFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	pivotArgs, err := pf.serviceArgs()
+	if err != nil {
 		return err
 	}
 	name := strings.TrimSpace(*serviceName)
@@ -64,6 +69,9 @@ func installAgentService(args []string) error {
 	}
 	if advertise := strings.TrimSpace(*egressAdvertise); advertise != "" {
 		command = append(command, "--egress-advertise", quoteSystemd(advertise))
+	}
+	for _, arg := range pivotArgs {
+		command = append(command, quoteSystemd(arg))
 	}
 	var unit strings.Builder
 	unit.WriteString("[Unit]\n")
