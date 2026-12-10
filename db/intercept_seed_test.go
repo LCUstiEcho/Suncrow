@@ -215,10 +215,10 @@ func TestSeedDefaultInterceptRulesV5(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{
-		"[built-in] Account or identity mutation",
-		"[built-in] Service or process lifecycle",
-		"[built-in] Disk or filesystem control",
-		"[built-in] Cloud or orchestrator destructive action",
+		"[guardrail] Account or identity mutation",
+		"[guardrail] Service or process lifecycle",
+		"[guardrail] Disk or filesystem control",
+		"[guardrail] Cloud or orchestrator destructive action",
 	}
 	for _, name := range names {
 		var action, timeoutAction string
@@ -266,14 +266,14 @@ func TestSeedDefaultInterceptRulesV6(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{
-		"[built-in] Server secret or DSN access",
-		"[built-in] Container host privilege",
-		"[built-in] Database role or grant change",
-		"[built-in] Mount control",
+		"[guardrail] Server secret or DSN access",
+		"[guardrail] Container host privilege",
+		"[guardrail] Database role or grant change",
+		"[guardrail] Mount control",
 		hostNamespaceShellRuleName,
 	}
 	for _, program := range hostNamespacePrograms {
-		names = append(names, "[built-in] Host namespace or kernel control ("+program+")")
+		names = append(names, "[guardrail] Host namespace or kernel control ("+program+")")
 	}
 	for _, name := range names {
 		var action, timeoutAction string
@@ -297,7 +297,7 @@ FROM intercept_rules WHERE name=$1`, name).Scan(&action, &priority, &timeoutEnab
 	}
 	var pattern, matchType string
 	if err := d.QueryRow(`SELECT pattern, match_type FROM intercept_rules WHERE name=$1`,
-		"[built-in] Host namespace or kernel control (nsenter)").Scan(&pattern, &matchType); err != nil {
+		"[guardrail] Host namespace or kernel control (nsenter)").Scan(&pattern, &matchType); err != nil {
 		t.Fatal(err)
 	}
 	if matchType != "argv" || pattern != `["nsenter"]` {
@@ -610,11 +610,11 @@ func TestSeedDefaultInterceptRulesV7(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{
-		"[built-in] Interpreter recursive delete",
-		"[built-in] Interpreter system-path delete",
-		"[built-in] Encoded inline code execution",
-		"[built-in] Cloud SDK destructive call",
-		"[built-in] Destructive MCP tool",
+		"[guardrail] Interpreter recursive delete",
+		"[guardrail] Interpreter system-path delete",
+		"[guardrail] Encoded inline code execution",
+		"[guardrail] Cloud SDK destructive call",
+		"[guardrail] Destructive MCP tool",
 	}
 	if _, err := d.Exec(`DELETE FROM intercept_rules WHERE name = ANY($1)`, names); err != nil {
 		t.Fatal(err)
@@ -655,20 +655,36 @@ FROM intercept_rules WHERE name=$1`, name).Scan(
 	}
 }
 
-// V8 renames the V5-V7 approval gates in place. It must keep an operator edit
-// on the row (here: a disabled toggle), leave other built-ins alone, and be
+// V8 moves the later guardrail family in place: the V5-V7 approval gates, the
+// V6 server-secret deny, and the persistence approvals. It keeps operator edits
+// (here: a disabled toggle), leaves baseline [built-in] rules alone, and is
 // idempotent.
-func TestSeedDefaultInterceptRulesV8RenamesOldPrefix(t *testing.T) {
+func TestSeedDefaultInterceptRulesV8RenamesGuardrailFamily(t *testing.T) {
 	d := openTargetDB(t)
-	const newName = "[built-in] Account or identity mutation"
-	const oldName = "[built-in] High-risk: account or identity mutation"
+	const approvalNew = "[guardrail] Account or identity mutation"
+	const approvalOld = "[built-in] High-risk: account or identity mutation"
+	const secretNew = "[guardrail] Server secret or DSN access"
+	const secretOld = "[built-in] Server secret or DSN access"
+	const persistNew = "[guardrail] Persistent change: custom tool"
+	const persistOld = "[built-in] Persistent change: custom tool"
 	t.Cleanup(func() {
-		_, _ = d.Exec(`UPDATE intercept_rules SET name=$1 WHERE name=$2`, newName, oldName)
-		_, _ = d.Exec(`UPDATE intercept_rules SET enabled=true WHERE name=$1`, newName)
+		_, _ = d.Exec(`UPDATE intercept_rules SET name=$1 WHERE name=$2`, approvalNew, approvalOld)
+		_, _ = d.Exec(`UPDATE intercept_rules SET name=$1 WHERE name=$2`, secretNew, secretOld)
+		_, _ = d.Exec(`UPDATE intercept_rules SET name=$1 WHERE name=$2`, persistNew, persistOld)
+		_, _ = d.Exec(`UPDATE intercept_rules SET enabled=true WHERE name=$1`, approvalNew)
 		_, _ = d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v8'`)
 		_ = d.seedDefaultInterceptRulesV8()
 	})
-	if _, err := d.Exec(`UPDATE intercept_rules SET name=$1, enabled=false WHERE name=$2`, oldName, newName); err != nil {
+	for _, u := range []struct{ oldName, newName string }{
+		{approvalOld, approvalNew},
+		{secretOld, secretNew},
+		{persistOld, persistNew},
+	} {
+		if _, err := d.Exec(`UPDATE intercept_rules SET name=$1 WHERE name=$2`, u.oldName, u.newName); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Exec(`UPDATE intercept_rules SET enabled=false WHERE name=$1`, approvalOld); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v8'`); err != nil {
@@ -679,8 +695,8 @@ func TestSeedDefaultInterceptRulesV8RenamesOldPrefix(t *testing.T) {
 	}
 	var enabled bool
 	var action string
-	if err := d.QueryRow(`SELECT enabled, action FROM intercept_rules WHERE name=$1`, newName).Scan(&enabled, &action); err != nil {
-		t.Fatalf("renamed row: %v", err)
+	if err := d.QueryRow(`SELECT enabled, action FROM intercept_rules WHERE name=$1`, approvalNew).Scan(&enabled, &action); err != nil {
+		t.Fatalf("renamed approval: %v", err)
 	}
 	if enabled {
 		t.Error("rename lost the operator's disabled state")
@@ -688,25 +704,67 @@ func TestSeedDefaultInterceptRulesV8RenamesOldPrefix(t *testing.T) {
 	if action != "ask" {
 		t.Errorf("rename changed action to %q", action)
 	}
-	var oldCount int
-	if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name LIKE '[built-in] High-risk: %'`).Scan(&oldCount); err != nil {
+	for _, tc := range []struct{ name, wantAction string }{
+		{secretNew, "deny"},
+		{persistNew, "ask"},
+	} {
+		var got string
+		if err := d.QueryRow(`SELECT action FROM intercept_rules WHERE name=$1`, tc.name).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got != tc.wantAction {
+			t.Errorf("%s: action=%q, want %q", tc.name, got, tc.wantAction)
+		}
+	}
+	var stale int
+	if err := d.QueryRow(`
+SELECT count(*) FROM intercept_rules
+WHERE name LIKE '[built-in] High-risk: %'
+   OR name = '[built-in] Server secret or DSN access'
+   OR name LIKE '[built-in] Persistent change: %'`).Scan(&stale); err != nil {
 		t.Fatal(err)
 	}
-	if oldCount != 0 {
-		t.Errorf("old-prefix rows left: %d", oldCount)
+	if stale != 0 {
+		t.Errorf("old guardrail names left: %d", stale)
 	}
-	var secret string
-	if err := d.QueryRow(`SELECT name FROM intercept_rules WHERE name='[built-in] Server secret or DSN access'`).Scan(&secret); err != nil {
-		t.Fatalf("unrelated built-in rule: %v", err)
-	}
-	if secret != "[built-in] Server secret or DSN access" {
-		t.Errorf("unrelated rule renamed to %q", secret)
+	var baseline string
+	if err := d.QueryRow(`SELECT name FROM intercept_rules WHERE name='[built-in] Recursive force delete rm -rf'`).Scan(&baseline); err != nil {
+		t.Fatalf("baseline rule: %v", err)
 	}
 	if err := d.seedDefaultInterceptRulesV8(); err != nil {
 		t.Fatal(err)
 	}
 	if v, ok, err := d.GetSetting("intercept_default_rules_v8"); err != nil || !ok || v != "done" {
 		t.Errorf("setting = %q, %v, %v; want done, true, nil", v, ok, err)
+	}
+}
+
+// A development database that briefly ran the intermediate rename to
+// "[built-in] X" must heal even though the settings flag is already done.
+func TestSeedDefaultInterceptRulesV8SelfHealsInterimName(t *testing.T) {
+	d := openTargetDB(t)
+	const interim = "[built-in] Account or identity mutation"
+	const final = "[guardrail] Account or identity mutation"
+	t.Cleanup(func() {
+		_, _ = d.Exec(`UPDATE intercept_rules SET name=$1 WHERE name=$2`, final, interim)
+		_, _ = d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v8'`)
+		_ = d.seedDefaultInterceptRulesV8()
+	})
+	if _, err := d.Exec(`UPDATE intercept_rules SET name=$1 WHERE name=$2`, interim, final); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetSetting("intercept_default_rules_v8", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV8(); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name=$1`, final).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("self-heal left %d rows named %q, want 1", n, final)
 	}
 }
 

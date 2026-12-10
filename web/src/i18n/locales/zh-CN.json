@@ -3648,6 +3648,7 @@
   "Include page change alerts": "包含页面变化告警",
   "includes page change alerts": "包含页面变化告警",
   "Hardening": "加固",
+  "Guardrail": "护栏",
   "Total rules": "规则总数",
   "Matched in priority order": "按优先级顺序匹配",
   "{count} disabled": "{count} 条已禁用",

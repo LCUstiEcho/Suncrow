@@ -862,16 +862,27 @@ func ruleMatch(r compiledRule, mi *matchInput) argvMatch {
 	return argvNoMatch
 }
 
-// builtinRulePrefix marks the rules seeded by the platform (db.seedDefaultInterceptRules
-// and its v2/v3 migrations).
+// builtinRulePrefix marks the original baseline rules seeded by the platform
+// (db.seedDefaultInterceptRules and its v2/v3 migrations).
 const builtinRulePrefix = "[built-in]"
 
-// MatchBuiltin is Match restricted to the built-in deny rules: the enabled rules
-// whose name starts with "[built-in]" and whose action is deny, on the tools that
-// enter the rule system. It returns the first match in priority order. User rules,
-// allow and ask rules, and the judge are not consulted. The planner and the main
-// agent use it (#124, F11). An interceptor without a database and without loaded
-// rules matches nothing. When the rules cannot be loaded it returns a deny.
+// guardrailRulePrefix marks the later platform guardrail rules: the V5-V7
+// approval gates, the V6 server-secret deny, and the persistence approvals.
+const guardrailRulePrefix = "[guardrail]"
+
+// isPlatformRuleName reports whether name belongs to either platform-seeded
+// family. Custom and [hardening] rules are not included.
+func isPlatformRuleName(name string) bool {
+	return strings.HasPrefix(name, builtinRulePrefix) || strings.HasPrefix(name, guardrailRulePrefix)
+}
+
+// MatchBuiltin is Match restricted to the platform deny rules: the enabled rules
+// whose name starts with "[built-in]" or "[guardrail]" and whose action is deny,
+// on the tools that enter the rule system. It returns the first match in
+// priority order. User rules, allow and ask rules, and the judge are not
+// consulted. The planner and the main agent use it (#124, F11). An interceptor
+// without a database and without loaded rules matches nothing. When the rules
+// cannot be loaded it returns a deny.
 func (i *Interceptor) MatchBuiltin(toolName string, input []byte) (Decision, bool) {
 	i.mu.RLock()
 	loaded := i.cached != nil
@@ -888,7 +899,7 @@ func (i *Interceptor) MatchBuiltin(toolName string, input []byte) (Decision, boo
 	}
 	mi := &matchInput{toolName: toolName, input: input}
 	for _, r := range rules {
-		if r.Action != "deny" || !strings.HasPrefix(r.Name, builtinRulePrefix) || !ruleMatches(r, mi) {
+		if r.Action != "deny" || !isPlatformRuleName(r.Name) || !ruleMatches(r, mi) {
 			continue
 		}
 		msg := r.Message

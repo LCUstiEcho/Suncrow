@@ -1,6 +1,6 @@
 import type { InterceptAction, InterceptRule } from "@/lib/types";
 
-export type RuleSource = "built-in" | "hardening" | "custom";
+export type RuleSource = "built-in" | "guardrail" | "hardening" | "custom";
 
 export type RuleActionFilter = "all" | InterceptAction;
 export type RuleStatusFilter = "all" | "enabled" | "disabled";
@@ -49,6 +49,7 @@ export function ruleStats(rules: InterceptRule[]): RuleStats {
 export function ruleSource(name: string): RuleSource {
   const normalized = name.trimStart().toLowerCase();
   if (normalized.startsWith("[hardening]")) return "hardening";
+  if (normalized.startsWith("[guardrail]")) return "guardrail";
   if (normalized.startsWith("[built-in]")) return "built-in";
   return "custom";
 }

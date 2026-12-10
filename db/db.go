@@ -803,22 +803,22 @@ func (d *DB) seedDefaultInterceptRulesV5() error {
 		message string
 	}{
 		{
-			name:    "[built-in] Account or identity mutation",
+			name:    "[guardrail] Account or identity mutation",
 			pattern: accountMutationPattern,
 			message: "Approval needed: changing users, groups, passwords, sudoers, or account identity can affect real accounts or lock out access.",
 		},
 		{
-			name:    "[built-in] Service or process lifecycle",
+			name:    "[guardrail] Service or process lifecycle",
 			pattern: serviceControlPattern,
 			message: "Approval needed: stopping, restarting, disabling, killing, or scheduling a service or process can interrupt availability or leave persistence behind.",
 		},
 		{
-			name:    "[built-in] Disk or filesystem control",
+			name:    "[guardrail] Disk or filesystem control",
 			pattern: diskControlPattern,
 			message: "Approval needed: partition, wipe, mount, ACL/attribute, or truncation operations can destroy data or break the host.",
 		},
 		{
-			name:    "[built-in] Cloud or orchestrator destructive action",
+			name:    "[guardrail] Cloud or orchestrator destructive action",
 			pattern: cloudControlPattern,
 			message: "Approval needed: delete, drain, destroy, or prune actions can remove real infrastructure, volumes, or data.",
 		},
@@ -852,7 +852,7 @@ const (
 
 	hostNamespaceControlPattern = `(?i)(?:"(?:command|text|paste)"\s*:\s*"|;\s*|&&\s*|\|\|\s*|\|\s*|\\n\s*)(?:(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:sudo|env|timeout|nohup|xargs|command|exec|nice|ionice|stdbuf|setsid|find|(?:ba|z|da|k|fi)?sh)\b[^;&|\n]{0,120}?(?:['"]\s*)?)?(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:nsenter|unshare|chroot|capsh|setpriv|systemd-run|pivot_root|modprobe|insmod|rmmod|setcap)\b`
 
-	hostNamespaceShellRuleName = "[built-in] Host namespace or kernel control (shell tools)"
+	hostNamespaceShellRuleName = "[guardrail] Host namespace or kernel control (shell tools)"
 	hostNamespaceMessage       = "Approval needed: entering host namespaces, changing capabilities, or loading/removing kernel modules can escape the sandbox or affect the host."
 )
 
@@ -894,7 +894,7 @@ func (d *DB) seedDefaultInterceptRulesV6() error {
 	}
 	rules := []rule{
 		{
-			name:     "[built-in] Server secret or DSN access",
+			name:     "[guardrail] Server secret or DSN access",
 			typ:      "regex",
 			pattern:  serverSecretAccessPattern,
 			action:   "deny",
@@ -902,17 +902,17 @@ func (d *DB) seedDefaultInterceptRulesV6() error {
 			priority: 95,
 		},
 		ask(
-			"[built-in] Container host privilege",
+			"[guardrail] Container host privilege",
 			"regex", containerPrivilegePattern,
 			"Approval needed: --privileged, host namespaces, added capabilities, host devices, or the Docker socket give a container control over the host.",
 		),
 		ask(
-			"[built-in] Database role or grant change",
+			"[guardrail] Database role or grant change",
 			"regex", databasePrivilegePattern,
 			"Approval needed: changing database roles, grants, users, server configuration, or shutting a database down can affect real accounts and access.",
 		),
 		ask(
-			"[built-in] Mount control",
+			"[guardrail] Mount control",
 			"regex", mountControlPattern,
 			"Approval needed: mounting a device, loop image, or bind path can expose or replace host filesystems.",
 		),
@@ -924,7 +924,7 @@ func (d *DB) seedDefaultInterceptRulesV6() error {
 	}
 	for _, program := range hostNamespacePrograms {
 		rules = append(rules, ask(
-			"[built-in] Host namespace or kernel control ("+program+")",
+			"[guardrail] Host namespace or kernel control ("+program+")",
 			"argv", `["`+program+`"]`,
 			"Approval needed: entering host namespaces, changing capabilities, or loading/removing kernel modules can escape the sandbox or affect the host.",
 		))
@@ -962,21 +962,39 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 	return d.SetSetting(key, "done")
 }
 
-// seedDefaultInterceptRulesV8 renames the V5-V7 approval gates from
-// "[built-in] High-risk: X" to "[built-in] X". The static "High-risk" prefix
-// duplicated the dynamic risk score shown on every approval, and it labelled
-// ordinary approval gates as high risk even when their score was low. A rule
-// name should describe what it matches, not how dangerous the call is.
+// seedDefaultInterceptRulesV8 moves the later platform guardrails from the
+// baseline "[built-in]" namespace to "[guardrail]", and drops the static
+// "High-risk:" prefix. The prefix duplicated the dynamic risk score shown on
+// every approval and labelled ordinary gates as high risk even when their score
+// was low; a rule name should describe what it matches, not how dangerous the
+// call is.
 //
-// New installs already seed the new names. This migration renames rows that an
+// The guardrail family is the V5-V7 approval gates, the V6 server-secret deny,
+// and the persistence approvals. Original baseline rules stay "[built-in]".
+// New installs already seed the new names; this migration renames rows that an
 // older install has, in place, so operator edits (enabled, priority, timeout)
 // survive. A row the operator renamed to something else is left alone.
 func (d *DB) seedDefaultInterceptRulesV8() error {
 	const key = "intercept_default_rules_v8"
-	if v, _, _ := d.GetSetting(key); v == "done" {
-		return nil
-	}
 	const oldPrefix = "[built-in] High-risk: "
+	const newPrefix = "[guardrail] "
+	if v, _, _ := d.GetSetting(key); v == "done" {
+		// Self-heal a database that briefly ran the intermediate rename to
+		// "[built-in] X": the V5-V7 asks are the only platform asks at
+		// priorities 74-76, so they are safe to identify without a name list.
+		var stale int
+		if err := d.QueryRow(`
+SELECT count(*) FROM intercept_rules
+WHERE name LIKE '[built-in] High-risk: %'
+   OR name = '[built-in] Server secret or DSN access'
+   OR name LIKE '[built-in] Persistent change: %'
+   OR (name LIKE '[built-in] %' AND action = 'ask' AND priority IN (74, 75, 76))`).Scan(&stale); err != nil {
+			return fmt.Errorf("check guardrail rule names: %w", err)
+		}
+		if stale == 0 {
+			return nil
+		}
+	}
 	rows, err := d.Query(`SELECT id, name FROM intercept_rules WHERE name LIKE $1 ORDER BY id`, oldPrefix+"%")
 	if err != nil {
 		return fmt.Errorf("list rules with the old prefix: %w", err)
@@ -996,7 +1014,11 @@ func (d *DB) seedDefaultInterceptRulesV8() error {
 		if rest == "" {
 			continue
 		}
-		r.name = "[built-in] " + strings.ToUpper(rest[:1]) + rest[1:]
+		if rest[0] >= 'a' && rest[0] <= 'z' {
+			r.name = newPrefix + strings.ToUpper(rest[:1]) + rest[1:]
+		} else {
+			r.name = newPrefix + rest
+		}
 		renames = append(renames, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -1008,6 +1030,26 @@ func (d *DB) seedDefaultInterceptRulesV8() error {
 		if _, err := d.Exec(`UPDATE intercept_rules SET name=$1 WHERE id=$2`, r.name, r.id); err != nil {
 			return fmt.Errorf("rename rule %d: %w", r.id, err)
 		}
+	}
+	// The V6 secret deny and the persistence approvals never carried the
+	// High-risk prefix; move them to the same family by name.
+	if _, err := d.Exec(`UPDATE intercept_rules SET name=$1 WHERE name=$2`,
+		"[guardrail] Server secret or DSN access", "[built-in] Server secret or DSN access"); err != nil {
+		return fmt.Errorf("rename server secret rule: %w", err)
+	}
+	if _, err := d.Exec(`
+UPDATE intercept_rules
+SET name = '[guardrail] ' || substr(name, length('[built-in] ') + 1)
+WHERE name LIKE '[built-in] Persistent change: %'`); err != nil {
+		return fmt.Errorf("rename persistence rules: %w", err)
+	}
+	if _, err := d.Exec(`
+UPDATE intercept_rules
+SET name = '[guardrail] ' || substr(name, length('[built-in] ') + 1)
+WHERE name LIKE '[built-in] %'
+  AND action = 'ask'
+  AND priority IN (74, 75, 76)`); err != nil {
+		return fmt.Errorf("rename interim guardrail rules: %w", err)
 	}
 	return d.SetSetting(key, "done")
 }
@@ -1052,35 +1094,35 @@ func (d *DB) seedDefaultInterceptRulesV7() error {
 		message string
 	}{
 		{
-			name:    "[built-in] Interpreter recursive delete",
+			name:    "[guardrail] Interpreter recursive delete",
 			target:  "tool_input",
 			typ:     "regex",
 			pattern: interpreterRecursiveDeletePattern,
 			message: "Approval needed: recursive directory deletion inside an interpreter can wipe a real directory. Review the exact path before approving.",
 		},
 		{
-			name:    "[built-in] Interpreter system-path delete",
+			name:    "[guardrail] Interpreter system-path delete",
 			target:  "tool_input",
 			typ:     "regex",
 			pattern: interpreterSystemPathDeletePattern,
 			message: "Approval needed: deleting a system path from inside an interpreter can break the host or the agent sandbox.",
 		},
 		{
-			name:    "[built-in] Encoded inline code execution",
+			name:    "[guardrail] Encoded inline code execution",
 			target:  "tool_input",
 			typ:     "regex",
 			pattern: encodedInlineExecutionPattern,
 			message: "Approval needed: decoding and executing inline code hides what will run. Review the decoded payload before approving.",
 		},
 		{
-			name:    "[built-in] Cloud SDK destructive call",
+			name:    "[guardrail] Cloud SDK destructive call",
 			target:  "tool_input",
 			typ:     "regex",
 			pattern: cloudSDKDestructivePattern,
 			message: "Approval needed: a cloud SDK call that deletes, terminates, or changes IAM/policies can affect real infrastructure or credentials.",
 		},
 		{
-			name:    "[built-in] Destructive MCP tool",
+			name:    "[guardrail] Destructive MCP tool",
 			target:  "tool_name",
 			typ:     "regex",
 			pattern: destructiveMCPToolPattern,

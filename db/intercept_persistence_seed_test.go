@@ -7,9 +7,9 @@ import "testing"
 func TestSeedPersistenceApprovalRulesIsIdempotent(t *testing.T) {
 	d := openTargetDB(t) // Open already ran the seed once
 	names := []string{
-		"[built-in] Persistent change: custom tool",
-		"[built-in] Persistent change: MCP server",
-		"[built-in] Persistent change: skill",
+		"[guardrail] Persistent change: custom tool",
+		"[guardrail] Persistent change: MCP server",
+		"[guardrail] Persistent change: skill",
 	}
 	for range 2 {
 		if _, err := d.Exec(`DELETE FROM settings WHERE key = 'intercept_persistence_rules_v1'`); err != nil {

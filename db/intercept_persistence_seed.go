@@ -18,17 +18,17 @@ func (d *DB) seedPersistenceApprovalRules() error {
 		message string
 	}{
 		{
-			name:    "[built-in] Persistent change: custom tool",
+			name:    "[guardrail] Persistent change: custom tool",
 			pattern: `^(?:create_custom_tool|update_custom_tool)$`,
 			message: "Approval needed: the agent asks to create or change a custom tool. It is stored on the platform and its code runs on this server in later calls. Approve only code you have read.",
 		},
 		{
-			name:    "[built-in] Persistent change: MCP server",
+			name:    "[guardrail] Persistent change: MCP server",
 			pattern: `^(?:create_mcp|update_mcp)$`,
 			message: "Approval needed: the agent asks to add or change an MCP server. A stdio entry starts its command on this server; an HTTP or SSE entry sends its headers to its URL.",
 		},
 		{
-			name:    "[built-in] Persistent change: skill",
+			name:    "[guardrail] Persistent change: skill",
 			pattern: `^(?:create_skill|update_skill_file)$`,
 			message: "Approval needed: the agent asks to create or change a skill file. Every agent that sees the skill loads its content as instructions.",
 		},

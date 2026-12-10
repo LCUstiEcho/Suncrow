@@ -3393,6 +3393,7 @@
   "Stage {index}: engine is required": "Etapa {index}: o mecanismo é obrigatório",
   "Stage {index}: params must be valid JSON": "Etapa {index}: os parâmetros devem ser JSON válido",
   "Hardening": "Endurecimento",
+  "Guardrail": "Proteção",
   "Total rules": "Total de regras",
   "Matched in priority order": "Correspondência por ordem de prioridade",
   "{count} disabled": "{count} desativada(s)",
