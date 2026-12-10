@@ -78,6 +78,10 @@ func (s *ScanStore) CreateScanProfile(req CreateScanProfileReq) (*scan.Profile, 
 	if err != nil {
 		return nil, err
 	}
+	if err := s.ValidateProfileContentRefs(def); err != nil {
+		return nil, err
+	}
+	normalizeContentRefs(&def)
 	raw, err := json.Marshal(def)
 	if err != nil {
 		return nil, err
@@ -98,6 +102,36 @@ RETURNING id, name, version, description, definition, enabled, created_at, updat
 	}
 	p.Definition = rawJSONOrObject(raw)
 	return &p, nil
+}
+
+// normalizeContentRefs stores content references as numbers. ContentRefs
+// accepts numeric strings for hand-edited JSON, but the delete guard compares
+// JSONB values, so the stored form must be canonical.
+func normalizeContentRefs(def *scan.ProfileDefinition) {
+	for i := range def.Stages {
+		params := def.Stages[i].Params
+		if params == nil {
+			continue
+		}
+		wordlist, templates, err := scan.ContentRefs(params)
+		if err != nil {
+			continue
+		}
+		if _, ok := params[scan.ParamWordlistContentID]; ok {
+			if wordlist > 0 {
+				params[scan.ParamWordlistContentID] = wordlist
+			} else {
+				delete(params, scan.ParamWordlistContentID)
+			}
+		}
+		if _, ok := params[scan.ParamTemplateContentIDs]; ok {
+			if len(templates) > 0 {
+				params[scan.ParamTemplateContentIDs] = templates
+			} else {
+				delete(params, scan.ParamTemplateContentIDs)
+			}
+		}
+	}
 }
 
 // EnsureBuiltinProfiles seeds the built-in workflow library. Existing rows are

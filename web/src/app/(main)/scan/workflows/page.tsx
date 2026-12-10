@@ -43,6 +43,7 @@ import { StatCard } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -60,7 +61,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { ScanEnginePack, ScanProfile } from "@/lib/types";
+import type { ScanContent, ScanEnginePack, ScanProfile } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 
 import { JsonBlock, ScanTime } from "../_components/scan-shared";
@@ -879,6 +880,7 @@ function WorkflowDialog({
   const [busy, setBusy] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [preset, setPreset] = React.useState("web-baseline");
+  const [contentItems, setContentItems] = React.useState<ScanContent[]>([]);
   const { resolvedTheme } = useTheme();
 
   React.useEffect(() => {
@@ -895,6 +897,14 @@ function WorkflowDialog({
     setPreset(seed ? "" : "web-baseline");
     setCopied(false);
   }, [open, seed]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    api
+      .scanContent()
+      .then((result) => setContentItems(result.content ?? []))
+      .catch(() => setContentItems([]));
+  }, [open]);
 
   const preview = React.useMemo(() => {
     try {
@@ -937,6 +947,23 @@ function WorkflowDialog({
 
   const selected = stages.find((stage) => stage.key === selectedKey);
   const selectedIndex = stages.findIndex((stage) => stage.key === selectedKey);
+  const selectedParams = React.useMemo(() => {
+    if (!selected?.params.trim()) return {} as Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(selected.params);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : ({} as Record<string, unknown>);
+    } catch {
+      return {} as Record<string, unknown>;
+    }
+  }, [selected]);
+  const wordlistContentID = Number(selectedParams.wordlist_content_id) || 0;
+  const templateContentIDs = Array.isArray(selectedParams.template_content_ids)
+    ? selectedParams.template_content_ids.map(Number).filter((id) => Number.isFinite(id) && id > 0)
+    : [];
+  const wordlists = contentItems.filter((item) => item.kind === "wordlist");
+  const nucleiTemplates = contentItems.filter((item) => item.kind === "nuclei_template");
   const paramsError = React.useMemo(() => {
     if (!selected?.params.trim()) return "";
     try {
@@ -964,6 +991,47 @@ function WorkflowDialog({
         };
       });
     });
+  };
+
+  const updateParam = (key: string, value: unknown) => {
+    if (!selected) return;
+    let params: Record<string, unknown> = {};
+    if (selected.params.trim()) {
+      try {
+        const parsed = JSON.parse(selected.params);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("params must be an object");
+        }
+        params = parsed as Record<string, unknown>;
+      } catch {
+        toast.error(t("Params must be valid JSON before using the content picker"));
+        return;
+      }
+    }
+    if (value === undefined) {
+      delete params[key];
+    } else {
+      params[key] = value;
+    }
+    updateStage(selected.key, {
+      params: Object.keys(params).length > 0 ? JSON.stringify(params, null, 2) : "",
+    });
+  };
+
+  const changeEngine = (engine: string) => {
+    if (!selected) return;
+    let params = selected.params;
+    if (selected.params.trim()) {
+      try {
+        const parsed = JSON.parse(selected.params) as Record<string, unknown>;
+        if (engine !== "ffuf" && engine !== "dnsx") delete parsed.wordlist_content_id;
+        if (engine !== "nuclei") delete parsed.template_content_ids;
+        params = Object.keys(parsed).length > 0 ? JSON.stringify(parsed, null, 2) : "";
+      } catch {
+        // Keep the raw text unchanged; the params error below tells the operator.
+      }
+    }
+    updateStage(selected.key, { engine, params });
   };
 
   const addStage = () => {
@@ -1256,7 +1324,7 @@ function WorkflowDialog({
                   <Input
                     list="scan-engine-names"
                     value={selected.engine}
-                    onChange={(event) => updateStage(selected.key, { engine: event.target.value })}
+                    onChange={(event) => changeEngine(event.target.value)}
                     className="h-8 font-mono text-xs"
                     placeholder="subfinder"
                   />
@@ -1322,6 +1390,75 @@ function WorkflowDialog({
                     </p>
                   ) : null}
                 </Field>
+                {selected.engine === "ffuf" || selected.engine === "dnsx" ? (
+                  <Field label={t("Wordlist")}>
+                    <Select
+                      value={wordlistContentID ? String(wordlistContentID) : "default"}
+                      onValueChange={(value) =>
+                        updateParam("wordlist_content_id", value === "default" ? undefined : Number(value))
+                      }
+                    >
+                      <SelectTrigger className="w-full text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="default">{t("Built-in default")}</SelectItem>
+                        {wordlists.map((item) => (
+                          <SelectItem key={item.id} value={String(item.id)}>
+                            {item.name} · {item.filename}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[10px] text-muted-foreground">
+                      {wordlists.length > 0
+                        ? t("Uploaded wordlists are downloaded by the node before the engine starts.")
+                        : t("Upload a wordlist in Content library to override the built-in dictionary.")}
+                    </p>
+                  </Field>
+                ) : null}
+                {selected.engine === "nuclei" ? (
+                  <Field label={t("Uploaded templates")}>
+                    {nucleiTemplates.length === 0 ? (
+                      <p className="rounded-md border border-dashed p-2 text-[11px] text-muted-foreground">
+                        {t("No nuclei templates uploaded yet. Add one in Content library.")}
+                      </p>
+                    ) : (
+                      <div className="max-h-40 overflow-auto rounded-md border p-2">
+                        {nucleiTemplates.map((item) => {
+                          const checked = templateContentIDs.includes(item.id);
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-xs hover:bg-muted/60"
+                            >
+                              <Checkbox
+                                id={`nuclei-content-${item.id}`}
+                                checked={checked}
+                                onCheckedChange={(value) => {
+                                  const next =
+                                    value === true
+                                      ? [...new Set([...templateContentIDs, item.id])]
+                                      : templateContentIDs.filter((id) => id !== item.id);
+                                  updateParam("template_content_ids", next.length > 0 ? next : undefined);
+                                }}
+                              />
+                              <label htmlFor={`nuclei-content-${item.id}`} className="min-w-0 flex-1 truncate">
+                                {item.name}
+                              </label>
+                              <span className="max-w-[40%] truncate font-mono text-[10px] text-muted-foreground">
+                                {item.filename}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <p className="text-[10px] text-muted-foreground">
+                      {t("Selected templates run in addition to any template paths or online URLs in Params JSON.")}
+                    </p>
+                  </Field>
+                ) : null}
               </div>
             ) : (
               <div className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-xs">

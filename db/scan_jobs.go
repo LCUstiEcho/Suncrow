@@ -1382,7 +1382,10 @@ func createWorkItemsTx(tx *sql.Tx, jobID int64, st scan.Step, targets []string) 
 	if err != nil {
 		return err
 	}
-	params, _ := json.Marshal(cfg.Params)
+	params, err := resolveContentParamsTx(tx, cfg.Params)
+	if err != nil {
+		return err
+	}
 	for i := 0; i < len(targets); i += batch {
 		end := i + batch
 		if end > len(targets) {
@@ -1415,6 +1418,80 @@ ON CONFLICT (job_id, step_id, engine, input_key) DO NOTHING`,
 		}
 	}
 	return nil
+}
+
+// resolveContentParamsTx makes the engine args point at the mounted content
+// path before the work item is claimed. A node that predates the content
+// downloader then fails loudly with "file not found" instead of silently
+// running the built-in wordlist or template tree.
+func resolveContentParamsTx(tx *sql.Tx, params map[string]any) ([]byte, error) {
+	wordlistID, templateIDs, err := scan.ContentRefs(params)
+	if err != nil {
+		return nil, err
+	}
+	if wordlistID == 0 && len(templateIDs) == 0 {
+		return json.Marshal(params)
+	}
+	out := make(map[string]any, len(params)+2)
+	for key, value := range params {
+		out[key] = value
+	}
+	if wordlistID > 0 {
+		var kind string
+		if err := tx.QueryRow(`SELECT kind FROM scan_content WHERE id=$1`, wordlistID).Scan(&kind); err != nil {
+			return nil, fmt.Errorf("scan wordlist %d: %w", wordlistID, err)
+		}
+		if kind != "wordlist" {
+			return nil, fmt.Errorf("scan content %d is a %s, not a wordlist", wordlistID, kind)
+		}
+		out["wordlist"] = fmt.Sprintf("/work/content-%d.txt", wordlistID)
+	}
+	if len(templateIDs) > 0 {
+		templates := contentTemplateList(params["templates"])
+		seen := map[string]bool{}
+		for _, path := range templates {
+			seen[path] = true
+		}
+		for _, id := range templateIDs {
+			var kind string
+			if err := tx.QueryRow(`SELECT kind FROM scan_content WHERE id=$1`, id).Scan(&kind); err != nil {
+				return nil, fmt.Errorf("scan template %d: %w", id, err)
+			}
+			if kind != "nuclei_template" {
+				return nil, fmt.Errorf("scan content %d is a %s, not a nuclei template", id, kind)
+			}
+			path := fmt.Sprintf("/work/content-%d.yaml", id)
+			if !seen[path] {
+				seen[path] = true
+				templates = append(templates, path)
+			}
+		}
+		out["templates"] = templates
+	}
+	return json.Marshal(out)
+}
+
+func contentTemplateList(value any) []string {
+	var parts []string
+	switch v := value.(type) {
+	case string:
+		parts = strings.Split(v, ",")
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+	case []string:
+		parts = v
+	}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func workItemBatchSize(cfg stepConfig) int {

@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +38,22 @@ const (
 	StepStatusDone    = "done"
 	StepStatusFailed  = "failed"
 	StepStatusSkipped = "skipped"
+)
+
+// MaxScanContentBytes bounds an operator-uploaded wordlist or single-file
+// nuclei template. Content is downloaded by the claiming node on demand rather
+// than embedded in work-item JSON, so the limit keeps transfers predictable.
+const MaxScanContentBytes = 2 << 20
+
+// Operator-managed content is referenced from stage params by id. The node
+// downloads it immediately before the engine starts, so work-item JSON never
+// carries file bodies and a remote node needs no shared volume.
+const (
+	ParamWordlistContentID  = "wordlist_content_id"
+	ParamTemplateContentIDs = "template_content_ids"
+	// A single nuclei stage should stay reviewable; more than this is almost
+	// always a template pack that belongs in its own workflow.
+	MaxScanContentTemplatesPerStage = 50
 )
 
 const (
@@ -774,6 +792,9 @@ func (d ProfileDefinition) Validate() error {
 		if strings.TrimSpace(st.Engine) == "" {
 			return fmt.Errorf("stage %q: engine is required", st.ID)
 		}
+		if err := ValidateContentParams(st.Engine, st.Params); err != nil {
+			return fmt.Errorf("stage %q: %w", st.ID, err)
+		}
 		if !ValidStageInput(st.Input) {
 			return fmt.Errorf("stage %q: invalid input %q", st.ID, st.Input)
 		}
@@ -831,6 +852,120 @@ func ValidStageInput(v string) bool {
 		return true
 	}
 	return false
+}
+
+// ContentRefs extracts operator-managed content ids from a stage's params.
+// Numbers are the canonical form, but numeric strings are accepted so a
+// hand-edited params JSON stays forgiving. Ids are deduplicated in order.
+func ContentRefs(params map[string]any) (wordlistID int64, templateIDs []int64, err error) {
+	if params == nil {
+		return 0, nil, nil
+	}
+	if raw, ok := params[ParamWordlistContentID]; ok && raw != nil {
+		id, ok := contentID(raw)
+		if !ok || id <= 0 {
+			return 0, nil, fmt.Errorf("%s must be a positive integer", ParamWordlistContentID)
+		}
+		wordlistID = id
+	}
+	raw, ok := params[ParamTemplateContentIDs]
+	if !ok || raw == nil {
+		return wordlistID, nil, nil
+	}
+	seen := map[int64]bool{}
+	add := func(value any) error {
+		id, ok := contentID(value)
+		if !ok || id <= 0 {
+			return fmt.Errorf("%s contains a non-positive or non-integer id", ParamTemplateContentIDs)
+		}
+		if seen[id] {
+			return nil
+		}
+		seen[id] = true
+		templateIDs = append(templateIDs, id)
+		return nil
+	}
+	switch v := raw.(type) {
+	case []any:
+		for _, item := range v {
+			if err := add(item); err != nil {
+				return 0, nil, err
+			}
+		}
+	case []string:
+		for _, item := range v {
+			if err := add(item); err != nil {
+				return 0, nil, err
+			}
+		}
+	case []int64:
+		for _, item := range v {
+			if err := add(item); err != nil {
+				return 0, nil, err
+			}
+		}
+	case []int:
+		for _, item := range v {
+			if err := add(item); err != nil {
+				return 0, nil, err
+			}
+		}
+	case string:
+		for _, part := range strings.Split(v, ",") {
+			if strings.TrimSpace(part) == "" {
+				continue
+			}
+			if err := add(part); err != nil {
+				return 0, nil, err
+			}
+		}
+	default:
+		return 0, nil, fmt.Errorf("%s must be an array of ids", ParamTemplateContentIDs)
+	}
+	if len(templateIDs) > MaxScanContentTemplatesPerStage {
+		return 0, nil, fmt.Errorf("%s may reference at most %d templates",
+			ParamTemplateContentIDs, MaxScanContentTemplatesPerStage)
+	}
+	return wordlistID, templateIDs, nil
+}
+
+// ValidateContentParams enforces which engine may consume which content kind.
+func ValidateContentParams(engine string, params map[string]any) error {
+	wordlistID, templateIDs, err := ContentRefs(params)
+	if err != nil {
+		return err
+	}
+	if wordlistID > 0 && engine != "ffuf" && engine != "dnsx" {
+		return fmt.Errorf("%s is only supported by ffuf and dnsx stages", ParamWordlistContentID)
+	}
+	if len(templateIDs) > 0 && engine != "nuclei" {
+		return fmt.Errorf("%s is only supported by nuclei stages", ParamTemplateContentIDs)
+	}
+	if wordlistID > 0 && len(templateIDs) > 0 {
+		return errors.New("a stage cannot reference both a wordlist and nuclei templates")
+	}
+	return nil
+}
+
+func contentID(value any) (int64, bool) {
+	switch v := value.(type) {
+	case float64:
+		if v <= 0 || v != math.Trunc(v) || v > math.MaxInt64 {
+			return 0, false
+		}
+		return int64(v), true
+	case int:
+		return int64(v), v > 0
+	case int64:
+		return v, v > 0
+	case json.Number:
+		n, err := strconv.ParseInt(string(v), 10, 64)
+		return n, err == nil && n > 0
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		return n, err == nil && n > 0
+	}
+	return 0, false
 }
 
 func netParseIP(v string) net.IP { return net.ParseIP(v) }
