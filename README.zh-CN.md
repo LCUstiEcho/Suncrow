@@ -338,6 +338,7 @@ Docker 部署：
 | `SUNCROW_SANDBOX` | 默认 `required`；`off` 是显式降级模式 |
 | `SUNCROW_GEOIP_DB` | 可选 MaxMind 兼容 MMDB；否则自动下载并每周更新 DB-IP Lite |
 | `SUNCROW_ASSET_AUTO_ENRICH` | 后台 DNS/HTTP 补全，默认开启 |
+| `SUNCROW_DOH_RESOLVER` | fake-IP 环境（198.18/15）下用 DoH 回补真实地址，默认 `https://dns.alidns.com/resolve`，`off` 关闭 |
 | `SUNCROW_NOISE_PROFILE` | 目标请求节奏：`off`、`quiet`、`balanced`、`aggressive` |
 | `SUNCROW_LLM_TRUST_FAKE_IP` | 仅用于 Clash/Mihomo fake-IP DNS；永远不放行 IP 字面量或明文 HTTP |
 

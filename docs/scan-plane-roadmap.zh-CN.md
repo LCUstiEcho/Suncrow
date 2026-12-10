@@ -58,6 +58,7 @@ Suncrow 单一控制面
 - `0076_asset_relationship_resolution.sql` 和关系解析器把 CNAME/跳转的 `to_key` 回填为真实 `to_asset_id`；目标资产晚于关系创建时，后续补全 tick 会自动补链；
 - 域名资产的 `identity` lane 增加 RDAP/WHOIS：通过 rdap.org bootstrap 获取注册商、状态、注册/到期事件和 NS，落 `rdap`/`whois` 身份事实；RDAP 请求串行限速 1 次/秒，不向目标发流量；
 - 根域名新增 `discovery` lane：Cert Spotter 证书透明度发现历史子域，HackerTarget 被动 DNS 补充历史解析地址；结果以 `ct` / `passive_dns` 独立来源写入资产库，不向目标发包，自动按周运行；
+- 资产入库拒绝 RFC 2544 占位地址（`198.18.0.0/15`，Clash/Surge fake-IP 默认段）：扫描结果不再写入伪 IP，子域和服务遇到占位解析时自动改用 `SUNCROW_DOH_RESOLVER`（默认阿里 DoH）回补真实地址；`0078_fake_resolver_repair.sql` 清理历史污染并重置受影响的 DNS/identity lane；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；

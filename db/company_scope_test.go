@@ -363,14 +363,14 @@ func TestCompanyScopeAttribution(t *testing.T) {
 
 	// Unique per run: MAX(assets.id) comes back to the same value after cleanup,
 	// so it cannot tell one pass from the next. The in-scope /24 is picked per
-	// run from 198.18.0.0/15 so a scope left by an interrupted run cannot claim
-	// this run's IP.
+	// run from 100.64.0.0/10 so a scope left by an interrupted run cannot claim
+	// this run's IP. (198.18/15 is rejected as a fake-IP range.)
 	uniq := fmt.Sprintf("%d%d", time.Now().UnixNano(), rand.Uint32())
 	n := rand.IntN(512)
-	cidr := fmt.Sprintf("198.%d.%d.0/24", 18+n/256, n%256)
+	cidr := fmt.Sprintf("100.%d.%d.0/24", 64+n/256, n%256)
 	root := fmt.Sprintf("scopetest%s.com", uniq)
 	sub := "api." + root
-	ipIn := fmt.Sprintf("198.%d.%d.9", 18+n/256, n%256)
+	ipIn := fmt.Sprintf("100.%d.%d.9", 64+n/256, n%256)
 	ipOut := "203.0.113.9"
 	outDomain := fmt.Sprintf("other%s.net", uniq)
 

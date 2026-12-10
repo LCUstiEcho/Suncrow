@@ -396,6 +396,60 @@ func ValidateAssetIP(value string) error {
 		ErrAssetIPInvalid, value)
 }
 
+// fakeResolverCIDR is the RFC 2544 benchmarking range. Local proxy stacks
+// (Clash/Surge "fake-IP" mode) answer every proxied DNS query with an address
+// from this block. Those answers are routing placeholders, never real targets,
+// so they must not become asset rows or service addresses.
+var fakeResolverCIDR = func() *net.IPNet {
+	_, network, err := net.ParseCIDR("198.18.0.0/15")
+	if err != nil {
+		panic(err)
+	}
+	return network
+}()
+
+// IsFakeResolverIP reports whether value is inside the relay/fake-IP range.
+func IsFakeResolverIP(value string) bool {
+	ip := net.ParseIP(strings.TrimSpace(value))
+	if ip == nil {
+		return false
+	}
+	v4 := ip.To4()
+	return v4 != nil && fakeResolverCIDR.Contains(v4)
+}
+
+// storedIP blanks relay placeholder addresses before validation and upsert.
+func storedIP(value string) string {
+	if IsFakeResolverIP(value) {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+// storedRecordValues drops relay placeholder addresses from a DNS record set.
+// Legacy callers may pack comma-separated addresses into one element.
+func storedRecordValues(values []string) []string {
+	if len(values) == 0 {
+		return values
+	}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		parts := strings.Split(value, ",")
+		kept := make([]string, 0, len(parts))
+		for _, part := range parts {
+			part = strings.TrimSpace(part)
+			if part == "" || IsFakeResolverIP(part) {
+				continue
+			}
+			kept = append(kept, part)
+		}
+		if len(kept) > 0 {
+			out = append(out, strings.Join(kept, ","))
+		}
+	}
+	return out
+}
+
 // =====================================================================
 // UpsertIP
 // =====================================================================
@@ -413,6 +467,10 @@ func (s *AssetStore) UpsertIP(req UpsertIPReq) (int64, error) {
 	req.IP = strings.TrimSpace(req.IP)
 	if req.IP == "" {
 		return 0, fmt.Errorf("ip is required")
+	}
+	if IsFakeResolverIP(req.IP) {
+		// A relay placeholder address carries no asset identity.
+		return 0, nil
 	}
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
@@ -555,7 +613,7 @@ func (s *AssetStore) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err erro
 		return 0, err
 	}
 	req.RecordType = strings.ToUpper(SanitizeAssetText(req.RecordType, 16))
-	req.RecordValue = SanitizeAssetStringList(req.RecordValue, 100, 2048)
+	req.RecordValue = SanitizeAssetStringList(storedRecordValues(req.RecordValue), 100, 2048)
 	req.ICP = SanitizeAssetText(req.ICP, 64)
 	if s.tx == nil {
 		return s.withCompanyScopeMutation(func(scoped *AssetStore) (int64, error) {
@@ -811,7 +869,7 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
-	req.IP = strings.TrimSpace(req.IP)
+	req.IP = storedIP(req.IP)
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
@@ -978,9 +1036,10 @@ type UpsertOtherServiceReq struct {
 // UpsertOtherService inserts or merges a non-HTTP service asset.
 func (s *AssetStore) UpsertOtherService(req UpsertOtherServiceReq) (int64, error) {
 	req.Domain = strings.TrimSpace(req.Domain)
-	req.IP = strings.TrimSpace(req.IP)
-	if req.Domain == "" && req.IP == "" {
-		return 0, fmt.Errorf("domain or ip is required")
+	req.IP = storedIP(req.IP)
+	if req.IP == "" && req.Domain == "" {
+		// Only a relay placeholder address was supplied.
+		return 0, nil
 	}
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
@@ -1157,7 +1216,7 @@ func (s *AssetStore) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	req.IP = strings.TrimSpace(req.IP)
+	req.IP = storedIP(req.IP)
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
