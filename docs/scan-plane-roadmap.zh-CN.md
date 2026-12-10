@@ -58,6 +58,7 @@ Suncrow 单一控制面
 - `0076_asset_relationship_resolution.sql` 和关系解析器把 CNAME/跳转的 `to_key` 回填为真实 `to_asset_id`；目标资产晚于关系创建时，后续补全 tick 会自动补链；
 - 域名资产的 `identity` lane 增加 RDAP/WHOIS：通过 rdap.org bootstrap 获取注册商、状态、注册/到期事件和 NS，落 `rdap`/`whois` 身份事实；RDAP 请求串行限速 1 次/秒，不向目标发流量；
 - 根域名新增 `discovery` lane：Cert Spotter 证书透明度发现历史子域，HackerTarget 被动 DNS 补充历史解析地址；结果以 `ct` / `passive_dns` 独立来源写入资产库，不向目标发包，自动按周运行；
+- 外部发现多源容错：Cert Spotter 失败时回退 crt.sh 证书透明度；配置 `SUNCROW_OTX_API_KEY` 后并行使用 AlienVault OTX 被动 DNS，同一主机可保留多个供应商 provenance；
 - 资产入库拒绝 RFC 2544 占位地址（`198.18.0.0/15`，Clash/Surge fake-IP 默认段）：扫描结果不再写入伪 IP，子域和服务遇到占位解析时自动改用 `SUNCROW_DOH_RESOLVER`（默认阿里 DoH）回补真实地址；`0078_fake_resolver_repair.sql` 清理历史污染并重置受影响的 DNS/identity lane；
 - 风险日历（`0081_risk_calendar.sql`、`db/risk_calendar.go`、`server/risk_intel.go`）：每 6 小时同步 CISA KEV、NVD 增量 CVE 和 FIRST EPSS，按 CPE/产品/版本指纹匹配资产；`GET /api/scan/risk-calendar` 返回月历聚合、当日情报/内部发现和未来 KEV 截止，`POST /api/scan/risk-calendar/sync` 支持手动同步；扫描分组新增风险日历页面，总览新增 7 日摘要卡。匹配结果仅作提示，不声称已验证利用；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；

@@ -92,6 +92,8 @@ services:
       # automatic collector (the manual Enrich button still works).
       SUNCROW_ASSET_AUTO_ENRICH: ${SUNCROW_ASSET_AUTO_ENRICH:-1}
       SUNCROW_CERTSPOTTER_TOKEN: ${SUNCROW_CERTSPOTTER_TOKEN:-}
+      # Optional AlienVault OTX key for an extra passive-DNS provider.
+      SUNCROW_OTX_API_KEY: ${SUNCROW_OTX_API_KEY:-}
       # DNS-over-HTTPS fallback for fake-IP resolvers. Empty = AliDNS default;
       # "off" disables the fallback.
       SUNCROW_DOH_RESOLVER: ${SUNCROW_DOH_RESOLVER:-}

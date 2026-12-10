@@ -71,3 +71,72 @@ func TestDiscoverySubdomainRejectsRootAndWildcardOnly(t *testing.T) {
 		t.Fatalf("wildcard host = %q", got)
 	}
 }
+
+func TestCollectCRTSh(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("q"); got != "%.example.com" {
+			t.Fatalf("q = %q", got)
+		}
+		if got := r.URL.Query().Get("output"); got != "json" {
+			t.Fatalf("output = %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `[{
+			"serial_number":"42",
+			"common_name":"example.com",
+			"name_value":"*.example.com\nwww.example.com",
+			"not_before":"2026-01-02T00:00:00",
+			"not_after":"2026-04-02T00:00:00"
+		}]`)
+	}))
+	t.Cleanup(srv.Close)
+
+	e := &Engine{intelClient: srv.Client(), crtBase: srv.URL}
+	hosts, err := e.collectCRTSh("example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hosts) != 1 || hosts[0].Host != "www.example.com" {
+		t.Fatalf("hosts = %+v", hosts)
+	}
+	if hosts[0].SourceKind != "ct" || hosts[0].Engine != "crt.sh" || hosts[0].ExternalID != "42" {
+		t.Fatalf("provenance = %+v", hosts[0])
+	}
+	if hosts[0].ObservedAt == nil {
+		t.Fatalf("observed_at is nil")
+	}
+}
+
+func TestCollectOTXPassiveDNS(t *testing.T) {
+	pages := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-OTX-API-KEY"); got != "test-key" {
+			t.Fatalf("key = %q", got)
+		}
+		pages++
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("page") == "1" {
+			fmt.Fprint(w, `{"has_next":true,"passive_dns":[
+				{"hostname":"api.example.com","address":"203.0.113.10","record_type":"A"},
+				{"hostname":"api.example.com","address":"2001:db8::10","record_type":"AAAA"}
+			]}`)
+			return
+		}
+		fmt.Fprint(w, `{"has_next":false,"passive_dns":[
+			{"hostname":"www.example.com","address":"203.0.113.11","record_type":"A"}
+		]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	e := &Engine{intelClient: srv.Client(), otxBase: srv.URL}
+	hosts, err := e.collectOTXPassiveDNS("example.com", "test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages != 2 {
+		t.Fatalf("pages = %d, want 2", pages)
+	}
+	if len(hosts) != 2 || hosts[0].Host != "api.example.com" || len(hosts[0].RecordValues) != 2 {
+		t.Fatalf("hosts = %+v", hosts)
+	}
+}
