@@ -1308,7 +1308,12 @@ function WorkflowDialog({
                   {paramsError ? <p className="text-[10px] text-destructive">{paramsError}</p> : null}
                   {selected.engine === "nuclei" ? (
                     <p className="text-[10px] text-muted-foreground">
-                      {t("Nuclei: set template_urls to run online POC templates without rebuilding the node image.")}
+                      {t("nuclei: set dast for fuzzing templates, headless for browser templates, and template_urls for online POCs.")}
+                    </p>
+                  ) : null}
+                  {selected.engine === "katana" ? (
+                    <p className="text-[10px] text-muted-foreground">
+                      {t("Katana: JS/XHR extraction is on by default; set headless for SPA rendering and form_extraction for forms.")}
                     </p>
                   ) : null}
                   {selected.engine === "ffuf" ? (

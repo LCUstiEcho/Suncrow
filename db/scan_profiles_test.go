@@ -26,6 +26,8 @@ func TestEnsureBuiltinProfilesSeedsLibrary(t *testing.T) {
 		"web-baseline":          false,
 		"web-deep":              false,
 		"web-dir":               false,
+		"web-spa":               false,
+		"web-api":               false,
 		"port-surface":          false,
 		"port-surface-1000":     false,
 		"full-port-surface":     false,
