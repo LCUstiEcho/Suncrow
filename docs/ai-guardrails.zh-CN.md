@@ -127,8 +127,8 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | 项 | 当前值 |
 | --- | --- |
 | Kali 源码 | 主仓 `/home/kali/Projects/Suncrow` 与 origin main 均为 `9738001`；运行镜像从干净 worktree `/home/kali/Projects/Suncrow-guardrail` 的同一提交构建。主仓仍有 scan WIP（未提交），未进入镜像 |
-| 与 Windows 关系 | Windows/origin main `9738001`；与 Kali 运行镜像同提交 |
-| 运行镜像 | `suncrow:local`（别名 `suncrow:v8-20261210`），版本 `9738001`，构建于 2026-12-10 21:02 CST；Dockerfile 已内嵌 `build:static` 前端 |
+| 与 Windows 关系 | Windows/origin main 已推进到 `92bf9cce`（含护栏提交 `9738001`）；Kali 运行镜像版本 `34caaad`，是包含 `9738001` 的后续 scan 构建 |
+| 运行镜像 | `suncrow:local`（镜像 `600d9ad4b9d3`，版本 `34caaad`，由并行 scan 自动升级构建；其历史包含护栏提交 `9738001`）。本次护栏构建保留为 `suncrow:v8-20261210`（`82e3c8ec2a51`） |
 | 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
 | 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；来源徽章区分内置 / 护栏 / 加固 / 自定义；旧深链 `/system/intercept/assets` 保留 |
 | 规则库 | 48 条，47 条启用；21 条 `deny`（20 启用 + 1 禁用），27 条 `ask`，0 条 `allow` |
@@ -145,7 +145,7 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | 目标门 | 启动日志显示 4 个未完成任务显式关闭了 target gate |
 | 控制台监听 | `0.0.0.0:8787`；录制代理仅 `127.0.0.1:8788` |
 | scan-node | 运行中 |
-| 回滚点 | `suncrow:pre-guardrail-20261210`（本次升级前镜像 `c6e5cdefb6ea`）、`suncrow:v8-20261210`（当前）、`suncrow:pre-v7-20261206`、`suncrow:v7-20261206`、`suncrow:pre-ui-polish-20261206`、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-20261210-0800-pre-guardrail.sql`、`backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
+| 回滚点 | `suncrow:pre-guardrail-20261210`（本次升级前镜像 `c6e5cdefb6ea`）、`suncrow:v8-20261210`（本次护栏构建 `82e3c8ec2a51`）、`suncrow:local`（当前 scan 构建 `600d9ad4b9d3`）、`suncrow:pre-v7-20261206`、`suncrow:v7-20261206`、`suncrow:pre-ui-polish-20261206`、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-20261210-0800-pre-guardrail.sql`、`backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
 
 结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移，规则库共 48 条、47 条启用；`[guardrail]` 28 条，`[built-in]` 基线 20 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。`[hardening]` 5 条因数据库重建尚未重新应用；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
 
