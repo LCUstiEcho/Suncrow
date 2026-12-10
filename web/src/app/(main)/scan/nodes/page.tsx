@@ -441,12 +441,7 @@ export default function ScanNodesPage() {
             </p>
           </div>
           {tokenBuckets.inactive.length > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => setPurgeOpen(true)}
-            >
+            <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => setPurgeOpen(true)}>
               <Trash2Icon className="size-3.5" />
               {t("Clean up inactive")}
             </Button>
@@ -481,11 +476,7 @@ export default function ScanNodesPage() {
               </div>
               <div className="divide-y">
                 {tokenBuckets.active.map((token) => (
-                  <TokenRow
-                    key={token.id}
-                    token={token}
-                    onRevoke={() => setRevokeToken(token)}
-                  />
+                  <TokenRow key={token.id} token={token} onRevoke={() => setRevokeToken(token)} />
                 ))}
               </div>
             </>
@@ -497,9 +488,7 @@ export default function ScanNodesPage() {
                 className="flex w-full items-center gap-2 px-5 py-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/30"
                 onClick={() => setShowTokenHistory((value) => !value)}
               >
-                <ChevronDownIcon
-                  className={cn("size-3.5 transition-transform", showTokenHistory && "rotate-180")}
-                />
+                <ChevronDownIcon className={cn("size-3.5 transition-transform", showTokenHistory && "rotate-180")} />
                 <span className="font-medium">{t("Inactive tokens")}</span>
                 <Badge variant="outline" className="text-[10px]">
                   {tokenBuckets.inactive.length}
@@ -509,7 +498,7 @@ export default function ScanNodesPage() {
               {showTokenHistory && (
                 <div className="divide-y border-t bg-muted/10">
                   {tokenBuckets.inactive.map((token) => (
-                      <TokenRow key={token.id} token={token} onDelete={() => setDeleteToken(token)} />
+                    <TokenRow key={token.id} token={token} onDelete={() => setDeleteToken(token)} />
                   ))}
                 </div>
               )}
@@ -1062,12 +1051,13 @@ function NodeCard({
               )}
             </CardTitle>
             <p className="mt-1 text-[10px] text-muted-foreground">
-              {node.managed_by} · {t("instance")}{" "}
-              {node.instance_id ? node.instance_id.slice(0, 12) : "—"}
-              {health ? ` · ${t("{effective}/{configured} effective slots", {
-                effective: health.effective_concurrency,
-                configured: health.configured_concurrency,
-              })}` : ""}
+              {node.managed_by} · {t("instance")} {node.instance_id ? node.instance_id.slice(0, 12) : "—"}
+              {health
+                ? ` · ${t("{effective}/{configured} effective slots", {
+                    effective: health.effective_concurrency,
+                    configured: health.configured_concurrency,
+                  })}`
+                : ""}
             </p>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <span className="text-[10px] text-muted-foreground">{t("Version")}</span>
@@ -1095,6 +1085,23 @@ function NodeCard({
                 <span className="text-[10px] text-muted-foreground">{t("Version not reported")}</span>
               )}
             </div>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-1 border-l pl-3 text-right text-[10px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  offline ? "bg-muted-foreground/40" : "bg-emerald-500 shadow-[0_0_0_2px] shadow-emerald-500/15",
+                )}
+              />
+              <span>{t("Heartbeat")}</span>
+              <span className="font-medium text-foreground tabular-nums">{lastHeartbeat}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <ClockIcon className="size-3 shrink-0" />
+              <span>{t("Registered")}</span>
+              <ScanTime value={node.registered_at} className="text-[10px] text-foreground/80" />
+            </span>
           </div>
         </div>
       </CardHeader>
@@ -1184,113 +1191,89 @@ function NodeCard({
           </div>
         )}
 
-        <div className="mt-auto space-y-2 border-t pt-2">
-          <div className="flex min-w-0 items-center gap-2 text-[10px] text-muted-foreground">
-            <ClockIcon className="size-3 shrink-0" />
-            <span className="truncate">
-              {t("Registered")} <ScanTime value={node.registered_at} />
-            </span>
-            <span className="shrink-0 text-border">·</span>
-            <span className="shrink-0">
-              {t("Heartbeat")} {lastHeartbeat}
-            </span>
-          </div>
-          <div className="flex min-h-8 flex-wrap items-center gap-1">
-            {node.desired_state === "active" ? (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => onAction("disable", t("Node disabled"))}
-                >
-                  <PowerIcon className="size-3.5" /> {t("Disable")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => onAction("drain", t("Node draining"))}
-                >
-                  <PauseIcon className="size-3.5" /> {t("Drain")}
-                </Button>
-                <IconAction
-                  label={t("Maintenance")}
-                  icon={<WrenchIcon className="size-3.5" />}
-                  onClick={() => onAction("maintenance", t("Node in maintenance"))}
-                />
-              </>
-            ) : (
+        <div className="mt-auto flex min-h-8 flex-wrap items-center gap-1 border-t pt-2">
+          {node.desired_state === "active" ? (
+            <>
               <Button
                 variant="ghost"
                 size="sm"
                 className="h-7 px-2 text-xs"
-                onClick={() => onAction(node.desired_state === "disabled" ? "enable" : "resume", t("Node resumed"))}
+                onClick={() => onAction("disable", t("Node disabled"))}
               >
-                {node.desired_state === "disabled" ? (
-                  <PlayIcon className="size-3.5" />
-                ) : (
-                  <RotateCcwIcon className="size-3.5" />
-                )}
-                {t("Resume")}
+                <PowerIcon className="size-3.5" /> {t("Disable")}
               </Button>
-            )}
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEvents}>
-              <ActivityIcon className="size-3.5" /> {t("Events")}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => onAction("drain", t("Node draining"))}
+              >
+                <PauseIcon className="size-3.5" /> {t("Drain")}
+              </Button>
+              <IconAction
+                label={t("Maintenance")}
+                icon={<WrenchIcon className="size-3.5" />}
+                onClick={() => onAction("maintenance", t("Node in maintenance"))}
+              />
+            </>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => onAction(node.desired_state === "disabled" ? "enable" : "resume", t("Node resumed"))}
+            >
+              {node.desired_state === "disabled" ? (
+                <PlayIcon className="size-3.5" />
+              ) : (
+                <RotateCcwIcon className="size-3.5" />
+              )}
+              {t("Resume")}
             </Button>
+          )}
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEvents}>
+            <ActivityIcon className="size-3.5" /> {t("Events")}
+          </Button>
+          <IconAction label={t("Labels")} icon={<Settings2Icon className="size-3.5" />} onClick={onEditLabels} />
+          {node.kind === "local" && (
+            <IconAction label={t("Not removable")} icon={<Trash2Icon className="size-3.5" />} disabled />
+          )}
+          {node.kind === "remote" && (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={cn("size-7", drift && "text-amber-600 dark:text-amber-400")}
+                    onClick={onUpgrade}
+                    disabled={offline}
+                    aria-label={
+                      drift ? t("Upgrade to {version}", { version: health?.expected_version ?? "" }) : t("Upgrade")
+                    }
+                  >
+                    <ArrowUpCircleIcon className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {offline
+                    ? t("The node is offline; the upgrade runs after it reconnects.")
+                    : drift
+                      ? t("Upgrade to {version}", { version: health?.expected_version ?? "" })
+                      : t("Upgrade")}
+                </TooltipContent>
+              </Tooltip>
+              <IconAction label={t("Rotate token")} icon={<KeyRoundIcon className="size-3.5" />} onClick={onRotate} />
+            </>
+          )}
+          {node.deletable && node.kind === "remote" && (
             <IconAction
-              label={t("Labels")}
-              icon={<Settings2Icon className="size-3.5" />}
-              onClick={onEditLabels}
+              label={t("Decommission")}
+              icon={<Trash2Icon className="size-3.5" />}
+              onClick={onDecommission}
+              destructive
             />
-            {node.kind === "local" && (
-              <IconAction
-                label={t("Not removable")}
-                icon={<Trash2Icon className="size-3.5" />}
-                disabled
-              />
-            )}
-            {node.kind === "remote" && (
-              <>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className={cn("size-7", drift && "text-amber-600 dark:text-amber-400")}
-                      onClick={onUpgrade}
-                      disabled={offline}
-                      aria-label={
-                        drift ? t("Upgrade to {version}", { version: health?.expected_version ?? "" }) : t("Upgrade")
-                      }
-                    >
-                      <ArrowUpCircleIcon className="size-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {offline
-                      ? t("The node is offline; the upgrade runs after it reconnects.")
-                      : drift
-                        ? t("Upgrade to {version}", { version: health?.expected_version ?? "" })
-                        : t("Upgrade")}
-                  </TooltipContent>
-                </Tooltip>
-                <IconAction
-                  label={t("Rotate token")}
-                  icon={<KeyRoundIcon className="size-3.5" />}
-                  onClick={onRotate}
-                />
-              </>
-            )}
-            {node.deletable && node.kind === "remote" && (
-              <IconAction
-                label={t("Decommission")}
-                icon={<Trash2Icon className="size-3.5" />}
-                onClick={onDecommission}
-                destructive
-              />
-            )}
-          </div>
+          )}
         </div>
       </CardContent>
     </Card>
@@ -1400,85 +1383,85 @@ function HardwarePanel({ hardware }: { hardware?: NodeHardware }) {
           </PopoverTrigger>
           <PopoverContent align="end" className="w-[22rem] max-w-[calc(100vw-2rem)] p-3">
             <div className="space-y-2">
-          <div className="grid gap-1.5 sm:grid-cols-3">
-            <HardwareTile
-              icon={<CpuIcon className="size-3.5" />}
-              label={t("CPU")}
-              value={cpuSummary}
-              detail={
-                [
-                  hardware.cpu_model,
-                  hardware.cpu_mhz ? `${Math.round(hardware.cpu_mhz)} MHz` : "",
-                  hardware.load_1 != null ? `${t("Load")} ${hardware.load_1.toFixed(2)}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ") || t("Not reported")
-              }
-            />
-            <HardwareTile
-              icon={<MemoryStickIcon className="size-3.5" />}
-              label={t("Memory")}
-              value={hardware.mem_total_bytes ? formatBytes(hardware.mem_total_bytes) : "—"}
-              detail={
-                memUsed != null
-                  ? t("{used} used of {total}", {
-                      used: formatBytes(memUsed),
-                      total: formatBytes(hardware.mem_total_bytes ?? 0),
-                    })
-                  : t("Not reported")
-              }
-              percent={memPercent}
-            />
-            <HardwareTile
-              icon={<HardDriveIcon className="size-3.5" />}
-              label={t("Disk")}
-              value={hardware.disk_total_bytes ? formatBytes(hardware.disk_total_bytes) : "—"}
-              detail={
-                diskUsed != null
-                  ? t("{used} used of {total}", {
-                      used: formatBytes(diskUsed),
-                      total: formatBytes(hardware.disk_total_bytes ?? 0),
-                    })
-                  : t("Not reported")
-              }
-              percent={diskPercent}
-            />
-          </div>
-          {interfaces.length > 0 && (
-            <div className="space-y-1">
-              <p className="flex items-center gap-1 text-[9px] text-muted-foreground uppercase tracking-wide">
-                <NetworkIcon className="size-3" />
-                {t("Network interfaces")}
-              </p>
-              <div className="grid gap-1 sm:grid-cols-2">
-                {visibleInterfaces.map((nic) => (
-                  <div
-                    key={nic.name}
-                    className="flex min-w-0 items-center justify-between gap-2 rounded-md border bg-background/50 px-2 py-1"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-mono text-[10px]">
-                        {nic.name}
-                        {nic.virtual ? ` · ${t("virtual")}` : ""}
-                      </p>
-                      <p className="truncate font-mono text-[9px] text-muted-foreground">
-                        {(nic.addresses ?? []).join(", ") || t("No address")}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right text-[9px] text-muted-foreground">
-                      <p>{nic.speed_mbps ? `${nic.speed_mbps} Mbps` : "—"}</p>
-                      <p>{nic.state || (nic.mtu ? `MTU ${nic.mtu}` : "—")}</p>
-                    </div>
-                  </div>
-                ))}
-                {hiddenInterfaces > 0 && (
-                  <div className="flex items-center justify-center rounded-md border border-dashed px-2 py-1 text-[9px] text-muted-foreground">
-                    {t("+{count} more interfaces", { count: hiddenInterfaces })}
-                  </div>
-                )}
+              <div className="grid gap-1.5 sm:grid-cols-3">
+                <HardwareTile
+                  icon={<CpuIcon className="size-3.5" />}
+                  label={t("CPU")}
+                  value={cpuSummary}
+                  detail={
+                    [
+                      hardware.cpu_model,
+                      hardware.cpu_mhz ? `${Math.round(hardware.cpu_mhz)} MHz` : "",
+                      hardware.load_1 != null ? `${t("Load")} ${hardware.load_1.toFixed(2)}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || t("Not reported")
+                  }
+                />
+                <HardwareTile
+                  icon={<MemoryStickIcon className="size-3.5" />}
+                  label={t("Memory")}
+                  value={hardware.mem_total_bytes ? formatBytes(hardware.mem_total_bytes) : "—"}
+                  detail={
+                    memUsed != null
+                      ? t("{used} used of {total}", {
+                          used: formatBytes(memUsed),
+                          total: formatBytes(hardware.mem_total_bytes ?? 0),
+                        })
+                      : t("Not reported")
+                  }
+                  percent={memPercent}
+                />
+                <HardwareTile
+                  icon={<HardDriveIcon className="size-3.5" />}
+                  label={t("Disk")}
+                  value={hardware.disk_total_bytes ? formatBytes(hardware.disk_total_bytes) : "—"}
+                  detail={
+                    diskUsed != null
+                      ? t("{used} used of {total}", {
+                          used: formatBytes(diskUsed),
+                          total: formatBytes(hardware.disk_total_bytes ?? 0),
+                        })
+                      : t("Not reported")
+                  }
+                  percent={diskPercent}
+                />
               </div>
-            </div>
-          )}
+              {interfaces.length > 0 && (
+                <div className="space-y-1">
+                  <p className="flex items-center gap-1 text-[9px] text-muted-foreground uppercase tracking-wide">
+                    <NetworkIcon className="size-3" />
+                    {t("Network interfaces")}
+                  </p>
+                  <div className="grid gap-1 sm:grid-cols-2">
+                    {visibleInterfaces.map((nic) => (
+                      <div
+                        key={nic.name}
+                        className="flex min-w-0 items-center justify-between gap-2 rounded-md border bg-background/50 px-2 py-1"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-mono text-[10px]">
+                            {nic.name}
+                            {nic.virtual ? ` · ${t("virtual")}` : ""}
+                          </p>
+                          <p className="truncate font-mono text-[9px] text-muted-foreground">
+                            {(nic.addresses ?? []).join(", ") || t("No address")}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right text-[9px] text-muted-foreground">
+                          <p>{nic.speed_mbps ? `${nic.speed_mbps} Mbps` : "—"}</p>
+                          <p>{nic.state || (nic.mtu ? `MTU ${nic.mtu}` : "—")}</p>
+                        </div>
+                      </div>
+                    ))}
+                    {hiddenInterfaces > 0 && (
+                      <div className="flex items-center justify-center rounded-md border border-dashed px-2 py-1 text-[9px] text-muted-foreground">
+                        {t("+{count} more interfaces", { count: hiddenInterfaces })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </PopoverContent>
         </Popover>
@@ -1745,9 +1728,7 @@ function UpgradeNodeDialog({
         image_digest: digest.trim(),
       });
       toast.success(
-        resp.created
-          ? t("Upgrade queued; the node drains before replacing its image.")
-          : t("Upgrade request updated."),
+        resp.created ? t("Upgrade queued; the node drains before replacing its image.") : t("Upgrade request updated."),
       );
       await onQueued();
     } catch (err) {
