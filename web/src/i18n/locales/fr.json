@@ -972,6 +972,7 @@
   "Export scope": "Périmètre de l'export",
   "Export the {count} selected items": "Exporter les {count} éléments sélectionnés",
   "Export all matching results ({count} items)": "Exporter tous les résultats correspondants ({count} éléments)",
+  "Export the current filter results ({count} items)": "Exporter les résultats du filtre actuel ({count} éléments)",
   "Exported {count} exchanges to HAR": "{count} échanges exportés en HAR",
   "Exported {exported} of {matched} matching exchanges (truncated: {reason})": "{exported} échanges exportés sur {matched} correspondants (tronqué : {reason})",
   "Exporting HAR…": "Export HAR…",

@@ -972,6 +972,7 @@
   "Export scope": "Dışa aktarma kapsamı",
   "Export the {count} selected items": "Seçili {count} öğeyi dışa aktar",
   "Export all matching results ({count} items)": "Eşleşen tüm sonuçları dışa aktar ({count} öğe)",
+  "Export the current filter results ({count} items)": "Mevcut süzgeç sonuçlarını dışa aktar ({count} öğe)",
   "Exported {count} exchanges to HAR": "{count} değişim HAR olarak dışa aktarıldı",
   "Exported {exported} of {matched} matching exchanges (truncated: {reason})": "Eşleşen {matched} değişimin {exported} tanesi dışa aktarıldı (kısaltıldı: {reason})",
   "Exporting HAR…": "HAR dışa aktarılıyor…",
