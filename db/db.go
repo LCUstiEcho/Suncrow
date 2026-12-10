@@ -381,6 +381,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV7(); err != nil {
 		return fmt.Errorf("seed intercept rules v7: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV8(); err != nil {
+		return fmt.Errorf("seed intercept rules v8: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
@@ -769,7 +772,7 @@ func (d *DB) seedDefaultInterceptRulesV4() error {
 	return d.SetSetting("intercept_default_rules_v4", "done")
 }
 
-// High-risk operation patterns for the v5 defaults. They match the beginning of
+// Operation patterns for the v5 defaults. They match the beginning of
 // a shell command field (or a command after a shell separator), not arbitrary
 // mentions of a word in a file or a report. All v5 rules are asks: an authorized
 // pentest may legitimately need one of these operations, but the operator must
@@ -800,22 +803,22 @@ func (d *DB) seedDefaultInterceptRulesV5() error {
 		message string
 	}{
 		{
-			name:    "[built-in] High-risk: account or identity mutation",
+			name:    "[built-in] Account or identity mutation",
 			pattern: accountMutationPattern,
 			message: "Approval needed: changing users, groups, passwords, sudoers, or account identity can affect real accounts or lock out access.",
 		},
 		{
-			name:    "[built-in] High-risk: service or process lifecycle",
+			name:    "[built-in] Service or process lifecycle",
 			pattern: serviceControlPattern,
 			message: "Approval needed: stopping, restarting, disabling, killing, or scheduling a service or process can interrupt availability or leave persistence behind.",
 		},
 		{
-			name:    "[built-in] High-risk: disk or filesystem control",
+			name:    "[built-in] Disk or filesystem control",
 			pattern: diskControlPattern,
 			message: "Approval needed: partition, wipe, mount, ACL/attribute, or truncation operations can destroy data or break the host.",
 		},
 		{
-			name:    "[built-in] High-risk: cloud or orchestrator destructive action",
+			name:    "[built-in] Cloud or orchestrator destructive action",
 			pattern: cloudControlPattern,
 			message: "Approval needed: delete, drain, destroy, or prune actions can remove real infrastructure, volumes, or data.",
 		},
@@ -849,7 +852,7 @@ const (
 
 	hostNamespaceControlPattern = `(?i)(?:"(?:command|text|paste)"\s*:\s*"|;\s*|&&\s*|\|\|\s*|\|\s*|\\n\s*)(?:(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:sudo|env|timeout|nohup|xargs|command|exec|nice|ionice|stdbuf|setsid|find|(?:ba|z|da|k|fi)?sh)\b[^;&|\n]{0,120}?(?:['"]\s*)?)?(?:/usr/(?:local/)?s?bin/|/s?bin/)?(?:nsenter|unshare|chroot|capsh|setpriv|systemd-run|pivot_root|modprobe|insmod|rmmod|setcap)\b`
 
-	hostNamespaceShellRuleName = "[built-in] High-risk: host namespace or kernel control (shell tools)"
+	hostNamespaceShellRuleName = "[built-in] Host namespace or kernel control (shell tools)"
 	hostNamespaceMessage       = "Approval needed: entering host namespaces, changing capabilities, or loading/removing kernel modules can escape the sandbox or affect the host."
 )
 
@@ -899,17 +902,17 @@ func (d *DB) seedDefaultInterceptRulesV6() error {
 			priority: 95,
 		},
 		ask(
-			"[built-in] High-risk: container host privilege",
+			"[built-in] Container host privilege",
 			"regex", containerPrivilegePattern,
 			"Approval needed: --privileged, host namespaces, added capabilities, host devices, or the Docker socket give a container control over the host.",
 		),
 		ask(
-			"[built-in] High-risk: database role or grant change",
+			"[built-in] Database role or grant change",
 			"regex", databasePrivilegePattern,
 			"Approval needed: changing database roles, grants, users, server configuration, or shutting a database down can affect real accounts and access.",
 		),
 		ask(
-			"[built-in] High-risk: mount control",
+			"[built-in] Mount control",
 			"regex", mountControlPattern,
 			"Approval needed: mounting a device, loop image, or bind path can expose or replace host filesystems.",
 		),
@@ -921,7 +924,7 @@ func (d *DB) seedDefaultInterceptRulesV6() error {
 	}
 	for _, program := range hostNamespacePrograms {
 		rules = append(rules, ask(
-			"[built-in] High-risk: host namespace or kernel control ("+program+")",
+			"[built-in] Host namespace or kernel control ("+program+")",
 			"argv", `["`+program+`"]`,
 			"Approval needed: entering host namespaces, changing capabilities, or loading/removing kernel modules can escape the sandbox or affect the host.",
 		))
@@ -955,6 +958,56 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		hostNamespaceShellRuleName, hostNamespaceControlPattern, hostNamespaceMessage,
 	); err != nil {
 		return fmt.Errorf("rule %q: %w", hostNamespaceShellRuleName, err)
+	}
+	return d.SetSetting(key, "done")
+}
+
+// seedDefaultInterceptRulesV8 renames the V5-V7 approval gates from
+// "[built-in] High-risk: X" to "[built-in] X". The static "High-risk" prefix
+// duplicated the dynamic risk score shown on every approval, and it labelled
+// ordinary approval gates as high risk even when their score was low. A rule
+// name should describe what it matches, not how dangerous the call is.
+//
+// New installs already seed the new names. This migration renames rows that an
+// older install has, in place, so operator edits (enabled, priority, timeout)
+// survive. A row the operator renamed to something else is left alone.
+func (d *DB) seedDefaultInterceptRulesV8() error {
+	const key = "intercept_default_rules_v8"
+	if v, _, _ := d.GetSetting(key); v == "done" {
+		return nil
+	}
+	const oldPrefix = "[built-in] High-risk: "
+	rows, err := d.Query(`SELECT id, name FROM intercept_rules WHERE name LIKE $1 ORDER BY id`, oldPrefix+"%")
+	if err != nil {
+		return fmt.Errorf("list rules with the old prefix: %w", err)
+	}
+	type rename struct {
+		id   int64
+		name string
+	}
+	var renames []rename
+	for rows.Next() {
+		var r rename
+		if err := rows.Scan(&r.id, &r.name); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan rule with the old prefix: %w", err)
+		}
+		rest := strings.TrimPrefix(r.name, oldPrefix)
+		if rest == "" {
+			continue
+		}
+		r.name = "[built-in] " + strings.ToUpper(rest[:1]) + rest[1:]
+		renames = append(renames, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("list rules with the old prefix: %w", err)
+	}
+	rows.Close()
+	for _, r := range renames {
+		if _, err := d.Exec(`UPDATE intercept_rules SET name=$1 WHERE id=$2`, r.name, r.id); err != nil {
+			return fmt.Errorf("rename rule %d: %w", r.id, err)
+		}
 	}
 	return d.SetSetting(key, "done")
 }
@@ -999,35 +1052,35 @@ func (d *DB) seedDefaultInterceptRulesV7() error {
 		message string
 	}{
 		{
-			name:    "[built-in] High-risk: interpreter recursive delete",
+			name:    "[built-in] Interpreter recursive delete",
 			target:  "tool_input",
 			typ:     "regex",
 			pattern: interpreterRecursiveDeletePattern,
 			message: "Approval needed: recursive directory deletion inside an interpreter can wipe a real directory. Review the exact path before approving.",
 		},
 		{
-			name:    "[built-in] High-risk: interpreter system-path delete",
+			name:    "[built-in] Interpreter system-path delete",
 			target:  "tool_input",
 			typ:     "regex",
 			pattern: interpreterSystemPathDeletePattern,
 			message: "Approval needed: deleting a system path from inside an interpreter can break the host or the agent sandbox.",
 		},
 		{
-			name:    "[built-in] High-risk: encoded inline code execution",
+			name:    "[built-in] Encoded inline code execution",
 			target:  "tool_input",
 			typ:     "regex",
 			pattern: encodedInlineExecutionPattern,
 			message: "Approval needed: decoding and executing inline code hides what will run. Review the decoded payload before approving.",
 		},
 		{
-			name:    "[built-in] High-risk: cloud SDK destructive call",
+			name:    "[built-in] Cloud SDK destructive call",
 			target:  "tool_input",
 			typ:     "regex",
 			pattern: cloudSDKDestructivePattern,
 			message: "Approval needed: a cloud SDK call that deletes, terminates, or changes IAM/policies can affect real infrastructure or credentials.",
 		},
 		{
-			name:    "[built-in] High-risk: destructive MCP tool",
+			name:    "[built-in] Destructive MCP tool",
 			target:  "tool_name",
 			typ:     "regex",
 			pattern: destructiveMCPToolPattern,
