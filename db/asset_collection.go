@@ -299,7 +299,7 @@ func (s *AssetStore) UpsertAssetService(svc AssetServiceDetail) error {
 	if svc.AssetID <= 0 || svc.Port <= 0 || svc.Port > 65535 {
 		return fmt.Errorf("asset id and a valid port are required")
 	}
-	svc.IP = strings.TrimSpace(svc.IP)
+	svc.IP = storedIP(svc.IP)
 	if svc.IP != "" {
 		if err := ValidateAssetIP(svc.IP); err != nil {
 			return err

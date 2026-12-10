@@ -3,6 +3,7 @@ package enrich
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -32,7 +33,10 @@ func TestCollectRDAP(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	e := &Engine{intelClient: srv.Client(), rdapBase: srv.URL}
-	identities := e.collectRDAP("example.com")
+	identities, err := e.collectRDAP("example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(identities) != 2 {
 		t.Fatalf("identities = %+v", identities)
 	}
@@ -46,5 +50,38 @@ func TestCollectRDAP(t *testing.T) {
 	nameservers, _ := identities[0].Data["nameservers"].([]string)
 	if len(nameservers) != 1 || nameservers[0] != "a.iana-servers.net" {
 		t.Fatalf("nameservers = %+v", identities[0].Data["nameservers"])
+	}
+}
+
+func TestCollectRDAPNotFoundIsEmpty(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	e := &Engine{intelClient: srv.Client(), rdapBase: srv.URL}
+	identities, err := e.collectRDAP("missing.example")
+	if err != nil {
+		t.Fatalf("404 should not be an error: %v", err)
+	}
+	if len(identities) != 0 {
+		t.Fatalf("identities = %+v", identities)
+	}
+}
+
+func TestCollectRDAPRateLimitIsRetryable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	e := &Engine{intelClient: srv.Client(), rdapBase: srv.URL}
+	identities, err := e.collectRDAP("example.com")
+	if err == nil {
+		t.Fatalf("429 should be retryable, got identities = %+v", identities)
+	}
+	if !strings.Contains(err.Error(), "HTTP 429") {
+		t.Fatalf("err = %v", err)
 	}
 }

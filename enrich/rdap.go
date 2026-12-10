@@ -3,6 +3,7 @@ package enrich
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,9 +19,14 @@ import (
 // authoritative registry, and the request carries no target-scoped headers.
 // Requests are serialized to at most one per second so a backfill cannot turn
 // into a registry rate-limit incident.
-func (e *Engine) collectRDAP(domain string) []db.AssetIdentity {
+//
+// A 404 (or 400/422 for names outside RDAP's model) means the registry has no
+// registration object, which is a legitimate empty result. Every other
+// failure is returned so the completion lane retries instead of caching the
+// outage for a week.
+func (e *Engine) collectRDAP(domain string) ([]db.AssetIdentity, error) {
 	if e == nil || domain == "" {
-		return nil
+		return nil, nil
 	}
 	client := e.intelClient
 	if client == nil {
@@ -34,25 +40,30 @@ func (e *Engine) collectRDAP(domain string) []db.AssetIdentity {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet,
 		base+"/domain/"+url.PathEscape(domain), nil)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/rdap+json")
 	req.Header.Set("User-Agent", "Suncrow asset-intel")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return nil, nil
+	default:
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return nil, fmt.Errorf("rdap %s: HTTP %d: %s", domain, resp.StatusCode, compactBody(body))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var doc map[string]any
 	if json.Unmarshal(body, &doc) != nil || doc == nil {
-		return nil
+		return nil, fmt.Errorf("rdap %s: invalid JSON", domain)
 	}
 	handle := rdapString(doc["handle"])
 	ldhName := rdapString(doc["ldhName"])
@@ -89,7 +100,7 @@ func (e *Engine) collectRDAP(domain string) []db.AssetIdentity {
 			Source: "rdap",
 		})
 	}
-	return out
+	return out, nil
 }
 
 func (e *Engine) waitRDAP() {

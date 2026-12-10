@@ -92,6 +92,7 @@ type Engine struct {
 	rdapNext      time.Time
 	ctBase        string
 	pdnsBase      string
+	dohBase       string
 	discoveryMu   sync.Mutex
 	discoveryNext time.Time
 	// dnsAddrs is the same resolver list dnsx uses, kept in host:port form for
@@ -136,6 +137,7 @@ func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
 		rdapBase:    "https://rdap.org",
 		ctBase:      "https://api.certspotter.com/v1/issuances",
 		pdnsBase:    "https://api.hackertarget.com/hostsearch/",
+		dohBase:     dohBaseFromEnv(),
 		dnsAddrs:    resolvers,
 		jobs:        make(chan job, queueSize),
 		closed:      make(chan struct{}),
@@ -144,6 +146,13 @@ func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
 		go e.worker()
 	}
 	return e
+}
+
+func dohBaseFromEnv() string {
+	if value := strings.TrimSpace(os.Getenv(resolverPlaceholderEnv)); value != "" {
+		return value
+	}
+	return defaultDoHResolver
 }
 
 // newResolver builds the DNS client from an explicit resolver setting. An empty
@@ -519,6 +528,11 @@ func (e *Engine) doDNS(id int64, host string) (string, error) {
 	}
 
 	records, cnameTargets := e.collectDNSRecords(host)
+	records, fakeRecords := filterFakeDNSRecords(records)
+	ips, fakeIPs := filterFakeIPs(ips)
+	if recordType == "A" || recordType == "AAAA" {
+		recordValues, _ = filterFakeIPs(recordValues)
+	}
 	if len(ips) == 0 {
 		for _, r := range records {
 			if r.RecordType == "A" || r.RecordType == "AAAA" {
@@ -526,8 +540,25 @@ func (e *Engine) doDNS(id int64, host string) (string, error) {
 			}
 		}
 	}
-	if recordType == "" {
+	if recordType == "" || (len(recordValues) == 0 && (recordType == "A" || recordType == "AAAA")) {
 		recordType, recordValues = primaryRecordFromDetails(records)
+	}
+	if fakeRecords > 0 || fakeIPs > 0 {
+		slog.Warn("[enrich] relay placeholder addresses filtered",
+			"host", host, "records", fakeRecords, "addresses", fakeIPs)
+		if dohIPs := e.resolveDoH(host); len(dohIPs) > 0 {
+			ips = uniq(append(ips, dohIPs...))
+			if recordType == "" || recordType == "A" || recordType == "AAAA" {
+				recordType = "A"
+				recordValues = dohIPs
+			}
+			for _, ip := range dohIPs {
+				records = append(records, db.AssetDNSRecord{
+					Name: host, RecordType: "A", Value: ip, Source: "doh",
+				})
+			}
+			slog.Info("[enrich] recovered real addresses over DoH", "host", host, "count", len(dohIPs))
+		}
 	}
 	if len(ips) == 0 && len(records) == 0 {
 		slog.Info("[enrich] DNS resolve returned no records", "host", host)
@@ -1085,7 +1116,15 @@ func (e *Engine) doIdentity(id int64, value string) (string, error) {
 	if domain == "" {
 		return "skipped", nil
 	}
-	identities := e.collectRDAP(domain)
+	// Registration facts belong to the registrable domain. A subdomain lookup
+	// would 404 on every registry, so normalise here as well as in the caller.
+	if root, _ := db.RootDomain(domain); root != "" {
+		domain = root
+	}
+	identities, err := e.collectRDAP(domain)
+	if err != nil {
+		return "", err
+	}
 	if len(identities) == 0 {
 		return "empty", nil
 	}
