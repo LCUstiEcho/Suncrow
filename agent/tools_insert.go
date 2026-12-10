@@ -744,8 +744,20 @@ func assetCollectionGaps(asset *db.Asset, collection *db.AssetCollection) []stri
 	if len(collection.Certificates) == 0 && strings.HasPrefix(strings.ToLower(asset.URL), "https://") {
 		gaps = append(gaps, "certificate")
 	}
-	if strings.TrimSpace(asset.IP) != "" && len(collection.Identities) == 0 {
+	hasIdentity := func(kind string) bool {
+		for _, identity := range collection.Identities {
+			if identity.Kind == kind {
+				return true
+			}
+		}
+		return false
+	}
+	if strings.TrimSpace(asset.IP) != "" && !hasIdentity("asn") {
 		gaps = append(gaps, "asn")
+	}
+	if (asset.Type == "root_domain" || asset.Type == "subdomain") &&
+		strings.TrimSpace(asset.Domain) != "" && !hasIdentity("rdap") {
+		gaps = append(gaps, "rdap")
 	}
 	if asset.Port != nil && len(collection.Services) == 0 {
 		gaps = append(gaps, "services")

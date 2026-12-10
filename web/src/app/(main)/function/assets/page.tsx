@@ -3038,7 +3038,7 @@ function AssetCollectionView({
                   <div className="mt-1 grid gap-1 sm:grid-cols-2">
                     {Object.entries(identity.data).map(([key, value]) => (
                       <p key={key} className="break-all text-[10px] text-muted-foreground">
-                        <span className="font-mono">{key}</span>: {String(value)}
+                        <span className="font-mono">{key}</span>: {collectionValue(value)}
                       </p>
                     ))}
                   </div>
@@ -3093,6 +3093,17 @@ function CollectionKV({ label, value, mono }: { label: string; value?: string; m
       <p className={cn("break-all", mono && "font-mono text-[10px]")}>{value || "—"}</p>
     </div>
   );
+}
+
+function collectionValue(value: unknown): string {
+  if (value == null) return "—";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
 }
 
 function AssetProvenanceTimeline({ items, loading }: { items: AssetProvenance[]; loading: boolean }) {

@@ -56,6 +56,7 @@ Suncrow 单一控制面
 - Agent 新增 `get_asset_context`，按 id/ids/DSL 返回资产、结构化 collection、provenance 和缺口，已绑定 planner/worker/mainagent/pentest/auto；
 - 资产总览新增“回填结构化采集”：只选取旧摘要补全已完成、但新表为空的历史资产，按企业范围、单次上限 200 和 7 天冷却入队 DNS/HTTP/ASN 补全；
 - `0076_asset_relationship_resolution.sql` 和关系解析器把 CNAME/跳转的 `to_key` 回填为真实 `to_asset_id`；目标资产晚于关系创建时，后续补全 tick 会自动补链；
+- 域名资产的 `identity` lane 增加 RDAP/WHOIS：通过 rdap.org bootstrap 获取注册商、状态、注册/到期事件和 NS，落 `rdap`/`whois` 身份事实；RDAP 请求串行限速 1 次/秒，不向目标发流量；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；

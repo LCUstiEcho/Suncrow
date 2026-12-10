@@ -83,6 +83,12 @@ type Engine struct {
 	as     *db.AssetStore
 	resolv *dnsx.DNSX
 	client *http.Client
+	// intelClient is for external attribution lookups (RDAP), not target
+	// probing: it must not inherit the recording proxy or a task's target scope.
+	intelClient *http.Client
+	rdapBase    string
+	rdapMu      sync.Mutex
+	rdapNext    time.Time
 	// dnsAddrs is the same resolver list dnsx uses, kept in host:port form for
 	// the record-type collector and ASN lookups.
 	dnsAddrs []string
@@ -118,12 +124,14 @@ func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
 	}
 	resolv := newResolverFromAddrs(resolvers, disabled, err)
 	e := &Engine{
-		as:       as,
-		resolv:   resolv,
-		client:   buildClient(proxy),
-		dnsAddrs: resolvers,
-		jobs:     make(chan job, queueSize),
-		closed:   make(chan struct{}),
+		as:          as,
+		resolv:      resolv,
+		client:      buildClient(proxy),
+		intelClient: &http.Client{Timeout: 20 * time.Second},
+		rdapBase:    "https://rdap.org",
+		dnsAddrs:    resolvers,
+		jobs:        make(chan job, queueSize),
+		closed:      make(chan struct{}),
 	}
 	for i := 0; i < workers; i++ {
 		go e.worker()
@@ -1045,13 +1053,22 @@ func (e *Engine) doIdentity(id int64, value string) (string, error) {
 	if e == nil || e.as == nil || id <= 0 {
 		return "disabled", nil
 	}
-	ip := net.ParseIP(strings.TrimSpace(value))
-	if ip == nil {
-		// Domain RDAP is a separate, opt-in intel collector. Resolution of the
-		// domain itself is already covered by the DNS lane.
+	value = strings.TrimSpace(value)
+	if ip := net.ParseIP(value); ip != nil {
+		identities := e.collectASN(ip)
+		if len(identities) == 0 {
+			return "empty", nil
+		}
+		if err := e.as.ReplaceAssetIdentitySet(id, identities); err != nil {
+			return "", err
+		}
+		return "done", nil
+	}
+	domain := strings.ToLower(strings.TrimSuffix(value, "."))
+	if domain == "" {
 		return "skipped", nil
 	}
-	identities := e.collectASN(ip)
+	identities := e.collectRDAP(domain)
 	if len(identities) == 0 {
 		return "empty", nil
 	}
