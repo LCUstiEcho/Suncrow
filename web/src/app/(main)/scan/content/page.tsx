@@ -28,6 +28,7 @@ import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import type { ScanContent, ScanContentKind } from "@/lib/types";
 
+import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
 import { ScanTime } from "../_components/scan-shared";
 
 const KIND_ICON = {
@@ -126,6 +127,7 @@ export default function ScanContentPage() {
         description={t(
           "Upload wordlists and single-file nuclei templates once. Scan nodes download them on demand, so no image rebuild or shared volume is needed.",
         )}
+        tabs={<ScanResourcesTabs active="content" />}
         actions={
           <div className="flex items-center gap-2">
             <RefreshButton onClick={() => void load()} />

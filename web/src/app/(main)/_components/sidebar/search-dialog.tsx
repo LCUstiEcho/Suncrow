@@ -65,6 +65,17 @@ const searchItems: SearchItem[] = [
           newTab: sub.newTab,
         }));
       }
+      if ("searchItems" in item && item.searchItems?.length) {
+        return item.searchItems.map((sub) => ({
+          id: sub.id,
+          group: getSubItemGroup(group.label, item.title),
+          label: sub.title,
+          url: sub.url,
+          icon: sub.icon ?? item.icon,
+          disabled: sub.disabled,
+          newTab: sub.newTab,
+        }));
+      }
       return [
         {
           id: item.id,

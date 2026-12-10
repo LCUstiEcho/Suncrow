@@ -6,12 +6,12 @@ import {
   BuildingIcon,
   CalendarClock,
   ClipboardList,
-  FolderOpen,
-  Fingerprint,
   FileDiff,
+  Fingerprint,
+  FolderOpen,
   Globe,
-  LayoutDashboard,
   Layers,
+  LayoutDashboard,
   LibraryBig,
   type LucideIcon,
   MessageSquare,
@@ -61,6 +61,8 @@ interface NavItemBase {
 
 export interface NavMainLinkItem extends NavItemBase {
   url: string;
+  matchUrls?: string[];
+  searchItems?: NavSubItem[];
   subItems?: never;
 }
 
@@ -106,12 +108,14 @@ export const sidebarItems: NavGroup[] = [
       {
         id: "scan-resources",
         title: t("Scan resources"),
-        icon: Layers,
-        subItems: [
+        url: "/scan/content",
+        matchUrls: ["/scan/fingerprints", "/scan/page-monitors"],
+        searchItems: [
           { id: "scan-content", title: t("Content library"), url: "/scan/content", icon: LibraryBig },
           { id: "scan-fingerprints", title: t("Fingerprints"), url: "/scan/fingerprints", icon: Fingerprint },
           { id: "scan-page-monitors", title: t("Page monitors"), url: "/scan/page-monitors", icon: FileDiff },
         ],
+        icon: Layers,
       },
     ],
   },
