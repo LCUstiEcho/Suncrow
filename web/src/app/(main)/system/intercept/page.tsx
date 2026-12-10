@@ -180,6 +180,16 @@ function RuleSourceBadge({ name }: { name: string }) {
       </Badge>
     );
   }
+  if (source === "guardrail") {
+    return (
+      <Badge
+        variant="outline"
+        className="h-4 shrink-0 border-sky-400/70 px-1.5 text-[10px] font-normal text-sky-700 dark:text-sky-400"
+      >
+        {t("Guardrail")}
+      </Badge>
+    );
+  }
   if (source === "built-in") {
     return (
       <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[10px] font-normal text-muted-foreground">

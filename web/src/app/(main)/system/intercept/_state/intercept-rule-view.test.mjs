@@ -37,8 +37,10 @@ test("ruleStats counts enabled rules per action", () => {
   assert.deepEqual(stats.byAction.allow, { total: 1, enabled: 0 });
 });
 
-test("ruleSource classifies built-in, hardening and custom names", () => {
-  assert.equal(ruleSource("[built-in] High-risk: rm"), "built-in");
+test("ruleSource classifies built-in, guardrail, hardening and custom names", () => {
+  assert.equal(ruleSource("[built-in] Recursive force delete rm -rf"), "built-in");
+  assert.equal(ruleSource("[guardrail] Container host privilege"), "guardrail");
+  assert.equal(ruleSource("  [Guardrail] rm"), "guardrail");
   assert.equal(ruleSource("  [Built-In] high risk"), "built-in");
   assert.equal(ruleSource("[hardening] no egress"), "hardening");
   assert.equal(ruleSource("My custom rule"), "custom");

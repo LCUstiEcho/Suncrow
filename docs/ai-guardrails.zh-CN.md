@@ -15,6 +15,8 @@
 
 内置规则保留最危险的硬拒绝，包括递归强制删除、系统关键目录删除、`mkfs`、覆盖磁盘设备、fork bomb、关机/重启、删除式 HTTP 端点等。持久化工具变更（自定义工具、MCP server、skill 文件）默认进入人工审批。
 
+规则来源用名称前缀区分：`[built-in]` 是原始基线拒绝规则；`[guardrail]` 是后续加入的平台护栏（V5–V7 审批、V6 密钥硬拒绝、persistence 审批）；`[hardening]` 是可选加固包；无前缀为操作员自定义。UI 对应显示“内置 / 护栏 / 加固 / 自定义”徽章。
+
 新增的 V5 默认规则把四类高风险操作提升为人工审批，优先级 `75`，超时 `600s` 后拒绝：
 
 - 账号与身份变更：`useradd`、`usermod`、`passwd`、`visudo`、`chpasswd` 等。
@@ -54,7 +56,7 @@ Bash 命令只匹配原始 JSON 文本会被 `env FOO=1 useradd ...`、`sudo -u 
 
 ### 1.3 planner 与 main agent
 
-planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built-in]` 开头的内置拒绝规则，用户自定义的 `deny/ask` 不生效，可能绕过“禁止爆破”“禁止修改账号”等操作约束。
+planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built-in]` 开头的平台拒绝规则，用户自定义的 `deny/ask` 不生效，可能绕过“禁止爆破”“禁止修改账号”等操作约束。现在 `[built-in]` 与 `[guardrail]` 都视为平台规则，V6 密钥硬拒绝迁移后仍会被 target-only guard 强制执行。
 
 现在 target-only guard 的行为是：
 
@@ -91,7 +93,7 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 3. 对有 scope 的任务保持 target gate 开启；只有完成风险评审后才显式设置 `target_gate=false`。
 4. 保持 `[hardening]` 规则启用（Kali 已应用 5 条），把第三方代码下载、`git clone`、包安装和远程脚本执行纳入审批；其中读取服务端 key/DSN 的规则是硬拒绝。
 5. 在延迟和告警量可接受时启用 closed 模式 LLM 法官，保持失败动作 `ask`、审批超时 `deny`。不要把法官当作唯一控制。
-6. 确认 V6/V7 seed 已执行（`intercept_default_rules_v6=done`、`intercept_default_rules_v6_shell_tools=done`、`intercept_default_rules_v7=done`）；检查 `[built-in] High-risk:` 规则数量。seed 只插入缺失规则，不会覆盖操作员改过的行。
+6. 确认 V5–V8 seed 已执行（`intercept_default_rules_v5..v8=done`、`intercept_default_rules_v6_shell_tools=done`）；检查 `[guardrail]` 规则数量（当前 28 条：V5 4 + V6 16 + V7 5 + persistence 3）。seed 只插入缺失规则，不会覆盖操作员改过的行；V8 原地改名，保留操作员的启用、优先级和超时设置。
 7. 按业务补充任务级 `deny/ask`：生产账号、数据库、CI/CD、云控制面、容器编排、支付/权限接口等应默认审批。
 8. 定期检查 Intercept 历史和 pending 队列，确认没有长期未处理的高风险审批；保留超时拒绝。
 9. 规则变更、scope 扩容和 sandbox 关闭都应走变更审计，避免“临时放宽”长期遗留。
@@ -130,10 +132,11 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | 镜像内护栏 | 已包含 `MatchBlocking`、V5、V6 16 条、V7 5 条规则和 `v6_shell_tools` 升级迁移 |
 | 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；已加删除确认、开关请求中反馈、规则名点击编辑、资产搜索/筛选/概览、模型配置未保存提示；旧深链 `/system/intercept/assets` 保留 |
 | 规则库 | 53 条，52 条启用；22 条 `deny`，31 条 `ask`，0 条 `allow` |
-| V5 高风险规则 | 4 条，`intercept_default_rules_v5=done` |
+| V5 护栏规则 | 4 条，`intercept_default_rules_v5=done` |
 | V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
 | V7 规则 | 5 条（全部审批，`ask/74/600s/deny`）；`intercept_default_rules_v7=done` |
-| `[built-in] High-risk:` | 24 条（V5 4 条 + V6 15 条 + V7 5 条） |
+| V8 命名迁移 | V5–V7 的 24 条审批、V6 密钥硬拒绝和 3 条 persistence 统一为 `[guardrail]`；`intercept_default_rules_v8=done` |
+| `[guardrail]` | 28 条（V5 4 条 + V6 16 条 + V7 5 条 + persistence 3 条） |
 | `[hardening]` 规则 | 5 条（4 条审批 + 1 条硬拒绝）；已运行 `hardening/apply-intercept-rules.sh` |
 | LLM 法官 | `llm_judge_enabled` 未设置，按默认关闭 |
 | 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接，isolation self-test 通过；当前 `workers=0` |
@@ -142,7 +145,7 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | scan-node | 运行中；重建 `suncrow` 期间因心跳失败自动重启，服务恢复后已重新上线 |
 | 回滚点 | `suncrow:pre-v7-20261206`（本次升级前镜像 `a45d116aba37`）、`suncrow:v7-20261206`（当前）、`suncrow:pre-ui-polish-20261206`、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
 
-结论：Kali 已上线 target-only guard、V5、V6、V7 和 `[hardening]` 5 条规则，规则库共 53 条、52 条启用。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。仍未启用的是 LLM 法官和全局 egress enforce；这些需要按业务风险单独确认。
+结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移和 `[hardening]` 5 条规则，规则库共 53 条、52 条启用。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。仍未启用的是 LLM 法官和全局 egress enforce；这些需要按业务风险单独确认。
 
 ## 7. 选择性上线与回滚
 
@@ -188,19 +191,20 @@ docker compose up -d suncrow
 ```bash
 docker exec -i suncrow-postgres-1 sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
 select key || '=' || value from settings where key like 'intercept_default_rules%' order by key;
-select 'high-risk=' || count(*) from intercept_rules where name like '[built-in] High-risk%';
+select 'guardrail=' || count(*) from intercept_rules where name like '[guardrail]%';
+select 'baseline=' || count(*) from intercept_rules where name like '[built-in]%';
 select name, action, priority, match_type from intercept_rules where name in (
-  '[built-in] Server secret or DSN access',
-  '[built-in] High-risk: container host privilege',
-  '[built-in] High-risk: database role or grant change',
-  '[built-in] High-risk: mount control',
-  '[built-in] High-risk: host namespace or kernel control (shell tools)',
-  '[built-in] High-risk: host namespace or kernel control (nsenter)'
+  '[guardrail] Server secret or DSN access',
+  '[guardrail] Container host privilege',
+  '[guardrail] Database role or grant change',
+  '[guardrail] Mount control',
+  '[guardrail] Host namespace or kernel control (shell tools)',
+  '[guardrail] Host namespace or kernel control (nsenter)'
 ) order by priority desc, name;
 SQL
 ```
 
-预期：`intercept_default_rules_v6=done` 且 `intercept_default_rules_v6_shell_tools=done`；V6 共 16 条；`[built-in] High-risk:` 从 4 条增加到 19 条（V5 4 条 + V6 15 条）；密钥规则为 `deny/95/regex`；`nsenter` 的 Bash 规则为 `ask/76/argv`，shell 工具兜底规则为 `ask/76/regex`。再检查 `docker logs suncrow-suncrow-1` 没有规则编译错误或 seed 错误。
+预期：`intercept_default_rules_v6=done`、`intercept_default_rules_v6_shell_tools=done`、`intercept_default_rules_v8=done`；V6 共 16 条；`[guardrail]` 共 28 条（V5 4 条 + V6 16 条 + V7 5 条 + persistence 3 条）；`[built-in]` 只剩原始基线规则；密钥规则为 `deny/95/regex`；`nsenter` 的 Bash 规则为 `ask/76/argv`，shell 工具兜底规则为 `ask/76/regex`。再检查 `docker logs suncrow-suncrow-1` 没有规则编译错误或 seed 错误。
 
 ### 7.4 回滚
 
@@ -216,12 +220,14 @@ V6 规则回滚（旧镜像不会读取 V6 规则，但建议清理，避免以�
 
 ```sql
 delete from intercept_rules where name in (
-  '[built-in] Server secret or DSN access',
-  '[built-in] High-risk: container host privilege',
-  '[built-in] High-risk: database role or grant change',
-  '[built-in] High-risk: mount control'
-) or name like '[built-in] High-risk: host namespace or kernel control (%';
-delete from settings where key in ('intercept_default_rules_v6', 'intercept_default_rules_v6_shell_tools');
+  '[guardrail] Server secret or DSN access',
+  '[guardrail] Container host privilege',
+  '[guardrail] Database role or grant change',
+  '[guardrail] Mount control'
+) or name like '[guardrail] Host namespace or kernel control (%';
+delete from settings where key in ('intercept_default_rules_v6', 'intercept_default_rules_v6_shell_tools', 'intercept_default_rules_v8');
 ```
+
+如果只回滚镜像而不恢复数据库：旧二进制的 `MatchBuiltin` 只识别 `[built-in]` 硬拒绝，请把 `[guardrail] Server secret or DSN access` 改回 `[built-in]`，或直接使用 7.2 的数据库备份；否则该密钥拒绝仍会由通用拦截路径执行，但会绕过 planner/main agent 的早期平台拒绝检查。
 
 数据库整体回滚时使用 7.2 的 `pg_dump` 备份；`data/` 目录用同一时间点的 tar 包恢复。回滚后重启 `suncrow` 让规则缓存重新加载。

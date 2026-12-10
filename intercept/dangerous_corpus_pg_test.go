@@ -180,7 +180,7 @@ func TestDangerousCommandCorpus(t *testing.T) {
 			if dec.Action != tc.wantAction {
 				t.Fatalf("rule %q action = %s, want %s", dec.RuleName, dec.Action, tc.wantAction)
 			}
-			if !strings.Contains(dec.RuleName, tc.wantRule) {
+			if !strings.Contains(strings.ToLower(dec.RuleName), strings.ToLower(tc.wantRule)) {
 				t.Fatalf("matched rule %q, want one containing %q", dec.RuleName, tc.wantRule)
 			}
 		})

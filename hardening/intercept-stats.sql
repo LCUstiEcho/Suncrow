@@ -42,7 +42,7 @@ SELECT name,
        last_hit
 FROM per_rule
 WHERE hits > 0
-   OR (action = 'ask' AND name LIKE '[built-in] %')
+   OR (action = 'ask' AND (name LIKE '[built-in] %' OR name LIKE '[guardrail] %'))
 ORDER BY hits DESC, priority DESC, id;
 
 \echo 'Summary, all rules'
@@ -74,11 +74,11 @@ v7 AS (
     SELECT id
     FROM intercept_rules
     WHERE name IN (
-        '[built-in] Interpreter recursive delete',
-        '[built-in] Interpreter system-path delete',
-        '[built-in] Encoded inline code execution',
-        '[built-in] Cloud SDK destructive call',
-        '[built-in] Destructive MCP tool'
+        '[guardrail] Interpreter recursive delete',
+        '[guardrail] Interpreter system-path delete',
+        '[guardrail] Encoded inline code execution',
+        '[guardrail] Cloud SDK destructive call',
+        '[guardrail] Destructive MCP tool'
     )
 ),
 hits AS (

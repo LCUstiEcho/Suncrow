@@ -10,7 +10,7 @@ const customToolApproval = `^(?:create_custom_tool|update_custom_tool)$`
 
 func builtinAsk(enabled bool) db.InterceptRule {
 	return db.InterceptRule{
-		ID: 1, Name: "[built-in] Persistent change: custom tool", Enabled: enabled, Priority: 95,
+		ID: 1, Name: "[guardrail] Persistent change: custom tool", Enabled: enabled, Priority: 95,
 		MatchTarget: "tool_name", MatchType: "regex", Pattern: customToolApproval,
 		Action: "ask", Message: "approve the custom tool",
 	}
@@ -37,7 +37,7 @@ func TestBuiltinAskAnswersPersistenceCall(t *testing.T) {
 	if !ok || dec.Action != "ask" {
 		t.Fatalf("got %+v ok=%v, want an ask", dec, ok)
 	}
-	if dec.RuleName != "[built-in] Persistent change: custom tool" {
+	if dec.RuleName != "[guardrail] Persistent change: custom tool" {
 		t.Fatalf("rule name = %q", dec.RuleName)
 	}
 }

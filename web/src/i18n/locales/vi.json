@@ -3393,6 +3393,7 @@
   "Stage {index}: engine is required": "Giai đoạn {index}: công cụ là bắt buộc",
   "Stage {index}: params must be valid JSON": "Giai đoạn {index}: tham số phải là JSON hợp lệ",
   "Hardening": "Tăng cường bảo mật",
+  "Guardrail": "Rào chắn",
   "Total rules": "Tổng số quy tắc",
   "Matched in priority order": "Khớp theo thứ tự ưu tiên",
   "{count} disabled": "{count} đã tắt",

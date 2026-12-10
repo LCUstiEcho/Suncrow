@@ -3393,6 +3393,7 @@
   "Stage {index}: engine is required": "Aşama {index}: motor gerekli",
   "Stage {index}: params must be valid JSON": "Aşama {index}: parametreler geçerli JSON olmalı",
   "Hardening": "Sıkılaştırma",
+  "Guardrail": "Koruma",
   "Total rules": "Toplam kural",
   "Matched in priority order": "Öncelik sırasına göre eşleşir",
   "{count} disabled": "{count} devre dışı",

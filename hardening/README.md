@@ -27,7 +27,7 @@ hit and approval rates can be reviewed without changing the rules:
     ./hardening/intercept-stats.sh        # last 7 days
     ./hardening/intercept-stats.sh 30     # last 30 days
 
-The output lists every rule with hits plus all `[built-in]` approval rules
+The output lists every rule with hits plus all `[built-in]`/`[guardrail]` approval rules
 (including zero-hit V7 rules), then prints an overall summary and a V7-only
 summary. `approved_pct` is the share of decided approvals the operator allowed;
 for an `ask` rule it is the best available false-positive proxy. A high rate

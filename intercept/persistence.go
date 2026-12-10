@@ -3,15 +3,14 @@ package intercept
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 )
 
 // PersistenceTools are the platform tools that store something the agents load or
 // run later: a custom tool (its code runs on the host in later calls), an MCP server
 // (a stdio entry starts its command), a skill file (agents load it as instructions).
 // A prompt-injected page can make an agent call them, so each call needs operator
-// approval. The approval comes from the built-in ask rules seeded in db
-// ("[built-in] Persistent change: ..."). Nothing an agent can call edits those rules;
+// approval. The approval comes from the platform ask rules seeded in db
+// ("[guardrail] Persistent change: ..."). Nothing an agent can call edits those rules;
 // only the console can disable them.
 var PersistenceTools = []string{
 	"create_custom_tool", "update_custom_tool",
@@ -46,7 +45,7 @@ func (i *Interceptor) MatchPersistence(toolName string, input []byte) (Decision,
 		if r.Action == "deny" {
 			return persistenceDecision(r), true
 		}
-		if ask == nil && r.Action == "ask" && strings.HasPrefix(r.Name, builtinRulePrefix) {
+		if ask == nil && r.Action == "ask" && isPlatformRuleName(r.Name) {
 			ask = &rules[idx]
 		}
 	}
