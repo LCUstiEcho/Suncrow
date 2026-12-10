@@ -785,16 +785,17 @@ export default function InterceptPage() {
   // ---- render ----
 
   return (
-    <div className="flex flex-1 flex-col gap-5">
+    <div className="flex max-h-[calc(100svh-5rem)] min-h-0 flex-col gap-5 md:max-h-[calc(100svh-6rem)]">
       {/* ---- header ---- */}
       <PageHeader
+        className="shrink-0"
         title={t("Interception")}
         description={t("Manage tool call rules, asset blocklists and model fallback in one place")}
       />
 
       {/* ---- context bar: one stable row above the tabs, so switching tabs never shifts the page ---- */}
       <div
-        className={`flex min-h-[52px] items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
+        className={`flex min-h-[52px] shrink-0 items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
           tab !== "assets" && scopeLoaded && !scopeError && scopeTools.length === 0
             ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20"
             : "bg-muted/40"
@@ -855,7 +856,7 @@ export default function InterceptPage() {
         )}
       </div>
 
-      <Tabs value={tab} onValueChange={setTab} className="flex-1">
+      <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1">
         <TabsList>
           <TabsTrigger value="rules">
             {t("Tool call rules")}
@@ -877,7 +878,11 @@ export default function InterceptPage() {
         </TabsList>
 
         {/* ---- tab: interception rules ---- */}
-        <TabsContent value="rules" forceMount className="mt-4 flex flex-col gap-4 data-[state=inactive]:hidden">
+        <TabsContent
+          value="rules"
+          forceMount
+          className="mt-4 flex min-h-0 flex-1 flex-col gap-4 overflow-hidden data-[state=inactive]:hidden"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
               {t("Rules are matched one by one in priority order (higher numbers first); the first match wins")}
@@ -953,8 +958,8 @@ export default function InterceptPage() {
             )}
           </div>
 
-          <Card>
-            <CardContent className="p-0">
+          <Card className="flex min-h-[18rem] flex-1 flex-col overflow-hidden py-0">
+            <CardContent className="min-h-0 flex-1 overflow-auto p-0 [&_[data-slot=table-container]]:overflow-visible">
               {loading ? (
                 <p className="p-6 text-sm text-muted-foreground">{t("Loading…")}</p>
               ) : rules.length === 0 ? (
@@ -976,7 +981,7 @@ export default function InterceptPage() {
                 </div>
               ) : (
                 <Table>
-                  <TableHeader>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow className="hover:bg-transparent">
                       <TableHead className="w-[44px] text-right" title={t("Priority (higher numbers match first)")}>
                         #
@@ -1091,12 +1096,12 @@ export default function InterceptPage() {
         </TabsContent>
 
         {/* ---- tab: asset interception ---- */}
-        <TabsContent value="assets" forceMount className="mt-4 data-[state=inactive]:hidden">
+        <TabsContent value="assets" forceMount className="mt-4 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
           <AssetInterceptPanel onCountChange={setAssetCount} />
         </TabsContent>
 
         {/* ---- tab: model config ---- */}
-        <TabsContent value="judge" forceMount className="mt-4 data-[state=inactive]:hidden">
+        <TabsContent value="judge" forceMount className="mt-4 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden">
           <JudgeCard />
         </TabsContent>
       </Tabs>
