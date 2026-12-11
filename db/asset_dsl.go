@@ -77,13 +77,20 @@ var knownDateFields = map[string]string{
 	"last_seen":  "last_seen",
 }
 
+// knownBoolFields maps DSL field name → SQL boolean expression. The expression
+// must be self-contained because it is compared against a bound boolean.
+var knownBoolFields = map[string]string{
+	"has_screenshot": "screenshot_artifact_id IS NOT NULL",
+}
+
 func isKnownField(f string) bool {
 	f = strings.ToLower(f)
 	_, s := knownStringFields[f]
 	_, a := knownArrayFields[f]
 	_, n := knownNumericFields[f]
 	_, d := knownDateFields[f]
-	return s || a || n || d || f == "company_id" || f == "task_id" || f == "scan_job_id"
+	_, b := knownBoolFields[f]
+	return s || a || n || d || b || f == "company_id" || f == "task_id" || f == "scan_job_id"
 }
 
 // ── tokeniser ────────────────────────────────────────────────────────────────
@@ -418,6 +425,27 @@ func (b *whereBuilder) buildLeaf(e Expr) (string, error) {
 			return "", fmt.Errorf("field %s does not support operator %s", f, e.Op)
 		}
 		return fmt.Sprintf("%s %s %s::timestamptz", col, op, b.next(parsed)), nil
+	}
+
+	// boolean fields
+	if expr, ok := knownBoolFields[f]; ok {
+		var want bool
+		switch strings.ToLower(strings.TrimSpace(e.Value)) {
+		case "true", "1", "yes", "on":
+			want = true
+		case "false", "0", "no", "off":
+			want = false
+		default:
+			return "", fmt.Errorf("field %s requires a boolean value: %s", f, e.Value)
+		}
+		switch e.Op {
+		case "=", "==":
+			return fmt.Sprintf("(%s) = %s", expr, b.next(want)), nil
+		case "!=":
+			return fmt.Sprintf("(%s) IS DISTINCT FROM %s", expr, b.next(want)), nil
+		default:
+			return "", fmt.Errorf("field %s does not support operator %s", f, e.Op)
+		}
 	}
 
 	// numeric fields

@@ -1334,7 +1334,7 @@ export default function AssetsPage() {
           <div className="flex items-center justify-between gap-2 border-t p-3">
             <span className="text-muted-foreground text-xs tabular-nums">
               {qualitySelected.size > 0
-                ? t("Delete selected ({count})", { count: qualitySelected.size })
+                ? t("{count} selected", { count: qualitySelected.size })
                 : t("{count} assets", { count: qualityTotal })}
             </span>
             <div className="flex items-center gap-2">
