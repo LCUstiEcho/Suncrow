@@ -83,6 +83,8 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   稳定键；runner 按 `task + exec_id` 单飞去重，成功结果同时进内存缓存
   （15 分钟/1024 条/32 MiB）和本地 spool（7 天/256 MiB，任务删除时清理）。
   链路抖动或 agent 进程重启后，重试同一 tool call 返回原结果，不会重复执行。
+  agent 的 spool 在 `<data-dir>/exec-spool`；panel 本地 runner 挂载
+  `./data/exec-spool`，容器重建后仍可回放。
 - **worker 重连接管**：agent 的 worker runner 在进程内只构建一次，link 重建
   不再丢弃 Docker backend、已按 label 接管的容器和 exec 缓存。panel 在
   worker attach 时先 fail-closed 暂停任务，再按原 `worker + tunnel` 组合
