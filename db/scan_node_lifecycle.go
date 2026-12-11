@@ -92,18 +92,19 @@ WHERE lease_node_id=$1 AND state IN ('leased','running')`, nodeID).Scan(&active)
 		}
 		if cooldown > 0 {
 			var lastFinished sql.NullTime
-			var lastTarget string
+			var lastTarget, lastDigest string
 			err := tx.QueryRow(`
-SELECT finished_at, target_version FROM scan_node_commands
+SELECT finished_at, target_version, image_digest FROM scan_node_commands
 WHERE node_id=$1 AND kind='upgrade' AND status IN ('succeeded','failed')
-ORDER BY id DESC LIMIT 1`, nodeID).Scan(&lastFinished, &lastTarget)
+ORDER BY id DESC LIMIT 1`, nodeID).Scan(&lastFinished, &lastTarget, &lastDigest)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, false, err
 			}
-			// The cooldown exists to stop a bad image from looping, not to delay
-			// a newer control-plane release. Only a recent attempt at the same
-			// target version suppresses the next automatic queue.
-			if lastFinished.Valid && lastTarget == targetVersion && time.Since(lastFinished.Time) < cooldown {
+			// The cooldown exists to stop one bad image from looping, not to
+			// delay a rebuilt image or a newer control-plane release. Only a
+			// recent attempt at the same version *and* digest is suppressed.
+			if lastFinished.Valid && lastTarget == targetVersion && lastDigest == imageDigest &&
+				time.Since(lastFinished.Time) < cooldown {
 				return nil, false, tx.Commit()
 			}
 		}
