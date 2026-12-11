@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -81,6 +82,58 @@ VALUES ('service', $1, $1, $2, 'http', 200, $3, 'explicit')`,
 	}
 	if !rowsContain(summary, fmt.Sprintf("xlsx-export-%d", suffix)) {
 		t.Fatalf("summary missing company: %v", summary)
+	}
+
+	rec, _ = h.do(
+		http.MethodGet,
+		fmt.Sprintf("/api/assets/export?format=xlsx&company_id=%d", companyID),
+		h.token,
+		nil,
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("xlsx company export: %d %s", rec.Code, rec.Body.String())
+	}
+	allTypes, err := excelize.OpenReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("open default xlsx: %v", err)
+	}
+	for _, want := range []string{"Summary", "Root domains", "IP", "Services"} {
+		if !containsString(allTypes.GetSheetList(), want) {
+			t.Fatalf("missing default sheet %q in %v", want, allTypes.GetSheetList())
+		}
+	}
+	_ = allTypes.Close()
+
+	rec, _ = h.do(
+		http.MethodGet,
+		fmt.Sprintf("/api/assets/export?format=csv&company_id=%d", companyID),
+		h.token,
+		nil,
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("csv company export: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, want := range []string{rootDomain, serviceDomain} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("csv company export missing %q", want)
+		}
+	}
+
+	rec, _ = h.do(
+		http.MethodGet,
+		fmt.Sprintf("/api/assets/export?format=json&company_id=%d", companyID),
+		h.token,
+		nil,
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("json company export: %d %s", rec.Code, rec.Body.String())
+	}
+	var exported []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &exported); err != nil {
+		t.Fatalf("decode json company export: %v", err)
+	}
+	if len(exported) < 2 {
+		t.Fatalf("json company export returned %d assets", len(exported))
 	}
 
 	rec, _ = h.do(http.MethodGet, "/api/assets/export?format=xlsx", h.token, nil)
