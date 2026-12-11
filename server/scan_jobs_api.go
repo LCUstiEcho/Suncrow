@@ -212,7 +212,16 @@ func (s *Server) listScanJobObservations(w http.ResponseWriter, r *http.Request)
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	items, total, err := store.ListScanJobObservations(id, limit, offset)
+	sinceID, _ := strconv.ParseInt(r.URL.Query().Get("since_id"), 10, 64)
+	items, total, err := store.ListScanJobObservationsFiltered(id, db.ScanObservationFilter{
+		Kind:     r.URL.Query().Get("kind"),
+		AssetKey: r.URL.Query().Get("asset_key"),
+		Engine:   r.URL.Query().Get("engine"),
+		Query:    r.URL.Query().Get("q"),
+		SinceID:  sinceID,
+		Limit:    limit,
+		Offset:   offset,
+	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

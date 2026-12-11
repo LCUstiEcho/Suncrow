@@ -118,6 +118,42 @@ func TestScanResultBatchValidate(t *testing.T) {
 	}
 }
 
+func TestScopeNormalizeWildcardAndIDN(t *testing.T) {
+	raw := json.RawMessage(`{
+		"root_domains": ["*.Example.COM", "例子.com"],
+		"subdomains": ["*.api.example.com", "www.Example.com"],
+		"ips": ["192.0.2.10"],
+		"cidrs": ["198.51.100.0/24"],
+		"urls": ["https://Example.com/a"]
+	}`)
+	scope, err := ParseScope(raw)
+	if err != nil {
+		t.Fatalf("ParseScope: %v", err)
+	}
+	if got, want := strings.Join(scope.RootDomains, ","), "xn--fsqu00a.com,example.com,api.example.com"; got != want {
+		t.Fatalf("root domains = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(scope.Subdomains, ","), "www.example.com"; got != want {
+		t.Fatalf("subdomains = %q, want %q", got, want)
+	}
+	if len(scope.URLs) != 1 || scope.URLs[0] != "https://Example.com/a" {
+		t.Fatalf("urls = %#v", scope.URLs)
+	}
+}
+
+func TestScopeNormalizeRejectsBadWildcards(t *testing.T) {
+	for _, raw := range []string{
+		`{"root_domains":["*"]}`,
+		`{"root_domains":["*."]}`,
+		`{"root_domains":["foo.*.example.com"]}`,
+		`{"subdomains":["a*b.example.com"]}`,
+	} {
+		if _, err := ParseScope(json.RawMessage(raw)); err == nil {
+			t.Fatalf("ParseScope(%s) accepted an invalid wildcard", raw)
+		}
+	}
+}
+
 func TestContentRefs(t *testing.T) {
 	wordlist, templates, err := ContentRefs(map[string]any{
 		ParamWordlistContentID:  float64(7),

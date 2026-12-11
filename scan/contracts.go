@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -676,12 +677,18 @@ func (s *Scope) Normalize() error {
 		return errors.New("scope must contain at least one target")
 	}
 	var err error
-	if s.RootDomains, err = normalizeDomains(s.RootDomains); err != nil {
+	var rootWildcards []string
+	if s.RootDomains, rootWildcards, err = normalizeDomains(s.RootDomains); err != nil {
 		return fmt.Errorf("root_domains: %w", err)
 	}
-	if s.Subdomains, err = normalizeDomains(s.Subdomains); err != nil {
+	var subWildcards []string
+	if s.Subdomains, subWildcards, err = normalizeDomains(s.Subdomains); err != nil {
 		return fmt.Errorf("subdomains: %w", err)
 	}
+	// A wildcard target means "everything below this name". The root-domain
+	// lane is the one that already carries that meaning for discovery engines,
+	// so fold both root and subdomain wildcards into it.
+	s.RootDomains = dedupe(append(s.RootDomains, append(rootWildcards, subWildcards...)...))
 	var ips []string
 	for _, v := range s.IPs {
 		v = strings.TrimSpace(v)
@@ -721,19 +728,54 @@ func (s *Scope) Normalize() error {
 	return nil
 }
 
-func normalizeDomains(in []string) ([]string, error) {
-	var out []string
+func normalizeDomains(in []string) ([]string, []string, error) {
+	var out, wildcardRoots []string
 	for _, v := range in {
-		v = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(v)), ".")
+		v = strings.TrimSpace(v)
 		if v == "" {
 			continue
 		}
-		if !validHostname(v) {
-			return nil, fmt.Errorf("invalid domain %q", v)
+		v = strings.TrimSuffix(strings.ToLower(v), ".")
+		if v == "" {
+			continue
 		}
-		out = append(out, v)
+		if strings.Contains(v, "*") {
+			if !strings.HasPrefix(v, "*.") || strings.Contains(strings.TrimPrefix(v, "*."), "*") {
+				return nil, nil, fmt.Errorf("invalid wildcard domain %q (only a leading *. is supported)", v)
+			}
+			v = strings.TrimPrefix(v, "*.")
+			if v == "" {
+				return nil, nil, fmt.Errorf("invalid wildcard domain")
+			}
+			ascii, err := normalizeIDNDomain(v)
+			if err != nil {
+				return nil, nil, fmt.Errorf("invalid domain %q: %w", v, err)
+			}
+			wildcardRoots = append(wildcardRoots, ascii)
+			continue
+		}
+		ascii, err := normalizeIDNDomain(v)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid domain %q: %w", v, err)
+		}
+		out = append(out, ascii)
 	}
-	return dedupe(out), nil
+	return dedupe(out), dedupe(wildcardRoots), nil
+}
+
+// normalizeIDNDomain converts a Unicode domain to its lowercase ASCII
+// (punycode) form before the existing hostname validator runs. The validator
+// stays ASCII-only so an invalid label cannot reach a scanner.
+func normalizeIDNDomain(v string) (string, error) {
+	ascii, err := idna.Lookup.ToASCII(strings.TrimSpace(v))
+	if err != nil {
+		return "", err
+	}
+	ascii = strings.ToLower(strings.TrimSpace(ascii))
+	if !validHostname(ascii) {
+		return "", fmt.Errorf("invalid hostname")
+	}
+	return ascii, nil
 }
 
 func dedupe(in []string) []string {
