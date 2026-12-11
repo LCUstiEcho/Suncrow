@@ -4,13 +4,21 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/url"
+	"regexp"
+	"sort"
 	"strings"
 )
 
 // TrafficAssetService is one HTTP exchange observed by the recording proxy.
 type TrafficAssetService struct {
 	URL        string
+	Method     string
 	StatusCode int
+	// Params carries the non-query parameters extracted from the request body
+	// (form fields or top-level JSON keys). Query parameters are derived from
+	// URL by the importer so every caller gets the same normalization.
+	Params []map[string]any
 }
 
 // TrafficAssetHost is one distinct host captured by the recording proxy,
@@ -25,17 +33,86 @@ type TrafficAssetHost struct {
 // ImportTrafficAssetsReq is one operator-initiated import from the traffic
 // store into the asset library.
 type ImportTrafficAssetsReq struct {
-	CompanyID int64
-	TaskID    int64
-	Hosts     []TrafficAssetHost
+	CompanyID        int64
+	TaskID           int64
+	Hosts            []TrafficAssetHost
+	OmitServices     bool
+	IncludeEndpoints bool
 }
 
 // ImportTrafficAssetsResult summarizes one traffic import.
 type ImportTrafficAssetsResult struct {
-	Hosts    int   `json:"hosts"`
-	Services int   `json:"services"`
-	Skipped  int   `json:"skipped"`
-	AssetIDs []int64 `json:"asset_ids"`
+	Hosts      int     `json:"hosts"`
+	Services   int     `json:"services"`
+	Endpoints  int     `json:"endpoints"`
+	Parameters int     `json:"parameters"`
+	Skipped    int     `json:"skipped"`
+	AssetIDs   []int64 `json:"asset_ids"`
+}
+
+var sensitiveParamName = regexp.MustCompile(`(?i)(pass(word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth|session|cookie|csrf|xsrf|signature|credential)`)
+
+// MaskParamValueIfSensitive keeps observed parameter values useful without
+// copying credentials or session material into the asset library.
+func MaskParamValueIfSensitive(name, value string) string {
+	if sensitiveParamName.MatchString(name) {
+		return "***"
+	}
+	value = strings.TrimSpace(value)
+	if len(value) > 512 {
+		value = value[:512]
+	}
+	return value
+}
+
+// TrafficEndpointURL turns a captured URL into the canonical endpoint key:
+// high-cardinality path segments become placeholders and the query string is
+// dropped because its parameter names are stored in the params array instead.
+func TrafficEndpointURL(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", err
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("unsupported scheme %q", u.Scheme)
+	}
+	host := strings.ToLower(u.Host)
+	if host == "" {
+		return "", fmt.Errorf("url has no host")
+	}
+	return scheme + "://" + host + TemplatePath(u.EscapedPath()), nil
+}
+
+// trafficQueryParams returns the URL query parameters in a deterministic order.
+func trafficQueryParams(raw string) []map[string]any {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	query := u.Query()
+	if len(query) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(query))
+	for name := range query {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	params := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		value := ""
+		if values := query[name]; len(values) > 0 {
+			value = values[0]
+		}
+		params = append(params, map[string]any{
+			"location": "query",
+			"name":     name,
+			"value":    MaskParamValueIfSensitive(name, value),
+			"type":     "string",
+		})
+	}
+	return params
 }
 
 // ImportTrafficAssets turns captured hosts and HTTP exchanges into first-class
@@ -78,6 +155,8 @@ func (d *DB) ImportTrafficAssets(ctx context.Context, req ImportTrafficAssetsReq
 			res.AssetIDs = append(res.AssetIDs, id)
 		}
 	}
+	endpointSeen := map[int64]bool{}
+	paramSeen := map[string]bool{}
 
 	for _, h := range req.Hosts {
 		host := strings.TrimSpace(h.Host)
@@ -129,22 +208,63 @@ func (d *DB) ImportTrafficAssets(ctx context.Context, req ImportTrafficAssetsReq
 				res.Skipped++
 				continue
 			}
-			var status *int
-			if svc.StatusCode > 0 {
-				v := svc.StatusCode
-				status = &v
+			if !req.OmitServices {
+				var status *int
+				if svc.StatusCode > 0 {
+					v := svc.StatusCode
+					status = &v
+				}
+				serviceID, svcErr := as.UpsertHTTPService(UpsertHTTPServiceReq{
+					URL:        rawURL,
+					StatusCode: status,
+					TaskID:     req.TaskID,
+				})
+				if svcErr != nil {
+					return nil, svcErr
+				}
+				if serviceID > 0 {
+					res.Services++
+					addAsset(serviceID)
+				}
 			}
-			serviceID, svcErr := as.UpsertHTTPService(UpsertHTTPServiceReq{
-				URL:        rawURL,
-				StatusCode: status,
-				TaskID:     req.TaskID,
+			if !req.IncludeEndpoints {
+				continue
+			}
+			endpointURL, epErr := TrafficEndpointURL(rawURL)
+			if epErr != nil {
+				res.Skipped++
+				continue
+			}
+			method := strings.TrimSpace(svc.Method)
+			if method == "" {
+				method = "GET"
+			}
+			params := trafficQueryParams(rawURL)
+			params = append(params, svc.Params...)
+			endpointID, epErr := as.UpsertEndpoint(UpsertEndpointReq{
+				URL:    endpointURL,
+				Method: method,
+				Params: params,
+				TaskID: req.TaskID,
 			})
-			if svcErr != nil {
-				return nil, svcErr
+			if epErr != nil {
+				return nil, epErr
 			}
-			if serviceID > 0 {
-				res.Services++
-				addAsset(serviceID)
+			if endpointID > 0 {
+				if !endpointSeen[endpointID] {
+					endpointSeen[endpointID] = true
+					res.Endpoints++
+				}
+				addAsset(endpointID)
+			}
+			for _, param := range params {
+				location, _ := param["location"].(string)
+				name, _ := param["name"].(string)
+				key := fmt.Sprintf("%d|%s|%s", endpointID, location, name)
+				if name != "" && !paramSeen[key] {
+					paramSeen[key] = true
+					res.Parameters++
+				}
 			}
 		}
 	}

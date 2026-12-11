@@ -39,6 +39,7 @@ export function ImportTrafficAssetsDialog({
   const [companies, setCompanies] = React.useState<Company[]>([]);
   const [companyID, setCompanyID] = React.useState(defaultCompanyID ? String(defaultCompanyID) : "");
   const [includeServices, setIncludeServices] = React.useState(true);
+  const [includeEndpoints, setIncludeEndpoints] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
@@ -66,13 +67,16 @@ export function ImportTrafficAssetsDialog({
         company_id: id,
         hosts,
         include_services: includeServices,
+        include_endpoints: includeEndpoints,
         max_hosts: IMPORT_HOST_CAP,
       });
       const result = response.result;
       toast.success(
-        t("Imported {hosts} hosts and {services} services ({skipped} skipped)", {
+        t("Imported {hosts} hosts, {services} services and {endpoints} endpoints ({parameters} parameters, {skipped} skipped)", {
           hosts: result.hosts,
           services: result.services,
+          endpoints: result.endpoints,
+          parameters: result.parameters,
           skipped: result.skipped,
         }),
       );
@@ -137,6 +141,22 @@ export function ImportTrafficAssetsDialog({
               <Label htmlFor="traffic-import-services">{t("Also import HTTP services")}</Label>
               <p className="text-muted-foreground text-xs">
                 {t("Each captured URL becomes a service asset with its status code.")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="traffic-import-endpoints"
+              checked={includeEndpoints}
+              onCheckedChange={(checked) => setIncludeEndpoints(checked === true)}
+            />
+            <div className="space-y-0.5">
+              <Label htmlFor="traffic-import-endpoints">{t("Import endpoints and parameters")}</Label>
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "Groups captured URLs into method + templated path endpoints and records query, form and JSON parameter names. Credential-like values are masked.",
+                )}
               </p>
             </div>
           </div>
