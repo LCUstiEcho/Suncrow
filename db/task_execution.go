@@ -196,10 +196,16 @@ SELECT company_id, deleted_at, COALESCE(status,'') FROM tasks WHERE id=$1 FOR UP
 	case "done", "failed", "timeout":
 		return nil, fmt.Errorf("%w: task is already %s", ErrTaskExecutionInvalid, status)
 	}
-	if !companyID.Valid || companyID.Int64 <= 0 {
-		return nil, fmt.Errorf("%w: task has no company", ErrTaskExecutionNotReady)
+	primaryCompanyID, err := effectiveTaskCompanyTx(ctx, tx, taskID, companyID.Int64)
+	if err != nil {
+		return nil, err
 	}
-	scopeCompanyIDs, err := taskScopeCompanyIDsTx(ctx, tx, taskID, companyID.Int64)
+	if _, err := tx.ExecContext(ctx, `
+UPDATE tasks SET company_id=$2 WHERE id=$1 AND company_id IS NULL`,
+		taskID, primaryCompanyID); err != nil {
+		return nil, err
+	}
+	scopeCompanyIDs, err := taskScopeCompanyIDsTx(ctx, tx, taskID, primaryCompanyID)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +228,7 @@ SELECT company_id, deleted_at, COALESCE(status,'') FROM tasks WHERE id=$1 FOR UP
 		}
 	} else {
 		worker, err = selectExecutionRunnerTx(
-			ctx, tx, companyID.Int64, "worker", req.WorkerID, required, 1, taskID,
+			ctx, tx, primaryCompanyID, "worker", req.WorkerID, required, 1, taskID,
 		)
 		if err != nil {
 			return nil, err
@@ -230,7 +236,7 @@ SELECT company_id, deleted_at, COALESCE(status,'') FROM tasks WHERE id=$1 FOR UP
 	}
 	tunnelCaps := []string{"proxy"}
 	tunnel, err := selectExecutionRunnerTx(
-		ctx, tx, companyID.Int64, "tunnel", req.TunnelID, tunnelCaps, maxStreams, taskID,
+		ctx, tx, primaryCompanyID, "tunnel", req.TunnelID, tunnelCaps, maxStreams, taskID,
 	)
 	if err != nil {
 		return nil, err
@@ -304,12 +310,12 @@ INSERT INTO runner_egress_reservations
     (reservation_id, task_id, company_id, worker_runner_id, tunnel_runner_id,
      scope_revision, scope_snapshot, token_hash, created_by, expires_at, max_streams)
 VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11)`,
-		reservationID, taskID, companyID.Int64, workerArg, tunnel.ID, revision,
+		reservationID, taskID, primaryCompanyID, workerArg, tunnel.ID, revision,
 		string(scopeRaw), tokenHash, actor, expiresAt, maxStreams); err != nil {
 		return nil, err
 	}
 	if err := recordAuditTx(ctx, tx, auditEntry{
-		ActorType: "user", ActorID: actor, CompanyID: companyID.Int64,
+		ActorType: "user", ActorID: actor, CompanyID: primaryCompanyID,
 		RunnerID: tunnel.ID, TaskID: &taskID,
 		Action: "proxy.egress.prepare", Target: reservationID,
 		After: map[string]any{
@@ -516,6 +522,11 @@ FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(
 		t := frozenAt.Time
 		binding.ScopeFrozenAt = &t
 	}
+	if binding.CompanyID <= 0 {
+		if resolved, err := effectiveTaskCompanyTx(ctx, s.db, taskID, 0); err == nil {
+			binding.CompanyID = resolved
+		}
+	}
 	binding.RequiredCapabilities = decodeStringArray(requiredRaw)
 	binding.Scope = AuthorizationScope{Domains: []string{}, CIDRs: []string{}}
 	if binding.CompanyID > 0 {
@@ -556,10 +567,11 @@ SELECT company_id FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(&
 	if err != nil {
 		return AuthorizationScope{}, err
 	}
-	if !companyID.Valid || companyID.Int64 <= 0 {
-		return AuthorizationScope{}, fmt.Errorf("%w: task has no company", ErrTaskExecutionNotReady)
+	primaryCompanyID, err := effectiveTaskCompanyTx(ctx, tx, taskID, companyID.Int64)
+	if err != nil {
+		return AuthorizationScope{}, err
 	}
-	companyIDs, err := taskScopeCompanyIDsTx(ctx, tx, taskID, companyID.Int64)
+	companyIDs, err := taskScopeCompanyIDsTx(ctx, tx, taskID, primaryCompanyID)
 	if err != nil {
 		return AuthorizationScope{}, err
 	}
@@ -638,8 +650,9 @@ SELECT company_id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, tas
 	if err != nil {
 		return nil, err
 	}
-	if !companyID.Valid || companyID.Int64 <= 0 {
-		return nil, fmt.Errorf("%w: task has no company", ErrTaskExecutionNotReady)
+	primaryCompanyID, err := effectiveTaskCompanyTx(ctx, tx, taskID, companyID.Int64)
+	if err != nil {
+		return nil, err
 	}
 
 	var (
@@ -681,7 +694,7 @@ WHERE reservation_id=$1 AND status='active'`, reservationID, revision, string(sc
 	}
 	oldScope, _ := authorizationScopeFromRaw(oldRaw)
 	if err := recordAuditTx(ctx, tx, auditEntry{
-		ActorType: "user", ActorID: actor, CompanyID: companyID.Int64,
+		ActorType: "user", ActorID: actor, CompanyID: primaryCompanyID,
 		RunnerID: tunnel, TaskID: &taskID,
 		Action: "proxy.egress.scope_update", Target: reservationID,
 		After: map[string]any{
@@ -702,7 +715,7 @@ WHERE reservation_id=$1 AND status='active'`, reservationID, revision, string(sc
 		return nil, err
 	}
 	return &TaskScopeUpdate{
-		TaskID: taskID, CompanyID: companyID.Int64,
+		TaskID: taskID, CompanyID: primaryCompanyID,
 		WorkerID: worker.String, TunnelID: tunnel,
 		ReservationID: reservationID, Revision: revision, Scope: scope,
 	}, nil
@@ -1566,6 +1579,42 @@ func loadFrozenTaskScopeDB(ctx context.Context, db *DB, taskID int64) (Authoriza
 		return scope, err
 	}
 	return scope, tx.Commit()
+}
+
+// rowQuerier is the read surface shared by *DB and *sql.Tx.
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// effectiveTaskCompanyTx resolves the company that anchors runner selection
+// and the egress reservation. tasks.company_id is the legacy single-company
+// column; the current create path records company links in task_scope, so a
+// NULL anchor falls back to the first operator-approved company grant in
+// insertion order. The ordering is stable because insertTaskCompanies inserts
+// the grants in one statement and ids grow monotonically.
+func effectiveTaskCompanyTx(
+	ctx context.Context, q rowQuerier, taskID, companyID int64,
+) (int64, error) {
+	if companyID > 0 {
+		return companyID, nil
+	}
+	var resolved int64
+	err := q.QueryRowContext(ctx, `
+SELECT company_id FROM task_scope
+WHERE task_id=$1 AND kind='company' AND company_id IS NOT NULL
+  AND approved_by_operator=true AND COALESCE(expanded,false)=false
+ORDER BY id
+LIMIT 1`, taskID).Scan(&resolved)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("%w: task has no approved company", ErrTaskExecutionNotReady)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if resolved <= 0 {
+		return 0, fmt.Errorf("%w: task has no approved company", ErrTaskExecutionNotReady)
+	}
+	return resolved, nil
 }
 
 // taskScopeCompanyIDsTx returns the task's owning company plus every company
