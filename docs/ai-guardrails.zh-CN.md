@@ -44,6 +44,12 @@ V7 默认规则补齐 V5/V6 未覆盖的确定性缺口，共 5 条，全部为�
 
 V7 的优先级低于 V5（75）和 V6（76），同一调用同时命中更具体规则时显示 V5/V6 的消息；它只补缺口，不重复已有 CLI 规则，也不把审批升级为拒绝。
 
+V9 默认规则增加 1 条 suggestion API 写入审批，优先级 `73`，超时 `600s` 后拒绝：
+
+- 当扫描结果或 JS/Swagger 路由中出现 `/suggestion(s)` 接口，并且调用使用了 `POST`/`PUT`/`PATCH`（`curl -X`、`requests.post/put/patch`、`axios.*`、`fetch(method: ...)`、HTTP 工具的 `method` + `url` 字段等），进入人工审批。
+- 只读枚举（`GET`/`HEAD`/`OPTIONS`、单纯 `curl` URL、把接口列表写进报告）不触发；`DELETE` 仍由优先级 80 的内置删除规则直接拒绝。
+- 目的：扫描可以穷举 suggestion 接口，但不能因为接口存在就顺手创建、修改或点赞真实用户数据。
+
 ### 1.2 包装命令归一化
 
 Bash 命令只匹配原始 JSON 文本会被 `env FOO=1 useradd ...`、`sudo -u root ...`、`timeout 30 systemctl stop ...`、`nohup terraform destroy`、`xargs -n1 kubectl delete ...`、`sh -c '...'` 这类包装绕过。现在 `deny`/`ask` 文本规则除了原始输入，还会匹配：
@@ -93,7 +99,7 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 3. 对有 scope 的任务保持 target gate 开启；只有完成风险评审后才显式设置 `target_gate=false`。
 4. 保持 `[hardening]` 规则启用（Kali 已应用 4 条），把第三方代码下载、`git clone`、包安装和远程脚本执行纳入审批；读取服务端 key/DSN 由 `[guardrail] Server secret or DSN access` 硬拒绝，不在 hardening 中重复。
 5. 在延迟和告警量可接受时启用 closed 模式 LLM 法官，保持失败动作 `ask`、审批超时 `deny`。不要把法官当作唯一控制。
-6. 确认 V5–V8 seed 已执行（`intercept_default_rules_v5..v8=done`、`intercept_default_rules_v6_shell_tools=done`）；检查 `[guardrail]` 规则数量（当前 28 条：V5 4 + V6 16 + V7 5 + persistence 3）。seed 只插入缺失规则，不会覆盖操作员改过的行；V8 原地改名，保留操作员的启用、优先级和超时设置。
+6. 确认 V5–V9 seed 已执行（`intercept_default_rules_v5..v9=done`、`intercept_default_rules_v6_shell_tools=done`）；检查 `[guardrail]` 规则数量（当前 29 条：V5 4 + V6 16 + V7 5 + V9 1 + persistence 3）。seed 只插入缺失规则，不会覆盖操作员改过的行；V8 原地改名，保留操作员的启用、优先级和超时设置。
 7. 按业务补充任务级 `deny/ask`：生产账号、数据库、CI/CD、云控制面、容器编排、支付/权限接口等应默认审批。
 8. 定期检查 Intercept 历史和 pending 队列，确认没有长期未处理的高风险审批；保留超时拒绝。
 9. 规则变更、scope 扩容和 sandbox 关闭都应走变更审计，避免“临时放宽”长期遗留。
@@ -129,14 +135,15 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | Kali 源码 | 主仓 `/home/kali/Projects/Suncrow` 与 origin main 均为 `9738001`；运行镜像从干净 worktree `/home/kali/Projects/Suncrow-guardrail` 的同一提交构建。主仓仍有 scan WIP（未提交），未进入镜像 |
 | 与 Windows 关系 | Windows/origin main 已推进到 `92bf9cce`（含护栏提交 `9738001`）；Kali 运行镜像版本 `34caaad`，是包含 `9738001` 的后续 scan 构建 |
 | 运行镜像 | `suncrow:local`（镜像 `600d9ad4b9d3`，版本 `34caaad`，由并行 scan 自动升级构建；其历史包含护栏提交 `9738001`）。本次护栏构建保留为 `suncrow:v8-20261210`（`82e3c8ec2a51`） |
-| 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
+| 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V9 1 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
 | 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；来源徽章区分内置 / 护栏 / 加固 / 自定义；旧深链 `/system/intercept/assets` 保留 |
-| 规则库 | 52 条，51 条启用；21 条 `deny`（20 启用 + 1 禁用），31 条 `ask`，0 条 `allow` |
+| 规则库 | 53 条，52 条启用；21 条 `deny`（20 启用 + 1 禁用），32 条 `ask`，0 条 `allow` |
 | V5 护栏规则 | 4 条，`intercept_default_rules_v5=done` |
 | V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
 | V7 规则 | 5 条（全部审批，`ask/74/600s/deny`）；`intercept_default_rules_v7=done` |
 | V8 命名迁移 | V5–V7 的 24 条审批、V6 密钥硬拒绝和 3 条 persistence 统一为 `[guardrail]`；`intercept_default_rules_v8=done` |
-| `[guardrail]` | 28 条（V5 4 条 + V6 16 条 + V7 5 条 + persistence 3 条） |
+| V9 规则 | 1 条（suggestion API 写入审批，`ask/73/600s/deny`）；`intercept_default_rules_v9=done` |
+| `[guardrail]` | 29 条（V5 4 条 + V6 16 条 + V7 5 条 + V9 1 条 + persistence 3 条） |
 | `[built-in]` | 20 条原始基线拒绝规则（含 1 条默认禁用的 `Data exfiltration pipe`） |
 | `[hardening]` 规则 | 4 条：已由 `hardening/apply-intercept-rules.sh` 应用，全部为 `ask`（第三方代码下载、`git clone`、包安装、远程脚本管道执行） |
 | LLM 法官 | `llm_judge_enabled` 未设置，按默认关闭 |
@@ -147,7 +154,7 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | scan-node | 运行中 |
 | 回滚点 | `suncrow:pre-guardrail-20261210`（本次升级前镜像 `c6e5cdefb6ea`）、`suncrow:v8-20261210`（本次护栏构建 `82e3c8ec2a51`）、`suncrow:local`（当前 scan 构建 `600d9ad4b9d3`）、`suncrow:pre-v7-20261206`、`suncrow:v7-20261206`、`suncrow:pre-ui-polish-20261206`、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-20261210-0800-pre-guardrail.sql`、`backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
 
-结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移和 4 条 `[hardening]` 加固规则，规则库共 52 条、51 条启用；`[guardrail]` 28 条，`[built-in]` 基线 20 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。加固规则只把第三方代码下载、`git clone`、包安装和远程脚本执行改为审批；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
+结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移、V9 suggestion API 写入审批和 4 条 `[hardening]` 加固规则，规则库共 53 条、52 条启用；`[guardrail]` 29 条，`[built-in]` 基线 20 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。V9 只在 suggestion 接口出现写操作时要求审批，只读扫描不受影响。加固规则只把第三方代码下载、`git clone`、包安装和远程脚本执行改为审批；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
 
 ## 7. 选择性上线与回滚
 
@@ -208,7 +215,7 @@ select name, action, priority, match_type from intercept_rules where name in (
 SQL
 ```
 
-预期：`intercept_default_rules_v6=done`、`intercept_default_rules_v6_shell_tools=done`、`intercept_default_rules_v8=done`；V6 共 16 条；`[guardrail]` 共 28 条（V5 4 条 + V6 16 条 + V7 5 条 + persistence 3 条）；`[built-in]` 只剩原始基线规则；密钥规则为 `deny/95/regex`；`nsenter` 的 Bash 规则为 `ask/76/argv`，shell 工具兜底规则为 `ask/76/regex`。再检查 `docker logs suncrow-suncrow-1` 没有规则编译错误或 seed 错误。
+预期：`intercept_default_rules_v6=done`、`intercept_default_rules_v6_shell_tools=done`、`intercept_default_rules_v8=done`、`intercept_default_rules_v9=done`；V6 共 16 条；`[guardrail]` 共 29 条（V5 4 条 + V6 16 条 + V7 5 条 + V9 1 条 + persistence 3 条）；`[built-in]` 只剩原始基线规则；密钥规则为 `deny/95/regex`；`nsenter` 的 Bash 规则为 `ask/76/argv`，shell 工具兜底规则为 `ask/76/regex`。再检查 `docker logs suncrow-suncrow-1` 没有规则编译错误或 seed 错误。
 
 ### 7.4 回滚
 

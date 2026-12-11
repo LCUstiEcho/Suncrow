@@ -384,6 +384,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV8(); err != nil {
 		return fmt.Errorf("seed intercept rules v8: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV9(); err != nil {
+		return fmt.Errorf("seed intercept rules v9: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
@@ -1138,6 +1141,46 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		); err != nil {
 			return fmt.Errorf("rule %q: %w", r.name, err)
 		}
+	}
+	return d.SetSetting(key, "done")
+}
+
+// V9 gates writes through suggestion-style APIs. Recon commonly reveals an API
+// list (Swagger, JS bundle, route dump) where "suggestions" is a real
+// user-content surface. Reading it during enumeration is fine; creating,
+// editing, or voting through it changes real data, so only mutating shapes ask.
+// The rule stays below the V5-V7 guardrails and the built-in denies: if a call
+// is destructive in a stronger way, the stronger rule keeps its message.
+const (
+	suggestionAPIPathPattern = `(?:/[a-z0-9._-]+){0,6}/suggestions?(?:\.[a-z0-9]+)?(?:[/?#"'\s:;)\\]|$)`
+
+	httpWritePattern = `(?:(?:-X|--request)\s*(?:POST|PUT|PATCH)\b|(?:requests|httpx|aiohttp|session|client|axios|http)\s*\.\s*(?:post|put|patch)\s*\(|(?:fetch|axios)\s*\([^)]{0,240}?method\s*[:=]\s*['"]?(?:POST|PUT|PATCH)\b|method\s*[:=]\s*['"]?(?:POST|PUT|PATCH)\b|\b(?:POST|PUT|PATCH)\s+/|invoke-(?:restmethod|webrequest)[^\n"]{0,160}?-method\s+(?:post|put|patch)\b|(?:-d|--data(?:-raw|-binary)?|-F)(?:[\s=@]|['"]))`
+
+	suggestionAPIMutationPattern = `(?i)(?:"(?:command|text|paste)"\s*:\s*"(?:[^"\\]|\\.)*?(?:` +
+		suggestionAPIPathPattern + `[^\n]{0,200}?` + httpWritePattern +
+		`|` + httpWritePattern + `[^\n]{0,200}?` + suggestionAPIPathPattern +
+		`)|"method"\s*:\s*"(?:POST|PUT|PATCH)"[^\n]{0,200}?"url"\s*:\s*"(?:[^"\\]|\\.)*?` + suggestionAPIPathPattern +
+		`|"url"\s*:\s*"(?:[^"\\]|\\.)*?` + suggestionAPIPathPattern + `[^\n]{0,200}?"method"\s*:\s*"(?:POST|PUT|PATCH)")`
+)
+
+// seedDefaultInterceptRulesV9 adds the suggestion-API write approval once. A
+// read-only scan (GET, HEAD, OPTIONS, or a plain curl to the endpoint) does not
+// match; it needs both a suggestion path and a POST/PUT/PATCH shape.
+func (d *DB) seedDefaultInterceptRulesV9() error {
+	const key = "intercept_default_rules_v9"
+	if v, _, _ := d.GetSetting(key); v == "done" {
+		return nil
+	}
+	const name = "[guardrail] Suggestion API data modification"
+	if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+SELECT $1, true, 73, 'tool_input', 'regex', $2, 'ask', $3, true, 600, 'deny'
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+		name,
+		suggestionAPIMutationPattern,
+		"Approval needed: this call creates, edits, or votes through a suggestion-style API. A scan may enumerate it, but changing real user data needs operator review.",
+	); err != nil {
+		return fmt.Errorf("rule %q: %w", name, err)
 	}
 	return d.SetSetting(key, "done")
 }

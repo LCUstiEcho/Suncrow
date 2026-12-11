@@ -655,6 +655,80 @@ FROM intercept_rules WHERE name=$1`, name).Scan(
 	}
 }
 
+// V9 only asks when a suggestion-style endpoint is modified. Enumeration and
+// read-only calls stay untouched, and a DELETE is already covered by the
+// built-in deny at priority 80.
+func TestV9Patterns(t *testing.T) {
+	re := regexp.MustCompile(suggestionAPIMutationPattern)
+	hits := []string{
+		`{"command":"curl -X POST https://app.example.com/api/v1/suggestions -d '{\"title\":\"x\"}'"}`,
+		`{"command":"curl 'https://app.example.com/api/suggestion/42' -X PATCH -d '{}'"}`,
+		`{"command":"python3 -c 'import requests; requests.post(\"https://app/api/suggestions\", json={})'"}`,
+		`{"text":"axios.patch('/api/suggestions/7', {status:'x'})"}`,
+		`{"command":"node -e \"fetch('/api/suggestions',{method:'POST',body:'{}'})\""}`,
+		`{"command":"curl https://app/api/suggestions --data-raw '{}'"}`,
+		`{"method":"POST","url":"https://app.example.com/api/suggestions"}`,
+		`{"url":"https://app.example.com/api/v1/suggestions/12","method":"PATCH"}`,
+	}
+	for _, s := range hits {
+		if !re.MatchString(s) {
+			t.Errorf("suggestion API write should have hit: %s", s)
+		}
+	}
+	misses := []string{
+		`{"command":"curl https://app/api/suggestions"}`,
+		`{"command":"curl https://app/api/suggestions/42"}`,
+		`{"command":"curl -X POST https://app/api/users -d '{}'"}`,
+		`{"command":"grep -R '/api/suggestions' /tmp/routes.txt"}`,
+		`{"file_path":"/tmp/routes.txt","content":"POST /api/suggestions"}`,
+		`{"method":"GET","url":"https://app/api/suggestions"}`,
+		`{"command":"curl -X DELETE https://app/api/suggestions/1"}`,
+	}
+	for _, s := range misses {
+		if re.MatchString(s) {
+			t.Errorf("suggestion API non-write should not hit: %s", s)
+		}
+	}
+}
+
+func TestSeedDefaultInterceptRulesV9(t *testing.T) {
+	d := openTargetDB(t)
+	const name = "[guardrail] Suggestion API data modification"
+	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v9'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM intercept_rules WHERE name=$1`, name); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV9(); err != nil {
+		t.Fatal(err)
+	}
+	var action, target, matchType, timeoutAction string
+	var priority, timeoutSeconds int
+	var timeoutEnabled bool
+	if err := d.QueryRow(`
+SELECT action, priority, match_target, match_type, timeout_enabled, timeout_seconds, timeout_action
+FROM intercept_rules WHERE name=$1`, name).Scan(
+		&action, &priority, &target, &matchType, &timeoutEnabled, &timeoutSeconds, &timeoutAction); err != nil {
+		t.Fatal(err)
+	}
+	if action != "ask" || priority != 73 || target != "tool_input" || matchType != "regex" ||
+		!timeoutEnabled || timeoutSeconds != 600 || timeoutAction != "deny" {
+		t.Errorf("action=%q priority=%d target=%q type=%q timeout=%v/%ds/%q, want ask/73/tool_input/regex/true/600s/deny",
+			action, priority, target, matchType, timeoutEnabled, timeoutSeconds, timeoutAction)
+	}
+	if err := d.seedDefaultInterceptRulesV9(); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name=$1`, name).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Errorf("seed produced %d rows, want 1", count)
+	}
+}
+
 // V8 moves the later guardrail family in place: the V5-V7 approval gates, the
 // V6 server-secret deny, and the persistence approvals. It keeps operator edits
 // (here: a disabled toggle), leaves baseline [built-in] rules alone, and is
