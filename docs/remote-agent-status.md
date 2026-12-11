@@ -9,9 +9,10 @@
 preflight、worker/tunnel 双绑定、远程执行、TaskFS、受控 egress、审计和
 最小 UI。它已经不是只有注册和展示页面的骨架。
 
-但按 `remote-agent.md` 的 P1 退出标准，仍不能称为完整交付：
-Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当前状态
-适合内部演示和受控试用，不应直接宣称生产级内网渗透代理。
+但按 `remote-agent.md` 的 P1 退出标准，仍不能称为完整交付：legacy 构建链路
+已在 Kali 用真实面板完成 enroll/link 验收，但真实 Windows Server（2008 R2 /
+2012 R2）与真实 Docker 端到端验收仍未完成。当前状态适合内部演示和受控
+试用，不应直接宣称生产级内网渗透代理。
 
 ## 已落地
 
@@ -67,7 +68,11 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   可用 `--pivot-probe-direct` 强制直连探活。
 - **Agent 交付**：Linux/Windows 共用 `suncrow-runner` 单文件；支持
   `enroll`、`link`、`pivot-fingerprint`、`install-service`/`uninstall-service`。
-  Windows modern 通道可注册为 `SuncrowAgent` 服务。
+  Windows modern 通道可注册为 `SuncrowAgent` 服务。额外提供独立的
+  `legacy/agent` Go 1.20 模块，产物 `suncrow-runner-legacy.exe` 支持
+  Server 2008 R2 SP1 / 2012 R2，仅 tunnel、无 Docker/TaskFS/pivot；
+  `scripts/build-legacy-agent.sh` 输出 Windows/Linux zip，Release 工作流
+  同步发布 `suncrow-legacy-*.zip`。
 - **Windows 数据目录 ACL**：`enroll`、`link`、`install-service` 和 Service
   启动时自动移除继承权限，只保留 SYSTEM/Administrators 完全控制；私钥、
   pivot 证书和 token 文件不再依赖操作员手工 `icacls`。
@@ -101,8 +106,9 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
 - **公司级 scope 传播**：公司 scope 编辑不会自动重写已冻结的
   `task_scope_egress`；运行中任务要由操作员显式编辑任务 scope 或重新 preflight
   才更新。当前保证的是“不静默扩大”，不是“公司一改全量实时传播”。
-- **Windows legacy**：`--build-channel legacy` 仅是参数，尚未提供
-  Server 2008 R2 / 2012 R2 的构建、签名和真机验收。
+- **Windows legacy 真机验收**：构建、服务安装代码和 Kali 真实 enroll/link
+  已完成；仍需在提权后的 Server 2008 R2 SP1 / 2012 R2 上验证服务自启、
+  重启恢复、TLS 1.3 和实际 egress，并决定是否对 exe 做代码签名。
 - **真实环境验收**：Docker/Kubernetes 下的 `host.docker.internal`、relay
   双网卡路由、Windows Docker Desktop 和 `socks5h` 兼容性仍需端到端验证。
   P3-lite 已完成 Linux 三跳和 Windows 双进程链路验收，但 Windows 服务安装
@@ -125,6 +131,12 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
 
 ## 验证状态
 
+- 2026-12-11 完成 legacy 通道：新增独立 `legacy/agent` Go 1.20 模块，
+  `go build ./...`、`go test ./...`（含 wire 兼容、reservation 校验和
+  CONNECT 转发）通过；Windows amd64 产物为 PE32+ Windows 6.1。使用 Kali
+  真实面板创建 `build_channel=legacy`、`execution_mode=tunnel` 节点，旧版
+  二进制完成 enroll、审批和 link，面板显示 `online`，能力为
+  `["proxy","connect"]`，心跳正常。
 - 2026-12-11 完成 exec 幂等与 worker 重连接管：sandbox race 测试覆盖同
   `exec_id` 单飞、成功回放、失败不缓存、TTL/容量淘汰、spool 跨进程回放与
   路径穿越拒绝；真实 PostgreSQL 测试覆盖 paused worker 任务扫描和 assigned

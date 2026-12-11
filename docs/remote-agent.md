@@ -261,12 +261,13 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   一个出口；跨多个子公司网段时，该 tunnel 必须整体可达这些网段。按目标拆分
   多条出口链属于后续 pivot 自动选链，不在当前 preflight 中隐式创建。
 - 探活只证明“单次 TCP 建连成功”；不扫描网段、不持久化正文。
-- P2 正文采集、证书轮换、Windows 私钥 ACL 加固、公司级 RBAC。
-- Windows legacy 通道（Go 1.20）构建与真实验收。
+- P2 正文采集、证书轮换、公司级 RBAC。
+- legacy 通道的真机验收与可选代码签名；构建链路已落地。
 
 因此当前 `modern` exe 的实际最低版本是 Windows Server 2016+ / Windows 10
-21H2+；Server 2012 R2、2008 R2 需要等 legacy 通道落地，不能把现有 exe 直接
-装上去。
+21H2+。Server 2012 R2、2008 R2 使用独立的 `legacy` 构建
+（`suncrow-runner-legacy.exe`，Go 1.20，仅 tunnel），不能把 modern exe
+直接装上去。
 
 **部署参数**
 
@@ -353,6 +354,38 @@ sc.exe start SuncrowAgent
 `.\suncrow-runner.exe uninstall-service`。服务启动参数只保存 data-dir 和
 server-name，enrollment token 不写入服务配置。
 
+**Windows compatibility 通道（Server 2008 R2 SP1 / 2012 R2）**
+
+Go 1.20 是最后支持 Windows 6.1/6.3 的工具链，而主模块要求 Go 1.26 并使用
+`os.Root` 等新 API。因此 legacy 是独立模块 `legacy/agent`，复制同一份
+`link` wire 协议和 egress 策略，只保留 tunnel 能力；它不能执行任务、读写
+TaskFS、启动 pivot 或注册 worker。
+
+```bash
+./scripts/build-legacy-agent.sh
+# 产物：dist/suncrow-legacy-windows-amd64.zip
+#       dist/suncrow-legacy-linux-amd64.zip
+```
+
+```powershell
+.\suncrow-runner-legacy.exe enroll `
+  --panel https://panel.example:8443 `
+  --token "<one-time-token>" `
+  --ca-fingerprint sha256:... `
+  --data-dir C:\ProgramData\Suncrow\agent `
+  --execution-mode tunnel `
+  --build-channel legacy `
+  --run=false
+
+.\suncrow-runner-legacy.exe install-service --data-dir C:\ProgramData\Suncrow\agent
+sc.exe start SuncrowAgent
+```
+
+面板在 `build_channel=legacy` 节点的安装命令中自动使用
+`suncrow-runner-legacy.exe`。enroll 会拒绝 `worker` 或 `modern` 参数，避免
+把兼容二进制接到错误的节点记录上。legacy 的 `uninstall-service --purge`
+只删除 data-dir（没有 Docker 状态可清理）。
+
 ## 0. 范围与非目标
 
 ### 0.1 范围
@@ -365,9 +398,10 @@ server-name，enrollment token 不写入服务配置。
 - 用户可见的产品能力叫“内网代理”，部署后的 agent 记录叫“代理节点”；代理节点
   按用途分为“执行节点（worker）”和“出口节点（tunnel）”。
 - agent 只出站连接控制面，不开入站编排端口。
-- Linux 和 Windows 都支持单文件 agent。P1 的 Windows 只做 `tunnel`；Windows
-  Server 2008 R2 SP1 及以上的 x64 版本（含 Core）只安装一个
-  `suncrow-runner.exe` 就能接入，不需要 Docker、WSL2、Python、.NET 运行时或
+- Linux 和 Windows 都支持单文件 agent。P1 的 Windows 只做 `tunnel`；
+  Windows Server 2016+ 使用 `suncrow-runner.exe`（modern），Server 2008 R2
+  SP1 / 2012 R2 使用 `suncrow-runner-legacy.exe`（Go 1.20，tunnel-only）。
+  两者都只安装一个文件就能接入，不需要 Docker、WSL2、Python、.NET 运行时或
   本地工具链。
 
 ### 0.2 非目标

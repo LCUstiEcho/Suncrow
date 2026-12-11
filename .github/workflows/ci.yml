@@ -81,7 +81,9 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: |
-          files=$(gofmt -l $(git ls-files '*.go'))
+          # legacy/agent is a separate Go 1.20 module with its own job below;
+          # gofmt alignment differs between toolchains, so keep it out here.
+          files=$(gofmt -l $(git ls-files '*.go' | grep -v '^legacy/'))
           if [ -n "$files" ]; then echo "gofmt required:"; echo "$files"; exit 1; fi
       - run: go build ./...
       - name: cross-compile the release targets
@@ -184,6 +186,35 @@ jobs:
         with:
           go-version-file: go.mod
           go-package: ./...
+
+  # The compatibility agent must build with Go 1.20, the last toolchain that
+  # runs on Windows Server 2008 R2 SP1 / 2012 R2. Its module is intentionally
+  # nested so the main module's Go 1.26 directive does not apply.
+  legacy-agent:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.20.14"
+          cache: false
+      - name: gofmt
+        run: |
+          files=$(git ls-files 'legacy/agent/*.go')
+          if [ -n "$files" ]; then
+            out=$(gofmt -l $files)
+            if [ -n "$out" ]; then echo "gofmt required:"; echo "$out"; exit 1; fi
+          fi
+      - run: go build ./...
+        working-directory: legacy/agent
+      - run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+        working-directory: legacy/agent
+      - run: go vet ./...
+        working-directory: legacy/agent
+      - run: go test ./...
+        working-directory: legacy/agent
 
   shell:
     needs: changes

@@ -4140,6 +4140,8 @@
   "CA fingerprint": "CA fingerprint",
   "The command performs enrollment. On Windows it also registers and starts the service. No inbound port is opened on the target host.": "The command performs enrollment. On Windows it also registers and starts the service. No inbound port is opened on the target host.",
   "Install proxy agent": "Install proxy agent",
+  "Compatibility build": "Compatibility build",
+  "This legacy build is tunnel-only and supports Windows Server 2008 R2 SP1+ / 2012 R2. Download suncrow-legacy-windows-amd64.zip from the release assets and keep the file name.": "This legacy build is tunnel-only and supports Windows Server 2008 R2 SP1+ / 2012 R2. Download suncrow-legacy-windows-amd64.zip from the release assets and keep the file name.",
   "Run this command on the target host for {name}. The token is single-use and expires in 15 minutes.": "Run this command on the target host for {name}. The token is single-use and expires in 15 minutes.",
   "Refresh status": "Refresh status",
   "Open node": "Open node",

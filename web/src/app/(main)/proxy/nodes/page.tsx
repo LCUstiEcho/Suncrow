@@ -1193,6 +1193,16 @@ function EnrollmentDialog({
             "The command performs enrollment. On Windows it also registers and starts the service. No inbound port is opened on the target host.",
           )}
         </p>
+        {data.build_channel === "legacy" ? (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+            <div className="font-medium text-amber-700">{t("Compatibility build")}</div>
+            <p className="mt-1 text-muted-foreground">
+              {t(
+                "This legacy build is tunnel-only and supports Windows Server 2008 R2 SP1+ / 2012 R2. Download suncrow-legacy-windows-amd64.zip from the release assets and keep the file name.",
+              )}
+            </p>
+          </div>
+        ) : null}
       </div>
     );
   }
