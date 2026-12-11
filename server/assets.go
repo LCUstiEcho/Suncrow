@@ -472,6 +472,13 @@ const (
 	assetExportMaxRows  = 200000
 )
 
+var assetExportColumns = []string{
+	"id", "type", "company_id", "domain", "root_domain", "ip", "port", "url",
+	"service_type", "service_name", "status_code", "page_title", "technologies",
+	"web_server", "cdn_name", "jarm", "country_code", "source_kind", "source_ref",
+	"screenshot_artifact_id", "last_seen", "first_seen",
+}
+
 // GET /api/assets/export?format=csv|json
 func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
 	as := s.assetStore()
@@ -489,8 +496,12 @@ func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "csv"
 	}
-	if format != "csv" && format != "json" {
-		writeErr(w, http.StatusBadRequest, "format must be csv or json")
+	if format != "csv" && format != "json" && format != "xlsx" {
+		writeErr(w, http.StatusBadRequest, "format must be csv, json or xlsx")
+		return
+	}
+	if format == "xlsx" {
+		s.exportAssetsXLSX(w, r, as, aq)
 		return
 	}
 	firstPage, total, err := queryAssetList(as, aq, assetExportPageSize, 0)
@@ -519,12 +530,7 @@ func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
 	if format == "csv" {
 		w.Write([]byte{0xEF, 0xBB, 0xBF})
 		csvw = csv.NewWriter(w)
-		_ = csvw.Write([]string{
-			"id", "type", "company_id", "domain", "root_domain", "ip", "port", "url",
-			"service_type", "service_name", "status_code", "page_title", "technologies",
-			"web_server", "cdn_name", "jarm", "country_code", "source_kind", "source_ref",
-			"screenshot_artifact_id", "last_seen", "first_seen",
-		})
+		_ = csvw.Write(assetExportColumns)
 	} else {
 		_, _ = w.Write([]byte("["))
 	}
