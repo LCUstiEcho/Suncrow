@@ -138,7 +138,7 @@ func TestScanExecutionLeaseAndObservations(t *testing.T) {
 	}
 	cand := claims[0].WorkItem
 	candObs, _ := json.Marshal(map[string]any{
-		"candidate": map[string]any{"template_id": "test-template", "severity": "high", "title": "test candidate"},
+		"candidate": map[string]any{"template_id": "test-template", "severity": "high", "title": "test candidate", "category": "vulnerability"},
 	})
 	if _, err := store.CompleteScanWorkForNode(local.ID, scan.ScanResultBatch{
 		WorkItemID: cand.ID, LeaseEpoch: cand.LeaseEpoch, NodeInstanceID: instance,
@@ -186,6 +186,24 @@ WHERE kind='scan_job_finished' AND snapshot->>'job_id'=$1`, fmt.Sprint(job.ID)).
 	}
 	if filteredTotal != 1 || len(filtered) != 1 || filtered[0]["engine"] != "httpx" {
 		t.Fatalf("filtered observations total=%d rows=%+v", filteredTotal, filtered)
+	}
+	multiEngine, multiTotal, err := store.ListScanJobObservationsFiltered(job.ID, ScanObservationFilter{
+		Engine: "nuclei,httpx", Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if multiTotal != 2 || len(multiEngine) != 2 {
+		t.Fatalf("multi-engine observations total=%d rows=%+v", multiTotal, multiEngine)
+	}
+	categorized, categoryTotal, err := store.ListScanJobObservationsFiltered(job.ID, ScanObservationFilter{
+		Kind: "candidate", Category: "vulnerability", Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if categoryTotal != 1 || len(categorized) != 1 || categorized[0]["kind"] != "candidate" {
+		t.Fatalf("category observations total=%d rows=%+v", categoryTotal, categorized)
 	}
 	matched, matchedTotal, err := store.ListScanJobObservationsFiltered(job.ID, ScanObservationFilter{
 		Query: "test candidate", Limit: 10,

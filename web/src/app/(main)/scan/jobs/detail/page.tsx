@@ -41,6 +41,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { apiFetch } from "@/lib/api-fetch";
 import { formatBytes } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import type {
@@ -65,6 +66,30 @@ import {
 
 const TERMINAL = new Set(["completed", "partial", "failed", "cancelled"]);
 
+const OBSERVATION_VIEWS = [
+  { value: "all", label: "All", params: {} },
+  { value: "urls", label: "URLs", params: { kind: "endpoint" } },
+  { value: "crawler", label: "Crawler", params: { engine: "katana,rad" } },
+  { value: "sensitive", label: "Sensitive", params: { kind: "candidate", category: "secret" } },
+  { value: "directory", label: "Directory", params: { engine: "ffuf" } },
+] as const;
+
+type ObservationView = (typeof OBSERVATION_VIEWS)[number]["value"];
+
+async function fetchScanObservations(jobID: number, view: ObservationView) {
+  const sp = new URLSearchParams({ limit: "200" });
+  const selected = OBSERVATION_VIEWS.find((item) => item.value === view);
+  for (const [key, value] of Object.entries(selected?.params ?? {})) {
+    sp.set(key, String(value));
+  }
+  const res = await apiFetch(`/scan/jobs/${jobID}/observations?${sp.toString()}`);
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: unknown };
+    throw new Error(typeof payload.error === "string" ? payload.error : `${res.status} ${res.statusText}`);
+  }
+  return (await res.json()) as { observations: ScanObservation[]; total: number };
+}
+
 export default function ScanJobDetailPage() {
   const params = useSearchParams();
   const jobID = Number(params.get("id") ?? 0);
@@ -73,6 +98,7 @@ export default function ScanJobDetailPage() {
   const [items, setItems] = React.useState<ScanWorkItem[]>([]);
   const [observations, setObservations] = React.useState<ScanObservation[]>([]);
   const [obsTotal, setObsTotal] = React.useState(0);
+  const [obsView, setObsView] = React.useState<ObservationView>("all");
   const [candidates, setCandidates] = React.useState<ScanCandidate[]>([]);
   const [candidateCategory, setCandidateCategory] = React.useState("all");
   const [showDuplicates, setShowDuplicates] = React.useState(false);
@@ -102,7 +128,7 @@ export default function ScanJobDetailPage() {
     try {
       const [detail, obs, cand, art] = await Promise.all([
         api.scanJob(jobID),
-        api.scanJobObservations(jobID, { limit: 200 }),
+        fetchScanObservations(jobID, obsView),
         api.scanJobCandidates(jobID, 200, true),
         api.scanJobArtifacts(jobID),
       ]);
@@ -110,7 +136,7 @@ export default function ScanJobDetailPage() {
       setSteps(detail.steps ?? []);
       setItems(detail.work_items ?? []);
       setObservations(obs.observations ?? []);
-      setObsTotal(obs.total ?? 0);
+      if (obsView === "all") setObsTotal(obs.total ?? 0);
       setCandidates(cand.candidates ?? []);
       setArtifacts(art.artifacts ?? []);
     } catch (err) {
@@ -118,7 +144,7 @@ export default function ScanJobDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [jobID]);
+  }, [jobID, obsView]);
 
   React.useEffect(() => {
     setLoading(true);
@@ -244,7 +270,7 @@ export default function ScanJobDetailPage() {
     <div>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <Button variant="ghost" size="sm" className="-ml-2 mb-1 h-7 px-2 text-muted-foreground" asChild>
+          <Button variant="ghost" size="sm" className="mb-1 -ml-2 h-7 px-2 text-muted-foreground" asChild>
             <Link href="/scan/jobs">
               <ArrowLeftIcon className="size-3.5" /> {t("Scan jobs")}
             </Link>
@@ -543,11 +569,25 @@ export default function ScanJobDetailPage() {
         <TabsContent value="observations" className="mt-4">
           <Card>
             <CardContent className="pt-4">
+              <div className="mb-3 flex flex-wrap gap-1.5">
+                {OBSERVATION_VIEWS.map((view) => (
+                  <Button
+                    key={view.value}
+                    size="sm"
+                    variant={obsView === view.value ? "secondary" : "ghost"}
+                    className="h-7 px-2 text-xs"
+                    onClick={() => setObsView(view.value)}
+                  >
+                    {t(view.label)}
+                  </Button>
+                ))}
+              </div>
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t("Kind")}</TableHead>
                     <TableHead>{t("Asset")}</TableHead>
+                    <TableHead>{t("Engine")}</TableHead>
                     <TableHead>{t("Observed")}</TableHead>
                     <TableHead>{t("Run")}</TableHead>
                     <TableHead>{t("Record hash")}</TableHead>
@@ -559,6 +599,9 @@ export default function ScanJobDetailPage() {
                     <TableRow key={obs.id}>
                       <TableCell><Badge variant="outline" className="text-[10px]">{obs.kind}</Badge></TableCell>
                       <TableCell className="max-w-[320px] truncate font-mono text-xs">{obs.asset_key}</TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {(obs as ScanObservation & { engine?: string }).engine ?? ""}
+                      </TableCell>
                       <TableCell><ScanTime value={obs.observed_at} /></TableCell>
                       <TableCell className="font-mono text-xs">{obs.run_id}</TableCell>
                       <TableCell className="max-w-[180px] truncate font-mono text-[10px] text-muted-foreground">{obs.record_hash}</TableCell>
@@ -571,7 +614,7 @@ export default function ScanJobDetailPage() {
                   ))}
                   {observations.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={6} className="py-8 text-center text-muted-foreground text-sm">
+                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
                         {t("No observations yet.")}
                       </TableCell>
                     </TableRow>

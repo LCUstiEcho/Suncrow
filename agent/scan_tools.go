@@ -308,7 +308,7 @@ func (t *ToolSet) listScanResultsTool() actool.CoreTool {
 				offset = 0
 			}
 			obs, total, err := store.ListScanJobObservationsFiltered(job.ID, db.ScanObservationFilter{
-				Kind: a.Kind, AssetKey: a.AssetKey, Engine: a.Engine,
+				Kind: a.Kind, AssetKey: a.AssetKey, Engine: a.Engine, Category: a.Category,
 				Query: a.Query, SinceID: a.SinceID, Limit: limit, Offset: offset,
 			})
 			if err != nil {
