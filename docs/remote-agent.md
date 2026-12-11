@@ -978,8 +978,10 @@ Windows 单 exe 使用同样的参数；`install-service` 只把 token 文件路
 pivot TLS 证书默认有效 365 天，保存在 agent 数据目录的 `pivot/` 下。删除证书、
 证书过期或更换数据目录都会生成新指纹；上游必须同步更新
 `SUNCROW_PIVOT_NEXT_FINGERPRINT`，不会自动信任新证书。
-Windows 上请把 agent 数据目录（含 `pivot/` 和 token 文件）的 ACL 限制为
-SYSTEM/Administrators；P3-lite 尚未自动设置 pivot 私钥 ACL。
+Windows 上 `enroll`、`link`、`install-service` 和 Windows Service 启动时会
+自动把 agent 数据目录（含 `pivot/` 和 token 文件）的 ACL 收紧为只允许
+SYSTEM/Administrators，并移除继承权限；因此手动 `enroll`/`link` 也需要在
+管理员终端执行。Service 以 LocalSystem 运行时自动具备访问权限。
 
 入口 agent 默认让 reachability probe 也走同一 pivot 链，否则 panel 永远拿不到
 可调度证据；需要直连证据时显式设置 `--pivot-probe-direct`。直连和链式探活

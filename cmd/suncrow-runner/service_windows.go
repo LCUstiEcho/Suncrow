@@ -43,6 +43,10 @@ func (h *agentServiceHandler) Execute(args []string, requests <-chan svc.ChangeR
 		log.Printf("[agent-service] invalid service arguments: %v", err)
 		return false, 1
 	}
+	if err := secureAgentDataDir(*dataDir); err != nil {
+		log.Printf("[agent-service] secure data directory: %v", err)
+		return false, 1
+	}
 	pivotOpts, err := pf.options()
 	if err != nil {
 		log.Printf("[agent-service] invalid pivot configuration: %v", err)
@@ -138,6 +142,9 @@ func installAgentService(args []string) error {
 	pf := registerPivotFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if err := secureAgentDataDir(*dataDir); err != nil {
+		return fmt.Errorf("secure agent data directory: %w", err)
 	}
 	pivotArgs, err := pf.serviceArgs()
 	if err != nil {

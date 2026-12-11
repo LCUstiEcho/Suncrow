@@ -68,6 +68,9 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
 - **Agent 交付**：Linux/Windows 共用 `suncrow-runner` 单文件；支持
   `enroll`、`link`、`pivot-fingerprint`、`install-service`/`uninstall-service`。
   Windows modern 通道可注册为 `SuncrowAgent` 服务。
+- **Windows 数据目录 ACL**：`enroll`、`link`、`install-service` 和 Service
+  启动时自动移除继承权限，只保留 SYSTEM/Administrators 完全控制；私钥、
+  pivot 证书和 token 文件不再依赖操作员手工 `icacls`。
 - **UI**：侧边栏“内网代理”下提供“代理节点 / 网络覆盖”；节点页支持入网命令、
   批准、排水、吊销、审计；任务详情提供“远程出口”Tab，可执行 preflight、
   查看绑定和释放 reservation。
@@ -88,8 +91,8 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
 - **调度边界**：一个任务只从主公司选择一个 worker/tunnel；跨子公司网段要求
   tunnel 自身路由可达或预先配置一条 P3-lite pivot 链。当前不能按目标自动选链，
   pivot 也不进入控制面 outbox。
-- **P2/P3**：正文采集、worker 侧 browser/MCP/WebFetch、证书轮换、Windows
-  私钥 ACL、公司级 RBAC、pivot 控制面/自动选链。
+- **P2/P3**：正文采集、worker 侧 browser/MCP/WebFetch、证书轮换、公司级
+  RBAC、pivot 控制面/自动选链。
 
 ## 验证状态
 
