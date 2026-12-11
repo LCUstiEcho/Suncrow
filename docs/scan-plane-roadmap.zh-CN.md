@@ -1177,6 +1177,8 @@ fuzzing、headless、DAST、OSINT、token-spray 等）。默认全量扫描会�
 
 当前 Suncrow 已经有扫描结果导入、扫描平面 schema、领域契约、完整作业 API、独立调度器、扫描节点执行器、引擎镜像和扫描控制台。`scan/ingest` 能解析 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`，ScopeSentry 仍作为可选的资产导入源。默认 `web-baseline` 工作流是 `subfinder -> httpx -> nuclei`；`naabu`、`nmap`、`katana`、`ffuf` 已接入节点命令契约，但默认工作流不启用。FOFA 资产源、作业级资产差异、httpx 截图和外部扫描结果导入 API 已落地；插件市场仍不在代码中。
 
+> 2026-12-11：`0091_scan_discovery_providers.sql` 已落地 subfinder provider 密钥表。控制面以 AES-256-GCM 密封存储 provider YAML，面板仅回显 provider 名与密钥数量；启用后扫描节点通过 `GET /api/scan-node/v1/discovery-providers` 按需拉取，写入作业目录并作为 `-pc` 参数交给 subfinder，密钥不进入前端、不写入作业参数。
+
 #### ScopeSentry 的真实执行模型
 
 ScopeSentry 由控制面和扫描节点两部分组成，二者通过 Redis 和 MongoDB 协作：

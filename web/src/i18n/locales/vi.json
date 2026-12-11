@@ -4742,5 +4742,21 @@
   "ok": "ok",
   "Country": "Quốc gia",
   "Limit": "Giới hạn",
-  "Developer": "Nhà phát triển"
+  "Developer": "Nhà phát triển",
+  "Discovery sources": "Nguồn khám phá",
+  "Subdomain discovery providers": "Nhà cung cấp khám phá tên miền con",
+  "Subfinder provider keys are write-only. Values are encrypted at rest and delivered only to scan nodes when subfinder runs; they never appear in work-item params or artifacts.": "Khóa nhà cung cấp Subfinder chỉ ghi. Giá trị được mã hóa khi lưu trữ và chỉ gửi đến nút quét khi subfinder chạy; chúng không bao giờ xuất hiện trong tham số công việc hoặc hiện vật.",
+  "Provider keys enabled": "Đã bật khóa nhà cung cấp",
+  "Configured providers": "Nhà cung cấp đã cấu hình",
+  "No provider keys configured yet.": "Chưa cấu hình khóa nhà cung cấp nào.",
+  "Paste provider YAML": "Dán YAML nhà cung cấp",
+  "Leave empty to keep the current keys. Saving replaces the whole provider set. Only subfinder provider names are accepted.": "Để trống để giữ khóa hiện tại. Lưu sẽ thay thế toàn bộ tập nhà cung cấp. Chỉ chấp nhận tên nhà cung cấp subfinder.",
+  "Clear keys": "Xóa khóa",
+  "Provider configuration saved": "Đã lưu cấu hình nhà cung cấp",
+  "Provider keys cleared": "Đã xóa khóa nhà cung cấp",
+  "Failed to load discovery providers: {error}": "Không tải được nguồn khám phá: {error}",
+  "Failed to save discovery providers: {error}": "Không lưu được nguồn khám phá: {error}",
+  "API docs (stateful)": "Tài liệu API (có trạng thái)",
+  "API documentation (api_docs, stateful)": "Tài liệu API (api_docs, có trạng thái)",
+  "The regex selects spec URLs. A non-mutating read of one arms approval for POST/PUT/PATCH to the same host in the same task (2h). GET stays free.": "Regex chọn URL đặc tả. Một lần đọc không thay đổi một trong số đó sẽ mở phê duyệt cho POST/PUT/PATCH tới cùng máy chủ trong cùng tác vụ (2 giờ). GET vẫn miễn phê duyệt."
 }

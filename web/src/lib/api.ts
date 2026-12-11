@@ -121,6 +121,7 @@ import type {
   ScanContent,
   ScanContentKind,
   ScanEnginePack,
+  ScanDiscoveryProvider,
   ScanInstallContext,
   ScanJob,
   ScanJobAssetDiff,
@@ -2362,6 +2363,9 @@ export const api = {
     enabled?: boolean;
   }) => post<{ template: ScanProfile }>("/scan/templates", body),
   scanEnginePacks: () => get<{ engine_packs: ScanEnginePack[]; count: number }>("/scan/engine-packs"),
+  scanDiscoveryProviders: () => get<ScanDiscoveryProvider>("/scan/discovery-providers"),
+  saveScanDiscoveryProviders: (body: { enabled?: boolean; yaml?: string; clear?: boolean }) =>
+    put<ScanDiscoveryProvider>("/scan/discovery-providers", body),
   scanSchedules: (companyId?: number) =>
     get<{ schedules: ScanSchedule[]; count: number }>(`/scan/schedules${companyId ? `?company_id=${companyId}` : ""}`),
   scanSchedule: (id: number) => get<{ schedule: ScanSchedule }>(`/scan/schedules/${id}`),

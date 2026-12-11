@@ -4742,5 +4742,21 @@
   "ok": "ok",
   "Country": "Pays",
   "Limit": "Limite",
-  "Developer": "Développeur"
+  "Developer": "Développeur",
+  "Discovery sources": "Sources de découverte",
+  "Subdomain discovery providers": "Fournisseurs de découverte de sous-domaines",
+  "Subfinder provider keys are write-only. Values are encrypted at rest and delivered only to scan nodes when subfinder runs; they never appear in work-item params or artifacts.": "Les clés des fournisseurs Subfinder sont en écriture seule. Les valeurs sont chiffrées au repos et envoyées aux nœuds d'analyse uniquement lors de l'exécution de subfinder ; elles n'apparaissent jamais dans les paramètres des tâches ni dans les artefacts.",
+  "Provider keys enabled": "Clés de fournisseurs activées",
+  "Configured providers": "Fournisseurs configurés",
+  "No provider keys configured yet.": "Aucune clé de fournisseur configurée.",
+  "Paste provider YAML": "Coller le YAML du fournisseur",
+  "Leave empty to keep the current keys. Saving replaces the whole provider set. Only subfinder provider names are accepted.": "Laissez vide pour conserver les clés actuelles. L'enregistrement remplace l'ensemble des fournisseurs. Seuls les noms de fournisseurs subfinder sont acceptés.",
+  "Clear keys": "Effacer les clés",
+  "Provider configuration saved": "Configuration des fournisseurs enregistrée",
+  "Provider keys cleared": "Clés des fournisseurs effacées",
+  "Failed to load discovery providers: {error}": "Échec du chargement des sources de découverte : {error}",
+  "Failed to save discovery providers: {error}": "Échec de l'enregistrement des sources de découverte : {error}",
+  "API docs (stateful)": "Docs API (avec état)",
+  "API documentation (api_docs, stateful)": "Documentation API (api_docs, avec état)",
+  "The regex selects spec URLs. A non-mutating read of one arms approval for POST/PUT/PATCH to the same host in the same task (2h). GET stays free.": "L'expression régulière sélectionne les URL de spécification. Une lecture non mutante de l'une d'elles autorise les POST/PUT/PATCH vers le même hôte dans la même tâche (2 h). Les GET restent libres."
 }

@@ -1032,6 +1032,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/page-monitors/{id}/check", perm.Operate, s.checkPageMonitorNow)
 	s.handle(mux, "POST /api/scan/templates", perm.Operate, s.createScanTemplate)
 	s.handle(mux, "GET /api/scan/engine-packs", perm.View, s.listScanEnginePacks)
+	s.handle(mux, "GET /api/scan/discovery-providers", perm.Operate, s.getScanDiscoveryProviders)
+	s.handle(mux, "PUT /api/scan/discovery-providers", perm.SystemAdmin, s.updateScanDiscoveryProviders)
 	s.handle(mux, "POST /api/scan/import", perm.Operate, s.importScanOutput)
 	s.handle(mux, "GET /api/scan/imports", perm.Operate, s.listScanImports)
 	s.handle(mux, "GET /api/scan/imports/{id}", perm.Operate, s.getScanImport)
@@ -1121,6 +1123,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/scan-node/v1/work/{id}/artifact", perm.Public, s.scanNodeWorkArtifact)
 	s.handle(mux, "POST /api/scan-node/v1/commands/{id}/result", perm.Public, s.scanNodeCommandResult)
 	s.handle(mux, "GET /api/scan-node/v1/content/{id}", perm.Public, s.scanNodeContent)
+	s.handle(mux, "GET /api/scan-node/v1/discovery-providers", perm.Public, s.scanNodeDiscoveryProviders)
 
 	// asset system
 	s.handle(mux, "GET /api/assets", perm.View, s.listAssets)
