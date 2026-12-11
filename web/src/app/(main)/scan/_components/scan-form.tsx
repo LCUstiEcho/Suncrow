@@ -5,11 +5,13 @@ import * as React from "react";
 import { CpuIcon, NetworkIcon, ServerIcon, WorkflowIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
-import type { ScanProfile } from "@/lib/types";
+import { api } from "@/lib/api";
+import type { Company, ScanProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { scopeFromLines } from "./scan-shared";
@@ -108,6 +110,76 @@ export function TargetScopeField({
       <p className="text-[11px] leading-relaxed text-muted-foreground">
         {t("Domains, IPs or URLs. Lines starting with # are ignored.")}
       </p>
+    </div>
+  );
+}
+
+// CompanyAssetScopeField lets a job/schedule reuse the company's current asset
+// inventory instead of retyping every domain. ICP narrowing is resolved on the
+// server inside the same authorization check as manual targets.
+export function CompanyAssetScopeField({
+  idPrefix,
+  companyId,
+  onCompanyChange,
+  useAssets,
+  onUseAssetsChange,
+  icps,
+  onICPsChange,
+}: {
+  idPrefix: string;
+  companyId: string;
+  onCompanyChange: (value: string) => void;
+  useAssets: boolean;
+  onUseAssetsChange: (value: boolean) => void;
+  icps: string;
+  onICPsChange: (value: string) => void;
+}) {
+  const [companies, setCompanies] = React.useState<Company[]>([]);
+  React.useEffect(() => {
+    api
+      .companies()
+      .then(setCompanies)
+      .catch(() => setCompanies([]));
+  }, []);
+  const enabled = companyId !== "" && companyId !== "0";
+  return (
+    <div className="grid gap-3 rounded-lg border border-border/70 bg-muted/20 p-3 sm:grid-cols-2">
+      <div className="grid gap-2">
+        <Label htmlFor={`${idPrefix}-company`}>{t("Company")}</Label>
+        <Select value={companyId} onValueChange={onCompanyChange}>
+          <SelectTrigger id={`${idPrefix}-company`} className="h-9 w-full rounded-lg bg-background/70">
+            <SelectValue placeholder={t("None")} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="0">{t("None")}</SelectItem>
+            {companies.map((company) => (
+              <SelectItem key={company.id} value={String(company.id)}>
+                {company.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor={`${idPrefix}-icps`}>{t("ICP")}</Label>
+        <Textarea
+          id={`${idPrefix}-icps`}
+          value={icps}
+          onChange={(event) => onICPsChange(event.target.value)}
+          disabled={!enabled}
+          placeholder="京ICP备12345678号"
+          className="h-[72px] min-h-[72px] resize-none rounded-lg bg-background/70 font-mono text-xs"
+        />
+      </div>
+      <label htmlFor={`${idPrefix}-use-assets`} className="flex items-center gap-2 text-sm sm:col-span-2">
+        <Checkbox
+          id={`${idPrefix}-use-assets`}
+          checked={useAssets}
+          disabled={!enabled}
+          onCheckedChange={(value) => onUseAssetsChange(value === true)}
+        />
+        {t("All assets")}
+      </label>
     </div>
   );
 }

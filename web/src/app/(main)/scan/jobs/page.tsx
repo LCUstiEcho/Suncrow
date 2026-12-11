@@ -48,7 +48,12 @@ import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { ScanJob, ScanProfile } from "@/lib/types";
 
-import { ScanPlacementSelect, TargetScopeField, WorkflowSelect } from "../_components/scan-form";
+import {
+  CompanyAssetScopeField,
+  ScanPlacementSelect,
+  TargetScopeField,
+  WorkflowSelect,
+} from "../_components/scan-form";
 import {
   SCAN_JOB_STATUS_META,
   ScanSourceBadge,
@@ -800,6 +805,9 @@ function CreateScanDialog({
   const [templates, setTemplates] = React.useState<ScanProfile[]>([]);
   const [name, setName] = React.useState("");
   const [targets, setTargets] = React.useState("");
+  const [companyId, setCompanyId] = React.useState("0");
+  const [useCompanyAssets, setUseCompanyAssets] = React.useState(false);
+  const [icps, setICPs] = React.useState("");
   const [profileId, setProfileId] = React.useState("");
   const [placement, setPlacement] = React.useState("local_only");
   const [overflow, setOverflow] = React.useState(false);
@@ -821,7 +829,18 @@ function CreateScanDialog({
 
   const submit = async () => {
     const scope = scopeFromLines(targets);
-    if (!scope.root_domains.length && !scope.cidrs.length && !scope.ips.length && !scope.urls.length) {
+    const icpValues = icps
+      .split(/[\n,]+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const useCompanyScope = companyId !== "" && companyId !== "0" && (useCompanyAssets || icpValues.length > 0);
+    if (
+      !scope.root_domains.length &&
+      !scope.cidrs.length &&
+      !scope.ips.length &&
+      !scope.urls.length &&
+      !useCompanyScope
+    ) {
       toast.error(t("Enter at least one target"));
       return;
     }
@@ -834,7 +853,10 @@ function CreateScanDialog({
       const r = await api.scanCreateJob({
         name: name.trim() || undefined,
         profile_id: profileId ? Number(profileId) : undefined,
-        scope,
+        company_id: companyId !== "" && companyId !== "0" ? Number(companyId) : undefined,
+        scope: useCompanyScope
+          ? { ...scope, company_assets: useCompanyAssets, icps: icpValues }
+          : scope,
         node_placement: placement,
         allow_remote_overflow: placement === "local_first" && overflow,
         options:
@@ -847,6 +869,9 @@ function CreateScanDialog({
       onOpenChange(false);
       setName("");
       setTargets("");
+      setCompanyId("0");
+      setUseCompanyAssets(false);
+      setICPs("");
       setOverflow(false);
       setExcludeText("");
       setExcludeKnown(false);
@@ -884,6 +909,15 @@ function CreateScanDialog({
               />
             </div>
             <TargetScopeField id="scan-job-targets" value={targets} onValueChange={setTargets} />
+            <CompanyAssetScopeField
+              idPrefix="scan-job"
+              companyId={companyId}
+              onCompanyChange={setCompanyId}
+              useAssets={useCompanyAssets}
+              onUseAssetsChange={setUseCompanyAssets}
+              icps={icps}
+              onICPsChange={setICPs}
+            />
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="grid gap-2">
                 <Label>{t("Workflow")}</Label>
