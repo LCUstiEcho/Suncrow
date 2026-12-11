@@ -156,7 +156,7 @@ export function AssetOverviewPanel({
       </div>
 
       <div className="grid gap-3 xl:grid-cols-[1.35fr_1fr]">
-        <div className="grid content-start gap-3">
+        <div className="flex flex-col gap-3">
           <Card className="gap-0 py-0">
             <CardHeader className="border-b px-4 py-3">
               <div className="flex items-center justify-between gap-3">
@@ -251,7 +251,7 @@ export function AssetOverviewPanel({
             </CardContent>
           </Card>
 
-          <Card className="gap-0 py-0">
+          <Card className="grow gap-0 py-0">
             <CardHeader className="border-b px-4 py-3">
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2 text-sm">
@@ -264,7 +264,7 @@ export function AssetOverviewPanel({
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="p-3">
+            <CardContent className="flex flex-1 flex-col p-3">
               <div className="flex items-end justify-between gap-3">
                 <div>
                   <div className="font-semibold text-2xl tabular-nums">{quality?.suspicious ?? 0}</div>
@@ -296,7 +296,7 @@ export function AssetOverviewPanel({
                   </p>
                 )}
               </div>
-              <div className="mt-3 flex items-center gap-1.5 border-t pt-3 text-[11px] text-muted-foreground">
+              <div className="mt-auto flex items-center gap-1.5 border-t pt-3 text-[11px] text-muted-foreground">
                 <ClockIcon className="size-3.5" />
                 {t("{count} assets not seen in 30 days", { count: overview.stale_last_30_days })}
               </div>
@@ -304,7 +304,7 @@ export function AssetOverviewPanel({
           </Card>
         </div>
 
-        <div className="grid content-start gap-3">
+        <div className="flex flex-col gap-3">
           <Card className="gap-0 py-0">
             <CardHeader className="border-b px-4 py-3">
               <CardTitle className="flex items-center gap-2 text-sm">
@@ -340,7 +340,7 @@ export function AssetOverviewPanel({
             </CardContent>
           </Card>
 
-          <Card className="gap-0 py-0">
+          <Card className="grow gap-0 py-0">
             <CardHeader className="border-b px-4 py-3">
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2 text-sm">
@@ -352,7 +352,7 @@ export function AssetOverviewPanel({
                 </Badge>
               </div>
             </CardHeader>
-            <CardContent className="space-y-3 p-3">
+            <CardContent className="flex flex-1 flex-col gap-3 p-3">
               <button
                 type="button"
                 onClick={() => onOpenType("service")}
@@ -465,7 +465,7 @@ export function AssetOverviewPanel({
               <Button
                 variant="outline"
                 size="sm"
-                className="w-full justify-between border-dashed"
+                className="mt-auto w-full justify-between border-dashed"
                 onClick={onBackfillCollection}
               >
                 <span className="flex items-center gap-1.5">
