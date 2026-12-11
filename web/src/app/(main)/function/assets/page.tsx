@@ -110,6 +110,7 @@ import {
 } from "./_components/asset-facet-filter";
 import { AssetFamiliesPanel, FamilyDetailBody, familyKey } from "./_components/asset-families";
 import { AssetOverviewPanel } from "./_components/asset-overview";
+import { AppNetworkTargetsCard } from "./_components/app-network-targets-card";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
@@ -2713,6 +2714,7 @@ function AssetDetailSheet({
                   </div>
                 </section>
               ))}
+              {asset.type === "app" && <AppNetworkTargetsCard appId={asset.id} />}
 
               {asset.bound_domains && asset.bound_domains.length > 0 && (
                 <DetailList title={t("Bound domains")} items={asset.bound_domains} mono />

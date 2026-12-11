@@ -801,6 +801,46 @@ func normalizeIDNDomain(v string) (string, error) {
 	return ascii, nil
 }
 
+// NormalizeScopeTarget validates one operator-supplied target. It is used by
+// connectors (APP-to-network mappings, collection plugins) that add targets
+// outside the regular job scope editor but must obey the same syntax rules.
+func NormalizeScopeTarget(kind, value string) (string, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", errors.New("target value is required")
+	}
+	switch kind {
+	case "root_domain", "domain", "subdomain":
+		value = strings.TrimPrefix(strings.ToLower(value), "*.")
+		ascii, err := normalizeIDNDomain(value)
+		if err != nil {
+			return "", err
+		}
+		return ascii, nil
+	case "ip":
+		ip := netParseIP(value)
+		if ip == nil {
+			return "", fmt.Errorf("invalid ip %q", value)
+		}
+		return ip.String(), nil
+	case "cidr":
+		_, network, err := net.ParseCIDR(value)
+		if err != nil {
+			return "", fmt.Errorf("invalid cidr %q", value)
+		}
+		return network.String(), nil
+	case "url":
+		u, host := ingest.URL(value)
+		if u == "" || host == "" {
+			return "", fmt.Errorf("invalid url %q", value)
+		}
+		return u, nil
+	default:
+		return "", fmt.Errorf("invalid target type %q", kind)
+	}
+}
+
 func dedupe(in []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(in))
