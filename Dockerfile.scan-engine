@@ -107,7 +107,7 @@ RUN set -eux; \
     curl -fsSLo rad.zip "https://github.com/chaitin/rad/releases/download/${RAD_VERSION}/rad_linux_${arch}.zip"; \
     echo "$rad_sum  rad.zip" | sha256sum -c -; \
     mkdir -p /tmp/rad && unzip -oq rad.zip -d /tmp/rad; \
-    mv "/tmp/rad/rad_linux_${arch}" /usr/local/bin/rad; rm -rf rad.zip /tmp/rad; \
+    mv "/tmp/rad/rad_linux_${arch}" /usr/local/bin/rad; chmod 0755 /usr/local/bin/rad; rm -rf rad.zip /tmp/rad; \
     curl -fsSLo templates.zip "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/${NUCLEI_TEMPLATES_VERSION}.zip"; \
     echo "$NUCLEI_TEMPLATES_SHA256  templates.zip" | sha256sum -c -; \
     unzip -q templates.zip -d /opt/nuclei && rm templates.zip; \
