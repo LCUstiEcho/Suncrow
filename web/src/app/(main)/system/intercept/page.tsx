@@ -1020,7 +1020,11 @@ export default function InterceptPage() {
                           </TableCell>
                           <TableCell>
                             <span className="text-xs text-muted-foreground">
-                              {rule.match_target === "tool_name" ? t("Tool name") : t("Input content")}
+                              {rule.match_target === "tool_name"
+                                ? t("Tool name")
+                                : rule.match_target === "api_docs"
+                                  ? t("API docs (stateful)")
+                                  : t("Input content")}
                             </span>
                           </TableCell>
                           <TableCell>
@@ -1149,8 +1153,16 @@ export default function InterceptPage() {
                 <SelectContent>
                   <SelectItem value="tool_name">{t("Tool name (tool_name)")}</SelectItem>
                   <SelectItem value="tool_input">{t("Input content (tool_input JSON)")}</SelectItem>
+                  <SelectItem value="api_docs">{t("API documentation (api_docs, stateful)")}</SelectItem>
                 </SelectContent>
               </Select>
+              {form.match_target === "api_docs" && (
+                <p className="text-xs text-muted-foreground">
+                  {t(
+                    "The regex selects spec URLs. A non-mutating read of one arms approval for POST/PUT/PATCH to the same host in the same task (2h). GET stays free.",
+                  )}
+                </p>
+              )}
             </Field>
 
             <Field label={t("Match type")}>

@@ -234,6 +234,10 @@ type Interceptor struct {
 	// dial is the base dialer of PinnedDialer: every connection it lets through
 	// is opened here. See SetBaseDialer.
 	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// apiDocsSeen arms the API-documentation write gate: one entry per
+	// (task|conv, host) whose spec this session read, with the read time.
+	apiDocsMu   sync.Mutex
+	apiDocsSeen map[string]time.Time
 }
 
 // SetUpstreamProxyCheck installs the function that reports whether an upstream

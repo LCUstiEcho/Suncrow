@@ -802,8 +802,12 @@ func validateInterceptRuleReq(req interceptRuleReq) error {
 	}
 	switch req.MatchTarget {
 	case "tool_name", "tool_input":
+	case "api_docs":
+		if req.MatchType != "regex" {
+			return fmt.Errorf("an api_docs rule matches spec URLs with a regex")
+		}
 	default:
-		return fmt.Errorf("match_target must be tool_name or tool_input")
+		return fmt.Errorf("match_target must be tool_name, tool_input or api_docs")
 	}
 	switch req.MatchType {
 	case "string", "regex":

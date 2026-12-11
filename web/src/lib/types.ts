@@ -2094,7 +2094,7 @@ export interface Stats {
 
 // ---- Intercept Rules ----
 export type InterceptAction = "allow" | "deny" | "ask";
-export type InterceptMatchTarget = "tool_name" | "tool_input";
+export type InterceptMatchTarget = "tool_name" | "tool_input" | "api_docs";
 // argv: pattern is a JSON array of tokens, the prefix of a Bash command (program and subcommands; flags are not constrained).
 export type InterceptMatchType = "string" | "regex" | "argv";
 
