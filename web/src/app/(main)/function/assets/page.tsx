@@ -770,7 +770,7 @@ export default function AssetsPage() {
             showClear
             aria-label={t("Filter by company")}
           />
-          <ComboboxContent align="start" className="w-[22rem] shadow-lg ring-border/60 sm:w-[24rem]">
+          <ComboboxContent align="start" className="w-[24rem] shadow-lg ring-border/60 sm:w-[26rem]">
             <ComboboxEmpty>{t("No matching companies")}</ComboboxEmpty>
             <ComboboxList>
               {(option) => (
