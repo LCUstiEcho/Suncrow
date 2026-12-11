@@ -522,7 +522,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
                 <TableCell>
                   <Chips
                     items={(asset.open_ports ?? []).map((item) =>
-                      item.service ? `${item.port}/${item.service}` : String(item.port),
+                      `${item.port}${item.protocol === "udp" ? "/udp" : ""}${item.service ? `/${item.service}` : ""}`,
                     )}
                     mono
                   />

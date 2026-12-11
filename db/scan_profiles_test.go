@@ -38,6 +38,8 @@ func TestEnsureBuiltinProfilesSeedsLibrary(t *testing.T) {
 		"full-surface":          false,
 		"web-full":              false,
 		"port-deep":             false,
+		"port-nse":              false,
+		"udp-surface":           false,
 	}
 	for _, profile := range profiles {
 		seen, ok := want[profile.Name]

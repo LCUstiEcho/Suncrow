@@ -64,8 +64,9 @@ func ValidFormat(format string) bool {
 
 // PortService mirrors the insert_assets open_ports entry without importing db.
 type PortService struct {
-	Port    int    `json:"port"`
-	Service string `json:"service,omitempty"`
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol,omitempty"`
+	Service  string `json:"service,omitempty"`
 }
 
 // Asset is one insert_assets item produced by a parser.
@@ -412,7 +413,7 @@ func (s *Result) addNmapHost(h nmapHost) {
 		s.Ports++
 		pp := fmt.Sprintf("%d/%s", port, p.Proto)
 		list = append(list, pp)
-		open = append(open, PortService{Port: port, Service: name})
+		open = append(open, PortService{Port: port, Protocol: strings.ToLower(p.Proto), Service: name})
 		ports = append(ports, map[string]any{"port": pp, "service": p.Svc.Name, "product": p.Svc.Product,
 			"version": p.Svc.Version, "tunnel": p.Svc.Tunnel, "cpe": p.Svc.CPE})
 		s.note("ports", ip+" "+pp+" "+name)

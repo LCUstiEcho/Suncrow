@@ -191,6 +191,30 @@ func TestReadNmapAndFfuf(t *testing.T) {
 	}
 }
 
+func TestReadNmapUDPPortProtocol(t *testing.T) {
+	nmap := `<nmaprun><host><status state="up"/><address addr="198.51.100.31" addrtype="ipv4"/>` +
+		`<ports><port protocol="udp" portid="53"><state state="open"/><service name="domain"/></port>` +
+		`<port protocol="udp" portid="161"><state state="open"/><service name="snmp"/></port></ports></host></nmaprun>`
+	res, err := Parse("nmap-xml", strings.NewReader(nmap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ipAsset *Asset
+	for i := range res.Assets {
+		if res.Assets[i].Type == "ip" {
+			ipAsset = &res.Assets[i]
+		}
+	}
+	if ipAsset == nil || len(ipAsset.OpenPorts) != 2 {
+		t.Fatalf("ip asset = %+v", ipAsset)
+	}
+	for _, port := range ipAsset.OpenPorts {
+		if port.Protocol != "udp" {
+			t.Fatalf("port %d protocol = %q, want udp", port.Port, port.Protocol)
+		}
+	}
+}
+
 func TestParseRejectsUnknownFormat(t *testing.T) {
 	if _, err := Parse("made-up", strings.NewReader("")); err == nil {
 		t.Fatal("unknown format accepted")

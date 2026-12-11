@@ -500,7 +500,7 @@ func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int6
 	case "ip":
 		ports := make([]PortService, 0, len(a.OpenPorts))
 		for _, p := range a.OpenPorts {
-			ports = append(ports, PortService{Port: p.Port, Service: p.Service})
+			ports = append(ports, PortService{Port: p.Port, Protocol: p.Protocol, Service: p.Service})
 		}
 		return as.UpsertIP(UpsertIPReq{IP: a.IP, BoundDomains: a.BoundDomains, OpenPorts: ports, TaskID: taskID})
 	case "service":

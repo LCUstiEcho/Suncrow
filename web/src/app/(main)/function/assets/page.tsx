@@ -1357,7 +1357,7 @@ export default function AssetsPage() {
                 <TableCell>
                   <CappedBadges
                     items={(asset.open_ports ?? []).map((port) =>
-                      port.service ? `${port.port}/${port.service}` : String(port.port),
+                      `${port.port}${port.protocol === "udp" ? "/udp" : ""}${port.service ? `/${port.service}` : ""}`,
                     )}
                     max={3}
                     mono
@@ -2633,7 +2633,7 @@ function AssetDetailSheet({
                 <DetailList
                   title={t("Open ports")}
                   items={asset.open_ports.map((port) =>
-                    port.service ? `${port.port}/${port.service}` : String(port.port),
+                    `${port.port}${port.protocol === "udp" ? "/udp" : ""}${port.service ? `/${port.service}` : ""}`,
                   )}
                   mono
                 />

@@ -256,7 +256,7 @@ export interface Asset {
   port?: number;
   icp?: string;
   bound_domains?: string[];
-  open_ports?: { port: number; service?: string }[];
+  open_ports?: { port: number; protocol?: string; service?: string }[];
   record_type?: string;
   record_value?: string[] | string;
   bundle_id?: string;

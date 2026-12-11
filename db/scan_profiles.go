@@ -427,6 +427,40 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 				},
 			},
 		},
+		{
+			name:        "port-nse",
+			description: "Top-1000 TCP ports, nmap service detection and non-intrusive NSE discovery scripts",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "ports", Stage: "ports", Engine: "naabu", Input: "host", BatchSize: 1,
+						Params: map[string]any{"top_ports": "1000", "skip_cdn": true}},
+					{ID: "services", Stage: "services", Engine: "nmap", DependsOn: []string{"ports"}, Input: "host", BatchSize: 10,
+						Params: map[string]any{
+							"version_intensity": 2,
+							"nse_safe":          true,
+							"nse_timeout":       60,
+						}},
+				},
+			},
+		},
+		{
+			name:        "udp-surface",
+			description: "Top-50 UDP ports with nmap service detection and safe UDP NSE scripts",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "udp", Stage: "ports", Engine: "nmap", Input: "host", BatchSize: 10,
+						Params: map[string]any{
+							"protocol":          "udp",
+							"top_ports":         "50",
+							"version_intensity": 2,
+							"nse_safe":          true,
+							"nse_timeout":       60,
+						}},
+				},
+			},
+		},
 	}
 	for _, builtin := range builtins {
 		if err := builtin.definition.Validate(); err != nil {

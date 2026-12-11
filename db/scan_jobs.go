@@ -1427,7 +1427,8 @@ func createWorkItemsTx(tx *sql.Tx, jobID int64, st scan.Step, targets []string) 
 				"format":  spec.OutputFormat,
 			}
 			if cfg.Engine == "nmap" {
-				ports, err := openPortsForTargetsTx(tx, chunk)
+				protocol, _ := cfg.Params["protocol"].(string)
+				ports, err := openPortsForTargetsTx(tx, chunk, protocol)
 				if err != nil {
 					return err
 				}
@@ -1633,11 +1634,17 @@ WHERE type='service' AND COALESCE(cdn_name,'') <> ''
 
 // openPortsForTargetsTx returns the comma-separated ports observed for each IP.
 // The service stage uses this so nmap scans the ports naabu actually found
-// instead of falling back to its own default top-1000 list.
-func openPortsForTargetsTx(tx *sql.Tx, targets []string) (map[string]string, error) {
+// instead of falling back to its own default top-1000 list. The scan protocol
+// filters the list: "udp" keeps UDP observations, anything else keeps TCP
+// (legacy rows without a protocol are TCP).
+func openPortsForTargetsTx(tx *sql.Tx, targets []string, protocol string) (map[string]string, error) {
 	if len(targets) == 0 {
 		return nil, nil
 	}
+	wantUDP := strings.EqualFold(strings.TrimSpace(protocol), "udp")
+	wantBoth := strings.EqualFold(strings.TrimSpace(protocol), "both") ||
+		strings.EqualFold(strings.TrimSpace(protocol), "tcp,udp") ||
+		strings.EqualFold(strings.TrimSpace(protocol), "udp,tcp")
 	rows, err := tx.Query(`
 SELECT ip, array_to_json(open_ports)::text
 FROM assets
@@ -1660,6 +1667,10 @@ WHERE type='ip' AND ip = ANY($1::text[])`, marshalStringArray(targets))
 		nums := make([]int, 0, len(parsed))
 		for _, item := range parsed {
 			if item.Port < 1 || item.Port > 65535 {
+				continue
+			}
+			itemUDP := strings.EqualFold(item.Protocol, "udp")
+			if !wantBoth && itemUDP != wantUDP {
 				continue
 			}
 			if _, ok := seen[item.Port]; ok {

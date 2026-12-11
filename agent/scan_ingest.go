@@ -85,7 +85,7 @@ func (s *scanIngest) merge(res *ingest.Result) {
 			Params:        a.Params,
 		}
 		for _, p := range a.OpenPorts {
-			item.OpenPorts = append(item.OpenPorts, db.PortService{Port: p.Port, Service: p.Service})
+			item.OpenPorts = append(item.OpenPorts, db.PortService{Port: p.Port, Protocol: p.Protocol, Service: p.Service})
 		}
 		s.Assets = append(s.Assets, item)
 	}
