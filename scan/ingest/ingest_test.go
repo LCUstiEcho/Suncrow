@@ -273,6 +273,23 @@ https://example.com/app.js
 	if len(res.Assets) != 1 || !res.Truncated {
 		t.Fatalf("cap not applied: assets=%+v truncated=%v", res.Assets, res.Truncated)
 	}
+
+	// Active crawl stages pass http_url targets, not bare domains.
+	res, err = Parse("rad-text", strings.NewReader(`
+GET https://app.example.com/a
+GET https://example.com/b
+GET https://198.51.100.7/c
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.FilterURLAssets([]string{"https://app.example.com/start", "https://198.51.100.7/"}, true, 10)
+	if len(res.Assets) != 2 {
+		t.Fatalf("URL inputs not normalized to hosts: %+v", res.Assets)
+	}
+	if !res.URLs()["https://198.51.100.7/c"] {
+		t.Fatalf("exact IP target was dropped: %+v", res.Assets)
+	}
 }
 
 func TestRedactCandidateSecretsMasksValues(t *testing.T) {

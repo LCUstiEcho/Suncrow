@@ -913,7 +913,14 @@ func ReadURLsPlain(r io.Reader, s *Result) error {
 func (s *Result) FilterURLAssets(domains []string, excludeStatic bool, max int) {
 	allowed := make([]string, 0, len(domains))
 	for _, d := range domains {
-		if h := Host(d); h != "" && net.ParseIP(h) == nil {
+		h := Host(d)
+		if h == "" {
+			// Active crawlers receive full http(s) URLs, while passive URL
+			// stages receive bare domains. Accept both so an http_url work item
+			// is not filtered down to zero assets.
+			_, h = URL(d)
+		}
+		if h != "" {
 			allowed = append(allowed, h)
 		}
 	}
