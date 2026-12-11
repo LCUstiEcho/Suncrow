@@ -26,6 +26,7 @@ const (
 	AssetSourceImport      = "import"
 	AssetSourceSystem      = "system"
 	AssetSourceLegacy      = "legacy"
+	AssetSourceCollector   = "collector"
 )
 
 var assetSourcePriorities = map[string]int{
@@ -43,6 +44,7 @@ var assetSourcePriorities = map[string]int{
 	AssetSourcePassiveDNS:  24,
 	AssetSourceSystem:      20,
 	AssetSourceLegacy:      0,
+	AssetSourceCollector:   45,
 }
 
 // AssetProvenanceInput is one observation channel for an asset. SourceRef is a
