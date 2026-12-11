@@ -31,6 +31,7 @@
 | 能力 | Suncrow | ScopeSentry | 说明 |
 |---|---|---|---|
 | 子域名枚举 | ✅ subfinder + dnsx 字典爆破 | ✅ subfinder + ksubdomain | dnsx 默认开启自动泛解析过滤，并可指定字典、解析器、并发与限速 |
+| 被动源 Provider 配置 | ✅ subfinder `-pc` + 密封密钥按节点下发 | ✅ 配置文件 / 插件 | 面板只回显 provider 名与密钥数量；支持 28 个官方 provider，YAML 加密存储 |
 | 被动 URL / 历史数据 | ✅ gau（wayback/commoncrawl/OTX/urlscan） | ✅ wayback、commoncrawl、alienvault | 作用域/静态后缀/去重/上限在节点侧完成 |
 | 子域接管检测 | ✅ nuclei 接管模板 + 悬挂 CNAME | ✅ 独立模块 | 候选分类 `takeover`，不进 finding |
 | 端口扫描 | ✅ naabu | ✅ rustscan | 对方更快，我们靠 naabu + nmap |
