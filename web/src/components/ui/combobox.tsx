@@ -52,16 +52,23 @@ function ComboboxClear({ className, ...props }: ComboboxPrimitive.Clear.Props) {
 function ComboboxInput({
   className,
   children,
+  leading,
   disabled = false,
   showTrigger = true,
   showClear = false,
   ...props
 }: ComboboxPrimitive.Input.Props & {
+  leading?: React.ReactNode
   showTrigger?: boolean
   showClear?: boolean
 }) {
   return (
     <InputGroup className={cn("w-auto", className)}>
+      {leading ? (
+        <InputGroupAddon align="inline-start" className="py-0">
+          {leading}
+        </InputGroupAddon>
+      ) : null}
       <ComboboxPrimitive.Input
         render={<InputGroupInput disabled={disabled} />}
         {...props}

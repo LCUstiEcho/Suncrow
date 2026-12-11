@@ -769,6 +769,22 @@ export default function AssetsPage() {
             placeholder={t("Search companies…")}
             showClear
             aria-label={t("Filter by company")}
+            leading={
+              selectedCompanyFilter.kind === "company" && selectedCompanyFilter.company ? (
+                <CompanyAvatar
+                  name={selectedCompanyFilter.company.name}
+                  logo={selectedCompanyFilter.company.logo_url}
+                  shape="square"
+                  className="size-5"
+                  imageClassName="p-0"
+                  fallbackClassName="text-[9px]"
+                />
+              ) : (
+                <span className="flex size-5 items-center justify-center rounded-md bg-muted/60 text-muted-foreground ring-1 ring-border/60 ring-inset">
+                  <BuildingIcon className="size-3" />
+                </span>
+              )
+            }
           />
           <ComboboxContent align="start" className="w-[24rem] shadow-lg ring-border/60 sm:w-[26rem]">
             <ComboboxEmpty>{t("No matching companies")}</ComboboxEmpty>
