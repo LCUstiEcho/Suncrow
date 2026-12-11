@@ -19,6 +19,10 @@ type UpstreamRelay struct {
 	Upstream string
 	Allowed  []netip.Prefix
 	Timeout  time.Duration
+	// Token, when set, is written as a one-line prelude before relaying any
+	// proxy bytes. Worker bridges require it; the panel-local front door
+	// authenticates inside the proxy protocol instead and leaves it empty.
+	Token string
 }
 
 // NewUpstreamRelay validates an upstream host:port and the task subnet that is
@@ -123,6 +127,13 @@ func (r *UpstreamRelay) serveConn(client net.Conn) {
 		return
 	}
 	defer upstream.Close()
+	if r.Token != "" {
+		_ = upstream.SetWriteDeadline(time.Now().Add(timeout))
+		if _, err := upstream.Write(EncodeBridgeAuth(r.Token)); err != nil {
+			return
+		}
+		_ = upstream.SetWriteDeadline(time.Time{})
+	}
 	done := make(chan struct{}, 2)
 	go func() {
 		_, _ = io.Copy(upstream, client)

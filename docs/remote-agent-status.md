@@ -31,7 +31,7 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   离线或 reservation 过期会把任务暂停为 `paused_runner_offline`。
 - **数据面**：tunnel `proxy` 流、worker `egress` 流、panel EgressConnector、
   HTTP CONNECT/明文 HTTP/SOCKS5 TCP、panel 本地 worker `:8790` 前门、Docker
-  `internal=true` 任务网络和 per-task relay sidecar。
+  `internal=true` 任务网络、per-task relay sidecar 和 per-task bridge 凭据。
 - **实时 scope 更新**：任务 scope 新增/删除后重算有效 scope、递增 revision，
   向 worker/tunnel 下发 `scope_update`；tunnel 更新策略并关闭越界上游连接，
   worker 关闭该任务 bridge 连接；ack 返回 `applied_revision` 和
@@ -95,8 +95,12 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   P3-lite 已完成 Linux 三跳和 Windows 双进程链路验收，但 Windows 服务安装
   仍需在提权后的真实 Windows Server 上补测。panel → link → 远程 Linux
   worker 的任务级链路已在 Kali 完成端到端验收（见下）。
-- **bridge 隔离**：worker 的 per-task bridge 使用随机宿主端口，同宿主机其他
-  任务容器理论上可以扫描并复用；需要 per-bridge 凭据或独立网络隔离。
+- **bridge 隔离**：worker 的 per-task bridge 已要求 per-task 凭据。sidecar
+  在代理字节前写 `SCB1 <token>\n`，bridge 常量时间校验后才打开 link 流；
+  无凭据、错误凭据和旧客户端都会被拒绝。token 由 worker 本地 grant 解析，
+  panel 请求不能覆盖，task 容器也读不到。随机宿主端口和任务网络保留为附加
+  防线；宿主机 root/Docker socket 权限仍可读取 sidecar 环境变量，属于宿主
+  信任边界。
 - **调度边界**：一个任务只从主公司选择一个 worker/tunnel；跨子公司网段要求
   tunnel 自身路由可达或预先配置一条 P3-lite pivot 链。当前不能按目标自动选链，
   pivot 也不进入控制面 outbox。
@@ -149,6 +153,19 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   `e2e-egress-ok`（66 ms）。审计同时记录 tunnel 的
   `proxy.connect`（`purpose=task_egress`、`requested_by=worker:afa1d9f5…`），
   证明流量确实经过 worker → panel connector → tunnel，而不是容器直连。
+- 2026-12-11 完成 worker bridge per-task 凭据验收（Kali，临时公司/任务/节点/
+  会话已清理）。任务 654 绑定 worker `25c263f6…` 与 tunnel `551fb1f0…`，
+  scope `192.168.204.131/32`；`POST /api/tasks/654/execution/verify` 返回
+  `ok=true`：`exec` 为 `uid=10001(exec)` + `/workspace`（532 ms），
+  `taskfs` 写入并在容器 `/workspace` 读回（49 ms），`egress` 经隧道取回
+  `HTTP:200` + `{"ok":true}`（96 ms）。sidecar 环境包含
+  `SUNCROW_EGRESS_UPSTREAM_TOKEN`。从另一个同宿主机容器直连 bridge 端口、
+  不发送 prelude 时连接被关闭（worker 日志
+  `bridge credential rejected`）；带 `SCB1 <token>` prelude 时返回
+  `HTTP/1.1 200 Connection Established`。审计记录 `requested_by=worker:25c263f6…`
+  和 `purpose=task_egress`。验证命令：`go test ./sandbox -run
+  'UpstreamRelay|Bridge'`、`go test ./agent/linkclient -count=1`、
+  `go vet ./sandbox ./agent/linkclient ./server ./cmd/suncrow-egress-proxy`。
 - 本轮修复了三个阻断该验收的问题：`tasks.company_id` 为空导致 preflight
   拒绝（现从 `task_scope` 解析并回填，迁移 0087）；`required_capabilities`
   TEXT[] 被按 JSON 解码导致绑定信息始终为空；worker 重连后旧 reservation

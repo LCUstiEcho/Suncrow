@@ -31,6 +31,7 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"github.com/LCUstiEcho/suncrow/link"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 const (
@@ -447,6 +448,8 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 	)
 	if bridges != nil {
 		defer bridges.close()
+		sandbox.SetBridgeTokenProvider(bridges.tokenForTask)
+		defer sandbox.SetBridgeTokenProvider(nil)
 	}
 	var pivotSrv *pivotServer
 	if opts.Pivot != nil && strings.TrimSpace(opts.Pivot.Listen) != "" {

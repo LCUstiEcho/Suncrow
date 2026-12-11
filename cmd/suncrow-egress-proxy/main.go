@@ -31,6 +31,7 @@ func main() {
 	socksPort := envInt("SUNCROW_SOCKS_PORT", sandbox.DefaultSocksPort)
 	logPath := strings.TrimSpace(os.Getenv("SUNCROW_EGRESS_LOG_PATH"))
 	upstreamAddr := strings.TrimSpace(os.Getenv("SUNCROW_EGRESS_UPSTREAM_ADDR"))
+	upstreamToken := strings.TrimSpace(os.Getenv("SUNCROW_EGRESS_UPSTREAM_TOKEN"))
 	if logPath == "" && taskID != "" {
 		logPath = fmt.Sprintf("/app/data/tasks/%s/egress.jsonl", taskID)
 	}
@@ -46,6 +47,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("[egress-proxy] invalid upstream relay: %v", err)
 		}
+		relay.Token = upstreamToken
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		log.Printf("[egress-proxy] upstream=%s http=%s socks5=%s", upstreamAddr, httpAddr, socksAddr)

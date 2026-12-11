@@ -1,7 +1,9 @@
 package linkclient
 
 import (
+	"bufio"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"github.com/LCUstiEcho/suncrow/link"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 // bridgeManager owns the per-task loopback listeners on a worker. A bridge is
@@ -40,6 +43,7 @@ type bridgeManager struct {
 type egressBridge struct {
 	taskID        string
 	reservationID string
+	token         string
 	expiresAt     time.Time
 	listener      net.Listener
 	done          chan struct{}
@@ -103,7 +107,8 @@ func (m *bridgeManager) start(taskID string) (bridgeURLs, error) {
 		return bridgeURLs{}, fmt.Errorf("start egress bridge: %w", err)
 	}
 	bridge := &egressBridge{
-		taskID: taskID, reservationID: grant.ID, expiresAt: grant.ExpiresAt,
+		taskID: taskID, reservationID: grant.ID, token: grant.Token,
+		expiresAt: grant.ExpiresAt,
 		listener: ln, done: make(chan struct{}),
 		conns: map[net.Conn]struct{}{},
 	}
@@ -129,6 +134,44 @@ func (m *bridgeManager) stopReservation(reservationID string) {
 			m.stopLocked(taskID)
 		}
 	}
+}
+
+// tokenForTask exposes the credential the owning bridge expects so the runner
+// can hand it to the task's relay sidecar. It is never sent to the panel.
+func (m *bridgeManager) tokenForTask(taskID string) string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bridge := m.bridges[taskID]
+	if bridge == nil || time.Now().After(bridge.expiresAt) {
+		return ""
+	}
+	return bridge.token
+}
+
+// authenticateBridgeConn consumes the relay's one-line credential prelude. The
+// returned reader still yields any proxy bytes that arrived in the same read.
+func authenticateBridgeConn(conn net.Conn, want string) (io.Reader, error) {
+	if strings.TrimSpace(want) == "" {
+		return nil, errors.New("bridge has no credential")
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	reader := bufio.NewReaderSize(conn, 4096)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return nil, fmt.Errorf("read bridge credential: %w", err)
+	}
+	if len(line) > sandbox.BridgeAuthMaxBytes {
+		return nil, errors.New("bridge credential prelude is too long")
+	}
+	got, ok := sandbox.ParseBridgeAuth(line)
+	if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		return nil, errors.New("bridge credential rejected")
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	return reader, nil
 }
 
 func (m *bridgeManager) stopBridge(bridge *egressBridge) {
@@ -226,6 +269,12 @@ func (m *bridgeManager) serveConn(bridge *egressBridge, grant *workerGrant, conn
 	if time.Now().After(grant.ExpiresAt) {
 		return
 	}
+	client, err := authenticateBridgeConn(conn, bridge.token)
+	if err != nil {
+		log.Printf("[agent] egress bridge task=%s rejected client %s: %v",
+			grant.TaskID, conn.RemoteAddr(), err)
+		return
+	}
 	stream, err := m.session.OpenStream()
 	if err != nil {
 		log.Printf("[agent] egress bridge task=%s open stream: %v", grant.TaskID, err)
@@ -250,7 +299,7 @@ func (m *bridgeManager) serveConn(bridge *egressBridge, grant *workerGrant, conn
 	_ = stream.SetDeadline(deadline)
 	done := make(chan struct{}, 2)
 	go func() {
-		_, _ = io.Copy(stream, conn)
+		_, _ = io.Copy(stream, client)
 		done <- struct{}{}
 	}()
 	go func() {
