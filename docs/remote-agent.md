@@ -150,6 +150,13 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   所选 tunnel 有 24 小时内新鲜的 `runner_reachability`；CIDR 必须被同宽或更宽
   的探活网段覆盖，domain 必须有成功解析并满足 12.2 的探活记录，否则 preflight
   阻断。
+- 链路自检：`POST /api/tasks/{id}/execution/verify`（Operate 权限）。一次调用
+  验证三条数据面：在绑定执行位置运行 `id; pwd`；经 TaskFS 写入随机标记并从
+  任务容器 `/workspace` 读回；可选 `probe_url`，在任务容器内用 curl 经
+  worker bridge → panel connector → tunnel 取回 HTTP 状态和响应片段。返回每项
+  `ok/skipped/detail/duration_ms`，失败项以 200 + `ok=false` 返回而不是 HTTP
+  错误，并写 `proxy.exec.verify` 审计。用于 preflight 之后、启动任务之前快速
+  确认执行、TaskFS 与出口三条链路。
 - egress reservation：`0047_egress_reservations.sql`；token 只存 SHA-256，
   绑定 task + worker + tunnel + revision + scope + expiry；panel 侧
   `active_streams` 计数并与 tunnel 双重限流。
@@ -705,7 +712,10 @@ P1 实际使用 `kind=8`（不是另起一个 RPC 协议）；worker 侧把该�
 - 应用层心跳每 5 秒，携带健康、容量、版本。
 - 连续 2 次丢失标记 `offline`，5 秒宽限期后暂停任务（总计约 15 秒）。
 - 重连指数退避：1 秒到 60 秒，带 jitter。
-- 重连后 worker 按 label 接管容器，tunnel 恢复 egress reservation，再恢复暂停任务。
+- 重连后 worker 按 label 接管容器；worker 每次重新 attach 时 panel 先暂停其
+  绑定任务并撤销 reservation（token 明文不落库，且 panel 重启不会补发断线
+  事件），由操作员重新 preflight；tunnel 重连则从 outbox/快照恢复 egress
+  reservation。
 - 在途 exec 结果写本地 spool，重连后回传。
 
 ### 9.5 幂等

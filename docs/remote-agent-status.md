@@ -73,7 +73,15 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   pivot 证书和 token 文件不再依赖操作员手工 `icacls`。
 - **UI**：侧边栏“内网代理”下提供“代理节点 / 网络覆盖”；节点页支持入网命令、
   批准、排水、吊销、审计；任务详情提供“远程出口”Tab，可执行 preflight、
-  查看绑定和释放 reservation。
+  查看绑定、释放 reservation，并对已绑定任务运行“链路自检”（exec / TaskFS /
+  egress 三项，可选 HTTP 探针地址）。
+- **链路自检 API**：`POST /api/tasks/{id}/execution/verify`。这是操作员可见的
+  远程执行入口：在绑定位置运行 `id; pwd`，经 TaskFS 写标记并在任务容器
+  `/workspace` 读回，再用容器内 curl 走 worker bridge → panel connector →
+  tunnel 取回 HTTP 状态；逐项返回结果并写 `proxy.exec.verify` 审计。
+- **重连 fail-closed**：worker 每次 attach 时 panel 先暂停其绑定任务并撤销
+  reservation。worker 不持久化 token 明文，panel 重启也不会补发断线事件，
+  因此旧 reservation 不能继续显示为可用；操作员重新 preflight 即可。
 
 ## 仍需后续
 
@@ -85,7 +93,8 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
 - **真实环境验收**：Docker/Kubernetes 下的 `host.docker.internal`、relay
   双网卡路由、Windows Docker Desktop 和 `socks5h` 兼容性仍需端到端验证。
   P3-lite 已完成 Linux 三跳和 Windows 双进程链路验收，但 Windows 服务安装
-  仍需在提权后的真实 Windows Server 上补测。
+  仍需在提权后的真实 Windows Server 上补测。panel → link → 远程 Linux
+  worker 的任务级链路已在 Kali 完成端到端验收（见下）。
 - **bridge 隔离**：worker 的 per-task bridge 使用随机宿主端口，同宿主机其他
   任务容器理论上可以扫描并复用；需要 per-bridge 凭据或独立网络隔离。
 - **调度边界**：一个任务只从主公司选择一个 worker/tunnel；跨子公司网段要求
@@ -130,7 +139,23 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   启动任务容器，`exec` 返回 `uid=10001(exec)`、工作目录 `/workspace` 和
   `remote-worker-ok`；TaskFS 写入的文件在同一任务容器的 `/workspace` 内可读，
   TaskFS 读回内容一致。该验收覆盖 worker 执行与 TaskFS 数据面；panel 通过
-  link 调度远程 worker 的任务级端到端验收仍需补一轮。
+  link 调度远程 worker 的任务级端到端验收当时仍需补一轮。
+- 2026-12-11 完成 panel → link → 远程 worker 的任务级端到端验收（Kali，
+  `suncrow:e2e` 资源已清理）。任务 388 绑定 worker `afa1d9f5…` 与 tunnel
+  `5b5c95f7…`，scope `192.168.204.131/32`；`POST
+  /api/tasks/388/execution/verify` 返回 `ok=true`：
+  `exec` 为 `uid=10001(exec)` + `/workspace`（278 ms），`taskfs` 写入标记并在
+  容器 `/workspace` 读回（33 ms），`egress` 经隧道取回 `HTTP:200` +
+  `e2e-egress-ok`（66 ms）。审计同时记录 tunnel 的
+  `proxy.connect`（`purpose=task_egress`、`requested_by=worker:afa1d9f5…`），
+  证明流量确实经过 worker → panel connector → tunnel，而不是容器直连。
+- 本轮修复了三个阻断该验收的问题：`tasks.company_id` 为空导致 preflight
+  拒绝（现从 `task_scope` 解析并回填，迁移 0087）；`required_capabilities`
+  TEXT[] 被按 JSON 解码导致绑定信息始终为空；worker 重连后旧 reservation
+  仍显示 active（现 attach 即暂停任务并撤销 reservation）。验证：
+  `go test ./db -run 'Task|Scope|ScanImport'`（新增主公司解析用例）、
+  `go test ./server -run TestTaskExecutionVerifyReportsAllPlanesPG`、
+  `go build ./db ./server ./cmd/... ./agent/... ./link/...`。
 - 远程 worker 验收同时确认：worker agent 自身在容器里、通过宿主机 Docker
   socket 创建任务容器时，必须设置 `SUNCROW_HOST_WORKSPACE_ROOT` 和
   `SUNCROW_HOST_AUDIT_ROOT` 为宿主机路径，否则 TaskFS 与任务容器的
