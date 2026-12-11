@@ -628,7 +628,7 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 					attachInputScreenshots(res, targets, ids)
 				}
 			}
-			if item.Engine == "urls" {
+			if item.Engine == "urls" || item.Engine == "rad" {
 				filterURLResult(res, targets, item.Params)
 			}
 			observations = observationsFromResult(res, item.Params)
@@ -1260,6 +1260,23 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			args = append(args, "-iqp")
 		}
 		return args, "output.jsonl", nil
+	case "rad":
+		// rad writes one "METHOD URL" line per request. Using its text output
+		// instead of --json-output keeps request/response bodies inside the
+		// engine container.
+		args := []string{
+			"--url-file", "/work/input.txt",
+			"--text-output", "/work/output.txt",
+			"--no-banner",
+			"--log-level", "error",
+		}
+		// rad does not read HTTP_PROXY itself. The engine container receives it
+		// for proxy-labelled work items, so forward it explicitly or the browser
+		// would bypass the node's egress policy.
+		if proxy := strings.TrimSpace(os.Getenv("HTTP_PROXY")); proxy != "" {
+			args = append(args, "--http-proxy", proxy)
+		}
+		return args, "output.txt", nil
 	case "nuclei":
 		// nuclei multiplexes thousands of templates over one target. With fewer
 		// workers than the rate limit allows, per-request latency (not the rate
@@ -1934,6 +1951,9 @@ func screenshotRequested(params json.RawMessage) bool {
 func browserRequested(engine string, params json.RawMessage) bool {
 	if engine == "httpx" {
 		return screenshotRequested(params)
+	}
+	if engine == "rad" {
+		return true
 	}
 	var p map[string]any
 	if json.Unmarshal(params, &p) != nil {

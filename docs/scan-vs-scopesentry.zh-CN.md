@@ -38,7 +38,7 @@
 | 服务/协议指纹 | ✅ nmap `-sV` + fingerprintx + product/version/CPE 持久化 | ✅ fingerprintx | 两条路径：`service-fast` 用 fingerprintx 提速，`port-deep` 用 nmap 深挖 |
 | CDN 跳过 | 🟡 naabu `skip_cdn` 参数 | ✅ 独立 skipcdn 模块 | 我们只有端口阶段的粗粒度开关 |
 | HTTP 探测/截图 | ✅ httpx（含截图） | ✅ httpx（含截图） | 持平 |
-| Web 爬虫 | ✅ katana + headless JS/XHR/表单提取 | ✅ katana + rad | 对方多一个 rad |
+| Web 爬虫 | ✅ katana + rad（Chromium）+ headless JS/XHR/表单提取 | ✅ katana + rad | 持平；rad 文本输出只保留方法与 URL，响应体不出容器 |
 | 目录扫描 | ✅ ffuf（默认 `-ac` 自动校准 + 可选递归） | ✅ sentrydir | 内置 `web-dir` 预设；泛解析/软 404 由自动校准过滤 |
 | 漏洞扫描 | ✅ nuclei（内置模板 + 在线 `template_urls`/`workflow_urls`） | ✅ nuclei + POC 导入 | 在线模板无需重建镜像；管理页仍可后续增强 |
 | 敏感信息泄露 | ✅ nuclei exposures + 自研模板 + trufflehog（文件/JS/PDF） | ✅ 正则 + trufflehog（含 PDF） | 密钥原文在节点侧即哈希/掩码，默认关闭验证调用；nuclei 覆盖 Web 面，trufflehog 覆盖下载体 |

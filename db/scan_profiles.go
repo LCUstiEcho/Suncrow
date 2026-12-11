@@ -221,6 +221,23 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "web-browser",
+			description: "Discovery -> HTTP probe -> Chromium browser crawl (rad) -> vulnerability candidates",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{
+						ID: "crawl", Stage: "crawl", Engine: "rad",
+						DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 5,
+						Params: map[string]any{"max_urls": 2000, "exclude_static": true},
+					},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 50, Params: severity},
+				},
+			},
+		},
+		{
 			name:        "port-surface",
 			description: "Host port discovery with naabu, then nmap service and version detection",
 			definition: scan.ProfileDefinition{

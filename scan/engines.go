@@ -31,6 +31,11 @@ var Engines = []EngineSpec{
 	{Engine: "httpx", Version: "1.6.9", Binary: "httpx", OutputFormat: "httpx-jsonl", Inputs: []string{"host", "subdomain", "url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinDiskFreeBytes: 128 << 20},
 	{Engine: "naabu", Version: "2.3.5", Binary: "naabu", OutputFormat: "naabu-jsonl", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinDiskFreeBytes: 128 << 20},
 	{Engine: "katana", Version: "1.1.2", Binary: "katana", OutputFormat: "katana-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},
+	// rad is a Chromium-backed crawler. It complements katana by executing
+	// JavaScript and interacting with pages instead of only parsing static
+	// responses. The node adapter consumes its text output (method + URL), so
+	// request/response bodies never leave the engine container.
+	{Engine: "rad", Version: "1.0", Binary: "rad", OutputFormat: "rad-text", Inputs: []string{"url", "http_url"}, OutputSuffix: ".txt", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 1 << 30, MinDiskFreeBytes: 512 << 20},
 	{Engine: "nuclei", Version: "3.3.7", Binary: "nuclei", OutputFormat: "nuclei-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 512 << 20, MinDiskFreeBytes: 512 << 20},
 	{Engine: "ffuf", Version: "2.3.0", Binary: "ffuf", OutputFormat: "ffuf-json", Inputs: []string{"url"}, OutputSuffix: ".json", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},
 	// nmap comes from the Debian package and lives in /usr/bin, unlike the
