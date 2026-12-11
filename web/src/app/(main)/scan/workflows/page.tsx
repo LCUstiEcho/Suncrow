@@ -28,6 +28,7 @@ import {
   CopyIcon,
   FileCode2Icon,
   GitBranchIcon,
+  KeyRoundIcon,
   LayersIcon,
   PlusIcon,
   ShieldCheckIcon,
@@ -56,12 +57,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { ScanContent, ScanEnginePack, ScanProfile } from "@/lib/types";
+import type { ScanContent, ScanDiscoveryProvider, ScanEnginePack, ScanProfile } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 
 import { JsonBlock, ScanTime } from "../_components/scan-shared";
@@ -465,6 +467,11 @@ export default function ScanWorkflowsPage() {
   const [loading, setLoading] = React.useState(true);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [seed, setSeed] = React.useState<{ profile?: ScanProfile }>({});
+  const [discoveryOpen, setDiscoveryOpen] = React.useState(false);
+  const [discovery, setDiscovery] = React.useState<ScanDiscoveryProvider | null>(null);
+  const [discoveryYAML, setDiscoveryYAML] = React.useState("");
+  const [discoveryEnabled, setDiscoveryEnabled] = React.useState(false);
+  const [discoveryBusy, setDiscoveryBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -482,6 +489,36 @@ export default function ScanWorkflowsPage() {
     setLoading(true);
     void load();
   }, [load]);
+
+  const loadDiscovery = React.useCallback(async () => {
+    try {
+      const status = await api.scanDiscoveryProviders();
+      setDiscovery(status);
+      setDiscoveryEnabled(status.enabled);
+      setDiscoveryYAML("");
+    } catch (err) {
+      toast.error(t("Failed to load discovery providers: {error}", { error: (err as Error).message }));
+    }
+  }, []);
+
+  const saveDiscovery = async (clear = false) => {
+    setDiscoveryBusy(true);
+    try {
+      const status = await api.saveScanDiscoveryProviders({
+        enabled: discoveryEnabled,
+        yaml: clear ? "" : discoveryYAML,
+        clear,
+      });
+      setDiscovery(status);
+      setDiscoveryEnabled(status.enabled);
+      setDiscoveryYAML("");
+      toast.success(clear ? t("Provider keys cleared") : t("Provider configuration saved"));
+    } catch (err) {
+      toast.error(t("Failed to save discovery providers: {error}", { error: (err as Error).message }));
+    } finally {
+      setDiscoveryBusy(false);
+    }
+  };
 
   const groups = React.useMemo(() => {
     const out = new Map<string, ScanProfile[]>();
@@ -509,6 +546,16 @@ export default function ScanWorkflowsPage() {
         actions={
           <>
             <RefreshButton busy={loading} onClick={() => void load()} />
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDiscoveryOpen(true);
+                void loadDiscovery();
+              }}
+            >
+              <KeyRoundIcon className="size-4" /> {t("Discovery sources")}
+            </Button>
             <Button
               size="sm"
               onClick={() => {
@@ -682,6 +729,68 @@ export default function ScanWorkflowsPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={discoveryOpen} onOpenChange={setDiscoveryOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t("Subdomain discovery providers")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Subfinder provider keys are write-only. Values are encrypted at rest and delivered only to scan nodes when subfinder runs; they never appear in work-item params or artifacts.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+              <div className="space-y-1">
+                <Label>{t("Provider keys enabled")}</Label>
+                <p className="text-muted-foreground text-xs">
+                  {t("Configured providers")}: {discovery?.providers.length ?? 0}
+                </p>
+              </div>
+              <Switch checked={discoveryEnabled} onCheckedChange={setDiscoveryEnabled} />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(discovery?.providers ?? []).map((provider) => (
+                <Badge key={provider.name} variant="secondary" className="font-mono text-[10px]">
+                  {provider.name} · {provider.count}
+                </Badge>
+              ))}
+              {discovery && discovery.providers.length === 0 && (
+                <span className="text-muted-foreground text-xs">{t("No provider keys configured yet.")}</span>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="discovery-provider-yaml">{t("Paste provider YAML")}</Label>
+              <Textarea
+                id="discovery-provider-yaml"
+                value={discoveryYAML}
+                onChange={(event) => setDiscoveryYAML(event.target.value)}
+                spellCheck={false}
+                className="min-h-[180px] font-mono text-xs"
+                placeholder={"shodan:\n  - YOUR_API_KEY\nfofa:\n  - email@example.com:YOUR_KEY\ncensys:\n  - id:secret"}
+              />
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "Leave empty to keep the current keys. Saving replaces the whole provider set. Only subfinder provider names are accepted.",
+                )}
+              </p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => void saveDiscovery(true)}
+              disabled={discoveryBusy || !discovery?.configured}
+            >
+              {t("Clear keys")}
+            </Button>
+            <Button onClick={() => void saveDiscovery(false)} disabled={discoveryBusy}>
+              {t("Save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <WorkflowDialog
         open={createOpen}

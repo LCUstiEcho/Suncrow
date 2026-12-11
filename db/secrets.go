@@ -68,6 +68,9 @@ func (c secretColumn) idCol() string {
 	if c.table == "asset_source_configs" {
 		return "source"
 	}
+	if c.table == "scan_discovery_configs" {
+		return "name"
+	}
 	return "id"
 }
 
@@ -103,7 +106,10 @@ var (
 	colHookVerSource   = secretColumn{"traffic_tamper_hook_versions", "source", false, ""}
 	// External asset-index connectors: the credential blob carries email + API key.
 	colAssetSourceCredential = secretColumn{"asset_source_configs", "credential", false, ""}
-	secretColumns            = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential}, secretSettingColumns()...)
+	// Scan-node discovery providers: subfinder API keys, stored as one sealed
+	// JSON object so the panel can report configured providers without values.
+	colScanDiscoveryConfig = secretColumn{"scan_discovery_configs", "config", true, ""}
+	secretColumns          = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential, colScanDiscoveryConfig}, secretSettingColumns()...)
 )
 
 // secretSettingKeys are the settings stored encrypted, AAD "settings.<key>".

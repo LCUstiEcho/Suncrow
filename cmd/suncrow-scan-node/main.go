@@ -217,13 +217,16 @@ func randomID() string {
 }
 
 type nodeClient struct {
-	cfg       config
-	http      *http.Client
-	tokenMu   sync.Mutex
-	contentMu sync.Mutex
-	token     string
-	fails     atomic.Int32
-	upgrading atomic.Bool
+	cfg             config
+	http            *http.Client
+	tokenMu         sync.Mutex
+	contentMu       sync.Mutex
+	providerMu      sync.Mutex
+	token           string
+	providerYAML    string
+	providerFetched time.Time
+	fails           atomic.Int32
+	upgrading       atomic.Bool
 }
 
 func (c *nodeClient) apiBase() string {
@@ -530,6 +533,22 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	}
 	if err != nil {
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
+	}
+	if item.Engine == "subfinder" {
+		providerYAML, err := c.discoveryProviderConfig(ctx)
+		if err != nil {
+			// A missing control-plane config is not a scan failure: subfinder's
+			// keyless sources still work. Log once per run without the values.
+			log.Printf("[scan-node] subfinder provider config unavailable: %v", err)
+		} else if providerYAML != "" {
+			providerPath := filepath.Join(workDir, "subfinder-providers.yaml")
+			if err := os.WriteFile(providerPath, []byte(providerYAML), 0o600); err != nil {
+				log.Printf("[scan-node] write subfinder provider config: %v", err)
+			} else {
+				defer os.Remove(providerPath)
+				engineArgs = append(engineArgs, "-pc", "/work/subfinder-providers.yaml")
+			}
+		}
 	}
 	outputPath := filepath.Join(workDir, outputName)
 	containerName := fmt.Sprintf("suncrow-scan-%d-%d-%d", item.JobID, item.ID, item.LeaseEpoch)
@@ -2136,6 +2155,50 @@ func (c *nodeClient) postJSON(ctx context.Context, path string, body any, auth b
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	return resp.StatusCode, out, nil
+}
+
+// getText performs one authenticated GET with a small response cap. Node
+// endpoints return JSON except discovery providers, which is YAML.
+func (c *nodeClient) getText(ctx context.Context, path string, auth bool) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.apiBase()+path, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	if auth {
+		req.Header.Set("Authorization", "Bearer "+c.nodeToken())
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	return resp.StatusCode, out, nil
+}
+
+// discoveryProviderConfig caches the control plane's subfinder provider file
+// for five minutes. The file contains API keys, so it stays in memory and is
+// materialized only inside the per-work-item temp directory.
+func (c *nodeClient) discoveryProviderConfig(ctx context.Context) (string, error) {
+	c.providerMu.Lock()
+	defer c.providerMu.Unlock()
+	if !c.providerFetched.IsZero() && time.Since(c.providerFetched) < 5*time.Minute {
+		return c.providerYAML, nil
+	}
+	status, body, err := c.getText(ctx, "/discovery-providers", true)
+	if err != nil {
+		return "", err
+	}
+	switch status {
+	case http.StatusNoContent:
+		c.providerYAML, c.providerFetched = "", time.Now()
+		return "", nil
+	case http.StatusOK:
+		c.providerYAML, c.providerFetched = string(body), time.Now()
+		return c.providerYAML, nil
+	default:
+		return "", fmt.Errorf("discovery providers status %d: %s", status, strings.TrimSpace(string(body)))
+	}
 }
 
 func responseError(resp *http.Response) error {

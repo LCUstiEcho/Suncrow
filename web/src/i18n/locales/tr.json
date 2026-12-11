@@ -4742,5 +4742,21 @@
   "ok": "tamam",
   "Country": "Ülke",
   "Limit": "Sınır",
-  "Developer": "Geliştirici"
+  "Developer": "Geliştirici",
+  "Discovery sources": "Keşif kaynakları",
+  "Subdomain discovery providers": "Alt alan adı keşif sağlayıcıları",
+  "Subfinder provider keys are write-only. Values are encrypted at rest and delivered only to scan nodes when subfinder runs; they never appear in work-item params or artifacts.": "Subfinder sağlayıcı anahtarları yalnızca yazılabilir. Değerler beklemede şifrelenir ve yalnızca subfinder çalışırken tarama düğümlerine iletilir; iş öğesi parametrelerinde veya artefaktlarda asla görünmez.",
+  "Provider keys enabled": "Sağlayıcı anahtarları etkin",
+  "Configured providers": "Yapılandırılmış sağlayıcılar",
+  "No provider keys configured yet.": "Henüz sağlayıcı anahtarı yapılandırılmadı.",
+  "Paste provider YAML": "Sağlayıcı YAML'ini yapıştırın",
+  "Leave empty to keep the current keys. Saving replaces the whole provider set. Only subfinder provider names are accepted.": "Mevcut anahtarları korumak için boş bırakın. Kaydetmek tüm sağlayıcı kümesini değiştirir. Yalnızca subfinder sağlayıcı adları kabul edilir.",
+  "Clear keys": "Anahtarları temizle",
+  "Provider configuration saved": "Sağlayıcı yapılandırması kaydedildi",
+  "Provider keys cleared": "Sağlayıcı anahtarları temizlendi",
+  "Failed to load discovery providers: {error}": "Keşif kaynakları yüklenemedi: {error}",
+  "Failed to save discovery providers: {error}": "Keşif kaynakları kaydedilemedi: {error}",
+  "API docs (stateful)": "API belgeleri (durumlu)",
+  "API documentation (api_docs, stateful)": "API dokümantasyonu (api_docs, durumlu)",
+  "The regex selects spec URLs. A non-mutating read of one arms approval for POST/PUT/PATCH to the same host in the same task (2h). GET stays free.": "Regex, spec URL'lerini seçer. Bunlardan birinin değişiklik yapmayan okunması, aynı görevde aynı ana bilgisayara POST/PUT/PATCH için onay açar (2 saat). GET serbest kalır."
 }

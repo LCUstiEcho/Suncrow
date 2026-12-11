@@ -4764,5 +4764,21 @@
   "Execution plane: {plane}": "执行平面：{plane}",
   "Remote worker": "远程工作节点",
   "skipped": "已跳过",
-  "ok": "正常"
+  "ok": "正常",
+  "Discovery sources": "发现源",
+  "Subdomain discovery providers": "子域发现数据源",
+  "Subfinder provider keys are write-only. Values are encrypted at rest and delivered only to scan nodes when subfinder runs; they never appear in work-item params or artifacts.": "Subfinder 数据源密钥只写不读，静态加密存储，仅在 subfinder 运行时下发给扫描节点，不会出现在作业参数或产物中。",
+  "Provider keys enabled": "启用数据源密钥",
+  "Configured providers": "已配置数据源",
+  "No provider keys configured yet.": "尚未配置数据源密钥。",
+  "Paste provider YAML": "粘贴数据源 YAML",
+  "Leave empty to keep the current keys. Saving replaces the whole provider set. Only subfinder provider names are accepted.": "留空则保留现有密钥；保存会整体替换数据源集合。仅接受 subfinder 支持的数据源名称。",
+  "Clear keys": "清除密钥",
+  "Provider configuration saved": "数据源配置已保存",
+  "Provider keys cleared": "数据源密钥已清除",
+  "Failed to load discovery providers: {error}": "加载发现源失败：{error}",
+  "Failed to save discovery providers: {error}": "保存发现源失败：{error}",
+  "API docs (stateful)": "API 文档（有状态）",
+  "API documentation (api_docs, stateful)": "API 文档（api_docs，有状态）",
+  "The regex selects spec URLs. A non-mutating read of one arms approval for POST/PUT/PATCH to the same host in the same task (2h). GET stays free.": "正则用于匹配规范文档 URL。任务内对同一主机先做一次非变更读取，会为后续 POST/PUT/PATCH 触发审批（2 小时）；GET 不受限制。"
 }

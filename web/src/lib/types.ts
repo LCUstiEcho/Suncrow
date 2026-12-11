@@ -3109,6 +3109,15 @@ export interface ScanEnginePack {
   created_at: string;
 }
 
+export interface ScanDiscoveryProvider {
+  name: string;
+  enabled: boolean;
+  configured: boolean;
+  providers: { name: string; count: number }[];
+  updated_by: string;
+  updated_at: string;
+}
+
 export type ScanContentKind = "wordlist" | "nuclei_template";
 
 export interface ScanContent {

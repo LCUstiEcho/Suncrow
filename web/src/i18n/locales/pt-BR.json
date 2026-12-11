@@ -4742,5 +4742,21 @@
   "ok": "ok",
   "Country": "País",
   "Limit": "Limite",
-  "Developer": "Desenvolvedor"
+  "Developer": "Desenvolvedor",
+  "Discovery sources": "Fontes de descoberta",
+  "Subdomain discovery providers": "Provedores de descoberta de subdomínios",
+  "Subfinder provider keys are write-only. Values are encrypted at rest and delivered only to scan nodes when subfinder runs; they never appear in work-item params or artifacts.": "As chaves dos provedores Subfinder são somente gravação. Os valores são criptografados em repouso e entregues aos nós de verificação apenas quando o subfinder é executado; nunca aparecem nos parâmetros de trabalho ou artefatos.",
+  "Provider keys enabled": "Chaves de provedores ativadas",
+  "Configured providers": "Provedores configurados",
+  "No provider keys configured yet.": "Nenhuma chave de provedor configurada ainda.",
+  "Paste provider YAML": "Colar YAML do provedor",
+  "Leave empty to keep the current keys. Saving replaces the whole provider set. Only subfinder provider names are accepted.": "Deixe vazio para manter as chaves atuais. Salvar substitui todo o conjunto de provedores. Apenas nomes de provedores subfinder são aceitos.",
+  "Clear keys": "Limpar chaves",
+  "Provider configuration saved": "Configuração de provedores salva",
+  "Provider keys cleared": "Chaves de provedores removidas",
+  "Failed to load discovery providers: {error}": "Falha ao carregar fontes de descoberta: {error}",
+  "Failed to save discovery providers: {error}": "Falha ao salvar fontes de descoberta: {error}",
+  "API docs (stateful)": "Documentação da API (com estado)",
+  "API documentation (api_docs, stateful)": "Documentação da API (api_docs, com estado)",
+  "The regex selects spec URLs. A non-mutating read of one arms approval for POST/PUT/PATCH to the same host in the same task (2h). GET stays free.": "A regex seleciona URLs de especificação. Uma leitura não mutante de uma delas libera POST/PUT/PATCH para o mesmo host na mesma tarefa (2 h). GET permanece livre."
 }
