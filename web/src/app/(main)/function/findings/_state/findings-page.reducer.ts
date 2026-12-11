@@ -100,6 +100,8 @@ export type FindingsFilters = {
   search: string;
   /** Trimmed, debounced search actually sent to the API. */
   query: string;
+  /** Show duplicate observations (canonical findings stay visible either way). */
+  showDuplicates: boolean;
 };
 
 /** Filters persisted to localStorage (everything except the search box). */
@@ -242,6 +244,7 @@ export function createInitialFindingsPageState(): FindingsPageState {
       sort: "severity",
       search: "",
       query: "",
+      showDuplicates: false,
     },
     flat: EMPTY_FLAT_STATE,
     pagination: createPagination(20, 1),

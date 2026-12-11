@@ -649,6 +649,68 @@ func TestNmapUsesDiscoveredPorts(t *testing.T) {
 	}
 }
 
+func TestScanTargetIPVersion(t *testing.T) {
+	cases := []struct {
+		name    string
+		targets []string
+		want    string
+	}{
+		{"ipv4", []string{"192.0.2.10", "192.0.2.0/24"}, "4"},
+		{"ipv6", []string{"2001:db8::1", "2001:db8::/64", "[2001:db8::2]"}, "6"},
+		{"hostname defaults to v4", []string{"example.com", "2001:db8::1/128"}, "mixed"},
+		{"mixed literals", []string{"192.0.2.10", "2001:db8::1"}, "mixed"},
+		{"empty", nil, ""},
+	}
+	for _, tc := range cases {
+		if got := scanTargetIPVersion(tc.targets); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestIPv6EngineFlags(t *testing.T) {
+	params := withIPVersion(json.RawMessage(`{"ports":"80,443"}`), "6")
+	args, _, err := engineCommand("naabu", params, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := flagValue(args, "-iv"); got != "6" {
+		t.Fatalf("naabu -iv = %q, want 6: %v", got, args)
+	}
+
+	params = withIPVersion(json.RawMessage(`{}`), "6")
+	args, _, err = engineCommand("nmap", params, "80,443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-6") {
+		t.Fatalf("nmap IPv6 args missing -6: %v", args)
+	}
+
+	params = withIPVersion(json.RawMessage(`{}`), "mixed")
+	if _, _, err := engineCommand("nmap", params, "80"); err == nil {
+		t.Fatal("nmap should reject a mixed-family work item")
+	}
+	args, _, err = engineCommand("naabu", params, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := flagValue(args, "-iv"); got != "4,6" {
+		t.Fatalf("naabu mixed -iv = %q, want 4,6: %v", got, args)
+	}
+}
+
+func TestWithIPVersionKeepsExplicitValue(t *testing.T) {
+	params := withIPVersion(json.RawMessage(`{"ip_version":"4"}`), "6")
+	var decoded map[string]any
+	if err := json.Unmarshal(params, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["ip_version"] != "4" {
+		t.Fatalf("explicit ip_version overwritten: %v", decoded)
+	}
+}
+
 func TestKatanaHeadlessJSCrawlArgs(t *testing.T) {
 	args, out, err := engineCommand("katana", json.RawMessage(`{
 		"headless": true,

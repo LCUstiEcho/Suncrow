@@ -1028,6 +1028,7 @@ export interface Finding {
   summary: string;
   evidence: string;
   report?: string; // detailed report (Markdown); returned only by the detail endpoint, empty in lists
+  duplicate_of?: string; // canonical finding id when this row repeats an existing issue
   intent_id?: string;
   param_id?: string;
   task_id?: string;
@@ -1113,6 +1114,8 @@ export interface FindingQuery {
   assetScope?: string;
   // company id from the sidebar switcher; also narrows the asset tree. Empty = all companies.
   company?: string;
+  // Show later observations that point at a canonical finding. Defaults to off.
+  showDuplicates?: boolean;
 }
 
 // ---- Findings by asset (asset view) ----

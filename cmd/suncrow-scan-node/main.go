@@ -511,6 +511,13 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
 	}
 	item.Params = params
+	// Port scanners cannot always infer address family from a bare host list:
+	// nmap needs -6 for IPv6 literals and naabu defaults to IPv4. Derive it
+	// from the claimed work item so mixed/deep port pipelines reach IPv6
+	// targets too. An explicit params.ip_version always wins.
+	if item.Engine == "naabu" || item.Engine == "nmap" {
+		params = withIPVersion(params, scanTargetIPVersion(targets))
+	}
 	var engineArgs []string
 	var outputName string
 	if item.Engine == "ffuf" {
@@ -913,6 +920,70 @@ func memoryMiB(raw string) (int, bool) {
 	return n * mult, true
 }
 
+// scanTargetIPVersion classifies a work item's target list for nmap/naabu.
+// "6" means every non-empty target is an IPv6 literal or IPv6 CIDR, "4" means
+// no IPv6 literal is present (hostnames keep the IPv4 default), and "mixed"
+// means both literal families are present.
+func scanTargetIPVersion(targets []string) string {
+	hasIPv4, hasIPv6 := false, false
+	for _, raw := range targets {
+		target := strings.TrimSpace(raw)
+		if target == "" {
+			continue
+		}
+		if ip := net.ParseIP(strings.Trim(target, "[]")); ip != nil {
+			if ip.To4() == nil {
+				hasIPv6 = true
+			} else {
+				hasIPv4 = true
+			}
+			continue
+		}
+		if _, network, err := net.ParseCIDR(target); err == nil {
+			if network.IP.To4() == nil {
+				hasIPv6 = true
+			} else {
+				hasIPv4 = true
+			}
+			continue
+		}
+		// Hostnames and URLs use the engine default (IPv4) unless the operator
+		// pins ip_version explicitly.
+		hasIPv4 = true
+	}
+	switch {
+	case hasIPv6 && hasIPv4:
+		return "mixed"
+	case hasIPv6:
+		return "6"
+	case hasIPv4:
+		return "4"
+	}
+	return ""
+}
+
+// withIPVersion adds ip_version to engine params unless the workflow already
+// set it. Keeping this in params (instead of a new engineCommand argument)
+// preserves the node's existing engine contract and lets operators override it.
+func withIPVersion(params json.RawMessage, version string) json.RawMessage {
+	if version == "" {
+		return params
+	}
+	var p map[string]any
+	if err := json.Unmarshal(params, &p); err != nil || p == nil {
+		p = map[string]any{}
+	}
+	if _, exists := p["ip_version"]; exists {
+		return params
+	}
+	p["ip_version"] = version
+	out, err := json.Marshal(p)
+	if err != nil {
+		return params
+	}
+	return out
+}
+
 func engineCommand(engine string, params json.RawMessage, discoveredPorts string) ([]string, string, error) {
 	var p map[string]any
 	_ = json.Unmarshal(params, &p)
@@ -992,6 +1063,12 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		return args, "output.jsonl", nil
 	case "naabu":
 		args := []string{"-list", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl"}
+		switch strings.ToLower(paramString(p, "ip_version")) {
+		case "6":
+			args = append(args, "-iv", "6")
+		case "4,6", "mixed", "both":
+			args = append(args, "-iv", "4,6")
+		}
 		if rate := paramInt(p, "rate", defaultScanRate()); rate > 0 {
 			args = append(args, "-rate", strconv.Itoa(rate))
 		}
@@ -1155,6 +1232,12 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		return args, "output.jsonl", nil
 	case "nmap":
 		args := []string{"-iL", "/work/input.txt", "-Pn", "-sT", "-sV", "-oX", "/work/output.xml"}
+		switch strings.ToLower(paramString(p, "ip_version")) {
+		case "6":
+			args = append(args, "-6")
+		case "4,6", "mixed", "both":
+			return nil, "", errors.New("nmap requires IPv4 and IPv6 targets in separate work items")
+		}
 		if strings.TrimSpace(discoveredPorts) != "" {
 			args = append(args, "-p", discoveredPorts)
 		}

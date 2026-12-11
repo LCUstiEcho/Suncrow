@@ -1401,42 +1401,78 @@ func createWorkItemsTx(tx *sql.Tx, jobID int64, st scan.Step, targets []string) 
 	if err != nil {
 		return err
 	}
+	// nmap cannot mix address families in one invocation and naabu only scans
+	// IPv4 unless told otherwise. Plan separate work items for literal IPv6
+	// targets so the node can pass -6 / -iv 6 without guessing per chunk.
+	groups := [][]string{targets}
+	if cfg.Engine == "naabu" || cfg.Engine == "nmap" {
+		if v4, v6 := splitTargetsByIPVersion(targets); len(v4) > 0 && len(v6) > 0 {
+			groups = [][]string{v4, v6}
+		}
+	}
 	params, err := resolveContentParamsTx(tx, cfg.Params)
 	if err != nil {
 		return err
 	}
-	for i := 0; i < len(targets); i += batch {
-		end := i + batch
-		if end > len(targets) {
-			end = len(targets)
-		}
-		chunk := targets[i:end]
-		fields := map[string]any{
-			"input":   cfg.Input,
-			"targets": chunk,
-			"format":  spec.OutputFormat,
-		}
-		if cfg.Engine == "nmap" {
-			ports, err := openPortsForTargetsTx(tx, chunk)
-			if err != nil {
-				return err
+	for _, group := range groups {
+		for i := 0; i < len(group); i += batch {
+			end := i + batch
+			if end > len(group) {
+				end = len(group)
 			}
-			if len(ports) > 0 {
-				fields["ports"] = ports
+			chunk := group[i:end]
+			fields := map[string]any{
+				"input":   cfg.Input,
+				"targets": chunk,
+				"format":  spec.OutputFormat,
 			}
-		}
-		inputs, _ := json.Marshal(fields)
-		sum := sha256.Sum256([]byte(strings.Join(chunk, "\n")))
-		key := spec.Engine + ":" + hex.EncodeToString(sum[:8])
-		if _, err := tx.Exec(`
+			if cfg.Engine == "nmap" {
+				ports, err := openPortsForTargetsTx(tx, chunk)
+				if err != nil {
+					return err
+				}
+				if len(ports) > 0 {
+					fields["ports"] = ports
+				}
+			}
+			inputs, _ := json.Marshal(fields)
+			sum := sha256.Sum256([]byte(strings.Join(chunk, "\n")))
+			key := spec.Engine + ":" + hex.EncodeToString(sum[:8])
+			if _, err := tx.Exec(`
 INSERT INTO scan_work_items(job_id, step_id, engine, input_key, inputs, params, state, priority)
 VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,'pending',0)
 ON CONFLICT (job_id, step_id, engine, input_key) DO NOTHING`,
-			jobID, st.ID, spec.Engine, key, inputs, params); err != nil {
-			return err
+				jobID, st.ID, spec.Engine, key, inputs, params); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// splitTargetsByIPVersion separates literal IPv6 targets (addresses and
+// CIDRs) from everything else. Hostnames stay in the default/IPv4 group:
+// resolving them at plan time would make work-item creation depend on DNS and
+// still would not tell nmap which family the operator intended.
+func splitTargetsByIPVersion(targets []string) (v4, v6 []string) {
+	for _, raw := range targets {
+		target := strings.TrimSpace(raw)
+		if target == "" {
+			continue
+		}
+		isV6 := false
+		if ip := net.ParseIP(strings.Trim(target, "[]")); ip != nil {
+			isV6 = ip.To4() == nil
+		} else if _, network, err := net.ParseCIDR(target); err == nil {
+			isV6 = network.IP.To4() == nil
+		}
+		if isV6 {
+			v6 = append(v6, raw)
+		} else {
+			v4 = append(v4, raw)
+		}
+	}
+	return v4, v6
 }
 
 // resolveContentParamsTx makes the engine args point at the mounted content

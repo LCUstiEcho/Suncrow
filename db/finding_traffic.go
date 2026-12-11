@@ -383,9 +383,10 @@ type RecordFindingInput struct {
 }
 
 type RecordedFinding struct {
-	FindingID int64           `json:"finding_id,string"`
-	NodeID    int64           `json:"finding_node_id,string"`
-	Traffic   *FindingTraffic `json:"traffic"`
+	FindingID   int64           `json:"finding_id,string"`
+	NodeID      int64           `json:"finding_node_id,string"`
+	DuplicateOf int64           `json:"duplicate_of,omitempty,string"`
+	Traffic     *FindingTraffic `json:"traffic"`
 }
 
 // ctx is passed in by the caller for this transaction (rather than taking
@@ -439,30 +440,39 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 		assets = []int64{}
 	}
 	raw, _ := json.Marshal(assets)
-	if err := tx.QueryRow(`INSERT INTO findings(task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids,counterevidence,confidence_rationale)
-VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw), in.Counterevidence, in.ConfidenceRationale).Scan(&out.FindingID); err != nil {
+	var duplicateOf int64
+	var err error
+	out.FindingID, duplicateOf, err = insertFindingRow(tx, findingInsert{
+		taskID: &in.TaskID, nodeID: &out.NodeID,
+		vulnclass: in.VulnClass, name: in.Name, severity: in.Severity, summary: in.Summary,
+		evidence: in.Evidence, worker: in.Worker, assetIDsJSON: string(raw),
+		counterevidence: in.Counterevidence, confidenceRationale: in.ConfidenceRationale,
+	})
+	if err != nil {
 		return nil, err
 	}
+	out.DuplicateOf = duplicateOf
 	// Register a push event in the **same transaction**: committing guarantees
 	// "finding persisted" and "push task exists" are atomic — there is no window
 	// where the commit succeeded but the event was never enqueued and the
 	// message is lost forever.
 	// A failure here is isolated on a savepoint and does not affect the finding
 	// write (see the function comment), so the return value is ignored.
-	RecordNotificationEventTx(ctx, tx, notify.EventFindingCreated, out.FindingID, notify.Snapshot{
-		Kind:      notify.EventFindingCreated,
-		FindingID: out.FindingID,
-		TaskID:    in.TaskID,
-		VulnClass: in.VulnClass,
-		Name:      in.Name,
-		Severity:  in.Severity,
-		Summary:   in.Summary,
-		AssetIDs:  assets,
-	})
+	if duplicateOf == 0 {
+		RecordNotificationEventTx(ctx, tx, notify.EventFindingCreated, out.FindingID, notify.Snapshot{
+			Kind:      notify.EventFindingCreated,
+			FindingID: out.FindingID,
+			TaskID:    in.TaskID,
+			VulnClass: in.VulnClass,
+			Name:      in.Name,
+			Severity:  in.Severity,
+			Summary:   in.Summary,
+			AssetIDs:  assets,
+		})
+	}
 	if err := AddFindingTrafficTx(tx, out.FindingID, prepared); err != nil {
 		return nil, err
 	}
-	var err error
 	out.Traffic, err = FindingTrafficTx(tx, out.FindingID)
 	return out, err
 }

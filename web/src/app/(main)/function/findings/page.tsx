@@ -14,6 +14,7 @@ import {
   FileUpIcon,
   FilterXIcon,
   InfoIcon,
+  LayersIcon,
   SearchIcon,
   ShieldAlertIcon,
   TriangleAlertIcon,
@@ -108,7 +109,8 @@ export default function FindingsPage() {
   }, [urlView]);
   const view = urlView as FindingView;
   const { filters, flat, asset, grouped, exportDialog, deepen, retest, expandedRow, reports, requests } = state;
-  const { severity, status, reportState, verificationStatus, vulnclass, task, sort, search, query } = filters;
+  const { severity, status, reportState, verificationStatus, vulnclass, task, sort, search, query, showDuplicates } =
+    filters;
   const { page: flatPage, size: flatPageSize } = state.pagination;
   const { tree: assetTree, scope: assetScope } = asset;
   const { groups, groupTotal, expanded: expandedGroups, findings: groupFindings } = grouped;
@@ -163,6 +165,7 @@ export default function FindingsPage() {
     sort,
     query,
     company,
+    showDuplicates,
   ]);
   const activeFilterFingerprint = React.useRef(filterFingerprint);
   activeFilterFingerprint.current = filterFingerprint;
@@ -212,6 +215,7 @@ export default function FindingsPage() {
           vulnclass?: unknown;
           task?: unknown;
           sort?: unknown;
+          showDuplicates?: unknown;
         };
         if (FINDING_VIEWS.includes(parsed.view as FindingView)) restoredView = parsed.view as FindingView;
         if (parsed.severity === "all" || SEVERITIES.includes(parsed.severity as Severity)) {
@@ -232,6 +236,7 @@ export default function FindingsPage() {
         if (typeof parsed.vulnclass === "string" && parsed.vulnclass) restored.vulnclass = parsed.vulnclass;
         if (typeof parsed.task === "string" && parsed.task) restored.task = parsed.task;
         if (parsed.sort === "severity" || parsed.sort === "time") restored.sort = parsed.sort;
+        if (typeof parsed.showDuplicates === "boolean") restored.showDuplicates = parsed.showDuplicates;
       } catch {
         // Ignore malformed or legacy preferences and retain the defaults.
       }
@@ -250,9 +255,9 @@ export default function FindingsPage() {
     if (!preferencesHydrated) return;
     setLocalStorageValue(
       FINDING_LIST_PREFERENCE_KEY,
-      JSON.stringify({ view, severity, status, reportState, verificationStatus, vulnclass, task, sort }),
+      JSON.stringify({ view, severity, status, reportState, verificationStatus, vulnclass, task, sort, showDuplicates }),
     );
-  }, [preferencesHydrated, reportState, severity, sort, status, task, verificationStatus, view, vulnclass]);
+  }, [preferencesHydrated, reportState, severity, showDuplicates, sort, status, task, verificationStatus, view, vulnclass]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the reducer reads the latest search; re-arm on every keystroke.
   React.useEffect(() => {
@@ -295,6 +300,7 @@ export default function FindingsPage() {
           sort,
           assetScope: activeAssetScope ?? undefined,
           company,
+          showDuplicates,
         },
         ids: [...selectedIds],
       });
@@ -351,6 +357,7 @@ export default function FindingsPage() {
         sort,
         assetScope: activeAssetScope ?? undefined,
         company,
+        showDuplicates,
       });
       if (request !== flatRequest.current || activeFilterFingerprint.current !== requestFilter) return;
       dispatch({ type: "list/loaded", items: result.items, total: result.total });
@@ -374,6 +381,7 @@ export default function FindingsPage() {
     task,
     query,
     sort,
+    showDuplicates,
   ]);
 
   // loadAssetTree fetches the whole asset tree. The tree doesn't change with the selected node (otherwise
@@ -394,6 +402,7 @@ export default function FindingsPage() {
         query,
         sort,
         company,
+        showDuplicates,
       });
       if (request !== assetTreeRequest.current || activeFilterFingerprint.current !== requestFilter) return;
       dispatch({
@@ -408,7 +417,19 @@ export default function FindingsPage() {
       dispatch({ type: "assetTreeLoadFailed" });
       toast.error(t("Failed to load the asset tree: {error}", { error: (e as Error).message }));
     }
-  }, [company, filterFingerprint, reportState, severity, status, verificationStatus, vulnclass, task, query, sort]);
+  }, [
+    company,
+    filterFingerprint,
+    reportState,
+    severity,
+    showDuplicates,
+    status,
+    verificationStatus,
+    vulnclass,
+    task,
+    query,
+    sort,
+  ]);
 
   const refreshGroups = React.useCallback(async () => {
     const requestFilter = filterFingerprint;
@@ -427,6 +448,7 @@ export default function FindingsPage() {
         query,
         sort,
         company,
+        showDuplicates,
       });
       if (request !== groupsRequest.current || activeFilterFingerprint.current !== requestFilter) return;
       dispatch({
@@ -451,6 +473,7 @@ export default function FindingsPage() {
     task,
     query,
     sort,
+    showDuplicates,
   ]);
 
   const loadGroup = React.useCallback(
@@ -473,6 +496,7 @@ export default function FindingsPage() {
           query,
           sort,
           company,
+          showDuplicates,
         });
         if (groupRequests.current[key] !== request || activeFilterFingerprint.current !== requestFilter) return;
         dispatch({
@@ -488,7 +512,18 @@ export default function FindingsPage() {
         dispatch({ type: "groupLoadFailed", key, page: groupPage, pageSize: groupPageSize });
       }
     },
-    [company, filterFingerprint, reportState, severity, status, verificationStatus, vulnclass, query, sort],
+    [
+      company,
+      filterFingerprint,
+      reportState,
+      severity,
+      showDuplicates,
+      status,
+      verificationStatus,
+      vulnclass,
+      query,
+      sort,
+    ],
   );
 
   React.useEffect(() => {
@@ -1113,6 +1148,17 @@ export default function FindingsPage() {
               <SelectItem value="time">{t("By time")}</SelectItem>
             </SelectContent>
           </Select>
+
+          <Button
+            variant={showDuplicates ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={showDuplicates}
+            onClick={() => dispatch({ type: "filterChanged", patch: { showDuplicates: !showDuplicates } })}
+            title={t("Later observations of an issue are hidden by default")}
+          >
+            <LayersIcon className="size-3.5" aria-hidden="true" />
+            {t("Duplicates")}
+          </Button>
 
           {hasActiveFilters && (
             <Button variant="ghost" size="sm" onClick={clearFilters}>

@@ -367,7 +367,8 @@ type FindingDTO struct {
 	ReportState string `json:"report_state"`   // none | submitted | accepted | rejected | duplicate; workflow stage, not a triage verdict
 	Summary     string `json:"summary"`
 	Evidence    string `json:"evidence"`
-	Report      string `json:"report,omitempty"` // detailed report (Markdown); returned only by the detail endpoint, empty in lists
+	Report      string `json:"report,omitempty"`       // detailed report (Markdown); returned only by the detail endpoint, empty in lists
+	DuplicateOf string `json:"duplicate_of,omitempty"` // canonical finding id when this row repeats an existing issue
 
 	IntentID        string            `json:"intent_id,omitempty"`
 	ParamID         string            `json:"param_id,omitempty"`
@@ -515,6 +516,9 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		TS:          rfc3339(f.CreatedAt),
 	}
 	d.Assets = findingAssetDTOs(f.AssetIDs, assets)
+	if f.DuplicateOf != nil {
+		d.DuplicateOf = i64s(*f.DuplicateOf)
+	}
 	if f.TaskID != nil {
 		d.TaskID = i64s(*f.TaskID)
 		d.TaskDescription = f.TaskDescription
