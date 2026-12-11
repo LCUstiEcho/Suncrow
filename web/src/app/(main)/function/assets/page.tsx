@@ -765,7 +765,7 @@ export default function AssetsPage() {
           itemToStringValue={(option) => option.id}
         >
           <ComboboxInput
-            className="h-9 w-60 bg-background sm:w-64"
+            className="h-9 w-52 bg-background sm:w-56"
             placeholder={t("Search companies…")}
             showClear
             aria-label={t("Filter by company")}
