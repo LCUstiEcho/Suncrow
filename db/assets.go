@@ -736,6 +736,28 @@ RETURNING id`, domain, rootDomain, recordType, recordValueArr, ipVal, csegVal, i
 	return id, nil
 }
 
+// ensureServiceSubdomain records the DNS host behind a service observation as
+// a first-class subdomain asset. A URL or open port proves the name exists even
+// when subfinder never listed it, so the subdomain tab and asset families stay
+// consistent with the service view. Root domains and IP literals already have
+// their own rows and are ignored here.
+func (s *AssetStore) ensureServiceSubdomain(domain, rootDomain, ip string, taskID int64) error {
+	domain = strings.TrimSpace(domain)
+	if domain == "" || rootDomain == "" || domain == rootDomain || net.ParseIP(domain) != nil {
+		return nil
+	}
+	req := UpsertSubdomainReq{Domain: domain, TaskID: taskID}
+	if parsed := net.ParseIP(strings.TrimSpace(ip)); parsed != nil {
+		req.RecordType = "A"
+		if parsed.To4() == nil {
+			req.RecordType = "AAAA"
+		}
+		req.RecordValue = []string{parsed.String()}
+	}
+	_, err := s.UpsertSubdomain(req)
+	return err
+}
+
 // =====================================================================
 // UpsertApp
 // =====================================================================
@@ -934,6 +956,14 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
+	// A URL observation proves the DNS name exists even when subfinder or the
+	// target scope never listed it (FOFA rows, passive URLs, crawls). Keep the
+	// host as a first-class subdomain asset so the subdomain tab and asset
+	// families agree with the service view. Root domains and IP literals are
+	// already represented by their own rows.
+	if err := s.ensureServiceSubdomain(domain, rootDomain, req.IP, req.TaskID); err != nil {
+		return 0, err
+	}
 
 	var taskIDs string
 	if req.TaskID > 0 {
@@ -1118,6 +1148,9 @@ func (s *AssetStore) UpsertOtherService(req UpsertOtherServiceReq) (int64, error
 	cseg := calcCSegment(req.IP)
 	companyID, err := s.resolveCompanyWithICP(rootDomain, req.IP, "")
 	if err != nil {
+		return 0, err
+	}
+	if err := s.ensureServiceSubdomain(domain, rootDomain, req.IP, req.TaskID); err != nil {
 		return 0, err
 	}
 
