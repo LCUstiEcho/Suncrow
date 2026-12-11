@@ -4488,6 +4488,7 @@
   "Manual fallback: the node drains first, then replaces its container with the pinned image digest. The new process must report the target version.": "Manuel yedek yol: düğüm önce boşaltılır, ardından kapsayıcısı sabitlenmiş imaj özetiyle değiştirilir. Yeni süreç hedef sürümü bildirmelidir.",
   "nuclei: set dast for fuzzing templates, headless for browser templates, and template_urls for online POCs.": "nuclei: fuzzing şablonları için dast, tarayıcı şablonları için headless, çevrimiçi POC'ler için template_urls ayarlayın.",
   "Katana: JS/XHR extraction is on by default; set headless for SPA rendering and form_extraction for forms.": "Katana: JS/XHR çıkarımı varsayılan olarak açıktır; SPA işleme için headless, formlar için form_extraction ayarlayın.",
+  "rad: Chromium executes JavaScript and follows rendered links; max_urls and exclude_static are enforced by the node before results are stored.": "rad: Chromium JavaScript çalıştırır ve işlenmiş bağlantıları izler; max_urls ve exclude_static sonuçlar kaydedilmeden önce düğümde uygulanır.",
   "({active} active / {revoked} revoked)": "({active} etkin / {revoked} iptal)",
   "Approving one target call pins that host:port and its resolved addresses for this task. Revoking makes the next call ask again.": "Bir hedef çağrısını onaylamak, bu görev için o host:port ve çözümlenen adreslerini sabitler. İptal etmek, sonraki çağrının yeniden sormasını sağlar.",
   "Authorized targets": "Yetkili hedefler",

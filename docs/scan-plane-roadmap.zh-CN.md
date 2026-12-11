@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；控制面高可用仍属后续。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；rad 1.0 Chromium 浏览器爬虫与内置 `web-browser` 工作流已落地；控制面高可用仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 ## 1. 先说结论
@@ -1184,6 +1184,8 @@ fuzzing、headless、DAST、OSINT、token-spray 等）。默认全量扫描会�
 
 > 2026-12-11：新增 `fingerprintx 1.1.19` 引擎与内置 `service-fast` 工作流。控制面把前序 naabu 发现到的端口按目标下发给节点，节点展开为 `HOST:PORT` 输入，fingerprintx 以连接式探测识别 HTTP/HTTPS、SSH、RDP、数据库、消息队列等协议及产品/版本；结果并入服务资产的 product/version/CPE 与 IP 资产的 open_ports。它不需要 raw socket，适合远程节点；深度版本识别仍由 `port-deep` 的 nmap 承担。
 
+> 2026-12-11：新增 `rad 1.0` Chromium 浏览器爬虫与内置 `web-browser` 工作流。节点使用 rad 的 `--text-output`（每行 `METHOD URL`），只解析方法与 URL，不使用会包含 base64 请求/响应正文的 `--json-output`；结果在节点侧先按目标作用域、静态后缀和 `max_urls` 过滤，再写入资产与观测。proxy 标签作业会显式把 `HTTP_PROXY` 传给 rad，避免浏览器绕过节点出网策略。
+
 #### ScopeSentry 的真实执行模型
 
 ScopeSentry 由控制面和扫描节点两部分组成，二者通过 Redis 和 MongoDB 协作：
@@ -1230,7 +1232,7 @@ TargetHandler
 | 端口指纹 | `fingerprintx` | 未单列，当前只在资产字段里预留 | 设计缺口 | 落后 |
 | Web 测绘 | `httpx` + `WebFingerprint`，含 CDN、TLS、技术栈、截图 | `httpx` + `fingerprint` | `httpx` 已接入，默认工作流启用 | 对等 |
 | 历史 URL | `wayback`，聚合 Wayback / AlienVault / Common Crawl | 未单列 | 设计缺口 | 落后 |
-| URL 爬取 | `katana` + `rad` 浏览器爬虫 | `katana` + Chromium | `katana` 已接入，浏览器爬虫未适配 | 部分落后 |
+| URL 爬取 | `katana` + `rad` 浏览器爬虫 | `katana` + `rad` | 两者均已接入；`web-browser` 用 rad 渲染执行 JS，`web-spa` 保留 katana headless | 对等 |
 | 敏感信息 | `sensitive` + `trufflehog` | 未单列 | 设计缺口 | 落后 |
 | 页面监控 | `PageMonitoring`，独立计划任务和 diff | 未设计 | 设计缺口 | 落后 |
 | 目录扫描 | `SentryDir` + 字典 | `ffuf` + 字典 | `ffuf` 已接入，默认工作流未启用 | 对等 |
@@ -1264,7 +1266,7 @@ TargetHandler
 | 子域接管 | `subdomain_security` | P1 | 先做 DNS/CNAME 证据采集，再判断可接管，不直接生成 finding |
 | 端口协议指纹 | `port_fingerprint` | P1 | 补 `fingerprintx` 或等价适配器，输出协议、产品、版本 |
 | 历史 URL | `historical_urls` | P1 | 与 `url_collection` 分开，避免把历史数据和主动爬取混为一谈 |
-| 浏览器爬虫 | `web_crawler` | P1 | `rad` 或 Chromium 驱动，和 `katana` 的静态抓取分开 |
+| 浏览器爬虫 | `web_crawler` | P1 | ✅ `rad` 1.0 + Chromium，内置 `web-browser` 工作流；与 `katana` 的静态抓取分开 |
 | 敏感信息 | `secret_scan` | P1 | `trufflehog` / `sensitive`，结果先进入候选和证据链 |
 | 页面监控 | `page_monitoring` | P2 | 不是一次性扫描，应由定时计划驱动，保存内容 hash 和 diff |
 | App / 小程序 | `app_scan` | P2 | 先做资产模型和导入，再考虑自动化提取 |

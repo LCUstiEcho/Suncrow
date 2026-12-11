@@ -50,6 +50,7 @@ var Formats = []string{
 	"urls-plain",
 	"naabu-jsonl",
 	"katana-jsonl",
+	"rad-text",
 	"trufflehog-jsonl",
 	"fingerprintx-jsonl",
 }
@@ -294,6 +295,8 @@ func Read(format string, r io.Reader, res *Result) error {
 		oversized, err := readJSONLines(r, res.addKatana)
 		res.Oversized += oversized
 		return err
+	case "rad-text":
+		return ReadRadText(r, res)
 	case "urls-plain":
 		return ReadURLsPlain(r, res)
 	case "trufflehog-jsonl":
@@ -799,6 +802,60 @@ func (s *Result) addKatana(line []byte) {
 	s.Assets = append(s.Assets, Asset{Type: "service", URL: u})
 	s.note("urls", u)
 	s.fact("katana: crawled "+u, map[string]any{"url": u})
+}
+
+// ReadRadText reads rad's --text-output format. Each line is normally
+// "<METHOD> <URL>", but older builds emit a bare URL for some sub-requests, so
+// both forms are accepted. Only the method and URL are kept: rad can also dump
+// full requests, and that output must never reach the control plane.
+func ReadRadText(r io.Reader, s *Result) error {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), MaxLineBytes)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if s.full() {
+			break
+		}
+		method := ""
+		raw := line
+		if i := strings.IndexAny(line, " \t"); i > 0 {
+			if head := strings.ToUpper(strings.TrimSpace(line[:i])); httpMethod(head) {
+				method = head
+				raw = strings.TrimSpace(line[i:])
+			}
+		}
+		u, host := URL(raw)
+		if u == "" {
+			s.Skipped++
+			continue
+		}
+		if s.urls[u] {
+			s.Skipped++
+			continue
+		}
+		s.Events++
+		s.hosts[host] = true
+		s.urls[u] = true
+		s.Assets = append(s.Assets, Asset{Type: "service", URL: u})
+		s.note("urls", u)
+		detail := map[string]any{"url": u}
+		if method != "" {
+			detail["method"] = method
+		}
+		s.fact("rad: crawled "+u, detail)
+	}
+	return sc.Err()
+}
+
+func httpMethod(raw string) bool {
+	switch raw {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT":
+		return true
+	}
+	return false
 }
 
 // ---- passive URLs (gau) ----

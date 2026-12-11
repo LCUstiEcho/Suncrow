@@ -28,6 +28,7 @@ func TestEnsureBuiltinProfilesSeedsLibrary(t *testing.T) {
 		"web-dir":               false,
 		"web-spa":               false,
 		"web-api":               false,
+		"web-browser":           false,
 		"port-surface":          false,
 		"port-surface-1000":     false,
 		"full-port-surface":     false,

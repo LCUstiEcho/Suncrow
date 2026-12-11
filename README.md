@@ -192,7 +192,7 @@ from one Message center: push channels, chat bot, delivery records and global se
 | AI runtime | Planner/worker execution, Anthropic and OpenAI-compatible providers, provider pool, quota-aware failover, live model tests |
 | Evidence | Traffic capture/replay, request/response evidence, command output, finding retest and review state |
 | Assets | Unified inventory, source provenance, asset families, DNS/HTTP enrichment, favicons, screenshots, scan history, traffic-capture import |
-| Scan plane | Jobs, versioned workflows, schedules, local/remote nodes, engine packs, sealed subfinder provider keys delivered per node, fingerprintx service fingerprinting, trufflehog secret scanning, fingerprints, page monitors, job-to-job asset diffs, cross-job candidate dedup |
+| Scan plane | Jobs, versioned workflows, schedules, local/remote nodes, engine packs, sealed subfinder provider keys delivered per node, fingerprintx service fingerprinting, rad Chromium browser crawling, trufflehog secret scanning, fingerprints, page monitors, job-to-job asset diffs, cross-job candidate dedup |
 | External sources | FOFA config/accounts/queries/refresh plans, Hunter search/import, App Store app discovery, ICP filing backfill, preview/import, ScopeSentry sync, external scan-result ingestion |
 | Operations | Companies and scopes, tasks, approvals, message center, users, audit logs, backups, reinstall, active-passive control-plane coordination via `GET /api/system/control-plane` |
 | Deployment | Docker Compose, one-click install/update/reinstall, single binary, remote Kali deploy script |

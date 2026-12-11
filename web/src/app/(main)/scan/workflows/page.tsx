@@ -102,6 +102,7 @@ const KNOWN_ENGINES = [
   "httpx",
   "naabu",
   "katana",
+  "rad",
   "nuclei",
   "ffuf",
   "nmap",
@@ -367,6 +368,39 @@ const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }
         input: "http_url",
         batch_size: 50,
         depends_on: ["websites", "crawl"],
+        params: SEVERITY_PARAMS,
+      },
+    ],
+  },
+  {
+    id: "web-browser",
+    label: "Browser crawl (rad + Chromium)",
+    stages: [
+      { id: "discovery", stage: "discovery", engine: "subfinder", input: "root_domain", batch_size: 1 },
+      {
+        id: "websites",
+        stage: "websites",
+        engine: "httpx",
+        input: "subdomain",
+        batch_size: 100,
+        depends_on: ["discovery"],
+      },
+      {
+        id: "crawl",
+        stage: "crawl",
+        engine: "rad",
+        input: "http_url",
+        batch_size: 5,
+        depends_on: ["websites"],
+        params: { max_urls: 2000, exclude_static: true },
+      },
+      {
+        id: "vulnerability",
+        stage: "vulnerability",
+        engine: "nuclei",
+        input: "http_url",
+        batch_size: 50,
+        depends_on: ["crawl"],
         params: SEVERITY_PARAMS,
       },
     ],
@@ -1580,6 +1614,11 @@ function WorkflowDialog({
                   {selected.engine === "katana" ? (
                     <p className="text-[10px] text-muted-foreground">
                       {t("Katana: JS/XHR extraction is on by default; set headless for SPA rendering and form_extraction for forms.")}
+                    </p>
+                  ) : null}
+                  {selected.engine === "rad" ? (
+                    <p className="text-[10px] text-muted-foreground">
+                      {t("rad: Chromium executes JavaScript and follows rendered links; max_urls and exclude_static are enforced by the node before results are stored.")}
                     </p>
                   ) : null}
                   {selected.engine === "ffuf" ? (
