@@ -146,8 +146,7 @@ export const sidebarItems: NavGroup[] = [
         icon: FolderOpen,
         permission: "workspace",
       },
-      { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe, permission: "operate" },
-      { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity, permission: "operate" },
+      { id: "traffic", title: t("Traffic capture"), url: "/function/traffic", icon: Activity, permission: "operate" },
       {
         id: "commands",
         title: t("Tool Execution"),
@@ -162,6 +161,7 @@ export const sidebarItems: NavGroup[] = [
         icon: Radio,
         permission: "system_admin",
       },
+      { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe, permission: "operate" },
     ],
   },
   {
