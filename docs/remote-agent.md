@@ -1397,6 +1397,11 @@ Windows 10/Server 2016），只保留 `tunnel` 模式，不提供 worker/native�
   `SUNCROW_LOCAL_EGRESS_ADDR`/`SUNCROW_LOCAL_EGRESS_ADVERTISE` 已配置。
   未满足时，preflight 选择 `local_worker=true` 会返回 409，不能假装“exe 已上线
   就能执行”。
+- 如果 worker agent 本身运行在容器中、只挂载宿主机的 Docker socket 来创建任务
+  容器，必须把 `SUNCROW_HOST_WORKSPACE_ROOT` 和 `SUNCROW_HOST_AUDIT_ROOT` 设为
+  宿主机上的真实路径。否则 agent 容器内的 TaskFS 路径与任务容器的 bind mount
+  会指向不同目录：TaskFS 能读写文件，但任务容器里的 `/workspace` 看不到。
+  直接运行在宿主机上的 worker 不需要这两个变量。
 - Windows 不再要求 Docker Desktop、WSL2 或 npipe；相关代码和验收项从 P1 删除。
 
 ### 18.6 服务集成
