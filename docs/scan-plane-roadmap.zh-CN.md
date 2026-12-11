@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；控制面高可用仍属后续。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；控制面高可用仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 ## 1. 先说结论
@@ -69,6 +69,8 @@ Suncrow 单一控制面
 - `scripts/restore-drill.sh` 可把备份恢复到临时库并校验 migration head 与核心表行数；Compose 提供可选的本地 `registry:2` profile；
 - `POST /api/scan/import` 支持 multipart 导入外部扫描结果，记录导入批次、items 和幂等结果，资产来源标记为 `import`；
 - 跨作业候选去重：`scan_candidates.fingerprint` 按企业、资产、引擎、模板、类别、严重级别和 URL 路径归一，规范行持有唯一 `dedup_key`，重复行保留各自作业/观测历史并指向 `duplicate_of`；默认候选列表隐藏重复项，作业详情可切换显示；
+- Agent 漏洞跨作业去重：`0085_finding_dedup.sql` 为 `findings` 增加 `fingerprint` / `dedup_key` / `duplicate_of`；指纹由漏洞类别、名称、严重级别、归一化资产集合和证据中的目标路径组成，不含 task_id；同一次漏洞在后续作业再次被 Agent 确认时保留自己的 task/node 历史并指向规范行。全局漏洞列表、统计、资产树和导出默认只计规范行，页面可切换到“重复项”；重复项不再重复触发漏洞通知；
+- IPv6 扫描链路：`nmap` 对纯 IPv6 工作项自动加 `-6`，`naabu` 加 `-iv 6`；控制面在创建 port 扫描工作项时按 IPv4/IPv6 字面量拆批，避免 nmap 在同一进程里混跑两个地址族，`params.ip_version` 仍可由工作流显式覆盖；
 - 流量资产桥：`POST /api/traffic/assets/import` 把录制代理捕获的主机和 HTTP 响应导入资产库，provenance 标记为 `traffic`；操作员显式选择企业，不会反向覆盖已有的显式归属；
 - Hunter 资产源：`scan/hunter` 客户端、`/api/asset-sources/hunter/*` 配置/测试/搜索接口和资产同步页 Hunter Tab，复用 FOFA 的预览批次与按 run 导入管线，provenance 标记为 `hunter`；
 - 本机扫描节点 token 文件在控制面容器重建后仍保持 `65532:65532 0400`，节点可以继续读取；
@@ -249,7 +251,7 @@ TLS 与证书只在直连 pinned dialer（`intercept.GateOn`）时采集。经�
 - **provenance**：`source_kind = hunter`、`source_ref = hunter:run:<id>`，优先级低于 FOFA、高于 ScopeSentry，不会把外部索引时间当成 Suncrow 的直接观测时间；
 - **边界**：与 FOFA 一样，不自动写企业 scope、不创建 finding、不更新既有资产的 `last_seen`；API Key 由部署方自行提供。
 
-### 2.5.3 流量资产桥与跨作业候选去重
+### 2.5.3 流量资产桥、候选去重与漏洞去重
 
 录制代理已经保存了主机、URL 和状态码，但此前这些数据不会进入资产库。`POST /api/traffic/assets/import` 把它们桥接进来：
 
@@ -259,6 +261,8 @@ TLS 与证书只在直连 pinned dialer（`intercept.GateOn`）时采集。经�
 - **provenance**：`source_kind = traffic`、`source_ref = traffic:capture`、`engine = mitmproxy`，优先级 70，低于原生扫描、高于 Agent。
 
 跨作业去重解决同一模板在每个作业重复出现的问题：`0082_scan_candidate_dedup.sql` 增加 `fingerprint`、`dedup_key` 和 `duplicate_of`。指纹由企业、资产、引擎、模板、类别、严重级别、URL 路径和标题归一后哈希；查询参数和 fragment 会被丢弃，避免同一问题因参数不同被拆成多条。规范行持有唯一 `dedup_key`，重复行保留自己的 `job_id` / `observation_id` 并指向规范行。默认候选列表只显示规范行，API 传 `include_duplicates=1` 或作业详情打开“重复项”后可见全部。
+
+Agent 确认的漏洞也按同一原则去重：`0085_finding_dedup.sql` 让 `findings` 拥有 `fingerprint`、唯一的 `dedup_key` 和 `duplicate_of`。指纹不包含 task_id，而是由 `vulnclass + name + severity + 归一化 asset_ids + 证据中的 URL host/path` 组成；无资产锚点的 finding 才把 task_id 纳入指纹，避免把无关任务合并。重复 finding 仍保留自己的 task/node 行，列表和统计默认不重复计数；API 传 `include_duplicates=1` 或页面打开“重复项”后可见，重复项不会再触发一次漏洞通知。
 
 ### 2.6 当前容器镜像的真实差异
 

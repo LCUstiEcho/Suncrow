@@ -2,10 +2,13 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +39,8 @@ type DBFinding struct {
 	VerificationStatus string // verified / unverified / blocked / not_assessed / false_positive
 	VerificationNote   string // why the status was reached; empty when verified
 	Report             string // detailed report (Markdown); only populated by GetFinding, not by list queries
+	Fingerprint        string
+	DuplicateOf        *int64 // canonical finding id when this row is a later discovery
 	CreatedAt          time.Time
 	TaskDescription    string // populated via LEFT JOIN on tasks
 
@@ -119,13 +124,158 @@ func (d *DB) AddFinding(taskID, nodeID int64, vulnclass, name, severity, summary
 	if nodeID > 0 {
 		nid = &nodeID
 	}
-	var id int64
-	err := d.QueryRow(
-		`INSERT INTO findings (task_id, node_id, vulnclass, name, severity, summary, evidence, worker, asset_ids)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		tid, nid, vulnclass, name, severity, summary, evidence, worker, string(aidsJSON),
-	).Scan(&id)
+	id, _, err := insertFindingRow(d, findingInsert{
+		taskID: tid, nodeID: nid, vulnclass: vulnclass, name: name, severity: severity,
+		summary: summary, evidence: evidence, worker: worker, assetIDsJSON: string(aidsJSON),
+	})
 	return id, err
+}
+
+// findingQuerier is implemented by *DB and *sql.Tx; both insert paths share it
+// so agent findings and standalone findings get identical dedup semantics.
+type findingQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+type findingInsert struct {
+	taskID, nodeID                               *int64
+	vulnclass, name, severity, summary, evidence string
+	worker, assetIDsJSON                         string
+	counterevidence, confidenceRationale         string
+}
+
+// insertFindingRow records one finding. The first observation of an identity
+// becomes the canonical row (dedup_key set); later observations keep their own
+// task/node history, get dedup_key = '' and point at it through duplicate_of.
+// The returned id is always the row just inserted; duplicateOf is the canonical
+// id when this was a duplicate.
+func insertFindingRow(q findingQuerier, in findingInsert) (id int64, duplicateOf int64, err error) {
+	var taskID, nodeID int64
+	if in.taskID != nil {
+		taskID = *in.taskID
+	}
+	if in.nodeID != nil {
+		nodeID = *in.nodeID
+	}
+	var assetIDs []int64
+	_ = json.Unmarshal([]byte(in.assetIDsJSON), &assetIDs)
+	if assetIDs == nil {
+		assetIDs = []int64{}
+	}
+	rawAssets, _ := json.Marshal(assetIDs)
+	in.assetIDsJSON = string(rawAssets)
+	fingerprint := findingFingerprint(in.vulnclass, in.name, in.severity, in.summary, in.evidence, assetIDs, taskID)
+	key := fingerprint
+	if len(assetIDs) == 0 && taskID == 0 {
+		// Without an asset or task there is no safe identity to merge on.
+		key = ""
+	}
+	if key == "" {
+		err = q.QueryRow(`
+INSERT INTO findings(task_id, node_id, vulnclass, name, severity, summary, evidence, worker,
+                     asset_ids, counterevidence, confidence_rationale, fingerprint, dedup_key)
+VALUES(NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, '')
+RETURNING id`,
+			taskID, nodeID, in.vulnclass, in.name, in.severity, in.summary, in.evidence, in.worker,
+			in.assetIDsJSON, in.counterevidence, in.confidenceRationale, fingerprint).Scan(&id)
+		return id, 0, err
+	}
+
+	// ON CONFLICT on the partial unique index makes this race-safe even inside
+	// a caller's transaction: a concurrent canonical insert returns no row
+	// instead of aborting the transaction with a unique violation.
+	err = q.QueryRow(`
+INSERT INTO findings(task_id, node_id, vulnclass, name, severity, summary, evidence, worker,
+                     asset_ids, counterevidence, confidence_rationale, fingerprint, dedup_key)
+VALUES(NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+ON CONFLICT (dedup_key) WHERE dedup_key <> '' DO NOTHING
+RETURNING id`,
+		taskID, nodeID, in.vulnclass, in.name, in.severity, in.summary, in.evidence, in.worker,
+		in.assetIDsJSON, in.counterevidence, in.confidenceRationale, fingerprint, key).Scan(&id)
+	if err == nil {
+		return id, 0, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, err
+	}
+	if err := q.QueryRow(`SELECT id FROM findings WHERE dedup_key=$1`, key).Scan(&duplicateOf); err != nil {
+		return 0, 0, err
+	}
+	err = q.QueryRow(`
+INSERT INTO findings(task_id, node_id, vulnclass, name, severity, summary, evidence, worker,
+                     asset_ids, counterevidence, confidence_rationale, fingerprint, dedup_key, duplicate_of)
+VALUES(NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, '', $13)
+RETURNING id`,
+		taskID, nodeID, in.vulnclass, in.name, in.severity, in.summary, in.evidence, in.worker,
+		in.assetIDsJSON, in.counterevidence, in.confidenceRationale, fingerprint, duplicateOf).Scan(&id)
+	return id, duplicateOf, err
+}
+
+// findingFingerprint is the cross-task identity of an agent finding. Titles,
+// severity and the anchored assets must match, plus the evidence's target path
+// (query strings and fragments dropped). Findings with no asset anchor include
+// the task id: without an owner there is no safe cross-task merge.
+func findingFingerprint(vulnclass, name, severity, summary, evidence string, assetIDs []int64, taskID int64) string {
+	ids := append([]int64(nil), assetIDs...)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	parts := []string{
+		normalizeFindingToken(vulnclass),
+		normalizeFindingToken(name),
+		normalizeFindingToken(severity),
+	}
+	seen := map[int64]bool{}
+	assetCount := 0
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		assetCount++
+		parts = append(parts, "asset:"+strconv.FormatInt(id, 10))
+	}
+	if assetCount == 0 {
+		parts = append(parts, "task:"+strconv.FormatInt(taskID, 10))
+	}
+	parts = append(parts, "subject:"+findingEvidenceSubject(evidence, summary))
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))
+	return hex.EncodeToString(sum[:])
+}
+
+func normalizeFindingToken(raw string) string {
+	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(raw))), " ")
+}
+
+// findingEvidenceSubject pulls the most stable location out of a proof blob.
+// The first HTTP(S) URL is reduced to host+path so per-parameter query strings
+// do not create new identities. When no URL is present the proof itself (or
+// the summary as a fallback) is normalized and truncated.
+func findingEvidenceSubject(evidence, summary string) string {
+	lower := strings.ToLower(evidence)
+	for _, prefix := range []string{"https://", "http://"} {
+		idx := strings.Index(lower, prefix)
+		if idx < 0 {
+			continue
+		}
+		raw := evidence[idx:]
+		if end := strings.IndexAny(raw, " \t\r\n\"'<>`"); end >= 0 {
+			raw = raw[:end]
+		}
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			path := strings.TrimSuffix(u.EscapedPath(), "/")
+			if path == "" {
+				path = "/"
+			}
+			return strings.ToLower(u.Hostname()) + strings.ToLower(path)
+		}
+	}
+	subject := normalizeFindingToken(evidence)
+	if subject == "" {
+		subject = normalizeFindingToken(summary)
+	}
+	if len(subject) > 240 {
+		subject = subject[:240]
+	}
+	return subject
 }
 
 // findingSelectCols is the column list (with task_description join) every finding
@@ -135,7 +285,8 @@ const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.n
 	       COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
 	       f.poe_level, COALESCE(f.verification_status, 'unverified'), COALESCE(f.verification_note, ''),
 	       f.counterevidence, f.confidence_rationale,
- (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id)`
+ (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),
+	       COALESCE(f.fingerprint, ''), f.duplicate_of`
 
 // scanFindings materializes rows selected via findingSelectCols.
 func scanFindings(rows interface {
@@ -147,9 +298,14 @@ func scanFindings(rows interface {
 	for rows.Next() {
 		f := &DBFinding{}
 		var aidsJSON string
+		var duplicateOf sql.NullInt64
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.ReportState, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount); err != nil {
+			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.ReportState, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Fingerprint, &duplicateOf); err != nil {
 			return nil, err
+		}
+		if duplicateOf.Valid {
+			id := duplicateOf.Int64
+			f.DuplicateOf = &id
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
 		out = append(out, f)
@@ -167,6 +323,7 @@ func (d *DB) ListFindings(limit int) ([]*DBFinding, error) {
 		SELECT `+findingSelectCols+`
 		FROM findings f
 		LEFT JOIN tasks t ON f.task_id = t.id
+		WHERE f.duplicate_of IS NULL
 		ORDER BY f.created_at DESC
 		LIMIT $1`, limit)
 	if err != nil {
@@ -211,6 +368,11 @@ type FindingFilter struct {
 	companyID       int64   // > 0 once resolved to an existing company
 	companyAssetIDs []int64 // the assets that company owns
 	companyMiss     bool    // unknown or non-numeric company → result is always empty
+
+	// IncludeDuplicates surfaces later observations that point at a canonical
+	// finding. Lists, stats, the asset tree and exports hide them by default so
+	// one issue counts once; the UI can opt in to show the full history.
+	IncludeDuplicates bool
 }
 
 // FindingUnassignedTask is the task filter sentinel for findings whose task is
@@ -224,6 +386,9 @@ const FindingUnassignedTask = "__unassigned__"
 func (f FindingFilter) where() (string, []any) {
 	var conds []string
 	var args []any
+	if !f.IncludeDuplicates {
+		conds = append(conds, "f.duplicate_of IS NULL")
+	}
 	add := func(col, val string) {
 		if val == "" {
 			return
@@ -618,10 +783,15 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 	for rows.Next() {
 		f := &DBFinding{}
 		var aidsJSON string
+		var duplicateOf sql.NullInt64
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.ReportState, &f.CreatedAt,
-			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Report); err != nil {
+			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Fingerprint, &duplicateOf, &f.Report); err != nil {
 			return nil, err
+		}
+		if duplicateOf.Valid {
+			id := duplicateOf.Int64
+			f.DuplicateOf = &id
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
 		out = append(out, f)
@@ -767,13 +937,14 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 	f := &DBFinding{}
 	var aidsJSON string
+	var duplicateOf sql.NullInt64
 	err := d.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, '')
 		FROM findings f
 		LEFT JOIN tasks t ON f.task_id = t.id
 		WHERE f.id = $1`, id).Scan(
 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.ReportState, &f.CreatedAt,
-		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Report)
+		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Fingerprint, &duplicateOf, &f.Report)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -781,6 +952,10 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
+	if duplicateOf.Valid {
+		canonical := duplicateOf.Int64
+		f.DuplicateOf = &canonical
+	}
 	return f, nil
 }
 

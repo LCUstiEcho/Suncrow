@@ -281,6 +281,9 @@ export function FindingsTable({
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
                     <div className="flex flex-wrap items-center gap-1">
+                      {f.duplicate_of && (
+                        <Badge variant="secondary">{t("Duplicate of #{id}", { id: f.duplicate_of })}</Badge>
+                      )}
                       <Badge variant="outline">{t("Traffic evidence: {count}", { count: f.traffic_count ?? 0 })}</Badge>
                       <VerificationBadge finding={f} />
                     </div>

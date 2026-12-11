@@ -41,6 +41,8 @@ func findingFilterFromQuery(q url.Values) db.FindingFilter {
 		AssetScope: strings.TrimSpace(q.Get("asset_scope")),
 		// company is the sidebar switcher; it also narrows the asset tree.
 		Company: strings.TrimSpace(q.Get("company")),
+		// Duplicate observations are hidden by default so one issue counts once.
+		IncludeDuplicates: q.Get("include_duplicates") == "1",
 	}
 }
 
