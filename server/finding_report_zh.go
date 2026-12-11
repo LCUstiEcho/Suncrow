@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/norma/llm"
+	"github.com/Autumn-27/norma/transcript"
 )
 
 const (
@@ -31,6 +32,13 @@ Rules:
 // translation of an English report. It is deliberately a single non-streaming
 // call: no tools, no conversation history, and no authority beyond translating.
 func translateFindingReport(ctx context.Context, provider llm.Provider, report string) (string, error) {
+	// A bare provider call bypasses the agent session loop, so no session id is
+	// attached to the context. Gateways that route or cache by a configured
+	// session header (OpenCode Go returns 400 MissingSessionID) need one even
+	// for this one-shot translation.
+	if transcript.SessionIDFrom(ctx) == "" {
+		ctx = transcript.WithSessionID(ctx, "finding-report-zh-"+transcript.NewSessionID())
+	}
 	msg, stop, _, err := provider.Complete(ctx, llm.CompletionRequest{
 		System:    []string{findingReportZHSystemPrompt},
 		Messages:  []llm.Message{llm.UserText("<report>\n" + report + "\n</report>")},

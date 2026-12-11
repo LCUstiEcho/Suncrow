@@ -7,10 +7,12 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/norma/llm"
+	"github.com/Autumn-27/norma/transcript"
 )
 
 type reportZhProvider struct {
 	request llm.CompletionRequest
+	session string
 	reply   string
 	stop    string
 	err     error
@@ -20,8 +22,9 @@ func (p *reportZhProvider) Stream(context.Context, llm.CompletionRequest) iter.S
 	return func(func(llm.StreamEvent, error) bool) {}
 }
 
-func (p *reportZhProvider) Complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+func (p *reportZhProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	p.request = req
+	p.session = transcript.SessionIDFrom(ctx)
 	if p.err != nil {
 		return llm.Message{}, "", llm.Usage{}, p.err
 	}
@@ -51,6 +54,9 @@ func TestTranslateFindingReportContractAndWrapper(t *testing.T) {
 	}
 	if p.request.Thinking != "disabled" {
 		t.Fatalf("translation must disable thinking, got %q", p.request.Thinking)
+	}
+	if p.session == "" {
+		t.Fatal("translation must carry a session id for session-header gateways")
 	}
 }
 
