@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/link"
+	"github.com/LCUstiEcho/suncrow/sandbox"
 )
 
 func (s *Server) taskExecutionStore() *db.TaskExecutionStore {
@@ -375,6 +377,211 @@ func (s *Server) taskExecutionRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	s.localEgress.unregister(taskID, "")
 	writeJSON(w, http.StatusOK, map[string]any{"released": true})
+}
+
+// taskVerifyCheck is one plane of the task execution self-test.
+type taskVerifyCheck struct {
+	Name       string `json:"name"`
+	OK         bool   `json:"ok"`
+	Skipped    bool   `json:"skipped,omitempty"`
+	Detail     string `json:"detail"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
+type taskVerifyResponse struct {
+	TaskID   int64             `json:"task_id"`
+	WorkerID string            `json:"worker_runner_id,omitempty"`
+	TunnelID string            `json:"egress_runner_id,omitempty"`
+	Plane    string            `json:"execution_plane"`
+	OK       bool              `json:"ok"`
+	Checks   []taskVerifyCheck `json:"checks"`
+}
+
+// taskExecutionVerify exercises the bound task path from the panel outward:
+// exec runs a command through the worker link, taskfs round-trips a marker and
+// reads it back from inside the task container, and egress fetches probe_url
+// through the frozen scope. A failed check is reported in the payload instead
+// of as an HTTP error so an operator sees which plane broke.
+func (s *Server) taskExecutionVerify(w http.ResponseWriter, r *http.Request) {
+	store := s.taskExecutionStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	if s.sandboxClient == nil {
+		writeErr(w, http.StatusConflict, "sandbox runner is not configured")
+		return
+	}
+	taskID, err := taskIDFromPath(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid task id")
+		return
+	}
+	var body struct {
+		ProbeURL       string `json:"probe_url"`
+		TimeoutSeconds int    `json:"timeout_seconds"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if !decodeProxyBody(w, r, &body) {
+			return
+		}
+	}
+	timeout := body.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = 30
+	}
+	if timeout > 120 {
+		timeout = 120
+	}
+	probeURL := strings.TrimSpace(body.ProbeURL)
+	if probeURL != "" {
+		u, perr := url.Parse(probeURL)
+		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			writeErr(w, http.StatusBadRequest, "probe_url must be an absolute http(s) URL")
+			return
+		}
+	}
+	route, err := store.ExecutionRoute(r.Context(), taskID)
+	if err != nil {
+		writeTaskExecutionError(w, err)
+		return
+	}
+	if route.Reservation == nil {
+		writeErr(w, http.StatusConflict, "task has no active execution binding; run preflight first")
+		return
+	}
+	scope := route.Reservation.Scope
+	taskIDStr := strconv.FormatInt(taskID, 10)
+	runCtx, cancel := context.WithTimeout(r.Context(), time.Duration(3*timeout+15)*time.Second)
+	defer cancel()
+
+	exec := func(argv []string, env map[string]string, timeoutMS int) sandbox.ExecResponse {
+		start := time.Now()
+		resp, err := s.sandboxClient.Exec(runCtx, taskIDStr, sandbox.ExecRequest{
+			Argv: argv, Workdir: "/workspace", TimeoutMS: timeoutMS, Env: env,
+			ScopeDomains: scope.Domains, ScopeCIDRs: scope.CIDRs,
+		})
+		if err != nil {
+			resp.Stderr = strings.TrimSpace(resp.Stderr + " " + err.Error())
+		}
+		if resp.DurationMS == 0 {
+			resp.DurationMS = time.Since(start).Milliseconds()
+		}
+		return resp
+	}
+
+	out := taskVerifyResponse{
+		TaskID: taskID, WorkerID: route.WorkerID, TunnelID: "",
+		Plane: "panel", Checks: []taskVerifyCheck{},
+	}
+	if out.WorkerID != "" {
+		out.Plane = "runner"
+	}
+	if binding, berr := store.GetBinding(r.Context(), taskID); berr == nil {
+		out.TunnelID = binding.TunnelID
+	}
+
+	execCheck := func(name, detail string, ok bool, started time.Time) {
+		out.Checks = append(out.Checks, taskVerifyCheck{
+			Name: name, OK: ok, Detail: detail,
+			DurationMS: time.Since(started).Milliseconds(),
+		})
+	}
+
+	started := time.Now()
+	resp := exec([]string{"bash", "-c", "id; pwd"}, nil, timeout*1000)
+	execOK := resp.ExitCode == 0 && strings.Contains(resp.Stdout, "uid=") &&
+		strings.Contains(resp.Stdout, "/workspace")
+	detail := strings.TrimSpace(resp.Stdout)
+	if !execOK {
+		detail = strings.TrimSpace(detail + " " + resp.Stderr)
+	}
+	if detail == "" {
+		detail = "no output"
+	}
+	execCheck("exec", truncateProbeReason(detail), execOK, started)
+
+	started = time.Now()
+	if provider, ok := s.sandboxClient.(TaskFSProvider); ok {
+		fsClient, ferr := provider.TaskFS(runCtx, taskIDStr)
+		switch {
+		case ferr != nil:
+			execCheck("taskfs", ferr.Error(), false, started)
+		case fsClient == nil:
+			out.Checks = append(out.Checks, taskVerifyCheck{
+				Name: "taskfs", OK: true, Skipped: true,
+				Detail: "panel-local task; TaskFS is the panel workspace",
+				DurationMS: time.Since(started).Milliseconds(),
+			})
+		default:
+			nonce := "taskfs-" + uuid.NewString()
+			marker := ".suncrow/verify.txt"
+			fsErr := fsClient.MkdirAll(runCtx, ".suncrow", 0o755)
+			if fsErr == nil {
+				fsErr = fsClient.WriteFile(runCtx, marker, []byte(nonce), 0o600)
+			}
+			if fsErr != nil {
+				execCheck("taskfs", fsErr.Error(), false, started)
+			} else if data, rerr := fsClient.ReadFile(runCtx, marker); rerr != nil || string(data) != nonce {
+				execCheck("taskfs", "TaskFS read-back mismatch", false, started)
+			} else {
+				cat := exec([]string{"bash", "-c", "cat /workspace/" + marker}, nil, timeout*1000)
+				ok := cat.ExitCode == 0 && strings.TrimSpace(cat.Stdout) == nonce
+				if !ok {
+					execCheck("taskfs", "marker written through TaskFS is not visible at /workspace: "+
+						truncateProbeReason(strings.TrimSpace(cat.Stdout+" "+cat.Stderr)), false, started)
+				} else {
+					execCheck("taskfs", "TaskFS write is readable at /workspace", true, started)
+				}
+			}
+		}
+	} else {
+		out.Checks = append(out.Checks, taskVerifyCheck{
+			Name: "taskfs", OK: true, Skipped: true, Detail: "TaskFS is not provided by this runner",
+			DurationMS: time.Since(started).Milliseconds(),
+		})
+	}
+
+	if probeURL != "" {
+		started = time.Now()
+		script := `code=$(curl -sS --max-time 15 -o /tmp/suncrow-verify.out -w '%{http_code}' "$SUNCROW_VERIFY_URL"); ` +
+			`echo "HTTP:$code"; head -c 400 /tmp/suncrow-verify.out`
+		egress := exec([]string{"bash", "-c", script}, map[string]string{"SUNCROW_VERIFY_URL": probeURL}, timeout*1000)
+		line := strings.TrimSpace(egress.Stdout)
+		ok := false
+		if code, _, found := strings.Cut(line, "\n"); found || code != "" {
+			ok = strings.HasPrefix(code, "HTTP:2") || strings.HasPrefix(code, "HTTP:3")
+		}
+		detail := line
+		if !ok {
+			detail = strings.TrimSpace(line + " " + egress.Stderr)
+		}
+		if detail == "" {
+			detail = "no output"
+		}
+		execCheck("egress", truncateProbeReason(detail), ok, started)
+	} else {
+		out.Checks = append(out.Checks, taskVerifyCheck{
+			Name: "egress", OK: true, Skipped: true, Detail: "no probe_url supplied",
+		})
+	}
+
+	out.OK = true
+	for _, check := range out.Checks {
+		if !check.OK {
+			out.OK = false
+		}
+	}
+	if s.m != nil && s.m.pg != nil {
+		_ = s.m.pg.RecordUserAudit(nil, s.approver(r), "proxy.exec.verify",
+			fmt.Sprintf("task:%d", taskID), nil,
+			map[string]any{
+				"ok": out.OK, "execution_plane": out.Plane,
+				"worker_runner_id": out.WorkerID, "egress_runner_id": out.TunnelID,
+				"probe_url": probeURL,
+			}, clientIP(r, s.trustedProxies))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // reinstallTunnelReservations replays active reservations after a tunnel

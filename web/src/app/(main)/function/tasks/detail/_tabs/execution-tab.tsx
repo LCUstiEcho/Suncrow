@@ -8,6 +8,7 @@ import {
   CopyIcon,
   KeyRoundIcon,
   NetworkIcon,
+  PlayIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
@@ -31,7 +32,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { ProxyNode, TaskExecutionBinding, TaskPreflightResult } from "@/lib/types";
+import type { ProxyNode, TaskExecutionBinding, TaskPreflightResult, TaskVerifyResult } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 
 const STATE_LABEL: Record<string, string> = {
@@ -62,6 +63,9 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
   const [preflightOpen, setPreflightOpen] = React.useState(false);
   const [result, setResult] = React.useState<TaskPreflightResult | null>(null);
   const [released, setReleased] = React.useState(false);
+  const [verifyProbe, setVerifyProbe] = React.useState("");
+  const [verifying, setVerifying] = React.useState(false);
+  const [verifyResult, setVerifyResult] = React.useState<TaskVerifyResult | null>(null);
 
   const load = React.useCallback(async () => {
     setRefreshing(true);
@@ -81,6 +85,7 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
     setBinding(null);
     setResult(null);
     setReleased(false);
+    setVerifyResult(null);
     void load();
   }, [load]);
 
@@ -99,6 +104,22 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
       await load();
     } catch (err) {
       toast.error(t("Release failed: {error}", { error: (err as Error).message }));
+    }
+  }
+
+  async function verify() {
+    setVerifying(true);
+    try {
+      const outcome = await api.taskVerifyExecution(taskId, {
+        probe_url: verifyProbe.trim() || undefined,
+      });
+      setVerifyResult(outcome);
+      if (outcome.ok) toast.success(t("Link self-test passed"));
+      else toast.error(t("Link self-test failed; check the failing plane below"));
+    } catch (err) {
+      toast.error(t("Self-test could not run: {error}", { error: (err as Error).message }));
+    } finally {
+      setVerifying(false);
     }
   }
 
@@ -206,6 +227,80 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
+
+      {binding?.reservation && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <PlayIcon className="size-4 text-primary" /> {t("Link self-test")}
+            </CardTitle>
+            <CardDescription>
+              {t(
+                "Runs id/pwd at the execution location, round-trips a TaskFS marker into the task container, and optionally fetches a URL through the egress path. Use it after preflight and before starting a task.",
+              )}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                value={verifyProbe}
+                onChange={(event) => setVerifyProbe(event.target.value)}
+                placeholder={t("Optional probe URL, e.g. http://10.0.0.5:8080/")}
+                className="font-mono text-xs"
+              />
+              <Button size="sm" onClick={() => void verify()} disabled={verifying}>
+                <PlayIcon className={cn("size-4", verifying && "animate-pulse")} />
+                {t("Run self-test")}
+              </Button>
+            </div>
+            {verifyResult && (
+              <div className="space-y-2">
+                <p className="text-muted-foreground text-xs">
+                  {t("Execution plane: {plane}", {
+                    plane:
+                      verifyResult.execution_plane === "runner"
+                        ? t("Remote worker")
+                        : t("Panel local worker"),
+                  })}
+                </p>
+                <ul className="space-y-1">
+                  {verifyResult.checks.map((check) => (
+                    <li
+                      key={check.name}
+                      className="flex items-start gap-2 rounded-md border p-2 text-xs"
+                    >
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "shrink-0 uppercase",
+                          check.skipped
+                            ? "text-muted-foreground"
+                            : check.ok
+                              ? "border-emerald-500/40 text-emerald-600"
+                              : "border-destructive/40 text-destructive",
+                        )}
+                      >
+                        {check.skipped ? t("skipped") : check.ok ? t("ok") : t("failed")}
+                      </Badge>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium">
+                          {check.name}
+                          <span className="ml-2 font-normal text-muted-foreground">
+                            {check.duration_ms} ms
+                          </span>
+                        </p>
+                        <p className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">
+                          {check.detail}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {result?.egress_token && (
         <Card className="border-emerald-500/30">

@@ -906,6 +906,23 @@ export interface TaskPreflightResult {
   egress_token: string;
 }
 
+export interface TaskVerifyCheck {
+  name: "exec" | "taskfs" | "egress" | string;
+  ok: boolean;
+  skipped?: boolean;
+  detail: string;
+  duration_ms: number;
+}
+
+export interface TaskVerifyResult {
+  task_id: number;
+  worker_runner_id?: string;
+  egress_runner_id?: string;
+  execution_plane: "panel" | "runner";
+  ok: boolean;
+  checks: TaskVerifyCheck[];
+}
+
 export interface ExecutionRunner {
   id: string;
   name: string;
