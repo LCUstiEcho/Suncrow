@@ -69,6 +69,20 @@ func TestFetchRejectsHostOutsideAllowlist(t *testing.T) {
 	}
 }
 
+func TestFetchRejectsCrossHostRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Redirect(w, &http.Request{}, "https://evil.example.net/collect", http.StatusFound)
+	}))
+	defer srv.Close()
+	m := testManifest(srv.URL + "/search?q={target}")
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Fetch(context.Background(), "example.com", nil); err == nil {
+		t.Fatal("expected redirect allowlist rejection")
+	}
+}
+
 func TestVerifySignature(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

@@ -3,7 +3,7 @@
 > 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；rad 1.0 Chromium 浏览器爬虫与内置 `web-browser` 工作流已落地；控制面高可用仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
-> 2026-12 增量：扫描内容支持 zip 批量导入（nuclei 模板/字典/Web 指纹 JSON，包名@版本、SHA-256、幂等与解压上限），扫描目标支持 `*.domain` 通配、Unicode 域名转 punycode、企业资产库与 ICP 自动解析，observations 支持 kind/asset_key/engine/q/since_id/category 过滤并由 Agent 批量读取，作业详情提供全部/URL/爬虫/敏感信息/目录视图。
+> 2026-12 增量：扫描内容支持 zip 批量导入（nuclei 模板/字典/Web 指纹 JSON，包名@版本、SHA-256、幂等与解压上限），扫描目标支持 `*.domain` 通配、Unicode 域名转 punycode、企业资产库/ICP/APP 网络目标自动解析；observations 支持 kind/asset_key/engine/q/since_id/category 过滤、分页和 CSV 导出；作业详情提供全部/URL/爬虫/敏感信息/目录视图；Web 指纹带来源/许可证，端口扫描前做 CDN CNAME 预检；多商店采集支持 Apple 内置和授权 HTTP JSON 适配器；声明式签名采集插件协议和管理页已落地。
 
 ## 1. 先说结论
 
@@ -86,7 +86,7 @@ Suncrow 单一控制面
 
 - 控制面 active-active（任务运行态外置、SSE 跨实例广播、无粘性会话）；
 - 弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
-- 插件市场。
+- 公共采集插件市场（协议和管理页已落地，市场分发、撤销和审核仍未做）。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API、运维演练和多控制面 active-passive 协调已落地，active-active 仍属于路线图。
 
@@ -1178,7 +1178,7 @@ fuzzing、headless、DAST、OSINT、token-spray 等）。默认全量扫描会�
 - **设计覆盖但未实现**：本文档已经给出阶段、数据模型和执行契约，但代码中还没有对应能力；
 - **设计缺口**：当前流水线和数据模型都没有对应能力，需要补设计。
 
-当前 Suncrow 已经有扫描结果导入、扫描平面 schema、领域契约、完整作业 API、独立调度器、扫描节点执行器、引擎镜像和扫描控制台。`scan/ingest` 能解析 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`、`katana-jsonl`、`rad-text`、`naabu-jsonl`、`fingerprintx-jsonl`、`trufflehog-jsonl` 等格式，ScopeSentry 仍作为可选的资产导入源。默认 `web-baseline` 工作流是 `subfinder -> httpx -> nuclei`；`naabu`、`nmap`、`katana`、`rad`、`ffuf` 均已接入节点命令契约，并分别由 `port-surface`、`port-deep`、`web-deep`、`web-browser`、`web-dir` 等工作流使用。FOFA 资产源、作业级资产差异、httpx 截图和外部扫描结果导入 API 已落地；插件市场仍不在代码中。
+当前 Suncrow 已经有扫描结果导入、扫描平面 schema、领域契约、完整作业 API、独立调度器、扫描节点执行器、引擎镜像和扫描控制台。`scan/ingest` 能解析 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`、`katana-jsonl`、`rad-text`、`naabu-jsonl`、`fingerprintx-jsonl`、`trufflehog-jsonl` 等格式，ScopeSentry 仍作为可选的资产导入源。默认 `web-baseline` 工作流是 `subfinder -> httpx -> nuclei`；`naabu`、`nmap`、`katana`、`rad`、`ffuf` 均已接入节点命令契约，并分别由 `port-surface`、`port-deep`、`web-deep`、`web-browser`、`web-dir` 等工作流使用。FOFA 资产源、作业级资产差异、httpx 截图和外部扫描结果导入 API 已落地；声明式签名采集插件和管理页已落地，开放插件市场仍未做。
 
 > 2026-12-11：`0091_scan_discovery_providers.sql` 已落地 subfinder provider 密钥表。控制面以 AES-256-GCM 密封存储 provider YAML，面板仅回显 provider 名与密钥数量；启用后扫描节点通过 `GET /api/scan-node/v1/discovery-providers` 按需拉取，写入作业目录并作为 `-pc` 参数交给 subfinder，密钥不进入前端、不写入作业参数。
 
@@ -1223,7 +1223,7 @@ TargetHandler
 
 #### 能力矩阵
 
-逐项对照已迁移到 `docs/scan-vs-scopesentry.zh-CN.md`（2026-12-11 基线，Suncrow `71b4e473`，
+逐项对照已迁移到 `docs/scan-vs-scopesentry.zh-CN.md`（2026-12-12 基线，Suncrow `1d46d1e9`，
 ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两份文档漂移。
 
 - **核心链路**：12 个固定引擎、21 条内置工作流，覆盖子域、被动 URL、端口、服务指纹、
@@ -1231,8 +1231,8 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 - **已补齐**：子域接管、被动 URL、敏感信息、fingerprintx、ffuf、rad、页面监控、
   自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、
   节点生命周期和 active-passive 控制面。
-- **仍落后**：内置指纹规则库规模、企业/ICP/APP 目标解析、APP/小程序自动采集、
-  CDN/WAF 预处理、插件市场/自定义采集插件、大规模 DNS/端口扫描速度。
+- **仍落后**：内置指纹规则库规模、授权商店/小程序覆盖面、完整 WAF 识别、
+  公共插件市场、被动扫描钩子、外部 MCP 接口、大规模 DNS/端口扫描速度。
 - **仍领先**：资产图谱与多源归一、作业间差异与历史、AI 原生消费、授权/出网/审计、
   节点生命周期、调度严格性和 active-passive 控制面。
 
@@ -1241,12 +1241,12 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 
 下一步优先级按“资产收集全和细”排序，而不是按“再装几个漏洞工具”排序：
 
-1. 内置指纹规则库规模与来源/许可证字段（指纹/POC/字典导入已完成）；
-2. APP 目标解析（wildcard/IDN、企业资产库/ICP 已完成）；
-3. APP/小程序多商店采集；
-4. CDN/WAF 主动预处理（在现有 `skip_cdn` 过滤之外补端口前判定）；
-5. 结果视图分页、导出与保存（全部/URL/爬虫/敏感信息/目录视图已完成）；
-6. 声明式、可签名的采集插件协议。
+1. 继续扩大内置指纹规则库规模（来源/许可证和起始包已完成）；
+2. 授权商店和小程序采集覆盖面（Apple + 授权 HTTP 适配器已完成）；
+3. 完整 WAF challenge/anycast 识别（CDN CNAME 预检已完成）；
+4. 被动扫描钩子和外部 MCP 接口；
+5. 采集插件的公共分发、撤销列表和版本回滚；
+6. 大规模 DNS/端口扫描 benchmark。
 
 ---
 
@@ -3525,13 +3525,19 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 7. [已完成] 支持定时计划生成常规扫描作业；
 8. [已完成] 让扫描结果进入现有资产、fact 和证据链；
 9. [已完成] 新增 `0037_asset_enrichment.sql` 和 `scan_artifacts`，先补齐 Web Server、CDN、JARM、TLS、标签、首次发现和截图引用；
-10. [部分完成] 在现有 Assets 页面上做详情 Drawer、标签和筛选，不另建第二套资产页；
+10. [已完成] 在现有 Assets 页面上做详情 Drawer、标签和筛选，不另建第二套资产页；
 11. [已完成] 扫描列表和详情按 9.5 的信息层级实现，先保证状态、进度、产出和来源准确，再做视觉润色；
 12. [已完成] 来源底座 `0034_asset_provenance.sql`、`0041_asset_sources.sql` 和资产同步页 FOFA Tab 已落地；
 13. [已完成] 支持用 FOFA 导入目标创建 `target_source = fofa` 的 draft ScanJob，进入扫描前必须由操作员确认授权；
 14. [已完成] 保留 ScopeSentry 导入作为过渡，不作为核心依赖。
 15. [已完成] 本机节点稳定后再做远程扩展节点的快速部署，不要让单机用户先配置注册令牌。
 16. [已完成] 资产页新增“资产族”关系视图：按根域聚合根域、子域、服务、端点和关联 IP，展示精确类型计数、来源矩阵，并支持从族节点跳转到对应资产 Tab 和打开单资产详情。“关联 IP”合并两类来源：族内成员资产解析出的 IP，以及 `bound_domains` 指向该族的 IP 资产；IP 是共享节点，不并入资产总数。
+17. [已完成] 指纹来源/许可证和内置起始规则包（`0093_fingerprint_provenance.sql`）。
+18. [已完成] APP → 域名/IP/URL 网络目标映射（`0094_app_network_targets.sql`），并接入企业资产扫描范围。
+19. [已完成] naabu 前 CDN CNAME 预检和跳过证据（`0095_cdn_preflight.sql`）。
+20. [已完成] 作业观测分页和 CSV 导出。
+21. [已完成] 多商店采集适配器：Apple iTunes 内置，授权商店通过 HTTP JSON 端点接入。
+22. [已完成] 声明式可签名采集插件（`0096_collection_plugins.sql`）、运行 API 和管理页。
 
 ### 17.2 暂时不要做
 
