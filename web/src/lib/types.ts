@@ -2854,6 +2854,28 @@ export interface AssetSourceConfig {
   updated_at: string;
 }
 
+export interface AppStoreRow {
+  external_id: string;
+  platform: "ios" | "android" | "miniprogram" | "harmony" | string;
+  name: string;
+  bundle_id: string;
+  developer: string;
+  category: string;
+  description: string;
+  icon_url: string;
+  store_url: string;
+  version: string;
+  icp?: string;
+}
+
+export interface ICPLookupRow {
+  domain: string;
+  icp?: string;
+  company?: string;
+  status: "found" | "missing" | "error";
+  error?: string;
+}
+
 export interface FofaAccountInfo {
   email?: string;
   username?: string;

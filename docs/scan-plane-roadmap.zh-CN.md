@@ -73,13 +73,14 @@ Suncrow 单一控制面
 - IPv6 扫描链路：`nmap` 对纯 IPv6 工作项自动加 `-6`，`naabu` 加 `-iv 6`；控制面在创建 port 扫描工作项时按 IPv4/IPv6 字面量拆批，避免 nmap 在同一进程里混跑两个地址族，`params.ip_version` 仍可由工作流显式覆盖；
 - 流量资产桥：`POST /api/traffic/assets/import` 把录制代理捕获的主机和 HTTP 响应导入资产库，provenance 标记为 `traffic`；操作员显式选择企业，不会反向覆盖已有的显式归属；
 - Hunter 资产源：`scan/hunter` 客户端、`/api/asset-sources/hunter/*` 配置/测试/搜索接口和资产同步页 Hunter Tab，复用 FOFA 的预览批次与按 run 导入管线，provenance 标记为 `hunter`；
+- App Store 资产源：`scan/appstore` 调用免密钥的 iTunes Search API，按企业导入 iOS 应用并保存平台、开发者、版本、图标和商店链接；Android 包、小程序和鸿蒙应用可在同一 Tab 手动批量导入，provenance 标记为 `appstore`；
+- 独立 ICP 数据源：`scan/icp` 支持运维配置的 HTTP 查询端点（`{domain}` 占位符、可选 Bearer Token），自动解析常见 JSON 字段并回填企业主域名的备案号；未配置供应商时可手动导入 `域名,ICP,单位` 记录；
 - 本机扫描节点 token 文件在控制面容器重建后仍保持 `65532:65532 0400`，节点可以继续读取；
 - `db/schema.sql` 已有资产、任务范围、漏洞、证据和任务图。
 
 仍未落地（后续或可选）：
 
 - 控制面高可用和多控制面协调；
-- APP / 小程序自动采集与独立 ICP 数据源；
 - 弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
 - 插件市场。
 

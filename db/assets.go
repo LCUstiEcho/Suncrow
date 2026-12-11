@@ -749,6 +749,9 @@ type UpsertAppReq struct {
 	ICP         string
 	CompanyID   *int64 // explicit override; nil = exact ICP auto-attribution when available
 	TaskID      int64
+	// Extra carries source-specific metadata such as platform, developer,
+	// version, icon_url and store_url without widening the assets table.
+	Extra map[string]any
 }
 
 // UpsertApp idempotently inserts or merges an app asset.
@@ -804,16 +807,47 @@ func (s *AssetStore) UpsertApp(req UpsertAppReq) (int64, error) {
 	var id int64
 	var err error
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
+	extraRaw, err := json.Marshal(req.Extra)
+	if err != nil {
+		return 0, err
+	}
+	if string(extraRaw) == "null" {
+		extraRaw = []byte(`{}`)
+	}
 
 	if req.BundleID != "" {
 		err = s.tx.QueryRow(`
-INSERT INTO assets(type, bundle_id, app_name, category, app_description, app_icp, company_id, company_source, task_ids)
-VALUES ('app', $1, $2, $3, $4, $5, $6, $7, $8::bigint[])
+INSERT INTO assets(type, bundle_id, app_name, category, app_description, app_icp, company_id, company_source, task_ids, extra)
+VALUES ('app', $1, $2, $3, $4, $5, $6, $7, $8::bigint[], $9::jsonb)
 ON CONFLICT (bundle_id) WHERE type = 'app' AND bundle_id IS NOT NULL DO UPDATE SET
     app_name        = COALESCE(EXCLUDED.app_name, assets.app_name),
     category        = COALESCE(EXCLUDED.category, assets.category),
     app_description = COALESCE(EXCLUDED.app_description, assets.app_description),
     app_icp         = COALESCE(EXCLUDED.app_icp, assets.app_icp),
+    extra           = COALESCE(assets.extra, '{}'::jsonb) || EXCLUDED.extra,
+    company_id      = CASE
+        WHEN EXCLUDED.company_source = 'explicit' THEN EXCLUDED.company_id
+        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
+        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
+    END,
+    company_source  = CASE
+        WHEN EXCLUDED.company_source = 'explicit' THEN 'explicit'
+        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
+        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
+        ELSE assets.company_source
+    END,
+    task_ids        = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
+    last_seen       = CASE WHEN $10::boolean THEN now() ELSE assets.last_seen END
+RETURNING id`, bundleVal, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs, extraRaw, bumpLastSeen).Scan(&id)
+	} else {
+		err = s.tx.QueryRow(`
+INSERT INTO assets(type, bundle_id, app_name, category, app_description, app_icp, company_id, company_source, task_ids, extra)
+VALUES ('app', NULL, $1, $2, $3, $4, $5, $6, $7::bigint[], $8::jsonb)
+ON CONFLICT (app_name) WHERE type = 'app' AND bundle_id IS NULL DO UPDATE SET
+    category        = COALESCE(EXCLUDED.category, assets.category),
+    app_description = COALESCE(EXCLUDED.app_description, assets.app_description),
+    app_icp         = COALESCE(EXCLUDED.app_icp, assets.app_icp),
+    extra           = COALESCE(assets.extra, '{}'::jsonb) || EXCLUDED.extra,
     company_id      = CASE
         WHEN EXCLUDED.company_source = 'explicit' THEN EXCLUDED.company_id
         WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
@@ -827,29 +861,7 @@ ON CONFLICT (bundle_id) WHERE type = 'app' AND bundle_id IS NOT NULL DO UPDATE S
     END,
     task_ids        = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
     last_seen       = CASE WHEN $9::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`, bundleVal, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs, bumpLastSeen).Scan(&id)
-	} else {
-		err = s.tx.QueryRow(`
-INSERT INTO assets(type, bundle_id, app_name, category, app_description, app_icp, company_id, company_source, task_ids)
-VALUES ('app', NULL, $1, $2, $3, $4, $5, $6, $7::bigint[])
-ON CONFLICT (app_name) WHERE type = 'app' AND bundle_id IS NULL DO UPDATE SET
-    category        = COALESCE(EXCLUDED.category, assets.category),
-    app_description = COALESCE(EXCLUDED.app_description, assets.app_description),
-    app_icp         = COALESCE(EXCLUDED.app_icp, assets.app_icp),
-    company_id      = CASE
-        WHEN EXCLUDED.company_source = 'explicit' THEN EXCLUDED.company_id
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
-        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
-    END,
-    company_source  = CASE
-        WHEN EXCLUDED.company_source = 'explicit' THEN 'explicit'
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
-        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
-        ELSE assets.company_source
-    END,
-    task_ids        = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
-    last_seen       = CASE WHEN $8::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs, bumpLastSeen).Scan(&id)
+RETURNING id`, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs, extraRaw, bumpLastSeen).Scan(&id)
 	}
 	if err != nil {
 		return 0, err

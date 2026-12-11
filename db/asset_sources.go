@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/scan"
+	"github.com/LCUstiEcho/suncrow/scan/appstore"
 	"github.com/LCUstiEcho/suncrow/scan/fofa"
 	"github.com/LCUstiEcho/suncrow/scan/hunter"
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
@@ -24,6 +25,11 @@ const (
 	// AssetSourceHunterKey is the second search-engine connector. It reuses the
 	// same preview/import pipeline as FOFA; only field normalization differs.
 	AssetSourceHunterKey = "hunter"
+	// AssetSourceAppStoreKey discovers iOS apps through the public iTunes API.
+	AssetSourceAppStoreKey = "appstore"
+	// AssetSourceICPKey enriches root domains through an operator-supplied ICP
+	// provider. It also accepts manual records when no provider is configured.
+	AssetSourceICPKey = "icp"
 )
 
 var (
@@ -198,15 +204,22 @@ func normalizeAssetSource(source string) (string, error) {
 	if source == "" {
 		source = AssetSourceFOFAKey
 	}
-	if source != AssetSourceFOFAKey && source != AssetSourceHunterKey {
+	switch source {
+	case AssetSourceFOFAKey, AssetSourceHunterKey, AssetSourceAppStoreKey, AssetSourceICPKey:
+	default:
 		return "", fmt.Errorf("%w: unsupported source %q", ErrAssetSourceValidation, source)
 	}
 	return source, nil
 }
 
 func defaultAssetSourceBaseURL(source string) string {
-	if source == AssetSourceHunterKey {
+	switch source {
+	case AssetSourceHunterKey:
 		return hunter.DefaultBaseURL
+	case AssetSourceAppStoreKey:
+		return appstore.DefaultBaseURL
+	case AssetSourceICPKey:
+		return ""
 	}
 	return fofa.DefaultBaseURL
 }
@@ -215,6 +228,17 @@ func validateAssetSourceBaseURL(source, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return defaultAssetSourceBaseURL(source), nil
+	}
+	if source == AssetSourceICPKey {
+		probe := strings.ReplaceAll(raw, "{domain}", "example.com")
+		u, err := url.Parse(probe)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return "", fmt.Errorf("%w: ICP endpoint must be an http(s) URL and may contain {domain}", ErrAssetSourceValidation)
+		}
+		if u.User != nil {
+			return "", fmt.Errorf("%w: ICP endpoint must not contain credentials", ErrAssetSourceValidation)
+		}
+		return raw, nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
@@ -317,6 +341,9 @@ FROM asset_source_configs WHERE source=$1`, source).Scan(
 	}
 	cfg.Email = cred.Email
 	cfg.Configured = cred.APIKey != ""
+	if source == AssetSourceAppStoreKey || source == AssetSourceICPKey {
+		cfg.Configured = cfg.Enabled && strings.TrimSpace(cfg.BaseURL) != ""
+	}
 	if len(lastInfo) > 0 && string(lastInfo) != "{}" {
 		cfg.LastInfo = json.RawMessage(lastInfo)
 	}
