@@ -746,6 +746,12 @@ func (s *AssetStore) ensureServiceSubdomain(domain, rootDomain, ip string, taskI
 	if domain == "" || rootDomain == "" || domain == rootDomain || net.ParseIP(domain) != nil {
 		return nil
 	}
+	// Service ingestion must not fail because a scanner reported a host that is
+	// not a valid asset domain (underscores, over-long labels, wildcards). Keep
+	// the service row and skip only the subdomain promotion.
+	if _, err := NormalizeAssetDomain(domain); err != nil {
+		return nil
+	}
 	req := UpsertSubdomainReq{Domain: domain, TaskID: taskID}
 	if parsed := net.ParseIP(strings.TrimSpace(ip)); parsed != nil {
 		req.RecordType = "A"
