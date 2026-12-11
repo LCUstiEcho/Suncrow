@@ -40,6 +40,183 @@ type Client struct {
 	HTTP    *http.Client
 }
 
+// PartnerSearch queries an operator-supplied, authorized store endpoint. The
+// contract is deliberately small: the endpoint accepts term/country/limit/
+// platform (either as query parameters or as {placeholders} in the URL) and
+// returns an array, {"results":[...]}, {"apps":[...]} or {"data":[...]}.
+// Suncrow never scrapes a store that has no authorized API.
+func PartnerSearch(ctx context.Context, baseURL, apiKey, term, country, platform string, limit int) ([]App, int, error) {
+	term = strings.TrimSpace(term)
+	if term == "" {
+		return nil, 0, fmt.Errorf("%w: term is required", ErrInvalidQuery)
+	}
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return nil, 0, fmt.Errorf("%w: an authorized store endpoint is required", ErrInvalidQuery)
+	}
+	if limit <= 0 {
+		limit = 25
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	country = strings.ToUpper(strings.TrimSpace(country))
+	if country == "" {
+		country = "CN"
+	}
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	if platform == "" {
+		platform = "android"
+	}
+	endpoint := base
+	if strings.Contains(endpoint, "{term}") {
+		replacer := strings.NewReplacer(
+			"{term}", url.QueryEscape(term),
+			"{country}", url.QueryEscape(country),
+			"{platform}", url.QueryEscape(platform),
+			"{limit}", strconv.Itoa(limit),
+		)
+		endpoint = replacer.Replace(endpoint)
+	} else {
+		u, err := url.Parse(endpoint)
+		if err != nil {
+			return nil, 0, err
+		}
+		q := u.Query()
+		q.Set("term", term)
+		q.Set("country", country)
+		q.Set("platform", platform)
+		q.Set("limit", strconv.Itoa(limit))
+		u.RawQuery = q.Encode()
+		endpoint = u.String()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Suncrow asset discovery")
+	if key := strings.TrimSpace(apiKey); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("X-API-Key", key)
+	}
+	client := &http.Client{Timeout: 25 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, 0, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, 0, fmt.Errorf("store endpoint returned %d: %s", resp.StatusCode, truncate(string(body), 200))
+	}
+	var decoded any
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return nil, 0, fmt.Errorf("decode store response: %w", err)
+	}
+	rows, total := partnerRows(decoded)
+	out := make([]App, 0, len(rows))
+	for _, row := range rows {
+		app := App{
+			ExternalID:  pickString(row, "external_id", "id", "app_id", "trackId", "package_name"),
+			Platform:    firstNonEmpty(pickString(row, "platform", "os"), platform),
+			Name:        pickString(row, "name", "trackName", "app_name", "title"),
+			BundleID:    pickString(row, "bundle_id", "bundleId", "package_name", "package"),
+			Developer:   pickString(row, "developer", "artistName", "developer_name", "publisher"),
+			Category:    pickString(row, "category", "primaryGenreName", "genre"),
+			Description: pickString(row, "description", "summary"),
+			IconURL:     pickString(row, "icon_url", "artworkUrl512", "icon", "logo"),
+			StoreURL:    pickString(row, "store_url", "trackViewUrl", "url"),
+			Version:     pickString(row, "version", "latest_version"),
+		}
+		if strings.TrimSpace(app.Name) == "" {
+			if app.BundleID == "" {
+				continue
+			}
+			app.Name = app.BundleID
+		}
+		out = append(out, app)
+	}
+	if total <= 0 {
+		total = len(out)
+	}
+	return out, total, nil
+}
+
+func partnerRows(decoded any) ([]map[string]any, int) {
+	switch value := decoded.(type) {
+	case []any:
+		return toObjectRows(value), 0
+	case map[string]any:
+		for _, key := range []string{"results", "apps", "data", "items"} {
+			if list, ok := value[key].([]any); ok {
+				total := int(numberValue(value["total"]))
+				if total == 0 {
+					total = int(numberValue(value["count"]))
+				}
+				return toObjectRows(list), total
+			}
+		}
+	}
+	return nil, 0
+}
+
+func toObjectRows(items []any) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if row, ok := item.(map[string]any); ok {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func pickString(row map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if raw, ok := row[key]; ok {
+			switch value := raw.(type) {
+			case string:
+				if strings.TrimSpace(value) != "" {
+					return strings.TrimSpace(value)
+				}
+			case json.Number:
+				return value.String()
+			case float64:
+				if value == float64(int64(value)) {
+					return strconv.FormatInt(int64(value), 10)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func numberValue(raw any) float64 {
+	switch value := raw.(type) {
+	case float64:
+		return value
+	case json.Number:
+		n, _ := value.Float64()
+		return n
+	case string:
+		n, _ := strconv.ParseFloat(value, 64)
+		return n
+	}
+	return 0
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
 type searchResponse struct {
 	ResultCount int `json:"resultCount"`
 	Results     []struct {

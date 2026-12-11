@@ -65,14 +65,21 @@ func (s *Server) appStoreTest(w http.ResponseWriter, r *http.Request) {
 	if store == nil {
 		return
 	}
-	_, _, base, err := store.Credentials(db.AssetSourceAppStoreKey)
+	_, apiKey, base, err := store.Credentials(db.AssetSourceAppStoreKey)
 	if err != nil {
 		writeAssetSourceErr(w, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	apps, total, err := (appstore.Client{BaseURL: base}).Search(ctx, "apple", "US", 1)
+	platform := normalizeAppPlatform(r.URL.Query().Get("platform"))
+	var apps []appstore.App
+	var total int
+	if platform == "" || platform == "ios" {
+		apps, total, err = (appstore.Client{BaseURL: base}).Search(ctx, "apple", "US", 1)
+	} else {
+		apps, total, err = appstore.PartnerSearch(ctx, base, apiKey, "test", "CN", platform, 1)
+	}
 	if err != nil {
 		_ = store.SetTestResult(db.AssetSourceAppStoreKey, false, err.Error(), nil)
 		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
@@ -103,6 +110,7 @@ func (s *Server) appStoreSearch(w http.ResponseWriter, r *http.Request) {
 		CompanyID         int64  `json:"company_id"`
 		Term              string `json:"term"`
 		Country           string `json:"country"`
+		Platform          string `json:"platform"`
 		Limit             int    `json:"limit"`
 		Import            bool   `json:"import"`
 		ConfirmAuthorized bool   `json:"confirm_authorized"`
@@ -118,14 +126,24 @@ func (s *Server) appStoreSearch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "confirm_authorized is required to import apps")
 		return
 	}
-	_, _, base, err := store.Credentials(db.AssetSourceAppStoreKey)
+	_, apiKey, base, err := store.Credentials(db.AssetSourceAppStoreKey)
 	if err != nil {
 		writeAssetSourceErr(w, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	apps, total, err := (appstore.Client{BaseURL: base}).Search(ctx, body.Term, body.Country, body.Limit)
+	platform := normalizeAppPlatform(body.Platform)
+	if platform == "" {
+		platform = "ios"
+	}
+	var apps []appstore.App
+	var total int
+	if platform == "ios" && (strings.TrimSpace(base) == "" || strings.TrimRight(strings.TrimSpace(base), "/") == appstore.DefaultBaseURL) {
+		apps, total, err = (appstore.Client{BaseURL: base}).Search(ctx, body.Term, body.Country, body.Limit)
+	} else {
+		apps, total, err = appstore.PartnerSearch(ctx, base, apiKey, body.Term, body.Country, platform, body.Limit)
+	}
 	if err != nil {
 		if errors.Is(err, appstore.ErrInvalidQuery) {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -133,6 +151,11 @@ func (s *Server) appStoreSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
+	}
+	for i := range apps {
+		if strings.TrimSpace(apps[i].Platform) == "" {
+			apps[i].Platform = platform
+		}
 	}
 	rows := make([]appStoreRow, 0, len(apps))
 	imported, skipped := 0, 0

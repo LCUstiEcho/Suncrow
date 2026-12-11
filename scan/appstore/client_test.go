@@ -53,3 +53,40 @@ func TestSearchRejectsEmptyTerm(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestPartnerSearchNormalizesAuthorizedEndpoint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("platform"); got != "android" {
+			t.Fatalf("platform = %q", got)
+		}
+		if got := r.URL.Query().Get("term"); got != "example" {
+			t.Fatalf("term = %q", got)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer secret" {
+			t.Fatalf("authorization = %q", got)
+		}
+		_, _ = w.Write([]byte(`{"total":1,"apps":[{
+			"package_name":"com.example.android",
+			"app_name":"Example Android",
+			"developer_name":"Example Inc.",
+			"genre":"Business",
+			"logo":"https://example.com/icon.png",
+			"url":"https://store.example.com/app/1",
+			"latest_version":"1.2.3"
+		}]}`))
+	}))
+	defer srv.Close()
+
+	apps, total, err := PartnerSearch(context.Background(), srv.URL, "secret", "example", "CN", "android", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(apps) != 1 {
+		t.Fatalf("total=%d apps=%d", total, len(apps))
+	}
+	got := apps[0]
+	if got.Platform != "android" || got.Name != "Example Android" ||
+		got.BundleID != "com.example.android" || got.Version != "1.2.3" {
+		t.Fatalf("unexpected app: %+v", got)
+	}
+}
