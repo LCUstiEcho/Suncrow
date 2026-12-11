@@ -70,6 +70,8 @@ func (s *Server) uploadScanContent(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	packageName := strings.TrimSpace(r.FormValue("package_name"))
 	packageVersion := strings.TrimSpace(r.FormValue("package_version"))
+	packageLicense := strings.TrimSpace(r.FormValue("license"))
+	packageSourceURL := strings.TrimSpace(r.FormValue("source_url"))
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "file is required")
@@ -97,7 +99,7 @@ func (s *Server) uploadScanContent(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusServiceUnavailable, "database unavailable")
 			return
 		}
-		result, err := importWebFingerprintPackage(s.m.pg, packageName, packageVersion, filename, body)
+		result, err := importWebFingerprintPackage(s.m.pg, packageName, packageVersion, packageLicense, packageSourceURL, filename, body)
 		if errors.Is(err, db.ErrWebFingerprintInvalid) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
