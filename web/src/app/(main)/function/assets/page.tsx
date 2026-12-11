@@ -1102,11 +1102,11 @@ export default function AssetsPage() {
                   )}
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-medium text-sm">
-                      <LayoutDashboardIcon className="size-4 text-cyan-600" />
-                      {t("Current view")}
+                    <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
+                      <LayoutDashboardIcon className="size-4 shrink-0 text-cyan-600" />
+                      <span className="truncate">{t("Current view")}</span>
                     </span>
-                    <span className="text-muted-foreground text-xs tabular-nums">{total}</span>
+                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{total}</span>
                   </span>
                   <span className="mt-1.5 block text-[11px] text-muted-foreground leading-relaxed">
                     {exportTabForcesCompany
@@ -1126,11 +1126,11 @@ export default function AssetsPage() {
                   )}
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-medium text-sm">
-                      <BuildingIcon className="size-4 text-emerald-600" />
-                      {t("Entire company")}
+                    <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
+                      <BuildingIcon className="size-4 shrink-0 text-emerald-600" />
+                      <span className="truncate">{t("Entire company")}</span>
                     </span>
-                    <span className="text-muted-foreground text-xs tabular-nums">{totalAssets}</span>
+                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{totalAssets}</span>
                   </span>
                   <span className="mt-1.5 block text-[11px] text-muted-foreground leading-relaxed">
                     {companyScopeAvailable ? t("All asset types") : t("Select a company first.")}
