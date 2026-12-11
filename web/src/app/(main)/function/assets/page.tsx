@@ -32,6 +32,7 @@ import {
   ShieldAlertIcon,
   SmartphoneIcon,
   SparklesIcon,
+  TablePropertiesIcon,
   Trash2Icon,
   WaypointsIcon,
   XIcon,
@@ -136,6 +137,7 @@ const TABS: { key: AssetTab; label: string; icon: LucideIcon; tone: string }[] =
 const TAB_KEYS = TABS.map((item) => item.key);
 const PAGE_SIZES = [25, 50, 100, 200];
 const ASSET_EXPORT_MAX_ROWS = 200000;
+const ASSET_XLSX_MAX_ROWS = 100000;
 
 const TAB_META = new Map(TABS.map((item) => [item.key, item]));
 
@@ -553,23 +555,66 @@ export default function AssetsPage() {
   };
 
   const [exportOpen, setExportOpen] = React.useState(false);
-  const [exportFormat, setExportFormat] = React.useState<"csv" | "json">("csv");
+  const [exportFormat, setExportFormat] = React.useState<"csv" | "json" | "xlsx">("csv");
+  const [exportScope, setExportScope] = React.useState<"current" | "company">("current");
+  const [exportTypes, setExportTypes] = React.useState<Set<AssetTypeTab>>(
+    () => new Set(DATA_TABS.map((item) => item.key)),
+  );
   const [exporting, setExporting] = React.useState(false);
   const facetFilterCount = Object.values(facets).reduce((sum, values) => sum + values.length, 0);
-  const exportCount = total;
-  const exportTruncated = exportCount > ASSET_EXPORT_MAX_ROWS;
+  const companyScopeAvailable = Boolean(companyId) && !unassignedOnly;
+  const exportTabForcesCompany = tab === "overview" || tab === "families";
+  const effectiveExportScope =
+    exportFormat === "xlsx" &&
+    (exportTabForcesCompany || exportScope === "company") &&
+    companyScopeAvailable
+      ? "company"
+      : "current";
+  const exportTypeKeys = DATA_TABS.filter((item) => exportTypes.has(item.key)).map((item) => item.key);
+  const companyExportCount = DATA_TABS.reduce(
+    (sum, item) => sum + (exportTypes.has(item.key) ? (counts[item.key] ?? 0) : 0),
+    0,
+  );
+  const exportCount = effectiveExportScope === "company" ? companyExportCount : total;
+  const exportMaxRows = exportFormat === "xlsx" ? ASSET_XLSX_MAX_ROWS : ASSET_EXPORT_MAX_ROWS;
+  const exportTruncated = exportCount > exportMaxRows;
+  const exportBlocked =
+    (exportTabForcesCompany && !companyScopeAvailable) ||
+    (effectiveExportScope === "company" && (!companyScopeAvailable || exportTypeKeys.length === 0));
+  const allExportTypesSelected = DATA_TABS.every((item) => exportTypes.has(item.key));
   const exportTabMeta = TAB_META.get(tab);
+  const changeExportFormat = (value: "csv" | "json" | "xlsx") => {
+    const next = exportTabForcesCompany ? "xlsx" : value;
+    setExportFormat(next);
+    setExportScope(next === "xlsx" && companyScopeAvailable ? "company" : "current");
+  };
+  const toggleExportType = (type: AssetTypeTab) => {
+    setExportTypes((current) => {
+      const next = new Set(current);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
+  };
+  const toggleAllExportTypes = () => {
+    setExportTypes(allExportTypesSelected ? new Set() : new Set(DATA_TABS.map((item) => item.key)));
+  };
   const exportAssets = async () => {
-    if (exporting || tab === "overview" || tab === "families") return;
+    if (exporting || exportBlocked) return;
+    if (effectiveExportScope === "current" && exportTabForcesCompany) return;
     setExporting(true);
     try {
-      const { blob, filename, truncated } = await api.exportAssets({
-        format: exportFormat,
-        type: tab,
-        dsl: effectiveQuery || undefined,
-        companyId,
-        unassigned: unassignedOnly,
-      });
+      const result =
+        effectiveExportScope === "company"
+          ? await api.exportAssets({ format: "xlsx", companyId, types: exportTypeKeys })
+          : await api.exportAssets({
+              format: exportFormat,
+              type: tab,
+              dsl: effectiveQuery || undefined,
+              companyId,
+              unassigned: unassignedOnly,
+            });
+      const { blob, filename, truncated } = result;
       const href = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = href;
@@ -583,7 +628,7 @@ export default function AssetsPage() {
         toast.warning(t("Assets exported"), {
           description: t(
             "This result set exceeds the export limit; only the first {count} matching assets will be downloaded.",
-            { count: ASSET_EXPORT_MAX_ROWS },
+            { count: exportMaxRows },
           ),
         });
       } else {
@@ -676,12 +721,24 @@ export default function AssetsPage() {
                 {t("Asset Sync")}
               </Link>
             </Button>
-            {tab !== "overview" && tab !== "families" && (
-              <Button variant="outline" size="sm" disabled={exporting} onClick={() => setExportOpen(true)}>
-                <DownloadIcon className="size-4" />
-                {exporting ? t("Exporting…") : t("Export")}
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exporting || (exportTabForcesCompany && !companyScopeAvailable)}
+              title={
+                exportTabForcesCompany && !companyScopeAvailable ? t("Select a company first.") : undefined
+              }
+              onClick={() => {
+                if (exportTabForcesCompany) {
+                  setExportFormat("xlsx");
+                  setExportScope("company");
+                }
+                setExportOpen(true);
+              }}
+            >
+              <DownloadIcon className="size-4" />
+              {exporting ? t("Exporting…") : t("Export")}
+            </Button>
             <RefreshButton busy={loading} onClick={refresh} />
           </>
         }
@@ -1023,77 +1080,64 @@ export default function AssetsPage() {
               {t("Export assets")}
             </DialogTitle>
             <DialogDescription>
-              {t(
-                "Download every asset that matches the current tab, company scope, search, and quick filters.",
-              )}
+              {effectiveExportScope === "company"
+                ? t(
+                    "Download every selected asset type for this company, ignoring the current tab, search, and quick filters.",
+                  )
+                : t(
+                    "Download every asset that matches the current tab, company scope, search, and quick filters.",
+                  )}
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-5 py-1">
-            <section className="overflow-hidden rounded-xl border border-border/70 bg-muted/20">
-              <div className="flex items-start justify-between gap-4 px-4 pt-4">
-                <div className="min-w-0">
-                  <p className="text-muted-foreground text-xs">{t("Export scope")}</p>
-                  <p className="mt-1 font-medium text-sm leading-snug">
-                    {t("Export all matching results ({count} items)", { count: exportCount })}
-                  </p>
-                  <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
-                    {t("Current page shows {shown} of {count} matching assets.", {
-                      shown: rows.length,
-                      count: exportCount,
-                    })}
-                  </p>
-                </div>
-                <Badge variant="secondary" className="shrink-0 font-medium tabular-nums">
-                  {exportCount}
-                </Badge>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-1.5 border-border/60 border-t bg-background/25 px-4 py-3">
-                <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
-                  {exportTabMeta ? <exportTabMeta.icon className="size-3" /> : null}
-                  {exportTabMeta?.label ?? tab}
-                </Badge>
-                <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
-                  <BuildingIcon className="size-3" />
-                  {selectedCompanyFilter.label}
-                </Badge>
-                {manualQuery ? (
-                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
-                    <SearchIcon className="size-3" />
-                    {t("Search")}
-                  </Badge>
-                ) : null}
-                {facetFilterCount > 0 ? (
-                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
-                    {t("Quick filters")} · {facetFilterCount}
-                  </Badge>
-                ) : null}
-              </div>
-            </section>
-
-            <p className="-mt-2 text-muted-foreground text-xs">
-              {t(
-                "Pagination does not limit the export; every matching row is included, not just the current page.",
-              )}
-            </p>
-
             <div className="grid gap-2">
               <span className="text-muted-foreground text-xs">{t("Export format")}</span>
               <RadioGroup
                 value={exportFormat}
-                onValueChange={(value) => setExportFormat(value as "csv" | "json")}
+                onValueChange={(value) => changeExportFormat(value as "csv" | "json" | "xlsx")}
                 className="grid gap-2 sm:grid-cols-2"
               >
                 <label
+                  htmlFor="asset-export-format-xlsx"
+                  className={cn(
+                    "flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors sm:col-span-2",
+                    exportFormat === "xlsx"
+                      ? "border-primary/45 bg-primary/[0.06] shadow-sm"
+                      : "border-border/70 bg-background/40 hover:border-border hover:bg-muted/30",
+                  )}
+                >
+                  <RadioGroupItem id="asset-export-format-xlsx" value="xlsx" className="mt-0.5" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2 font-medium text-sm">
+                      <TablePropertiesIcon className="size-4 text-blue-600" />
+                      {t("Excel workbook")}
+                      <Badge variant="secondary" className="h-4 px-1.5 text-[9px] font-normal">
+                        {t("Entire company")}
+                      </Badge>
+                    </span>
+                    <span className="mt-1.5 block text-muted-foreground text-[11px] leading-relaxed">
+                      {t("One sheet per asset type, with headers, filters, and a frozen header row.")}
+                    </span>
+                    <span className="mt-2 block font-mono text-[10px] text-muted-foreground">.xlsx · multi-sheet</span>
+                  </span>
+                </label>
+                <label
                   htmlFor="asset-export-format-csv"
                   className={cn(
-                    "flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors",
+                    "flex items-start gap-3 rounded-xl border p-3 transition-colors",
+                    exportTabForcesCompany ? "cursor-not-allowed opacity-50" : "cursor-pointer",
                     exportFormat === "csv"
                       ? "border-primary/45 bg-primary/[0.06] shadow-sm"
                       : "border-border/70 bg-background/40 hover:border-border hover:bg-muted/30",
                   )}
                 >
-                  <RadioGroupItem id="asset-export-format-csv" value="csv" className="mt-0.5" />
+                  <RadioGroupItem
+                    id="asset-export-format-csv"
+                    value="csv"
+                    className="mt-0.5"
+                    disabled={exportTabForcesCompany}
+                  />
                   <span className="min-w-0">
                     <span className="flex items-center gap-2 font-medium text-sm">
                       <FileSpreadsheetIcon className="size-4 text-emerald-600" />
@@ -1110,13 +1154,19 @@ export default function AssetsPage() {
                 <label
                   htmlFor="asset-export-format-json"
                   className={cn(
-                    "flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors",
+                    "flex items-start gap-3 rounded-xl border p-3 transition-colors",
+                    exportTabForcesCompany ? "cursor-not-allowed opacity-50" : "cursor-pointer",
                     exportFormat === "json"
                       ? "border-primary/45 bg-primary/[0.06] shadow-sm"
                       : "border-border/70 bg-background/40 hover:border-border hover:bg-muted/30",
                   )}
                 >
-                  <RadioGroupItem id="asset-export-format-json" value="json" className="mt-0.5" />
+                  <RadioGroupItem
+                    id="asset-export-format-json"
+                    value="json"
+                    className="mt-0.5"
+                    disabled={exportTabForcesCompany}
+                  />
                   <span className="min-w-0">
                     <span className="flex items-center gap-2 font-medium text-sm">
                       <FileJsonIcon className="size-4 text-sky-600" />
@@ -1133,19 +1183,179 @@ export default function AssetsPage() {
               </RadioGroup>
             </div>
 
+            {(exportFormat === "xlsx" || exportTabForcesCompany) && (
+              <div className="grid gap-2">
+                <span className="text-muted-foreground text-xs">{t("Export scope")}</span>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    disabled={exportTabForcesCompany}
+                    onClick={() => setExportScope("current")}
+                    className={cn(
+                      "rounded-xl border p-3 text-left transition-colors",
+                      exportTabForcesCompany && "cursor-not-allowed opacity-55",
+                      effectiveExportScope === "current"
+                        ? "border-primary/45 bg-primary/[0.06] shadow-sm"
+                        : "border-border/70 bg-background/40 hover:border-border hover:bg-muted/30",
+                    )}
+                  >
+                    <span className="flex items-center gap-2 font-medium text-sm">
+                      <LayoutDashboardIcon className="size-4 text-cyan-600" />
+                      {t("Current view")}
+                    </span>
+                    <span className="mt-1.5 block text-muted-foreground text-[11px] leading-relaxed">
+                      {exportTabForcesCompany
+                        ? t("Current view is not available here; export the entire company instead.")
+                        : t("Current tab with the active search and quick filters.")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!companyScopeAvailable}
+                    onClick={() => setExportScope("company")}
+                    className={cn(
+                      "rounded-xl border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-55",
+                      effectiveExportScope === "company"
+                        ? "border-primary/45 bg-primary/[0.06] shadow-sm"
+                        : "border-border/70 bg-background/40 hover:border-border hover:bg-muted/30",
+                    )}
+                  >
+                    <span className="flex items-center gap-2 font-medium text-sm">
+                      <BuildingIcon className="size-4 text-emerald-600" />
+                      {t("Entire company")}
+                    </span>
+                    <span className="mt-1.5 block text-muted-foreground text-[11px] leading-relaxed">
+                      {companyScopeAvailable
+                        ? t(
+                            "All selected asset types for this company, ignoring the current tab, search, and quick filters.",
+                          )
+                        : t("Select a company first.")}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <section className="overflow-hidden rounded-xl border border-border/70 bg-muted/20">
+              <div className="flex items-start justify-between gap-4 px-4 pt-4">
+                <div className="min-w-0">
+                  <p className="text-muted-foreground text-xs">{t("Export summary")}</p>
+                  <p className="mt-1 font-medium text-sm leading-snug">
+                    {effectiveExportScope === "company"
+                      ? t("Entire company · {count} assets", { count: exportCount })
+                      : t("Export all matching results ({count} items)", { count: exportCount })}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                    {effectiveExportScope === "company"
+                      ? `${t("Asset types")}: ${exportTypeKeys.length}/${DATA_TABS.length}`
+                      : t("Current page shows {shown} of {count} matching assets.", {
+                          shown: rows.length,
+                          count: exportCount,
+                        })}
+                  </p>
+                </div>
+                <Badge variant="secondary" className="shrink-0 font-medium tabular-nums">
+                  {exportCount}
+                </Badge>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-1.5 border-border/60 border-t bg-background/25 px-4 py-3">
+                {effectiveExportScope === "current" && (
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    {exportTabMeta ? <exportTabMeta.icon className="size-3" /> : null}
+                    {exportTabMeta?.label ?? tab}
+                  </Badge>
+                )}
+                <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                  <BuildingIcon className="size-3" />
+                  {selectedCompanyFilter.label}
+                </Badge>
+                {effectiveExportScope === "company" && (
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    <TablePropertiesIcon className="size-3" />
+                    {allExportTypesSelected ? t("All asset types") : `${exportTypeKeys.length}/${DATA_TABS.length}`}
+                  </Badge>
+                )}
+                {effectiveExportScope === "current" && manualQuery ? (
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    <SearchIcon className="size-3" />
+                    {t("Search")}
+                  </Badge>
+                ) : null}
+                {effectiveExportScope === "current" && facetFilterCount > 0 ? (
+                  <Badge variant="outline" className="gap-1.5 bg-background/50 font-normal">
+                    {t("Quick filters")} · {facetFilterCount}
+                  </Badge>
+                ) : null}
+              </div>
+            </section>
+
+            {effectiveExportScope === "company" && (
+              <div className="overflow-hidden rounded-xl border border-border/70 bg-muted/15">
+                <div className="flex items-center justify-between border-b px-3 py-2">
+                  <span className="font-medium text-xs">{t("Asset types")}</span>
+                  <button
+                    type="button"
+                    onClick={toggleAllExportTypes}
+                    className="text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    {allExportTypesSelected ? t("Clear") : t("Select all")}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1 p-2 sm:grid-cols-3">
+                  {DATA_TABS.map((item) => {
+                    const checked = exportTypes.has(item.key);
+                    return (
+                      <label
+                        key={item.key}
+                        htmlFor={`asset-export-type-${item.key}`}
+                        className={cn(
+                          "flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 text-xs transition-colors",
+                          checked ? "border-primary/30 bg-primary/[0.04]" : "border-transparent hover:bg-muted/40",
+                        )}
+                      >
+                        <Checkbox
+                          id={`asset-export-type-${item.key}`}
+                          checked={checked}
+                          onCheckedChange={() => toggleExportType(item.key)}
+                        />
+                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <item.icon className={cn("size-3.5 shrink-0", item.tone.match(/text-\S+/)?.[0])} />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        <span className="shrink-0 text-muted-foreground tabular-nums">{counts[item.key] ?? 0}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {exportTypeKeys.length === 0 && (
+                  <p className="px-3 pb-2 text-amber-600 text-[11px] dark:text-amber-400">
+                    {t("Select at least one asset type.")}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <p className="-mt-2 text-muted-foreground text-xs">
+              {t(
+                "Pagination does not limit the export; every matching row is included, not just the current page.",
+              )}
+            </p>
+
             {exportTruncated ? (
               <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2.5 text-amber-800 text-xs dark:text-amber-300">
                 <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
                 <p className="leading-relaxed">
                   {t(
                     "This result set exceeds the export limit; only the first {count} matching assets will be downloaded.",
-                    { count: ASSET_EXPORT_MAX_ROWS },
+                    { count: exportMaxRows },
                   )}
                 </p>
               </div>
             ) : (
               <p className="text-muted-foreground text-[11px]">
-                {t("Up to {count} assets per export.", { count: ASSET_EXPORT_MAX_ROWS })}
+                {exportFormat === "xlsx"
+                  ? t("Up to {count} assets per Excel export.", { count: exportMaxRows })
+                  : t("Up to {count} assets per export.", { count: exportMaxRows })}
               </p>
             )}
           </div>
@@ -1154,7 +1364,7 @@ export default function AssetsPage() {
             <Button variant="outline" onClick={() => setExportOpen(false)} disabled={exporting}>
               {t("Cancel")}
             </Button>
-            <Button onClick={() => void exportAssets()} disabled={exporting || exportCount === 0}>
+            <Button onClick={() => void exportAssets()} disabled={exporting || exportCount === 0 || exportBlocked}>
               {exporting ? (
                 <LoaderCircleIcon className="size-4 animate-spin" />
               ) : (

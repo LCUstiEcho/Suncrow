@@ -776,8 +776,9 @@ export const api = {
     return get<AssetHealth>(`/assets/health${qs ? `?${qs}` : ""}`);
   },
   exportAssets: async (params: {
-    format: "csv" | "json";
+    format: "csv" | "json" | "xlsx";
     type?: string;
+    types?: string[];
     dsl?: string;
     quality?: string;
     companyId?: number | null;
@@ -785,6 +786,7 @@ export const api = {
   }) => {
     const q = new URLSearchParams({ format: params.format });
     if (params.type) q.set("type", params.type);
+    if (params.types?.length) q.set("types", params.types.join(","));
     if (params.dsl) q.set("dsl", params.dsl);
     if (params.quality) q.set("quality", params.quality);
     if (params.companyId) q.set("company_id", String(params.companyId));
