@@ -217,6 +217,7 @@ func (s *Server) listScanJobObservations(w http.ResponseWriter, r *http.Request)
 		Kind:     r.URL.Query().Get("kind"),
 		AssetKey: r.URL.Query().Get("asset_key"),
 		Engine:   r.URL.Query().Get("engine"),
+		Category: r.URL.Query().Get("category"),
 		Query:    r.URL.Query().Get("q"),
 		SinceID:  sinceID,
 		Limit:    limit,

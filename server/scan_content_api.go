@@ -59,11 +59,6 @@ func (s *Server) listScanContent(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/scan/content (multipart: kind, name, file)
 func (s *Server) uploadScanContent(w http.ResponseWriter, r *http.Request) {
-	store := s.scanStore()
-	if store == nil {
-		writeErr(w, http.StatusServiceUnavailable, "scan plane is not configured")
-		return
-	}
 	// Packages are compressed archives; individual entries are still bounded by
 	// MaxScanContentBytes below.
 	r.Body = http.MaxBytesReader(w, r.Body, int64(scanContentPackageBytes)+(1<<20))
@@ -95,6 +90,32 @@ func (s *Server) uploadScanContent(w http.ResponseWriter, r *http.Request) {
 	if int64(len(body)) > readLimit {
 		writeErr(w, http.StatusRequestEntityTooLarge,
 			fmt.Sprintf("file exceeds the %d byte limit", readLimit))
+		return
+	}
+	if kind == "web_fingerprint" {
+		if s.m.pg == nil {
+			writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+			return
+		}
+		result, err := importWebFingerprintPackage(s.m.pg, packageName, packageVersion, filename, body)
+		if errors.Is(err, db.ErrWebFingerprintInvalid) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		status := http.StatusCreated
+		if result.Created == 0 {
+			status = http.StatusOK
+		}
+		writeJSON(w, status, map[string]any{"package": result})
+		return
+	}
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "scan plane is not configured")
 		return
 	}
 	if isPackage {

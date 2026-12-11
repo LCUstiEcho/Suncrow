@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { FingerprintIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { FingerprintIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
@@ -25,6 +25,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { apiFetch } from "@/lib/api-fetch";
 import type { WebFingerprintRule } from "@/lib/types";
 
 import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
@@ -57,6 +58,11 @@ export default function WebFingerprintsPage() {
   const [draft, setDraft] = React.useState<RuleDraft>(emptyDraft);
   const [saving, setSaving] = React.useState(false);
   const [deleteTarget, setDeleteTarget] = React.useState<WebFingerprintRule | null>(null);
+  const [importOpen, setImportOpen] = React.useState(false);
+  const [importing, setImporting] = React.useState(false);
+  const [importFile, setImportFile] = React.useState<File | null>(null);
+  const [importName, setImportName] = React.useState("");
+  const [importVersion, setImportVersion] = React.useState("");
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -138,6 +144,42 @@ export default function WebFingerprintsPage() {
     }
   };
 
+  const submitImport = async () => {
+    if (!importFile) {
+      toast.error(`${t("File")} · ${t("Required")}`);
+      return;
+    }
+    setImporting(true);
+    try {
+      const form = new FormData();
+      form.append("kind", "web_fingerprint");
+      form.append("file", importFile);
+      if (importName.trim()) form.append("package_name", importName.trim());
+      if (importVersion.trim()) form.append("package_version", importVersion.trim());
+      const res = await apiFetch("/scan/content", { method: "POST", body: form });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => ({}))) as { error?: unknown };
+        throw new Error(typeof payload.error === "string" ? payload.error : `${res.status} ${res.statusText}`);
+      }
+      const payload = (await res.json()) as {
+        package?: { created?: number; skipped?: number; failed?: number };
+      };
+      const summary = payload.package ?? {};
+      toast.success(
+        `${t("Imported")} ${summary.created ?? 0} · ${t("Skipped")} ${summary.skipped ?? 0} · ${t("Failed")} ${summary.failed ?? 0}`,
+      );
+      setImportOpen(false);
+      setImportFile(null);
+      setImportName("");
+      setImportVersion("");
+      await load();
+    } catch (err) {
+      toast.error(`${t("Failed")}: ${(err as Error).message}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
@@ -149,6 +191,10 @@ export default function WebFingerprintsPage() {
         actions={
           <div className="flex items-center gap-2">
             <RefreshButton onClick={() => void load()} />
+            <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+              <UploadIcon className="size-4" />
+              {t("Import")}
+            </Button>
             <Button size="sm" onClick={openCreate}>
               <PlusIcon className="size-4" />
               {t("New rule")}
@@ -159,7 +205,7 @@ export default function WebFingerprintsPage() {
 
       <Card className="min-h-0 flex-1 overflow-hidden">
         <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
             <Badge variant="secondary" className="h-6 px-2 tabular-nums">
               {rules.length} {t("rules")}
             </Badge>
@@ -343,6 +389,56 @@ export default function WebFingerprintsPage() {
             </Button>
             <Button variant="destructive" onClick={() => void remove()}>
               {t("Delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t("Import")}</DialogTitle>
+            <DialogDescription>
+              {t("Upload")} JSON / ZIP
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="fingerprint-package-file">{t("File")}</Label>
+              <Input
+                id="fingerprint-package-file"
+                type="file"
+                accept=".json,.zip,application/json,application/zip"
+                onChange={(event) => setImportFile(event.target.files?.[0] ?? null)}
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="fingerprint-package-name">{t("Name")}</Label>
+                <Input
+                  id="fingerprint-package-name"
+                  value={importName}
+                  onChange={(event) => setImportName(event.target.value)}
+                  placeholder="fingerprint-hub"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="fingerprint-package-version">{t("Version")}</Label>
+                <Input
+                  id="fingerprint-package-version"
+                  value={importVersion}
+                  onChange={(event) => setImportVersion(event.target.value)}
+                  placeholder="2024.1"
+                />
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setImportOpen(false)} disabled={importing}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void submitImport()} disabled={importing || !importFile}>
+              {importing ? `${t("Import")}…` : t("Import")}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -458,6 +458,7 @@ type ScanObservationFilter struct {
 	Kind     string
 	AssetKey string
 	Engine   string
+	Category string
 	Query    string
 	SinceID  int64
 	Limit    int
@@ -486,14 +487,25 @@ func (s *ScanStore) ListScanJobObservationsFiltered(jobID int64, f ScanObservati
 		args = append(args, value)
 		where = append(where, fmt.Sprintf(clause, len(args)))
 	}
-	if v := strings.TrimSpace(f.Kind); v != "" {
-		add("o.kind=$%d", v)
+	addValues := func(column, raw string) {
+		values := splitCSV(raw)
+		if len(values) == 1 {
+			add(column+"=$%d", values[0])
+			return
+		}
+		add(column+" = ANY($%d::text[])", marshalStringArray(values))
+	}
+	if len(splitCSV(f.Kind)) > 0 {
+		addValues("o.kind", f.Kind)
 	}
 	if v := strings.TrimSpace(f.AssetKey); v != "" {
 		add("o.asset_key=$%d", v)
 	}
-	if v := strings.TrimSpace(f.Engine); v != "" {
-		add("r.engine=$%d", v)
+	if len(splitCSV(f.Engine)) > 0 {
+		addValues("r.engine", f.Engine)
+	}
+	if v := strings.TrimSpace(f.Category); v != "" {
+		add("o.data->'candidate'->>'category'=$%d", v)
 	}
 	if v := strings.TrimSpace(f.Query); v != "" {
 		add("o.data::text ILIKE '%%' || $%d || '%%'", v)

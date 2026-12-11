@@ -15,8 +15,8 @@
   作业间差异和历史、候选与 finding 去重、AI 原生消费、授权/出网/审计、节点生命周期，
   以及 active-passive 控制面。
 - **对“资产给 Agent 分析”这个目标，差距已经不是缺引擎**，而是采集广度、规则库规模和
-  结果可查询性。wildcard/IDN、POC/字典包导入和观测过滤已落地；下一阶段优先补
-  指纹规则库、企业/ICP/APP 目标解析、APP/小程序采集和 CDN/WAF 预处理。
+  结果可查询性。wildcard/IDN、指纹/POC/字典包导入、观测过滤和作业结果视图已落地；
+  下一阶段优先补企业/ICP/APP 目标解析、APP/小程序采集和 CDN/WAF 预处理。
 
 当前部署状态：`local` 与 `kali-132` 均在线，版本 `71b4e47`，都上报 12 个引擎；
 `rad 1.0` 已入库并实际跑通。
@@ -68,7 +68,7 @@
 | Web 指纹 | 🟡 httpx 技术栈 + 自定义规则表 | ✅ WebFingerprint + 大内置指纹库 | ScopeSentry 规则生态明显更强 |
 | 目录扫描 | ✅ ffuf 2.3.0，`-ac` 自动校准、递归、字典内容 | ✅ SentryDir + 字典 | 对等 |
 | 漏洞扫描 | ✅ nuclei 3.3.7，模板/在线 URL/DAST/headless | ✅ nuclei + POC 导入 | 对等 |
-| POC/模板管理 | ✅ 单文件或 zip 批量导入 nuclei 模板/字典（包名@版本、幂等、条目/解压上限）+ 在线 `template_urls` / `workflow_urls` | ✅ POC zip 批量导入、POC 列表 | 导入能力已补齐；内置规则库规模仍小于 ScopeSentry |
+| POC/模板管理 | ✅ 单文件或 zip 批量导入 nuclei 模板/字典/Web 指纹 JSON（包名@版本、幂等、条目/解压上限）+ 在线 `template_urls` / `workflow_urls` | ✅ POC zip 批量导入、POC 列表 | 导入能力已补齐；内置规则库规模仍小于 ScopeSentry |
 | 敏感信息 | ✅ nuclei exposures + 自研模板 + trufflehog（文件/JS/PDF），节点侧掩码 | ✅ sensitive 正则 + trufflehog（含 PDF） | 对等；Suncrow 安全处理更严 |
 | 页面监控 | ✅ page_monitors + 快照 diff + 变化通知 | ✅ PageMonitoring | 对等 |
 | 被动扫描钩子 | 🟡 无插件流；由 Agent 后处理 | ✅ PassiveScan 旁路插件 | ScopeSentry 更灵活 |
@@ -82,7 +82,7 @@
 | 扫描差异/历史 | ✅ 作业间资产 diff、资产扫描历史、job observations | 🟡 以资产变化为主 | Suncrow 更强 |
 | 跨作业去重 | ✅ candidate 和 finding 都有 fingerprint/dedup_key | 🟡 任务级 duplicates/ignore | Suncrow 更强 |
 | 资产族/关系 | ✅ 资产族、CNAME/跳转关系解析、关联 IP | 🟡 项目资产聚合；关系图仍在 TODO | Suncrow 更强 |
-| 观测查询 | ✅ API/Agent 支持 `kind` / `asset_key` / `engine` / `q` / `since_id` / `category`；作业详情专用视图未做 | ✅ 专属结果页和筛选 | API 已对等；Suncrow 的 UI 视图仍较少 |
+| 观测查询 | ✅ API/Agent 支持 `kind` / `asset_key` / `engine` / `q` / `since_id` / `category`；作业详情提供全部/URL/爬虫/敏感信息/目录视图 | ✅ 专属结果页和筛选 | 已基本对等 |
 | 截图/风险日历 | ✅ 自动截图补全；CISA KEV + NVD + EPSS 风险日历 | 🟡 截图有；风险日历未发现 | Suncrow 更强 |
 
 ### 3.5 编排、节点与生态
@@ -125,11 +125,11 @@
 
 | # | 差距 | 现状 | 影响 | 建议 |
 |---|---|---|---|---|
-| 1 | 指纹/POC 规则库规模与导入 | POC/字典 zip 导入已落地；Suncrow 仍只有自定义 Web 指纹规则，没有指纹包批量导入；ScopeSentry 有约 8.9 万行内置指纹库 | 技术栈识别覆盖面仍偏薄 | 增加指纹 JSON 包导入、来源/启停/许可证字段和内置规则库 |
+| 1 | 指纹/POC 规则库规模 | 指纹/POC/字典包导入已落地；Suncrow 的内置指纹规则数量仍少于 ScopeSentry 的约 8.9 万行 | 技术栈识别覆盖面依赖运营导入 | 继续扩充内置规则库，并补来源/许可证字段 |
 | 2 | APP/小程序采集 | Suncrow 只有 iOS App Store 自动检索，Android/小程序以手动导入为主；ScopeSentry 有 app/mp 模型并标注自动收集 | 移动端资产面缺失，企业资产族不完整 | 分阶段接 Apple/Google/华为/小米/OPPO/vivo/应用宝和微信/支付宝/百度小程序，全部要求授权和限速 |
 | 3 | 企业/ICP/APP 目标解析 | wildcard 与 Unicode → punycode 已支持；企业关键词、ICP、APP 仍只用于资产授权匹配，不会自动解析成扫描目标 | 企业资产面和移动端资产无法一键转成扫描范围 | 从企业资产库/ICP/APP 结果生成扫描目标，保留来源和授权快照 |
 | 4 | CDN/WAF 预处理 | Suncrow 的 `skip_cdn` 只过滤资产库中已标记 CDN 的目标，端口前不做主动 CDN/WAF 判定；ScopeSentry 有 SkipCdn 插件 | 新目标首次扫描时仍可能打到 CDN/WAF 边缘，产生噪声和错误归属 | 在 naabu 前增加主动 CDN/WAF 判定并记录证据；保留现有 `skip_cdn` 作为二次过滤 |
-| 5 | 观测结果视图 | API/Agent 已支持 kind/asset/engine/q/since_id/category 过滤；作业详情仍只有统一列表 | 人读大作业时仍不够直观 | 作业详情增加 URL/爬虫/敏感信息/目录结果视图，底层复用统一 observations |
+| 5 | 观测结果视图 | API/Agent 过滤与作业详情全部/URL/爬虫/敏感信息/目录视图均已落地 | 已满足大作业按类型浏览的基本需求 | 后续可补分页、导出和保存视图 |
 
 ### P1：影响扩展性和大规模运营
 
@@ -151,10 +151,10 @@
 
 **第一阶段：资产收集补全（1–2 个迭代）**
 
-1. POC/字典 zip 导入已完成；继续补指纹包导入，带来源、启停和许可证字段。
+1. 指纹/POC/字典包导入已完成；继续补内置规则库规模、来源和许可证字段。
 2. wildcard/IDN 已完成；继续补从企业资产库/ICP/APP 结果直接生成扫描目标。
 3. 在现有 `skip_cdn` 过滤之外，补端口前的主动 CDN/WAF 判定，记录跳过原因和证据。
-4. 观测过滤已完成：`kind`、`category`、`asset_key`、`engine`、`q`、`since_id` 已在 API/Agent 落地，UI 复用同一接口。
+4. 观测过滤与作业结果视图已完成：`kind`、`category`、`asset_key`、`engine`、`q`、`since_id` 已在 API/Agent 落地，作业详情提供全部/URL/爬虫/敏感信息/目录视图。
 5. 作业详情增加 URL、爬虫、敏感信息、目录结果四个视图，底层仍用统一 observations。
 
 **第二阶段：移动端和深度证据**
