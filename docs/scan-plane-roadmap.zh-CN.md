@@ -3,7 +3,7 @@
 > 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；rad 1.0 Chromium 浏览器爬虫与内置 `web-browser` 工作流已落地；控制面高可用仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
-> 2026-12 增量：扫描内容支持 zip 批量导入（nuclei 模板/字典/Web 指纹 JSON，包名@版本、SHA-256、幂等与解压上限），扫描目标支持 `*.domain` 通配与 Unicode 域名转 punycode，observations 支持 kind/asset_key/engine/q/since_id/category 过滤并由 Agent 批量读取，作业详情提供全部/URL/爬虫/敏感信息/目录视图。
+> 2026-12 增量：扫描内容支持 zip 批量导入（nuclei 模板/字典/Web 指纹 JSON，包名@版本、SHA-256、幂等与解压上限），扫描目标支持 `*.domain` 通配、Unicode 域名转 punycode、企业资产库与 ICP 自动解析，observations 支持 kind/asset_key/engine/q/since_id/category 过滤并由 Agent 批量读取，作业详情提供全部/URL/爬虫/敏感信息/目录视图。
 
 ## 1. 先说结论
 
@@ -1242,7 +1242,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 下一步优先级按“资产收集全和细”排序，而不是按“再装几个漏洞工具”排序：
 
 1. 内置指纹规则库规模与来源/许可证字段（指纹/POC/字典导入已完成）；
-2. 公司/ICP/APP 目标解析（wildcard/IDN 已完成）；
+2. APP 目标解析（wildcard/IDN、企业资产库/ICP 已完成）；
 3. APP/小程序多商店采集；
 4. CDN/WAF 主动预处理（在现有 `skip_cdn` 过滤之外补端口前判定）；
 5. 结果视图分页、导出与保存（全部/URL/爬虫/敏感信息/目录视图已完成）；

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
 	"golang.org/x/net/idna"
@@ -648,12 +649,19 @@ type Scope struct {
 	IPs         []string `json:"ips,omitempty"`
 	CIDRs       []string `json:"cidrs,omitempty"`
 	URLs        []string `json:"urls,omitempty"`
+	// CompanyAssets expands to the network targets already stored for the
+	// job's company. ICPs narrows that expansion to assets whose ICP or app ICP
+	// matches. Both fields are resolved and authorization-checked server-side;
+	// the snapshot stores the concrete targets as well.
+	CompanyAssets bool     `json:"company_assets,omitempty"`
+	ICPs          []string `json:"icps,omitempty"`
 }
 
 // Empty reports whether the scope has no target.
 func (s Scope) Empty() bool {
 	return len(s.RootDomains) == 0 && len(s.Subdomains) == 0 &&
-		len(s.IPs) == 0 && len(s.CIDRs) == 0 && len(s.URLs) == 0
+		len(s.IPs) == 0 && len(s.CIDRs) == 0 && len(s.URLs) == 0 &&
+		!s.CompanyAssets && len(s.ICPs) == 0
 }
 
 // ParseScope decodes and validates a JSON scope object.
@@ -676,6 +684,21 @@ func (s *Scope) Normalize() error {
 	if s.Empty() {
 		return errors.New("scope must contain at least one target")
 	}
+	var icps []string
+	for _, v := range s.ICPs {
+		v = strings.ToLower(strings.Join(strings.Fields(v), ""))
+		if v == "" {
+			continue
+		}
+		if utf8.RuneCountInString(v) > 200 {
+			return fmt.Errorf("invalid icp %q: must be at most 200 characters", v)
+		}
+		icps = append(icps, v)
+	}
+	if len(icps) > 20 {
+		return errors.New("scope accepts at most 20 ICP values")
+	}
+	s.ICPs = dedupe(icps)
 	var err error
 	var rootWildcards []string
 	if s.RootDomains, rootWildcards, err = normalizeDomains(s.RootDomains); err != nil {

@@ -59,6 +59,7 @@ import type { ScanProfile, ScanSchedule, ScanScheduleRun } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import {
+  CompanyAssetScopeField,
   ScanFormSection,
   ScanPlacementSelect,
   TargetScopeField,
@@ -703,6 +704,9 @@ function ScheduleDialog({
   const [overlap, setOverlap] = React.useState("skip");
   const [maxRuntime, setMaxRuntime] = React.useState("0");
   const [enabled, setEnabled] = React.useState(true);
+  const [companyId, setCompanyId] = React.useState("0");
+  const [useCompanyAssets, setUseCompanyAssets] = React.useState(false);
+  const [icps, setICPs] = React.useState("");
   const [busy, setBusy] = React.useState(false);
 
   const defaultTimezone = React.useMemo(() => {
@@ -739,6 +743,9 @@ function ScheduleDialog({
     if (edit) {
       setName(edit.name);
       setTargets(scanTargets(edit.scope as Record<string, unknown>).join("\n"));
+      setCompanyId(edit.company_id ? String(edit.company_id) : "0");
+      setUseCompanyAssets(edit.scope?.company_assets === true);
+      setICPs(Array.isArray(edit.scope?.icps) ? (edit.scope.icps as string[]).join("\n") : "");
       setProfileId(String(edit.profile_id));
       const inferred = inferSchedule(edit.cron_expr);
       setMode(inferred.mode);
@@ -759,6 +766,9 @@ function ScheduleDialog({
     } else {
       setName("");
       setTargets("");
+      setCompanyId("0");
+      setUseCompanyAssets(false);
+      setICPs("");
       setMode("daily");
       setIntervalHours("6");
       setMinute("0");
@@ -827,7 +837,18 @@ function ScheduleDialog({
 
   const submit = async () => {
     const scope = scopeFromLines(targets);
-    if (!scope.root_domains.length && !scope.cidrs.length && !scope.ips.length && !scope.urls.length) {
+    const icpValues = icps
+      .split(/[\n,]+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const useCompanyScope = companyId !== "" && companyId !== "0" && (useCompanyAssets || icpValues.length > 0);
+    if (
+      !scope.root_domains.length &&
+      !scope.cidrs.length &&
+      !scope.ips.length &&
+      !scope.urls.length &&
+      !useCompanyScope
+    ) {
       toast.error(t("Enter at least one target"));
       return;
     }
@@ -842,7 +863,10 @@ function ScheduleDialog({
     const body = {
       name: name.trim(),
       profile_id: Number(profileId) || 0,
-      scope,
+      company_id: companyId !== "" && companyId !== "0" ? Number(companyId) : undefined,
+      scope: useCompanyScope
+        ? { ...scope, company_assets: useCompanyAssets, icps: icpValues }
+        : scope,
       cron_expr: cron.trim(),
       timezone: timezone.trim(),
       node_placement: placement,
@@ -1215,6 +1239,15 @@ function ScheduleDialog({
             <div className="contents lg:flex lg:flex-col lg:gap-3">
               <ScanFormSection className="order-2" icon={TargetIcon} title={t("Targets")}>
                 <TargetScopeField id="scan-schedule-targets" value={targets} onValueChange={setTargets} />
+                <CompanyAssetScopeField
+                  idPrefix="scan-schedule"
+                  companyId={companyId}
+                  onCompanyChange={setCompanyId}
+                  useAssets={useCompanyAssets}
+                  onUseAssetsChange={setUseCompanyAssets}
+                  icps={icps}
+                  onICPsChange={setICPs}
+                />
               </ScanFormSection>
 
               <ScanFormSection

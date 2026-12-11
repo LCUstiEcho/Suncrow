@@ -724,6 +724,10 @@ WHERE c.job_id=$1`
 }
 
 func (s *ScanStore) resolveScanScope(taskID, companyID int64, scope scan.Scope) (json.RawMessage, error) {
+	resolution, err := s.expandScopeFromAssets(companyID, &scope)
+	if err != nil {
+		return nil, err
+	}
 	approval := map[string]any{
 		"kind":       "operator",
 		"task_id":    nil,
@@ -796,14 +800,20 @@ WHERE task_id=$1 AND approved_by_operator`, taskID)
 			approval["kind"] = "company"
 		}
 	}
-	raw, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"root_domains": scope.RootDomains,
 		"subdomains":   scope.Subdomains,
 		"ips":          scope.IPs,
 		"cidrs":        scope.CIDRs,
 		"urls":         scope.URLs,
+		"company_assets": scope.CompanyAssets,
+		"icps":           scope.ICPs,
 		"approval":     approval,
-	})
+	}
+	if resolution != nil {
+		payload["resolution"] = resolution
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}

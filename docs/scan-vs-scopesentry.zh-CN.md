@@ -43,7 +43,7 @@
 
 | 能力 | Suncrow | ScopeSentry | 判断 |
 |---|---|---|---|
-| 目标解析 | ✅ domain / subdomain / IP / CIDR / URL / wildcard / IDN（Unicode → punycode）；资产库选资产 | ✅ domain / URL / IP / CIDR / wildcard / IDN；`CMP:` / `ICP:` / `APP:` 前缀 | 网络目标已对等；Suncrow 仍缺企业/ICP/APP 到目标的自动解析 |
+| 目标解析 | ✅ domain / subdomain / IP / CIDR / URL / wildcard / IDN（Unicode → punycode）；企业资产库/ICP 自动解析；资产库选资产 | ✅ domain / URL / IP / CIDR / wildcard / IDN；`CMP:` / `ICP:` / `APP:` 前缀 | 网络目标已对等；Suncrow 仍缺 APP → 网络目标的自动解析 |
 | 子域枚举 | ✅ subfinder 2.6.6 + dnsx 1.3.1 字典爆破，自动泛解析过滤 | ✅ subfinder + ksubdomain | 对等；ksubdomain 大规模更快 |
 | 被动 URL | ✅ gau 2.2.4，合并 wayback / commoncrawl / OTX / urlscan | ✅ wayback，聚合 Wayback / AlienVault / Common Crawl | Suncrow 源更多 |
 | Web 爬虫 | ✅ katana 1.1.2 + rad 1.0（Chromium） | ✅ katana + rad | 对等 |
@@ -127,7 +127,7 @@
 |---|---|---|---|---|
 | 1 | 指纹/POC 规则库规模 | 指纹/POC/字典包导入已落地；Suncrow 的内置指纹规则数量仍少于 ScopeSentry 的约 8.9 万行 | 技术栈识别覆盖面依赖运营导入 | 继续扩充内置规则库，并补来源/许可证字段 |
 | 2 | APP/小程序采集 | Suncrow 只有 iOS App Store 自动检索，Android/小程序以手动导入为主；ScopeSentry 有 app/mp 模型并标注自动收集 | 移动端资产面缺失，企业资产族不完整 | 分阶段接 Apple/Google/华为/小米/OPPO/vivo/应用宝和微信/支付宝/百度小程序，全部要求授权和限速 |
-| 3 | 企业/ICP/APP 目标解析 | wildcard 与 Unicode → punycode 已支持；企业关键词、ICP、APP 仍只用于资产授权匹配，不会自动解析成扫描目标 | 企业资产面和移动端资产无法一键转成扫描范围 | 从企业资产库/ICP/APP 结果生成扫描目标，保留来源和授权快照 |
+| 3 | APP 目标解析 | 企业资产库与 ICP 已可在作业/计划中一键解析成扫描目标并保留授权快照；APP 仍只作为资产记录，缺少到网络目标的映射 | 移动端资产无法单独转成扫描范围 | 补 APP → 关联域名/IP 的映射，或明确要求先导入关联域名 |
 | 4 | CDN/WAF 预处理 | Suncrow 的 `skip_cdn` 只过滤资产库中已标记 CDN 的目标，端口前不做主动 CDN/WAF 判定；ScopeSentry 有 SkipCdn 插件 | 新目标首次扫描时仍可能打到 CDN/WAF 边缘，产生噪声和错误归属 | 在 naabu 前增加主动 CDN/WAF 判定并记录证据；保留现有 `skip_cdn` 作为二次过滤 |
 | 5 | 观测结果视图 | API/Agent 过滤与作业详情全部/URL/爬虫/敏感信息/目录视图均已落地 | 已满足大作业按类型浏览的基本需求 | 后续可补分页、导出和保存视图 |
 
@@ -152,7 +152,7 @@
 **第一阶段：资产收集补全（1–2 个迭代）**
 
 1. 指纹/POC/字典包导入已完成；继续补内置规则库规模、来源和许可证字段。
-2. wildcard/IDN 已完成；继续补从企业资产库/ICP/APP 结果直接生成扫描目标。
+2. wildcard/IDN、企业资产库/ICP 已完成；继续补 APP → 网络目标映射。
 3. 在现有 `skip_cdn` 过滤之外，补端口前的主动 CDN/WAF 判定，记录跳过原因和证据。
 4. 观测过滤与作业结果视图已完成：`kind`、`category`、`asset_key`、`engine`、`q`、`since_id` 已在 API/Agent 落地，作业详情提供全部/URL/爬虫/敏感信息/目录视图。
 5. 作业详情增加 URL、爬虫、敏感信息、目录结果四个视图，底层仍用统一 observations。
