@@ -50,7 +50,9 @@ const TABS = ["users", "audit"] as const;
 type UsersTab = (typeof TABS)[number];
 
 function roleLabel(role: string) {
-  return role === "admin" ? t("Administrator") : t("Operator");
+  if (role === "admin") return t("Administrator");
+  if (role === "viewer") return t("Viewer");
+  return t("Operator");
 }
 
 function time(value?: string | null) {
@@ -309,6 +311,7 @@ export default function UsersPage() {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="all">{t("All roles")}</SelectItem>
+                        <SelectItem value="viewer">{t("Viewer")}</SelectItem>
                         <SelectItem value="operator">{t("Operator")}</SelectItem>
                         <SelectItem value="admin">{t("Administrator")}</SelectItem>
                       </SelectContent>
@@ -629,6 +632,7 @@ export default function UsersPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="operator">{t("Operator")}</SelectItem>
+                    <SelectItem value="viewer">{t("Viewer")}</SelectItem>
                     <SelectItem value="admin">{t("Administrator")}</SelectItem>
                   </SelectContent>
                 </Select>
@@ -709,6 +713,7 @@ export default function UsersPage() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="operator">{t("Operator")}</SelectItem>
+                      <SelectItem value="viewer">{t("Viewer")}</SelectItem>
                       <SelectItem value="admin">{t("Administrator")}</SelectItem>
                     </SelectContent>
                   </Select>
