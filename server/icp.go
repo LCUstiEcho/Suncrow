@@ -163,10 +163,11 @@ func (s *Server) icpLookup(w http.ResponseWriter, r *http.Request) {
 		}
 		row := icpLookupRow{Domain: rec.Domain, ICP: rec.ICP, Company: rec.Company, Status: "found"}
 		if body.Import {
-			if err := s.applyICPRecord(body.CompanyID, rec, body.Overwrite); err != nil {
+			applied, err := s.applyICPRecord(body.CompanyID, rec, body.Overwrite)
+			if err != nil {
 				row.Status = "error"
 				row.Error = err.Error()
-			} else {
+			} else if applied {
 				updated++
 			}
 		}
@@ -206,7 +207,8 @@ func (s *Server) icpImport(w http.ResponseWriter, r *http.Request) {
 			skipped++
 			continue
 		}
-		if err := s.applyICPRecord(body.CompanyID, rec, body.Overwrite); err != nil {
+		applied, err := s.applyICPRecord(body.CompanyID, rec, body.Overwrite)
+		if err != nil || !applied {
 			skipped++
 			continue
 		}
@@ -254,10 +256,10 @@ LIMIT 50`, companyID)
 	return out, rows.Err()
 }
 
-func (s *Server) applyICPRecord(companyID int64, rec icp.Record, overwrite bool) error {
+func (s *Server) applyICPRecord(companyID int64, rec icp.Record, overwrite bool) (bool, error) {
 	domain := strings.TrimSpace(strings.ToLower(rec.Domain))
 	if domain == "" || strings.TrimSpace(rec.ICP) == "" {
-		return errors.New("domain and icp are required")
+		return false, errors.New("domain and icp are required")
 	}
 	query := `
 UPDATE assets
@@ -267,10 +269,11 @@ WHERE company_id=$1 AND type='root_domain'
   AND (COALESCE(icp,'')='' OR $4::boolean)`
 	res, err := s.m.pg.Exec(query, companyID, strings.TrimSpace(rec.ICP), domain, overwrite)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if affected, _ := res.RowsAffected(); affected == 0 {
-		return nil
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
 	}
-	return nil
+	return affected > 0, nil
 }

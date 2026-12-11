@@ -46,7 +46,7 @@ AI planner/worker runtime, a PostgreSQL-backed asset and findings model, a Docke
 boundary, a distributed scan plane and one operator console.
 
 > **Status: early development.** The tree already implements the agent runtime, evidence workflow,
-> unified assets, the native scan plane, FOFA import, screenshots/enrichment and one-click
+> unified assets, the native scan plane, external asset sources, screenshots/enrichment and one-click
 > install/update/reinstall flows. Control-plane HA and a few long-tail integrations remain roadmap
 > work. This README describes what is in the tree, not a promise that every adjacent idea is
 > finished.
@@ -162,6 +162,11 @@ Hunter is available as a second connector on the same preview/import pipeline. C
 traffic can also be imported into the asset inventory, and scan candidates are deduplicated across
 jobs by a normalized fingerprint while every per-job observation is kept.
 
+App Store discovery uses the keyless iTunes Search API to find and import iOS apps, while Android,
+mini-program and Harmony packages can be imported manually in the same tab. An ICP connector can
+query a configured provider for filing numbers, backfill a company's root domains, or accept bulk
+`domain,ICP,company` records when no provider is available.
+
 <p align="center">
   <img src="screenshots/fofa-sync.png" alt="FOFA asset sync" width="49%">
   <img src="screenshots/fofa-preview.png" alt="FOFA preview" width="49%">
@@ -187,7 +192,7 @@ from one Message center: push channels, chat bot, delivery records and global se
 | Evidence | Traffic capture/replay, request/response evidence, command output, finding retest and review state |
 | Assets | Unified inventory, source provenance, asset families, DNS/HTTP enrichment, favicons, screenshots, scan history, traffic-capture import |
 | Scan plane | Jobs, versioned workflows, schedules, local/remote nodes, engine packs, fingerprints, page monitors, job-to-job asset diffs, cross-job candidate dedup |
-| External sources | FOFA config/accounts/queries/refresh plans, Hunter search/import, preview/import, ScopeSentry sync, external scan-result ingestion |
+| External sources | FOFA config/accounts/queries/refresh plans, Hunter search/import, App Store app discovery, ICP filing backfill, preview/import, ScopeSentry sync, external scan-result ingestion |
 | Operations | Companies and scopes, tasks, approvals, message center, users, audit logs, backups, reinstall |
 | Deployment | Docker Compose, one-click install/update/reinstall, single binary, remote Kali deploy script |
 

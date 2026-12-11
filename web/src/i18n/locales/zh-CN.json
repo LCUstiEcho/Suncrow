@@ -4736,5 +4736,21 @@
   "Lookup results": "查询结果",
   "Manual ICP import": "手动导入 ICP",
   "One row per line: domain,ICP,company.": "每行一条：域名,ICP,单位名称。",
-  "Import records": "导入记录"
+  "Import records": "导入记录",
+  "Later observations of an issue are hidden by default": "同一问题的后续观察默认隐藏",
+  "Duplicate of #{id}": "与 #{id} 重复",
+  "Country": "国家/地区",
+  "Limit": "数量上限",
+  "Developer": "开发者",
+  "Link self-test passed": "链路自检通过",
+  "Link self-test failed; check the failing plane below": "链路自检失败，请检查下方失败的平面",
+  "Self-test could not run: {error}": "自检无法运行：{error}",
+  "Link self-test": "链路自检",
+  "Runs id/pwd at the execution location, round-trips a TaskFS marker into the task container, and optionally fetches a URL through the egress path. Use it after preflight and before starting a task.": "在执行位置运行 id/pwd，将 TaskFS 标记往返写入任务容器，并可选通过出口路径抓取 URL。建议在预检之后、启动任务之前使用。",
+  "Optional probe URL, e.g. http://10.0.0.5:8080/": "可选的探测 URL，例如 http://10.0.0.5:8080/",
+  "Run self-test": "运行自检",
+  "Execution plane: {plane}": "执行平面：{plane}",
+  "Remote worker": "远程工作节点",
+  "skipped": "已跳过",
+  "ok": "正常"
 }
