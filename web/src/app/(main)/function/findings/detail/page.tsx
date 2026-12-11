@@ -8,12 +8,12 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeftIcon, ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { TargetGatePostureBell } from "@/app/(main)/_components/target-gate-posture-banner";
 import { CopyButton } from "@/components/copy-button";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
-import { TargetGatePostureBell } from "@/app/(main)/_components/target-gate-posture-banner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,7 +21,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -72,6 +74,14 @@ function FindingDetailInner() {
   const [finding, setFinding] = React.useState<Finding | null>(null);
   const [loaded, setLoaded] = React.useState(false);
   const [tab, setTab] = useQueryState("tab", "overview", ["overview", "lineage"]);
+  const [reportLang, setReportLang] = React.useState<"en" | "zh">("en");
+  const [reportZh, setReportZh] = React.useState("");
+  const [reportZhLoading, setReportZhLoading] = React.useState(false);
+  const [reportZhError, setReportZhError] = React.useState("");
+  const reportRequestID = React.useRef(id);
+  React.useEffect(() => {
+    reportRequestID.current = id;
+  }, [id]);
 
   const load = React.useCallback(() => {
     if (!id) {
@@ -80,13 +90,50 @@ function FindingDetailInner() {
     }
     api
       .getFinding(id, contextTaskId || undefined)
-      .then((f) => setFinding(f))
+      .then((f) => {
+        setFinding(f);
+        setReportZh(f.report_zh ?? "");
+      })
       .catch(() => setFinding(null))
       .finally(() => setLoaded(true));
   }, [contextTaskId, id]);
   React.useEffect(() => {
+    setReportLang("en");
+    setReportZh("");
+    setReportZhLoading(false);
+    setReportZhError("");
     load();
   }, [load]);
+
+  const ensureReportZh = React.useCallback(async () => {
+    if (!id || reportZh || reportZhLoading) return;
+    const requestID = id;
+    setReportZhLoading(true);
+    setReportZhError("");
+    try {
+      const result = await api.ensureFindingReportZH(id);
+      if (reportRequestID.current !== requestID) return;
+      setReportZh(result.report_zh);
+      setFinding((cur) => (cur ? { ...cur, report_zh: result.report_zh } : cur));
+      toast.success(t("Chinese report generated"));
+    } catch (e) {
+      if (reportRequestID.current !== requestID) return;
+      const message = (e as Error).message;
+      setReportZhError(message);
+      toast.error(t("Failed to generate the Chinese report: {error}", { error: message }));
+    } finally {
+      if (reportRequestID.current === requestID) setReportZhLoading(false);
+    }
+  }, [id, reportZh, reportZhLoading]);
+
+  const changeReportLang = React.useCallback(
+    (next: string) => {
+      if (next !== "en" && next !== "zh") return;
+      setReportLang(next);
+      if (next === "zh" && !reportZh) void ensureReportZh();
+    },
+    [ensureReportZh, reportZh],
+  );
 
   const changeSeverity = React.useCallback(
     async (next: Severity) => {
@@ -155,6 +202,34 @@ function FindingDetailInner() {
   }
 
   const title = finding.name || finding.vulnclass || t("Uncategorized");
+  let reportContent: React.ReactNode;
+  if (!finding.report) {
+    reportContent = <p className="text-muted-foreground text-sm">{t("No detailed report yet.")}</p>;
+  } else if (reportLang === "en") {
+    reportContent = <Markdown text={finding.report} />;
+  } else if (reportZhLoading) {
+    reportContent = (
+      <div className="flex items-center gap-2 py-3 text-muted-foreground text-sm">
+        <Spinner className="size-4" />
+        {t("Generating Chinese report…")}
+      </div>
+    );
+  } else if (reportZh) {
+    reportContent = <Markdown text={reportZh} />;
+  } else if (reportZhError) {
+    reportContent = (
+      <div className="flex flex-col items-start gap-2 py-2">
+        <p className="text-destructive text-sm">
+          {t("Failed to generate the Chinese report: {error}", { error: reportZhError })}
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={() => void ensureReportZh()}>
+          {t("Retry")}
+        </Button>
+      </div>
+    );
+  } else {
+    reportContent = <p className="text-muted-foreground text-sm">{t("Chinese report is not available yet.")}</p>;
+  }
 
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
@@ -247,9 +322,42 @@ function FindingDetailInner() {
               />
               {/* Below evidence: detailed report (rendered Markdown) */}
               <Card>
-                <CardHeader className="flex-row items-center justify-between">
+                <CardHeader className="grid-cols-[1fr_auto] items-center gap-2">
                   <CardTitle className="text-sm">{t("Detailed report")}</CardTitle>
-                  {finding.report && <CopyButton text={finding.report} successMessage={t("Detailed report copied")} />}
+                  <div className="flex items-center gap-2">
+                    {finding.report && (
+                      <ToggleGroup
+                        type="single"
+                        variant="outline"
+                        size="sm"
+                        spacing={0}
+                        value={reportLang}
+                        onValueChange={changeReportLang}
+                        aria-label={t("Report language")}
+                      >
+                        <ToggleGroupItem
+                          value="en"
+                          aria-label={t("English report")}
+                          className="h-7 px-2.5 font-medium text-[11px]"
+                        >
+                          EN
+                        </ToggleGroupItem>
+                        <ToggleGroupItem
+                          value="zh"
+                          aria-label={t("Chinese report")}
+                          className="h-7 px-2.5 font-medium text-[11px]"
+                        >
+                          中文
+                        </ToggleGroupItem>
+                      </ToggleGroup>
+                    )}
+                    {(reportLang === "en" ? finding.report : reportZh) && (
+                      <CopyButton
+                        text={reportLang === "en" ? (finding.report ?? "") : reportZh}
+                        successMessage={t("Detailed report copied")}
+                      />
+                    )}
+                  </div>
                 </CardHeader>
                 <CardContent>
                   {finding.report_stale ? (
@@ -259,11 +367,7 @@ function FindingDetailInner() {
                       </AlertDescription>
                     </Alert>
                   ) : null}
-                  {finding.report ? (
-                    <Markdown text={finding.report} />
-                  ) : (
-                    <p className="text-sm text-muted-foreground">{t("No detailed report yet.")}</p>
-                  )}
+                  {reportContent}
                 </CardContent>
               </Card>
             </div>
