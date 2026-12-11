@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { apiFetch } from "@/lib/api-fetch";
 import type { AppStoreRow, AssetSourceConfig, Company } from "@/lib/types";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 
@@ -25,8 +26,10 @@ export function AppStorePanel() {
   const [companies, setCompanies] = React.useState<Company[]>([]);
   const [companyID, setCompanyID] = React.useState(activeCompanyID ? String(activeCompanyID) : "");
   const [baseURL, setBaseURL] = React.useState("");
+  const [apiKey, setAPIKey] = React.useState("");
   const [enabled, setEnabled] = React.useState(false);
   const [term, setTerm] = React.useState("");
+  const [platform, setPlatform] = React.useState("ios");
   const [country, setCountry] = React.useState("CN");
   const [limit, setLimit] = React.useState("25");
   const [items, setItems] = React.useState<AppStoreRow[]>([]);
@@ -61,8 +64,9 @@ export function AppStorePanel() {
   const save = async () => {
     setBusy("save");
     try {
-      const cfg = await api.appStoreConfig({ enabled, base_url: baseURL });
+      const cfg = await api.appStoreConfig({ enabled, base_url: baseURL, api_key: apiKey || undefined });
       setConfig(cfg);
+      setAPIKey("");
       toast.success(t("App Store settings saved."));
     } catch (err) {
       toast.error(t("Failed to save App Store settings: {error}", { error: (err as Error).message }));
@@ -74,7 +78,9 @@ export function AppStorePanel() {
   const test = async () => {
     setBusy("test");
     try {
-      const result = await api.appStoreTest();
+      const result = await apiFetch(`/asset-sources/appstore/test?platform=${encodeURIComponent(platform)}`).then(
+        (res) => res.json() as Promise<{ ok: boolean; total?: number; error?: string }>,
+      );
       if (result.ok) toast.success(t("App Store connection works."));
       else toast.error(result.error || t("App Store connection failed."));
     } catch (err) {
@@ -100,14 +106,29 @@ export function AppStorePanel() {
     }
     setBusy(doImport ? "import" : "search");
     try {
-      const result = await api.appStoreSearch({
-        company_id: id,
-        term: term.trim(),
-        country,
-        limit: Number(limit) || 25,
-        import: doImport,
-        confirm_authorized: doImport,
+      const res = await apiFetch("/asset-sources/appstore/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          company_id: id,
+          term: term.trim(),
+          country,
+          platform,
+          limit: Number(limit) || 25,
+          import: doImport,
+          confirm_authorized: doImport,
+        }),
       });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(payload.error || `${res.status} ${res.statusText}`);
+      }
+      const result = (await res.json()) as {
+        items?: AppStoreRow[];
+        total?: number;
+        imported: number;
+        skipped: number;
+      };
       setItems(result.items ?? []);
       setTotal(result.total ?? 0);
       if (doImport) {
@@ -233,6 +254,16 @@ export function AppStorePanel() {
                 )}
               </p>
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="appstore-api-key">{t("API key")}</Label>
+              <Input
+                id="appstore-api-key"
+                type="password"
+                value={apiKey}
+                placeholder={config?.configured ? "••••••••" : ""}
+                onChange={(event) => setAPIKey(event.target.value)}
+              />
+            </div>
             <div className="flex items-center gap-2">
               <Checkbox id="appstore-enabled" checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
               <Label htmlFor="appstore-enabled">{t("Enable this connector")}</Label>
@@ -258,7 +289,7 @@ export function AppStorePanel() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-[1fr_7rem_6rem]">
+            <div className="grid gap-3 sm:grid-cols-[1fr_9rem_7rem_6rem]">
               <div className="space-y-1.5">
                 <Label htmlFor="appstore-term">{t("Search term")}</Label>
                 <Input
@@ -270,6 +301,26 @@ export function AppStorePanel() {
                     if (event.key === "Enter") void runSearch(false);
                   }}
                 />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("Platform")}</Label>
+                <Select value={platform} onValueChange={setPlatform}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[
+                      ["ios", "iOS"],
+                      ["android", "Android"],
+                      ["miniprogram", "Mini program"],
+                      ["harmony", "HarmonyOS"],
+                    ].map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1.5">
                 <Label>{t("Country")}</Label>
