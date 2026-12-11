@@ -544,9 +544,12 @@ func (s *Server) taskExecutionVerify(w http.ResponseWriter, r *http.Request) {
 
 	if probeURL != "" {
 		started = time.Now()
-		script := `code=$(curl -sS --max-time 15 -o /tmp/suncrow-verify.out -w '%{http_code}' "$SUNCROW_VERIFY_URL"); ` +
+		// The runner rejects reserved SUNCROW_* env keys, so inline the URL as a
+		// single-quoted shell word instead of passing it through Env.
+		quoted := "'" + strings.ReplaceAll(probeURL, "'", `'\''`) + "'"
+		script := `code=$(curl -sS --max-time 15 -o /tmp/suncrow-verify.out -w '%{http_code}' ` + quoted + `); ` +
 			`echo "HTTP:$code"; head -c 400 /tmp/suncrow-verify.out`
-		egress := exec([]string{"bash", "-c", script}, map[string]string{"SUNCROW_VERIFY_URL": probeURL}, timeout*1000)
+		egress := exec([]string{"bash", "-c", script}, nil, timeout*1000)
 		line := strings.TrimSpace(egress.Stdout)
 		ok := false
 		if code, _, found := strings.Cut(line, "\n"); found || code != "" {
