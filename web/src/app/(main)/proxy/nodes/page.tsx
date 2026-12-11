@@ -1078,6 +1078,7 @@ function EnrollmentDialog({
   onOpenNode: (node: ProxyNode) => void;
   onRefresh: () => void | Promise<void>;
 }) {
+  const contentRef = React.useRef<HTMLDivElement>(null);
   const [data, setData] = React.useState<ProxyEnrollmentCommand | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -1116,7 +1117,7 @@ function EnrollmentDialog({
   }, [nodeId]);
 
   async function copyCommand(kind: "linux" | "windows", command: string) {
-    if (await copyText(command)) {
+    if (await copyText(command, { container: contentRef.current })) {
       setCopied(kind);
       window.setTimeout(() => setCopied((current) => (current === kind ? null : current)), 1500);
     } else {
@@ -1198,7 +1199,7 @@ function EnrollmentDialog({
 
   return (
     <Dialog open={!!node} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent ref={contentRef} className="sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <TerminalIcon className="size-4" />

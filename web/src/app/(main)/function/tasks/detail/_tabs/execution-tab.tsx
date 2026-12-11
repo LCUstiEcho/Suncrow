@@ -163,12 +163,18 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
             <p className="mt-1 text-sm">
               {worker?.name ?? (localWorker ? t("Panel local worker") : (binding?.worker_runner_id ?? "—"))}
             </p>
-            <p className="text-[10px] text-muted-foreground">{t("Runs commands and TaskFS")}</p>
+            <p className="text-[10px] text-muted-foreground">
+              {worker?.company_name ? `${worker.company_name} · ` : ""}
+              {t("Runs commands and TaskFS")}
+            </p>
           </div>
           <div>
             <p className="text-muted-foreground text-xs">{t("Egress path")}</p>
             <p className="mt-1 text-sm">{tunnel?.name ?? binding?.egress_runner_id ?? "—"}</p>
-            <p className="text-[10px] text-muted-foreground">{t("Forwards streams only")}</p>
+            <p className="text-[10px] text-muted-foreground">
+              {tunnel?.company_name ? `${tunnel.company_name} · ` : ""}
+              {t("Forwards streams only")}
+            </p>
           </div>
           <div>
             <p className="text-muted-foreground text-xs">{t("Scope revision")}</p>
@@ -384,9 +390,11 @@ function PreflightDialog({
   );
   let selectedWorker = workers.find((node) => node.id === workerId)?.name ?? "—";
   if (workerId === "local") selectedWorker = t("Panel local worker");
-  else if (workerId === "auto") selectedWorker = t("Auto (least loaded)");
+  else if (workerId === "auto") selectedWorker = t("Auto (same company as egress)");
   const selectedTunnel =
-    tunnelId === "auto" ? t("Auto (least loaded)") : (tunnels.find((node) => node.id === tunnelId)?.name ?? "—");
+    tunnelId === "auto"
+      ? t("Auto (authorized companies, full scope)")
+      : (tunnels.find((node) => node.id === tunnelId)?.name ?? "—");
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -432,11 +440,11 @@ function PreflightDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="auto">{t("Auto (least loaded)")}</SelectItem>
+                <SelectItem value="auto">{t("Auto (same company as egress)")}</SelectItem>
                 <SelectItem value="local">{t("Panel local worker")}</SelectItem>
                 {workers.map((node) => (
                   <SelectItem key={node.id} value={node.id}>
-                    {node.name} · {node.running_tasks}/{node.capacity}
+                    {node.name} · {node.company_name} · {node.running_tasks}/{node.capacity}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -452,10 +460,10 @@ function PreflightDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="auto">{t("Auto (least loaded)")}</SelectItem>
+                <SelectItem value="auto">{t("Auto (authorized companies, full scope)")}</SelectItem>
                 {tunnels.map((node) => (
                   <SelectItem key={node.id} value={node.id}>
-                    {node.name} · {node.active_proxy_streams}/{node.capacity}
+                    {node.name} · {node.company_name} · {node.active_proxy_streams}/{node.capacity}
                   </SelectItem>
                 ))}
               </SelectContent>

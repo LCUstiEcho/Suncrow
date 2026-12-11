@@ -64,7 +64,7 @@ VALUES ($1, $2, $3, 'online', 'active', $4, $5::jsonb, 4)`,
 	}
 	if _, err := d.Exec(`
 UPDATE tasks
-SET company_id=$1, runner_id=$2, egress_runner_id=$3,
+SET company_id=$1, runner_id=$2, egress_runner_id=$3, egress_company_id=$1,
     execution_state='assigned', scope_revision=1
 WHERE id=$4`, companyID, workerID, tunnelID, task.ID); err != nil {
 		t.Fatal(err)
