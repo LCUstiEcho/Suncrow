@@ -100,3 +100,40 @@ ORDER BY 2 DESC, 1`, args...)
 	}
 	return report, rows.Err()
 }
+
+// ReviewQuality applies an operator review decision to a bounded batch of
+// assets. "ok" restores a suspicious row to the visible list and clears the
+// reason; "suspicious" hides a row manually. The two buckets are the only
+// accepted targets so a typo can never write an unknown quality value.
+func (s *AssetStore) ReviewQuality(ids []int64, quality string) (int64, error) {
+	if quality != AssetQualityOK && quality != AssetQualitySuspicious {
+		return 0, fmt.Errorf("invalid asset quality %q", quality)
+	}
+	unique := make([]int64, 0, len(ids))
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return 0, fmt.Errorf("no asset ids")
+	}
+	if len(unique) > 1000 {
+		return 0, fmt.Errorf("too many asset ids (max 1000)")
+	}
+	reason := ""
+	if quality == AssetQualitySuspicious {
+		reason = "manual"
+	}
+	res, err := s.db.Exec(`
+UPDATE assets
+SET quality = $2, quality_reason = $3, updated_at = now()
+WHERE id = ANY($1::bigint[])`, int64Array(unique), quality, reason)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

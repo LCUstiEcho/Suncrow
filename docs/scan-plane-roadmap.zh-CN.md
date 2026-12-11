@@ -50,6 +50,7 @@ Suncrow 单一控制面
 - `GET /api/scan/jobs`、`GET /api/scan/jobs/{id}` 及其阶段/工作项/观测/候选/artifact/差异接口已接入鉴权，列表带真实进度；差异接口按两个作业各自最新的标准化观测比较资产新增、变更和消失；
 - `GET /api/assets/{id}` 提供受鉴权的资产详情，`GET /api/assets/{id}/scan-history` 按资产 provenance 的 `scan_job:X/run:Y` 关联观测，资产详情可回到对应扫描作业和运行；
 - 资产页支持 `unassigned=1` 未归属范围（可与 DSL 组合）、显式标签编辑、服务历史时间表和 HTTP/TLS 页签；企业列表可进入企业详情，查看资产计数、范围规则和最近扫描作业；作业差异支持全部/新增/变更/消失筛选；
+- 服务/URL 观测会自动把 DNS 主机提升为子域名资产：FOFA、被动 URL（gau）、katana 和 httpx 发现的新主机不再只出现在服务页，子域名页与资产族计数保持一致；根域名和 IP 字面量不重复建行；
 - 资产 DSL 已支持 `first_seen`、`last_seen` 日期比较和 `scan_job_id` 来源过滤，扫描历史查询可复用于资产筛选；
 - `0075_asset_collection.sql` 已落地 `asset_dns_records`、`asset_certificates`、`asset_http_details`、`asset_services`、`asset_identities` 和 `asset_relationships`；`GET /api/assets/{id}/collection` 和资产详情“采集详情”页签可查看完整上下文；
 - 资产补全新增 `identity` lane：IP 资产通过 Team Cymru DNS 获取 ASN/组织归属，不产生目标流量；DNS 额外采集 NS/MX/TXT/SOA/SRV/CAA，HTTP 采集跳转链、安全头、TLS 和证书；
@@ -1586,7 +1587,7 @@ artifact 读取必须经过鉴权，截图只允许以图片响应返回；HTML/
 - `GET /api/assets?quality=suspicious` 供复核抽屉分页查看；
 - `GET /api/assets/quality` 返回可疑总数和原因分布；
 - Finding 关联通过 `GetByIDs` 读取，不受默认隐藏影响；
-- 复核动作（恢复/标记有效）尚未实现，当前只支持查看和删除。
+- 复核动作已落地：`POST /api/assets/quality/review` 支持把可疑资产恢复为有效或手动标记可疑，资产页质量抽屉提供批量“标记为有效”与删除。
 
 #### 为什么 6 个 Tab 够
 

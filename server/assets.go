@@ -694,6 +694,28 @@ func (s *Server) assetQualityReport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, report)
 }
 
+// POST /api/assets/quality/review
+func (s *Server) assetQualityReview(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	var body struct {
+		IDs     []int64 `json:"ids"`
+		Quality string  `json:"quality"`
+	}
+	if !decodeCompanyMutationRequest(w, r, &body) {
+		return
+	}
+	updated, err := as.ReviewQuality(body.IDs, strings.TrimSpace(body.Quality))
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"updated": updated})
+}
+
 // GET /api/assets/{id}/provenance
 func (s *Server) assetProvenance(w http.ResponseWriter, r *http.Request) {
 	as := s.assetStore()

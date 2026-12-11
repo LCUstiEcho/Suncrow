@@ -9,6 +9,7 @@ import {
   ArrowUpRightIcon,
   BuildingIcon,
   CameraIcon,
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
@@ -325,6 +326,7 @@ export default function AssetsPage() {
   const [qualityTotal, setQualityTotal] = React.useState(0);
   const [qualityLoading, setQualityLoading] = React.useState(false);
   const [qualitySelected, setQualitySelected] = React.useState<Set<number>>(() => new Set());
+  const [qualityReviewing, setQualityReviewing] = React.useState(false);
   const [overview, setOverview] = React.useState<AssetOverview | null>(null);
   const [health, setHealth] = React.useState<AssetHealth | null>(null);
   const [overviewLoading, setOverviewLoading] = React.useState(false);
@@ -496,6 +498,22 @@ export default function AssetsPage() {
       toast.error(t("Delete failed: {error}", { error: String((e as Error)?.message ?? e) }));
     } finally {
       dispatch({ type: "assetDeleteFinished" });
+    }
+  };
+
+  const markQualityValid = async () => {
+    const ids = Array.from(qualitySelected);
+    if (ids.length === 0 || qualityReviewing) return;
+    setQualityReviewing(true);
+    try {
+      const result = await api.reviewAssetQuality(ids, "ok");
+      toast.success(t("Marked {count} assets as valid", { count: result.updated }));
+      setQualitySelected(new Set());
+      refresh();
+    } catch (e) {
+      toast.error(t("Failed to review assets: {error}", { error: String((e as Error)?.message ?? e) }));
+    } finally {
+      setQualityReviewing(false);
     }
   };
 
@@ -1319,15 +1337,28 @@ export default function AssetsPage() {
                 ? t("Delete selected ({count})", { count: qualitySelected.size })
                 : t("{count} assets", { count: qualityTotal })}
             </span>
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={qualitySelected.size === 0}
-              onClick={() => openDelete(Array.from(qualitySelected))}
-            >
-              <Trash2Icon className="size-3.5" />
-              {t("Delete selected ({count})", { count: qualitySelected.size })}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={qualitySelected.size === 0 || qualityReviewing}
+                onClick={() => void markQualityValid()}
+              >
+                <CheckIcon className="size-3.5" />
+                {qualityReviewing
+                  ? t("Saving…")
+                  : t("Mark valid ({count})", { count: qualitySelected.size })}
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={qualitySelected.size === 0}
+                onClick={() => openDelete(Array.from(qualitySelected))}
+              >
+                <Trash2Icon className="size-3.5" />
+                {t("Delete selected ({count})", { count: qualitySelected.size })}
+              </Button>
+            </div>
           </div>
         </SheetContent>
       </Sheet>

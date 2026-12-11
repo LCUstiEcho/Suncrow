@@ -807,6 +807,8 @@ export const api = {
   },
   assetQuality: (companyId: number | null = null) =>
     get<AssetQualityReport>(`/assets/quality${companyId ? `?company_id=${companyId}` : ""}`),
+  reviewAssetQuality: (ids: number[], quality: "ok" | "suspicious") =>
+    post<{ updated: number }>("/assets/quality/review", { ids, quality }),
   assetProvenance: (id: number) =>
     get<{ asset_id: number; provenance: AssetProvenance[] }>(`/assets/${id}/provenance`).then(
       (r) => r?.provenance ?? [],
