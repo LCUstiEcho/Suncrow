@@ -213,6 +213,9 @@ func runEnroll(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := secureAgentDataDir(*dataDir); err != nil {
+		return fmt.Errorf("secure agent data directory: %w", err)
+	}
 	if *tokenFile == "-" {
 		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 16<<10))
 		if err != nil {
@@ -271,6 +274,9 @@ func runLink(args []string) error {
 	pf := registerPivotFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if err := secureAgentDataDir(*dataDir); err != nil {
+		return fmt.Errorf("secure agent data directory: %w", err)
 	}
 	pivotOpts, err := pf.options()
 	if err != nil {
