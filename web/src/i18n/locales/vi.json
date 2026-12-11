@@ -1,4 +1,11 @@
 {
+  "Report language": "Ngôn ngữ báo cáo",
+  "English report": "Báo cáo tiếng Anh",
+  "Chinese report": "Báo cáo tiếng Trung",
+  "Chinese report generated": "Đã tạo báo cáo tiếng Trung",
+  "Failed to generate the Chinese report: {error}": "Không thể tạo báo cáo tiếng Trung: {error}",
+  "Generating Chinese report…": "Đang tạo báo cáo tiếng Trung…",
+  "Chinese report is not available yet.": "Báo cáo tiếng Trung chưa có sẵn.",
   "All time": "Toàn bộ thời gian",
   "By profile": "Theo hồ sơ",
   "Daily trend": "Xu hướng theo ngày",

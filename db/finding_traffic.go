@@ -721,7 +721,12 @@ func (d *DB) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, 
 		if err := LockFindingEvidenceTx(tx, id, version); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`UPDATE findings SET report=$2,report_evidence_version=COALESCE($3::bigint,CASE WHEN evidence_version=0 THEN 0 ELSE -1 END) WHERE id=$1`, id, report, version)
+		// A rewritten report invalidates its cached translation: report_zh must
+		// always describe the exact English body currently in report.
+		res, err := tx.Exec(`UPDATE findings
+			SET report=$2, report_zh='',
+			    report_evidence_version=COALESCE($3::bigint,CASE WHEN evidence_version=0 THEN 0 ELSE -1 END)
+			WHERE id=$1`, id, report, version)
 		if err != nil {
 			return err
 		}

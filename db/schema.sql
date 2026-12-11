@@ -1246,6 +1246,8 @@ CREATE TABLE IF NOT EXISTS findings (
     status      TEXT NOT NULL DEFAULT 'pending',
     -- Detailed vulnerability report (Markdown); empty by default, read/shown only on the detail page, kept out of list APIs to avoid payload bloat.
     report      TEXT NOT NULL DEFAULT '',
+    -- Chinese translation cache of report, generated on demand and cleared when report changes.
+    report_zh   TEXT NOT NULL DEFAULT '',
     -- Cross-job identity. fingerprint is the normalized identity; dedup_key is
     -- unique only on the canonical row. Duplicates point at it with duplicate_of.
     fingerprint TEXT NOT NULL DEFAULT '',
@@ -1256,6 +1258,7 @@ CREATE TABLE IF NOT EXISTS findings (
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS name   TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_zh TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS fingerprint TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS dedup_key TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS duplicate_of BIGINT REFERENCES findings(id) ON DELETE SET NULL;

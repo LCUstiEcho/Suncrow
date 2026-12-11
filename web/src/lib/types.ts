@@ -875,6 +875,7 @@ export interface CompanyAuthorizationCreate {
 export interface TaskExecutionBinding {
   task_id: number;
   company_id: number;
+  egress_company_id: number;
   worker_runner_id?: string;
   egress_runner_id?: string;
   scope_revision: number;
@@ -1045,6 +1046,7 @@ export interface Finding {
   summary: string;
   evidence: string;
   report?: string; // detailed report (Markdown); returned only by the detail endpoint, empty in lists
+  report_zh?: string; // cached Chinese translation of report; detail endpoint only
   duplicate_of?: string; // canonical finding id when this row repeats an existing issue
   intent_id?: string;
   param_id?: string;

@@ -1,4 +1,11 @@
 {
+  "Report language": "报告语言",
+  "English report": "英文报告",
+  "Chinese report": "中文报告",
+  "Chinese report generated": "中文报告已生成",
+  "Failed to generate the Chinese report: {error}": "生成中文报告失败：{error}",
+  "Generating Chinese report…": "正在生成中文报告…",
+  "Chinese report is not available yet.": "中文报告暂不可用。",
   "All time": "全部时间",
   "By profile": "按配置",
   "Daily trend": "每日趋势",

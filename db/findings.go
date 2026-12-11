@@ -39,6 +39,7 @@ type DBFinding struct {
 	VerificationStatus string // verified / unverified / blocked / not_assessed / false_positive
 	VerificationNote   string // why the status was reached; empty when verified
 	Report             string // detailed report (Markdown); only populated by GetFinding, not by list queries
+	ReportZH           string // Chinese translation of Report, generated on demand; only populated by GetFinding
 	Fingerprint        string
 	DuplicateOf        *int64 // canonical finding id when this row is a later discovery
 	CreatedAt          time.Time
@@ -464,8 +465,9 @@ func (f FindingFilter) where() (string, []any) {
 			f.vulnclass ILIKE %s ESCAPE '\' OR
 			f.summary ILIKE %s ESCAPE '\' OR
 			f.evidence ILIKE %s ESCAPE '\' OR
-			COALESCE(f.report, '') ILIKE %s ESCAPE '\'
-		)`, placeholder, placeholder, placeholder, placeholder, placeholder))
+			COALESCE(f.report, '') ILIKE %s ESCAPE '\' OR
+			COALESCE(f.report_zh, '') ILIKE %s ESCAPE '\'
+		)`, placeholder, placeholder, placeholder, placeholder, placeholder, placeholder))
 	}
 	if len(conds) == 0 {
 		return "", args
@@ -933,18 +935,19 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 
 // GetFinding returns a single finding row (with task_description joined and the
 // full Markdown report), or nil when no row has that id. Unlike the list queries
-// it also selects `report` — that column is only needed on the detail page.
+// it also selects `report` and its Chinese translation cache — those columns are
+// only needed on the detail page.
 func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 	f := &DBFinding{}
 	var aidsJSON string
 	var duplicateOf sql.NullInt64
-	err := d.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, '')
+	err := d.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, ''), COALESCE(f.report_zh, '')
 		FROM findings f
 		LEFT JOIN tasks t ON f.task_id = t.id
 		WHERE f.id = $1`, id).Scan(
 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.ReportState, &f.CreatedAt,
-		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Fingerprint, &duplicateOf, &f.Report)
+		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Fingerprint, &duplicateOf, &f.Report, &f.ReportZH)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1111,6 +1114,19 @@ FROM findings WHERE id=$1 FOR UPDATE`, id).Scan(&from, &nodeID)
 // can address the finding it just created. Returns rows affected (0 when no row).
 func (d *DB) SetFindingReportByNodeID(nodeID int64, report string) (int64, error) {
 	return d.SetFindingReportVersionByNodeID(context.Background(), nodeID, report, nil)
+}
+
+// SetFindingReportZHIfReport caches a Chinese translation only when report still
+// equals the exact body the translation was produced from. That compare-and-set
+// prevents a slow translation from overwriting the translation of a newer
+// report that arrived while the model was running. Returns rows affected (0
+// when the finding no longer exists or its report changed).
+func (d *DB) SetFindingReportZHIfReport(id int64, report, reportZH string) (int64, error) {
+	res, err := d.Exec(`UPDATE findings SET report_zh=$1 WHERE id=$2 AND report=$3`, reportZH, id, report)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // setFindingCol updates one text column on the standalone finding row AND mirrors

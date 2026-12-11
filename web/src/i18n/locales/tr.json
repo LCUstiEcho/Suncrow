@@ -1,4 +1,11 @@
 {
+  "Report language": "Rapor dili",
+  "English report": "İngilizce rapor",
+  "Chinese report": "Çince rapor",
+  "Chinese report generated": "Çince rapor oluşturuldu",
+  "Failed to generate the Chinese report: {error}": "Çince rapor oluşturulamadı: {error}",
+  "Generating Chinese report…": "Çince rapor oluşturuluyor…",
+  "Chinese report is not available yet.": "Çince rapor henüz kullanılamıyor.",
   "All time": "Tüm zamanlar",
   "By profile": "Profile göre",
   "Daily trend": "Günlük eğilim",

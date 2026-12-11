@@ -1,4 +1,11 @@
 {
+  "Report language": "Idioma do relatório",
+  "English report": "Relatório em inglês",
+  "Chinese report": "Relatório em chinês",
+  "Chinese report generated": "Relatório em chinês gerado",
+  "Failed to generate the Chinese report: {error}": "Falha ao gerar o relatório em chinês: {error}",
+  "Generating Chinese report…": "Gerando relatório em chinês…",
+  "Chinese report is not available yet.": "O relatório em chinês ainda não está disponível.",
   "All time": "Todo o período",
   "By profile": "Por perfil",
   "Daily trend": "Tendência diária",

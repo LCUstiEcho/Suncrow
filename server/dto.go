@@ -368,6 +368,7 @@ type FindingDTO struct {
 	Summary     string `json:"summary"`
 	Evidence    string `json:"evidence"`
 	Report      string `json:"report,omitempty"`       // detailed report (Markdown); returned only by the detail endpoint, empty in lists
+	ReportZH    string `json:"report_zh,omitempty"`    // cached Chinese translation of report; detail endpoint only
 	DuplicateOf string `json:"duplicate_of,omitempty"` // canonical finding id when this row repeats an existing issue
 
 	IntentID        string            `json:"intent_id,omitempty"`
@@ -513,6 +514,7 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		Summary:     f.Summary,
 		Evidence:    f.Evidence,
 		Report:      f.Report,
+		ReportZH:    f.ReportZH,
 		TS:          rfc3339(f.CreatedAt),
 	}
 	d.Assets = findingAssetDTOs(f.AssetIDs, assets)
