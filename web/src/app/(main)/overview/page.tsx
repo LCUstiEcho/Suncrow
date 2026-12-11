@@ -977,7 +977,7 @@ export default function DashboardPage() {
                       : "border-border/55 bg-muted/[0.12]",
                   )}
                 >
-                  <div className="flex items-center justify-between gap-1 text-[9px]">
+                  <div className="flex items-center justify-center gap-1 text-[9px]">
                     <span className={cn("truncate font-medium", isToday ? "text-primary" : "text-muted-foreground")}>
                       {isToday ? t("Today") : riskWeekdayFmt.format(date)}
                     </span>
@@ -990,7 +990,10 @@ export default function DashboardPage() {
                       {date.getDate()}
                     </span>
                   </div>
-                  <span className="font-semibold text-[15px] leading-none tabular-nums">{intel}</span>
+                  <div className="flex items-baseline justify-center gap-1">
+                    <span className="font-semibold text-[16px] leading-none tabular-nums">{intel}</span>
+                    <span className="text-[8px] font-medium text-muted-foreground/80">CVE</span>
+                  </div>
                   <div className="mt-auto flex items-center gap-1">
                     <span className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
                       <span
