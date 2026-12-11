@@ -41,6 +41,20 @@ esac
 git fetch origin "$BRANCH"
 git reset --hard "origin/$BRANCH"
 
+# A full disk used to truncate .env mid-deploy (set_env writes a temp file and
+# moves it over the original). Refuse to start a build that cannot finish.
+avail_kb="$(df -Pk . | awk 'NR==2 {print $4}')"
+if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 8388608 ]; then
+  echo "Kali needs at least 8 GiB free under $PWD (have $((avail_kb / 1024)) MiB)." >&2
+  echo "Run: docker image prune -f && docker builder prune -af" >&2
+  exit 1
+fi
+
+# set_env replaces .env through an atomic mv, so an interrupted deploy leaves
+# either the old or the new file, never a partial one. Make sure the file
+# exists before the first update.
+[ -f .env ] || : > .env
+
 # Stamp the commit that is about to be built. docker-compose.yml forwards
 # SUNCROW_VERSION/SUNCROW_REVISION from .env into the image, so without this the
 # panel keeps reporting whatever version install.sh or update.sh wrote last.
@@ -48,11 +62,15 @@ set_env(){
   key="$1"
   value="$2"
   tmp="$(mktemp .env.XXXXXX)"
-  awk -v k="$key" -v v="$value" '
-    $0 ~ "^" k "=" { print k "=" v; found=1; next }
-    { print }
-    END { if (!found) print k "=" v }
-  ' .env > "$tmp"
+  if ! awk -v k="$key" -v v="$value" '
+      $0 ~ "^" k "=" { print k "=" v; found=1; next }
+      { print }
+      END { if (!found) print k "=" v }
+    ' .env > "$tmp" || [ ! -s "$tmp" ] || ! grep -q "^${key}=" "$tmp"; then
+    rm -f "$tmp"
+    echo "failed to update ${key} in .env (disk full or unreadable)" >&2
+    return 1
+  fi
   chmod --reference=.env "$tmp" 2>/dev/null || true
   mv "$tmp" .env
 }
@@ -264,7 +282,7 @@ fi
 '@
 $remoteDeploy = $remoteDeploy.Replace("`r`n", "`n")
 $encodedDeploy = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($remoteDeploy))
-ssh -o BatchMode=yes $HostAlias "echo $encodedDeploy | base64 -d | REMOTE_PATH='$RemotePath' BRANCH='$Branch' bash -s"
+$encodedDeploy | ssh -o BatchMode=yes $HostAlias "base64 -d | REMOTE_PATH='$RemotePath' BRANCH='$Branch' bash -s"
 if ($LASTEXITCODE -ne 0) {
   throw 'Kali deploy failed'
 }
