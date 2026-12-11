@@ -32,6 +32,7 @@ var (
 type ExecutionRunner struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
+	CompanyID    int64    `json:"company_id"`
 	Mode         string   `json:"execution_mode"`
 	Platform     string   `json:"platform"`
 	Capabilities []string `json:"capabilities"`
@@ -63,6 +64,7 @@ type EgressReservation struct {
 type TaskExecutionBinding struct {
 	TaskID               int64              `json:"task_id"`
 	CompanyID            int64              `json:"company_id"`
+	EgressCompanyID      int64              `json:"egress_company_id"`
 	WorkerID             string             `json:"worker_runner_id,omitempty"`
 	TunnelID             string             `json:"egress_runner_id,omitempty"`
 	ScopeRevision        int64              `json:"scope_revision"`
@@ -214,37 +216,6 @@ UPDATE tasks SET company_id=$2 WHERE id=$1 AND company_id IS NULL`,
 		return nil, err
 	}
 
-	var worker ExecutionRunner
-	if req.LocalWorker {
-		if strings.TrimSpace(req.WorkerID) != "" {
-			return nil, fmt.Errorf(
-				"%w: worker_runner_id cannot be set when local_worker is true",
-				ErrTaskExecutionInvalid,
-			)
-		}
-		worker = ExecutionRunner{
-			ID: "", Name: "Panel local worker", Mode: "worker", Platform: "panel",
-			Capabilities: required, Capacity: 1,
-		}
-	} else {
-		worker, err = selectExecutionRunnerTx(
-			ctx, tx, primaryCompanyID, "worker", req.WorkerID, required, 1, taskID,
-		)
-		if err != nil {
-			return nil, err
-		}
-	}
-	tunnelCaps := []string{"proxy"}
-	tunnel, err := selectExecutionRunnerTx(
-		ctx, tx, primaryCompanyID, "tunnel", req.TunnelID, tunnelCaps, maxStreams, taskID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if worker.ID != "" && worker.ID == tunnel.ID {
-		return nil, fmt.Errorf("%w: worker and tunnel must be different nodes", ErrTaskExecutionNotReady)
-	}
-
 	scope, err := loadFrozenTaskScopeTx(ctx, tx, taskID)
 	if err != nil {
 		return nil, err
@@ -262,15 +233,17 @@ UPDATE tasks SET company_id=$2 WHERE id=$1 AND company_id IS NULL`,
 			ErrTaskExecutionForbidden,
 		)
 	}
-	reachabilityRows, err := tunnelReachabilityTx(ctx, tx, tunnel.ID)
+	if req.LocalWorker && strings.TrimSpace(req.WorkerID) != "" {
+		return nil, fmt.Errorf(
+			"%w: worker_runner_id cannot be set when local_worker is true",
+			ErrTaskExecutionInvalid,
+		)
+	}
+	worker, tunnel, err := selectEgressPairTx(
+		ctx, tx, scopeCompanyIDs, primaryCompanyID, req, required, maxStreams, taskID, scope,
+	)
 	if err != nil {
 		return nil, err
-	}
-	if missing := missingScopeReachability(scope, reachabilityRows); len(missing) > 0 {
-		return nil, fmt.Errorf(
-			"%w: tunnel %q has no fresh reachability evidence for %s; run a reachability probe for the task scope first",
-			ErrTaskExecutionNotReady, tunnel.Name, strings.Join(missing, ", "),
-		)
 	}
 	scopeRaw, err := json.Marshal(scope)
 	if err != nil {
@@ -287,15 +260,22 @@ WHERE task_id=$1 AND status='active'`, taskID); err != nil {
 	if worker.ID != "" {
 		workerArg = worker.ID
 	}
+	// The binding belongs to the company that owns the egress node. For a
+	// single-company task that is the primary company; for a group task it may
+	// be a subsidiary whose tunnel proved the whole scope reachable.
+	egressCompanyID := tunnel.CompanyID
+	if egressCompanyID <= 0 {
+		return nil, fmt.Errorf("%w: tunnel %q has no company", ErrTaskExecutionNotReady, tunnel.Name)
+	}
 	var revision int64
 	if err := tx.QueryRowContext(ctx, `
 UPDATE tasks
 SET runner_id=$2, runner_bound_at=now(),
-    egress_runner_id=$3, egress_runner_bound_at=now(),
+    egress_runner_id=$3, egress_runner_bound_at=now(), egress_company_id=$5,
     scope_revision=scope_revision+1, scope_frozen_at=now(),
     execution_state='assigned', required_capabilities=$4
 WHERE id=$1
-RETURNING scope_revision`, taskID, workerArg, tunnel.ID, required).Scan(&revision); err != nil {
+RETURNING scope_revision`, taskID, workerArg, tunnel.ID, required, egressCompanyID).Scan(&revision); err != nil {
 		return nil, err
 	}
 
@@ -310,12 +290,12 @@ INSERT INTO runner_egress_reservations
     (reservation_id, task_id, company_id, worker_runner_id, tunnel_runner_id,
      scope_revision, scope_snapshot, token_hash, created_by, expires_at, max_streams)
 VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11)`,
-		reservationID, taskID, primaryCompanyID, workerArg, tunnel.ID, revision,
+		reservationID, taskID, egressCompanyID, workerArg, tunnel.ID, revision,
 		string(scopeRaw), tokenHash, actor, expiresAt, maxStreams); err != nil {
 		return nil, err
 	}
 	if err := recordAuditTx(ctx, tx, auditEntry{
-		ActorType: "user", ActorID: actor, CompanyID: primaryCompanyID,
+		ActorType: "user", ActorID: actor, CompanyID: egressCompanyID,
 		RunnerID: tunnel.ID, TaskID: &taskID,
 		Action: "proxy.egress.prepare", Target: reservationID,
 		After: map[string]any{
@@ -500,11 +480,12 @@ func (s *TaskExecutionStore) GetBinding(ctx context.Context, taskID int64) (*Tas
 		requiredRaw []byte
 	)
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, COALESCE(company_id,0), runner_id::text, egress_runner_id::text,
+SELECT id, COALESCE(company_id,0), COALESCE(egress_company_id,company_id,0),
+       runner_id::text, egress_runner_id::text,
        scope_revision, scope_frozen_at, execution_state,
        COALESCE(array_to_json(required_capabilities)::text,'[]')
 FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(
-		&binding.TaskID, &binding.CompanyID, &worker, &tunnel,
+		&binding.TaskID, &binding.CompanyID, &binding.EgressCompanyID, &worker, &tunnel,
 		&binding.ScopeRevision, &frozenAt, &binding.ExecutionState, &requiredRaw,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -641,43 +622,43 @@ func (s *TaskExecutionStore) UpdateActiveScope(
 	}
 	defer tx.Rollback()
 
-	var companyID sql.NullInt64
+	var lockedTaskID int64
 	err = tx.QueryRowContext(ctx, `
-SELECT company_id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, taskID).
-		Scan(&companyID)
+SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, taskID).
+		Scan(&lockedTaskID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskExecutionNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	primaryCompanyID, err := effectiveTaskCompanyTx(ctx, tx, taskID, companyID.Int64)
-	if err != nil {
-		return nil, err
-	}
 
 	var (
 		reservationID string
+		egressCompanyID int64
 		worker        sql.NullString
 		tunnel        string
 		oldRevision   int64
 		oldRaw        []byte
 	)
 	err = tx.QueryRowContext(ctx, `
-SELECT reservation_id::text, worker_runner_id::text, tunnel_runner_id::text,
+SELECT reservation_id::text, company_id, worker_runner_id::text, tunnel_runner_id::text,
        scope_revision, scope_snapshot
 FROM runner_egress_reservations
 WHERE task_id=$1 AND status='active' AND expires_at > now()
 ORDER BY id DESC
 LIMIT 1
 FOR UPDATE`, taskID).Scan(
-		&reservationID, &worker, &tunnel, &oldRevision, &oldRaw,
+		&reservationID, &egressCompanyID, &worker, &tunnel, &oldRevision, &oldRaw,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrEgressReservation
 	}
 	if err != nil {
 		return nil, err
+	}
+	if egressCompanyID <= 0 {
+		return nil, fmt.Errorf("%w: reservation has no egress company", ErrEgressReservation)
 	}
 	var revision int64
 	if err := tx.QueryRowContext(ctx, `
@@ -695,7 +676,7 @@ WHERE reservation_id=$1 AND status='active'`, reservationID, revision, string(sc
 	}
 	oldScope, _ := authorizationScopeFromRaw(oldRaw)
 	if err := recordAuditTx(ctx, tx, auditEntry{
-		ActorType: "user", ActorID: actor, CompanyID: primaryCompanyID,
+		ActorType: "user", ActorID: actor, CompanyID: egressCompanyID,
 		RunnerID: tunnel, TaskID: &taskID,
 		Action: "proxy.egress.scope_update", Target: reservationID,
 		After: map[string]any{
@@ -716,7 +697,7 @@ WHERE reservation_id=$1 AND status='active'`, reservationID, revision, string(sc
 		return nil, err
 	}
 	return &TaskScopeUpdate{
-		TaskID: taskID, CompanyID: primaryCompanyID,
+		TaskID: taskID, CompanyID: egressCompanyID,
 		WorkerID: worker.String, TunnelID: tunnel,
 		ReservationID: reservationID, Revision: revision, Scope: scope,
 	}, nil
@@ -745,7 +726,7 @@ func (s *TaskExecutionStore) FailClosedScopeUpdate(
 		tunnel    sql.NullString
 	)
 	err = tx.QueryRowContext(ctx, `
-SELECT company_id, runner_id::text, egress_runner_id::text
+SELECT COALESCE(egress_company_id,company_id,0), runner_id::text, egress_runner_id::text
 FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, taskID).
 		Scan(&companyID, &worker, &tunnel)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -800,7 +781,7 @@ func (s *TaskExecutionStore) Release(ctx context.Context, taskID int64, actor, r
 	var companyID int64
 	var worker, tunnel sql.NullString
 	err = tx.QueryRowContext(ctx, `
-SELECT COALESCE(company_id,0), runner_id::text, egress_runner_id::text
+SELECT COALESCE(egress_company_id,company_id,0), runner_id::text, egress_runner_id::text
 FROM tasks WHERE id=$1 FOR UPDATE`, taskID).Scan(&companyID, &worker, &tunnel)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrTaskExecutionNotFound
@@ -817,7 +798,7 @@ WHERE task_id=$1 AND status='active'`, taskID); err != nil {
 	if _, err := tx.ExecContext(ctx, `
 UPDATE tasks
 SET runner_id=NULL, runner_bound_at=NULL, egress_runner_id=NULL,
-    egress_runner_bound_at=NULL, execution_state='unbound',
+    egress_runner_bound_at=NULL, egress_company_id=NULL, execution_state='unbound',
     required_capabilities='{}'
 WHERE id=$1`, taskID); err != nil {
 		return err
@@ -1349,7 +1330,7 @@ func selectExecutionRunnerTx(
 	required []string, reserveStreams int, excludeTaskID int64,
 ) (ExecutionRunner, error) {
 	base := `
-SELECT r.id::text, r.name, r.execution_mode, r.platform, r.capabilities,
+SELECT r.id::text, r.name, r.company_id, r.execution_mode, r.platform, r.capabilities,
        r.capacity,
        CASE WHEN r.execution_mode='worker' THEN r.running_tasks
             ELSE r.active_proxy_streams END,
@@ -1380,7 +1361,7 @@ LIMIT 1 FOR UPDATE OF r SKIP LOCKED`, companyID, mode)
 		maxTasks, maxProxy, maxStreamsPerTask int
 	)
 	err := row.Scan(
-		&runner.ID, &runner.Name, &runner.Mode, &runner.Platform, &capsRaw,
+		&runner.ID, &runner.Name, &runner.CompanyID, &runner.Mode, &runner.Platform, &capsRaw,
 		&runner.Capacity, &runner.Active, &maxTasks, &maxProxy, &maxStreamsPerTask,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1447,6 +1428,217 @@ SELECT
 		}
 	}
 	return runner, nil
+}
+
+// selectEgressPairTx binds one execution worker and one egress tunnel. The
+// tunnel is chosen first because it must prove the whole frozen scope
+// reachable; the worker is then taken from the same company. A group task may
+// target several subsidiaries, so the tunnel search spans every authorized
+// company instead of only tasks.company_id.
+func selectEgressPairTx(
+	ctx context.Context, tx *sql.Tx,
+	companyIDs []int64, primaryCompanyID int64, req TaskPreflightRequest,
+	required []string, maxStreams int, taskID int64, scope AuthorizationScope,
+) (ExecutionRunner, ExecutionRunner, error) {
+	var worker, tunnel ExecutionRunner
+	if len(companyIDs) == 0 {
+		return worker, tunnel, fmt.Errorf("%w: task has no authorized company", ErrTaskExecutionForbidden)
+	}
+
+	var workerCompanyID int64
+	if !req.LocalWorker && strings.TrimSpace(req.WorkerID) != "" {
+		id, err := runnerCompanyByIDTx(ctx, tx, req.WorkerID, "worker")
+		if err != nil {
+			return worker, tunnel, err
+		}
+		if !containsCompanyID(companyIDs, id) {
+			return worker, tunnel, fmt.Errorf(
+				"%w: worker node is not in an authorized company", ErrTaskExecutionForbidden,
+			)
+		}
+		workerCompanyID = id
+	}
+
+	tunnelCaps := []string{"proxy"}
+	if strings.TrimSpace(req.TunnelID) != "" {
+		companyID, err := runnerCompanyByIDTx(ctx, tx, req.TunnelID, "tunnel")
+		if err != nil {
+			return worker, tunnel, err
+		}
+		if !containsCompanyID(companyIDs, companyID) {
+			return worker, tunnel, fmt.Errorf(
+				"%w: tunnel node is not in an authorized company", ErrTaskExecutionForbidden,
+			)
+		}
+		if workerCompanyID > 0 && workerCompanyID != companyID {
+			return worker, tunnel, fmt.Errorf(
+				"%w: worker and tunnel must belong to the same company", ErrTaskExecutionNotReady,
+			)
+		}
+		tunnel, err = selectExecutionRunnerTx(
+			ctx, tx, companyID, "tunnel", req.TunnelID, tunnelCaps, maxStreams, taskID,
+		)
+		if err != nil {
+			return worker, tunnel, err
+		}
+		if err := ensureTunnelCoversScopeTx(ctx, tx, tunnel, scope); err != nil {
+			return worker, tunnel, err
+		}
+	} else {
+		candidates := companyIDs
+		if workerCompanyID > 0 {
+			// An explicit worker pins the tunnel to its company so a task never
+			// runs commands on one company's host while exiting through another.
+			candidates = []int64{workerCompanyID}
+		}
+		var err error
+		tunnel, err = selectCoveringTunnelTx(
+			ctx, tx, candidates, primaryCompanyID, maxStreams, taskID, scope,
+		)
+		if err != nil {
+			return worker, tunnel, err
+		}
+	}
+
+	if workerCompanyID > 0 && workerCompanyID != tunnel.CompanyID {
+		return worker, tunnel, fmt.Errorf(
+			"%w: worker and tunnel must belong to the same company", ErrTaskExecutionNotReady,
+		)
+	}
+
+	if req.LocalWorker {
+		worker = ExecutionRunner{
+			Name: "Panel local worker", CompanyID: tunnel.CompanyID,
+			Mode: "worker", Platform: "panel", Capabilities: required, Capacity: 1,
+		}
+	} else {
+		var err error
+		worker, err = selectExecutionRunnerTx(
+			ctx, tx, tunnel.CompanyID, "worker", req.WorkerID, required, 1, taskID,
+		)
+		if err != nil {
+			return worker, tunnel, err
+		}
+	}
+	if worker.ID != "" && worker.ID == tunnel.ID {
+		return worker, tunnel, fmt.Errorf(
+			"%w: worker and tunnel must be different nodes", ErrTaskExecutionNotReady,
+		)
+	}
+	return worker, tunnel, nil
+}
+
+// selectCoveringTunnelTx walks candidate tunnels in load order, locking one at
+// a time, and returns the first whose fresh reachability evidence covers the
+// entire frozen scope. Primary-company tunnels are preferred when several
+// companies can carry the same scope.
+func selectCoveringTunnelTx(
+	ctx context.Context, tx *sql.Tx,
+	companyIDs []int64, primaryCompanyID int64, maxStreams int, taskID int64,
+	scope AuthorizationScope,
+) (ExecutionRunner, error) {
+	var tunnel ExecutionRunner
+	if len(companyIDs) == 0 {
+		return tunnel, fmt.Errorf("%w: task has no authorized company", ErrTaskExecutionForbidden)
+	}
+	excluded := []string{}
+	lastReason := ""
+	for {
+		var (
+			id        string
+			companyID int64
+		)
+		err := tx.QueryRowContext(ctx, `
+SELECT r.id::text, r.company_id
+FROM runners r
+LEFT JOIN runner_quotas q ON q.runner_id=r.id
+WHERE r.company_id = ANY($1::bigint[]) AND r.execution_mode='tunnel'
+  AND r.status='online' AND r.desired_state='active'
+  AND NOT (r.id::text = ANY($2::text[]))
+ORDER BY (CASE WHEN r.company_id=$3 THEN 0 ELSE 1 END),
+         r.active_proxy_streams::float /
+           GREATEST(COALESCE(q.max_proxy_streams, r.capacity), 1),
+         lower(r.name), r.id
+LIMIT 1 FOR UPDATE OF r SKIP LOCKED`,
+			companyIDs, excluded, primaryCompanyID,
+		).Scan(&id, &companyID)
+		if errors.Is(err, sql.ErrNoRows) {
+			if lastReason != "" {
+				return tunnel, fmt.Errorf(
+					"%w: no authorized tunnel can carry the full scope (%s)",
+					ErrTaskExecutionNotReady, lastReason,
+				)
+			}
+			return tunnel, fmt.Errorf(
+				"%w: no online tunnel in the task's authorized companies covers the full egress scope; run a reachability probe for the scope first",
+				ErrTaskExecutionNotReady,
+			)
+		}
+		if err != nil {
+			return tunnel, err
+		}
+		records, err := tunnelReachabilityTx(ctx, tx, id)
+		if err != nil {
+			return tunnel, err
+		}
+		if missing := missingScopeReachability(scope, records); len(missing) > 0 {
+			lastReason = fmt.Sprintf("tunnel %s misses %s", id, strings.Join(missing, ", "))
+			excluded = append(excluded, id)
+			continue
+		}
+		tunnel, err = selectExecutionRunnerTx(
+			ctx, tx, companyID, "tunnel", id, []string{"proxy"}, maxStreams, taskID,
+		)
+		if err != nil {
+			lastReason = err.Error()
+			excluded = append(excluded, id)
+			continue
+		}
+		return tunnel, nil
+	}
+}
+
+func ensureTunnelCoversScopeTx(
+	ctx context.Context, tx *sql.Tx, tunnel ExecutionRunner, scope AuthorizationScope,
+) error {
+	records, err := tunnelReachabilityTx(ctx, tx, tunnel.ID)
+	if err != nil {
+		return err
+	}
+	if missing := missingScopeReachability(scope, records); len(missing) > 0 {
+		return fmt.Errorf(
+			"%w: tunnel %q has no fresh reachability evidence for %s; run a reachability probe for the task scope first",
+			ErrTaskExecutionNotReady, tunnel.Name, strings.Join(missing, ", "),
+		)
+	}
+	return nil
+}
+
+func runnerCompanyByIDTx(
+	ctx context.Context, tx *sql.Tx, runnerID, mode string,
+) (int64, error) {
+	var companyID int64
+	err := tx.QueryRowContext(ctx, `
+SELECT company_id FROM runners WHERE id=$1 AND execution_mode=$2`,
+		strings.TrimSpace(runnerID), mode).Scan(&companyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf(
+			"%w: %s node %q was not found", ErrTaskExecutionNotReady, mode, runnerID,
+		)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return companyID, nil
+}
+
+func containsCompanyID(ids []int64, want int64) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
 }
 
 func loadFrozenTaskScopeTx(ctx context.Context, tx *sql.Tx, taskID int64) (AuthorizationScope, error) {

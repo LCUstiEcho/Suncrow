@@ -101,14 +101,25 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   panel 请求不能覆盖，task 容器也读不到。随机宿主端口和任务网络保留为附加
   防线；宿主机 root/Docker socket 权限仍可读取 sidecar 环境变量，属于宿主
   信任边界。
-- **调度边界**：一个任务只从主公司选择一个 worker/tunnel；跨子公司网段要求
-  tunnel 自身路由可达或预先配置一条 P3-lite pivot 链。当前不能按目标自动选链，
-  pivot 也不进入控制面 outbox。
+- **调度边界**：一个任务只绑定一个 worker 和一个 tunnel，但 tunnel 可以从
+  任务任一经授权的公司中选择；选择时要求它覆盖完整的冻结 scope，worker 再
+  跟随 tunnel 公司。`tasks.company_id` 仍是任务主/归属公司，
+  `tasks.egress_company_id` 记录实际出口公司，reservation 也归属出口公司。
+  跨多个子公司网段时仍要求单个 tunnel 整体可达；按目标拆分多条出口链属于
+  后续 pivot 自动选链，pivot 也不进入控制面 outbox。
 - **P2/P3**：正文采集、worker 侧 browser/MCP/WebFetch、证书轮换、公司级
   RBAC、pivot 控制面/自动选链。
 
 ## 验证状态
 
+- 2026-12-11 完成跨公司自动选链（Kali + 真实 PostgreSQL）。新增
+  `db/task_execution_cross_company_test.go`：主公司无出口、子公司在授权集合内
+  且 tunnel 覆盖 scope 时，preflight 选中子公司 tunnel 和同公司 worker，
+  reservation 归属子公司；显式主公司 worker 不会借用子公司 tunnel；显式
+  worker/tunnel 跨公司被拒绝；探活缺失时 fail closed。迁移
+  `0090_task_egress_company.sql` 已通过 0023 重放测试。验证命令：
+  `go test ./db -run 'TaskExecution|TaskPreflight|TaskScope|Migrations|TaskEgress' -count=1`、
+  `go vet ./db ./server`。
 - TaskFS 提交 `6cd4f052` 已合入 `origin/main`，包含 runner TaskFS、agent
   文件工具路由、远程 ingest 和 256 MiB/32 MiB 读写上限。
 - 本轮的 reachability 硬门禁、`scope_update` 和控制 outbox 已通过 Kali 上的

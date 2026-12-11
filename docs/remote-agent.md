@@ -142,11 +142,15 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   `POST .../{authorization_id}/revoke`；时间窗口、引用唯一性、scope 快照
   归一化、创建/撤销审计。覆盖页提供“Authorizations”管理 Dialog。
 - 任务 execution preflight：`GET/POST /api/tasks/{id}/execution*`。
-  选择同公司 online worker/tunnel、能力与容量、冻结
+  从任务授权公司集合中选择 online worker/tunnel、能力与容量、冻结
   `task_scope`/`task_scope_egress`/allow 拦截规则的并集。任务主公司和
   `task_scope` 明确引用的每个公司都必须有 active 授权；随后把所有 active
-  授权快照取并集，再与任务 scope 求交，空交集直接拒绝。成功后递增
-  `scope_revision`、写 `execution_state='assigned'`。创建 reservation 前还要求
+  授权快照取并集，再与任务 scope 求交，空交集直接拒绝。选链时先选出口：
+  tunnel 可来自任一授权公司，但必须覆盖完整的冻结 scope；随后 worker 从
+  tunnel 所属公司选择，保证执行点和出口同公司。显式 worker 会把 tunnel
+  限定在该 worker 的公司，显式 worker/tunnel 跨公司直接拒绝。成功后递增
+  `scope_revision`、写 `execution_state='assigned'`，并在
+  `tasks.egress_company_id` 记录实际出口公司。创建 reservation 前还要求
   所选 tunnel 有 24 小时内新鲜的 `runner_reachability`；CIDR 必须被同宽或更宽
   的探活网段覆盖，domain 必须有成功解析并满足 12.2 的探活记录，否则 preflight
   阻断。
@@ -159,7 +163,10 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
   确认执行、TaskFS 与出口三条链路。
 - egress reservation：`0047_egress_reservations.sql`；token 只存 SHA-256，
   绑定 task + worker + tunnel + revision + scope + expiry；panel 侧
-  `active_streams` 计数并与 tunnel 双重限流。
+  `active_streams` 计数并与 tunnel 双重限流。reservation 归属出口节点公司，
+  与任务主公司解耦；`0090_task_egress_company.sql` 增加
+  `tasks.egress_company_id`，并用数据库触发器保证 worker/tunnel 都属于该
+  出口公司。
 - control 消息：`egress_prepare` / `egress_release` / `egress_reservation` /
   `scope_update` / `ack`，统一封装为 `v/seq/id/type/sent_at/body` envelope。
   panel 先持久化后发送，tunnel 重连后 panel 从 outbox 重放未确认消息；
@@ -248,9 +255,11 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 - 公司级 scope 编辑不会自动重写已冻结的 `task_scope_egress`；运行中任务要在
   操作员显式编辑任务 scope 或重新 preflight 后才更新。P1 的安全边界是
   “不允许静默扩大”，不是“公司 scope 一改就自动传播”。
-- 多公司任务只要求所有被引用公司都有 active 授权；仍只从任务主公司选择
-  worker/tunnel。跨子公司网段必须由该 tunnel 自身路由可达，P1 不做按目标
-  选择多个出口。
+- 多公司任务要求所有被引用公司都有 active 授权；自动选链按“先出口、后执行”
+  进行：主公司优先、负载次之，逐个检查授权公司内 tunnel 的 24 小时探活是否
+  覆盖完整 scope，首个覆盖者胜出，再从其公司选择 worker。一个任务仍只绑定
+  一个出口；跨多个子公司网段时，该 tunnel 必须整体可达这些网段。按目标拆分
+  多条出口链属于后续 pivot 自动选链，不在当前 preflight 中隐式创建。
 - 探活只证明“单次 TCP 建连成功”；不扫描网段、不持久化正文。
 - P2 正文采集、证书轮换、Windows 私钥 ACL 加固、公司级 RBAC。
 - Windows legacy 通道（Go 1.20）构建与真实验收。
