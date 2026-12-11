@@ -39,6 +39,10 @@ var Engines = []EngineSpec{
 	// gau answers passive URL discovery. It only sees the domain name, so a
 	// work item gets the root domain plus known subdomains and nothing else.
 	{Engine: "urls", Version: "2.2.4", Binary: "gau", OutputFormat: "urls-plain", Inputs: []string{"domain", "root_domain", "subdomain"}, OutputSuffix: ".txt", NeedsNetwork: true, MinDiskFreeBytes: 64 << 20},
+	// trufflehog scans the response bodies the node helper downloaded. The
+	// helper (suncrow-secret-fetch) masks values before writing its JSONL, so
+	// the engine never surfaces plaintext credentials to the control plane.
+	{Engine: "trufflehog", Version: "3.100.1", Binary: "suncrow-secret-fetch", OutputFormat: "trufflehog-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinCPUCores: 1, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},
 }
 
 // EngineSpecFor returns the built-in spec for engine.
