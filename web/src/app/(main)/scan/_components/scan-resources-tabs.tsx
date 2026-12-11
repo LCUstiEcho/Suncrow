@@ -2,17 +2,23 @@
 
 import { useRouter } from "next/navigation";
 
-import { FileDiff, Fingerprint, LibraryBig } from "lucide-react";
+import { FileDiff, Fingerprint, LibraryBig, Puzzle } from "lucide-react";
 
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { t } from "@/i18n";
+import { locale, t } from "@/i18n";
 
-export type ScanResourceTab = "content" | "fingerprints" | "page-monitors";
+export type ScanResourceTab = "content" | "fingerprints" | "page-monitors" | "collectors";
 
 const TABS = [
   { value: "content", url: "/scan/content", label: t("Content library"), icon: LibraryBig },
   { value: "fingerprints", url: "/scan/fingerprints", label: t("Fingerprints"), icon: Fingerprint },
   { value: "page-monitors", url: "/scan/page-monitors", label: t("Page monitors"), icon: FileDiff },
+  {
+    value: "collectors",
+    url: "/scan/collectors",
+    label: locale === "zh-CN" ? "采集插件" : "Collector plugins",
+    icon: Puzzle,
+  },
 ] as const;
 
 export function ScanResourcesTabs({ active }: { active: ScanResourceTab }) {

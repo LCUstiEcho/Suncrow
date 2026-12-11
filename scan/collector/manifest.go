@@ -244,6 +244,20 @@ func (m Manifest) Fetch(ctx context.Context, target string, client *http.Client)
 	if client == nil {
 		client = &http.Client{}
 	}
+	clientCopy := *client
+	previousRedirect := clientCopy.CheckRedirect
+	clientCopy.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("collector stopped after 5 redirects")
+		}
+		if err := m.validateEndpointURL(req.URL); err != nil {
+			return err
+		}
+		if previousRedirect != nil {
+			return previousRedirect(req, via)
+		}
+		return nil
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(m.Egress.TimeoutSeconds)*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, m.Action.Method, endpoint, nil)
@@ -255,7 +269,7 @@ func (m Manifest) Fetch(ctx context.Context, target string, client *http.Client)
 	for name, value := range m.Action.Headers {
 		req.Header.Set(name, value)
 	}
-	resp, err := client.Do(req)
+	resp, err := clientCopy.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -321,13 +335,26 @@ func (m Manifest) buildURL(target string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if u.Scheme != "https" && !(m.Egress.AllowHTTP && u.Scheme == "http") {
-		return "", fmt.Errorf("collector URL must use https")
-	}
-	if !m.hostAllowed(u.Hostname()) {
-		return "", fmt.Errorf("collector host %q is outside egress.allow_hosts", u.Hostname())
+	if err := m.validateEndpointURL(u); err != nil {
+		return "", err
 	}
 	return u.String(), nil
+}
+
+func (m Manifest) validateEndpointURL(u *url.URL) error {
+	if u == nil || u.Hostname() == "" {
+		return fmt.Errorf("collector URL must include a host")
+	}
+	if u.User != nil {
+		return fmt.Errorf("collector URL must not include credentials")
+	}
+	if u.Scheme != "https" && !(m.Egress.AllowHTTP && u.Scheme == "http") {
+		return fmt.Errorf("collector URL must use https")
+	}
+	if !m.hostAllowed(u.Hostname()) {
+		return fmt.Errorf("collector host %q is outside egress.allow_hosts", u.Hostname())
+	}
+	return nil
 }
 
 func (m Manifest) hostAllowed(host string) bool {
