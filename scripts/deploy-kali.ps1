@@ -282,7 +282,7 @@ fi
 '@
 $remoteDeploy = $remoteDeploy.Replace("`r`n", "`n")
 $encodedDeploy = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($remoteDeploy))
-$encodedDeploy | ssh -o BatchMode=yes $HostAlias "base64 -d | REMOTE_PATH='$RemotePath' BRANCH='$Branch' bash -s"
+$encodedDeploy | ssh -o BatchMode=yes $HostAlias "tr -d '\r' | base64 -d | REMOTE_PATH='$RemotePath' BRANCH='$Branch' bash -s"
 if ($LASTEXITCODE -ne 0) {
   throw 'Kali deploy failed'
 }
