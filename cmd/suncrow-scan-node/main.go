@@ -1350,6 +1350,52 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			}
 		}
 		return args, "output.xml", nil
+	case "trufflehog":
+		// The helper fetches the assigned in-scope URLs, runs trufflehog over
+		// the bodies, and strips Raw/RawV2 before writing output.jsonl. It
+		// inherits the container's egress proxy, so downloads follow the same
+		// network policy as every other engine.
+		maxURLs := paramInt(p, "max_urls", 200)
+		if maxURLs < 1 {
+			maxURLs = 1
+		}
+		if maxURLs > 1000 {
+			maxURLs = 1000
+		}
+		maxBytes := paramInt(p, "max_bytes", 5<<20)
+		if maxBytes < 64<<10 {
+			maxBytes = 64 << 10
+		}
+		if maxBytes > 32<<20 {
+			maxBytes = 32 << 20
+		}
+		timeout := paramInt(p, "timeout", 10)
+		if timeout < 1 {
+			timeout = 1
+		}
+		if timeout > 60 {
+			timeout = 60
+		}
+		concurrency := paramInt(p, "concurrency", 8)
+		if concurrency < 1 {
+			concurrency = 1
+		}
+		if concurrency > 32 {
+			concurrency = 32
+		}
+		args := []string{
+			"--input", "/work/input.txt",
+			"--out", "/work/output.jsonl",
+			"--dir", "/work/secret-input",
+			"--max-urls", strconv.Itoa(maxURLs),
+			"--max-bytes", strconv.Itoa(maxBytes),
+			"--timeout", strconv.Itoa(timeout) + "s",
+			"--concurrency", strconv.Itoa(concurrency),
+		}
+		if !paramBool(p, "verify", false) {
+			args = append(args, "--no-verification")
+		}
+		return args, "output.jsonl", nil
 	}
 	return nil, "", fmt.Errorf("unsupported engine %q", engine)
 }

@@ -50,6 +50,7 @@ var Formats = []string{
 	"urls-plain",
 	"naabu-jsonl",
 	"katana-jsonl",
+	"trufflehog-jsonl",
 }
 
 // ValidFormat reports whether Parse can read format.
@@ -294,6 +295,10 @@ func Read(format string, r io.Reader, res *Result) error {
 		return err
 	case "urls-plain":
 		return ReadURLsPlain(r, res)
+	case "trufflehog-jsonl":
+		oversized, err := readJSONLines(r, res.addTrufflehog)
+		res.Oversized += oversized
+		return err
 	}
 	return fmt.Errorf("unknown scan output format %q", format)
 }

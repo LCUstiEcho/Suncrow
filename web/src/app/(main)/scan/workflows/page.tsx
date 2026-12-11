@@ -343,6 +343,67 @@ const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }
       },
     ],
   },
+  {
+    id: "web-secrets",
+    label: "Web secrets (trufflehog files + PDFs)",
+    stages: [
+      { id: "discovery", stage: "discovery", engine: "subfinder", input: "root_domain", batch_size: 1 },
+      {
+        id: "websites",
+        stage: "websites",
+        engine: "httpx",
+        input: "subdomain",
+        batch_size: 100,
+        depends_on: ["discovery"],
+      },
+      {
+        id: "urls",
+        stage: "urls",
+        engine: "urls",
+        input: "domain",
+        batch_size: 10,
+        params: { providers: "wayback,commoncrawl,otx,urlscan", max_urls: 2000, exclude_static: true, threads: 10 },
+      },
+      { id: "crawl", stage: "crawl", engine: "katana", input: "http_url", batch_size: 50, depends_on: ["websites"] },
+      {
+        id: "secrets",
+        stage: "secrets",
+        engine: "nuclei",
+        input: "http_url",
+        batch_size: 50,
+        depends_on: ["crawl"],
+        params: {
+          templates: [
+            "/opt/nuclei-templates/http/exposures/tokens/",
+            "/opt/nuclei-templates/http/exposures/configs/",
+            "/opt/nuclei-templates/http/exposures/logs/",
+            "/opt/suncrow/templates/secrets/",
+          ],
+          severity: ["medium", "high", "critical"],
+          rate: 25,
+          redact: true,
+          candidate_category: "secret",
+        },
+      },
+      {
+        id: "secret-files",
+        stage: "secrets",
+        engine: "trufflehog",
+        input: "http_url",
+        batch_size: 20,
+        depends_on: ["crawl"],
+        params: {
+          max_urls: 200,
+          max_bytes: 5242880,
+          timeout: 10,
+          concurrency: 8,
+          verify: false,
+          redact: true,
+          candidate_category: "secret",
+        },
+      },
+    ],
+  },
 ];
 
 type StageNodeData = { stage: EditableStage; index: number };

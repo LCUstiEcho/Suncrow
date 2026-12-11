@@ -41,7 +41,7 @@
 | Web 爬虫 | ✅ katana + headless JS/XHR/表单提取 | ✅ katana + rad | 对方多一个 rad |
 | 目录扫描 | ✅ ffuf（默认 `-ac` 自动校准 + 可选递归） | ✅ sentrydir | 内置 `web-dir` 预设；泛解析/软 404 由自动校准过滤 |
 | 漏洞扫描 | ✅ nuclei（内置模板 + 在线 `template_urls`/`workflow_urls`） | ✅ nuclei + POC 导入 | 在线模板无需重建镜像；管理页仍可后续增强 |
-| 敏感信息泄露 | 🟡 nuclei exposures + 自研模板 + 强制脱敏 | ✅ 正则 + trufflehog（含 PDF） | 已覆盖 Web 面；PDF/大文件与验证型扫描仍缺 |
+| 敏感信息泄露 | ✅ nuclei exposures + 自研模板 + trufflehog（文件/JS/PDF） | ✅ 正则 + trufflehog（含 PDF） | 密钥原文在节点侧即哈希/掩码，默认关闭验证调用；nuclei 覆盖 Web 面，trufflehog 覆盖下载体 |
 | 页面监控/内容差异 | ✅ 页面监控（快照 diff + 变化通知） | ✅ 页面监控 | 抓取前强制校验企业 scope，只允许授权范围内的 HTTP(S) 目标 |
 | 自定义 Web 指纹 | ✅ 规则表 + 管理页 | ✅ 指纹规则管理 | 可匹配标题/Web 服务器/技术栈/URL/favicon mmh3，入库时生效 |
 | Web 资产识别 | ✅ httpx + favicon + icon | ✅ webfingerprint | 持平，路线不同 |

@@ -1179,6 +1179,8 @@ fuzzing、headless、DAST、OSINT、token-spray 等）。默认全量扫描会�
 
 > 2026-12-11：`0091_scan_discovery_providers.sql` 已落地 subfinder provider 密钥表。控制面以 AES-256-GCM 密封存储 provider YAML，面板仅回显 provider 名与密钥数量；启用后扫描节点通过 `GET /api/scan-node/v1/discovery-providers` 按需拉取，写入作业目录并作为 `-pc` 参数交给 subfinder，密钥不进入前端、不写入作业参数。
 
+> 2026-12-11：新增 `trufflehog 3.100.1` 引擎与内置 `web-secrets` 工作流。节点在引擎容器内抓取作业分配到的 http(s) URL（默认单文件 5 MiB），交给 trufflehog 扫描文件/JS/PDF；`suncrow-secret-fetch` 在写 JSONL 前删除 `Raw`/`RawV2`/`ExtraData`，只保留 SHA-256 前缀与掩码预览，原始密钥不落盘、不进入结果批次。验证型探测默认关闭（`verify=false`），需要时显式开启。
+
 #### ScopeSentry 的真实执行模型
 
 ScopeSentry 由控制面和扫描节点两部分组成，二者通过 Redis 和 MongoDB 协作：

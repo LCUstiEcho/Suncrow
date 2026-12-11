@@ -292,3 +292,32 @@ func TestRedactCandidateSecretsMasksValues(t *testing.T) {
 		t.Fatalf("mask shape wrong: %s", data)
 	}
 }
+
+func TestParseTrufflehogJSONL(t *testing.T) {
+	res, err := Parse("trufflehog-jsonl", strings.NewReader(`{"DetectorName":"AWS","DecoderName":"PLAIN","Verified":false,"suncrow_secret_preview":"AKIA***MPLE","suncrow_secret_sha256":"0123456789abcdef","suncrow_source_url":"https://app.example.com/app.js","SourceMetadata":{"Data":{"Filesystem":{"file":"https://app.example.com/app.js","line":12}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Candidates) != 1 || len(res.Assets) != 1 {
+		t.Fatalf("candidates=%+v assets=%+v", res.Candidates, res.Assets)
+	}
+	c := res.Candidates[0]
+	if c.AssetKey != "app.example.com" || c.TemplateID != "trufflehog-aws" || c.Severity != "medium" {
+		t.Fatalf("candidate = %+v", c)
+	}
+	data := string(c.Data)
+	if !strings.Contains(data, "AKIA***MPLE") || !strings.Contains(data, "0123456789abcdef") ||
+		!strings.Contains(data, `"redacted":true`) || strings.Contains(data, "AKIAIOSFODNN7EXAMPLE") {
+		t.Fatalf("candidate data = %s", data)
+	}
+}
+
+func TestParseTrufflehogSkipsUnknownSource(t *testing.T) {
+	res, err := Parse("trufflehog-jsonl", strings.NewReader(`{"DetectorName":"AWS","suncrow_secret_sha256":"abc","SourceMetadata":{"Data":{"Filesystem":{"file":"/work/secret-input/1.bin","line":1}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Candidates) != 0 || res.Skipped != 1 {
+		t.Fatalf("res = %+v", res)
+	}
+}

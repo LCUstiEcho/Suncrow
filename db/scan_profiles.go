@@ -415,6 +415,56 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "web-secrets",
+			description: "Subdomain discovery, HTTP probe, passive URLs, crawl, nuclei exposures and trufflehog secret scanning",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{
+						ID: "urls", Stage: "urls", Engine: "urls", Input: "domain", BatchSize: 10,
+						Params: map[string]any{
+							"providers":      "wayback,commoncrawl,otx,urlscan",
+							"max_urls":       2000,
+							"exclude_static": true,
+							"threads":        10,
+						},
+					},
+					{ID: "crawl", Stage: "crawl", Engine: "katana", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50},
+					{
+						ID: "secrets", Stage: "secrets", Engine: "nuclei",
+						DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 50,
+						Params: map[string]any{
+							"templates": []string{
+								"/opt/nuclei-templates/http/exposures/tokens/",
+								"/opt/nuclei-templates/http/exposures/configs/",
+								"/opt/nuclei-templates/http/exposures/logs/",
+								"/opt/suncrow/templates/secrets/",
+							},
+							"severity":           []string{"medium", "high", "critical"},
+							"rate":               25,
+							"redact":             true,
+							"candidate_category": "secret",
+						},
+					},
+					{
+						ID: "secret-files", Stage: "secrets", Engine: "trufflehog",
+						DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 20,
+						Params: map[string]any{
+							"max_urls":           200,
+							"max_bytes":          5242880,
+							"timeout":            10,
+							"concurrency":        8,
+							"verify":             false,
+							"redact":             true,
+							"candidate_category": "secret",
+						},
+					},
+				},
+			},
+		},
+		{
 			name:        "port-deep",
 			description: "Port discovery plus aggressive nmap service detection with persisted product/version/CPE fingerprint",
 			definition: scan.ProfileDefinition{
