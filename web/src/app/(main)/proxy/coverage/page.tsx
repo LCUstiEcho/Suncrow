@@ -309,7 +309,7 @@ function ProbeDialog({
             <DialogTitle>{t("Probe reachability")}</DialogTitle>
             <DialogDescription>
               {t(
-                "Opens one short-lived stream through an online tunnel node. The target must already be inside the company's approved scope.",
+                "Opens one short-lived stream through an online egress node. The target must already be inside the company's approved scope.",
               )}
             </DialogDescription>
           </DialogHeader>
@@ -565,7 +565,7 @@ function AuthorizationDialog({
           <DialogTitle>{t("Company authorizations")}</DialogTitle>
           <DialogDescription>
             {t(
-              "An active authorization is required before a task can bind a worker and tunnel. The optional scope snapshot can only narrow the approved company scope.",
+              "An active authorization is required before a task can bind an execution location and egress path. The optional scope snapshot can only narrow the approved company scope.",
             )}
           </DialogDescription>
         </DialogHeader>
