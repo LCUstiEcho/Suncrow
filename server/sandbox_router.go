@@ -74,6 +74,7 @@ func (r *routingSandboxClient) Exec(
 		}
 		req.EgressProxyURL = route.Reservation.WorkerProxyURL
 		req.EgressSocks5URL = route.Reservation.WorkerSocks5URL
+		req.EgressBridgeAuth = true
 		if req.EgressProxyURL == "" {
 			return sandbox.ExecResponse{}, sandbox.ErrEgressReservation
 		}

@@ -96,6 +96,10 @@ type ExecRequest struct {
 	// to reach the upstream proxy. Remote workers leave it empty and use their
 	// configured egress network; the panel-local worker sets runner-net.
 	EgressUpstreamNet string `json:"egress_upstream_net,omitempty"`
+	// EgressBridgeAuth marks the upstream as a worker bridge that requires the
+	// per-task relay credential. The worker resolves the credential locally and
+	// never trusts one supplied by the panel request.
+	EgressBridgeAuth bool `json:"egress_bridge_auth,omitempty"`
 
 	// droppedScope holds the scope entries ValidateExecRequest dropped as
 	// invalid, for the runner's log.

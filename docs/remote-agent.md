@@ -229,14 +229,16 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 
 **仍需后续**
 
-- 真实 Docker/Kubernetes 环境仍需端到端验收：任务容器解析
-  `host.docker.internal`、双网卡 relay 的默认路由、Windows Docker Desktop 的
-  host-gateway 行为、`socks5h` 客户端兼容性，以及 TaskFS 写入文件在容器内
-  的 UID/GID 可写性。没有真实 Docker 的 CI 不能替代这项验收。
-- worker egress bridge 仍是“随机宿主端口 + 任务网络”的 P1 边界；同一 worker
-  宿主机上的其他任务容器如果主动扫描到该端口，理论上可以复用另一个任务的
-  活动 bridge。P2 应增加 per-bridge 客户端凭据或 Unix socket/独立网络隔离，
-  不能把随机端口当作硬隔离。
+- Docker/Kubernetes 的剩余端到端验收范围已缩小：Linux Docker worker 的
+  `host.docker.internal`、双网卡 relay、TaskFS UID/GID 和 bridge 凭据已在
+  Kali 真实容器环境验证；Kubernetes、Windows Docker Desktop 的 host-gateway
+  行为、`socks5h` 客户端兼容性和 Windows 服务恢复仍需补测。没有真实 Docker
+  的 CI 不能替代这项验收。
+- worker egress bridge 已加 per-task 客户端凭据：relay sidecar 在代理字节前写
+  一行 `SCB1 <token>\n`，bridge 用常量时间比较校验后才打开 link 流。token
+  由 worker 从本地 grant 解析，panel 请求不能覆盖；task 容器也拿不到该值。
+  随机宿主端口和任务网络仍作为附加防线，但不再是唯一隔离。无凭据直连、错误
+  凭据和旧客户端都会在 5 秒内被拒绝。
 - 远程 evidence、browser/MCP/WebFetch 工具流仍按后续切片落地；当前
   `kind=8` 已接线 TaskFS 和 runner 的 exec/kill/delete/health。
 - 控制消息已有 `seq`、持久化 outbox、ack 水位、跳号检测、断线重放和分片

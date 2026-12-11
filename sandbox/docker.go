@@ -345,6 +345,16 @@ func (b *DockerBackend) createTaskEgressSidecar(
 			"SUNCROW_EGRESS_UPSTREAM_ADDR="+egress.upstream,
 			"SUNCROW_EGRESS_ALLOWED_SOURCE="+subnet,
 		)
+		if egress.bridgeAuth {
+			token := BridgeTokenForTask(taskID)
+			if token == "" {
+				return "", fmt.Errorf(
+					"%w: worker bridge credential is unavailable for task %s",
+					ErrRunnerUnavailable, taskID,
+				)
+			}
+			env = append(env, "SUNCROW_EGRESS_UPSTREAM_TOKEN="+token)
+		}
 		if len(egress.extraHosts) > 0 {
 			hostConfig["ExtraHosts"] = egress.extraHosts
 		}
@@ -568,6 +578,7 @@ type taskEgress struct {
 	key          string
 	upstream     string
 	upstreamNet  string
+	bridgeAuth   bool
 	proxyEnv     string
 	socksEnv     string
 	sidecarHost  string
@@ -639,6 +650,10 @@ func buildTaskEgress(taskID string, req ExecRequest, defaultNet string) (taskEgr
 	egress.localPolicy = false
 	egress.upstream = upstream
 	egress.upstreamNet = upstreamNet
+	// The bridge credential is owned by this worker, so its presence is the
+	// authority. The request flag keeps a missing credential fail-closed and
+	// also covers the brief window where a grant ack raced the bridge table.
+	egress.bridgeAuth = req.EgressBridgeAuth || BridgeTokenForTask(taskID) != ""
 	egress.proxyEnv = proxyEnv
 	egress.socksEnv = socksEnv
 	egress.sidecarHost = sidecarHost
