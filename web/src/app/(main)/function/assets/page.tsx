@@ -27,7 +27,6 @@ import {
   type LucideIcon,
   NetworkIcon,
   RefreshCwIcon,
-  SearchIcon,
   ServerIcon,
   ShieldAlertIcon,
   SmartphoneIcon,
