@@ -2,7 +2,17 @@
 
 import * as React from "react";
 
-import { CopyIcon, KeyRoundIcon, NetworkIcon, RefreshCwIcon, ShieldAlertIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  ContainerIcon,
+  CopyIcon,
+  KeyRoundIcon,
+  NetworkIcon,
+  RefreshCwIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+  WaypointsIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -56,10 +66,7 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
   const load = React.useCallback(async () => {
     setRefreshing(true);
     try {
-      const [current, nodeResp] = await Promise.all([
-        api.taskExecution(taskId),
-        api.proxyNodes({ limit: 200 }),
-      ]);
+      const [current, nodeResp] = await Promise.all([api.taskExecution(taskId), api.proxyNodes({ limit: 200 })]);
       setBinding(current);
       setNodes(nodeResp.items ?? []);
     } catch (err) {
@@ -101,16 +108,16 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
         <CardHeader className="flex flex-row items-start justify-between gap-3">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
-              <NetworkIcon className="size-4 text-primary" /> {t("Remote egress binding")}
+              <NetworkIcon className="size-4 text-primary" /> {t("Task execution path")}
             </CardTitle>
             <CardDescription>
               {t(
-                "A task can only reach a company network through a bound worker and tunnel. Preflight freezes the approved scope and creates a short-lived reservation.",
+                "Execution location runs task commands and TaskFS. Egress path forwards target TCP streams. Preflight binds both and freezes the approved scope.",
               )}
             </CardDescription>
-            <p className="text-muted-foreground mt-2 text-xs">
+            <p className="mt-2 text-muted-foreground text-xs">
               {t(
-                "Remote workers execute the task through the authenticated link; panel-local worker tasks reach the target through the same token-scoped tunnel front door.",
+                "Remote workers send egress traffic back through the panel connector before it reaches the egress node. The egress node never executes task commands.",
               )}
             </p>
           </div>
@@ -131,14 +138,16 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
             </Badge>
           </div>
           <div>
-            <p className="text-muted-foreground text-xs">{t("Worker")}</p>
+            <p className="text-muted-foreground text-xs">{t("Execution location")}</p>
             <p className="mt-1 text-sm">
-              {worker?.name ?? (localWorker ? t("Panel local worker") : binding?.worker_runner_id ?? "—")}
+              {worker?.name ?? (localWorker ? t("Panel local worker") : (binding?.worker_runner_id ?? "—"))}
             </p>
+            <p className="text-[10px] text-muted-foreground">{t("Runs commands and TaskFS")}</p>
           </div>
           <div>
-            <p className="text-muted-foreground text-xs">{t("Tunnel")}</p>
+            <p className="text-muted-foreground text-xs">{t("Egress path")}</p>
             <p className="mt-1 text-sm">{tunnel?.name ?? binding?.egress_runner_id ?? "—"}</p>
+            <p className="text-[10px] text-muted-foreground">{t("Forwards streams only")}</p>
           </div>
           <div>
             <p className="text-muted-foreground text-xs">{t("Scope revision")}</p>
@@ -148,6 +157,15 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
             <p className="text-muted-foreground text-xs">{t("Frozen scope")}</p>
             <p className="mt-1 break-all font-mono text-xs">{loading ? t("Loading…") : scopeSummary(binding)}</p>
           </div>
+          {bound && (
+            <div className="sm:col-span-2 lg:col-span-4">
+              <TaskRoutePreview
+                worker={worker?.name ?? (localWorker ? t("Panel local worker") : (binding?.worker_runner_id ?? "—"))}
+                tunnel={tunnel?.name ?? binding?.egress_runner_id ?? "—"}
+                localWorker={localWorker}
+              />
+            </div>
+          )}
           {binding?.reservation && (
             <div className="sm:col-span-2 lg:col-span-4">
               <p className="text-muted-foreground text-xs">{t("Reservation")}</p>
@@ -215,7 +233,7 @@ export function ExecutionTab({ taskId }: { taskId: string }) {
               </Button>
             </div>
             <p className="text-muted-foreground text-xs">
-              {t("Worker {worker} → tunnel {tunnel}, revision {revision}.", {
+              {t("Execution location {worker} → panel connector → egress path {tunnel}, revision {revision}.", {
                 worker: result.worker.name,
                 tunnel: result.tunnel.name,
                 revision: result.binding.scope_revision,
@@ -269,6 +287,11 @@ function PreflightDialog({
   const tunnels = nodes.filter(
     (node) => node.execution_mode === "tunnel" && node.status === "online" && node.desired_state === "active",
   );
+  let selectedWorker = workers.find((node) => node.id === workerId)?.name ?? "—";
+  if (workerId === "local") selectedWorker = t("Panel local worker");
+  else if (workerId === "auto") selectedWorker = t("Auto (least loaded)");
+  const selectedTunnel =
+    tunnelId === "auto" ? t("Auto (least loaded)") : (tunnels.find((node) => node.id === tunnelId)?.name ?? "—");
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -303,12 +326,12 @@ function PreflightDialog({
             <DialogTitle>{t("Run execution preflight")}</DialogTitle>
             <DialogDescription>
               {t(
-                "Binds one online worker and one online tunnel from the task's company, freezes the approved scope and installs a reservation on both agents.",
+                "Choose where task commands run and where target TCP streams leave. Preflight binds both nodes, freezes the approved scope and installs a reservation.",
               )}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label>{t("Worker")}</Label>
+            <Label>{t("Execution location")}</Label>
             <Select value={workerId} onValueChange={setWorkerId}>
               <SelectTrigger className="w-full">
                 <SelectValue />
@@ -323,9 +346,12 @@ function PreflightDialog({
                 ))}
               </SelectContent>
             </Select>
+            <p className="text-[11px] text-muted-foreground">
+              {t("Where task commands, tools and TaskFS run. This is not the network exit.")}
+            </p>
           </div>
           <div className="space-y-2">
-            <Label>{t("Tunnel")}</Label>
+            <Label>{t("Egress path")}</Label>
             <Select value={tunnelId} onValueChange={setTunnelId}>
               <SelectTrigger className="w-full">
                 <SelectValue />
@@ -339,6 +365,9 @@ function PreflightDialog({
                 ))}
               </SelectContent>
             </Select>
+            <p className="text-[11px] text-muted-foreground">
+              {t("Where target TCP streams leave. It forwards streams only and never runs task commands.")}
+            </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-2">
@@ -373,6 +402,12 @@ function PreflightDialog({
               />
             </div>
           </div>
+          <TaskRoutePreview
+            worker={selectedWorker}
+            tunnel={selectedTunnel}
+            localWorker={workerId === "local"}
+            pending
+          />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
               {t("Cancel")}
@@ -384,5 +419,57 @@ function PreflightDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function TaskRoutePreview({
+  worker,
+  tunnel,
+  localWorker,
+  pending = false,
+}: {
+  worker: string;
+  tunnel: string;
+  localWorker: boolean;
+  pending?: boolean;
+}) {
+  return (
+    <div className="rounded-lg border bg-muted/30 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-medium text-xs">{t("Route preview")}</p>
+        {pending && <span className="text-[10px] text-muted-foreground">{t("Not bound yet")}</span>}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+        <Badge variant="outline" className="gap-1 font-normal">
+          <ContainerIcon className="size-3" />
+          {worker}
+        </Badge>
+        <ArrowRightIcon className="size-3 text-muted-foreground" />
+        {!localWorker && (
+          <>
+            <Badge variant="outline" className="font-normal">
+              {t("Panel connector")}
+            </Badge>
+            <ArrowRightIcon className="size-3 text-muted-foreground" />
+          </>
+        )}
+        <Badge variant="outline" className="gap-1 font-normal">
+          <WaypointsIcon className="size-3" />
+          {tunnel}
+        </Badge>
+        <ArrowRightIcon className="size-3 text-muted-foreground" />
+        <Badge variant="outline" className="gap-1 font-normal">
+          <ShieldCheckIcon className="size-3" />
+          {t("Frozen company scope")}
+        </Badge>
+      </div>
+      <p className="mt-2 text-[11px] text-muted-foreground">
+        {localWorker
+          ? t("Task commands run in the panel environment. Only target traffic goes through the egress node.")
+          : t(
+              "Task commands run on the remote execution node; its target traffic returns to the panel connector, then leaves through the egress node.",
+            )}
+      </p>
+    </div>
   );
 }

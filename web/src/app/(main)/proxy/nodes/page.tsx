@@ -8,6 +8,7 @@ import {
   CheckIcon,
   CircleAlertIcon,
   ClockIcon,
+  ContainerIcon,
   CopyIcon,
   InfoIcon,
   PlusIcon,
@@ -15,7 +16,9 @@ import {
   ServerCogIcon,
   ShieldAlertIcon,
   TerminalIcon,
+  WaypointsIcon,
   WifiOffIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -62,6 +65,34 @@ const NODE_CHANNELS = ["all", "modern", "legacy"] as const;
 const AUDIT_DECISIONS = ["all", "allow", "deny"] as const;
 const AUDIT_KINDS = ["all", "connect", "dns", "handshake"] as const;
 const AUDIT_RANGES = ["1h", "24h", "7d"] as const;
+
+const CAPABILITY_LABELS: Record<string, string> = {
+  exec: "Runs task commands",
+  taskfs: "TaskFS",
+  egress: "Worker egress",
+  proxy: "TCP egress",
+  connect: "HTTP CONNECT",
+  pivot: "Pivot chain",
+};
+
+const ROLE_OPTIONS = [
+  {
+    value: "worker" as const,
+    title: "Execution node",
+    description: "Runs task commands and TaskFS on Linux. Requires Docker Engine 24+.",
+    can: "Runs task containers and reads/writes TaskFS.",
+    cannot: "Does not provide the final network exit to target subnets.",
+    icon: ContainerIcon,
+  },
+  {
+    value: "tunnel" as const,
+    title: "Egress node",
+    description: "Provides the controlled TCP exit. Windows Server 2016+ only needs one exe.",
+    can: "Forwards HTTP CONNECT and SOCKS5 TCP streams.",
+    cannot: "Never executes task commands or opens TaskFS.",
+    icon: WaypointsIcon,
+  },
+];
 
 const EMPTY_SUMMARY: ProxyNodeSummary = {
   nodes: { online: 0, total: 0, pending: 0, offline: 0, draining: 0 },
@@ -178,7 +209,7 @@ export default function ProxyNodesPage() {
           <TableRow>
             <TableHead>{t("Company")}</TableHead>
             <TableHead>{t("Name")}</TableHead>
-            <TableHead>{t("Type")}</TableHead>
+            <TableHead>{t("Role and capabilities")}</TableHead>
             <TableHead>{t("Status")}</TableHead>
             <TableHead>{t("Platform")}</TableHead>
             <TableHead>{t("Capacity")}</TableHead>
@@ -202,8 +233,8 @@ export default function ProxyNodesPage() {
                 </div>
               </TableCell>
               <TableCell>
-                <div>{node.execution_mode === "worker" ? t("Execution node") : t("Egress node")}</div>
-                <div className="text-[10px] text-muted-foreground">
+                <NodeRole node={node} />
+                <div className="mt-1 text-[10px] text-muted-foreground">
                   {node.build_channel === "legacy" ? t("Compatibility") : t("Standard")}
                 </div>
               </TableCell>
@@ -277,7 +308,7 @@ export default function ProxyNodesPage() {
         className="mb-5"
         title={t("Proxy nodes")}
         description={t(
-          "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes provide the controlled network exit.",
+          "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes forward TCP streams and never execute commands.",
         )}
         actions={
           <>
@@ -356,7 +387,7 @@ export default function ProxyNodesPage() {
                 <FilterSelect
                   value={mode}
                   onChange={setMode}
-                  placeholder={t("Node type")}
+                  placeholder={t("Node role")}
                   options={[
                     ["all", t("All types")],
                     ["worker", t("Execution node")],
@@ -495,6 +526,34 @@ function NodeStatusBadge({ node }: { node: ProxyNode }) {
           {node.desired_state === "draining" ? t("Draining") : t("Revoked")}
         </span>
       )}
+    </div>
+  );
+}
+
+function NodeRole({ node }: { node: ProxyNode }) {
+  const isWorker = node.execution_mode === "worker";
+  const Icon = isWorker ? ContainerIcon : WaypointsIcon;
+  let capabilities = node.capabilities;
+  if (capabilities.length === 0) {
+    capabilities = isWorker ? ["exec", "taskfs", "egress"] : ["proxy", "connect"];
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="inline-flex items-center gap-1.5 font-medium text-sm">
+        <Icon className="size-3.5 text-muted-foreground" />
+        {isWorker ? t("Execution node") : t("Egress node")}
+      </span>
+      <div className="flex flex-wrap gap-1">
+        {capabilities.slice(0, 4).map((capability) => (
+          <Badge key={capability} variant="secondary" className="px-1.5 py-0 font-normal text-[10px]">
+            {t(CAPABILITY_LABELS[capability] ?? capability)}
+          </Badge>
+        ))}
+      </div>
+      <span className="text-[10px] text-muted-foreground">
+        {isWorker ? t("Executes tasks") : t("Forwards streams only")}
+      </span>
     </div>
   );
 }
@@ -667,27 +726,57 @@ function CreateNodeDialog({
             <Input id="proxy-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="a-office" />
           </div>
           <div className="grid gap-2">
-            <Label>{t("Node type")}</Label>
-            <Select
-              value={mode}
-              onValueChange={(v) => {
-                const next = v as "worker" | "tunnel";
-                setMode(next);
-                if (next === "worker") setChannel("modern");
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="tunnel">{t("Egress node")}</SelectItem>
-                <SelectItem value="worker">{t("Execution node")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="text-[11px] text-muted-foreground">
-              {mode === "tunnel"
-                ? t("Provides a controlled outbound path. Windows Server 2016+ only needs one exe.")
-                : t("Runs task containers on Linux. Requires Docker Engine 24+.")}
+            <Label>{t("Node role")}</Label>
+            <div role="radiogroup" aria-label={t("Node role")} className="grid gap-2 sm:grid-cols-2">
+              {ROLE_OPTIONS.map((option) => {
+                const Icon = option.icon;
+                const selected = mode === option.value;
+                return (
+                  <label
+                    key={option.value}
+                    className={cn(
+                      "cursor-pointer rounded-lg border p-3 text-left transition-colors focus-within:ring-2 focus-within:ring-ring",
+                      selected
+                        ? "border-primary bg-primary/5 ring-1 ring-primary"
+                        : "hover:border-muted-foreground/40 hover:bg-muted/30",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="proxy-node-role"
+                      value={option.value}
+                      checked={selected}
+                      onChange={() => {
+                        setMode(option.value);
+                        if (option.value === "worker") setChannel("modern");
+                      }}
+                      className="sr-only"
+                    />
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="flex items-center gap-2 font-medium text-sm">
+                        <Icon className="size-4" />
+                        {t(option.title)}
+                      </span>
+                      {selected && <CheckIcon className="mt-0.5 size-4 shrink-0 text-primary" />}
+                    </div>
+                    <p className="mt-1 text-muted-foreground text-xs">{t(option.description)}</p>
+                    <ul className="mt-2 space-y-1 text-[11px]">
+                      <li className="flex items-start gap-1">
+                        <CheckIcon className="mt-0.5 size-3 shrink-0 text-emerald-600" />
+                        <span>{t(option.can)}</span>
+                      </li>
+                      <li className="flex items-start gap-1 text-muted-foreground">
+                        <XIcon className="mt-0.5 size-3 shrink-0" />
+                        <span>{t(option.cannot)}</span>
+                      </li>
+                    </ul>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="flex items-start gap-1 text-[11px] text-muted-foreground">
+              <InfoIcon className="mt-0.5 size-3 shrink-0" />
+              {t("The role is fixed after creation. Use separate nodes for execution and network exit.")}
             </p>
           </div>
           {mode === "tunnel" && (
@@ -857,6 +946,17 @@ function NodeDetailSheet({
           </div>
         ) : (
           <div className="space-y-5 px-4 pb-6">
+            <div className="rounded-lg border p-3">
+              <NodeRole node={node} />
+              <p className="mt-2 flex items-start gap-1.5 text-muted-foreground text-xs">
+                <InfoIcon className="mt-0.5 size-3.5 shrink-0" />
+                {node.execution_mode === "worker"
+                  ? t(
+                      "This node runs task commands and TaskFS. Target traffic still leaves through a separate egress node.",
+                    )
+                  : t("This node only forwards TCP streams. It cannot run task commands or read task files.")}
+              </p>
+            </div>
             <div className="grid grid-cols-2 gap-3 text-sm">
               <Detail label={t("Platform")} value={`${node.platform || "—"} ${node.version || ""}`} />
               <Detail label={t("Capacity")} value={String(node.capacity)} />
