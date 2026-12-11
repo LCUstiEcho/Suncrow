@@ -501,6 +501,14 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	}
 	defer os.RemoveAll(workDir)
 	_ = os.Chmod(workDir, 0o755)
+	if item.Engine == "rad" {
+		// rad generates its MITM CA certificate and key beside the executable.
+		// The engine rootfs is read-only, so run a copy from the writable work
+		// directory instead of /usr/local/bin.
+		if err := copyExecutable(radBinaryPath(), filepath.Join(workDir, "rad")); err != nil {
+			return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
+		}
+	}
 	// Content downloads happen before the engine starts and can take longer
 	// than a lease on a slow link, so heartbeat from the moment we own the dir.
 	hbCtx, hbCancel := context.WithCancel(ctx)
@@ -2044,6 +2052,40 @@ func paramsRedact(params json.RawMessage) bool {
 		return false
 	}
 	return paramBool(p, "redact", false)
+}
+
+// radBinaryPath returns the rad binary shipped beside the node binary, with a
+// /usr/local/bin fallback for installations that split the two paths.
+func radBinaryPath() string {
+	if exe, err := os.Executable(); err == nil {
+		candidate := filepath.Join(filepath.Dir(exe), "rad")
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			return candidate
+		}
+	}
+	return filepath.Join("/usr/local/bin", "rad")
+}
+
+// copyExecutable copies src to dst and makes dst executable. It is used for
+// engines that must write beside their own binary at runtime.
+func copyExecutable(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open engine binary: %w", err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	if err != nil {
+		return fmt.Errorf("create workdir engine binary: %w", err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return fmt.Errorf("copy engine binary: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("close workdir engine binary: %w", err)
+	}
+	return os.Chmod(dst, 0o755)
 }
 
 func observationsFromResult(res *ingest.Result, params json.RawMessage) []scan.ScanObservation {
