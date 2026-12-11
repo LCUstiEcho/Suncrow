@@ -453,6 +453,20 @@ func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
 	if node.ExecutionMode == "tunnel" {
 		go s.reinstallTunnelReservations(agentID)
 	} else if node.ExecutionMode == "worker" {
+		// A worker cannot recover reservation plaintext tokens after a
+		// reconnect (only hashes are persisted), and a panel restart means no
+		// disconnect event was handled. Pause bound tasks before serving
+		// streams so a stale reservation can never look live; the operator
+		// re-runs preflight to install a fresh bridge.
+		pauseCtx, pauseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if n, err := store.TaskExecution().PauseTasksForWorker(
+			pauseCtx, agentID, "worker link attached; reservation must be re-created",
+		); err != nil {
+			log.Printf("[agent-link] pause stale tasks for worker=%s: %v", agentID, err)
+		} else if n > 0 {
+			log.Printf("[agent-link] paused %d stale task(s) on worker=%s connect", n, agentID)
+		}
+		pauseCancel()
 		go s.serveInboundAgentStreams(session, node.ID, node.CompanyID, node.Capacity)
 	}
 
