@@ -38,10 +38,10 @@ func (s *Server) listCollectionPlugins(w http.ResponseWriter, _ *http.Request) {
 }
 
 type importCollectionPluginReq struct {
-	Manifest           collector.Manifest `json:"manifest"`
-	Signature          string             `json:"signature"`
-	KeyID              string             `json:"key_id"`
-	AcknowledgeUnsigned bool              `json:"acknowledge_unsigned"`
+	Manifest            collector.Manifest `json:"manifest"`
+	Signature           string             `json:"signature"`
+	KeyID               string             `json:"key_id"`
+	AcknowledgeUnsigned bool               `json:"acknowledge_unsigned"`
 }
 
 func (s *Server) importCollectionPlugin(w http.ResponseWriter, r *http.Request) {
@@ -202,4 +202,3 @@ func (s *Server) registerCollectionPluginKey(w http.ResponseWriter, r *http.Requ
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"key": key})
 }
-
