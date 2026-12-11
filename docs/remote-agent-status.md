@@ -122,6 +122,16 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   监听器；panel probe 返回 `reachable=true`，任务出口返回 200、25 字节，
   两跳审计记录完整 chain 和 `bytes=290`。当前 shell 未提权，因此
   `install-service` 的服务注册/重启恢复仍需在管理员 Windows Server 上补测。
+- 2026-12-11 在 Kali 上完成远程 Linux worker 执行后端验收：standalone
+  `suncrow-runner` 通过宿主机 Docker socket 使用 `suncrow-worker:local`
+  启动任务容器，`exec` 返回 `uid=10001(exec)`、工作目录 `/workspace` 和
+  `remote-worker-ok`；TaskFS 写入的文件在同一任务容器的 `/workspace` 内可读，
+  TaskFS 读回内容一致。该验收覆盖 worker 执行与 TaskFS 数据面；panel 通过
+  link 调度远程 worker 的任务级端到端验收仍需补一轮。
+- 远程 worker 验收同时确认：worker agent 自身在容器里、通过宿主机 Docker
+  socket 创建任务容器时，必须设置 `SUNCROW_HOST_WORKSPACE_ROOT` 和
+  `SUNCROW_HOST_AUDIT_ROOT` 为宿主机路径，否则 TaskFS 与任务容器的
+  `/workspace` bind mount 会指向不同目录。
 - 上述 Windows 验收发现任务出口 deadline 边界缺陷：panel 把 deadline 卡在
   agent 允许的 5 分钟上限，任何时钟偏差都会被拒绝。已改为预留 30 秒余量，
   并新增 `TestTaskTunnelDeadline*` 覆盖；修复已随 `7732f3a` 部署到 Kali，
