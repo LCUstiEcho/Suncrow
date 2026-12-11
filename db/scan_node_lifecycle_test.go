@@ -273,4 +273,19 @@ func TestAutomaticScanNodeUpgradeWaitsForIdleAndRestores(t *testing.T) {
 	if err != nil || !created || cmd == nil {
 		t.Fatalf("a new target version must bypass the old cooldown = %+v created=%v err=%v", cmd, created, err)
 	}
+	claimed, err = store.ClaimScanNodeCommands(node.ID, instance)
+	if err != nil || len(claimed) != 1 || claimed[0].Status != scan.NodeCommandClaimed {
+		t.Fatalf("claim v1.2.0 command = %+v err=%v", claimed, err)
+	}
+	if _, err := store.HeartbeatScanNode(node.ID, scan.NodeHeartbeatRequest{
+		InstanceID: instance, Status: scan.NodeStatusOnline, Version: "v1.2.0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newDigest := "sha256:" + fmt.Sprintf("%064d", 4)
+	cmd, created, err = store.QueueAutomaticScanNodeUpgrade(
+		node.ID, "v1.2.0", "ghcr.io/example/suncrow-scan-engine", newDigest, 30*time.Minute)
+	if err != nil || !created || cmd == nil {
+		t.Fatalf("a rebuilt image with a new digest must bypass the cooldown = %+v created=%v err=%v", cmd, created, err)
+	}
 }
