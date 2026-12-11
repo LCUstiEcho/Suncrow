@@ -1176,7 +1176,7 @@ fuzzing、headless、DAST、OSINT、token-spray 等）。默认全量扫描会�
 - **设计覆盖但未实现**：本文档已经给出阶段、数据模型和执行契约，但代码中还没有对应能力；
 - **设计缺口**：当前流水线和数据模型都没有对应能力，需要补设计。
 
-当前 Suncrow 已经有扫描结果导入、扫描平面 schema、领域契约、完整作业 API、独立调度器、扫描节点执行器、引擎镜像和扫描控制台。`scan/ingest` 能解析 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`，ScopeSentry 仍作为可选的资产导入源。默认 `web-baseline` 工作流是 `subfinder -> httpx -> nuclei`；`naabu`、`nmap`、`katana`、`ffuf` 已接入节点命令契约，但默认工作流不启用。FOFA 资产源、作业级资产差异、httpx 截图和外部扫描结果导入 API 已落地；插件市场仍不在代码中。
+当前 Suncrow 已经有扫描结果导入、扫描平面 schema、领域契约、完整作业 API、独立调度器、扫描节点执行器、引擎镜像和扫描控制台。`scan/ingest` 能解析 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`、`katana-jsonl`、`rad-text`、`naabu-jsonl`、`fingerprintx-jsonl`、`trufflehog-jsonl` 等格式，ScopeSentry 仍作为可选的资产导入源。默认 `web-baseline` 工作流是 `subfinder -> httpx -> nuclei`；`naabu`、`nmap`、`katana`、`rad`、`ffuf` 均已接入节点命令契约，并分别由 `port-surface`、`port-deep`、`web-deep`、`web-browser`、`web-dir` 等工作流使用。FOFA 资产源、作业级资产差异、httpx 截图和外部扫描结果导入 API 已落地；插件市场仍不在代码中。
 
 > 2026-12-11：`0091_scan_discovery_providers.sql` 已落地 subfinder provider 密钥表。控制面以 AES-256-GCM 密封存储 provider YAML，面板仅回显 provider 名与密钥数量；启用后扫描节点通过 `GET /api/scan-node/v1/discovery-providers` 按需拉取，写入作业目录并作为 `-pc` 参数交给 subfinder，密钥不进入前端、不写入作业参数。
 
