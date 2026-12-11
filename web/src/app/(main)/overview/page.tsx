@@ -953,7 +953,16 @@ export default function DashboardPage() {
 
       {/* ── Risk calendar: external intel + internal findings by day ── */}
       <Card className="flex flex-col p-4">
-        <SectionTitle icon={RadarIcon} sub={t("Last 7 days")}>
+        <SectionTitle
+          icon={RadarIcon}
+          sub={
+            <span className="flex items-center gap-1">
+              {t("Last 7 days")}
+              <span className="ml-0.5 size-1 rounded-full bg-rose-500/80" />
+              <span className="text-[10px]">KEV</span>
+            </span>
+          }
+        >
           {t("Risk calendar")}
         </SectionTitle>
         <div className="flex flex-col gap-3 xl:flex-row xl:items-stretch">
@@ -978,7 +987,12 @@ export default function DashboardPage() {
                   )}
                 >
                   <div className="flex items-center justify-center gap-1 text-[9px]">
-                    <span className={cn("truncate font-medium", isToday ? "text-primary" : "text-muted-foreground")}>
+                    <span
+                      className={cn(
+                        "hidden truncate font-medium sm:inline",
+                        isToday ? "text-primary" : "text-muted-foreground",
+                      )}
+                    >
                       {isToday ? t("Today") : riskWeekdayFmt.format(date)}
                     </span>
                     <span
@@ -989,25 +1003,18 @@ export default function DashboardPage() {
                     >
                       {date.getDate()}
                     </span>
+                    {kev > 0 && <span className="size-1 shrink-0 rounded-full bg-rose-500" />}
                   </div>
                   <div className="flex items-baseline justify-center gap-1">
                     <span className="font-semibold text-[16px] leading-none tabular-nums">{intel}</span>
-                    <span className="text-[8px] font-medium text-muted-foreground/80">CVE</span>
+                    <span className="hidden text-[8px] font-medium text-muted-foreground/80 sm:inline">CVE</span>
                   </div>
-                  <div className="mt-auto flex items-center gap-1">
-                    <span className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
-                      <span
-                        className={cn("block h-full rounded-full", isToday ? "bg-primary" : "bg-primary/55")}
-                        style={{ width: `${Math.max(intel > 0 ? 8 : 0, Math.round(ratio * 100))}%` }}
-                      />
-                    </span>
-                    {kev > 0 && (
-                      <span className="flex shrink-0 items-center gap-0.5 text-[8px] font-semibold text-rose-500">
-                        <span className="size-1 rounded-full bg-rose-500" />
-                        {kev}
-                      </span>
-                    )}
-                  </div>
+                  <span className="mt-auto h-1 overflow-hidden rounded-full bg-muted">
+                    <span
+                      className={cn("block h-full rounded-full", isToday ? "bg-primary" : "bg-primary/55")}
+                      style={{ width: `${Math.max(intel > 0 ? 8 : 0, Math.round(ratio * 100))}%` }}
+                    />
+                  </span>
                 </div>
               );
             })}
