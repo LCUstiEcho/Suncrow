@@ -233,6 +233,7 @@ type Row map[string]string
 
 // Fetch runs the declared HTTP action for one target.
 func (m Manifest) Fetch(ctx context.Context, target string, client *http.Client) ([]Row, error) {
+	m.Normalize()
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}

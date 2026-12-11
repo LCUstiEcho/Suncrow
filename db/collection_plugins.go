@@ -115,6 +115,7 @@ FROM scan_collection_plugin_keys ORDER BY key_id`)
 }
 
 func (s *ScanStore) ImportCollectionPlugin(manifest collector.Manifest, signature, keyID string, acknowledgeUnsigned bool, createdBy string) (*CollectionPlugin, error) {
+	manifest.Normalize()
 	if err := manifest.Validate(); err != nil {
 		return nil, err
 	}
@@ -295,6 +296,7 @@ func (s *ScanStore) RunCollectionPlugin(ctx context.Context, pluginID, companyID
 	if err := json.Unmarshal(plugin.Manifest, &manifest); err != nil {
 		return nil, fmt.Errorf("%w: stored manifest is invalid: %v", ErrCollectionPluginInvalid, err)
 	}
+	manifest.Normalize()
 	if err := manifest.Validate(); err != nil {
 		return nil, err
 	}
