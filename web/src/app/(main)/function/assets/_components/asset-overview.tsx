@@ -250,6 +250,58 @@ export function AssetOverviewPanel({
               )}
             </CardContent>
           </Card>
+
+          <Card className="gap-0 py-0">
+            <CardHeader className="border-b px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <ShieldAlertIcon className="size-4 text-rose-500" />
+                  {t("Quality queue")}
+                </CardTitle>
+                <Button variant="ghost" size="sm" className="h-7 px-2" onClick={onRefresh}>
+                  <RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
+                  {t("Refresh")}
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="p-3">
+              <div className="flex items-end justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-2xl tabular-nums">{quality?.suspicious ?? 0}</div>
+                  <div className="text-muted-foreground text-xs">{t("Suspicious assets hidden from the list")}</div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!quality || quality.suspicious === 0}
+                  onClick={onReviewQuality}
+                >
+                  {t("Review")}
+                  <ArrowRightIcon className="size-3.5" />
+                </Button>
+              </div>
+              <div className="mt-3 space-y-1.5">
+                {Object.entries(quality?.reasons ?? {})
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 4)
+                  .map(([reason, count]) => (
+                    <div key={reason} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate text-muted-foreground">{QUALITY_LABEL[reason] ?? reason}</span>
+                      <span className="font-medium tabular-nums">{count}</span>
+                    </div>
+                  ))}
+                {(!quality || Object.keys(quality.reasons).length === 0) && (
+                  <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-center text-muted-foreground text-xs">
+                    {t("No quality issues detected.")}
+                  </p>
+                )}
+              </div>
+              <div className="mt-3 flex items-center gap-1.5 border-t pt-3 text-[11px] text-muted-foreground">
+                <ClockIcon className="size-3.5" />
+                {t("{count} assets not seen in 30 days", { count: overview.stale_last_30_days })}
+              </div>
+            </CardContent>
+          </Card>
         </div>
 
         <div className="grid content-start gap-3">
@@ -425,57 +477,6 @@ export function AssetOverviewPanel({
             </CardContent>
           </Card>
 
-          <Card className="gap-0 py-0">
-            <CardHeader className="border-b px-4 py-3">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle className="flex items-center gap-2 text-sm">
-                  <ShieldAlertIcon className="size-4 text-rose-500" />
-                  {t("Quality queue")}
-                </CardTitle>
-                <Button variant="ghost" size="sm" className="h-7 px-2" onClick={onRefresh}>
-                  <RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
-                  {t("Refresh")}
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="p-3">
-              <div className="flex items-end justify-between gap-3">
-                <div>
-                  <div className="font-semibold text-2xl tabular-nums">{quality?.suspicious ?? 0}</div>
-                  <div className="text-muted-foreground text-xs">{t("Suspicious assets hidden from the list")}</div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!quality || quality.suspicious === 0}
-                  onClick={onReviewQuality}
-                >
-                  {t("Review")}
-                  <ArrowRightIcon className="size-3.5" />
-                </Button>
-              </div>
-              <div className="mt-3 space-y-1.5">
-                {Object.entries(quality?.reasons ?? {})
-                  .sort((a, b) => b[1] - a[1])
-                  .slice(0, 4)
-                  .map(([reason, count]) => (
-                    <div key={reason} className="flex items-center justify-between gap-2 text-xs">
-                      <span className="truncate text-muted-foreground">{QUALITY_LABEL[reason] ?? reason}</span>
-                      <span className="font-medium tabular-nums">{count}</span>
-                    </div>
-                  ))}
-                {(!quality || Object.keys(quality.reasons).length === 0) && (
-                  <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-center text-muted-foreground text-xs">
-                    {t("No quality issues detected.")}
-                  </p>
-                )}
-              </div>
-              <div className="mt-3 flex items-center gap-1.5 border-t pt-3 text-[11px] text-muted-foreground">
-                <ClockIcon className="size-3.5" />
-                {t("{count} assets not seen in 30 days", { count: overview.stale_last_30_days })}
-              </div>
-            </CardContent>
-          </Card>
         </div>
       </div>
     </div>
