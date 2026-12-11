@@ -92,7 +92,7 @@ func (s *Server) appStoreTest(w http.ResponseWriter, r *http.Request) {
 
 type appStoreRow struct {
 	appstore.App
-	ICP            string                    `json:"icp,omitempty"`
+	ICP            string                     `json:"icp,omitempty"`
 	NetworkTargets []db.AppNetworkTargetInput `json:"network_targets,omitempty"`
 }
 
