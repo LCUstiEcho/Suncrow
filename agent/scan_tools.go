@@ -263,15 +263,31 @@ func (t *ToolSet) listScanResultsTool() actool.CoreTool {
 	return readTool("list_scan_results",
 		"List normalized observations, unverified candidates and artifact metadata for one scan job of this task. Observations are facts about the target; candidates (for example nuclei hits) are NOT findings and must be verified before report_finding. Bodies, screenshots and raw artifacts are not returned here; only their metadata is listed.",
 		obj(map[string]any{
-			"job_id": idp("scan job id"),
-			"limit":  intp("observations per page (1-200, default 50)"),
-			"offset": intp("observation offset (default 0)"),
+			"job_id":    idp("scan job id"),
+			"limit":     intp("observations per page (1-200, default 50)"),
+			"offset":    intp("observation offset (default 0)"),
+			"kind":      str("optional observation kind: root_domain/subdomain/ip/app/service/endpoint/candidate"),
+			"asset_key": str("optional exact asset key"),
+			"engine":    str("optional engine name, for example nuclei or httpx"),
+			"query":     str("optional case-insensitive substring search in the observation JSON"),
+			"since_id":  idp("optional: return observations with id greater than this cursor"),
+			"category":  str("optional candidate category: vulnerability/secret/takeover"),
+			"include_duplicates": map[string]any{
+				"type": "boolean", "description": "include candidates already linked to a canonical duplicate",
+			},
 		}, "job_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
-				JobID  int64 `json:"job_id"`
-				Limit  int   `json:"limit"`
-				Offset int   `json:"offset"`
+				JobID             int64  `json:"job_id"`
+				Limit             int    `json:"limit"`
+				Offset            int    `json:"offset"`
+				Kind              string `json:"kind"`
+				AssetKey          string `json:"asset_key"`
+				Engine            string `json:"engine"`
+				Query             string `json:"query"`
+				SinceID           int64  `json:"since_id"`
+				Category          string `json:"category"`
+				IncludeDuplicates bool   `json:"include_duplicates"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil || a.JobID <= 0 {
 				return actool.Errorf("job_id is required"), nil
@@ -291,11 +307,14 @@ func (t *ToolSet) listScanResultsTool() actool.CoreTool {
 			if offset < 0 {
 				offset = 0
 			}
-			obs, total, err := store.ListScanJobObservations(job.ID, limit, offset)
+			obs, total, err := store.ListScanJobObservationsFiltered(job.ID, db.ScanObservationFilter{
+				Kind: a.Kind, AssetKey: a.AssetKey, Engine: a.Engine,
+				Query: a.Query, SinceID: a.SinceID, Limit: limit, Offset: offset,
+			})
 			if err != nil {
 				return actool.Errorf("observations: " + err.Error()), nil
 			}
-			candidates, err := store.ListScanJobCandidates(job.ID, 100, "")
+			candidates, err := store.ListScanJobCandidatesFiltered(job.ID, 100, a.Category, a.IncludeDuplicates)
 			if err != nil {
 				return actool.Errorf("candidates: " + err.Error()), nil
 			}
@@ -308,6 +327,11 @@ func (t *ToolSet) listScanResultsTool() actool.CoreTool {
 				"observations": obs, "observations_total": total, "limit": limit, "offset": offset,
 				"candidates": candidates, "candidates_total": len(candidates),
 				"artifacts": artifacts, "note": "candidates are unverified hints, not findings",
+				"filters": map[string]any{
+					"kind": a.Kind, "asset_key": a.AssetKey, "engine": a.Engine,
+					"query": a.Query, "since_id": a.SinceID, "category": a.Category,
+					"include_duplicates": a.IncludeDuplicates,
+				},
 			})
 		})
 }

@@ -178,6 +178,37 @@ WHERE kind='scan_job_finished' AND snapshot->>'job_id'=$1`, fmt.Sprint(job.ID)).
 	if total != 3 || len(observations) != 3 {
 		t.Fatalf("observations total=%d len=%d", total, len(observations))
 	}
+	filtered, filteredTotal, err := store.ListScanJobObservationsFiltered(job.ID, ScanObservationFilter{
+		Kind: "service", Engine: "httpx", Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filteredTotal != 1 || len(filtered) != 1 || filtered[0]["engine"] != "httpx" {
+		t.Fatalf("filtered observations total=%d rows=%+v", filteredTotal, filtered)
+	}
+	matched, matchedTotal, err := store.ListScanJobObservationsFiltered(job.ID, ScanObservationFilter{
+		Query: "test candidate", Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matchedTotal != 1 || len(matched) != 1 || matched[0]["kind"] != "candidate" {
+		t.Fatalf("query observations total=%d rows=%+v", matchedTotal, matched)
+	}
+	highestID, ok := observations[0]["id"].(int64)
+	if !ok {
+		t.Fatalf("observation id type = %T", observations[0]["id"])
+	}
+	after, afterTotal, err := store.ListScanJobObservationsFiltered(job.ID, ScanObservationFilter{
+		SinceID: highestID, Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterTotal != 0 || len(after) != 0 {
+		t.Fatalf("since_id observations total=%d rows=%+v", afterTotal, after)
+	}
 	var (
 		webServer string
 		cdnName   string

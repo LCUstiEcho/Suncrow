@@ -1,6 +1,8 @@
 package server
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -8,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +19,23 @@ import (
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/scan"
 )
+
+const (
+	scanContentPackageBytes    = 16 << 20
+	scanContentPackageEntries  = 500
+	scanContentPackageUnpacked = 64 << 20
+)
+
+type scanContentPackageResult struct {
+	Name    string           `json:"name"`
+	Version string           `json:"version"`
+	Kind    string           `json:"kind"`
+	Created int              `json:"created"`
+	Skipped int              `json:"skipped"`
+	Failed  int              `json:"failed"`
+	Items   []db.ScanContent `json:"items,omitempty"`
+	Errors  []string         `json:"errors,omitempty"`
+}
 
 // GET /api/scan/content?kind=
 func (s *Server) listScanContent(w http.ResponseWriter, r *http.Request) {
@@ -44,30 +64,56 @@ func (s *Server) uploadScanContent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "scan plane is not configured")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, int64(scan.MaxScanContentBytes)+(1<<20))
+	// Packages are compressed archives; individual entries are still bounded by
+	// MaxScanContentBytes below.
+	r.Body = http.MaxBytesReader(w, r.Body, int64(scanContentPackageBytes)+(1<<20))
 	if err := r.ParseMultipartForm(4 << 20); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid multipart upload: "+err.Error())
 		return
 	}
 	kind := strings.TrimSpace(r.FormValue("kind"))
 	name := strings.TrimSpace(r.FormValue("name"))
+	packageName := strings.TrimSpace(r.FormValue("package_name"))
+	packageVersion := strings.TrimSpace(r.FormValue("package_version"))
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "file is required")
 		return
 	}
 	defer file.Close()
-	body, err := io.ReadAll(io.LimitReader(file, int64(scan.MaxScanContentBytes)+1))
+	filename := filepath.Base(strings.TrimSpace(header.Filename))
+	isPackage := strings.EqualFold(filepath.Ext(filename), ".zip")
+	readLimit := int64(scan.MaxScanContentBytes)
+	if isPackage {
+		readLimit = scanContentPackageBytes
+	}
+	body, err := io.ReadAll(io.LimitReader(file, readLimit+1))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(body) > scan.MaxScanContentBytes {
+	if int64(len(body)) > readLimit {
 		writeErr(w, http.StatusRequestEntityTooLarge,
-			fmt.Sprintf("file exceeds the %d byte limit", scan.MaxScanContentBytes))
+			fmt.Sprintf("file exceeds the %d byte limit", readLimit))
 		return
 	}
-	filename := filepath.Base(strings.TrimSpace(header.Filename))
+	if isPackage {
+		result, err := importScanContentPackage(store, kind, packageName, packageVersion, filename, body, s.approver(r))
+		if errors.Is(err, db.ErrScanContentInvalid) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		status := http.StatusCreated
+		if result.Created == 0 {
+			status = http.StatusOK
+		}
+		writeJSON(w, status, map[string]any{"package": result})
+		return
+	}
 	if name == "" {
 		name = strings.TrimSuffix(filename, filepath.Ext(filename))
 	}
@@ -161,6 +207,212 @@ func (s *Server) scanNodeContent(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(body); err != nil {
 		return
 	}
+}
+
+// scanContentPackagePlan is the pure, store-independent half of package
+// import. It validates every entry and assigns the immutable content name so
+// the archive rules can be unit tested without a database.
+type scanContentPackagePlan struct {
+	Name    string
+	Version string
+	Items   []scanContentPackageItem
+	Failed  int
+	Errors  []string
+}
+
+type scanContentPackageItem struct {
+	Name     string
+	Filename string
+	Body     []byte
+}
+
+// importScanContentPackage expands a bounded zip archive and stores each
+// supported entry as immutable scan content. The package name/version is
+// carried in the content name, so re-importing the same package is idempotent
+// without a schema change.
+func importScanContentPackage(store *db.ScanStore, kind, packageName, packageVersion, filename string, body []byte, createdBy string) (*scanContentPackageResult, error) {
+	kind = strings.TrimSpace(kind)
+	if kind != "wordlist" && kind != "nuclei_template" {
+		return nil, fmt.Errorf("%w: kind must be wordlist or nuclei_template", db.ErrScanContentInvalid)
+	}
+	plan, err := planScanContentPackage(kind, packageName, packageVersion, filename, body)
+	if err != nil {
+		return nil, err
+	}
+	result := &scanContentPackageResult{
+		Name: plan.Name, Version: plan.Version, Kind: kind,
+		Failed: plan.Failed, Errors: plan.Errors,
+	}
+	for _, item := range plan.Items {
+		sum := sha256.Sum256(item.Body)
+		created, err := store.CreateScanContent(kind, item.Name, item.Filename,
+			hex.EncodeToString(sum[:]), item.Body, createdBy)
+		if errors.Is(err, db.ErrScanContentExists) {
+			result.Skipped++
+			continue
+		}
+		if err != nil {
+			result.Failed++
+			result.addError(item.Name + ": " + err.Error())
+			continue
+		}
+		result.Created++
+		if len(result.Items) < 50 {
+			result.Items = append(result.Items, *created)
+		}
+	}
+	if result.Created == 0 && result.Skipped == 0 && result.Failed == 0 {
+		return nil, fmt.Errorf("%w: package contains no supported %s entries", db.ErrScanContentInvalid, kind)
+	}
+	return result, nil
+}
+
+func planScanContentPackage(kind, packageName, packageVersion, filename string, body []byte) (*scanContentPackagePlan, error) {
+	switch kind {
+	case "wordlist", "nuclei_template":
+	default:
+		return nil, fmt.Errorf("%w: kind must be wordlist or nuclei_template", db.ErrScanContentInvalid)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid zip archive: %v", db.ErrScanContentInvalid, err)
+	}
+	if len(zr.File) > scanContentPackageEntries {
+		return nil, fmt.Errorf("%w: package has more than %d entries", db.ErrScanContentInvalid, scanContentPackageEntries)
+	}
+	name := scanPackageToken(packageName)
+	if name == "" {
+		name = scanPackageToken(strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)))
+	}
+	if name == "" {
+		name = "content-package"
+	}
+	version := scanPackageToken(packageVersion)
+	if version == "" {
+		version = "1"
+	}
+	prefix := name + "@" + version
+	plan := &scanContentPackagePlan{Name: name, Version: version}
+	var unpacked int64
+	for _, entry := range zr.File {
+		if entry.FileInfo().IsDir() {
+			continue
+		}
+		entryPath := path.Clean(strings.ReplaceAll(entry.Name, "\\", "/"))
+		base := path.Base(entryPath)
+		if entryPath == "." || strings.HasPrefix(entryPath, "../") || path.IsAbs(entryPath) ||
+			strings.HasPrefix(entryPath, "__MACOSX/") || strings.HasPrefix(base, ".") {
+			continue
+		}
+		ext := strings.ToLower(path.Ext(base))
+		if !scanContentPackageExt(kind, ext) {
+			continue
+		}
+		if entry.UncompressedSize64 > uint64(scan.MaxScanContentBytes) {
+			plan.Failed++
+			plan.addError(fmt.Sprintf("%s: exceeds %d bytes", entryPath, scan.MaxScanContentBytes))
+			continue
+		}
+		unpacked += int64(entry.UncompressedSize64)
+		if unpacked > scanContentPackageUnpacked {
+			return nil, fmt.Errorf("%w: package expands beyond %d bytes", db.ErrScanContentInvalid, scanContentPackageUnpacked)
+		}
+		rc, err := entry.Open()
+		if err != nil {
+			plan.Failed++
+			plan.addError(entryPath + ": " + err.Error())
+			continue
+		}
+		content, readErr := io.ReadAll(io.LimitReader(rc, int64(scan.MaxScanContentBytes)+1))
+		_ = rc.Close()
+		if readErr != nil {
+			plan.Failed++
+			plan.addError(entryPath + ": " + readErr.Error())
+			continue
+		}
+		if len(content) > scan.MaxScanContentBytes {
+			plan.Failed++
+			plan.addError(fmt.Sprintf("%s: exceeds %d bytes", entryPath, scan.MaxScanContentBytes))
+			continue
+		}
+		if err := validateScanContent(kind, base, content); err != nil {
+			plan.Failed++
+			plan.addError(entryPath + ": " + err.Error())
+			continue
+		}
+		plan.Items = append(plan.Items, scanContentPackageItem{
+			Name:     scanContentPackageItemName(prefix, entryPath),
+			Filename: base,
+			Body:     content,
+		})
+	}
+	return plan, nil
+}
+
+func (r *scanContentPackageResult) addError(msg string) {
+	if len(r.Errors) < 20 {
+		r.Errors = append(r.Errors, msg)
+	}
+}
+
+func (p *scanContentPackagePlan) addError(msg string) {
+	if len(p.Errors) < 20 {
+		p.Errors = append(p.Errors, msg)
+	}
+}
+
+func scanContentPackageExt(kind, ext string) bool {
+	if kind == "nuclei_template" {
+		return ext == ".yaml" || ext == ".yml"
+	}
+	return ext == ".txt" || ext == ".lst" || ext == ".wordlist"
+}
+
+func scanPackageToken(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	var b strings.Builder
+	for _, r := range v {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		case r == ' ' || r == '/':
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), ".-_")
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	return out
+}
+
+func scanContentPackageItemName(prefix, entryPath string) string {
+	base := strings.TrimSuffix(entryPath, path.Ext(entryPath))
+	var b strings.Builder
+	for _, r := range base {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	base = strings.Trim(b.String(), "._-")
+	if base == "" {
+		base = "item"
+	}
+	limit := 160 - len(prefix) - 1
+	if limit < 8 {
+		limit = 8
+	}
+	if len(base) > limit {
+		base = base[:limit]
+	}
+	name := prefix + "/" + base
+	if len(name) > 160 {
+		name = name[:160]
+	}
+	return name
 }
 
 func validateScanContent(kind, filename string, body []byte) error {

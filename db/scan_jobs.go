@@ -452,23 +452,71 @@ WHERE screenshot_artifact_id = ANY($1::bigint[])`, artifactIDs); err != nil {
 	return artifacts, nil
 }
 
+// ScanObservationFilter narrows a job's normalized observation history. An
+// empty filter is equivalent to the previous limit/offset-only API.
+type ScanObservationFilter struct {
+	Kind     string
+	AssetKey string
+	Engine   string
+	Query    string
+	SinceID  int64
+	Limit    int
+	Offset   int
+}
+
 // ListScanJobObservations returns a newest-first page.
 func (s *ScanStore) ListScanJobObservations(jobID int64, limit, offset int) ([]map[string]any, int, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	return s.ListScanJobObservationsFiltered(jobID, ScanObservationFilter{Limit: limit, Offset: offset})
+}
+
+// ListScanJobObservationsFiltered returns a newest-first page with optional
+// kind/asset/engine/query/since_id filters. Filtering in SQL keeps large scan
+// jobs usable by both the UI and the Agent tool instead of making callers page
+// through unrelated observations.
+func (s *ScanStore) ListScanJobObservationsFiltered(jobID int64, f ScanObservationFilter) ([]map[string]any, int, error) {
+	if f.Limit <= 0 || f.Limit > 500 {
+		f.Limit = 100
 	}
-	if offset < 0 {
-		offset = 0
+	if f.Offset < 0 {
+		f.Offset = 0
 	}
+	where := []string{"o.job_id=$1"}
+	args := []any{jobID}
+	add := func(clause string, value any) {
+		args = append(args, value)
+		where = append(where, fmt.Sprintf(clause, len(args)))
+	}
+	if v := strings.TrimSpace(f.Kind); v != "" {
+		add("o.kind=$%d", v)
+	}
+	if v := strings.TrimSpace(f.AssetKey); v != "" {
+		add("o.asset_key=$%d", v)
+	}
+	if v := strings.TrimSpace(f.Engine); v != "" {
+		add("r.engine=$%d", v)
+	}
+	if v := strings.TrimSpace(f.Query); v != "" {
+		add("o.data::text ILIKE '%%' || $%d || '%%'", v)
+	}
+	if f.SinceID > 0 {
+		add("o.id > $%d", f.SinceID)
+	}
+	whereSQL := "WHERE " + strings.Join(where, " AND ")
 	var total int
-	if err := s.db.QueryRow(`SELECT count(*) FROM scan_observations WHERE job_id=$1`, jobID).Scan(&total); err != nil {
+	if err := s.db.QueryRow(`
+SELECT count(*)
+FROM scan_observations o
+JOIN scan_runs r ON r.id=o.run_id
+`+whereSQL, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+	args = append(args, f.Limit, f.Offset)
 	rows, err := s.db.Query(`
-SELECT id, run_id, kind, asset_key, observed_at, data, record_hash
-FROM scan_observations
-WHERE job_id=$1
-ORDER BY id DESC LIMIT $2 OFFSET $3`, jobID, limit, offset)
+SELECT o.id, o.run_id, o.kind, o.asset_key, o.observed_at, o.data, o.record_hash, r.engine
+FROM scan_observations o
+JOIN scan_runs r ON r.id=o.run_id
+`+whereSQL+fmt.Sprintf(`
+ORDER BY o.id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -483,13 +531,15 @@ ORDER BY id DESC LIMIT $2 OFFSET $3`, jobID, limit, offset)
 			observedAt time.Time
 			data       []byte
 			hash       string
+			engine     string
 		)
-		if err := rows.Scan(&id, &runID, &kind, &key, &observedAt, &data, &hash); err != nil {
+		if err := rows.Scan(&id, &runID, &kind, &key, &observedAt, &data, &hash, &engine); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, map[string]any{
 			"id": id, "run_id": runID, "kind": kind, "asset_key": key,
 			"observed_at": observedAt, "data": rawJSONOrObject(data), "record_hash": hash,
+			"engine": engine,
 		})
 	}
 	return out, total, rows.Err()
