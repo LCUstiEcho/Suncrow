@@ -169,6 +169,7 @@ import type {
   TaskPreflightResult,
   TaskScopeRow,
   TaskTemplate,
+  TaskVerifyResult,
   TokenTotal,
   TokenUsage,
   Tool,
@@ -1028,6 +1029,10 @@ export const api = {
       max_streams?: number;
     },
   ) => post<TaskPreflightResult>(`/tasks/${taskId}/execution/preflight`, input ?? {}),
+  taskVerifyExecution: (
+    taskId: string | number,
+    input?: { probe_url?: string; timeout_seconds?: number },
+  ) => post<TaskVerifyResult>(`/tasks/${taskId}/execution/verify`, input ?? {}),
   taskReleaseExecution: (taskId: string | number, reason: string) =>
     post<{ released: boolean }>(`/tasks/${taskId}/execution/release`, { reason }),
 

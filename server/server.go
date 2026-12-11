@@ -921,6 +921,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/tasks/{id}/outcome", perm.View, s.taskOutcome)
 	s.handle(mux, "GET /api/tasks/{id}/execution", perm.View, s.taskExecutionGet)
 	s.handle(mux, "POST /api/tasks/{id}/execution/preflight", perm.Operate, s.taskExecutionPreflight)
+	s.handle(mux, "POST /api/tasks/{id}/execution/verify", perm.Operate, s.taskExecutionVerify)
 	s.handle(mux, "POST /api/tasks/{id}/execution/release", perm.Operate, s.taskExecutionRelease)
 	s.handle(mux, "GET /api/tasks/{id}/lessons", perm.View, s.taskLessons)
 	s.handle(mux, "GET /api/tasks/{id}/budget", perm.View, s.taskBudgetStatus)

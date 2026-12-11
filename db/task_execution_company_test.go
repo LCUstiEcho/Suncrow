@@ -99,6 +99,9 @@ VALUES ($1, 'cidr', '192.168.204.131/32', '192.168.204.131/32', 'probe', 0, now(
 	if result.Binding.Reservation == nil || result.Binding.Reservation.CompanyID != companyID {
 		t.Fatalf("reservation = %+v", result.Binding.Reservation)
 	}
+	if got := result.Binding.RequiredCapabilities; len(got) != 2 || got[0] != "exec" || got[1] != "egress" {
+		t.Fatalf("binding required capabilities = %v", got)
+	}
 	if !scopeContainsCIDR(result.Binding.Scope, "192.168.204.131/32") {
 		t.Fatalf("binding scope = %+v", result.Binding.Scope)
 	}

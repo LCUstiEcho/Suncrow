@@ -501,7 +501,8 @@ func (s *TaskExecutionStore) GetBinding(ctx context.Context, taskID int64) (*Tas
 	)
 	err := s.db.QueryRowContext(ctx, `
 SELECT id, COALESCE(company_id,0), runner_id::text, egress_runner_id::text,
-       scope_revision, scope_frozen_at, execution_state, required_capabilities
+       scope_revision, scope_frozen_at, execution_state,
+       COALESCE(array_to_json(required_capabilities)::text,'[]')
 FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(
 		&binding.TaskID, &binding.CompanyID, &worker, &tunnel,
 		&binding.ScopeRevision, &frozenAt, &binding.ExecutionState, &requiredRaw,
