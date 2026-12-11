@@ -3931,6 +3931,8 @@
   "Enrolled": "已入网",
   "Not enrolled": "未入网",
   "Install proxy agent": "安装代理程序",
+  "Compatibility build": "兼容构建",
+  "This legacy build is tunnel-only and supports Windows Server 2008 R2 SP1+ / 2012 R2. Download suncrow-legacy-windows-amd64.zip from the release assets and keep the file name.": "该兼容构建仅提供出口隧道，支持 Windows Server 2008 R2 SP1+ / 2012 R2。请从 Release 附件下载 suncrow-legacy-windows-amd64.zip，并保持文件名不变。",
   "Run this command on the target host for {name}. The token is single-use and expires in 15 minutes.": "在目标主机执行以下命令以接入 {name}。令牌仅可使用一次，15 分钟后过期。",
   "Could not generate the install command": "无法生成安装命令",
   "Could not load the tool scope. Open Adjust scope to retry.": "无法读取工具范围，打开“调整范围”重试。",

@@ -80,9 +80,30 @@ jobs:
           name: bin-linux-amd64
           path: dist/suncrow-linux-amd64/suncrow
 
+  # ②b Legacy tunnel-only agent. Go 1.20 is the last toolchain that runs on
+  # Windows Server 2008 R2 SP1 / 2012 R2 (Windows 6.1/6.3).
+  legacy-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.20.14"
+          cache: false
+      - name: Build compatibility agent
+        env:
+          SUNCROW_BUILD_VERSION: ${{ github.ref_name }}
+          SUNCROW_LEGACY_GO: go
+          SUNCROW_LEGACY_TOOLCHAIN: go1.20.14
+        run: ./scripts/build-legacy-agent.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pkg-legacy
+          path: "dist/suncrow-legacy-*.zip"
+
   # ③ Collect all zips → create the GitHub Release
   release:
-    needs: [binaries, sandbox-images]
+    needs: [binaries, legacy-agent, sandbox-images]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the Release (softprops/action-gh-release)

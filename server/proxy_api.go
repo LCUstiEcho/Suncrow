@@ -164,9 +164,12 @@ func (s *Server) proxyEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		windowsQuote(baseURL), windowsQuote(token), windowsQuote(ca.Fingerprint()),
 		windowsQuote(dataDirWindows), windowsQuote(enrollment.ExecutionMode), windowsQuote(enrollment.BuildChannel)) +
 		workerEgressFlags
+	// The compatibility channel ships a separate binary name so an operator
+	// cannot accidentally drop the modern (Server 2016+) exe on an old host.
+	exeLinux, exeWindows := enrollmentBinaryNames(enrollment.BuildChannel)
 	commandWindows := "# Run these commands in an elevated PowerShell\r\n" +
-		`.\suncrow-runner.exe enroll ` + commonWindows + " --run=false\r\n" +
-		`.\suncrow-runner.exe install-service --data-dir ` + windowsQuote(dataDirWindows) + workerEgressFlags + "\r\n" +
+		exeWindows + " enroll " + commonWindows + " --run=false\r\n" +
+		exeWindows + " install-service --data-dir " + windowsQuote(dataDirWindows) + workerEgressFlags + "\r\n" +
 		"sc.exe start SuncrowAgent"
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -176,9 +179,16 @@ func (s *Server) proxyEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		"panel_url":       baseURL,
 		"execution_mode":  enrollment.ExecutionMode,
 		"build_channel":   enrollment.BuildChannel,
-		"command_linux":   "sudo ./suncrow-runner enroll " + commonLinux,
+		"command_linux":   "sudo " + exeLinux + " enroll " + commonLinux,
 		"command_windows": commandWindows,
 	})
+}
+
+func enrollmentBinaryNames(channel string) (linux, windows string) {
+	if channel == "legacy" {
+		return "./suncrow-runner-legacy", `.\suncrow-runner-legacy.exe`
+	}
+	return "./suncrow-runner", `.\suncrow-runner.exe`
 }
 
 func windowsQuote(value string) string {

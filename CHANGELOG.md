@@ -15,6 +15,8 @@ All notable changes to Suncrow are documented in this file. The format is based 
 ### Added
 
 - Suncrow attribution, provenance and independent-maintenance documentation.
+- Tunnel-only Go 1.20 compatibility agent for Windows Server 2008 R2 SP1 / 2012 R2,
+  with separate release artifacts and CI coverage.
 
 ## [0.1.0]
 
