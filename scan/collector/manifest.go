@@ -26,44 +26,44 @@ import (
 const Schema = "suncrow.collector/v1"
 
 var (
-	ErrInvalidManifest = errors.New("invalid collection plugin manifest")
+	ErrInvalidManifest  = errors.New("invalid collection plugin manifest")
 	ErrInvalidSignature = errors.New("invalid collection plugin signature")
 )
 
 type Manifest struct {
-	Schema      string      `json:"schema"`
-	Slug        string      `json:"slug"`
-	Name        string      `json:"name"`
-	Version     string      `json:"version"`
-	Description string      `json:"description,omitempty"`
-	License     string      `json:"license,omitempty"`
-	SourceURL   string      `json:"source_url,omitempty"`
-	Egress      Egress      `json:"egress"`
-	Inputs      []string    `json:"inputs,omitempty"`
-	Outputs     []string    `json:"outputs,omitempty"`
-	Action      Action      `json:"action"`
-	Limits      Limits      `json:"limits"`
+	Schema      string   `json:"schema"`
+	Slug        string   `json:"slug"`
+	Name        string   `json:"name"`
+	Version     string   `json:"version"`
+	Description string   `json:"description,omitempty"`
+	License     string   `json:"license,omitempty"`
+	SourceURL   string   `json:"source_url,omitempty"`
+	Egress      Egress   `json:"egress"`
+	Inputs      []string `json:"inputs,omitempty"`
+	Outputs     []string `json:"outputs,omitempty"`
+	Action      Action   `json:"action"`
+	Limits      Limits   `json:"limits"`
 }
 
 type Egress struct {
-	AllowHosts            []string `json:"allow_hosts"`
-	AllowHTTP             bool     `json:"allow_http,omitempty"`
-	MaxRequestsPerMinute  int      `json:"max_requests_per_minute,omitempty"`
-	TimeoutSeconds        int      `json:"timeout_seconds,omitempty"`
+	AllowHosts           []string `json:"allow_hosts"`
+	AllowHTTP            bool     `json:"allow_http,omitempty"`
+	MaxRequestsPerMinute int      `json:"max_requests_per_minute,omitempty"`
+	TimeoutSeconds       int      `json:"timeout_seconds,omitempty"`
 }
 
 type Action struct {
-	Type         string            `json:"type"`
-	Method       string            `json:"method,omitempty"`
-	URLTemplate  string            `json:"url_template"`
-	Headers      map[string]string `json:"headers,omitempty"`
-	ResultsPath  string            `json:"results_path,omitempty"`
-	FieldMap     map[string]string `json:"field_map"`
+	Type        string            `json:"type"`
+	Method      string            `json:"method,omitempty"`
+	URLTemplate string            `json:"url_template"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	ResultsPath string            `json:"results_path,omitempty"`
+	FieldMap    map[string]string `json:"field_map"`
 }
 
 type Limits struct {
-	MaxTargetsPerRun  int `json:"max_targets_per_run,omitempty"`
-	MaxResponseBytes  int `json:"max_response_bytes,omitempty"`
+	MaxTargetsPerRun int `json:"max_targets_per_run,omitempty"`
+	MaxResponseBytes int `json:"max_response_bytes,omitempty"`
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)

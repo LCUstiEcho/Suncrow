@@ -49,30 +49,30 @@ type CollectionPlugin struct {
 }
 
 type CollectionPluginRunResult struct {
-	Plugin    CollectionPlugin `json:"plugin"`
-	RunID     int64            `json:"run_id,omitempty"`
-	DryRun    bool             `json:"dry_run"`
-	Targets   int              `json:"targets"`
-	Imported  int              `json:"imported"`
-	Skipped   int              `json:"skipped"`
-	Rows      []collector.Row  `json:"rows,omitempty"`
-	AssetIDs  []int64          `json:"asset_ids,omitempty"`
-	Errors    []string         `json:"errors,omitempty"`
+	Plugin   CollectionPlugin `json:"plugin"`
+	RunID    int64            `json:"run_id,omitempty"`
+	DryRun   bool             `json:"dry_run"`
+	Targets  int              `json:"targets"`
+	Imported int              `json:"imported"`
+	Skipped  int              `json:"skipped"`
+	Rows     []collector.Row  `json:"rows,omitempty"`
+	AssetIDs []int64          `json:"asset_ids,omitempty"`
+	Errors   []string         `json:"errors,omitempty"`
 }
 
 type CollectionPluginRun struct {
-	ID        int64           `json:"id"`
-	PluginID  int64           `json:"plugin_id"`
-	CompanyID *int64          `json:"company_id,omitempty"`
-	Status    string          `json:"status"`
-	Targets   int             `json:"targets"`
-	Imported  int             `json:"imported"`
-	Skipped   int             `json:"skipped"`
-	Error     string          `json:"error,omitempty"`
-	Stats     json.RawMessage `json:"stats"`
-	CreatedBy string          `json:"created_by,omitempty"`
-	StartedAt time.Time       `json:"started_at"`
-	FinishedAt *time.Time     `json:"finished_at,omitempty"`
+	ID         int64           `json:"id"`
+	PluginID   int64           `json:"plugin_id"`
+	CompanyID  *int64          `json:"company_id,omitempty"`
+	Status     string          `json:"status"`
+	Targets    int             `json:"targets"`
+	Imported   int             `json:"imported"`
+	Skipped    int             `json:"skipped"`
+	Error      string          `json:"error,omitempty"`
+	Stats      json.RawMessage `json:"stats"`
+	CreatedBy  string          `json:"created_by,omitempty"`
+	StartedAt  time.Time       `json:"started_at"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
 }
 
 func (s *ScanStore) RegisterCollectionPluginKey(keyID, label, publicKey, createdBy string) (*CollectionPluginKey, error) {
