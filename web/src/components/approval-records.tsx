@@ -875,7 +875,7 @@ function ApprovalTable({
   }
   return (
     <Table className="table-fixed" aria-label={label}>
-      <TableHeader>
+      <TableHeader className="sticky top-0 z-10 bg-background">
         <TableRow>
           {selection ? (
             <TableHead className="w-10">
@@ -1198,8 +1198,9 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
   };
   const title = taskId ? t("Interception approval") : t("Approval records");
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex h-[calc(100vh-6rem)] min-h-0 min-w-0 flex-col gap-5">
       <PageHeader
+        className="shrink-0"
         title={
           <span className="flex items-center gap-2">
             {title}
@@ -1213,7 +1214,10 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
         )}
         actions={<RefreshButton busy={refreshing} disabled={loading || refreshing} onClick={() => void load(true)} />}
       />
-      <FieldGroup className="flex-row flex-wrap items-end gap-3" aria-label={t("Approval record filters")}>
+      <FieldGroup
+        className="shrink-0 flex-row flex-wrap items-end gap-3"
+        aria-label={t("Approval record filters")}
+      >
         <Field className="w-full sm:w-40">
           <FieldLabel htmlFor={`${filterID}-status`}>{t("Approval status")}</FieldLabel>
           <Select
@@ -1307,21 +1311,21 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
         ) : null}
       </FieldGroup>
       {error ? (
-        <Alert variant="destructive">
+        <Alert variant="destructive" className="shrink-0">
           <AlertDescription>
             {t("Failed to load records: {error}. Click Refresh to retry.", { error })}
           </AlertDescription>
         </Alert>
       ) : null}
       {pendingError ? (
-        <Alert variant="destructive">
+        <Alert variant="destructive" className="shrink-0">
           <AlertDescription>
             {t("Failed to load pending approvals: {error}. Click Refresh to retry.", { error: pendingError })}
           </AlertDescription>
         </Alert>
       ) : null}
       {batchErrors.length ? (
-        <Alert variant="destructive">
+        <Alert variant="destructive" className="max-h-40 shrink-0 overflow-auto">
           <AlertDescription>
             <p>{t("{count} selected request(s) were not decided and stay pending:", { count: batchErrors.length })}</p>
             <ul className="list-disc pl-4">
@@ -1335,21 +1339,23 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
         </Alert>
       ) : null}
       {pending.length ? (
-        <section className="overflow-hidden rounded-xl border">
-          <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-3 font-medium text-sm">
+        <section className="flex max-h-[32vh] min-h-0 shrink-0 flex-col overflow-hidden rounded-xl border">
+          <div className="flex shrink-0 items-center gap-2 border-b bg-muted/40 px-4 py-3 font-medium text-sm">
             <ShieldAlertIcon className="size-4" />
             {t("Pending ({count})", { count: pending.length })}
             <span className="text-muted-foreground text-xs">{t("expand to allow or deny")}</span>
           </div>
-          <ApprovalTable
-            rows={pending}
-            busy={deciding}
-            decide={decide}
-            revision={revision}
-            label={t("Pending approvals")}
-            selection={selection}
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm">
+          <div className="min-h-0 flex-1 overflow-auto [&_[data-slot=table-container]]:overflow-visible">
+            <ApprovalTable
+              rows={pending}
+              busy={deciding}
+              decide={decide}
+              revision={revision}
+              label={t("Pending approvals")}
+              selection={selection}
+            />
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm">
             <span className="text-muted-foreground">{t("{count} selected", { count: selectedRows.length })}</span>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" disabled={deciding || !selectedRows.length} onClick={() => setBatchDecision("allowed")}>
@@ -1404,8 +1410,8 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <section className="overflow-hidden rounded-xl border">
-        <div className="border-b px-4 py-3 font-medium text-sm">
+      <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border">
+        <div className="shrink-0 border-b px-4 py-3 font-medium text-sm">
           {filtered ? t("Filtered results ({total})", { total }) : t("All records ({total})", { total })}
         </div>
         {loading ? (
@@ -1435,23 +1441,27 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
           </Empty>
         ) : null}
         {rows.length ? (
-          <ApprovalTable
-            rows={rows}
-            busy={deciding}
-            decide={decide}
-            revision={revision}
-            label={t("Approval record list")}
-          />
+          <div className="min-h-0 flex-1 overflow-auto [&_[data-slot=table-container]]:overflow-visible">
+            <ApprovalTable
+              rows={rows}
+              busy={deciding}
+              decide={decide}
+              revision={revision}
+              label={t("Approval record list")}
+            />
+          </div>
         ) : null}
         {!loading && !error ? (
-          <TablePagination
-            page={page}
-            pageSize={pageSize}
-            total={total}
-            onPageChange={setPage}
-            onPageSizeChange={changePageSize}
-            pageSizeOptions={[10, 20, 50]}
-          />
+          <div className="shrink-0">
+            <TablePagination
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={changePageSize}
+              pageSizeOptions={[10, 20, 50]}
+            />
+          </div>
         ) : null}
       </section>
     </div>
