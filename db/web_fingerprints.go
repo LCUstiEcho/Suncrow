@@ -24,6 +24,11 @@ type WebFingerprintRule struct {
 	Technology string    `json:"technology"`
 	Enabled    bool      `json:"enabled"`
 	Priority   int       `json:"priority"`
+	Source     string    `json:"source"`
+	SourceURL  string    `json:"source_url,omitempty"`
+	License    string    `json:"license,omitempty"`
+	Package    string    `json:"package,omitempty"`
+	Version    string    `json:"package_version,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 }
@@ -47,11 +52,19 @@ func normalizeWebFingerprintRule(r WebFingerprintRule) (WebFingerprintRule, erro
 	r.MatchType = strings.ToLower(strings.TrimSpace(r.MatchType))
 	r.Pattern = strings.TrimSpace(r.Pattern)
 	r.Technology = strings.TrimSpace(r.Technology)
+	r.Source = strings.TrimSpace(r.Source)
+	r.SourceURL = strings.TrimSpace(r.SourceURL)
+	r.License = strings.TrimSpace(r.License)
+	r.Package = strings.TrimSpace(r.Package)
+	r.Version = strings.TrimSpace(r.Version)
 	if r.MatchType == "" {
 		r.MatchType = "contains"
 	}
 	if r.Priority == 0 {
 		r.Priority = 100
+	}
+	if r.Source == "" {
+		r.Source = "manual"
 	}
 	if r.Name == "" || len(r.Name) > 120 {
 		return r, fmt.Errorf("%w: name is required and must be at most 120 bytes", ErrWebFingerprintInvalid)
@@ -68,6 +81,10 @@ func normalizeWebFingerprintRule(r WebFingerprintRule) (WebFingerprintRule, erro
 	if r.Technology == "" || len(r.Technology) > 128 {
 		return r, fmt.Errorf("%w: technology is required and must be at most 128 bytes", ErrWebFingerprintInvalid)
 	}
+	if len(r.Source) > 64 || len(r.SourceURL) > 512 || len(r.License) > 128 ||
+		len(r.Package) > 160 || len(r.Version) > 64 {
+		return r, fmt.Errorf("%w: provenance fields are too long", ErrWebFingerprintInvalid)
+	}
 	if r.MatchType == "regex" {
 		if _, err := regexp.Compile("(?i)" + r.Pattern); err != nil {
 			return r, fmt.Errorf("%w: invalid regex: %v", ErrWebFingerprintInvalid, err)
@@ -78,7 +95,8 @@ func normalizeWebFingerprintRule(r WebFingerprintRule) (WebFingerprintRule, erro
 
 func (d *DB) ListWebFingerprintRules() ([]WebFingerprintRule, error) {
 	rows, err := d.Query(`
-SELECT id, name, field, match_type, pattern, technology, enabled, priority, created_at, updated_at
+SELECT id, name, field, match_type, pattern, technology, enabled, priority,
+       source, source_url, license, package, package_version, created_at, updated_at
 FROM web_fingerprint_rules ORDER BY priority DESC, id`)
 	if err != nil {
 		return nil, err
@@ -88,7 +106,8 @@ FROM web_fingerprint_rules ORDER BY priority DESC, id`)
 	for rows.Next() {
 		var r WebFingerprintRule
 		if err := rows.Scan(&r.ID, &r.Name, &r.Field, &r.MatchType, &r.Pattern,
-			&r.Technology, &r.Enabled, &r.Priority, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&r.Technology, &r.Enabled, &r.Priority, &r.Source, &r.SourceURL,
+			&r.License, &r.Package, &r.Version, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -103,12 +122,16 @@ func (d *DB) CreateWebFingerprintRule(r WebFingerprintRule) (*WebFingerprintRule
 	}
 	var out WebFingerprintRule
 	err = d.QueryRow(`
-INSERT INTO web_fingerprint_rules(name, field, match_type, pattern, technology, enabled, priority)
-VALUES ($1,$2,$3,$4,$5,$6,$7)
-RETURNING id, name, field, match_type, pattern, technology, enabled, priority, created_at, updated_at`,
-		r.Name, r.Field, r.MatchType, r.Pattern, r.Technology, r.Enabled, r.Priority).
+INSERT INTO web_fingerprint_rules(name, field, match_type, pattern, technology, enabled, priority,
+                                  source, source_url, license, package, package_version)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+RETURNING id, name, field, match_type, pattern, technology, enabled, priority,
+          source, source_url, license, package, package_version, created_at, updated_at`,
+		r.Name, r.Field, r.MatchType, r.Pattern, r.Technology, r.Enabled, r.Priority,
+		r.Source, r.SourceURL, r.License, r.Package, r.Version).
 		Scan(&out.ID, &out.Name, &out.Field, &out.MatchType, &out.Pattern,
-			&out.Technology, &out.Enabled, &out.Priority, &out.CreatedAt, &out.UpdatedAt)
+			&out.Technology, &out.Enabled, &out.Priority, &out.Source, &out.SourceURL,
+			&out.License, &out.Package, &out.Version, &out.CreatedAt, &out.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -126,12 +149,16 @@ func (d *DB) UpdateWebFingerprintRule(id int64, r WebFingerprintRule) (*WebFinge
 	var out WebFingerprintRule
 	err = d.QueryRow(`
 UPDATE web_fingerprint_rules
-SET name=$2, field=$3, match_type=$4, pattern=$5, technology=$6, enabled=$7, priority=$8, updated_at=now()
+SET name=$2, field=$3, match_type=$4, pattern=$5, technology=$6, enabled=$7, priority=$8,
+    source=$9, source_url=$10, license=$11, package=$12, package_version=$13, updated_at=now()
 WHERE id=$1
-RETURNING id, name, field, match_type, pattern, technology, enabled, priority, created_at, updated_at`,
-		id, r.Name, r.Field, r.MatchType, r.Pattern, r.Technology, r.Enabled, r.Priority).
+RETURNING id, name, field, match_type, pattern, technology, enabled, priority,
+          source, source_url, license, package, package_version, created_at, updated_at`,
+		id, r.Name, r.Field, r.MatchType, r.Pattern, r.Technology, r.Enabled, r.Priority,
+		r.Source, r.SourceURL, r.License, r.Package, r.Version).
 		Scan(&out.ID, &out.Name, &out.Field, &out.MatchType, &out.Pattern,
-			&out.Technology, &out.Enabled, &out.Priority, &out.CreatedAt, &out.UpdatedAt)
+			&out.Technology, &out.Enabled, &out.Priority, &out.Source, &out.SourceURL,
+			&out.License, &out.Package, &out.Version, &out.CreatedAt, &out.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrWebFingerprintMissing
 	}

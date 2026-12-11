@@ -30,6 +30,14 @@ import type { WebFingerprintRule } from "@/lib/types";
 
 import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
 
+type RuleWithProvenance = WebFingerprintRule & {
+  source?: string;
+  source_url?: string;
+  license?: string;
+  package?: string;
+  package_version?: string;
+};
+
 type RuleDraft = {
   name: string;
   field: WebFingerprintRule["field"];
@@ -51,13 +59,15 @@ const emptyDraft: RuleDraft = {
 };
 
 export default function WebFingerprintsPage() {
-  const [rules, setRules] = React.useState<WebFingerprintRule[]>([]);
+  const [rules, setRules] = React.useState<RuleWithProvenance[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [query, setQuery] = React.useState("");
+  const [sourceFilter, setSourceFilter] = React.useState("");
   const [open, setOpen] = React.useState(false);
-  const [editing, setEditing] = React.useState<WebFingerprintRule | null>(null);
+  const [editing, setEditing] = React.useState<RuleWithProvenance | null>(null);
   const [draft, setDraft] = React.useState<RuleDraft>(emptyDraft);
   const [saving, setSaving] = React.useState(false);
-  const [deleteTarget, setDeleteTarget] = React.useState<WebFingerprintRule | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<RuleWithProvenance | null>(null);
   const [importOpen, setImportOpen] = React.useState(false);
   const [importing, setImporting] = React.useState(false);
   const [importFile, setImportFile] = React.useState<File | null>(null);
@@ -86,7 +96,7 @@ export default function WebFingerprintsPage() {
     setOpen(true);
   };
 
-  const openEdit = (rule: WebFingerprintRule) => {
+  const openEdit = (rule: RuleWithProvenance) => {
     setEditing(rule);
     setDraft({
       name: rule.name,
@@ -99,6 +109,21 @@ export default function WebFingerprintsPage() {
     });
     setOpen(true);
   };
+
+  const sources = React.useMemo(
+    () => Array.from(new Set(rules.map((rule) => rule.source).filter((value): value is string => Boolean(value)))),
+    [rules],
+  );
+  const filteredRules = React.useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return rules.filter((rule) => {
+      if (sourceFilter && rule.source !== sourceFilter) return false;
+      if (!needle) return true;
+      return [rule.name, rule.pattern, rule.technology, rule.source, rule.package]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(needle));
+    });
+  }, [rules, query, sourceFilter]);
 
   const save = async () => {
     if (!draft.name.trim() || !draft.pattern.trim() || !draft.technology.trim()) {
@@ -207,9 +232,29 @@ export default function WebFingerprintsPage() {
         <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
           <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
             <Badge variant="secondary" className="h-6 px-2 tabular-nums">
-              {rules.length} {t("rules")}
+              {filteredRules.length} / {rules.length} {t("rules")}
             </Badge>
             <span>{t("Fields: title, web server, technology, URL, favicon mmh3.")}</span>
+            <div className="ml-auto flex items-center gap-2">
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("Search")}
+                className="h-8 w-56"
+              />
+              <NativeSelect
+                value={sourceFilter}
+                onChange={(event) => setSourceFilter(event.target.value)}
+                className="h-8 w-44"
+              >
+                <NativeSelectOption value="">{t("Source")}: {t("All")}</NativeSelectOption>
+                {sources.map((source) => (
+                  <NativeSelectOption key={source} value={source}>
+                    {source}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </div>
           </div>
           <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
             <Table>
@@ -221,12 +266,13 @@ export default function WebFingerprintsPage() {
                   <TableHead className="w-28">{t("Match")}</TableHead>
                   <TableHead>{t("Pattern")}</TableHead>
                   <TableHead>{t("Technology")}</TableHead>
+                  <TableHead className="w-40">{t("Source")}</TableHead>
                   <TableHead className="w-20 text-right">{t("Priority")}</TableHead>
                   <TableHead className="w-24 text-right">{t("Actions")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rules.map((rule) => (
+                {filteredRules.map((rule) => (
                   <TableRow key={rule.id}>
                     <TableCell>
                       <Badge variant={rule.enabled ? "default" : "secondary"} className="text-[10px]">
@@ -243,6 +289,20 @@ export default function WebFingerprintsPage() {
                       <Badge variant="outline" className="font-normal">
                         {rule.technology}
                       </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-col gap-0.5">
+                        <Badge
+                          variant={rule.source === "suncrow-builtin" ? "secondary" : "outline"}
+                          className="w-fit max-w-[150px] truncate font-normal text-[10px]"
+                          title={[rule.source_url, rule.license].filter(Boolean).join(" · ")}
+                        >
+                          {rule.package ? `${rule.package}@${rule.package_version ?? ""}` : rule.source || "manual"}
+                        </Badge>
+                        {rule.license ? (
+                          <span className="text-[10px] text-muted-foreground">{rule.license}</span>
+                        ) : null}
+                      </div>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{rule.priority}</TableCell>
                     <TableCell className="text-right">

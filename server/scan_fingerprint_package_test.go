@@ -16,7 +16,7 @@ func TestPlanFingerprintPackageArray(t *testing.T) {
 		{"name":"WordPress","field":"title","match_type":"contains","pattern":"wp-content","technology":"WordPress","priority":120},
 		{"name":"nginx","field":"webserver","match_type":"contains","pattern":"nginx","technology":"nginx"}
 	]`)
-	plan, err := planFingerprintPackage("FingerprintHub", "2024.1", "rules.json", body)
+	plan, err := planFingerprintPackage("FingerprintHub", "2024.1", "", "", "rules.json", body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,12 +36,12 @@ func TestPlanFingerprintPackageArray(t *testing.T) {
 
 func TestPlanFingerprintPackageWrappedAndSingle(t *testing.T) {
 	wrapped := []byte(`{"rules":[{"name":"Grafana","field":"title","pattern":"Grafana","technology":"Grafana"}]}`)
-	plan, err := planFingerprintPackage("pkg", "v2", "wrapped.json", wrapped)
+	plan, err := planFingerprintPackage("pkg", "v2", "", "", "wrapped.json", wrapped)
 	if err != nil || len(plan.Rules) != 1 {
 		t.Fatalf("wrapped plan=%+v err=%v", plan, err)
 	}
 	single := []byte(`{"name":"Jenkins","field":"url","match_type":"prefix","pattern":"/jenkins","technology":"Jenkins"}`)
-	plan, err = planFingerprintPackage("pkg", "v2", "single.json", single)
+	plan, err = planFingerprintPackage("pkg", "v2", "", "", "single.json", single)
 	if err != nil || len(plan.Rules) != 1 {
 		t.Fatalf("single plan=%+v err=%v", plan, err)
 	}
@@ -55,7 +55,7 @@ func TestPlanFingerprintPackageZip(t *testing.T) {
 		{"../escape.json", `{"name":"evil","field":"title","pattern":"x","technology":"x"}`},
 		{"__MACOSX/._a.json", "junk"},
 	})
-	plan, err := planFingerprintPackage("hub", "1", "hub.zip", body)
+	plan, err := planFingerprintPackage("hub", "1", "", "", "hub.zip", body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestPlanFingerprintPackageZip(t *testing.T) {
 }
 
 func TestPlanFingerprintPackageRejectsBadJSON(t *testing.T) {
-	plan, err := planFingerprintPackage("hub", "1", "bad.json", []byte(`{"name":`))
+	plan, err := planFingerprintPackage("hub", "1", "", "", "bad.json", []byte(`{"name":`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,14 +106,14 @@ func TestImportWebFingerprintPackageIdempotent(t *testing.T) {
 		_, _ = d.Exec(`DELETE FROM web_fingerprint_rules WHERE name LIKE $1`, name+"@%")
 	})
 	body := []byte(`[{"name":"Grafana","field":"title","pattern":"Grafana","technology":"Grafana"}]`)
-	first, err := importWebFingerprintPackage(d, name, "v1", "rules.json", body)
+	first, err := importWebFingerprintPackage(d, name, "v1", "MIT", "https://example.test/rules", "rules.json", body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Created != 1 || first.Skipped != 0 {
 		t.Fatalf("first import = %+v", first)
 	}
-	second, err := importWebFingerprintPackage(d, name, "v1", "rules.json", body)
+	second, err := importWebFingerprintPackage(d, name, "v1", "MIT", "https://example.test/rules", "rules.json", body)
 	if err != nil {
 		t.Fatal(err)
 	}
