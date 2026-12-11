@@ -1,157 +1,191 @@
 # Suncrow 与 ScopeSentry 扫描能力对照
 
-> 核对基线：Suncrow `d791d2f`（2026-12-09），ScopeSentry `main`（当日浅克隆，扫描端为
-> `ScopeSentry-Scan`，服务端 Python/FastAPI + MongoDB/Redis，扫描端 Go）。
-> 结论只针对「扫描与资产发现」这一层，不比较 Agent、流量取证与漏洞闭环。
+> 核对基线：Suncrow `71b4e473`（2026-12-11，`main` = `origin/main`）；ScopeSentry `d770b7a`
+> （2026-10-11，server `1.9.4`）与 `ScopeSentry-Scan cf9a46e`（2026-06-10，scan `1.9.1`）。
+> 范围：只比较扫描与资产发现，不比较 Agent、流量取证、漏洞复核和报告。
+>
+> 说明：ScopeSentry 当前主仓库控制面代码是 Go + Gin + MongoDB/Redis，README_CN 仍保留
+> 旧的 Python/FastAPI 描述；本文以代码、模块和实际接口为准。
 
 ## 1. 一句话结论
 
-- **ScopeSentry 是更宽的扫描器**：插件化、侦察面覆盖更全（接管、敏感信息、被动 URL、
-  ICP/APP/小程序、页面监控、自定义指纹、POC 导入）。
-- **Suncrow 是更深的平台**：扫描结果能进资产图谱、被 Agent 消费、与流量证据和漏洞闭环打通，
-  并有授权闸门、出网审计、任务级差异。
-- 当前最该补的不是「再装几个工具」，而是 **接管检测、被动 URL 源、敏感信息、服务指纹**
-  这四类会直接改变发现率的短板。
+- **ScopeSentry 仍然更“宽”**：17 个内置插件 + 插件市场、约 8.9 万行内置指纹规则、
+  POC zip 批量导入、APP/小程序资产模型，以及 ksubdomain / rustscan 这类偏速度的扫描器。
+- **Suncrow 已经更“深”**：12 个强类型引擎、21 条 DAG 工作流、资产图谱与多源归一、
+  作业间差异和历史、候选与 finding 去重、AI 原生消费、授权/出网/审计、节点生命周期，
+  以及 active-passive 控制面。
+- **对“资产给 Agent 分析”这个目标，差距已经不是缺引擎**，而是采集广度、规则库规模和
+  结果可查询性。下一阶段应优先补：指纹/POC 规则库、wildcard/IDN 目标解析、
+  APP/小程序采集、CDN/WAF 预处理、观测过滤与批量读取。
+
+当前部署状态：`local` 与 `kali-132` 均在线，版本 `71b4e47`，都上报 12 个引擎；
+`rad 1.0` 已入库并实际跑通。
 
 ## 2. 形态差异
 
 | 维度 | Suncrow | ScopeSentry |
 |---|---|---|
-| 定位 | Agent 原生渗透平台，扫描是工具之一 | 分布式资产测绘与漏洞扫描平台 |
-| 扫描引擎 | 固定 11 个，强类型契约（无 shell） | 插件化，任意二进制/脚本可接入 |
-| 编排 | DAG 工作流（stage + depends_on + input + batch） | 固定模块流水线 + 每模块插件开关与参数 |
-| 节点 | PostgreSQL 租约、标签、优先级、排空/维护、出网模式 | MongoDB/Redis 队列、节点模块配置、最大任务数 |
-| 数据 | 资产图谱（来源、质量、多源归一）+ 观测/候选/产物 | 项目/资产分组 + 各类型资产集合 |
-| 扩展 | 自定义工具（command/script/http）给 Agent 用 | 插件市场 + 上传插件给扫描器用 |
+| 定位 | Agent 原生渗透平台，扫描是资产生产工具之一 | 分布式资产测绘与漏洞扫描平台 |
+| 扫描执行 | 12 个固定引擎，按工作项启动隔离引擎容器 | 13 个主链模块 + PassiveScan/CustomPlugin，插件在节点进程内运行 |
+| 编排 | Stage/Step DAG，支持依赖、批大小、并行分支和按工作项重试 | 固定模块顺序，每个模块选择插件和参数 |
+| 扩展 | 强类型引擎契约；Agent 自定义工具；无扫描插件市场 | 17 个内置插件 + 插件市场 + 自定义插件 |
+| 节点 | PostgreSQL 租约、标签、出口、优先级、排空/维护、版本漂移和资源调度 | MongoDB/Redis 队列、节点模块配置、最大任务数 |
+| 数据 | PostgreSQL：资产、观测、候选、artifact、finding、证据 | MongoDB：按结果类型分集合 |
+| 资产模型 | 6 类归一资产 + provenance + 质量 + 资产族 | 10+ 类结果集合 + 项目/资产分组 |
+| AI | 原生 Planner/Worker/Main Agent，扫描结果直接进证据链 | MCP server（17 个工具）供外部 Agent 查询和创建任务 |
+| 安全边界 | 作业级 scope 快照、Egress 强制、镜像 digest、无 shell 引擎 | 用户/项目权限为主；公开代码中未见同级的按作业出网强制 |
 
 ## 3. 能力矩阵
 
 图例：✅ 有；🟡 部分/较弱；— 无。
 
-| 能力 | Suncrow | ScopeSentry | 说明 |
+### 3.1 目标与发现
+
+| 能力 | Suncrow | ScopeSentry | 判断 |
 |---|---|---|---|
-| 子域名枚举 | ✅ subfinder + dnsx 字典爆破 | ✅ subfinder + ksubdomain | dnsx 默认开启自动泛解析过滤，并可指定字典、解析器、并发与限速 |
-| 被动源 Provider 配置 | ✅ subfinder `-pc` + 密封密钥按节点下发 | ✅ 配置文件 / 插件 | 面板只回显 provider 名与密钥数量；支持 28 个官方 provider，YAML 加密存储 |
-| 被动 URL / 历史数据 | ✅ gau（wayback/commoncrawl/OTX/urlscan） | ✅ wayback、commoncrawl、alienvault | 作用域/静态后缀/去重/上限在节点侧完成 |
-| 子域接管检测 | ✅ nuclei 接管模板 + 悬挂 CNAME | ✅ 独立模块 | 候选分类 `takeover`，不进 finding |
-| 端口扫描 | ✅ naabu | ✅ rustscan | 对方更快，我们靠 naabu + nmap |
-| 服务/协议指纹 | ✅ nmap `-sV` + fingerprintx + product/version/CPE 持久化 | ✅ fingerprintx | 两条路径：`service-fast` 用 fingerprintx 提速，`port-deep` 用 nmap 深挖 |
-| CDN 跳过 | 🟡 naabu `skip_cdn` 参数 | ✅ 独立 skipcdn 模块 | 我们只有端口阶段的粗粒度开关 |
-| HTTP 探测/截图 | ✅ httpx（含截图） | ✅ httpx（含截图） | 持平 |
-| Web 爬虫 | ✅ katana + rad（Chromium）+ headless JS/XHR/表单提取 | ✅ katana + rad | 持平；rad 文本输出只保留方法与 URL，响应体不出容器 |
-| 目录扫描 | ✅ ffuf（默认 `-ac` 自动校准 + 可选递归） | ✅ sentrydir | 内置 `web-dir` 预设；泛解析/软 404 由自动校准过滤 |
-| 漏洞扫描 | ✅ nuclei（内置模板 + 在线 `template_urls`/`workflow_urls`） | ✅ nuclei + POC 导入 | 在线模板无需重建镜像；管理页仍可后续增强 |
-| 敏感信息泄露 | ✅ nuclei exposures + 自研模板 + trufflehog（文件/JS/PDF） | ✅ 正则 + trufflehog（含 PDF） | 密钥原文在节点侧即哈希/掩码，默认关闭验证调用；nuclei 覆盖 Web 面，trufflehog 覆盖下载体 |
-| 页面监控/内容差异 | ✅ 页面监控（快照 diff + 变化通知） | ✅ 页面监控 | 抓取前强制校验企业 scope，只允许授权范围内的 HTTP(S) 目标 |
-| 自定义 Web 指纹 | ✅ 规则表 + 管理页 | ✅ 指纹规则管理 | 可匹配标题/Web 服务器/技术栈/URL/favicon mmh3，入库时生效 |
-| Web 资产识别 | ✅ httpx + favicon + icon | ✅ webfingerprint | 持平，路线不同 |
-| ICP 自动收集 | 🟡 仅字段，靠导入/Agent | ✅ 自动收集 | 缺数据源 |
-| APP 自动收集 | 🟡 仅资产类型与字段 | ✅ 自动收集 | 缺数据源 |
-| 小程序自动收集 | — | ✅ 自动收集 | 缺失 |
-| 多节点 | ✅ | ✅ | 我们的租约/排空/出网控制更细 |
-| 定时任务 | ✅ cron + interval | ✅ cron + interval | 持平 |
-| 任务去重/忽略 | ✅ 作业级排除规则 + 已知资产跳过 | ✅ 任务级 duplicates/ignore | 跨任务 finding 级去重仍可增强 |
-| 扫描差异 | ✅ 作业间资产 diff | 🟡 以资产变化为主 | 我们更强 |
-| 结果导入 | ✅ 扫描产物导入 + FOFA 同步 | 🟡 以平台内采集为主 | 我们更强 |
-| 资产多源归一 | ✅ source_count / primary_source / quality | 🟡 以集合去重为主 | 我们更强 |
-| 通知 | ✅ 漏洞事件 + 扫描作业终态 + 页面变化 + 节点离线 + 额度告警 | ✅ 任务 webhook | 作业完成与页面变化通知默认关闭，按渠道 opt-in |
-| 数据导出 | ✅ | ✅ | 持平 |
-| 弱口令爆破 | — | —（其 README 仍列为 To Do） | 双方都没有 |
-| Agent/LLM 消费结果 | ✅ 原生 | —（仅提供 MCP 接口给外部 Agent） | 我们的核心差异 |
-| 授权/出网/审计闸门 | ✅ | — | 我们的核心差异 |
+| 目标解析 | ✅ domain / subdomain / IP / CIDR / URL；资产库选资产 | ✅ domain / URL / IP / CIDR / wildcard / IDN；`CMP:` / `ICP:` / `APP:` 前缀 | ScopeSentry 更宽；Suncrow 缺 wildcard/IDN |
+| 子域枚举 | ✅ subfinder 2.6.6 + dnsx 1.3.1 字典爆破，自动泛解析过滤 | ✅ subfinder + ksubdomain | 对等；ksubdomain 大规模更快 |
+| 被动 URL | ✅ gau 2.2.4，合并 wayback / commoncrawl / OTX / urlscan | ✅ wayback，聚合 Wayback / AlienVault / Common Crawl | Suncrow 源更多 |
+| Web 爬虫 | ✅ katana 1.1.2 + rad 1.0（Chromium） | ✅ katana + rad | 对等 |
+| 子域接管 | 🟡 nuclei takeover 模板 + dangling CNAME 模板 | ✅ 专用 SubdomainTakeover 插件 | ScopeSentry 证据链更深 |
+| 外部资产源 | ✅ FOFA、Hunter、App Store、ICP、ScopeSentry、流量导入、扫描结果导入 | 🟡 以平台内采集和插件为主 | Suncrow 连接器更多 |
+| APP / 小程序 | 🟡 iOS App Store 自动检索；Android / 小程序主要靠手动导入 | ✅ app / mp 模型和页面；README 标注自动收集 | ScopeSentry 覆盖更全 |
 
-## 4. 我们的优势
+### 3.2 端口与服务
 
-1. **结果可用**：扫描产物直接进资产图谱，带来源、质量、多源归一，Agent 可直接查询与跟进。
-2. **闭环**：资产 → 漏洞 → 流量证据 → 复测，ScopeSentry 到漏洞列表为止。
-3. **安全边界**：目标授权闸门、按任务出网策略与审计，适合受控红队流程。
-4. **可编排**：DAG 工作流、节点放置、排空/维护、跨作业 diff。
-5. **外部数据接入**：FOFA 同步、扫描产物导入，能把外部资产并进同一张图。
+| 能力 | Suncrow | ScopeSentry | 判断 |
+|---|---|---|---|
+| 端口扫描 | ✅ naabu 2.3.5 + nmap 7.95 | ✅ rustscan | 对等；rustscan 更快 |
+| 服务/协议指纹 | ✅ fingerprintx 1.1.19 + nmap `-sV` + product/version/CPE | ✅ fingerprintx | 对等；Suncrow 有快速和深度两条路径 |
+| CDN / WAF 预处理 | 🟡 `skip_cdn` 默认跳过资产库中已标记 `cdn_name` 的目标；依赖既有 httpx 分类，端口前不做主动判定 | ✅ SkipCdn 插件主动判定 | Suncrow 部分覆盖，缺端口前主动检测 |
+| IPv6 / UDP | ✅ IPv4/IPv6 分组、`-6` / `-iv 6`、nmap UDP、`udp-surface` | 🟡 rustscan 以 TCP 为主 | Suncrow 更强 |
 
-## 5. 主要差距（按影响排序）
+### 3.3 Web 与内容
 
-### P0：直接影响发现率
+| 能力 | Suncrow | ScopeSentry | 判断 |
+|---|---|---|---|
+| HTTP 测绘/截图 | ✅ httpx 全字段 + 自动截图补全 | ✅ httpx + screenshot | 对等；Suncrow 自动补全更强 |
+| Web 指纹 | 🟡 httpx 技术栈 + 自定义规则表 | ✅ WebFingerprint + 大内置指纹库 | ScopeSentry 规则生态明显更强 |
+| 目录扫描 | ✅ ffuf 2.3.0，`-ac` 自动校准、递归、字典内容 | ✅ SentryDir + 字典 | 对等 |
+| 漏洞扫描 | ✅ nuclei 3.3.7，模板/在线 URL/DAST/headless | ✅ nuclei + POC 导入 | 对等 |
+| POC/模板管理 | 🟡 单文件 nuclei 模板（2 MiB）+ 在线 `template_urls` / `workflow_urls` | ✅ POC zip 批量导入、POC 列表 | ScopeSentry 更强 |
+| 敏感信息 | ✅ nuclei exposures + 自研模板 + trufflehog（文件/JS/PDF），节点侧掩码 | ✅ sensitive 正则 + trufflehog（含 PDF） | 对等；Suncrow 安全处理更严 |
+| 页面监控 | ✅ page_monitors + 快照 diff + 变化通知 | ✅ PageMonitoring | 对等 |
+| 被动扫描钩子 | 🟡 无插件流；由 Agent 后处理 | ✅ PassiveScan 旁路插件 | ScopeSentry 更灵活 |
 
-P0 四项已于 2026-12-09 落地，实现与验证记录见
-`docs/scan-p0-design.zh-CN.md` §14：
+### 3.4 资产与结果
 
-1. **子域接管** ✅：`takeover` stage，候选分类 `takeover`。
-2. **被动 URL 源** ✅：`urls` stage（gau 2.2.4），输入类型 `domain`。
-3. **敏感信息** ✅：`secrets` stage，节点侧强制脱敏，不落原文与原始产物。
-4. **服务指纹** ✅：nmap product/version/CPE 写入 `assets` 并在资产页展示。
+| 能力 | Suncrow | ScopeSentry | 判断 |
+|---|---|---|---|
+| 资产类型 | ✅ 6 类归一：root_domain / subdomain / ip / app / service / endpoint | ✅ 10+ 集合：root / subdomain / app / mp / url / crawler / sensitive / dirscan / vuln / page | ScopeSentry 页面更细；Suncrow 图谱更统一 |
+| 多源归一/provenance | ✅ source_count、primary_source、质量分、来源时间线 | 🟡 以集合去重为主 | Suncrow 更强 |
+| 扫描差异/历史 | ✅ 作业间资产 diff、资产扫描历史、job observations | 🟡 以资产变化为主 | Suncrow 更强 |
+| 跨作业去重 | ✅ candidate 和 finding 都有 fingerprint/dedup_key | 🟡 任务级 duplicates/ignore | Suncrow 更强 |
+| 资产族/关系 | ✅ 资产族、CNAME/跳转关系解析、关联 IP | 🟡 项目资产聚合；关系图仍在 TODO | Suncrow 更强 |
+| 观测查询 | 🟡 `limit` / `offset`；没有 kind/category 过滤 | ✅ 专属结果页和筛选 | ScopeSentry 更易浏览 |
+| 截图/风险日历 | ✅ 自动截图补全；CISA KEV + NVD + EPSS 风险日历 | 🟡 截图有；风险日历未发现 | Suncrow 更强 |
 
-### P1：影响扫描质量与运维
+### 3.5 编排、节点与生态
 
-5. **目录扫描** ✅：ffuf 默认开启自动校准（`-ac`，可用 `-acc` 指定校准串），
-   支持 `recursion` / `recursion_depth` / `recursion_strategy`；新增内置
-   `web-dir` 预设。
-6. **POC/模板管理** ✅：`/scan/content` 管理页支持上传不可变的字典与单文件
-   nuclei 模板（2 MiB 上限，SHA-256 校验，引用中的内容禁止删除）。工作流通过
-   `wordlist_content_id`（ffuf/dnsx）和 `template_content_ids`（nuclei）引用；
-   领取作业的节点按需下载并缓存，无需重建镜像或共享卷。nuclei stage 仍支持
-   `template_urls` / `workflow_urls`（`-turl` / `-wurl`）直接引用在线 POC。
-7. **扫描完成通知** ✅：`scan_job_finished` 事件接入作业状态机终态
-   （completed/partial/failed），消息含企业、资产/候选数量与耗时；渠道需开启
-   “扫描作业完成通知”开关（实时模式）。
-8. **自定义指纹** ✅：`web_fingerprint_rules` + `/scan/fingerprints` 管理页；
-   支持 title / webserver / technology / url / favicon 字段，contains /
-   equals / prefix / regex 匹配，扫描结果入库时自动补充技术标签。
-9. **页面监控** ✅：`page_monitors` + `/scan/page-monitors` 管理页；保存当前与
-   上一份归一化文本快照，按 5–10080 分钟周期调度，支持手动立即检查与页面变化
-   通知。抓取前重新校验企业 scope，URL 主机必须命中 domain / IP / CIDR 规则；
-   单次响应上限 512 KiB，不跟随跨主机重定向，不使用系统代理。
+| 能力 | Suncrow | ScopeSentry | 判断 |
+|---|---|---|---|
+| 工作流 | ✅ 21 条内置 DAG；typed stages；可按阶段覆盖参数 | ✅ 13 主模块固定流水线 + 插件 | Suncrow 更灵活 |
+| 定时调度 | ✅ cron/时区/错过策略/重叠策略/时间槽审计 | ✅ cron | Suncrow 更严格 |
+| 多节点 | ✅ 租约、标签、优先级、排空/维护、能力调度、版本漂移/自动升级 | ✅ 队列、节点模块配置、最大任务数 | Suncrow 更细 |
+| 插件生态 | 🟡 固定 12 引擎；Agent 自定义工具 | ✅ 17 内置插件 + 插件市场 + 自定义插件 | ScopeSentry 明显更强 |
+| AI 消费 | ✅ 原生 Agent 工具、候选复核、证据链 | 🟡 MCP 17 工具供外部 Agent | Suncrow 更深；ScopeSentry 对外更开放 |
+| 授权/出网/审计 | ✅ scope 快照、Egress、镜像 digest、无 shell | 🟡 用户/项目权限；未见同级 per-job egress | Suncrow 更强 |
+| 控制面 HA | ✅ active-passive，角色租约和故障接管 | 🟡 未发现同级实现 | Suncrow 领先 |
+| 弱口令爆破 | —（明确延后） | —（README TODO） | 双方都没有 |
 
-补充已落地：扫描作业支持 `options.exclude_patterns`（大小写不敏感子串）与
-`options.exclude_known_assets`（跳过目标企业资产库中已存在的目标），创建作业
-弹窗可直接配置；该过滤在每个 stage 生成输入时执行。
+## 4. 已经补齐的差距
 
-Web 爬取已支持 `katana` 的 headless、JS 端点解析（`-jc`）、XHR 提取、表单提取、
-已知文件与扩展名过滤；新增内置 `web-spa`（headless）和 `web-api`（JS/XHR +
-可选 nuclei DAST）工作流。nuclei 同时支持可选的 `dast` 与 headless 模板参数。
+与 2026-12-09 的旧对照相比，以下 P0/P1 项已经落地，不再算缺口：
 
-### P2：扩展性
+1. 子域接管：`takeover` stage，nuclei takeover 模板 + dangling CNAME 模板，候选分类 `takeover`。
+2. 被动 URL：`urls` stage，gau 合并 wayback / commoncrawl / OTX / urlscan。
+3. 敏感信息：nuclei exposures + 自研模板 + trufflehog，节点侧哈希/掩码，支持文件、JS、PDF。
+4. 服务指纹：fingerprintx + nmap `-sV`，product/version/CPE 入库。
+5. 目录扫描：ffuf 自动校准、递归和字典内容管理，内置 `web-dir`。
+6. 浏览器爬虫：rad 1.0 + Chromium，`web-browser` 工作流，文本输出不落请求/响应正文。
+7. 页面监控：快照 diff、周期调度、变化通知、抓取前 scope 校验。
+8. 自定义 Web 指纹：规则表 + 管理页，支持 title/webserver/technology/url/favicon。
+9. 通知：扫描作业终态、页面变化、节点离线、额度告警等事件。
+10. ICP：可配置供应商 + 手动导入；App Store：iOS 自动检索和导入。
+11. 截图：自动检测缺失并补采，手动按钮只是备选。
+12. 风险日历：CISA KEV + NVD + EPSS 同步和资产匹配。
+13. IPv6/UDP：nmap/naabu 地址族分组、`port-nse`、`udp-surface`。
+14. 去重：跨作业 candidate 去重和 finding 去重。
+15. 节点生命周期：版本漂移、一键升级、闲时自动升级、维护态、资源能力调度。
+16. 控制面：active-passive 单例角色和故障接管。
 
-10. **爆破式子域枚举** ✅：新增 `dnsx 1.3.1` 引擎与内置
-    `subdomains.txt` 字典；节点默认使用 `-auto-wildcard`，支持按阶段覆盖
-    `wordlist` / `resolvers` / `threads` / `rate` / `retries`。新增
-    `subdomain-bruteforce` 与 `domain-full-discovery` 两个内置工作流。
-11. **ICP / APP / 小程序自动收集**：ICP 已随 FOFA 同步落库，并参与企业
-    scope 归属；APP / 小程序目前仍以资产模型与导入为主。自动采集依赖应用商店
-    或微信侧接口与授权，暂不把未经验证的第三方抓取逻辑塞进控制面。
-12. **插件体系**：继续坚持固定、强类型引擎契约；短期通过「自定义工具 + MCP」
-    扩展，长期只评估可签名、带出网策略的声明式 stage，不引入任意 shell 插件。
+## 5. 当前真实差距（按“资产收集全和细”排序）
+
+### P0：直接影响资产覆盖和 Agent 可用性
+
+| # | 差距 | 现状 | 影响 | 建议 |
+|---|---|---|---|---|
+| 1 | 指纹/POC 规则库规模与导入 | Suncrow 只有自定义指纹规则和单文件 nuclei 模板；ScopeSentry 有约 8.9 万行内置指纹库和 POC zip 批量导入 | 技术栈识别和 POC 覆盖不足，Agent 拿到的上下文偏薄 | 增加指纹包/POC 包 zip 导入、版本/来源/启停、SHA-256 校验和许可证审查 |
+| 2 | APP/小程序采集 | Suncrow 只有 iOS App Store 自动检索，Android/小程序以手动导入为主；ScopeSentry 有 app/mp 模型并标注自动收集 | 移动端资产面缺失，企业资产族不完整 | 分阶段接 Apple/Google/华为/小米/OPPO/vivo/应用宝和微信/支付宝/百度小程序，全部要求授权和限速 |
+| 3 | wildcard/IDN 目标解析 | Suncrow `validHostname` 拒绝 `*.example.com`，也没有 IDN → punycode；ScopeSentry 两者都支持 | 外部资产表、证书和用户输入中的通配/中文域名无法直接进入扫描 | 解析 `*.domain` 为根域/子域规则；IDN 转 punycode；保留原始值用于展示 |
+| 4 | CDN/WAF 预处理 | Suncrow 的 `skip_cdn` 只过滤资产库中已标记 CDN 的目标，端口前不做主动 CDN/WAF 判定；ScopeSentry 有 SkipCdn 插件 | 新目标首次扫描时仍可能打到 CDN/WAF 边缘，产生噪声和错误归属 | 在 naabu 前增加主动 CDN/WAF 判定并记录证据；保留现有 `skip_cdn` 作为二次过滤 |
+| 5 | 观测查询与结果视图 | `/observations` 只有 limit/offset，没有 kind/category/asset_key/engine 过滤；Agent 工具同样 | 大作业里 Agent 难以按类型取 URL、爬虫、敏感信息、接管候选 | 增加过滤和游标分页；作业详情增加 URL/爬虫/敏感信息/目录结果视图；Agent 工具暴露同样参数 |
+
+### P1：影响扩展性和大规模运营
+
+| # | 差距 | 说明 | 建议 |
+|---|---|---|---|
+| 6 | 插件/采集器生态 | ScopeSentry 有插件市场和自定义插件；Suncrow 是固定 12 引擎 | 不做任意 shell 插件；优先做“声明式、可签名、带出网策略”的采集器协议 |
+| 7 | 大规模扫描速度 | ksubdomain / rustscan 在超大字典和全端口场景更快；Suncrow 用 dnsx/naabu 更稳但更慢 | 先 benchmark，再决定是否把 ksubdomain/rustscan 作为可选引擎，不替换默认链路 |
+| 8 | 原生接管证据 | Suncrow 目前主要依赖 nuclei 模板，缺少 CNAME 链和托管商指纹的独立证据 | 增加 DNS/CNAME 链采集 + 托管商指纹匹配，候选仍不直接写 finding |
+| 9 | 被动扫描钩子 | ScopeSentry 的 PassiveScan 会把每个发现的资产流给插件 | 可在 ingest 后增加 webhook/collector hook，让自定义采集器消费新资产，但不阻塞主链路 |
+| 10 | 外部 Agent 接口 | ScopeSentry 有 17 个 MCP 工具；Suncrow 原生 Agent 很强，但没有 MCP server | 如果外部 Agent 要直接查 Suncrow，增加只读 MCP server（资产、扫描、finding、diff） |
+
+### P2：生态和平台能力
+
+11. 控制面 active-active：Suncrow 已有 active-passive，active-active 仍需要外置任务运行态和跨实例广播。
+12. 弱口令爆破：双方都没有；继续延后，需要单独的授权门禁、锁定保护和容器权限设计。
+13. 插件市场 UI：在完成可签名采集器协议之前不做。
 
 ## 6. 建议路线
 
-**第一阶段（扫描面补强，1–2 个迭代）**
+**第一阶段：资产收集补全（1–2 个迭代）**
 
-- 新增 `takeover` 检测：独立 stage，输入 `subdomain`，内置接管指纹库，产出 candidate。
-- 新增 `passive-urls` 引擎：wayback / commoncrawl / alienvault 三源合并去重，输出 URL。
-- 新增 `secrets` stage：trufflehog + 高置信正则，输入 `http_url`/`url`。
-- 引入 fingerprintx 或在 nmap 阶段补充协议指纹解析。
+1. 指纹包/POC 包 zip 导入，带版本、来源、SHA-256、启停和许可证字段。
+2. wildcard/IDN 目标解析，并支持从企业资产库/ICP/APP 结果直接生成扫描目标。
+3. 在现有 `skip_cdn` 过滤之外，补端口前的主动 CDN/WAF 判定，记录跳过原因和证据。
+4. 观测过滤：`kind`、`category`、`asset_key`、`engine`、`q`、`since_id`，API/UI/Agent 三处一致。
+5. 作业详情增加 URL、爬虫、敏感信息、目录结果四个视图，底层仍用统一 observations。
 
-**第二阶段（质量与运维）**
+**第二阶段：移动端和深度证据**
 
-- 给 ffuf 阶段补 `-ac` 自动校准、动态内容对比、递归参数。
-- nuclei 模板目录改为可挂载/可上传，节点启动时拉取版本。
-- `notification_channels` 增加 `scan.job.finished` 事件。
-- 指纹规则表 + 管理页（技术栈、favicon、header、body 规则）。
+6. 多商店 APP 采集和小程序采集，统一进 `app` 资产并保留来源、平台、开发者和商店链接。
+7. 原生子域接管证据：CNAME 链、托管商指纹、HTTP 响应和 DNS 记录。
+8. ksubdomain/rustscan 可选引擎 benchmark；只有在收益明确时才引入。
 
-**第三阶段（扩展性）**
+**第三阶段：扩展生态**
 
-- 任务级 ignore/duplicates 策略。
-- ICP/APP/小程序数据源接入（先做 ICP，成本最低）。
-- 评估插件协议：优先「声明式 stage 扩展」而不是任意 shell。
+9. 声明式采集器协议：签名、参数 schema、出网策略、资源上限、版本和回滚。
+10. 只读 MCP server。
+11. 控制面 active-active。
 
 ## 7. 不建议照搬
 
-- **插件市场式的任意二进制接入**：与当前的授权闸门、出网审计、强类型契约冲突，
-  会削弱可审计性。若要做，应限定为「声明式、可签名、带出网策略」的扩展。
-- **固定模块流水线**：我们的 DAG 工作流更灵活，不应退回固定顺序。
+- 不做任意 shell 插件市场：会绕过授权闸门、出网审计和强类型结果契约。
+- 不退回 ScopeSentry 的固定模块顺序：Suncrow 的 DAG 更适合“只跑其中几步”和并行分支。
+- 不直接复制 ScopeSentry 的指纹库、POC、字典或前端资源：许可证和再分发条件必须先审查。
+- 不做两套资产库双向同步：继续以 Suncrow 资产图谱为唯一事实源，外部平台只做导入连接器。
 
 ## 8. 复验依据
 
-- Suncrow：`scan/engines.go`、`db/scan_profiles.go`、`db/scan_jobs.go`、`docs/tool-inventory.zh-CN.md`。
-- ScopeSentry：`ScopeSentry-Scan/modules/*`（subdomainscan、portscan、portfingerprint、
-  dirscan、urlscan、urlsecurity、vulnerabilityscan、subdomainsecurity、customplugin）、
-  `ScopeSentry/internal/models/*`、`internal/scheduler/scheduler.go`、`README_CN.md`。
+- Suncrow：`scan/engines.go`（12 引擎）、`db/scan_profiles.go`（21 条内置工作流）、
+  `db/scan_jobs.go`、`scan/contracts.go`、`server/scan_jobs_api.go`、
+  `server/scan_content_api.go`、`db/web_fingerprints.go`、`db/page_monitors.go`、
+  `server/scan_screenshots.go`、`docs/tool-inventory.zh-CN.md`。
+- ScopeSentry：`ScopeSentry` `d770b7a` 的 `internal/constants/assets/fingerprint`、
+  `internal/services/poc`、`internal/mcp/tools.go`、`internal/services/{app,mp,assets}`；
+  `ScopeSentry-Scan cf9a46e` 的 `modules/{subdomainscan,portscan,portscanpreparation,
+  portfingerprint,assetmapping,assethandle,urlscan,webcrawler,urlsecurity,dirscan,
+  vulnerabilityscan,subdomainsecurity,passivescan,customplugin}`。
+- 回归命令：`go test ./scan/ingest ./cmd/suncrow-scan-node ./db -run
+  'Rad|FilterURL|EnsureBuiltinProfiles' -count=1`。
