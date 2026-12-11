@@ -1524,7 +1524,7 @@ artifact 读取必须经过鉴权，截图只允许以图片响应返回；HTML/
 仍可完善：
 
 - 表格可选列和自定义列持久化；
-- DSL 字段 `favicon_mmh3`、`has_screenshot`；
+- DSL 已支持 `favicon_mmh3`（别名 `favicon` / `icon` / `icon_hash`）和布尔字段 `has_screenshot`；
 - 全量观测/artifact 的分页详情接口；当前资产详情只返回摘要，artifact 通过扫描 artifact 下载接口获取。
 
 #### 列表层
