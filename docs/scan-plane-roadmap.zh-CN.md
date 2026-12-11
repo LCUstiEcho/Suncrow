@@ -1221,75 +1221,30 @@ TargetHandler
 
 #### 能力矩阵
 
-“当前状态”列以代码和测试为准；“判定”列比较已接入能力与 ScopeSentry，不代表所有专项模块都已达到生产成熟度。
+逐项对照已迁移到 `docs/scan-vs-scopesentry.zh-CN.md`（2026-12-11 基线，Suncrow `71b4e473`，
+ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两份文档漂移。
 
-| 能力域 | ScopeSentry 实际实现 | Suncrow 当前设计 | 当前状态 | 判定 |
-| --- | --- | --- | --- | --- |
-| 子域发现 | `subfinder` + `ksubdomain` | `subfinder` + `puredns` / `massdns` | 已接入 `subfinder`，默认工作流启用 | 对等 |
-| 子域接管 | `SubdomainTakeover` 插件 | 未单列阶段 | 设计缺口 | 落后 |
-| CDN 跳过 / 端口准备 | `SkipCdn` 插件 | 仅在设计里提到按范围扫描，未单列 | 设计缺口 | 落后 |
-| 端口扫描 | `RustScan`，支持 top100 / top1000 / all | `naabu` + `nmap` | `naabu` / `nmap` 已接入，默认工作流未启用 | 对等，服务识别更强 |
-| 端口指纹 | `fingerprintx` | 未单列，当前只在资产字段里预留 | 设计缺口 | 落后 |
-| Web 测绘 | `httpx` + `WebFingerprint`，含 CDN、TLS、技术栈、截图 | `httpx` + `fingerprint` | `httpx` 已接入，默认工作流启用 | 对等 |
-| 历史 URL | `wayback`，聚合 Wayback / AlienVault / Common Crawl | 未单列 | 设计缺口 | 落后 |
-| URL 爬取 | `katana` + `rad` 浏览器爬虫 | `katana` + `rad` | 两者均已接入；`web-browser` 用 rad 渲染执行 JS，`web-spa` 保留 katana headless | 对等 |
-| 敏感信息 | `sensitive` + `trufflehog` | 未单列 | 设计缺口 | 落后 |
-| 页面监控 | `PageMonitoring`，独立计划任务和 diff | 未设计 | 设计缺口 | 落后 |
-| 目录扫描 | `SentryDir` + 字典 | `ffuf` + 字典 | `ffuf` 已接入，默认工作流未启用 | 对等 |
-| 漏洞扫描 | `nuclei`，支持 POC 列表和标签过滤 | `nuclei` / `dalfox` / `sqlmap` | `nuclei` 已接入，默认只写候选 | 对等，候选类型更多 |
-| 被动扫描 | `PassiveScan` 旁路模块 | 未设计 | 设计缺口 | 落后 |
-| App / 小程序 | `app`、`mp` 资产类型和扫描链路 | 资产模型有 App，扫描未设计 | 部分覆盖 | 落后 |
-| 插件生态 | 插件市场、自定义插件、hash、参数 schema | 引擎包机制，无市场 | 设计不同，未实现 | 生态明显落后 |
-| POC / 指纹 / 字典管理 | 独立管理页面和规则库 | 依赖 nuclei 模板和内置字典 | 设计缺口 | 落后 |
-| 分布式节点 | 已有多节点领取、节点配置和任务分发 | 租约、心跳、能力上报、迟到写入拒绝 | 注册/心跳/租约/回收已实现并有测试 | 设计对等，生产成熟度待验证 |
-| 定时调度 | 已有 cron 风格计划和页面监控计划 | `ScanSchedule`、错过/重叠策略、审计 | cron、时区、错过/重叠、审计已实现 | 设计更严格 |
-| 结果模型 | 13 类集合，字段丰富但偏文档型 | `assets` + `scan_observations` + `scan_artifacts` | observations / candidates / artifacts 已落地 | 模型统一，广度落后 |
-| 证据链 / AI 复核 | 较弱，主要是结果展示 | 候选、事实、finding、AI 任务回流 | AI 工具、摘要 fact 和候选读取已落地 | Suncrow 领先 |
+- **核心链路**：12 个固定引擎、21 条内置工作流，覆盖子域、被动 URL、端口、服务指纹、
+  Web 测绘、爬虫、目录、漏洞、敏感信息和页面监控。
+- **已补齐**：子域接管、被动 URL、敏感信息、fingerprintx、ffuf、rad、页面监控、
+  自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、
+  节点生命周期和 active-passive 控制面。
+- **仍落后**：内置指纹/POC 规则库规模、APP/小程序自动采集、wildcard/IDN 目标解析、
+  CDN/WAF 预处理、插件市场/自定义采集插件、大规模 DNS/端口扫描速度。
+- **仍领先**：资产图谱与多源归一、作业间差异与历史、AI 原生消费、授权/出网/审计、
+  节点生命周期、调度严格性和 active-passive 控制面。
 
-#### 结论
+规则/插件/资产源的分层不变：FOFA、Wayback 等是连接器，不是 `scan_engine_packs` 里的容器
+引擎；扫描结果必须归一化为 `ScanObservation`，不能把原始 JSON 直接写进资产表。
 
-分三层说：
+下一步优先级按“资产收集全和细”排序，而不是按“再装几个漏洞工具”排序：
 
-1. **核心扫描链路，已能运行最小闭环。** `subfinder -> httpx -> nuclei` 已落地；`naabu`、`nmap`、`katana`、`ffuf` 已接入引擎命令契约但默认工作流未编排。`dalfox`、`sqlmap` 仍未接入。
-2. **功能广度，目前低于 ScopeSentry。** 子域接管、端口指纹、历史 URL、敏感信息、页面监控、被动扫描、App/小程序和插件市场都没有作为一等能力设计。引擎名单接近，不等于扫描面完整。
-3. **核心链路已可运行，但广度仍需补齐。** 最小 `discovery -> websites -> nuclei` 已落地，作业、定时、节点和 AI 闭环都有测试覆盖；子域接管、历史 URL、敏感信息、页面监控、被动扫描和插件市场仍是明显缺口。
-
-准确表述应该是：**Suncrow 的核心 Web 资产发现与漏洞扫描设计可以对齐 ScopeSentry，专项模块、规则生态和工程成熟度仍有明显差距。**
-
-#### 对标补强清单
-
-如果目标不是“看起来像”，而是“实际能对标”，建议在现有 8 个阶段之外补以下阶段或能力。它们不应全部塞进一个默认模板，而应作为可选 Stage：
-
-| 补强项 | 建议阶段名 | 优先级 | 说明 |
-| --- | --- | --- | --- |
-| 外部与历史资产 | `passive_assets` | P0 | FOFA、Wayback、AlienVault、Common Crawl，统一标 `target_source` 和 provenance |
-| 子域接管 | `subdomain_security` | P1 | 先做 DNS/CNAME 证据采集，再判断可接管，不直接生成 finding |
-| 端口协议指纹 | `port_fingerprint` | P1 | 补 `fingerprintx` 或等价适配器，输出协议、产品、版本 |
-| 历史 URL | `historical_urls` | P1 | 与 `url_collection` 分开，避免把历史数据和主动爬取混为一谈 |
-| 浏览器爬虫 | `web_crawler` | P1 | ✅ `rad` 1.0 + Chromium，内置 `web-browser` 工作流；与 `katana` 的静态抓取分开 |
-| 敏感信息 | `secret_scan` | P1 | `trufflehog` / `sensitive`，结果先进入候选和证据链 |
-| 页面监控 | `page_monitoring` | P2 | 不是一次性扫描，应由定时计划驱动，保存内容 hash 和 diff |
-| App / 小程序 | `app_scan` | P2 | 先做资产模型和导入，再考虑自动化提取 |
-
-注意：上表中的 `passive_assets` 不是“引擎阶段”，而是“资产源聚合阶段”。FOFA、Wayback 等是连接器（connector），不是 `scan_engine_packs` 里的容器引擎，也不在扫描节点内执行。组件归属必须按下面划分：
-
-| 层 | 放什么 | FOFA 是否属于 |
-| --- | --- | --- |
-| 资产源层 | 已落地 `asset_provenance`；FOFA 接入使用 `scan/fofa`、`asset_source_configs`、`asset_source_runs`、`asset_source_run_items` | 是 |
-| 扫描目标层 | `ScanJob.target_source = fofa`、`target_source_ref`、范围快照和授权确认 | 是，作为目标来源 |
-| 工作流层 | 可选的 `passive_assets` 阶段，调用资产源连接器并输出 typed results | 可选 |
-| 引擎层 | `scan_engine_packs`、镜像 digest、二进制、参数 schema | 否 |
-| 节点层 | 扫描节点领取工作项、启动引擎容器、回传 artifact | 否 |
-
-也就是说，FOFA 的入口在“资产同步 / 新建扫描的目标来源”，不在“引擎管理”。引擎管理只列 `subfinder`、`httpx`、`naabu`、`nuclei` 这类会在扫描节点里执行的引擎；FOFA 没有镜像、没有容器，也不向目标发包。FOFA API 由控制面调用，Key 不进入前端、模型上下文和扫描容器。
-
-另外还有三类“不是阶段，但必须补”的能力：
-
-- **规则管理**：POC、指纹、字典、nuclei 模板的版本、来源、启用状态和适用范围；
-- **插件/引擎包管理**：镜像 digest、参数 schema、能力标签、健康检查、升级和回滚；
-- **结果适配器**：每个引擎的输出必须归一化为 `ScanObservation`，不能把原始 JSON 直接写进资产表。
-
-不建议照搬 ScopeSentry 的固定模块顺序。Suncrow 的 Stage/Step DAG 更适合“只跑其中几步”“并行分支”和“按工作项重试”；但应吸收它的插件选择体验、规则管理、资产字段广度和节点运维经验。
+1. 指纹/POC 规则库批量导入与版本化；
+2. wildcard/IDN/公司/ICP/APP 目标解析；
+3. APP/小程序多商店采集；
+4. CDN/WAF 主动预处理（在现有 `skip_cdn` 过滤之外补端口前判定）；
+5. 观测查询过滤（kind/category/asset/engine）与 Agent 批量读取；
+6. 声明式、可签名的采集插件协议。
 
 ---
 

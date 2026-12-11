@@ -1,6 +1,6 @@
 # Suncrow 工具与执行面清单
 
-> 核对基线：`cd202a2`（本地 / origin / Kali 一致），2026-12-09。
+> 核对基线：`71b4e473`（本地 / origin / Kali 一致），2026-12-11。
 > 数据来源：`tools` 表（78 行，全部 builtin）、`scan_engine_packs`、`scan_nodes.capabilities`、
 > `Dockerfile` / `Dockerfile.worker` / `Dockerfile.scan-engine`，以及运行中容器的 `command -v` 实测。
 >
@@ -110,6 +110,8 @@ Agent 工具调用
 | `web-baseline` | subfinder → httpx → nuclei |
 | `web-deep` | subfinder → httpx → katana → nuclei |
 | `web-browser` | subfinder → httpx → rad（Chromium 渲染爬取）→ nuclei |
+| `web-spa` | subfinder → httpx → katana（headless）→ nuclei |
+| `web-api` | subfinder → httpx → katana（JS/XHR）→ nuclei（可选 DAST） |
 | `port-surface` | naabu → nmap |
 | `port-surface-1000` | naabu top-1000 → nmap |
 | `full-port-surface` | naabu 1-65535 → nmap |
@@ -124,6 +126,8 @@ Agent 工具调用
 | `web-secrets` | subfinder → httpx + urls → katana → nuclei exposures + trufflehog |
 | `port-deep` | naabu top-1000 → nmap 深度版本识别 |
 | `service-fast` | naabu top-1000 → fingerprintx 快速协议/产品/版本识别 |
+| `port-nse` | naabu top-1000 → nmap NSE 脚本 |
+| `udp-surface` | nmap UDP top ports |
 
 ### 6.3 节点
 
