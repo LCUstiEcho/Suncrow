@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/scan"
@@ -213,7 +215,7 @@ func (s *Server) listScanJobObservations(w http.ResponseWriter, r *http.Request)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	sinceID, _ := strconv.ParseInt(r.URL.Query().Get("since_id"), 10, 64)
-	items, total, err := store.ListScanJobObservationsFiltered(id, db.ScanObservationFilter{
+	filter := db.ScanObservationFilter{
 		Kind:     r.URL.Query().Get("kind"),
 		AssetKey: r.URL.Query().Get("asset_key"),
 		Engine:   r.URL.Query().Get("engine"),
@@ -222,12 +224,59 @@ func (s *Server) listScanJobObservations(w http.ResponseWriter, r *http.Request)
 		SinceID:  sinceID,
 		Limit:    limit,
 		Offset:   offset,
-	})
+	}
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "csv") {
+		writeScanObservationsCSV(w, store, id, filter)
+		return
+	}
+	items, total, err := store.ListScanJobObservationsFiltered(id, filter)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"observations": items, "count": len(items), "total": total})
+}
+
+func writeScanObservationsCSV(w http.ResponseWriter, store *db.ScanStore, jobID int64, filter db.ScanObservationFilter) {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="scan-job-%d-observations.csv"`, jobID))
+	writer := csv.NewWriter(w)
+	_ = writer.Write([]string{"id", "kind", "asset_key", "engine", "observed_at", "run_id", "record_hash", "data"})
+	const pageSize = 500
+	const maxRows = 50000
+	for offset := 0; offset < maxRows; offset += pageSize {
+		page := filter
+		page.Limit = pageSize
+		page.Offset = offset
+		items, total, err := store.ListScanJobObservationsFiltered(jobID, page)
+		if err != nil {
+			writer.Flush()
+			return
+		}
+		for _, item := range items {
+			data, _ := json.Marshal(item["data"])
+			observed := ""
+			if ts, ok := item["observed_at"].(time.Time); ok {
+				observed = ts.UTC().Format(time.RFC3339)
+			} else {
+				observed = fmt.Sprint(item["observed_at"])
+			}
+			_ = writer.Write([]string{
+				fmt.Sprint(item["id"]),
+				fmt.Sprint(item["kind"]),
+				fmt.Sprint(item["asset_key"]),
+				fmt.Sprint(item["engine"]),
+				observed,
+				fmt.Sprint(item["run_id"]),
+				fmt.Sprint(item["record_hash"]),
+				string(data),
+			})
+		}
+		if len(items) < pageSize || offset+len(items) >= total {
+			break
+		}
+	}
+	writer.Flush()
 }
 
 // GET /api/scan/jobs/{id}/diff?base={baseJobID}
