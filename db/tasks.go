@@ -280,6 +280,25 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 		rotate = *opts.LLMRotate
 	}
 	t.LLMRotate = rotate
+	// tasks.company_id is the legacy single-company anchor used by runner
+	// selection and reservations. Task creation records company links in
+	// task_scope, so mirror the first requested company here as well; older
+	// readers and preflight fall back to task_scope when it is NULL.
+	primaryCompany := sql.NullInt64{}
+	if len(opts.CompanyIDs) > 0 {
+		// The anchor column carries a foreign key, so reject unknown companies
+		// here with the documented error instead of a raw FK violation.
+		var existing int
+		if err := tx.QueryRow(
+			`SELECT count(*) FROM companies WHERE id = ANY($1::bigint[])`, opts.CompanyIDs,
+		).Scan(&existing); err != nil {
+			return nil, err
+		}
+		if existing != len(opts.CompanyIDs) {
+			return nil, fmt.Errorf("%w: one or more companies do not exist", ErrTaskCompanyNotFound)
+		}
+		primaryCompany = sql.NullInt64{Int64: opts.CompanyIDs[0], Valid: true}
+	}
 	hasScope := len(opts.CompanyIDs) > 0 || len(opts.InterceptRules) > 0
 	targetGateOptOut := false
 	if opts.TargetGate != nil {
@@ -289,9 +308,9 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 		t.TargetGate = hasScope
 	}
 	if err := tx.QueryRow(`
-INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate, target_gate_opt_out)
-VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13)
-RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate, targetGateOptOut).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
+INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate, target_gate_opt_out, company_id)
+VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate, targetGateOptOut, primaryCompany).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
 		return nil, err
 	}
 	if err := insertTaskRelations(tx, t.ID, opts.SourceTaskIDs); err != nil {
