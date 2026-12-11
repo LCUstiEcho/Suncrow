@@ -48,6 +48,7 @@ func (s *ScanStore) CompleteScanWorkForNode(nodeID int64, batch scan.ScanResultB
 	if err := batch.Validate(); err != nil {
 		return nil, err
 	}
+	batch = s.preflightResultBatch(batch)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err

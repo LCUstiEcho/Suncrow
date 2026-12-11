@@ -162,6 +162,7 @@ FROM scan_nodes WHERE id=$1`, id).Scan(&kind, &desired, &status, &deleted)
 // StartScanJob materializes steps and seeds claimable work. It is idempotent
 // for a job that is already running.
 func (s *ScanStore) StartScanJob(id int64) (*scan.Job, error) {
+	s.preflightJobScope(id)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -1469,7 +1470,7 @@ func createWorkItemsTx(tx *sql.Tx, jobID int64, st scan.Step, targets []string) 
 		return fmt.Errorf("unknown scan engine %q", cfg.Engine)
 	}
 	batch := workItemBatchSize(cfg)
-	targets, err := filterCDNTargetsTx(tx, cfg.Engine, cfg.Params, targets)
+	targets, err := filterCDNTargetsTx(tx, jobID, st.ID, cfg.Engine, cfg.Params, targets)
 	if err != nil {
 		return err
 	}
@@ -1666,39 +1667,70 @@ func scanParamBool(params map[string]any, key string, fallback bool) bool {
 // CDN-fronted. Port scanning a CDN edge produces the CDN's open ports and says
 // nothing about the customer origin, so skipping these targets is the default
 // for naabu stages. Templates can opt back in with {"skip_cdn": false}.
-func filterCDNTargetsTx(tx *sql.Tx, engine string, params map[string]any, targets []string) ([]string, error) {
+func filterCDNTargetsTx(tx *sql.Tx, jobID, stepID int64, engine string, params map[string]any, targets []string) ([]string, error) {
 	if engine != "naabu" || len(targets) == 0 || !scanParamBool(params, "skip_cdn", true) {
 		return targets, nil
 	}
+	skip := map[string]CDNPreflightRow{}
+	preflight, err := cdnSkipTargetsTx(tx, targets)
+	if err != nil {
+		return nil, err
+	}
+	for host, row := range preflight {
+		skip[host] = row
+	}
 	rows, err := tx.Query(`
-SELECT COALESCE(domain,''), COALESCE(ip,'')
+SELECT COALESCE(domain,''), COALESCE(ip,''), COALESCE(cdn_name,'')
 FROM assets
-WHERE type='service' AND COALESCE(cdn_name,'') <> ''
+WHERE COALESCE(cdn_name,'') <> ''
   AND (domain = ANY($1::text[]) OR ip = ANY($1::text[]))`, marshalStringArray(targets))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	skip := map[string]bool{}
 	for rows.Next() {
-		var domain, ip string
-		if err := rows.Scan(&domain, &ip); err != nil {
+		var domain, ip, provider string
+		if err := rows.Scan(&domain, &ip, &provider); err != nil {
 			return nil, err
 		}
+		row := CDNPreflightRow{Provider: provider, Source: "asset-enrichment"}
 		if domain != "" {
-			skip[domain] = true
+			skip[domain] = row
 		}
 		if ip != "" {
-			skip[ip] = true
+			skip[ip] = row
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := make([]string, 0, len(targets))
+	evidence := make([]map[string]any, 0, len(skip))
 	for _, target := range targets {
-		if !skip[target] {
+		row, skipped := skip[target]
+		if !skipped {
 			out = append(out, target)
+			continue
+		}
+		evidence = append(evidence, map[string]any{
+			"target": target, "provider": row.Provider, "cname": row.CNAME,
+			"source": row.Source, "step_id": stepID,
+		})
+	}
+	if len(evidence) > 0 {
+		raw, err := json.Marshal(evidence)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(`
+UPDATE scan_jobs
+SET options = jsonb_set(
+    COALESCE(options, '{}'::jsonb),
+    '{cdn_skips}',
+    COALESCE(options->'cdn_skips', '[]'::jsonb) || $2::jsonb,
+    true)
+WHERE id=$1`, jobID, raw); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
