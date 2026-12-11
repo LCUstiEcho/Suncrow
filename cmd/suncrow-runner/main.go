@@ -141,6 +141,11 @@ func main() {
 				log.Fatalf("[agent-service] uninstall: %v", err)
 			}
 			return
+		case "purge":
+			if err := runPurge(os.Args[2:]); err != nil {
+				log.Fatalf("[agent] purge: %v", err)
+			}
+			return
 		case "version", "-version", "--version":
 			fmt.Println(version)
 			return
@@ -173,7 +178,12 @@ func runRunnerServer() {
 	if err != nil {
 		log.Fatalf("[runner] init failed: %v", err)
 	}
-	rs.EnableTaskFS(envOr(sandbox.EnvWorkspaceRoot, sandbox.DefaultWorkspaceRoot))
+	wsRoot := envOr(sandbox.EnvWorkspaceRoot, sandbox.DefaultWorkspaceRoot)
+	rs.EnableTaskFS(wsRoot)
+	spoolDir := envOr(sandbox.EnvExecSpoolDir, filepath.Join(filepath.Dir(wsRoot), "exec-spool"))
+	if err := rs.EnableExecSpool(spoolDir, 0, 0); err != nil {
+		log.Fatalf("[runner] exec spool: %v", err)
+	}
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           rs.Handler(),
@@ -260,7 +270,9 @@ func runEnroll(args []string) error {
 		StartedAt:       time.Now(),
 		EgressListen:    *egressListen,
 		EgressAdvertise: *egressAdvertise,
-		WorkerRunner:    linkWorkerRunner,
+		WorkerRunner: func(ctx context.Context) (http.Handler, error) {
+			return linkWorkerRunner(ctx, *dataDir)
+		},
 		Pivot:           pivotOpts,
 	})
 }
@@ -291,7 +303,9 @@ func runLink(args []string) error {
 		StartedAt:       time.Now(),
 		EgressListen:    *egressListen,
 		EgressAdvertise: *egressAdvertise,
-		WorkerRunner:    linkWorkerRunner,
+		WorkerRunner: func(ctx context.Context) (http.Handler, error) {
+			return linkWorkerRunner(ctx, *dataDir)
+		},
 		Pivot:           pivotOpts,
 	})
 }
@@ -299,7 +313,7 @@ func runLink(args []string) error {
 // linkWorkerRunner builds the worker's existing runner API for link transport.
 // The handler is only served inside the authenticated yamux session; it does
 // not add a TCP listener on the agent host.
-func linkWorkerRunner(ctx context.Context) (http.Handler, error) {
+func linkWorkerRunner(ctx context.Context, dataDir string) (http.Handler, error) {
 	backend, err := buildBackend()
 	if err != nil {
 		return nil, err
@@ -314,6 +328,9 @@ func linkWorkerRunner(ctx context.Context) (http.Handler, error) {
 		return nil, err
 	}
 	runner.EnableTaskFS(envOr(sandbox.EnvWorkspaceRoot, sandbox.DefaultWorkspaceRoot))
+	if err := runner.EnableExecSpool(filepath.Join(dataDir, "exec-spool"), 0, 0); err != nil {
+		return nil, fmt.Errorf("exec spool: %w", err)
+	}
 	return runner.Handler(), nil
 }
 

@@ -83,6 +83,14 @@ type TaskExecutionRoute struct {
 	Reservation *EgressReservation `json:"reservation,omitempty"`
 }
 
+// PausedWorkerTask is a task whose worker link dropped. TunnelID is the egress
+// node it was paired with, so a reconnect can re-preflight the same pair
+// instead of asking the operator to choose again.
+type PausedWorkerTask struct {
+	TaskID   int64
+	TunnelID string
+}
+
 type TaskPreflightRequest struct {
 	WorkerID             string   `json:"worker_runner_id"`
 	TunnelID             string   `json:"egress_runner_id"`
@@ -1242,6 +1250,122 @@ WHERE task_id = ANY($1::bigint[]) AND status='active'`, ids); err != nil {
 		return 0, err
 	}
 	return int64(len(ids)), nil
+}
+
+// PausedTasksForWorker lists tasks still waiting for their bound worker after a
+// link drop. Tasks without a previous tunnel cannot be restored automatically;
+// they stay paused for an operator preflight that chooses one.
+func (s *TaskExecutionStore) PausedTasksForWorker(
+	ctx context.Context, workerID string,
+) ([]PausedWorkerTask, error) {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, COALESCE(egress_runner_id::text, '')
+FROM tasks
+WHERE deleted_at IS NULL
+  AND runner_id=$1
+  AND execution_state='paused_runner_offline'
+  AND egress_runner_id IS NOT NULL
+ORDER BY id`, workerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PausedWorkerTask
+	for rows.Next() {
+		var item PausedWorkerTask
+		if err := rows.Scan(&item.TaskID, &item.TunnelID); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// PausedWorkersForTunnel lists workers that still hold paused tasks paired
+// with this tunnel, so a tunnel reconnect can retry reservation recovery after
+// the worker has already come back.
+func (s *TaskExecutionStore) PausedWorkersForTunnel(
+	ctx context.Context, tunnelID string,
+) ([]string, error) {
+	tunnelID = strings.TrimSpace(tunnelID)
+	if tunnelID == "" {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT DISTINCT runner_id::text
+FROM tasks
+WHERE deleted_at IS NULL
+  AND egress_runner_id=$1
+  AND runner_id IS NOT NULL
+  AND execution_state='paused_runner_offline'
+ORDER BY runner_id::text`, tunnelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// RevokeActiveReservation cleans up a reservation created by a failed
+// reconnect restore without clearing the durable worker/tunnel binding, so a
+// later retry can reuse the same pair.
+func (s *TaskExecutionStore) RevokeActiveReservation(
+	ctx context.Context, taskID int64, actor, reason string,
+) error {
+	if taskID <= 0 {
+		return ErrTaskExecutionNotFound
+	}
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		actor = "system"
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var companyID int64
+	if err := tx.QueryRowContext(ctx, `
+SELECT COALESCE(egress_company_id, company_id, 0) FROM tasks WHERE id=$1 FOR UPDATE`,
+		taskID).Scan(&companyID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrTaskExecutionNotFound
+		}
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE runner_egress_reservations
+SET status='revoked', revoked_at=now(), active_streams=0
+WHERE task_id=$1 AND status='active'`, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE tasks
+SET execution_state='paused_runner_offline'
+WHERE id=$1 AND deleted_at IS NULL AND execution_state='assigned'`, taskID); err != nil {
+		return err
+	}
+	task := taskID
+	if err := recordAuditTx(ctx, tx, auditEntry{
+		ActorType: "system", ActorID: actor, CompanyID: companyID, TaskID: &task,
+		Action: "proxy.egress.restore_failed", Target: fmt.Sprintf("task:%d", taskID),
+		After: map[string]any{"reason": strings.TrimSpace(reason)},
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *TaskExecutionStore) activeReservationForTask(

@@ -723,18 +723,26 @@ P1 实际使用 `kind=8`（不是另起一个 RPC 协议）；worker 侧把该�
 - 应用层心跳每 5 秒，携带健康、容量、版本。
 - 连续 2 次丢失标记 `offline`，5 秒宽限期后暂停任务（总计约 15 秒）。
 - 重连指数退避：1 秒到 60 秒，带 jitter。
-- 重连后 worker 按 label 接管容器；worker 每次重新 attach 时 panel 先暂停其
-  绑定任务并撤销 reservation（token 明文不落库，且 panel 重启不会补发断线
-  事件），由操作员重新 preflight；tunnel 重连则从 outbox/快照恢复 egress
-  reservation。
-- 在途 exec 结果写本地 spool，重连后回传。
+- 重连后 worker 按 label 接管容器。agent 在进程生命周期内只构建一次 worker
+  runner，link 重建不会丢弃 Docker backend、已接管容器或 exec 幂等缓存。
+- worker 每次重新 attach 时 panel 先暂停其绑定任务，然后按原
+  `worker + tunnel` 组合异步重跑一次 preflight：重新校验授权、24 小时可达性
+  和容量，签发新 token，并重新安装 tunnel reservation 与 worker bridge。
+  明文 token 不落库/落盘，因此不复用旧 token。恢复成功后任务仍是 paused，
+  操作员 resume 即可，不再需要重新 preflight；任一步失败则保持 paused 并
+  释放新 reservation，等待人工处理。
+- 在途 exec 结果写本地 spool，agent 重启后同一 `exec_id` 仍可回放。
 
 ### 9.5 幂等
 
-每个 `ExecRequest` 带 `exec_id`（UUID）。agent：
+每个 `ExecRequest` 带 `exec_id`。当前实现由模型 tool-use id 生成，限制为
+1–200 字节的 `[A-Za-z0-9_.-]`，按 `task_id + exec_id` 去重。agent：
 
-- 在任务生命周期内按 `exec_id` 去重，结果索引持久化到任务删除；
-- 重试返回缓存结果；
+- 内存缓存 15 分钟、最多 1024 条/32 MiB，并发同 `exec_id` 只允许一个
+  leader 执行，其余等待同一结果；
+- 成功结果原子写入本地 spool（默认 7 天/256 MiB，0600），进程重启后仍可
+  回放；任务删除时一并清理；
+- 失败/超时不写 spool，允许重试；
 - 同一个 `exec_id` 不启动第二个进程。
 
 这样面板重试不会造成重复副作用。
@@ -2702,10 +2710,16 @@ suncrow-runner doctor --mode tunnel --check route --to 10.20.0.0/16
 1. panel 将该 runner 置为 `draining`，不再接受新任务。
 2. 等待运行中的任务结束或由操作员取消；确认证据/连接审计已 finalize 并上传。
 3. `revoke` 该 runner，证书和会话立即失效。
-4. 停止并卸载服务；如果本次是临时节点且不再保留数据，在卸载时直接加 `--purge`：
-   - Linux：`suncrow-runner service uninstall --purge`；
-   - Windows：`suncrow-runner.exe service uninstall --purge`。
-5. 如果卸载时没有 purge，则手动清理数据目录：
+4. 停止并卸载服务；如果本次是临时节点且不再保留数据，在卸载时直接加
+   `--purge --yes`（`--yes` 是第二次确认，缺少时命令会在停服务前拒绝执行）：
+   - Linux：`suncrow-runner uninstall-service --purge --yes`；
+   - Windows：`suncrow-runner.exe uninstall-service --purge --yes`。
+   `--purge` 会删除 runner 标签管理的容器/网络、任务工作区、egress 审计目录
+   和 `data-dir`（证书、`agent.json`、spool、日志）。
+5. 服务已先行卸载时，可单独执行清理：
+   - `suncrow-runner purge --data-dir <dir> --yes`；
+   - Windows 使用同一个 exe。
+6. 如果卸载时没有 purge，则手动清理数据目录：
    - 需要保留本地审计时，先导出再清理；
     - 不需要保留时删除整个 `data-dir`，并确认任务工作区、证据缓存、proxy 连接
       审计、证书和 `agent.json` 都已删除；

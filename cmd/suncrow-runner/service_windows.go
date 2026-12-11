@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -69,7 +70,9 @@ func (h *agentServiceHandler) Execute(args []string, requests <-chan svc.ChangeR
 			StartedAt:       time.Now(),
 			EgressListen:    *egressListen,
 			EgressAdvertise: *egressAdvertise,
-			WorkerRunner:    linkWorkerRunner,
+			WorkerRunner: func(ctx context.Context) (http.Handler, error) {
+				return linkWorkerRunner(ctx, *dataDir)
+			},
 			Pivot:           pivotOpts,
 		})
 	}()
@@ -196,8 +199,16 @@ func installAgentService(args []string) error {
 
 func uninstallAgentService(args []string) error {
 	fs := flag.NewFlagSet("uninstall-service", flag.ExitOnError)
+	dataDir := fs.String("data-dir", envOr("SUNCROW_AGENT_DATA_DIR", defaultAgentDataDir()), "agent identity/data directory")
+	purge := fs.Bool("purge", false, "also delete runner containers, task data, and the agent identity directory")
+	yes := fs.Bool("yes", false, "confirm --purge deletion")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *purge {
+		if err := requirePurgeConfirmation(*yes, "the Windows service and local runner state"); err != nil {
+			return err
+		}
 	}
 	m, err := mgr.Connect()
 	if err != nil {
@@ -227,5 +238,10 @@ func uninstallAgentService(args []string) error {
 		return fmt.Errorf("delete service %s: %w", defaultServiceName, err)
 	}
 	log.Printf("[agent-service] removed %s", defaultServiceName)
-	return nil
+	if !*purge {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return purgeLocalState(ctx, *dataDir)
 }

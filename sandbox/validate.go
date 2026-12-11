@@ -12,6 +12,7 @@ import (
 
 var (
 	taskIDRE  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
+	execIDRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 	envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	networkRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 	// A scope domain: labels of letters, digits, '-' or '_', optionally "*." first.
@@ -116,6 +117,12 @@ func ValidateExecRequest(req *ExecRequest) error {
 	if req == nil {
 		return fmt.Errorf("%w: missing request body", ErrBadRequest)
 	}
+	if len(req.ExecID) > MaxExecIDBytes {
+		return fmt.Errorf("%w: exec_id longer than %d bytes", ErrBadRequest, MaxExecIDBytes)
+	}
+	if req.ExecID != "" && (!execIDRE.MatchString(req.ExecID) || req.ExecID == "." || req.ExecID == "..") {
+		return fmt.Errorf("%w: exec_id must use [A-Za-z0-9_.-]", ErrBadRequest)
+	}
 	if len(req.Argv) == 0 || strings.TrimSpace(req.Argv[0]) == "" {
 		return fmt.Errorf("%w: argv must be non-empty", ErrBadRequest)
 	}
@@ -159,6 +166,11 @@ func ValidateExecRequest(req *ExecRequest) error {
 		return fmt.Errorf("%w: invalid egress upstream network", ErrBadRequest)
 	}
 	return ValidateEnv(req.Env)
+}
+
+func validExecID(id string) bool {
+	return len(id) > 0 && len(id) <= MaxExecIDBytes &&
+		execIDRE.MatchString(id) && id != "." && id != ".."
 }
 
 func validateEgressProxyURL(raw string, schemes ...string) error {

@@ -19,6 +19,7 @@ const (
 	EnvProxyImage    = "SUNCROW_EGRESS_PROXY_IMAGE"
 	EnvWorkspaceRoot = "SUNCROW_WORKSPACE_ROOT"
 	EnvAuditRoot     = "SUNCROW_AUDIT_ROOT"
+	EnvExecSpoolDir  = "SUNCROW_EXEC_SPOOL_DIR"
 	EnvTaskNetPrefix = "SUNCROW_TASK_NET_PREFIX"
 	EnvEgressNet     = "SUNCROW_EGRESS_NET"
 	EnvRunnerBackend = "SUNCROW_RUNNER_BACKEND"
@@ -47,6 +48,7 @@ const (
 	MaxTimeoutMS     = 3600000
 	MaxOutputBytes   = 1 << 20 // 1 MiB per stream
 	MaxEnvValueBytes = 8192
+	MaxExecIDBytes   = 200
 
 	LabelTask      = "suncrow.task"
 	LabelComponent = "suncrow.component"
@@ -80,6 +82,11 @@ var (
 
 // ExecRequest is the request body for POST /v1/tasks/{id}/exec.
 type ExecRequest struct {
+	// ExecID is a caller-generated idempotency key. The runner executes the
+	// call at most once per task+ExecID, and replays a completed result for a
+	// retry (for example after a worker link reconnect). Empty keeps the
+	// legacy no-dedup behavior.
+	ExecID       string            `json:"exec_id,omitempty"`
 	Argv         []string          `json:"argv"`
 	Workdir      string            `json:"workdir,omitempty"`
 	TimeoutMS    int               `json:"timeout_ms,omitempty"`
@@ -114,6 +121,9 @@ type ExecResponse struct {
 	Truncated  bool   `json:"truncated"`
 	TimedOut   bool   `json:"timed_out"`
 	DurationMS int64  `json:"duration_ms"`
+	// Cached reports that this response replayed an earlier execution of the
+	// same task+ExecID instead of running the command again.
+	Cached bool `json:"cached,omitempty"`
 }
 
 // KillResponse is the response body for POST /v1/tasks/{id}/kill.
@@ -124,6 +134,12 @@ type KillResponse struct {
 // DeleteResponse is the response body for DELETE /v1/tasks/{id}.
 type DeleteResponse struct {
 	Deleted bool `json:"deleted"`
+}
+
+// PurgeResult reports what a local runner purge removed.
+type PurgeResult struct {
+	Containers int `json:"containers"`
+	Networks   int `json:"networks"`
 }
 
 // HealthResponse is the response body for GET /v1/health.

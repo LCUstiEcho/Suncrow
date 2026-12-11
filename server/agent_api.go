@@ -467,6 +467,7 @@ func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[agent-link] paused %d stale task(s) on worker=%s connect", n, agentID)
 		}
 		pauseCancel()
+		go s.recoverWorkerReservations(agentID)
 		go s.serveInboundAgentStreams(session, node.ID, node.CompanyID, node.Capacity)
 	}
 
