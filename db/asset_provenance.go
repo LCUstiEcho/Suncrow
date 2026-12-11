@@ -18,6 +18,8 @@ const (
 	AssetSourceTraffic     = "traffic"
 	AssetSourceFOFA        = "fofa"
 	AssetSourceHunter      = "hunter"
+	AssetSourceAppStore    = "appstore"
+	AssetSourceICP         = "icp"
 	AssetSourceScopeSentry = "scopesentry"
 	AssetSourceCT          = "ct"
 	AssetSourcePassiveDNS  = "passive_dns"
@@ -33,6 +35,8 @@ var assetSourcePriorities = map[string]int{
 	AssetSourceAgent:       60,
 	AssetSourceFOFA:        40,
 	AssetSourceHunter:      38,
+	AssetSourceAppStore:    36,
+	AssetSourceICP:         34,
 	AssetSourceScopeSentry: 35,
 	AssetSourceImport:      30,
 	AssetSourceCT:          25,
@@ -120,7 +124,8 @@ func (s *AssetStore) bumpsLastSeen(taskID int64) bool {
 		return true
 	}
 	switch kind {
-	case AssetSourceFOFA, AssetSourceHunter, AssetSourceScopeSentry, AssetSourceCT, AssetSourcePassiveDNS, AssetSourceImport:
+	case AssetSourceFOFA, AssetSourceHunter, AssetSourceAppStore, AssetSourceICP,
+		AssetSourceScopeSentry, AssetSourceCT, AssetSourcePassiveDNS, AssetSourceImport:
 		return false
 	default:
 		return true

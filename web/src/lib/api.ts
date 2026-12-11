@@ -17,6 +17,7 @@ import type {
   Agent,
   AgentDetail,
   AgentTrigger,
+  AppStoreRow,
   ArchiveBatchItem,
   Asset,
   AssetCollection,
@@ -78,6 +79,7 @@ import type {
   FindingTraffic,
   FindingTrafficDetail,
   FofaAccountInfo,
+  ICPLookupRow,
   IntentAsset,
   InterceptApprovalFilter,
   InterceptApprovalRow,
@@ -2247,6 +2249,39 @@ export const api = {
       total: number;
       import?: AssetSourceImportResult | null;
     }>("/asset-sources/hunter/search", body),
+  appStoreStatus: () => get<AssetSourceConfig>("/asset-sources/appstore/status"),
+  appStoreConfig: (body: { enabled: boolean; base_url?: string; api_key?: string }) =>
+    put<AssetSourceConfig>("/asset-sources/appstore/config", body),
+  appStoreTest: () => post<{ ok: boolean; total?: number; error?: string }>("/asset-sources/appstore/test"),
+  appStoreSearch: (body: {
+    company_id: number;
+    term: string;
+    country?: string;
+    limit?: number;
+    import?: boolean;
+    confirm_authorized?: boolean;
+  }) =>
+    post<{
+      items: AppStoreRow[];
+      total: number;
+      imported: number;
+      skipped: number;
+      company_id: number;
+    }>("/asset-sources/appstore/search", body),
+  appStoreImport: (body: {
+    company_id: number;
+    rows: AppStoreRow[];
+    confirm_authorized: boolean;
+  }) => post<{ imported: number; skipped: number }>("/asset-sources/appstore/import", body),
+  icpStatus: () => get<AssetSourceConfig>("/asset-sources/icp/status"),
+  icpConfig: (body: { enabled: boolean; base_url?: string; api_key?: string }) =>
+    put<AssetSourceConfig>("/asset-sources/icp/config", body),
+  icpTest: () =>
+    post<{ ok: boolean; domain?: string; icp?: string; error?: string }>("/asset-sources/icp/test"),
+  icpLookup: (body: { company_id: number; domains?: string[]; import?: boolean; overwrite?: boolean }) =>
+    post<{ items: ICPLookupRow[]; updated: number }>("/asset-sources/icp/lookup", body),
+  icpImport: (body: { company_id: number; records: { domain: string; icp: string; company?: string }[]; overwrite?: boolean }) =>
+    post<{ updated: number; skipped: number }>("/asset-sources/icp/import", body),
   assetSourceImportRun: (body: {
     run_id: number;
     company_id: number;

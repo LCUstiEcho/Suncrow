@@ -27,8 +27,10 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { SSProject, SSTask } from "@/lib/types";
 
+import { AppStorePanel } from "./_components/appstore-panel";
 import { FofaPanel } from "./_components/fofa-panel";
 import { HunterPanel } from "./_components/hunter-panel";
+import { ICPPanel } from "./_components/icp-panel";
 import { type Dimension, initialSyncWorkbenchState, syncWorkbenchReducer } from "./_state/sync-workbench.reducer";
 
 type SSStatus = {
@@ -63,6 +65,8 @@ export default function AssetSyncPage() {
         <TabsList>
           <TabsTrigger value="fofa">FOFA</TabsTrigger>
           <TabsTrigger value="hunter">Hunter</TabsTrigger>
+          <TabsTrigger value="appstore">{t("App Store")}</TabsTrigger>
+          <TabsTrigger value="icp">{t("ICP")}</TabsTrigger>
           <TabsTrigger value="scopesentry">ScopeSentry</TabsTrigger>
         </TabsList>
         <TabsContent value="fofa" className="mt-4">
@@ -70,6 +74,12 @@ export default function AssetSyncPage() {
         </TabsContent>
         <TabsContent value="hunter" className="mt-4">
           <HunterPanel />
+        </TabsContent>
+        <TabsContent value="appstore" className="mt-4">
+          <AppStorePanel />
+        </TabsContent>
+        <TabsContent value="icp" className="mt-4">
+          <ICPPanel />
         </TabsContent>
         <TabsContent value="scopesentry" className="mt-4">
           <ScopeSentryPanel />
