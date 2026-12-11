@@ -28,7 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
-import { t } from "@/i18n";
+import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatBytes, formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
@@ -46,6 +46,8 @@ const dailyTrendConfig = {
   output: { label: t("Output"), color: "var(--chart-3)" },
   cacheRead: { label: t("Cache read"), color: "var(--chart-5)" },
 } satisfies ChartConfig;
+
+const riskWeekdayFmt = new Intl.DateTimeFormat(intlLocale, { weekday: "short" });
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -149,6 +151,18 @@ function SectionTitle({
         {children}
       </div>
       {sub && <span className="text-[11px] text-muted-foreground">{sub}</span>}
+    </div>
+  );
+}
+
+function RiskMiniStat({ dot, label, value }: { dot: string; label: string; value: number }) {
+  return (
+    <div className="flex items-center justify-between gap-1.5 px-1 py-1 text-[11px]">
+      <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        <span className={cn("size-1.5 shrink-0 rounded-full", dot)} />
+        <span className="truncate">{label}</span>
+      </span>
+      <span className="shrink-0 font-semibold text-sm tabular-nums">{value}</span>
     </div>
   );
 }
@@ -938,81 +952,87 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Risk calendar: external intel + internal findings by day ── */}
-      <Card className="p-4">
+      <Card className="flex flex-col p-4">
         <SectionTitle icon={RadarIcon} sub={t("Last 7 days")}>
-          <span className="flex items-center gap-1.5">
-            {t("Risk calendar")}
-            <span className="rounded border border-primary/40 bg-primary/10 px-1 py-px text-[8px] font-semibold tracking-wide text-primary">
-              NEW
-            </span>
-          </span>
+          {t("Risk calendar")}
         </SectionTitle>
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-stretch">
           <div className="grid flex-1 grid-cols-7 gap-1.5">
             {riskWeek.map(({ key, row }) => {
-              const ratio = (row?.intel ?? 0) / riskMaxIntel;
-              const heat =
-                ratio > 0.75
-                  ? "bg-primary/[0.16]"
-                  : ratio > 0.5
-                    ? "bg-primary/[0.11]"
-                    : ratio > 0.25
-                      ? "bg-primary/[0.07]"
-                      : row?.intel
-                        ? "bg-primary/[0.04]"
-                        : "bg-muted/30";
+              const intel = row?.intel ?? 0;
+              const kev = row?.kev ?? 0;
+              const ratio = intel / riskMaxIntel;
               const isToday = key === riskWeek[6]?.key;
+              const date = new Date(`${key}T00:00:00`);
               return (
-                <div key={key} className="flex flex-col items-center gap-1">
-                  <div
-                    className={cn(
-                      "aspect-square w-full max-w-12 rounded-md border",
-                      heat,
-                      isToday ? "border-primary/60 ring-1 ring-primary/30" : "border-border/60",
+                <div
+                  key={key}
+                  title={`${key} · ${intel} · KEV ${kev} · ${t("Affected assets")} ${row?.affected ?? 0} · ${t(
+                    "New findings",
+                  )} ${row?.findings ?? 0}`}
+                  className={cn(
+                    "flex min-h-20 min-w-0 flex-col gap-1 rounded-lg border px-1.5 py-1.5",
+                    isToday
+                      ? "border-primary/50 bg-primary/[0.07] ring-1 ring-primary/15"
+                      : "border-border/55 bg-muted/[0.12]",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-1 text-[9px]">
+                    <span className={cn("truncate font-medium", isToday ? "text-primary" : "text-muted-foreground")}>
+                      {isToday ? t("Today") : riskWeekdayFmt.format(date)}
+                    </span>
+                    <span
+                      className={cn(
+                        "shrink-0 tabular-nums",
+                        isToday ? "text-primary/70" : "text-muted-foreground/70",
+                      )}
+                    >
+                      {date.getDate()}
+                    </span>
+                  </div>
+                  <span className="font-semibold text-[15px] leading-none tabular-nums">{intel}</span>
+                  <div className="mt-auto flex items-center gap-1">
+                    <span className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
+                      <span
+                        className={cn("block h-full rounded-full", isToday ? "bg-primary" : "bg-primary/55")}
+                        style={{ width: `${Math.max(intel > 0 ? 8 : 0, Math.round(ratio * 100))}%` }}
+                      />
+                    </span>
+                    {kev > 0 && (
+                      <span className="flex shrink-0 items-center gap-0.5 text-[8px] font-semibold text-rose-500">
+                        <span className="size-1 rounded-full bg-rose-500" />
+                        {kev}
+                      </span>
                     )}
-                    title={`${key}: ${row?.intel ?? 0}`}
-                  />
-                  <span className={cn("text-[9px] tabular-nums", isToday ? "text-primary" : "text-muted-foreground")}>
-                    {key.slice(5)}
-                  </span>
+                  </div>
                 </div>
               );
             })}
           </div>
 
-          <div className="grid grid-cols-3 gap-3 lg:w-64">
-            <div>
-              <div className="text-lg font-semibold tabular-nums">{riskCal?.totals.intel ?? 0}</div>
-              <div className="text-[9px] text-muted-foreground">{t("Today's intel")}</div>
-            </div>
-            <div>
-              <div className="text-lg font-semibold tabular-nums text-primary">{riskCal?.totals.affected ?? 0}</div>
-              <div className="text-[9px] text-muted-foreground">{t("Affected assets")}</div>
-            </div>
-            <div>
-              <div className="text-lg font-semibold tabular-nums text-emerald-500">
-                {riskCal?.totals.findings ?? 0}
-              </div>
-              <div className="text-[9px] text-muted-foreground">{t("New findings")}</div>
-            </div>
+          <div className="grid grid-cols-3 gap-1 rounded-lg border border-border/55 bg-muted/[0.12] px-2 py-1 xl:w-60 xl:grid-cols-1 xl:divide-y xl:divide-border/50 xl:gap-0">
+            <RiskMiniStat dot="bg-sky-500" label={t("Today's intel")} value={riskCal?.totals.intel ?? 0} />
+            <RiskMiniStat dot="bg-amber-500" label={t("Affected assets")} value={riskCal?.totals.affected ?? 0} />
+            <RiskMiniStat dot="bg-emerald-500" label={t("New findings")} value={riskCal?.totals.findings ?? 0} />
           </div>
+        </div>
 
-          <div className="flex flex-col gap-1.5 border-t pt-3 lg:w-72 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-            <div className="text-[10px] text-muted-foreground">
-              {riskCal?.upcoming[0]
-                ? t("{count} KEV deadlines by {date}", {
-                    count: riskCal.upcoming[0].kev,
-                    date: riskCal.upcoming[0].date.slice(5),
-                  })
-                : t("No KEV deadlines in the next 14 days")}
-            </div>
-            <Link
-              href="/scan/risk-calendar"
-              className="flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-            >
-              {t("View calendar")} <ArrowUpRightIcon className="size-3" />
-            </Link>
-          </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-[11px]">
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <ClockIcon className="size-3.5 text-rose-500/80" />
+            {riskCal?.upcoming[0]
+              ? t("{count} KEV deadlines by {date}", {
+                  count: riskCal.upcoming[0].kev,
+                  date: riskCal.upcoming[0].date.slice(5),
+                })
+              : t("No KEV deadlines in the next 14 days")}
+          </span>
+          <Link
+            href="/scan/risk-calendar"
+            className="flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
+          >
+            {t("View calendar")} <ArrowUpRightIcon className="size-3" />
+          </Link>
         </div>
       </Card>
 
