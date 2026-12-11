@@ -214,6 +214,15 @@ func normalizeURL(raw string) string {
 		}
 	}
 	s := u.String()
+	// Keep template placeholders such as /users/{id} readable instead of
+	// persisting /users/%7Bid%7D. Only the path is unescaped; query values keep
+	// their original encoding.
+	pathEnd := len(s)
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		pathEnd = i
+	}
+	path := strings.NewReplacer("%7B", "{", "%7b", "{", "%7D", "}", "%7d", "}").Replace(s[:pathEnd])
+	s = path + s[pathEnd:]
 	if strings.HasSuffix(s, "/") && u.Path == "/" && u.RawQuery == "" {
 		s = strings.TrimSuffix(s, "/")
 	}

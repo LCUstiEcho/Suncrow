@@ -2798,6 +2798,8 @@ export interface ScanCandidate {
 export interface TrafficAssetImportResult {
   hosts: number;
   services: number;
+  endpoints: number;
+  parameters: number;
   skipped: number;
   asset_ids: number[];
 }

@@ -1410,6 +1410,7 @@ export const api = {
     company_id: number;
     hosts?: string[];
     include_services?: boolean;
+    include_endpoints?: boolean;
     max_hosts?: number;
   }) =>
     post<{ result: TrafficAssetImportResult; truncated?: boolean }>("/traffic/assets/import", body),

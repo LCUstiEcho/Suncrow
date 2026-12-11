@@ -11,6 +11,7 @@ const (
 	trafficAssetImportDefaultHosts = 500
 	trafficAssetImportMaxHosts     = 2000
 	trafficAssetImportServicesEach = 50
+	trafficAssetImportBodyReads    = 10
 )
 
 // POST /api/traffic/assets/import
@@ -26,10 +27,11 @@ func (s *Server) importTrafficAssets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		CompanyID       int64    `json:"company_id"`
-		Hosts           []string `json:"hosts"`
-		IncludeServices *bool    `json:"include_services"`
-		MaxHosts        int      `json:"max_hosts"`
+		CompanyID        int64    `json:"company_id"`
+		Hosts            []string `json:"hosts"`
+		IncludeServices  *bool    `json:"include_services"`
+		IncludeEndpoints *bool    `json:"include_endpoints"`
+		MaxHosts         int      `json:"max_hosts"`
 	}
 	if !decodeAssetSourceBody(w, r, &body) {
 		return
@@ -41,6 +43,10 @@ func (s *Server) importTrafficAssets(w http.ResponseWriter, r *http.Request) {
 	includeServices := true
 	if body.IncludeServices != nil {
 		includeServices = *body.IncludeServices
+	}
+	includeEndpoints := true
+	if body.IncludeEndpoints != nil {
+		includeEndpoints = *body.IncludeEndpoints
 	}
 	maxHosts := body.MaxHosts
 	if maxHosts <= 0 {
@@ -78,30 +84,49 @@ func (s *Server) importTrafficAssets(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		item := db.TrafficAssetHost{Host: host}
-		if includeServices {
+		if includeServices || includeEndpoints {
 			rows, err := tr.Search(host, 0, trafficAssetImportServicesEach)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}
 			seen := map[string]bool{}
+			bodyReads := 0
 			for _, row := range rows {
-				if row.URL == "" || seen[row.URL] {
+				if row.URL == "" {
 					continue
 				}
-				seen[row.URL] = true
-				item.Services = append(item.Services, db.TrafficAssetService{
+				method := strings.ToUpper(strings.TrimSpace(row.Method))
+				if method == "" {
+					method = "GET"
+				}
+				key := method + " " + row.URL
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				svc := db.TrafficAssetService{
 					URL:        row.URL,
+					Method:     method,
 					StatusCode: row.Status,
-				})
+				}
+				if includeEndpoints && bodyReads < trafficAssetImportBodyReads && requestCanCarryBody(method) {
+					bodyReads++
+					if reqRaw, _, getErr := tr.Get(row.ID); getErr == nil {
+						svc.Params = trafficRequestBodyParams(reqRaw)
+					}
+				}
+				item.Services = append(item.Services, svc)
 			}
 		}
 		importHosts = append(importHosts, item)
 	}
 
 	result, err := s.m.pg.ImportTrafficAssets(r.Context(), db.ImportTrafficAssetsReq{
-		CompanyID: body.CompanyID,
-		Hosts:     importHosts,
+		CompanyID:        body.CompanyID,
+		Hosts:            importHosts,
+		OmitServices:     !includeServices,
+		IncludeEndpoints: includeEndpoints,
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())

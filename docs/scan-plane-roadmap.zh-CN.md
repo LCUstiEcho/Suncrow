@@ -251,12 +251,15 @@ TLS 与证书只在直连 pinned dialer（`intercept.GateOn`）时采集。经�
 - **provenance**：`source_kind = hunter`、`source_ref = hunter:run:<id>`，优先级低于 FOFA、高于 ScopeSentry，不会把外部索引时间当成 Suncrow 的直接观测时间；
 - **边界**：与 FOFA 一样，不自动写企业 scope、不创建 finding、不更新既有资产的 `last_seen`；API Key 由部署方自行提供。
 
-### 2.5.3 流量资产桥、候选去重与漏洞去重
+### 2.5.3 流量资产桥、端点参数抽取、候选去重与漏洞去重
 
 录制代理已经保存了主机、URL 和状态码，但此前这些数据不会进入资产库。`POST /api/traffic/assets/import` 把它们桥接进来：
 
 - **主机**：IP 走 `UpsertIP`，域名先补根域再走 `UpsertSubdomain`；RFC 2544 占位地址直接跳过；
 - **服务**：每条捕获 URL 走 `UpsertHTTPService`，保留状态码；单次导入默认最多 500 个主机、每主机 50 条服务，响应里的 `truncated` 会提示被截断；
+- **端点**：`include_endpoints`（默认开启）把捕获 URL 按「方法 + 路径模板」归并，`/users/42` 与 `/users/43` 合并为 `/users/{id}`，查询串不进入端点主键；
+- **参数**：查询参数从 URL 提取，表单、JSON 和多部分表单从请求体提取；同名参数按 `(location, name)` 合并，疑似口令、Token、Cookie、签名等值写为 `***`，单端点最多保留 200 个参数；
+- **分析入口**：端点与参数直接进入资产库，资产页按 `endpoint` 过滤即可得到带参数的入口清单，并可复制到扫描作业目标；把资产库端点自动展开为作业范围仍属后续项，当前不额外维护一张脱离作业的候选表；
 - **归属**：操作员显式选择企业，导入后在同一事务里写 `company_source = 'explicit'`；已有其他显式归属不会被覆盖；
 - **provenance**：`source_kind = traffic`、`source_ref = traffic:capture`、`engine = mitmproxy`，优先级 70，低于原生扫描、高于 Agent。
 
