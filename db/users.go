@@ -26,6 +26,7 @@ const (
 	UserSourceSCIM  = "scim"
 
 	UserRoleOperator = "operator"
+	UserRoleViewer   = "viewer"
 	UserRoleAdmin    = "admin"
 )
 
@@ -84,7 +85,7 @@ func validUsername(username string) error {
 }
 
 func validUserRole(role string) bool {
-	return role == UserRoleOperator || role == UserRoleAdmin
+	return role == UserRoleOperator || role == UserRoleViewer || role == UserRoleAdmin
 }
 
 // cutUTF8 returns s cut to at most max bytes, on a character boundary, as
@@ -189,7 +190,7 @@ func (d *DB) CreateUser(n NewUser) (*User, error) {
 		role = UserRoleOperator
 	}
 	if !validUserRole(role) {
-		return nil, fmt.Errorf("%w: role must be operator or admin", ErrUserInvalid)
+		return nil, fmt.Errorf("%w: role must be viewer, operator or admin", ErrUserInvalid)
 	}
 	if n.MustChangePassword && n.PasswordHash == "" {
 		return nil, fmt.Errorf("%w: a forced password change requires a local password", ErrUserInvalid)
@@ -248,7 +249,7 @@ func (d *DB) ListUsers(f UserListFilter) ([]UserSummary, error) {
 	role := strings.TrimSpace(f.Role)
 	status := strings.TrimSpace(f.Status)
 	if role != "" && !validUserRole(role) {
-		return nil, fmt.Errorf("%w: role must be operator or admin", ErrUserInvalid)
+		return nil, fmt.Errorf("%w: role must be viewer, operator or admin", ErrUserInvalid)
 	}
 	if status != "" && status != "active" && status != "disabled" {
 		return nil, fmt.Errorf("%w: status must be active or disabled", ErrUserInvalid)
@@ -371,7 +372,7 @@ WHERE id=$1`, id, hash)
 // not exist.
 func (d *DB) SetUserRole(id int64, role string) (ok bool, err error) {
 	if !validUserRole(role) {
-		return false, fmt.Errorf("%w: role must be operator or admin", ErrUserInvalid)
+		return false, fmt.Errorf("%w: role must be viewer, operator or admin", ErrUserInvalid)
 	}
 	tx, err := d.Begin()
 	if err != nil {

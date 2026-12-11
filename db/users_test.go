@@ -664,7 +664,7 @@ func TestUserRoleGuards(t *testing.T) {
 	if ok, err := d.DisableUser(other.ID); ok || !errors.Is(err, ErrLastAdmin) {
 		t.Fatalf("disable last admin = %v, %v; want ErrLastAdmin", ok, err)
 	}
-	if ok, err := d.SetUserRole(other.ID, "viewer"); ok || !errors.Is(err, ErrUserInvalid) {
+	if ok, err := d.SetUserRole(other.ID, "root"); ok || !errors.Is(err, ErrUserInvalid) {
 		t.Fatalf("invalid role = %v, %v; want ErrUserInvalid", ok, err)
 	}
 	if ok, err := d.SetUserRole(-1, UserRoleAdmin); ok || err != nil {
@@ -676,8 +676,15 @@ func TestUserCreateAndLifecycle(t *testing.T) {
 	_, d := openScratch(t, "users_lifecycle")
 	creator := mustBreakGlass(t, d)
 
-	if _, err := d.CreateUser(NewUser{Username: "bad-role", Role: "viewer"}); !errors.Is(err, ErrUserInvalid) {
+	if _, err := d.CreateUser(NewUser{Username: "bad-role", Role: "root"}); !errors.Is(err, ErrUserInvalid) {
 		t.Fatalf("invalid role err = %v, want ErrUserInvalid", err)
+	}
+	viewer, err := d.CreateUser(NewUser{Username: "read-only", Role: UserRoleViewer})
+	if err != nil {
+		t.Fatalf("create viewer: %v", err)
+	}
+	if viewer.Role != UserRoleViewer {
+		t.Fatalf("viewer role = %q", viewer.Role)
 	}
 	if _, err := d.CreateUser(NewUser{Username: "forced-no-password", MustChangePassword: true}); !errors.Is(err, ErrUserInvalid) {
 		t.Fatalf("forced change without password err = %v, want ErrUserInvalid", err)

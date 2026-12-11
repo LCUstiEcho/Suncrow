@@ -225,8 +225,11 @@ func TestRoleCapabilityMatrix(t *testing.T) {
 	if !admin.Has(perm.All) {
 		t.Errorf("admin has %v, want all", admin)
 	}
-	if got := perm.ForRole("viewer"); got != 0 {
-		t.Errorf("unknown role has %v, want none", got)
+	if got := perm.ForRole("viewer"); got != perm.Viewer {
+		t.Errorf("viewer has %v, want %v", got, perm.Viewer)
+	}
+	if perm.Viewer.Has(perm.Operate) || perm.Viewer.Has(perm.ApproveTask) {
+		t.Error("viewer must not hold operate or approval capabilities")
 	}
 }
 
@@ -251,7 +254,9 @@ func TestRequirePermRoleMatrix(t *testing.T) {
 		{"operator policy", "operator", true, "/api/policy", 403},
 		{"operator self", "operator", true, "/api/me", 204},
 		{"admin policy", "admin", true, "/api/policy", 204},
-		{"unknown role", "viewer", true, "/api/view", 403},
+		{"viewer view", "viewer", true, "/api/view", 204},
+		{"viewer policy", "viewer", true, "/api/policy", 403},
+		{"unknown role", "guest", true, "/api/view", 403},
 		{"anonymous", "", false, "/api/view", 401},
 	} {
 		r := httptest.NewRequest("POST", tc.path, nil)

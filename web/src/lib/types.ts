@@ -3285,7 +3285,7 @@ export interface ScanRegistrationToken {
 
 // ---- users and authentication ----
 
-export type UserRole = "operator" | "admin";
+export type UserRole = "viewer" | "operator" | "admin";
 
 export interface User {
   id: number;

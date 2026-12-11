@@ -34,6 +34,9 @@ const (
 	// Operator is the fixed role for people who run and approve work inside a
 	// task, but cannot change global policy or system configuration.
 	Operator = Self | View | Operate | ApproveTask | Workspace
+	// Viewer is a read-only role: it can see business data and its own profile
+	// but cannot run tasks, approve work, read workspace files or change policy.
+	Viewer = Self | View
 	// All is every capability an admin holds. It deliberately excludes Public.
 	All = Operator | ApprovePolicy | SystemAdmin | UserAdmin
 )
@@ -66,6 +69,8 @@ func ForRole(role string) Perm {
 		return All
 	case "operator":
 		return Operator
+	case "viewer":
+		return Viewer
 	}
 	return 0
 }
