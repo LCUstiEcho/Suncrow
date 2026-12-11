@@ -14,7 +14,7 @@ export type RuleForm = {
   name: string;
   enabled: boolean;
   priority: number;
-  match_target: "tool_name" | "tool_input";
+  match_target: "tool_name" | "tool_input" | "api_docs";
   match_type: "string" | "regex" | "argv";
   pattern: string;
   action: InterceptAction;

@@ -387,6 +387,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV9(); err != nil {
 		return fmt.Errorf("seed intercept rules v9: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV10(); err != nil {
+		return fmt.Errorf("seed intercept rules v10: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
@@ -1179,6 +1182,38 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		name,
 		suggestionAPIMutationPattern,
 		"Approval needed: this call creates, edits, or votes through a suggestion-style API. A scan may enumerate it, but changing real user data needs operator review.",
+	); err != nil {
+		return fmt.Errorf("rule %q: %w", name, err)
+	}
+	return d.SetSetting(key, "done")
+}
+
+// V10 gates writes that follow a read of the target's API documentation.
+// A published spec (Swagger/OpenAPI/Redoc/api-docs/Actuator mappings) lists
+// every endpoint, including the ones that change data, so an agent that has
+// read it can "just try" a create/update as if the docs were an invitation.
+// Reading the spec stays unrestricted; the row below carries the pattern that
+// defines a spec endpoint, and intercept.APIDocsWriteAsk arms a per-task,
+// per-host approval for 2h whenever a non-mutating call read one. The row has
+// match_target "api_docs", so the plain rule pass never evaluates it: it is the
+// gate's configuration, and disabling or deleting it turns the gate off.
+// APIDocsEndpointPattern is the default pattern of the api_docs rule: the
+// paths operators and scanners find a published spec at.
+const APIDocsEndpointPattern = `(?i)(?:/(?:swagger(?:-ui|-resources)?(?:\.html|\.json|\.yaml)?|v2/api-docs|v3/api-docs|api-docs|openapi(?:\.json|\.yaml|\.yml)?|swagger\.json|swagger\.yaml|redoc(?:\.html)?|docs|actuator/mappings)(?:[/?#"'\s<>)\]]|$)|/\.well-known/openapi\.(?:json|yaml))`
+
+func (d *DB) seedDefaultInterceptRulesV10() error {
+	const key = "intercept_default_rules_v10"
+	if v, _, _ := d.GetSetting(key); v == "done" {
+		return nil
+	}
+	const name = "[guardrail] Writes after API documentation discovery"
+	if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+SELECT $1, true, 72, 'api_docs', 'regex', $2, 'ask', $3, true, 600, 'deny'
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+		name,
+		APIDocsEndpointPattern,
+		"Approval needed: this task read the target's API documentation and this call would change data through that API. A published spec is not permission to mutate it; review the endpoint and payload before approving.",
 	); err != nil {
 		return fmt.Errorf("rule %q: %w", name, err)
 	}

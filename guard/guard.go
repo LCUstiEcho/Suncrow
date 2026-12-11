@@ -229,6 +229,22 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 		}
 	}
 	dec := d.dec
+	// API-documentation write gate: a spec read in this task arms approval for
+	// mutating calls to the same host. It ranks above an allow rule (the gate is
+	// a policy, not a convenience) but never overrides a deny, and it keeps an
+	// ask that a stronger rule already produced.
+	if g.interceptor != nil && dec.Action != "deny" {
+		docsTool, docsInput := ev.ToolName, ev.Input
+		if d.ok {
+			docsTool, docsInput = d.tool, d.input
+		} else if wrapped {
+			docsTool, docsInput = innerTool, innerInput
+		}
+		if docsDec, ok := g.interceptor.APIDocsWriteAsk(ctx, docsTool, docsInput, cmd); ok && dec.Action != "ask" {
+			dec = docsDec
+			d.tool, d.input = docsTool, docsInput
+		}
+	}
 	if dec.Action == "deny" {
 		// Note: a deny hit does not block for approval; it directly logs a denied entry (visible on the history / task interception pages).
 		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, d.tool, d.input, "denied")
@@ -412,6 +428,9 @@ func (g *Guard) postToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	intercept.TouchStatefulHeartbeat(ctx)
 	if !ev.IsError {
 		intercept.RecordStatefulReadOnly(ctx, ev.ToolName, ev.Input, "", "")
+		if g.interceptor != nil {
+			g.interceptor.ObserveAPIDocsCall(ctx, ev.ToolName, ev.Input, toolAuditCommand(ev))
+		}
 	}
 	if ev.ToolName != "Bash" {
 		return hook.Result{}

@@ -50,6 +50,14 @@ V9 默认规则增加 1 条 suggestion API 写入审批，优先级 `73`，超�
 - 只读枚举（`GET`/`HEAD`/`OPTIONS`、单纯 `curl` URL、把接口列表写进报告）不触发；`DELETE` 仍由优先级 80 的内置删除规则直接拒绝。
 - 目的：扫描可以穷举 suggestion 接口，但不能因为接口存在就顺手创建、修改或点赞真实用户数据。
 
+V10 增加 1 条“API 文档读取后写操作审批”，优先级 `72`，`match_target=api_docs`，超时 `600s` 后拒绝：
+
+- 规则正则定义哪些地址算 API 文档：`/swagger-ui.html`、`/swagger-ui`、`/v2/api-docs`、`/v3/api-docs`、`/openapi.json|yaml`、`/api-docs`、`/redoc`、`/docs`、`/.well-known/openapi.*`、Spring `/actuator/mappings`。
+- 同一任务内以只读方式读到其中任一地址后，2 小时内对该主机（host）的 `POST`/`PUT`/`PATCH` 进入人工审批；`GET`/`HEAD`/`OPTIONS` 不受影响，`DELETE` 仍由内置规则直接拒绝。
+- 状态按“任务（或对话）+ host”隔离，不会把 A 任务的文档读取带到 B 任务；`SUNCROW_API_DOCS_GUARD=off` 整体关闭，`SUNCROW_API_DOCS_TTL_S` 调整窗口。
+- 这一行不参与普通规则匹配（`api_docs` 目标只被拦截层读取），但仍是普通规则行：可在拦截页停用、改超时或删除，停用即等于关闭该闸门。
+- 目的：API 文档会列出全量写接口，读到文档不等于获得改数据的授权；只读枚举和后续正常 `GET` 探测不受影响。
+
 ### 1.2 包装命令归一化
 
 Bash 命令只匹配原始 JSON 文本会被 `env FOO=1 useradd ...`、`sudo -u root ...`、`timeout 30 systemctl stop ...`、`nohup terraform destroy`、`xargs -n1 kubectl delete ...`、`sh -c '...'` 这类包装绕过。现在 `deny`/`ask` 文本规则除了原始输入，还会匹配：
@@ -137,13 +145,14 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | 运行镜像 | `suncrow:local`（镜像 `600d9ad4b9d3`，版本 `34caaad`，由并行 scan 自动升级构建；其历史包含护栏提交 `9738001`）。本次护栏构建保留为 `suncrow:v8-20261210`（`82e3c8ec2a51`） |
 | 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V9 1 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
 | 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；来源徽章区分内置 / 护栏 / 加固 / 自定义；旧深链 `/system/intercept/assets` 保留 |
-| 规则库 | 53 条，52 条启用；21 条 `deny`（20 启用 + 1 禁用），32 条 `ask`，0 条 `allow` |
+| 规则库 | 54 条，53 条启用；21 条 `deny`（20 启用 + 1 禁用），33 条 `ask`，0 条 `allow` |
 | V5 护栏规则 | 4 条，`intercept_default_rules_v5=done` |
 | V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
 | V7 规则 | 5 条（全部审批，`ask/74/600s/deny`）；`intercept_default_rules_v7=done` |
 | V8 命名迁移 | V5–V7 的 24 条审批、V6 密钥硬拒绝和 3 条 persistence 统一为 `[guardrail]`；`intercept_default_rules_v8=done` |
 | V9 规则 | 1 条（suggestion API 写入审批，`ask/73/600s/deny`）；`intercept_default_rules_v9=done` |
-| `[guardrail]` | 29 条（V5 4 条 + V6 16 条 + V7 5 条 + V9 1 条 + persistence 3 条） |
+| V10 规则 | 1 条（API 文档读取后写操作审批，`api_docs/ask/72/600s/deny`，按任务+host 生效 2h）；`intercept_default_rules_v10=done` |
+| `[guardrail]` | 30 条（V5 4 条 + V6 16 条 + V7 5 条 + V9 1 条 + V10 1 条 + persistence 3 条） |
 | `[built-in]` | 20 条原始基线拒绝规则（含 1 条默认禁用的 `Data exfiltration pipe`） |
 | `[hardening]` 规则 | 4 条：已由 `hardening/apply-intercept-rules.sh` 应用，全部为 `ask`（第三方代码下载、`git clone`、包安装、远程脚本管道执行） |
 | LLM 法官 | `llm_judge_enabled` 未设置，按默认关闭 |
@@ -154,7 +163,7 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | scan-node | 运行中 |
 | 回滚点 | `suncrow:pre-guardrail-20261210`（本次升级前镜像 `c6e5cdefb6ea`）、`suncrow:v8-20261210`（本次护栏构建 `82e3c8ec2a51`）、`suncrow:local`（当前 scan 构建 `600d9ad4b9d3`）、`suncrow:pre-v7-20261206`、`suncrow:v7-20261206`、`suncrow:pre-ui-polish-20261206`、`suncrow:intercept-merged-20261206`、`suncrow:pre-intercept-20261206`、`suncrow:v6-15`、`suncrow:pre-v6`；数据库备份 `backups/db-20261210-0800-pre-guardrail.sql`、`backups/db-2026-12-06-0727.sql`、数据备份 `backups/data-2026-12-06-0727.tgz` |
 
-结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移、V9 suggestion API 写入审批和 4 条 `[hardening]` 加固规则，规则库共 53 条、52 条启用；`[guardrail]` 29 条，`[built-in]` 基线 20 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。V9 只在 suggestion 接口出现写操作时要求审批，只读扫描不受影响。加固规则只把第三方代码下载、`git clone`、包安装和远程脚本执行改为审批；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
+结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移、V9 suggestion API 写入审批、V10 API 文档读取后写操作审批和 4 条 `[hardening]` 加固规则，规则库共 54 条、53 条启用；`[guardrail]` 30 条，`[built-in]` 基线 20 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。V9 只在 suggestion 接口出现写操作时要求审批，只读扫描不受影响。V10 只在同一任务读过 API 文档后、2 小时内对该主机的写操作要求审批，不改用户名、不按接口路径一刀切，正常 `GET` 探测和未暴露文档的目标不受影响。加固规则只把第三方代码下载、`git clone`、包安装和远程脚本执行改为审批；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
 
 ## 7. 选择性上线与回滚
 
