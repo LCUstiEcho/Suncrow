@@ -515,6 +515,18 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
 	}
 	item.Params = params
+	if item.Engine == "fingerprintx" {
+		// fingerprintx consumes open HOST:PORT pairs, not bare hosts. The
+		// control plane attaches the ports discovered by the preceding naabu
+		// stage, keyed by target, just like it does for nmap.
+		pairs, err := fingerprintxTargets(targets, inputs.Ports)
+		if err != nil {
+			return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
+		}
+		if err := os.WriteFile(inputFile, []byte(strings.Join(pairs, "\n")+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
 	// Port scanners cannot always infer address family from a bare host list:
 	// nmap needs -6 for IPv6 literals and naabu defaults to IPv4. Derive it
 	// from the claimed work item so mixed/deep port pipelines reach IPv6
@@ -1038,6 +1050,44 @@ func withIPVersion(params json.RawMessage, version string) json.RawMessage {
 	return out
 }
 
+// fingerprintxTargets expands the ports discovered for each target into the
+// HOST:PORT lines fingerprintx expects. It never guesses a port list: without
+// a preceding port scan the work item fails with a clear operator message.
+func fingerprintxTargets(targets []string, ports map[string]string) ([]string, error) {
+	const maxPairs = 50000
+	out := make([]string, 0, len(targets))
+	seen := map[string]struct{}{}
+	for _, raw := range targets {
+		target := strings.TrimSpace(raw)
+		if target == "" {
+			continue
+		}
+		spec := strings.TrimSpace(ports[target])
+		if spec == "" {
+			continue
+		}
+		for _, part := range strings.Split(spec, ",") {
+			port, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil || port < 1 || port > 65535 {
+				continue
+			}
+			pair := net.JoinHostPort(target, strconv.Itoa(port))
+			if _, ok := seen[pair]; ok {
+				continue
+			}
+			seen[pair] = struct{}{}
+			out = append(out, pair)
+			if len(out) > maxPairs {
+				return nil, fmt.Errorf("fingerprintx work item has more than %d target:port pairs; reduce the batch size or port range", maxPairs)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("fingerprintx needs open ports from a preceding port scan; add a naabu stage before it")
+	}
+	return out, nil
+}
+
 func engineCommand(engine string, params json.RawMessage, discoveredPorts string) ([]string, string, error) {
 	var p map[string]any
 	_ = json.Unmarshal(params, &p)
@@ -1350,6 +1400,27 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			}
 		}
 		return args, "output.xml", nil
+	case "fingerprintx":
+		// -w is the per-connection timeout in milliseconds, not a worker count.
+		timeout := paramInt(p, "timeout", 2)
+		if timeout < 1 {
+			timeout = 1
+		}
+		if timeout > 30 {
+			timeout = 30
+		}
+		args := []string{"-l", "/work/input.txt", "--json", "-o", "/work/output.jsonl",
+			"-w", strconv.Itoa(timeout * 1000)}
+		// Fast mode only runs the plugin expected for a port, so a service on
+		// a non-standard port is silently missed. Completeness is the default;
+		// operators can opt into fast mode per stage.
+		if paramBool(p, "fast", false) {
+			args = append(args, "-f")
+		}
+		if paramBool(p, "udp", false) {
+			args = append(args, "-U")
+		}
+		return args, "output.jsonl", nil
 	case "trufflehog":
 		// The helper fetches the assigned in-scope URLs, runs trufflehog over
 		// the bodies, and strips Raw/RawV2 before writing output.jsonl. It

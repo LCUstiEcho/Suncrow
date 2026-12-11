@@ -18,7 +18,7 @@
 | 维度 | Suncrow | ScopeSentry |
 |---|---|---|
 | 定位 | Agent 原生渗透平台，扫描是工具之一 | 分布式资产测绘与漏洞扫描平台 |
-| 扫描引擎 | 固定 9 个，强类型契约（无 shell） | 插件化，任意二进制/脚本可接入 |
+| 扫描引擎 | 固定 11 个，强类型契约（无 shell） | 插件化，任意二进制/脚本可接入 |
 | 编排 | DAG 工作流（stage + depends_on + input + batch） | 固定模块流水线 + 每模块插件开关与参数 |
 | 节点 | PostgreSQL 租约、标签、优先级、排空/维护、出网模式 | MongoDB/Redis 队列、节点模块配置、最大任务数 |
 | 数据 | 资产图谱（来源、质量、多源归一）+ 观测/候选/产物 | 项目/资产分组 + 各类型资产集合 |
@@ -35,7 +35,7 @@
 | 被动 URL / 历史数据 | ✅ gau（wayback/commoncrawl/OTX/urlscan） | ✅ wayback、commoncrawl、alienvault | 作用域/静态后缀/去重/上限在节点侧完成 |
 | 子域接管检测 | ✅ nuclei 接管模板 + 悬挂 CNAME | ✅ 独立模块 | 候选分类 `takeover`，不进 finding |
 | 端口扫描 | ✅ naabu | ✅ rustscan | 对方更快，我们靠 naabu + nmap |
-| 服务/协议指纹 | ✅ nmap `-sV` + product/version/CPE 持久化 | ✅ fingerprintx | fingerprintx 仍可作为 P1 提速项 |
+| 服务/协议指纹 | ✅ nmap `-sV` + fingerprintx + product/version/CPE 持久化 | ✅ fingerprintx | 两条路径：`service-fast` 用 fingerprintx 提速，`port-deep` 用 nmap 深挖 |
 | CDN 跳过 | 🟡 naabu `skip_cdn` 参数 | ✅ 独立 skipcdn 模块 | 我们只有端口阶段的粗粒度开关 |
 | HTTP 探测/截图 | ✅ httpx（含截图） | ✅ httpx（含截图） | 持平 |
 | Web 爬虫 | ✅ katana + headless JS/XHR/表单提取 | ✅ katana + rad | 对方多一个 rad |

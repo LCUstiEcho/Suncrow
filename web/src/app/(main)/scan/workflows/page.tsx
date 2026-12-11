@@ -96,7 +96,19 @@ type EditableStage = {
 
 const INPUT_KINDS = ["root_domain", "domain", "subdomain", "host", "ip", "cidr", "http_url", "url", "service"];
 
-const KNOWN_ENGINES = ["subfinder", "dnsx", "httpx", "naabu", "katana", "nuclei", "ffuf", "nmap", "urls"];
+const KNOWN_ENGINES = [
+  "subfinder",
+  "dnsx",
+  "httpx",
+  "naabu",
+  "katana",
+  "nuclei",
+  "ffuf",
+  "nmap",
+  "fingerprintx",
+  "urls",
+  "trufflehog",
+];
 
 const SEVERITY_PARAMS = { severity: ["low", "medium", "high", "critical"] };
 
@@ -168,6 +180,22 @@ const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }
     stages: [
       { id: "ports", stage: "ports", engine: "naabu", input: "host", batch_size: 1 },
       { id: "services", stage: "services", engine: "nmap", input: "host", batch_size: 10, depends_on: ["ports"] },
+    ],
+  },
+  {
+    id: "service-fast",
+    label: "Service fingerprint (fast)",
+    stages: [
+      { id: "ports", stage: "ports", engine: "naabu", input: "host", batch_size: 1 },
+      {
+        id: "services",
+        stage: "services",
+        engine: "fingerprintx",
+        input: "host",
+        batch_size: 20,
+        depends_on: ["ports"],
+        params: { fast: false, timeout: 2 },
+      },
     ],
   },
   {
