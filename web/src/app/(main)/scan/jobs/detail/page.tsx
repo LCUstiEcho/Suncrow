@@ -76,8 +76,10 @@ const OBSERVATION_VIEWS = [
 
 type ObservationView = (typeof OBSERVATION_VIEWS)[number]["value"];
 
-async function fetchScanObservations(jobID: number, view: ObservationView) {
-  const sp = new URLSearchParams({ limit: "200" });
+const OBSERVATION_PAGE_SIZE = 200;
+
+async function fetchScanObservations(jobID: number, view: ObservationView, offset: number) {
+  const sp = new URLSearchParams({ limit: String(OBSERVATION_PAGE_SIZE), offset: String(offset) });
   const selected = OBSERVATION_VIEWS.find((item) => item.value === view);
   for (const [key, value] of Object.entries(selected?.params ?? {})) {
     sp.set(key, String(value));
@@ -99,6 +101,7 @@ export default function ScanJobDetailPage() {
   const [observations, setObservations] = React.useState<ScanObservation[]>([]);
   const [obsTotal, setObsTotal] = React.useState(0);
   const [obsView, setObsView] = React.useState<ObservationView>("all");
+  const [obsOffset, setObsOffset] = React.useState(0);
   const [candidates, setCandidates] = React.useState<ScanCandidate[]>([]);
   const [candidateCategory, setCandidateCategory] = React.useState("all");
   const [showDuplicates, setShowDuplicates] = React.useState(false);
@@ -128,7 +131,7 @@ export default function ScanJobDetailPage() {
     try {
       const [detail, obs, cand, art] = await Promise.all([
         api.scanJob(jobID),
-        fetchScanObservations(jobID, obsView),
+        fetchScanObservations(jobID, obsView, obsOffset),
         api.scanJobCandidates(jobID, 200, true),
         api.scanJobArtifacts(jobID),
       ]);
@@ -136,7 +139,7 @@ export default function ScanJobDetailPage() {
       setSteps(detail.steps ?? []);
       setItems(detail.work_items ?? []);
       setObservations(obs.observations ?? []);
-      if (obsView === "all") setObsTotal(obs.total ?? 0);
+      setObsTotal(obs.total ?? 0);
       setCandidates(cand.candidates ?? []);
       setArtifacts(art.artifacts ?? []);
     } catch (err) {
@@ -144,12 +147,33 @@ export default function ScanJobDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [jobID, obsView]);
+  }, [jobID, obsView, obsOffset]);
 
   React.useEffect(() => {
     setLoading(true);
     void load();
   }, [load]);
+
+  const exportObservations = React.useCallback(async () => {
+    try {
+      const sp = new URLSearchParams({ limit: "500", format: "csv" });
+      const selected = OBSERVATION_VIEWS.find((item) => item.value === obsView);
+      for (const [key, value] of Object.entries(selected?.params ?? {})) {
+        sp.set(key, String(value));
+      }
+      const res = await apiFetch(`/scan/jobs/${jobID}/observations?${sp.toString()}`);
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `scan-job-${jobID}-observations.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  }, [jobID, obsView]);
   React.useEffect(() => setVisibleInterval(load, 4000), [load]);
 
   const companyID = job?.company_id;
@@ -569,18 +593,54 @@ export default function ScanJobDetailPage() {
         <TabsContent value="observations" className="mt-4">
           <Card>
             <CardContent className="pt-4">
-              <div className="mb-3 flex flex-wrap gap-1.5">
+              <div className="mb-3 flex flex-wrap items-center gap-1.5">
                 {OBSERVATION_VIEWS.map((view) => (
                   <Button
                     key={view.value}
                     size="sm"
                     variant={obsView === view.value ? "secondary" : "ghost"}
                     className="h-7 px-2 text-xs"
-                    onClick={() => setObsView(view.value)}
+                    onClick={() => {
+                      setObsView(view.value);
+                      setObsOffset(0);
+                    }}
                   >
                     {t(view.label)}
                   </Button>
                 ))}
+                <div className="ml-auto flex items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {obsTotal === 0
+                      ? "0"
+                      : `${obsOffset + 1}-${Math.min(obsOffset + OBSERVATION_PAGE_SIZE, obsTotal)} / ${obsTotal}`}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    disabled={obsOffset === 0}
+                    onClick={() => setObsOffset(Math.max(0, obsOffset - OBSERVATION_PAGE_SIZE))}
+                  >
+                    {t("Previous")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    disabled={obsOffset + OBSERVATION_PAGE_SIZE >= obsTotal}
+                    onClick={() => setObsOffset(obsOffset + OBSERVATION_PAGE_SIZE)}
+                  >
+                    {t("Next")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => void exportObservations()}
+                  >
+                    {t("Export")}
+                  </Button>
+                </div>
               </div>
               <Table>
                 <TableHeader>
