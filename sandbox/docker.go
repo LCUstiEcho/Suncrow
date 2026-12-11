@@ -163,6 +163,98 @@ func (b *DockerBackend) WorkerCount() int {
 	return len(b.tasks)
 }
 
+// Purge removes every container and network this runner created, identified
+// strictly by the suncrow.managed_by label. It is used by the agent's explicit
+// uninstall --purge path; task workspaces and the identity directory are the
+// caller's responsibility.
+func (b *DockerBackend) Purge(ctx context.Context) (PurgeResult, error) {
+	var out PurgeResult
+	var errs []error
+	if err := b.Ping(ctx); err != nil {
+		return out, err
+	}
+
+	b.mu.Lock()
+	b.tasks = map[string]*taskContainers{}
+	b.mu.Unlock()
+
+	filters, _ := json.Marshal(map[string][]string{
+		"label": {LabelManagedBy + "=" + ManagedByRunner},
+	})
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/containers/json?all=true&filters="+url.QueryEscape(string(filters)), nil)
+	if err != nil {
+		return out, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return out, fmt.Errorf("%w: list containers HTTP %d: %s", ErrDockerUnavailable, resp.StatusCode, string(raw))
+	}
+	var containers []struct {
+		ID     string            `json:"Id"`
+		Labels map[string]string `json:"Labels"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&containers); err != nil {
+		return out, err
+	}
+	for _, c := range containers {
+		if c.Labels[LabelManagedBy] != ManagedByRunner || c.ID == "" {
+			continue
+		}
+		del, err := b.dockerDo(ctx, http.MethodDelete, "/containers/"+url.PathEscape(c.ID)+"?force=true&v=true", nil)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		del.Body.Close()
+		if del.StatusCode >= 300 && del.StatusCode != http.StatusNotFound {
+			errs = append(errs, fmt.Errorf("remove container %s: HTTP %d", c.ID, del.StatusCode))
+			continue
+		}
+		out.Containers++
+	}
+
+	resp, err = b.dockerDo(ctx, http.MethodGet, "/networks?filters="+url.QueryEscape(string(filters)), nil)
+	if err != nil {
+		return out, errors.Join(append(errs, err)...)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		errs = append(errs, fmt.Errorf("%w: list networks HTTP %d: %s", ErrDockerUnavailable, resp.StatusCode, string(raw)))
+		return out, errors.Join(errs...)
+	}
+	var networks []struct {
+		ID     string            `json:"Id"`
+		Name   string            `json:"Name"`
+		Labels map[string]string `json:"Labels"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&networks); err != nil {
+		errs = append(errs, err)
+		return out, errors.Join(errs...)
+	}
+	for _, n := range networks {
+		if n.Labels[LabelManagedBy] != ManagedByRunner || n.ID == "" {
+			continue
+		}
+		del, err := b.dockerDo(ctx, http.MethodDelete, "/networks/"+url.PathEscape(n.ID), nil)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		del.Body.Close()
+		if del.StatusCode >= 300 && del.StatusCode != http.StatusNotFound {
+			errs = append(errs, fmt.Errorf("remove network %s (%s): HTTP %d", n.Name, n.ID, del.StatusCode))
+			continue
+		}
+		out.Networks++
+	}
+	if len(errs) > 0 {
+		return out, errors.Join(errs...)
+	}
+	return out, nil
+}
+
 // Recover discovers existing runner-created containers by label on startup.
 // It strictly filters by suncrow.managed_by=suncrow-runner so it never adopts foreign containers.
 func (b *DockerBackend) Recover(ctx context.Context) (int, error) {

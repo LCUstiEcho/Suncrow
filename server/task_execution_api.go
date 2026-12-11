@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -624,4 +625,67 @@ func (s *Server) reinstallTunnelReservations(tunnelID string) {
 				tunnelID, record.ReservationID, err)
 		}
 	}
+	workers, err := store.PausedWorkersForTunnel(context.Background(), tunnelID)
+	if err != nil {
+		log.Printf("[agent-link] tunnel=%s paused worker scan: %v", tunnelID, err)
+		return
+	}
+	for _, workerID := range workers {
+		go s.recoverWorkerReservations(workerID)
+	}
+}
+
+// workerRecoverMu serializes restore scans so a worker attach and a tunnel
+// attach racing each other cannot preflight the same task twice.
+var workerRecoverMu sync.Mutex
+
+// recoverWorkerReservations re-creates reservations for tasks paused by this
+// worker's link drop. It deliberately does not persist or reuse the previous
+// plaintext token: preflight re-checks authorization, reachability and
+// capacity, issues a fresh token, and installs it on the same worker/tunnel
+// pair. The task stays paused; an operator resume is still required.
+func (s *Server) recoverWorkerReservations(workerID string) {
+	workerRecoverMu.Lock()
+	defer workerRecoverMu.Unlock()
+	store := s.taskExecutionStore()
+	if store == nil {
+		return
+	}
+	if s.agentLinkFor(workerID) == nil {
+		return
+	}
+	loadCtx, loadCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	tasks, err := store.PausedTasksForWorker(loadCtx, workerID)
+	loadCancel()
+	if err != nil {
+		log.Printf("[agent-link] worker=%s paused task scan: %v", workerID, err)
+		return
+	}
+	if len(tasks) == 0 {
+		return
+	}
+	recovered := 0
+	for _, task := range tasks {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		result, err := store.Preflight(ctx, task.TaskID, db.TaskPreflightRequest{
+			WorkerID: workerID,
+			TunnelID: task.TunnelID,
+		}, "agent-link-auto-recover")
+		if err == nil {
+			err = s.installEgressReservation(ctx, result)
+		}
+		if err != nil {
+			log.Printf("[agent-link] worker=%s task=%d reservation restore failed: %v", workerID, task.TaskID, err)
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if rerr := store.RevokeActiveReservation(cleanupCtx, task.TaskID, "agent-link-auto-recover", "automatic reservation restore failed"); rerr != nil {
+				log.Printf("[agent-link] worker=%s task=%d restore cleanup: %v", workerID, task.TaskID, rerr)
+			}
+			cleanupCancel()
+			cancel()
+			continue
+		}
+		cancel()
+		recovered++
+	}
+	log.Printf("[agent-link] worker=%s restored %d/%d paused task reservation(s)", workerID, recovered, len(tasks))
 }

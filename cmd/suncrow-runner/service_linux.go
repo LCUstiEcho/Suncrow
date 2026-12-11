@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func runningAsWindowsService() bool { return false }
@@ -101,6 +103,9 @@ func installAgentService(args []string) error {
 func uninstallAgentService(args []string) error {
 	fs := flag.NewFlagSet("uninstall-service", flag.ContinueOnError)
 	serviceName := fs.String("service-name", "suncrow-agent", "systemd unit name")
+	dataDir := fs.String("data-dir", envOr("SUNCROW_AGENT_DATA_DIR", defaultAgentDataDir()), "agent identity/data directory")
+	purge := fs.Bool("purge", false, "also delete runner containers, task data, and the agent identity directory")
+	yes := fs.Bool("yes", false, "confirm --purge deletion")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -108,12 +113,25 @@ func uninstallAgentService(args []string) error {
 	if !unitNamePattern.MatchString(name) {
 		return fmt.Errorf("invalid service name %q", name)
 	}
+	if *purge {
+		if err := requirePurgeConfirmation(*yes, "the systemd service and local runner state"); err != nil {
+			return err
+		}
+	}
 	_ = runSystemctl("disable", "--now", name)
 	path := filepath.Join("/etc/systemd/system", name+".service")
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove unit %s: %w", path, err)
 	}
-	return runSystemctl("daemon-reload")
+	if err := runSystemctl("daemon-reload"); err != nil {
+		return err
+	}
+	if !*purge {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return purgeLocalState(ctx, *dataDir)
 }
 
 func runSystemctl(args ...string) error {

@@ -536,6 +536,9 @@ func ensureSchema(raw json.RawMessage) map[string]any {
 // ---------- command: render the command → reuse the Bash low-level run ----------
 
 func (s *Server) runCommandTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+	if tc != nil && tc.ToolUseID != "" {
+		ctx = agent.WithExecID(ctx, tc.ToolUseID)
+	}
 	var spec commandExec
 	_ = json.Unmarshal(execRaw, &spec)
 	if strings.TrimSpace(spec.Command) == "" {
@@ -593,6 +596,9 @@ func (s *Server) runCommandTool(ctx context.Context, key string, execRaw json.Ra
 // ---------- script (Python only): temp file + stdin JSON + env ----------
 
 func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+	if tc != nil && tc.ToolUseID != "" {
+		ctx = agent.WithExecID(ctx, tc.ToolUseID)
+	}
 	var spec scriptExec
 	_ = json.Unmarshal(execRaw, &spec)
 	if strings.TrimSpace(spec.Code) == "" {

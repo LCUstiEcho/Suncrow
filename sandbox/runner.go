@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Backend is the container lifecycle backend used by RunnerServer (DockerBackend in production,
@@ -30,6 +31,8 @@ type RunnerServer struct {
 	backend Backend
 	mux     *http.ServeMux
 	taskFS  *TaskFSStore
+	execs   *execResultCache
+	spool   *execSpool
 }
 
 // NewRunnerServer builds an authenticated RunnerServer. Empty token is refused.
@@ -46,6 +49,7 @@ func NewRunnerServer(token, version string, backend Backend) (*RunnerServer, err
 		version: version,
 		backend: backend,
 		mux:     http.NewServeMux(),
+		execs:   newExecResultCache(defaultExecCacheTTL, defaultExecCacheMaxEntries, defaultExecCacheMaxBytes),
 	}
 	rs.mux.HandleFunc("GET /v1/health", rs.withAuth(rs.handleHealth))
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/exec", rs.withAuth(rs.handleExec))
@@ -64,6 +68,18 @@ func NewRunnerServer(token, version string, backend Backend) (*RunnerServer, err
 // Docker/Kubernetes backend mounts for task containers.
 func (rs *RunnerServer) EnableTaskFS(tasksDir string) {
 	rs.taskFS = NewTaskFSStore(tasksDir)
+}
+
+// EnableExecSpool persists completed exec results under dir so a process
+// restart can still answer a retried exec_id. Zero ttl/maxBytes use the
+// built-in defaults (7 days, 256 MiB).
+func (rs *RunnerServer) EnableExecSpool(dir string, ttl time.Duration, maxBytes int64) error {
+	sp, err := newExecSpool(dir, ttl, maxBytes)
+	if err != nil {
+		return err
+	}
+	rs.spool = sp
+	return nil
 }
 
 // Handler returns the HTTP handler for suncrow-runner.
@@ -126,7 +142,36 @@ func (rs *RunnerServer) handleExec(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("[runner] task %s: dropped %d invalid scope entries: %q", taskID, len(req.droppedScope), d)
 	}
+	entry, leader, err := rs.execs.begin(r.Context(), execCacheKey(taskID, req.ExecID))
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			// The caller went away while waiting for the in-flight execution.
+			// No response is useful at this point; report a request timeout.
+			writeRunnerErr(w, http.StatusRequestTimeout, "exec canceled while waiting for an identical in-flight call")
+			return
+		}
+		rs.writeBackendErr(w, err)
+		return
+	}
+	if !leader {
+		writeRunnerJSON(w, http.StatusOK, entry.resp)
+		return
+	}
+	if req.ExecID != "" && rs.spool != nil {
+		if cached, ok := rs.spool.load(taskID, req.ExecID, time.Now()); ok {
+			cached.Cached = true
+			rs.execs.complete(entry, cached, nil)
+			writeRunnerJSON(w, http.StatusOK, cached)
+			return
+		}
+	}
 	res, err := rs.backend.Exec(r.Context(), taskID, req)
+	if err == nil && req.ExecID != "" && rs.spool != nil {
+		if serr := rs.spool.store(taskID, req.ExecID, res, time.Now()); serr != nil {
+			log.Printf("[runner] task %s: persist exec_id=%s result: %v", taskID, req.ExecID, serr)
+		}
+	}
+	rs.execs.complete(entry, res, err)
 	if err != nil {
 		rs.writeBackendErr(w, err)
 		return
@@ -156,6 +201,10 @@ func (rs *RunnerServer) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if err := rs.backend.Delete(r.Context(), taskID); err != nil {
 		rs.writeBackendErr(w, err)
 		return
+	}
+	rs.execs.dropTask(taskID)
+	if rs.spool != nil {
+		rs.spool.dropTask(taskID)
 	}
 	writeRunnerJSON(w, http.StatusOK, DeleteResponse{Deleted: true})
 }

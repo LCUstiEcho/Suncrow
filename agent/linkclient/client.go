@@ -272,13 +272,30 @@ func Run(ctx context.Context, opts RunOptions) error {
 	if opts.StartedAt.IsZero() {
 		opts.StartedAt = time.Now()
 	}
+	// Build the worker runner once for the life of the process. Rebuilding it
+	// per reconnect would throw away the Docker backend's adopted containers
+	// and the runner's exec idempotency cache, so a retried tool call after a
+	// link flap could execute twice or stop finding its task container.
+	var workerHandler http.Handler
+	if opts.WorkerRunner != nil {
+		identity, _, _, err := loadIdentity(opts.DataDir)
+		if err != nil {
+			return err
+		}
+		if identity.ExecutionMode == "worker" {
+			workerHandler, err = opts.WorkerRunner(ctx)
+			if err != nil {
+				return fmt.Errorf("worker runner init: %w", err)
+			}
+		}
+	}
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
 		start := time.Now()
-		err := runOnce(ctx, opts)
+		err := runOnce(ctx, opts, workerHandler)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -325,7 +342,7 @@ func validatePivotRunOptions(opts *PivotOptions) error {
 	return nil
 }
 
-func runOnce(ctx context.Context, opts RunOptions) error {
+func runOnce(ctx context.Context, opts RunOptions, workerHandler http.Handler) error {
 	identity, caPEM, cert, err := loadIdentity(opts.DataDir)
 	if err != nil {
 		return err
@@ -340,13 +357,6 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 	controlSeq, err := loadControlSequencer(opts.DataDir)
 	if err != nil {
 		return err
-	}
-	var workerHandler http.Handler
-	if identity.ExecutionMode == "worker" && opts.WorkerRunner != nil {
-		workerHandler, err = opts.WorkerRunner(ctx)
-		if err != nil {
-			return fmt.Errorf("worker runner init: %w", err)
-		}
 	}
 	epoch, err := nextEpoch(opts.DataDir)
 	if err != nil {

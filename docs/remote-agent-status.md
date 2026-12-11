@@ -1,4 +1,4 @@
-# 内网代理落地状态（2026-12-10）
+# 内网代理落地状态（2026-12-11）
 
 本稿描述“内网代理 / 远程 Agent”当前实现状态；协议、数据模型和验收细节以
 [remote-agent.md](remote-agent.md) 为准。
@@ -79,9 +79,20 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
   远程执行入口：在绑定位置运行 `id; pwd`，经 TaskFS 写标记并在任务容器
   `/workspace` 读回，再用容器内 curl 走 worker bridge → panel connector →
   tunnel 取回 HTTP 状态；逐项返回结果并写 `proxy.exec.verify` 审计。
-- **重连 fail-closed**：worker 每次 attach 时 panel 先暂停其绑定任务并撤销
-  reservation。worker 不持久化 token 明文，panel 重启也不会补发断线事件，
-  因此旧 reservation 不能继续显示为可用；操作员重新 preflight 即可。
+- **执行幂等**：`ExecRequest` 新增 `exec_id`，agent 用模型 tool-use id 作为
+  稳定键；runner 按 `task + exec_id` 单飞去重，成功结果同时进内存缓存
+  （15 分钟/1024 条/32 MiB）和本地 spool（7 天/256 MiB，任务删除时清理）。
+  链路抖动或 agent 进程重启后，重试同一 tool call 返回原结果，不会重复执行。
+- **worker 重连接管**：agent 的 worker runner 在进程内只构建一次，link 重建
+  不再丢弃 Docker backend、已按 label 接管的容器和 exec 缓存。panel 在
+  worker attach 时先 fail-closed 暂停任务，再按原 `worker + tunnel` 组合
+  异步重跑 preflight，重新校验授权/可达性/容量并签发新 token、重装 tunnel
+  reservation 和 worker bridge。成功后任务保持 paused，操作员直接 resume，
+  不需要重新 preflight；失败则释放新 reservation 并继续暂停。
+- **本机彻底清理**：`uninstall-service --purge --yes` 和独立
+  `purge --data-dir <dir> --yes` 会清理 runner 标签管理的 Docker
+  容器/网络、任务工作区、egress 审计、exec spool、证书和 `agent.json`；
+  拒绝删除卷根或过宽路径。
 
 ## 仍需后续
 
@@ -112,6 +123,11 @@ Windows legacy、真实 Docker/Windows Server 端到端验收仍未完成。当�
 
 ## 验证状态
 
+- 2026-12-11 完成 exec 幂等与 worker 重连接管：sandbox race 测试覆盖同
+  `exec_id` 单飞、成功回放、失败不缓存、TTL/容量淘汰、spool 跨进程回放与
+  路径穿越拒绝；真实 PostgreSQL 测试覆盖 paused worker 任务扫描和 assigned
+  过滤。`go build ./db ./server ./agent/... ./sandbox/... ./cmd/...`、
+  Windows amd64 交叉编译、`go vet` 均通过。
 - 2026-12-11 完成跨公司自动选链（Kali + 真实 PostgreSQL）。新增
   `db/task_execution_cross_company_test.go`：主公司无出口、子公司在授权集合内
   且 tunnel 覆盖 scope 时，preflight 选中子公司 tunnel 和同公司 worker，

@@ -101,6 +101,27 @@ func ResolveSandboxRunInfo(ctx context.Context) (SandboxRunInfo, bool) {
 	return v, true
 }
 
+type execIDContextKey struct{}
+
+// WithExecID attaches a stable idempotency key to sandbox executions derived
+// from this context. Callers use the model's tool-use id so a retry of the
+// same tool call after a link reconnect replays the completed result instead
+// of running the command twice.
+func WithExecID(ctx context.Context, execID string) context.Context {
+	if ctx == nil || strings.TrimSpace(execID) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, execIDContextKey{}, execID)
+}
+
+func execIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(execIDContextKey{}).(string)
+	return id
+}
+
 // containerWorkdir maps a panel WorkingDir under TaskDir onto /workspace inside the worker.
 func containerWorkdir(taskDir, workingDir string) string {
 	if strings.TrimSpace(workingDir) == "" || strings.TrimSpace(taskDir) == "" {
@@ -136,6 +157,7 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		return sandbox.ExecResponse{}, err
 	}
 	req := sandbox.ExecRequest{
+		ExecID:            execIDFromContext(ctx),
 		Argv:              argv,
 		Workdir:           containerWorkdir(info.TaskDir, workingDir),
 		TimeoutMS:         timeoutMS,
@@ -180,6 +202,7 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 	if tc != nil {
 		workDir = tc.WorkingDir
 		env = tc.Env
+		ctx = WithExecID(ctx, tc.ToolUseID)
 	}
 	resp, err := ExecInSandbox(ctx, []string{"bash", "-c", in.Command}, workDir, in.TimeoutMS, env)
 	if err != nil {
