@@ -80,7 +80,7 @@ Suncrow 单一控制面
 
 - 控制面高可用和多控制面协调；
 - APP / 小程序自动采集与独立 ICP 数据源；
-- UDP 扫描、NSE 脚本；弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
+- 弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
 - 插件市场。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API 和运维演练已落地，控制面高可用仍属于路线图。
@@ -266,6 +266,18 @@ TLS 与证书只在直连 pinned dialer（`intercept.GateOn`）时采集。经�
 跨作业去重解决同一模板在每个作业重复出现的问题：`0082_scan_candidate_dedup.sql` 增加 `fingerprint`、`dedup_key` 和 `duplicate_of`。指纹由企业、资产、引擎、模板、类别、严重级别、URL 路径和标题归一后哈希；查询参数和 fragment 会被丢弃，避免同一问题因参数不同被拆成多条。规范行持有唯一 `dedup_key`，重复行保留自己的 `job_id` / `observation_id` 并指向规范行。默认候选列表只显示规范行，API 传 `include_duplicates=1` 或作业详情打开“重复项”后可见全部。
 
 Agent 确认的漏洞也按同一原则去重：`0085_finding_dedup.sql` 让 `findings` 拥有 `fingerprint`、唯一的 `dedup_key` 和 `duplicate_of`。指纹不包含 task_id，而是由 `vulnclass + name + severity + 归一化 asset_ids + 证据中的 URL host/path` 组成；无资产锚点的 finding 才把 task_id 纳入指纹，避免把无关任务合并。重复 finding 仍保留自己的 task/node 行，列表和统计默认不重复计数；API 传 `include_duplicates=1` 或页面打开“重复项”后可见，重复项不会再触发一次漏洞通知。
+
+### 2.5.4 UDP 扫描与 NSE 安全脚本
+
+naabu 2.3.5 只支持 SYN/CONNECT TCP，没有 UDP 模式，因此 UDP 端口发现直接由 nmap 承担：
+
+- 新增内置工作流 `udp-surface`：`nmap -sU --top-ports 50 -sV`，并把常用的 `dns-nsid`、`ntp-info`、`snmp-info` 作为安全 NSE 脚本；
+- 新增内置工作流 `port-nse`：naabu 扫描 TCP top-1000 后，nmap 做服务识别并运行 HTTP/TLS 安全脚本；
+- nmap 阶段参数支持 `protocol: tcp | udp | both`、`ports`、`top_ports`、`version_intensity`、`nse_safe`、`nse_scripts`、`nse_timeout`；
+- `open_ports` 条目增加 `protocol`，合并键从 `port` 改为 `(port, protocol)`，TCP 53 和 UDP 53 不再互相覆盖；nmap 的端口提示也按当前阶段协议过滤；
+- NSE 只允许非侵入式脚本：内置 safe 预设之外，`nse_scripts` 必须是合法的脚本名，`brute`、`exploit`、`dos`、`fuzzer`、`intrusive`、`malware`、`vuln`、`auth`、`external` 等类别直接拒绝；脚本默认 60 秒超时；
+- UDP 扫描需要读取 ICMP 错误，因此只有 nmap UDP 工作项会单独获得 `NET_RAW` 并以 uid 0 运行；容器仍然是只读根文件系统、其余 capability 全部丢弃，并保留内存/CPU/PID 限制。其余引擎继续使用无特权配置。
+- UDP 不经过只支持 TCP 的 egress/tunnel；UDP 作业要求扫描节点具备到目标的直连网络路径，现有远程出口代理不会转发 UDP。
 
 ### 2.6 当前容器镜像的真实差异
 

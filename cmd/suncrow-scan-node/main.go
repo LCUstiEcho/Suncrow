@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -537,7 +538,8 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	if imageErr != nil {
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, imageErr.Error(), nil)
 	}
-	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, claim.EgressLabel, browserRequested(claim.WorkItem.Engine, claim.WorkItem.Params), engineArgs)...)
+	needsRaw := scanNeedsRawSockets(claim.WorkItem.Engine, claim.WorkItem.Params)
+	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, needsRaw, claim.EgressLabel, browserRequested(claim.WorkItem.Engine, claim.WorkItem.Params), engineArgs)...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	runErr := cmd.Run()
@@ -576,6 +578,15 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 			status = scan.RunStatusFailed
 			errText = strings.TrimSpace(errText + " parse: " + parseErr.Error())
 		} else {
+			if item.Engine == "naabu" {
+				for i := range res.Assets {
+					for j := range res.Assets[i].OpenPorts {
+						if res.Assets[i].OpenPorts[j].Protocol == "" {
+							res.Assets[i].OpenPorts[j].Protocol = "tcp"
+						}
+					}
+				}
+			}
 			if item.Engine == "httpx" {
 				if ids := c.uploadScreenshots(ctx, claim, workDir, outputPath); len(ids) > 0 {
 					for i := range res.Assets {
@@ -838,7 +849,7 @@ func (c *nodeClient) engineImage(claim scan.WorkClaim) (string, error) {
 	return image, nil
 }
 
-func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, screenshot bool, args []string) []string {
+func dockerArgs(cfg config, name, workDir, image, engine string, needsRaw bool, egressLabel string, screenshot bool, args []string) []string {
 	memory := cfg.engineMemory
 	pidsLimit := "256"
 	if screenshot {
@@ -865,6 +876,12 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, sc
 	if pidsLimit != "" {
 		out = append(out, "--pids-limit", pidsLimit)
 	}
+	if needsRaw {
+		// UDP scans must read ICMP errors (and send packets below connect()).
+		// The container stays read-only with every other capability dropped and
+		// keeps its memory/CPU limits; only NET_RAW is re-added.
+		out = append(out, "--user", "0:0", "--cap-add", "NET_RAW")
+	}
 	if screenshot {
 		// Chromium crashes to a zero-byte PNG when its shared-memory segment is
 		// exhausted. Docker's 64 MiB default is not enough for image-heavy pages.
@@ -883,6 +900,24 @@ func dockerArgs(cfg config, name, workDir, image, engine, egressLabel string, sc
 	}
 	out = append(out, image)
 	return append(out, args...)
+}
+
+// scanNeedsRawSockets reports whether an engine invocation needs raw-socket
+// privileges. Only nmap UDP scanning does; every other engine keeps the
+// hardened unprivileged defaults.
+func scanNeedsRawSockets(engine string, params json.RawMessage) bool {
+	if engine != "nmap" {
+		return false
+	}
+	var p map[string]any
+	if json.Unmarshal(params, &p) != nil {
+		return false
+	}
+	switch strings.ToLower(paramString(p, "protocol")) {
+	case "udp", "both", "tcp,udp", "udp,tcp":
+		return true
+	}
+	return false
 }
 
 // screenshotEngineMemory raises the engine limit for Chromium-backed jobs. The
@@ -1073,8 +1108,14 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			args = append(args, "-rate", strconv.Itoa(rate))
 		}
 		if ports := paramString(p, "ports"); ports != "" {
+			if !validPortSpec(ports) {
+				return nil, "", fmt.Errorf("invalid port list %q", ports)
+			}
 			args = append(args, "-p", ports)
 		} else if top := paramString(p, "top_ports"); top != "" {
+			if top != "full" && !allDigits(top) {
+				return nil, "", fmt.Errorf("invalid top_ports %q", top)
+			}
 			args = append(args, "-top-ports", top)
 		}
 		return args, "output.jsonl", nil
@@ -1231,7 +1272,26 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		}
 		return args, "output.jsonl", nil
 	case "nmap":
-		args := []string{"-iL", "/work/input.txt", "-Pn", "-sT", "-sV", "-oX", "/work/output.xml"}
+		protocol := strings.ToLower(paramString(p, "protocol"))
+		if protocol == "" {
+			protocol = "tcp"
+		}
+		args := []string{"-iL", "/work/input.txt", "-Pn"}
+		switch protocol {
+		case "tcp":
+			args = append(args, "-sT")
+		case "udp":
+			args = append(args, "-sU")
+		case "both", "tcp,udp", "udp,tcp":
+			args = append(args, "-sSU")
+			protocol = "both"
+		default:
+			return nil, "", fmt.Errorf("unsupported nmap protocol %q (want tcp, udp or both)", protocol)
+		}
+		if paramBool(p, "service_detection", true) {
+			args = append(args, "-sV")
+		}
+		args = append(args, "-oX", "/work/output.xml")
 		switch strings.ToLower(paramString(p, "ip_version")) {
 		case "6":
 			args = append(args, "-6")
@@ -1239,14 +1299,140 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			return nil, "", errors.New("nmap requires IPv4 and IPv6 targets in separate work items")
 		}
 		if strings.TrimSpace(discoveredPorts) != "" {
+			if !validPortSpec(discoveredPorts) {
+				return nil, "", fmt.Errorf("invalid discovered port list %q", discoveredPorts)
+			}
 			args = append(args, "-p", discoveredPorts)
+		} else if ports := paramString(p, "ports"); ports != "" {
+			if !validPortSpec(ports) {
+				return nil, "", fmt.Errorf("invalid port list %q", ports)
+			}
+			args = append(args, "-p", ports)
+		} else if top := paramString(p, "top_ports"); top != "" {
+			if !allDigits(top) {
+				return nil, "", fmt.Errorf("invalid top_ports %q", top)
+			}
+			args = append(args, "--top-ports", top)
+		} else if protocol == "udp" {
+			args = append(args, "--top-ports", "100")
 		}
 		if intensity := paramInt(p, "version_intensity", 0); intensity > 0 && intensity <= 9 {
 			args = append(args, "--version-intensity", strconv.Itoa(intensity))
 		}
+		scripts, err := nmapScripts(p, protocol)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(scripts) > 0 {
+			args = append(args, "--script", strings.Join(scripts, ","))
+			timeout := paramInt(p, "nse_timeout", 60)
+			if timeout > 0 {
+				args = append(args, "--script-timeout", strconv.Itoa(timeout)+"s")
+			}
+		}
 		return args, "output.xml", nil
 	}
 	return nil, "", fmt.Errorf("unsupported engine %q", engine)
+}
+
+// NSE scripts run inside the target's protocol stack, so the allowlist keeps
+// the engine to non-intrusive discovery. Categories that can brute-force,
+// exploit or flood a service are rejected outright; operators can still name
+// individual scripts from the built-in safe/discovery set.
+var (
+	nseScriptName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$`)
+	portSpec      = regexp.MustCompile(`^[0-9][0-9,\-]*$`)
+	nseDenied     = map[string]bool{
+		"auth": true, "brute": true, "dos": true, "exploit": true,
+		"external": true, "fuzzer": true, "intrusive": true, "malware": true,
+		"vuln": true,
+	}
+	nseDefaultTCP = []string{
+		"http-title", "http-headers", "http-methods",
+		"http-security-headers", "ssl-cert",
+	}
+	nseDefaultUDP = []string{"dns-nsid", "ntp-info", "snmp-info"}
+)
+
+func validPortSpec(spec string) bool {
+	return len(spec) <= 4096 && portSpec.MatchString(spec)
+}
+
+func allDigits(s string) bool {
+	if s == "" || len(s) > 10 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// nmapScripts merges the safe preset with operator-named scripts. The result is
+// a de-duplicated, validated list ready for one --script argument.
+func nmapScripts(p map[string]any, protocol string) ([]string, error) {
+	var scripts []string
+	if paramBool(p, "nse_safe", false) {
+		if protocol == "tcp" || protocol == "both" {
+			scripts = append(scripts, nseDefaultTCP...)
+		}
+		if protocol == "udp" || protocol == "both" {
+			scripts = append(scripts, nseDefaultUDP...)
+		}
+	}
+	for _, raw := range paramStringList(p, "nse_scripts") {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		if name == "" {
+			continue
+		}
+		if nseDenied[name] {
+			return nil, fmt.Errorf("NSE category %q is not allowed; only safe discovery scripts may run", name)
+		}
+		if !nseScriptName.MatchString(name) {
+			return nil, fmt.Errorf("invalid NSE script name %q", raw)
+		}
+		scripts = append(scripts, name)
+	}
+	seen := make(map[string]bool, len(scripts))
+	out := scripts[:0]
+	for _, name := range scripts {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	if len(out) > 32 {
+		return nil, errors.New("too many NSE scripts (max 32)")
+	}
+	return out, nil
+}
+
+// paramStringList accepts a JSON array or a comma/space separated string.
+func paramStringList(p map[string]any, key string) []string {
+	value, ok := p[key]
+	if !ok {
+		return nil
+	}
+	switch v := value.(type) {
+	case string:
+		return strings.FieldsFunc(v, func(r rune) bool {
+			return r == ',' || r == ' ' || r == '\t' || r == '\n'
+		})
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // defaultFFUFWordlist is baked into Dockerfile.scan-engine. A work item names

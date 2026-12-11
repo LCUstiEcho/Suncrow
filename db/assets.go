@@ -100,10 +100,12 @@ type ParamItem struct {
 	Type     string `json:"type,omitempty"`
 }
 
-// PortService is one entry in open_ports: {"port":22,"service":"ssh"}.
+// PortService is one entry in open_ports: {"port":22,"protocol":"tcp","service":"ssh"}.
+// Protocol is omitted for legacy TCP rows.
 type PortService struct {
-	Port    int    `json:"port"`
-	Service string `json:"service,omitempty"`
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol,omitempty"`
+	Service  string `json:"service,omitempty"`
 }
 
 // AssetStore operates on the assets table.
@@ -302,7 +304,11 @@ func marshalStringArray(items []string) string {
 func marshalPortServices(ps []PortService) (string, error) {
 	items := make([]map[string]any, len(ps))
 	for i, p := range ps {
-		items[i] = map[string]any{"port": p.Port, "service": p.Service}
+		item := map[string]any{"port": p.Port, "service": p.Service}
+		if p.Protocol != "" {
+			item["protocol"] = p.Protocol
+		}
+		items[i] = item
 	}
 	return marshalJSONBArray(items)
 }
@@ -524,9 +530,10 @@ ON CONFLICT (ip) WHERE type = 'ip' DO UPDATE SET
     bound_domains = (SELECT ARRAY(SELECT DISTINCT unnest(assets.bound_domains || EXCLUDED.bound_domains))),
     open_ports    = (
         SELECT ARRAY(
-            SELECT DISTINCT ON ((elem->>'port')::int) elem
+            SELECT DISTINCT ON ((elem->>'port')::int, COALESCE(NULLIF(elem->>'protocol', ''), 'tcp')) elem
             FROM unnest(assets.open_ports || EXCLUDED.open_ports) AS elem
             ORDER BY (elem->>'port')::int,
+                     COALESCE(NULLIF(elem->>'protocol', ''), 'tcp'),
                      CASE WHEN elem->>'service' IS NOT NULL AND elem->>'service' <> '' THEN 0 ELSE 1 END
         )
     ),
@@ -577,9 +584,10 @@ func (s *AssetStore) AppendIPPort(ipStr string, port int, serviceName string) er
 UPDATE assets SET
     open_ports = (
         SELECT ARRAY(
-            SELECT DISTINCT ON ((elem->>'port')::int) elem
+            SELECT DISTINCT ON ((elem->>'port')::int, COALESCE(NULLIF(elem->>'protocol', ''), 'tcp')) elem
             FROM unnest(open_ports || ARRAY[$1::jsonb]) AS elem
             ORDER BY (elem->>'port')::int,
+                     COALESCE(NULLIF(elem->>'protocol', ''), 'tcp'),
                      CASE WHEN elem->>'service' IS NOT NULL AND elem->>'service' <> '' THEN 0 ELSE 1 END
         )
     ),

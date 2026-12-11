@@ -94,7 +94,7 @@ func TestHttpxScreenshotThreadsAreCapped(t *testing.T) {
 
 func TestDockerArgsApplyEngineResourceLimits(t *testing.T) {
 	cfg := config{instanceID: "test", dockerNetwork: "bridge", engineMemory: "1g", engineCPUs: "2"}
-	args := dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", "direct", false, nil)
+	args := dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", false, "direct", false, nil)
 	for _, want := range [][2]string{{"--memory", "1g"}, {"--memory-swap", "1g"}, {"--cpus", "2"}} {
 		idx := slices.Index(args, want[0])
 		if idx < 0 || idx+1 >= len(args) || args[idx+1] != want[1] {
@@ -105,7 +105,7 @@ func TestDockerArgsApplyEngineResourceLimits(t *testing.T) {
 
 func TestScreenshotContainerGetsSharedMemoryAndMemoryFloor(t *testing.T) {
 	cfg := config{instanceID: "test", dockerNetwork: "bridge", engineMemory: "1g", engineCPUs: "2"}
-	args := dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", "direct", true, nil)
+	args := dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", false, "direct", true, nil)
 	for _, want := range [][2]string{{"--memory", "2g"}, {"--memory-swap", "2g"}, {"--shm-size", "512m"}} {
 		idx := slices.Index(args, want[0])
 		if idx < 0 || idx+1 >= len(args) || args[idx+1] != want[1] {
@@ -117,7 +117,7 @@ func TestScreenshotContainerGetsSharedMemoryAndMemoryFloor(t *testing.T) {
 	}
 
 	cfg.engineMemory = "3g"
-	args = dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", "direct", true, nil)
+	args = dockerArgs(cfg, "scan-test", "/tmp/work", "engine:test", "httpx", false, "direct", true, nil)
 	idx := slices.Index(args, "--memory")
 	if idx < 0 || idx+1 >= len(args) || args[idx+1] != "3g" {
 		t.Fatalf("configured memory was lowered: %v", args)
@@ -649,6 +649,91 @@ func TestNmapUsesDiscoveredPorts(t *testing.T) {
 	}
 }
 
+func TestNmapUDPScanAndSafeScripts(t *testing.T) {
+	params := json.RawMessage(`{"protocol":"udp","top_ports":"50","nse_safe":true}`)
+	args, _, err := engineCommand("nmap", params, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-sU") || slices.Contains(args, "-sT") {
+		t.Fatalf("UDP scan should use -sU only: %v", args)
+	}
+	if got := flagValue(args, "--top-ports"); got != "50" {
+		t.Fatalf("--top-ports = %q, want 50: %v", got, args)
+	}
+	scripts := flagValue(args, "--script")
+	for _, want := range []string{"dns-nsid", "ntp-info", "snmp-info"} {
+		if !strings.Contains(scripts, want) {
+			t.Fatalf("UDP safe scripts missing %s: %v", want, args)
+		}
+	}
+	if strings.Contains(scripts, "http-title") {
+		t.Fatalf("UDP scan should not run TCP-only HTTP scripts: %v", args)
+	}
+	if got := flagValue(args, "--script-timeout"); got != "60s" {
+		t.Fatalf("--script-timeout = %q, want 60s", got)
+	}
+}
+
+func TestNmapBothProtocolsAndCustomScripts(t *testing.T) {
+	params := json.RawMessage(`{"protocol":"tcp,udp","nse_safe":true,"nse_scripts":["http-vhosts"]}`)
+	args, _, err := engineCommand("nmap", params, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-sSU") {
+		t.Fatalf("both protocol scan should use -sSU: %v", args)
+	}
+	scripts := flagValue(args, "--script")
+	if !strings.Contains(scripts, "http-title") || !strings.Contains(scripts, "dns-nsid") || !strings.Contains(scripts, "http-vhosts") {
+		t.Fatalf("combined scripts = %q", scripts)
+	}
+}
+
+func TestNmapRejectsUnsafeNSECategory(t *testing.T) {
+	params := json.RawMessage(`{"nse_scripts":"brute,exploit"}`)
+	if _, _, err := engineCommand("nmap", params, "22,80"); err == nil {
+		t.Fatal("brute/exploit NSE scripts must be rejected")
+	}
+	params = json.RawMessage(`{"nse_scripts":"../../etc/passwd"}`)
+	if _, _, err := engineCommand("nmap", params, "22,80"); err == nil {
+		t.Fatal("path-like NSE script names must be rejected")
+	}
+	if _, _, err := engineCommand("nmap", json.RawMessage(`{"ports":"80 -oN /tmp/x"}`), ""); err == nil {
+		t.Fatal("non-numeric port lists must be rejected")
+	}
+}
+
+func TestScanNeedsRawSockets(t *testing.T) {
+	if !scanNeedsRawSockets("nmap", json.RawMessage(`{"protocol":"udp"}`)) {
+		t.Fatal("UDP nmap needs raw sockets")
+	}
+	if scanNeedsRawSockets("nmap", json.RawMessage(`{"protocol":"tcp"}`)) {
+		t.Fatal("TCP nmap must stay unprivileged")
+	}
+	if scanNeedsRawSockets("naabu", json.RawMessage(`{"protocol":"udp"}`)) {
+		t.Fatal("only nmap UDP needs raw sockets")
+	}
+}
+
+func TestDockerArgsUDPAddsOnlyNetRaw(t *testing.T) {
+	cfg := config{engineMemory: "512m", engineCPUs: "1", dockerNetwork: "bridge"}
+	args := dockerArgs(cfg, "probe", "/tmp/work", "image", "nmap", true, scan.DirectEgressLabel, false, []string{"-sU"})
+	if !slices.Contains(args, "--cap-add") || !slices.Contains(args, "NET_RAW") {
+		t.Fatalf("UDP container missing NET_RAW: %v", args)
+	}
+	if !slices.Contains(args, "--cap-drop=ALL") {
+		t.Fatalf("UDP container must still drop every other capability: %v", args)
+	}
+	if !slices.Contains(args, "--user") || !slices.Contains(args, "0:0") {
+		t.Fatalf("UDP container must run as root to open the raw socket: %v", args)
+	}
+	plain := dockerArgs(cfg, "probe", "/tmp/work", "image", "naabu", false, scan.DirectEgressLabel, false, nil)
+	if slices.Contains(plain, "--cap-add") {
+		t.Fatalf("TCP container must not add capabilities: %v", plain)
+	}
+}
+
 func TestScanTargetIPVersion(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -822,14 +907,14 @@ func TestHttpxScreenshotsDefaultToBrowserResources(t *testing.T) {
 
 func TestDockerArgsApplyProxyOnlyForProxyEgress(t *testing.T) {
 	cfg := config{instanceID: "node-1", dockerNetwork: "bridge", egressProxy: "http://proxy:3128"}
-	direct := dockerArgs(cfg, "c1", "/tmp/work", "image", "httpx", "direct", false, []string{"-l", "x"})
+	direct := dockerArgs(cfg, "c1", "/tmp/work", "image", "httpx", false, "direct", false, []string{"-l", "x"})
 	if !slices.Contains(direct, "/tmp:rw,exec,nosuid,nodev,size=256m") {
 		t.Fatalf("engine tmpfs must allow Chromium helper execution: %v", direct)
 	}
 	if slices.Contains(direct, "HTTP_PROXY=http://proxy:3128") {
 		t.Fatalf("direct egress got proxy env: %v", direct)
 	}
-	proxy := dockerArgs(cfg, "c2", "/tmp/work", "image", "httpx", "proxy-a", false, []string{"-l", "x"})
+	proxy := dockerArgs(cfg, "c2", "/tmp/work", "image", "httpx", false, "proxy-a", false, []string{"-l", "x"})
 	if !slices.Contains(proxy, "HTTP_PROXY=http://proxy:3128") ||
 		!slices.Contains(proxy, "HTTPS_PROXY=http://proxy:3128") ||
 		!slices.Contains(proxy, "ALL_PROXY=http://proxy:3128") {

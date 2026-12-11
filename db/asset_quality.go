@@ -239,19 +239,28 @@ func SanitizeBoundDomains(items []string) []string {
 }
 
 // SanitizePortServices drops invalid ports and placeholders while preserving the
-// first service name seen for each port.
+// first service name seen for each (port, protocol) pair.
 func SanitizePortServices(items []PortService) []PortService {
 	out := make([]PortService, 0, min(len(items), 256))
-	seen := make(map[int]struct{}, len(items))
+	seen := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		if item.Port < 1 || item.Port > 65535 {
 			continue
 		}
-		if _, ok := seen[item.Port]; ok {
+		protocol := strings.ToLower(strings.TrimSpace(item.Protocol))
+		if protocol != "udp" {
+			protocol = "tcp"
+		}
+		key := fmt.Sprintf("%d/%s", item.Port, protocol)
+		if _, ok := seen[key]; ok {
 			continue
 		}
-		seen[item.Port] = struct{}{}
-		out = append(out, PortService{Port: item.Port, Service: SanitizeAssetText(item.Service, 64)})
+		seen[key] = struct{}{}
+		out = append(out, PortService{
+			Port:     item.Port,
+			Protocol: protocol,
+			Service:  SanitizeAssetText(item.Service, 64),
+		})
 		if len(out) >= 256 {
 			break
 		}
