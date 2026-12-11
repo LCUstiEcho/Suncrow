@@ -85,7 +85,8 @@ func (s *Server) appStoreTest(w http.ResponseWriter, r *http.Request) {
 
 type appStoreRow struct {
 	appstore.App
-	ICP string `json:"icp,omitempty"`
+	ICP            string                    `json:"icp,omitempty"`
+	NetworkTargets []db.AppNetworkTargetInput `json:"network_targets,omitempty"`
 }
 
 // POST /api/asset-sources/appstore/search
@@ -201,6 +202,8 @@ func (s *Server) appStoreImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	imported, skipped := 0, 0
+	mappedTargets := 0
+	scanStore := s.scanStore()
 	for _, row := range body.Rows {
 		row.Platform = normalizeAppPlatform(row.Platform)
 		if strings.TrimSpace(row.Name) == "" {
@@ -226,9 +229,17 @@ func (s *Server) appStoreImport(w http.ResponseWriter, r *http.Request) {
 			ExternalID: row.ExternalID,
 			Metadata:   map[string]any{"platform": row.Platform, "store_url": row.StoreURL},
 		})
+		if scanStore != nil && len(row.NetworkTargets) > 0 {
+			targets, targetErr := scanStore.UpsertAppNetworkTargets(assetID, s.approver(r), row.NetworkTargets)
+			if targetErr == nil {
+				mappedTargets += len(targets)
+			}
+		}
 		imported++
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"imported": imported, "skipped": skipped})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"imported": imported, "skipped": skipped, "mapped_targets": mappedTargets,
+	})
 }
 
 func appExtra(app appstore.App) map[string]any {

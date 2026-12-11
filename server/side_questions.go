@@ -272,6 +272,7 @@ func (s *Server) sideParent(w http.ResponseWriter, r *http.Request, kind string)
 }
 
 func (s *Server) registerSideRoutes(mux *apiMux) {
+	s.registerAppTargetRoutes(mux)
 	for _, route := range []struct{ path, kind string }{{"/api/conversations/{id}", "conversation"}, {"/api/tasks/{id}/chat", "main"}, {"/api/tasks/{id}/intents/{iid}", "worker"}} {
 		for _, method := range []string{"GET", "POST", "DELETE"} {
 			s.handle(mux, method+" "+route.path+"/side-questions", perm.Operate, func(w http.ResponseWriter, r *http.Request) {
