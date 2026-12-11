@@ -39,6 +39,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { CompanyAvatar } from "@/components/company-avatar";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import {
@@ -769,23 +770,50 @@ export default function AssetsPage() {
             showClear
             aria-label={t("Filter by company")}
           />
-          <ComboboxContent align="start">
+          <ComboboxContent align="start" className="w-[22rem] shadow-lg ring-border/60 sm:w-[24rem]">
             <ComboboxEmpty>{t("No matching companies")}</ComboboxEmpty>
             <ComboboxList>
               {(option) => (
-                <ComboboxItem key={option.id} value={option}>
+                <ComboboxItem
+                  key={option.id}
+                  value={option}
+                  className="gap-2.5 rounded-md py-1.5 pr-8 pl-1.5 data-highlighted:bg-primary/10"
+                >
                   {option.kind === "company" && option.company ? (
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded bg-primary/10 text-[10px] font-semibold text-primary">
-                      {option.company.name.slice(0, 1).toUpperCase()}
-                    </span>
+                    <CompanyAvatar
+                      name={option.company.name}
+                      logo={option.company.logo_url}
+                      shape="square"
+                      className="size-6"
+                      imageClassName="p-0.5"
+                      fallbackClassName="text-[10px]"
+                    />
                   ) : (
-                    <BuildingIcon className="size-4 text-muted-foreground" />
+                    <span
+                      className={cn(
+                        "flex size-6 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset",
+                        option.kind === "all"
+                          ? "bg-primary/10 text-primary ring-primary/15"
+                          : "bg-muted/60 text-muted-foreground ring-border/60",
+                      )}
+                    >
+                      <BuildingIcon className="size-3.5" />
+                    </span>
                   )}
-                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  <span className="min-w-0 flex-1 truncate text-[13px]" title={option.label}>
+                    {option.label}
+                  </span>
                   {option.kind === "company" && (
-                    <Badge variant="secondary" className="ml-auto tabular-nums">
-                      {option.count}
-                    </Badge>
+                    <span
+                      className={cn(
+                        "ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium text-[11px] tabular-nums ring-1 ring-inset ring-border/50",
+                        (option.count ?? 0) > 0
+                          ? "bg-muted/60 text-foreground/80"
+                          : "bg-muted/30 text-muted-foreground/60",
+                      )}
+                    >
+                      {option.count ?? 0}
+                    </span>
                   )}
                 </ComboboxItem>
               )}
