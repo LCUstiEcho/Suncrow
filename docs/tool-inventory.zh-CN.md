@@ -82,7 +82,7 @@ Agent 工具调用
 
 ## 6. 扫描节点
 
-### 6.1 引擎契约（`scan/engines.go`，10 个，版本锁定）
+### 6.1 引擎契约（`scan/engines.go`，11 个，版本锁定）
 
 | 引擎 | 版本 | 输入 | 用途 |
 |---|---|---|---|
@@ -94,6 +94,7 @@ Agent 工具调用
 | nuclei | 3.3.7 | URL | 模板漏洞扫描 |
 | ffuf | 2.3.0 | URL | 目录 / 参数爆破 |
 | nmap | 7.95 | IP / CIDR / host | 服务与版本识别 |
+| fingerprintx | 1.1.19 | IP / host | 连接式协议/产品/版本识别，配合 naabu 端口列表，比 nmap -sV 更快 |
 | urls | 2.2.4 | domain / root_domain / subdomain | gau 被动 URL 收集 |
 | trufflehog | 3.100.1 | URL | 下载体敏感信息扫描，节点侧强制哈希/掩码 |
 
@@ -101,7 +102,7 @@ Agent 工具调用
 `subdomains.txt` 字典与
 `nuclei-templates`（基线快照 9,642 个 YAML，2024-12-04）。模板随镜像构建固定，不自动更新。
 
-### 6.2 内置工作流（15 条）
+### 6.2 内置工作流（16 条）
 
 | 名称 | 阶段 |
 |---|---|
@@ -120,6 +121,7 @@ Agent 工具调用
 | `web-full` | subfinder → httpx + urls + takeover → katana → secrets + nuclei |
 | `web-secrets` | subfinder → httpx + urls → katana → nuclei exposures + trufflehog |
 | `port-deep` | naabu top-1000 → nmap 深度版本识别 |
+| `service-fast` | naabu top-1000 → fingerprintx 快速协议/产品/版本识别 |
 
 ### 6.3 节点
 
@@ -190,7 +192,7 @@ Python 依赖：`requests` `beautifulsoup4` `lxml` `urllib3` `pyyaml` `jinja2` `
 docker exec suncrow-suncrow-1 sh -lc 'for b in subfinder httpx naabu nuclei ffuf nmap dalfox sqlmap bbot; do printf "%-10s " $b; command -v $b >/dev/null && echo yes || echo no; done'
 
 # 扫描节点引擎与模板
-docker exec suncrow-suncrow-scan-node-1 sh -lc 'for b in subfinder dnsx httpx naabu katana nuclei ffuf nmap gau trufflehog suncrow-secret-fetch chromium; do printf "%-22s " $b; command -v $b >/dev/null && echo yes || echo no; done; find /opt/nuclei-templates -name "*.yaml" | wc -l'
+docker exec suncrow-suncrow-scan-node-1 sh -lc 'for b in subfinder dnsx httpx naabu katana nuclei ffuf nmap fingerprintx gau trufflehog suncrow-secret-fetch chromium; do printf "%-22s " $b; command -v $b >/dev/null && echo yes || echo no; done; find /opt/nuclei-templates -name "*.yaml" | wc -l'
 
 # 目录 / 工作流 / 节点
 docker exec -i suncrow-postgres-1 sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB' <<'SQL'

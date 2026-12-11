@@ -37,6 +37,8 @@ func TestEnsureBuiltinProfilesSeedsLibrary(t *testing.T) {
 		"http-screenshot":       false,
 		"full-surface":          false,
 		"web-full":              false,
+		"web-secrets":           false,
+		"service-fast":          false,
 		"port-deep":             false,
 		"port-nse":              false,
 		"udp-surface":           false,

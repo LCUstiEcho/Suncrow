@@ -1426,7 +1426,7 @@ func createWorkItemsTx(tx *sql.Tx, jobID int64, st scan.Step, targets []string) 
 				"targets": chunk,
 				"format":  spec.OutputFormat,
 			}
-			if cfg.Engine == "nmap" {
+			if cfg.Engine == "nmap" || cfg.Engine == "fingerprintx" {
 				protocol, _ := cfg.Params["protocol"].(string)
 				ports, err := openPortsForTargetsTx(tx, chunk, protocol)
 				if err != nil {

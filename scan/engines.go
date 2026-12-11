@@ -36,6 +36,10 @@ var Engines = []EngineSpec{
 	// nmap comes from the Debian package and lives in /usr/bin, unlike the
 	// ProjectDiscovery tools installed under /usr/local/bin.
 	{Engine: "nmap", Version: "7.95", Binary: "/usr/bin/nmap", OutputFormat: "nmap-xml", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".xml", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},
+	// fingerprintx is a connect-only service fingerprinter. The node expands
+	// the preceding naabu work item into HOST:PORT pairs; no raw sockets are
+	// needed, which keeps it usable on remote nodes without extra privileges.
+	{Engine: "fingerprintx", Version: "1.1.19", Binary: "fingerprintx", OutputFormat: "fingerprintx-jsonl", Inputs: []string{"ip", "host"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinCPUCores: 1, MinMemBytes: 128 << 20, MinDiskFreeBytes: 128 << 20},
 	// gau answers passive URL discovery. It only sees the domain name, so a
 	// work item gets the root domain plus known subdomains and nothing else.
 	{Engine: "urls", Version: "2.2.4", Binary: "gau", OutputFormat: "urls-plain", Inputs: []string{"domain", "root_domain", "subdomain"}, OutputSuffix: ".txt", NeedsNetwork: true, MinDiskFreeBytes: 64 << 20},

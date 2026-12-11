@@ -1181,6 +1181,8 @@ fuzzing、headless、DAST、OSINT、token-spray 等）。默认全量扫描会�
 
 > 2026-12-11：新增 `trufflehog 3.100.1` 引擎与内置 `web-secrets` 工作流。节点在引擎容器内抓取作业分配到的 http(s) URL（默认单文件 5 MiB），交给 trufflehog 扫描文件/JS/PDF；`suncrow-secret-fetch` 在写 JSONL 前删除 `Raw`/`RawV2`/`ExtraData`，只保留 SHA-256 前缀与掩码预览，原始密钥不落盘、不进入结果批次。验证型探测默认关闭（`verify=false`），需要时显式开启。
 
+> 2026-12-11：新增 `fingerprintx 1.1.19` 引擎与内置 `service-fast` 工作流。控制面把前序 naabu 发现到的端口按目标下发给节点，节点展开为 `HOST:PORT` 输入，fingerprintx 以连接式探测识别 HTTP/HTTPS、SSH、RDP、数据库、消息队列等协议及产品/版本；结果并入服务资产的 product/version/CPE 与 IP 资产的 open_ports。它不需要 raw socket，适合远程节点；深度版本识别仍由 `port-deep` 的 nmap 承担。
+
 #### ScopeSentry 的真实执行模型
 
 ScopeSentry 由控制面和扫描节点两部分组成，二者通过 Redis 和 MongoDB 协作：

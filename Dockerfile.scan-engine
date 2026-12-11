@@ -20,6 +20,19 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${SUNCROW_VERSION}" -o /out/suncrow-scan-node ./cmd/suncrow-scan-node && \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o /out/suncrow-secret-fetch ./cmd/suncrow-secret-fetch
 
+FROM ${GO_IMAGE} AS fingerprintxbuild
+ARG TARGETARCH=amd64
+ARG FINGERPRINTX_VERSION=1.1.19
+ARG FINGERPRINTX_SHA256=90cf8b96f3d1ad0f525486d10bc83588144b3eed62ef2b431629f5bb030a5468
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSLo /tmp/fingerprintx.tar.gz \
+      "https://github.com/praetorian-inc/fingerprintx/archive/refs/tags/v${FINGERPRINTX_VERSION}.tar.gz" && \
+    echo "$FINGERPRINTX_SHA256  /tmp/fingerprintx.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/fingerprintx.tar.gz -C /tmp && \
+    cd "/tmp/fingerprintx-${FINGERPRINTX_VERSION}" && \
+    CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" GOTOOLCHAIN=local \
+      go build -buildvcs=false -trimpath -ldflags "-s -w" -o /out/fingerprintx ./cmd/fingerprintx
+
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
 ARG TARGETARCH=amd64
 ARG SUBFINDER_VERSION=2.6.6
@@ -97,6 +110,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mkdir -p /var/lib/suncrow && chown 65532:65532 /var/lib/suncrow
 COPY --from=tools /usr/local/bin/subfinder /usr/local/bin/dnsx /usr/local/bin/httpx /usr/local/bin/naabu \
      /usr/local/bin/katana /usr/local/bin/nuclei /usr/local/bin/ffuf /usr/local/bin/gau /usr/local/bin/trufflehog /usr/local/bin/
+COPY --from=fingerprintxbuild /out/fingerprintx /usr/local/bin/fingerprintx
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 RUN mkdir -p /opt/suncrow/wordlists
 COPY scan/wordlists/common.txt /opt/suncrow/wordlists/common.txt

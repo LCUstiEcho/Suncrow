@@ -465,6 +465,19 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "service-fast",
+			description: "Top-1000 TCP ports with fingerprintx protocol/product/version detection; connect-only and much faster than nmap -sV",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "ports", Stage: "ports", Engine: "naabu", Input: "host", BatchSize: 1,
+						Params: map[string]any{"top_ports": "1000", "skip_cdn": true}},
+					{ID: "services", Stage: "services", Engine: "fingerprintx", DependsOn: []string{"ports"}, Input: "host", BatchSize: 20,
+						Params: map[string]any{"fast": false, "timeout": 2}},
+				},
+			},
+		},
+		{
 			name:        "port-deep",
 			description: "Port discovery plus aggressive nmap service detection with persisted product/version/CPE fingerprint",
 			definition: scan.ProfileDefinition{

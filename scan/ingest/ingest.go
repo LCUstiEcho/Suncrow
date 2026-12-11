@@ -51,6 +51,7 @@ var Formats = []string{
 	"naabu-jsonl",
 	"katana-jsonl",
 	"trufflehog-jsonl",
+	"fingerprintx-jsonl",
 }
 
 // ValidFormat reports whether Parse can read format.
@@ -297,6 +298,10 @@ func Read(format string, r io.Reader, res *Result) error {
 		return ReadURLsPlain(r, res)
 	case "trufflehog-jsonl":
 		oversized, err := readJSONLines(r, res.addTrufflehog)
+		res.Oversized += oversized
+		return err
+	case "fingerprintx-jsonl":
+		oversized, err := readJSONLines(r, res.addFingerprintx)
 		res.Oversized += oversized
 		return err
 	}
