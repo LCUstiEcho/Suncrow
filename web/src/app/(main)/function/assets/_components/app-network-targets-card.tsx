@@ -95,7 +95,7 @@ export function AppNetworkTargetsCard({ appId }: { appId: number }) {
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
       setTargets((current) => current.filter((item) => item.id !== target.id));
     } catch (err) {
-      toast.error(t("Failed to delete: {error}", { error: (err as Error).message }));
+      toast.error(t("Failed to remove: {error}", { error: (err as Error).message }));
     } finally {
       setBusy(false);
     }
