@@ -47,9 +47,10 @@ boundary, a distributed scan plane and one operator console.
 
 > **Status: early development.** The tree already implements the agent runtime, evidence workflow,
 > unified assets, the native scan plane, external asset sources, screenshots/enrichment and one-click
-> install/update/reinstall flows. Control-plane HA and a few long-tail integrations remain roadmap
-> work. This README describes what is in the tree, not a promise that every adjacent idea is
-> finished.
+> install/update/reinstall flows. With `SUNCROW_CONTROL_PLANE_HA=1`, background roles coordinate
+> through a PostgreSQL leader lock, so a second panel can stand by without duplicating schedulers;
+> active-active task runtime and a few long-tail integrations remain roadmap work. This README
+> describes what is in the tree, not a promise that every adjacent idea is finished.
 
 ## Why Suncrow
 
@@ -193,7 +194,7 @@ from one Message center: push channels, chat bot, delivery records and global se
 | Assets | Unified inventory, source provenance, asset families, DNS/HTTP enrichment, favicons, screenshots, scan history, traffic-capture import |
 | Scan plane | Jobs, versioned workflows, schedules, local/remote nodes, engine packs, fingerprints, page monitors, job-to-job asset diffs, cross-job candidate dedup |
 | External sources | FOFA config/accounts/queries/refresh plans, Hunter search/import, App Store app discovery, ICP filing backfill, preview/import, ScopeSentry sync, external scan-result ingestion |
-| Operations | Companies and scopes, tasks, approvals, message center, users, audit logs, backups, reinstall |
+| Operations | Companies and scopes, tasks, approvals, message center, users, audit logs, backups, reinstall, active-passive control-plane coordination via `GET /api/system/control-plane` |
 | Deployment | Docker Compose, one-click install/update/reinstall, single binary, remote Kali deploy script |
 
 ## Quick start

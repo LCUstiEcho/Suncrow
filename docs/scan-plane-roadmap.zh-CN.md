@@ -76,15 +76,16 @@ Suncrow 单一控制面
 - App Store 资产源：`scan/appstore` 调用免密钥的 iTunes Search API，按企业导入 iOS 应用并保存平台、开发者、版本、图标和商店链接；Android 包、小程序和鸿蒙应用可在同一 Tab 手动批量导入，provenance 标记为 `appstore`；
 - 独立 ICP 数据源：`scan/icp` 支持运维配置的 HTTP 查询端点（`{domain}` 占位符、可选 Bearer Token），自动解析常见 JSON 字段并回填企业主域名的备案号；未配置供应商时可手动导入 `域名,ICP,单位` 记录；
 - 本机扫描节点 token 文件在控制面容器重建后仍保持 `65532:65532 0400`，节点可以继续读取；
+- 多控制面协调（active-passive，`SUNCROW_CONTROL_PLANE_HA=1` 启用）：触发调度、扫描计划、FOFA 刷新、页面监控、风险情报、通知、LLM 配额、聊天桥、证据 GC、扫描 artifact GC 和截图/探测采集等后台单例角色，统一由一个 PostgreSQL session advisory lock 选出唯一活动实例；其余实例继续提供 HTTP API 并每 5 秒重试，持锁实例崩溃或数据库连接断开时锁自动释放并完成接管。默认不开启时仍由单实例本地运行全部角色。`GET /api/system/control-plane` 返回实例 ID、运行模式、leader 状态、持锁时间和角色列表。任务运行态仍在进程内，因此多实例部署需要粘性会话，这不是 active-active；
 - `db/schema.sql` 已有资产、任务范围、漏洞、证据和任务图。
 
 仍未落地（后续或可选）：
 
-- 控制面高可用和多控制面协调；
+- 控制面 active-active（任务运行态外置、SSE 跨实例广播、无粘性会话）；
 - 弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
 - 插件市场。
 
-README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API 和运维演练已落地，控制面高可用仍属于路线图。
+README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API、运维演练和多控制面 active-passive 协调已落地，active-active 仍属于路线图。
 
 ### 1.3 推荐架构一句话
 

@@ -53,6 +53,13 @@ type Server struct {
 	engine *Engine
 	ctx    context.Context
 
+	// instanceID identifies this panel process; singletons records which
+	// background roles currently hold their PostgreSQL advisory lock.
+	instanceID     string
+	startedAt      time.Time
+	singletons     *singletonRegistry
+	singletonRoles []singletonRole
+
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 	dataDir  string // runtime data root; scan artifacts and the local node token live here
@@ -243,7 +250,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, dataDir: dataDir, keyDir: keyDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, instanceID: newInstanceID(), startedAt: time.Now(), singletons: newSingletonRegistry(),
+		skillDir: skillDir, dataDir: dataDir, keyDir: keyDir, jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -368,27 +376,30 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
-		go s.evidenceStore().RunGC(s.ctx)
-		s.seedPythonInterpreter()     // custom script tool: detect the python interpreter at boot and store it (only when empty)
-		go newScheduler(s).Run(s.ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
+		s.addSingletonRole("evidence-gc", func(ctx context.Context) { s.evidenceStore().RunGC(ctx) })
+		s.seedPythonInterpreter() // custom script tool: detect the python interpreter at boot and store it (only when empty)
+		s.addSingletonRole("agent-trigger-scheduler", func(ctx context.Context) {
+			newScheduler(s).Run(ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
+		})
 		s.initScanPlane()
-		go s.runAssetCompletion(s.ctx)
-		go newScanScheduleScheduler(s).Run(s.ctx)
-		go newFofaRefreshScheduler(s).Run(s.ctx)
-		go newPageMonitorScheduler(s).Run(s.ctx)
-		go newRiskIntelScheduler(s).Run(s.ctx)
+		s.addSingletonRole("asset-completion", s.runAssetCompletion)
+		s.addSingletonRole("scan-schedule-scheduler", func(ctx context.Context) { newScanScheduleScheduler(s).Run(ctx) })
+		s.addSingletonRole("fofa-refresh-scheduler", func(ctx context.Context) { newFofaRefreshScheduler(s).Run(ctx) })
+		s.addSingletonRole("page-monitor-scheduler", func(ctx context.Context) { newPageMonitorScheduler(s).Run(ctx) })
+		s.addSingletonRole("risk-intel-scheduler", func(ctx context.Context) { newRiskIntelScheduler(s).Run(ctx) })
 		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
-		go newNotifier(s).Run(s.ctx)
-		go newLLMQuotaMonitor(s).Run(s.ctx)
+		s.addSingletonRole("notifier", func(ctx context.Context) { newNotifier(s).Run(ctx) })
+		s.addSingletonRole("llm-quota-monitor", func(ctx context.Context) { newLLMQuotaMonitor(s).Run(ctx) })
 		// Inbound chat bridges: an operator drives Suncrow from a chat app. Off until a bridge is enabled,
 		// and only allowlisted chats are served; long polling only, so no inbound port is opened.
 		s.chatBridges = newChatBridgeRunner(m.pg)
 		s.chatBridges.handlers = s.chatBridgeHandlers
-		go s.chatBridges.Run(s.ctx)
+		s.addSingletonRole("chat-bridges", func(ctx context.Context) { s.chatBridges.Run(ctx) })
 		if m.interceptor != nil {
-			go s.runChatBridgeApprovals(s.ctx) // approval requests pushed with Allow/Block buttons
+			s.addSingletonRole("chat-bridge-approvals", s.runChatBridgeApprovals) // approval requests pushed with Allow/Block buttons
 		}
+		go s.runSingletonGroup(s.ctx)
 		logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
 	}
 	// precedence: persisted DB config > env.
@@ -1223,6 +1234,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "PUT /api/settings", perm.SystemAdmin, s.putSettings)
 	s.handle(mux, "GET /api/settings/noise", perm.SystemAdmin, s.noiseStatus) // current noise profile + per-host counters (no reset)
 	s.handle(mux, "GET /api/system/geoip", perm.SystemAdmin, s.getGeoIPStatus)
+	s.handle(mux, "GET /api/system/control-plane", perm.SystemAdmin, s.getControlPlane)
 	s.handle(mux, "PUT /api/system/geoip", perm.SystemAdmin, s.putGeoIPSettings)
 	s.handle(mux, "POST /api/system/geoip/update", perm.SystemAdmin, s.updateGeoIPNow)
 	s.handle(mux, "POST /api/system/geoip/reload", perm.SystemAdmin, s.reloadGeoIP)

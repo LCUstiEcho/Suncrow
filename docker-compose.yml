@@ -64,6 +64,9 @@ services:
       SUNCROW_PG_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
       SUNCROW_PG_DBNAME: ${POSTGRES_DB:-suncrow}
       SUNCROW_PG_SSLMODE: disable
+      # Set to 1 when running more than one panel replica: exactly one replica
+      # holds the background-role leader lock; the others serve HTTP and stand by.
+      SUNCROW_CONTROL_PLANE_HA: ${SUNCROW_CONTROL_PLANE_HA:-0}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       SUNCROW_LLM_PROVIDER: ${SUNCROW_LLM_PROVIDER:-}

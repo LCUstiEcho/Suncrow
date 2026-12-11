@@ -38,10 +38,10 @@ func (s *Server) initScanPlane() {
 	if _, err := store.EnsureLocalScanNode(s.dataDir, 2, nil); err != nil {
 		log.Printf("[scan] local node: %v", err)
 	}
-	go s.runScanArtifactGC(s.ctx)
-	go s.runScreenshotCollector(s.ctx)
-	go s.runAssetProbeCollector(s.ctx)
-	go s.runScreenshotThumbnailBackfill(s.ctx)
+	s.addSingletonRole("scan-artifact-gc", s.runScanArtifactGC)
+	s.addSingletonRole("screenshot-collector", s.runScreenshotCollector)
+	s.addSingletonRole("asset-probe-collector", s.runAssetProbeCollector)
+	s.addSingletonRole("screenshot-thumbnail-backfill", s.runScreenshotThumbnailBackfill)
 }
 
 const (
