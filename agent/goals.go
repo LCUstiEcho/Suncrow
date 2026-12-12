@@ -66,6 +66,7 @@ Other rules:
 - Only register scope **explicitly written in the goal/description**; never invent or infer unmentioned domains/IPs.
 - In reason, briefly state which sentence the entry is based on, for auditing.
 - If the goal/description contains no explicit asset scope, do **not** call add_task_scope.
+These rows are coverage-only until an operator approves them in Task Scope; sandbox egress stays closed until then.
 Register the scope via add_task_scope first (if any), then call set_goals to submit the goals.`
 
 // GoalSpec is one decomposed objective.

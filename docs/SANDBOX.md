@@ -131,7 +131,7 @@ SUNCROW_SANDBOX_DOCKER_TEST=1 go test ./sandbox -run TestDockerTimeoutRemovesDet
 | Write path | Sets `approved_by_operator` | Notes |
 |---|---|---|
 | `POST /api/tasks` (`TaskCreateOptions.CompanyIDs`, operator API) | `true` | Operator-selected companies at task creation |
-| `POST /api/tasks/{id}/scope` (`AddOperatorScope`) | `true` | Operator API/UI; promotes existing unapproved coverage row if present |
+| `POST /api/tasks/{id}/scope` (`AddOperatorScope`) | `true` | Operator API/UI; promotes an existing unapproved coverage row in place, keeps `source` as agent/auto/manual provenance, and records `approved_by` / `approved_at` |
 | `POST /api/tasks/{id}/retarget` (`db.RetargetTask`) | `true` | Operator retarget to a newly provisioned target host |
 | `add_task_scope` (`AddAgentScope`) | `false` | Agent coverage-only (even if `source="manual"` is passed) |
 | `insert_assets` (`AddAutoScope`) | `false` | Auto-discovered coverage-only |

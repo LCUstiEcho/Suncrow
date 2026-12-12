@@ -677,6 +677,9 @@ func restoreTaskScopes(tx *sql.Tx, raw json.RawMessage) ([]string, error) {
 		if _, ok := row["approved_by_operator"]; !ok {
 			row["approved_by_operator"] = false
 		}
+		if _, ok := row["approved_by"]; !ok {
+			row["approved_by"] = ""
+		}
 		kept = append(kept, row)
 	}
 	if len(kept) == 0 {

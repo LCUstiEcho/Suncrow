@@ -2747,7 +2747,7 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
-	ts, err := as.AddOperatorScope(taskID, body.Kind, body.Value, body.Reason)
+	ts, err := as.AddOperatorScopeAs(taskID, body.Kind, body.Value, body.Reason, s.approver(r))
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -2805,7 +2805,7 @@ func (s *Server) taskScopeAddBatch(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seen[value] = true
-		ts, err := as.AddOperatorScope(taskID, body.Kind, value, body.Reason)
+		ts, err := as.AddOperatorScopeAs(taskID, body.Kind, value, body.Reason, s.approver(r))
 		if err != nil {
 			errs = append(errs, rowError{Value: value, Error: err.Error()})
 			continue
