@@ -3429,6 +3429,7 @@ export interface PostexSession {
   attribution_method?: string;
   attribution_note?: string;
   attributed_by?: string;
+  attributed_by_user_id?: number;
   attribution_revision: number;
   webshell_connection_id?: number;
   c2_provider_id?: number;

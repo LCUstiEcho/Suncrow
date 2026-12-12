@@ -146,23 +146,6 @@ export function AccessPlaneCard() {
           />
         </div>
 
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <Label htmlFor="task-egress-enabled" className="font-medium text-sm">
-              {t("Enable task egress for WebShell")}
-            </Label>
-            <p className="mt-1 text-muted-foreground text-xs">
-              {t("Only affects WebShell connections using transport=task_egress; P1 still rejects execution.")}
-            </p>
-          </div>
-          <Switch
-            id="task-egress-enabled"
-            checked={Boolean(cfg?.task_egress_enabled)}
-            disabled={!cfg?.enabled || busy}
-            onCheckedChange={(value) => void save({ task_egress_enabled: value })}
-          />
-        </div>
-
         {cfg && (
           <p className="text-muted-foreground text-xs">
             {t("Policy epoch: {epoch}. Changing policy invalidates unstarted actions.", {

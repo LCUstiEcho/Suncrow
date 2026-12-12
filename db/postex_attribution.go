@@ -136,6 +136,7 @@ UPDATE postex_sessions
 SET asset_id=NULL, attribution_status='unattributed', attribution_method='',
     attribution_note='', attributed_by='', attributed_by_user_id=NULL,
     attributed_at=NULL, attribution_revision=attribution_revision+1,
+    target_host='', target_host_source='',
     updated_at=now()
 WHERE id=$1 AND kind='c2'`, sessionID)
 	if err != nil {
@@ -153,4 +154,21 @@ WHERE session_id=$1 AND status IN ('awaiting_approval','queued','dispatching')`,
 		return nil, err
 	}
 	return d.GetPostexSession(ctx, sessionID)
+}
+
+// ValidateOperatorAttestation rechecks the durable subject of a manual C2
+// attribution at dispatch time. Display names and request bodies are not
+// trusted; demotion or deletion of the attesting admin fails closed.
+func (d *DB) ValidateOperatorAttestation(ctx context.Context, userID int64) (bool, error) {
+	if userID <= 0 {
+		return false, nil
+	}
+	var ok bool
+	err := d.QueryRowContext(ctx, `
+SELECT role='admin' AND disabled_at IS NULL
+FROM users WHERE id=$1`, userID).Scan(&ok)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return ok, err
 }

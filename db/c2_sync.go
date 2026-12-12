@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -59,6 +60,8 @@ type C2SessionSnapshot struct {
 	SessionKind   string `json:"session_kind"` // interactive | beacon
 	SliverName    string `json:"sliver_name"`
 	Hostname      string `json:"hostname"`
+	InternalIP    string `json:"internal_ip,omitempty"`
+	ExternalIP    string `json:"external_ip,omitempty"`
 	Username      string `json:"username"`
 	OS            string `json:"os"`
 	Arch          string `json:"arch"`
@@ -94,6 +97,7 @@ type C2SyncSummary struct {
 type c2ExistingSession struct {
 	id                 int64
 	targetHost         string
+	targetHostSource   string
 	status             string
 	attributionStatus  string
 	attributionMethod  string
@@ -101,6 +105,56 @@ type c2ExistingSession struct {
 	attributedBy       string
 	attributedByUserID *int64
 	attributionRev     int64
+}
+
+// c2TargetSource derives a fail-closed authorization target. Provider
+// hostnames must be dotted names (or IP literals); short names are useful for
+// display only. Trusted IPs are considered only when the provider supplied
+// them explicitly, never from a pivot/WireGuard RemoteAddress.
+func c2TargetSource(hostname, internalIP, externalIP string) (string, string) {
+	host := normalizeTargetHost(hostname)
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+			return host, "internal_ip"
+		}
+		return host, "external_ip"
+	}
+	if usableC2Hostname(host) {
+		return host, "hostname"
+	}
+	for _, candidate := range []struct {
+		value  string
+		source string
+	}{
+		{internalIP, "internal_ip"},
+		{externalIP, "external_ip"},
+	} {
+		ip := net.ParseIP(strings.TrimSpace(candidate.value))
+		if ip != nil {
+			return ip.String(), candidate.source
+		}
+	}
+	return "", ""
+}
+
+func usableC2Hostname(host string) bool {
+	if host == "" || !strings.Contains(host, ".") || len(host) > 253 {
+		return false
+	}
+	if strings.ContainsAny(host, " /\\@?#[]:") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // redactC2ProxyURL keeps only scheme/host for display. Userinfo, path and
@@ -152,12 +206,12 @@ func (d *DB) SyncC2ProviderSessions(ctx context.Context, providerID, companyID i
 		var existing c2ExistingSession
 		var uid sql.NullInt64
 		err := tx.QueryRowContext(ctx, `
-SELECT id, COALESCE(target_host,''), status, attribution_status, attribution_method,
+SELECT id, COALESCE(target_host,''), target_host_source, status, attribution_status, attribution_method,
        attribution_note, attributed_by, attributed_by_user_id, attribution_revision
 FROM postex_sessions
 WHERE c2_provider_id=$1 AND session_kind=$2 AND external_id=$3
 FOR UPDATE`, providerID, kind, externalID).Scan(
-			&existing.id, &existing.targetHost, &existing.status, &existing.attributionStatus,
+			&existing.id, &existing.targetHost, &existing.targetHostSource, &existing.status, &existing.attributionStatus,
 			&existing.attributionMethod, &existing.attributionNote, &existing.attributedBy,
 			&uid, &existing.attributionRev,
 		)
@@ -169,10 +223,19 @@ FOR UPDATE`, providerID, kind, externalID).Scan(
 			existing.attributedByUserID = &v
 		}
 
-		targetHost := strings.TrimSpace(snap.Hostname)
-		targetSource := ""
-		if targetHost != "" {
-			targetSource = "hostname"
+		targetHost, targetSource := c2TargetSource(snap.Hostname, snap.InternalIP, snap.ExternalIP)
+		if targetHost == "" && existing.targetHost != "" && existing.attributionStatus == "confirmed" {
+			// A provider dropping its hostname hint must not erase a target
+			// that was explicitly derived from an attached asset.
+			targetHost = existing.targetHost
+			targetSource = existing.targetHostSource
+		}
+		if targetHost == "" && existing.targetHost != "" && existing.attributionStatus != "confirmed" &&
+			existing.targetHostSource == "hostname" && !usableC2Hostname(existing.targetHost) {
+			// One-time cleanup for rows imported before short hostnames were
+			// rejected as authorization targets.
+			targetHost = ""
+			targetSource = ""
 		}
 		status := "active"
 		if snap.IsDead {

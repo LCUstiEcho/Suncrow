@@ -211,7 +211,7 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
   if (!status?.enabled) {
     return (
       <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
-        <PageHeader title={t("C2")} description={t("Sliver sessions and company-scoped C2 servers.")} />
+        <PageHeader title={t("C2 Server")} description={t("Sliver sessions and company-scoped C2 servers.")} />
         <AccessEmptyState
           icon={<ShieldAlertIcon />}
           title={t("Access Plane is disabled")}
@@ -223,7 +223,7 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
   if (!status.c2_enabled && !isAdmin) {
     return (
       <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
-        <PageHeader title={t("C2")} description={t("Sliver sessions and company-scoped C2 servers.")} />
+        <PageHeader title={t("C2 Server")} description={t("Sliver sessions and company-scoped C2 servers.")} />
         <AccessEmptyState
           icon={<RadioTowerIcon />}
           title={t("C2 is not enabled")}
@@ -238,7 +238,7 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
   return (
     <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
       <PageHeader
-        title={t("C2")}
+        title={t("C2 Server")}
         description={t("Sliver beacon-first sessions. The C2 route is not the target network path.")}
         actions={
           <>

@@ -4911,6 +4911,7 @@
   "Back to Access": "Back to Access",
   "Back to C2": "Back to C2",
   "C2": "C2",
+  "C2 Server": "Servidor C2",
   "C2 actions are read-only in P1": "C2 actions are read-only in P1",
   "C2 and WebShell are an access plane: Sliver is the C2 runtime, and PostgreSQL is the authorization and action ledger. This is not a second C2.": "C2 and WebShell are an access plane: Sliver is the C2 runtime, and PostgreSQL is the authorization and action ledger. This is not a second C2.",
   "C2 and WebShell sessions, scoped to the active company.": "C2 and WebShell sessions, scoped to the active company.",

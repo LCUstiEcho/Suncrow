@@ -238,7 +238,6 @@ export function WebShellConnectionDialog({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="direct">{t("Direct")}</SelectItem>
-                <SelectItem value="task_egress">{t("Task egress")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
