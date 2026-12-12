@@ -43,13 +43,24 @@ func (s *Server) listWebFingerprintExpressions(w http.ResponseWriter, r *http.Re
 		size = 200
 	}
 	rules, total, err := s.m.pg.ListWebFingerprintExpressionRulesPage(
-		r.URL.Query().Get("q"), size, (page-1)*size)
+		r.URL.Query().Get("q"),
+		r.URL.Query().Get("category"),
+		r.URL.Query().Get("company"),
+		size,
+		(page-1)*size,
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	facets, err := s.m.pg.ListWebFingerprintExpressionFacets(40)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"rules": rules, "total": total, "page": page, "page_size": size,
+		"facets": facets,
 	})
 }
 
