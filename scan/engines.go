@@ -41,6 +41,11 @@ var Engines = []EngineSpec{
 	{Engine: "rad", Version: "1.0", Binary: "/work/rad", OutputFormat: "rad-text", Inputs: []string{"url", "http_url"}, OutputSuffix: ".txt", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 1 << 30, MinDiskFreeBytes: 512 << 20},
 	{Engine: "nuclei", Version: "3.3.7", Binary: "nuclei", OutputFormat: "nuclei-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 512 << 20, MinDiskFreeBytes: 512 << 20},
 	{Engine: "ffuf", Version: "2.3.0", Binary: "ffuf", OutputFormat: "ffuf-json", Inputs: []string{"url"}, OutputSuffix: ".json", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},
+	// rustscan is an optional high-speed TCP port scanner. It uses raw sockets
+	// for its SYN scan, so the node grants only CAP_NET_RAW for this engine. It
+	// is deliberately not the default port stage: naabu remains the shipped
+	// baseline, and operators choose rustscan per workflow after benchmarking.
+	{Engine: "rustscan", Version: "2.4.1", Binary: "rustscan", OutputFormat: "rustscan-greppable", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".txt", NeedsNetwork: true, MinCPUCores: 1, MinMemBytes: 64 << 20, MinDiskFreeBytes: 64 << 20},
 	// nmap comes from the Debian package and lives in /usr/bin, unlike the
 	// ProjectDiscovery tools installed under /usr/local/bin.
 	{Engine: "nmap", Version: "7.95", Binary: "/usr/bin/nmap", OutputFormat: "nmap-xml", Inputs: []string{"ip", "cidr", "host"}, OutputSuffix: ".xml", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},

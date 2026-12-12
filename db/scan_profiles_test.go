@@ -32,6 +32,7 @@ func TestEnsureBuiltinProfilesSeedsLibrary(t *testing.T) {
 		"web-browser":                    false,
 		"port-surface":                   false,
 		"port-surface-1000":              false,
+		"port-surface-rustscan":          false,
 		"full-port-surface":              false,
 		"domain-sweep":                   false,
 		"subdomain-bruteforce":           false,

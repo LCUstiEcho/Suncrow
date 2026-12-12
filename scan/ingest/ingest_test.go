@@ -52,6 +52,35 @@ not-json
 	}
 }
 
+func TestReadRustscanGreppable(t *testing.T) {
+	res, err := Parse("rustscan-greppable", strings.NewReader(`
+app.example.com -> [80,443]
+198.51.100.10 -> [22]
+app.example.com -> [8443,443]
+not rustscan output
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 4 || res.Ports != 4 || res.Skipped != 1 {
+		t.Fatalf("events=%d ports=%d skipped=%d", res.Events, res.Ports, res.Skipped)
+	}
+	if len(res.Assets) != 2 {
+		t.Fatalf("assets = %+v", res.Assets)
+	}
+	if res.Assets[0].Type != "ip" || res.Assets[0].IP != "app.example.com" ||
+		len(res.Assets[0].OpenPorts) != 3 ||
+		res.Assets[0].OpenPorts[0].Port != 80 ||
+		res.Assets[0].OpenPorts[1].Port != 443 ||
+		res.Assets[0].OpenPorts[2].Port != 8443 {
+		t.Fatalf("first asset = %+v", res.Assets[0])
+	}
+	if res.Assets[1].IP != "198.51.100.10" || len(res.Assets[1].OpenPorts) != 1 ||
+		res.Assets[1].OpenPorts[0].Port != 22 {
+		t.Fatalf("second asset = %+v", res.Assets[1])
+	}
+}
+
 func TestReadKatanaJSONL(t *testing.T) {
 	res, err := Parse("katana-jsonl", strings.NewReader(`
 {"url":"https://user:pass@app.example.com/admin?x=1"}

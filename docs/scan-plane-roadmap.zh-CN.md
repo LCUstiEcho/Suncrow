@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；rad 1.0 Chromium 浏览器爬虫与内置 `web-browser` 工作流已落地；只读 MCP Server（`POST /api/mcp/server`，11 个资产/扫描/漏洞工具）已落地；控制面 active-active 仍属后续。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；rad 1.0 Chromium 浏览器爬虫与内置 `web-browser` 工作流已落地；rustscan 2.4.1 可选端口引擎与 `port-surface-rustscan` 工作流已落地（IPv4；raw SYN 仅授予 `NET_RAW`，默认仍走 naabu）；只读 MCP Server（`POST /api/mcp/server`，11 个资产/扫描/漏洞工具）已落地；控制面 active-active 仍属后续。
 > 更新（2026-12-12）：`0099_asset_ingest_hooks.sql` 已落地资产入库后的异步 webhook outbox：按资产类型/企业过滤、HMAC-SHA256 签名、指数退避重试、SSRF 防护、投递记录和 30 天保留；管理入口在“配置监控 → 资产钩子”。
 > 更新（2026-12-12）：httpx 与 fingerprintx 已接入 HTTP 边缘指纹：从响应头和页面标题识别
 > Cloudflare、Akamai、CloudFront、Fastly、Imperva、Sucuri、Azure Front Door、DataDome、
@@ -115,7 +115,7 @@ Suncrow 单一控制面
 - 采集插件分发已落地：管理员配置的签名 HTTPS 注册源、隔离目录、SystemAdmin 审核、撤销列表、
   版本切换和回滚（`0100_collection_plugin_registry.sql`），并支持注册源索引/撤销列表的内置定时同步
   （`0101_collection_plugin_source_sync.sql`）。不提供匿名公共市场，也不下载可执行代码；
-- ksubdomain/rustscan 可选引擎 benchmark。
+- ksubdomain 可选引擎 benchmark（rustscan 2.4.1 已接入为可选端口引擎，默认链路仍是 naabu）。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API、运维演练和多控制面 active-passive 协调已落地，active-active 仍属于路线图。
 
@@ -1150,6 +1150,7 @@ stages:
 - `subfinder`
 - `httpx`
 - `naabu`
+- `rustscan`（可选高速 TCP 端口发现；raw SYN，IPv4 only）
 - `katana`
 - `ffuf`
 - `nuclei`
@@ -1207,7 +1208,9 @@ fuzzing、headless、DAST、OSINT、token-spray 等）。默认全量扫描会�
 - **设计覆盖但未实现**：本文档已经给出阶段、数据模型和执行契约，但代码中还没有对应能力；
 - **设计缺口**：当前流水线和数据模型都没有对应能力，需要补设计。
 
-当前 Suncrow 已经有扫描结果导入、扫描平面 schema、领域契约、完整作业 API、独立调度器、扫描节点执行器、引擎镜像和扫描控制台。`scan/ingest` 能解析 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`、`katana-jsonl`、`rad-text`、`naabu-jsonl`、`fingerprintx-jsonl`、`trufflehog-jsonl` 等格式，ScopeSentry 仍作为可选的资产导入源。默认 `web-baseline` 工作流是 `subfinder -> httpx -> nuclei`；`naabu`、`nmap`、`katana`、`rad`、`ffuf` 均已接入节点命令契约，并分别由 `port-surface`、`port-deep`、`web-deep`、`web-browser`、`web-dir` 等工作流使用。FOFA 资产源、作业级资产差异、httpx 截图和外部扫描结果导入 API 已落地；声明式签名采集插件和管理页已落地，开放插件市场仍未做。
+当前 Suncrow 已经有扫描结果导入、扫描平面 schema、领域契约、完整作业 API、独立调度器、扫描节点执行器、引擎镜像和扫描控制台。`scan/ingest` 能解析 `nmap-xml`、`nuclei-jsonl`、`httpx-jsonl`、`ffuf-json`、`katana-jsonl`、`rad-text`、`naabu-jsonl`、`rustscan-greppable`、`fingerprintx-jsonl`、`trufflehog-jsonl` 等格式，ScopeSentry 仍作为可选的资产导入源。默认 `web-baseline` 工作流是 `subfinder -> httpx -> nuclei`；`naabu`、`rustscan`、`nmap`、`katana`、`rad`、`ffuf` 均已接入节点命令契约，并分别由 `port-surface`、`port-surface-rustscan`、`port-deep`、`web-deep`、`web-browser`、`web-dir` 等工作流使用。FOFA 资产源、作业级资产差异、httpx 截图和外部扫描结果导入 API 已落地；声明式签名采集插件和管理页已落地，开放插件市场仍未做。
+
+> 2026-12-13：新增 `rustscan 2.4.1` 可选端口引擎与内置 `port-surface-rustscan` 工作流。节点把目标写入 `input.txt`，以 `-g` greppable 输出捕获到 `output.txt`；`scan/ingest` 按 host 合并多行端口，避免重复资产。rustscan 使用 raw SYN，只有该引擎会以 uid 0 运行并仅补回 `NET_RAW`，容器仍是只读根文件系统、其余 capability 全部丢弃。rustscan 不支持 IPv6，控制面和节点都会拒绝 IPv6 目标并提示改用 naabu/nmap；默认端口链路仍是 `naabu`，rustscan 由操作员按工作流显式选择。
 
 > 2026-12-11：`0091_scan_discovery_providers.sql` 已落地 subfinder provider 密钥表。控制面以 AES-256-GCM 密封存储 provider YAML，面板仅回显 provider 名与密钥数量；启用后扫描节点通过 `GET /api/scan-node/v1/discovery-providers` 按需拉取，写入作业目录并作为 `-pc` 参数交给 subfinder，密钥不进入前端、不写入作业参数。
 
@@ -1255,7 +1258,7 @@ TargetHandler
 逐项对照已迁移到 `docs/scan-vs-scopesentry.zh-CN.md`（2026-12-12 基线，Suncrow `1d46d1e9`，
 ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两份文档漂移。
 
-- **核心链路**：12 个固定引擎、24 条内置工作流，覆盖子域、被动 URL、端口、服务指纹、
+- **核心链路**：13 个固定引擎、25 条内置工作流，覆盖子域、被动 URL、端口、服务指纹、
   Web 测绘、爬虫、目录、漏洞、敏感信息和页面监控。
 - **已补齐**：子域接管、被动 URL、敏感信息、fingerprintx、ffuf、rad、页面监控、
   自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、

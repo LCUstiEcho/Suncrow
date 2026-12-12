@@ -46,6 +46,7 @@ ARG FFUF_VERSION=v2.3.0
 ARG GAU_VERSION=2.2.4
 ARG TRUFFLEHOG_VERSION=3.100.1
 ARG RAD_VERSION=1.0
+ARG RUSTSCAN_VERSION=2.4.1
 ARG SUBFINDER_SHA256
 ARG DNSX_SHA256
 ARG HTTPX_SHA256
@@ -61,6 +62,8 @@ ARG TRUFFLEHOG_SHA256_AMD64=b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9f
 ARG TRUFFLEHOG_SHA256_ARM64=017b4f2124199c164579caff85c07839be1c79f6e5908b0f1dd3bccc775c6452
 ARG RAD_SHA256_AMD64=3b4b2ce6f02e3232bda74a495258db52fed528b8282c03bc3d8c87a287f2d2b8
 ARG RAD_SHA256_ARM64=375140d0e21f131aaa4040910ee74508c7d913bc9c1d336d51e99068519c472e
+ARG RUSTSCAN_SHA256_AMD64=f3a4365d939e3b81f25ba8c37852ce9ac9e938c3cc882c5b3e6fff6152c740be
+ARG RUSTSCAN_SHA256_ARM64=4f49103e2dfc9e9709a36da2cd61f1f81613f8d0a203307f750439fc3ce39eae
 ARG SECLISTS_COMMIT=d5bda8ae2d59ef644dec34d6da5e76f78d62f807
 ARG SECLISTS_SUBDOMAINS_SHA256=685fad386d19c3b7ecbcd18645606bc5c47a3b2339fa3d79f44c46bd9e79c1ef
 ARG SECLISTS_DIRECTORIES_SHA256=06e1ac7b390c17eb9e0da416d0599c785a1541813daa95b01c676bc92d55185f
@@ -98,6 +101,20 @@ RUN set -eux; \
     echo "$ffuf_sum  ffuf.tar.gz" | sha256sum -c -; \
     tar -xzf ffuf.tar.gz -C /usr/local/bin ffuf; rm ffuf.tar.gz; \
     case "$arch" in \
+      amd64) rustscan_asset="x86_64-linux-rustscan.tar.gz.zip"; rustscan_sum="$RUSTSCAN_SHA256_AMD64" ;; \
+      arm64) rustscan_asset="aarch64-linux-rustscan.zip"; rustscan_sum="$RUSTSCAN_SHA256_ARM64" ;; \
+    esac; \
+    curl -fsSLo rustscan.zip \
+      "https://github.com/bee-san/RustScan/releases/download/${RUSTSCAN_VERSION}/${rustscan_asset}"; \
+    echo "$rustscan_sum  rustscan.zip" | sha256sum -c -; \
+    rm -rf /tmp/rustscan && mkdir -p /tmp/rustscan; \
+    unzip -oq rustscan.zip -d /tmp/rustscan; \
+    if [ -f /tmp/rustscan/x86_64-linux-rustscan.tar.gz ]; then \
+      tar -xzf /tmp/rustscan/x86_64-linux-rustscan.tar.gz -C /tmp/rustscan; \
+    fi; \
+    install -m 0755 /tmp/rustscan/rustscan /usr/local/bin/rustscan; \
+    rm -rf rustscan.zip /tmp/rustscan; \
+    case "$arch" in \
       amd64) gau_sum="$GAU_SHA256_AMD64" ;; \
       arm64) gau_sum="$GAU_SHA256_ARM64" ;; \
     esac; \
@@ -132,7 +149,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mkdir -p /var/lib/suncrow && chown 65532:65532 /var/lib/suncrow
 COPY --from=tools /usr/local/bin/subfinder /usr/local/bin/dnsx /usr/local/bin/httpx /usr/local/bin/naabu \
      /usr/local/bin/katana /usr/local/bin/nuclei /usr/local/bin/ffuf /usr/local/bin/gau /usr/local/bin/trufflehog \
-     /usr/local/bin/rad /usr/local/bin/
+     /usr/local/bin/rad /usr/local/bin/rustscan /usr/local/bin/
 COPY --from=fingerprintxbuild /out/fingerprintx /usr/local/bin/fingerprintx
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 RUN mkdir -p /opt/suncrow/wordlists
