@@ -9,7 +9,8 @@
 Suncrow 不做“内置 C2 产品”，做后渗透的**访问面（Access Plane）**：
 
 - WebShell 原生接入，P1 只支持 panel-direct 的表单一句话。
-- C2 只接 Sliver，而且只接**已有会话**；不建 listener、不生成/分发 payload。
+- C2 只接 Sliver，而且只接**已有会话**；只镜像已有 listener，不建/停 listener，
+  不生成/分发 payload。
 - 所有对目标产生影响的动作进 `postex_actions` 账本，统一队列、审批、证据和 AI 工具。
 - 探测、关闭、吊销、provider 同步属于**控制面操作**，写状态表和 `audit_events`，不伪造动作账本。
 - 动作必须绑定任务；没有任务 scope 的“聊天里直接打一台机器”不做。
@@ -33,7 +34,8 @@ gRPC/mTLS 可以独立进程集成。当前只实现 Sliver 适配器，不抽�
 ### 0.2 设计不变量
 
 1. **Access Plane 不是 C2 产品**：Suncrow 统一会话、动作、审批、证据和 AI 工具，不统一传输协议。
-2. **C2 只接 Sliver 已有会话**：不建 listener、不生成/分发 payload；Sliver Server 外部独立部署。
+2. **C2 只接 Sliver 已有会话**：Sliver Server 外部独立部署；只读镜像已有 listener，
+   不建/停 listener、不生成/分发 payload。
 3. **WebShell 的 connection 是唯一归属源**：session 不提供 attach/detach；改资产必须改 connection。
 4. **所有执行类目标动作（`exec`/文件/`task`）必须有 task_id**，进 `postex_actions`，
    并在 insert 前和 dispatch 前各过一遍门禁；`probe`/`close` 是控制面，写 audit，
@@ -129,7 +131,7 @@ interactive 作为补充路径，直接 `ExecInteractive`，不作为默认执�
 - `attach/detach`：会话归属。
 - `close`：仅 WebShell，关闭本地会话/展示状态；不向目标发送 kill。
 - `task_cancel`：取消 provider 任务。
-- `listener/payload`：本设计不提供。
+- `listener` 管理 / `payload`：本设计不提供；只读镜像已有 listener。
 
 `kill_implant`、`reconfigure`、`terminate_process` 不是控制面：它们会改变目标状态，
 必须写 `action='task'` 并走风险分级/审批。`probe` 是固定的 echo 探活，不接收操作员
@@ -154,7 +156,8 @@ interactive 作为补充路径，直接 `ExecInteractive`，不作为默认执�
 
 ### D5：C2 服务器（provider）必须绑定公司
 
-`c2_providers.company_id NOT NULL`，会话公司从 provider 继承；listener 不作为独立实体。
+`c2_providers.company_id NOT NULL`，会话公司从 provider 继承；listener 只做只读镜像，
+生命周期仍由 Sliver 管理。
 跨公司共享 provider 需要独立的凭据隔离和审计模型，当前不支持。
 
 ### D6：执行类动作统一入队，执行模型分开
@@ -283,12 +286,14 @@ flowchart TB
 erDiagram
     companies ||--o{ c2_providers : owns
     companies ||--o{ webshell_connections : owns
+    companies ||--o{ c2_listeners : mirrors
     companies ||--o{ postex_sessions : owns
     companies ||--o{ postex_actions : snapshots
     assets ||--o{ postex_sessions : targets
     assets ||--o{ postex_actions : snapshots
     webshell_connections ||--o{ postex_sessions : provides
     c2_providers ||--o{ postex_sessions : hosts
+    c2_providers ||--o{ c2_listeners : mirrors
     postex_sessions ||--o{ postex_actions : records
     postex_sessions ||--o{ postex_artifacts : produces
     postex_actions ||--o{ postex_artifacts : attaches
@@ -299,9 +304,9 @@ erDiagram
 
 ### 4.2 表设计
 
-目标迁移：下一个空闲编号；当前迁移序列到 `0091`，本文以
-`db/migrations/0092_postex_plane.sql` 为例。迁移必须追加，不能插入旧编号；实际提交
-可以拆小步。本节给出表、约束与索引的完整目标形态。
+目标迁移：下一个空闲编号；`db/migrations/0092_postex_plane.sql` 是访问面主表，
+`db/migrations/0103_c2_listeners.sql` 追加只读 listener 镜像。迁移必须追加，不能插入
+旧编号；实际提交可以拆小步。本节给出表、约束与索引的完整目标形态。
 
 #### 4.2.1 Sliver C2 服务器（`c2_providers`）
 
@@ -340,6 +345,37 @@ CREATE INDEX c2_providers_company_status
 
 `endpoint` 是平台基础设施，不是目标资产。它需要独立的 allowlist/SSRF 防护，
 不能复用公司 target gate，也不能允许普通 operator 填写。
+
+#### 4.2.1.1 Sliver Listener 只读镜像（`c2_listeners`）
+
+```sql
+CREATE TABLE c2_listeners (
+    id              BIGSERIAL PRIMARY KEY,
+    provider_id     BIGINT NOT NULL REFERENCES c2_providers(id) ON DELETE CASCADE,
+    company_id      BIGINT NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
+    external_job_id TEXT NOT NULL,
+    name            TEXT NOT NULL DEFAULT '',
+    description     TEXT NOT NULL DEFAULT '',
+    protocol        TEXT NOT NULL DEFAULT '',
+    port            INT CHECK (port IS NULL OR port BETWEEN 1 AND 65535),
+    domains         TEXT[] NOT NULL DEFAULT '{}',
+    profile_name    TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'online'
+                      CHECK (status IN ('online','stale')),
+    first_seen_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_synced_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (provider_id, external_job_id),
+    CHECK (external_job_id <> '')
+);
+```
+
+`c2_listeners` 只由 Sync 的 `GetJobs` 快照写入：同一 `provider_id + external_job_id`
+upsert；本次快照未出现的旧行标 `stale`，不物理删除。它不接受 Start/Kill，
+也不保存 payload。`status` 只表达镜像新鲜度，不是 listener 的真实运行状态；UI 用
+`Current`/`Stale` 展示，避免把镜像状态误读成 listener 在线状态。
 
 #### 4.2.2 WebShell 连接
 
@@ -1640,11 +1676,13 @@ WHERE status='pending'
 | GET/POST/PATCH/DELETE | `/api/webshell/connections...` | `Operate`/`SystemAdmin` | 连接 CRUD；DELETE 实际是 revoke（软删除）；`transport` 只允许 direct/task_egress；task_egress 需功能开关 |
 | POST | `/api/webshell/connections/{id}/probe` | `Operate` | 探活；必须带 `task_id`，connection.asset_id 非空且已入任务 scope、身份匹配；task_egress 另需 reservation；写 audit |
 | GET/POST/PATCH/DELETE | `/api/c2/providers...` | `SystemAdmin` | C2 服务器配置；DELETE 实际是 disable（软删除） |
+| GET | `/api/c2/listeners` | `SystemAdmin` | Sliver Listener 只读镜像；支持 company/provider/status/limit 过滤；不提供 Start/Kill |
 | POST | `/api/c2/providers/{id}/test` | `SystemAdmin` | 健康检查/版本探测；不导入会话；`disabled` 时 409；写 audit |
-| POST | `/api/c2/providers/{id}/sync` | `SystemAdmin` | 手动同步；provider `disabled` 或 `c2.enabled=false` 时 409；写 audit |
+| POST | `/api/c2/providers/{id}/sync` | `SystemAdmin` | 手动同步会话与 Listener 镜像；provider `disabled` 或 `c2.enabled=false` 时 409；写 audit |
 | POST | `/api/c2/providers/{id}/enable` | `SystemAdmin` | 解除 disable（`disabled` → `unknown`）；不会直接标记 healthy，随后必须 Test + Sync |
 
-没有 `/api/c2/listeners`、`/api/c2/payloads`。需要 listener/payload 时用 Sliver 客户端。
+没有 `/api/c2/payloads`。Listener 只有只读镜像，不提供 Start/Kill；payload 生成和分发
+仍用 Sliver 客户端。
 
 `c2.enabled=false` 时，`GET /api/access/sessions` 和 Overview 聚合对非 `SystemAdmin`
 过滤 `kind='c2'`；非 `SystemAdmin` 访问 C2 的详情、action 时间线、artifact 列表和
@@ -2034,7 +2072,7 @@ P1 只做 panel-direct WebShell：
 P4 只接 Sliver，而且只接已有会话：
 
 - C2 服务器配置 + 健康检查。
-- 同步 session/beacon；不建 listener、不生成 payload。
+- 同步 session/beacon；只读镜像 `GetJobs`；不建 listener、不生成 payload。
 - beacon 任务入队/轮询（默认）。
 - interactive session 执行（补充）。
 - 文件上传/下载。
@@ -2047,12 +2085,13 @@ P4 的 C2 能力只承诺：`exec`、`file_list`、`download`、`upload`、
 可用。WebShell 与 C2 的能力差异由服务端 capability 校验，不靠 UI 隐藏。
 
 不做其他 C2 provider、原生 beacon、listener 管理、payload、pivot/SOCKS。
+Listener 只读镜像不是管理能力。
 
 ### 7.2 Sliver 适配器映射
 
 Sliver 的 gRPC 服务覆盖：
 
-- `GetSessions`、`GetBeacons`
+- `GetSessions`、`GetBeacons`、`GetJobs`
 - `Ps`、`Ls`、`Pwd`、`Cd`、`Download`、`Upload`、`Terminate`、`Kill`、`Reconfigure`
 - `GetBeaconTasks`、`GetBeaconTaskContent`、`CancelBeaconTask`
 
@@ -2063,6 +2102,7 @@ Sliver 的 gRPC 服务覆盖：
 | `c2_providers.credential` | operator mTLS cert/key/CA + gRPC operator token（sealed） |
 | `postex_sessions`（interactive） | `GetSessions` |
 | `postex_sessions`（beacon） | `GetBeacons` |
+| `c2_listeners`（只读镜像） | `GetJobs` |
 | `postex_actions`（`exec`，interactive） | session 执行 RPC（流式） |
 | `postex_actions`（`exec`，beacon） | beacon task 入队 + 结果轮询 |
 | `postex_actions`（`file_list`/`download`/`upload`，interactive） | `Ls`/`Download`/`Upload`（流式） |
@@ -2100,7 +2140,17 @@ Sliver `Session`/`Beacon` 对象没有 `internal_ip`/`external_ip`/`listener_nam
 所有 Sliver 动作写 `network_path='provider'`，不写 egress 快照；Sliver 的出站不能算作
 Access 的 `task_egress`。
 
-`listener_name` 实际取自 Sliver `ActiveC2`，只用于展示；不建 `c2_listeners` 表。
+`listener_name` 实际取自 Sliver `ActiveC2`，只用于展示。`c2_listeners` 只镜像
+`GetJobs` 的 Job 元数据，二者不强行关联；会话仍以 `ActiveC2` 显示为准。
+
+| Sliver `Job` 字段 | Suncrow 落点 | 说明 |
+| --- | --- | --- |
+| `ID` | `c2_listeners.external_job_id` | 与 `provider_id` 组成唯一键 |
+| `Name`/`Description` | `name`/`description` | 仅展示 |
+| `Protocol`/`Port` | `protocol`/`port` | 仅展示；不用于目标授权 |
+| `Domains` | `domains` | 仅展示 |
+| `ProfileName` | `profile_name` | 仅展示 |
+
 `Kill`（结束 implant）和 `Reconfigure`（改 beacon 参数）都会影响目标，必须写
 `postex_actions`：`action='task'`，`provider_task_type='kill_implant'` /
 `'reconfigure'`，走风险分级和审批。`Terminate`（带 `Pid`，结束进程）同样是
@@ -2125,7 +2175,8 @@ session 状态。Kill 是排队任务，不是抢占式断开：同会话已经�
 #### 7.2.1 部署形态
 
 Sliver server 是**外部、有状态、由运维独立管理**的 C2 服务。Suncrow 不把 Sliver
-做成内置容器，也不管理它的启动、停止、升级和 listener/payload 生命周期。
+做成内置容器，也不管理它的启动、停止、升级和 listener/payload 生命周期；只通过
+`GetJobs` 只读镜像 listener 供展示和排障。
 
 | 形态 | 是否推荐 | 说明 |
 | --- | --- | --- |
@@ -2287,16 +2338,21 @@ Suncrow 只展示当前值，不提供“静默修改”。
 `ps/pwd/cd` 也走 `action='task'`：`ps` L2、`pwd` L1、`cd` L2；`cd` 只改变该
 beacon/session 的默认目录，不保证对后续任务永久生效，UI 必须标明这一点。
 
-### 7.5 不做 listener/payload 管理
+### 7.5 Listener 只读镜像，不做 listener/payload 管理
 
+- Sync 额外调用 `GetJobs`，把已有 listener/job 镜像到 `c2_listeners`；只用于展示
+  provider、协议、端口、域名、profile 和 job id。
 - 不调用 `StartHTTPListener`/`StartHTTPSListener`/`StartMTLSListener`/`StartWGListener`/`StartDNSListener`。
 - 不调用 `KillJob` 做 listener 管理。
 - 不调用 `Generate`/`ImplantBuilds`/`DeleteImplantBuild`。
-- C2 页面只显示 session 的 `listener_name`，不显示 listener 表，不提供 payload 表。
+- 不提供 payload 表，也不提供 listener Start/Kill 按钮。
 
 这不是“能力缺失”，而是边界：Sliver 客户端负责 listener/payload 基础设施和初始
-implant 投递；Suncrow 只对**已有会话**执行动作、审批和取证，包含受审计的
-`kill_implant`/`reconfigure`，但不创建/分发新的 implant。
+implant 投递；Suncrow 只读镜像 listener，并对**已有会话**执行动作、审批和取证，
+包含受审计的 `kill_implant`/`reconfigure`，但不创建/分发新的 implant。
+
+Listener 镜像同步失败不改变 session 同步结果：`SyncC2Provider` 在 summary 中返回
+`listener_error`，provider 仍可保持 healthy；session 动作不受影响。
 
 ### 7.6 C2 出站的限制
 
@@ -2695,7 +2751,7 @@ postex.emergency_stop
   的 active reservation 并清空 `localEgressGateway`；queued task_egress 动作在 dispatch
   时 `denied/egress_token_unavailable`，不自动改 direct，要求重新 preflight。
 - **演练结束**：WebShell 关闭本地会话，C2 按需 `kill_implant` 或等自然掉线；然后清理
-  artifact、保留审计摘要。没有 listener/payload 清理，因为本设计不管理它们。
+  artifact、保留审计摘要。没有 listener/payload 管理清理，因为生命周期不在本设计内。
 - **artifact 清理**：后台每小时扫描 `expires_at <= now()`；`Remove` 先标记行
   `deleted_at`，再统计同一 `storage_uri` 的 live 引用，只有最后一个引用消失才 unlink
   blob。这样数据库失败最多留下可回收的孤儿 blob，不会出现 live 行指向已删文件。
@@ -2766,8 +2822,8 @@ Access                         access.enabled
 - 配置不变式：`c2.enabled` 和 `access.task_egress.enabled` 只能在
   `access.enabled=true` 时开启；关闭 Access 时同时关闭这两个子开关，避免隐藏组里
   残留“已启用”状态。
-- C2 页面内只有两个 tab：`会话`（默认）/ `C2 服务器`（`SystemAdmin`）。
-  C2 服务器不是侧边栏项，也不是第二套 C2。
+- C2 页面内有三个 tab：`会话`（默认）/ `监听器`（`SystemAdmin`，只读镜像）/
+  `C2 服务器`（`SystemAdmin`）。监听器和 C2 服务器都不是侧边栏项，也不是第二套 C2。
 - `c2.enabled=false` 时，普通用户隐藏 C2；SystemAdmin 仍可进入 C2 的
   `C2 服务器` tab 先配置，`会话` 禁用并显示“C2 未启用”。`/access/c2` 对
   SystemAdmin 默认重定向到 `C2 服务器`；不要先渲染一个空会话列表再禁用。
@@ -2801,6 +2857,7 @@ Access                         access.enabled
 | `/access/webshell/detail?id=` | WebShell 会话详情 | `View` | `access.enabled` |
 | `/access/c2` | C2 › 会话（默认 tab） | `View` | `c2.enabled` 或 `SystemAdmin` |
 | `/access/c2/detail?id=` | C2 会话详情 | `View` | `c2.enabled` 或 `SystemAdmin` |
+| `/access/c2?tab=listeners` | C2 › 监听器 tab（只读镜像） | `SystemAdmin` | `access.enabled` |
 | `/access/c2/servers` | C2 › C2 服务器 tab | `SystemAdmin` | `access.enabled` |
 | `/access/c2/servers/detail?id=` | C2 服务器详情 | `SystemAdmin` | `access.enabled` |
 
@@ -2817,7 +2874,7 @@ Access                         access.enabled
 - Finding 证据：从 action 跳到 finding 详情，反向链接回 `action_id`。
 
 **不要**再新增一个侧边栏 `Sessions` 入口；现有的 `Sessions` 是 main/worker 会话段。
-**不要**做 Listeners/Payloads 页面。
+Listeners 只做只读镜像 tab；**不要**做 listener 管理或 Payload 页面。
 
 ### 9.2 全局布局
 
@@ -2924,8 +2981,9 @@ Card > DataTable
   Sliver 确认后 session
   才显示 `killed`。单管理员部署会因找不到第二审批人而无法执行 Kill，这是预期行为，
   不提供单人自动批准。`viewer` 只看到 Open；Kill/Resolve 按权限逐项隐藏。
-- 不显示 Listeners/Payloads 任何入口，也不提供 `socks5`/`portfwd`/`rportfwd`/
-  `pivot` 的启动/停止按钮；这些是 Sliver 客户端的旁路能力，不是 Access 动作。
+- Listener 只读 tab 只展示 `c2_listeners` 镜像，不提供 Start/Kill；不提供 Payload
+  入口，也不提供 `socks5`/`portfwd`/`rportfwd`/`pivot` 的启动/停止按钮；这些是
+  Sliver 客户端的旁路能力，不是 Access 动作。
 
 **C2 › C2 服务器（SystemAdmin tab）**
 
@@ -3187,6 +3245,7 @@ Card > DataTable
 
 - 法务 gate（GPLv3/生成 stub）通过；C2 服务器配置 + 健康检查。
 - 同步 beacon 为主，interactive 为辅。
+- 同步 `GetJobs` 到 `c2_listeners` 只读镜像；不提供 Start/Kill，不做 payload。
 - beacon：`EnqueueTask` → `PollTask` → 结果/artifact → 取消/对账。
 - interactive：`ExecInteractive` 仅作补充。
 - 文件上传/下载。
@@ -3471,10 +3530,12 @@ Card > DataTable
 | `postex/webshell.go` | WebShell transport |
 | `postex/target.go` | session→asset→target gate bridge；强制 TargetScope.Enabled=true |
 | `postex/redact.go` | secret/输出脱敏、终端 sanitize |
-| `postex/c2.go` | 窄能力接口；`CancelBeaconTask`、`TaskSpec` |
+| `postex/c2.go` | 窄能力接口；`CancelBeaconTask`、`TaskSpec`、listener 镜像同步 |
 | `postex/c2_adapter.go` | Adapter 客户端/协议；不 import Sliver 生成代码 |
-| `cmd/sliver-adapter/main.go` | 独立 adapter 进程；Sliver gRPC 客户端、Session/Beacon 字段映射、ProxyURL 脱敏、环境代理禁用 |
+| `cmd/sliver-adapter/main.go` | 独立 adapter 进程；Sliver gRPC 客户端、Session/Beacon/Job 字段映射、ProxyURL 脱敏、环境代理禁用 |
 | `cmd/sliver-adapter/sliver.go` | Sliver 映射实现；独立 package/进程，主进程不 import Sliver 生成代码 |
+| `db/c2_listeners.go` | `GetJobs` 快照 upsert、stale 标记、只读列表 |
+| `db/migrations/0103_c2_listeners.sql` | `c2_listeners` 只读镜像表 |
 | `intercept/approval_request.go` | 非阻塞 `Request`（创建 pending + expires_at） |
 | `server/postex_api.go` | `/api/access/*` |
 | `server/webshell_api.go` | `/api/webshell/*` |

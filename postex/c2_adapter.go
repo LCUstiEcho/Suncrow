@@ -16,24 +16,25 @@ import (
 // The panel-to-adapter protocol is newline-delimited JSON over a Unix socket.
 // Credentials ride in the request and are never persisted by the adapter.
 type adapterRequest struct {
-	ID         string   `json:"id"`
-	Op         string   `json:"op"`
-	Target     C2Target `json:"target"`
-	SessionKind string  `json:"session_kind,omitempty"`
-	ExternalID string   `json:"external_id,omitempty"`
-	TargetOS   string   `json:"target_os,omitempty"`
-	Spec       TaskSpec `json:"spec,omitempty"`
-	TaskID     string   `json:"task_id,omitempty"`
-	Kind       string   `json:"kind,omitempty"`
+	ID          string   `json:"id"`
+	Op          string   `json:"op"`
+	Target      C2Target `json:"target"`
+	SessionKind string   `json:"session_kind,omitempty"`
+	ExternalID  string   `json:"external_id,omitempty"`
+	TargetOS    string   `json:"target_os,omitempty"`
+	Spec        TaskSpec `json:"spec,omitempty"`
+	TaskID      string   `json:"task_id,omitempty"`
+	Kind        string   `json:"kind,omitempty"`
 }
 
 type adapterResponse struct {
-	ID       string               `json:"id"`
-	OK       bool                 `json:"ok"`
-	Error    string               `json:"error,omitempty"`
-	Health   C2Health             `json:"health,omitempty"`
-	Sessions []db.C2SessionSnapshot `json:"sessions,omitempty"`
-	Outcome  C2RunOutcome         `json:"outcome,omitempty"`
+	ID        string                  `json:"id"`
+	OK        bool                    `json:"ok"`
+	Error     string                  `json:"error,omitempty"`
+	Health    C2Health                `json:"health,omitempty"`
+	Sessions  []db.C2SessionSnapshot  `json:"sessions,omitempty"`
+	Listeners []db.C2ListenerSnapshot `json:"listeners,omitempty"`
+	Outcome   C2RunOutcome            `json:"outcome,omitempty"`
 }
 
 // SocketC2Adapter is the panel-side client. A missing socket is a
@@ -103,6 +104,14 @@ func (a *SocketC2Adapter) Sync(ctx context.Context, target C2Target) ([]db.C2Ses
 		return nil, err
 	}
 	return resp.Sessions, nil
+}
+
+func (a *SocketC2Adapter) SyncListeners(ctx context.Context, target C2Target) ([]db.C2ListenerSnapshot, error) {
+	resp, err := a.call(ctx, adapterRequest{Op: "listeners", Target: target})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Listeners, nil
 }
 
 func (a *SocketC2Adapter) Run(ctx context.Context, target C2Target, sessionKind, externalID, targetOS string, spec TaskSpec) (C2RunOutcome, error) {

@@ -113,6 +113,7 @@ func cleanupPostexTestCompany(t *testing.T, d *DB, companyID int64) {
 		`DELETE FROM postex_actions WHERE company_id=$1`,
 		`DELETE FROM postex_sessions WHERE company_id=$1`,
 		`DELETE FROM webshell_connections WHERE company_id=$1`,
+		`DELETE FROM c2_listeners WHERE company_id=$1`,
 		`DELETE FROM c2_providers WHERE company_id=$1`,
 		`DELETE FROM audit_events WHERE company_id=$1`,
 		`DELETE FROM assets WHERE company_id=$1`,
@@ -270,6 +271,99 @@ func TestC2ProviderSecretAndLifecycle(t *testing.T) {
 	enabled, err := d.EnableC2Provider(ctx, p.ID)
 	if err != nil || enabled.Status != "unknown" {
 		t.Fatalf("enable: status=%v err=%v", enabled, err)
+	}
+}
+
+func TestC2ListenerMirrorSyncAndStale(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	ctx := context.Background()
+
+	suffix := time.Now().UnixNano()
+	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Postex Listeners %d", suffix), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupPostexTestCompany(t, d, companyID) })
+
+	provider, err := d.CreateC2Provider(ctx, C2ProviderInput{
+		Name:      "sliver-listeners",
+		CompanyID: companyID,
+		Endpoint:  "grpc+tls://127.0.0.1:31337",
+		TLSMode:   "verify",
+		Credential: json.RawMessage(
+			`{"cert":"cert-material","key":"key-material","ca":"ca-material","token":"operator-token"}`),
+	}, "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := d.SyncC2ProviderListeners(ctx, provider.ID, companyID, []C2ListenerSnapshot{
+		{
+			ExternalJobID: "7",
+			Name:          "https-prod",
+			Description:   "company listener",
+			Protocol:      "https",
+			Port:          443,
+			Domains:       []string{"c2.example.test", "c2.example.test"},
+			ProfileName:   "prod-profile",
+		},
+		{
+			ExternalJobID: "8",
+			Name:          "mtls-lab",
+			Protocol:      "mtls",
+			Port:          8888,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Seen != 2 || first.Inserted != 2 || first.Stale != 0 {
+		t.Fatalf("first sync = %+v", first)
+	}
+	list, err := d.ListC2Listeners(ctx, C2ListenerFilter{CompanyID: companyID, ProviderID: provider.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("listeners = %d, want 2", len(list))
+	}
+	if list[0].Status != "online" || list[0].ProviderName != provider.Name {
+		t.Fatalf("listener view = %+v", list[0])
+	}
+
+	second, err := d.SyncC2ProviderListeners(ctx, provider.ID, companyID, []C2ListenerSnapshot{{
+		ExternalJobID: "7",
+		Name:          "https-prod-v2",
+		Protocol:      "https",
+		Port:          8443,
+		Domains:       []string{"c2.example.test"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Seen != 1 || second.Updated != 1 || second.Stale != 1 {
+		t.Fatalf("second sync = %+v", second)
+	}
+	list, err = d.ListC2Listeners(ctx, C2ListenerFilter{CompanyID: companyID, ProviderID: provider.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("listeners after stale sync = %d, want 2", len(list))
+	}
+	byJob := map[string]*C2Listener{}
+	for _, item := range list {
+		byJob[item.ExternalJobID] = item
+	}
+	if byJob["7"] == nil || byJob["7"].Name != "https-prod-v2" || byJob["7"].Status != "online" {
+		t.Fatalf("updated listener = %+v", byJob["7"])
+	}
+	if byJob["8"] == nil || byJob["8"].Status != "stale" {
+		t.Fatalf("stale listener = %+v", byJob["8"])
 	}
 }
 

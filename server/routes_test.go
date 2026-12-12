@@ -298,6 +298,7 @@ func TestRepresentativeRouteCapabilities(t *testing.T) {
 		"GET /api/access/sessions":                  perm.View,
 		"POST /api/access/sessions/{id}/attach":     perm.C2Operate,
 		"POST /api/access/sessions/{id}/detach":     perm.C2Operate,
+		"GET /api/c2/listeners":                     perm.SystemAdmin,
 		"POST /api/c2/providers":                    perm.SystemAdmin,
 		"POST /api/webshell/connections":            perm.Operate,
 	} {

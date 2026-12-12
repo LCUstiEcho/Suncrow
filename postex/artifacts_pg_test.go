@@ -164,6 +164,10 @@ func (f *recordingC2Adapter) Sync(context.Context, C2Target) ([]db.C2SessionSnap
 	return nil, nil
 }
 
+func (f *recordingC2Adapter) SyncListeners(context.Context, C2Target) ([]db.C2ListenerSnapshot, error) {
+	return nil, nil
+}
+
 func (f *recordingC2Adapter) Run(context.Context, C2Target, string, string, string, TaskSpec) (C2RunOutcome, error) {
 	return C2RunOutcome{}, nil
 }

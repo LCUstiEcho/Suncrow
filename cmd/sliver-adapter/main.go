@@ -88,6 +88,16 @@ type sessionSnapshot struct {
 	Jitter        int64  `json:"jitter"`
 }
 
+type listenerSnapshot struct {
+	ExternalJobID string   `json:"external_job_id"`
+	Name          string   `json:"name"`
+	Description   string   `json:"description"`
+	Protocol      string   `json:"protocol"`
+	Port          int      `json:"port"`
+	Domains       []string `json:"domains,omitempty"`
+	ProfileName   string   `json:"profile_name,omitempty"`
+}
+
 type outcome struct {
 	Done           bool   `json:"done"`
 	ExternalTaskID string `json:"external_task_id,omitempty"`
@@ -102,12 +112,13 @@ type outcome struct {
 }
 
 type response struct {
-	ID       string            `json:"id"`
-	OK       bool              `json:"ok"`
-	Error    string            `json:"error,omitempty"`
-	Health   health            `json:"health,omitempty"`
-	Sessions []sessionSnapshot `json:"sessions,omitempty"`
-	Outcome  outcome           `json:"outcome,omitempty"`
+	ID        string             `json:"id"`
+	OK        bool               `json:"ok"`
+	Error     string             `json:"error,omitempty"`
+	Health    health             `json:"health,omitempty"`
+	Sessions  []sessionSnapshot  `json:"sessions,omitempty"`
+	Listeners []listenerSnapshot `json:"listeners,omitempty"`
+	Outcome   outcome            `json:"outcome,omitempty"`
 }
 
 func main() {
@@ -229,6 +240,12 @@ func handle(ctx context.Context, req request) (response, error) {
 			return response{}, err
 		}
 		return response{Sessions: sessions}, nil
+	case "listeners":
+		listeners, err := syncListeners(ctx, rpc)
+		if err != nil {
+			return response{}, err
+		}
+		return response{Listeners: listeners}, nil
 	case "run":
 		out, err := runTask(ctx, rpc, req)
 		if err != nil {

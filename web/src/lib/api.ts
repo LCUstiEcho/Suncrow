@@ -52,8 +52,10 @@ import type {
   AuthMe,
   BatchCategoryItem,
   BatchControlItem,
+  C2Listener,
   C2Provider,
   C2ProviderInput,
+  C2SyncSummary,
   ChatAttachment,
   ChatBridge,
   ChatBridgeIdentity,
@@ -2636,5 +2638,17 @@ export const api = {
   disableC2Provider: (id: number) => del<C2Provider>(`/c2/providers/${id}`),
   enableC2Provider: (id: number) => post<C2Provider>(`/c2/providers/${id}/enable`),
   testC2Provider: (id: number) => postDetailed<{ ok: boolean }>(`/c2/providers/${id}/test`, {}),
-  syncC2Provider: (id: number) => postDetailed<{ synced: number }>(`/c2/providers/${id}/sync`, {}),
+  syncC2Provider: (id: number) =>
+    postDetailed<{ status: string; summary: C2SyncSummary }>(`/c2/providers/${id}/sync`, {}),
+  c2Listeners: (company?: number | null, provider?: number | null, status?: string) => {
+    const p = new URLSearchParams();
+    if (company && company > 0) p.set("company", String(company));
+    if (provider && provider > 0) p.set("provider", String(provider));
+    if (status) p.set("status", status);
+    const q = p.toString();
+    return get<{ listeners: C2Listener[]; count: number }>(`/c2/listeners${q ? `?${q}` : ""}`).then((r) => ({
+      listeners: arr(r.listeners),
+      count: r.count ?? 0,
+    }));
+  },
 };
