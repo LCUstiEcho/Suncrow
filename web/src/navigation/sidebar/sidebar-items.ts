@@ -128,35 +128,6 @@ export const sidebarItems: NavGroup[] = [
     ],
   },
   {
-    id: 6,
-    label: t("Runtime"),
-    items: [
-      {
-        id: "workspace",
-        title: t("Workspace"),
-        url: "/function/workspace",
-        icon: FolderOpen,
-        permission: "workspace",
-      },
-      { id: "traffic", title: t("Traffic capture"), url: "/function/traffic", icon: Activity, permission: "operate" },
-      {
-        id: "commands",
-        title: t("Tool Execution"),
-        url: "/function/commands",
-        icon: Terminal,
-        permission: "system_admin",
-      },
-      {
-        id: "llm-records",
-        title: t("LLM Recording"),
-        url: "/function/llm-records",
-        icon: Radio,
-        permission: "system_admin",
-      },
-      { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe, permission: "operate" },
-    ],
-  },
-  {
     id: 7,
     label: t("Access"),
     requiresAccess: true,
@@ -184,6 +155,35 @@ export const sidebarItems: NavGroup[] = [
         icon: Radar,
         permission: "operate",
       },
+    ],
+  },
+  {
+    id: 6,
+    label: t("Runtime"),
+    items: [
+      {
+        id: "workspace",
+        title: t("Workspace"),
+        url: "/function/workspace",
+        icon: FolderOpen,
+        permission: "workspace",
+      },
+      { id: "traffic", title: t("Traffic capture"), url: "/function/traffic", icon: Activity, permission: "operate" },
+      {
+        id: "commands",
+        title: t("Tool Execution"),
+        url: "/function/commands",
+        icon: Terminal,
+        permission: "system_admin",
+      },
+      {
+        id: "llm-records",
+        title: t("LLM Recording"),
+        url: "/function/llm-records",
+        icon: Radio,
+        permission: "system_admin",
+      },
+      { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe, permission: "operate" },
     ],
   },
   {
