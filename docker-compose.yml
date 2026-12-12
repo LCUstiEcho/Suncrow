@@ -95,6 +95,10 @@ services:
       # Background DNS/HTTP asset completion. Empty/1 = on; 0 disables the
       # automatic collector (the manual Enrich button still works).
       SUNCROW_ASSET_AUTO_ENRICH: ${SUNCROW_ASSET_AUTO_ENRICH:-1}
+      # Loopback is denied by default for SSRF protection. Set either switch to
+      # 1 only for local collector testing; link-local/metadata stays blocked.
+      SUNCROW_INGEST_HOOK_ALLOW_LOCAL: ${SUNCROW_INGEST_HOOK_ALLOW_LOCAL:-0}
+      SUNCROW_COLLECTOR_REGISTRY_ALLOW_LOCAL: ${SUNCROW_COLLECTOR_REGISTRY_ALLOW_LOCAL:-0}
       SUNCROW_CERTSPOTTER_TOKEN: ${SUNCROW_CERTSPOTTER_TOKEN:-}
       # Optional AlienVault OTX key for an extra passive-DNS provider.
       SUNCROW_OTX_API_KEY: ${SUNCROW_OTX_API_KEY:-}

@@ -83,6 +83,10 @@ services:
       SUNCROW_TRUSTED_PROXIES: ${SUNCROW_TRUSTED_PROXIES:-}
       # Optional MaxMind-compatible MMDB. Unset: auto-detect <data>/geoip/*.mmdb.
       SUNCROW_GEOIP_DB: ${SUNCROW_GEOIP_DB:-}
+      # Loopback is denied by default for SSRF protection. Set either switch to
+      # 1 only for local collector testing; link-local/metadata stays blocked.
+      SUNCROW_INGEST_HOOK_ALLOW_LOCAL: ${SUNCROW_INGEST_HOOK_ALLOW_LOCAL:-0}
+      SUNCROW_COLLECTOR_REGISTRY_ALLOW_LOCAL: ${SUNCROW_COLLECTOR_REGISTRY_ALLOW_LOCAL:-0}
       # Untrusted-output boundary: on by default (empty = on); set 0 to disable.
       SUNCROW_UNTRUSTED_BOUNDARY: ${SUNCROW_UNTRUSTED_BOUNDARY:-}
       SUNCROW_UPDATE_CHECK: ${SUNCROW_UPDATE_CHECK:-}
