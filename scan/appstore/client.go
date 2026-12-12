@@ -125,6 +125,7 @@ func PartnerSearchWithOptions(
 		RateKey:     rateKey,
 		CacheKey:    cacheKey,
 		TTL:         opts.CacheTTL,
+		StaleTTL:    30 * time.Minute,
 		MinInterval: opts.MinInterval,
 		MaxBytes:    8 << 20,
 		Cacheable:   cacheablePartnerResponse,
@@ -337,6 +338,7 @@ func (c Client) Search(ctx context.Context, term, country string, limit int) ([]
 		RateKey:     rateKey,
 		CacheKey:    cacheKey,
 		TTL:         ttl,
+		StaleTTL:    30 * time.Minute,
 		MinInterval: c.MinInterval,
 		MaxBytes:    4 << 20,
 	}, func(ctx context.Context) (*http.Response, error) {

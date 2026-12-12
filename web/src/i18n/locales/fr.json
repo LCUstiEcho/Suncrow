@@ -5107,5 +5107,8 @@
   "Approve for this task": "Approuver pour cette tâche",
   "Approve failed": "Échec de l'approbation",
   "Endpoint drift": "Dérive d’endpoint",
+  "Shared hits": "Requêtes mutualisées",
+  "Stale hits": "Réponses périmées",
+  "Last success": "Dernier succès",
   "Expected: {url}": "Attendu : {url}"
 }

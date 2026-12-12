@@ -5107,5 +5107,8 @@
   "Approve for this task": "Bu görev için onayla",
   "Approve failed": "Onaylama başarısız",
   "Endpoint drift": "Uç nokta sapması",
+  "Shared hits": "Paylaşılan istekler",
+  "Stale hits": "Eski önbellek isabetleri",
+  "Last success": "Son başarı",
   "Expected: {url}": "Beklenen: {url}"
 }

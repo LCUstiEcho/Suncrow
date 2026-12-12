@@ -5165,10 +5165,13 @@
   "No external source calls recorded yet.": "还没有外部资产源调用记录。",
   "Requests": "请求数",
   "Cache hits": "缓存命中",
+  "Shared hits": "并发合并",
+  "Stale hits": "过期回退",
   "Rate waits": "限速等待",
   "Failures": "失败数",
   "{count} failures": "{count} 次失败",
   "Healthy": "正常",
   "Avg latency": "平均延迟",
+  "Last success": "最近成功",
   "Last error": "最近错误"
 }

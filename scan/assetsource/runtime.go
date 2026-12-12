@@ -25,15 +25,21 @@ const (
 
 // Options describes one external request.
 type Options struct {
-	Source      string
-	RateKey     string
-	CacheKey    string
-	TTL         time.Duration
+	Source   string
+	RateKey  string
+	CacheKey string
+	TTL      time.Duration
+	// StaleTTL keeps an expired response available for this additional period
+	// when the upstream request fails with a transport error, 429 or 5xx.
+	StaleTTL    time.Duration
 	MinInterval time.Duration
 	MaxBytes    int64
 	// Cacheable may reject a 2xx body that actually carries an API-level error.
 	// A nil predicate caches every 2xx response.
 	Cacheable func(status int, body []byte) bool
+	// FallbackOnStatus overrides which HTTP failures may use a stale response.
+	// A nil predicate falls back for 408, 429 and 5xx responses.
+	FallbackOnStatus func(status int) bool
 }
 
 // Response is the bounded HTTP result returned to a connector.
@@ -41,6 +47,8 @@ type Response struct {
 	StatusCode int
 	Body       []byte
 	CacheHit   bool
+	SharedHit  bool
+	StaleHit   bool
 }
 
 // Stats is a point-in-time runtime snapshot for one source.
@@ -48,6 +56,8 @@ type Stats struct {
 	Source        string     `json:"source"`
 	Requests      int64      `json:"requests"`
 	CacheHits     int64      `json:"cache_hits"`
+	SharedHits    int64      `json:"shared_hits"`
+	StaleHits     int64      `json:"stale_hits"`
 	RateWaits     int64      `json:"rate_waits"`
 	Failures      int64      `json:"failures"`
 	LastError     string     `json:"last_error,omitempty"`
@@ -58,14 +68,24 @@ type Stats struct {
 }
 
 type cacheEntry struct {
-	status  int
-	body    []byte
-	expires time.Time
+	status     int
+	body       []byte
+	expires    time.Time
+	staleUntil time.Time
+}
+
+type flight struct {
+	done    chan struct{}
+	resp    *Response
+	err     error
+	waiters int
 }
 
 type statsState struct {
 	requests      int64
 	cacheHits     int64
+	sharedHits    int64
+	staleHits     int64
 	rateWaits     int64
 	failures      int64
 	lastError     string
@@ -80,6 +100,7 @@ type Runtime struct {
 	mu         sync.Mutex
 	next       map[string]time.Time
 	cache      map[string]cacheEntry
+	flights    map[string]*flight
 	stats      map[string]*statsState
 	maxEntries int
 	maxBytes   int64
@@ -103,6 +124,7 @@ func NewRuntimeWithLimits(maxCacheEntries int, maxCacheBytes int64) *Runtime {
 	return &Runtime{
 		next:       map[string]time.Time{},
 		cache:      map[string]cacheEntry{},
+		flights:    map[string]*flight{},
 		stats:      map[string]*statsState{},
 		maxEntries: maxCacheEntries,
 		maxBytes:   maxCacheBytes,
@@ -151,37 +173,75 @@ func Fetch(
 	}
 
 	if opts.TTL > 0 && opts.CacheKey != "" {
-		if entry, ok := rt.cacheGet(opts.CacheKey); ok {
+		if entry, ok := rt.cacheGetFresh(opts.CacheKey); ok {
 			rt.recordCacheHit(opts.Source)
 			return &Response{StatusCode: entry.status, Body: entry.body, CacheHit: true}, nil
 		}
 	}
 
-	if err := rt.wait(ctx, opts.Source, opts.RateKey, opts.MinInterval); err != nil {
+	var inflight *flight
+	if opts.TTL > 0 && opts.CacheKey != "" {
+		var leader bool
+		inflight, leader = rt.beginFlight(opts.CacheKey)
+		if !leader {
+			return rt.waitFlight(ctx, opts.Source, inflight)
+		}
+		// Another request may have filled the cache between the first lookup
+		// and flight registration.
+		if entry, ok := rt.cacheGetFresh(opts.CacheKey); ok {
+			resp := &Response{StatusCode: entry.status, Body: entry.body, CacheHit: true}
+			rt.recordCacheHit(opts.Source)
+			rt.finishFlight(opts.CacheKey, inflight, resp, nil)
+			return resp, nil
+		}
+	}
+
+	resp, err := rt.fetch(ctx, opts, do)
+	if inflight != nil {
+		rt.finishFlight(opts.CacheKey, inflight, resp, err)
+	}
+	return resp, err
+}
+
+func (r *Runtime) fetch(
+	ctx context.Context,
+	opts Options,
+	do func(context.Context) (*http.Response, error),
+) (*Response, error) {
+	if err := r.wait(ctx, opts.Source, opts.RateKey, opts.MinInterval); err != nil {
 		return nil, err
 	}
 
-	start := rt.now()
-	rt.recordRequest(opts.Source)
+	start := r.now()
+	r.recordRequest(opts.Source)
 	resp, err := do(ctx)
 	if err != nil {
-		rt.recordFailure(opts.Source, err, rt.now().Sub(start))
+		r.recordFailure(opts.Source, err, r.now().Sub(start))
+		if fallback := r.staleFallback(ctx, opts); fallback != nil {
+			return fallback, nil
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, opts.MaxBytes+1))
 	if err != nil {
-		rt.recordFailure(opts.Source, err, rt.now().Sub(start))
+		r.recordFailure(opts.Source, err, r.now().Sub(start))
+		if fallback := r.staleFallback(ctx, opts); fallback != nil {
+			return fallback, nil
+		}
 		return nil, err
 	}
 	if int64(len(body)) > opts.MaxBytes {
 		err = fmt.Errorf("response exceeds %d bytes", opts.MaxBytes)
-		rt.recordFailure(opts.Source, err, rt.now().Sub(start))
+		r.recordFailure(opts.Source, err, r.now().Sub(start))
+		if fallback := r.staleFallback(ctx, opts); fallback != nil {
+			return fallback, nil
+		}
 		return nil, err
 	}
-	latency := rt.now().Sub(start)
+	latency := r.now().Sub(start)
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
-		rt.recordSuccess(opts.Source, latency)
+		r.recordSuccess(opts.Source, latency)
 		if opts.TTL > 0 && opts.CacheKey != "" {
 			cacheable := opts.Cacheable
 			if cacheable == nil {
@@ -190,11 +250,17 @@ func Fetch(
 				}
 			}
 			if cacheable(resp.StatusCode, body) {
-				rt.cacheSet(opts.CacheKey, resp.StatusCode, body, opts.TTL)
+				r.cacheSetWithStale(opts.CacheKey, resp.StatusCode, body, opts.TTL, opts.StaleTTL)
 			}
 		}
 	} else {
-		rt.recordFailure(opts.Source, fmt.Errorf("HTTP %d", resp.StatusCode), latency)
+		err = fmt.Errorf("HTTP %d", resp.StatusCode)
+		r.recordFailure(opts.Source, err, latency)
+		if fallbackStatus(opts, resp.StatusCode) {
+			if fallback := r.staleFallback(ctx, opts); fallback != nil {
+				return fallback, nil
+			}
+		}
 	}
 	return &Response{StatusCode: resp.StatusCode, Body: body}, nil
 }
@@ -244,7 +310,7 @@ func (r *Runtime) SnapshotAll() []Stats {
 	return out
 }
 
-// CacheEntries reports how many unexpired entries the cache holds.
+// CacheEntries reports how many fresh or stale-fallback entries are retained.
 func (r *Runtime) CacheEntries() int {
 	if r == nil {
 		r = Default
@@ -265,6 +331,7 @@ func (r *Runtime) Reset() {
 	defer r.mu.Unlock()
 	r.next = map[string]time.Time{}
 	r.cache = map[string]cacheEntry{}
+	r.flights = map[string]*flight{}
 	r.stats = map[string]*statsState{}
 	r.cacheBytes = 0
 }
@@ -300,6 +367,10 @@ func (r *Runtime) wait(ctx context.Context, source, key string, interval time.Du
 }
 
 func (r *Runtime) cacheGet(key string) (cacheEntry, bool) {
+	return r.cacheGetFresh(key)
+}
+
+func (r *Runtime) cacheGetFresh(key string) (cacheEntry, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry, ok := r.cache[key]
@@ -307,13 +378,16 @@ func (r *Runtime) cacheGet(key string) (cacheEntry, bool) {
 		return cacheEntry{}, false
 	}
 	if !r.now().Before(entry.expires) {
-		r.deleteCachedLocked(key)
 		return cacheEntry{}, false
 	}
 	return entry, true
 }
 
 func (r *Runtime) cacheSet(key string, status int, body []byte, ttl time.Duration) {
+	r.cacheSetWithStale(key, status, body, ttl, 0)
+}
+
+func (r *Runtime) cacheSetWithStale(key string, status int, body []byte, ttl, staleTTL time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	size := int64(len(body))
@@ -334,12 +408,36 @@ func (r *Runtime) cacheSet(key string, status int, body []byte, ttl time.Duratio
 			return
 		}
 	}
+	expires := now.Add(ttl)
+	staleUntil := expires
+	if staleTTL > 0 {
+		staleUntil = expires.Add(staleTTL)
+	}
 	r.cache[key] = cacheEntry{
-		status:  status,
-		body:    append([]byte(nil), body...),
-		expires: now.Add(ttl),
+		status:     status,
+		body:       append([]byte(nil), body...),
+		expires:    expires,
+		staleUntil: staleUntil,
 	}
 	r.cacheBytes += size
+}
+
+func (r *Runtime) cacheGetStale(key string) (cacheEntry, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.cache[key]
+	if !ok {
+		return cacheEntry{}, false
+	}
+	staleUntil := entry.staleUntil
+	if staleUntil.IsZero() {
+		staleUntil = entry.expires
+	}
+	if !r.now().Before(staleUntil) {
+		r.deleteCachedLocked(key)
+		return cacheEntry{}, false
+	}
+	return entry, true
 }
 
 func (r *Runtime) deleteCachedLocked(key string) {
@@ -356,7 +454,11 @@ func (r *Runtime) deleteCachedLocked(key string) {
 
 func (r *Runtime) purgeExpiredLocked(now time.Time) {
 	for cached, entry := range r.cache {
-		if !now.Before(entry.expires) {
+		retainUntil := entry.staleUntil
+		if retainUntil.IsZero() {
+			retainUntil = entry.expires
+		}
+		if !now.Before(retainUntil) {
 			r.deleteCachedLocked(cached)
 		}
 	}
@@ -372,6 +474,18 @@ func (r *Runtime) recordCacheHit(source string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stateLocked(source).cacheHits++
+}
+
+func (r *Runtime) recordSharedHit(source string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stateLocked(source).sharedHits++
+}
+
+func (r *Runtime) recordStaleHit(source string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stateLocked(source).staleHits++
 }
 
 func (r *Runtime) recordSuccess(source string, latency time.Duration) {
@@ -415,6 +529,8 @@ func (r *Runtime) snapshotLocked(source string) Stats {
 		Source:        source,
 		Requests:      state.requests,
 		CacheHits:     state.cacheHits,
+		SharedHits:    state.sharedHits,
+		StaleHits:     state.staleHits,
 		RateWaits:     state.rateWaits,
 		Failures:      state.failures,
 		LastError:     state.lastError,
@@ -432,4 +548,66 @@ func (r *Runtime) snapshotLocked(source string) Stats {
 		out.AvgLatencyMS = state.totalLatency / state.requests
 	}
 	return out
+}
+
+func fallbackStatus(opts Options, status int) bool {
+	if opts.FallbackOnStatus != nil {
+		return opts.FallbackOnStatus(status)
+	}
+	return status == http.StatusRequestTimeout ||
+		status == http.StatusTooManyRequests ||
+		status >= http.StatusInternalServerError
+}
+
+func (r *Runtime) beginFlight(key string) (*flight, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if existing := r.flights[key]; existing != nil {
+		existing.waiters++
+		return existing, false
+	}
+	created := &flight{done: make(chan struct{})}
+	r.flights[key] = created
+	return created, true
+}
+
+func (r *Runtime) waitFlight(ctx context.Context, source string, current *flight) (*Response, error) {
+	select {
+	case <-current.done:
+		r.recordSharedHit(source)
+		if current.resp != nil {
+			response := *current.resp
+			response.SharedHit = true
+			return &response, current.err
+		}
+		return nil, current.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (r *Runtime) finishFlight(key string, current *flight, resp *Response, err error) {
+	r.mu.Lock()
+	current.resp = resp
+	current.err = err
+	if r.flights[key] == current {
+		delete(r.flights, key)
+	}
+	close(current.done)
+	r.mu.Unlock()
+}
+
+func (r *Runtime) staleFallback(ctx context.Context, opts Options) *Response {
+	if opts.TTL <= 0 || opts.StaleTTL <= 0 || opts.CacheKey == "" {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	entry, ok := r.cacheGetStale(opts.CacheKey)
+	if !ok {
+		return nil
+	}
+	r.recordStaleHit(opts.Source)
+	return &Response{StatusCode: entry.status, Body: entry.body, StaleHit: true}
 }
