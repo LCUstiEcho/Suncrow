@@ -23,6 +23,7 @@ import type {
   Agent,
   AgentDetail,
   AgentTrigger,
+  AppStoreConnector,
   AppStoreRow,
   ArchiveBatchItem,
   Asset,
@@ -2316,8 +2317,35 @@ export const api = {
   appStoreConfig: (body: { enabled: boolean; base_url?: string; api_key?: string }) =>
     put<AssetSourceConfig>("/asset-sources/appstore/config", body),
   appStoreTest: () => post<{ ok: boolean; total?: number; error?: string }>("/asset-sources/appstore/test"),
+  appStoreConnectors: (platform?: string) =>
+    get<{ items: AppStoreConnector[] }>(
+      `/asset-sources/appstore/connectors${platform ? `?platform=${encodeURIComponent(platform)}` : ""}`,
+    ),
+  appStoreConnectorCreate: (body: {
+    platform: string;
+    name?: string;
+    base_url: string;
+    api_key?: string;
+    enabled?: boolean;
+    priority?: number;
+  }) => post<AppStoreConnector>("/asset-sources/appstore/connectors", body),
+  appStoreConnectorUpdate: (
+    id: number,
+    body: {
+      platform: string;
+      name?: string;
+      base_url: string;
+      api_key?: string;
+      enabled?: boolean;
+      priority?: number;
+    },
+  ) => put<AppStoreConnector>(`/asset-sources/appstore/connectors/${id}`, body),
+  appStoreConnectorDelete: (id: number) => del<{ deleted: boolean }>(`/asset-sources/appstore/connectors/${id}`),
+  appStoreConnectorTest: (id: number) =>
+    post<{ ok: boolean; total?: number; error?: string }>(`/asset-sources/appstore/connectors/${id}/test`),
   appStoreSearch: (body: {
     company_id: number;
+    connector_id?: number;
     term: string;
     country?: string;
     limit?: number;

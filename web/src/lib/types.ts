@@ -2870,6 +2870,24 @@ export interface AppStoreRow {
   icp?: string;
 }
 
+export interface AppStoreConnector {
+  id: number;
+  platform: "ios" | "android" | "miniprogram" | "harmony" | string;
+  name: string;
+  base_url: string;
+  enabled: boolean;
+  priority: number;
+  configured: boolean;
+  credential_configured: boolean;
+  last_test_at?: string;
+  last_test_ok: boolean;
+  last_error: string;
+  last_info?: Record<string, unknown>;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ICPLookupRow {
   domain: string;
   icp?: string;

@@ -106,6 +106,8 @@ var (
 	colHookVerSource   = secretColumn{"traffic_tamper_hook_versions", "source", false, ""}
 	// External asset-index connectors: the credential blob carries email + API key.
 	colAssetSourceCredential = secretColumn{"asset_source_configs", "credential", false, ""}
+	// Authorized mobile app stores: one API key per platform connector.
+	colAppStoreConnectorCredential = secretColumn{"app_store_connectors", "credential", false, ""}
 	// Scan-node discovery providers: subfinder API keys, stored as one sealed
 	// JSON object so the panel can report configured providers without values.
 	colScanDiscoveryConfig = secretColumn{"scan_discovery_configs", "config", true, ""}
@@ -116,7 +118,7 @@ var (
 	// Asset ingest hook credentials: HMAC signing secret and optional headers.
 	colAssetIngestHookSecret  = secretColumn{"asset_ingest_hooks", "secret", false, ""}
 	colAssetIngestHookHeaders = secretColumn{"asset_ingest_hooks", "headers", true, ""}
-	secretColumns             = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential, colScanDiscoveryConfig, colWebshellSecret, colC2Credential, colAssetIngestHookSecret, colAssetIngestHookHeaders}, secretSettingColumns()...)
+	secretColumns             = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential, colAppStoreConnectorCredential, colScanDiscoveryConfig, colWebshellSecret, colC2Credential, colAssetIngestHookSecret, colAssetIngestHookHeaders}, secretSettingColumns()...)
 )
 
 // secretSettingKeys are the settings stored encrypted, AAD "settings.<key>".
