@@ -18,29 +18,38 @@ import (
 )
 
 var (
-	ErrCollectionPluginSourceInvalid = errors.New("invalid collection plugin source")
-	ErrCollectionPluginSourceMissing = errors.New("collection plugin source not found")
-	ErrCollectionPluginCatalogMissing = errors.New("collection plugin catalog entry not found")
+	ErrCollectionPluginSourceInvalid   = errors.New("invalid collection plugin source")
+	ErrCollectionPluginSourceMissing   = errors.New("collection plugin source not found")
+	ErrCollectionPluginCatalogMissing  = errors.New("collection plugin catalog entry not found")
 	ErrCollectionPluginCatalogConflict = errors.New("collection plugin catalog conflict")
-	ErrCollectionPluginRevoked = errors.New("collection plugin version is revoked")
+	ErrCollectionPluginRevoked         = errors.New("collection plugin version is revoked")
 )
 
-const collectionRegistryMaxBytes = 4 << 20
+const (
+	collectionRegistryMaxBytes                 = 4 << 20
+	CollectionPluginDefaultSyncIntervalMinutes = 360
+	collectionPluginMinSyncIntervalMin         = 15
+	collectionPluginMaxSyncIntervalMin         = 10080
+)
 
 type CollectionPluginSource struct {
-	ID               int64      `json:"id"`
-	Name             string     `json:"name"`
-	IndexURL         string     `json:"index_url"`
-	RevocationURL    string     `json:"revocation_url,omitempty"`
-	RequireSignature bool       `json:"require_signature"`
-	AutoApprove      bool       `json:"auto_approve"`
-	AllowHTTP        bool       `json:"allow_http"`
-	Enabled          bool       `json:"enabled"`
-	LastSyncedAt     *time.Time `json:"last_synced_at,omitempty"`
-	LastError        string     `json:"last_error,omitempty"`
-	CreatedBy        string     `json:"created_by,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID                  int64      `json:"id"`
+	Name                string     `json:"name"`
+	IndexURL            string     `json:"index_url"`
+	RevocationURL       string     `json:"revocation_url,omitempty"`
+	RequireSignature    bool       `json:"require_signature"`
+	AutoApprove         bool       `json:"auto_approve"`
+	AllowHTTP           bool       `json:"allow_http"`
+	Enabled             bool       `json:"enabled"`
+	SyncIntervalMinutes int        `json:"sync_interval_minutes"`
+	NextSyncAt          *time.Time `json:"next_sync_at,omitempty"`
+	LastSyncedAt        *time.Time `json:"last_synced_at,omitempty"`
+	LastAttemptAt       *time.Time `json:"last_attempt_at,omitempty"`
+	LastStatus          string     `json:"last_status,omitempty"`
+	LastError           string     `json:"last_error,omitempty"`
+	CreatedBy           string     `json:"created_by,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 type CollectionPluginCatalogEntry struct {
@@ -67,14 +76,14 @@ type CollectionPluginCatalogEntry struct {
 }
 
 type CollectionPluginSyncSummary struct {
-	SourceID  int64 `json:"source_id"`
-	Entries   int   `json:"entries"`
-	Added     int   `json:"added"`
-	Updated   int   `json:"updated"`
-	Pending   int   `json:"pending"`
-	Approved  int   `json:"approved"`
-	Skipped   int   `json:"skipped"`
-	EnvelopeOK bool `json:"envelope_verified"`
+	SourceID   int64 `json:"source_id"`
+	Entries    int   `json:"entries"`
+	Added      int   `json:"added"`
+	Updated    int   `json:"updated"`
+	Pending    int   `json:"pending"`
+	Approved   int   `json:"approved"`
+	Skipped    int   `json:"skipped"`
+	EnvelopeOK bool  `json:"envelope_verified"`
 }
 
 type CollectionPluginRevocation struct {
@@ -101,10 +110,47 @@ type CollectionPluginRevocationSyncSummary struct {
 	Disabled    int64 `json:"disabled"`
 }
 
+type CollectionPluginSourceScheduledSync struct {
+	SourceID    int64                                  `json:"source_id"`
+	Index       *CollectionPluginSyncSummary           `json:"index,omitempty"`
+	Revocations *CollectionPluginRevocationSyncSummary `json:"revocations,omitempty"`
+}
+
+const collectionPluginSourceColumns = `
+id, name, index_url, revocation_url, require_signature, auto_approve, allow_http,
+enabled, sync_interval_minutes, next_sync_at, last_synced_at, last_attempt_at,
+last_status, last_error, created_by, created_at, updated_at`
+
+type collectionPluginSourceScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanCollectionPluginSource(row collectionPluginSourceScanner) (*CollectionPluginSource, error) {
+	var source CollectionPluginSource
+	var nextSync, synced, attempted sql.NullTime
+	if err := row.Scan(
+		&source.ID, &source.Name, &source.IndexURL, &source.RevocationURL,
+		&source.RequireSignature, &source.AutoApprove, &source.AllowHTTP,
+		&source.Enabled, &source.SyncIntervalMinutes, &nextSync, &synced, &attempted,
+		&source.LastStatus, &source.LastError, &source.CreatedBy,
+		&source.CreatedAt, &source.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	if nextSync.Valid {
+		source.NextSyncAt = &nextSync.Time
+	}
+	if synced.Valid {
+		source.LastSyncedAt = &synced.Time
+	}
+	if attempted.Valid {
+		source.LastAttemptAt = &attempted.Time
+	}
+	return &source, nil
+}
+
 func (s *ScanStore) ListCollectionPluginSources() ([]CollectionPluginSource, error) {
-	rows, err := s.db.Query(`
-SELECT id, name, index_url, revocation_url, require_signature, auto_approve,
-       allow_http, enabled, last_synced_at, last_error, created_by, created_at, updated_at
+	rows, err := s.db.Query(`SELECT ` + collectionPluginSourceColumns + `
 FROM scan_collection_plugin_sources ORDER BY enabled DESC, name, id`)
 	if err != nil {
 		return nil, err
@@ -112,85 +158,75 @@ FROM scan_collection_plugin_sources ORDER BY enabled DESC, name, id`)
 	defer rows.Close()
 	out := []CollectionPluginSource{}
 	for rows.Next() {
-		var source CollectionPluginSource
-		var synced sql.NullTime
-		if err := rows.Scan(&source.ID, &source.Name, &source.IndexURL, &source.RevocationURL,
-			&source.RequireSignature, &source.AutoApprove, &source.AllowHTTP, &source.Enabled,
-			&synced, &source.LastError, &source.CreatedBy, &source.CreatedAt, &source.UpdatedAt); err != nil {
+		source, err := scanCollectionPluginSource(rows)
+		if err != nil {
 			return nil, err
 		}
-		if synced.Valid {
-			source.LastSyncedAt = &synced.Time
-		}
-		out = append(out, source)
+		out = append(out, *source)
 	}
 	return out, rows.Err()
 }
 
 func (s *ScanStore) getCollectionPluginSource(id int64) (*CollectionPluginSource, error) {
-	var source CollectionPluginSource
-	var synced sql.NullTime
-	err := s.db.QueryRow(`
-SELECT id, name, index_url, revocation_url, require_signature, auto_approve,
-       allow_http, enabled, last_synced_at, last_error, created_by, created_at, updated_at
-FROM scan_collection_plugin_sources WHERE id=$1`, id).Scan(
-		&source.ID, &source.Name, &source.IndexURL, &source.RevocationURL,
-		&source.RequireSignature, &source.AutoApprove, &source.AllowHTTP, &source.Enabled,
-		&synced, &source.LastError, &source.CreatedBy, &source.CreatedAt, &source.UpdatedAt)
+	source, err := scanCollectionPluginSource(s.db.QueryRow(`
+SELECT `+collectionPluginSourceColumns+`
+FROM scan_collection_plugin_sources WHERE id=$1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrCollectionPluginSourceMissing
 	}
 	if err != nil {
 		return nil, err
 	}
-	if synced.Valid {
-		source.LastSyncedAt = &synced.Time
-	}
-	return &source, nil
+	return source, nil
 }
 
-func (s *ScanStore) CreateCollectionPluginSource(name, indexURL, revocationURL string, requireSignature, autoApprove, allowHTTP, enabled bool, createdBy string) (*CollectionPluginSource, error) {
+func (s *ScanStore) CreateCollectionPluginSource(name, indexURL, revocationURL string, requireSignature, autoApprove, allowHTTP, enabled bool, syncIntervalMinutes int, createdBy string) (*CollectionPluginSource, error) {
 	name = strings.TrimSpace(name)
 	indexURL = strings.TrimSpace(indexURL)
 	revocationURL = strings.TrimSpace(revocationURL)
 	if name == "" || len(name) > 120 {
 		return nil, fmt.Errorf("%w: name is required and must be at most 120 bytes", ErrCollectionPluginSourceInvalid)
 	}
-	if err := validateCollectionSourceURL(indexURL, allowHTTP); err != nil {
-		return nil, err
-	}
-	if revocationURL != "" {
-		if err := validateCollectionSourceURL(revocationURL, allowHTTP); err != nil {
-			return nil, fmt.Errorf("revocation URL: %w", err)
-		}
-	}
-	var out CollectionPluginSource
-	var synced sql.NullTime
-	err := s.db.QueryRow(`
-INSERT INTO scan_collection_plugin_sources(
-    name, index_url, revocation_url, require_signature, auto_approve, allow_http, enabled, created_by
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-RETURNING id, name, index_url, revocation_url, require_signature, auto_approve,
-          allow_http, enabled, last_synced_at, last_error, created_by, created_at, updated_at`,
-		name, indexURL, revocationURL, requireSignature, autoApprove, allowHTTP, enabled, strings.TrimSpace(createdBy)).
-		Scan(&out.ID, &out.Name, &out.IndexURL, &out.RevocationURL, &out.RequireSignature,
-			&out.AutoApprove, &out.AllowHTTP, &out.Enabled, &synced, &out.LastError,
-			&out.CreatedBy, &out.CreatedAt, &out.UpdatedAt)
+	syncIntervalMinutes, err := validateCollectionPluginSyncInterval(syncIntervalMinutes)
 	if err != nil {
 		return nil, err
 	}
-	if synced.Valid {
-		out.LastSyncedAt = &synced.Time
+	if err := validateCollectionSourceURL(indexURL, allowHTTP); err != nil {
+		return nil, err
 	}
-	return &out, nil
+	if revocationURL != "" {
+		if err := validateCollectionSourceURL(revocationURL, allowHTTP); err != nil {
+			return nil, fmt.Errorf("revocation URL: %w", err)
+		}
+	}
+	out, err := scanCollectionPluginSource(s.db.QueryRow(`
+INSERT INTO scan_collection_plugin_sources(
+    name, index_url, revocation_url, require_signature, auto_approve, allow_http,
+    enabled, sync_interval_minutes, next_sync_at, created_by
+) VALUES (
+    $1,$2,$3,$4,$5,$6,$7,$8,
+    CASE WHEN $7 AND $8 > 0 THEN now() + make_interval(mins => $8) END,
+    $9
+)
+RETURNING `+collectionPluginSourceColumns,
+		name, indexURL, revocationURL, requireSignature, autoApprove, allowHTTP, enabled,
+		syncIntervalMinutes, strings.TrimSpace(createdBy)))
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-func (s *ScanStore) UpdateCollectionPluginSource(id int64, name, indexURL, revocationURL string, requireSignature, autoApprove, allowHTTP, enabled bool) (*CollectionPluginSource, error) {
+func (s *ScanStore) UpdateCollectionPluginSource(id int64, name, indexURL, revocationURL string, requireSignature, autoApprove, allowHTTP, enabled bool, syncIntervalMinutes int) (*CollectionPluginSource, error) {
 	name = strings.TrimSpace(name)
 	indexURL = strings.TrimSpace(indexURL)
 	revocationURL = strings.TrimSpace(revocationURL)
 	if name == "" || len(name) > 120 {
 		return nil, fmt.Errorf("%w: name is required and must be at most 120 bytes", ErrCollectionPluginSourceInvalid)
+	}
+	syncIntervalMinutes, err := validateCollectionPluginSyncInterval(syncIntervalMinutes)
+	if err != nil {
+		return nil, err
 	}
 	if err := validateCollectionSourceURL(indexURL, allowHTTP); err != nil {
 		return nil, err
@@ -200,29 +236,28 @@ func (s *ScanStore) UpdateCollectionPluginSource(id int64, name, indexURL, revoc
 			return nil, fmt.Errorf("revocation URL: %w", err)
 		}
 	}
-	var out CollectionPluginSource
-	var synced sql.NullTime
-	err := s.db.QueryRow(`
+	out, err := scanCollectionPluginSource(s.db.QueryRow(`
 UPDATE scan_collection_plugin_sources
 SET name=$2, index_url=$3, revocation_url=$4, require_signature=$5,
-    auto_approve=$6, allow_http=$7, enabled=$8, updated_at=now()
+    auto_approve=$6, allow_http=$7, enabled=$8, sync_interval_minutes=$9,
+    next_sync_at=CASE
+        WHEN NOT $8 OR $9 = 0 THEN NULL
+        WHEN NOT enabled OR sync_interval_minutes IS DISTINCT FROM $9 OR next_sync_at IS NULL
+            THEN now() + make_interval(mins => $9)
+        ELSE next_sync_at
+    END,
+    updated_at=now()
 WHERE id=$1
-RETURNING id, name, index_url, revocation_url, require_signature, auto_approve,
-          allow_http, enabled, last_synced_at, last_error, created_by, created_at, updated_at`,
-		id, name, indexURL, revocationURL, requireSignature, autoApprove, allowHTTP, enabled).
-		Scan(&out.ID, &out.Name, &out.IndexURL, &out.RevocationURL, &out.RequireSignature,
-			&out.AutoApprove, &out.AllowHTTP, &out.Enabled, &synced, &out.LastError,
-			&out.CreatedBy, &out.CreatedAt, &out.UpdatedAt)
+RETURNING `+collectionPluginSourceColumns,
+		id, name, indexURL, revocationURL, requireSignature, autoApprove, allowHTTP, enabled,
+		syncIntervalMinutes))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrCollectionPluginSourceMissing
 	}
 	if err != nil {
 		return nil, err
 	}
-	if synced.Valid {
-		out.LastSyncedAt = &synced.Time
-	}
-	return &out, nil
+	return out, nil
 }
 
 func (s *ScanStore) DeleteCollectionPluginSource(id int64) error {
@@ -248,6 +283,90 @@ func validateCollectionSourceURL(raw string, allowHTTP bool) error {
 	return nil
 }
 
+func validateCollectionPluginSyncInterval(minutes int) (int, error) {
+	if minutes == 0 {
+		return 0, nil
+	}
+	if minutes < collectionPluginMinSyncIntervalMin || minutes > collectionPluginMaxSyncIntervalMin {
+		return 0, fmt.Errorf(
+			"%w: sync_interval_minutes must be 0 or between %d and %d",
+			ErrCollectionPluginSourceInvalid,
+			collectionPluginMinSyncIntervalMin,
+			collectionPluginMaxSyncIntervalMin,
+		)
+	}
+	return minutes, nil
+}
+
+// ClaimDueCollectionPluginSources advances each due source before its network
+// work starts. The row lock prevents two control planes from claiming the same
+// schedule slot even during a leader hand-off.
+func (s *ScanStore) ClaimDueCollectionPluginSources(now time.Time, limit int) ([]CollectionPluginSource, error) {
+	if limit <= 0 || limit > 20 {
+		limit = 5
+	}
+	rows, err := s.db.Query(`
+WITH due AS (
+    SELECT id FROM scan_collection_plugin_sources
+    WHERE enabled AND sync_interval_minutes > 0
+      AND next_sync_at IS NOT NULL AND next_sync_at <= $1
+    ORDER BY next_sync_at, id
+    LIMIT $2
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE scan_collection_plugin_sources p
+SET next_sync_at=now() + make_interval(mins => p.sync_interval_minutes),
+    last_attempt_at=now(), updated_at=now()
+FROM due
+WHERE p.id=due.id
+RETURNING p.id, p.name, p.index_url, p.revocation_url, p.require_signature,
+          p.auto_approve, p.allow_http, p.enabled, p.sync_interval_minutes,
+          p.next_sync_at, p.last_synced_at, p.last_attempt_at, p.last_status,
+          p.last_error, p.created_by, p.created_at, p.updated_at`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CollectionPluginSource{}
+	for rows.Next() {
+		source, err := scanCollectionPluginSource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *source)
+	}
+	return out, rows.Err()
+}
+
+// SyncScheduledCollectionPluginSource refreshes both the plugin index and its
+// revocation document in one scheduled attempt.
+func (s *ScanStore) SyncScheduledCollectionPluginSource(ctx context.Context, id int64, actor string) (*CollectionPluginSourceScheduledSync, error) {
+	source, err := s.getCollectionPluginSource(id)
+	if err != nil {
+		return nil, err
+	}
+	if !source.Enabled {
+		return nil, fmt.Errorf("%w: source is disabled", ErrCollectionPluginSourceInvalid)
+	}
+	out := &CollectionPluginSourceScheduledSync{SourceID: source.ID}
+	var syncErr error
+	out.Index, err = s.syncCollectionPluginIndex(ctx, source, actor)
+	if err != nil {
+		syncErr = errors.Join(syncErr, fmt.Errorf("sync index: %w", err))
+	}
+	if strings.TrimSpace(source.RevocationURL) != "" {
+		out.Revocations, err = s.syncCollectionPluginRevocations(ctx, source, actor)
+		if err != nil {
+			syncErr = errors.Join(syncErr, fmt.Errorf("sync revocations: %w", err))
+		}
+	}
+	if syncErr != nil {
+		s.recordCollectionPluginSyncFailure(source.ID, syncErr)
+		return out, syncErr
+	}
+	return out, nil
+}
+
 func (s *ScanStore) SyncCollectionPluginSource(ctx context.Context, id int64, actor string) (*CollectionPluginSyncSummary, error) {
 	source, err := s.getCollectionPluginSource(id)
 	if err != nil {
@@ -258,10 +377,24 @@ func (s *ScanStore) SyncCollectionPluginSource(ctx context.Context, id int64, ac
 	}
 	summary, err := s.syncCollectionPluginIndex(ctx, source, actor)
 	if err != nil {
-		_, _ = s.db.Exec(`UPDATE scan_collection_plugin_sources SET last_error=$2, updated_at=now() WHERE id=$1`, id, err.Error())
+		s.recordCollectionPluginSyncFailure(source.ID, err)
 		return nil, err
 	}
 	return summary, nil
+}
+
+func (s *ScanStore) recordCollectionPluginSyncFailure(id int64, cause error) {
+	if cause == nil {
+		return
+	}
+	message := cause.Error()
+	if len(message) > 2000 {
+		message = message[:2000]
+	}
+	_, _ = s.db.Exec(`
+UPDATE scan_collection_plugin_sources
+SET last_error=$2, last_status='failed', last_attempt_at=now(), updated_at=now()
+WHERE id=$1`, id, message)
 }
 
 type preparedCatalogEntry struct {
@@ -383,7 +516,14 @@ WHERE id=$1`,
 	}
 	if _, err := tx.Exec(`
 UPDATE scan_collection_plugin_sources
-SET last_synced_at=now(), last_error='', updated_at=now() WHERE id=$1`, source.ID); err != nil {
+SET last_synced_at=now(), last_attempt_at=now(), last_status='success', last_error='',
+    next_sync_at=CASE
+        WHEN enabled AND sync_interval_minutes > 0
+            THEN now() + make_interval(mins => sync_interval_minutes)
+        ELSE NULL
+    END,
+    updated_at=now()
+WHERE id=$1`, source.ID); err != nil {
 		return nil, err
 	}
 	if err := recordCollectionPluginAuditTx(ctx, tx, "source_sync", 0, 0, source.ID, "", "", actor, summary); err != nil {
@@ -576,12 +716,20 @@ func (s *ScanStore) SyncCollectionPluginRevocations(ctx context.Context, sourceI
 	if !source.Enabled {
 		return nil, fmt.Errorf("%w: source is disabled", ErrCollectionPluginSourceInvalid)
 	}
+	summary, err := s.syncCollectionPluginRevocations(ctx, source, actor)
+	if err != nil {
+		s.recordCollectionPluginSyncFailure(source.ID, err)
+		return nil, err
+	}
+	return summary, nil
+}
+
+func (s *ScanStore) syncCollectionPluginRevocations(ctx context.Context, source *CollectionPluginSource, actor string) (*CollectionPluginRevocationSyncSummary, error) {
 	if strings.TrimSpace(source.RevocationURL) == "" {
-		return &CollectionPluginRevocationSyncSummary{SourceID: sourceID}, nil
+		return &CollectionPluginRevocationSyncSummary{SourceID: source.ID}, nil
 	}
 	raw, err := fetchCollectionRegistryDocument(ctx, source.RevocationURL, source.AllowHTTP)
 	if err != nil {
-		_, _ = s.db.Exec(`UPDATE scan_collection_plugin_sources SET last_error=$2, updated_at=now() WHERE id=$1`, sourceID, err.Error())
 		return nil, err
 	}
 	var doc collector.RevocationDocument
@@ -608,7 +756,7 @@ func (s *ScanStore) SyncCollectionPluginRevocations(ctx context.Context, sourceI
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	summary := &CollectionPluginRevocationSyncSummary{SourceID: sourceID, Revocations: len(doc.Revocations)}
+	summary := &CollectionPluginRevocationSyncSummary{SourceID: source.ID, Revocations: len(doc.Revocations)}
 	for _, revocation := range doc.Revocations {
 		var existed bool
 		if err := tx.QueryRow(`
@@ -627,7 +775,7 @@ ON CONFLICT (slug, version, manifest_sha256) DO UPDATE
 SET reason=EXCLUDED.reason, severity=EXCLUDED.severity, source_id=EXCLUDED.source_id,
     key_id=EXCLUDED.key_id, signature=EXCLUDED.signature, active=true`,
 			revocation.Slug, revocation.Version, revocation.ManifestSHA256, revocation.Reason,
-			revocation.Severity, sourceID, doc.KeyID, doc.Signature); err != nil {
+			revocation.Severity, source.ID, doc.KeyID, doc.Signature); err != nil {
 			return nil, err
 		}
 		if existed {
@@ -641,10 +789,13 @@ SET reason=EXCLUDED.reason, severity=EXCLUDED.severity, source_id=EXCLUDED.sourc
 		return nil, err
 	}
 	summary.Disabled = disabled
-	if _, err := tx.Exec(`UPDATE scan_collection_plugin_sources SET last_error='', updated_at=now() WHERE id=$1`, sourceID); err != nil {
+	if _, err := tx.Exec(`
+UPDATE scan_collection_plugin_sources
+SET last_error='', last_status='success', last_attempt_at=now(), updated_at=now()
+WHERE id=$1`, source.ID); err != nil {
 		return nil, err
 	}
-	if err := recordCollectionPluginAuditTx(ctx, tx, "revocation_sync", 0, 0, sourceID, "", "", actor, summary); err != nil {
+	if err := recordCollectionPluginAuditTx(ctx, tx, "revocation_sync", 0, 0, source.ID, "", "", actor, summary); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

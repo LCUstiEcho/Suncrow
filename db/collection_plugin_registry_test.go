@@ -132,7 +132,7 @@ func TestCollectionPluginRegistryReviewInstallAndRevocation(t *testing.T) {
 
 	t.Setenv("SUNCROW_COLLECTOR_REGISTRY_ALLOW_LOCAL", "1")
 	source, err := store.CreateCollectionPluginSource("registry-test-"+keyID,
-		server.URL+"/index.json", server.URL+"/revocations.json", true, false, true, true, "test")
+		server.URL+"/index.json", server.URL+"/revocations.json", true, false, true, true, 0, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,5 +217,89 @@ func TestCollectionPluginRegistryReviewInstallAndRevocation(t *testing.T) {
 	}
 	if firstAgain.Enabled || firstAgain.RevokedAt == nil {
 		t.Fatalf("locally revoked plugin enabled=%v revoked_at=%v", firstAgain.Enabled, firstAgain.RevokedAt)
+	}
+
+	scheduled, err := store.SyncScheduledCollectionPluginSource(t.Context(), source.ID, "scheduler")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scheduled.Index == nil || scheduled.Index.Entries != 2 {
+		t.Fatalf("scheduled index summary=%+v", scheduled.Index)
+	}
+	if scheduled.Revocations == nil || scheduled.Revocations.Revocations != 1 {
+		t.Fatalf("scheduled revocation summary=%+v", scheduled.Revocations)
+	}
+	sourceAfter, err := store.getCollectionPluginSource(source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sourceAfter.LastStatus != "success" || sourceAfter.LastAttemptAt == nil {
+		t.Fatalf("scheduled source status=%q attempted=%v", sourceAfter.LastStatus, sourceAfter.LastAttemptAt)
+	}
+}
+
+func TestCollectionPluginSourceScheduleClaim(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+
+	store := d.Scans()
+	source, err := store.CreateCollectionPluginSource(
+		fmt.Sprintf("scheduled-registry-%d", time.Now().UnixNano()),
+		fmt.Sprintf("https://registry.example.com/index.json?test=%d", time.Now().UnixNano()),
+		"", true, false, false, true, 60, "test",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM scan_collection_plugin_sources WHERE id=$1`, source.ID)
+	})
+	if source.NextSyncAt == nil || !source.NextSyncAt.After(time.Now()) {
+		t.Fatalf("next_sync_at=%v, want a future schedule", source.NextSyncAt)
+	}
+
+	if _, err := d.Exec(`UPDATE scan_collection_plugin_sources SET next_sync_at=now()-interval '1 minute' WHERE id=$1`, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := store.ClaimDueCollectionPluginSources(time.Now(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected *CollectionPluginSource
+	for i := range claimed {
+		if claimed[i].ID == source.ID {
+			selected = &claimed[i]
+			break
+		}
+	}
+	if selected == nil {
+		t.Fatalf("claimed=%+v, want source %d", claimed, source.ID)
+	}
+	if selected.NextSyncAt == nil || !selected.NextSyncAt.After(time.Now()) {
+		t.Fatalf("claimed next_sync_at=%v, want a future schedule", selected.NextSyncAt)
+	}
+	if selected.LastAttemptAt == nil {
+		t.Fatal("claimed source must record last_attempt_at")
+	}
+	again, err := store.ClaimDueCollectionPluginSources(time.Now().Add(time.Minute), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range again {
+		if item.ID == source.ID {
+			t.Fatalf("claimed the same source again: %+v", item)
+		}
+	}
+
+	updated, err := store.UpdateCollectionPluginSource(source.ID, source.Name, source.IndexURL, "",
+		true, false, false, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.NextSyncAt != nil || updated.SyncIntervalMinutes != 0 {
+		t.Fatalf("manual-only source next_sync_at=%v interval=%d", updated.NextSyncAt, updated.SyncIntervalMinutes)
 	}
 }

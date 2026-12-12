@@ -86,7 +86,11 @@ type RegistrySource = {
   auto_approve: boolean;
   allow_http: boolean;
   enabled: boolean;
+  sync_interval_minutes: number;
+  next_sync_at?: string;
   last_synced_at?: string;
+  last_attempt_at?: string;
+  last_status?: "success" | "failed" | "";
   last_error?: string;
   created_by?: string;
   created_at: string;
@@ -179,6 +183,20 @@ function fmtTime(value?: string) {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString(intlLocale);
+}
+
+function syncIntervalLabel(minutes: number) {
+  if (!minutes) return tx("仅手动", "Manual only");
+  if (minutes % 10080 === 0) {
+    return tx(`每 ${minutes / 10080} 周`, `Every ${minutes / 10080} week(s)`);
+  }
+  if (minutes % 1440 === 0) {
+    return tx(`每 ${minutes / 1440} 天`, `Every ${minutes / 1440} day(s)`);
+  }
+  if (minutes % 60 === 0) {
+    return tx(`每 ${minutes / 60} 小时`, `Every ${minutes / 60} hour(s)`);
+  }
+  return tx(`每 ${minutes} 分钟`, `Every ${minutes} minute(s)`);
 }
 
 function manifestHosts(plugin: Plugin) {
@@ -322,6 +340,7 @@ export default function CollectionPluginsPage() {
   const [sourceAutoApprove, setSourceAutoApprove] = React.useState(false);
   const [sourceAllowHTTP, setSourceAllowHTTP] = React.useState(false);
   const [sourceEnabled, setSourceEnabled] = React.useState(true);
+  const [sourceSyncIntervalMinutes, setSourceSyncIntervalMinutes] = React.useState("360");
   const [savingSource, setSavingSource] = React.useState(false);
   const [syncingSource, setSyncingSource] = React.useState<number | null>(null);
   const [reviewEntry, setReviewEntry] = React.useState<CatalogEntry | null>(null);
@@ -753,6 +772,7 @@ export default function CollectionPluginsPage() {
     setSourceAutoApprove(source?.auto_approve ?? false);
     setSourceAllowHTTP(source?.allow_http ?? false);
     setSourceEnabled(source?.enabled ?? true);
+    setSourceSyncIntervalMinutes(String(source?.sync_interval_minutes ?? 360));
     setSourceOpen(true);
   };
 
@@ -771,6 +791,7 @@ export default function CollectionPluginsPage() {
         auto_approve: sourceAutoApprove,
         allow_http: sourceAllowHTTP,
         enabled: sourceEnabled,
+        sync_interval_minutes: Number(sourceSyncIntervalMinutes) || 0,
       };
       const res = await apiFetch(
         editingSource
@@ -1341,21 +1362,22 @@ export default function CollectionPluginsPage() {
                     <TableRow>
                       <TableHead>{tx("名称", "Name")}</TableHead>
                       <TableHead>{tx("索引 / 撤销地址", "Index / revocation URL")}</TableHead>
+                      <TableHead className="w-48">{tx("自动同步", "Schedule")}</TableHead>
                       <TableHead className="w-44">{tx("策略", "Policy")}</TableHead>
-                      <TableHead className="w-40">{tx("最近同步", "Last sync")}</TableHead>
+                      <TableHead className="w-44">{tx("最近同步", "Last sync")}</TableHead>
                       <TableHead className="w-56 text-right">{tx("操作", "Actions")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {registryLoading ? (
                       <TableRow>
-                        <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">
+                        <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
                           {tx("加载中…", "Loading…")}
                         </TableCell>
                       </TableRow>
                     ) : sources.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={5} className="h-40 text-center">
+                        <TableCell colSpan={6} className="h-40 text-center">
                           <div className="flex flex-col items-center gap-2 text-muted-foreground">
                             <GlobeIcon className="size-8 opacity-40" />
                             <span>{tx("还没有配置注册源", "No registry sources configured")}</span>
@@ -1378,11 +1400,6 @@ export default function CollectionPluginsPage() {
                                   {source.enabled ? tx("启用", "Enabled") : tx("停用", "Disabled")}
                                 </Badge>
                               </div>
-                              {source.last_error ? (
-                                <span className="max-w-[360px] truncate text-[10px] text-destructive" title={source.last_error}>
-                                  {source.last_error}
-                                </span>
-                              ) : null}
                             </div>
                           </TableCell>
                           <TableCell>
@@ -1394,13 +1411,53 @@ export default function CollectionPluginsPage() {
                             </div>
                           </TableCell>
                           <TableCell>
+                            <div className="space-y-1">
+                              <div className="text-xs font-medium">{syncIntervalLabel(source.sync_interval_minutes)}</div>
+                              <div className="text-[10px] text-muted-foreground">
+                                {source.enabled && source.sync_interval_minutes > 0
+                                  ? tx(`下次 ${fmtTime(source.next_sync_at)}`, `Next ${fmtTime(source.next_sync_at)}`)
+                                  : tx("不会自动同步", "No automatic sync")}
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell>
                             <div className="flex flex-wrap gap-1">
                               {source.require_signature ? <Badge variant="outline" className="text-[9px] font-normal">{tx("强制签名", "Signed")}</Badge> : null}
                               {source.auto_approve ? <Badge variant="outline" className="text-[9px] font-normal">{tx("自动批准签名条目", "Auto-approve signed")}</Badge> : null}
                               {source.allow_http ? <Badge variant="destructive" className="text-[9px] font-normal">{tx("允许 HTTP", "HTTP")}</Badge> : null}
                             </div>
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{fmtTime(source.last_synced_at)}</TableCell>
+                          <TableCell>
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                {source.last_status === "success" ? (
+                                  <Badge variant="outline" className="border-emerald-500/40 text-[9px] font-normal text-emerald-600 dark:text-emerald-400">
+                                    {tx("成功", "Success")}
+                                  </Badge>
+                                ) : source.last_status === "failed" ? (
+                                  <Badge variant="destructive" className="text-[9px] font-normal">
+                                    {tx("失败", "Failed")}
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="secondary" className="text-[9px] font-normal">
+                                    {tx("未运行", "Not run")}
+                                  </Badge>
+                                )}
+                                <span className="text-[10px] text-muted-foreground">
+                                  {fmtTime(source.last_attempt_at ?? source.last_synced_at)}
+                                </span>
+                              </div>
+                              {source.last_error ? (
+                                <div className="max-w-[260px] truncate text-[10px] text-destructive" title={source.last_error}>
+                                  {source.last_error}
+                                </div>
+                              ) : source.last_synced_at ? (
+                                <div className="text-[10px] text-muted-foreground">
+                                  {tx(`索引成功于 ${fmtTime(source.last_synced_at)}`, `Index synced ${fmtTime(source.last_synced_at)}`)}
+                                </div>
+                              ) : null}
+                            </div>
+                          </TableCell>
                           <TableCell>
                             <div className="flex justify-end gap-1">
                               <Button
@@ -2074,6 +2131,33 @@ export default function CollectionPluginsPage() {
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="source-revocations">{tx("撤销地址（可选）", "Revocation URL (optional)")}</Label>
               <Input id="source-revocations" value={sourceRevocationURL} onChange={(event) => setSourceRevocationURL(event.target.value)} placeholder="https://registry.example.com/collectors/revocations.json" className="font-mono text-xs" />
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="source-sync-interval">{tx("自动同步周期", "Automatic sync interval")}</Label>
+              <NativeSelect
+                id="source-sync-interval"
+                value={sourceSyncIntervalMinutes}
+                onChange={(event) => setSourceSyncIntervalMinutes(event.target.value)}
+                className="w-full"
+              >
+                <NativeSelectOption value="0">{tx("仅手动同步", "Manual only")}</NativeSelectOption>
+                <NativeSelectOption value="60">{tx("每 1 小时", "Every hour")}</NativeSelectOption>
+                <NativeSelectOption value="360">{tx("每 6 小时", "Every 6 hours")}</NativeSelectOption>
+                <NativeSelectOption value="720">{tx("每 12 小时", "Every 12 hours")}</NativeSelectOption>
+                <NativeSelectOption value="1440">{tx("每天", "Daily")}</NativeSelectOption>
+                <NativeSelectOption value="10080">{tx("每周", "Weekly")}</NativeSelectOption>
+                {!["0", "60", "360", "720", "1440", "10080"].includes(sourceSyncIntervalMinutes) ? (
+                  <NativeSelectOption value={sourceSyncIntervalMinutes}>
+                    {syncIntervalLabel(Number(sourceSyncIntervalMinutes) || 0)}
+                  </NativeSelectOption>
+                ) : null}
+              </NativeSelect>
+              <p className="text-[11px] text-muted-foreground">
+                {tx(
+                  "自动同步会刷新插件索引和撤销列表；手动同步按钮始终保留。",
+                  "Automatic sync refreshes both the plugin index and revocations. Manual sync remains available.",
+                )}
+              </p>
             </div>
             <label className="flex items-start gap-2 rounded-lg border p-3 text-xs">
               <Checkbox checked={sourceRequireSignature} onCheckedChange={(checked) => setSourceRequireSignature(checked === true)} className="mt-0.5" />

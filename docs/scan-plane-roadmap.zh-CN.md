@@ -100,7 +100,8 @@ Suncrow 单一控制面
 - 控制面 active-active（任务运行态外置、SSE 跨实例广播、无粘性会话）；
 - 弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
 - 采集插件分发已落地：管理员配置的签名 HTTPS 注册源、隔离目录、SystemAdmin 审核、撤销列表、
-  版本切换和回滚（`0100_collection_plugin_registry.sql`）。不提供匿名公共市场，也不下载可执行代码；
+  版本切换和回滚（`0100_collection_plugin_registry.sql`），并支持注册源索引/撤销列表的内置定时同步
+  （`0101_collection_plugin_source_sync.sql`）。不提供匿名公共市场，也不下载可执行代码；
 - ksubdomain/rustscan 可选引擎 benchmark。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API、运维演练和多控制面 active-passive 协调已落地，active-active 仍属于路线图。
@@ -1259,7 +1260,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 1. 继续扩大内置指纹规则库规模（来源/许可证和起始包已完成）；
 2. 授权商店和小程序采集覆盖面（Apple + 授权 HTTP 适配器已完成）；
 3. [已完成] WAF challenge/anycast-likely 识别（响应头指纹 + CNAME 预检）；
-4. 采集插件签名分发、撤销列表和版本回滚（已完成，`0100_collection_plugin_registry.sql`）；
+4. 采集插件签名分发、撤销列表、版本回滚和定时同步（已完成，`0100` / `0101` migration）；
 5. 大规模 DNS/端口扫描 benchmark。
 
 ---
@@ -3556,6 +3557,8 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 24. [已完成] 只读 MCP Server（`POST /api/mcp/server`）：复用会话 Bearer Token，暴露企业、资产、资产族、扫描作业、作业差异和漏洞共 11 个只读工具；敏感键脱敏、超大响应拒绝、调用写审计。详见 `docs/mcp-server.zh-CN.md`。
 25. [已完成] 采集插件签名分发（`0100_collection_plugin_registry.sql`）：管理员配置 HTTPS 注册源，
     索引和条目 Ed25519 签名，目录隔离审核，安装后单 Slug 单启用版本，支持摘要/版本/Slug 撤销和回滚。
+26. [已完成] 采集注册源定时同步（`0101_collection_plugin_source_sync.sql`）：每个注册源可配置同步周期，
+    active-passive 调度器原子领取到期源并同时刷新索引和撤销列表，管理页展示下次同步和最近结果。
 
 ### 17.2 暂时不要做
 
