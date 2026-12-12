@@ -198,7 +198,7 @@ export function C2SessionDetail() {
 
   if (statusLoading || loading) {
     return (
-      <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-1 flex-col gap-4">
         <Skeleton className="h-16 w-full" />
         <Skeleton className="h-72 w-full" />
       </div>
@@ -206,7 +206,7 @@ export function C2SessionDetail() {
   }
   if (!status?.enabled) {
     return (
-      <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-1 flex-col gap-4">
         <PageHeader title={t("C2 session")} />
         <AccessEmptyState
           icon={<ShieldAlertIcon />}
@@ -218,7 +218,7 @@ export function C2SessionDetail() {
   }
   if (error || !session) {
     return (
-      <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-1 flex-col gap-4">
         <PageHeader title={t("C2 session")} />
         <AccessEmptyState
           icon={<RadioTowerIcon />}
@@ -232,7 +232,7 @@ export function C2SessionDetail() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+    <div className="flex flex-1 flex-col gap-4">
       <PageHeader
         density="compact"
         title={

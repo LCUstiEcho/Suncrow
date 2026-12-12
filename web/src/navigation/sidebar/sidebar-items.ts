@@ -23,7 +23,7 @@ import {
   Puzzle,
   Radar,
   Radio,
-  RadioTower,
+  SatelliteDish,
   ScanLine,
   ScrollText,
   Server,
@@ -144,7 +144,7 @@ export const sidebarItems: NavGroup[] = [
         icon: SquareTerminal,
         permission: "view",
       },
-      { id: "access-c2", title: t("C2 Server"), url: "/access/c2", icon: RadioTower, permission: "view" },
+      { id: "access-c2", title: t("C2 Server"), url: "/access/c2", icon: SatelliteDish, permission: "view" },
     ],
   },
   {

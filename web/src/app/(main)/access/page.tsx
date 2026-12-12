@@ -135,7 +135,7 @@ export default function AccessOverviewPage() {
 
   if (statusLoading) {
     return (
-      <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-1 flex-col gap-4">
         <Skeleton className="h-16 w-full" />
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
@@ -149,7 +149,7 @@ export default function AccessOverviewPage() {
 
   if (!status?.enabled) {
     return (
-      <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-1 flex-col gap-4">
         <PageHeader
           title={t("Access overview")}
           description={t("C2 and WebShell sessions, scoped to the active company.")}
@@ -164,7 +164,7 @@ export default function AccessOverviewPage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+    <div className="flex flex-1 flex-col gap-4">
       <PageHeader
         title={t("Access overview")}
         description={t("C2 and WebShell sessions, scoped to the active company.")}

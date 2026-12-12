@@ -336,7 +336,7 @@ export function WebShellWorkspace() {
 
   if (statusLoading) {
     return (
-      <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-1 flex-col gap-4">
         <Skeleton className="h-16 w-full" />
         <Skeleton className="h-96 w-full" />
       </div>
@@ -344,7 +344,7 @@ export function WebShellWorkspace() {
   }
   if (!status?.enabled) {
     return (
-      <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-1 flex-col gap-4">
         <PageHeader title={t("WebShell")} description={t("Panel-direct WebShell connections and sessions.")} />
         <AccessEmptyState
           icon={<ShieldAlertIcon />}
@@ -356,7 +356,7 @@ export function WebShellWorkspace() {
   }
   if (!can("operate") || permissionDenied) {
     return (
-      <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-1 flex-col gap-4">
         <PageHeader title={t("WebShell")} description={t("Panel-direct WebShell connections and sessions.")} />
         <AccessEmptyState
           icon={<SquareTerminalIcon />}
@@ -370,7 +370,7 @@ export function WebShellWorkspace() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
+    <div className="flex flex-1 flex-col gap-4">
       <PageHeader
         title={t("WebShell")}
         description={t("Panel-direct connections only. Probe is task-scoped and writes an audit event.")}
