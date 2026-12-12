@@ -136,7 +136,7 @@ export const sidebarItems: NavGroup[] = [
     label: t("Access"),
     requiresAccess: true,
     items: [
-      { id: "access-overview", title: t("Overview"), url: "/access", icon: Crosshair, permission: "view" },
+      { id: "access-overview", title: t("Access overview"), url: "/access", icon: Crosshair, permission: "view" },
       {
         id: "access-webshell",
         title: t("WebShell"),
