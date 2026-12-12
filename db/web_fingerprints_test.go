@@ -2,6 +2,7 @@ package db
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
@@ -37,5 +38,40 @@ func TestNormalizeWebFingerprintRuleRejectsInvalidRegex(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("invalid regex was accepted")
+	}
+}
+
+func TestBuiltinFingerprintRulesAreValid(t *testing.T) {
+	if builtinFingerprintVersion != "2" {
+		t.Fatalf("builtinFingerprintVersion = %q, want 2", builtinFingerprintVersion)
+	}
+	if len(builtinFingerprintRules) < 350 {
+		t.Fatalf("builtin fingerprint pack has %d rules, want at least 350", len(builtinFingerprintRules))
+	}
+	seen := make(map[string]bool, len(builtinFingerprintRules))
+	blocked := map[string]bool{
+		"admin": true, "console": true, "dashboard": true, "index": true,
+		"login": true, "portal": true, "system": true, "vpn": true,
+	}
+	for _, rule := range builtinFingerprintRules {
+		if seen[rule.name] {
+			t.Errorf("duplicate builtin fingerprint name %q", rule.name)
+		}
+		seen[rule.name] = true
+		if blocked[strings.ToLower(strings.TrimSpace(rule.pattern))] {
+			t.Errorf("%s uses an over-broad pattern %q", rule.name, rule.pattern)
+		}
+		_, err := normalizeWebFingerprintRule(WebFingerprintRule{
+			Name:       "builtin/" + rule.name,
+			Field:      rule.field,
+			MatchType:  rule.matchType,
+			Pattern:    rule.pattern,
+			Technology: rule.technology,
+			Enabled:    true,
+			Priority:   rule.priority,
+		})
+		if err != nil {
+			t.Errorf("%s: %v", rule.name, err)
+		}
 	}
 }

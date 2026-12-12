@@ -77,6 +77,9 @@ Suncrow 单一控制面
   资产详情可查看，`takeover-candidate` 可直接筛选；nuclei takeover 模板仍负责进一步验证；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；
+- 内置内容包已扩充：Web 指纹 374 条；快速字典保持 312 / 219 行，另在扫描镜像构建期
+  固定 SecLists commit 并校验 SHA-256，内置 20,000 行子域和 20,115 行目录 balanced 包；
+  工作流使用 `wordlist_profile=small|balanced` 选择强度，新增 3 条 balanced 工作流；
 - `create_scan_job`、`get_scan_status`、`list_scan_results` 三个 AI 工具已落地；
 - `/scan/jobs`、`/scan/jobs/detail`、`/scan/schedules`、`/scan/nodes`、`/scan/workflows` 及独立 Scan 菜单已落地；
 - `scripts/restore-drill.sh` 可把备份恢复到临时库并校验 migration head 与核心表行数；Compose 提供可选的本地 `registry:2` profile；
@@ -1242,7 +1245,7 @@ TargetHandler
 逐项对照已迁移到 `docs/scan-vs-scopesentry.zh-CN.md`（2026-12-12 基线，Suncrow `1d46d1e9`，
 ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两份文档漂移。
 
-- **核心链路**：12 个固定引擎、21 条内置工作流，覆盖子域、被动 URL、端口、服务指纹、
+- **核心链路**：12 个固定引擎、24 条内置工作流，覆盖子域、被动 URL、端口、服务指纹、
   Web 测绘、爬虫、目录、漏洞、敏感信息和页面监控。
 - **已补齐**：子域接管、被动 URL、敏感信息、fingerprintx、ffuf、rad、页面监控、
   自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、

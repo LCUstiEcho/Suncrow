@@ -548,6 +548,47 @@ func TestFFUFCommandUsesTargetAndDefaultWordlist(t *testing.T) {
 	}
 }
 
+func TestWordlistProfilesSelectBundledPacks(t *testing.T) {
+	for _, tc := range []struct {
+		engine  string
+		profile string
+		want    string
+	}{
+		{"dnsx", "", defaultDNSXWordlist},
+		{"dnsx", "small", defaultDNSXWordlist},
+		{"dnsx", "balanced", balancedDNSXWordlist},
+		{"ffuf", "", defaultFFUFWordlist},
+		{"ffuf", "small", defaultFFUFWordlist},
+		{"ffuf", "balanced", balancedFFUFWordlist},
+	} {
+		got, err := builtinWordlistPath(tc.engine, tc.profile)
+		if err != nil || got != tc.want {
+			t.Errorf("builtinWordlistPath(%q, %q) = %q, %v; want %q", tc.engine, tc.profile, got, err, tc.want)
+		}
+	}
+	if _, err := builtinWordlistPath("dnsx", "huge"); err == nil {
+		t.Fatal("unknown wordlist profile was accepted")
+	}
+}
+
+func TestEngineCommandsHonorBalancedWordlistProfile(t *testing.T) {
+	args, _, err := engineCommand("dnsx", json.RawMessage(`{"wordlist_profile":"balanced"}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, balancedDNSXWordlist) {
+		t.Fatalf("dnsx balanced args = %v", args)
+	}
+
+	args, _, err = ffufCommand([]string{"https://example.com/"}, json.RawMessage(`{"wordlist_profile":"balanced"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, balancedFFUFWordlist) {
+		t.Fatalf("ffuf balanced args = %v", args)
+	}
+}
+
 func TestFFUFCommandRecursionAndCalibration(t *testing.T) {
 	args, _, err := ffufCommand([]string{"https://example.com/FUZZ"}, json.RawMessage(`{
 		"auto_calibrate": true,
