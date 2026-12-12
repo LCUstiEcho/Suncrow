@@ -118,7 +118,7 @@
 | 多源归一/provenance | ✅ source_count、primary_source、质量分、来源时间线 | 🟡 以集合去重为主 | Suncrow 更强 |
 | 扫描差异/历史 | ✅ 作业间 diff、资产扫描历史、观测分页/CSV | 🟡 以资产变化和结果页为主 | Suncrow 更强 |
 | 跨作业去重 | ✅ candidate 与 finding 都有 fingerprint/dedup_key | 🟡 任务级 duplicates/ignore | Suncrow 更强 |
-| 资产族/关系图 | ✅ 资产族、CNAME/跳转边、关联 IP | 🟡 项目聚合；关系图仍在 TODO | Suncrow 更强 |
+| 资产族/关系图 | ✅ 企业/资产族、CNAME/跳转边、关联 IP | 🟡 以项目分组呈现；关系图仍在 TODO | Suncrow 的企业资产模型更贴合现有权限和归一链路，不引入项目层 |
 | 风险日历 | ✅ CISA KEV + NVD + EPSS 资产匹配 | — 未核验到等价能力 | Suncrow 领先 |
 
 ### 4.5 编排、节点与生态
@@ -202,6 +202,8 @@
   `os/exec`，灵活但安全边界明显弱于 Suncrow 的强类型引擎 + 签名声明式采集器。
 - 不为追平 MCP 工具数量开放写接口。Suncrow 的只读 MCP 更适合作为 Agent 资产上下文入口。
 - 不做两套资产库双向同步。Suncrow 资产图谱是唯一事实源，外部平台只做导入连接器。
+- 不引入 ScopeSentry 的“项目”概念。Suncrow 继续以企业、资产族、资产和任务范围组织数据；
+  再叠一层项目会造成重复归属，并与企业权限、跨任务去重和资产归一冲突。
 - 不把“引入 ksubdomain/rustscan”当作默认答案。先 benchmark，再决定是否作为可选引擎。
 
 ## 9. 复验命令
