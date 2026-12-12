@@ -2208,10 +2208,28 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       task_id: mockTaskAssetID(seg[1]) ?? Number(seg[1]),
       kind,
       source: "manual",
+      approved_by_operator: true,
+      approved_by: "mock-operator",
+      approved_at: new Date().toISOString(),
     };
     if (kind === "root_domain" || kind === "subdomain") row.domain = value;
     else if (kind === "ip" || kind === "cidr") row.net = value;
     else row.value = value;
+    // Approving an existing coverage row promotes it in place, matching the
+    // backend's ON CONFLICT behavior instead of adding a duplicate.
+    const sameScope = (r: TaskScopeRow) => {
+      if (kind === "root_domain" || kind === "subdomain") return r.kind === kind && r.domain === row.domain;
+      if (kind === "ip" || kind === "cidr") return r.kind === kind && r.net === row.net;
+      return r.kind === kind && r.value === row.value;
+    };
+    const existing = current.find(sameScope);
+    if (existing) {
+      existing.approved_by_operator = true;
+      existing.expanded = false;
+      existing.approved_by = "mock-operator";
+      existing.approved_at = new Date().toISOString();
+      return existing;
+    }
     mockTaskScopes.set(seg[1], [...current, row]);
     return row;
   }
@@ -3024,6 +3042,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
           kind: rule.kind === "domain" ? "root_domain" : rule.kind,
           source: "manual",
           reason: "manually added by the user on the test assets page",
+          approved_by_operator: true,
         };
         if (rule.kind === "domain") scope.domain = normalized;
         else if (rule.kind === "ip") scope.net = `${normalized}/${normalized.includes(":") ? 128 : 32}`;
