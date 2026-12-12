@@ -522,12 +522,11 @@ export default function WebFingerprintsPage() {
                 {packRules.map((rule) => (
                   <TableRow key={rule.id}>
                     <TableCell className="text-muted-foreground text-xs tabular-nums">{rule.id}</TableCell>
-                    <TableCell>
-                      <div className="font-medium text-sm">{rule.name}</div>
-                      <div
-                        className="max-w-[300px] truncate font-mono text-[10px] text-muted-foreground"
-                        title={rule.fingerprint_id}
-                      >
+                    <TableCell className="overflow-hidden">
+                      <div className="truncate font-medium text-sm" title={rule.name}>
+                        {rule.name}
+                      </div>
+                      <div className="truncate font-mono text-[10px] text-muted-foreground" title={rule.fingerprint_id}>
                         {rule.fingerprint_id}
                       </div>
                     </TableCell>
@@ -542,7 +541,10 @@ export default function WebFingerprintsPage() {
                     <TableCell className="truncate text-xs" title={rule.company}>
                       {rule.company || "—"}
                     </TableCell>
-                    <TableCell className="truncate text-muted-foreground text-xs" title={rule.summary || undefined}>
+                    <TableCell
+                      className="truncate text-muted-foreground text-xs"
+                      title={rule.summary?.replace("OR alternatives", t("OR alternatives"))}
+                    >
                       {rule.summary ? rule.summary.replace("OR alternatives", t("OR alternatives")) : "—"}
                     </TableCell>
                     <TableCell>
