@@ -246,6 +246,18 @@ Cutover sequence:
 4. Watch node heartbeats. Each node logs
    `control-plane endpoint moved from ... to ...` once the probe succeeds.
 
+Each heartbeat now reports the node's effective `control_plane_url`. The scan
+node page shows the reported address and an **Endpoint drift** badge until it
+matches `SUNCROW_SCAN_PUBLIC_URL`, so a migration is visible without reading
+container logs.
+
+If a migrated endpoint later becomes unreachable, the node probes the
+install-time endpoint after six consecutive heartbeat failures (about one
+minute at the default interval). It switches back only if that fallback is
+healthy and persists the fallback, so an HTTPS/DNS/certificate failure does not
+leave the node in a permanent retry loop. If the panel later re-advertises the
+new URL and its probe succeeds, the node migrates again automatically.
+
 Rollback is the same operation in reverse: point `SUNCROW_SCAN_PUBLIC_URL` back
 at the old reachable URL. If a node is stranded, set
 `SUNCROW_SCAN_CONTROL_PLANE_FORCE=1` (and the desired

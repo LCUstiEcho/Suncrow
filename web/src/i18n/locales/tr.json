@@ -5101,5 +5101,11 @@
   "A credential is already stored. Leave all fields empty to keep it, or replace the complete bundle.": "Zaten bir kimlik bilgisi saklanıyor. Korumak için tüm alanları boş bırakın veya paketin tamamını değiştirin.",
   "Paste the operator certificate, key, CA and Sliver operator token. They are write-only.": "Operatör sertifikasını, anahtarı, CA'yı ve Sliver operatör tokenını yapıştırın. Salt yazılabilirler.",
   "Client certificate, private key, CA and operator token must be provided together.": "İstemci sertifikası, özel anahtar, CA ve operatör tokenı birlikte verilmelidir.",
-  "Client certificate, private key, CA and operator token are required.": "İstemci sertifikası, özel anahtar, CA ve operatör tokenı gerekli."
+  "Client certificate, private key, CA and operator token are required.": "İstemci sertifikası, özel anahtar, CA ve operatör tokenı gerekli.",
+  "Coverage only": "Yalnızca kapsam",
+  "Coverage only: counts toward testing coverage but does not grant network egress.": "Yalnızca kapsam: test kapsamına sayılır ancak ağ çıkışı vermez.",
+  "Approve for this task": "Bu görev için onayla",
+  "Approve failed": "Onaylama başarısız",
+  "Endpoint drift": "Uç nokta sapması",
+  "Expected: {url}": "Beklenen: {url}"
 }

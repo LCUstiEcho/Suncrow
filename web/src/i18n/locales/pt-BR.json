@@ -5101,5 +5101,11 @@
   "A credential is already stored. Leave all fields empty to keep it, or replace the complete bundle.": "Uma credencial já está armazenada. Deixe todos os campos vazios para mantê-la ou substitua o pacote completo.",
   "Paste the operator certificate, key, CA and Sliver operator token. They are write-only.": "Cole o certificado do operador, a chave, a CA e o token de operador Sliver. Eles são somente gravação.",
   "Client certificate, private key, CA and operator token must be provided together.": "Certificado do cliente, chave privada, CA e token de operador devem ser fornecidos juntos.",
-  "Client certificate, private key, CA and operator token are required.": "Certificado do cliente, chave privada, CA e token de operador são obrigatórios."
+  "Client certificate, private key, CA and operator token are required.": "Certificado do cliente, chave privada, CA e token de operador são obrigatórios.",
+  "Coverage only": "Somente cobertura",
+  "Coverage only: counts toward testing coverage but does not grant network egress.": "Somente cobertura: conta para a cobertura de testes, mas não concede saída de rede.",
+  "Approve for this task": "Aprovar para esta tarefa",
+  "Approve failed": "Falha ao aprovar",
+  "Endpoint drift": "Desvio de endpoint",
+  "Expected: {url}": "Esperado: {url}"
 }

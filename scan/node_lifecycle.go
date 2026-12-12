@@ -53,17 +53,19 @@ type NodeCommand struct {
 // NodeHealth is computed from the node's last heartbeat; it is never stored as
 // a second source of truth. ExpectedVersion is the control-plane build.
 type NodeHealth struct {
-	ExpectedVersion       string   `json:"expected_version"`
-	VersionDrift          bool     `json:"version_drift"`
-	EffectiveConcurrency  int      `json:"effective_concurrency"`
-	ConfiguredConcurrency int      `json:"configured_concurrency"`
-	ResourceState         string   `json:"resource_state"`
-	ResourceWarnings      []string `json:"resource_warnings,omitempty"`
-	CPUCores              int      `json:"cpu_cores,omitempty"`
-	Load1                 float64  `json:"load_1,omitempty"`
-	MemoryAvailablePct    int      `json:"memory_available_pct,omitempty"`
-	DiskFreePct           int      `json:"disk_free_pct,omitempty"`
-	NetworkUp             int      `json:"network_up"`
+	ExpectedVersion         string   `json:"expected_version"`
+	VersionDrift            bool     `json:"version_drift"`
+	ExpectedControlPlaneURL string   `json:"expected_control_plane_url,omitempty"`
+	ControlPlaneDrift       bool     `json:"control_plane_drift"`
+	EffectiveConcurrency    int      `json:"effective_concurrency"`
+	ConfiguredConcurrency   int      `json:"configured_concurrency"`
+	ResourceState           string   `json:"resource_state"`
+	ResourceWarnings        []string `json:"resource_warnings,omitempty"`
+	CPUCores                int      `json:"cpu_cores,omitempty"`
+	Load1                   float64  `json:"load_1,omitempty"`
+	MemoryAvailablePct      int      `json:"memory_available_pct,omitempty"`
+	DiskFreePct             int      `json:"disk_free_pct,omitempty"`
+	NetworkUp               int      `json:"network_up"`
 }
 
 // NodeCapabilities is the subset of the heartbeat capability document used for

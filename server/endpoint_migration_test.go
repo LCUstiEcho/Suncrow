@@ -1,6 +1,10 @@
 package server
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/LCUstiEcho/suncrow/scan"
+)
 
 func TestAgentWelcomeAdvertisesConfiguredEndpoint(t *testing.T) {
 	s := &Server{agentPublicURL: "https://panel.example.com:8443/"}
@@ -51,5 +55,39 @@ func TestScanControlPlaneAdvertInsecureOverride(t *testing.T) {
 	s := &Server{scanPublicURL: "http://8.8.8.8:8787"}
 	if got := s.scanControlPlaneAdvert(); got != "http://8.8.8.8:8787" {
 		t.Fatalf("override advert = %q", got)
+	}
+}
+
+func TestApplyScanNodeEndpointHealth(t *testing.T) {
+	s := &Server{scanPublicURL: "https://panel.example.com/"}
+	remote := &scan.Node{Kind: scan.NodeKindRemote, ControlPlaneURL: "http://10.0.0.5:8787"}
+	health := scan.NodeHealth{}
+	s.applyScanNodeEndpointHealth(remote, &health)
+	if health.ExpectedControlPlaneURL != "https://panel.example.com" {
+		t.Fatalf("expected endpoint = %q", health.ExpectedControlPlaneURL)
+	}
+	if !health.ControlPlaneDrift {
+		t.Fatal("remote node should be reported as drifting")
+	}
+
+	remote.ControlPlaneURL = "https://panel.example.com/"
+	health = scan.NodeHealth{}
+	s.applyScanNodeEndpointHealth(remote, &health)
+	if health.ControlPlaneDrift {
+		t.Fatal("matching endpoints should not drift")
+	}
+
+	remote.ControlPlaneURL = ""
+	health = scan.NodeHealth{}
+	s.applyScanNodeEndpointHealth(remote, &health)
+	if health.ControlPlaneDrift {
+		t.Fatal("a node that has not reported an endpoint should not drift")
+	}
+
+	local := &scan.Node{Kind: scan.NodeKindLocal, ControlPlaneURL: "http://127.0.0.1:8787"}
+	health = scan.NodeHealth{}
+	s.applyScanNodeEndpointHealth(local, &health)
+	if health.ExpectedControlPlaneURL != "" || health.ControlPlaneDrift {
+		t.Fatalf("local node got migration health: %+v", health)
 	}
 }
