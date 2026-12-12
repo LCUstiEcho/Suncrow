@@ -130,7 +130,7 @@ ON CONFLICT DO NOTHING`
 		// Source is left untouched: the row still records who proposed it.
 		query = `
 INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason, expanded, approved_by_operator, approved_by, approved_at)
-VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''),false,$10,$11,$12)
+VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''),false,$9,$10,$11)
 ON CONFLICT (task_id, kind, COALESCE(domain,''), COALESCE(net::text,''), COALESCE(company_id,0), COALESCE(value,''))
 DO UPDATE SET approved_by_operator = TRUE,
               expanded = FALSE,
@@ -143,9 +143,9 @@ DO UPDATE SET approved_by_operator = TRUE,
 	)
 	if ts.ApprovedByOperator {
 		if s.tx != nil {
-			result, err = s.tx.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.Expanded, true, ts.ApprovedBy, ts.ApprovedAt)
+			result, err = s.tx.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, true, ts.ApprovedBy, ts.ApprovedAt)
 		} else {
-			result, err = s.db.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.Expanded, true, ts.ApprovedBy, ts.ApprovedAt)
+			result, err = s.db.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, true, ts.ApprovedBy, ts.ApprovedAt)
 		}
 	} else if s.tx != nil {
 		result, err = s.tx.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.Expanded, false, ts.ApprovedBy, ts.ApprovedAt)
