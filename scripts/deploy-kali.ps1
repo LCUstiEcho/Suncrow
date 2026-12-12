@@ -208,8 +208,35 @@ scan_node_db_status(){
   printf '%s\n' "$row"
 }
 
+# prepare_scan_work_root makes the bind-mounted work directory writable by the
+# unprivileged node user (65532). Docker creates a missing bind-mount source as
+# root:root, which otherwise makes every work item fail with "permission
+# denied" while the node itself still reports online.
+prepare_scan_work_root(){
+  local root
+  root="$(env_value SUNCROW_SCAN_WORK_ROOT /var/lib/suncrow/scan-work)"
+  case "$root" in
+    "~/"*) root="$HOME/${root#~/}" ;;
+  esac
+  mkdir -p "$root" 2>/dev/null || true
+  if [ ! -d "$root" ]; then
+    echo "scan work root is missing: $root" >&2
+    return 1
+  fi
+  if ! docker run --rm --entrypoint sh --user 0:0 -v "$root:/scan-work" suncrow:local \
+      -c 'chown -R 65532:65532 /scan-work && chmod 1777 /scan-work' >/dev/null 2>&1; then
+    echo "warning: could not normalize scan work root ownership: $root" >&2
+  fi
+  if [ -e data/scan-node-token ]; then
+    docker run --rm --entrypoint sh --user 0:0 \
+      -v "$PWD/data/scan-node-token:/token" suncrow:local \
+      -c 'chown 65532:65532 /token && chmod 600 /token' >/dev/null 2>&1 || true
+  fi
+}
+
 start_scan_node(){
   local attempt state dbrow status age node_version
+  prepare_scan_work_root || exit 1
   echo "recreating the scan node..."
   docker compose --profile scan up -d --no-deps --force-recreate suncrow-scan-node
   for ((attempt = 1; attempt <= 40; attempt++)); do

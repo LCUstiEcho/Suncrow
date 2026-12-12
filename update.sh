@@ -332,9 +332,35 @@ scan_node_db_status(){
 # start_scan_node recreates the node and waits for a fresh heartbeat and the
 # current build version. A container that is merely "running" can still have a
 # rejected token or a crashed registration loop.
+prepare_scan_work_root(){
+  local root
+  root="$(env_value SUNCROW_SCAN_WORK_ROOT /var/lib/suncrow/scan-work)"
+  case "$root" in
+    "~/"*) root="$HOME/${root#~/}" ;;
+  esac
+  mkdir -p "$root" 2>/dev/null || true
+  if [ ! -d "$root" ]; then
+    warn "scan work root is missing: $root"
+    return 1
+  fi
+  # Docker creates a missing bind-mount source as root:root. The node runs as
+  # 65532, so normalize the directory even when this update runs as a
+  # non-root user. The suncrow:local image is already built at this point.
+  if ! docker run --rm --entrypoint sh --user 0:0 -v "$root:/scan-work" suncrow:local \
+      -c 'chown -R 65532:65532 /scan-work && chmod 1777 /scan-work' >/dev/null 2>&1; then
+    warn "could not normalize scan work root ownership: $root"
+  fi
+  if [ -e data/scan-node-token ]; then
+    docker run --rm --entrypoint sh --user 0:0 \
+      -v "$PWD/data/scan-node-token:/token" suncrow:local \
+      -c 'chown 65532:65532 /token && chmod 600 /token' >/dev/null 2>&1 || true
+  fi
+}
+
 start_scan_node(){
   local attempt state dbrow status age node_version expected
   expected="${BUILD_VERSION:-dev}"
+  prepare_scan_work_root || return 1
   info "starting the scan node..."
   "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps --force-recreate suncrow-scan-node
   for ((attempt = 1; attempt <= 20; attempt++)); do
