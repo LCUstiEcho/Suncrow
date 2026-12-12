@@ -6,9 +6,7 @@ package collector
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -252,16 +250,8 @@ func Verify(m Manifest, signatureB64, publicKeyB64 string) error {
 	if err != nil {
 		return err
 	}
-	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(signatureB64))
-	if err != nil {
-		return fmt.Errorf("%w: signature is not valid base64", ErrInvalidSignature)
-	}
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(publicKeyB64))
-	if err != nil || len(key) != ed25519.PublicKeySize {
-		return fmt.Errorf("%w: public key is not a valid Ed25519 key", ErrInvalidSignature)
-	}
-	if !ed25519.Verify(ed25519.PublicKey(key), raw, sig) {
-		return ErrInvalidSignature
+	if err := verifyRaw(raw, signatureB64, publicKeyB64); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidSignature, err)
 	}
 	return nil
 }

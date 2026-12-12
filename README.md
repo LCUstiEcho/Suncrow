@@ -385,6 +385,7 @@ All application settings use the `SUNCROW_*` namespace. The most important varia
 | `SUNCROW_NVD_FEED_URL` | Override the NVD CVE API base URL |
 | `SUNCROW_EPSS_FEED_URL` | Override the FIRST EPSS API base URL |
 | `SUNCROW_INGEST_HOOK_ALLOW_LOCAL` | Allow asset-ingest webhooks to reach loopback collectors; off by default, link-local/metadata addresses stay blocked |
+| `SUNCROW_COLLECTOR_REGISTRY_ALLOW_LOCAL` | Allow signed collector-registry sources on loopback for local testing; off by default, link-local/metadata addresses stay blocked |
 
 See [`.env.example`](.env.example) for the full list and [`INSTALL.md`](INSTALL.md) for deployment
 details.

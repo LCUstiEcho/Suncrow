@@ -21,6 +21,9 @@ All notable changes to Suncrow are documented in this file. The format is based 
   secret redaction, response limits and per-call audit events.
 - Durable asset-ingest hooks (`0099_asset_ingest_hooks.sql`): asynchronous webhook delivery,
   asset-type/company filters, HMAC signing, SSRF guards, retries and delivery history.
+- Signed collection-plugin distribution (`0100_collection_plugin_registry.sql`): administrator
+  configured HTTPS registries, Ed25519 index/entry signatures, quarantine and review, install,
+  single-active-version rollback, digest/version/slug revocations, and SSRF-aware registry fetches.
 
 ## [0.1.0]
 

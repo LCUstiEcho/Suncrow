@@ -43,6 +43,11 @@ type CollectionPlugin struct {
 	Signature      string          `json:"signature,omitempty"`
 	Trust          string          `json:"trust"`
 	Enabled        bool            `json:"enabled"`
+	Origin         string          `json:"origin,omitempty"`
+	SourceID       *int64          `json:"source_id,omitempty"`
+	CatalogID      *int64          `json:"catalog_id,omitempty"`
+	RevokedAt      *time.Time      `json:"revoked_at,omitempty"`
+	RevokedReason  string          `json:"revoked_reason,omitempty"`
 	CreatedBy      string          `json:"created_by,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
@@ -115,6 +120,11 @@ FROM scan_collection_plugin_keys ORDER BY key_id`)
 }
 
 func (s *ScanStore) ImportCollectionPlugin(manifest collector.Manifest, signature, keyID string, acknowledgeUnsigned bool, createdBy string) (*CollectionPlugin, error) {
+	return s.importCollectionPlugin(context.Background(), manifest, signature, keyID,
+		acknowledgeUnsigned, "manual", nil, nil, createdBy, true)
+}
+
+func (s *ScanStore) importCollectionPlugin(ctx context.Context, manifest collector.Manifest, signature, keyID string, acknowledgeUnsigned bool, origin string, sourceID, catalogID *int64, createdBy string, autoEnable bool) (*CollectionPlugin, error) {
 	manifest.Normalize()
 	if err := manifest.Validate(); err != nil {
 		return nil, err
@@ -147,35 +157,61 @@ func (s *ScanStore) ImportCollectionPlugin(manifest collector.Manifest, signatur
 			return nil, err
 		}
 		trust = "signed"
-		enabled = true
+		enabled = autoEnable
 	} else if !acknowledgeUnsigned {
 		return nil, fmt.Errorf("%w: unsigned plugins must be explicitly acknowledged", ErrCollectionPluginInvalid)
 	}
+	revoked, err := s.CollectionPluginRevoked(ctx, manifest.Slug, manifest.Version, digest)
+	if err != nil {
+		return nil, err
+	}
+	if revoked {
+		return nil, ErrCollectionPluginRevoked
+	}
+	if origin == "" {
+		origin = "manual"
+	}
 	var out CollectionPlugin
+	var outSourceID, outCatalogID sql.NullInt64
+	var revokedAt sql.NullTime
 	err = s.db.QueryRow(`
 INSERT INTO scan_collection_plugins(
     slug, version, name, kind, description, license, source_url, manifest,
-    manifest_sha256, key_id, signature, trust, enabled, created_by
-) VALUES ($1,$2,$3,'http_json',$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13)
+    manifest_sha256, key_id, signature, trust, enabled, origin, source_id, catalog_id, created_by
+) VALUES ($1,$2,$3,'http_json',$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 ON CONFLICT (slug, version) DO UPDATE
 SET name=EXCLUDED.name, description=EXCLUDED.description, license=EXCLUDED.license,
     source_url=EXCLUDED.source_url, manifest=EXCLUDED.manifest,
     manifest_sha256=EXCLUDED.manifest_sha256, key_id=EXCLUDED.key_id,
     signature=EXCLUDED.signature, trust=EXCLUDED.trust,
     enabled=scan_collection_plugins.enabled OR EXCLUDED.enabled,
+    origin=EXCLUDED.origin,
+    source_id=COALESCE(EXCLUDED.source_id, scan_collection_plugins.source_id),
+    catalog_id=COALESCE(EXCLUDED.catalog_id, scan_collection_plugins.catalog_id),
     updated_at=now()
 RETURNING id, slug, version, name, kind, description, license, source_url,
           manifest, manifest_sha256, key_id, signature, trust, enabled,
+          origin, source_id, catalog_id, revoked_at, revoked_reason,
           created_by, created_at, updated_at`,
 		manifest.Slug, manifest.Version, manifest.Name, manifest.Description,
 		manifest.License, manifest.SourceURL, raw, digest, keyID, signature,
-		trust, enabled, strings.TrimSpace(createdBy)).
+		trust, enabled, origin, sourceID, catalogID, strings.TrimSpace(createdBy)).
 		Scan(&out.ID, &out.Slug, &out.Version, &out.Name, &out.Kind, &out.Description,
 			&out.License, &out.SourceURL, &out.Manifest, &out.ManifestSHA256,
 			&out.KeyID, &out.Signature, &out.Trust, &out.Enabled,
+			&out.Origin, &outSourceID, &outCatalogID, &revokedAt, &out.RevokedReason,
 			&out.CreatedBy, &out.CreatedAt, &out.UpdatedAt)
 	if err != nil {
 		return nil, err
+	}
+	if outSourceID.Valid {
+		out.SourceID = &outSourceID.Int64
+	}
+	if outCatalogID.Valid {
+		out.CatalogID = &outCatalogID.Int64
+	}
+	if revokedAt.Valid {
+		out.RevokedAt = &revokedAt.Time
 	}
 	return &out, nil
 }
@@ -184,6 +220,7 @@ func (s *ScanStore) ListCollectionPlugins() ([]CollectionPlugin, error) {
 	rows, err := s.db.Query(`
 SELECT id, slug, version, name, kind, description, license, source_url,
        manifest, manifest_sha256, key_id, signature, trust, enabled,
+       origin, source_id, catalog_id, revoked_at, revoked_reason,
        created_by, created_at, updated_at
 FROM scan_collection_plugins ORDER BY enabled DESC, slug, version DESC`)
 	if err != nil {
@@ -193,11 +230,23 @@ FROM scan_collection_plugins ORDER BY enabled DESC, slug, version DESC`)
 	out := []CollectionPlugin{}
 	for rows.Next() {
 		var p CollectionPlugin
+		var sourceID, catalogID sql.NullInt64
+		var revokedAt sql.NullTime
 		if err := rows.Scan(&p.ID, &p.Slug, &p.Version, &p.Name, &p.Kind,
 			&p.Description, &p.License, &p.SourceURL, &p.Manifest, &p.ManifestSHA256,
-			&p.KeyID, &p.Signature, &p.Trust, &p.Enabled, &p.CreatedBy,
-			&p.CreatedAt, &p.UpdatedAt); err != nil {
+			&p.KeyID, &p.Signature, &p.Trust, &p.Enabled, &p.Origin,
+			&sourceID, &catalogID, &revokedAt, &p.RevokedReason,
+			&p.CreatedBy, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
+		}
+		if sourceID.Valid {
+			p.SourceID = &sourceID.Int64
+		}
+		if catalogID.Valid {
+			p.CatalogID = &catalogID.Int64
+		}
+		if revokedAt.Valid {
+			p.RevokedAt = &revokedAt.Time
 		}
 		out = append(out, p)
 	}
@@ -241,32 +290,89 @@ ORDER BY started_at DESC LIMIT $2`, pluginID, limit)
 
 func (s *ScanStore) getCollectionPlugin(id int64) (*CollectionPlugin, error) {
 	var p CollectionPlugin
+	var sourceID, catalogID sql.NullInt64
+	var revokedAt sql.NullTime
 	err := s.db.QueryRow(`
 SELECT id, slug, version, name, kind, description, license, source_url,
        manifest, manifest_sha256, key_id, signature, trust, enabled,
+       origin, source_id, catalog_id, revoked_at, revoked_reason,
        created_by, created_at, updated_at
 FROM scan_collection_plugins WHERE id=$1`, id).
 		Scan(&p.ID, &p.Slug, &p.Version, &p.Name, &p.Kind, &p.Description,
 			&p.License, &p.SourceURL, &p.Manifest, &p.ManifestSHA256,
-			&p.KeyID, &p.Signature, &p.Trust, &p.Enabled, &p.CreatedBy,
-			&p.CreatedAt, &p.UpdatedAt)
+			&p.KeyID, &p.Signature, &p.Trust, &p.Enabled, &p.Origin,
+			&sourceID, &catalogID, &revokedAt, &p.RevokedReason,
+			&p.CreatedBy, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrCollectionPluginMissing
 	}
 	if err != nil {
 		return nil, err
 	}
+	if sourceID.Valid {
+		p.SourceID = &sourceID.Int64
+	}
+	if catalogID.Valid {
+		p.CatalogID = &catalogID.Int64
+	}
+	if revokedAt.Valid {
+		p.RevokedAt = &revokedAt.Time
+	}
 	return &p, nil
 }
 
 func (s *ScanStore) SetCollectionPluginEnabled(id int64, enabled bool) (*CollectionPlugin, error) {
-	res, err := s.db.Exec(`UPDATE scan_collection_plugins SET enabled=$2, updated_at=now() WHERE id=$1`, id, enabled)
+	return s.SetCollectionPluginEnabledBy(id, enabled, "")
+}
+
+// SetCollectionPluginEnabledBy switches the active version of one collector
+// slug. Enabling a version disables every other enabled version of the same
+// slug, which makes rollback a single explicit enable operation.
+func (s *ScanStore) SetCollectionPluginEnabledBy(id int64, enabled bool, actor string) (*CollectionPlugin, error) {
+	ctx := context.Background()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	defer tx.Rollback() //nolint:errcheck
+	var slug, version, manifestSHA256 string
+	var revokedAt sql.NullTime
+	var revokedReason string
+	err = tx.QueryRowContext(ctx, `
+SELECT slug, version, manifest_sha256, revoked_at, revoked_reason
+FROM scan_collection_plugins WHERE id=$1 FOR UPDATE`, id).
+		Scan(&slug, &version, &manifestSHA256, &revokedAt, &revokedReason)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrCollectionPluginMissing
+	}
+	if err != nil {
+		return nil, err
+	}
+	revoked, err := collectionPluginRevokedTx(ctx, tx, slug, version, manifestSHA256)
+	if err != nil {
+		return nil, err
+	}
+	if revoked || revokedAt.Valid || strings.TrimSpace(revokedReason) != "" {
+		return nil, ErrCollectionPluginRevoked
+	}
+	if enabled {
+		if _, err := tx.ExecContext(ctx, `
+UPDATE scan_collection_plugins
+SET enabled=false, updated_at=now()
+WHERE slug=$1 AND id<>$2 AND enabled`, slug, id); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE scan_collection_plugins SET enabled=$2, updated_at=now() WHERE id=$1`, id, enabled); err != nil {
+		return nil, err
+	}
+	if err := recordCollectionPluginAuditTx(ctx, tx, "enable", id, 0, 0, slug, version, actor,
+		map[string]any{"enabled": enabled}); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return s.getCollectionPlugin(id)
 }
@@ -278,6 +384,13 @@ func (s *ScanStore) RunCollectionPlugin(ctx context.Context, pluginID, companyID
 	plugin, err := s.getCollectionPlugin(pluginID)
 	if err != nil {
 		return nil, err
+	}
+	revoked, err := s.CollectionPluginRevoked(ctx, plugin.Slug, plugin.Version, plugin.ManifestSHA256)
+	if err != nil {
+		return nil, err
+	}
+	if revoked || plugin.RevokedAt != nil || strings.TrimSpace(plugin.RevokedReason) != "" {
+		return nil, fmt.Errorf("%w: %s@%s", ErrCollectionPluginRevoked, plugin.Slug, plugin.Version)
 	}
 	if !dryRun && !plugin.Enabled {
 		return nil, fmt.Errorf("%w: plugin is disabled", ErrCollectionPluginInvalid)

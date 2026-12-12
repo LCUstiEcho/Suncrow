@@ -87,7 +87,8 @@ Suncrow 单一控制面
 
 - 控制面 active-active（任务运行态外置、SSE 跨实例广播、无粘性会话）；
 - 弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
-- 公共采集插件市场（协议和管理页已落地，市场分发、撤销和审核仍未做）；
+- 采集插件分发已落地：管理员配置的签名 HTTPS 注册源、隔离目录、SystemAdmin 审核、撤销列表、
+  版本切换和回滚（`0100_collection_plugin_registry.sql`）。不提供匿名公共市场，也不下载可执行代码；
 - 完整 WAF challenge/anycast 识别（CDN CNAME 预检已完成）；
 - ksubdomain/rustscan 可选引擎 benchmark。
 
@@ -1235,7 +1236,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
   自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、
   节点生命周期和 active-passive 控制面。
 - **仍落后**：内置指纹规则库规模、授权商店/小程序覆盖面、完整 WAF 识别、
-  公共插件市场、大规模 DNS/端口扫描速度。
+  公共插件市场的运营规模、大规模 DNS/端口扫描速度。
 - **仍领先**：资产图谱与多源归一、作业间差异与历史、AI 原生消费、授权/出网/审计、
   节点生命周期、调度严格性和 active-passive 控制面。
 
@@ -1247,7 +1248,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 1. 继续扩大内置指纹规则库规模（来源/许可证和起始包已完成）；
 2. 授权商店和小程序采集覆盖面（Apple + 授权 HTTP 适配器已完成）；
 3. 完整 WAF challenge/anycast 识别（CDN CNAME 预检已完成）；
-4. 采集插件的公共分发、撤销列表和版本回滚；
+4. 采集插件签名分发、撤销列表和版本回滚（已完成，`0100_collection_plugin_registry.sql`）；
 5. 大规模 DNS/端口扫描 benchmark。
 
 ---
@@ -3542,6 +3543,8 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 22. [已完成] 声明式可签名采集插件（`0096_collection_plugins.sql`）、运行 API 和管理页。
 23. [已完成] 采集插件加密 Header 凭据（`0097_collection_plugin_credentials.sql`）：清单只声明逻辑密钥名，服务端加密保存并在运行时注入。
 24. [已完成] 只读 MCP Server（`POST /api/mcp/server`）：复用会话 Bearer Token，暴露企业、资产、资产族、扫描作业、作业差异和漏洞共 11 个只读工具；敏感键脱敏、超大响应拒绝、调用写审计。详见 `docs/mcp-server.zh-CN.md`。
+25. [已完成] 采集插件签名分发（`0100_collection_plugin_registry.sql`）：管理员配置 HTTPS 注册源，
+    索引和条目 Ed25519 签名，目录隔离审核，安装后单 Slug 单启用版本，支持摘要/版本/Slug 撤销和回滚。
 
 ### 17.2 暂时不要做
 
