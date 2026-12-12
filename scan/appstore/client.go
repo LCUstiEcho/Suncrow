@@ -8,12 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/LCUstiEcho/suncrow/scan/assetsource"
 )
 
 const DefaultBaseURL = "https://itunes.apple.com"
@@ -36,8 +37,18 @@ type App struct {
 
 // Client calls the iTunes Search API.
 type Client struct {
-	BaseURL string
-	HTTP    *http.Client
+	BaseURL     string
+	HTTP        *http.Client
+	Runtime     *assetsource.Runtime
+	MinInterval time.Duration
+	NoCache     bool
+}
+
+// PartnerOptions controls pacing and caching for an authorized store endpoint.
+type PartnerOptions struct {
+	Runtime     *assetsource.Runtime
+	MinInterval time.Duration
+	CacheTTL    time.Duration
 }
 
 // PartnerSearch queries an operator-supplied, authorized store endpoint. The
@@ -46,6 +57,17 @@ type Client struct {
 // returns an array, {"results":[...]}, {"apps":[...]} or {"data":[...]}.
 // Suncrow never scrapes a store that has no authorized API.
 func PartnerSearch(ctx context.Context, baseURL, apiKey, term, country, platform string, limit int) ([]App, int, error) {
+	return PartnerSearchWithOptions(ctx, baseURL, apiKey, term, country, platform, limit,
+		PartnerOptions{CacheTTL: 5 * time.Minute})
+}
+
+// PartnerSearchWithOptions is PartnerSearch with explicit runtime controls.
+func PartnerSearchWithOptions(
+	ctx context.Context,
+	baseURL, apiKey, term, country, platform string,
+	limit int,
+	opts PartnerOptions,
+) ([]App, int, error) {
 	term = strings.TrimSpace(term)
 	if term == "" {
 		return nil, 0, fmt.Errorf("%w: term is required", ErrInvalidQuery)
@@ -90,31 +112,44 @@ func PartnerSearch(ctx context.Context, baseURL, apiKey, term, country, platform
 		u.RawQuery = q.Encode()
 		endpoint = u.String()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Suncrow asset discovery")
-	if key := strings.TrimSpace(apiKey); key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-		req.Header.Set("X-API-Key", key)
-	}
 	client := &http.Client{Timeout: 25 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, 0, err
+	runtime := opts.Runtime
+	if runtime == nil {
+		runtime = assetsource.Default
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	rateKey := assetsource.Hash("appstore", base, strings.TrimSpace(apiKey))
+	cacheKey := assetsource.Hash("appstore", "partner", base, strings.TrimSpace(apiKey),
+		term, country, platform, strconv.Itoa(limit))
+	resp, err := assetsource.Fetch(ctx, runtime, assetsource.Options{
+		Source:      "appstore",
+		RateKey:     rateKey,
+		CacheKey:    cacheKey,
+		TTL:         opts.CacheTTL,
+		MinInterval: opts.MinInterval,
+		MaxBytes:    8 << 20,
+		Cacheable:   cacheablePartnerResponse,
+	}, func(ctx context.Context) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "Suncrow asset discovery")
+		if key := strings.TrimSpace(apiKey); key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+			req.Header.Set("X-API-Key", key)
+		}
+		return client.Do(req)
+	})
 	if err != nil {
 		return nil, 0, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("store endpoint returned %d: %s", resp.StatusCode, truncate(string(body), 200))
+		return nil, 0, fmt.Errorf("store endpoint returned %d: %s", resp.StatusCode, truncate(string(resp.Body), 200))
 	}
 	var decoded any
-	if err := json.Unmarshal(body, &decoded); err != nil {
+	if err := json.Unmarshal(resp.Body, &decoded); err != nil {
+		runtime.RecordError("appstore", err)
 		return nil, 0, fmt.Errorf("decode store response: %w", err)
 	}
 	rows, total := partnerRows(decoded)
@@ -144,6 +179,34 @@ func PartnerSearch(ctx context.Context, baseURL, apiKey, term, country, platform
 		total = len(out)
 	}
 	return out, total, nil
+}
+
+func cacheablePartnerResponse(status int, body []byte) bool {
+	if status < 200 || status >= 300 {
+		return false
+	}
+	var envelope map[string]any
+	if json.Unmarshal(body, &envelope) != nil {
+		return true
+	}
+	if raw, ok := envelope["error"]; ok {
+		switch value := raw.(type) {
+		case bool:
+			if value {
+				return false
+			}
+		case string:
+			if strings.TrimSpace(value) != "" {
+				return false
+			}
+		}
+	}
+	if raw, ok := envelope["code"]; ok {
+		if code := numberValue(raw); code != 0 && code != 200 {
+			return false
+		}
+	}
+	return true
 }
 
 func partnerRows(decoded any) ([]map[string]any, int) {
@@ -259,30 +322,41 @@ func (c Client) Search(ctx context.Context, term, country string, limit int) ([]
 	q.Set("country", country)
 	q.Set("entity", "software")
 	q.Set("limit", strconv.Itoa(limit))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/search?"+q.Encode(), nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Suncrow asset discovery")
 	httpClient := c.HTTP
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 20 * time.Second}
 	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, 0, err
+	ttl := 10 * time.Minute
+	if c.NoCache {
+		ttl = 0
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	rateKey := assetsource.Hash("appstore", base)
+	cacheKey := assetsource.Hash("appstore", "itunes", base, term, country, strconv.Itoa(limit))
+	resp, err := assetsource.Fetch(ctx, c.Runtime, assetsource.Options{
+		Source:      "appstore",
+		RateKey:     rateKey,
+		CacheKey:    cacheKey,
+		TTL:         ttl,
+		MinInterval: c.MinInterval,
+		MaxBytes:    4 << 20,
+	}, func(ctx context.Context) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/search?"+q.Encode(), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "Suncrow asset discovery")
+		return httpClient.Do(req)
+	})
 	if err != nil {
 		return nil, 0, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("app store returned %d: %s", resp.StatusCode, truncate(string(body), 200))
+		return nil, 0, fmt.Errorf("app store returned %d: %s", resp.StatusCode, truncate(string(resp.Body), 200))
 	}
 	var decoded searchResponse
-	if err := json.Unmarshal(body, &decoded); err != nil {
+	if err := json.Unmarshal(resp.Body, &decoded); err != nil {
+		c.runtime().RecordError("appstore", err)
 		return nil, 0, fmt.Errorf("decode app store response: %w", err)
 	}
 	out := make([]App, 0, len(decoded.Results))
@@ -305,6 +379,13 @@ func (c Client) Search(ctx context.Context, term, country string, limit int) ([]
 		})
 	}
 	return out, decoded.ResultCount, nil
+}
+
+func (c Client) runtime() *assetsource.Runtime {
+	if c.Runtime != nil {
+		return c.Runtime
+	}
+	return assetsource.Default
 }
 
 func truncate(s string, n int) string {

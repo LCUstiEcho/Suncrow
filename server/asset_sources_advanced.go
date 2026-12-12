@@ -142,7 +142,12 @@ func (s *Server) executeFofaRun(ctx context.Context, store *db.AssetSourceStore,
 			if accountID == 0 {
 				accountID = creds.Account.ID
 			}
-			client := fofa.Client{BaseURL: creds.BaseURL, Email: creds.Email, APIKey: creds.APIKey}
+			client := fofa.Client{
+				BaseURL:     creds.BaseURL,
+				Email:       creds.Email,
+				APIKey:      creds.APIKey,
+				MinInterval: 1100 * time.Millisecond,
+			}
 			pageResult, err = client.Search(ctx, in.Query, effective, page, in.Size, in.Full)
 			if err != nil {
 				return fail(err)
@@ -372,7 +377,10 @@ func (s *Server) testFofaAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	client := fofa.Client{BaseURL: base, Email: email, APIKey: key}
+	client := fofa.Client{
+		BaseURL: base, Email: email, APIKey: key,
+		MinInterval: 1100 * time.Millisecond, NoCache: true,
+	}
 	info, err := client.Info(ctx)
 	if err != nil {
 		_ = store.SetAccountTestResult(id, false, err.Error(), nil)

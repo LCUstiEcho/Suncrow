@@ -1055,6 +1055,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/scan/content", perm.SystemAdmin, s.uploadScanContent)
 	s.handle(mux, "DELETE /api/scan/content/{id}", perm.SystemAdmin, s.deleteScanContent)
 	s.handle(mux, "GET /api/asset-sources/fofa/status", perm.SystemAdmin, s.fofaStatus)
+	s.handle(mux, "GET /api/asset-sources/runtime", perm.SystemAdmin, s.assetSourceRuntime)
 	s.handle(mux, "PUT /api/asset-sources/fofa/config", perm.SystemAdmin, s.fofaConfig)
 	s.handle(mux, "POST /api/asset-sources/fofa/test", perm.SystemAdmin, s.fofaTest)
 	s.handle(mux, "GET /api/asset-sources/fofa/accounts", perm.SystemAdmin, s.listFofaAccounts)

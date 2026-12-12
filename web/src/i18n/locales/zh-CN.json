@@ -5153,5 +5153,16 @@
   "WebShell": "WebShell",
   "WebShell file browsing, upload and download require the L4 approval flow.": "WebShell 文件浏览、上传和下载需要 L4 审批流程。",
   "Yes": "是",
-  "Asset ingest hooks": "资产钩子"
+  "Asset ingest hooks": "资产钩子",
+  "Source runtime": "资产源运行状态",
+  "Cache entries: {count}": "缓存条目：{count}",
+  "No external source calls recorded yet.": "还没有外部资产源调用记录。",
+  "Requests": "请求数",
+  "Cache hits": "缓存命中",
+  "Rate waits": "限速等待",
+  "Failures": "失败数",
+  "{count} failures": "{count} 次失败",
+  "Healthy": "正常",
+  "Avg latency": "平均延迟",
+  "Last error": "最近错误"
 }

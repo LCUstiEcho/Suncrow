@@ -119,7 +119,10 @@ func (s *Server) fofaTest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	client := fofa.Client{BaseURL: baseURL, Email: email, APIKey: key}
+	client := fofa.Client{
+		BaseURL: baseURL, Email: email, APIKey: key,
+		MinInterval: 1100 * time.Millisecond, NoCache: true,
+	}
 	info, err := client.Info(ctx)
 	if err != nil {
 		_ = store.SetTestResult(db.AssetSourceFOFAKey, false, err.Error(), nil)

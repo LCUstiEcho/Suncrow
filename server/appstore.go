@@ -132,10 +132,11 @@ func (s *Server) runAppStoreConnectorTest(
 	if connector.Platform == db.AppStorePlatformIOS &&
 		(strings.TrimSpace(connector.BaseURL) == "" ||
 			strings.TrimRight(strings.TrimSpace(connector.BaseURL), "/") == appstore.DefaultBaseURL) {
-		apps, total, err = (appstore.Client{BaseURL: connector.BaseURL}).Search(ctx, "apple", "US", 1)
+		apps, total, err = (appstore.Client{BaseURL: connector.BaseURL, NoCache: true}).Search(ctx, "apple", "US", 1)
 	} else {
-		apps, total, err = appstore.PartnerSearch(
+		apps, total, err = appstore.PartnerSearchWithOptions(
 			ctx, connector.BaseURL, connector.APIKey, "test", "CN", connector.Platform, 1,
+			appstore.PartnerOptions{},
 		)
 	}
 	if err != nil {
@@ -241,9 +242,11 @@ func (s *Server) appStoreTest(w http.ResponseWriter, r *http.Request) {
 	var apps []appstore.App
 	var total int
 	if platform == "" || platform == "ios" {
-		apps, total, err = (appstore.Client{BaseURL: base}).Search(ctx, "apple", "US", 1)
+		apps, total, err = (appstore.Client{BaseURL: base, NoCache: true}).Search(ctx, "apple", "US", 1)
 	} else {
-		apps, total, err = appstore.PartnerSearch(ctx, base, apiKey, "test", "CN", platform, 1)
+		apps, total, err = appstore.PartnerSearchWithOptions(
+			ctx, base, apiKey, "test", "CN", platform, 1, appstore.PartnerOptions{},
+		)
 	}
 	if err != nil {
 		_ = store.SetTestResult(db.AssetSourceAppStoreKey, false, err.Error(), nil)
@@ -334,13 +337,19 @@ func (s *Server) appStoreSearch(w http.ResponseWriter, r *http.Request) {
 	var apps []appstore.App
 	var total int
 	if platform == "ios" && (strings.TrimSpace(base) == "" || strings.TrimRight(strings.TrimSpace(base), "/") == appstore.DefaultBaseURL) {
-		apps, total, err = (appstore.Client{BaseURL: base}).Search(ctx, body.Term, body.Country, body.Limit)
+		apps, total, err = (appstore.Client{
+			BaseURL:     base,
+			MinInterval: 500 * time.Millisecond,
+		}).Search(ctx, body.Term, body.Country, body.Limit)
 	} else {
 		if strings.TrimSpace(base) == "" {
 			writeErr(w, http.StatusBadRequest, "configure an authorized connector for this platform first")
 			return
 		}
-		apps, total, err = appstore.PartnerSearch(ctx, base, apiKey, body.Term, body.Country, platform, body.Limit)
+		apps, total, err = appstore.PartnerSearchWithOptions(
+			ctx, base, apiKey, body.Term, body.Country, platform, body.Limit,
+			appstore.PartnerOptions{MinInterval: time.Second, CacheTTL: 5 * time.Minute},
+		)
 	}
 	if err != nil {
 		if errors.Is(err, appstore.ErrInvalidQuery) {

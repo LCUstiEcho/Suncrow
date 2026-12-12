@@ -76,7 +76,7 @@ func (s *Server) icpTest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	rec, err := (icp.Client{Endpoint: endpoint, APIKey: key}).Lookup(ctx, "example.com")
+	rec, err := (icp.Client{Endpoint: endpoint, APIKey: key, NoCache: true}).Lookup(ctx, "example.com")
 	if err != nil {
 		_ = store.SetTestResult(db.AssetSourceICPKey, false, err.Error(), nil)
 		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
@@ -137,7 +137,7 @@ func (s *Server) icpLookup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []icpLookupRow{}, "updated": 0})
 		return
 	}
-	client := icp.Client{Endpoint: endpoint, APIKey: key}
+	client := icp.Client{Endpoint: endpoint, APIKey: key, MinInterval: 500 * time.Millisecond}
 	rows := make([]icpLookupRow, 0, len(domains))
 	updated := 0
 	for i, domain := range domains {
