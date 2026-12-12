@@ -92,7 +92,7 @@ Suncrow 单一控制面
 - IPv6 扫描链路：`nmap` 对纯 IPv6 工作项自动加 `-6`，`naabu` 加 `-iv 6`；控制面在创建 port 扫描工作项时按 IPv4/IPv6 字面量拆批，避免 nmap 在同一进程里混跑两个地址族，`params.ip_version` 仍可由工作流显式覆盖；
 - 流量资产桥：`POST /api/traffic/assets/import` 把录制代理捕获的主机和 HTTP 响应导入资产库，provenance 标记为 `traffic`；操作员显式选择企业，不会反向覆盖已有的显式归属；
 - Hunter 资产源：`scan/hunter` 客户端、`/api/asset-sources/hunter/*` 配置/测试/搜索接口和资产同步页 Hunter Tab，复用 FOFA 的预览批次与按 run 导入管线，provenance 标记为 `hunter`；
-- App Store 资产源：`scan/appstore` 调用免密钥的 iTunes Search API，按企业导入 iOS 应用并保存平台、开发者、版本、图标和商店链接；Android 包、小程序和鸿蒙应用可在同一 Tab 手动批量导入，provenance 标记为 `appstore`；
+- App Store 资产源：`scan/appstore` 调用免密钥的 iTunes Search API，按企业导入 iOS 应用并保存平台、开发者、版本、图标和商店链接；Android、小程序和鸿蒙可分别配置独立授权端点、API Key 和优先级（`0104_app_store_connectors.sql`），也可在同一 Tab 手动批量导入，provenance 标记为 `appstore`；
 - 独立 ICP 数据源：`scan/icp` 支持运维配置的 HTTP 查询端点（`{domain}` 占位符、可选 Bearer Token），自动解析常见 JSON 字段并回填企业主域名的备案号；未配置供应商时可手动导入 `域名,ICP,单位` 记录；
 - 本机扫描节点 token 文件在控制面容器重建后仍保持 `65532:65532 0400`，节点可以继续读取；
 - HTTP 边缘指纹：httpx `-irh` 与 fingerprintx `responseHeaders` 复用现有响应，识别 CDN/WAF
@@ -3565,6 +3565,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
     索引和条目 Ed25519 签名，目录隔离审核，安装后单 Slug 单启用版本，支持摘要/版本/Slug 撤销和回滚。
 26. [已完成] 采集注册源定时同步（`0101_collection_plugin_source_sync.sql`）：每个注册源可配置同步周期，
     active-passive 调度器原子领取到期源并同时刷新索引和撤销列表，管理页展示下次同步和最近结果。
+27. [已完成] 移动应用多连接器（`0104_app_store_connectors.sql`）：iOS、Android、小程序、鸿蒙分别保存授权端点、加密 API Key、启用状态和优先级；搜索时按显式连接器或平台最高优先级解析，iOS 无连接器时回退公开 iTunes API。
 
 ### 17.2 暂时不要做
 

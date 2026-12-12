@@ -163,8 +163,9 @@ Hunter is available as a second connector on the same preview/import pipeline. C
 traffic can also be imported into the asset inventory, and scan candidates are deduplicated across
 jobs by a normalized fingerprint while every per-job observation is kept.
 
-App Store discovery uses the keyless iTunes Search API to find and import iOS apps, while Android,
-mini-program and Harmony packages can be imported manually in the same tab. An ICP connector can
+App Store discovery uses the keyless iTunes Search API to find and import iOS apps. Android,
+mini-program and Harmony sources can use separate authorized store connectors with encrypted keys,
+or be imported manually in the same tab. An ICP connector can
 query a configured provider for filing numbers, backfill a company's root domains, or accept bulk
 `domain,ICP,company` records when no provider is available.
 

@@ -576,6 +576,8 @@ func writeAssetSourceErr(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, db.ErrAssetSourceNotFound):
 		status = http.StatusNotFound
+	case errors.Is(err, db.ErrAppStoreConnectorNotFound):
+		status = http.StatusNotFound
 	case errors.Is(err, db.ErrAssetSourceConflict):
 		status = http.StatusConflict
 	case errors.Is(err, db.ErrAssetSourceQuota):

@@ -2,13 +2,42 @@
 
 import * as React from "react";
 
-import { AppleIcon, Building2Icon, Loader2Icon, PlugZapIcon, SearchIcon, ShieldCheckIcon } from "lucide-react";
+import {
+  AppleIcon,
+  Building2Icon,
+  KeyRoundIcon,
+  Loader2Icon,
+  PencilIcon,
+  PlugZapIcon,
+  PlusIcon,
+  SearchIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { toast } from "sonner";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -17,7 +46,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { apiFetch } from "@/lib/api-fetch";
-import type { AppStoreRow, AssetSourceConfig, Company } from "@/lib/types";
+import type { AppStoreConnector, AppStoreRow, AssetSourceConfig, Company } from "@/lib/types";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 
 export function AppStorePanel() {
@@ -33,6 +62,20 @@ export function AppStorePanel() {
   const [country, setCountry] = React.useState("CN");
   const [limit, setLimit] = React.useState("25");
   const [items, setItems] = React.useState<AppStoreRow[]>([]);
+  const [connectors, setConnectors] = React.useState<AppStoreConnector[]>([]);
+  const [connectorID, setConnectorID] = React.useState("");
+  const [connectorDialogOpen, setConnectorDialogOpen] = React.useState(false);
+  const [editingConnector, setEditingConnector] = React.useState<AppStoreConnector | null>(null);
+  const [deleteConnector, setDeleteConnector] = React.useState<AppStoreConnector | null>(null);
+  const [connectorForm, setConnectorForm] = React.useState({
+    platform: "android",
+    name: "",
+    base_url: "",
+    api_key: "",
+    enabled: true,
+    priority: "0",
+  });
+  const [connectorBusy, setConnectorBusy] = React.useState<"save" | "test" | "delete" | "">("");
   const [total, setTotal] = React.useState(0);
   const [authorized, setAuthorized] = React.useState(false);
   const [manual, setManual] = React.useState("");
@@ -41,9 +84,14 @@ export function AppStorePanel() {
 
   const load = React.useCallback(async () => {
     try {
-      const [cfg, list] = await Promise.all([api.appStoreStatus(), api.companies()]);
+      const [cfg, list, connectorResult] = await Promise.all([
+        api.appStoreStatus(),
+        api.companies(),
+        api.appStoreConnectors(),
+      ]);
       setConfig(cfg);
       setCompanies(list);
+      setConnectors(connectorResult.items ?? []);
       setBaseURL(cfg.base_url || "");
       setEnabled(cfg.enabled);
     } catch (err) {
@@ -60,6 +108,110 @@ export function AppStorePanel() {
   React.useEffect(() => {
     if (activeCompanyID) setCompanyID(String(activeCompanyID));
   }, [activeCompanyID]);
+
+  const refreshConnectors = React.useCallback(async () => {
+    const result = await api.appStoreConnectors();
+    setConnectors(result.items ?? []);
+  }, []);
+
+  React.useEffect(() => {
+    if (connectorID && connectors.some((item) => String(item.id) === connectorID && item.platform === platform)) {
+      return;
+    }
+    const first = connectors.find((item) => item.platform === platform && item.enabled);
+    setConnectorID(first ? String(first.id) : "");
+  }, [connectors, connectorID, platform]);
+
+  const switchPlatform = (value: string) => {
+    setPlatform(value);
+    const first = connectors.find((item) => item.platform === value && item.enabled);
+    setConnectorID(first ? String(first.id) : "");
+  };
+
+  const openCreateConnector = () => {
+    setEditingConnector(null);
+    setConnectorForm({
+      platform: platform === "ios" ? "android" : platform,
+      name: "",
+      base_url: "",
+      api_key: "",
+      enabled: true,
+      priority: "0",
+    });
+    setConnectorDialogOpen(true);
+  };
+
+  const openEditConnector = (item: AppStoreConnector) => {
+    setEditingConnector(item);
+    setConnectorForm({
+      platform: item.platform,
+      name: item.name,
+      base_url: item.base_url,
+      api_key: "",
+      enabled: item.enabled,
+      priority: String(item.priority),
+    });
+    setConnectorDialogOpen(true);
+  };
+
+  const saveConnector = async () => {
+    if (!connectorForm.base_url.trim()) {
+      toast.error(t("Base URL is required."));
+      return;
+    }
+    setConnectorBusy("save");
+    try {
+      const body = {
+        platform: connectorForm.platform,
+        name: connectorForm.name.trim() || undefined,
+        base_url: connectorForm.base_url.trim(),
+        api_key: connectorForm.api_key.trim() || undefined,
+        enabled: connectorForm.enabled,
+        priority: Number(connectorForm.priority) || 0,
+      };
+      if (editingConnector) {
+        await api.appStoreConnectorUpdate(editingConnector.id, body);
+      } else {
+        await api.appStoreConnectorCreate(body);
+      }
+      await refreshConnectors();
+      setConnectorDialogOpen(false);
+      toast.success(editingConnector ? t("Connector updated.") : t("Connector added."));
+    } catch (err) {
+      toast.error(t("Failed to save connector: {error}", { error: (err as Error).message }));
+    } finally {
+      setConnectorBusy("");
+    }
+  };
+
+  const testConnector = async (item: AppStoreConnector) => {
+    setConnectorBusy("test");
+    try {
+      const result = await api.appStoreConnectorTest(item.id);
+      await refreshConnectors();
+      if (result.ok) toast.success(t("Connector works."));
+      else toast.error(result.error || t("Connector test failed."));
+    } catch (err) {
+      toast.error(t("Connector test failed: {error}", { error: (err as Error).message }));
+    } finally {
+      setConnectorBusy("");
+    }
+  };
+
+  const removeConnector = async () => {
+    if (!deleteConnector) return;
+    setConnectorBusy("delete");
+    try {
+      await api.appStoreConnectorDelete(deleteConnector.id);
+      await refreshConnectors();
+      setDeleteConnector(null);
+      toast.success(t("Connector deleted."));
+    } catch (err) {
+      toast.error(t("Failed to delete connector: {error}", { error: (err as Error).message }));
+    } finally {
+      setConnectorBusy("");
+    }
+  };
 
   const save = async () => {
     setBusy("save");
@@ -111,6 +263,7 @@ export function AppStorePanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           company_id: id,
+          connector_id: connectorID ? Number(connectorID) : undefined,
           term: term.trim(),
           country,
           platform,
@@ -198,6 +351,23 @@ export function AppStorePanel() {
       setBusy("");
     }
   };
+
+  const platformConnectors = connectors.filter((item) => item.platform === platform);
+  const selectedConnector = connectors.find((item) => String(item.id) === connectorID) ?? null;
+  let connectorStatus: React.ReactNode = null;
+  if (selectedConnector) {
+    connectorStatus = (
+      <Badge variant={selectedConnector.credential_configured ? "default" : "secondary"}>
+        {selectedConnector.credential_configured ? t("Key set") : t("No key")}
+      </Badge>
+    );
+  } else if (platform !== "ios") {
+    connectorStatus = (
+      <span className="text-amber-600 text-xs">{t("Add an authorized connector for this platform.")}</span>
+    );
+  } else {
+    connectorStatus = <span className="text-muted-foreground text-xs">{t("Public iTunes API fallback")}</span>;
+  }
 
   if (loading) {
     return <p className="py-10 text-center text-muted-foreground text-sm">{t("Loading App Store settings…")}</p>;
@@ -304,7 +474,7 @@ export function AppStorePanel() {
               </div>
               <div className="space-y-1.5">
                 <Label>{t("Platform")}</Label>
-                <Select value={platform} onValueChange={setPlatform}>
+                <Select value={platform} onValueChange={switchPlatform}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
@@ -353,6 +523,27 @@ export function AppStorePanel() {
                 </Select>
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/15 px-3 py-2">
+              <KeyRoundIcon className="size-4 text-muted-foreground" />
+              <span className="whitespace-nowrap text-muted-foreground text-xs">{t("Authorized connector")}</span>
+              <Select
+                value={connectorID || "auto"}
+                onValueChange={(value) => setConnectorID(value === "auto" ? "" : value)}
+              >
+                <SelectTrigger size="sm" className="w-64 max-w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="min-w-72">
+                  <SelectItem value="auto">{t("Auto: highest priority")}</SelectItem>
+                  {platformConnectors.map((item) => (
+                    <SelectItem key={item.id} value={String(item.id)}>
+                      {item.name} · {item.base_url}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {connectorStatus}
+            </div>
             <div className="flex items-center gap-2">
               <Checkbox
                 id="appstore-authorized"
@@ -384,6 +575,119 @@ export function AppStorePanel() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+          <div className="space-y-1">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <PlugZapIcon className="size-4" />
+              {t("Authorized store connectors")}
+            </CardTitle>
+            <p className="text-muted-foreground text-xs">
+              {t(
+                "Android, mini programs and HarmonyOS use separate authorized endpoints. iOS falls back to the public iTunes API when no connector is configured.",
+              )}
+            </p>
+          </div>
+          <Button size="sm" variant="outline" onClick={openCreateConnector}>
+            <PlusIcon className="size-4" />
+            {t("Add connector")}
+          </Button>
+        </CardHeader>
+        <CardContent className="p-0">
+          {connectors.length === 0 ? (
+            <div className="m-4 rounded-lg border border-dashed bg-muted/15 p-6 text-center text-muted-foreground text-xs">
+              {t("No connectors yet. Add one authorized endpoint per platform.")}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t("Connector")}</TableHead>
+                    <TableHead>{t("Platform")}</TableHead>
+                    <TableHead>{t("Base URL")}</TableHead>
+                    <TableHead>{t("Key")}</TableHead>
+                    <TableHead>{t("Priority")}</TableHead>
+                    <TableHead>{t("Last test")}</TableHead>
+                    <TableHead className="text-right">{t("Actions")}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {connectors.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell>
+                        <div className="font-medium text-xs">{item.name || item.platform}</div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {item.enabled ? t("Enabled") : t("Disabled")}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="text-[10px] uppercase">
+                          {item.platform}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="max-w-72 truncate font-mono text-[11px]" title={item.base_url}>
+                        {item.base_url}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={item.credential_configured ? "default" : "secondary"}>
+                          {item.credential_configured ? t("Set") : t("None")}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs tabular-nums">{item.priority}</TableCell>
+                      <TableCell className="max-w-44">
+                        <div className="text-[11px]">
+                          {item.last_test_at ? new Date(item.last_test_at).toLocaleString() : t("Untested")}
+                        </div>
+                        {item.last_error && (
+                          <div className="truncate text-[10px] text-destructive" title={item.last_error}>
+                            {item.last_error}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            disabled={connectorBusy !== ""}
+                            onClick={() => void testConnector(item)}
+                          >
+                            {connectorBusy === "test" ? (
+                              <Loader2Icon className="size-3 animate-spin" />
+                            ) : (
+                              <PlugZapIcon className="size-3" />
+                            )}
+                            {t("Test")}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7"
+                            onClick={() => openEditConnector(item)}
+                          >
+                            <PencilIcon className="size-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 text-destructive hover:text-destructive"
+                            onClick={() => setDeleteConnector(item)}
+                          >
+                            <Trash2Icon className="size-3.5" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {items.length > 0 ? (
         <Card>
@@ -451,6 +755,138 @@ export function AppStorePanel() {
           </Button>
         </CardContent>
       </Card>
+
+      <Dialog open={connectorDialogOpen} onOpenChange={setConnectorDialogOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{editingConnector ? t("Edit connector") : t("Add connector")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Use only an endpoint you are authorized to query. The API key is stored encrypted and never returned.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>{t("Platform")}</Label>
+                <Select
+                  value={connectorForm.platform}
+                  onValueChange={(value) => setConnectorForm((form) => ({ ...form, platform: value }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[
+                      ["ios", "iOS"],
+                      ["android", "Android"],
+                      ["miniprogram", "Mini program"],
+                      ["harmony", "HarmonyOS"],
+                    ].map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="connector-name">{t("Name")}</Label>
+                <Input
+                  id="connector-name"
+                  value={connectorForm.name}
+                  placeholder={t("Optional display name")}
+                  onChange={(event) => setConnectorForm((form) => ({ ...form, name: event.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="connector-base-url">{t("Base URL")}</Label>
+              <Input
+                id="connector-base-url"
+                value={connectorForm.base_url}
+                placeholder="https://partner.example.com/apps/search"
+                onChange={(event) => setConnectorForm((form) => ({ ...form, base_url: event.target.value }))}
+              />
+              <p className="text-muted-foreground text-xs">
+                {t("Supports {term}, {country}, {platform} and {limit} placeholders, or query parameters.")}
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="connector-api-key">{t("API key")}</Label>
+              <Input
+                id="connector-api-key"
+                type="password"
+                value={connectorForm.api_key}
+                placeholder={editingConnector?.credential_configured ? "••••••••" : ""}
+                onChange={(event) => setConnectorForm((form) => ({ ...form, api_key: event.target.value }))}
+              />
+              <p className="text-muted-foreground text-xs">
+                {editingConnector?.credential_configured
+                  ? t("Leave blank to keep the current key.")
+                  : t("Optional for endpoints that do not require a key.")}
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="connector-priority">{t("Priority")}</Label>
+                <Input
+                  id="connector-priority"
+                  type="number"
+                  min={0}
+                  max={1000}
+                  value={connectorForm.priority}
+                  onChange={(event) => setConnectorForm((form) => ({ ...form, priority: event.target.value }))}
+                />
+              </div>
+              <div className="flex items-end pb-1">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="connector-enabled"
+                    checked={connectorForm.enabled}
+                    onCheckedChange={(value) => setConnectorForm((form) => ({ ...form, enabled: value === true }))}
+                  />
+                  <Label htmlFor="connector-enabled">{t("Enabled")}</Label>
+                </div>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConnectorDialogOpen(false)} disabled={connectorBusy !== ""}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void saveConnector()} disabled={connectorBusy !== ""}>
+              {connectorBusy === "save" ? <Loader2Icon className="size-4 animate-spin" /> : null}
+              {t("Save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deleteConnector} onOpenChange={(open) => !open && setDeleteConnector(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete connector?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("This removes the stored endpoint and its encrypted API key. Imported assets are not deleted.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={connectorBusy !== ""}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={connectorBusy !== ""}
+              onClick={(event) => {
+                event.preventDefault();
+                void removeConnector();
+              }}
+            >
+              {connectorBusy === "delete" ? <Loader2Icon className="size-4 animate-spin" /> : null}
+              {t("Delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -4,12 +4,149 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/scan/appstore"
 )
+
+func (s *Server) appStoreConnectorStore(w http.ResponseWriter) *db.AppStoreConnectorStore {
+	if s.m == nil || s.m.PG() == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return nil
+	}
+	return s.m.PG().AppStoreConnectors()
+}
+
+// GET /api/asset-sources/appstore/connectors
+func (s *Server) appStoreConnectorList(w http.ResponseWriter, r *http.Request) {
+	store := s.appStoreConnectorStore(w)
+	if store == nil {
+		return
+	}
+	items, err := store.List(r.URL.Query().Get("platform"))
+	if err != nil {
+		writeAssetSourceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// POST /api/asset-sources/appstore/connectors
+func (s *Server) appStoreConnectorCreate(w http.ResponseWriter, r *http.Request) {
+	s.saveAppStoreConnector(w, r, 0)
+}
+
+// PUT /api/asset-sources/appstore/connectors/{id}
+func (s *Server) appStoreConnectorUpdate(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid connector id")
+		return
+	}
+	s.saveAppStoreConnector(w, r, id)
+}
+
+func (s *Server) saveAppStoreConnector(w http.ResponseWriter, r *http.Request, id int64) {
+	store := s.appStoreConnectorStore(w)
+	if store == nil {
+		return
+	}
+	var body struct {
+		Platform string `json:"platform"`
+		Name     string `json:"name"`
+		BaseURL  string `json:"base_url"`
+		APIKey   string `json:"api_key"`
+		Enabled  bool   `json:"enabled"`
+		Priority int    `json:"priority"`
+	}
+	if !decodeAssetSourceBody(w, r, &body) {
+		return
+	}
+	item, err := store.Save(id, db.AppStoreConnectorInput{
+		Platform:  body.Platform,
+		Name:      body.Name,
+		BaseURL:   body.BaseURL,
+		APIKey:    body.APIKey,
+		Enabled:   body.Enabled,
+		Priority:  body.Priority,
+		UpdatedBy: s.approver(r),
+	})
+	if err != nil {
+		writeAssetSourceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+// DELETE /api/asset-sources/appstore/connectors/{id}
+func (s *Server) appStoreConnectorDelete(w http.ResponseWriter, r *http.Request) {
+	store := s.appStoreConnectorStore(w)
+	if store == nil {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid connector id")
+		return
+	}
+	if err := store.Delete(id); err != nil {
+		writeAssetSourceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+// POST /api/asset-sources/appstore/connectors/{id}/test
+func (s *Server) appStoreConnectorTest(w http.ResponseWriter, r *http.Request) {
+	store := s.appStoreConnectorStore(w)
+	if store == nil {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid connector id")
+		return
+	}
+	connector, err := store.Credential(id)
+	if err != nil {
+		writeAssetSourceErr(w, err)
+		return
+	}
+	s.runAppStoreConnectorTest(w, r, store, connector)
+}
+
+func (s *Server) runAppStoreConnectorTest(
+	w http.ResponseWriter,
+	r *http.Request,
+	store *db.AppStoreConnectorStore,
+	connector *db.AppStoreConnectorCredential,
+) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	var apps []appstore.App
+	var total int
+	var err error
+	if connector.Platform == db.AppStorePlatformIOS &&
+		(strings.TrimSpace(connector.BaseURL) == "" ||
+			strings.TrimRight(strings.TrimSpace(connector.BaseURL), "/") == appstore.DefaultBaseURL) {
+		apps, total, err = (appstore.Client{BaseURL: connector.BaseURL}).Search(ctx, "apple", "US", 1)
+	} else {
+		apps, total, err = appstore.PartnerSearch(
+			ctx, connector.BaseURL, connector.APIKey, "test", "CN", connector.Platform, 1,
+		)
+	}
+	if err != nil {
+		_ = store.SetTestResult(connector.ID, false, err.Error(), nil)
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	info := map[string]any{"total": total, "returned": len(apps)}
+	_ = store.SetTestResult(connector.ID, true, "", info)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "total": total})
+}
 
 // GET /api/asset-sources/appstore/status
 func (s *Server) appStoreStatus(w http.ResponseWriter, _ *http.Request) {
@@ -65,6 +202,24 @@ func (s *Server) appStoreTest(w http.ResponseWriter, r *http.Request) {
 	if store == nil {
 		return
 	}
+	if raw := strings.TrimSpace(r.URL.Query().Get("connector_id")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			writeErr(w, http.StatusBadRequest, "invalid connector id")
+			return
+		}
+		connectorStore := s.appStoreConnectorStore(w)
+		if connectorStore == nil {
+			return
+		}
+		connector, err := connectorStore.Credential(id)
+		if err != nil {
+			writeAssetSourceErr(w, err)
+			return
+		}
+		s.runAppStoreConnectorTest(w, r, connectorStore, connector)
+		return
+	}
 	_, apiKey, base, err := store.Credentials(db.AssetSourceAppStoreKey)
 	if err != nil {
 		writeAssetSourceErr(w, err)
@@ -73,6 +228,16 @@ func (s *Server) appStoreTest(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	platform := normalizeAppPlatform(r.URL.Query().Get("platform"))
+	if platform != "" && platform != "ios" {
+		connectorStore := s.appStoreConnectorStore(w)
+		if connectorStore == nil {
+			return
+		}
+		if connector, pickErr := connectorStore.Pick(platform); pickErr == nil {
+			s.runAppStoreConnectorTest(w, r, connectorStore, connector)
+			return
+		}
+	}
 	var apps []appstore.App
 	var total int
 	if platform == "" || platform == "ios" {
@@ -108,6 +273,7 @@ func (s *Server) appStoreSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		CompanyID         int64  `json:"company_id"`
+		ConnectorID       int64  `json:"connector_id"`
 		Term              string `json:"term"`
 		Country           string `json:"country"`
 		Platform          string `json:"platform"`
@@ -137,11 +303,39 @@ func (s *Server) appStoreSearch(w http.ResponseWriter, r *http.Request) {
 	if platform == "" {
 		platform = "ios"
 	}
+	if body.ConnectorID > 0 {
+		connectorStore := s.appStoreConnectorStore(w)
+		if connectorStore == nil {
+			return
+		}
+		connector, err := connectorStore.Credential(body.ConnectorID)
+		if err != nil {
+			writeAssetSourceErr(w, err)
+			return
+		}
+		platform = connector.Platform
+		base = connector.BaseURL
+		apiKey = connector.APIKey
+	} else {
+		connectorStore := s.appStoreConnectorStore(w)
+		if connectorStore == nil {
+			return
+		}
+		if connector, pickErr := connectorStore.Pick(platform); pickErr == nil {
+			body.ConnectorID = connector.ID
+			base = connector.BaseURL
+			apiKey = connector.APIKey
+		}
+	}
 	var apps []appstore.App
 	var total int
 	if platform == "ios" && (strings.TrimSpace(base) == "" || strings.TrimRight(strings.TrimSpace(base), "/") == appstore.DefaultBaseURL) {
 		apps, total, err = (appstore.Client{BaseURL: base}).Search(ctx, body.Term, body.Country, body.Limit)
 	} else {
+		if strings.TrimSpace(base) == "" {
+			writeErr(w, http.StatusBadRequest, "configure an authorized connector for this platform first")
+			return
+		}
 		apps, total, err = appstore.PartnerSearch(ctx, base, apiKey, body.Term, body.Country, platform, body.Limit)
 	}
 	if err != nil {
@@ -177,7 +371,11 @@ func (s *Server) appStoreSearch(w http.ResponseWriter, r *http.Request) {
 				SourceKind: db.AssetSourceAppStore,
 				SourceRef:  "appstore",
 				ExternalID: app.ExternalID,
-				Metadata:   map[string]any{"store_url": app.StoreURL, "platform": app.Platform},
+				Metadata: map[string]any{
+					"store_url":    app.StoreURL,
+					"platform":     app.Platform,
+					"connector_id": body.ConnectorID,
+				},
 			}); err != nil {
 				skipped++
 				continue
