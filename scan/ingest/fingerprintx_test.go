@@ -27,6 +27,9 @@ func TestParseFingerprintxHTTP(t *testing.T) {
 		service.StatusCode == nil || *service.StatusCode != 200 {
 		t.Fatalf("enrichment = %+v", service)
 	}
+	if service.WebServer != "nginx/1.25.3" || len(service.ResponseHeaders["Server"]) != 1 {
+		t.Fatalf("fingerprint inputs = %+v", service)
+	}
 	host := res.Assets[1]
 	if host.Type != "ip" || len(host.OpenPorts) != 1 || host.OpenPorts[0].Port != 443 ||
 		host.OpenPorts[0].Service != "https" {

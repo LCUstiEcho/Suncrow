@@ -1,8 +1,10 @@
 package ingest
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestReadSubfinderSkipsCommentsAndInvalidLines(t *testing.T) {
@@ -124,6 +126,66 @@ func TestReadHttpxJSONLKeepsFaviconURL(t *testing.T) {
 	}
 	if res.Assets[1].FaviconURL != "https://other.example.com/fav.ico" {
 		t.Fatalf("path favicon = %q", res.Assets[1].FaviconURL)
+	}
+}
+
+func TestReadHttpxJSONLCarriesBoundedFingerprintInputs(t *testing.T) {
+	longBody := strings.Repeat("A", maxBodyPreviewBytes+10)
+	line := `{"url":"https://app.example.com/","status_code":200,"title":"App","header":{"Server":"nginx/1.24"},"body_preview":"` + longBody + `"}`
+	res, err := Parse("httpx-jsonl", strings.NewReader(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Assets) != 1 {
+		t.Fatalf("assets = %+v", res.Assets)
+	}
+	a := res.Assets[0]
+	if got := a.ResponseHeaders["Server"]; len(got) != 1 || got[0] != "nginx/1.24" {
+		t.Fatalf("headers = %+v", a.ResponseHeaders)
+	}
+	if len(a.ResponseBodyPreview) != maxBodyPreviewBytes {
+		t.Fatalf("body preview length = %d, want %d", len(a.ResponseBodyPreview), maxBodyPreviewBytes)
+	}
+}
+
+func TestApplyMatchInputsEnforcesBounds(t *testing.T) {
+	a := &Asset{}
+	headers := map[string][]string{}
+	for i := 0; i < maxResponseHeaderCount+10; i++ {
+		headers[strings.Repeat("X", i+1)] = []string{"v"}
+	}
+	a.ApplyMatchInputs(headers, strings.Repeat("b", maxBodyPreviewBytes+1))
+	if len(a.ResponseHeaders) > maxResponseHeaderCount {
+		t.Fatalf("headers = %d, want at most %d", len(a.ResponseHeaders), maxResponseHeaderCount)
+	}
+	if len(a.ResponseBodyPreview) != maxBodyPreviewBytes {
+		t.Fatalf("body preview length = %d", len(a.ResponseBodyPreview))
+	}
+}
+
+func TestAssetJSONOmitsMatchingInputs(t *testing.T) {
+	a := Asset{
+		Type:                "service",
+		URL:                 "https://app.example.com/",
+		ResponseHeaders:     map[string][]string{"Server": {"nginx"}},
+		ResponseBodyPreview: "secret body preview",
+	}
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"response_headers", "response_body_preview", "secret body"} {
+		if strings.Contains(string(raw), key) {
+			t.Fatalf("asset JSON leaked %q: %s", key, raw)
+		}
+	}
+}
+
+func TestBoundedBodyPreviewKeepsValidUTF8(t *testing.T) {
+	body := strings.Repeat("a", maxBodyPreviewBytes-2) + "中文"
+	got := boundedBodyPreview(body)
+	if len(got) > maxBodyPreviewBytes || !utf8.ValidString(got) {
+		t.Fatalf("preview bytes=%d valid=%v", len(got), utf8.ValidString(got))
 	}
 }
 

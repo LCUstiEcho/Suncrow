@@ -4180,6 +4180,8 @@
   "Fingerprint rule deleted": "Fingerprint rule deleted",
   "Failed to delete fingerprint rule: {error}": "Failed to delete fingerprint rule: {error}",
   "Web fingerprints": "Web fingerprints",
+  "Bundled fingerprint packs": "Bundled fingerprint packs",
+  "Read-only pack matched on title, headers and a bounded body preview.": "Read-only pack matched on title, headers and a bounded body preview.",
   "Rules enrich HTTP assets with product/technology labels during scan ingestion. They run on already-collected fields and need no image rebuild.": "Rules enrich HTTP assets with product/technology labels during scan ingestion. They run on already-collected fields and need no image rebuild.",
   "New rule": "New rule",
   "rules": "rules",

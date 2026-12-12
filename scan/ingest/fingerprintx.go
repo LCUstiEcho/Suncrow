@@ -85,9 +85,10 @@ func (s *Result) addFingerprintx(line []byte) {
 	base := Asset{
 		Type: "service", IP: ip, Port: r.Port, Proto: transport,
 		ServiceName: protocol, ServiceProduct: product, ServiceVersion: version, ServiceCPE: cpes,
-		Technologies: technologies,
+		Technologies: technologies, WebServer: fxResponseHeader(meta, "Server"),
 	}
-	edgeEvidence := edge.Inspect(fxHeaderValues(meta), technologies, "", statusCode)
+	base.ApplyMatchInputs(fxHeaderValues(meta), "")
+	edgeEvidence := edge.Inspect(base.ResponseHeaders, technologies, "", statusCode)
 	applyEdgeEvidence(&base, edgeEvidence)
 	if statusCode > 0 {
 		base.StatusCode = &statusCode

@@ -136,6 +136,9 @@ type DB struct {
 	*sql.DB
 	countryResolverMu sync.RWMutex
 	countryResolver   CountryResolver
+	fpExprOnce        sync.Once
+	fpExprCache       []WebFingerprintExpressionRule
+	fpExprCacheErr    error
 }
 
 // ensureDatabase connects to the postgres system database and creates the target
@@ -356,6 +359,9 @@ ON CONFLICT (name) DO NOTHING`,
 	}
 	if err := d.seedBuiltinWebFingerprints(); err != nil {
 		return fmt.Errorf("seed web fingerprints: %w", err)
+	}
+	if err := d.seedBundledScopeSentryFingerprints(); err != nil {
+		return fmt.Errorf("seed scopesentry fingerprints: %w", err)
 	}
 	if err := d.seedDefaultInterceptRules(); err != nil {
 		return fmt.Errorf("seed intercept rules: %w", err)

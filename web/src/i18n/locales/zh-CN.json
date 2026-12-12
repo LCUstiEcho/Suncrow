@@ -3644,6 +3644,8 @@
   "The uploaded wordlist takes precedence over the built-in profile.": "已上传字典优先于内置档位。",
   "Balanced uses a commit-pinned SecLists pack baked into the scan image; it is slower but much broader.": "均衡档使用固定 commit 的 SecLists 字典包，已内置到扫描镜像；覆盖更广但速度更慢。",
   "Web fingerprints": "Web 指纹",
+  "Bundled fingerprint packs": "内置指纹包",
+  "Read-only pack matched on title, headers and a bounded body preview.": "只读指纹包，基于标题、响应头和有界正文预览匹配。",
   "Rules enrich HTTP assets with product/technology labels during scan ingestion. They run on already-collected fields and need no image rebuild.": "规则在扫描结果入库时为 HTTP 资产生成产品/技术标签，只使用已采集字段，无需重建镜像。",
   "New rule": "新建规则",
   "rules": "条规则",

@@ -77,7 +77,10 @@ Suncrow 单一控制面
   资产详情可查看，`takeover-candidate` 可直接筛选；nuclei takeover 模板仍负责进一步验证；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；
-- 内置内容包已扩充：Web 指纹 374 条；快速字典保持 312 / 219 行，另在扫描镜像构建期
+- 内置内容包已扩充：Web 指纹 374 条自有规则 + 6,842 条 ScopeSentry 导入规则
+  （独立 `scopesentry-bundled` 来源、AGPL-3.0、上游 commit 和许可证说明）；
+  httpx 默认携带 8KB `body_preview`，导入规则支持标题/响应头/正文和嵌套 AND/OR；
+  快速字典保持 312 / 219 行，另在扫描镜像构建期
   固定 SecLists commit 并校验 SHA-256，内置 20,000 行子域和 20,115 行目录 balanced 包；
   工作流使用 `wordlist_profile=small|balanced` 选择强度，新增 3 条 balanced 工作流；
 - `create_scan_job`、`get_scan_status`、`list_scan_results` 三个 AI 工具已落地；
@@ -1250,8 +1253,8 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 - **已补齐**：子域接管、被动 URL、敏感信息、fingerprintx、ffuf、rad、页面监控、
   自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、
   节点生命周期、active-passive 控制面、WAF challenge 和 anycast-likely 识别。
-- **仍落后**：内置指纹规则库规模、授权商店/小程序覆盖面、公共插件市场的运营规模、
-  大规模 DNS/端口扫描速度。
+- **仍落后**：授权商店/小程序覆盖面、公共插件市场的运营规模、大规模 DNS/端口扫描速度；
+  指纹规则数量已基本对等，但导入包只使用 8KB 正文预览。
 - **仍领先**：资产图谱与多源归一、作业间差异与历史、AI 原生消费、授权/出网/审计、
   节点生命周期、调度严格性和 active-passive 控制面。
 
@@ -1260,7 +1263,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 
 下一步优先级按“资产收集全和细”排序，而不是按“再装几个漏洞工具”排序：
 
-1. 继续扩大内置指纹规则库规模（来源/许可证和起始包已完成）；
+1. 为导入指纹包增加命中率/误报率回归样例，并按需提高正文预览上限；
 2. 授权商店和小程序采集覆盖面（Apple + 授权 HTTP 适配器已完成）；
 3. [已完成] WAF challenge/anycast-likely 识别（响应头指纹 + CNAME 预检）；
 4. 采集插件签名分发、撤销列表、版本回滚和定时同步（已完成，`0100` / `0101` migration）；

@@ -284,6 +284,10 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID,
 		}
 	}
 	if payload.Asset != nil {
+		if obs.MatchContext != nil &&
+			(payload.Asset.URL == "" || strings.EqualFold(payload.Asset.URL, obs.MatchContext.URL)) {
+			payload.Asset.ApplyMatchInputs(obs.MatchContext.ResponseHeaders, obs.MatchContext.ResponseBodyPreview)
+		}
 		id, err := upsertObservationAsset(as, taskID, payload.Asset)
 		if err != nil {
 			return out, err
@@ -493,6 +497,9 @@ func isCandidateUniqueViolation(err error) bool {
 func upsertObservationAsset(as *AssetStore, taskID int64, a *ingest.Asset) (int64, error) {
 	if a.Type == "service" && a.URL != "" {
 		if extra := matchWebFingerprintRules(as.loadWebFingerprintRules(), a); len(extra) > 0 {
+			a.Technologies = append(a.Technologies, extra...)
+		}
+		if extra := matchWebFingerprintExpressionRules(as.loadWebFingerprintExpressionRules(), a); len(extra) > 0 {
 			a.Technologies = append(a.Technologies, extra...)
 		}
 	}
