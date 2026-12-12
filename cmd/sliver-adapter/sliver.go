@@ -230,6 +230,7 @@ func syncSessions(ctx context.Context, rpc rpcpb.SliverRPCClient) ([]sessionSnap
 		return nil, err
 	}
 	for _, b := range beacons.GetBeacons() {
+		intervalSeconds, jitterPercent := beaconTiming(b.GetInterval(), b.GetJitter())
 		out = append(out, sessionSnapshot{
 			ExternalID:    b.GetID(),
 			SessionKind:   "beacon",
@@ -252,11 +253,29 @@ func syncSessions(ctx context.Context, rpc rpcpb.SliverRPCClient) ([]sessionSnap
 			FirstContact:  b.GetFirstContact(),
 			LastCheckin:   b.GetLastCheckin(),
 			NextCheckin:   b.GetNextCheckin(),
-			Interval:      b.GetInterval(),
-			Jitter:        b.GetJitter(),
+			Interval:      intervalSeconds,
+			Jitter:        jitterPercent,
 		})
 	}
 	return out, nil
+}
+
+func beaconTiming(intervalNS, jitterNS int64) (int64, int64) {
+	if intervalNS <= 0 {
+		return 0, 0
+	}
+	intervalSeconds := int64(time.Duration(intervalNS) / time.Second)
+	if jitterNS <= 0 {
+		return intervalSeconds, 0
+	}
+	jitterPercent := jitterNS * 100 / intervalNS
+	if jitterPercent < 0 {
+		jitterPercent = 0
+	}
+	if jitterPercent > 100 {
+		jitterPercent = 100
+	}
+	return intervalSeconds, jitterPercent
 }
 
 func isAdminUser(username string) bool {
@@ -394,9 +413,17 @@ func runTask(ctx context.Context, rpc rpcpb.SliverRPCClient, req request) (outco
 		}
 		return outcome{Done: true, Stdout: []byte("kill requested")}, nil
 	case "reconfigure":
+		if spec.IntervalSeconds <= 0 {
+			return outcome{}, errors.New("reconfigure requires a positive interval_seconds")
+		}
+		if spec.JitterPercent < 0 || spec.JitterPercent > 100 {
+			return outcome{}, errors.New("reconfigure jitter_percent must be between 0 and 100")
+		}
+		intervalNS := int64(time.Duration(spec.IntervalSeconds) * time.Second)
+		jitterNS := intervalNS * int64(spec.JitterPercent) / 100
 		res, err := rpc.Reconfigure(ctx, &sliverpb.ReconfigureReq{
-			BeaconInterval: int64(spec.IntervalSeconds),
-			BeaconJitter:   int64(spec.JitterPercent),
+			BeaconInterval: intervalNS,
+			BeaconJitter:   jitterNS,
 			Request:        r,
 		})
 		if err != nil {
