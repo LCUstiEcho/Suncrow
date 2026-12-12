@@ -71,7 +71,7 @@ func (s *Server) hunterTest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	client := hunter.Client{BaseURL: base, APIKey: key}
+	client := hunter.Client{BaseURL: base, APIKey: key, MinInterval: time.Second, NoCache: true}
 	result, err := client.Search(ctx, `ip="1.1.1.1"`, 1, 1)
 	if err != nil {
 		_ = store.SetTestResult(db.AssetSourceHunterKey, false, err.Error(), nil)
@@ -93,12 +93,12 @@ func (s *Server) hunterSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		CompanyID        int64  `json:"company_id"`
-		Query            string `json:"query"`
-		Page             int    `json:"page"`
-		Size             int    `json:"size"`
-		Import           bool   `json:"import"`
-		ConfirmAuthorized bool  `json:"confirm_authorized"`
+		CompanyID         int64  `json:"company_id"`
+		Query             string `json:"query"`
+		Page              int    `json:"page"`
+		Size              int    `json:"size"`
+		Import            bool   `json:"import"`
+		ConfirmAuthorized bool   `json:"confirm_authorized"`
 	}
 	if !decodeAssetSourceBody(w, r, &body) {
 		return
@@ -123,7 +123,7 @@ func (s *Server) hunterSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	client := hunter.Client{BaseURL: base, APIKey: key}
+	client := hunter.Client{BaseURL: base, APIKey: key, MinInterval: time.Second}
 	result, err := client.Search(ctx, body.Query, body.Page, body.Size)
 	if err != nil {
 		if errors.Is(err, hunter.ErrMissingAPIKey) {

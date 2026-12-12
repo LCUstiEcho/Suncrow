@@ -5,6 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 
 import {
+  ActivityIcon,
   AlertCircleIcon,
   ArrowLeftIcon,
   CheckCircle2Icon,
@@ -25,6 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import type { AssetSourceRuntime, AssetSourceRuntimeResponse } from "@/lib/asset-source-runtime";
 import type { SSProject, SSTask } from "@/lib/types";
 
 import { AppStorePanel } from "./_components/appstore-panel";
@@ -61,6 +63,7 @@ export default function AssetSyncPage() {
         <h1 className="font-semibold text-xl">{t("Asset sync")}</h1>
         <p className="text-muted-foreground text-sm">{t("Sync assets into the store from external data sources")}</p>
       </div>
+      <SourceRuntimeCard />
       <Tabs defaultValue="fofa">
         <TabsList>
           <TabsTrigger value="fofa">FOFA</TabsTrigger>
@@ -86,6 +89,98 @@ export default function AssetSyncPage() {
         </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+function sourceRuntimeLabel(source: string) {
+  switch (source) {
+    case "fofa":
+      return "FOFA";
+    case "hunter":
+      return "Hunter";
+    case "appstore":
+      return t("App Store");
+    case "icp":
+      return t("ICP");
+    default:
+      return source;
+  }
+}
+
+function SourceRuntimeCard() {
+  const [runtime, setRuntime] = React.useState<AssetSourceRuntimeResponse | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState("");
+
+  const load = React.useCallback(() => {
+    setLoading(true);
+    api
+      .assetSourceRuntime()
+      .then((value) => {
+        setRuntime(value);
+        setError("");
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, []);
+
+  React.useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 15000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const sources: AssetSourceRuntime[] = runtime?.sources ?? [];
+
+  return (
+    <Card className="mb-4">
+      <CardHeader className="flex flex-row items-center justify-between gap-3">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ActivityIcon className="size-4" />
+          {t("Source runtime")}
+        </CardTitle>
+        <div className="flex items-center gap-2">
+          <Badge variant="secondary">{t("Cache entries: {count}", { count: runtime?.cache_entries ?? 0 })}</Badge>
+          <Button size="icon" variant="ghost" className="size-7" onClick={load} disabled={loading}>
+            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {error ? <p className="mb-2 text-red-600 text-xs">{error}</p> : null}
+        {sources.length === 0 ? (
+          <p className="text-muted-foreground text-xs">{t("No external source calls recorded yet.")}</p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {sources.map((item) => (
+              <div key={item.source} className="rounded-lg border bg-muted/15 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-sm">{sourceRuntimeLabel(item.source)}</span>
+                  <Badge variant={item.failures > 0 ? "destructive" : "secondary"}>
+                    {item.failures > 0 ? t("{count} failures", { count: item.failures }) : t("Healthy")}
+                  </Badge>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                  <span className="text-muted-foreground">{t("Requests")}</span>
+                  <span className="text-right tabular-nums">{item.requests}</span>
+                  <span className="text-muted-foreground">{t("Cache hits")}</span>
+                  <span className="text-right tabular-nums">{item.cache_hits}</span>
+                  <span className="text-muted-foreground">{t("Rate waits")}</span>
+                  <span className="text-right tabular-nums">{item.rate_waits}</span>
+                  <span className="text-muted-foreground">{t("Avg latency")}</span>
+                  <span className="text-right tabular-nums">{item.avg_latency_ms} ms</span>
+                </div>
+                {item.last_error ? (
+                  <p className="mt-1 truncate text-red-600 text-xs" title={item.last_error}>
+                    {t("Last error")}: {item.last_error}
+                  </p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

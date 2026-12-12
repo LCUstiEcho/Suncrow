@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LCUstiEcho/suncrow/scan/assetsource"
 	"github.com/LCUstiEcho/suncrow/scan/fofa"
 )
 
@@ -27,9 +28,12 @@ var ErrMissingAPIKey = errors.New("hunter api key is not configured")
 
 // Client calls the Hunter open API.
 type Client struct {
-	BaseURL    string
-	APIKey     string
-	HTTPClient *http.Client
+	BaseURL     string
+	APIKey      string
+	HTTPClient  *http.Client
+	Runtime     *assetsource.Runtime
+	MinInterval time.Duration
+	NoCache     bool
 }
 
 // Result is one search page.
@@ -71,20 +75,44 @@ func (c Client) Search(ctx context.Context, query string, page, size int) (*Resu
 	params.Set("is_web", "1")
 	endpoint.RawQuery = params.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
 	client := c.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	resp, err := client.Do(req)
+	rateKey := assetsource.Hash("hunter", base, strings.TrimSpace(c.APIKey))
+	cacheKey := assetsource.Hash("hunter", "search", base, strings.TrimSpace(c.APIKey),
+		query, strconv.Itoa(page), strconv.Itoa(size))
+	ttl := 2 * time.Minute
+	if c.NoCache {
+		ttl = 0
+	}
+	resp, err := assetsource.Fetch(ctx, c.Runtime, assetsource.Options{
+		Source:      "hunter",
+		RateKey:     rateKey,
+		CacheKey:    cacheKey,
+		TTL:         ttl,
+		MinInterval: c.MinInterval,
+		MaxBytes:    8 << 20,
+		Cacheable: func(status int, body []byte) bool {
+			if status != http.StatusOK {
+				return false
+			}
+			var envelope struct {
+				Code int `json:"code"`
+			}
+			return json.Unmarshal(body, &envelope) == nil && envelope.Code == 200
+		},
+	}, func(ctx context.Context) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/json")
+		return client.Do(req)
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("hunter returned HTTP %d", resp.StatusCode)
 	}
@@ -94,7 +122,8 @@ func (c Client) Search(ctx context.Context, query string, page, size int) (*Resu
 		Message string          `json:"message"`
 		Data    json.RawMessage `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		c.runtime().RecordError("hunter", err)
 		return nil, fmt.Errorf("decode hunter response: %w", err)
 	}
 	if payload.Code != 200 {
@@ -102,7 +131,9 @@ func (c Client) Search(ctx context.Context, query string, page, size int) (*Resu
 		if message == "" {
 			message = "unknown error"
 		}
-		return nil, fmt.Errorf("hunter error %d: %s", payload.Code, message)
+		err := fmt.Errorf("hunter error %d: %s", payload.Code, message)
+		c.runtime().RecordError("hunter", err)
+		return nil, err
 	}
 	var data struct {
 		Total int              `json:"total"`
@@ -110,6 +141,7 @@ func (c Client) Search(ctx context.Context, query string, page, size int) (*Resu
 	}
 	if len(payload.Data) > 0 {
 		if err := json.Unmarshal(payload.Data, &data); err != nil {
+			c.runtime().RecordError("hunter", err)
 			return nil, fmt.Errorf("decode hunter data: %w", err)
 		}
 	}
@@ -118,6 +150,13 @@ func (c Client) Search(ctx context.Context, query string, page, size int) (*Resu
 		out.Items = append(out.Items, itemFromRow(row))
 	}
 	return out, nil
+}
+
+func (c Client) runtime() *assetsource.Runtime {
+	if c.Runtime != nil {
+		return c.Runtime
+	}
+	return assetsource.Default
 }
 
 func itemFromRow(row map[string]any) fofa.Item {

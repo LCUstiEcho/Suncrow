@@ -5,6 +5,7 @@
 
 import { t } from "@/i18n";
 import { ApiError, apiFetch, errorMessage, getToken } from "@/lib/api-fetch";
+import type { AssetSourceRuntimeResponse } from "@/lib/asset-source-runtime";
 import { clearSession } from "@/lib/auth";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
@@ -2118,6 +2119,7 @@ export const api = {
     ),
   scanJobArtifacts: (id: number) => get<{ artifacts: ScanArtifact[]; count: number }>(`/scan/jobs/${id}/artifacts`),
   fofaStatus: () => get<AssetSourceConfig>("/asset-sources/fofa/status"),
+  assetSourceRuntime: () => get<AssetSourceRuntimeResponse>("/asset-sources/runtime"),
   fofaConfig: (body: {
     enabled: boolean;
     base_url?: string;

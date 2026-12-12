@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -21,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/LCUstiEcho/suncrow/scan/assetsource"
 )
 
 const (
@@ -68,10 +69,13 @@ var ErrInvalidQuery = errors.New("invalid FOFA query")
 
 // Client calls one FOFA account. HTTPClient may be nil.
 type Client struct {
-	BaseURL    string
-	Email      string
-	APIKey     string
-	HTTPClient *http.Client
+	BaseURL     string
+	Email       string
+	APIKey      string
+	HTTPClient  *http.Client
+	Runtime     *assetsource.Runtime
+	MinInterval time.Duration
+	NoCache     bool
 }
 
 // Item is one normalized FOFA row plus its truncated raw record.
@@ -247,12 +251,15 @@ func (c *Client) searchOnce(ctx context.Context, email, key, query string, field
 		q.Set("full", "true")
 	}
 	endpoint := c.baseURL() + "/api/v1/search/all?" + q.Encode()
-	raw, err := c.get(ctx, endpoint)
+	cacheKey := assetsource.Hash("fofa", "search", c.baseURL(), email, key, query,
+		strings.Join(fields, ","), strconv.Itoa(page), strconv.Itoa(size), strconv.FormatBool(full))
+	raw, err := c.get(ctx, endpoint, cacheKey, 2*time.Minute)
 	if err != nil {
 		return nil, nil, err
 	}
 	parsed, err := parseSearch(raw, fields)
 	if err != nil {
+		c.runtime().RecordError("fofa", err)
 		return nil, nil, err
 	}
 	return parsed, raw, nil
@@ -269,7 +276,8 @@ func (c *Client) Info(ctx context.Context) (*Info, error) {
 	if email != "" {
 		q.Set("email", email)
 	}
-	raw, err := c.get(ctx, c.baseURL()+"/api/v1/info/my?"+q.Encode())
+	cacheKey := assetsource.Hash("fofa", "info", c.baseURL(), email, key)
+	raw, err := c.get(ctx, c.baseURL()+"/api/v1/info/my?"+q.Encode(), cacheKey, 5*time.Minute)
 	if err != nil {
 		return nil, err
 	}
@@ -278,45 +286,80 @@ func (c *Client) Info(ctx context.Context) (*Info, error) {
 		ErrMsg string          `json:"errmsg"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return nil, fmt.Errorf("parse FOFA info response: %w", err)
+		err = fmt.Errorf("parse FOFA info response: %w", err)
+		c.runtime().RecordError("fofa", err)
+		return nil, err
 	}
 	if truthy(envelope.Error) {
-		return nil, fmt.Errorf("FOFA API error: %s", firstNonEmpty(envelope.ErrMsg, "unknown error"))
+		err = fmt.Errorf("FOFA API error: %s", firstNonEmpty(envelope.ErrMsg, "unknown error"))
+		c.runtime().RecordError("fofa", err)
+		return nil, err
 	}
 	var info Info
 	if err := json.Unmarshal(raw, &info); err != nil {
-		return nil, fmt.Errorf("parse FOFA info response: %w", err)
+		err = fmt.Errorf("parse FOFA info response: %w", err)
+		c.runtime().RecordError("fofa", err)
+		return nil, err
 	}
 	return &info, nil
 }
 
-func (c *Client) get(ctx context.Context, endpoint string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
+func (c *Client) runtime() *assetsource.Runtime {
+	if c.Runtime != nil {
+		return c.Runtime
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Suncrow/1.0")
-	resp, err := c.httpClient().Do(req)
+	return assetsource.Default
+}
+
+func (c *Client) rateKey() string {
+	return assetsource.Hash("fofa", strings.TrimSpace(c.Email), strings.TrimSpace(c.APIKey))
+}
+
+func (c *Client) get(ctx context.Context, endpoint, cacheKey string, ttl time.Duration) ([]byte, error) {
+	if c.NoCache {
+		ttl = 0
+	}
+	resp, err := assetsource.Fetch(ctx, c.Runtime, assetsource.Options{
+		Source:      "fofa",
+		RateKey:     c.rateKey(),
+		CacheKey:    cacheKey,
+		TTL:         ttl,
+		MinInterval: c.MinInterval,
+		MaxBytes:    maxResponseBytes,
+		Cacheable:   cacheableFOFAResponse,
+	}, func(ctx context.Context) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "Suncrow/1.0")
+		return c.httpClient().Do(req)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("call FOFA API: %w", err)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read FOFA response: %w", err)
-	}
-	if len(body) > maxResponseBytes {
-		return nil, errors.New("FOFA response exceeds 16 MiB")
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet := strings.TrimSpace(string(body))
+		snippet := strings.TrimSpace(string(resp.Body))
 		if len(snippet) > 300 {
 			snippet = snippet[:300]
 		}
 		return nil, fmt.Errorf("FOFA API returned HTTP %d: %s", resp.StatusCode, snippet)
 	}
-	return body, nil
+	return resp.Body, nil
+}
+
+func cacheableFOFAResponse(status int, body []byte) bool {
+	if status < 200 || status >= 300 {
+		return false
+	}
+	var envelope struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &envelope) == nil && truthy(envelope.Error) {
+		return false
+	}
+	return true
 }
 
 func parseSearch(raw []byte, fields []string) (*Result, error) {

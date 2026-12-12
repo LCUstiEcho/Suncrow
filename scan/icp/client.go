@@ -9,11 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/LCUstiEcho/suncrow/scan/assetsource"
 )
 
 var (
@@ -30,9 +31,12 @@ type Record struct {
 
 // Client calls one provider endpoint.
 type Client struct {
-	Endpoint string
-	APIKey   string
-	HTTP     *http.Client
+	Endpoint    string
+	APIKey      string
+	HTTP        *http.Client
+	Runtime     *assetsource.Runtime
+	MinInterval time.Duration
+	NoCache     bool
 }
 
 // Lookup queries one domain.
@@ -54,32 +58,42 @@ func (c Client) Lookup(ctx context.Context, domain string) (Record, error) {
 		}
 		endpoint += sep + "domain=" + url.QueryEscape(domain)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return Record{}, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Suncrow ICP lookup")
-	if key := strings.TrimSpace(c.APIKey); key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
 	httpClient := c.HTTP
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 20 * time.Second}
 	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return Record{}, err
+	ttl := time.Hour
+	if c.NoCache {
+		ttl = 0
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	rateKey := assetsource.Hash("icp", endpoint, strings.TrimSpace(c.APIKey))
+	cacheKey := assetsource.Hash("icp", endpoint, strings.TrimSpace(c.APIKey), domain)
+	resp, err := assetsource.Fetch(ctx, c.Runtime, assetsource.Options{
+		Source:      "icp",
+		RateKey:     rateKey,
+		CacheKey:    cacheKey,
+		TTL:         ttl,
+		MinInterval: c.MinInterval,
+		MaxBytes:    1 << 20,
+	}, func(ctx context.Context) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "Suncrow ICP lookup")
+		if key := strings.TrimSpace(c.APIKey); key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		return httpClient.Do(req)
+	})
 	if err != nil {
 		return Record{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Record{}, fmt.Errorf("ICP provider returned %d: %s", resp.StatusCode, truncate(string(body), 200))
+		return Record{}, fmt.Errorf("ICP provider returned %d: %s", resp.StatusCode, truncate(string(resp.Body), 200))
 	}
-	rec, ok := parseRecord(body, domain)
+	rec, ok := parseRecord(resp.Body, domain)
 	if !ok {
 		return Record{}, ErrNoRecord
 	}
