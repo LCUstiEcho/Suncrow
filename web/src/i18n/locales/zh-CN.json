@@ -3648,6 +3648,7 @@
   "Read-only pack matched on title, headers and a bounded body preview.": "只读指纹包，基于标题、响应头和有界正文预览匹配。",
   "Bundled fingerprint pack": "内置指纹包",
   "View rules": "查看规则",
+  "Loaded automatically during scan ingestion and matched against title, headers and a bounded body preview.": "扫描结果入库时自动匹配，基于标题、响应头和有界正文预览；开箱即用，无需额外导入。",
   "Bundled fingerprint rules": "内置指纹规则",
   "Read-only rules matched on title, response headers and an 8 KB body preview. Use search to inspect the pack.": "只读规则，基于标题、响应头和 8KB 正文预览匹配；可搜索查看整个规则包。",
   "Search name, technology, category or company": "搜索名称、技术、分类或企业",

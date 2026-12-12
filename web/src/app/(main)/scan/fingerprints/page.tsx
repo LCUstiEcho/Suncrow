@@ -90,6 +90,8 @@ export default function WebFingerprintsPage() {
   const [importName, setImportName] = React.useState("");
   const [importVersion, setImportVersion] = React.useState("");
   const packPageSize = 50;
+  const bundledPack = packages.find((pack) => pack.source === "scopesentry-bundled") ?? packages[0] ?? null;
+  const importedPacks = bundledPack ? packages.filter((pack) => pack !== bundledPack) : packages;
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -280,9 +282,52 @@ export default function WebFingerprintsPage() {
         }
       />
 
-      {packages.length > 0 ? (
+      {bundledPack ? (
+        <Card className="border-primary/30 bg-primary/[0.05]">
+          <CardContent className="flex flex-wrap items-center gap-4 p-4">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <FingerprintIcon className="size-6" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-sm">{t("Bundled fingerprint pack")}</span>
+                <Badge variant="secondary" className="font-mono text-[10px]">
+                  {bundledPack.package}@{bundledPack.package_version}
+                </Badge>
+                <Badge className="tabular-nums">
+                  {bundledPack.count.toLocaleString()} {t("rules")}
+                </Badge>
+                <Badge variant="outline" className="text-[10px]">
+                  {bundledPack.license}
+                </Badge>
+              </div>
+              <p className="mt-1 text-muted-foreground text-xs">
+                {t(
+                  "Loaded automatically during scan ingestion and matched against title, headers and a bounded body preview.",
+                )}{" "}
+                {bundledPack.source_url ? (
+                  <a
+                    href={bundledPack.source_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline underline-offset-2 hover:text-foreground"
+                  >
+                    {t("Source")}
+                  </a>
+                ) : null}
+              </p>
+            </div>
+            <Button size="sm" onClick={() => openPack()}>
+              <ListTreeIcon className="size-4" />
+              {t("View rules")}
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {importedPacks.length > 0 ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {packages.map((pack) => (
+          {importedPacks.map((pack) => (
             <Card key={`${pack.source}:${pack.package_version}`} className="border-primary/20 bg-primary/[0.03]">
               <CardContent className="flex items-center gap-3 p-3">
                 <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -433,7 +478,7 @@ export default function WebFingerprintsPage() {
       </Card>
 
       <Dialog open={packOpen} onOpenChange={setPackOpen}>
-        <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-6xl">
+        <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-[min(1400px,95vw)]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <FingerprintIcon className="size-5" />
@@ -468,9 +513,9 @@ export default function WebFingerprintsPage() {
                   <TableHead>{t("Name")}</TableHead>
                   <TableHead>{t("Technology")}</TableHead>
                   <TableHead className="w-44">{t("Category")}</TableHead>
-                  <TableHead className="w-52">{t("Company")}</TableHead>
-                  <TableHead className="w-72">{t("Conditions")}</TableHead>
-                  <TableHead className="w-40">{t("Source")}</TableHead>
+                  <TableHead className="w-60">{t("Company")}</TableHead>
+                  <TableHead className="w-80">{t("Conditions")}</TableHead>
+                  <TableHead className="w-56">{t("Source")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -478,16 +523,16 @@ export default function WebFingerprintsPage() {
                   <TableRow key={rule.id}>
                     <TableCell className="text-muted-foreground text-xs tabular-nums">{rule.id}</TableCell>
                     <TableCell>
-                      <div className="font-medium text-sm">{rule.technology}</div>
+                      <div className="font-medium text-sm">{rule.name}</div>
                       <div
-                        className="max-w-[260px] truncate font-mono text-[10px] text-muted-foreground"
+                        className="max-w-[300px] truncate font-mono text-[10px] text-muted-foreground"
                         title={rule.fingerprint_id}
                       >
                         {rule.fingerprint_id}
                       </div>
                     </TableCell>
-                    <TableCell className="max-w-[220px] truncate text-xs" title={rule.name}>
-                      {rule.name}
+                    <TableCell className="max-w-[240px] truncate text-xs" title={rule.technology}>
+                      {rule.technology}
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline" className="max-w-[160px] truncate font-normal text-[10px]">
@@ -501,13 +546,10 @@ export default function WebFingerprintsPage() {
                       {rule.summary ? rule.summary.replace("OR alternatives", t("OR alternatives")) : "—"}
                     </TableCell>
                     <TableCell>
-                      <Badge
-                        variant="secondary"
-                        className="max-w-[180px] truncate font-mono text-[10px]"
-                        title={`${rule.source} · ${rule.license}`}
-                      >
-                        {rule.package}@{rule.package_version}
-                      </Badge>
+                      <div className="flex flex-col gap-0.5" title={`${rule.source} · ${rule.license}`}>
+                        <span className="font-medium text-xs">{rule.source}</span>
+                        <span className="font-mono text-[10px] text-muted-foreground">{rule.package_version}</span>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
