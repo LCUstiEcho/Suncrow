@@ -319,13 +319,14 @@ func (s *Server) listCollectionPluginSources(w http.ResponseWriter, _ *http.Requ
 }
 
 type collectionPluginSourceReq struct {
-	Name             string `json:"name"`
-	IndexURL         string `json:"index_url"`
-	RevocationURL    string `json:"revocation_url"`
-	RequireSignature *bool  `json:"require_signature"`
-	AutoApprove      bool   `json:"auto_approve"`
-	AllowHTTP        bool   `json:"allow_http"`
-	Enabled          *bool  `json:"enabled"`
+	Name                string `json:"name"`
+	IndexURL            string `json:"index_url"`
+	RevocationURL       string `json:"revocation_url"`
+	RequireSignature    *bool  `json:"require_signature"`
+	AutoApprove         bool   `json:"auto_approve"`
+	AllowHTTP           bool   `json:"allow_http"`
+	Enabled             *bool  `json:"enabled"`
+	SyncIntervalMinutes *int   `json:"sync_interval_minutes"`
 }
 
 func collectionPluginSourceValues(body collectionPluginSourceReq) (bool, bool) {
@@ -338,6 +339,13 @@ func collectionPluginSourceValues(body collectionPluginSourceReq) (bool, bool) {
 		enabled = *body.Enabled
 	}
 	return requireSignature, enabled
+}
+
+func collectionPluginSyncInterval(body collectionPluginSourceReq) int {
+	if body.SyncIntervalMinutes == nil {
+		return db.CollectionPluginDefaultSyncIntervalMinutes
+	}
+	return *body.SyncIntervalMinutes
 }
 
 func (s *Server) createCollectionPluginSource(w http.ResponseWriter, r *http.Request) {
@@ -353,7 +361,8 @@ func (s *Server) createCollectionPluginSource(w http.ResponseWriter, r *http.Req
 	}
 	requireSignature, enabled := collectionPluginSourceValues(body)
 	source, err := store.CreateCollectionPluginSource(body.Name, body.IndexURL, body.RevocationURL,
-		requireSignature, body.AutoApprove, body.AllowHTTP, enabled, s.approver(r))
+		requireSignature, body.AutoApprove, body.AllowHTTP, enabled,
+		collectionPluginSyncInterval(body), s.approver(r))
 	if errors.Is(err, db.ErrCollectionPluginSourceInvalid) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -383,7 +392,8 @@ func (s *Server) updateCollectionPluginSource(w http.ResponseWriter, r *http.Req
 	}
 	requireSignature, enabled := collectionPluginSourceValues(body)
 	source, err := store.UpdateCollectionPluginSource(id, body.Name, body.IndexURL, body.RevocationURL,
-		requireSignature, body.AutoApprove, body.AllowHTTP, enabled)
+		requireSignature, body.AutoApprove, body.AllowHTTP, enabled,
+		collectionPluginSyncInterval(body))
 	switch {
 	case errors.Is(err, db.ErrCollectionPluginSourceMissing):
 		writeErr(w, http.StatusNotFound, err.Error())
