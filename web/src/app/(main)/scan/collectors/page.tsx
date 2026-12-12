@@ -802,7 +802,7 @@ export default function CollectionPluginsPage() {
       return;
     }
     try {
-      const res = await apiFetch(`/scan/collection-plugins/sources/${source.id}`, { method: "DELETE" });
+      const res = await apiFetch(`/scan/collection-plugins/sources/${source.id}/delete`, { method: "POST" });
       if (!res.ok) {
         throw new Error(await errorMessage(res, tx("删除注册源失败", "Failed to delete registry source")));
       }

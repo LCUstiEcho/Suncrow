@@ -27,7 +27,7 @@ func (s *Server) registerCollectionPluginRoutes(mux *apiMux) {
 	s.handle(mux, "GET /api/scan/collection-plugins/sources", perm.View, s.listCollectionPluginSources)
 	s.handle(mux, "POST /api/scan/collection-plugins/sources", perm.SystemAdmin, s.createCollectionPluginSource)
 	s.handle(mux, "PATCH /api/scan/collection-plugins/sources/{id}", perm.SystemAdmin, s.updateCollectionPluginSource)
-	s.handle(mux, "DELETE /api/scan/collection-plugins/sources/{id}", perm.SystemAdmin, s.deleteCollectionPluginSource)
+	s.handle(mux, "POST /api/scan/collection-plugins/sources/{id}/delete", perm.SystemAdmin, s.deleteCollectionPluginSource)
 	s.handle(mux, "POST /api/scan/collection-plugins/sources/{id}/sync", perm.SystemAdmin, s.syncCollectionPluginSource)
 	s.handle(mux, "POST /api/scan/collection-plugins/sources/{id}/sync-revocations", perm.SystemAdmin, s.syncCollectionPluginRevocations)
 	s.handle(mux, "GET /api/scan/collection-plugins/catalog", perm.View, s.listCollectionPluginCatalog)

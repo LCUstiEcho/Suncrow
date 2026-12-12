@@ -186,7 +186,7 @@
 | `GET` | `/api/scan/collection-plugins/sources` | View | 列出注册源 |
 | `POST` | `/api/scan/collection-plugins/sources` | SystemAdmin | 新增注册源 |
 | `PATCH` | `/api/scan/collection-plugins/sources/{id}` | SystemAdmin | 修改注册源 |
-| `DELETE` | `/api/scan/collection-plugins/sources/{id}` | SystemAdmin | 删除注册源 |
+| `POST` | `/api/scan/collection-plugins/sources/{id}/delete` | SystemAdmin | 删除注册源 |
 | `POST` | `/api/scan/collection-plugins/sources/{id}/sync` | SystemAdmin | 同步签名索引 |
 | `POST` | `/api/scan/collection-plugins/sources/{id}/sync-revocations` | SystemAdmin | 同步撤销列表 |
 | `GET` | `/api/scan/collection-plugins/catalog?source_id=&status=` | View | 查看隔离目录 |
