@@ -3,15 +3,25 @@
 import * as React from "react";
 
 import {
+  BanIcon,
+  CheckIcon,
+  DownloadIcon,
   FileJsonIcon,
+  GlobeIcon,
   HistoryIcon,
   KeyRoundIcon,
+  PencilIcon,
   PlayIcon,
+  PlusIcon,
   PowerIcon,
   PuzzleIcon,
+  RefreshCwIcon,
+  ServerIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
+  Trash2Icon,
   UploadIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -57,9 +67,66 @@ type Plugin = {
   signature?: string;
   trust: "signed" | "unsigned" | string;
   enabled: boolean;
+  origin?: "manual" | "registry" | string;
+  source_id?: number;
+  catalog_id?: number;
+  revoked_at?: string;
+  revoked_reason?: string;
   created_by?: string;
   created_at: string;
   updated_at: string;
+};
+
+type RegistrySource = {
+  id: number;
+  name: string;
+  index_url: string;
+  revocation_url?: string;
+  require_signature: boolean;
+  auto_approve: boolean;
+  allow_http: boolean;
+  enabled: boolean;
+  last_synced_at?: string;
+  last_error?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type CatalogEntry = {
+  id: number;
+  source_id: number;
+  source_name?: string;
+  slug: string;
+  version: string;
+  name: string;
+  description?: string;
+  license?: string;
+  manifest_sha256: string;
+  key_id?: string;
+  trust: "signed" | "unsigned" | string;
+  status: "pending" | "approved" | "rejected" | "installed" | string;
+  review_note?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  installed_plugin_id?: number;
+  fetched_at: string;
+  updated_at: string;
+};
+
+type Revocation = {
+  id: number;
+  slug: string;
+  version?: string;
+  manifest_sha256?: string;
+  reason: string;
+  severity: "low" | "medium" | "high" | "critical" | string;
+  source_id?: number;
+  source_kind: string;
+  key_id?: string;
+  active: boolean;
+  created_by?: string;
+  created_at: string;
 };
 
 type PluginKey = {
@@ -145,7 +212,7 @@ function requiredCredentialHeaders(plugin: Plugin) {
   });
 }
 
-function trustBadge(plugin: Plugin) {
+function trustBadge(plugin: Pick<Plugin, "trust">) {
   if (plugin.trust === "signed") {
     return (
       <Badge variant="outline" className="gap-1 font-normal">
@@ -178,11 +245,47 @@ function runBadge(status: string) {
   );
 }
 
+function catalogStatusBadge(status: string) {
+  const variant =
+    status === "approved" || status === "installed"
+      ? "default"
+      : status === "rejected"
+        ? "destructive"
+        : "secondary";
+  const label =
+    status === "pending"
+      ? tx("待审核", "Pending")
+      : status === "approved"
+        ? tx("已批准", "Approved")
+        : status === "rejected"
+          ? tx("已拒绝", "Rejected")
+          : status === "installed"
+            ? tx("已安装", "Installed")
+            : status || "—";
+  return <Badge variant={variant} className="font-normal">{label}</Badge>;
+}
+
+function severityBadge(severity: string) {
+  const variant =
+    severity === "critical" || severity === "high"
+      ? "destructive"
+      : severity === "medium"
+        ? "secondary"
+        : "outline";
+  return <Badge variant={variant} className="font-normal capitalize">{severity || "—"}</Badge>;
+}
+
 export default function CollectionPluginsPage() {
   const [plugins, setPlugins] = React.useState<Plugin[]>([]);
   const [companies, setCompanies] = React.useState<Company[]>([]);
   const [keys, setKeys] = React.useState<PluginKey[]>([]);
+  const [sources, setSources] = React.useState<RegistrySource[]>([]);
+  const [catalog, setCatalog] = React.useState<CatalogEntry[]>([]);
+  const [revocations, setRevocations] = React.useState<Revocation[]>([]);
+  const [tab, setTab] = React.useState("inventory");
   const [loading, setLoading] = React.useState(true);
+  const [registryLoading, setRegistryLoading] = React.useState(true);
+  const [catalogStatus, setCatalogStatus] = React.useState("all");
   const [query, setQuery] = React.useState("");
   const [trustFilter, setTrustFilter] = React.useState("all");
   const [importOpen, setImportOpen] = React.useState(false);
@@ -210,6 +313,30 @@ export default function CollectionPluginsPage() {
   const [keyLabelDraft, setKeyLabelDraft] = React.useState("");
   const [publicKeyDraft, setPublicKeyDraft] = React.useState("");
   const [savingKey, setSavingKey] = React.useState(false);
+  const [sourceOpen, setSourceOpen] = React.useState(false);
+  const [editingSource, setEditingSource] = React.useState<RegistrySource | null>(null);
+  const [sourceName, setSourceName] = React.useState("");
+  const [sourceIndexURL, setSourceIndexURL] = React.useState("");
+  const [sourceRevocationURL, setSourceRevocationURL] = React.useState("");
+  const [sourceRequireSignature, setSourceRequireSignature] = React.useState(true);
+  const [sourceAutoApprove, setSourceAutoApprove] = React.useState(false);
+  const [sourceAllowHTTP, setSourceAllowHTTP] = React.useState(false);
+  const [sourceEnabled, setSourceEnabled] = React.useState(true);
+  const [savingSource, setSavingSource] = React.useState(false);
+  const [syncingSource, setSyncingSource] = React.useState<number | null>(null);
+  const [reviewEntry, setReviewEntry] = React.useState<CatalogEntry | null>(null);
+  const [reviewNote, setReviewNote] = React.useState("");
+  const [reviewing, setReviewing] = React.useState(false);
+  const [installEntry, setInstallEntry] = React.useState<CatalogEntry | null>(null);
+  const [installEnable, setInstallEnable] = React.useState(false);
+  const [installing, setInstalling] = React.useState(false);
+  const [revokeOpen, setRevokeOpen] = React.useState(false);
+  const [revokeSlug, setRevokeSlug] = React.useState("");
+  const [revokeVersion, setRevokeVersion] = React.useState("");
+  const [revokeDigest, setRevokeDigest] = React.useState("");
+  const [revokeReason, setRevokeReason] = React.useState("");
+  const [revokeSeverity, setRevokeSeverity] = React.useState("high");
+  const [revoking, setRevoking] = React.useState(false);
   const fileInput = React.useRef<HTMLInputElement>(null);
 
   const load = React.useCallback(async () => {
@@ -240,6 +367,40 @@ export default function CollectionPluginsPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  const loadRegistry = React.useCallback(async () => {
+    setRegistryLoading(true);
+    try {
+      const [sourceRes, catalogRes, revocationRes] = await Promise.all([
+        apiFetch("/scan/collection-plugins/sources"),
+        apiFetch("/scan/collection-plugins/catalog"),
+        apiFetch("/scan/collection-plugins/revocations?limit=200"),
+      ]);
+      if (!sourceRes.ok) {
+        throw new Error(await errorMessage(sourceRes, tx("加载注册源失败", "Failed to load registry sources")));
+      }
+      if (!catalogRes.ok) {
+        throw new Error(await errorMessage(catalogRes, tx("加载插件目录失败", "Failed to load plugin catalog")));
+      }
+      if (!revocationRes.ok) {
+        throw new Error(await errorMessage(revocationRes, tx("加载撤销记录失败", "Failed to load revocations")));
+      }
+      const sourcePayload = (await sourceRes.json()) as { sources?: RegistrySource[] };
+      const catalogPayload = (await catalogRes.json()) as { catalog?: CatalogEntry[] };
+      const revocationPayload = (await revocationRes.json()) as { revocations?: Revocation[] };
+      setSources(sourcePayload.sources ?? []);
+      setCatalog(catalogPayload.catalog ?? []);
+      setRevocations(revocationPayload.revocations ?? []);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setRegistryLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadRegistry();
+  }, [loadRegistry]);
 
   const loadKeys = React.useCallback(async () => {
     try {
@@ -272,6 +433,12 @@ export default function CollectionPluginsPage() {
         .some((value) => String(value).toLowerCase().includes(needle));
     });
   }, [plugins, query, trustFilter]);
+
+  const filteredCatalog = React.useMemo(
+    () =>
+      catalog.filter((entry) => catalogStatus === "all" || entry.status === catalogStatus),
+    [catalog, catalogStatus],
+  );
 
   const manifestPreview = React.useMemo(() => {
     if (!manifestText.trim()) return null;
@@ -577,8 +744,194 @@ export default function CollectionPluginsPage() {
     }
   };
 
+  const openSource = (source?: RegistrySource) => {
+    setEditingSource(source ?? null);
+    setSourceName(source?.name ?? "");
+    setSourceIndexURL(source?.index_url ?? "");
+    setSourceRevocationURL(source?.revocation_url ?? "");
+    setSourceRequireSignature(source?.require_signature ?? true);
+    setSourceAutoApprove(source?.auto_approve ?? false);
+    setSourceAllowHTTP(source?.allow_http ?? false);
+    setSourceEnabled(source?.enabled ?? true);
+    setSourceOpen(true);
+  };
+
+  const saveSource = async () => {
+    if (!sourceName.trim() || !sourceIndexURL.trim()) {
+      toast.error(tx("名称和索引地址为必填项", "Name and index URL are required"));
+      return;
+    }
+    setSavingSource(true);
+    try {
+      const body = {
+        name: sourceName.trim(),
+        index_url: sourceIndexURL.trim(),
+        revocation_url: sourceRevocationURL.trim(),
+        require_signature: sourceRequireSignature,
+        auto_approve: sourceAutoApprove,
+        allow_http: sourceAllowHTTP,
+        enabled: sourceEnabled,
+      };
+      const res = await apiFetch(
+        editingSource
+          ? `/scan/collection-plugins/sources/${editingSource.id}`
+          : "/scan/collection-plugins/sources",
+        {
+          method: editingSource ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, tx("保存注册源失败", "Failed to save registry source")));
+      }
+      toast.success(editingSource
+        ? tx("注册源已更新", "Registry source updated")
+        : tx("注册源已创建", "Registry source created"));
+      setSourceOpen(false);
+      await loadRegistry();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSavingSource(false);
+    }
+  };
+
+  const deleteSource = async (source: RegistrySource) => {
+    if (!window.confirm(tx(`删除注册源“${source.name}”？目录和撤销记录会一并移除。`, `Delete registry source "${source.name}"? Its catalog and revocations will be removed.`))) {
+      return;
+    }
+    try {
+      const res = await apiFetch(`/scan/collection-plugins/sources/${source.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, tx("删除注册源失败", "Failed to delete registry source")));
+      }
+      toast.success(tx("注册源已删除", "Registry source deleted"));
+      await loadRegistry();
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  const syncSource = async (source: RegistrySource, kind: "index" | "revocations") => {
+    setSyncingSource(source.id);
+    try {
+      const path = kind === "index" ? "sync" : "sync-revocations";
+      const res = await apiFetch(`/scan/collection-plugins/sources/${source.id}/${path}`, { method: "POST" });
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, tx("同步注册源失败", "Registry sync failed")));
+      }
+      toast.success(kind === "index"
+        ? tx("插件索引已同步", "Plugin index synced")
+        : tx("撤销列表已同步", "Revocations synced"));
+      await loadRegistry();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSyncingSource(null);
+    }
+  };
+
+  const openReview = (entry: CatalogEntry) => {
+    setReviewEntry(entry);
+    setReviewNote(entry.review_note ?? "");
+  };
+
+  const reviewCatalog = async (approve: boolean) => {
+    if (!reviewEntry) return;
+    setReviewing(true);
+    try {
+      const res = await apiFetch(`/scan/collection-plugins/catalog/${reviewEntry.id}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approve, note: reviewNote.trim() }),
+      });
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, tx("审核目录条目失败", "Failed to review catalog entry")));
+      }
+      toast.success(approve
+        ? tx("目录条目已批准", "Catalog entry approved")
+        : tx("目录条目已拒绝", "Catalog entry rejected"));
+      setReviewEntry(null);
+      await loadRegistry();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setReviewing(false);
+    }
+  };
+
+  const openInstall = (entry: CatalogEntry) => {
+    setInstallEntry(entry);
+    setInstallEnable(false);
+  };
+
+  const installCatalog = async () => {
+    if (!installEntry) return;
+    setInstalling(true);
+    try {
+      const res = await apiFetch(`/scan/collection-plugins/catalog/${installEntry.id}/install`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enable: installEnable }),
+      });
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, tx("安装目录插件失败", "Failed to install catalog plugin")));
+      }
+      toast.success(tx("插件已安装", "Plugin installed"));
+      setInstallEntry(null);
+      await Promise.all([loadRegistry(), load()]);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const openRevoke = (entry?: CatalogEntry) => {
+    setRevokeSlug(entry?.slug ?? "");
+    setRevokeVersion(entry?.version ?? "");
+    setRevokeDigest(entry?.manifest_sha256 ?? "");
+    setRevokeReason("");
+    setRevokeSeverity("high");
+    setRevokeOpen(true);
+  };
+
+  const submitRevoke = async () => {
+    if (!revokeSlug.trim() || !revokeReason.trim() || (!revokeVersion.trim() && !revokeDigest.trim())) {
+      toast.error(tx("请填写 Slug、原因，并至少指定版本或清单摘要", "Enter a slug, reason, and at least a version or manifest digest"));
+      return;
+    }
+    setRevoking(true);
+    try {
+      const res = await apiFetch("/scan/collection-plugins/revocations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: revokeSlug.trim(),
+          version: revokeVersion.trim(),
+          manifest_sha256: revokeDigest.trim(),
+          reason: revokeReason.trim(),
+          severity: revokeSeverity,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, tx("撤销插件失败", "Failed to revoke plugin")));
+      }
+      toast.success(tx("撤销已生效", "Revocation applied"));
+      setRevokeOpen(false);
+      await Promise.all([loadRegistry(), load()]);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setRevoking(false);
+    }
+  };
+
   const signedCount = plugins.filter((plugin) => plugin.trust === "signed").length;
   const enabledCount = plugins.filter((plugin) => plugin.enabled).length;
+  const pendingCatalogCount = catalog.filter((entry) => entry.status === "pending").length;
+  const activeRevocationCount = revocations.filter((item) => item.active).length;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
@@ -651,6 +1004,29 @@ export default function CollectionPluginsPage() {
         </Card>
       </div>
 
+      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-3">
+        <TabsList className="w-fit">
+          <TabsTrigger value="inventory">
+            {tx("插件清单", "Inventory")}
+            <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px]">{plugins.length}</Badge>
+          </TabsTrigger>
+          <TabsTrigger value="catalog">
+            {tx("插件目录", "Catalog")}
+            {pendingCatalogCount ? (
+              <Badge variant="destructive" className="ml-1.5 h-5 px-1.5 text-[10px]">{pendingCatalogCount}</Badge>
+            ) : null}
+          </TabsTrigger>
+          <TabsTrigger value="sources">
+            {tx("注册源", "Sources")}
+            <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px]">{sources.length}</Badge>
+          </TabsTrigger>
+          <TabsTrigger value="revocations">
+            {tx("撤销", "Revocations")}
+            <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px]">{activeRevocationCount}</Badge>
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="inventory" className="m-0 flex min-h-0 flex-1 flex-col">
       <Card className="min-h-0 flex-1 overflow-hidden">
         <CardHeader className="gap-1 border-b px-4 py-3">
           <CardTitle className="text-sm">{tx("插件清单", "Plugin inventory")}</CardTitle>
@@ -729,6 +1105,9 @@ export default function CollectionPluginsPage() {
                             <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
                               {plugin.slug}
                             </span>
+                            <Badge variant="outline" className="shrink-0 text-[9px] font-normal">
+                              {plugin.origin === "registry" ? tx("注册源", "Registry") : tx("手动", "Manual")}
+                            </Badge>
                           </div>
                           <span className="line-clamp-1 text-xs text-muted-foreground">
                             {plugin.description || manifestURL(plugin)}
@@ -741,9 +1120,19 @@ export default function CollectionPluginsPage() {
                       <TableCell className="font-mono text-xs">{plugin.version}</TableCell>
                       <TableCell>{trustBadge(plugin)}</TableCell>
                       <TableCell>
-                        <Badge variant={plugin.enabled ? "default" : "secondary"} className="font-normal">
-                          {plugin.enabled ? tx("已启用", "Enabled") : tx("已禁用", "Disabled")}
-                        </Badge>
+                        {plugin.revoked_at ? (
+                          <Badge
+                            variant="destructive"
+                            className="font-normal"
+                            title={plugin.revoked_reason || tx("该版本已被撤销", "This version is revoked")}
+                          >
+                            {tx("已撤销", "Revoked")}
+                          </Badge>
+                        ) : (
+                          <Badge variant={plugin.enabled ? "default" : "secondary"} className="font-normal">
+                            {plugin.enabled ? tx("已启用", "Enabled") : tx("已禁用", "Disabled")}
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex max-w-[280px] flex-wrap gap-1">
@@ -793,6 +1182,7 @@ export default function CollectionPluginsPage() {
                             variant="ghost"
                             className="h-7 px-2"
                             onClick={() => void togglePlugin(plugin)}
+                            disabled={!!plugin.revoked_at}
                           >
                             <PowerIcon className={plugin.enabled ? "size-3.5 text-destructive" : "size-3.5"} />
                             {plugin.enabled ? tx("禁用", "Disable") : tx("启用", "Enable")}
@@ -807,6 +1197,324 @@ export default function CollectionPluginsPage() {
           </div>
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="catalog" className="m-0 flex min-h-0 flex-1 flex-col">
+          <Card className="min-h-0 flex-1 overflow-hidden">
+            <CardHeader className="gap-1 border-b px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm">{tx("插件目录", "Plugin catalog")}</CardTitle>
+                  <CardDescription className="text-xs">
+                    {tx(
+                      "注册源导入的条目默认进入隔离区，SystemAdmin 审核后才允许安装。",
+                      "Registry entries land in quarantine and require SystemAdmin review before installation.",
+                    )}
+                  </CardDescription>
+                </div>
+                <div className="flex items-center gap-2">
+                  <NativeSelect
+                    value={catalogStatus}
+                    onChange={(event) => setCatalogStatus(event.target.value)}
+                    className="h-8 w-32"
+                  >
+                    <NativeSelectOption value="all">{tx("全部状态", "All statuses")}</NativeSelectOption>
+                    <NativeSelectOption value="pending">{tx("待审核", "Pending")}</NativeSelectOption>
+                    <NativeSelectOption value="approved">{tx("已批准", "Approved")}</NativeSelectOption>
+                    <NativeSelectOption value="installed">{tx("已安装", "Installed")}</NativeSelectOption>
+                    <NativeSelectOption value="rejected">{tx("已拒绝", "Rejected")}</NativeSelectOption>
+                  </NativeSelect>
+                  <Button size="sm" variant="outline" onClick={() => void loadRegistry()}>
+                    <RefreshCwIcon className="size-4" />
+                    {tx("刷新", "Refresh")}
+                  </Button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="h-full min-h-0 p-4">
+              <div className="h-full min-h-[320px] overflow-auto rounded-lg border">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-background">
+                    <TableRow>
+                      <TableHead>{tx("插件", "Plugin")}</TableHead>
+                      <TableHead className="w-40">{tx("注册源", "Source")}</TableHead>
+                      <TableHead className="w-28">{tx("信任", "Trust")}</TableHead>
+                      <TableHead className="w-28">{tx("状态", "Status")}</TableHead>
+                      <TableHead className="w-44">{tx("清单摘要", "Digest")}</TableHead>
+                      <TableHead className="w-40">{tx("更新时间", "Updated")}</TableHead>
+                      <TableHead className="w-56 text-right">{tx("操作", "Actions")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {registryLoading ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
+                          {tx("加载中…", "Loading…")}
+                        </TableCell>
+                      </TableRow>
+                    ) : filteredCatalog.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="h-40 text-center text-muted-foreground">
+                          {catalog.length === 0
+                            ? tx("还没有同步任何目录，请先添加注册源并同步索引。", "No catalog entries yet. Add a source and sync its index first.")
+                            : tx("当前筛选条件下没有条目", "No entries match this filter")}
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      filteredCatalog.map((entry) => (
+                        <TableRow key={entry.id}>
+                          <TableCell>
+                            <div className="flex max-w-[320px] flex-col gap-1">
+                              <div className="flex items-center gap-2">
+                                <PuzzleIcon className="size-4 shrink-0 text-primary" />
+                                <span className="truncate font-medium">{entry.name}</span>
+                              </div>
+                              <span className="font-mono text-[10px] text-muted-foreground">
+                                {entry.slug}@{entry.version}
+                              </span>
+                              {entry.description ? (
+                                <span className="line-clamp-1 text-xs text-muted-foreground">{entry.description}</span>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell className="truncate text-xs">{entry.source_name || `#${entry.source_id}`}</TableCell>
+                          <TableCell>{trustBadge(entry)}</TableCell>
+                          <TableCell>{catalogStatusBadge(entry.status)}</TableCell>
+                          <TableCell className="max-w-[180px] truncate font-mono text-[10px] text-muted-foreground" title={entry.manifest_sha256}>
+                            {entry.manifest_sha256.slice(0, 16)}…
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{fmtTime(entry.updated_at)}</TableCell>
+                          <TableCell>
+                            <div className="flex justify-end gap-1">
+                              <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => openReview(entry)}>
+                                {entry.status === "pending" ? <ShieldCheckIcon className="size-3.5" /> : <PencilIcon className="size-3.5" />}
+                                {tx("审核", "Review")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2"
+                                onClick={() => openInstall(entry)}
+                                disabled={entry.status !== "approved" && entry.status !== "installed"}
+                              >
+                                <DownloadIcon className="size-3.5" />
+                                {entry.status === "installed" ? tx("重装", "Reinstall") : tx("安装", "Install")}
+                              </Button>
+                              <Button size="icon" variant="ghost" className="size-7" title={tx("撤销此版本", "Revoke this version")} onClick={() => openRevoke(entry)}>
+                                <BanIcon className="size-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="sources" className="m-0 flex min-h-0 flex-1 flex-col">
+          <Card className="min-h-0 flex-1 overflow-hidden">
+            <CardHeader className="gap-1 border-b px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm">{tx("注册源", "Registry sources")}</CardTitle>
+                  <CardDescription className="text-xs">
+                    {tx(
+                      "仅支持管理员配置的 HTTPS 签名索引；不会连接匿名公共市场，也不会下载可执行代码。",
+                      "Only administrator-configured signed HTTPS indexes are supported. No anonymous public market and no executable downloads.",
+                    )}
+                  </CardDescription>
+                </div>
+                <Button size="sm" onClick={() => openSource()}>
+                  <PlusIcon className="size-4" />
+                  {tx("新增注册源", "Add source")}
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="h-full min-h-0 p-4">
+              <div className="h-full min-h-[320px] overflow-auto rounded-lg border">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-background">
+                    <TableRow>
+                      <TableHead>{tx("名称", "Name")}</TableHead>
+                      <TableHead>{tx("索引 / 撤销地址", "Index / revocation URL")}</TableHead>
+                      <TableHead className="w-44">{tx("策略", "Policy")}</TableHead>
+                      <TableHead className="w-40">{tx("最近同步", "Last sync")}</TableHead>
+                      <TableHead className="w-56 text-right">{tx("操作", "Actions")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {registryLoading ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">
+                          {tx("加载中…", "Loading…")}
+                        </TableCell>
+                      </TableRow>
+                    ) : sources.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="h-40 text-center">
+                          <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                            <GlobeIcon className="size-8 opacity-40" />
+                            <span>{tx("还没有配置注册源", "No registry sources configured")}</span>
+                            <Button size="sm" variant="outline" onClick={() => openSource()}>
+                              <PlusIcon className="size-4" />
+                              {tx("新增第一个注册源", "Add the first source")}
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      sources.map((source) => (
+                        <TableRow key={source.id}>
+                          <TableCell>
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center gap-2">
+                                <ServerIcon className="size-4 text-primary" />
+                                <span className="font-medium">{source.name}</span>
+                                <Badge variant={source.enabled ? "default" : "secondary"} className="text-[9px] font-normal">
+                                  {source.enabled ? tx("启用", "Enabled") : tx("停用", "Disabled")}
+                                </Badge>
+                              </div>
+                              {source.last_error ? (
+                                <span className="max-w-[360px] truncate text-[10px] text-destructive" title={source.last_error}>
+                                  {source.last_error}
+                                </span>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div className="max-w-[420px] space-y-1 font-mono text-[10px] text-muted-foreground">
+                              <div className="truncate" title={source.index_url}>{source.index_url}</div>
+                              <div className="truncate" title={source.revocation_url}>
+                                {source.revocation_url || tx("未配置撤销地址", "No revocation URL")}
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-wrap gap-1">
+                              {source.require_signature ? <Badge variant="outline" className="text-[9px] font-normal">{tx("强制签名", "Signed")}</Badge> : null}
+                              {source.auto_approve ? <Badge variant="outline" className="text-[9px] font-normal">{tx("自动批准签名条目", "Auto-approve signed")}</Badge> : null}
+                              {source.allow_http ? <Badge variant="destructive" className="text-[9px] font-normal">{tx("允许 HTTP", "HTTP")}</Badge> : null}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{fmtTime(source.last_synced_at)}</TableCell>
+                          <TableCell>
+                            <div className="flex justify-end gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2"
+                                onClick={() => void syncSource(source, "index")}
+                                disabled={syncingSource === source.id}
+                              >
+                                <RefreshCwIcon className={syncingSource === source.id ? "size-3.5 animate-spin" : "size-3.5"} />
+                                {tx("同步索引", "Sync index")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2"
+                                onClick={() => void syncSource(source, "revocations")}
+                                disabled={syncingSource === source.id || !source.revocation_url}
+                              >
+                                <DownloadIcon className="size-3.5" />
+                                {tx("同步撤销", "Sync revocations")}
+                              </Button>
+                              <Button size="icon" variant="ghost" className="size-7" title={tx("编辑", "Edit")} onClick={() => openSource(source)}>
+                                <PencilIcon className="size-3.5" />
+                              </Button>
+                              <Button size="icon" variant="ghost" className="size-7 text-destructive" title={tx("删除", "Delete")} onClick={() => void deleteSource(source)}>
+                                <Trash2Icon className="size-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="revocations" className="m-0 flex min-h-0 flex-1 flex-col">
+          <Card className="min-h-0 flex-1 overflow-hidden">
+            <CardHeader className="gap-1 border-b px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm">{tx("撤销列表", "Revocations")}</CardTitle>
+                  <CardDescription className="text-xs">
+                    {tx(
+                      "撤销按清单摘要、版本或整个 Slug 生效；匹配的已安装版本会立即禁用，并在每次运行前重新检查。",
+                      "Revocations target a digest, version or whole slug. Matching installed versions are disabled immediately and rechecked before every run.",
+                    )}
+                  </CardDescription>
+                </div>
+                <Button size="sm" variant="destructive" onClick={() => openRevoke()}>
+                  <BanIcon className="size-4" />
+                  {tx("本地撤销", "Local revoke")}
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="h-full min-h-0 p-4">
+              <div className="h-full min-h-[320px] overflow-auto rounded-lg border">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-background">
+                    <TableRow>
+                      <TableHead>{tx("目标", "Target")}</TableHead>
+                      <TableHead className="w-28">{tx("严重性", "Severity")}</TableHead>
+                      <TableHead>{tx("原因", "Reason")}</TableHead>
+                      <TableHead className="w-28">{tx("来源", "Source")}</TableHead>
+                      <TableHead className="w-40">{tx("时间", "Created")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {registryLoading ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">
+                          {tx("加载中…", "Loading…")}
+                        </TableCell>
+                      </TableRow>
+                    ) : revocations.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="h-40 text-center text-muted-foreground">
+                          {tx("没有撤销记录", "No revocations")}
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      revocations.map((item) => (
+                        <TableRow key={item.id}>
+                          <TableCell>
+                            <div className="flex flex-col gap-1">
+                              <span className="font-mono text-xs">{item.slug || "—"}</span>
+                              <span className="font-mono text-[10px] text-muted-foreground">
+                                {item.version ? `@${item.version}` : tx("全部版本", "all versions")}
+                                {item.manifest_sha256 ? ` · ${item.manifest_sha256.slice(0, 12)}…` : ""}
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell>{severityBadge(item.severity)}</TableCell>
+                          <TableCell className="max-w-[420px] text-xs">{item.reason}</TableCell>
+                          <TableCell>
+                            <Badge variant={item.source_kind === "registry" ? "outline" : "secondary"} className="text-[9px] font-normal">
+                              {item.source_kind === "registry" ? tx("注册源", "Registry") : tx("本地", "Local")}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{fmtTime(item.created_at)}</TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
         <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-3xl">
@@ -1338,6 +2046,182 @@ export default function CollectionPluginsPage() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setKeysOpen(false)}>
               {tx("关闭", "Close")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={sourceOpen} onOpenChange={setSourceOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{editingSource ? tx("编辑注册源", "Edit registry source") : tx("新增注册源", "Add registry source")}</DialogTitle>
+            <DialogDescription>
+              {tx(
+                "注册源是管理员配置的签名索引。索引和撤销文档都必须由已登记的 Ed25519 公钥签名。",
+                "A registry source is an administrator-configured signed index. Both index and revocation documents must be signed by a registered Ed25519 key.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-1 sm:grid-cols-2">
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="source-name">{tx("名称", "Name")}</Label>
+              <Input id="source-name" value={sourceName} onChange={(event) => setSourceName(event.target.value)} placeholder={tx("内部采集器仓库", "Internal collector registry")} />
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="source-index">{tx("索引地址", "Index URL")}</Label>
+              <Input id="source-index" value={sourceIndexURL} onChange={(event) => setSourceIndexURL(event.target.value)} placeholder="https://registry.example.com/collectors/index.json" className="font-mono text-xs" />
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="source-revocations">{tx("撤销地址（可选）", "Revocation URL (optional)")}</Label>
+              <Input id="source-revocations" value={sourceRevocationURL} onChange={(event) => setSourceRevocationURL(event.target.value)} placeholder="https://registry.example.com/collectors/revocations.json" className="font-mono text-xs" />
+            </div>
+            <label className="flex items-start gap-2 rounded-lg border p-3 text-xs">
+              <Checkbox checked={sourceRequireSignature} onCheckedChange={(checked) => setSourceRequireSignature(checked === true)} className="mt-0.5" />
+              <span>
+                <span className="block font-medium">{tx("强制签名", "Require signature")}</span>
+                <span className="text-muted-foreground">{tx("索引、条目和撤销列表都必须验证签名。", "Verify the index, entries and revocation list.")}</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 rounded-lg border p-3 text-xs">
+              <Checkbox checked={sourceAutoApprove} onCheckedChange={(checked) => setSourceAutoApprove(checked === true)} className="mt-0.5" />
+              <span>
+                <span className="block font-medium">{tx("自动批准", "Auto-approve")}</span>
+                <span className="text-muted-foreground">{tx("仅当索引和条目均已签名时生效。", "Only applies when both the envelope and entry are signed.")}</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 rounded-lg border p-3 text-xs">
+              <Checkbox checked={sourceAllowHTTP} onCheckedChange={(checked) => setSourceAllowHTTP(checked === true)} className="mt-0.5" />
+              <span>
+                <span className="block font-medium">{tx("允许 HTTP", "Allow HTTP")}</span>
+                <span className="text-muted-foreground">{tx("仅建议用于隔离的内网测试源。", "Only for isolated internal test sources.")}</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 rounded-lg border p-3 text-xs">
+              <Checkbox checked={sourceEnabled} onCheckedChange={(checked) => setSourceEnabled(checked === true)} className="mt-0.5" />
+              <span>
+                <span className="block font-medium">{tx("启用同步", "Enable syncing")}</span>
+                <span className="text-muted-foreground">{tx("停用后保留已有目录和撤销记录。", "Existing catalog and revocations remain when disabled.")}</span>
+              </span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSourceOpen(false)}>{tx("取消", "Cancel")}</Button>
+            <Button onClick={() => void saveSource()} disabled={savingSource}>
+              <ServerIcon className="size-4" />
+              {savingSource ? tx("保存中…", "Saving…") : tx("保存", "Save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!reviewEntry} onOpenChange={(open) => !open && setReviewEntry(null)}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{tx("审核目录条目", "Review catalog entry")}</DialogTitle>
+            <DialogDescription>
+              {reviewEntry ? `${reviewEntry.name} · ${reviewEntry.slug}@${reviewEntry.version}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-1">
+            <div className="grid gap-2 rounded-lg border bg-muted/30 p-3 text-xs sm:grid-cols-2">
+              <div><span className="text-muted-foreground">{tx("来源", "Source")}: </span>{reviewEntry?.source_name || "—"}</div>
+              <div><span className="text-muted-foreground">{tx("信任", "Trust")}: </span>{reviewEntry?.trust || "—"}</div>
+              <div className="sm:col-span-2 break-all font-mono text-[10px]"><span className="text-muted-foreground">{tx("摘要", "Digest")}: </span>{reviewEntry?.manifest_sha256 || "—"}</div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="review-note">{tx("审核备注", "Review note")}</Label>
+              <Textarea id="review-note" value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} className="min-h-24 resize-none" placeholder={tx("记录批准或拒绝的原因", "Record why this entry is approved or rejected")} />
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="destructive" onClick={() => void reviewCatalog(false)} disabled={reviewing}>
+              <XIcon className="size-4" />
+              {tx("拒绝", "Reject")}
+            </Button>
+            <Button onClick={() => void reviewCatalog(true)} disabled={reviewing}>
+              <CheckIcon className="size-4" />
+              {reviewing ? tx("提交中…", "Submitting…") : tx("批准", "Approve")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!installEntry} onOpenChange={(open) => !open && setInstallEntry(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{tx("安装目录插件", "Install catalog plugin")}</DialogTitle>
+            <DialogDescription>
+              {installEntry ? `${installEntry.name} · ${installEntry.slug}@${installEntry.version}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-1">
+            <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
+              {tx(
+                "安装会再次校验清单摘要、签名和撤销列表。默认只安装不启用，方便先试运行。",
+                "Installation rechecks the manifest digest, signature and revocations. It stays disabled by default so you can dry-run first.",
+              )}
+            </div>
+            <label className="flex items-start gap-2 rounded-lg border p-3 text-xs">
+              <Checkbox checked={installEnable} onCheckedChange={(checked) => setInstallEnable(checked === true)} className="mt-0.5" />
+              <span>
+                <span className="block font-medium">{tx("安装后立即启用", "Enable after install")}</span>
+                <span className="text-muted-foreground">{tx("同一 Slug 的其他已启用版本会被自动禁用。", "Other enabled versions of the same slug will be disabled.")}</span>
+              </span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setInstallEntry(null)}>{tx("取消", "Cancel")}</Button>
+            <Button onClick={() => void installCatalog()} disabled={installing}>
+              <DownloadIcon className="size-4" />
+              {installing ? tx("安装中…", "Installing…") : tx("安装", "Install")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={revokeOpen} onOpenChange={setRevokeOpen}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{tx("撤销插件版本", "Revoke plugin version")}</DialogTitle>
+            <DialogDescription>
+              {tx(
+                "撤销立即生效：匹配的已安装插件会被禁用，后续导入、安装和运行都会被拒绝。",
+                "Revocation is immediate: matching installed plugins are disabled, and future imports, installs and runs are rejected.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-1 sm:grid-cols-2">
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="revoke-slug">Slug</Label>
+              <Input id="revoke-slug" value={revokeSlug} onChange={(event) => setRevokeSlug(event.target.value)} className="font-mono text-xs" placeholder="example-feed" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="revoke-version">{tx("版本（可选）", "Version (optional)")}</Label>
+              <Input id="revoke-version" value={revokeVersion} onChange={(event) => setRevokeVersion(event.target.value)} className="font-mono text-xs" placeholder="1.2.3" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="revoke-severity">{tx("严重性", "Severity")}</Label>
+              <NativeSelect id="revoke-severity" value={revokeSeverity} onChange={(event) => setRevokeSeverity(event.target.value)} className="w-full">
+                <NativeSelectOption value="critical">Critical</NativeSelectOption>
+                <NativeSelectOption value="high">High</NativeSelectOption>
+                <NativeSelectOption value="medium">Medium</NativeSelectOption>
+                <NativeSelectOption value="low">Low</NativeSelectOption>
+              </NativeSelect>
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="revoke-digest">{tx("清单摘要（可选）", "Manifest digest (optional)")}</Label>
+              <Input id="revoke-digest" value={revokeDigest} onChange={(event) => setRevokeDigest(event.target.value)} className="font-mono text-[11px]" placeholder="64 hex characters" />
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="revoke-reason">{tx("原因", "Reason")}</Label>
+              <Textarea id="revoke-reason" value={revokeReason} onChange={(event) => setRevokeReason(event.target.value)} className="min-h-20 resize-none" placeholder={tx("说明为什么必须立即停止该版本", "Explain why this version must stop immediately")} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRevokeOpen(false)}>{tx("取消", "Cancel")}</Button>
+            <Button variant="destructive" onClick={() => void submitRevoke()} disabled={revoking}>
+              <BanIcon className="size-4" />
+              {revoking ? tx("提交中…", "Submitting…") : tx("确认撤销", "Revoke")}
             </Button>
           </DialogFooter>
         </DialogContent>

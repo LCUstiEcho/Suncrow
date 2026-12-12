@@ -1,7 +1,7 @@
 # Suncrow 声明式采集插件
 
-> 状态：后端协议、签名校验、运行记录和管理页已落地。当前是可审计的“HTTP JSON 采集器”，
-> 不是任意代码插件市场。
+> 状态：后端协议、签名校验、运行记录、签名注册源、隔离目录、管理员审核和撤销已落地。
+> 当前是可审计的“HTTP JSON 采集器”分发体系，不是任意代码插件市场。
 
 ## 1. 设计目标
 
@@ -98,6 +98,77 @@
 
 服务端只保存公钥。私钥必须留在发布方，不应上传到 Suncrow。
 
+### 3.1 签名索引
+
+注册源指向一份 `suncrow.collector-index/v1` 文档。发布方先对每个 manifest 单独签名，再对整个
+索引文档签名：
+
+```json
+{
+  "schema": "suncrow.collector-index/v1",
+  "name": "Example collector registry",
+  "generated_at": "2026-12-12T00:00:00Z",
+  "entries": [
+    {
+      "manifest": {
+        "schema": "suncrow.collector/v1",
+        "slug": "example-feed",
+        "name": "Example Feed",
+        "version": "1.0.0"
+      },
+      "signature": "base64-ed25519-signature-of-manifest",
+      "key_id": "release-2026"
+    }
+  ],
+  "signature": "base64-ed25519-signature-of-index",
+  "key_id": "release-2026"
+}
+```
+
+索引签名覆盖规范化后的整个文档（去掉 `signature` 和 `key_id`，并规范化所有 manifest）。
+启用 `require_signature` 时，索引签名、每个条目的签名和 `key_id` 缺一不可。
+
+同步后的条目进入隔离目录，状态为 `pending`。只有 SystemAdmin 审核为 `approved` 后才能安装。
+`auto_approve` 仅在索引信封和条目都已签名时生效，不会放宽未签名条目。
+
+### 3.2 撤销列表
+
+注册源可以同时提供 `suncrow.collector-revocations/v1` 文档：
+
+```json
+{
+  "schema": "suncrow.collector-revocations/v1",
+  "generated_at": "2026-12-12T00:00:00Z",
+  "revocations": [
+    {
+      "slug": "example-feed",
+      "version": "1.0.0",
+      "manifest_sha256": "64-hex-characters",
+      "reason": "credential leak",
+      "severity": "critical"
+    }
+  ],
+  "signature": "base64-ed25519-signature",
+  "key_id": "release-2026"
+}
+```
+
+撤销支持三种粒度：
+
+- 只写 `version`：撤销该 Slug 的指定版本；
+- 只写 `manifest_sha256`：只撤销完全匹配的清单；
+- 两者都写：同时匹配版本和摘要；
+- 两者都为空：非法，必须至少指定一个。
+
+撤销在索引同步、安装和每次运行前都会重新检查。匹配的已安装插件会立即禁用并记录
+`revoked_at` / `revoked_reason`。撤销后的插件不能启用、导入或运行。管理员也可以在本地直接创建
+撤销记录，来源标记为 `local`。
+
+### 3.3 版本切换与回滚
+
+同一个 Slug 只允许一个启用版本。安装新版本并选择“立即启用”时，旧版本会自动禁用；回滚只需
+重新启用目标旧版本。版本清单摘要不可变：相同 `slug@version` 出现不同摘要会被拒绝。
+
 ## 4. API
 
 | 方法 | 路径 | 权限 | 说明 |
@@ -112,6 +183,17 @@
 | `DELETE` | `/api/scan/collection-plugins/{id}/credentials` | Operate | 删除该插件的全部凭据 |
 | `GET` | `/api/scan/collection-plugins/keys` | SystemAdmin | 列出签名公钥 |
 | `POST` | `/api/scan/collection-plugins/keys` | SystemAdmin | 登记签名公钥 |
+| `GET` | `/api/scan/collection-plugins/sources` | View | 列出注册源 |
+| `POST` | `/api/scan/collection-plugins/sources` | SystemAdmin | 新增注册源 |
+| `PATCH` | `/api/scan/collection-plugins/sources/{id}` | SystemAdmin | 修改注册源 |
+| `DELETE` | `/api/scan/collection-plugins/sources/{id}` | SystemAdmin | 删除注册源 |
+| `POST` | `/api/scan/collection-plugins/sources/{id}/sync` | SystemAdmin | 同步签名索引 |
+| `POST` | `/api/scan/collection-plugins/sources/{id}/sync-revocations` | SystemAdmin | 同步撤销列表 |
+| `GET` | `/api/scan/collection-plugins/catalog?source_id=&status=` | View | 查看隔离目录 |
+| `POST` | `/api/scan/collection-plugins/catalog/{id}/review` | SystemAdmin | 批准或拒绝目录条目 |
+| `POST` | `/api/scan/collection-plugins/catalog/{id}/install` | SystemAdmin | 安装目录条目 |
+| `GET` | `/api/scan/collection-plugins/revocations` | View | 查看撤销记录 |
+| `POST` | `/api/scan/collection-plugins/revocations` | SystemAdmin | 本地撤销 |
 
 正式运行必须显式选择企业。试运行不会写入资产，也不会创建正式运行记录。
 
@@ -121,8 +203,13 @@
 
 页面支持：
 
+- 插件清单、插件目录、注册源、撤销四个工作区；
 - 按名称、slug、来源主机和 Key ID 搜索；
 - 区分已签名和未签名插件；
+- 配置 HTTPS 注册源并同步签名索引和撤销列表；
+- 审核目录条目、查看清单摘要、安装并选择是否立即启用；
+- 查看插件来源（手动 / 注册源）和撤销状态；
+- 创建本地撤销，支持按版本、摘要或整个 Slug；
 - 导入 JSON 文件或直接粘贴 manifest；
 - 启用/禁用、试运行、正式运行；
 - 配置、轮换和删除加密凭据；
@@ -133,6 +220,9 @@
 ## 6. 安全边界
 
 - 重定向会逐跳重新校验 scheme、主机和 allowlist，不能借助 302 跳出白名单；
+- 注册源客户端默认拒绝 loopback、link-local 和云元数据地址；只有
+  `SUNCROW_COLLECTOR_REGISTRY_ALLOW_LOCAL=1` 时才允许 loopback 测试源；
+- 注册源、目录、撤销和审核动作都会写入 `scan_collection_plugin_audit`；
 - 凭据只在服务端解密并注入请求 Header，API、运行结果和日志都不返回明文；
 - 客户端不会执行插件中的命令、模板或脚本；
 - 响应只在内存中解析，超过上限立即拒绝；
@@ -143,7 +233,8 @@
 ## 7. 当前限制
 
 - 只有单次 HTTP JSON 请求，不支持分页游标、OAuth 交换和 mTLS；
-- 不支持插件市场、远程索引、自动更新和撤销列表；
+- 支持管理员配置的签名远程索引、隔离审核、版本切换和撤销，但不提供匿名公共市场，也不下载可执行代码；
+- 注册源需要定期手动或由外部调度触发同步；当前没有内置的定时同步任务；
 - 不支持响应中的二进制、文件下载或 HTML 抓取；
 - 不是被动扫描钩子；当前运行需要操作员显式选择目标和触发；
 - 大规模采集应使用专用连接器，而不是把采集插件当作通用爬虫。
