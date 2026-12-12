@@ -225,7 +225,7 @@ func TestC2ProviderSecretAndLifecycle(t *testing.T) {
 		Endpoint:  "grpc+tls://127.0.0.1:31337",
 		TLSMode:   "verify",
 		Credential: json.RawMessage(fmt.Sprintf(
-			`{"cert":%q,"key":"key-material","ca":"ca-material"}`, cert)),
+			`{"cert":%q,"key":"key-material","ca":"ca-material","token":"operator-token"}`, cert)),
 	}, "tester")
 	if err != nil {
 		t.Fatal(err)
@@ -239,6 +239,13 @@ func TestC2ProviderSecretAndLifecycle(t *testing.T) {
 	}
 	if strings.Contains(raw, cert) || !isSealed(colC2Credential, raw) {
 		t.Fatalf("stored provider credential is not sealed: %s", raw)
+	}
+	credential, err := d.C2ProviderCredential(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credential.Token != "operator-token" {
+		t.Fatalf("operator token was not preserved: %+v", credential)
 	}
 	list, err := d.ListC2Providers(ctx, C2ProviderFilter{CompanyID: companyID})
 	if err != nil || len(list) != 1 {

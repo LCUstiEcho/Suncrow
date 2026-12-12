@@ -119,7 +119,7 @@ RETURNING id`, companyID, "http://"+wsHost+"/shell.php", wsHost).Scan(&assetID);
 		"company_id": companyID,
 		"endpoint":   "grpc+tls://127.0.0.1:31337",
 		"tls_mode":   "verify",
-		"credential": map[string]any{"cert": c2Cert, "key": "key", "ca": "ca"},
+		"credential": map[string]any{"cert": c2Cert, "key": "key", "ca": "ca", "token": "operator-token"},
 	})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create c2: %d %s", rec.Code, rec.Body.String())

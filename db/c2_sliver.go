@@ -132,6 +132,18 @@ func sealC2Credential(raw json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if string(clean) != "{}" {
+		var credential C2Credential
+		if err := json.Unmarshal(clean, &credential); err != nil {
+			return "", fmt.Errorf("%w: credential must be a JSON object", ErrC2ProviderInvalid)
+		}
+		if strings.TrimSpace(credential.Cert) == "" ||
+			strings.TrimSpace(credential.Key) == "" ||
+			strings.TrimSpace(credential.CA) == "" ||
+			strings.TrimSpace(credential.Token) == "" {
+			return "", fmt.Errorf("%w: credential requires cert, key, ca and operator token", ErrC2ProviderInvalid)
+		}
+	}
 	return sealSecret(colC2Credential, string(clean))
 }
 

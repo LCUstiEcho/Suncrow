@@ -10,12 +10,14 @@ import (
 	"time"
 )
 
-// C2Credential is the operator mTLS bundle sent to the local Sliver adapter.
-// It is decrypted in panel memory only and never written back by the adapter.
+// C2Credential is the operator mTLS bundle and per-RPC token sent to the local
+// Sliver adapter. It is decrypted in panel memory only and never written back
+// by the adapter.
 type C2Credential struct {
-	Cert string `json:"cert"`
-	Key  string `json:"key"`
-	CA   string `json:"ca"`
+	Cert  string `json:"cert"`
+	Key   string `json:"key"`
+	CA    string `json:"ca"`
+	Token string `json:"token"`
 }
 
 // C2ProviderCredential decrypts the sealed credential column. The provider
@@ -306,8 +308,8 @@ WHERE id=$1`,
 				Action:          "session.target_changed",
 				Target:          targetHost,
 				After: map[string]any{
-					"previous_target":     existing.targetHost,
-					"target_host":         targetHost,
+					"previous_target":      existing.targetHost,
+					"target_host":          targetHost,
 					"attribution_revision": rev,
 				},
 				NetworkPath: "provider",

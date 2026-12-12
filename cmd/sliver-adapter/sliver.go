@@ -31,9 +31,22 @@ import (
 const maxGRPCMessage = 256 << 20
 
 type credentialBundle struct {
-	Cert string `json:"cert"`
-	Key  string `json:"key"`
-	CA   string `json:"ca"`
+	Cert  string `json:"cert"`
+	Key   string `json:"key"`
+	CA    string `json:"ca"`
+	Token string `json:"token"`
+}
+
+type tokenAuth struct {
+	token string
+}
+
+func (t tokenAuth) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{"Authorization": "Bearer " + t.token}, nil
+}
+
+func (tokenAuth) RequireTransportSecurity() bool {
+	return true
 }
 
 func dialSliver(ctx context.Context, target targetConfig) (rpcpb.SliverRPCClient, *grpc.ClientConn, error) {
@@ -47,6 +60,7 @@ func dialSliver(ctx context.Context, target targetConfig) (rpcpb.SliverRPCClient
 	var creds credentials.TransportCredentials
 	network := "tcp"
 	address := u.Host
+	var callCreds grpc.DialOption
 	if u.Scheme == "unix" {
 		network = "unix"
 		address = u.Path
@@ -59,11 +73,16 @@ func dialSliver(ctx context.Context, target targetConfig) (rpcpb.SliverRPCClient
 		if err := json.Unmarshal(target.Credential, &bundle); err != nil {
 			return nil, nil, fmt.Errorf("credential JSON: %w", err)
 		}
+		bundle.Token = strings.TrimSpace(bundle.Token)
+		if bundle.Token == "" {
+			return nil, nil, errors.New("credential requires operator token")
+		}
 		tlsCfg, err := buildTLSConfig(u.Hostname(), bundle, target.TLSMode, target.TLSFingerprint)
 		if err != nil {
 			return nil, nil, err
 		}
 		creds = credentials.NewTLS(tlsCfg)
+		callCreds = grpc.WithPerRPCCredentials(tokenAuth{token: bundle.Token})
 	}
 	dialer := func(ctx context.Context, _ string) (net.Conn, error) {
 		// A nil Proxy is deliberate: HTTP_PROXY/HTTPS_PROXY/ALL_PROXY must not
@@ -71,11 +90,15 @@ func dialSliver(ctx context.Context, target targetConfig) (rpcpb.SliverRPCClient
 		d := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 		return d.DialContext(ctx, network, address)
 	}
-	conn, err := grpc.NewClient("passthrough:///"+address,
+	options := []grpc.DialOption{
 		grpc.WithTransportCredentials(creds),
 		grpc.WithContextDialer(dialer),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxGRPCMessage)),
-	)
+	}
+	if callCreds != nil {
+		options = append(options, callCreds)
+	}
+	conn, err := grpc.NewClient("passthrough:///"+address, options...)
 	if err != nil {
 		return nil, nil, err
 	}

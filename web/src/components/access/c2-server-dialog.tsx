@@ -30,6 +30,7 @@ type FormState = {
   cert: string;
   key: string;
   ca: string;
+  token: string;
 };
 
 function initialForm(provider: C2Provider | null, defaultCompanyID: number | null): FormState {
@@ -42,6 +43,7 @@ function initialForm(provider: C2Provider | null, defaultCompanyID: number | nul
     cert: "",
     key: "",
     ca: "",
+    token: "",
   };
 }
 
@@ -87,12 +89,30 @@ export function C2ServerDialog({
       setError(t("Name and endpoint are required."));
       return;
     }
+    const hasCredentialInput = Boolean(
+      form.cert.trim() || form.key.trim() || form.ca.trim() || form.token.trim(),
+    );
+    if (
+      hasCredentialInput &&
+      (!form.cert.trim() || !form.key.trim() || !form.ca.trim() || !form.token.trim())
+    ) {
+      setError(t("Client certificate, private key, CA and operator token must be provided together."));
+      return;
+    }
+    if (!provider && !hasCredentialInput) {
+      setError(t("Client certificate, private key, CA and operator token are required."));
+      return;
+    }
     setSaving(true);
     try {
-      const credential =
-        form.cert.trim() || form.key.trim() || form.ca.trim()
-          ? { cert: form.cert.trim(), key: form.key.trim(), ca: form.ca.trim() }
-          : undefined;
+      const credential = hasCredentialInput
+        ? {
+            cert: form.cert.trim(),
+            key: form.key.trim(),
+            ca: form.ca.trim(),
+            token: form.token.trim(),
+          }
+        : undefined;
       const saved = provider
         ? await api.updateC2Provider(provider.id, {
             name: form.name.trim(),
@@ -182,8 +202,12 @@ export function C2ServerDialog({
             <p className="font-medium text-sm">{t("mTLS credential")}</p>
             <p className="mt-1 text-muted-foreground text-xs">
               {provider?.credential_set
-                ? t("A credential is already stored. Leave these fields empty to keep it.")
-                : t("Paste the client certificate, key and CA PEM. They are write-only.")}
+                ? t(
+                    "A credential is already stored. Leave all fields empty to keep it, or replace the complete bundle.",
+                  )
+                : t(
+                    "Paste the operator certificate, key, CA and Sliver operator token. They are write-only.",
+                  )}
             </p>
             <div className="mt-3 grid gap-2">
               <Textarea
@@ -206,6 +230,14 @@ export function C2ServerDialog({
                 rows={2}
                 className="font-mono text-xs"
                 placeholder="-----BEGIN CERTIFICATE----- (CA)"
+              />
+              <Input
+                type="password"
+                value={form.token}
+                onChange={(e) => set("token", e.target.value)}
+                className="font-mono text-xs"
+                placeholder={t("Sliver operator token")}
+                autoComplete="new-password"
               />
             </div>
           </div>

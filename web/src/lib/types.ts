@@ -3656,5 +3656,5 @@ export interface C2ProviderInput {
   endpoint: string;
   tls_mode: string;
   tls_fingerprint?: string;
-  credential?: { cert?: string; key?: string; ca?: string };
+  credential?: { cert?: string; key?: string; ca?: string; token?: string };
 }

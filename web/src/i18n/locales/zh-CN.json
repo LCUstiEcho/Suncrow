@@ -4992,6 +4992,11 @@
   "Listener": "Listener",
   "Matched": "自动匹配",
   "mTLS credential": "mTLS 凭据",
+  "Sliver operator token": "Sliver Operator Token",
+  "A credential is already stored. Leave all fields empty to keep it, or replace the complete bundle.": "已保存凭据。全部留空表示沿用现有凭据；修改时需替换完整凭据包。",
+  "Paste the operator certificate, key, CA and Sliver operator token. They are write-only.": "粘贴 Operator 客户端证书、私钥、CA 和 Sliver Operator Token；它们只写不回显。",
+  "Client certificate, private key, CA and operator token must be provided together.": "客户端证书、私钥、CA 和 Operator Token 必须同时填写。",
+  "Client certificate, private key, CA and operator token are required.": "必须填写客户端证书、私钥、CA 和 Operator Token。",
   "Name and endpoint are required.": "名称和 Endpoint 为必填项。",
   "Name and URL are required.": "名称和 URL 为必填项。",
   "New C2 server": "新建 C2 服务器",
@@ -5074,5 +5079,6 @@
   "Waiting for the target to return output…": "等待目标返回输出…",
   "WebShell": "WebShell",
   "WebShell file browsing, upload and download require the L4 approval flow.": "WebShell 文件浏览、上传和下载需要 L4 审批流程。",
-  "Yes": "是"
+  "Yes": "是",
+  "Asset ingest hooks": "资产钩子"
 }
