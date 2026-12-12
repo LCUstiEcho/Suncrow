@@ -393,6 +393,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		})
 		s.initScanPlane()
 		s.addSingletonRole("asset-completion", s.runAssetCompletion)
+		s.addSingletonRole("asset-ingest-dispatcher", func(ctx context.Context) { newAssetIngestDispatcher(s).Run(ctx) })
 		s.addSingletonRole("scan-schedule-scheduler", func(ctx context.Context) { newScanScheduleScheduler(s).Run(ctx) })
 		s.addSingletonRole("fofa-refresh-scheduler", func(ctx context.Context) { newFofaRefreshScheduler(s).Run(ctx) })
 		s.addSingletonRole("page-monitor-scheduler", func(ctx context.Context) { newPageMonitorScheduler(s).Run(ctx) })

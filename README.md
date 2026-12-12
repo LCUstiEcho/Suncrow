@@ -192,8 +192,9 @@ from one Message center: push channels, chat bot, delivery records and global se
 | AI runtime | Planner/worker execution, Anthropic and OpenAI-compatible providers, provider pool, quota-aware failover, live model tests |
 | Evidence | Traffic capture/replay, request/response evidence, command output, finding retest and review state |
 | Assets | Unified inventory, source provenance, asset families, DNS/HTTP enrichment, favicons, screenshots, scan history, traffic-capture import |
-| Scan plane | Jobs, versioned workflows, schedules, local/remote nodes, engine packs, sealed subfinder provider keys delivered per node, fingerprintx service fingerprinting, rad Chromium browser crawling, trufflehog secret scanning, fingerprints, page monitors, job-to-job asset diffs, cross-job candidate dedup |
+| Scan plane | Jobs, versioned workflows, schedules, local/remote nodes, engine packs, sealed subfinder provider keys delivered per node, fingerprintx service fingerprinting, rad Chromium browser crawling, trufflehog secret scanning, fingerprints, page monitors, job-to-job asset diffs, cross-job candidate dedup, asynchronous asset-ingest webhooks |
 | External sources | FOFA config/accounts/queries/refresh plans, Hunter search/import, App Store app discovery, ICP filing backfill, preview/import, ScopeSentry sync, external scan-result ingestion |
+| Integrations | Read-only MCP server (`POST /api/mcp/server`, 11 asset/scan/finding tools) and durable asset-ingest hooks with asset-type/company filters, HMAC signing, SSRF guards and retries |
 | Operations | Companies and scopes, tasks, approvals, message center, users, audit logs, backups, reinstall, active-passive control-plane coordination via `GET /api/system/control-plane` |
 | Deployment | Docker Compose, one-click install/update/reinstall, single binary, remote Kali deploy script |
 
@@ -383,6 +384,7 @@ All application settings use the `SUNCROW_*` namespace. The most important varia
 | `SUNCROW_KEV_FEED_URL` | Override the CISA KEV feed URL (default: CISA's public JSON feed) |
 | `SUNCROW_NVD_FEED_URL` | Override the NVD CVE API base URL |
 | `SUNCROW_EPSS_FEED_URL` | Override the FIRST EPSS API base URL |
+| `SUNCROW_INGEST_HOOK_ALLOW_LOCAL` | Allow asset-ingest webhooks to reach loopback collectors; off by default, link-local/metadata addresses stay blocked |
 
 See [`.env.example`](.env.example) for the full list and [`INSTALL.md`](INSTALL.md) for deployment
 details.
@@ -424,6 +426,8 @@ skills/              Built-in agent skills
 - [Installation and troubleshooting](INSTALL.md)
 - [Architecture notes](docs/ARCHITECTURE.md)
 - [AI execution guardrails](docs/ai-guardrails.zh-CN.md)
+- [Read-only MCP server](docs/mcp-server.zh-CN.md)
+- [Asset ingest hooks](docs/asset-ingest-hooks.zh-CN.md)
 - [Scan plane roadmap](docs/scan-plane-roadmap.zh-CN.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)

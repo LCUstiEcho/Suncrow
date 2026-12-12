@@ -113,7 +113,10 @@ var (
 	// Sliver operator mTLS bundle are write-only through the API.
 	colWebshellSecret = secretColumn{"webshell_connections", "secret", true, ""}
 	colC2Credential   = secretColumn{"c2_providers", "credential", true, ""}
-	secretColumns     = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential, colScanDiscoveryConfig, colWebshellSecret, colC2Credential}, secretSettingColumns()...)
+	// Asset ingest hook credentials: HMAC signing secret and optional headers.
+	colAssetIngestHookSecret  = secretColumn{"asset_ingest_hooks", "secret", false, ""}
+	colAssetIngestHookHeaders = secretColumn{"asset_ingest_hooks", "headers", true, ""}
+	secretColumns             = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential, colScanDiscoveryConfig, colWebshellSecret, colC2Credential, colAssetIngestHookSecret, colAssetIngestHookHeaders}, secretSettingColumns()...)
 )
 
 // secretSettingKeys are the settings stored encrypted, AAD "settings.<key>".

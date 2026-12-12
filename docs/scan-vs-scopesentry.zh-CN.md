@@ -18,7 +18,7 @@
 - **对“资产给 Agent 分析”这个目标，差距已经不是缺引擎**，而是采集广度、规则库规模和
   大规模速度。wildcard/IDN、企业/ICP/APP 目标解析、指纹/POC/字典包导入、指纹来源与
   许可证、观测分页/导出、CDN 预检、声明式采集插件和只读 MCP Server 均已落地；下一阶段
-  重点是继续扩大内置指纹库、补齐授权商店覆盖和被动扫描钩子。
+  重点是继续扩大内置指纹库、补齐授权商店覆盖和大规模扫描速度。
 
 部署版本以 `git log -1`、`/api/health` 和节点上报版本为准；不要把本文的代码基线当成
 某台机器的部署证明。
@@ -73,7 +73,7 @@
 | POC/模板管理 | ✅ 单文件或 zip 批量导入 nuclei 模板/字典/Web 指纹 JSON（包名@版本、幂等、条目/解压上限）+ 在线 `template_urls` / `workflow_urls` | ✅ POC zip 批量导入、POC 列表 | 导入能力已补齐；内置规则库规模仍小于 ScopeSentry |
 | 敏感信息 | ✅ nuclei exposures + 自研模板 + trufflehog（文件/JS/PDF），节点侧掩码 | ✅ sensitive 正则 + trufflehog（含 PDF） | 对等；Suncrow 安全处理更严 |
 | 页面监控 | ✅ page_monitors + 快照 diff + 变化通知 | ✅ PageMonitoring | 对等 |
-| 被动扫描钩子 | 🟡 无插件流；由 Agent 后处理 | ✅ PassiveScan 旁路插件 | ScopeSentry 更灵活 |
+| 被动扫描钩子 | ✅ `0099_asset_ingest_hooks.sql`：新资产异步 webhook outbox，按类型/企业过滤、签名、重试和投递记录 | ✅ PassiveScan 旁路插件 | Suncrow 以 webhook/collector 解耦，扫描主链路不被阻塞 |
 
 ### 3.4 资产与结果
 
@@ -127,6 +127,8 @@
 21. 多商店适配：Apple iTunes 内置，授权商店通过 HTTP JSON 端点接入，同时支持手工导入。
 22. 采集插件：Ed25519 签名、出网白名单、逐跳重定向校验、限速、响应上限、字段映射、
     加密 Header 凭据注入、试运行/正式运行、运行记录和管理页。
+23. 被动扫描钩子：新资产入库后写 durable outbox，异步 POST 到 webhook/collector；
+    支持资产类型/企业过滤、HMAC 签名、SSRF 防护、指数退避重试和投递记录。
 
 ## 5. 当前真实差距（按“资产收集全和细”排序）
 
@@ -144,8 +146,7 @@
 |---|---|---|---|
 | 4 | 插件/采集器生态 | 协议、签名、管理页已落地；仍缺公共索引、远程安装、撤销列表和自动更新 | 不做任意 shell 插件；继续完善签名采集器的分发和运营 |
 | 5 | 大规模扫描速度 | ksubdomain / rustscan 在超大字典和全端口场景更快；Suncrow 用 dnsx/naabu 更稳但更慢 | 先 benchmark，再决定是否把 ksubdomain/rustscan 作为可选引擎，不替换默认链路 |
-| 6 | 被动扫描钩子 | ScopeSentry 的 PassiveScan 会把每个发现的资产流给插件 | 在 ingest 后增加 webhook/collector hook，但不阻塞主链路 |
-| 7 | 外部 Agent 接口 | ✅ 只读 MCP Server 已落地：`POST /api/mcp/server`，11 个工具覆盖企业、资产、资产族、扫描作业、作业差异、漏洞和漏洞详情 | 保持只读；后续再评估是否需要受控的“创建扫描”工具 |
+| 6 | 外部 Agent 接口 | ✅ 只读 MCP Server 已落地：`POST /api/mcp/server`，11 个工具覆盖企业、资产、资产族、扫描作业、作业差异、漏洞和漏洞详情 | 保持只读；后续再评估是否需要受控的“创建扫描”工具 |
 
 ### P2：生态和平台能力
 

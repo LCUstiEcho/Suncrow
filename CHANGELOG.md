@@ -17,6 +17,10 @@ All notable changes to Suncrow are documented in this file. The format is based 
 - Suncrow attribution, provenance and independent-maintenance documentation.
 - Tunnel-only Go 1.20 compatibility agent for Windows Server 2008 R2 SP1 / 2012 R2,
   with separate release artifacts and CI coverage.
+- Read-only MCP server at `POST /api/mcp/server` with eleven asset, scan and finding tools,
+  secret redaction, response limits and per-call audit events.
+- Durable asset-ingest hooks (`0099_asset_ingest_hooks.sql`): asynchronous webhook delivery,
+  asset-type/company filters, HMAC signing, SSRF guards, retries and delivery history.
 
 ## [0.1.0]
 
