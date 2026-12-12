@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
@@ -76,6 +77,25 @@ type WebFingerprintExpressionPackage struct {
 	Package        string `json:"package"`
 	PackageVersion string `json:"package_version"`
 	Count          int    `json:"count"`
+}
+
+// WebFingerprintExpressionRuleView is the read-only list shape used by the
+// fingerprint page. The full expression tree stays server-side; Summary is a
+// compact human-readable description of its conditions.
+type WebFingerprintExpressionRuleView struct {
+	ID             int64  `json:"id"`
+	FingerprintID  string `json:"fingerprint_id"`
+	Name           string `json:"name"`
+	Technology     string `json:"technology"`
+	Category       string `json:"category"`
+	ParentCategory string `json:"parent_category"`
+	Company        string `json:"company"`
+	Summary        string `json:"summary"`
+	Source         string `json:"source"`
+	SourceURL      string `json:"source_url"`
+	License        string `json:"license"`
+	Package        string `json:"package"`
+	PackageVersion string `json:"package_version"`
 }
 
 func readBundledFingerprintPack() (*fingerprintExpressionPack, error) {
@@ -206,6 +226,95 @@ ORDER BY package, package_version DESC`)
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// ListWebFingerprintExpressionRulesPage returns a searchable, paginated view of
+// the bundled pack. It is read-only: operators inspect the pack but cannot edit
+// individual generated rules.
+func (d *DB) ListWebFingerprintExpressionRulesPage(query string, limit, offset int) ([]WebFingerprintExpressionRuleView, int, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	where := ""
+	args := []any{}
+	if q := strings.TrimSpace(query); q != "" {
+		pattern := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+		where = `WHERE (name ILIKE $1 ESCAPE '\' OR technology ILIKE $1 ESCAPE '\'
+       OR company ILIKE $1 ESCAPE '\' OR category ILIKE $1 ESCAPE '\'
+       OR parent_category ILIKE $1 ESCAPE '\')`
+		args = append(args, pattern)
+	}
+	var total int
+	if err := d.QueryRow(`SELECT count(*) FROM web_fingerprint_expression_rules `+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, limit, offset)
+	rows, err := d.Query(`
+SELECT id, fingerprint_id, name, technology, category, parent_category, company,
+       expression, source, source_url, license, package, package_version
+FROM web_fingerprint_expression_rules `+where+`
+ORDER BY name, id
+LIMIT $`+strconv.Itoa(len(args)-1)+` OFFSET $`+strconv.Itoa(len(args)), args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []WebFingerprintExpressionRuleView{}
+	for rows.Next() {
+		var (
+			rule WebFingerprintExpressionRuleView
+			raw  []byte
+		)
+		if err := rows.Scan(&rule.ID, &rule.FingerprintID, &rule.Name, &rule.Technology,
+			&rule.Category, &rule.ParentCategory, &rule.Company, &raw, &rule.Source,
+			&rule.SourceURL, &rule.License, &rule.Package, &rule.PackageVersion); err != nil {
+			return nil, 0, err
+		}
+		var expr fingerprintExpression
+		if err := json.Unmarshal(raw, &expr); err == nil && compileExpression(&expr) {
+			rule.Summary = expressionSummary(expr.Roots)
+		}
+		out = append(out, rule)
+	}
+	return out, total, rows.Err()
+}
+
+func expressionSummary(roots []fingerprintExprNode) string {
+	counts := map[string]int{}
+	var walk func(node *fingerprintExprNode)
+	walk = func(node *fingerprintExprNode) {
+		if len(node.Conditions) > 0 {
+			for i := range node.Conditions {
+				walk(&node.Conditions[i])
+			}
+			return
+		}
+		key := node.Location + " " + node.MatchType
+		counts[key]++
+	}
+	for i := range roots {
+		walk(&roots[i])
+	}
+	order := []string{"header contains", "title contains", "body contains", "header not_contains", "title not_contains", "body not_contains"}
+	parts := make([]string, 0, len(counts))
+	for _, key := range order {
+		if counts[key] > 0 {
+			parts = append(parts, fmt.Sprintf("%s ×%d", key, counts[key]))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	if len(roots) > 1 {
+		parts = append(parts, "OR alternatives")
+	}
+	return strings.Join(parts, " · ")
 }
 
 func compileExpression(expr *fingerprintExpression) bool {

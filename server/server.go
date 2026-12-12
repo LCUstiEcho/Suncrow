@@ -1033,6 +1033,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/scan/risk-calendar", perm.View, s.riskCalendar)
 	s.handle(mux, "POST /api/scan/risk-calendar/sync", perm.Operate, s.syncRiskCalendarNow)
 	s.handle(mux, "GET /api/scan/fingerprints", perm.View, s.listWebFingerprintRules)
+	s.handle(mux, "GET /api/scan/fingerprints/expressions", perm.View, s.listWebFingerprintExpressions)
 	s.handle(mux, "POST /api/scan/fingerprints", perm.Operate, s.createWebFingerprintRule)
 	s.handle(mux, "PUT /api/scan/fingerprints/{id}", perm.Operate, s.updateWebFingerprintRule)
 	s.handle(mux, "DELETE /api/scan/fingerprints/{id}", perm.Operate, s.deleteWebFingerprintRule)

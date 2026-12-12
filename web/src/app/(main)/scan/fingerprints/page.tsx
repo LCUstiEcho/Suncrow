@@ -2,7 +2,16 @@
 
 import * as React from "react";
 
-import { FingerprintIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  FingerprintIcon,
+  ListTreeIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+  UploadIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
@@ -26,7 +35,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { apiFetch } from "@/lib/api-fetch";
-import type { WebFingerprintExpressionPackage, WebFingerprintRule } from "@/lib/types";
+import type { WebFingerprintExpressionPackage, WebFingerprintExpressionRule, WebFingerprintRule } from "@/lib/types";
 
 import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
 
@@ -61,6 +70,12 @@ const emptyDraft: RuleDraft = {
 export default function WebFingerprintsPage() {
   const [rules, setRules] = React.useState<RuleWithProvenance[]>([]);
   const [packages, setPackages] = React.useState<WebFingerprintExpressionPackage[]>([]);
+  const [packOpen, setPackOpen] = React.useState(false);
+  const [packQuery, setPackQuery] = React.useState("");
+  const [packPage, setPackPage] = React.useState(1);
+  const [packRules, setPackRules] = React.useState<WebFingerprintExpressionRule[]>([]);
+  const [packTotal, setPackTotal] = React.useState(0);
+  const [packLoading, setPackLoading] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [query, setQuery] = React.useState("");
   const [sourceFilter, setSourceFilter] = React.useState("");
@@ -74,6 +89,7 @@ export default function WebFingerprintsPage() {
   const [importFile, setImportFile] = React.useState<File | null>(null);
   const [importName, setImportName] = React.useState("");
   const [importVersion, setImportVersion] = React.useState("");
+  const packPageSize = 50;
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -91,6 +107,40 @@ export default function WebFingerprintsPage() {
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (!packOpen) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setPackLoading(true);
+      void api
+        .scanFingerprintExpressions(packQuery.trim(), packPage, packPageSize)
+        .then((payload) => {
+          if (cancelled) return;
+          setPackRules(payload.rules ?? []);
+          setPackTotal(payload.total ?? 0);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            toast.error(t("Failed to load bundled fingerprint rules: {error}", { error: (err as Error).message }));
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setPackLoading(false);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [packOpen, packPage, packQuery]);
+
+  const openPack = (query = "") => {
+    setPackQuery(query);
+    setPackPage(1);
+    setPackOpen(true);
+  };
+  const packPages = Math.max(1, Math.ceil(packTotal / packPageSize));
 
   const openCreate = () => {
     setEditing(null);
@@ -231,35 +281,44 @@ export default function WebFingerprintsPage() {
       />
 
       {packages.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs">
-          <Badge variant="outline" className="gap-1 font-normal">
-            <FingerprintIcon className="size-3.5" />
-            {t("Bundled fingerprint packs")}
-          </Badge>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {packages.map((pack) => (
-            <span key={`${pack.source}:${pack.package_version}`} className="flex items-center gap-1.5">
-              <Badge variant="secondary" className="font-mono text-[10px]">
-                {pack.package}@{pack.package_version}
-              </Badge>
-              <span className="tabular-nums">
-                {pack.count.toLocaleString()} {t("rules")}
-              </span>
-              <span className="text-muted-foreground">{pack.license}</span>
-              {pack.source_url ? (
-                <a
-                  href={pack.source_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-muted-foreground underline-offset-2 hover:underline"
-                >
-                  {t("Source")}
-                </a>
-              ) : null}
-            </span>
+            <Card key={`${pack.source}:${pack.package_version}`} className="border-primary/20 bg-primary/[0.03]">
+              <CardContent className="flex items-center gap-3 p-3">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <FingerprintIcon className="size-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-sm">{t("Bundled fingerprint pack")}</span>
+                    <Badge variant="secondary" className="font-mono text-[10px]">
+                      {pack.package}@{pack.package_version}
+                    </Badge>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
+                    <span className="font-medium text-foreground tabular-nums">
+                      {pack.count.toLocaleString()} {t("rules")}
+                    </span>
+                    <span>{pack.license}</span>
+                    {pack.source_url ? (
+                      <a
+                        href={pack.source_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline-offset-2 hover:text-foreground hover:underline"
+                      >
+                        {t("Source")}
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => openPack()}>
+                  <ListTreeIcon className="size-4" />
+                  {t("View rules")}
+                </Button>
+              </CardContent>
+            </Card>
           ))}
-          <span className="text-muted-foreground">
-            {t("Read-only pack matched on title, headers and a bounded body preview.")}
-          </span>
         </div>
       ) : null}
 
@@ -372,6 +431,124 @@ export default function WebFingerprintsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog open={packOpen} onOpenChange={setPackOpen}>
+        <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-6xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FingerprintIcon className="size-5" />
+              {t("Bundled fingerprint rules")}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                "Read-only rules matched on title, response headers and an 8 KB body preview. Use search to inspect the pack.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              value={packQuery}
+              onChange={(event) => {
+                setPackQuery(event.target.value);
+                setPackPage(1);
+              }}
+              placeholder={t("Search name, technology, category or company")}
+              className="h-8 w-80"
+            />
+            <Badge variant="secondary" className="h-6 px-2 tabular-nums">
+              {packTotal.toLocaleString()} {t("rules")}
+            </Badge>
+            {packLoading ? <span className="text-muted-foreground text-xs">{t("Loading…")}</span> : null}
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+            <Table>
+              <TableHeader className="sticky top-0 z-10 bg-background">
+                <TableRow>
+                  <TableHead className="w-16">#</TableHead>
+                  <TableHead>{t("Name")}</TableHead>
+                  <TableHead>{t("Technology")}</TableHead>
+                  <TableHead className="w-44">{t("Category")}</TableHead>
+                  <TableHead className="w-52">{t("Company")}</TableHead>
+                  <TableHead className="w-72">{t("Conditions")}</TableHead>
+                  <TableHead className="w-40">{t("Source")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {packRules.map((rule) => (
+                  <TableRow key={rule.id}>
+                    <TableCell className="text-muted-foreground text-xs tabular-nums">{rule.id}</TableCell>
+                    <TableCell>
+                      <div className="font-medium text-sm">{rule.technology}</div>
+                      <div
+                        className="max-w-[260px] truncate font-mono text-[10px] text-muted-foreground"
+                        title={rule.fingerprint_id}
+                      >
+                        {rule.fingerprint_id}
+                      </div>
+                    </TableCell>
+                    <TableCell className="max-w-[220px] truncate text-xs" title={rule.name}>
+                      {rule.name}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="max-w-[160px] truncate font-normal text-[10px]">
+                        {rule.category || rule.parent_category || "—"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="max-w-[220px] truncate text-xs" title={rule.company}>
+                      {rule.company || "—"}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground text-xs">
+                      {rule.summary ? rule.summary.replace("OR alternatives", t("OR alternatives")) : "—"}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="secondary"
+                        className="max-w-[180px] truncate font-mono text-[10px]"
+                        title={`${rule.source} · ${rule.license}`}
+                      >
+                        {rule.package}@{rule.package_version}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {!packLoading && packRules.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={7} className="h-40 text-center text-muted-foreground">
+                      <FingerprintIcon className="mx-auto mb-2 size-6 opacity-50" />
+                      {t("No bundled fingerprint rules match this search.")}
+                    </TableCell>
+                  </TableRow>
+                ) : null}
+              </TableBody>
+            </Table>
+          </div>
+          <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
+            <span className="text-muted-foreground text-xs">
+              {t("Page {page} of {pages}", { page: packPage, pages: packPages })}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={packLoading || packPage <= 1}
+                onClick={() => setPackPage((value) => Math.max(1, value - 1))}
+              >
+                <ChevronLeftIcon className="size-4" />
+                {t("Previous")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={packLoading || packPage >= packPages}
+                onClick={() => setPackPage((value) => Math.min(packPages, value + 1))}
+              >
+                {t("Next")}
+                <ChevronRightIcon className="size-4" />
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-xl">
