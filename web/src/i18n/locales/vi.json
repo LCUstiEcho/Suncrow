@@ -5107,5 +5107,8 @@
   "Approve for this task": "Phê duyệt cho tác vụ này",
   "Approve failed": "Phê duyệt thất bại",
   "Endpoint drift": "Lệch endpoint",
+  "Shared hits": "Yêu cầu dùng chung",
+  "Stale hits": "Phản hồi cũ",
+  "Last success": "Thành công gần nhất",
   "Expected: {url}": "Mong đợi: {url}"
 }

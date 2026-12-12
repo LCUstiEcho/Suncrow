@@ -2,6 +2,8 @@ export interface AssetSourceRuntime {
   source: string;
   requests: number;
   cache_hits: number;
+  shared_hits: number;
+  stale_hits: number;
   rate_waits: number;
   failures: number;
   last_error?: string;

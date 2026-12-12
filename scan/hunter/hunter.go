@@ -91,6 +91,7 @@ func (c Client) Search(ctx context.Context, query string, page, size int) (*Resu
 		RateKey:     rateKey,
 		CacheKey:    cacheKey,
 		TTL:         ttl,
+		StaleTTL:    10 * time.Minute,
 		MinInterval: c.MinInterval,
 		MaxBytes:    8 << 20,
 		Cacheable: func(status int, body []byte) bool {

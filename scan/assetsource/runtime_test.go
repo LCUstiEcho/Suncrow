@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -38,6 +40,211 @@ func TestFetchCachesSuccessfulResponse(t *testing.T) {
 	}
 	stats := rt.Snapshot("test")
 	if stats.Requests != 1 || stats.CacheHits != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+func TestFetchCoalescesConcurrentRequests(t *testing.T) {
+	rt := NewRuntime(4)
+	var calls atomic.Int32
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	do := func(ctx context.Context) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			started <- struct{}{}
+		}
+		select {
+		case <-release:
+			return response(http.StatusOK, `{"ok":true}`), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	opts := Options{
+		Source: "test", RateKey: "k", CacheKey: "cache",
+		TTL: time.Minute, StaleTTL: 10 * time.Minute,
+	}
+	const workers = 8
+	begin := make(chan struct{})
+	results := make(chan *Response, workers)
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-begin
+			resp, err := Fetch(context.Background(), rt, opts, do)
+			results <- resp
+			errs <- err
+		}()
+	}
+	close(begin)
+	<-started
+	deadline := time.Now().Add(time.Second)
+	for {
+		rt.mu.Lock()
+		current := rt.flights["cache"]
+		waiters := 0
+		if current != nil {
+			waiters = current.waiters
+		}
+		rt.mu.Unlock()
+		if waiters == workers-1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatalf("waiters = %d, want %d", waiters, workers-1)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	wg.Wait()
+	close(results)
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for resp := range results {
+		if resp == nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("response = %+v", resp)
+		}
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("upstream calls = %d, want 1", got)
+	}
+	stats := rt.Snapshot("test")
+	if stats.Requests != 1 || stats.SharedHits != workers-1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+func TestFetchFallsBackToStaleOnServerError(t *testing.T) {
+	rt := NewRuntime(4)
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	rt.now = func() time.Time { return now }
+	calls := 0
+	do := func(context.Context) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return response(http.StatusOK, `{"version":1}`), nil
+		}
+		return response(http.StatusServiceUnavailable, `maintenance`), nil
+	}
+	opts := Options{
+		Source: "test", RateKey: "k", CacheKey: "cache",
+		TTL: time.Minute, StaleTTL: 10 * time.Minute,
+	}
+	first, err := Fetch(context.Background(), rt, opts, do)
+	if err != nil || first.StatusCode != http.StatusOK {
+		t.Fatalf("first fetch: %+v %v", first, err)
+	}
+	now = now.Add(3 * time.Minute)
+	second, err := Fetch(context.Background(), rt, opts, do)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.StatusCode != http.StatusOK || !second.StaleHit || string(second.Body) != `{"version":1}` {
+		t.Fatalf("stale response = %+v", second)
+	}
+	stats := rt.Snapshot("test")
+	if stats.Requests != 2 || stats.Failures != 1 || stats.StaleHits != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+func TestFetchFallsBackToStaleOnTransportError(t *testing.T) {
+	rt := NewRuntime(4)
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	rt.now = func() time.Time { return now }
+	calls := 0
+	do := func(context.Context) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return response(http.StatusOK, `cached`), nil
+		}
+		return nil, io.ErrUnexpectedEOF
+	}
+	opts := Options{
+		Source: "test", RateKey: "k", CacheKey: "cache",
+		TTL: time.Minute, StaleTTL: 10 * time.Minute,
+	}
+	if _, err := Fetch(context.Background(), rt, opts, do); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	second, err := Fetch(context.Background(), rt, opts, do)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.StatusCode != http.StatusOK || !second.StaleHit || string(second.Body) != `cached` {
+		t.Fatalf("stale response = %+v", second)
+	}
+}
+
+func TestFetchDoesNotUseStaleForClientError(t *testing.T) {
+	rt := NewRuntime(4)
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	rt.now = func() time.Time { return now }
+	calls := 0
+	do := func(context.Context) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return response(http.StatusOK, `cached`), nil
+		}
+		return response(http.StatusNotFound, `missing`), nil
+	}
+	opts := Options{
+		Source: "test", RateKey: "k", CacheKey: "cache",
+		TTL: time.Minute, StaleTTL: 10 * time.Minute,
+	}
+	if _, err := Fetch(context.Background(), rt, opts, do); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	second, err := Fetch(context.Background(), rt, opts, do)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.StatusCode != http.StatusNotFound || second.StaleHit || string(second.Body) != `missing` {
+		t.Fatalf("response = %+v", second)
+	}
+	if stats := rt.Snapshot("test"); stats.StaleHits != 0 {
+		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+func TestFetchRejectsStaleAfterWindow(t *testing.T) {
+	rt := NewRuntime(4)
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	rt.now = func() time.Time { return now }
+	calls := 0
+	do := func(context.Context) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return response(http.StatusOK, `cached`), nil
+		}
+		return response(http.StatusServiceUnavailable, `maintenance`), nil
+	}
+	opts := Options{
+		Source: "test", RateKey: "k", CacheKey: "cache",
+		TTL: time.Minute, StaleTTL: 10 * time.Minute,
+	}
+	if _, err := Fetch(context.Background(), rt, opts, do); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(12 * time.Minute)
+	second, err := Fetch(context.Background(), rt, opts, do)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.StatusCode != http.StatusServiceUnavailable || second.StaleHit {
+		t.Fatalf("response = %+v", second)
+	}
+	if stats := rt.Snapshot("test"); stats.StaleHits != 0 {
 		t.Fatalf("stats = %+v", stats)
 	}
 }

@@ -27,6 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { AssetSourceRuntime, AssetSourceRuntimeResponse } from "@/lib/asset-source-runtime";
+import { formatShortDateTime } from "@/lib/format";
 import type { SSProject, SSTask } from "@/lib/types";
 
 import { AppStorePanel } from "./_components/appstore-panel";
@@ -165,10 +166,20 @@ function SourceRuntimeCard() {
                   <span className="text-right tabular-nums">{item.requests}</span>
                   <span className="text-muted-foreground">{t("Cache hits")}</span>
                   <span className="text-right tabular-nums">{item.cache_hits}</span>
+                  <span className="text-muted-foreground">{t("Shared hits")}</span>
+                  <span className="text-right tabular-nums">{item.shared_hits}</span>
+                  <span className="text-muted-foreground">{t("Stale hits")}</span>
+                  <span className="text-right tabular-nums">{item.stale_hits}</span>
                   <span className="text-muted-foreground">{t("Rate waits")}</span>
                   <span className="text-right tabular-nums">{item.rate_waits}</span>
                   <span className="text-muted-foreground">{t("Avg latency")}</span>
                   <span className="text-right tabular-nums">{item.avg_latency_ms} ms</span>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-3 border-t pt-1.5 text-xs">
+                  <span className="text-muted-foreground">{t("Last success")}</span>
+                  <span className="truncate tabular-nums">
+                    {formatShortDateTime(item.last_success_at, { empty: t("Never") })}
+                  </span>
                 </div>
                 {item.last_error ? (
                   <p className="mt-1 truncate text-red-600 text-xs" title={item.last_error}>

@@ -73,6 +73,7 @@ func (c Client) Lookup(ctx context.Context, domain string) (Record, error) {
 		RateKey:     rateKey,
 		CacheKey:    cacheKey,
 		TTL:         ttl,
+		StaleTTL:    6 * time.Hour,
 		MinInterval: c.MinInterval,
 		MaxBytes:    1 << 20,
 	}, func(ctx context.Context) (*http.Response, error) {

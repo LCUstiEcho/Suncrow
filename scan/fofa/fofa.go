@@ -253,7 +253,7 @@ func (c *Client) searchOnce(ctx context.Context, email, key, query string, field
 	endpoint := c.baseURL() + "/api/v1/search/all?" + q.Encode()
 	cacheKey := assetsource.Hash("fofa", "search", c.baseURL(), email, key, query,
 		strings.Join(fields, ","), strconv.Itoa(page), strconv.Itoa(size), strconv.FormatBool(full))
-	raw, err := c.get(ctx, endpoint, cacheKey, 2*time.Minute)
+	raw, err := c.get(ctx, endpoint, cacheKey, 2*time.Minute, 10*time.Minute)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -277,7 +277,7 @@ func (c *Client) Info(ctx context.Context) (*Info, error) {
 		q.Set("email", email)
 	}
 	cacheKey := assetsource.Hash("fofa", "info", c.baseURL(), email, key)
-	raw, err := c.get(ctx, c.baseURL()+"/api/v1/info/my?"+q.Encode(), cacheKey, 5*time.Minute)
+	raw, err := c.get(ctx, c.baseURL()+"/api/v1/info/my?"+q.Encode(), cacheKey, 5*time.Minute, 15*time.Minute)
 	if err != nil {
 		return nil, err
 	}
@@ -315,15 +315,17 @@ func (c *Client) rateKey() string {
 	return assetsource.Hash("fofa", strings.TrimSpace(c.Email), strings.TrimSpace(c.APIKey))
 }
 
-func (c *Client) get(ctx context.Context, endpoint, cacheKey string, ttl time.Duration) ([]byte, error) {
+func (c *Client) get(ctx context.Context, endpoint, cacheKey string, ttl, staleTTL time.Duration) ([]byte, error) {
 	if c.NoCache {
 		ttl = 0
+		staleTTL = 0
 	}
 	resp, err := assetsource.Fetch(ctx, c.Runtime, assetsource.Options{
 		Source:      "fofa",
 		RateKey:     c.rateKey(),
 		CacheKey:    cacheKey,
 		TTL:         ttl,
+		StaleTTL:    staleTTL,
 		MinInterval: c.MinInterval,
 		MaxBytes:    maxResponseBytes,
 		Cacheable:   cacheableFOFAResponse,
