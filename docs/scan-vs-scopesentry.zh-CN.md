@@ -15,6 +15,11 @@
 >
 > 本轮复核没有新增扫描引擎或工作流；`10dca330` 相对上一版主要增加指纹包浏览、
 > 指纹匹配端到端测试和 Sliver 只读镜像，不改变下表的扫描能力判断。
+>
+> 2026-12-12 后续增量：`0107_scan_content_sources.sql` 增加 Ed25519 签名内容源，
+> 只分发字典和 Nuclei 模板 ZIP，并逐包校验 SHA-256。它提升的是内容供应链可信度，
+> 不增加扫描引擎数量，因此不改变下表的引擎/插件计数口径。发布与验签规则见
+> `docs/scan-content-sources.zh-CN.md`。
 
 ## 1. 一句话结论
 
@@ -22,7 +27,7 @@
   20,024 行子域字典、10,769 行目录字典，以及 ksubdomain / rustscan 这类偏速度组件。
 - **Suncrow 明显更“深”**：12 个强类型引擎、24 条 DAG 工作流、结构化资产图谱、
   多源归一与 provenance、作业差异/历史、候选与 finding 去重、AI 原生消费、
-  scope/egress/镜像审计、节点生命周期和 active-passive 控制面。
+  scope/egress/镜像审计、节点生命周期、Ed25519 签名内容源和 active-passive 控制面。
 - **字典开箱覆盖已经追平**：Suncrow 保留 **309 / 216 条**的快速默认包，同时把
   **20,000 行子域**和 **20,115 行目录**的 balanced 包固定进扫描镜像；可通过
   `wordlist_profile=small|balanced` 按工作流选择。ScopeSentry 为 20,024 / 10,769 行。
