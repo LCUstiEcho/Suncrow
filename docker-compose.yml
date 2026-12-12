@@ -39,6 +39,7 @@ services:
       args:
         SUNCROW_VERSION: ${SUNCROW_VERSION:-dev}
         SUNCROW_REVISION: ${SUNCROW_REVISION:-}
+        NPM_REGISTRY: ${SUNCROW_NPM_REGISTRY:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     image: suncrow:local
