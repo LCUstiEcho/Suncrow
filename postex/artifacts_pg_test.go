@@ -122,6 +122,36 @@ func TestArtifactRemoveKeepsSharedBlobUntilLastReference(t *testing.T) {
 	}
 }
 
+// Executed actions keep evidence rows of their own even when their output is
+// byte-identical. The blob is still deduplicated by hash.
+func TestArtifactPutEvidenceKeepsRowsDistinct(t *testing.T) {
+	d := openPG(t)
+	ctx := context.Background()
+	suffix := time.Now().UnixNano()
+	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Artifact Evidence %d", suffix), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupPostexArtifactCompany(t, d, companyID)
+	sessionID := insertPostexTestSession(t, d, companyID, "beacon", fmt.Sprintf("evidence-%d", suffix))
+
+	store := NewArtifactStore(d, t.TempDir())
+	first, err := store.PutEvidence(ctx, companyID, sessionID, "download", "a.txt", "text/plain", strings.NewReader("same"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.PutEvidence(ctx, companyID, sessionID, "download", "b.txt", "text/plain", strings.NewReader("same"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID {
+		t.Fatalf("evidence artifact ids are both %d; want distinct rows", first.ID)
+	}
+	if first.StorageURI != second.StorageURI {
+		t.Fatalf("storage URIs differ: %q != %q; want a shared blob", first.StorageURI, second.StorageURI)
+	}
+}
+
 type recordingC2Adapter struct {
 	cancels int
 }

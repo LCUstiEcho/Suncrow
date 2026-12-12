@@ -669,7 +669,7 @@ func (s *Service) finishC2Outcome(ctx context.Context, action *db.PostexAction, 
 		if action.Action == "file_list" {
 			kind = "output"
 		}
-		artifact, putErr := s.Artifacts.Put(ctx, action.CompanyID, action.SessionID, kind, name, out.ContentType, bytes.NewReader(out.ArtifactData))
+		artifact, putErr := s.Artifacts.PutEvidence(ctx, action.CompanyID, action.SessionID, kind, name, out.ContentType, bytes.NewReader(out.ArtifactData))
 		if putErr != nil {
 			status = "failed"
 			errText = putErr.Error()

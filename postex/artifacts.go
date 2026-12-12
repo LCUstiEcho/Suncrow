@@ -40,6 +40,17 @@ func (s *ArtifactStore) blobPath(hash string) (string, error) {
 }
 
 func (s *ArtifactStore) Put(ctx context.Context, companyID, sessionID int64, kind, filename, contentType string, r io.Reader) (*db.PostexArtifact, error) {
+	return s.put(ctx, companyID, sessionID, kind, filename, contentType, true, r)
+}
+
+// PutEvidence always creates a row, even when the same bytes already exist in
+// the session. The blob remains content-addressed and shared, but each executed
+// action keeps its own artifact row so evidence stays attached to that action.
+func (s *ArtifactStore) PutEvidence(ctx context.Context, companyID, sessionID int64, kind, filename, contentType string, r io.Reader) (*db.PostexArtifact, error) {
+	return s.put(ctx, companyID, sessionID, kind, filename, contentType, false, r)
+}
+
+func (s *ArtifactStore) put(ctx context.Context, companyID, sessionID int64, kind, filename, contentType string, reuseRow bool, r io.Reader) (*db.PostexArtifact, error) {
 	if s == nil || s.DB == nil || strings.TrimSpace(s.Dir) == "" {
 		return nil, errors.New("artifact store is not configured")
 	}
@@ -77,10 +88,12 @@ func (s *ArtifactStore) Put(ctx context.Context, companyID, sessionID int64, kin
 		return nil, err
 	}
 	hash := hex.EncodeToString(h.Sum(nil))
-	if existing, err := s.DB.FindPostexArtifactByHash(ctx, sessionID, hash); err != nil {
-		return nil, err
-	} else if existing != nil {
-		return existing, nil
+	if reuseRow {
+		if existing, err := s.DB.FindPostexArtifactByHash(ctx, sessionID, hash); err != nil {
+			return nil, err
+		} else if existing != nil {
+			return existing, nil
+		}
 	}
 	path, err := s.blobPath(hash)
 	if err != nil {

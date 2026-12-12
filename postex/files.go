@@ -137,8 +137,8 @@ func (s *Service) FileOp(ctx context.Context, req FileRequest) (*db.PostexAction
 		source = "human"
 	}
 	request := map[string]any{
-		"reason":  strings.TrimSpace(req.Reason),
-		"path":    req.Path,
+		"reason":   strings.TrimSpace(req.Reason),
+		"path":     req.Path,
 		"new_path": req.NewPath,
 	}
 	if artifact != nil {
@@ -233,7 +233,7 @@ func (s *Service) executeFileAction(ctx context.Context, action *db.PostexAction
 			return s.finishFileFailure(ctx, action, err)
 		}
 		if action.Action == "file_read" && s.Artifacts != nil {
-			artifact, err := s.Artifacts.Put(ctx, action.CompanyID, action.SessionID, "output",
+			artifact, err := s.Artifacts.PutEvidence(ctx, action.CompanyID, action.SessionID, "output",
 				targetBaseName(reqPath), "text/plain; charset=utf-8", strings.NewReader(res.Output))
 			if err != nil {
 				return s.finishFileFailure(ctx, action, err)
@@ -309,7 +309,7 @@ func (s *Service) executeFileAction(ctx context.Context, action *db.PostexAction
 		if s.Artifacts == nil {
 			return s.finishFileFailure(ctx, action, errors.New("artifact store is not configured"))
 		}
-		artifact, err := s.Artifacts.Put(ctx, action.CompanyID, action.SessionID, "download",
+		artifact, err := s.Artifacts.PutEvidence(ctx, action.CompanyID, action.SessionID, "download",
 			targetBaseName(reqPath), "application/octet-stream", bytes.NewReader(data))
 		if err != nil {
 			return s.finishFileFailure(ctx, action, err)
