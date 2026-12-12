@@ -21,7 +21,7 @@ func TestCollectionPluginRegistryReviewInstallAndRevocation(t *testing.T) {
 	if err != nil {
 		SkipPGUnavailable(t, err)
 	}
-	defer d.Close()
+	t.Cleanup(func() { _ = d.Close() })
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -243,7 +243,7 @@ func TestCollectionPluginSourceScheduleClaim(t *testing.T) {
 	if err != nil {
 		SkipPGUnavailable(t, err)
 	}
-	defer d.Close()
+	t.Cleanup(func() { _ = d.Close() })
 
 	store := d.Scans()
 	source, err := store.CreateCollectionPluginSource(
