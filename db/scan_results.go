@@ -291,6 +291,10 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID,
 		if id > 0 {
 			out.Asset = true
 			out.AssetID = id
+			metadata := map[string]any(nil)
+			if payload.EdgeEvidence != nil {
+				metadata = map[string]any{"edge": payload.EdgeEvidence}
+			}
 			screenshotID := payload.ScreenshotArtifactID
 			skipReason := ""
 			if screenshotID > 0 && screenshotIsGenericErrorPage(payload.Asset) {
@@ -308,6 +312,7 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID,
 				ResponseBodyHash:     payload.ResponseBodyHash,
 				FirstSeen:            payload.FirstSeen,
 				ScreenshotArtifactID: screenshotID,
+				Metadata:             metadata,
 			}); err != nil {
 				return out, err
 			}

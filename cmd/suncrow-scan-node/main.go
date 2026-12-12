@@ -1344,6 +1344,7 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		}{
 			{"web_server", []string{"-web-server"}},
 			{"cdn", []string{"-cdn"}},
+			{"waf", []string{"-irh"}},
 			{"jarm", []string{"-jarm"}},
 			{"hash", []string{"-hash", "mmh3"}},
 			{"tls", []string{"-tls-grab"}},
@@ -2302,7 +2303,7 @@ func observationsFromResult(res *ingest.Result, params json.RawMessage) []scan.S
 		asset := a
 		payload := scan.ObservationPayload{
 			Asset: &asset, WebServer: a.WebServer, CDNName: a.CDNName,
-			JARM: a.JARM, Tags: a.Tags, TLS: a.TLS, ResponseBodyHash: a.ResponseBodyHash,
+			EdgeEvidence: a.EdgeEvidence, JARM: a.JARM, Tags: a.Tags, TLS: a.TLS, ResponseBodyHash: a.ResponseBodyHash,
 			ScreenshotArtifactID: a.ScreenshotArtifactID,
 		}
 		raw, _ := json.Marshal(payload)

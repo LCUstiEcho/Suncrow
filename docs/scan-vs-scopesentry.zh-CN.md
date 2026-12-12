@@ -17,7 +17,7 @@
   以及 active-passive 控制面。
 - **对“资产给 Agent 分析”这个目标，差距已经不是缺引擎**，而是采集广度、规则库规模和
   大规模速度。wildcard/IDN、企业/ICP/APP 目标解析、指纹/POC/字典包导入、指纹来源与
-  许可证、观测分页/导出、CDN 预检、声明式采集插件和只读 MCP Server 均已落地；下一阶段
+  许可证、观测分页/导出、CDN 预检、WAF challenge/anycast-likely 识别、声明式采集插件和只读 MCP Server 均已落地；下一阶段
   重点是继续扩大内置指纹库、补齐授权商店覆盖和大规模扫描速度。
 
 部署版本以 `git log -1`、`/api/health` 和节点上报版本为准；不要把本文的代码基线当成
@@ -59,7 +59,7 @@
 |---|---|---|---|
 | 端口扫描 | ✅ naabu 2.3.5 + nmap 7.95 | ✅ rustscan | 对等；rustscan 更快 |
 | 服务/协议指纹 | ✅ fingerprintx 1.1.19 + nmap `-sV` + product/version/CPE | ✅ fingerprintx | 对等；Suncrow 有快速和深度两条路径 |
-| CDN / WAF 预处理 | 🟡 naabu 前通过 CNAME 主动识别主流 CDN/WAF，结合既有 `cdn_name` 跳过并记录证据 | ✅ SkipCdn 插件主动判定 | 已补端口前预检；仍不是完整的 WAF challenge/anycast 识别 |
+| CDN / WAF 预处理 | ✅ naabu 前通过 CNAME 预检；httpx/fingerprintx 响应头进一步识别 CDN/WAF、challenge 和 anycast-likely | ✅ SkipCdn 插件主动判定 | 端口前预检与响应头边缘指纹已对等；额外保留触发信号和证据 |
 | IPv6 / UDP | ✅ IPv4/IPv6 分组、`-6` / `-iv 6`、nmap UDP、`udp-surface` | 🟡 rustscan 以 TCP 为主 | Suncrow 更强 |
 
 ### 3.3 Web 与内容
@@ -122,7 +122,8 @@
 16. 控制面：active-passive 单例角色和故障接管。
 17. 指纹来源/许可证：Web 指纹支持来源、许可证、包名和版本，并带内置起始规则包。
 18. APP 网络目标：APP 资产可维护域名/IP/URL 映射，企业资产扫描范围会自动展开。
-19. CDN 预检：端口扫描前按 CNAME 识别主流 CDN/WAF，跳过目标和证据写入作业选项。
+19. CDN 预检与边缘指纹：端口扫描前按 CNAME 识别主流 CDN/WAF；httpx/fingerprintx 响应头识别
+    provider、浏览器 challenge 和 anycast-likely，证据写入资产 `extra.edge` 和可筛选标签。
 20. 观测分页/导出：作业观测 API 和详情页支持分页、CSV 导出。
 21. 多商店适配：Apple iTunes 内置，授权商店通过 HTTP JSON 端点接入，同时支持手工导入。
 22. 采集插件：Ed25519 签名、出网白名单、逐跳重定向校验、限速、响应上限、字段映射、
@@ -162,7 +163,7 @@
 
 1. 指纹/POC/字典包导入、来源和许可证字段已完成；继续扩大内置规则库规模。
 2. wildcard/IDN、企业资产库/ICP/APP 网络目标映射已完成。
-3. CDN CNAME 预检已完成；继续补 WAF challenge 和 anycast 识别。
+3. [已完成] CDN CNAME 预检、WAF challenge 和 anycast-likely 识别。
 4. 观测过滤、分页和 CSV 导出已完成。
 5. 采集插件协议、管理页、签名分发、撤销和被动钩子已完成；继续补定时同步和运营工具。
 

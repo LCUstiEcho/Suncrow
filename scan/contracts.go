@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/LCUstiEcho/suncrow/scan/edge"
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
 	"golang.org/x/net/idna"
 )
@@ -490,23 +491,23 @@ func (b ScanResultBatch) Validate() error {
 // Candidate is a scanner hint awaiting triage. It becomes a finding only after
 // the evidence workflow confirms it.
 type Candidate struct {
-	ID            int64           `json:"id"`
-	JobID         int64           `json:"job_id"`
-	RunID         int64           `json:"run_id"`
-	ObservationID *int64          `json:"observation_id,omitempty"`
-	FindingID     *int64          `json:"finding_id,omitempty"`
-	Engine        string          `json:"engine"`
-	Severity      string          `json:"severity"`
-	Title         string          `json:"title"`
-	AssetKey      string          `json:"asset_key"`
-	Category      string          `json:"category"`
-	State         string          `json:"state"`
-	Data          json.RawMessage `json:"data"`
-	Fingerprint   string          `json:"fingerprint,omitempty"`
-	DuplicateOf   *int64          `json:"duplicate_of,omitempty"`
-	CanonicalJobID *int64         `json:"canonical_job_id,omitempty"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
+	ID             int64           `json:"id"`
+	JobID          int64           `json:"job_id"`
+	RunID          int64           `json:"run_id"`
+	ObservationID  *int64          `json:"observation_id,omitempty"`
+	FindingID      *int64          `json:"finding_id,omitempty"`
+	Engine         string          `json:"engine"`
+	Severity       string          `json:"severity"`
+	Title          string          `json:"title"`
+	AssetKey       string          `json:"asset_key"`
+	Category       string          `json:"category"`
+	State          string          `json:"state"`
+	Data           json.RawMessage `json:"data"`
+	Fingerprint    string          `json:"fingerprint,omitempty"`
+	DuplicateOf    *int64          `json:"duplicate_of,omitempty"`
+	CanonicalJobID *int64          `json:"canonical_job_id,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
 // Candidate categories share one triage flow but answer different questions:
@@ -1112,6 +1113,7 @@ type ObservationPayload struct {
 	Candidate        *CandidatePayload `json:"candidate,omitempty"`
 	WebServer        string            `json:"web_server,omitempty"`
 	CDNName          string            `json:"cdn_name,omitempty"`
+	EdgeEvidence     *edge.Evidence    `json:"edge_evidence,omitempty"`
 	JARM             string            `json:"jarm,omitempty"`
 	Tags             []string          `json:"tags,omitempty"`
 	TLS              json.RawMessage   `json:"tls,omitempty"`

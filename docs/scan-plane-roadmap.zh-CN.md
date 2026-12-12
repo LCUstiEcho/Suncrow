@@ -2,6 +2,10 @@
 
 > 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；rad 1.0 Chromium 浏览器爬虫与内置 `web-browser` 工作流已落地；只读 MCP Server（`POST /api/mcp/server`，11 个资产/扫描/漏洞工具）已落地；控制面 active-active 仍属后续。
 > 更新（2026-12-12）：`0099_asset_ingest_hooks.sql` 已落地资产入库后的异步 webhook outbox：按资产类型/企业过滤、HMAC-SHA256 签名、指数退避重试、SSRF 防护、投递记录和 30 天保留；管理入口在“配置监控 → 资产钩子”。
+> 更新（2026-12-12）：httpx 与 fingerprintx 已接入 HTTP 边缘指纹：从响应头和页面标题识别
+> Cloudflare、Akamai、CloudFront、Fastly、Imperva、Sucuri、Azure Front Door、DataDome、
+> PerimeterX、Kasada、AWS WAF 等边缘/WAF，写入 `cdn_name`、`edge:*`、`waf*`、
+> `anycast-likely` 标签和 `extra.edge` 证据；不额外向目标发包。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 > 2026-12 增量：扫描内容支持 zip 批量导入（nuclei 模板/字典/Web 指纹 JSON，包名@版本、SHA-256、幂等与解压上限），扫描目标支持 `*.domain` 通配、Unicode 域名转 punycode、企业资产库/ICP/APP 网络目标自动解析；observations 支持 kind/asset_key/engine/q/since_id/category 过滤、分页和 CSV 导出；作业详情提供全部/URL/爬虫/敏感信息/目录视图；Web 指纹带来源/许可证，端口扫描前做 CDN CNAME 预检；多商店采集支持 Apple 内置和授权 HTTP JSON 适配器；声明式签名采集插件协议和管理页已落地。
@@ -80,6 +84,9 @@ Suncrow 单一控制面
 - App Store 资产源：`scan/appstore` 调用免密钥的 iTunes Search API，按企业导入 iOS 应用并保存平台、开发者、版本、图标和商店链接；Android 包、小程序和鸿蒙应用可在同一 Tab 手动批量导入，provenance 标记为 `appstore`；
 - 独立 ICP 数据源：`scan/icp` 支持运维配置的 HTTP 查询端点（`{domain}` 占位符、可选 Bearer Token），自动解析常见 JSON 字段并回填企业主域名的备案号；未配置供应商时可手动导入 `域名,ICP,单位` 记录；
 - 本机扫描节点 token 文件在控制面容器重建后仍保持 `65532:65532 0400`，节点可以继续读取；
+- HTTP 边缘指纹：httpx `-irh` 与 fingerprintx `responseHeaders` 复用现有响应，识别 CDN/WAF
+  厂商、浏览器 challenge、`anycast-likely` 和触发信号；标签可直接用于资产筛选，完整证据落
+  `extra.edge`，CNAME 预检只做厂商和 anycast-likely 补充，不单独推断 challenge；
 - 多控制面协调（active-passive，`SUNCROW_CONTROL_PLANE_HA=1` 启用）：触发调度、扫描计划、FOFA 刷新、页面监控、风险情报、通知、LLM 配额、聊天桥、证据 GC、扫描 artifact GC 和截图/探测采集等后台单例角色，统一由一个 PostgreSQL session advisory lock 选出唯一活动实例；其余实例继续提供 HTTP API 并每 5 秒重试，持锁实例崩溃或数据库连接断开时锁自动释放并完成接管。默认不开启时仍由单实例本地运行全部角色。`GET /api/system/control-plane` 返回实例 ID、运行模式、leader 状态、持锁时间和角色列表。任务运行态仍在进程内，因此多实例部署需要粘性会话，这不是 active-active；
 - `db/schema.sql` 已有资产、任务范围、漏洞、证据和任务图。
 
@@ -89,7 +96,6 @@ Suncrow 单一控制面
 - 弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
 - 采集插件分发已落地：管理员配置的签名 HTTPS 注册源、隔离目录、SystemAdmin 审核、撤销列表、
   版本切换和回滚（`0100_collection_plugin_registry.sql`）。不提供匿名公共市场，也不下载可执行代码；
-- 完整 WAF challenge/anycast 识别（CDN CNAME 预检已完成）；
 - ksubdomain/rustscan 可选引擎 benchmark。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API、运维演练和多控制面 active-passive 协调已落地，active-active 仍属于路线图。
@@ -1234,9 +1240,9 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
   Web 测绘、爬虫、目录、漏洞、敏感信息和页面监控。
 - **已补齐**：子域接管、被动 URL、敏感信息、fingerprintx、ffuf、rad、页面监控、
   自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、
-  节点生命周期和 active-passive 控制面。
-- **仍落后**：内置指纹规则库规模、授权商店/小程序覆盖面、完整 WAF 识别、
-  公共插件市场的运营规模、大规模 DNS/端口扫描速度。
+  节点生命周期、active-passive 控制面、WAF challenge 和 anycast-likely 识别。
+- **仍落后**：内置指纹规则库规模、授权商店/小程序覆盖面、公共插件市场的运营规模、
+  大规模 DNS/端口扫描速度。
 - **仍领先**：资产图谱与多源归一、作业间差异与历史、AI 原生消费、授权/出网/审计、
   节点生命周期、调度严格性和 active-passive 控制面。
 
@@ -1247,7 +1253,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 
 1. 继续扩大内置指纹规则库规模（来源/许可证和起始包已完成）；
 2. 授权商店和小程序采集覆盖面（Apple + 授权 HTTP 适配器已完成）；
-3. 完整 WAF challenge/anycast 识别（CDN CNAME 预检已完成）；
+3. [已完成] WAF challenge/anycast-likely 识别（响应头指纹 + CNAME 预检）；
 4. 采集插件签名分发、撤销列表和版本回滚（已完成，`0100_collection_plugin_registry.sql`）；
 5. 大规模 DNS/端口扫描 benchmark。
 

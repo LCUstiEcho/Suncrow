@@ -218,6 +218,10 @@ func (s *ScanStore) applyScanImport(importID, companyID, taskID int64, format, f
 				return fmt.Errorf("asset %d company: %w", i, err)
 			}
 		}
+		metadata := map[string]any(nil)
+		if a.EdgeEvidence != nil {
+			metadata = map[string]any{"edge": a.EdgeEvidence}
+		}
 		if err := as.UpdateAssetEnrichment(assetID, AssetEnrichment{
 			WebServer:            a.WebServer,
 			CDNName:              a.CDNName,
@@ -226,12 +230,13 @@ func (s *ScanStore) applyScanImport(importID, companyID, taskID int64, format, f
 			TLS:                  a.TLS,
 			ResponseBodyHash:     a.ResponseBodyHash,
 			ScreenshotArtifactID: a.ScreenshotArtifactID,
+			Metadata:             metadata,
 		}); err != nil {
 			return fmt.Errorf("asset %d enrichment: %w", i, err)
 		}
 		payload := scan.ObservationPayload{
 			Asset: &a, WebServer: a.WebServer, CDNName: a.CDNName, JARM: a.JARM,
-			Tags: a.Tags, TLS: a.TLS, ResponseBodyHash: a.ResponseBodyHash,
+			Tags: a.Tags, EdgeEvidence: a.EdgeEvidence, TLS: a.TLS, ResponseBodyHash: a.ResponseBodyHash,
 			ScreenshotArtifactID: a.ScreenshotArtifactID,
 		}
 		raw, err := json.Marshal(payload)

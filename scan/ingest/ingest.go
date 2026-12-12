@@ -22,6 +22,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/LCUstiEcho/suncrow/scan/edge"
 )
 
 // NotableMax caps the notable items returned per kind.
@@ -114,6 +116,7 @@ type Asset struct {
 	CDNName          string          `json:"cdn_name,omitempty"`
 	JARM             string          `json:"jarm,omitempty"`
 	Tags             []string        `json:"tags,omitempty"`
+	EdgeEvidence     *edge.Evidence  `json:"edge_evidence,omitempty"`
 	TLS              json.RawMessage `json:"tls,omitempty"`
 	ResponseBodyHash string          `json:"response_body_hash,omitempty"`
 	// ScreenshotArtifactID is filled by the scan node after it uploads the
@@ -563,13 +566,14 @@ type httpxResult struct {
 	Hash       struct {
 		BodyMMH3 string `json:"body_mmh3"`
 	} `json:"hash"`
-	Favicon       string          `json:"favicon"`
-	FaviconURL    string          `json:"favicon_url"`
-	FaviconPath   string          `json:"favicon_path"`
-	ContentLength int64           `json:"content_length"`
-	Host          string          `json:"host"`
-	IP            string          `json:"ip"`
-	TLS           json.RawMessage `json:"tls"`
+	Favicon       string            `json:"favicon"`
+	FaviconURL    string            `json:"favicon_url"`
+	FaviconPath   string            `json:"favicon_path"`
+	ContentLength int64             `json:"content_length"`
+	Host          string            `json:"host"`
+	IP            string            `json:"ip"`
+	Header        map[string]string `json:"header"`
+	TLS           json.RawMessage   `json:"tls"`
 }
 
 // faviconURL keeps the absolute favicon location httpx reports. Older httpx
@@ -614,6 +618,8 @@ func (s *Result) addHttpx(line []byte) {
 	item := Asset{Type: "service", URL: u, PageTitle: r.Title, Technologies: r.Tech,
 		WebServer: r.Webserver, CDNName: r.CDNName, JARM: r.JARMHash, FaviconMMH3: r.Favicon,
 		FaviconURL: faviconURL(u, r.FaviconURL, r.FaviconPath), TLS: r.TLS, ResponseBodyHash: r.Hash.BodyMMH3}
+	edgeEvidence := edge.Inspect(stringHeaderValues(r.Header), r.Tech, r.Title, r.StatusCode)
+	applyEdgeEvidence(&item, edgeEvidence)
 	for _, c := range []string{r.IP, r.Host} {
 		if ip := net.ParseIP(strings.TrimSpace(c)); ip != nil {
 			item.IP = ip.String()
@@ -630,7 +636,45 @@ func (s *Result) addHttpx(line []byte) {
 	s.note("urls", fmt.Sprintf("%s %d", u, r.StatusCode))
 	s.fact(fmt.Sprintf("httpx: %s responded with status %d", u, r.StatusCode),
 		map[string]any{"title": r.Title, "tech": r.Tech, "webserver": r.Webserver, "content_length": r.ContentLength,
-			"host": StripUserinfo(r.Host), "ip": r.IP, "tls": r.TLS})
+			"host": StripUserinfo(r.Host), "ip": r.IP, "tls": r.TLS, "edge": edgeEvidence})
+}
+
+func stringHeaderValues(headers map[string]string) map[string][]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(headers))
+	for key, value := range headers {
+		if value = strings.TrimSpace(value); value != "" {
+			out[key] = []string{value}
+		}
+	}
+	return out
+}
+
+func applyEdgeEvidence(asset *Asset, evidence edge.Evidence) {
+	if asset == nil || evidence.Empty() {
+		return
+	}
+	if strings.TrimSpace(asset.CDNName) == "" {
+		asset.CDNName = evidence.DisplayProvider()
+	}
+	asset.Tags = mergeTags(asset.Tags, evidence.Tags())
+	asset.EdgeEvidence = &evidence
+}
+
+func mergeTags(existing, extra []string) []string {
+	seen := make(map[string]bool, len(existing)+len(extra))
+	out := make([]string, 0, len(existing)+len(extra))
+	for _, values := range [][]string{existing, extra} {
+		for _, value := range values {
+			if value = strings.TrimSpace(value); value != "" && !seen[value] {
+				seen[value] = true
+				out = append(out, value)
+			}
+		}
+	}
+	return out
 }
 
 type ffufResult struct {

@@ -5,6 +5,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"github.com/LCUstiEcho/suncrow/scan/edge"
 )
 
 // fingerprintxResult mirrors the JSON emitted by fingerprintx v1.1.x. The
@@ -85,6 +87,8 @@ func (s *Result) addFingerprintx(line []byte) {
 		ServiceName: protocol, ServiceProduct: product, ServiceVersion: version, ServiceCPE: cpes,
 		Technologies: technologies,
 	}
+	edgeEvidence := edge.Inspect(fxHeaderValues(meta), technologies, "", statusCode)
+	applyEdgeEvidence(&base, edgeEvidence)
 	if statusCode > 0 {
 		base.StatusCode = &statusCode
 	}
@@ -122,7 +126,7 @@ func (s *Result) addFingerprintx(line []byte) {
 		"host": host, "ip": ip, "port": r.Port, "protocol": protocol,
 		"transport": transport, "tls": r.TLS, "product": product, "version": version,
 		"status": fxString(meta, "status"), "status_code": statusCode,
-		"technologies": technologies, "cpes": cpes,
+		"technologies": technologies, "cpes": cpes, "edge": edgeEvidence,
 	}
 	label := protocol
 	if version != "" {
@@ -227,4 +231,29 @@ func fxResponseHeader(meta map[string]any, name string) string {
 		}
 	}
 	return ""
+}
+
+func fxHeaderValues(meta map[string]any) map[string][]string {
+	headers, ok := meta["responseHeaders"].(map[string]any)
+	if !ok || len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(headers))
+	for key, value := range headers {
+		switch values := value.(type) {
+		case []any:
+			for _, item := range values {
+				if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+					out[key] = append(out[key], strings.TrimSpace(text))
+				}
+			}
+		case []string:
+			out[key] = append(out[key], values...)
+		case string:
+			if text := strings.TrimSpace(values); text != "" {
+				out[key] = append(out[key], text)
+			}
+		}
+	}
+	return out
 }

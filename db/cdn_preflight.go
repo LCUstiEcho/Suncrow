@@ -13,6 +13,7 @@ import (
 
 	"github.com/LCUstiEcho/suncrow/scan"
 	"github.com/LCUstiEcho/suncrow/scan/cdn"
+	"github.com/LCUstiEcho/suncrow/scan/edge"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -277,6 +278,11 @@ func (s *ScanStore) preflightResultBatch(batch scan.ScanResultBatch) scan.ScanRe
 			continue
 		}
 		payload.CDNName = provider
+		evidence := edge.FromProvider(provider)
+		payload.Tags = mergePreflightTags(payload.Tags, evidence.Tags())
+		if !evidence.Empty() {
+			payload.EdgeEvidence = &evidence
+		}
 		raw, err := json.Marshal(payload)
 		if err != nil {
 			continue
@@ -285,4 +291,18 @@ func (s *ScanStore) preflightResultBatch(batch scan.ScanResultBatch) scan.ScanRe
 		batch.Observations[i].RecordHash = ""
 	}
 	return batch
+}
+
+func mergePreflightTags(existing, extra []string) []string {
+	seen := make(map[string]bool, len(existing)+len(extra))
+	out := make([]string, 0, len(existing)+len(extra))
+	for _, values := range [][]string{existing, extra} {
+		for _, value := range values {
+			if value = strings.TrimSpace(value); value != "" && !seen[value] {
+				seen[value] = true
+				out = append(out, value)
+			}
+		}
+	}
+	return out
 }

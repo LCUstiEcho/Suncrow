@@ -49,7 +49,7 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	if err != nil || out != "output.jsonl" {
 		t.Fatalf("engineCommand: out=%q err=%v", out, err)
 	}
-	for _, flag := range []string{"-web-server", "-cdn", "-jarm", "-tls-grab", "-favicon", "-ss", "-esb", "-ehb", "-system-chrome", "-ho=-no-sandbox"} {
+	for _, flag := range []string{"-web-server", "-cdn", "-irh", "-jarm", "-tls-grab", "-favicon", "-ss", "-esb", "-ehb", "-system-chrome", "-ho=-no-sandbox"} {
 		if !slices.Contains(args, flag) {
 			t.Errorf("default httpx args missing %s: %v", flag, args)
 		}

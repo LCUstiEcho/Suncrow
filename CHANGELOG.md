@@ -24,6 +24,9 @@ All notable changes to Suncrow are documented in this file. The format is based 
 - Signed collection-plugin distribution (`0100_collection_plugin_registry.sql`): administrator
   configured HTTPS registries, Ed25519 index/entry signatures, quarantine and review, install,
   single-active-version rollback, digest/version/slug revocations, and SSRF-aware registry fetches.
+- HTTP edge fingerprinting: httpx response headers and fingerprintx metadata now identify
+  CDN/WAF providers, browser challenges and provider-managed anycast edges. Results are exposed
+  as filterable `edge:*`, `waf*` and `anycast-likely` tags plus `extra.edge` evidence.
 
 ## [0.1.0]
 
