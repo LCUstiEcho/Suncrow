@@ -219,6 +219,20 @@ const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }
     ],
   },
   {
+    id: "subdomain-bruteforce-balanced",
+    label: "Subdomain brute force (balanced 20k)",
+    stages: [
+      {
+        id: "bruteforce",
+        stage: "bruteforce",
+        engine: "dnsx",
+        input: "root_domain",
+        batch_size: 1,
+        params: { auto_wildcard: true, wordlist_profile: "balanced" },
+      },
+    ],
+  },
+  {
     id: "domain-full-discovery",
     label: "Passive + brute-force discovery",
     stages: [
@@ -230,6 +244,38 @@ const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }
         input: "root_domain",
         batch_size: 1,
         params: { auto_wildcard: true },
+      },
+      {
+        id: "websites",
+        stage: "websites",
+        engine: "httpx",
+        input: "subdomain",
+        batch_size: 100,
+        depends_on: ["discovery", "bruteforce"],
+      },
+      {
+        id: "vulnerability",
+        stage: "vulnerability",
+        engine: "nuclei",
+        input: "http_url",
+        batch_size: 50,
+        depends_on: ["websites"],
+        params: SEVERITY_PARAMS,
+      },
+    ],
+  },
+  {
+    id: "domain-full-discovery-balanced",
+    label: "Passive + balanced brute-force discovery",
+    stages: [
+      { id: "discovery", stage: "discovery", engine: "subfinder", input: "root_domain", batch_size: 1 },
+      {
+        id: "bruteforce",
+        stage: "bruteforce",
+        engine: "dnsx",
+        input: "root_domain",
+        batch_size: 1,
+        params: { auto_wildcard: true, wordlist_profile: "balanced" },
       },
       {
         id: "websites",
@@ -271,6 +317,35 @@ const WORKFLOW_PRESETS: { id: string; label: string; stages: StageDefinition[] }
         batch_size: 1,
         depends_on: ["websites"],
         params: { auto_calibrate: true, recursion: true, recursion_depth: 1 },
+      },
+    ],
+  },
+  {
+    id: "web-dir-balanced",
+    label: "Directory discovery (balanced 20k)",
+    stages: [
+      { id: "discovery", stage: "discovery", engine: "subfinder", input: "root_domain", batch_size: 1 },
+      {
+        id: "websites",
+        stage: "websites",
+        engine: "httpx",
+        input: "subdomain",
+        batch_size: 100,
+        depends_on: ["discovery"],
+      },
+      {
+        id: "directories",
+        stage: "directories",
+        engine: "ffuf",
+        input: "http_url",
+        batch_size: 1,
+        depends_on: ["websites"],
+        params: {
+          auto_calibrate: true,
+          recursion: true,
+          recursion_depth: 1,
+          wordlist_profile: "balanced",
+        },
       },
     ],
   },
@@ -955,15 +1030,8 @@ function WorkflowGroup({
           </Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={selectedID}
-            onValueChange={setSelectedID}
-          >
-            <SelectTrigger
-              size="sm"
-              className="w-fit gap-1 font-mono text-[10px]"
-              aria-label={t("Workflow version")}
-            >
+          <Select value={selectedID} onValueChange={setSelectedID}>
+            <SelectTrigger size="sm" className="w-fit gap-1 font-mono text-[10px]" aria-label={t("Workflow version")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1191,6 +1259,8 @@ function WorkflowDialog({
     }
   }, [selected]);
   const wordlistContentID = Number(selectedParams.wordlist_content_id) || 0;
+  const wordlistProfile =
+    typeof selectedParams.wordlist_profile === "string" ? selectedParams.wordlist_profile : "small";
   const templateContentIDs = Array.isArray(selectedParams.template_content_ids)
     ? selectedParams.template_content_ids.map(Number).filter((id) => Number.isFinite(id) && id > 0)
     : [];
@@ -1256,7 +1326,10 @@ function WorkflowDialog({
     if (selected.params.trim()) {
       try {
         const parsed = JSON.parse(selected.params) as Record<string, unknown>;
-        if (engine !== "ffuf" && engine !== "dnsx") delete parsed.wordlist_content_id;
+        if (engine !== "ffuf" && engine !== "dnsx") {
+          delete parsed.wordlist_content_id;
+          delete parsed.wordlist_profile;
+        }
         if (engine !== "nuclei") delete parsed.template_content_ids;
         params = Object.keys(parsed).length > 0 ? JSON.stringify(parsed, null, 2) : "";
       } catch {
@@ -1608,22 +1681,30 @@ function WorkflowDialog({
                   {paramsError ? <p className="text-[10px] text-destructive">{paramsError}</p> : null}
                   {selected.engine === "nuclei" ? (
                     <p className="text-[10px] text-muted-foreground">
-                      {t("nuclei: set dast for fuzzing templates, headless for browser templates, and template_urls for online POCs.")}
+                      {t(
+                        "nuclei: set dast for fuzzing templates, headless for browser templates, and template_urls for online POCs.",
+                      )}
                     </p>
                   ) : null}
                   {selected.engine === "katana" ? (
                     <p className="text-[10px] text-muted-foreground">
-                      {t("Katana: JS/XHR extraction is on by default; set headless for SPA rendering and form_extraction for forms.")}
+                      {t(
+                        "Katana: JS/XHR extraction is on by default; set headless for SPA rendering and form_extraction for forms.",
+                      )}
                     </p>
                   ) : null}
                   {selected.engine === "rad" ? (
                     <p className="text-[10px] text-muted-foreground">
-                      {t("rad: Chromium executes JavaScript and follows rendered links; max_urls and exclude_static are enforced by the node before results are stored.")}
+                      {t(
+                        "rad: Chromium executes JavaScript and follows rendered links; max_urls and exclude_static are enforced by the node before results are stored.",
+                      )}
                     </p>
                   ) : null}
                   {selected.engine === "ffuf" ? (
                     <p className="text-[10px] text-muted-foreground">
-                      {t("ffuf: auto-calibrate is on by default; set recursion and recursion_depth to crawl deeper.")}
+                      {t(
+                        "ffuf: auto-calibrate is on by default; set recursion and recursion_depth to crawl deeper. Use wordlist_profile=balanced for the pinned 20k pack.",
+                      )}
                     </p>
                   ) : null}
                 </Field>
@@ -1651,6 +1732,30 @@ function WorkflowDialog({
                       {wordlists.length > 0
                         ? t("Uploaded wordlists are downloaded by the node before the engine starts.")
                         : t("Upload a wordlist in Content library to override the built-in dictionary.")}
+                    </p>
+                  </Field>
+                ) : null}
+                {selected.engine === "ffuf" || selected.engine === "dnsx" ? (
+                  <Field label={t("Built-in wordlist profile")}>
+                    <Select
+                      value={wordlistProfile}
+                      disabled={wordlistContentID > 0}
+                      onValueChange={(value) => updateParam("wordlist_profile", value === "small" ? undefined : value)}
+                    >
+                      <SelectTrigger className="w-full text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="small">{t("Small · fast starter pack")}</SelectItem>
+                        <SelectItem value="balanced">{t("Balanced · pinned 20k pack")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[10px] text-muted-foreground">
+                      {wordlistContentID > 0
+                        ? t("The uploaded wordlist takes precedence over the built-in profile.")
+                        : t(
+                            "Balanced uses a commit-pinned SecLists pack baked into the scan image; it is slower but much broader.",
+                          )}
                     </p>
                   </Field>
                 ) : null}

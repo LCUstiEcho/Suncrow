@@ -1,7 +1,7 @@
 # Suncrow 与 ScopeSentry 扫描能力对照
 
 > 核对基线（2026-12-12）：
-> - Suncrow `4df9359d`（`main`，本地与 `origin/main` 一致）。
+> - Suncrow `main`（2026-12-12，内容包扩充后）。
 > - `ScopeSentry` `d770b7a137ec2de15816fea4bd561f49cf486db2`。
 > - `ScopeSentry-Scan` `cf9a46e176f0bcba6c7000bcad8b0b72b872dc63`。
 >
@@ -17,12 +17,15 @@
 
 - **ScopeSentry 仍然更“宽”**：17 个内置插件、插件市场、6,843 条 Web 指纹、
   20,024 行子域字典、10,769 行目录字典，以及 ksubdomain / rustscan 这类偏速度组件。
-- **Suncrow 明显更“深”**：12 个强类型引擎、21 条 DAG 工作流、结构化资产图谱、
+- **Suncrow 明显更“深”**：12 个强类型引擎、24 条 DAG 工作流、结构化资产图谱、
   多源归一与 provenance、作业差异/历史、候选与 finding 去重、AI 原生消费、
   scope/egress/镜像审计、节点生命周期和 active-passive 控制面。
-- **当前最大差距不是引擎数量，而是开箱内容量**。Suncrow 的补充 Web 指纹为
-  **185 条**，内置子域/目录字典只有 **312 / 219 行**；ScopeSentry 分别为
-  **6,843 条**和 **20,024 / 10,769 行**。这会直接限制资产发现覆盖，优先级高于再引入新引擎。
+- **字典开箱覆盖已经追平**：Suncrow 保留 **312 / 219 行**的快速默认包，同时把
+  **20,000 行子域**和 **20,115 行目录**的 balanced 包固定进扫描镜像；可通过
+  `wordlist_profile=small|balanced` 按工作流选择。ScopeSentry 为 20,024 / 10,769 行。
+- **当前最大内容差距是 Web 指纹**：Suncrow 已从 185 条扩充到 **374 条**，但
+  ScopeSentry 仍有 **6,843 条**。下一步应继续做版本化、带来源/许可证和回归样例的
+  指纹内容包，而不是再盲目增加扫描引擎。
 - Suncrow 的漏洞模板并不弱：节点镜像固定 ProjectDiscovery `nuclei-templates`
   `v10.1.0`，本次核验为 **9,680 个 YAML**，并支持自定义模板/POC、在线模板 URL 和
   workflow URL。真正需要补的是 Web 指纹与字典，而不是盲目扩大 nuclei 数量。
@@ -32,10 +35,10 @@
 | 指标 | Suncrow `4df9359d` | ScopeSentry 两个仓 | 备注 |
 |---|---:|---:|---|
 | 扫描执行单元 | 12 个强类型引擎 | 17 个内置插件 | 两者不是同一计数口径 |
-| 编排模块 | 21 条内置 DAG 工作流 | 13 个主流水线模块 + PassiveScan/CustomPlugin | Suncrow 可按阶段组合 |
-| Web 指纹 | 185 条补充规则 | 6,843 条规则 | Suncrow 的 httpx 本身仍带 wappalyzergo |
-| 内置子域字典 | 312 行 | 20,024 行 | 都支持导入，但开箱覆盖差距大 |
-| 内置目录字典 | 219 行 | 10,769 行 | 同上 |
+| 编排模块 | 24 条内置 DAG 工作流 | 13 个主流水线模块 + PassiveScan/CustomPlugin | Suncrow 可按阶段组合 |
+| Web 指纹 | 374 条补充规则 | 6,843 条规则 | Suncrow 的 httpx 本身仍带 wappalyzergo |
+| 内置子域字典 | 312 行快速包 + 20,000 行 balanced 包 | 20,024 行 | 开箱覆盖已基本对等，Suncrow 默认仍走快速包 |
+| 内置目录字典 | 219 行快速包 + 20,115 行 balanced 包 | 10,769 行 | balanced 包更大，但不作为默认扫描强度 |
 | 漏洞模板 | nuclei-templates `v10.1.0`，9,680 个 YAML | nuclei + POC 导入 | ScopeSentry 未核验到同规模随仓模板包 |
 | MCP 工具 | 11 个，只读 | 17 个，含创建项目/模板/任务 | Suncrow 的只读是刻意边界 |
 | 外部资产源 | FOFA、Hunter、App Store、ICP、ScopeSentry、流量、文件导入、签名采集器 | 以平台采集、导入和插件为主 | Suncrow 已验证连接器更多 |
@@ -72,7 +75,7 @@
 |---|---|---|---|
 | 目标解析 | ✅ domain/subdomain/IP/CIDR/URL/wildcard/IDN/IPv6；企业资产库、ICP、APP 网络目标解析 | ✅ domain/URL/IP/CIDR/wildcard/IDN/IPv6；`CMP:`/`ICP:`/`APP:` 前缀 | 网络目标基本对等；Suncrow 与企业资产库结合更紧 |
 | 子域枚举 | ✅ subfinder 2.6.6 + dnsx 1.3.1；自动泛解析过滤 | ✅ subfinder 2.6.8 + ksubdomain | 对等；ScopeSentry 在超大字典速度上更强 |
-| 内置子域字典 | 🟡 312 行 | ✅ 20,024 行 | ScopeSentry 开箱覆盖明显更强 |
+| 内置子域字典 | ✅ 312 行快速包 + 20,000 行 balanced 包 | ✅ 20,024 行 | 已基本对等；Suncrow 可按工作流控制强度 |
 | 被动 URL | ✅ gau 2.2.4，合并 Wayback/CommonCrawl/OTX/urlscan | ✅ Wayback 聚合 Wayback/AlienVault/CommonCrawl | Suncrow 多一个 urlscan 源 |
 | Web 爬虫 | ✅ katana 1.1.2 + rad 1.0/Chromium | ✅ katana + rad | 对等 |
 | 子域接管 | ✅ nuclei takeover + CNAME 链、托管商指纹、NXDOMAIN/NODATA 证据 | ✅ 专用 SubdomainTakeover 插件 | 已对等；Suncrow 保留更多原始证据 |
@@ -95,9 +98,9 @@
 | 能力 | Suncrow | ScopeSentry | 判断 |
 |---|---|---|---|
 | HTTP 测绘/截图 | ✅ httpx 全字段；自动截图补全、重试、失效引用清理 | ✅ httpx + screenshot | 对等；Suncrow 自动补全更强 |
-| Web 指纹 | 🟡 httpx/wappalyzergo + 185 条补充规则 + 导入包 | ✅ wappalyzergo + 6,843 条规则 | ScopeSentry 规则覆盖明显更强 |
+| Web 指纹 | 🟡 httpx/wappalyzergo + 374 条补充规则 + 导入包 | ✅ wappalyzergo + 6,843 条规则 | ScopeSentry 规则覆盖仍明显更强 |
 | 目录扫描 | ✅ ffuf 2.3.0，自动校准、递归、内容管理 | ✅ SentryDir | 引擎能力对等 |
-| 内置目录字典 | 🟡 219 行 | ✅ 10,769 行 | ScopeSentry 开箱覆盖明显更强 |
+| 内置目录字典 | ✅ 219 行快速包 + 20,115 行 balanced 包 | ✅ 10,769 行 | Suncrow 的 balanced 包已超过对方，默认仍保持轻量 |
 | 漏洞扫描 | ✅ nuclei 3.3.7 + 9,680 个固定模板；自定义/在线模板 | ✅ nuclei 3.3.6 + POC 导入 | 对等；Suncrow 随镜像模板更完整 |
 | 敏感信息 | ✅ nuclei exposures + 自研模板 + trufflehog；文件/JS/PDF，节点侧掩码 | ✅ sensitive + trufflehog；支持 PDF | 对等；Suncrow 凭据处理更严 |
 | 页面监控 | ✅ 周期抓取、快照 diff、变化通知、scope 校验 | ✅ PageMonitoring | 对等 |
@@ -119,7 +122,7 @@
 
 | 能力 | Suncrow | ScopeSentry | 判断 |
 |---|---|---|---|
-| 工作流 | ✅ 21 条 DAG；typed stages；按阶段覆盖参数 | ✅ 13 主模块固定流水线 + 插件 | Suncrow 更灵活 |
+| 工作流 | ✅ 24 条 DAG；typed stages；按阶段覆盖参数 | ✅ 13 主模块固定流水线 + 插件 | Suncrow 更灵活 |
 | 定时调度 | ✅ cron/时区/错过策略/重叠策略/时间槽审计 | ✅ cron | Suncrow 更严格 |
 | 多节点 | ✅ 租约、标签、优先级、排空/维护、能力调度、资源健康 | ✅ 队列、节点模块配置、最大任务数 | Suncrow 更细 |
 | 版本治理 | ✅ 版本漂移、一键升级、闲时自动升级、维护态 | 🟡 插件安装/检查 | Suncrow 领先 |
@@ -132,7 +135,7 @@
 ## 5. Suncrow 已经对等或领先的部分
 
 1. 12 个固定版本引擎覆盖子域、DNS、HTTP、端口、服务、爬虫、目录、漏洞、敏感信息和被动 URL。
-2. 21 条可组合 DAG 工作流，覆盖 Web 基线、SPA、API、浏览器、目录、全端口、UDP、NSE、截图和秘密扫描。
+2. 24 条可组合 DAG 工作流，覆盖 Web 基线、SPA、API、浏览器、目录、全端口、UDP、NSE、截图和秘密扫描。
 3. nuclei-templates `v10.1.0` 固定进镜像，9,680 个 YAML，另有自定义/在线模板和 workflow。
 4. wildcard、IDN、IPv6、UDP、nmap NSE、自动泛解析过滤。
 5. 多源资产归一、provenance、质量分、资产族、CNAME/跳转关系。
@@ -152,9 +155,8 @@
 
 | # | 差距 | 现状 | 影响 | 建议 |
 |---|---|---|---|---|
-| 1 | 内置 Web 指纹库 | Suncrow 185 条补充规则；ScopeSentry 6,843 条 | IoT、国产设备、管理后台和行业系统识别覆盖不足 | 做版本化、带来源/许可证的指纹内容包；先补国产设备、OA、VPN、网关、监控和常见后台 |
-| 2 | 内置子域/目录字典 | Suncrow 312 / 219 行；ScopeSentry 20,024 / 10,769 行 | 开箱资产发现深度明显不足，用户必须自行导入字典 | 提供 curated 字典包：子域 2 万级、目录 1 万级；按工作流设置默认包并支持节点按需下载 |
-| 3 | Android/小程序官方采集 | Suncrow 有 iOS、授权商店适配器、手工导入；ScopeSentry 公开代码未核验自动采集器 | 移动端资产覆盖依赖运营方接口，无法稳定自动化 | 只接有正式授权的 Google/华为/小米/OPPO/vivo/应用宝及微信/支付宝/百度小程序接口，并保留来源和授权凭据 |
+| 1 | 内置 Web 指纹库 | Suncrow 374 条补充规则；ScopeSentry 6,843 条 | 国产 OA、安全设备、BMC、视频设备和行业系统已有基础覆盖，但长尾产品仍不足 | 继续做版本化、带来源/许可证和回归样例的指纹内容包，优先补行业系统与设备型号差异 |
+| 2 | Android/小程序官方采集 | Suncrow 有 iOS、授权商店适配器、手工导入；ScopeSentry 公开代码未核验自动采集器 | 移动端资产覆盖依赖运营方接口，无法稳定自动化 | 只接有正式授权的 Google/华为/小米/OPPO/vivo/应用宝及微信/支付宝/百度小程序接口，并保留来源和授权凭据 |
 
 ### P1：影响规模、生态和长期运营
 
@@ -174,10 +176,10 @@
 
 **第一阶段：内容覆盖（最高优先级）**
 
-1. 建立签名内容包格式，统一承载 Web 指纹、子域字典、目录字典、nuclei 模板/POC 和采集器清单。
-2. 先发布 Suncrow 自有 curated 包：补充指纹优先覆盖国产设备与常见企业系统；字典先达到子域 2 万、目录 1 万。
-3. 内容包带来源、许可证、版本、SHA-256、适用引擎和回滚版本；节点按需下载，不把大字典塞进主镜像。
-4. 增加包级回归样例，评测命中率、误报率和去重效果。
+1. 已落地第一版 curated 包：374 条自有 Web 指纹，固定 commit + SHA-256 的 20k 子域/20k 目录 balanced 字典。
+2. 建立签名内容包格式，统一承载 Web 指纹、子域字典、目录字典、nuclei 模板/POC 和采集器清单。
+3. 继续扩充高价值国产系统、安全设备、BMC、视频设备和行业系统指纹，并保留来源、许可证和版本。
+4. 增加包级回归样例，评测命中率、误报率和去重效果；内容包支持按节点能力按需下载与回滚。
 
 **第二阶段：移动端与授权数据源**
 
@@ -208,6 +210,7 @@ rg -n 'name:\s+"[a-z0-9-]+"' db/scan_profiles.go
 (Select-String -Path db/web_fingerprint_builtin.go -Pattern '^\s*\{"[^"]+",').Matches.Count
 Get-Content scan/wordlists/subdomains.txt | Measure-Object -Line
 Get-Content scan/wordlists/common.txt | Measure-Object -Line
+Get-Content scan/wordlists/SOURCES.md
 
 # ScopeSentry 指纹和字典
 $f = Get-Content internal/constants/assets/fingerprint -Raw | ConvertFrom-Json

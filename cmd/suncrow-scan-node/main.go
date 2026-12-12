@@ -1295,7 +1295,11 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 	case "dnsx":
 		wordlist := paramString(p, "wordlist")
 		if wordlist == "" {
-			wordlist = defaultDNSXWordlist
+			var err error
+			wordlist, err = builtinWordlistPath("dnsx", paramString(p, "wordlist_profile"))
+			if err != nil {
+				return nil, "", err
+			}
 		}
 		args := []string{"-d", "/work/input.txt", "-w", wordlist, "-silent", "-o", "/work/output.txt"}
 		// A wildcard root resolves every invented label. Auto-wildcard keeps the
@@ -1795,6 +1799,35 @@ const defaultFFUFWordlist = "/opt/suncrow/wordlists/common.txt"
 // override it per stage with params.wordlist.
 const defaultDNSXWordlist = "/opt/suncrow/wordlists/subdomains.txt"
 
+// Balanced profiles use the pinned SecLists packs baked into the scan image.
+// They are opt-in because brute forcing 20k labels or paths is materially
+// slower than the curated starter lists.
+const (
+	balancedDNSXWordlist = "/opt/suncrow/wordlists/subdomains-top20k.txt"
+	balancedFFUFWordlist = "/opt/suncrow/wordlists/directories-raft-small.txt"
+)
+
+func builtinWordlistPath(engine, profile string) (string, error) {
+	profile = strings.ToLower(strings.TrimSpace(profile))
+	if profile == "" || profile == "small" {
+		switch engine {
+		case "dnsx":
+			return defaultDNSXWordlist, nil
+		case "ffuf":
+			return defaultFFUFWordlist, nil
+		}
+	}
+	if profile == "balanced" {
+		switch engine {
+		case "dnsx":
+			return balancedDNSXWordlist, nil
+		case "ffuf":
+			return balancedFFUFWordlist, nil
+		}
+	}
+	return "", fmt.Errorf("unsupported wordlist_profile %q for %s: use small or balanced", profile, engine)
+}
+
 // ffufCommand builds one ffuf invocation. Unlike the other engines ffuf does
 // not accept a target list: the node runs one ffuf work item per URL and
 // appends FUZZ to that URL.
@@ -1806,7 +1839,11 @@ func ffufCommand(targets []string, params json.RawMessage) ([]string, string, er
 	_ = json.Unmarshal(params, &p)
 	wordlist := paramString(p, "wordlist")
 	if wordlist == "" {
-		wordlist = defaultFFUFWordlist
+		var err error
+		wordlist, err = builtinWordlistPath("ffuf", paramString(p, "wordlist_profile"))
+		if err != nil {
+			return nil, "", err
+		}
 	}
 	target := strings.TrimSpace(targets[0])
 	if target == "" {

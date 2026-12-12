@@ -1,6 +1,6 @@
 # Suncrow 工具与执行面清单
 
-> 核对基线：`71b4e473`（本地 / origin / Kali 一致），2026-12-11。
+> 核对基线：`main`（2026-12-12，内容包扩充后）。
 > 数据来源：`tools` 表（78 行，全部 builtin）、`scan_engine_packs`、`scan_nodes.capabilities`、
 > `Dockerfile` / `Dockerfile.worker` / `Dockerfile.scan-engine`，以及运行中容器的 `command -v` 实测。
 >
@@ -99,11 +99,12 @@ Agent 工具调用
 | urls | 2.2.4 | domain / root_domain / subdomain | gau 被动 URL 收集 |
 | trufflehog | 3.100.1 | URL | 下载体敏感信息扫描，节点侧强制哈希/掩码 |
 
-节点镜像（`Dockerfile.scan-engine`）另含 Chromium、字体、`common.txt` /
-`subdomains.txt` 字典与
-`nuclei-templates`（基线快照 9,642 个 YAML，2024-12-04）。模板随镜像构建固定，不自动更新。
+节点镜像（`Dockerfile.scan-engine`）另含 Chromium、字体、快速字典
+`common.txt` / `subdomains.txt`，以及构建期固定 commit、校验 SHA-256 的 balanced 字典
+`directories-raft-small.txt`（20,115 行）和 `subdomains-top20k.txt`（20,000 行）。
+`nuclei-templates` 固定为 `v10.1.0`，当前为 9,680 个 YAML。模板和字典都随镜像构建固定，不自动更新。
 
-### 6.2 内置工作流（21 条）
+### 6.2 内置工作流（24 条）
 
 | 名称 | 阶段 |
 |---|---|
@@ -122,6 +123,9 @@ Agent 工具调用
 | `asset-refresh` | httpx（刷新标题/状态/服务器/favicon） |
 | `full-surface` | subfinder → httpx → naabu → nmap → nuclei |
 | `web-dir` | subfinder → httpx → ffuf（自动校准 + 一层递归） |
+| `web-dir-balanced` | subfinder → httpx → ffuf（20k balanced 字典 + 自动校准 + 一层递归） |
+| `subdomain-bruteforce-balanced` | dnsx（20k balanced 字典 + 自动泛解析过滤） |
+| `domain-full-discovery-balanced` | subfinder + dnsx（20k balanced）→ httpx → nuclei |
 | `web-full` | subfinder → httpx + urls + takeover → katana → secrets + nuclei |
 | `web-secrets` | subfinder → httpx + urls → katana → nuclei exposures + trufflehog |
 | `port-deep` | naabu top-1000 → nmap 深度版本识别 |

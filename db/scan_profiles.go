@@ -184,6 +184,22 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "web-dir-balanced",
+			description: "Discovery -> HTTP probe -> ffuf directory discovery with the pinned 20k balanced wordlist",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery"}, Input: "subdomain", BatchSize: 100},
+					{ID: "directories", Stage: "directories", Engine: "ffuf", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 1,
+						Params: map[string]any{
+							"auto_calibrate": true, "recursion": true, "recursion_depth": 1,
+							"wordlist_profile": "balanced",
+						}},
+				},
+			},
+		},
+		{
 			name:        "web-spa",
 			description: "Discovery -> HTTP probe -> headless JS crawl (XHR + forms) -> vulnerability candidates",
 			definition: scan.ProfileDefinition{
@@ -294,6 +310,17 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "subdomain-bruteforce-balanced",
+			description: "Dictionary-based DNS brute force with the pinned 20k balanced wordlist and wildcard filtering",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "bruteforce", Stage: "bruteforce", Engine: "dnsx", Input: "root_domain", BatchSize: 1,
+						Params: map[string]any{"auto_wildcard": true, "wordlist_profile": "balanced"}},
+				},
+			},
+		},
+		{
 			name:        "domain-full-discovery",
 			description: "Passive and brute-force subdomain discovery, HTTP probe and vulnerability candidates",
 			definition: scan.ProfileDefinition{
@@ -302,6 +329,20 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
 					{ID: "bruteforce", Stage: "bruteforce", Engine: "dnsx", Input: "root_domain", BatchSize: 1,
 						Params: map[string]any{"auto_wildcard": true}},
+					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery", "bruteforce"}, Input: "subdomain", BatchSize: 100},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50, Params: severity},
+				},
+			},
+		},
+		{
+			name:        "domain-full-discovery-balanced",
+			description: "Passive and balanced brute-force subdomain discovery, HTTP probe and vulnerability candidates",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+					{ID: "bruteforce", Stage: "bruteforce", Engine: "dnsx", Input: "root_domain", BatchSize: 1,
+						Params: map[string]any{"auto_wildcard": true, "wordlist_profile": "balanced"}},
 					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery", "bruteforce"}, Input: "subdomain", BatchSize: 100},
 					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50, Params: severity},
 				},

@@ -61,11 +61,22 @@ ARG TRUFFLEHOG_SHA256_AMD64=b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9f
 ARG TRUFFLEHOG_SHA256_ARM64=017b4f2124199c164579caff85c07839be1c79f6e5908b0f1dd3bccc775c6452
 ARG RAD_SHA256_AMD64=3b4b2ce6f02e3232bda74a495258db52fed528b8282c03bc3d8c87a287f2d2b8
 ARG RAD_SHA256_ARM64=375140d0e21f131aaa4040910ee74508c7d913bc9c1d336d51e99068519c472e
+ARG SECLISTS_COMMIT=d5bda8ae2d59ef644dec34d6da5e76f78d62f807
+ARG SECLISTS_SUBDOMAINS_SHA256=685fad386d19c3b7ecbcd18645606bc5c47a3b2339fa3d79f44c46bd9e79c1ef
+ARG SECLISTS_DIRECTORIES_SHA256=06e1ac7b390c17eb9e0da416d0599c785a1541813daa95b01c676bc92d55185f
 RUN test -n "$SUBFINDER_SHA256" && test -n "$DNSX_SHA256" && test -n "$HTTPX_SHA256" && \
     test -n "$NAABU_SHA256" && test -n "$KATANA_SHA256" && \
     test -n "$NUCLEI_SHA256" && test -n "$NUCLEI_TEMPLATES_SHA256"
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl unzip tar nmap && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    mkdir -p /opt/suncrow-wordlists; \
+    curl -fsSLo /opt/suncrow-wordlists/subdomains-top20k.txt \
+      "https://raw.githubusercontent.com/danielmiessler/SecLists/${SECLISTS_COMMIT}/Discovery/DNS/subdomains-top1million-20000.txt"; \
+    echo "${SECLISTS_SUBDOMAINS_SHA256}  /opt/suncrow-wordlists/subdomains-top20k.txt" | sha256sum -c -; \
+    curl -fsSLo /opt/suncrow-wordlists/directories-raft-small.txt \
+      "https://raw.githubusercontent.com/danielmiessler/SecLists/${SECLISTS_COMMIT}/Discovery/Web-Content/raft-small-directories.txt"; \
+    echo "${SECLISTS_DIRECTORIES_SHA256}  /opt/suncrow-wordlists/directories-raft-small.txt" | sha256sum -c -
 WORKDIR /opt/pd
 RUN set -eux; \
     arch="$TARGETARCH"; \
@@ -127,6 +138,9 @@ COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 RUN mkdir -p /opt/suncrow/wordlists
 COPY scan/wordlists/common.txt /opt/suncrow/wordlists/common.txt
 COPY scan/wordlists/subdomains.txt /opt/suncrow/wordlists/subdomains.txt
+COPY --from=tools /opt/suncrow-wordlists/subdomains-top20k.txt /opt/suncrow/wordlists/subdomains-top20k.txt
+COPY --from=tools /opt/suncrow-wordlists/directories-raft-small.txt /opt/suncrow/wordlists/directories-raft-small.txt
+COPY scan/wordlists/SOURCES.md scan/wordlists/LICENSE.SecLists-MIT.txt /opt/suncrow/wordlists/
 COPY scan/templates /opt/suncrow/templates
 COPY --from=nodebuild /out/suncrow-scan-node /usr/local/bin/suncrow-scan-node
 COPY --from=nodebuild /out/suncrow-secret-fetch /usr/local/bin/suncrow-secret-fetch
