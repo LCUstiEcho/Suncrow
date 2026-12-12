@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
+import { CopyIcon, PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
@@ -22,9 +22,28 @@ import type { MCPServer } from "@/lib/types";
 
 import { type FormState, initialMCPPageState, type MCPEditorTab, mcpPageReducer } from "./_state/mcp-page.reducer";
 
+const SUNcrow_MCP_TOOLS = [
+  "suncrow_list_companies",
+  "suncrow_asset_overview",
+  "suncrow_search_assets",
+  "suncrow_get_asset_context",
+  "suncrow_list_asset_families",
+  "suncrow_get_asset_family",
+  "suncrow_list_scan_jobs",
+  "suncrow_get_scan_job",
+  "suncrow_get_scan_diff",
+  "suncrow_list_findings",
+  "suncrow_get_finding",
+];
+
 export default function MCPPage() {
   const [state, dispatch] = React.useReducer(mcpPageReducer, initialMCPPageState);
   const { servers, agents, visibility } = state;
+  const [mcpServerURL, setMcpServerURL] = React.useState("/api/mcp/server");
+
+  React.useEffect(() => {
+    setMcpServerURL(`${window.location.origin}/api/mcp/server`);
+  }, []);
 
   const { open, editing, tab, form } = state.editor; // editing null = add mode
   const saving = state.requests.save.pending;
@@ -55,6 +74,15 @@ export default function MCPPage() {
 
   function setF(patch: Partial<FormState>) {
     dispatch({ type: "formFieldChanged", patch });
+  }
+
+  async function copyMCPEndpoint() {
+    try {
+      await navigator.clipboard.writeText(mcpServerURL);
+      toast.success(t("Copied"));
+    } catch (error) {
+      toast.error(t("Operation failed: {error}", { error: (error as Error).message }));
+    }
   }
 
   function parseEnv(text: string): Record<string, string> {
@@ -358,6 +386,44 @@ export default function MCPPage() {
           </Button>
         }
       />
+
+      <Card className="gap-3">
+        <CardHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <ServerIcon className="text-muted-foreground size-4 shrink-0" />
+            <CardTitle className="text-base">{t("Suncrow MCP server")}</CardTitle>
+            <Badge variant="secondary" className="font-normal">
+              {t("Read-only")}
+            </Badge>
+            <span className="text-muted-foreground text-sm">
+              {t("Read-only access for external agents and IDEs")}
+            </span>
+          </div>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          <div className="grid gap-1.5">
+            <span className="text-muted-foreground text-xs">{t("Endpoint")}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="bg-muted/60 min-w-0 flex-1 truncate rounded-md px-3 py-2 font-mono text-xs">
+                {mcpServerURL}
+              </code>
+              <Button size="sm" variant="outline" onClick={copyMCPEndpoint}>
+                <CopyIcon className="size-4" /> {t("Copy")}
+              </Button>
+            </div>
+          </div>
+          <p className="text-muted-foreground text-xs">
+            {t("Bearer token auth · read-only tools · sensitive fields redacted")}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {SUNcrow_MCP_TOOLS.map((tool) => (
+              <code key={tool} className="bg-muted/60 rounded px-2 py-1 font-mono text-[11px]">
+                {tool}
+              </code>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {servers.map((s) => (

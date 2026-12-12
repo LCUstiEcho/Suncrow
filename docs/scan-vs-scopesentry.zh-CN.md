@@ -17,8 +17,8 @@
   以及 active-passive 控制面。
 - **对“资产给 Agent 分析”这个目标，差距已经不是缺引擎**，而是采集广度、规则库规模和
   大规模速度。wildcard/IDN、企业/ICP/APP 目标解析、指纹/POC/字典包导入、指纹来源与
-  许可证、观测分页/导出、CDN 预检和声明式采集插件均已落地；下一阶段重点是继续扩大内置
-  指纹库、补齐授权商店覆盖、被动扫描钩子和外部 MCP 接口。
+  许可证、观测分页/导出、CDN 预检、声明式采集插件和只读 MCP Server 均已落地；下一阶段
+  重点是继续扩大内置指纹库、补齐授权商店覆盖和被动扫描钩子。
 
 部署版本以 `git log -1`、`/api/health` 和节点上报版本为准；不要把本文的代码基线当成
 某台机器的部署证明。
@@ -34,7 +34,7 @@
 | 节点 | PostgreSQL 租约、标签、出口、优先级、排空/维护、版本漂移和资源调度 | MongoDB/Redis 队列、节点模块配置、最大任务数 |
 | 数据 | PostgreSQL：资产、观测、候选、artifact、finding、证据 | MongoDB：按结果类型分集合 |
 | 资产模型 | 6 类归一资产 + provenance + 质量 + 资产族 | 10+ 类结果集合 + 项目/资产分组 |
-| AI | 原生 Planner/Worker/Main Agent，扫描结果直接进证据链 | MCP server（17 个工具）供外部 Agent 查询和创建任务 |
+| AI | 原生 Planner/Worker/Main Agent，扫描结果直接进证据链；只读 MCP Server（11 个工具）供外部 Agent 查询 | MCP server（17 个工具）供外部 Agent 查询和创建任务 |
 | 安全边界 | 作业级 scope 快照、Egress 强制、镜像 digest、无 shell 引擎 | 用户/项目权限为主；公开代码中未见同级的按作业出网强制 |
 
 ## 3. 能力矩阵
@@ -95,7 +95,7 @@
 | 定时调度 | ✅ cron/时区/错过策略/重叠策略/时间槽审计 | ✅ cron | Suncrow 更严格 |
 | 多节点 | ✅ 租约、标签、优先级、排空/维护、能力调度、版本漂移/自动升级 | ✅ 队列、节点模块配置、最大任务数 | Suncrow 更细 |
 | 插件生态 | 🟡 固定 12 引擎；声明式签名采集插件 + 管理页；尚无公共插件市场 | ✅ 17 内置插件 + 插件市场 + 自定义插件 | ScopeSentry 生态更成熟；Suncrow 边界更可控 |
-| AI 消费 | ✅ 原生 Agent 工具、候选复核、证据链 | 🟡 MCP 17 工具供外部 Agent | Suncrow 更深；ScopeSentry 对外更开放 |
+| AI 消费 | ✅ 原生 Agent 工具、候选复核、证据链；只读 MCP Server（11 工具） | 🟡 MCP 17 工具供外部 Agent | Suncrow 更深；对外只读接口已补齐，ScopeSentry 仍多出创建任务类工具 |
 | 授权/出网/审计 | ✅ scope 快照、Egress、镜像 digest、无 shell | 🟡 用户/项目权限；未见同级 per-job egress | Suncrow 更强 |
 | 控制面 HA | ✅ active-passive，角色租约和故障接管 | 🟡 未发现同级实现 | Suncrow 领先 |
 | 弱口令爆破 | —（明确延后） | —（README TODO） | 双方都没有 |
@@ -145,7 +145,7 @@
 | 4 | 插件/采集器生态 | 协议、签名、管理页已落地；仍缺公共索引、远程安装、撤销列表和自动更新 | 不做任意 shell 插件；继续完善签名采集器的分发和运营 |
 | 5 | 大规模扫描速度 | ksubdomain / rustscan 在超大字典和全端口场景更快；Suncrow 用 dnsx/naabu 更稳但更慢 | 先 benchmark，再决定是否把 ksubdomain/rustscan 作为可选引擎，不替换默认链路 |
 | 6 | 被动扫描钩子 | ScopeSentry 的 PassiveScan 会把每个发现的资产流给插件 | 在 ingest 后增加 webhook/collector hook，但不阻塞主链路 |
-| 7 | 外部 Agent 接口 | ScopeSentry 有 17 个 MCP 工具；Suncrow 原生 Agent 很强，但没有 MCP server | 如果外部 Agent 要直接查 Suncrow，增加只读 MCP server（资产、扫描、finding、diff） |
+| 7 | 外部 Agent 接口 | ✅ 只读 MCP Server 已落地：`POST /api/mcp/server`，11 个工具覆盖企业、资产、资产族、扫描作业、作业差异、漏洞和漏洞详情 | 保持只读；后续再评估是否需要受控的“创建扫描”工具 |
 
 ### P2：生态和平台能力
 
@@ -172,7 +172,7 @@
 **第三阶段：扩展生态**
 
 9. 采集器分发：公共索引、远程安装、撤销列表、版本回滚和被动触发。
-10. 只读 MCP server。
+10. [已完成] 只读 MCP server：`POST /api/mcp/server`，11 个工具，Bearer 鉴权、脱敏、审计和响应上限。
 11. 控制面 active-active。
 
 ## 7. 不建议照搬
