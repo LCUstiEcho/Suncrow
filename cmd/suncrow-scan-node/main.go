@@ -965,8 +965,9 @@ func (c *nodeClient) fetchScanContent(ctx context.Context, id int64, workDir str
 		return "", fmt.Errorf("content cache: %w", err)
 	}
 	var cached string
+	cacheBase := fmt.Sprintf("content-v2-%d", id)
 	for _, ext := range []string{".yaml", ".txt"} {
-		candidate := filepath.Join(cacheDir, fmt.Sprintf("content-%d%s", id, ext))
+		candidate := filepath.Join(cacheDir, cacheBase+ext)
 		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
 			cached = candidate
 			break
@@ -1009,12 +1010,16 @@ func (c *nodeClient) fetchScanContent(ctx context.Context, id int64, workDir str
 		switch resp.Header.Get("X-Content-Kind") {
 		case "wordlist":
 			ext = ".txt"
+			body = scan.NormalizeWordlist(body)
+			if len(body) == 0 {
+				return "", fmt.Errorf("content %d: wordlist has no scanner-visible entries", id)
+			}
 		case "nuclei_template":
 			ext = ".yaml"
 		default:
 			return "", fmt.Errorf("content %d: unknown kind %q", id, resp.Header.Get("X-Content-Kind"))
 		}
-		cached = filepath.Join(cacheDir, fmt.Sprintf("content-%d%s", id, ext))
+		cached = filepath.Join(cacheDir, cacheBase+ext)
 		tmp := cached + ".tmp"
 		if err := os.WriteFile(tmp, body, 0o600); err != nil {
 			return "", fmt.Errorf("content %d: %w", id, err)
@@ -1912,7 +1917,7 @@ func ffufCommand(targets []string, params json.RawMessage) ([]string, string, er
 	if !strings.Contains(target, "FUZZ") {
 		target = strings.TrimRight(target, "/") + "/FUZZ"
 	}
-	args := []string{"-u", target, "-w", wordlist, "-of", "json", "-o", "/work/output.json", "-noninteractive"}
+	args := []string{"-u", target, "-w", wordlist, "-of", "json", "-o", "/work/output.json", "-noninteractive", "-ic"}
 	if ua := scanUserAgent(); ua != "" {
 		args = append(args, "-H", "User-Agent: "+ua)
 	}

@@ -37,6 +37,43 @@ type scanContentPackageResult struct {
 	Errors  []string         `json:"errors,omitempty"`
 }
 
+// GET /api/scan/content/catalog
+func (s *Server) listScanContentCatalog(w http.ResponseWriter, _ *http.Request) {
+	items := append([]scan.BuiltinContentItem(nil), scan.BuiltinContentCatalog()...)
+	if s.m != nil && s.m.pg != nil {
+		rules, err := s.m.pg.ListWebFingerprintRules()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if len(rules) > 0 {
+			items = append(items, scan.BuiltinContentItem{
+				ID: "web-fingerprints-native", Kind: "web_fingerprint",
+				Name: "Native web fingerprints", Entries: int64(len(rules)),
+				Version: "builtin", Source: "Suncrow", License: "Project", Default: true,
+			})
+		}
+		packages, err := s.m.pg.ListWebFingerprintExpressionPackages()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for _, pack := range packages {
+			items = append(items, scan.BuiltinContentItem{
+				ID:        "web-fingerprints:" + pack.Source + ":" + pack.Package + "@" + pack.PackageVersion,
+				Kind:      "web_fingerprint",
+				Name:      pack.Package,
+				Entries:   int64(pack.Count),
+				Version:   pack.PackageVersion,
+				Source:    pack.Source,
+				SourceURL: pack.SourceURL,
+				License:   pack.License,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "count": len(items)})
+}
+
 // GET /api/scan/content?kind=
 func (s *Server) listScanContent(w http.ResponseWriter, r *http.Request) {
 	store := s.scanStore()

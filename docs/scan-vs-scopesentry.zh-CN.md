@@ -23,7 +23,7 @@
 - **Suncrow 明显更“深”**：12 个强类型引擎、24 条 DAG 工作流、结构化资产图谱、
   多源归一与 provenance、作业差异/历史、候选与 finding 去重、AI 原生消费、
   scope/egress/镜像审计、节点生命周期和 active-passive 控制面。
-- **字典开箱覆盖已经追平**：Suncrow 保留 **312 / 219 行**的快速默认包，同时把
+- **字典开箱覆盖已经追平**：Suncrow 保留 **309 / 216 条**的快速默认包，同时把
   **20,000 行子域**和 **20,115 行目录**的 balanced 包固定进扫描镜像；可通过
   `wordlist_profile=small|balanced` 按工作流选择。ScopeSentry 为 20,024 / 10,769 行。
 - **Web 指纹覆盖已追平**：Suncrow 保留 **374 条自有规则**，并以独立
@@ -40,8 +40,8 @@
 | 扫描执行单元 | 12 个强类型引擎 | 17 个内置插件 | 两者不是同一计数口径 |
 | 编排模块 | 24 条内置 DAG 工作流 | 13 个主流水线模块 + PassiveScan/CustomPlugin | Suncrow 可按阶段组合 |
 | Web 指纹 | 374 条自有规则 + 6,842 条导入表达式规则 | 6,843 条规则 | 导入包保留 AGPL-3.0 来源和上游 commit |
-| 内置子域字典 | 312 行快速包 + 20,000 行 balanced 包 | 20,024 行 | 开箱覆盖已基本对等，Suncrow 默认仍走快速包 |
-| 内置目录字典 | 219 行快速包 + 20,115 行 balanced 包 | 10,769 行 | balanced 包更大，但不作为默认扫描强度 |
+| 内置子域字典 | 309 条快速包 + 20,000 条 balanced 包 | 20,024 行 | 开箱覆盖已基本对等，Suncrow 默认仍走快速包 |
+| 内置目录字典 | 216 条快速包 + 20,115 条 balanced 包 | 10,769 行 | balanced 包更大，但不作为默认扫描强度 |
 | 漏洞模板 | nuclei-templates `v10.1.0`，9,680 个 YAML | nuclei + POC 导入 | ScopeSentry 未核验到同规模随仓模板包 |
 | MCP 工具 | 11 个，只读 | 17 个，含创建项目/模板/任务 | Suncrow 的只读是刻意边界 |
 | 外部资产源 | FOFA、Hunter、App Store、ICP、ScopeSentry、流量、文件导入、签名采集器 | 以平台采集、导入和插件为主 | Suncrow 已验证连接器更多 |
@@ -78,7 +78,7 @@
 |---|---|---|---|
 | 目标解析 | ✅ domain/subdomain/IP/CIDR/URL/wildcard/IDN/IPv6；企业资产库、ICP、APP 网络目标解析 | ✅ domain/URL/IP/CIDR/wildcard/IDN/IPv6；`CMP:`/`ICP:`/`APP:` 前缀 | 网络目标基本对等；Suncrow 与企业资产库结合更紧 |
 | 子域枚举 | ✅ subfinder 2.6.6 + dnsx 1.3.1；自动泛解析过滤 | ✅ subfinder 2.6.8 + ksubdomain | 对等；ScopeSentry 在超大字典速度上更强 |
-| 内置子域字典 | ✅ 312 行快速包 + 20,000 行 balanced 包 | ✅ 20,024 行 | 已基本对等；Suncrow 可按工作流控制强度 |
+| 内置子域字典 | ✅ 309 条快速包 + 20,000 条 balanced 包 | ✅ 20,024 行 | 已基本对等；Suncrow 可按工作流控制强度 |
 | 被动 URL | ✅ gau 2.2.4，合并 Wayback/CommonCrawl/OTX/urlscan | ✅ Wayback 聚合 Wayback/AlienVault/CommonCrawl | Suncrow 多一个 urlscan 源 |
 | Web 爬虫 | ✅ katana 1.1.2 + rad 1.0/Chromium | ✅ katana + rad | 对等 |
 | 子域接管 | ✅ nuclei takeover + CNAME 链、托管商指纹、NXDOMAIN/NODATA 证据 | ✅ 专用 SubdomainTakeover 插件 | 已对等；Suncrow 保留更多原始证据 |
@@ -103,7 +103,7 @@
 | HTTP 测绘/截图 | ✅ httpx 全字段；自动截图补全、重试、失效引用清理 | ✅ httpx + screenshot | 对等；Suncrow 自动补全更强 |
 | Web 指纹 | ✅ httpx/wappalyzergo + 374 条自有规则 + 6,842 条导入规则；标题/响应头/8KB 正文 | ✅ wappalyzergo + 6,843 条规则 | 规则数量基本对等；Suncrow 仍缺完整正文匹配 |
 | 目录扫描 | ✅ ffuf 2.3.0，自动校准、递归、内容管理 | ✅ SentryDir | 引擎能力对等 |
-| 内置目录字典 | ✅ 219 行快速包 + 20,115 行 balanced 包 | ✅ 10,769 行 | Suncrow 的 balanced 包已超过对方，默认仍保持轻量 |
+| 内置目录字典 | ✅ 216 条快速包 + 20,115 条 balanced 包 | ✅ 10,769 行 | Suncrow 的 balanced 包已超过对方，默认仍保持轻量 |
 | 漏洞扫描 | ✅ nuclei 3.3.7 + 9,680 个固定模板；自定义/在线模板 | ✅ nuclei 3.3.6 + POC 导入 | 对等；Suncrow 随镜像模板更完整 |
 | 敏感信息 | ✅ nuclei exposures + 自研模板 + trufflehog；文件/JS/PDF，节点侧掩码 | ✅ sensitive + trufflehog；支持 PDF | 对等；Suncrow 凭据处理更严 |
 | 页面监控 | ✅ 周期抓取、快照 diff、变化通知、scope 校验 | ✅ PageMonitoring | 对等 |

@@ -1,6 +1,3 @@
-# Curated dictionary for authorized DNS brute force. It intentionally favors
-# common service, environment, admin and infrastructure labels over a huge
-# generic list so a default run stays fast and predictable.
 www
 www1
 www2

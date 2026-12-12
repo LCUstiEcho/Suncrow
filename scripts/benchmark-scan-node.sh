@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage:
+  scripts/benchmark-scan-node.sh --engine subfinder --target example.com --i-authorize-target
+  scripts/benchmark-scan-node.sh --engine dnsx --target example.com \
+      --wordlist /opt/suncrow/wordlists/subdomains-top20k.txt --i-authorize-target
+  scripts/benchmark-scan-node.sh --engine naabu --target 192.0.2.10 --ports 1000 --i-authorize-target
+
+Options:
+  --engine subfinder|dnsx|naabu
+  --target <authorized host/domain>
+  --wordlist <path inside the scan-node container>  (dnsx only)
+  --ports <1-65535|top:N|full>                     (naabu only, default: top:1000)
+  --repeat <count>                                 (default: 3)
+  --service <compose service>                      (default: suncrow-scan-node)
+  --i-authorize-target                             required safety acknowledgement
+
+The script never chooses a target. Run it only against systems you are explicitly
+authorized to test. It emits one JSON object per run and does not upload results.
+EOF
+}
+
+engine=""
+target=""
+wordlist="/opt/suncrow/wordlists/subdomains-top20k.txt"
+ports="top:1000"
+repeat=3
+service="${SUNCROW_SCAN_SERVICE:-suncrow-scan-node}"
+authorized=0
+
+while (($# > 0)); do
+  case "$1" in
+    --engine) engine="${2:-}"; shift 2 ;;
+    --target) target="${2:-}"; shift 2 ;;
+    --wordlist) wordlist="${2:-}"; shift 2 ;;
+    --ports) ports="${2:-}"; shift 2 ;;
+    --repeat) repeat="${2:-}"; shift 2 ;;
+    --service) service="${2:-}"; shift 2 ;;
+    --i-authorize-target) authorized=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+case "$engine" in
+  subfinder|dnsx|naabu) ;;
+  *) echo "--engine must be subfinder, dnsx or naabu" >&2; exit 2 ;;
+esac
+if [[ -z "$target" ]]; then
+  echo "--target is required" >&2
+  exit 2
+fi
+if ((authorized != 1)); then
+  echo "Refusing to run without --i-authorize-target." >&2
+  echo "Only benchmark targets for which you have explicit authorization." >&2
+  exit 2
+fi
+if [[ ! "$target" =~ ^[A-Za-z0-9._:/-]+$ ]]; then
+  echo "target contains unsupported characters" >&2
+  exit 2
+fi
+if [[ ! "$repeat" =~ ^[1-9][0-9]*$ ]] || ((repeat > 20)); then
+  echo "--repeat must be between 1 and 20" >&2
+  exit 2
+fi
+if [[ ! "$service" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+  echo "--service must be a Docker Compose service name" >&2
+  exit 2
+fi
+
+naabu_ports_args() {
+  case "$ports" in
+    full) printf '%s' "-p -" ;;
+    top:*) 
+      local count="${ports#top:}"
+      if [[ ! "$count" =~ ^[1-9][0-9]*$ ]] || ((count > 65535)); then
+        echo "invalid --ports value: $ports" >&2
+        return 1
+      fi
+      printf '%s' "-top-ports $count"
+      ;;
+    *)
+      if [[ ! "$ports" =~ ^[0-9,-]+$ ]]; then
+        echo "--ports must be full, top:N or a port list" >&2
+        return 1
+      fi
+      printf '%s' "-p $ports"
+      ;;
+  esac
+}
+
+case "$engine" in
+  subfinder)
+    command_template="subfinder -d '$target' -silent -o '$output'"
+    ;;
+  dnsx)
+    if [[ ! "$wordlist" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+      echo "--wordlist must be an absolute container path without spaces" >&2
+      exit 2
+    fi
+    command_template="dnsx -d '$target' -w '$wordlist' -silent -o '$output'"
+    ;;
+  naabu)
+    port_args="$(naabu_ports_args)"
+    command_template="naabu -host '$target' $port_args -silent -json -o '$output'"
+    ;;
+esac
+
+for ((run = 1; run <= repeat; run++)); do
+  output="/tmp/suncrow-benchmark-$$-${run}.out"
+  metrics="$(
+    docker compose --profile scan exec -T "$service" sh -lc "
+      rm -f '$output'
+      start=\$(date +%s%N)
+      $command_template >/dev/null 2>&1
+      code=\$?
+      end=\$(date +%s%N)
+      lines=\$(wc -l < '$output' 2>/dev/null || echo 0)
+      rm -f '$output'
+      printf '%s %s %s %s' \"\$start\" \"\$end\" \"\$code\" \"\$lines\"
+    "
+  )"
+  read -r start_ns end_ns exit_code result_count <<<"$metrics"
+  elapsed_ms=$(((end_ns - start_ns) / 1000000))
+  printf '{"engine":"%s","target":"%s","run":%d,"repeat":%d,"elapsed_ms":%d,"exit_code":%d,"results":%d}\n' \
+    "$engine" "$target" "$run" "$repeat" "$elapsed_ms" "$exit_code" "$result_count"
+done

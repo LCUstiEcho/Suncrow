@@ -1,6 +1,3 @@
-# Curated small directory wordlist shipped with the scan engine image.
-# It is intentionally conservative: common application, admin, backup and
-# infrastructure paths that are safe to probe during an authorized assessment.
 admin
 administrator
 api

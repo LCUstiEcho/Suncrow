@@ -136,7 +136,8 @@ func TestScreenshotContainerGetsSharedMemoryAndMemoryFloor(t *testing.T) {
 }
 
 func TestMaterializeScanContent(t *testing.T) {
-	const wordlist = "admin\napi\nlogin\n"
+	const wordlist = "# comment\nadmin\napi\nlogin\n"
+	const normalizedWordlist = "admin\napi\nlogin\n"
 	const template = "id: example\ninfo:\n  name: example\n  severity: info\n"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer node-token" {
@@ -171,13 +172,13 @@ func TestMaterializeScanContent(t *testing.T) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatal(err)
 	}
-	if p["wordlist"] != "/work/content-7.txt" {
+	if p["wordlist"] != "/work/content-v2-7.txt" {
 		t.Fatalf("wordlist = %v", p["wordlist"])
 	}
 	if _, ok := p[scan.ParamWordlistContentID]; ok {
 		t.Fatal("wordlist_content_id should be removed from engine params")
 	}
-	if b, err := os.ReadFile(filepath.Join(workDir, "content-7.txt")); err != nil || string(b) != wordlist {
+	if b, err := os.ReadFile(filepath.Join(workDir, "content-v2-7.txt")); err != nil || string(b) != normalizedWordlist {
 		t.Fatalf("materialized wordlist = %q, %v", b, err)
 	}
 
@@ -190,10 +191,10 @@ func TestMaterializeScanContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, _ := p["templates"].([]any)
-	if len(list) != 2 || list[0] != "/opt/nuclei-templates/http/cves" || list[1] != "/work/content-9.yaml" {
+	if len(list) != 2 || list[0] != "/opt/nuclei-templates/http/cves" || list[1] != "/work/content-v2-9.yaml" {
 		t.Fatalf("templates = %v", p["templates"])
 	}
-	if b, err := os.ReadFile(filepath.Join(workDir, "content-9.yaml")); err != nil || string(b) != template {
+	if b, err := os.ReadFile(filepath.Join(workDir, "content-v2-9.yaml")); err != nil || string(b) != template {
 		t.Fatalf("materialized template = %q, %v", b, err)
 	}
 }
