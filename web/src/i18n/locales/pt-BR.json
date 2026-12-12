@@ -4184,6 +4184,7 @@
   "Read-only pack matched on title, headers and a bounded body preview.": "Read-only pack matched on title, headers and a bounded body preview.",
   "Bundled fingerprint pack": "Bundled fingerprint pack",
   "View rules": "View rules",
+  "Loaded automatically during scan ingestion and matched against title, headers and a bounded body preview.": "Loaded automatically during scan ingestion and matched against title, headers and a bounded body preview.",
   "Bundled fingerprint rules": "Bundled fingerprint rules",
   "Read-only rules matched on title, response headers and an 8 KB body preview. Use search to inspect the pack.": "Read-only rules matched on title, response headers and an 8 KB body preview. Use search to inspect the pack.",
   "Search name, technology, category or company": "Search name, technology, category or company",
