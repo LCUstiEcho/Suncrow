@@ -94,28 +94,29 @@ naabu_ports_args() {
 
 case "$engine" in
   subfinder)
-    command_template="subfinder -d '$target' -silent -o '$output'"
+    command_template="subfinder -d '$target' -silent -disable-update-check -o '__OUTPUT__'"
     ;;
   dnsx)
     if [[ ! "$wordlist" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
       echo "--wordlist must be an absolute container path without spaces" >&2
       exit 2
     fi
-    command_template="dnsx -d '$target' -w '$wordlist' -silent -o '$output'"
+    command_template="dnsx -d '$target' -w '$wordlist' -silent -disable-update-check -o '__OUTPUT__'"
     ;;
   naabu)
     port_args="$(naabu_ports_args)"
-    command_template="naabu -host '$target' $port_args -silent -json -o '$output'"
+    command_template="naabu -host '$target' $port_args -silent -disable-update-check -json -o '__OUTPUT__'"
     ;;
 esac
 
 for ((run = 1; run <= repeat; run++)); do
   output="/tmp/suncrow-benchmark-$$-${run}.out"
+  command="${command_template//__OUTPUT__/$output}"
   metrics="$(
     docker compose --profile scan exec -T "$service" sh -lc "
       rm -f '$output'
       start=\$(date +%s%N)
-      $command_template >/dev/null 2>&1
+      $command </dev/null >/dev/null 2>&1
       code=\$?
       end=\$(date +%s%N)
       lines=\$(wc -l < '$output' 2>/dev/null || echo 0)
