@@ -313,6 +313,19 @@ func (s *Service) checkC2TaskAndIdentity(ctx context.Context, taskID int64, sess
 	if !ok {
 		return ErrTaskScope
 	}
+	if session.AttributionMethod == "operator_attested" {
+		if strings.TrimSpace(session.AttributionNote) == "" || session.AttributedByUserID == nil {
+			return fmt.Errorf("%w: operator attestation metadata is incomplete", ErrTargetMismatch)
+		}
+		valid, err := s.DB.ValidateOperatorAttestation(ctx, *session.AttributedByUserID)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w: operator attestation subject is no longer an active SystemAdmin", ErrTargetMismatch)
+		}
+		return nil
+	}
 	match, err := s.DB.AssetMatchesTarget(derefID(session.AssetID), session.TargetHost, 0, true)
 	if err != nil {
 		return err

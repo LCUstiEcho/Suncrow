@@ -14,6 +14,23 @@ docker compose --profile sliver-adapter up -d sliver-adapter
 docker compose up -d --no-deps suncrow
 ```
 
+- Provision one Sliver operator for Suncrow. The operator config contains the
+  mTLS certificate, private key, CA and operator token; do not reuse a personal
+  console profile:
+
+  ```bash
+  sliver-server operator \
+    --name suncrow-prod \
+    --lhost sliver.example.internal \
+    --lport 31337 \
+    --permissions all \
+    --save /secure/suncrow-operator.cfg
+  ```
+
+  In the C2 Server dialog, paste `certificate`, `private_key` and
+  `ca_certificate` as the certificate, key and CA fields, and `token` as the
+  operator token. The bundle is encrypted with the panel secret key and is never
+  returned by list/get APIs.
 - Deploy Sliver Server separately (binary/systemd or its own compose project).
   Do not put listeners, implant data or operator certificates in the `suncrow`
   container.
@@ -21,11 +38,24 @@ docker compose up -d --no-deps suncrow
   decrypted in panel memory, sent to the adapter per request and never written
   to disk or logs by the adapter.
 - The adapter exposes only a Unix socket. Do not publish a TCP port for it.
+- Run the adapter on the same host as the panel. The default compose service
+  shares the `sliver-adapter-run` volume and uses the Compose network. If the
+  Sliver gRPC listener only binds loopback, use a deployment-specific override
+  with `network_mode: host`; do not publish the gRPC port to the public
+  network. An endpoint must be reachable from the adapter, not from the browser.
 - `Test` is a read-only health check and remains available while C2 is off.
   `Sync` and target actions require `c2.enabled=true`.
 - One adapter process serves every provider. Isolation is per Sliver Server
   process: different companies need separate Sliver Server instances and must
   not share one process just to save resources.
+- Rotate the operator token and mTLS bundle together: create a replacement
+  operator profile, update the provider credential in the UI, run `Test` and
+  `Sync`, then remove the old Sliver operator. Provider create/update, Test and
+  Sync events are recorded in `audit_events`; the token, private key and CA are
+  not logged.
+- WebShell is panel-direct in this release. The `task_egress` schema fields are
+  reserved for a later release and are not exposed in the UI; execution through
+  that transport is rejected.
 - Expired Access artifacts are marked deleted by the hourly GC task and their
   blob is unlinked only after the last live hash reference disappears. Action
   rows and audit history remain readable.

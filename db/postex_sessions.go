@@ -27,6 +27,7 @@ type PostexSession struct {
 	AttributionMethod    string         `json:"attribution_method,omitempty"`
 	AttributionNote      string         `json:"attribution_note,omitempty"`
 	AttributedBy         string         `json:"attributed_by,omitempty"`
+	AttributedByUserID   *int64         `json:"attributed_by_user_id,omitempty"`
 	AttributionRevision  int64          `json:"attribution_revision"`
 	WebshellConnectionID *int64         `json:"webshell_connection_id,omitempty"`
 	C2ProviderID         *int64         `json:"c2_provider_id,omitempty"`
@@ -191,7 +192,7 @@ func (d *DB) ListPostexSessions(ctx context.Context, f PostexSessionFilter) ([]*
 	rows, err := d.QueryContext(ctx, `
 SELECT s.id, s.kind, s.session_kind, s.company_id, COALESCE(c.name,''),
        s.asset_id, COALESCE(NULLIF(a.domain,''), NULLIF(a.ip,''), NULLIF(a.url,''), NULLIF(a.app_name,''), ''),
-       s.attribution_status, s.attribution_method, s.attribution_note, s.attributed_by,
+       s.attribution_status, s.attribution_method, s.attribution_note, s.attributed_by, s.attributed_by_user_id,
        s.attribution_revision, s.webshell_connection_id, s.c2_provider_id,
        COALESCE(p.name,''), s.external_id, s.listener_name, s.origin_task_id,
        s.status, s.hostname, s.username, s.os, s.arch, s.pid, s.process_name,
@@ -226,14 +227,14 @@ LIMIT $`+fmt.Sprintf("%d", len(args)-1)+` OFFSET $`+fmt.Sprintf("%d", len(args))
 
 func scanPostexSession(rows *sql.Rows) (*PostexSession, error) {
 	var s PostexSession
-	var assetID, connectionID, providerID, taskID, ownerID sql.NullInt64
+	var assetID, connectionID, providerID, taskID, ownerID, attributedByUserID sql.NullInt64
 	var pid, targetPort sql.NullInt64
 	var stateRaw string
 	var closedAt sql.NullTime
 	if err := rows.Scan(
 		&s.ID, &s.Kind, &s.SessionKind, &s.CompanyID, &s.CompanyName,
 		&assetID, &s.AssetLabel,
-		&s.AttributionStatus, &s.AttributionMethod, &s.AttributionNote, &s.AttributedBy,
+		&s.AttributionStatus, &s.AttributionMethod, &s.AttributionNote, &s.AttributedBy, &attributedByUserID,
 		&s.AttributionRevision, &connectionID, &providerID,
 		&s.C2ProviderName, &s.ExternalID, &s.ListenerName, &taskID,
 		&s.Status, &s.Hostname, &s.Username, &s.OS, &s.Arch, &pid, &s.ProcessName,
@@ -262,6 +263,7 @@ func scanPostexSession(rows *sql.Rows) (*PostexSession, error) {
 	setInt64(providerID, &s.C2ProviderID)
 	setInt64(taskID, &s.OriginTaskID)
 	setInt64(ownerID, &s.OwnerUserID)
+	setInt64(attributedByUserID, &s.AttributedByUserID)
 	setInt(pid, &s.PID)
 	setInt(targetPort, &s.TargetPort)
 	if closedAt.Valid {
@@ -281,7 +283,7 @@ func (d *DB) GetPostexSession(ctx context.Context, id int64) (*PostexSession, er
 	rows, err := d.QueryContext(ctx, `
 SELECT s.id, s.kind, s.session_kind, s.company_id, COALESCE(c.name,''),
        s.asset_id, COALESCE(NULLIF(a.domain,''), NULLIF(a.ip,''), NULLIF(a.url,''), NULLIF(a.app_name,''), ''),
-       s.attribution_status, s.attribution_method, s.attribution_note, s.attributed_by,
+       s.attribution_status, s.attribution_method, s.attribution_note, s.attributed_by, s.attributed_by_user_id,
        s.attribution_revision, s.webshell_connection_id, s.c2_provider_id,
        COALESCE(p.name,''), s.external_id, s.listener_name, s.origin_task_id,
        s.status, s.hostname, s.username, s.os, s.arch, s.pid, s.process_name,

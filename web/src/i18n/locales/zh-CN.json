@@ -4933,6 +4933,7 @@
   "Back to Access": "返回访问面",
   "Back to C2": "返回 C2",
   "C2": "C2",
+  "C2 Server": "C2 服务器",
   "C2 actions are read-only in P1": "P1 阶段 C2 动作只读",
   "C2 and WebShell are an access plane: Sliver is the C2 runtime, and PostgreSQL is the authorization and action ledger. This is not a second C2.": "C2 与 WebShell 属于访问面：Sliver 是 C2 运行时，PostgreSQL 是授权与动作账本。这不是第二套 C2。",
   "C2 and WebShell sessions, scoped to the active company.": "C2 与 WebShell 会话，按当前公司过滤。",
