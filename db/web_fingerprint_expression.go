@@ -98,6 +98,16 @@ type WebFingerprintExpressionRuleView struct {
 	PackageVersion string `json:"package_version"`
 }
 
+type WebFingerprintExpressionFacet struct {
+	Value string `json:"value"`
+	Count int    `json:"count"`
+}
+
+type WebFingerprintExpressionFacets struct {
+	Categories []WebFingerprintExpressionFacet `json:"categories"`
+	Companies  []WebFingerprintExpressionFacet `json:"companies"`
+}
+
 func readBundledFingerprintPack() (*fingerprintExpressionPack, error) {
 	raw, err := fingerprintPackFiles.ReadFile("fingerprints/scopesentry_fingerprints.json.gz")
 	if err != nil {
@@ -228,10 +238,12 @@ ORDER BY package, package_version DESC`)
 	return out, rows.Err()
 }
 
-// ListWebFingerprintExpressionRulesPage returns a searchable, paginated view of
-// the bundled pack. It is read-only: operators inspect the pack but cannot edit
-// individual generated rules.
-func (d *DB) ListWebFingerprintExpressionRulesPage(query string, limit, offset int) ([]WebFingerprintExpressionRuleView, int, error) {
+// ListWebFingerprintExpressionRulesPage returns a searchable, filterable,
+// paginated view of the bundled pack. It is read-only: operators inspect the
+// pack but cannot edit individual generated rules.
+func (d *DB) ListWebFingerprintExpressionRulesPage(
+	query, category, company string, limit, offset int,
+) ([]WebFingerprintExpressionRuleView, int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -241,15 +253,31 @@ func (d *DB) ListWebFingerprintExpressionRulesPage(query string, limit, offset i
 	if offset < 0 {
 		offset = 0
 	}
-	where := ""
+	whereParts := []string{"enabled"}
 	args := []any{}
+	addArg := func(value any) string {
+		args = append(args, value)
+		return "$" + strconv.Itoa(len(args))
+	}
 	if q := strings.TrimSpace(query); q != "" {
 		pattern := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
-		where = `WHERE (name ILIKE $1 ESCAPE '\' OR technology ILIKE $1 ESCAPE '\'
-       OR company ILIKE $1 ESCAPE '\' OR category ILIKE $1 ESCAPE '\'
-       OR parent_category ILIKE $1 ESCAPE '\')`
-		args = append(args, pattern)
+		placeholder := addArg(pattern)
+		whereParts = append(whereParts, fmt.Sprintf(
+			`(name ILIKE %s ESCAPE '\' OR technology ILIKE %s ESCAPE '\'
+       OR company ILIKE %s ESCAPE '\' OR category ILIKE %s ESCAPE '\'
+       OR parent_category ILIKE %s ESCAPE '\')`,
+			placeholder, placeholder, placeholder, placeholder, placeholder))
 	}
+	if value := strings.TrimSpace(category); value != "" {
+		placeholder := addArg(value)
+		whereParts = append(whereParts, fmt.Sprintf(
+			"COALESCE(NULLIF(parent_category, ''), NULLIF(category, '')) = %s", placeholder))
+	}
+	if value := strings.TrimSpace(company); value != "" {
+		placeholder := addArg(value)
+		whereParts = append(whereParts, fmt.Sprintf("company = %s", placeholder))
+	}
+	where := "WHERE " + strings.Join(whereParts, " AND ")
 	var total int
 	if err := d.QueryRow(`SELECT count(*) FROM web_fingerprint_expression_rules `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -283,6 +311,62 @@ LIMIT $`+strconv.Itoa(len(args)-1)+` OFFSET $`+strconv.Itoa(len(args)), args...)
 		out = append(out, rule)
 	}
 	return out, total, rows.Err()
+}
+
+// ListWebFingerprintExpressionFacets summarizes broad categories and vendors.
+// The list is capped so the read-only browser stays useful without turning the
+// page into an unbounded taxonomy dump.
+func (d *DB) ListWebFingerprintExpressionFacets(limit int) (WebFingerprintExpressionFacets, error) {
+	if limit <= 0 {
+		limit = 24
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	out := WebFingerprintExpressionFacets{
+		Categories: []WebFingerprintExpressionFacet{},
+		Companies:  []WebFingerprintExpressionFacet{},
+	}
+	categoryRows, err := d.Query(`
+SELECT COALESCE(NULLIF(parent_category, ''), NULLIF(category, '')) AS value, count(*)
+FROM web_fingerprint_expression_rules
+WHERE enabled AND COALESCE(NULLIF(parent_category, ''), NULLIF(category, '')) IS NOT NULL
+GROUP BY value
+ORDER BY count(*) DESC, value
+LIMIT $1`, limit)
+	if err != nil {
+		return out, err
+	}
+	defer categoryRows.Close()
+	for categoryRows.Next() {
+		var facet WebFingerprintExpressionFacet
+		if err := categoryRows.Scan(&facet.Value, &facet.Count); err != nil {
+			return out, err
+		}
+		out.Categories = append(out.Categories, facet)
+	}
+	if err := categoryRows.Err(); err != nil {
+		return out, err
+	}
+	companyRows, err := d.Query(`
+SELECT company, count(*)
+FROM web_fingerprint_expression_rules
+WHERE enabled AND company <> ''
+GROUP BY company
+ORDER BY count(*) DESC, company
+LIMIT $1`, limit)
+	if err != nil {
+		return out, err
+	}
+	defer companyRows.Close()
+	for companyRows.Next() {
+		var facet WebFingerprintExpressionFacet
+		if err := companyRows.Scan(&facet.Value, &facet.Count); err != nil {
+			return out, err
+		}
+		out.Companies = append(out.Companies, facet)
+	}
+	return out, companyRows.Err()
 }
 
 func expressionSummary(roots []fingerprintExprNode) string {

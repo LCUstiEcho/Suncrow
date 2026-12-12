@@ -5,10 +5,13 @@ import * as React from "react";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  DatabaseIcon,
   FingerprintIcon,
   ListTreeIcon,
   PencilIcon,
   PlusIcon,
+  SearchIcon,
+  ShieldCheckIcon,
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
@@ -32,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { apiFetch } from "@/lib/api-fetch";
@@ -57,6 +61,11 @@ type RuleDraft = {
   priority: string;
 };
 
+type ExpressionFacets = {
+  categories: Array<{ value: string; count: number }>;
+  companies: Array<{ value: string; count: number }>;
+};
+
 const emptyDraft: RuleDraft = {
   name: "",
   field: "title",
@@ -67,12 +76,17 @@ const emptyDraft: RuleDraft = {
   priority: "100",
 };
 
+const emptyFacets: ExpressionFacets = { categories: [], companies: [] };
+
 export default function WebFingerprintsPage() {
   const [rules, setRules] = React.useState<RuleWithProvenance[]>([]);
   const [packages, setPackages] = React.useState<WebFingerprintExpressionPackage[]>([]);
-  const [packOpen, setPackOpen] = React.useState(false);
+  const [view, setView] = React.useState<"custom" | "bundled">("custom");
   const [packQuery, setPackQuery] = React.useState("");
   const [packPage, setPackPage] = React.useState(1);
+  const [packCategory, setPackCategory] = React.useState("");
+  const [packCompany, setPackCompany] = React.useState("");
+  const [packFacets, setPackFacets] = React.useState<ExpressionFacets>(emptyFacets);
   const [packRules, setPackRules] = React.useState<WebFingerprintExpressionRule[]>([]);
   const [packTotal, setPackTotal] = React.useState(0);
   const [packLoading, setPackLoading] = React.useState(false);
@@ -111,16 +125,36 @@ export default function WebFingerprintsPage() {
   }, [load]);
 
   React.useEffect(() => {
-    if (!packOpen) return;
+    if (view !== "bundled") return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setPackLoading(true);
-      void api
-        .scanFingerprintExpressions(packQuery.trim(), packPage, packPageSize)
+      const params = new URLSearchParams({
+        q: packQuery.trim(),
+        page: String(packPage),
+        page_size: String(packPageSize),
+      });
+      if (packCategory) params.set("category", packCategory);
+      if (packCompany) params.set("company", packCompany);
+      void apiFetch(`/scan/fingerprints/expressions?${params.toString()}`)
+        .then(async (response) => {
+          if (!response.ok) {
+            const payload = (await response.json().catch(() => ({}))) as { error?: unknown };
+            throw new Error(
+              typeof payload.error === "string" ? payload.error : `${response.status} ${response.statusText}`,
+            );
+          }
+          return (await response.json()) as {
+            rules?: WebFingerprintExpressionRule[];
+            total?: number;
+            facets?: ExpressionFacets;
+          };
+        })
         .then((payload) => {
           if (cancelled) return;
           setPackRules(payload.rules ?? []);
           setPackTotal(payload.total ?? 0);
+          setPackFacets(payload.facets ?? emptyFacets);
         })
         .catch((err) => {
           if (!cancelled) {
@@ -135,14 +169,24 @@ export default function WebFingerprintsPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [packOpen, packPage, packQuery]);
+  }, [view, packCategory, packCompany, packPage, packQuery]);
 
   const openPack = (query = "") => {
     setPackQuery(query);
     setPackPage(1);
-    setPackOpen(true);
+    setView("bundled");
+    window.requestAnimationFrame(() => {
+      document.getElementById("fingerprint-rule-browser")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   };
   const packPages = Math.max(1, Math.ceil(packTotal / packPageSize));
+  const hasPackFilters = Boolean(packQuery.trim() || packCategory || packCompany);
+  const clearPackFilters = () => {
+    setPackQuery("");
+    setPackCategory("");
+    setPackCompany("");
+    setPackPage(1);
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -178,6 +222,19 @@ export default function WebFingerprintsPage() {
         .some((value) => String(value).toLowerCase().includes(needle));
     });
   }, [rules, query, sourceFilter]);
+
+  const localizeSummary = React.useCallback(
+    (summary: string) =>
+      summary
+        .replaceAll("header contains", t("header contains"))
+        .replaceAll("title contains", t("title contains"))
+        .replaceAll("body contains", t("body contains"))
+        .replaceAll("header not_contains", t("header not_contains"))
+        .replaceAll("title not_contains", t("title not_contains"))
+        .replaceAll("body not_contains", t("body not_contains"))
+        .replaceAll("OR alternatives", t("OR alternatives")),
+    [],
+  );
 
   const save = async () => {
     if (!draft.name.trim() || !draft.pattern.trim() || !draft.technology.trim()) {
@@ -283,61 +340,80 @@ export default function WebFingerprintsPage() {
       />
 
       {bundledPack ? (
-        <Card className="border-primary/30 bg-primary/[0.05]">
-          <CardContent className="flex flex-wrap items-center gap-4 p-4">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <FingerprintIcon className="size-6" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-sm">{t("Bundled fingerprint pack")}</span>
-                <Badge variant="secondary" className="font-mono text-[10px]">
-                  {bundledPack.package}@{bundledPack.package_version}
-                </Badge>
-                <Badge className="tabular-nums">
-                  {bundledPack.count.toLocaleString()} {t("rules")}
-                </Badge>
-                <Badge variant="outline" className="text-[10px]">
-                  {bundledPack.license}
-                </Badge>
+        <Card className="relative overflow-hidden border-primary/25 bg-primary/[0.045]">
+          <div className="pointer-events-none absolute inset-y-0 right-0 w-1/2 bg-gradient-to-l from-primary/10 via-primary/[0.03] to-transparent" />
+          <CardContent className="relative flex flex-col gap-4 p-4 lg:flex-row lg:items-center">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10 text-primary shadow-sm">
+                <FingerprintIcon className="size-6" />
               </div>
-              <p className="mt-1 text-muted-foreground text-xs">
-                {t(
-                  "Loaded automatically during scan ingestion and matched against title, headers and a bounded body preview.",
-                )}{" "}
-                {bundledPack.source_url ? (
-                  <a
-                    href={bundledPack.source_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline underline-offset-2 hover:text-foreground"
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-sm">{t("Bundled fingerprint pack")}</span>
+                  <span className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    {t("Automatic")}
+                  </span>
+                  <Badge variant="outline" className="gap-1 text-[10px]">
+                    <ShieldCheckIcon className="size-3" />
+                    {bundledPack.license}
+                  </Badge>
+                  <Badge
+                    variant="secondary"
+                    className="max-w-[300px] truncate font-mono text-[10px]"
+                    title={`${bundledPack.package}@${bundledPack.package_version}`}
                   >
-                    {t("Source")}
-                  </a>
-                ) : null}
-              </p>
+                    {bundledPack.package}@{bundledPack.package_version}
+                  </Badge>
+                </div>
+                <p className="mt-1.5 max-w-4xl text-muted-foreground text-xs">
+                  {t(
+                    "Loaded automatically during scan ingestion and matched against title, headers and a bounded body preview.",
+                  )}{" "}
+                  {bundledPack.source_url ? (
+                    <a
+                      href={bundledPack.source_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline underline-offset-2 hover:text-foreground"
+                    >
+                      {t("Source")}
+                    </a>
+                  ) : null}
+                </p>
+              </div>
             </div>
-            <Button size="sm" onClick={() => openPack()}>
-              <ListTreeIcon className="size-4" />
-              {t("View rules")}
-            </Button>
+            <div className="flex shrink-0 items-center gap-4 lg:border-l lg:pl-5">
+              <div>
+                <div className="font-semibold text-2xl tabular-nums leading-none">
+                  {bundledPack.count.toLocaleString()}
+                </div>
+                <div className="mt-1 text-[11px] text-muted-foreground">
+                  {t("rules")} · {t("Read-only")}
+                </div>
+              </div>
+              <Button size="sm" onClick={() => openPack()}>
+                <ListTreeIcon className="size-4" />
+                {t("View rules")}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : null}
 
       {importedPacks.length > 0 ? (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
           {importedPacks.map((pack) => (
-            <Card key={`${pack.source}:${pack.package_version}`} className="border-primary/20 bg-primary/[0.03]">
+            <Card key={`${pack.source}:${pack.package_version}`} className="border-border/70">
               <CardContent className="flex items-center gap-3 p-3">
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <FingerprintIcon className="size-5" />
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <DatabaseIcon className="size-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium text-sm">{t("Bundled fingerprint pack")}</span>
+                    <span className="font-medium text-sm">{pack.package}</span>
                     <Badge variant="secondary" className="font-mono text-[10px]">
-                      {pack.package}@{pack.package_version}
+                      {pack.package_version}
                     </Badge>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
@@ -357,242 +433,321 @@ export default function WebFingerprintsPage() {
                     ) : null}
                   </div>
                 </div>
-                <Button size="sm" variant="outline" onClick={() => openPack()}>
-                  <ListTreeIcon className="size-4" />
-                  {t("View rules")}
-                </Button>
               </CardContent>
             </Card>
           ))}
         </div>
       ) : null}
 
-      <Card className="min-h-0 flex-1 overflow-hidden">
+      <Card id="fingerprint-rule-browser" className="min-h-0 flex-1 scroll-mt-4 overflow-hidden">
         <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
-          <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
-            <Badge variant="secondary" className="h-6 px-2 tabular-nums">
-              {filteredRules.length} / {rules.length} {t("rules")}
-            </Badge>
-            <span>{t("Fields: title, web server, technology, URL, favicon mmh3.")}</span>
-            <div className="ml-auto flex items-center gap-2">
-              <Input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t("Search")}
-                className="h-8 w-56"
-              />
-              <NativeSelect
-                value={sourceFilter}
-                onChange={(event) => setSourceFilter(event.target.value)}
-                className="h-8 w-44"
-              >
-                <NativeSelectOption value="">
-                  {t("Source")}: {t("All")}
-                </NativeSelectOption>
-                {sources.map((source) => (
-                  <NativeSelectOption key={source} value={source}>
-                    {source}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Tabs value={view} onValueChange={(value) => setView(value as "custom" | "bundled")}>
+              <TabsList className="h-9">
+                <TabsTrigger value="custom" className="gap-2 px-3">
+                  <PencilIcon className="size-3.5" />
+                  {t("Custom rules")}
+                  <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
+                    {rules.length}
+                  </Badge>
+                </TabsTrigger>
+                <TabsTrigger value="bundled" className="gap-2 px-3">
+                  <DatabaseIcon className="size-3.5" />
+                  {t("Bundled pack")}
+                  <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
+                    {(bundledPack?.count ?? packTotal).toLocaleString()}
+                  </Badge>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <span className="text-muted-foreground text-xs">
+              {view === "custom"
+                ? t("Fields: title, web server, technology, URL, favicon mmh3.")
+                : t("Read-only pack matched on title, headers and a bounded body preview.")}
+            </span>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-background">
-                <TableRow>
-                  <TableHead className="w-16">{t("Enabled")}</TableHead>
-                  <TableHead>{t("Name")}</TableHead>
-                  <TableHead className="w-32">{t("Field")}</TableHead>
-                  <TableHead className="w-28">{t("Match")}</TableHead>
-                  <TableHead>{t("Pattern")}</TableHead>
-                  <TableHead>{t("Technology")}</TableHead>
-                  <TableHead className="w-40">{t("Source")}</TableHead>
-                  <TableHead className="w-20 text-right">{t("Priority")}</TableHead>
-                  <TableHead className="w-24 text-right">{t("Actions")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredRules.map((rule) => (
-                  <TableRow key={rule.id}>
-                    <TableCell>
-                      <Badge variant={rule.enabled ? "default" : "secondary"} className="text-[10px]">
-                        {rule.enabled ? t("on") : t("off")}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-medium">{rule.name}</TableCell>
-                    <TableCell className="font-mono text-xs">{rule.field}</TableCell>
-                    <TableCell className="text-xs">{rule.match_type}</TableCell>
-                    <TableCell className="max-w-[260px] truncate font-mono text-xs" title={rule.pattern}>
-                      {rule.pattern}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="font-normal">
-                        {rule.technology}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-col gap-0.5">
-                        <Badge
-                          variant={rule.source === "suncrow-builtin" ? "secondary" : "outline"}
-                          className="w-fit max-w-[150px] truncate font-normal text-[10px]"
-                          title={[rule.source_url, rule.license].filter(Boolean).join(" · ")}
+
+          {view === "custom" ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 text-muted-foreground text-xs">
+                  <Badge variant="secondary" className="h-6 px-2 tabular-nums">
+                    {filteredRules.length} / {rules.length} {t("rules")}
+                  </Badge>
+                  {query || sourceFilter ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => {
+                        setQuery("");
+                        setSourceFilter("");
+                      }}
+                    >
+                      {t("Clear filters")}
+                    </Button>
+                  ) : null}
+                </div>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder={t("Search")}
+                      className="h-8 w-60 pl-8"
+                    />
+                  </div>
+                  <NativeSelect
+                    value={sourceFilter}
+                    onChange={(event) => setSourceFilter(event.target.value)}
+                    className="w-44"
+                  >
+                    <NativeSelectOption value="">
+                      {t("Source")}: {t("All")}
+                    </NativeSelectOption>
+                    {sources.map((source) => (
+                      <NativeSelectOption key={source} value={source}>
+                        {source}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-background">
+                    <TableRow>
+                      <TableHead className="w-16">{t("Enabled")}</TableHead>
+                      <TableHead>{t("Name")}</TableHead>
+                      <TableHead className="w-32">{t("Field")}</TableHead>
+                      <TableHead className="w-28">{t("Match")}</TableHead>
+                      <TableHead>{t("Pattern")}</TableHead>
+                      <TableHead>{t("Technology")}</TableHead>
+                      <TableHead className="w-40">{t("Source")}</TableHead>
+                      <TableHead className="w-20 text-right">{t("Priority")}</TableHead>
+                      <TableHead className="w-24 text-right">{t("Actions")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredRules.map((rule) => (
+                      <TableRow key={rule.id} className="hover:bg-muted/30">
+                        <TableCell>
+                          <Badge variant={rule.enabled ? "default" : "secondary"} className="text-[10px]">
+                            {rule.enabled ? t("on") : t("off")}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="font-medium">{rule.name}</TableCell>
+                        <TableCell className="font-mono text-xs">{rule.field}</TableCell>
+                        <TableCell className="text-xs">{rule.match_type}</TableCell>
+                        <TableCell className="max-w-[260px] truncate font-mono text-xs" title={rule.pattern}>
+                          {rule.pattern}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className="font-normal">
+                            {rule.technology}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-col gap-0.5">
+                            <Badge
+                              variant={rule.source === "suncrow-builtin" ? "secondary" : "outline"}
+                              className="w-fit max-w-[150px] truncate font-normal text-[10px]"
+                              title={[rule.source_url, rule.license].filter(Boolean).join(" · ")}
+                            >
+                              {rule.package ? `${rule.package}@${rule.package_version ?? ""}` : rule.source || "manual"}
+                            </Badge>
+                            {rule.license ? (
+                              <span className="text-[10px] text-muted-foreground">{rule.license}</span>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">{rule.priority}</TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex justify-end gap-1">
+                            <Button variant="ghost" size="icon" className="size-7" onClick={() => openEdit(rule)}>
+                              <PencilIcon className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7 text-destructive"
+                              onClick={() => setDeleteTarget(rule)}
+                            >
+                              <Trash2Icon className="size-3.5" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {!loading && filteredRules.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={9} className="h-40 text-center text-muted-foreground">
+                          <FingerprintIcon className="mx-auto mb-2 size-6 opacity-50" />
+                          {rules.length === 0
+                            ? t("No fingerprint rules yet.")
+                            : t("No rules match the current filters")}
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary" className="h-6 px-2 tabular-nums">
+                  {packTotal.toLocaleString()} {t("rules")}
+                </Badge>
+                <Badge variant="outline" className="h-6 gap-1 px-2 text-[10px]">
+                  <ShieldCheckIcon className="size-3" />
+                  {t("Read-only")}
+                </Badge>
+                {packLoading ? <span className="text-muted-foreground text-xs">{t("Loading…")}</span> : null}
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={packQuery}
+                      onChange={(event) => {
+                        setPackQuery(event.target.value);
+                        setPackPage(1);
+                      }}
+                      placeholder={t("Search name, technology, category or company")}
+                      className="h-8 w-72 pl-8"
+                    />
+                  </div>
+                  <NativeSelect
+                    value={packCategory}
+                    onChange={(event) => {
+                      setPackCategory(event.target.value);
+                      setPackPage(1);
+                    }}
+                    className="w-48"
+                  >
+                    <NativeSelectOption value="">{t("All categories")}</NativeSelectOption>
+                    {packFacets.categories.map((facet) => (
+                      <NativeSelectOption key={facet.value} value={facet.value}>
+                        {facet.value} ({facet.count.toLocaleString()})
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                  <NativeSelect
+                    value={packCompany}
+                    onChange={(event) => {
+                      setPackCompany(event.target.value);
+                      setPackPage(1);
+                    }}
+                    className="w-52"
+                  >
+                    <NativeSelectOption value="">{t("All companies")}</NativeSelectOption>
+                    {packFacets.companies.map((facet) => (
+                      <NativeSelectOption key={facet.value} value={facet.value}>
+                        {facet.value} ({facet.count.toLocaleString()})
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                  {hasPackFilters ? (
+                    <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" onClick={clearPackFilters}>
+                      {t("Clear filters")}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+                <Table className="table-fixed">
+                  <TableHeader className="sticky top-0 z-10 bg-background">
+                    <TableRow>
+                      <TableHead className="w-12">#</TableHead>
+                      <TableHead>{t("Name")}</TableHead>
+                      <TableHead className="w-44">{t("Technology")}</TableHead>
+                      <TableHead className="w-40">{t("Category")}</TableHead>
+                      <TableHead className="w-52">{t("Company")}</TableHead>
+                      <TableHead className="w-64">{t("Conditions")}</TableHead>
+                      <TableHead className="w-48">{t("Source")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {packRules.map((rule) => (
+                      <TableRow key={rule.id} className="hover:bg-muted/30">
+                        <TableCell className="text-muted-foreground text-xs tabular-nums">{rule.id}</TableCell>
+                        <TableCell className="overflow-hidden">
+                          <div className="truncate font-medium text-sm" title={rule.name}>
+                            {rule.name}
+                          </div>
+                          <div
+                            className="truncate font-mono text-[10px] text-muted-foreground"
+                            title={rule.fingerprint_id}
+                          >
+                            {rule.fingerprint_id}
+                          </div>
+                        </TableCell>
+                        <TableCell className="truncate text-xs" title={rule.technology}>
+                          {rule.technology}
+                        </TableCell>
+                        <TableCell className="truncate">
+                          <Badge variant="outline" className="max-w-[160px] truncate font-normal text-[10px]">
+                            {rule.category || rule.parent_category || "—"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="truncate text-xs" title={rule.company}>
+                          {rule.company || "—"}
+                        </TableCell>
+                        <TableCell
+                          className="truncate text-muted-foreground text-xs"
+                          title={rule.summary ? localizeSummary(rule.summary) : undefined}
                         >
-                          {rule.package ? `${rule.package}@${rule.package_version ?? ""}` : rule.source || "manual"}
-                        </Badge>
-                        {rule.license ? (
-                          <span className="text-[10px] text-muted-foreground">{rule.license}</span>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{rule.priority}</TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon" className="size-7" onClick={() => openEdit(rule)}>
-                          <PencilIcon className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 text-destructive"
-                          onClick={() => setDeleteTarget(rule)}
-                        >
-                          <Trash2Icon className="size-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {!loading && rules.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={8} className="h-40 text-center text-muted-foreground">
-                      <FingerprintIcon className="mx-auto mb-2 size-6 opacity-50" />
-                      {t("No fingerprint rules yet.")}
-                    </TableCell>
-                  </TableRow>
-                ) : null}
-              </TableBody>
-            </Table>
-          </div>
+                          {rule.summary ? localizeSummary(rule.summary) : "—"}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-col gap-0.5" title={`${rule.source} · ${rule.license}`}>
+                            <span className="font-medium text-xs">{rule.source}</span>
+                            <span className="font-mono text-[10px] text-muted-foreground">{rule.package_version}</span>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {!packLoading && packRules.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="h-40 text-center text-muted-foreground">
+                          <FingerprintIcon className="mx-auto mb-2 size-6 opacity-50" />
+                          {t("No bundled fingerprint rules match this search.")}
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
+                  </TableBody>
+                </Table>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground text-xs">
+                  {t("Page {page} of {pages}", { page: packPage, pages: packPages })}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={packLoading || packPage <= 1}
+                    onClick={() => setPackPage((value) => Math.max(1, value - 1))}
+                  >
+                    <ChevronLeftIcon className="size-4" />
+                    {t("Previous")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={packLoading || packPage >= packPages}
+                    onClick={() => setPackPage((value) => Math.min(packPages, value + 1))}
+                  >
+                    {t("Next")}
+                    <ChevronRightIcon className="size-4" />
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
-
-      <Dialog open={packOpen} onOpenChange={setPackOpen}>
-        <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-[min(1400px,95vw)]">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <FingerprintIcon className="size-5" />
-              {t("Bundled fingerprint rules")}
-            </DialogTitle>
-            <DialogDescription>
-              {t(
-                "Read-only rules matched on title, response headers and an 8 KB body preview. Use search to inspect the pack.",
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              value={packQuery}
-              onChange={(event) => {
-                setPackQuery(event.target.value);
-                setPackPage(1);
-              }}
-              placeholder={t("Search name, technology, category or company")}
-              className="h-8 w-80"
-            />
-            <Badge variant="secondary" className="h-6 px-2 tabular-nums">
-              {packTotal.toLocaleString()} {t("rules")}
-            </Badge>
-            {packLoading ? <span className="text-muted-foreground text-xs">{t("Loading…")}</span> : null}
-          </div>
-          <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
-            <Table className="table-fixed">
-              <TableHeader className="sticky top-0 z-10 bg-background">
-                <TableRow>
-                  <TableHead className="w-12">#</TableHead>
-                  <TableHead>{t("Name")}</TableHead>
-                  <TableHead className="w-44">{t("Technology")}</TableHead>
-                  <TableHead className="w-40">{t("Category")}</TableHead>
-                  <TableHead className="w-52">{t("Company")}</TableHead>
-                  <TableHead className="w-64">{t("Conditions")}</TableHead>
-                  <TableHead className="w-48">{t("Source")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {packRules.map((rule) => (
-                  <TableRow key={rule.id}>
-                    <TableCell className="text-muted-foreground text-xs tabular-nums">{rule.id}</TableCell>
-                    <TableCell className="overflow-hidden">
-                      <div className="truncate font-medium text-sm" title={rule.name}>
-                        {rule.name}
-                      </div>
-                      <div className="truncate font-mono text-[10px] text-muted-foreground" title={rule.fingerprint_id}>
-                        {rule.fingerprint_id}
-                      </div>
-                    </TableCell>
-                    <TableCell className="truncate text-xs" title={rule.technology}>
-                      {rule.technology}
-                    </TableCell>
-                    <TableCell className="truncate">
-                      <Badge variant="outline" className="max-w-[160px] truncate font-normal text-[10px]">
-                        {rule.category || rule.parent_category || "—"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="truncate text-xs" title={rule.company}>
-                      {rule.company || "—"}
-                    </TableCell>
-                    <TableCell
-                      className="truncate text-muted-foreground text-xs"
-                      title={rule.summary?.replace("OR alternatives", t("OR alternatives"))}
-                    >
-                      {rule.summary ? rule.summary.replace("OR alternatives", t("OR alternatives")) : "—"}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-col gap-0.5" title={`${rule.source} · ${rule.license}`}>
-                        <span className="font-medium text-xs">{rule.source}</span>
-                        <span className="font-mono text-[10px] text-muted-foreground">{rule.package_version}</span>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {!packLoading && packRules.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="h-40 text-center text-muted-foreground">
-                      <FingerprintIcon className="mx-auto mb-2 size-6 opacity-50" />
-                      {t("No bundled fingerprint rules match this search.")}
-                    </TableCell>
-                  </TableRow>
-                ) : null}
-              </TableBody>
-            </Table>
-          </div>
-          <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
-            <span className="text-muted-foreground text-xs">
-              {t("Page {page} of {pages}", { page: packPage, pages: packPages })}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={packLoading || packPage <= 1}
-                onClick={() => setPackPage((value) => Math.max(1, value - 1))}
-              >
-                <ChevronLeftIcon className="size-4" />
-                {t("Previous")}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={packLoading || packPage >= packPages}
-                onClick={() => setPackPage((value) => Math.min(packPages, value + 1))}
-              >
-                {t("Next")}
-                <ChevronRightIcon className="size-4" />
-              </Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-xl">

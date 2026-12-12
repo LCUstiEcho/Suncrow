@@ -171,12 +171,40 @@ func TestBundledScopeSentryPackMatchesFromDatabase(t *testing.T) {
 	if !slices.Contains(got, "Jurassic Software - Application Management System") {
 		t.Fatalf("body matched = %v, want Jurassic", got)
 	}
-	page, total, err := d.ListWebFingerprintExpressionRulesPage("Jurassic", 20, 0)
+	page, total, err := d.ListWebFingerprintExpressionRulesPage("Jurassic", "", "", 20, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if total < 1 || len(page) == 0 || !strings.Contains(page[0].Summary, "body contains") {
 		t.Fatalf("page total=%d rules=%+v", total, page)
+	}
+	facets, err := d.ListWebFingerprintExpressionFacets(40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(facets.Categories) == 0 || len(facets.Companies) == 0 {
+		t.Fatalf("facets = %+v", facets)
+	}
+	category := facets.Categories[0]
+	filtered, filteredTotal, err := d.ListWebFingerprintExpressionRulesPage("", category.Value, "", 5, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filteredTotal != category.Count || len(filtered) == 0 {
+		t.Fatalf("category %q total=%d facet=%d rules=%+v", category.Value, filteredTotal, category.Count, filtered)
+	}
+	for _, rule := range filtered {
+		if rule.ParentCategory != category.Value && rule.Category != category.Value {
+			t.Fatalf("category filter leaked rule: %+v", rule)
+		}
+	}
+	company := facets.Companies[0]
+	filtered, filteredTotal, err = d.ListWebFingerprintExpressionRulesPage("", "", company.Value, 5, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filteredTotal != company.Count || len(filtered) == 0 {
+		t.Fatalf("company %q total=%d facet=%d rules=%+v", company.Value, filteredTotal, company.Count, filtered)
 	}
 }
 
