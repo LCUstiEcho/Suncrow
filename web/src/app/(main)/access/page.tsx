@@ -150,7 +150,10 @@ export default function AccessOverviewPage() {
   if (!status?.enabled) {
     return (
       <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
-        <PageHeader title={t("Access")} description={t("C2 and WebShell sessions, scoped to the active company.")} />
+        <PageHeader
+          title={t("Access overview")}
+          description={t("C2 and WebShell sessions, scoped to the active company.")}
+        />
         <AccessEmptyState
           icon={<ShieldAlertIcon />}
           title={t("Access Plane is disabled")}
@@ -163,7 +166,7 @@ export default function AccessOverviewPage() {
   return (
     <div className="flex flex-1 flex-col gap-4 p-4 md:p-6">
       <PageHeader
-        title={t("Access")}
+        title={t("Access overview")}
         description={t("C2 and WebShell sessions, scoped to the active company.")}
         actions={
           <>

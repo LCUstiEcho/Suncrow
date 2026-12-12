@@ -4811,6 +4811,7 @@
   "A SystemAdmin must enable C2 and configure a Sliver server first.": "系统管理员需要先启用 C2 并配置 Sliver 服务器。",
   "Access": "访问面",
   "Access Plane": "访问面",
+  "Access overview": "访问概览",
   "Access Plane is disabled": "访问面未启用",
   "Access Plane settings saved.": "访问面设置已保存。",
   "A path is required.": "需要提供路径。",
