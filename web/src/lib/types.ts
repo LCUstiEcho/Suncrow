@@ -3087,6 +3087,22 @@ export interface WebFingerprintExpressionPackage {
   count: number;
 }
 
+export interface WebFingerprintExpressionRule {
+  id: number;
+  fingerprint_id: string;
+  name: string;
+  technology: string;
+  category: string;
+  parent_category: string;
+  company: string;
+  summary: string;
+  source: string;
+  source_url: string;
+  license: string;
+  package: string;
+  package_version: string;
+}
+
 export interface PageMonitor {
   id: number;
   company_id: number;
@@ -3434,8 +3450,8 @@ export interface PostexSession {
   company_name?: string;
   asset_id?: number;
   asset_label?: string;
-  attribution_status: "unattributed" | "matched" | "operator_attested" | string;
-  attribution_method?: string;
+  attribution_status: "unattributed" | "confirmed" | string;
+  attribution_method?: "" | "identity_match" | "operator_attested" | string;
   attribution_note?: string;
   attributed_by?: string;
   attributed_by_user_id?: number;

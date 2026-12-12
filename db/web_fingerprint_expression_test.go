@@ -80,6 +80,34 @@ func TestMatchWebFingerprintExpressionOrRuleHasNoAnchor(t *testing.T) {
 	}
 }
 
+func TestExpressionSummaryCountsConditions(t *testing.T) {
+	expr := fingerprintExpression{Roots: []fingerprintExprNode{
+		{
+			Logic: "AND",
+			Conditions: []fingerprintExprNode{
+				{Location: "header", MatchType: "contains", Pattern: "server: acme"},
+				{Location: "body", MatchType: "contains", Pattern: "acme.js"},
+				{Location: "body", MatchType: "not_contains", Pattern: "couchdb"},
+			},
+		},
+		{
+			Logic: "AND",
+			Conditions: []fingerprintExprNode{
+				{Location: "title", MatchType: "contains", Pattern: "Acme"},
+			},
+		},
+	}}
+	if !compileExpression(&expr) {
+		t.Fatal("expression did not compile")
+	}
+	got := expressionSummary(expr.Roots)
+	for _, want := range []string{"header contains ×1", "body contains ×1", "body not_contains ×1", "title contains ×1", "OR alternatives"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("summary = %q, missing %q", got, want)
+		}
+	}
+}
+
 func TestBundledScopeSentryPackCompiles(t *testing.T) {
 	pack, err := readBundledFingerprintPack()
 	if err != nil {
@@ -142,6 +170,13 @@ func TestBundledScopeSentryPackMatchesFromDatabase(t *testing.T) {
 	got = matchWebFingerprintExpressionRules(rules, bodyAsset)
 	if !slices.Contains(got, "Jurassic Software - Application Management System") {
 		t.Fatalf("body matched = %v, want Jurassic", got)
+	}
+	page, total, err := d.ListWebFingerprintExpressionRulesPage("Jurassic", 20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total < 1 || len(page) == 0 || !strings.Contains(page[0].Summary, "body contains") {
+		t.Fatalf("page total=%d rules=%+v", total, page)
 	}
 }
 

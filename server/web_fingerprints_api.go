@@ -26,6 +26,33 @@ func (s *Server) listWebFingerprintRules(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"rules": rules, "packages": packages})
 }
 
+func (s *Server) listWebFingerprintExpressions(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	size, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	if size < 1 {
+		size = 50
+	}
+	if size > 200 {
+		size = 200
+	}
+	rules, total, err := s.m.pg.ListWebFingerprintExpressionRulesPage(
+		r.URL.Query().Get("q"), size, (page-1)*size)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"rules": rules, "total": total, "page": page, "page_size": size,
+	})
+}
+
 func (s *Server) createWebFingerprintRule(w http.ResponseWriter, r *http.Request) {
 	if s.m.pg == nil {
 		writeErr(w, http.StatusServiceUnavailable, "database unavailable")

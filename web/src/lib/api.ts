@@ -208,6 +208,7 @@ import type {
   UserRole,
   UserSession,
   WebFingerprintExpressionPackage,
+  WebFingerprintExpressionRule,
   WebFingerprintRule,
   WebShellConnection,
   WebShellConnectionInput,
@@ -2391,6 +2392,12 @@ export const api = {
   scanDeleteContent: (id: number) => del<{ deleted: number }>(`/scan/content/${id}`),
   scanFingerprints: () =>
     get<{ rules: WebFingerprintRule[]; packages?: WebFingerprintExpressionPackage[] }>("/scan/fingerprints"),
+  scanFingerprintExpressions: (q: string, page: number, pageSize: number) => {
+    const params = new URLSearchParams({ q, page: String(page), page_size: String(pageSize) });
+    return get<{ rules: WebFingerprintExpressionRule[]; total: number; page: number; page_size: number }>(
+      `/scan/fingerprints/expressions?${params.toString()}`,
+    );
+  },
   scanCreateFingerprint: (body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">) =>
     post<{ rule: WebFingerprintRule }>("/scan/fingerprints", body),
   scanUpdateFingerprint: (id: number, body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">) =>
