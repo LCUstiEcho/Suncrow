@@ -44,7 +44,9 @@ docker compose up -d --no-deps suncrow
   with `network_mode: host`; do not publish the gRPC port to the public
   network. An endpoint must be reachable from the adapter, not from the browser.
 - `Test` is a read-only health check and remains available while C2 is off.
-  `Sync` and target actions require `c2.enabled=true`.
+  `Sync` and target actions require `c2.enabled=true`. Sync imports sessions and
+  mirrors `GetJobs` listener metadata into the read-only Listeners tab; it never
+  starts, stops or edits a listener.
 - One adapter process serves every provider. Isolation is per Sliver Server
   process: different companies need separate Sliver Server instances and must
   not share one process just to save resources.

@@ -63,6 +63,7 @@ type C2Health struct {
 type C2Adapter interface {
 	Test(ctx context.Context, target C2Target) (C2Health, error)
 	Sync(ctx context.Context, target C2Target) ([]db.C2SessionSnapshot, error)
+	SyncListeners(ctx context.Context, target C2Target) ([]db.C2ListenerSnapshot, error)
 	Run(ctx context.Context, target C2Target, sessionKind, externalID, targetOS string, spec TaskSpec) (C2RunOutcome, error)
 	Poll(ctx context.Context, target C2Target, sessionKind, externalID, taskID, kind string) (C2RunOutcome, error)
 	Cancel(ctx context.Context, target C2Target, sessionKind, externalID, taskID string) error
@@ -216,6 +217,20 @@ func (s *Service) SyncC2Provider(ctx context.Context, providerID int64) (*db.C2S
 	summary, err := s.DB.SyncC2ProviderSessions(ctx, providerID, provider.CompanyID, sessions)
 	if err != nil {
 		return nil, err
+	}
+	// Listener mirroring is secondary to session sync. A provider that rejects
+	// GetJobs must not erase healthy session inventory or block actions.
+	listeners, listenerErr := s.C2.SyncListeners(ctx, target)
+	if listenerErr != nil {
+		summary.ListenerError = redact(listenerErr.Error())
+	} else {
+		listenerSummary, err := s.DB.SyncC2ProviderListeners(ctx, providerID, provider.CompanyID, listeners)
+		if err != nil {
+			summary.ListenerError = redact(err.Error())
+		} else {
+			summary.ListenersSeen = listenerSummary.Seen
+			summary.ListenersStale = listenerSummary.Stale
+		}
 	}
 	if err := s.DB.SetC2ProviderHealth(ctx, providerID, "healthy", provider.Version, ""); err != nil {
 		return nil, err

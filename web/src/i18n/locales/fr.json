@@ -4964,6 +4964,7 @@
   "C2 servers": "C2 servers",
   "C2 session": "C2 session",
   "C2 sessions are hidden while C2 is disabled.": "C2 sessions are hidden while C2 is disabled.",
+  "C2 sync completed, but listener mirror failed.": "C2 sync completed, but listener mirror failed.",
   "C2 sync completed.": "C2 sync completed.",
   "Choose a WebShell connection on the left, or create a new one.": "Choose a WebShell connection on the left, or create a new one.",
   "Closed": "Closed",

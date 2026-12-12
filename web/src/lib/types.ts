@@ -3684,3 +3684,35 @@ export interface C2ProviderInput {
   tls_fingerprint?: string;
   credential?: { cert?: string; key?: string; ca?: string; token?: string };
 }
+
+export interface C2Listener {
+  id: number;
+  provider_id: number;
+  provider_name?: string;
+  company_id: number;
+  company_name?: string;
+  external_job_id: string;
+  name: string;
+  description?: string;
+  protocol: string;
+  port?: number;
+  domains: string[];
+  profile_name?: string;
+  status: "online" | "stale" | string;
+  first_seen_at: string;
+  last_seen_at: string;
+  last_synced_at: string;
+}
+
+export interface C2SyncSummary {
+  seen: number;
+  inserted: number;
+  updated: number;
+  reopened: number;
+  target_changed: number;
+  closed: number;
+  killed_hit: number;
+  listeners_seen: number;
+  listeners_stale: number;
+  listener_error?: string;
+}

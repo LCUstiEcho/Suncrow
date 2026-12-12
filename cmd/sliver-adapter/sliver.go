@@ -260,6 +260,34 @@ func syncSessions(ctx context.Context, rpc rpcpb.SliverRPCClient) ([]sessionSnap
 	return out, nil
 }
 
+func syncListeners(ctx context.Context, rpc rpcpb.SliverRPCClient) ([]listenerSnapshot, error) {
+	jobs, err := rpc.GetJobs(ctx, &commonpb.Empty{})
+	if err != nil {
+		return nil, err
+	}
+	out := []listenerSnapshot{}
+	for _, job := range jobs.GetActive() {
+		if job == nil {
+			continue
+		}
+		out = append(out, jobSnapshot(job))
+	}
+	return out, nil
+}
+
+func jobSnapshot(job *clientpb.Job) listenerSnapshot {
+	domains := append([]string(nil), job.GetDomains()...)
+	return listenerSnapshot{
+		ExternalJobID: fmt.Sprintf("%d", job.GetID()),
+		Name:          job.GetName(),
+		Description:   job.GetDescription(),
+		Protocol:      job.GetProtocol(),
+		Port:          int(job.GetPort()),
+		Domains:       domains,
+		ProfileName:   job.GetProfileName(),
+	}
+}
+
 func beaconTiming(intervalNS, jitterNS int64) (int64, int64) {
 	if intervalNS <= 0 {
 		return 0, 0

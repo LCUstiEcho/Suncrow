@@ -1471,6 +1471,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "DELETE /api/webshell/connections/{id}", perm.Operate, s.revokeWebShellConnection)
 	s.handle(mux, "POST /api/webshell/connections/{id}/probe", perm.Operate, s.probeWebShellConnection)
 
+	s.handle(mux, "GET /api/c2/listeners", perm.SystemAdmin, s.listC2Listeners)
 	s.handle(mux, "GET /api/c2/providers", perm.SystemAdmin, s.listC2Providers)
 	s.handle(mux, "POST /api/c2/providers", perm.SystemAdmin, s.createC2Provider)
 	s.handle(mux, "GET /api/c2/providers/{id}", perm.SystemAdmin, s.getC2Provider)

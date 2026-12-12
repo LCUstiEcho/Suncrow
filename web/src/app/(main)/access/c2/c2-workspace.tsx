@@ -41,12 +41,12 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { type ApiError, api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
-import type { C2Provider, Company, PostexSession } from "@/lib/types";
+import type { C2Listener, C2Provider, Company, PostexSession } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
 import { useCompanyStore } from "@/stores/company/company-store";
 
-const TABS = ["sessions", "servers"] as const;
+const TABS = ["sessions", "listeners", "servers"] as const;
 
 function formatTime(value?: string): string {
   if (!value) return "—";
@@ -78,7 +78,24 @@ function ProviderHealthBadge({ status }: { status: string }) {
   );
 }
 
-export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "sessions" | "servers" }) {
+function ListenerStatusBadge({ status }: { status: string }) {
+  const meta =
+    status === "online"
+      ? {
+          label: t("Current"),
+          className: "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+        }
+      : { label: t("Stale"), className: "border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400" };
+  return (
+    <span
+      className={cn("inline-flex h-5 items-center rounded-md border px-1.5 font-medium text-[11px]", meta.className)}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
+export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "sessions" | "listeners" | "servers" }) {
   const router = useRouter();
   const { can } = useAuth();
   const { status, loading: statusLoading } = useAccessStatus();
@@ -88,6 +105,7 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
 
   const [sessions, setSessions] = React.useState<PostexSession[]>([]);
   const [providers, setProviders] = React.useState<C2Provider[]>([]);
+  const [listeners, setListeners] = React.useState<C2Listener[]>([]);
   const [companies, setCompanies] = React.useState<Company[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
@@ -101,7 +119,7 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
   // never reach this page.
   React.useEffect(() => {
     if (!isAdmin || status?.c2_enabled) return;
-    if (tab === "sessions") setTab("servers");
+    if (tab !== "servers") setTab("servers");
   }, [isAdmin, status?.c2_enabled, tab, setTab]);
 
   const load = React.useCallback(
@@ -110,11 +128,14 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
       const id = ++seq.current;
       if (!quiet) setRefreshing(true);
       try {
-        const [sessionResp, companyResp] = await Promise.all([
+        const [sessionResp, companyResp, listenerResp] = await Promise.all([
           status.c2_enabled || isAdmin
             ? api.accessSessions({ company: companyId, kind: "c2", limit: 100 })
             : Promise.resolve({ sessions: [], count: 0 }),
           isAdmin ? api.companies() : Promise.resolve([]),
+          isAdmin
+            ? api.c2Listeners(companyId).catch(() => ({ listeners: [], count: 0 }))
+            : Promise.resolve({ listeners: [], count: 0 }),
         ]);
         const providerResp = isAdmin
           ? await api.c2Providers(companyId).catch(() => ({ providers: [], count: 0 }))
@@ -122,6 +143,7 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
         if (id !== seq.current) return;
         setSessions(sessionResp.sessions);
         setProviders(providerResp.providers);
+        setListeners(listenerResp.listeners);
         setCompanies(companyResp);
       } catch (err) {
         if (id === seq.current) toast.error((err as Error).message);
@@ -147,9 +169,17 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
   const callProvider = async (provider: C2Provider, kind: "test" | "sync") => {
     setBusyProvider(provider.id);
     try {
-      if (kind === "test") await api.testC2Provider(provider.id);
-      else await api.syncC2Provider(provider.id);
-      toast.success(kind === "test" ? t("C2 server test succeeded.") : t("C2 sync completed."));
+      if (kind === "test") {
+        await api.testC2Provider(provider.id);
+        toast.success(t("C2 server test succeeded."));
+      } else {
+        const result = await api.syncC2Provider(provider.id);
+        if (result.summary?.listener_error) {
+          toast.error(t("C2 sync completed, but listener mirror failed."));
+        } else {
+          toast.success(t("C2 sync completed."));
+        }
+      }
       await load(true);
     } catch (err) {
       const detail = (err as ApiError).details as { code?: string } | undefined;
@@ -186,16 +216,19 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
     if (providers.length === 0) return;
     setRefreshing(true);
     let failed = 0;
+    let listenerFailed = 0;
     for (const provider of providers) {
       if (provider.status === "disabled") continue;
       try {
-        await api.syncC2Provider(provider.id);
+        const result = await api.syncC2Provider(provider.id);
+        if (result.summary?.listener_error) listenerFailed += 1;
       } catch {
         failed += 1;
       }
     }
     setRefreshing(false);
     if (failed > 0) toast.error(t("{count} C2 servers could not sync.", { count: failed }));
+    else if (listenerFailed > 0) toast.error(t("C2 sync completed, but listener mirror failed."));
     else toast.success(t("C2 sync completed."));
     await load(true);
   };
@@ -282,6 +315,7 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
           <TabsTrigger value="sessions" disabled={!status.c2_enabled && !isAdmin}>
             {t("Sessions")}
           </TabsTrigger>
+          {isAdmin && <TabsTrigger value="listeners">{t("Listeners")}</TabsTrigger>}
           {isAdmin && <TabsTrigger value="servers">{t("C2 servers")}</TabsTrigger>}
         </TabsList>
 
@@ -366,6 +400,84 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
             </CardContent>
           </Card>
         </TabsContent>
+
+        {isAdmin && (
+          <TabsContent value="listeners" className="pt-2">
+            <Card>
+              <CardContent className="p-3">
+                {loading ? (
+                  <div className="space-y-2">
+                    {[0, 1, 2].map((i) => (
+                      <Skeleton key={i} className="h-11 w-full" />
+                    ))}
+                  </div>
+                ) : listeners.length === 0 ? (
+                  <AccessEmptyState
+                    icon={<RadioTowerIcon />}
+                    title={t("No listeners mirrored yet")}
+                    description={t(
+                      "Run Sync on a C2 server to mirror Sliver listeners. This view is read-only; manage listeners in Sliver.",
+                    )}
+                  />
+                ) : (
+                  <div className="overflow-x-auto rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>{t("C2 server")}</TableHead>
+                          <TableHead>{t("Name")}</TableHead>
+                          <TableHead>{t("Protocol")}</TableHead>
+                          <TableHead>{t("Port")}</TableHead>
+                          <TableHead>{t("Domains")}</TableHead>
+                          <TableHead>{t("Profile")}</TableHead>
+                          <TableHead>{t("Job ID")}</TableHead>
+                          <TableHead>{t("Status")}</TableHead>
+                          <TableHead>{t("Last seen")}</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {listeners.map((listener) => {
+                          const domains = listener.domains?.join(", ") || "—";
+                          return (
+                            <TableRow key={listener.id}>
+                              <TableCell className="font-medium">{listener.provider_name || "—"}</TableCell>
+                              <TableCell>
+                                <div className="flex flex-col">
+                                  <span>{listener.name || `#${listener.id}`}</span>
+                                  {listener.description && (
+                                    <span
+                                      className="max-w-[220px] truncate text-[11px] text-muted-foreground"
+                                      title={listener.description}
+                                    >
+                                      {listener.description}
+                                    </span>
+                                  )}
+                                </div>
+                              </TableCell>
+                              <TableCell className="font-mono text-xs uppercase">{listener.protocol || "—"}</TableCell>
+                              <TableCell className="tabular-nums">{listener.port ?? "—"}</TableCell>
+                              <TableCell className="max-w-[220px] truncate text-xs" title={domains}>
+                                {domains}
+                              </TableCell>
+                              <TableCell className="text-xs">{listener.profile_name || "—"}</TableCell>
+                              <TableCell className="font-mono text-xs">{listener.external_job_id}</TableCell>
+                              <TableCell>
+                                <ListenerStatusBadge status={listener.status} />
+                              </TableCell>
+                              <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
+                                {formatTime(listener.last_seen_at)}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
 
         {isAdmin && (
           <TabsContent value="servers" className="pt-2">

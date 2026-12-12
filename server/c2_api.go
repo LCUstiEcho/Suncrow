@@ -257,8 +257,8 @@ func (s *Server) testC2Provider(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": "C2 provider test failed",
-			"code":  "c2_provider_unreachable",
+			"error":  "C2 provider test failed",
+			"code":   "c2_provider_unreachable",
 			"detail": err.Error(),
 		})
 		return
@@ -308,8 +308,8 @@ func (s *Server) syncC2Provider(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"error": "C2 provider sync failed",
-			"code":  "c2_provider_sync_failed",
+			"error":  "C2 provider sync failed",
+			"code":   "c2_provider_sync_failed",
 			"detail": err.Error(),
 		})
 		return
@@ -324,4 +324,31 @@ func (s *Server) syncC2Provider(w http.ResponseWriter, r *http.Request) {
 		After:     map[string]any{"result": "ok", "summary": summary},
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "summary": summary})
+}
+
+// GET /api/c2/listeners returns the read-only Sliver job/listener mirror.
+// Listener lifecycle stays in Sliver; the panel never starts or stops them.
+func (s *Server) listC2Listeners(w http.ResponseWriter, r *http.Request) {
+	cfg, ok := s.loadAccessConfig(w)
+	if !ok {
+		return
+	}
+	if !s.accessReadable(w, r, cfg) {
+		return
+	}
+	company := accessQueryInt64(r, "company")
+	if company == 0 {
+		company = accessQueryInt64(r, "company_id")
+	}
+	items, err := s.accessDB().ListC2Listeners(r.Context(), db.C2ListenerFilter{
+		CompanyID:  company,
+		ProviderID: accessQueryInt64(r, "provider"),
+		Status:     strings.TrimSpace(r.URL.Query().Get("status")),
+		Limit:      accessQueryInt(r, "limit", 100),
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"listeners": items, "count": len(items)})
 }

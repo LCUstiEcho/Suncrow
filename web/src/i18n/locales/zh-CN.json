@@ -4986,6 +4986,7 @@
   "C2 servers": "C2 服务器",
   "C2 session": "C2 会话",
   "C2 sessions are hidden while C2 is disabled.": "C2 未启用时会话隐藏。",
+  "C2 sync completed, but listener mirror failed.": "C2 同步完成，但监听器镜像失败。",
   "C2 sync completed.": "C2 同步完成。",
   "Choose a WebShell connection on the left, or create a new one.": "从左侧选择 WebShell 连接，或新建连接。",
   "Closed": "已关闭",

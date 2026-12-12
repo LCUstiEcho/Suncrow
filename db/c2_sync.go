@@ -85,13 +85,16 @@ type C2SessionSnapshot struct {
 }
 
 type C2SyncSummary struct {
-	Seen      int `json:"seen"`
-	Inserted  int `json:"inserted"`
-	Updated   int `json:"updated"`
-	Reopened  int `json:"reopened"`
-	Changed   int `json:"target_changed"`
-	Closed    int `json:"closed"`
-	KilledHit int `json:"killed_hit"`
+	Seen           int    `json:"seen"`
+	Inserted       int    `json:"inserted"`
+	Updated        int    `json:"updated"`
+	Reopened       int    `json:"reopened"`
+	Changed        int    `json:"target_changed"`
+	Closed         int    `json:"closed"`
+	KilledHit      int    `json:"killed_hit"`
+	ListenersSeen  int    `json:"listeners_seen"`
+	ListenersStale int    `json:"listeners_stale"`
+	ListenerError  string `json:"listener_error,omitempty"`
 }
 
 type c2ExistingSession struct {
