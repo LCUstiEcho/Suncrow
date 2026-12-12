@@ -506,16 +506,16 @@ export default function WebFingerprintsPage() {
             {packLoading ? <span className="text-muted-foreground text-xs">{t("Loading…")}</span> : null}
           </div>
           <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
-            <Table>
+            <Table className="table-fixed">
               <TableHeader className="sticky top-0 z-10 bg-background">
                 <TableRow>
-                  <TableHead className="w-16">#</TableHead>
+                  <TableHead className="w-12">#</TableHead>
                   <TableHead>{t("Name")}</TableHead>
-                  <TableHead>{t("Technology")}</TableHead>
-                  <TableHead className="w-44">{t("Category")}</TableHead>
-                  <TableHead className="w-60">{t("Company")}</TableHead>
-                  <TableHead className="w-80">{t("Conditions")}</TableHead>
-                  <TableHead className="w-56">{t("Source")}</TableHead>
+                  <TableHead className="w-44">{t("Technology")}</TableHead>
+                  <TableHead className="w-40">{t("Category")}</TableHead>
+                  <TableHead className="w-52">{t("Company")}</TableHead>
+                  <TableHead className="w-64">{t("Conditions")}</TableHead>
+                  <TableHead className="w-48">{t("Source")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -531,18 +531,18 @@ export default function WebFingerprintsPage() {
                         {rule.fingerprint_id}
                       </div>
                     </TableCell>
-                    <TableCell className="max-w-[240px] truncate text-xs" title={rule.technology}>
+                    <TableCell className="truncate text-xs" title={rule.technology}>
                       {rule.technology}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="truncate">
                       <Badge variant="outline" className="max-w-[160px] truncate font-normal text-[10px]">
                         {rule.category || rule.parent_category || "—"}
                       </Badge>
                     </TableCell>
-                    <TableCell className="max-w-[220px] truncate text-xs" title={rule.company}>
+                    <TableCell className="truncate text-xs" title={rule.company}>
                       {rule.company || "—"}
                     </TableCell>
-                    <TableCell className="text-muted-foreground text-xs">
+                    <TableCell className="truncate text-muted-foreground text-xs" title={rule.summary || undefined}>
                       {rule.summary ? rule.summary.replace("OR alternatives", t("OR alternatives")) : "—"}
                     </TableCell>
                     <TableCell>
