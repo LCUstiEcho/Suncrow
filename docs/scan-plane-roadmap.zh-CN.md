@@ -6,6 +6,9 @@
 > Cloudflare、Akamai、CloudFront、Fastly、Imperva、Sucuri、Azure Front Door、DataDome、
 > PerimeterX、Kasada、AWS WAF 等边缘/WAF，写入 `cdn_name`、`edge:*`、`waf*`、
 > `anycast-likely` 标签和 `extra.edge` 证据；不额外向目标发包。
+> 更新（2026-12-12）：DNS 补全新增原生子域接管证据：保存 CNAME 链、托管商指纹以及
+> NXDOMAIN/NODATA 候选状态到 `extra.takeover`，并以 `takeover-candidate` /
+> `takeover:<provider>` 标签筛选；只作为人工或 nuclei 复核候选，不直接生成漏洞。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 > 2026-12 增量：扫描内容支持 zip 批量导入（nuclei 模板/字典/Web 指纹 JSON，包名@版本、SHA-256、幂等与解压上限），扫描目标支持 `*.domain` 通配、Unicode 域名转 punycode、企业资产库/ICP/APP 网络目标自动解析；observations 支持 kind/asset_key/engine/q/since_id/category 过滤、分页和 CSV 导出；作业详情提供全部/URL/爬虫/敏感信息/目录视图；Web 指纹带来源/许可证，端口扫描前做 CDN CNAME 预检；多商店采集支持 Apple 内置和授权 HTTP JSON 适配器；声明式签名采集插件协议和管理页已落地。
@@ -70,6 +73,8 @@ Suncrow 单一控制面
 - 资产入库拒绝 RFC 2544 占位地址（`198.18.0.0/15`，Clash/Surge fake-IP 默认段）：扫描结果不再写入伪 IP，子域和服务遇到占位解析时自动改用 `SUNCROW_DOH_RESOLVER`（默认阿里 DoH）回补真实地址；`0078_fake_resolver_repair.sql` 清理历史污染并重置受影响的 DNS/identity lane；
 - 风险日历（`0081_risk_calendar.sql`、`db/risk_calendar.go`、`server/risk_intel.go`）：每 6 小时同步 CISA KEV、NVD 增量 CVE 和 FIRST EPSS，按 CPE/产品/版本指纹匹配资产；`GET /api/scan/risk-calendar` 返回月历聚合、当日情报/内部发现和未来 KEV 截止，`POST /api/scan/risk-calendar/sync` 支持手动同步；扫描分组新增风险日历页面，总览新增 7 日摘要卡。匹配结果仅作提示，不声称已验证利用；
 - 作业、计划、模板、引擎包、节点、注册令牌和节点协议 API 已接入；
+- 子域接管证据：DNS 补全会保存 CNAME 链、托管商指纹和最终目标 NXDOMAIN/NODATA 状态，
+  资产详情可查看，`takeover-candidate` 可直接筛选；nuclei takeover 模板仍负责进一步验证；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；
 - `create_scan_job`、`get_scan_status`、`list_scan_results` 三个 AI 工具已落地；

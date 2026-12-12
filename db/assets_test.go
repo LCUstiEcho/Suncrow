@@ -72,6 +72,72 @@ func TestUpsertRootDomainEmpty(t *testing.T) {
 	}
 }
 
+func TestSetAssetTakeoverEvidenceReconcilesSnapshotAndTags(t *testing.T) {
+	d, assets, _ := testSetup(t)
+	defer d.Close()
+
+	domain := fmt.Sprintf("takeover-%d.example.com", time.Now().UnixNano())
+	id, err := assets.UpsertRootDomain(UpsertRootDomainReq{Domain: domain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deleteAsset(d, id)
+
+	if err := assets.UpdateAssetEnrichment(id, AssetEnrichment{
+		Tags:     []string{"keep-me", "takeover:old", "takeover-candidate"},
+		Metadata: map[string]any{"edge": map[string]any{"provider": "Cloudflare"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	evidence := map[string]any{
+		"provider":    "GitHub Pages",
+		"cname_chain": []string{"preview.example.github.io"},
+		"dangling":    true,
+		"dns_status":  "nxdomain",
+	}
+	if err := assets.SetAssetTakeoverEvidence(id, evidence, []string{
+		"takeover-candidate", "takeover:github-pages",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var tags string
+	var extra string
+	if err := d.QueryRow(`SELECT tags::text, extra::text FROM assets WHERE id=$1`, id).
+		Scan(&tags, &extra); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"keep-me", "takeover-candidate", "takeover:github-pages"} {
+		if !strings.Contains(tags, want) {
+			t.Errorf("tags %s missing %q", tags, want)
+		}
+	}
+	if strings.Contains(tags, "takeover:old") {
+		t.Errorf("stale takeover tag survived: %s", tags)
+	}
+	if !strings.Contains(extra, `"takeover"`) || !strings.Contains(extra, `"GitHub Pages"`) ||
+		!strings.Contains(extra, `"Cloudflare"`) {
+		t.Errorf("extra did not preserve edge and replace takeover: %s", extra)
+	}
+
+	if err := assets.SetAssetTakeoverEvidence(id, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT tags::text, extra::text FROM assets WHERE id=$1`, id).
+		Scan(&tags, &extra); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(tags, "takeover") {
+		t.Errorf("takeover tags survived clear: %s", tags)
+	}
+	if strings.Contains(extra, `"takeover"`) {
+		t.Errorf("takeover snapshot survived clear: %s", extra)
+	}
+	if !strings.Contains(extra, `"Cloudflare"`) {
+		t.Errorf("clear removed unrelated extra metadata: %s", extra)
+	}
+}
+
 // =====================================================================
 // IP
 // =====================================================================
