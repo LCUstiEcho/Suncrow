@@ -72,6 +72,10 @@ func TestCollectionPluginCredentialsAreSealed(t *testing.T) {
 	if values["token"] != "super-secret-token" {
 		t.Fatalf("revealed token = %q", values["token"])
 	}
+	t.Setenv(secretKeyEnv, base64.StdEncoding.EncodeToString(testSecretKey))
+	if err := d.InitSecrets(t.TempDir()); err != nil {
+		t.Fatalf("InitSecrets with credential row: %v", err)
+	}
 }
 
 func TestCollectionPluginManifestIsRevalidatedBeforeRun(t *testing.T) {
