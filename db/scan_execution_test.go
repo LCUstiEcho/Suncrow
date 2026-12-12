@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/scan"
+	"github.com/LCUstiEcho/suncrow/scan/edge"
 	"github.com/LCUstiEcho/suncrow/scan/ingest"
 )
 
@@ -115,9 +117,17 @@ func TestScanExecutionLeaseAndObservations(t *testing.T) {
 	}
 	web := claims[0].WorkItem
 	webURL := "https://" + sub + "/"
-	webObs, _ := json.Marshal(map[string]any{
-		"asset":      map[string]any{"type": "service", "url": webURL, "technologies": []string{"nginx"}},
-		"web_server": "nginx", "cdn_name": "test-cdn", "jarm": "test-jarm",
+	edgeEvidence := edge.Evidence{
+		Provider: "Cloudflare", WAFProvider: "Cloudflare", Challenge: true,
+		ChallengeKind: "Cloudflare managed challenge", AnycastLikely: true,
+		Signals: []string{"header:cf-mitigated", "anycast:cf-ray"},
+	}
+	webObs, _ := json.Marshal(scan.ObservationPayload{
+		Asset: &ingest.Asset{
+			Type: "service", URL: webURL, Technologies: []string{"nginx"},
+		},
+		WebServer: "nginx", CDNName: "test-cdn", JARM: "test-jarm",
+		EdgeEvidence: &edgeEvidence, Tags: []string{"edge:cloudflare", "waf-challenge"},
 	})
 	if _, err := store.CompleteScanWorkForNode(local.ID, scan.ScanResultBatch{
 		WorkItemID: web.ID, LeaseEpoch: web.LeaseEpoch, NodeInstanceID: instance,
@@ -232,14 +242,30 @@ WHERE kind='scan_job_finished' AND snapshot->>'job_id'=$1`, fmt.Sprint(job.ID)).
 		cdnName   string
 		jarm      string
 		firstSeen time.Time
+		extraRaw  []byte
+		tagsRaw   []byte
 	)
-	if err := d.QueryRow(`SELECT web_server, cdn_name, jarm, first_seen FROM assets WHERE url=$1 OR url=$2`,
+	if err := d.QueryRow(`SELECT web_server, cdn_name, jarm, first_seen, extra, array_to_json(tags)::text FROM assets WHERE url=$1 OR url=$2`,
 		webURL, strings.TrimSuffix(webURL, "/")).
-		Scan(&webServer, &cdnName, &jarm, &firstSeen); err != nil {
+		Scan(&webServer, &cdnName, &jarm, &firstSeen, &extraRaw, &tagsRaw); err != nil {
 		t.Fatal(err)
 	}
 	if webServer != "nginx" || cdnName != "test-cdn" || jarm != "test-jarm" || firstSeen.IsZero() {
 		t.Fatalf("enrichment = %q %q %q %v", webServer, cdnName, jarm, firstSeen)
+	}
+	var extra map[string]any
+	if err := json.Unmarshal(extraRaw, &extra); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := extra["edge"].(map[string]any); !ok {
+		t.Fatalf("edge evidence missing from asset extra: %s", extraRaw)
+	}
+	var tags []string
+	if err := json.Unmarshal(tagsRaw, &tags); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(tags, "edge:cloudflare") || !slices.Contains(tags, "waf-challenge") {
+		t.Fatalf("tags = %v", tags)
 	}
 }
 
