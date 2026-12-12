@@ -63,7 +63,7 @@ func TestMatchWebFingerprintExpressionRequiresAvailableField(t *testing.T) {
 	}
 }
 
-func TestMatchWebFingerprintExpressionOrRuleHasNoAnchor(t *testing.T) {
+func TestMatchWebFingerprintExpressionOrRuleUsesBranchAnchors(t *testing.T) {
 	rule := compileTestExpression(t, fingerprintExpression{Roots: []fingerprintExprNode{{
 		Logic: "OR",
 		Conditions: []fingerprintExprNode{
@@ -71,12 +71,16 @@ func TestMatchWebFingerprintExpressionOrRuleHasNoAnchor(t *testing.T) {
 			{Location: "title", MatchType: "contains", Pattern: "right-branch"},
 		},
 	}}})
-	if len(rule.Anchors) != 0 {
-		t.Fatalf("OR root must not produce a required anchor: %v", rule.Anchors)
+	if !reflect.DeepEqual(rule.Anchors, []string{"left-branch", "right-branch"}) {
+		t.Fatalf("OR root anchors = %v", rule.Anchors)
 	}
 	asset := &ingest.Asset{Type: "service", URL: "https://app.example.com/", PageTitle: "right-branch"}
 	if got := matchWebFingerprintExpressionRules([]WebFingerprintExpressionRule{rule}, asset); len(got) != 1 {
-		t.Fatalf("OR rule failed to match without anchors: %v", got)
+		t.Fatalf("OR rule failed to match through its branch anchor: %v", got)
+	}
+	asset.PageTitle = "unrelated"
+	if got := matchWebFingerprintExpressionRules([]WebFingerprintExpressionRule{rule}, asset); len(got) != 0 {
+		t.Fatalf("OR rule matched without either branch anchor: %v", got)
 	}
 }
 
