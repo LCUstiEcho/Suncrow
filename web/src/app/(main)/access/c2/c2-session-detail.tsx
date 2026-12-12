@@ -57,6 +57,7 @@ import { useAccessEvents } from "@/hooks/use-access-events";
 import { useAccessStatus } from "@/hooks/use-access-status";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
+import { isAccessSessionAttributed } from "@/lib/access-attribution";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { AccessActionAccepted, Asset, PostexAction, PostexSession, Task } from "@/lib/types";
@@ -101,6 +102,7 @@ export function C2SessionDetail() {
   const id = Number(idParam);
   const validID = Number.isSafeInteger(id) && id > 0;
   const isBeacon = session?.session_kind === "beacon";
+  const attributed = isAccessSessionAttributed(session?.attribution_status);
   const canOperate = can("c2_operate") || can("system_admin");
   const isAdmin = can("system_admin");
 
@@ -245,13 +247,13 @@ export function C2SessionDetail() {
         actions={
           <>
             <RefreshButton onClick={() => void load()} busy={refreshing} />
-            {canOperate && session.attribution_status !== "matched" && (
+            {canOperate && !attributed && (
               <Button variant="outline" size="sm" onClick={() => setAttachOpen(true)}>
                 <LinkIcon className="size-4" />
                 {t("Attach asset")}
               </Button>
             )}
-            {canOperate && session.attribution_status === "matched" && (
+            {canOperate && attributed && (
               <Button variant="outline" size="sm" onClick={() => void detach()}>
                 <Link2OffIcon className="size-4" />
                 {t("Detach")}
@@ -274,7 +276,7 @@ export function C2SessionDetail() {
 
       <div className="flex flex-wrap items-center gap-2">
         <AccessStatusBadge status={session.status} />
-        <AccessAttributionBadge status={session.attribution_status} />
+        <AccessAttributionBadge status={session.attribution_status} method={session.attribution_method} />
         <span className="text-muted-foreground text-xs">
           {t("C2 route")} · {session.sleep_seconds}s / {session.jitter_percent}% · {t("Last seen")}{" "}
           {formatTime(session.last_seen_at)}
@@ -292,7 +294,7 @@ export function C2SessionDetail() {
 
       <AccessContextBar session={session} networkPath="provider" />
 
-      {session.attribution_status !== "matched" && (
+      {!attributed && (
         <Alert className="border-amber-500/30 bg-amber-500/5">
           <AlertTriangleIcon />
           <AlertTitle>{t("Session is unattributed")}</AlertTitle>
