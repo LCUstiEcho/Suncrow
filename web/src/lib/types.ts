@@ -3208,6 +3208,54 @@ export interface ScanContentPackageResult {
   errors?: string[];
 }
 
+export interface ScanContentSource {
+  id: number;
+  name: string;
+  index_url: string;
+  public_key: string;
+  allow_http: boolean;
+  enabled: boolean;
+  entry_count: number;
+  imported_count: number;
+  failed_count: number;
+  last_synced_at?: string;
+  last_error?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScanContentSourceEntry {
+  id: number;
+  source_id: number;
+  slug: string;
+  name: string;
+  kind: ScanContentKind;
+  version: string;
+  package_url: string;
+  package_sha256: string;
+  size_bytes: number;
+  license: string;
+  source_url?: string;
+  description?: string;
+  status: "imported" | "skipped" | "failed";
+  content_created: number;
+  content_skipped: number;
+  content_failed: number;
+  error?: string;
+  fetched_at: string;
+  imported_at?: string;
+}
+
+export interface ScanContentSourceSyncSummary {
+  source_id: number;
+  entries: number;
+  imported: number;
+  skipped: number;
+  failed: number;
+  created: number;
+}
+
 export interface ScanSchedule {
   id: number;
   name: string;

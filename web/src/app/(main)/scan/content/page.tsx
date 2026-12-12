@@ -42,6 +42,7 @@ import type { BuiltinScanContent, ScanContent, ScanContentKind } from "@/lib/typ
 
 import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
 import { ScanTime } from "../_components/scan-shared";
+import { ContentSourcesPanel } from "./_components/content-sources-panel";
 
 const KIND_ICON = {
   wordlist: FileTextIcon,
@@ -265,6 +266,8 @@ export default function ScanContentPage() {
           href="/scan/fingerprints"
         />
       </div>
+
+      <ContentSourcesPanel onImported={load} />
 
       <Card className="min-h-0 flex-1 overflow-hidden">
         <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">

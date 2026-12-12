@@ -1052,6 +1052,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/scan/imports/{id}", perm.Operate, s.getScanImport)
 	s.handle(mux, "GET /api/scan/imports/{id}/items", perm.Operate, s.listScanImportItems)
 	s.handle(mux, "GET /api/scan/content/catalog", perm.Operate, s.listScanContentCatalog)
+	s.registerScanContentSourceRoutes(mux)
 	s.handle(mux, "GET /api/scan/content", perm.Operate, s.listScanContent)
 	s.handle(mux, "POST /api/scan/content", perm.SystemAdmin, s.uploadScanContent)
 	s.handle(mux, "DELETE /api/scan/content/{id}", perm.SystemAdmin, s.deleteScanContent)

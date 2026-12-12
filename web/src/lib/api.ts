@@ -138,6 +138,9 @@ import type {
   ScanContent,
   ScanContentKind,
   ScanContentPackageResult,
+  ScanContentSource,
+  ScanContentSourceEntry,
+  ScanContentSourceSyncSummary,
   ScanDiscoveryProvider,
   ScanEnginePack,
   ScanInstallContext,
@@ -2417,6 +2420,29 @@ export const api = {
   scanContent: (kind?: ScanContentKind) =>
     get<{ content: ScanContent[]; count: number }>(`/scan/content${kind ? `?kind=${kind}` : ""}`),
   scanContentCatalog: () => get<{ items: BuiltinScanContent[]; count: number }>("/scan/content/catalog"),
+  scanContentSources: () => get<{ sources: ScanContentSource[]; count: number }>("/scan/content/sources"),
+  scanCreateContentSource: (body: {
+    name: string;
+    index_url: string;
+    public_key: string;
+    allow_http: boolean;
+    enabled: boolean;
+  }) => post<{ source: ScanContentSource }>("/scan/content/sources", body),
+  scanUpdateContentSource: (
+    id: number,
+    body: {
+      name: string;
+      index_url: string;
+      public_key: string;
+      allow_http: boolean;
+      enabled: boolean;
+    },
+  ) => patch<{ source: ScanContentSource }>(`/scan/content/sources/${id}`, body),
+  scanDeleteContentSource: (id: number) => post<{ deleted: number }>(`/scan/content/sources/${id}/delete`),
+  scanSyncContentSource: (id: number) =>
+    post<{ summary: ScanContentSourceSyncSummary; errors?: string[] }>(`/scan/content/sources/${id}/sync`),
+  scanContentSourceEntries: (id: number) =>
+    get<{ entries: ScanContentSourceEntry[]; count: number }>(`/scan/content/sources/${id}/entries`),
   scanUploadContent: (kind: ScanContentKind, name: string, file: File, packageVersion?: string) => {
     const body = new FormData();
     body.set("kind", kind);

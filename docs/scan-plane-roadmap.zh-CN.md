@@ -9,6 +9,10 @@
 > 更新（2026-12-12）：DNS 补全新增原生子域接管证据：保存 CNAME 链、托管商指纹以及
 > NXDOMAIN/NODATA 候选状态到 `extra.takeover`，并以 `takeover-candidate` /
 > `takeover:<provider>` 标签筛选；只作为人工或 nuclei 复核候选，不直接生成漏洞。
+> 更新（2026-12-12）：`0107_scan_content_sources.sql` 与 `/api/scan/content/sources`
+> 已落地 Ed25519 签名内容源：索引验签、逐包 SHA-256、digest 不可变、HTTPS 默认、
+> HTTP/loopback 显式开关和 SSRF 防护；只分发字典与 Nuclei 模板 ZIP，不下载可执行代码。
+> 发布/验签格式见 `docs/scan-content-sources.zh-CN.md`。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 > 2026-12 增量：扫描内容支持 zip 批量导入（nuclei 模板/字典/Web 指纹 JSON，包名@版本、SHA-256、幂等与解压上限），扫描目标支持 `*.domain` 通配、Unicode 域名转 punycode、企业资产库/ICP/APP 网络目标自动解析；observations 支持 kind/asset_key/engine/q/since_id/category 过滤、分页和 CSV 导出；作业详情提供全部/URL/爬虫/敏感信息/目录视图；Web 指纹带来源/许可证，端口扫描前做 CDN CNAME 预检；多商店采集支持 Apple 内置和授权 HTTP JSON 适配器；声明式签名采集插件协议和管理页已落地。
@@ -77,6 +81,9 @@ Suncrow 单一控制面
   资产详情可查看，`takeover-candidate` 可直接筛选；nuclei takeover 模板仍负责进一步验证；
 - `scan_content` 与 `/scan/content` 已落地：字典和单文件 nuclei 模板可视化管理，
   工作流按 id 引用，节点按需下载并校验 SHA-256，引用中的内容禁止删除；
+- 可信内容源已落地：管理员配置签名索引 URL 与 Ed25519 公钥，同步时验证索引签名和
+  每个包的 SHA-256；已导入的 `slug@version` 不允许更换 digest，来源、许可证、
+  `last_error` 和逐包状态可在“内容库 → 可信内容源”中查看；
 - 内置内容包已扩充：Web 指纹 374 条自有规则 + 6,842 条 ScopeSentry 导入规则
   （独立 `scopesentry-bundled` 来源、AGPL-3.0、上游 commit 和许可证说明）；
   httpx 默认携带 8KB `body_preview`，导入规则支持标题/响应头/正文和嵌套 AND/OR；
