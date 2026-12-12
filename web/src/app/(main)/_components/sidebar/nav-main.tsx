@@ -206,7 +206,10 @@ export function NavMain({ items }: NavMainProps) {
   };
 
   const groups = items
-    .filter((group) => !group.requiresAccess || accessEnabled)
+    // SystemAdmin keeps the entry point while Access is off so the switch and
+    // read-only history remain discoverable; pages still render the disabled
+    // banner and the backend keeps non-admins at 404.
+    .filter((group) => !group.requiresAccess || accessEnabled || can("system_admin"))
     .map((group) => {
       let visible = filterNavItems(group.items, can);
       if (group.requiresAccess && !accessStatus?.c2_enabled && !can("system_admin")) {
