@@ -51,15 +51,19 @@ type Hello struct {
 	// persisted envelopes with seq/ack/replay. Agents that predate the outbox
 	// omit it and keep receiving the legacy flat control messages.
 	ControlProtocol int       `json:"control_protocol,omitempty"`
-	StartedAt      time.Time         `json:"started_at"`
+	StartedAt       time.Time `json:"started_at"`
 }
 
 // Welcome is the panel's reply to Hello.
 type Welcome struct {
-	Type             string    `json:"type"`
-	Protocol         string    `json:"protocol"`
-	SessionID        string    `json:"session_id"`
-	LinkToken        string    `json:"link_token,omitempty"`
+	Type      string `json:"type"`
+	Protocol  string `json:"protocol"`
+	SessionID string `json:"session_id"`
+	LinkToken string `json:"link_token,omitempty"`
+	// Endpoint is the panel's configured public agent-link URL. Agents persist
+	// it for the next reconnect so an operator can move the endpoint from an IP
+	// to a DNS name (or a new port) without re-enrolling.
+	Endpoint         string    `json:"endpoint,omitempty"`
 	HeartbeatSeconds int       `json:"heartbeat_seconds"`
 	MaxStreams       int       `json:"max_streams"`
 	MaxFrameBytes    int       `json:"max_frame_bytes"`

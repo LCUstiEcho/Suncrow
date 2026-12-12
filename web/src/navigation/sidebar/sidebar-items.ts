@@ -7,6 +7,7 @@ import {
   CalendarClock,
   CalendarSearch,
   ClipboardList,
+  Crosshair,
   FileDiff,
   Fingerprint,
   FolderOpen,
@@ -21,6 +22,7 @@ import {
   Plug,
   Radar,
   Radio,
+  RadioTower,
   ScanLine,
   ScrollText,
   Server,
@@ -28,6 +30,7 @@ import {
   Settings2,
   ShieldAlert,
   Sparkles,
+  SquareTerminal,
   Target,
   Terminal,
   Users,
@@ -45,6 +48,8 @@ export interface NavSubItem {
   url: string;
   icon?: LucideIcon;
   badge?: NavBadge;
+  count?: number;
+  tone?: "warning" | "danger";
   disabled?: boolean;
   newTab?: boolean;
   permission?: string;
@@ -76,6 +81,7 @@ export type NavMainItem = NavMainLinkItem | NavMainParentItem;
 export interface NavGroup {
   id: number;
   label?: string;
+  requiresAccess?: boolean;
   items: NavMainItem[];
 }
 
@@ -122,20 +128,6 @@ export const sidebarItems: NavGroup[] = [
     ],
   },
   {
-    id: 4,
-    label: t("Internal proxy"),
-    items: [
-      { id: "proxy-nodes", title: t("Proxy nodes"), url: "/proxy/nodes", icon: ServerCog, permission: "operate" },
-      {
-        id: "proxy-coverage",
-        title: t("Network coverage"),
-        url: "/proxy/coverage",
-        icon: Radar,
-        permission: "operate",
-      },
-    ],
-  },
-  {
     id: 6,
     label: t("Runtime"),
     items: [
@@ -162,6 +154,36 @@ export const sidebarItems: NavGroup[] = [
         permission: "system_admin",
       },
       { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe, permission: "operate" },
+    ],
+  },
+  {
+    id: 7,
+    label: t("Access"),
+    requiresAccess: true,
+    items: [
+      { id: "access-overview", title: t("Overview"), url: "/access", icon: Crosshair, permission: "view" },
+      {
+        id: "access-webshell",
+        title: t("WebShell"),
+        url: "/access/webshell",
+        icon: SquareTerminal,
+        permission: "view",
+      },
+      { id: "access-c2", title: t("C2"), url: "/access/c2", icon: RadioTower, permission: "view" },
+    ],
+  },
+  {
+    id: 4,
+    label: t("Internal proxy"),
+    items: [
+      { id: "proxy-nodes", title: t("Proxy nodes"), url: "/proxy/nodes", icon: ServerCog, permission: "operate" },
+      {
+        id: "proxy-coverage",
+        title: t("Network coverage"),
+        url: "/proxy/coverage",
+        icon: Radar,
+        permission: "operate",
+      },
     ],
   },
   {

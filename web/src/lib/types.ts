@@ -3394,3 +3394,267 @@ export interface AuthAuditSummary {
   failures: number;
   unique_ips: number;
 }
+
+// ---- Access Plane (C2 / WebShell) ----
+
+export interface AccessStatus {
+  enabled: boolean;
+  c2_enabled: boolean;
+  task_egress_enabled: boolean;
+}
+
+export interface AccessPlaneConfig extends AccessStatus {
+  policy_epoch: number;
+}
+
+export interface AccessCounts {
+  active_sessions: number;
+  awaiting_approval: number;
+  degraded_c2_servers: number;
+  unattributed_sessions: number;
+}
+
+export type AccessSessionKind = "webshell" | "c2";
+export type AccessNetworkPath = "direct" | "task_egress" | "provider";
+
+export interface PostexSession {
+  id: number;
+  kind: AccessSessionKind;
+  session_kind: string;
+  company_id: number;
+  company_name?: string;
+  asset_id?: number;
+  asset_label?: string;
+  attribution_status: "unattributed" | "matched" | "operator_attested" | string;
+  attribution_method?: string;
+  attribution_note?: string;
+  attributed_by?: string;
+  attribution_revision: number;
+  webshell_connection_id?: number;
+  c2_provider_id?: number;
+  c2_provider_name?: string;
+  external_id?: string;
+  listener_name?: string;
+  origin_task_id?: number;
+  status: "active" | "idle" | "stale" | "offline" | "closing" | "closed" | "killed" | string;
+  hostname?: string;
+  username?: string;
+  os?: string;
+  arch?: string;
+  pid?: number;
+  process_name?: string;
+  is_admin: boolean;
+  internal_ip?: string;
+  external_ip?: string;
+  target_host?: string;
+  target_port?: number;
+  target_host_source?: string;
+  sleep_seconds: number;
+  jitter_percent: number;
+  state?: Record<string, unknown>;
+  note?: string;
+  owner_user_id?: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  missed_sync_count: number;
+  closed_at?: string;
+  action_count: number;
+  pending_action_count: number;
+}
+
+export interface PostexAction {
+  id: number;
+  session_id: number;
+  company_id: number;
+  asset_id: number;
+  asset_label?: string;
+  task_id?: number;
+  task_name?: string;
+  conversation_id?: number;
+  action: string;
+  provider_task_type?: string;
+  risk_tier: "L1" | "L2" | "L3" | "L4" | "L5" | string;
+  risk_reason?: string;
+  classifier_version?: string;
+  source: string;
+  actor_id?: string;
+  agent_key?: string;
+  status: string;
+  command?: string;
+  cwd_snapshot?: string;
+  target_host?: string;
+  target_port?: number;
+  network_path: AccessNetworkPath | string;
+  egress_reservation_id?: string;
+  egress_runner_id?: string;
+  egress_scope_revision?: number;
+  egress_expires_at?: string;
+  approval_id?: number;
+  approval_expires_at?: string;
+  approved_by_snapshot?: string;
+  external_task_id?: string;
+  exit_code?: number;
+  output_preview?: string;
+  output_sha256?: string;
+  output_bytes: number;
+  output_truncated: boolean;
+  error?: string;
+  policy_epoch: number;
+  request?: Record<string, unknown>;
+  next_poll_at?: string;
+  started_at?: string;
+  finished_at?: string;
+  unknown_at?: string;
+  resolved_at?: string;
+  resolved_by?: string;
+  resolution_note?: string;
+  duration_ms?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccessActionPreview {
+  risk_tier: string;
+  risk_reason: string;
+  requires_approval: boolean;
+  target_status: string;
+  network_path: AccessNetworkPath | string;
+}
+
+export interface AccessActionAccepted {
+  action_id: number;
+  status: string;
+  risk_tier: string;
+  network_path: AccessNetworkPath | string;
+  approval_id?: number;
+}
+
+export interface AccessProbeOutcome {
+  session: PostexSession;
+  probe: {
+    target_os?: string;
+    hostname?: string;
+    username?: string;
+    bytes?: number;
+    duration_ms?: number;
+  };
+}
+
+export interface PostexArtifact {
+  id: number;
+  company_id: number;
+  session_id: number;
+  action_id?: number;
+  kind: "output" | "upload" | "download" | "other" | string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  expires_at?: string;
+  deleted_at?: string;
+  created_at: string;
+}
+
+export interface PostexActionFinding {
+  finding_id: number;
+  role: "primary" | "supporting" | "counter" | string;
+  note: string;
+  position: number;
+  created_at: string;
+}
+
+export interface AccessEvent {
+  id: number;
+  occurred_at: string;
+  actor_type: string;
+  actor_id?: string;
+  company_id?: number;
+  asset_id?: number;
+  postex_session_id?: number;
+  postex_action_id?: number;
+  approval_id?: number;
+  action: string;
+  target?: string;
+  before?: unknown;
+  after?: unknown;
+  network_path?: string;
+  risk_tier?: string;
+}
+
+export interface WebShellConnection {
+  id: number;
+  company_id: number;
+  company_name?: string;
+  asset_id?: number;
+  asset_label?: string;
+  transport: "direct" | "task_egress" | string;
+  name: string;
+  url: string;
+  shell_type: string;
+  auth_param: string;
+  cmd_param: string;
+  secret_set: boolean;
+  encoding: string;
+  target_os: string;
+  cwd: string;
+  tls_mode: "verify" | "pinned" | "insecure" | string;
+  tls_fingerprint?: string;
+  allow_unlisted_port: boolean;
+  status: "unknown" | "online" | "offline" | "revoked" | string;
+  last_error: string;
+  last_probe_at?: string;
+  last_used_at?: string;
+  revoked_at?: string;
+  revoked_by?: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WebShellConnectionInput {
+  company_id?: number;
+  asset_id?: number | null;
+  transport?: string;
+  name?: string;
+  url?: string;
+  shell_type?: string;
+  auth_param?: string;
+  cmd_param?: string;
+  secret?: { password?: string } | Record<string, unknown>;
+  encoding?: string;
+  target_os?: string;
+  cwd?: string;
+  tls_mode?: string;
+  tls_fingerprint?: string;
+  allow_unlisted_port?: boolean;
+}
+
+export interface C2Provider {
+  id: number;
+  name: string;
+  kind: string;
+  company_id: number;
+  company_name?: string;
+  endpoint: string;
+  credential_set: boolean;
+  tls_mode: string;
+  tls_fingerprint?: string;
+  status: "unknown" | "healthy" | "degraded" | "disabled" | string;
+  last_error: string;
+  version: string;
+  last_checked_at?: string;
+  last_synced_at?: string;
+  session_count: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface C2ProviderInput {
+  name: string;
+  company_id: number;
+  endpoint: string;
+  tls_mode: string;
+  tls_fingerprint?: string;
+  credential?: { cert?: string; key?: string; ca?: string };
+}

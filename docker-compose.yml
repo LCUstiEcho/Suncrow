@@ -123,6 +123,10 @@ services:
       SUNCROW_LOCAL_EGRESS_ADDR: ${SUNCROW_LOCAL_EGRESS_ADDR:-0.0.0.0:8790}
       SUNCROW_LOCAL_EGRESS_ADVERTISE: ${SUNCROW_LOCAL_EGRESS_ADVERTISE:-suncrow:8790}
       SUNCROW_LOCAL_EGRESS_DOCKER_NET: ${SUNCROW_LOCAL_EGRESS_DOCKER_NET:-suncrow-runner-net}
+      # Optional local Sliver adapter. Empty keeps Test/Sync at the explicit
+      # "adapter not configured" state. Enable the sidecar with:
+      #   docker compose --profile sliver-adapter up -d
+      SUNCROW_C2_ADAPTER_SOCKET: ${SUNCROW_C2_ADAPTER_SOCKET:-}
       # Scan engine pack. install.sh/update.sh publish the toolbox to the local
       # registry and fill image+digest. local-dev plus ALLOW_UNPINNED=1 is only
       # for a deliberate single-host development image.
@@ -165,6 +169,9 @@ services:
       # Mount skills/ from the project root into the container (overriding the image's built-in /app/skills);
       # skill changes require no image rebuild — the container reads the host copy.
       - ./skills:/app/skills
+      # Shared with the optional sliver-adapter sidecar. The socket is local to
+      # this host; the Sliver server itself stays external.
+      - sliver-adapter-run:/run/suncrow
     logging: *default-logging
     restart: unless-stopped
 
@@ -289,6 +296,19 @@ services:
     image: suncrow-egress-proxy:local
     profiles: ["build-only"]
 
+  sliver-adapter:
+    # Connects to external Sliver servers over gRPC/mTLS. It contains the
+    # Sliver client libraries only, never the Sliver server or its data.
+    build:
+      context: .
+      dockerfile: Dockerfile.sliver-adapter
+    image: suncrow-sliver-adapter:local
+    profiles: ["sliver-adapter"]
+    volumes:
+      - sliver-adapter-run:/run/suncrow
+    logging: *default-logging
+    restart: unless-stopped
+
 networks:
   runner-net:
     name: ${SUNCROW_RUNNER_NET:-suncrow-runner-net}
@@ -299,3 +319,4 @@ networks:
 
 volumes:
   pgdata:
+  sliver-adapter-run:

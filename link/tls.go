@@ -212,6 +212,35 @@ func normalizeLinkURL(endpoint string) (*url.URL, error) {
 	return u, nil
 }
 
+// NormalizeEndpoint validates the base URL the panel advertises to an agent
+// for its next reconnect. Agent links always use TLS; the private Agent CA is
+// pinned separately, so no public certificate or DNS name is required. A path,
+// query or user-info component would make the link URL ambiguous and is
+// rejected rather than silently rewritten.
+func NormalizeEndpoint(endpoint string) (string, error) {
+	raw := strings.TrimSpace(endpoint)
+	if raw == "" {
+		return "", errors.New("agent link endpoint is empty")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("parse agent link endpoint: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return "", errors.New("agent link endpoint must be https")
+	}
+	if u.User != nil {
+		return "", errors.New("agent link endpoint must not contain user info")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return "", errors.New("agent link endpoint must not contain a path")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("agent link endpoint must not contain a query or fragment")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
 type bufferedConn struct {
 	net.Conn
 	r *bufio.Reader

@@ -81,7 +81,7 @@ func TestEveryRouteHasPermission(t *testing.T) {
 			t.Errorf("%s: requireAuth exempt=%v, but permission is %v", pattern, exempt, p)
 		}
 	}
-	required := perm.Self | perm.View | perm.Operate | perm.ApproveTask | perm.ApprovePolicy | perm.Workspace | perm.SystemAdmin | perm.UserAdmin
+	required := perm.Self | perm.View | perm.Operate | perm.ApproveTask | perm.ApprovePolicy | perm.Workspace | perm.SystemAdmin | perm.UserAdmin | perm.C2Operate
 	if !used.Has(required) {
 		t.Errorf("production routes use %v, missing %v", used, required&^used)
 	}
@@ -89,7 +89,7 @@ func TestEveryRouteHasPermission(t *testing.T) {
 
 // oneCapability reports whether p is a single non-public capability.
 func oneCapability(p perm.Perm) bool {
-	for _, want := range []perm.Perm{perm.Self, perm.View, perm.Operate, perm.ApproveTask, perm.ApprovePolicy, perm.Workspace, perm.SystemAdmin, perm.UserAdmin} {
+	for _, want := range []perm.Perm{perm.Self, perm.View, perm.Operate, perm.ApproveTask, perm.ApprovePolicy, perm.Workspace, perm.SystemAdmin, perm.UserAdmin, perm.C2Operate} {
 		if p == want {
 			return true
 		}
@@ -217,7 +217,7 @@ func TestRoleCapabilityMatrix(t *testing.T) {
 			t.Errorf("operator lacks %v", allowed)
 		}
 	}
-	for _, denied := range []perm.Perm{perm.ApprovePolicy, perm.SystemAdmin, perm.UserAdmin} {
+	for _, denied := range []perm.Perm{perm.ApprovePolicy, perm.SystemAdmin, perm.UserAdmin, perm.C2Operate} {
 		if operator.Has(denied) {
 			t.Errorf("operator unexpectedly has %v", denied)
 		}
@@ -295,6 +295,11 @@ func TestRepresentativeRouteCapabilities(t *testing.T) {
 		"GET /api/auth/sessions":                    perm.Self,
 		"GET /api/admin/users":                      perm.UserAdmin,
 		"POST /api/admin/users/{id}/reset-password": perm.UserAdmin,
+		"GET /api/access/sessions":                  perm.View,
+		"POST /api/access/sessions/{id}/attach":     perm.C2Operate,
+		"POST /api/access/sessions/{id}/detach":     perm.C2Operate,
+		"POST /api/c2/providers":                    perm.SystemAdmin,
+		"POST /api/webshell/connections":            perm.Operate,
 	} {
 		if got, ok := perms[pattern]; !ok {
 			t.Errorf("%s: route not registered", pattern)

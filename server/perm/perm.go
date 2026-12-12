@@ -28,6 +28,10 @@ const (
 	SystemAdmin
 	// UserAdmin covers users, roles and authentication audit.
 	UserAdmin
+	// C2Operate covers controlling an already-ingested C2 session. It is
+	// deliberately separate from Operate: being allowed to run scans does not
+	// grant the right to drive an implant.
+	C2Operate
 )
 
 const (
@@ -38,7 +42,7 @@ const (
 	// but cannot run tasks, approve work, read workspace files or change policy.
 	Viewer = Self | View
 	// All is every capability an admin holds. It deliberately excludes Public.
-	All = Operator | ApprovePolicy | SystemAdmin | UserAdmin
+	All = Operator | ApprovePolicy | SystemAdmin | UserAdmin | C2Operate
 )
 
 var names = []struct {
@@ -54,6 +58,7 @@ var names = []struct {
 	{Workspace, "workspace"},
 	{SystemAdmin, "system_admin"},
 	{UserAdmin, "user_admin"},
+	{C2Operate, "c2_operate"},
 }
 
 // Has reports whether p contains every capability in need.

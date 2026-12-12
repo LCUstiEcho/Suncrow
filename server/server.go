@@ -36,6 +36,7 @@ import (
 	"github.com/LCUstiEcho/suncrow/link"
 	"github.com/LCUstiEcho/suncrow/llmpool"
 	"github.com/LCUstiEcho/suncrow/llmrec"
+	"github.com/LCUstiEcho/suncrow/postex"
 	"github.com/LCUstiEcho/suncrow/report"
 	"github.com/LCUstiEcho/suncrow/server/perm"
 	"github.com/LCUstiEcho/suncrow/traffic"
@@ -135,6 +136,13 @@ type Server struct {
 	completionMu sync.Mutex
 
 	readyPG readyCache
+
+	// Access Plane P1 execution runtime. Built lazily so servers that never
+	// enable Access do not run a dispatcher.
+	accessOnce sync.Once
+	accessSvc  *postex.Service
+	accessDisp *postex.Dispatcher
+	accessErr  error
 
 	cfgMu     sync.Mutex
 	chatAgent *agent.ChatAgent // conversational runner for the chat page; nil w/o LLM
@@ -377,6 +385,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			log.Printf("[retester] seed: %v", err)
 		}
 		s.addSingletonRole("evidence-gc", func(ctx context.Context) { s.evidenceStore().RunGC(ctx) })
+		s.addSingletonRole("access-approval-reconciler", s.runAccessApprovalReconciler)
+		s.addSingletonRole("access-artifact-gc", s.runAccessArtifactGC)
 		s.seedPythonInterpreter() // custom script tool: detect the python interpreter at boot and store it (only when empty)
 		s.addSingletonRole("agent-trigger-scheduler", func(ctx context.Context) {
 			newScheduler(s).Run(ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
@@ -1415,6 +1425,52 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/intercept/judge", perm.ApprovePolicy, s.interceptGetJudgeConfig)
 	s.handle(mux, "PUT /api/intercept/judge", perm.ApprovePolicy, s.interceptSetJudgeConfig)
 	s.handle(mux, "GET /api/intercept/judge/usage", perm.ApprovePolicy, s.interceptJudgeUsage) // cumulative token usage of fallback approval
+
+	// Access Plane: global switches, read-only session/action views, C2 server
+	// configuration and WebShell connection configuration.
+	s.handle(mux, "GET /api/access/settings", perm.SystemAdmin, s.getAccessSettings)
+	s.handle(mux, "PUT /api/access/settings", perm.SystemAdmin, s.putAccessSettings)
+	s.handle(mux, "POST /api/access/policy-epoch", perm.SystemAdmin, s.bumpAccessPolicyEpoch)
+	s.handle(mux, "GET /api/access/status", perm.View, s.accessStatus)
+	s.handle(mux, "GET /api/access/overview", perm.View, s.accessOverview)
+	s.handle(mux, "POST /api/access/emergency-stop", perm.SystemAdmin, s.emergencyStopAccess)
+	s.handle(mux, "POST /api/access/maintenance/gc", perm.SystemAdmin, s.gcAccessArtifacts)
+	s.handle(mux, "GET /api/access/sessions", perm.View, s.listAccessSessions)
+	s.handle(mux, "GET /api/access/sessions/{id}", perm.View, s.getAccessSession)
+	s.handle(mux, "GET /api/access/sessions/{id}/actions", perm.View, s.listAccessSessionActions)
+	s.handle(mux, "GET /api/access/actions/{id}", perm.View, s.getAccessAction)
+	s.handle(mux, "POST /api/access/sessions/{id}/attach", perm.C2Operate, s.attachAccessSession)
+	s.handle(mux, "POST /api/access/sessions/{id}/detach", perm.C2Operate, s.detachAccessSession)
+	s.handle(mux, "POST /api/access/actions/preview", perm.Operate, s.previewAccessAction)
+	s.handle(mux, "POST /api/access/sessions/{id}/actions", perm.Operate, s.createAccessSessionAction)
+	s.handle(mux, "POST /api/access/actions/{id}/cancel", perm.Operate, s.cancelAccessAction)
+	s.handle(mux, "POST /api/access/actions/{id}/resolve-unknown", perm.ApprovePolicy, s.resolveUnknownAccessAction)
+	s.handle(mux, "POST /api/access/sessions/{id}/close", perm.Operate, s.closeAccessSession)
+	s.handle(mux, "POST /api/access/sessions/{id}/kill", perm.SystemAdmin, s.killAccessSession)
+	s.handle(mux, "POST /api/access/artifacts", perm.Operate, s.uploadAccessArtifact)
+	s.handle(mux, "GET /api/access/artifacts/{id}", perm.View, s.getAccessArtifact)
+	s.handle(mux, "GET /api/access/artifacts/{id}/download", perm.View, s.downloadAccessArtifact)
+	s.handle(mux, "GET /api/access/sessions/{id}/artifacts", perm.View, s.listAccessSessionArtifacts)
+	s.handle(mux, "GET /api/access/actions/{id}/findings", perm.View, s.listAccessActionFindings)
+	s.handle(mux, "POST /api/access/actions/{id}/findings", perm.Operate, s.linkAccessActionFinding)
+	s.handle(mux, "DELETE /api/access/actions/{id}/findings/{findingId}", perm.Operate, s.unlinkAccessActionFinding)
+	s.handle(mux, "GET /api/access/events", perm.View, s.accessEvents)
+
+	s.handle(mux, "GET /api/webshell/connections", perm.Operate, s.listWebShellConnections)
+	s.handle(mux, "POST /api/webshell/connections", perm.Operate, s.createWebShellConnection)
+	s.handle(mux, "GET /api/webshell/connections/{id}", perm.Operate, s.getWebShellConnection)
+	s.handle(mux, "PATCH /api/webshell/connections/{id}", perm.Operate, s.updateWebShellConnection)
+	s.handle(mux, "DELETE /api/webshell/connections/{id}", perm.Operate, s.revokeWebShellConnection)
+	s.handle(mux, "POST /api/webshell/connections/{id}/probe", perm.Operate, s.probeWebShellConnection)
+
+	s.handle(mux, "GET /api/c2/providers", perm.SystemAdmin, s.listC2Providers)
+	s.handle(mux, "POST /api/c2/providers", perm.SystemAdmin, s.createC2Provider)
+	s.handle(mux, "GET /api/c2/providers/{id}", perm.SystemAdmin, s.getC2Provider)
+	s.handle(mux, "PATCH /api/c2/providers/{id}", perm.SystemAdmin, s.updateC2Provider)
+	s.handle(mux, "DELETE /api/c2/providers/{id}", perm.SystemAdmin, s.disableC2Provider)
+	s.handle(mux, "POST /api/c2/providers/{id}/enable", perm.SystemAdmin, s.enableC2Provider)
+	s.handle(mux, "POST /api/c2/providers/{id}/test", perm.SystemAdmin, s.testC2Provider)
+	s.handle(mux, "POST /api/c2/providers/{id}/sync", perm.SystemAdmin, s.syncC2Provider)
 
 	return mux
 }

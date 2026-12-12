@@ -20,6 +20,7 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -43,17 +44,18 @@ const (
 
 // Identity is the non-secret local agent record.
 type Identity struct {
-	PanelURL      string            `json:"panel_url"`
-	RunnerID      string            `json:"runner_id"`
-	Name          string            `json:"name"`
-	CompanyID     int64             `json:"company_id"`
-	ExecutionMode string            `json:"execution_mode"`
-	BuildChannel  string            `json:"build_channel"`
-	CAPin         string            `json:"ca_fingerprint"`
-	ServerName    string            `json:"server_name,omitempty"`
-	Labels        map[string]string `json:"labels,omitempty"`
-	Capacity      int               `json:"capacity"`
-	EnrolledAt    time.Time         `json:"enrolled_at"`
+	PanelURL       string            `json:"panel_url"`
+	PanelCandidate string            `json:"panel_candidate,omitempty"`
+	RunnerID       string            `json:"runner_id"`
+	Name           string            `json:"name"`
+	CompanyID      int64             `json:"company_id"`
+	ExecutionMode  string            `json:"execution_mode"`
+	BuildChannel   string            `json:"build_channel"`
+	CAPin          string            `json:"ca_fingerprint"`
+	ServerName     string            `json:"server_name,omitempty"`
+	Labels         map[string]string `json:"labels,omitempty"`
+	Capacity       int               `json:"capacity"`
+	EnrolledAt     time.Time         `json:"enrolled_at"`
 }
 
 // EnrollOptions is the bootstrap configuration.
@@ -324,12 +326,7 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 	if serverName == "" {
 		serverName = identity.ServerName
 	}
-	conn, err := link.DialUpgrade(ctx, identity.PanelURL, link.TLSClientConfig{
-		CAPEM:       caPEM,
-		CAPin:       identity.CAPin,
-		ServerName:  serverName,
-		Certificate: cert,
-	})
+	conn, err := dialAgentPanel(ctx, opts.DataDir, identity, caPEM, cert, serverName)
 	if err != nil {
 		return err
 	}
@@ -393,6 +390,16 @@ func runOnce(ctx context.Context, opts RunOptions) error {
 	if welcome.Type != "welcome" || welcome.Protocol != link.ProtocolVersion {
 		return fmt.Errorf("unexpected welcome: type=%q protocol=%q", welcome.Type, welcome.Protocol)
 	}
+	oldEndpoint := identity.PanelURL
+	if changed, err := persistWelcomeEndpoint(opts.DataDir, identity, welcome.Endpoint); err != nil {
+		log.Printf("[agent] panel advertised endpoint %q but it could not be saved: %v", welcome.Endpoint, err)
+	} else if changed {
+		if identity.PanelCandidate != "" {
+			log.Printf("[agent] panel endpoint candidate %s queued; %s stays active until the next reconnect", identity.PanelCandidate, oldEndpoint)
+		} else {
+			log.Printf("[agent] panel endpoint candidate cleared; %s stays active", oldEndpoint)
+		}
+	}
 	_ = control.SetWriteDeadline(time.Time{})
 	_ = control.SetReadDeadline(time.Time{})
 	heartbeat := time.Duration(welcome.HeartbeatSeconds) * time.Second
@@ -438,6 +445,52 @@ func agentCapabilities() []string {
 	return []string{"proxy", "connect"}
 }
 
+// dialAgentPanel prefers a panel-advertised candidate, but falls back to the
+// last known-good endpoint when the candidate is unreachable. This keeps a
+// global endpoint change from stranding agents behind a split DNS, VPN or
+// firewall boundary. Only a successful mTLS upgrade promotes the candidate.
+func dialAgentPanel(ctx context.Context, dataDir string, identity *Identity, caPEM []byte, cert tls.Certificate, serverName string) (net.Conn, error) {
+	cfg := link.TLSClientConfig{
+		CAPEM:       caPEM,
+		CAPin:       identity.CAPin,
+		ServerName:  serverName,
+		Certificate: cert,
+	}
+	candidate := strings.TrimRight(strings.TrimSpace(identity.PanelCandidate), "/")
+	if candidate != "" && candidate != strings.TrimRight(identity.PanelURL, "/") {
+		candidateCfg := cfg
+		if cfg.ServerName == "" || cfg.ServerName == endpointHost(identity.PanelURL) {
+			candidateCfg.ServerName = endpointHost(candidate)
+		}
+		conn, err := link.DialUpgrade(ctx, candidate, candidateCfg)
+		if err == nil {
+			old := identity.PanelURL
+			identity.PanelURL = candidate
+			identity.PanelCandidate = ""
+			if saveErr := saveIdentity(dataDir, identity); saveErr != nil {
+				log.Printf("[agent] promoted panel endpoint %s but could not persist it: %v", candidate, saveErr)
+			} else {
+				log.Printf("[agent] panel endpoint moved from %s to %s", old, candidate)
+			}
+			return conn, nil
+		}
+		log.Printf("[agent] candidate panel %s is unreachable: %v; falling back to %s", candidate, err, identity.PanelURL)
+	}
+	conn, err := link.DialUpgrade(ctx, identity.PanelURL, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+func endpointHost(endpoint string) string {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
 func loadIdentity(dataDir string) (*Identity, []byte, tls.Certificate, error) {
 	raw, err := os.ReadFile(filepath.Join(dataDir, identityFile))
 	if err != nil {
@@ -471,6 +524,46 @@ func loadIdentity(dataDir string) (*Identity, []byte, tls.Certificate, error) {
 		identity.CAPin = link.CertificateFingerprint(ca)
 	}
 	return &identity, caPEM, cert, nil
+}
+
+// persistWelcomeEndpoint records a panel-advertised endpoint as a candidate.
+// The current mTLS session and the known-good endpoint keep running until a
+// later reconnect upgrades to the candidate; if that fails the agent falls
+// back instead of losing the panel. The write is atomic and keeps the rest of
+// the identity (including the pinned CA) unchanged.
+func persistWelcomeEndpoint(dataDir string, identity *Identity, endpoint string) (bool, error) {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return false, nil
+	}
+	normalized, err := link.NormalizeEndpoint(endpoint)
+	if err != nil {
+		return false, err
+	}
+	active := strings.TrimRight(strings.TrimSpace(identity.PanelURL), "/")
+	if normalized == active {
+		if identity.PanelCandidate == "" {
+			return false, nil
+		}
+		identity.PanelCandidate = ""
+		return true, saveIdentity(dataDir, identity)
+	}
+	if strings.TrimRight(strings.TrimSpace(identity.PanelCandidate), "/") == normalized {
+		return false, nil
+	}
+	identity.PanelCandidate = normalized
+	return true, saveIdentity(dataDir, identity)
+}
+
+func saveIdentity(dataDir string, identity *Identity) error {
+	raw, err := json.MarshalIndent(identity, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writePrivateFile(filepath.Join(dataDir, identityFile), raw); err != nil {
+		return err
+	}
+	return nil
 }
 
 func parseCertificatePEM(raw []byte) (*x509.Certificate, error) {

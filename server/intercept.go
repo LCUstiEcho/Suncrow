@@ -409,6 +409,10 @@ func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "decision must be allowed or denied")
 		return
 	}
+	if err := s.rejectAccessSelfApproval(id, s.approver(r)); err != nil {
+		writeErr(w, 403, err.Error())
+		return
+	}
 	// On a target request "allowed" pins the addresses the request displayed.
 	// Every human decision records who took it and from where.
 	if err := s.m.interceptor.Decide(id, req.Decision == "allowed", s.approver(r), clientIP(r, s.trustedProxies)); err != nil {
@@ -423,6 +427,9 @@ func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErr(w, 500, err.Error())
 		return
+	}
+	if s.accessDB() != nil {
+		_ = s.accessDB().OnApprovalResolved(r.Context(), id)
 	}
 	resp := map[string]any{"ok": true}
 	if req.Decision == "allowed" && s.sandboxMode == sandbox.ModeRequired {
@@ -482,7 +489,9 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 	decided := 0
 	for _, id := range ids {
 		res := batchDecideResult{ID: id, OK: true}
-		if err := s.m.interceptor.Decide(id, req.Decision == "allowed", approver, addr); err != nil {
+		if err := s.rejectAccessSelfApproval(id, approver); err != nil {
+			res.OK, res.Error = false, err.Error()
+		} else if err := s.m.interceptor.Decide(id, req.Decision == "allowed", approver, addr); err != nil {
 			res.OK, res.Error = false, err.Error()
 		} else {
 			decided++
@@ -490,10 +499,36 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 		results = append(results, res)
 	}
 	resp := map[string]any{"decided": decided, "failed": len(ids) - decided, "results": results}
+	if decided > 0 && s.accessDB() != nil {
+		_, _ = s.accessDB().ReconcilePostexApprovals(r.Context())
+	}
 	if req.Decision == "allowed" && decided > 0 && s.sandboxMode == sandbox.ModeRequired {
 		resp["sandbox_egress_note"] = sandboxGateApprovalNote
 	}
 	writeJSON(w, 200, resp)
+}
+
+// rejectAccessSelfApproval prevents a requester from approving their own
+// Access action. The check runs before Decide, so the approval page never
+// shows "allowed" for an action the reconciler will later deny.
+func (s *Server) rejectAccessSelfApproval(pendingID int64, approver string) error {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return nil
+	}
+	p, err := s.m.pg.GetInterceptPending(pendingID)
+	if err != nil || p == nil || !strings.HasPrefix(p.ToolName, "access_") {
+		return nil
+	}
+	var in struct {
+		Requester string `json:"requester"`
+	}
+	if len(p.ToolInput) > 0 {
+		_ = json.Unmarshal(p.ToolInput, &in)
+	}
+	if in.Requester != "" && in.Requester == approver {
+		return errors.New("requester cannot approve their own Access action")
+	}
+	return nil
 }
 
 // alwaysAllowPriority places "always allow" rules below every default and

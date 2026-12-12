@@ -39,6 +39,8 @@ import (
 
 type config struct {
 	controlPlane      string
+	stateDir          string
+	forceControlPlane bool
 	nodeToken         string
 	registrationToken string
 	tokenFile         string
@@ -75,6 +77,8 @@ func main() {
 	}
 	cfg := config{}
 	flag.StringVar(&cfg.controlPlane, "control-plane", envOr("SUNCROW_SCAN_CONTROL_PLANE", "http://localhost:8080"), "Suncrow control plane URL")
+	flag.StringVar(&cfg.stateDir, "state-dir", envOr("SUNCROW_SCAN_STATE_DIR", ""), "persistent state directory for the control-plane endpoint (default: work root)")
+	flag.BoolVar(&cfg.forceControlPlane, "force-control-plane", os.Getenv("SUNCROW_SCAN_CONTROL_PLANE_FORCE") == "1", "ignore the persisted control-plane endpoint and use --control-plane")
 	flag.StringVar(&cfg.nodeToken, "token", "", "node token (or use --token-file)")
 	flag.StringVar(&cfg.registrationToken, "registration-token", os.Getenv("SUNCROW_SCAN_REGISTRATION_TOKEN"), "one-time registration token")
 	flag.StringVar(&cfg.tokenFile, "token-file", envOr("SUNCROW_SCAN_NODE_TOKEN_FILE", "/run/suncrow/scan-node-token"), "node token file")
@@ -97,8 +101,36 @@ func main() {
 	flag.DurationVar(&cfg.workTimeout, "work-timeout", envDuration("SUNCROW_SCAN_WORK_TIMEOUT", 2*time.Hour), "maximum runtime for one work item; screenshot jobs are capped lower")
 	flag.Parse()
 
-	if err := validateControlPlane(cfg.controlPlane); err != nil {
-		log.Fatal(err)
+	if strings.TrimSpace(cfg.stateDir) == "" {
+		cfg.stateDir = cfg.workRoot
+	}
+	havePersisted := false
+	if !cfg.forceControlPlane {
+		saved, err := readControlPlaneState(cfg.stateDir)
+		if err != nil {
+			log.Printf("[scan-node] read persisted control-plane endpoint: %v", err)
+		} else if saved != "" {
+			if err := validateControlPlane(saved); err != nil {
+				log.Printf("[scan-node] ignoring persisted control-plane endpoint %q: %v", saved, err)
+			} else {
+				log.Printf("[scan-node] using persisted control-plane endpoint %s instead of %s", saved, cfg.controlPlane)
+				cfg.controlPlane = saved
+				havePersisted = true
+			}
+		}
+	} else {
+		if err := validateControlPlane(cfg.controlPlane); err != nil {
+			log.Fatal(err)
+		}
+		if err := writeControlPlaneState(cfg.stateDir, cfg.controlPlane); err != nil {
+			log.Printf("[scan-node] persist forced control-plane endpoint: %v", err)
+		}
+		havePersisted = true
+	}
+	if !havePersisted {
+		if err := validateControlPlane(cfg.controlPlane); err != nil {
+			log.Fatal(err)
+		}
 	}
 	if cfg.requireEgress && strings.TrimSpace(cfg.egressProxy) == "" {
 		log.Fatal("require-egress is set but no egress proxy is configured")
@@ -183,14 +215,24 @@ func validateControlPlane(raw string) error {
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("invalid control plane URL %q", raw)
 	}
+	if u.User != nil {
+		return errors.New("control plane URL must not contain user info")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("control plane URL must not contain a query or fragment")
+	}
 	if u.Scheme == "https" {
 		return nil
 	}
 	host := u.Hostname()
-	if u.Scheme == "http" && isPrivateControlPlaneHost(host) {
+	if u.Scheme == "http" && (isPrivateControlPlaneHost(host) || allowInsecureControlPlaneHTTP()) {
 		return nil
 	}
 	return errors.New("control plane must use HTTPS unless it is a loopback or private network address")
+}
+
+func allowInsecureControlPlaneHTTP() bool {
+	return strings.TrimSpace(os.Getenv("SUNCROW_SCAN_ALLOW_INSECURE_HTTP")) == "1"
 }
 
 // isPrivateControlPlaneHost keeps plain HTTP usable on an isolated LAN while
@@ -198,14 +240,74 @@ func validateControlPlane(raw string) error {
 // private HTTP URLs; the node must apply the same rule or a private deployment
 // installs successfully and then fails every heartbeat.
 func isPrivateControlPlaneHost(host string) bool {
-	if strings.EqualFold(strings.TrimSpace(host), "localhost") {
-		return true
-	}
-	ip := net.ParseIP(strings.Trim(host, "[]"))
-	if ip == nil {
+	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
+	if host == "" {
 		return false
 	}
-	return ip.IsLoopback() || ip.IsPrivate()
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") ||
+		strings.HasSuffix(host, ".lan") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+	}
+	// Match the control plane's installer rule: a single-label hostname is only
+	// resolvable on an internal network. Dotted public names still require
+	// HTTPS.
+	return !strings.Contains(host, ".")
+}
+
+const controlPlaneStateFile = ".suncrow-control-plane-url"
+
+func controlPlaneStatePath(dir string) string {
+	return filepath.Join(dir, controlPlaneStateFile)
+}
+
+func readControlPlaneState(dir string) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(controlPlaneStatePath(dir))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
+func writeControlPlaneState(dir, endpoint string) error {
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("state directory is empty")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := controlPlaneStatePath(dir)
+	tmp, err := os.CreateTemp(dir, ".control-plane-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := io.WriteString(tmp, strings.TrimRight(endpoint, "/")+"\n"); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 func randomID() string {
@@ -219,6 +321,11 @@ func randomID() string {
 type nodeClient struct {
 	cfg             config
 	http            *http.Client
+	endpointMu      sync.RWMutex
+	controlPlane    string
+	probeMu         sync.Mutex
+	probeCandidate  string
+	probeAfter      time.Time
 	tokenMu         sync.Mutex
 	contentMu       sync.Mutex
 	providerMu      sync.Mutex
@@ -230,7 +337,17 @@ type nodeClient struct {
 }
 
 func (c *nodeClient) apiBase() string {
-	return strings.TrimRight(c.cfg.controlPlane, "/") + "/api/scan-node/v1"
+	return strings.TrimRight(c.controlPlaneURL(), "/") + "/api/scan-node/v1"
+}
+
+func (c *nodeClient) controlPlaneURL() string {
+	c.endpointMu.RLock()
+	endpoint := c.controlPlane
+	c.endpointMu.RUnlock()
+	if endpoint == "" {
+		return c.cfg.controlPlane
+	}
+	return endpoint
 }
 
 func (c *nodeClient) nodeToken() string {
@@ -419,9 +536,11 @@ func (c *nodeClient) heartbeat(ctx context.Context) error {
 	switch status {
 	case http.StatusOK:
 		var out struct {
-			Commands []scan.NodeCommand `json:"commands"`
+			Commands        []scan.NodeCommand `json:"commands"`
+			ControlPlaneURL string             `json:"control_plane_url"`
 		}
 		_ = json.Unmarshal(body, &out)
+		c.applyAdvertisedControlPlane(ctx, out.ControlPlaneURL)
 		for _, command := range out.Commands {
 			go c.handleNodeCommand(ctx, command)
 		}
@@ -434,6 +553,77 @@ func (c *nodeClient) heartbeat(ctx context.Context) error {
 		}
 	}
 	return fmt.Errorf("heartbeat status %d: %s", status, strings.TrimSpace(string(body)))
+}
+
+// applyAdvertisedControlPlane moves the node to the panel's explicitly
+// configured URL only after a reachability probe succeeds. The old endpoint
+// stays in use when the new one is unreachable or its certificate is not yet
+// trusted, so an HTTP -> HTTPS cutover cannot strand a healthy node. A failed
+// candidate is retried at most once a minute to avoid probing on every
+// heartbeat.
+func (c *nodeClient) applyAdvertisedControlPlane(ctx context.Context, raw string) {
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	if raw == "" {
+		return
+	}
+	if err := validateControlPlane(raw); err != nil {
+		log.Printf("[scan-node] ignoring advertised control-plane endpoint %q: %v", raw, err)
+		return
+	}
+	if raw == c.controlPlaneURL() {
+		return
+	}
+	now := time.Now()
+	c.probeMu.Lock()
+	if c.probeCandidate == raw && now.Before(c.probeAfter) {
+		c.probeMu.Unlock()
+		return
+	}
+	c.probeCandidate = raw
+	c.probeAfter = now.Add(time.Minute)
+	c.probeMu.Unlock()
+
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err := c.probeControlPlane(probeCtx, raw)
+	cancel()
+	if err != nil {
+		log.Printf("[scan-node] advertised control-plane endpoint %s is not ready: %v", raw, err)
+		return
+	}
+	if err := writeControlPlaneState(c.cfg.stateDir, raw); err != nil {
+		log.Printf("[scan-node] persist control-plane endpoint %s: %v", raw, err)
+	}
+	c.endpointMu.Lock()
+	old := c.controlPlane
+	if old == "" {
+		old = c.cfg.controlPlane
+	}
+	c.controlPlane = raw
+	c.endpointMu.Unlock()
+	c.http.CloseIdleConnections()
+	c.probeMu.Lock()
+	c.probeCandidate = ""
+	c.probeAfter = time.Time{}
+	c.probeMu.Unlock()
+	log.Printf("[scan-node] control-plane endpoint moved from %s to %s", old, raw)
+}
+
+func (c *nodeClient) probeControlPlane(ctx context.Context, base string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		strings.TrimRight(base, "/")+"/api/health", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("health status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func (c *nodeClient) claim(ctx context.Context, limit int) ([]scan.WorkClaim, error) {

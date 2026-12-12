@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suncrow · 风险日历预览</title>
+  <link rel="stylesheet" href="./access-preview.css">
+  <style>
+    .nav-item { height: 25px; margin: 1px 0; }
+    .nav-title { padding-bottom: 5px; }
+    .nav-section { margin-top: 10px; }
+    .content { padding: 18px 22px 20px; }
+    .page-head { margin-bottom: 12px; }
+    h1 { font-size: 24px; }
+
+    .toolbar { display: flex; align-items: center; gap: 7px; margin-bottom: 11px; flex-wrap: nowrap; }
+    .pill { height: 27px; padding: 0 10px; border-radius: 8px; border: 1px solid #2a2b31; background: #111216; color: #9698a1; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; white-space: nowrap; }
+    .pill:hover { border-color: #34353c; color: #c9cad0; }
+    .pill.active { background: rgba(216, 168, 78, .12); border-color: rgba(216, 168, 78, .38); color: #f0c97a; }
+    .pill .n { font-family: var(--mono); font-size: 9.5px; opacity: .8; }
+    .spacer { margin-left: auto; }
+    .legend { display: flex; gap: 13px; color: #8b8d95; font-size: 10px; align-items: center; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+
+    .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 11px; }
+    .stat { padding: 10px 13px; min-height: 72px; }
+    .stat-value { font-size: 23px; }
+    .stat-sub { margin-top: 3px; }
+
+    .board { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(370px, 1fr); gap: 11px; flex: 1; min-height: 0; }
+
+    .cal-card { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .cal-head { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid #212228; }
+    .cal-title { font-size: 13.5px; font-weight: 600; letter-spacing: -.01em; }
+    .cal-sub { color: #74767f; font-size: 10px; margin-top: 2px; }
+    .seg { display: flex; border: 1px solid #2a2b31; border-radius: 7px; overflow: hidden; margin-left: 6px; }
+    .seg span { padding: 4px 9px; font-size: 10px; color: #85878f; }
+    .seg span.on { background: #1c1d22; color: #e8e5dd; }
+    .cal-nav { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+    .cal-nav .icon-btn { width: 24px; height: 24px; }
+    .cal-dow { display: grid; grid-template-columns: repeat(7, 1fr); border-bottom: 1px solid #212228; }
+    .cal-dow div { padding: 6px 10px; font-size: 9.5px; color: #6c6e77; letter-spacing: .04em; }
+    .cal-grid { flex: 1; display: grid; grid-template-columns: repeat(7, 1fr); grid-template-rows: repeat(5, 1fr); min-height: 0; }
+    .cell { border-top: 1px solid #1d1e23; border-left: 1px solid #1d1e23; padding: 6px 8px; position: relative; display: flex; flex-direction: column; min-height: 0; }
+    .cell:nth-child(7n+1) { border-left: 0; }
+    .cell-top { display: flex; align-items: center; gap: 6px; }
+    .dnum { font-family: var(--mono); font-size: 10.5px; color: #b8b9c1; }
+    .tot { margin-left: auto; font-family: var(--mono); font-size: 9px; color: #63656e; }
+    .aff { margin-top: auto; display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: #f0c97a; }
+    .aff b { font-family: var(--mono); font-weight: 600; }
+    .aff.zero { color: #61636c; }
+    .evl { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 8.8px; color: #8f9099; white-space: nowrap; overflow: hidden; }
+    .edot { width: 4px; height: 4px; border-radius: 50%; flex: 0 0 4px; background: #5a5c65; }
+    .edot.r { background: #ff6b6b; }
+    .edot.g { background: #d8a84e; }
+    .edot.a { background: #f0b35a; }
+    .edot.b { background: #64a9ff; }
+    .evl .etxt { overflow: hidden; text-overflow: ellipsis; }
+    .cell-bottom { margin-top: auto; }
+    .bars { display: flex; gap: 2px; height: 3px; margin-top: 5px; }
+    .bars i { flex: 1; border-radius: 2px; background: #282930; }
+    .bars i.r { background: rgba(255, 107, 107, .75); }
+    .bars i.a { background: rgba(240, 179, 90, .7); }
+    .bars i.b { background: rgba(100, 169, 255, .65); }
+    .kev { position: absolute; top: 7px; right: 8px; width: 5px; height: 5px; border-radius: 50%; background: #ff6b6b; box-shadow: 0 0 0 3px rgba(255, 107, 107, .09); }
+    .h1 { background: rgba(216, 168, 78, .022); }
+    .h2 { background: rgba(216, 168, 78, .042); }
+    .h3 { background: rgba(216, 168, 78, .065); }
+    .h4 { background: rgba(216, 168, 78, .095); }
+    .cell.today { box-shadow: inset 0 0 0 1px rgba(216, 168, 78, .62); background: rgba(216, 168, 78, .12); z-index: 2; }
+    .cell.today .dnum { color: #f7dfae; }
+    .cell.future .dnum { color: #55575f; }
+    .cell.future .tot, .cell.future .aff { color: #55575f; }
+    .cell.future .due { margin-top: auto; }
+    .due { margin-top: 5px; width: max-content; font-size: 8.5px; color: #f0b35a; border: 1px solid rgba(240, 179, 90, .3); background: rgba(240, 179, 90, .08); padding: 1px 4px; border-radius: 4px; }
+    .cal-foot { display: flex; align-items: center; gap: 14px; padding: 7px 14px; border-top: 1px solid #212228; color: #7c7e87; font-size: 9.5px; }
+    .cal-foot .spacer { margin-left: auto; }
+
+    .day-card { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .day-head { padding: 11px 14px 9px; border-bottom: 1px solid #212228; }
+    .day-title { display: flex; align-items: baseline; gap: 8px; }
+    .day-title b { font-size: 14px; font-weight: 600; }
+    .day-title span { font-size: 10px; color: #85878f; }
+    .chips { display: flex; gap: 5px; margin-top: 7px; flex-wrap: wrap; }
+    .chip2 { font-size: 9.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid #2c2d34; color: #9a9ca4; }
+    .chip2.red { border-color: rgba(255, 107, 107, .3); background: rgba(255, 107, 107, .07); color: #ffa0a0; }
+    .chip2.gold { border-color: rgba(216, 168, 78, .32); background: rgba(216, 168, 78, .08); color: #f0c97a; }
+    .chip2.blue { border-color: rgba(100, 169, 255, .28); background: rgba(100, 169, 255, .07); color: #9cc8ff; }
+    .events { flex: 0 0 auto; padding: 5px 8px; display: flex; flex-direction: column; }
+    .event { display: flex; gap: 8px; padding: 7px 7px; border-radius: 8px; }
+    .event:hover { background: #16171b; }
+    .rail { flex: 0 0 2px; border-radius: 2px; background: #3a3b42; margin: 4px 0; }
+    .rail.red { background: #ff6b6b; }
+    .rail.gold { background: #d8a84e; }
+    .rail.amber { background: #f0b35a; }
+    .rail.blue { background: #64a9ff; }
+    .ev-main { flex: 1; min-width: 0; }
+    .ev-top { display: flex; align-items: center; gap: 6px; font-size: 9px; color: #777983; }
+    .tag2 { font-size: 8.5px; padding: 1px 4px; border-radius: 3px; border: 1px solid #34353c; color: #a9aab2; }
+    .tag2.red { border-color: rgba(255, 107, 107, .32); color: #ffa0a0; }
+    .tag2.gold { border-color: rgba(216, 168, 78, .34); color: #f0c97a; }
+    .ev-title { margin-top: 2px; font-size: 11.5px; color: #e9e6de; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ev-meta { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 3px; font-size: 9.5px; color: #8b8d95; }
+    .ev-meta .hot { color: #ffa0a0; }
+    .ev-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; padding-top: 1px; }
+    .mini-btn { font-size: 9px; padding: 2px 6px; border-radius: 5px; border: 1px solid #34353c; background: #191a1f; color: #c9cad0; white-space: nowrap; }
+    .mini-btn.primary { border-color: rgba(216, 168, 78, .38); background: rgba(216, 168, 78, .11); color: #f0c97a; }
+    .future { border-top: 1px solid #212228; padding: 8px 12px 9px; margin-top: auto; }
+    .future-title { font-size: 9.5px; color: #7c7e87; margin-bottom: 6px; display: flex; align-items: center; gap: 5px; }
+    .future-row { display: flex; align-items: center; gap: 8px; font-size: 10px; color: #a9aab2; padding: 3px 0; }
+    .future-row .date { font-family: var(--mono); font-size: 9.5px; color: #f0b35a; }
+    .future-row .spacer { margin-left: auto; }
+
+    .panel-sep { height: 1px; background: #212228; margin: 2px 12px 0; }
+    .block { padding: 9px 12px 0; }
+    .block-title { display: flex; align-items: center; gap: 6px; font-size: 9.5px; color: #7c7e87; }
+    .block-title .n { font-family: var(--mono); color: #c9cad0; }
+    .block-title .spacer { margin-left: auto; }
+    .block-title a { color: #c9a35c; text-decoration: none; font-size: 9px; }
+    .asset-row { display: flex; align-items: center; gap: 7px; padding: 4px 0; }
+    .sev { width: 3px; height: 22px; border-radius: 2px; background: #5a5c65; flex: 0 0 3px; }
+    .sev.critical { background: #ff6b6b; }
+    .sev.high { background: #f0b35a; }
+    .asset-row .an { font-size: 10px; color: #dcd9d2; font-family: var(--mono); }
+    .asset-row .am { font-size: 8.5px; color: #7c7e87; margin-top: 1px; }
+    .asset-row .tag2 { margin-left: auto; }
+    .stack { display: flex; height: 4px; border-radius: 2px; overflow: hidden; gap: 1px; margin-top: 6px; }
+    .stack i { display: block; height: 100%; }
+    .dist-labels { display: flex; gap: 10px; margin-top: 4px; font-size: 8.5px; color: #7c7e87; }
+    .dist-labels b { font-family: var(--mono); color: #a9aab2; font-weight: 500; }
+    .lang { height: 24px; padding: 0 8px; border: 1px solid #2b2c32; border-radius: 6px; color: #b9bac1; font-size: 10px; display: inline-flex; align-items: center; gap: 4px; }
+    .today-btn { height: 24px; padding: 0 9px; display: inline-flex; align-items: center; border: 1px solid #2a2b31; border-radius: 6px; background: #141519; color: #b9bac1; font-size: 10px; }
+    .todo-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 10px; color: #b9bac1; }
+    .todo-row .tdate { font-family: var(--mono); font-size: 9px; color: #f0b35a; width: 36px; flex: 0 0 36px; }
+    .todo-row .tcount { margin-left: auto; color: #c9a35c; font-size: 9px; }
+  </style>
+</head>
+<body>
+  <svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></symbol>
+    <symbol id="i-tasks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h10M9 12h10M9 19h10"/><path d="m3 5 1.4 1.4L6.8 4M3 12l1.4 1.4L6.8 11M3 19l1.4 1.4L6.8 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-bug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6a4 4 0 0 1 8 0"/><rect x="7" y="6" width="10" height="13" rx="5"/><path d="M12 10v9M3 13h4M17 13h4M4 7l3 2M20 7l-3 2M4 19l3-2M20 19l-3-2"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M15 9h3a2 2 0 0 1 2 2v10M2 21h20"/><path d="M8 7h3M8 11h3M8 15h3M8 19h3"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><circle cx="17.5" cy="7.5" r="1.6"/><path d="m14.5 10.5 2-1.5 2 1.5"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9v2a6 6 0 0 1-6 6H8"/></symbol>
+    <symbol id="i-radar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/><path d="m12 12 6-6"/></symbol>
+    <symbol id="i-network" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><circle cx="12" cy="12" r="2"/><path d="m6.5 6.5 4 4M17.5 6.5l-4 4M6.5 17.5l4-4M17.5 17.5l-4-4"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3z"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 12h4l2.5-7 4.5 14 3-7h6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 16H17"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 12h2l2-5 3 11 3-8 2 4 2-2h4"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6v5h-5M4 18v-5h5"/><path d="M6.3 9a7 7 0 0 1 11.6-2.6L20 9M4 15l2.1 2.6A7 7 0 0 0 17.7 15"/></symbol>
+    <symbol id="i-chev-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chev-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-chev-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-brain" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3.5A3 3 0 0 0 7 7a3.2 3.2 0 0 0-1.3 5.9A3 3 0 0 0 8 18.4h1.5zM14.5 3.5A3 3 0 0 1 17 7a3.2 3.2 0 0 1 1.3 5.9A3 3 0 0 1 16 18.4h-1.5z"/><path d="M12 3.5v17"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M8 13h.01M16 13h.01M9 17h6"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6 8h12v2a6 6 0 0 1-12 0zM12 16v5"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9z"/></symbol>
+    <symbol id="i-wrench" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.5-2.5z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 20 6v6c0 5-3.4 8-8 9.2C7.4 20 4 17 4 12V6z"/><path d="m8.5 12 2.3 2.3 4.7-4.8"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">S</div>
+        <div>
+          <div class="brand-name">Suncrow</div>
+          <div class="brand-sub">自主渗透测试</div>
+        </div>
+      </div>
+
+      <div class="company-switcher">
+        <div>
+          <div class="cs-label">当前企业</div>
+          <div class="cs-name">ACME 集团</div>
+        </div>
+        <span class="chev">⌄</span>
+      </div>
+
+      <nav class="nav">
+        <div class="nav-section">
+          <div class="nav-title">功能</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-grid"/></svg>总览</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-chat"/></svg>对话</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-tasks"/></svg>任务</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-bug"/></svg>发现</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">资产</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg>资产</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-building"/></svg>企业</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">扫描</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-layers"/></svg>作业</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-calendar"/></svg>计划</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-cpu"/></svg>扫描节点</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-monitor"/></svg>配置与监控</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-branch"/></svg>工作流</div>
+          <div class="nav-item active"><svg viewBox="0 0 24 24"><use href="#i-radar"/></svg>风险日历<span class="nav-count">8</span></div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">内网代理</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-network"/></svg>代理节点</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-map"/></svg>网络覆盖</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">运行时</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-folder"/></svg>工作空间</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-globe"/></svg>浏览器</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-activity"/></svg>流量</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-terminal"/></svg>工具执行</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-wave"/></svg>LLM 录制</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">系统</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-brain"/></svg>模型</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-bot"/></svg>智能体</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-plug"/></svg>MCP</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-sparkles"/></svg>技能</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-wrench"/></svg>工具</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-shield"/></svg>拦截</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-gear"/></svg>设置</div>
+        </div>
+      </nav>
+
+      <div class="sidebar-foot"><span>v2.14.0</span><span>prod</span></div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <button class="icon-btn" aria-label="收起侧边栏">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+        <div class="search">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          搜索 CVE、资产、企业…
+          <kbd>⌘K</kbd>
+        </div>
+        <div class="topbar-right">
+          <span class="lang">CN<svg width="9" height="9" viewBox="0 0 24 24"><use href="#i-chev-down"/></svg></span>
+          <button class="icon-btn" aria-label="设置"><svg width="15" height="15" viewBox="0 0 24 24"><use href="#i-gear"/></svg></button>
+          <button class="icon-btn" aria-label="通知"><svg width="15" height="15" viewBox="0 0 24 24"><use href="#i-bell"/></svg></button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow">扫描 / RISK CALENDAR</div>
+            <h1>风险日历</h1>
+            <div class="subtitle">外部漏洞情报与内部发现按日聚合，只看影响当前企业资产的条目。</div>
+          </div>
+          <div class="head-actions">
+            <button class="btn"><svg viewBox="0 0 24 24"><use href="#i-building"/></svg>ACME 集团<svg viewBox="0 0 24 24" style="width:12px;height:12px;margin-left:2px"><use href="#i-chev-down"/></svg></button>
+            <button class="btn"><svg viewBox="0 0 24 24"><use href="#i-calendar"/></svg>2026 年 12 月</button>
+            <button class="btn"><svg viewBox="0 0 24 24"><use href="#i-refresh"/></svg>刷新</button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <span class="pill active">全部</span>
+          <span class="pill">仅影响资产 <span class="n">8</span></span>
+          <span class="pill">KEV <span class="n">3</span></span>
+          <span class="pill">EPSS ≥ 0.1</span>
+          <span class="pill">已有 PoC</span>
+          <span class="pill">我发现的 <span class="n">2</span></span>
+          <span class="spacer"></span>
+          <span class="legend"><span><i class="dot" style="background:#ff6b6b"></i>外部情报</span><span><i class="dot" style="background:#d8a84e"></i>内部发现</span><span><i class="dot" style="background:#f0b35a"></i>截止日期</span></span>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="stat card">
+            <div class="stat-top">
+              <span class="stat-label">今日新增情报</span>
+              <span class="stat-icon"><svg viewBox="0 0 24 24"><use href="#i-radar"/></svg></span>
+            </div>
+            <div class="stat-value">1,027</div>
+            <div class="stat-sub"><span style="color:#8b8d95">-3%</span><span>较昨日</span><span>·</span><span>NVD + CVE List</span></div>
+          </div>
+
+          <div class="stat card">
+            <div class="stat-top">
+              <span class="stat-label">影响我的资产</span>
+              <span class="stat-icon" style="color:#d8a84e"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg></span>
+            </div>
+            <div class="stat-value amber">8</div>
+            <div class="stat-sub"><span>3 个企业</span><span>·</span><span style="color:#f0c97a">高置信 5</span></div>
+          </div>
+
+          <div class="stat card">
+            <div class="stat-top">
+              <span class="stat-label">新增 KEV</span>
+              <span class="stat-icon" style="color:#ff6b6b"><svg viewBox="0 0 24 24"><use href="#i-terminal"/></svg></span>
+            </div>
+            <div class="stat-value red">3</div>
+            <div class="stat-sub"><span>2 个影响资产</span><span>·</span><span style="color:#f0b35a">最早截止 12-13</span></div>
+          </div>
+
+          <div class="stat card">
+            <div class="stat-top">
+              <span class="stat-label">今日新发现</span>
+              <span class="stat-icon" style="color:#3ecf8e"><svg viewBox="0 0 24 24"><use href="#i-bug"/></svg></span>
+            </div>
+            <div class="stat-value green">2</div>
+            <div class="stat-sub"><span style="color:#ffa0a0">1 严重</span><span>·</span><span>来自 2 个任务</span></div>
+          </div>
+        </div>
+
+        <div class="board">
+          <section class="card cal-card">
+            <div class="cal-head">
+              <div>
+                <div class="cal-title">2026 年 12 月</div>
+                <div class="cal-sub">12 月 1 日 – 12 月 31 日 · 31 天</div>
+              </div>
+              <div class="seg"><span class="on">情报</span><span>发现</span><span>全部</span></div>
+              <div class="cal-nav">
+                <button class="icon-btn"><svg width="13" height="13" viewBox="0 0 24 24"><use href="#i-chev-left"/></svg></button>
+                <span class="today-btn">今天</span>
+                <button class="icon-btn"><svg width="13" height="13" viewBox="0 0 24 24"><use href="#i-chev-right"/></svg></button>
+              </div>
+            </div>
+
+            <div class="cal-dow">
+              <div>周一</div><div>周二</div><div>周三</div><div>周四</div><div>周五</div><div>周六</div><div>周日</div>
+            </div>
+
+            <div class="cal-grid">
+              <div class="cell dim"><div class="cell-top"><span class="dnum">30</span><span class="tot">—</span></div></div>
+              <div class="cell h1">
+                <div class="cell-top"><span class="dnum">1</span><span class="tot">742</span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">Apache OFBiz RCE</span></div>
+                <div class="evl"><i class="edot b"></i><span class="etxt">Chrome 0-day 修复</span></div>
+                <div class="cell-bottom"><div class="aff">影响 <b>2</b></div><div class="bars"><i class="r"></i><i class="a"></i><i></i></div></div>
+              </div>
+              <div class="cell h2">
+                <div class="cell-top"><span class="dnum">2</span><span class="tot">815</span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">GitLab 认证绕过</span></div>
+                <div class="evl"><i class="edot a"></i><span class="etxt">Ivanti EPMM 预置漏洞</span></div>
+                <div class="cell-bottom"><div class="aff">影响 <b>3</b></div><div class="bars"><i class="r"></i><i class="a"></i><i class="b"></i></div></div>
+              </div>
+              <div class="cell h3">
+                <div class="cell-top"><span class="dnum">3</span><span class="tot">903</span><span class="kev"></span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">KEV · Cisco IOS XE</span></div>
+                <div class="evl"><i class="edot a"></i><span class="etxt">Fortinet SSL VPN</span></div>
+                <div class="cell-bottom"><div class="aff">影响 <b>5</b></div><div class="bars"><i class="r"></i><i class="a"></i><i class="b"></i></div></div>
+              </div>
+              <div class="cell h2">
+                <div class="cell-top"><span class="dnum">4</span><span class="tot">688</span></div>
+                <div class="evl"><i class="edot a"></i><span class="etxt">Ivanti EPMM RCE</span></div>
+                <div class="evl"><i class="edot b"></i><span class="etxt">PHP 8.3 修复</span></div>
+                <div class="cell-bottom"><div class="aff">影响 <b>1</b></div><div class="bars"><i></i><i class="a"></i><i></i></div></div>
+              </div>
+              <div class="cell h1">
+                <div class="cell-top"><span class="dnum">5</span><span class="tot">401</span></div>
+                <div class="cell-bottom"><div class="aff zero">影响 <b>0</b></div><div class="bars"><i></i><i></i><i></i></div></div>
+              </div>
+              <div class="cell h1">
+                <div class="cell-top"><span class="dnum">6</span><span class="tot">388</span></div>
+                <div class="cell-bottom"><div class="aff zero">影响 <b>0</b></div><div class="bars"><i></i><i></i><i></i></div></div>
+              </div>
+
+              <div class="cell h1">
+                <div class="cell-top"><span class="dnum">7</span><span class="tot">427</span></div>
+                <div class="evl"><i class="edot b"></i><span class="etxt">WordPress 插件 SQLi</span></div>
+                <div class="cell-bottom"><div class="aff">影响 <b>1</b></div><div class="bars"><i></i><i></i><i class="b"></i></div></div>
+              </div>
+              <div class="cell h4">
+                <div class="cell-top"><span class="dnum">8</span><span class="tot">1,080</span><span class="kev"></span></div>
+                <div class="evl"><i class="edot a"></i><span class="etxt">补丁日 · Microsoft</span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">KEV · VMware vCenter</span></div>
+                <div class="cell-bottom"><div class="aff">影响 <b>6</b></div><div class="bars"><i class="r"></i><i class="a"></i><i class="b"></i></div></div>
+              </div>
+              <div class="cell h4">
+                <div class="cell-top"><span class="dnum">9</span><span class="tot">1,024</span><span class="kev"></span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">KEV · Apache Struts</span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">React RCE PoC 公开</span></div>
+                <div class="cell-bottom"><div class="aff">影响 <b>9</b></div><div class="bars"><i class="r"></i><i class="r"></i><i class="a"></i></div></div>
+              </div>
+              <div class="cell h4">
+                <div class="cell-top"><span class="dnum">10</span><span class="tot">1,061</span><span class="kev"></span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">KEV · TeamCity 授权绕过</span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">React RCE PoC 公开</span></div>
+                <div class="evl"><i class="edot g"></i><span class="etxt">发现 · SQL 注入</span></div>
+                <div class="cell-bottom"><div class="aff">影响 <b>8</b></div><div class="bars"><i class="r"></i><i class="r"></i><i class="a"></i></div></div>
+              </div>
+              <div class="cell h4 today">
+                <div class="cell-top"><span class="dnum">11</span><span class="tot">1,027</span><span class="kev"></span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">KEV · TeamCity 授权绕过</span></div>
+                <div class="evl"><i class="edot r"></i><span class="etxt">React RCE PoC 公开</span></div>
+                <div class="evl"><i class="edot g"></i><span class="etxt">发现 · SQL 注入</span></div>
+                <div class="cell-bottom"><div class="aff">影响 <b>8</b></div><div class="bars"><i class="r"></i><i class="r"></i><i class="a"></i></div></div>
+              </div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">12</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">13</span><span class="tot">—</span></div><div class="due">KEV 截止 · 3</div></div>
+
+              <div class="cell future"><div class="cell-top"><span class="dnum">14</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">15</span><span class="tot">—</span></div><div class="due">Oracle CPU</div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">16</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">17</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">18</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">19</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">20</span><span class="tot">—</span></div></div>
+
+              <div class="cell future"><div class="cell-top"><span class="dnum">21</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">22</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">23</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">24</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">25</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">26</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">27</span><span class="tot">—</span></div></div>
+
+              <div class="cell future"><div class="cell-top"><span class="dnum">28</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">29</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">30</span><span class="tot">—</span></div></div>
+              <div class="cell future"><div class="cell-top"><span class="dnum">31</span><span class="tot">—</span></div></div>
+              <div class="cell dim"><div class="cell-top"><span class="dnum">1</span><span class="tot">—</span></div></div>
+              <div class="cell dim"><div class="cell-top"><span class="dnum">2</span><span class="tot">—</span></div></div>
+              <div class="cell dim"><div class="cell-top"><span class="dnum">3</span><span class="tot">—</span></div></div>
+            </div>
+
+            <div class="cal-foot">
+              <span>格子颜色 = 当日情报量</span>
+              <span><i class="dot" style="background:#ff6b6b"></i>KEV 新增</span>
+              <span><i class="dot" style="background:#f0b35a"></i>修复截止</span>
+              <span class="spacer"></span>
+              <span>时区 Asia/Shanghai</span>
+            </div>
+          </section>
+
+          <section class="card day-card">
+            <div class="day-head">
+              <div class="day-title"><b>12 月 11 日</b><span>周五 · 今天</span></div>
+              <div class="chips">
+                <span class="chip2 red">情报 1,027</span>
+                <span class="chip2 gold">影响资产 8</span>
+                <span class="chip2 red">KEV 3</span>
+                <span class="chip2 gold">新发现 2</span>
+              </div>
+            </div>
+
+            <div class="events">
+              <div class="event">
+                <div class="rail red"></div>
+                <div class="ev-main">
+                  <div class="ev-top"><span>09:41</span><span class="tag2 red">KEV</span><span class="tag2">CVSS 9.8</span></div>
+                  <div class="ev-title">JetBrains TeamCity 授权绕过</div>
+                  <div class="ev-meta"><span class="mono">CVE-2026-136858</span><span>影响 <b style="color:#f0c97a">3</b> 资产</span><span>EPSS 0.017</span><span class="hot">截止 12-13</span></div>
+                </div>
+                <div class="ev-side"><button class="mini-btn primary">验证资产</button><button class="mini-btn">详情</button></div>
+              </div>
+
+              <div class="event">
+                <div class="rail red"></div>
+                <div class="ev-main">
+                  <div class="ev-top"><span>08:15</span><span class="tag2 gold">PoC 已公开</span><span class="tag2">CVSS 9.1</span></div>
+                  <div class="ev-title">React Server Components 远程代码执行</div>
+                  <div class="ev-meta"><span class="mono">CVE-2025-55182</span><span>影响 <b style="color:#f0c97a">2</b> 资产</span><span class="hot">EPSS 0.997</span></div>
+                </div>
+                <div class="ev-side"><button class="mini-btn primary">验证资产</button></div>
+              </div>
+
+              <div class="event">
+                <div class="rail gold"></div>
+                <div class="ev-main">
+                  <div class="ev-top"><span>07:52</span><span class="tag2 gold">内部发现</span><span class="tag2 red">严重</span></div>
+                  <div class="ev-title">SQL 注入 · api.acme.com</div>
+                  <div class="ev-meta"><span>来源任务 #1284</span><span>已确认</span><span>证据 3 条</span></div>
+                </div>
+                <div class="ev-side"><button class="mini-btn">查看报告</button></div>
+              </div>
+
+              <div class="event">
+                <div class="rail amber"></div>
+                <div class="ev-main">
+                  <div class="ev-top"><span>06:30</span><span class="tag2">补丁日</span><span class="tag2">Microsoft</span></div>
+                  <div class="ev-title">12 月补丁星期二 · 142 条更新</div>
+                  <div class="ev-meta"><span>8 条影响资产</span><span>2 条 Critical</span><span>CVE-2026-4588 等</span></div>
+                </div>
+                <div class="ev-side"><button class="mini-btn">查看清单</button></div>
+              </div>
+            </div>
+
+            <div class="panel-sep"></div>
+            <div class="block">
+              <div class="block-title">影响资产 <span class="n">8</span><span class="spacer"></span><a href="#">查看全部 →</a></div>
+              <div class="asset-row"><i class="sev critical"></i><div><div class="an">build.acme.com</div><div class="am">TeamCity 2024.12 · CVE-2026-136858</div></div><span class="tag2 red">KEV</span></div>
+              <div class="asset-row"><i class="sev critical"></i><div><div class="an">portal.acme.com</div><div class="am">React 19.1 · CVE-2025-55182</div></div><span class="tag2 gold">PoC</span></div>
+              <div class="asset-row"><i class="sev high"></i><div><div class="an">legacy.acme.com</div><div class="am">Apache Struts 2.5.30 · CVE-2026-11842</div></div><span class="tag2 red">KEV</span></div>
+              <div class="asset-row"><i class="sev high"></i><div><div class="an">api.acme.com</div><div class="am">自有应用 · 内部发现</div></div><span class="tag2 gold">发现</span></div>
+            </div>
+
+            <div class="panel-sep" style="margin-top:9px"></div>
+            <div class="block" style="padding-bottom:2px">
+              <div class="block-title">今日情报分布</div>
+              <div class="stack"><i style="width:1.2%;background:#ff6b6b"></i><i style="width:14.2%;background:#f0b35a"></i><i style="width:38.7%;background:#64a9ff"></i><i style="width:45.9%;background:#555761"></i></div>
+              <div class="dist-labels"><span>严重 <b>12</b></span><span>高危 <b>146</b></span><span>中危 <b>398</b></span><span>低危 <b>471</b></span></div>
+            </div>
+
+            <div class="panel-sep" style="margin-top:9px"></div>
+            <div class="block" style="padding-bottom:2px">
+              <div class="block-title">待处理 <span class="n">10</span><span class="spacer"></span><a href="#">全部 →</a></div>
+              <div class="todo-row"><span class="tdate">12-13</span><span>TeamCity KEV 修复截止</span><span class="tcount">3 资产</span></div>
+              <div class="todo-row"><span class="tdate">今天</span><span>高置信匹配待验证</span><span class="tcount">5 资产</span></div>
+              <div class="todo-row"><span class="tdate">今天</span><span>内部发现待复核</span><span class="tcount">2 条</span></div>
+            </div>
+
+            <div class="future">
+              <div class="future-title"><svg width="11" height="11" viewBox="0 0 24 24"><use href="#i-clock"/></svg>未来 7 天</div>
+              <div class="future-row"><span class="date">12-13</span><span>JetBrains TeamCity · KEV 截止</span><span class="spacer"></span><span style="color:#f0b35a">3 个资产</span></div>
+              <div class="future-row"><span class="date">12-15</span><span>Oracle 季度关键补丁</span><span class="spacer"></span><span style="color:#8b8d95">预计 40+ CVE</span></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

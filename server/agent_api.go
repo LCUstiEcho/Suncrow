@@ -378,16 +378,7 @@ func (s *Server) agentLink(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[agent-link] %s online transition rejected: %v", agentID, err)
 		return
 	}
-	welcome := link.Welcome{
-		Type:             "welcome",
-		Protocol:         link.ProtocolVersion,
-		SessionID:        sessionID,
-		HeartbeatSeconds: int(link.DefaultHeartbeat / time.Second),
-		MaxStreams:       64,
-		MaxFrameBytes:    1 << 20,
-		ControlProtocol:  link.ControlProtocolEnvelope,
-		ServerTime:       time.Now().UTC(),
-	}
+	welcome := s.agentWelcome(sessionID)
 	_ = control.SetWriteDeadline(time.Now().Add(link.DefaultHandshakeTimeout))
 	if err := link.WriteJSON(control, welcome); err != nil {
 		return
@@ -977,6 +968,37 @@ func (s *Server) startAgentReaper() {
 			}
 		}()
 	})
+}
+
+func (s *Server) agentWelcome(sessionID string) link.Welcome {
+	return link.Welcome{
+		Type:             "welcome",
+		Protocol:         link.ProtocolVersion,
+		SessionID:        sessionID,
+		Endpoint:         s.agentMigrationEndpoint(),
+		HeartbeatSeconds: int(link.DefaultHeartbeat / time.Second),
+		MaxStreams:       64,
+		MaxFrameBytes:    1 << 20,
+		ControlProtocol:  link.ControlProtocolEnvelope,
+		ServerTime:       time.Now().UTC(),
+	}
+}
+
+// agentMigrationEndpoint is the explicitly configured public agent URL only.
+// Never derive it from the request Host: a reverse proxy or container-internal
+// Host would silently move every agent to an address it cannot reach. An empty
+// result leaves the persisted endpoint unchanged.
+func (s *Server) agentMigrationEndpoint() string {
+	raw := strings.TrimRight(strings.TrimSpace(s.agentPublicURL), "/")
+	if raw == "" {
+		return ""
+	}
+	endpoint, err := link.NormalizeEndpoint(raw)
+	if err != nil {
+		log.Printf("[agent-link] ignoring invalid SUNCROW_AGENT_URL %q: %v", raw, err)
+		return ""
+	}
+	return endpoint
 }
 
 // CloseAgentLinks closes every hijacked mTLS link on shutdown.

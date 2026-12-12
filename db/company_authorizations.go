@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -36,6 +37,38 @@ type CompanyAuthorization struct {
 type AuthorizationScope struct {
 	Domains []string `json:"domains"`
 	CIDRs   []string `json:"cidrs"`
+}
+
+// AllowsHost matches a target host against the stored scope with the same
+// rules as ProxyScopeAllowsTarget. An empty scope inherits the approved
+// company scope, so it covers every host of that company.
+func (s AuthorizationScope) AllowsHost(host string) bool {
+	if len(s.Domains) == 0 && len(s.CIDRs) == 0 {
+		return true
+	}
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(h, "]"), "["), ".")
+	if h == "" {
+		return false
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		addr = addr.Unmap()
+		for _, cidr := range s.CIDRs {
+			prefix, err := netip.ParsePrefix(cidr)
+			if err == nil && prefix.Contains(addr) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, domain := range s.Domains {
+		domain = strings.ToLower(strings.TrimSpace(domain))
+		domain = strings.TrimSuffix(domain, ".")
+		if domain != "" && (h == domain || strings.HasSuffix(h, "."+domain)) {
+			return true
+		}
+	}
+	return false
 }
 
 type CompanyAuthorizationCreate struct {

@@ -24,6 +24,7 @@ import {
 } from "./_state/system-settings-page.reducer";
 import { NoiseProfileCard } from "./noise-profile-card";
 import { GeoIPCard } from "./geoip-card";
+import { AccessPlaneCard } from "./access-plane-card";
 
 // Renders a translated string, turning <b>…</b> and <code>…</code> spans into elements, so a sentence with emphasis stays one key.
 function rich(s: string): React.ReactNode[] {
@@ -337,6 +338,8 @@ export default function SystemSettingsPage() {
         <NoiseProfileCard />
 
         <GeoIPCard />
+
+        <AccessPlaneCard />
 
         <Card className="mb-4 break-inside-avoid md:mb-6">
           <CardHeader>

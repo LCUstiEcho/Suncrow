@@ -114,7 +114,13 @@ func (s *Server) scanNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if commands == nil {
 		commands = []scan.NodeCommand{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"node": updated, "commands": commands})
+	response := map[string]any{"node": updated, "commands": commands}
+	if node.Kind != scan.NodeKindLocal {
+		if endpoint := s.scanControlPlaneAdvert(); endpoint != "" {
+			response["control_plane_url"] = endpoint
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // POST /api/scan-node/v1/claim
@@ -505,6 +511,12 @@ func scanBaseURLParts(base string) (string, string, bool) {
 	if err != nil || u.Host == "" {
 		return "", "", false
 	}
+	if u.User != nil {
+		return "", "", false
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", "", false
+	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return "", "", false
@@ -572,6 +584,26 @@ func (s *Server) scanPublicBaseURL(r *http.Request) (string, string) {
 	return scheme + "://" + host, "request"
 }
 
+// scanControlPlaneAdvert is the migration hint sent with every heartbeat. It
+// is only the explicitly configured public URL: deriving it from the request
+// would just echo the address the node already uses and could follow a
+// reverse-proxy Host header. A public HTTP URL is advertised only when the
+// operator explicitly enabled the development override.
+func (s *Server) scanControlPlaneAdvert() string {
+	raw := strings.TrimRight(strings.TrimSpace(s.scanPublicURL), "/")
+	if raw == "" {
+		return ""
+	}
+	scheme, host, ok := scanBaseURLParts(raw)
+	if !ok {
+		return ""
+	}
+	if scheme == "http" && !scanHostIsPrivate(host) && !scanInsecureHTTPAllowed() {
+		return ""
+	}
+	return raw
+}
+
 // GET /api/scan-node/v1/install.sh
 func (s *Server) scanNodeInstallScript(w http.ResponseWriter, r *http.Request) {
 	base, _ := s.scanPublicBaseURL(r)
@@ -627,11 +659,39 @@ case "$min_docker_major" in ''|*[!0-9]*) echo "SUNCROW_SCAN_MIN_DOCKER_MAJOR mus
 uid="$(id -u 2>/dev/null || echo 1)"
 
 control_plane="${SUNCROW_SCAN_CONTROL_PLANE%/}"
+allow_insecure_http="${SUNCROW_SCAN_ALLOW_INSECURE_HTTP:-0}"
+control_plane_host() {
+  host=${1#*://}
+  host=${host%%/*}
+  case "$host" in
+    \[*\]:*) host=${host#\[}; host=${host%%\]:*} ;;
+    \[*\]) host=${host#\[}; host=${host%\]} ;;
+    *:*) host=${host%:*} ;;
+  esac
+  printf '%s\n' "$host" | tr 'A-Z' 'a-z'
+}
 case "$control_plane" in
   https://?*) ;;
-  http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*|http://\[::1\]|http://\[::1\]:*) ;;
-  http://10.*|http://192.168.*|http://172.1[6-9].*|http://172.2[0-9].*|http://172.3[01].*) ;;
-  *) echo "SUNCROW_SCAN_CONTROL_PLANE must use https for public hosts (got $control_plane)" >&2; exit 1 ;;
+  http://?*)
+    if [ "$allow_insecure_http" != "1" ]; then
+      cp_host="$(control_plane_host "$control_plane")"
+      case "$cp_host" in
+        localhost|*".localhost"|*".local"|*".internal"|*".lan") ;;
+        ::1|fc*|fd*|fe80:*) ;;
+        *:*) echo "SUNCROW_SCAN_CONTROL_PLANE must use https for public hosts (got $control_plane)" >&2; exit 1 ;;
+        *[!0-9.]*)
+          # A single-label host is only resolvable on an internal network;
+          # dotted public names still require HTTPS.
+          case "$cp_host" in
+            *.*) echo "SUNCROW_SCAN_CONTROL_PLANE must use https for public hosts (got $control_plane)" >&2; exit 1 ;;
+          esac
+          ;;
+        10.*|127.*|169.254.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
+        *) echo "SUNCROW_SCAN_CONTROL_PLANE must use https for public hosts (got $control_plane)" >&2; exit 1 ;;
+      esac
+    fi
+    ;;
+  *) echo "SUNCROW_SCAN_CONTROL_PLANE must be an http(s) URL (got $control_plane)" >&2; exit 1 ;;
 esac
 SUNCROW_SCAN_CONTROL_PLANE="$control_plane"
 
@@ -1019,6 +1079,8 @@ set -- docker run -d --restart=unless-stopped \
   -v "$state_dir:$state_dir" \
   -e HOME=/tmp -e DOCKER_CONFIG=/tmp/.docker \
   -e SUNCROW_SCAN_CONTROL_PLANE="$SUNCROW_SCAN_CONTROL_PLANE" \
+  -e SUNCROW_SCAN_STATE_DIR="$state_dir" \
+  -e SUNCROW_SCAN_ALLOW_INSECURE_HTTP="$allow_insecure_http" \
   -e SUNCROW_SCAN_NODE_NAME="${SUNCROW_SCAN_NODE_NAME:-}" \
   -e SUNCROW_SCAN_REGISTRATION_TOKEN="$SUNCROW_SCAN_REGISTRATION_TOKEN" \
   -e SUNCROW_SCAN_NODE_TOKEN_FILE="$token_file" \

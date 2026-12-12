@@ -17,6 +17,8 @@ func TestScanNodeInstallScriptContract(t *testing.T) {
 		"SUNCROW_SCAN_DOCKER_SOCKET",
 		"SUNCROW_SCAN_NODE_NETWORK",
 		"SUNCROW_SCAN_NODE_NAME",
+		"SUNCROW_SCAN_STATE_DIR",
+		"SUNCROW_SCAN_ALLOW_INSECURE_HTTP",
 		"--group-add",
 		`--network "$node_network"`,
 		"SUNCROW_SCAN_WORK_ROOT",

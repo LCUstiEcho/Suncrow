@@ -26,6 +26,7 @@ import (
 	"github.com/LCUstiEcho/suncrow/config"
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/egress"
+	"github.com/LCUstiEcho/suncrow/link"
 	"github.com/LCUstiEcho/suncrow/sandbox"
 	"github.com/LCUstiEcho/suncrow/server"
 )
@@ -145,6 +146,12 @@ func run() int {
 	}
 	if *exportEgressGuardScope {
 		return runExportEgressGuardScope(*exportEgressGuardTasks, os.Stdout)
+	}
+	if strings.TrimSpace(*agentURL) != "" {
+		if _, err := link.NormalizeEndpoint(*agentURL); err != nil {
+			slog.Error("[config] invalid SUNCROW_AGENT_URL", "err", err, "value", *agentURL)
+			return 1
+		}
 	}
 
 	// hand the build version and source revision to the server package so
