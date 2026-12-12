@@ -54,6 +54,9 @@ const MaxScanContentBytes = 2 << 20
 const (
 	ParamWordlistContentID  = "wordlist_content_id"
 	ParamTemplateContentIDs = "template_content_ids"
+	ParamWordlistProfile    = "wordlist_profile"
+	WordlistProfileSmall    = "small"
+	WordlistProfileBalanced = "balanced"
 	// A single nuclei stage should stay reviewable; more than this is almost
 	// always a template pack that belongs in its own workflow.
 	MaxScanContentTemplatesPerStage = 50
@@ -1052,6 +1055,20 @@ func ValidateContentParams(engine string, params map[string]any) error {
 	}
 	if wordlistID > 0 && len(templateIDs) > 0 {
 		return errors.New("a stage cannot reference both a wordlist and nuclei templates")
+	}
+	if raw, ok := params[ParamWordlistProfile]; ok && raw != nil {
+		if engine != "ffuf" && engine != "dnsx" {
+			return fmt.Errorf("%s is only supported by ffuf and dnsx stages", ParamWordlistProfile)
+		}
+		profile, ok := raw.(string)
+		if !ok {
+			return fmt.Errorf("%s must be a string", ParamWordlistProfile)
+		}
+		switch strings.ToLower(strings.TrimSpace(profile)) {
+		case WordlistProfileSmall, WordlistProfileBalanced:
+		default:
+			return fmt.Errorf("%s must be small or balanced, got %q", ParamWordlistProfile, profile)
+		}
 	}
 	return nil
 }

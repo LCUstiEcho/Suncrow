@@ -194,7 +194,7 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 					{ID: "directories", Stage: "directories", Engine: "ffuf", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 1,
 						Params: map[string]any{
 							"auto_calibrate": true, "recursion": true, "recursion_depth": 1,
-							"wordlist_profile": "balanced",
+							scan.ParamWordlistProfile: scan.WordlistProfileBalanced,
 						}},
 				},
 			},
@@ -316,7 +316,7 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 				Version: 1,
 				Stages: []scan.StageDefinition{
 					{ID: "bruteforce", Stage: "bruteforce", Engine: "dnsx", Input: "root_domain", BatchSize: 1,
-						Params: map[string]any{"auto_wildcard": true, "wordlist_profile": "balanced"}},
+						Params: map[string]any{"auto_wildcard": true, scan.ParamWordlistProfile: scan.WordlistProfileBalanced}},
 				},
 			},
 		},
@@ -342,7 +342,7 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 				Stages: []scan.StageDefinition{
 					{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
 					{ID: "bruteforce", Stage: "bruteforce", Engine: "dnsx", Input: "root_domain", BatchSize: 1,
-						Params: map[string]any{"auto_wildcard": true, "wordlist_profile": "balanced"}},
+						Params: map[string]any{"auto_wildcard": true, scan.ParamWordlistProfile: scan.WordlistProfileBalanced}},
 					{ID: "websites", Stage: "websites", Engine: "httpx", DependsOn: []string{"discovery", "bruteforce"}, Input: "subdomain", BatchSize: 100},
 					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50, Params: severity},
 				},

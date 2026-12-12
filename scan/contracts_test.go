@@ -189,6 +189,7 @@ func TestContentRefs(t *testing.T) {
 func TestValidateContentParamsEngine(t *testing.T) {
 	wordlist := map[string]any{ParamWordlistContentID: 3}
 	templates := map[string]any{ParamTemplateContentIDs: []any{4}}
+	balanced := map[string]any{ParamWordlistProfile: WordlistProfileBalanced}
 	for _, tc := range []struct {
 		name   string
 		engine string
@@ -201,6 +202,11 @@ func TestValidateContentParamsEngine(t *testing.T) {
 		{"httpx templates", "httpx", templates, false},
 		{"nuclei wordlist", "nuclei", wordlist, false},
 		{"ffuf templates", "ffuf", templates, false},
+		{"dnsx balanced profile", "dnsx", balanced, true},
+		{"ffuf balanced profile", "ffuf", balanced, true},
+		{"httpx wordlist profile", "httpx", balanced, false},
+		{"invalid wordlist profile", "dnsx", map[string]any{ParamWordlistProfile: "huge"}, false},
+		{"non-string wordlist profile", "ffuf", map[string]any{ParamWordlistProfile: 1}, false},
 		{"both", "ffuf", map[string]any{
 			ParamWordlistContentID: 3, ParamTemplateContentIDs: []any{4},
 		}, false},

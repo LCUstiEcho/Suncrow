@@ -1296,7 +1296,7 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		wordlist := paramString(p, "wordlist")
 		if wordlist == "" {
 			var err error
-			wordlist, err = builtinWordlistPath("dnsx", paramString(p, "wordlist_profile"))
+			wordlist, err = builtinWordlistPath("dnsx", paramString(p, scan.ParamWordlistProfile))
 			if err != nil {
 				return nil, "", err
 			}
@@ -1809,7 +1809,7 @@ const (
 
 func builtinWordlistPath(engine, profile string) (string, error) {
 	profile = strings.ToLower(strings.TrimSpace(profile))
-	if profile == "" || profile == "small" {
+	if profile == "" || profile == scan.WordlistProfileSmall {
 		switch engine {
 		case "dnsx":
 			return defaultDNSXWordlist, nil
@@ -1817,7 +1817,7 @@ func builtinWordlistPath(engine, profile string) (string, error) {
 			return defaultFFUFWordlist, nil
 		}
 	}
-	if profile == "balanced" {
+	if profile == scan.WordlistProfileBalanced {
 		switch engine {
 		case "dnsx":
 			return balancedDNSXWordlist, nil
@@ -1840,7 +1840,7 @@ func ffufCommand(targets []string, params json.RawMessage) ([]string, string, er
 	wordlist := paramString(p, "wordlist")
 	if wordlist == "" {
 		var err error
-		wordlist, err = builtinWordlistPath("ffuf", paramString(p, "wordlist_profile"))
+		wordlist, err = builtinWordlistPath("ffuf", paramString(p, scan.ParamWordlistProfile))
 		if err != nil {
 			return nil, "", err
 		}
