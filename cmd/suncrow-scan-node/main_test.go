@@ -290,6 +290,7 @@ func TestAutoConcurrencyLeavesControlPlaneHeadroom(t *testing.T) {
 }
 
 func TestValidateControlPlaneAllowsPrivateHTTP(t *testing.T) {
+	t.Setenv("SUNCROW_SCAN_ALLOW_INSECURE_HTTP", "0")
 	cases := []struct {
 		raw string
 		ok  bool
@@ -302,10 +303,18 @@ func TestValidateControlPlaneAllowsPrivateHTTP(t *testing.T) {
 		{"http://172.16.0.1:8787", true},
 		{"http://172.31.255.254:8787", true},
 		{"http://192.168.204.131:8787", true},
+		{"http://suncrow.local:8787", true},
+		{"http://suncrow.internal:8787", true},
+		{"http://suncrow:8787", true},
+		{"http://[fd00::1]:8787", true},
 		{"http://172.32.0.1:8787", false},
 		{"http://8.8.8.8:8787", false},
+		{"http://[2001:db8::1]:8787", false},
 		{"http://suncrow.example.com", false},
 		{"ftp://192.168.1.10:8787", false},
+		{"https://user:pass@panel.example.com", false},
+		{"https://panel.example.com/?x=1", false},
+		{"https://panel.example.com/#frag", false},
 		{"", false},
 	}
 	for _, tc := range cases {
@@ -316,6 +325,13 @@ func TestValidateControlPlaneAllowsPrivateHTTP(t *testing.T) {
 		if !tc.ok && err == nil {
 			t.Errorf("validateControlPlane(%q) = nil, want an error", tc.raw)
 		}
+	}
+}
+
+func TestValidateControlPlaneInsecureHTTPOverride(t *testing.T) {
+	t.Setenv("SUNCROW_SCAN_ALLOW_INSECURE_HTTP", "1")
+	if err := validateControlPlane("http://8.8.8.8:8787"); err != nil {
+		t.Fatalf("explicit public HTTP override was rejected: %v", err)
 	}
 }
 

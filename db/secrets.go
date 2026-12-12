@@ -109,7 +109,11 @@ var (
 	// Scan-node discovery providers: subfinder API keys, stored as one sealed
 	// JSON object so the panel can report configured providers without values.
 	colScanDiscoveryConfig = secretColumn{"scan_discovery_configs", "config", true, ""}
-	secretColumns          = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential, colScanDiscoveryConfig}, secretSettingColumns()...)
+	// Access Plane credentials. WebShell password/cookies/headers and the
+	// Sliver operator mTLS bundle are write-only through the API.
+	colWebshellSecret = secretColumn{"webshell_connections", "secret", true, ""}
+	colC2Credential   = secretColumn{"c2_providers", "credential", true, ""}
+	secretColumns     = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential, colScanDiscoveryConfig, colWebshellSecret, colC2Credential}, secretSettingColumns()...)
 )
 
 // secretSettingKeys are the settings stored encrypted, AAD "settings.<key>".

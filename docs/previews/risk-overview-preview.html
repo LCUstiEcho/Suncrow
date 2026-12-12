@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suncrow · 总览风险日历卡预览</title>
+  <link rel="stylesheet" href="./access-preview.css">
+  <style>
+    .nav-item { height: 25px; margin: 1px 0; }
+    .nav-title { padding-bottom: 5px; }
+    .nav-section { margin-top: 10px; }
+    .content { padding: 18px 22px 20px; }
+    .page-head { margin-bottom: 12px; }
+    h1 { font-size: 24px; }
+
+    .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 11px; }
+    .stat { padding: 10px 13px; min-height: 70px; }
+    .stat-value { font-size: 23px; }
+    .stat-sub { margin-top: 3px; }
+
+    .dash { flex: 1; min-height: 0; display: grid; grid-template-rows: 290px 300px minmax(0, 1fr); gap: 11px; }
+    .row3 { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 11px; min-height: 0; }
+    .row2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 11px; min-height: 0; }
+    .row3b { display: grid; grid-template-columns: 1.35fr 1fr; gap: 11px; min-height: 0; }
+    .card-pad { padding: 13px 14px; display: flex; flex-direction: column; min-height: 0; }
+
+    .card-head { display: flex; align-items: center; gap: 7px; margin-bottom: 9px; }
+    .card-title { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; letter-spacing: -.01em; }
+    .card-title svg { width: 14px; height: 14px; color: #8a8c95; }
+    .card-head .right { margin-left: auto; display: flex; align-items: center; gap: 7px; font-size: 9.5px; color: #7c7e87; }
+    .new-tag { font-size: 8px; letter-spacing: .08em; color: #f0c97a; border: 1px solid rgba(216, 168, 78, .42); background: rgba(216, 168, 78, .1); padding: 1px 5px; border-radius: 4px; }
+
+    .sev-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
+    .sev-row .lbl { width: 30px; font-size: 9.5px; color: #8b8d95; }
+    .sev-row .track { flex: 1; height: 5px; border-radius: 3px; background: #202127; overflow: hidden; }
+    .sev-row .track i { display: block; height: 100%; border-radius: 3px; }
+    .sev-row .num { width: 22px; text-align: right; font-family: var(--mono); font-size: 10px; color: #c9cad0; }
+    .risk-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid #202127; font-size: 9.5px; color: #7c7e87; }
+    .risk-foot .pill2 { color: #ffa0a0; border: 1px solid rgba(255, 107, 107, .3); background: rgba(255, 107, 107, .07); border-radius: 999px; padding: 1px 6px; }
+    .risk-foot a { margin-left: auto; color: #c9a35c; text-decoration: none; font-size: 9.5px; }
+
+    .cal-card { border-color: rgba(216, 168, 78, .26); box-shadow: 0 0 0 1px rgba(216, 168, 78, .06), 0 10px 30px rgba(0, 0, 0, .16); }
+    .strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 2px; }
+    .sq-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .sq { width: 100%; aspect-ratio: 1.02; border-radius: 5px; background: #1a1b20; border: 1px solid #26272d; position: relative; overflow: hidden; }
+    .sq i { position: absolute; inset: 0; }
+    .sq.today { border-color: rgba(216, 168, 78, .7); box-shadow: 0 0 0 1px rgba(216, 168, 78, .16); }
+    .sq-lbl { font-family: var(--mono); font-size: 8px; color: #666873; }
+    .sq.today + .sq-lbl { color: #f0c97a; }
+    .mini-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 11px; }
+    .mini-num .v { font-family: var(--mono); font-size: 19px; font-weight: 600; letter-spacing: -.02em; }
+    .mini-num .l { font-size: 8.8px; color: #8b8d95; margin-top: 1px; }
+    .cal-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid #202127; display: flex; align-items: center; gap: 8px; font-size: 9.5px; color: #8b8d95; }
+    .cal-foot .date { font-family: var(--mono); color: #f0b35a; font-size: 9px; }
+    .cal-foot a { margin-left: auto; color: #c9a35c; text-decoration: none; }
+
+    .plane-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .plane-cell { border: 1px solid #23242a; background: #121317; border-radius: 8px; padding: 8px 10px; }
+    .plane-cell .k { font-size: 9px; color: #7c7e87; }
+    .plane-cell .v { font-family: var(--mono); font-size: 17px; margin-top: 2px; }
+    .plane-cell .s { font-size: 8.5px; color: #7c7e87; margin-top: 1px; }
+    .plane-list { margin-top: auto; border-top: 1px solid #202127; padding-top: 7px; display: flex; flex-direction: column; gap: 4px; }
+    .plane-row { display: flex; align-items: center; gap: 7px; font-size: 9.5px; color: #a9aab2; }
+    .plane-row .dot2 { width: 5px; height: 5px; border-radius: 50%; background: #3ecf8e; }
+    .plane-row .dot2.warn { background: #f0b35a; }
+    .plane-row .spacer { margin-left: auto; color: #7c7e87; font-family: var(--mono); font-size: 9px; }
+
+    .metric-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 10px; }
+    .metric .k { font-size: 9px; color: #7c7e87; }
+    .metric .v { font-family: var(--mono); font-size: 16px; margin-top: 2px; }
+    .metric .s { font-size: 8.5px; color: #7c7e87; }
+    .asset-bar { display: flex; height: 4px; border-radius: 2px; overflow: hidden; gap: 1px; margin-top: 10px; }
+    .asset-bar i { display: block; height: 100%; }
+    .asset-legend { display: flex; gap: 10px; margin-top: 5px; font-size: 8.5px; color: #7c7e87; }
+
+    .job-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #1e1f25; }
+    .job-row:last-child { border-bottom: 0; }
+    .job-row .jn { font-size: 10px; color: #d5d3cc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .job-row .jm { font-size: 8.5px; color: #777983; margin-top: 1px; }
+    .job-row .spacer { margin-left: auto; }
+    .job-status { font-size: 8.5px; padding: 1px 6px; border-radius: 999px; border: 1px solid #2e2f36; color: #9a9ca4; }
+    .job-status.run { color: #f0c97a; border-color: rgba(216, 168, 78, .35); background: rgba(216, 168, 78, .07); }
+    .job-status.ok { color: #7fe0b0; border-color: rgba(62, 207, 142, .3); background: rgba(62, 207, 142, .06); }
+    .job-status.warn { color: #ffb27a; border-color: rgba(240, 179, 90, .3); background: rgba(240, 179, 90, .06); }
+    .lang { height: 24px; padding: 0 8px; border: 1px solid #2b2c32; border-radius: 6px; color: #b9bac1; font-size: 10px; display: inline-flex; align-items: center; gap: 4px; }
+    .mini-title { font-size: 9px; color: #7c7e87; margin: 8px 0 3px; }
+    .focus-row { display: flex; align-items: center; gap: 7px; padding: 3px 0; font-size: 10px; color: #b9bac1; }
+    .focus-row .spacer { margin-left: auto; color: #c9a35c; font-size: 9px; }
+    .tag2 { font-size: 8.5px; padding: 1px 4px; border-radius: 3px; border: 1px solid #34353c; color: #a9aab2; }
+    .tag2.red { border-color: rgba(255, 107, 107, .32); color: #ffa0a0; }
+    .tag2.gold { border-color: rgba(216, 168, 78, .34); color: #f0c97a; }
+    .focus-block { border-top: 1px solid #202127; margin-top: 8px; padding-top: 6px; }
+    .job-foot { margin-top: auto; padding-top: 7px; border-top: 1px solid #202127; display: flex; gap: 8px; font-size: 9px; color: #7c7e87; }
+    .job-foot b { font-family: var(--mono); color: #c9cad0; font-weight: 500; }
+    .feed-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid #1e1f25; font-size: 10px; color: #b9bac1; }
+    .feed-row:last-child { border-bottom: 0; }
+    .feed-row .ftime { margin-left: auto; color: #6e7079; font-size: 8.5px; font-family: var(--mono); }
+    .feed-row .ftxt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  </style>
+</head>
+<body>
+  <svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></symbol>
+    <symbol id="i-tasks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h10M9 12h10M9 19h10"/><path d="m3 5 1.4 1.4L6.8 4M3 12l1.4 1.4L6.8 11M3 19l1.4 1.4L6.8 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-bug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6a4 4 0 0 1 8 0"/><rect x="7" y="6" width="10" height="13" rx="5"/><path d="M12 10v9M3 13h4M17 13h4M4 7l3 2M20 7l-3 2M4 19l3-2M20 19l-3-2"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M15 9h3a2 2 0 0 1 2 2v10M2 21h20"/><path d="M8 7h3M8 11h3M8 15h3M8 19h3"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><circle cx="17.5" cy="7.5" r="1.6"/><path d="m14.5 10.5 2-1.5 2 1.5"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9v2a6 6 0 0 1-6 6H8"/></symbol>
+    <symbol id="i-radar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/><path d="m12 12 6-6"/></symbol>
+    <symbol id="i-network" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><circle cx="12" cy="12" r="2"/><path d="m6.5 6.5 4 4M17.5 6.5l-4 4M6.5 17.5l4-4M17.5 17.5l-4-4"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3z"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 12h4l2.5-7 4.5 14 3-7h6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 16H17"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 12h2l2-5 3 11 3-8 2 4 2-2h4"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6v5h-5M4 18v-5h5"/><path d="M6.3 9a7 7 0 0 1 11.6-2.6L20 9M4 15l2.1 2.6A7 7 0 0 0 17.7 15"/></symbol>
+    <symbol id="i-chev-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-brain" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3.5A3 3 0 0 0 7 7a3.2 3.2 0 0 0-1.3 5.9A3 3 0 0 0 8 18.4h1.5zM14.5 3.5A3 3 0 0 1 17 7a3.2 3.2 0 0 1 1.3 5.9A3 3 0 0 1 16 18.4h-1.5z"/><path d="M12 3.5v17"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M8 13h.01M16 13h.01M9 17h6"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6 8h12v2a6 6 0 0 1-12 0zM12 16v5"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9z"/></symbol>
+    <symbol id="i-wrench" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.5-2.5z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 20 6v6c0 5-3.4 8-8 9.2C7.4 20 4 17 4 12V6z"/><path d="m8.5 12 2.3 2.3 4.7-4.8"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">S</div>
+        <div>
+          <div class="brand-name">Suncrow</div>
+          <div class="brand-sub">自主渗透测试</div>
+        </div>
+      </div>
+
+      <div class="company-switcher">
+        <div>
+          <div class="cs-label">当前企业</div>
+          <div class="cs-name">ACME 集团</div>
+        </div>
+        <span class="chev">⌄</span>
+      </div>
+
+      <nav class="nav">
+        <div class="nav-section">
+          <div class="nav-title">功能</div>
+          <div class="nav-item active"><svg viewBox="0 0 24 24"><use href="#i-grid"/></svg>总览</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-chat"/></svg>对话</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-tasks"/></svg>任务</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-bug"/></svg>发现</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">资产</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg>资产</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-building"/></svg>企业</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">扫描</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-layers"/></svg>作业</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-calendar"/></svg>计划</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-cpu"/></svg>扫描节点</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-monitor"/></svg>配置与监控</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-branch"/></svg>工作流</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-radar"/></svg>风险日历<span class="nav-count">8</span></div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">内网代理</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-network"/></svg>代理节点</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-map"/></svg>网络覆盖</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">运行时</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-folder"/></svg>工作空间</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-globe"/></svg>浏览器</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-activity"/></svg>流量</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-terminal"/></svg>工具执行</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-wave"/></svg>LLM 录制</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">系统</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-brain"/></svg>模型</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-bot"/></svg>智能体</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-plug"/></svg>MCP</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-sparkles"/></svg>技能</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-wrench"/></svg>工具</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-shield"/></svg>拦截</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-gear"/></svg>设置</div>
+        </div>
+      </nav>
+
+      <div class="sidebar-foot"><span>v2.14.0</span><span>prod</span></div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <button class="icon-btn" aria-label="收起侧边栏">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+        <div class="search">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          搜索目标、会话、动作…
+          <kbd>⌘K</kbd>
+        </div>
+        <div class="topbar-right">
+          <span class="lang">CN<svg width="9" height="9" viewBox="0 0 24 24"><use href="#i-chev-down"/></svg></span>
+          <button class="icon-btn" aria-label="设置"><svg width="15" height="15" viewBox="0 0 24 24"><use href="#i-gear"/></svg></button>
+          <button class="icon-btn" aria-label="通知"><svg width="15" height="15" viewBox="0 0 24 24"><use href="#i-bell"/></svg></button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow">FUNCTIONS / OVERVIEW</div>
+            <h1>总览</h1>
+            <div class="subtitle">全局状态 · 实时刷新 · 当前企业 ACME 集团</div>
+          </div>
+          <div class="head-actions">
+            <button class="btn"><svg viewBox="0 0 24 24"><use href="#i-building"/></svg>ACME 集团<svg viewBox="0 0 24 24" style="width:12px;height:12px;margin-left:2px"><use href="#i-chev-down"/></svg></button>
+            <button class="btn"><svg viewBox="0 0 24 24"><use href="#i-refresh"/></svg>刷新</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="stat card">
+            <div class="stat-top"><span class="stat-label">资产总数</span><span class="stat-icon"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg></span></div>
+            <div class="stat-value">12,480</div>
+            <div class="stat-sub"><span class="up">+84</span><span>近 7 天</span><span>·</span><span>6 个企业</span></div>
+          </div>
+          <div class="stat card">
+            <div class="stat-top"><span class="stat-label">运行中作业</span><span class="stat-icon" style="color:#d8a84e"><svg viewBox="0 0 24 24"><use href="#i-layers"/></svg></span></div>
+            <div class="stat-value amber">3</div>
+            <div class="stat-sub"><span>队列 12</span><span>·</span><span>今日完成 48</span></div>
+          </div>
+          <div class="stat card">
+            <div class="stat-top"><span class="stat-label">确认发现</span><span class="stat-icon" style="color:#ff6b6b"><svg viewBox="0 0 24 24"><use href="#i-bug"/></svg></span></div>
+            <div class="stat-value red">87</div>
+            <div class="stat-sub"><span style="color:#ffa0a0">6 严重</span><span>·</span><span>23 高危</span></div>
+          </div>
+          <div class="stat card">
+            <div class="stat-top"><span class="stat-label">扫描节点在线</span><span class="stat-icon" style="color:#3ecf8e"><svg viewBox="0 0 24 24"><use href="#i-cpu"/></svg></span></div>
+            <div class="stat-value green">4 / 5</div>
+            <div class="stat-sub"><span>1 个维护中</span><span>·</span><span>代理节点 8</span></div>
+          </div>
+        </div>
+
+        <div class="dash">
+          <div class="row3">
+            <section class="card card-pad">
+              <div class="card-head">
+                <span class="card-title"><svg viewBox="0 0 24 24"><use href="#i-shield"/></svg>风险概览</span>
+                <span class="right">近 30 天</span>
+              </div>
+              <div class="sev-row"><span class="lbl">严重</span><span class="track"><i style="width:36%;background:#ff6b6b"></i></span><span class="num">6</span></div>
+              <div class="sev-row"><span class="lbl">高危</span><span class="track"><i style="width:88%;background:#f0b35a"></i></span><span class="num">23</span></div>
+              <div class="sev-row"><span class="lbl">中危</span><span class="track"><i style="width:100%;background:#64a9ff"></i></span><span class="num">41</span></div>
+              <div class="sev-row"><span class="lbl">低危</span><span class="track"><i style="width:52%;background:#555761"></i></span><span class="num">17</span></div>
+              <div class="focus-block">
+                <div class="mini-title">重点关注</div>
+                <div class="focus-row"><span class="tag2 red">KEV</span><span>TeamCity 授权绕过</span><span class="spacer">3 资产</span></div>
+                <div class="focus-row"><span class="tag2 gold">PoC</span><span>React Server Components RCE</span><span class="spacer">2 资产</span></div>
+                <div class="focus-row"><span class="tag2 gold">发现</span><span>SQL 注入 · api.acme.com</span><span class="spacer">严重</span></div>
+              </div>
+              <div class="risk-foot"><span class="pill2">24h 新增 3</span><span>2 个已确认，1 个待复核</span><a href="#">查看发现 →</a></div>
+            </section>
+
+            <section class="card card-pad cal-card">
+              <div class="card-head">
+                <span class="card-title"><svg viewBox="0 0 24 24"><use href="#i-radar"/></svg>风险日历<span class="new-tag">NEW</span></span>
+                <span class="right">本月</span>
+              </div>
+              <div class="strip">
+                <div class="sq-wrap"><div class="sq"><i style="background:rgba(216,168,78,.10)"></i></div><span class="sq-lbl">05</span></div>
+                <div class="sq-wrap"><div class="sq"><i style="background:rgba(216,168,78,.14)"></i></div><span class="sq-lbl">06</span></div>
+                <div class="sq-wrap"><div class="sq"><i style="background:rgba(216,168,78,.18)"></i></div><span class="sq-lbl">07</span></div>
+                <div class="sq-wrap"><div class="sq"><i style="background:rgba(216,168,78,.12)"></i></div><span class="sq-lbl">08</span></div>
+                <div class="sq-wrap"><div class="sq"><i style="background:rgba(216,168,78,.30)"></i></div><span class="sq-lbl">09</span></div>
+                <div class="sq-wrap"><div class="sq"><i style="background:rgba(216,168,78,.36)"></i></div><span class="sq-lbl">10</span></div>
+                <div class="sq-wrap"><div class="sq today"><i style="background:rgba(216,168,78,.48)"></i></div><span class="sq-lbl">11</span></div>
+              </div>
+              <div class="mini-nums">
+                <div class="mini-num"><div class="v">1,027</div><div class="l">今日情报</div></div>
+                <div class="mini-num"><div class="v" style="color:#f0c97a">8</div><div class="l">影响资产</div></div>
+                <div class="mini-num"><div class="v" style="color:#7fe0b0">2</div><div class="l">新发现</div></div>
+              </div>
+              <div class="focus-block">
+                <div class="mini-title">今日重点</div>
+                <div class="focus-row"><span class="tag2 red">KEV</span><span>JetBrains TeamCity</span><span class="spacer">3 资产</span></div>
+                <div class="focus-row"><span class="tag2 gold">PoC</span><span>React RCE</span><span class="spacer">2 资产</span></div>
+                <div class="focus-row"><span class="tag2">补丁</span><span>Microsoft 12 月补丁日</span><span class="spacer">8 资产</span></div>
+              </div>
+              <div class="cal-foot"><span class="date">12-13</span><span>3 个 KEV 修复截止</span><a href="#">查看日历 →</a></div>
+            </section>
+
+            <section class="card card-pad">
+              <div class="card-head">
+                <span class="card-title"><svg viewBox="0 0 24 24"><use href="#i-layers"/></svg>扫描平面</span>
+                <span class="right">实时</span>
+              </div>
+              <div class="plane-grid">
+                <div class="plane-cell"><div class="k">在线节点</div><div class="v" style="color:#3ecf8e">4 / 5</div><div class="s">1 个维护中</div></div>
+                <div class="plane-cell"><div class="k">运行中作业</div><div class="v" style="color:#f0c97a">3</div><div class="s">队列 12</div></div>
+                <div class="plane-cell"><div class="k">今日完成</div><div class="v">48</div><div class="s">失败 1</div></div>
+                <div class="plane-cell"><div class="k">代理节点</div><div class="v">8</div><div class="s">覆盖 4 个网段</div></div>
+              </div>
+              <div class="plane-list">
+                <div class="plane-row"><span class="dot2"></span><span>kali-scan-01 · 运行中</span><span class="spacer">62%</span></div>
+                <div class="plane-row"><span class="dot2"></span><span>kali-scan-02 · 运行中</span><span class="spacer">38%</span></div>
+                <div class="plane-row"><span class="dot2"></span><span>kali-scan-03 · 空闲</span><span class="spacer">—</span></div>
+                <div class="plane-row"><span class="dot2"></span><span>kali-scan-04 · 空闲</span><span class="spacer">—</span></div>
+                <div class="plane-row"><span class="dot2 warn"></span><span>kali-scan-05 · 维护中</span><span class="spacer">—</span></div>
+              </div>
+            </section>
+          </div>
+
+          <div class="row2">
+            <section class="card card-pad">
+              <div class="card-head">
+                <span class="card-title"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg>资产概览</span>
+                <span class="right">当前企业</span>
+              </div>
+              <div class="metric-grid">
+                <div class="metric"><div class="k">开放资产</div><div class="v">12,480</div><div class="s">近 7 天 +84</div></div>
+                <div class="metric"><div class="k">已归属</div><div class="v">11,942</div><div class="s">95.7%</div></div>
+                <div class="metric"><div class="k">未归属</div><div class="v" style="color:#f0c97a">538</div><div class="s">4.3%</div></div>
+                <div class="metric"><div class="k">企业</div><div class="v">6</div><div class="s">2 个有风险变更</div></div>
+                <div class="metric"><div class="k">30 天未活跃</div><div class="v">317</div><div class="s">2.5%</div></div>
+                <div class="metric"><div class="k">指纹覆盖</div><div class="v" style="color:#7fe0b0">88%</div><div class="s">技术栈已识别</div></div>
+                <div class="metric"><div class="k">域名</div><div class="v">8,214</div><div class="s">含子域</div></div>
+                <div class="metric"><div class="k">IP / 网段</div><div class="v">3,196</div><div class="s">214 个 C 段</div></div>
+                <div class="metric"><div class="k">Web 服务</div><div class="v">5,842</div><div class="s">HTTPS 91%</div></div>
+              </div>
+              <div class="asset-bar"><i style="width:95.7%;background:rgba(216,168,78,.55)"></i><i style="width:4.3%;background:rgba(240,179,90,.35)"></i></div>
+              <div class="asset-legend"><span>已归属 11,942</span><span>未归属 538</span><a href="#" style="margin-left:auto;color:#c9a35c;text-decoration:none">查看资产 →</a></div>
+            </section>
+
+            <section class="card card-pad">
+              <div class="card-head">
+                <span class="card-title"><svg viewBox="0 0 24 24"><use href="#i-layers"/></svg>最近扫描作业</span>
+                <span class="right">全部 →</span>
+              </div>
+              <div class="job-row"><div><div class="jn">ACME 集团 · 外网资产发现</div><div class="jm">kali-scan-01 · 12:08</div></div><span class="spacer"></span><span class="job-status run">运行中 62%</span></div>
+              <div class="job-row"><div><div class="jn">portal.acme.com · 深度扫描</div><div class="jm">kali-scan-02 · 11:42</div></div><span class="spacer"></span><span class="job-status run">运行中 38%</span></div>
+              <div class="job-row"><div><div class="jn">legacy.acme.com · 指纹复核</div><div class="jm">kali-scan-03 · 10:15</div></div><span class="spacer"></span><span class="job-status ok">已完成</span></div>
+              <div class="job-row"><div><div class="jn">api.acme.com · 漏洞验证</div><div class="jm">kali-scan-04 · 09:30</div></div><span class="spacer"></span><span class="job-status warn">1 个失败</span></div>
+              <div class="job-row"><div><div class="jn">ACME 集团 · 每日资产同步</div><div class="jm">计划任务 · 08:00</div></div><span class="spacer"></span><span class="job-status ok">已完成</span></div>
+              <div class="job-row"><div><div class="jn">shop.acme.com · 新资产发现</div><div class="jm">kali-scan-02 · 07:40</div></div><span class="spacer"></span><span class="job-status ok">+12 资产</span></div>
+              <div class="job-foot"><span>今日 <b>48</b> 完成</span><span>·</span><span>失败 <b>1</b></span><span>·</span><span>平均 <b>6m 12s</b></span><span class="spacer" style="margin-left:auto">全部 →</span></div>
+            </section>
+          </div>
+
+          <div class="row3b">
+            <section class="card card-pad">
+              <div class="card-head">
+                <span class="card-title"><svg viewBox="0 0 24 24"><use href="#i-bug"/></svg>最近发现</span>
+                <span class="right">全部 →</span>
+              </div>
+              <div class="feed-row"><span class="tag2 red">严重</span><span class="ftxt">SQL 注入 · api.acme.com</span><span class="ftime">07:52</span></div>
+              <div class="feed-row"><span class="tag2" style="color:#f0b35a;border-color:rgba(240,179,90,.3)">高危</span><span class="ftxt">弱口令 · vpn.acme.com</span><span class="ftime">昨天</span></div>
+              <div class="feed-row"><span class="tag2" style="color:#9cc8ff;border-color:rgba(100,169,255,.28)">中危</span><span class="ftxt">敏感目录 · static.acme.com</span><span class="ftime">昨天</span></div>
+            </section>
+
+            <section class="card card-pad">
+              <div class="card-head">
+                <span class="card-title"><svg viewBox="0 0 24 24"><use href="#i-activity"/></svg>最近动态</span>
+                <span class="right">全部 →</span>
+              </div>
+              <div class="feed-row"><span class="tag2 gold">任务</span><span class="ftxt">#1284 完成 · 新增 2 个发现</span><span class="ftime">12:04</span></div>
+              <div class="feed-row"><span class="tag2">计划</span><span class="ftxt">每日资产同步执行成功</span><span class="ftime">08:00</span></div>
+              <div class="feed-row"><span class="tag2">节点</span><span class="ftxt">kali-scan-03 已上线</span><span class="ftime">07:12</span></div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

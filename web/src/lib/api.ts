@@ -11,6 +11,12 @@ import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
 import { SSEStream } from "@/lib/sse";
 import type {
+  AccessActionAccepted,
+  AccessActionPreview,
+  AccessCounts,
+  AccessPlaneConfig,
+  AccessProbeOutcome,
+  AccessStatus,
   ActiveFindingRetest,
   Activity,
   AdminUserSummary,
@@ -46,6 +52,8 @@ import type {
   AuthMe,
   BatchCategoryItem,
   BatchControlItem,
+  C2Provider,
+  C2ProviderInput,
   ChatAttachment,
   ChatBridge,
   ChatBridgeIdentity,
@@ -106,6 +114,10 @@ import type {
   NotificationFilter,
   NotificationMeta,
   PageMonitor,
+  PostexAction,
+  PostexActionFinding,
+  PostexArtifact,
+  PostexSession,
   PromptVar,
   PromptVersion,
   ProxyAccessAuditItem,
@@ -120,8 +132,8 @@ import type {
   ScanCandidate,
   ScanContent,
   ScanContentKind,
-  ScanEnginePack,
   ScanDiscoveryProvider,
+  ScanEnginePack,
   ScanInstallContext,
   ScanJob,
   ScanJobAssetDiff,
@@ -178,8 +190,8 @@ import type {
   Tool,
   ToolEnvironment,
   ToolStat,
-  TrafficDetail,
   TrafficAssetImportResult,
+  TrafficDetail,
   TrafficEvidenceRef,
   TrafficEvidenceRole,
   TrafficHARExportMeta,
@@ -196,6 +208,8 @@ import type {
   UserRole,
   UserSession,
   WebFingerprintRule,
+  WebShellConnection,
+  WebShellConnectionInput,
   WorkspaceFile,
   WorkspaceListing,
 } from "@/lib/types";
@@ -333,9 +347,60 @@ const patch = <T>(p: string, body?: unknown) =>
 const del = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "DELETE", body: body ? JSON.stringify(body) : undefined });
 
+// Access mutating calls return structured errors (target_approval_pending,
+// risk_requires_approval) that the UI must render, not just a message. Keep
+// the parsed payload on ApiError.details.
+async function postDetailed<T>(path: string, body: unknown, extraHeaders?: Record<string, string>): Promise<T> {
+  const r = await apiFetch(path, {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", ...extraHeaders },
+  });
+  if (!r.ok) {
+    const payload = (await r.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
+    const message =
+      payload && typeof payload.error === "string" && payload.error.trim()
+        ? payload.error
+        : `POST ${path}: ${r.status}`;
+    const code = payload && typeof payload.code === "string" ? payload.code : undefined;
+    throw new ApiError(message, r.status, code, payload);
+  }
+  if (r.status === 204) return undefined as T;
+  return r.json();
+}
+
 // Go serializes nil slices as JSON null — coerce to [].
 const arr = <T>(x: T[] | null | undefined): T[] => x ?? [];
 const tq = (task?: string, sep: "?" | "&" = "?") => (task ? `${sep}task=${encodeURIComponent(task)}` : "");
+
+function accessCompanyQuery(company?: number | null): string {
+  return company && company > 0 ? `?company=${company}` : "";
+}
+
+function accessSessionQuery(params: {
+  company?: number | null;
+  kind?: string;
+  status?: string;
+  task?: number | null;
+  asset?: number | null;
+  provider?: number | null;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): string {
+  const p = new URLSearchParams();
+  if (params.company && params.company > 0) p.set("company", String(params.company));
+  if (params.kind) p.set("kind", params.kind);
+  if (params.status) p.set("status", params.status);
+  if (params.task && params.task > 0) p.set("task", String(params.task));
+  if (params.asset && params.asset > 0) p.set("asset", String(params.asset));
+  if (params.provider && params.provider > 0) p.set("provider", String(params.provider));
+  if (params.q?.trim()) p.set("q", params.q.trim());
+  if (params.limit !== undefined) p.set("limit", String(params.limit));
+  if (params.offset !== undefined) p.set("offset", String(params.offset));
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
 
 // findingFilterParams serializes the findings page filters into a query string. List /
 // groups / asset tree / export all share this one copy; add new filters only here (the backend parses only this one too).
@@ -700,8 +765,7 @@ export const api = {
   deleteTaskScope: (id: string, scopeId: number) => del<{ ok: boolean }>(`/tasks/${id}/scope/${scopeId}`),
   // Hosts a human approved for this task. Revoking one makes the next call ask again.
   taskTargetPins: (id: string) => get<{ pins: TargetPin[] }>(`/tasks/${id}/target-pins`),
-  revokeTaskTargetPin: (id: string, pinId: number) =>
-    post<TargetPin>(`/tasks/${id}/target-pins/${pinId}/revoke`, {}),
+  revokeTaskTargetPin: (id: string, pinId: number) => post<TargetPin>(`/tasks/${id}/target-pins/${pinId}/revoke`, {}),
   // Intents / facts / findings of an asset within this task (for the coverage graph node drawer).
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 
@@ -817,8 +881,7 @@ export const api = {
     get<{ asset_id: number; observations: AssetScanHistoryItem[]; count: number; total: number }>(
       `/assets/${id}/scan-history?limit=${limit}&offset=${offset}`,
     ),
-  assetCollection: (id: number) =>
-    get<{ asset: Asset; collection: AssetCollection }>(`/assets/${id}/collection`),
+  assetCollection: (id: number) => get<{ asset: Asset; collection: AssetCollection }>(`/assets/${id}/collection`),
   assetCollectionBackfill: (params: { companyId?: number | null; limit?: number; dryRun?: boolean }) =>
     post<AssetCollectionBackfillResult>("/assets/collection-backfill", {
       company_id: params.companyId ?? 0,
@@ -905,15 +968,11 @@ export const api = {
         scope,
       },
     ),
-  setCompanyLogo: (id: number, url: string) =>
-    put<{ logo_source: string }>(`/companies/${id}/logo`, { url }),
-  resetCompanyLogo: (id: number) =>
-    put<{ logo_source: string }>(`/companies/${id}/logo`, { reset: true }),
+  setCompanyLogo: (id: number, url: string) => put<{ logo_source: string }>(`/companies/${id}/logo`, { url }),
+  resetCompanyLogo: (id: number) => put<{ logo_source: string }>(`/companies/${id}/logo`, { reset: true }),
   uploadCompanyLogo: (id: number, file: File) => {
     if (MOCK) {
-      return fileAsDataURL(file).then((url) =>
-        put<{ logo_source: string }>(`/companies/${id}/logo`, { url }),
-      );
+      return fileAsDataURL(file).then((url) => put<{ logo_source: string }>(`/companies/${id}/logo`, { url }));
     }
     const form = new FormData();
     form.append("file", file);
@@ -1034,10 +1093,8 @@ export const api = {
       max_streams?: number;
     },
   ) => post<TaskPreflightResult>(`/tasks/${taskId}/execution/preflight`, input ?? {}),
-  taskVerifyExecution: (
-    taskId: string | number,
-    input?: { probe_url?: string; timeout_seconds?: number },
-  ) => post<TaskVerifyResult>(`/tasks/${taskId}/execution/verify`, input ?? {}),
+  taskVerifyExecution: (taskId: string | number, input?: { probe_url?: string; timeout_seconds?: number }) =>
+    post<TaskVerifyResult>(`/tasks/${taskId}/execution/verify`, input ?? {}),
   taskReleaseExecution: (taskId: string | number, reason: string) =>
     post<{ released: boolean }>(`/tasks/${taskId}/execution/release`, { reason }),
 
@@ -1102,8 +1159,7 @@ export const api = {
     get<Finding>(
       `/exploration/findings/${id}${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
     ),
-  ensureFindingReportZH: (id: string) =>
-    post<{ report_zh: string }>(`/exploration/findings/${id}/report/zh`, {}),
+  ensureFindingReportZH: (id: string) => post<{ report_zh: string }>(`/exploration/findings/${id}/report/zh`, {}),
   findingTraffic: (id: string, contextTask?: string) =>
     get<FindingTraffic>(
       `/exploration/findings/${id}/traffic${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
@@ -1426,8 +1482,7 @@ export const api = {
     include_services?: boolean;
     include_endpoints?: boolean;
     max_hosts?: number;
-  }) =>
-    post<{ result: TrafficAssetImportResult; truncated?: boolean }>("/traffic/assets/import", body),
+  }) => post<{ result: TrafficAssetImportResult; truncated?: boolean }>("/traffic/assets/import", body),
   trafficDeleteHost: (host: string) => del<{ deleted: number }>(`/traffic?host=${encodeURIComponent(host)}`),
   trafficDeleteHosts: (hosts: string[]) => del<{ deleted: number }>(`/traffic/hosts`, { hosts }),
   // Purges every exchange and compacts the index; `reclaimed` is the bytes of
@@ -2065,8 +2120,7 @@ export const api = {
     api_key?: string;
     cache_enabled?: boolean;
     cache_ttl_seconds?: number;
-  }) =>
-    put<AssetSourceConfig>("/asset-sources/fofa/config", body),
+  }) => put<AssetSourceConfig>("/asset-sources/fofa/config", body),
   fofaTest: () => post<{ ok: boolean; info?: FofaAccountInfo; error?: string }>("/asset-sources/fofa/test"),
   fofaAccounts: () => get<{ accounts: AssetSourceAccount[]; count: number }>("/asset-sources/fofa/accounts"),
   fofaCreateAccount: (body: {
@@ -2273,20 +2327,19 @@ export const api = {
       skipped: number;
       company_id: number;
     }>("/asset-sources/appstore/search", body),
-  appStoreImport: (body: {
-    company_id: number;
-    rows: AppStoreRow[];
-    confirm_authorized: boolean;
-  }) => post<{ imported: number; skipped: number }>("/asset-sources/appstore/import", body),
+  appStoreImport: (body: { company_id: number; rows: AppStoreRow[]; confirm_authorized: boolean }) =>
+    post<{ imported: number; skipped: number }>("/asset-sources/appstore/import", body),
   icpStatus: () => get<AssetSourceConfig>("/asset-sources/icp/status"),
   icpConfig: (body: { enabled: boolean; base_url?: string; api_key?: string }) =>
     put<AssetSourceConfig>("/asset-sources/icp/config", body),
-  icpTest: () =>
-    post<{ ok: boolean; domain?: string; icp?: string; error?: string }>("/asset-sources/icp/test"),
+  icpTest: () => post<{ ok: boolean; domain?: string; icp?: string; error?: string }>("/asset-sources/icp/test"),
   icpLookup: (body: { company_id: number; domains?: string[]; import?: boolean; overwrite?: boolean }) =>
     post<{ items: ICPLookupRow[]; updated: number }>("/asset-sources/icp/lookup", body),
-  icpImport: (body: { company_id: number; records: { domain: string; icp: string; company?: string }[]; overwrite?: boolean }) =>
-    post<{ updated: number; skipped: number }>("/asset-sources/icp/import", body),
+  icpImport: (body: {
+    company_id: number;
+    records: { domain: string; icp: string; company?: string }[];
+    overwrite?: boolean;
+  }) => post<{ updated: number; skipped: number }>("/asset-sources/icp/import", body),
   assetSourceImportRun: (body: {
     run_id: number;
     company_id: number;
@@ -2338,22 +2391,14 @@ export const api = {
   scanFingerprints: () => get<{ rules: WebFingerprintRule[] }>("/scan/fingerprints"),
   scanCreateFingerprint: (body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">) =>
     post<{ rule: WebFingerprintRule }>("/scan/fingerprints", body),
-  scanUpdateFingerprint: (
-    id: number,
-    body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">,
-  ) => put<{ rule: WebFingerprintRule }>(`/scan/fingerprints/${id}`, body),
+  scanUpdateFingerprint: (id: number, body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">) =>
+    put<{ rule: WebFingerprintRule }>(`/scan/fingerprints/${id}`, body),
   scanDeleteFingerprint: (id: number) => del<{ deleted: boolean }>(`/scan/fingerprints/${id}`),
   pageMonitors: (companyId?: number) =>
-    get<{ monitors: PageMonitor[]; count: number }>(
-      `/page-monitors${companyId ? `?company_id=${companyId}` : ""}`,
-    ),
+    get<{ monitors: PageMonitor[]; count: number }>(`/page-monitors${companyId ? `?company_id=${companyId}` : ""}`),
   pageMonitor: (id: number) => get<{ monitor: PageMonitor }>(`/page-monitors/${id}`),
-  pageCreateMonitor: (body: {
-    company_id: number;
-    url: string;
-    interval_minutes: number;
-    enabled?: boolean;
-  }) => post<{ monitor: PageMonitor }>("/page-monitors", body),
+  pageCreateMonitor: (body: { company_id: number; url: string; interval_minutes: number; enabled?: boolean }) =>
+    post<{ monitor: PageMonitor }>("/page-monitors", body),
   pageUpdateMonitor: (id: number, body: { interval_minutes: number; enabled: boolean }) =>
     put<{ monitor: PageMonitor }>(`/page-monitors/${id}`, body),
   pageDeleteMonitor: (id: number) => del<{ deleted: boolean }>(`/page-monitors/${id}`),
@@ -2395,12 +2440,9 @@ export const api = {
   scanUpdateNodeLabels: (id: number, labels: Record<string, string>) =>
     put<{ node: ScanNode }>(`/scan/nodes/${id}/labels`, { labels }),
   scanDecommissionNode: (id: number) => post<{ deleted: boolean }>(`/scan/nodes/${id}/decommission`),
-  scanUpgradeNode: (
-    id: number,
-    body: { target_version?: string; image?: string; image_digest?: string },
-  ) => post<{ node: ScanNode; command: ScanNodeCommand; created: boolean }>(`/scan/nodes/${id}/upgrade`, body),
-  scanNodeCommands: (id: number) =>
-    get<{ commands: ScanNodeCommand[]; count: number }>(`/scan/nodes/${id}/commands`),
+  scanUpgradeNode: (id: number, body: { target_version?: string; image?: string; image_digest?: string }) =>
+    post<{ node: ScanNode; command: ScanNodeCommand; created: boolean }>(`/scan/nodes/${id}/upgrade`, body),
+  scanNodeCommands: (id: number) => get<{ commands: ScanNodeCommand[]; count: number }>(`/scan/nodes/${id}/commands`),
   scanRegistrationTokens: () =>
     get<{ tokens: ScanRegistrationToken[]; count: number }>("/scan/node-registration-tokens"),
   scanCreateRegistrationToken: (body: {
@@ -2411,8 +2453,7 @@ export const api = {
   }) => post<{ token: string; registration_token: ScanRegistrationToken }>("/scan/node-registration-tokens", body),
   scanRevokeRegistrationToken: (id: number) =>
     post<{ revoked: boolean }>(`/scan/node-registration-tokens/${id}/revoke`),
-  scanDeleteRegistrationToken: (id: number) =>
-    del<{ deleted: boolean }>(`/scan/node-registration-tokens/${id}`),
+  scanDeleteRegistrationToken: (id: number) => del<{ deleted: boolean }>(`/scan/node-registration-tokens/${id}`),
   scanPurgeRegistrationTokens: () => post<{ deleted: number }>("/scan/node-registration-tokens/purge"),
 
   // ---- commands (tool execution history, any tool) ----
@@ -2449,4 +2490,142 @@ export const api = {
   // ledger, exact per call, covering per-agent bindings / pooling / interrupted spend).
   tokensByModel: (task: string) =>
     get<{ models: ModelTokenStat[] }>(`/llm/records/by-model?task=${encodeURIComponent(task)}`),
+
+  // ---- Access Plane: C2 / WebShell ----
+  accessStatus: () => get<AccessStatus>("/access/status"),
+  accessSettings: () => get<AccessPlaneConfig>("/access/settings"),
+  setAccessSettings: (patch: Partial<AccessStatus>) => put<AccessPlaneConfig>("/access/settings", patch),
+  accessEmergencyStop: () =>
+    post<{ status: string; policy_epoch: number; denied_actions: number; c2_sessions_offline: number }>(
+      "/access/emergency-stop",
+      {},
+    ),
+  accessArtifactGC: () => post<{ removed: number }>("/access/maintenance/gc", {}),
+  accessOverview: (company?: number | null) => get<AccessCounts>(`/access/overview${accessCompanyQuery(company)}`),
+  accessSessions: (params: {
+    company?: number | null;
+    kind?: string;
+    status?: string;
+    task?: number | null;
+    asset?: number | null;
+    provider?: number | null;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }) =>
+    get<{ sessions: PostexSession[]; count: number }>(`/access/sessions${accessSessionQuery(params)}`).then((r) => ({
+      sessions: arr(r.sessions),
+      count: r.count ?? 0,
+    })),
+  accessSession: (id: number) => get<PostexSession>(`/access/sessions/${id}`),
+  accessSessionActions: (id: number, limit = 50, offset = 0) =>
+    get<{ actions: PostexAction[]; count: number }>(
+      `/access/sessions/${id}/actions?limit=${limit}&offset=${offset}`,
+    ).then((r) => ({ actions: arr(r.actions), count: r.count ?? 0 })),
+  accessAction: (id: number) => get<PostexAction>(`/access/actions/${id}`),
+  previewAccessAction: (input: {
+    session_id: number;
+    action: string;
+    task_id: number;
+    command?: string;
+    path?: string;
+    new_path?: string;
+  }) => postDetailed<AccessActionPreview>("/access/actions/preview", input),
+  executeAccessAction: (
+    sessionId: number,
+    input: {
+      action: string;
+      task_id: number;
+      command?: string;
+      path?: string;
+      new_path?: string;
+      artifact_id?: number;
+      provider_task_type?: string;
+      pid?: number;
+      reason?: string;
+    },
+    idempotencyKey: string,
+  ) =>
+    postDetailed<AccessActionAccepted>(`/access/sessions/${sessionId}/actions`, input, {
+      "Idempotency-Key": idempotencyKey,
+    }),
+  cancelAccessAction: (id: number) => postDetailed<PostexAction>(`/access/actions/${id}/cancel`, {}),
+  resolveAccessActionUnknown: (id: number, resolution: "success" | "failed", note: string) =>
+    postDetailed<PostexAction>(`/access/actions/${id}/resolve-unknown`, { resolution, note }),
+  closeAccessSession: (id: number, force = false) =>
+    postDetailed<PostexSession>(`/access/sessions/${id}/close`, { force }),
+  attachAccessSession: (id: number, assetId: number, note = "", manual = false) =>
+    postDetailed<PostexSession>(`/access/sessions/${id}/attach`, {
+      asset_id: assetId,
+      note,
+      manual,
+    }),
+  detachAccessSession: (id: number) => postDetailed<PostexSession>(`/access/sessions/${id}/detach`, {}),
+  accessSessionArtifacts: (id: number, limit = 100) =>
+    get<{ artifacts: PostexArtifact[]; count: number }>(`/access/sessions/${id}/artifacts?limit=${limit}`).then(
+      (r) => ({ artifacts: arr(r.artifacts), count: r.count ?? 0 }),
+    ),
+  accessArtifact: (id: number) => get<PostexArtifact>(`/access/artifacts/${id}`),
+  accessArtifactBlob: async (id: number) => {
+    const r = await apiFetch(`/access/artifacts/${id}/download`);
+    if (!r.ok) throw new Error(await errorMessage(r, t("Failed to download artifact")));
+    return r.blob();
+  },
+  accessArtifactUrl: (id: number) => `/api/access/artifacts/${id}/download`,
+  uploadAccessArtifact: async (sessionId: number, file: File, kind = "upload") => {
+    const q = new URLSearchParams({ session: String(sessionId), filename: file.name, kind });
+    const r = await apiFetch(`/access/artifacts?${q.toString()}`, {
+      method: "POST",
+      body: file,
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+    });
+    if (!r.ok) throw new Error(await errorMessage(r, t("Failed to upload artifact")));
+    return (await r.json()) as PostexArtifact;
+  },
+  accessActionFindings: (id: number) =>
+    get<{ findings: PostexActionFinding[]; count: number }>(`/access/actions/${id}/findings`).then((r) => ({
+      findings: arr(r.findings),
+      count: r.count ?? 0,
+    })),
+  linkAccessActionFinding: (
+    id: number,
+    input: { finding_id: number; role?: string; note?: string; position?: number },
+  ) => postDetailed<{ ok: boolean }>(`/access/actions/${id}/findings`, input),
+  unlinkAccessActionFinding: (id: number, findingId: number) =>
+    del<{ ok: boolean }>(`/access/actions/${id}/findings/${findingId}`),
+  webshellConnections: (company?: number | null, status?: string) => {
+    const p = new URLSearchParams();
+    if (company && company > 0) p.set("company", String(company));
+    if (status) p.set("status", status);
+    const q = p.toString();
+    return get<{ connections: WebShellConnection[]; count: number }>(`/webshell/connections${q ? `?${q}` : ""}`).then(
+      (r) => ({ connections: arr(r.connections), count: r.count ?? 0 }),
+    );
+  },
+  webshellConnection: (id: number) => get<WebShellConnection>(`/webshell/connections/${id}`),
+  createWebShellConnection: (input: WebShellConnectionInput) =>
+    post<WebShellConnection>("/webshell/connections", input),
+  updateWebShellConnection: (id: number, input: Partial<WebShellConnectionInput>) =>
+    patch<WebShellConnection>(`/webshell/connections/${id}`, input),
+  revokeWebShellConnection: (id: number) => del<WebShellConnection>(`/webshell/connections/${id}`),
+  probeWebShellConnection: (id: number, taskId: number) =>
+    postDetailed<AccessProbeOutcome>(`/webshell/connections/${id}/probe`, { task_id: taskId }),
+  c2Providers: (company?: number | null, status?: string) => {
+    const p = new URLSearchParams();
+    if (company && company > 0) p.set("company", String(company));
+    if (status) p.set("status", status);
+    const q = p.toString();
+    return get<{ providers: C2Provider[]; count: number }>(`/c2/providers${q ? `?${q}` : ""}`).then((r) => ({
+      providers: arr(r.providers),
+      count: r.count ?? 0,
+    }));
+  },
+  c2Provider: (id: number) => get<C2Provider>(`/c2/providers/${id}`),
+  createC2Provider: (input: C2ProviderInput) => post<C2Provider>("/c2/providers", input),
+  updateC2Provider: (id: number, input: Partial<Omit<C2ProviderInput, "company_id">>) =>
+    patch<C2Provider>(`/c2/providers/${id}`, input),
+  disableC2Provider: (id: number) => del<C2Provider>(`/c2/providers/${id}`),
+  enableC2Provider: (id: number) => post<C2Provider>(`/c2/providers/${id}/enable`),
+  testC2Provider: (id: number) => postDetailed<{ ok: boolean }>(`/c2/providers/${id}/test`, {}),
+  syncC2Provider: (id: number) => postDetailed<{ synced: number }>(`/c2/providers/${id}/sync`, {}),
 };

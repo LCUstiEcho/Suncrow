@@ -1,5 +1,35 @@
 # Suncrow operations
 
+## Access Plane / Sliver adapter
+
+Suncrow does not run Sliver Server. The C2 pages connect to an operator-managed
+Sliver Server through a local `sliver-adapter` process so the Sliver client
+libraries and mTLS material stay out of the panel process:
+
+```bash
+# .env
+SUNCROW_C2_ADAPTER_SOCKET=/run/suncrow/sliver-adapter.sock
+
+docker compose --profile sliver-adapter up -d sliver-adapter
+docker compose up -d --no-deps suncrow
+```
+
+- Deploy Sliver Server separately (binary/systemd or its own compose project).
+  Do not put listeners, implant data or operator certificates in the `suncrow`
+  container.
+- A provider endpoint is the Sliver gRPC address. The sealed mTLS bundle is
+  decrypted in panel memory, sent to the adapter per request and never written
+  to disk or logs by the adapter.
+- The adapter exposes only a Unix socket. Do not publish a TCP port for it.
+- `Test` is a read-only health check and remains available while C2 is off.
+  `Sync` and target actions require `c2.enabled=true`.
+- One adapter process serves every provider. Isolation is per Sliver Server
+  process: different companies need separate Sliver Server instances and must
+  not share one process just to save resources.
+- Expired Access artifacts are marked deleted by the hourly GC task and their
+  blob is unlinked only after the last live hash reference disappears. Action
+  rows and audit history remain readable.
+
 ## 1. Startup
 
 Docker (recommended):
@@ -160,6 +190,41 @@ The node keeps its long-term token in `/var/lib/suncrow/scan-node-token`.
 - `SUNCROW_SCAN_NODE_NETWORK` is `bridge` by default. `host` shares the host
   network namespace, which is useful when the control plane is reached through
   a loopback tunnel; `none` is accepted for pre-created network namespaces.
+
+#### HTTP to HTTPS without reinstalling nodes
+
+A remote node stores the endpoint it was installed with, but the panel now
+advertises its explicitly configured `SUNCROW_SCAN_PUBLIC_URL` in every
+heartbeat response. The node probes `<url>/api/health` before switching, then
+persists the new value under its state directory and uses it for all later
+requests. If the probe fails (for example because a private CA is not trusted
+yet), the node keeps using the old endpoint and retries the candidate at most
+once a minute. The built-in local node never follows this hint; it always keeps
+its loopback control-plane address.
+
+Cutover sequence:
+
+1. Add DNS and put TLS in front of the panel. The browser-facing panel port is
+   plain HTTP, so terminate TLS in Caddy/nginx or an L4 load balancer.
+2. Set `SUNCROW_SCAN_PUBLIC_URL=https://suncrow.example.com` and restart the
+   panel. Do not remove the old URL until every remote node has switched.
+3. For a public certificate, system roots on the node are enough. For a private
+   CA, install the CA before the cutover with `SUNCROW_SCAN_CA_FILE`; the
+   installer copies it into the node state directory and sets `SSL_CERT_FILE`.
+4. Watch node heartbeats. Each node logs
+   `control-plane endpoint moved from ... to ...` once the probe succeeds.
+
+Rollback is the same operation in reverse: point `SUNCROW_SCAN_PUBLIC_URL` back
+at the old reachable URL. If a node is stranded, set
+`SUNCROW_SCAN_CONTROL_PLANE_FORCE=1` (and the desired
+`SUNCROW_SCAN_CONTROL_PLANE`) on that container to ignore the persisted value.
+
+Plain HTTP is accepted only for loopback, RFC1918, link-local, private IPv6,
+`.local`/`.internal`/`.lan`, or a single-label hostname. A public HTTP URL
+requires the explicit `SUNCROW_SCAN_ALLOW_INSECURE_HTTP=1` override and is not
+recommended: the node token, work claims and results would cross the network in
+cleartext. The agent-link listener is different: it is always TLS 1.3 + mTLS
+and needs no public certificate or DNS name.
 
 The node image and the engine image must be pullable on the node host. Keep
 `SUNCROW_SCAN_ENGINE_IMAGE` / `SUNCROW_SCAN_ENGINE_DIGEST` aligned with the

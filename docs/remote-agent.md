@@ -296,6 +296,23 @@ Docker Compose 已把 `keys/` 挂载到 `/app/keys`，并新增
 使用该映射时保持 `SUNCROW_AGENT_ADDR=:8443`；若前面有 L4 反向代理，必须保留
 客户端证书，或另开独立入口。
 
+**HTTP/HTTPS 与地址迁移**
+
+代理 agent 的 link 通道没有明文 HTTP 模式：它固定使用 TLS 1.3 + mTLS，并由
+agent 固定面板的私有 Agent CA 指纹。因此“前期没有域名/公网证书”并不是问题，
+直接用 `https://<内网IP>:8443` 即可，不需要先去申请证书或域名。不要把
+agent-link 端口交给会终止 TLS 的七层反向代理；需要域名时使用 L4 透传，
+或让 DNS 直接指向 `8443`。
+
+后期换成域名或新端口时，面板会在 `welcome.endpoint` 中下发显式配置的
+`SUNCROW_AGENT_URL`。agent 只接受合法的 `https://` 基址，把新地址写成
+`agent.json` 的 `panel_candidate`，当前连接和旧地址继续使用。下一次自然重连
+时优先尝试候选地址；mTLS 升级成功才把 `panel_url` 提升为新地址并清空候选，
+失败则自动回退旧地址并保留候选，避免一次全局配置变更把内网 agent 切死。
+切换期间旧地址必须保持可达；如果直接用 DNS 改解析、主机名不变，则不需要改
+配置。证书仍由私有 CA 签发并按指纹校验，所以换域名不要求重新签发包含该域名
+的公网证书。
+
 `8790` 前门不要加到 Compose `ports`。它只通过 `suncrow-runner-net` 到达本地
 runner，每个连接都必须带 reservation token；把它发布到宿主或公司网络会让
 token 暴露在更大的攻击面上。

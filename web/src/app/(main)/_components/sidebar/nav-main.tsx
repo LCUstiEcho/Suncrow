@@ -28,6 +28,7 @@ import {
   SidebarMenuSubItem,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { useAccessStatus } from "@/hooks/use-access-status";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
@@ -120,8 +121,64 @@ function filterNavItems(items: readonly NavMainItem[], can: (permission: string)
   return visible;
 }
 
+interface AccessNavCounts {
+  awaiting: number;
+  degraded: number;
+}
+
+// The Access group shows two counts: actions awaiting approval and degraded C2
+// servers. One overview call feeds both; hidden while the group is disabled.
+function useAccessNavCounts(enabled: boolean): AccessNavCounts {
+  const [counts, setCounts] = React.useState<AccessNavCounts>({ awaiting: 0, degraded: 0 });
+  React.useEffect(() => {
+    if (!enabled) {
+      setCounts({ awaiting: 0, degraded: 0 });
+      return;
+    }
+    let live = true;
+    async function poll() {
+      try {
+        const next = await api.accessOverview();
+        if (live) setCounts({ awaiting: next.awaiting_approval, degraded: next.degraded_c2_servers });
+      } catch {
+        /* ignore */
+      }
+    }
+    void poll();
+    const stop = setVisibleInterval(poll, 30000);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [enabled]);
+  return counts;
+}
+
+function decorateAccessCounts(item: NavMainItem, counts: AccessNavCounts): NavMainItem {
+  if (!hasSubItems(item)) return item;
+  return {
+    ...item,
+    subItems: item.subItems.map((sub) => {
+      if (sub.id === "access-overview" && counts.awaiting > 0) {
+        return { ...sub, count: counts.awaiting, tone: "warning" as const };
+      }
+      if (sub.id === "access-c2" && counts.degraded > 0) {
+        return { ...sub, count: counts.degraded, tone: "danger" as const };
+      }
+      return sub;
+    }),
+  };
+}
+
+function hideC2(items: NavMainItem[]): NavMainItem[] {
+  return items.filter((item) => item.id !== "access-c2");
+}
+
 export function NavMain({ items }: NavMainProps) {
   const { can } = useAuth();
+  const { status: accessStatus } = useAccessStatus();
+  const accessEnabled = Boolean(accessStatus?.enabled);
+  const accessCounts = useAccessNavCounts(accessEnabled);
   const rawPath = usePathname();
   // Route segments contain Chinese, so the pathname may be percent-encoded; decode it before comparing against nav urls so highlighting hits.
   const path = (() => {
@@ -149,7 +206,17 @@ export function NavMain({ items }: NavMainProps) {
   };
 
   const groups = items
-    .map((group) => ({ ...group, items: filterNavItems(group.items, can) }))
+    .filter((group) => !group.requiresAccess || accessEnabled)
+    .map((group) => {
+      let visible = filterNavItems(group.items, can);
+      if (group.requiresAccess && !accessStatus?.c2_enabled && !can("system_admin")) {
+        visible = hideC2(visible);
+      }
+      return {
+        ...group,
+        items: group.requiresAccess ? visible.map((item) => decorateAccessCounts(item, accessCounts)) : visible,
+      };
+    })
     .filter((group) => group.items.length > 0);
 
   return (
@@ -336,6 +403,7 @@ function NavDropdownItem({ item, isActive, isSubItemActive }: NavDropdownItemPro
                   >
                     {SubIcon && <SubIcon className="size-4 shrink-0 opacity-70" strokeWidth={1.7} />}
                     <span>{subItem.title}</span>
+                    <NavSubCount item={subItem} />
                   </Link>
                 </DropdownMenuItem>
               );
@@ -382,6 +450,7 @@ function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive }: Na
                     >
                       {SubIcon && <SubIcon className="size-4 shrink-0 opacity-70" strokeWidth={1.7} />}
                       <span>{subItem.title}</span>
+                      <NavSubCount item={subItem} />
                     </Link>
                   </SidebarMenuSubButton>
                 </SidebarMenuSubItem>
@@ -391,6 +460,20 @@ function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive }: Na
         </CollapsibleContent>
       </SidebarMenuItem>
     </Collapsible>
+  );
+}
+
+function NavSubCount({ item }: { item: { count?: number; tone?: "warning" | "danger" } }) {
+  if (!item.count) return null;
+  return (
+    <span
+      className={cn(
+        "ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-semibold text-[10px] text-white leading-none",
+        item.tone === "danger" ? "bg-red-500" : "bg-amber-500",
+      )}
+    >
+      {item.count > 99 ? "99+" : item.count}
+    </span>
   );
 }
 
