@@ -58,8 +58,13 @@
 - `rustscan` 已作为可选端口引擎接入，但默认链路仍是 `naabu`。两者应在相同授权目标、
   相同资源规格下比较；rustscan 使用 raw SYN，benchmark 会在扫描节点内再起一个仅带
   `NET_RAW` 的引擎容器，和正式作业的权限边界一致。
+- rustscan benchmark 默认使用本地镜像 `suncrow-scan-engine:local`；远程节点或镜像名
+  不同时用 `--image <repo:tag>` 覆盖。
 - `ksubdomain` 暂未接入：上游依赖 libpcap/cgo，当前 `CGO_ENABLED=0` 的节点构建无法编译，
   且没有 linux/arm64 发布件。只有解决跨架构分发后才值得做同口径 benchmark。
+- 如果 Docker 主机启用了 Clash/Mihomo 等 TUN fake-IP（常见为 `198.18.0.0/15`），
+  端口扫描可能被代理层拦截，出现“所有端口都开放”或目标 IP 变成 `198.18.x.x` 的假象。
+  这属于主机网络环境问题；请给扫描流量配置直连/绕过规则，或在关闭 TUN 的网络中复测。
 
 ## 本地 smoke test
 
