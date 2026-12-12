@@ -631,6 +631,43 @@ WHERE id=$1`,
 	return err
 }
 
+// SetAssetTakeoverEvidence replaces the current takeover snapshot and its
+// derived tags. DNS evidence can disappear after a CNAME is removed, so unlike
+// additive enrichment this method must also clear stale candidate tags.
+func (s *AssetStore) SetAssetTakeoverEvidence(assetID int64, evidence any, tags []string) error {
+	if assetID <= 0 {
+		return nil
+	}
+	var raw any
+	if evidence != nil {
+		encoded, err := json.Marshal(evidence)
+		if err != nil {
+			return err
+		}
+		raw = string(encoded)
+	}
+	tags = SanitizeAssetStringList(tags, 8, 128)
+	_, err := s.execer().Exec(`
+UPDATE assets SET
+    extra = CASE
+        WHEN $2::jsonb IS NULL THEN extra - 'takeover'
+        ELSE jsonb_set(extra, '{takeover}', $2::jsonb, true)
+    END,
+    tags = ARRAY(
+        SELECT DISTINCT kept
+        FROM (
+            SELECT existing AS kept
+            FROM unnest(assets.tags) AS existing
+            WHERE existing <> 'takeover-candidate'
+              AND existing NOT LIKE 'takeover:%'
+            UNION ALL
+            SELECT unnest($3::text[])
+        ) merged
+    )
+WHERE id=$1`, assetID, raw, tags)
+	return err
+}
+
 // SetAssetDNS writes resolved DNS records back onto the source asset. Root
 // domains are updated in place so automatic completion does not create a
 // separate same-name subdomain just to hold the records.

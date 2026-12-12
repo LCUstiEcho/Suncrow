@@ -3701,6 +3701,26 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
   if (edge?.signals.length) {
     edgeFields.push({ label: t("Edge signals"), value: edge.signals.join(", "), mono: true, wide: true });
   }
+  const takeover = takeoverEvidence(asset);
+  const takeoverFields: DetailFieldDef[] = [];
+  if (takeover?.provider) {
+    takeoverFields.push({ label: t("CNAME provider"), value: takeover.provider });
+  }
+  if (takeover?.cnameChain.length) {
+    takeoverFields.push({
+      label: t("CNAME chain"),
+      value: takeover.cnameChain.join(" → "),
+      mono: true,
+      wide: true,
+    });
+  }
+  if (takeover?.dangling) {
+    takeoverFields.push({ label: t("Takeover candidate"), value: t("Yes") });
+    takeoverFields.push({
+      label: t("DNS status"),
+      value: takeover.dnsStatus === "nxdomain" ? "NXDOMAIN" : t("No address records"),
+    });
+  }
   switch (asset.type) {
     case "root_domain":
       return [
@@ -3712,6 +3732,7 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
             { label: t("Company"), value: companyValue },
             { label: t("First seen"), value: firstSeen },
             { label: t("Last seen"), value: lastSeen },
+            ...takeoverFields,
           ],
         },
       ];
@@ -3743,6 +3764,7 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
             { label: t("Company"), value: companyValue },
             { label: t("First seen"), value: firstSeen },
             { label: t("Last seen"), value: lastSeen },
+            ...takeoverFields,
           ],
         },
       ];
@@ -3786,6 +3808,7 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
             { label: t("CDN"), value: asset.cdn_name, empty: probeEmpty },
             { label: t("JARM"), value: asset.jarm, mono: true, empty: probeEmpty },
             ...edgeFields,
+            ...takeoverFields,
           ],
         },
         {
@@ -3951,6 +3974,29 @@ function edgeEvidence(asset: Asset): AssetEdgeEvidence | undefined {
   if (!evidence.wafProvider && !evidence.challenge && !evidence.anycastLikely && !evidence.signals.length) {
     return undefined;
   }
+  return evidence;
+}
+
+type AssetTakeoverEvidence = {
+  provider?: string;
+  cnameChain: string[];
+  dangling: boolean;
+  dnsStatus?: string;
+};
+
+function takeoverEvidence(asset: Asset): AssetTakeoverEvidence | undefined {
+  const raw = asset.extra?.takeover;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const evidence: AssetTakeoverEvidence = {
+    provider: firstValue(record.provider),
+    cnameChain: Array.isArray(record.cname_chain)
+      ? record.cname_chain.filter((host): host is string => typeof host === "string" && !!host.trim())
+      : [],
+    dangling: record.dangling === true,
+    dnsStatus: firstValue(record.dns_status),
+  };
+  if (!evidence.provider && !evidence.cnameChain.length && !evidence.dangling) return undefined;
   return evidence;
 }
 

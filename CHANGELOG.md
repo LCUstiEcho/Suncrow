@@ -27,6 +27,10 @@ All notable changes to Suncrow are documented in this file. The format is based 
 - HTTP edge fingerprinting: httpx response headers and fingerprintx metadata now identify
   CDN/WAF providers, browser challenges and provider-managed anycast edges. Results are exposed
   as filterable `edge:*`, `waf*` and `anycast-likely` tags plus `extra.edge` evidence.
+- Native subdomain-takeover evidence: DNS enrichment now stores the observed CNAME chain,
+  hosting-provider fingerprint and NXDOMAIN/NODATA candidate state under `assets.extra.takeover`,
+  with `takeover-candidate` filter tags. DNS evidence remains a review candidate, never a
+  confirmed takeover finding.
 
 ## [0.1.0]
 

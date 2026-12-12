@@ -31,6 +31,7 @@ import (
 	"github.com/LCUstiEcho/suncrow/egress"
 	"github.com/LCUstiEcho/suncrow/intercept"
 	"github.com/LCUstiEcho/suncrow/sandbox"
+	"github.com/LCUstiEcho/suncrow/scan/takeover"
 
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
@@ -592,6 +593,14 @@ func (e *Engine) doDNS(id int64, host string) (string, error) {
 
 	// Upsert resolved IPs into the asset store.
 	if e.as != nil {
+		evidence := e.assessTakeover(host, records)
+		var takeoverSnapshot any
+		if !evidence.Empty() {
+			takeoverSnapshot = evidence
+		}
+		if err := e.as.SetAssetTakeoverEvidence(id, takeoverSnapshot, evidence.Tags()); err != nil {
+			slog.Warn("[enrich] storing takeover evidence failed", "host", host, "err", err)
+		}
 		if err := e.as.ReplaceAssetDNSRecords(id, "enrich", records); err != nil {
 			slog.Warn("[enrich] storing DNS records failed", "host", host, "err", err)
 		}
@@ -651,6 +660,51 @@ func (e *Engine) doDNS(id int64, host string) (string, error) {
 		}
 	}
 	return "done", nil
+}
+
+func (e *Engine) assessTakeover(host string, records []db.AssetDNSRecord) takeover.Evidence {
+	links := make([]takeover.Link, 0, len(records))
+	for _, record := range records {
+		if record.RecordType == "CNAME" {
+			links = append(links, takeover.Link{From: record.Name, To: record.Value})
+		}
+	}
+	chain := takeover.BuildChain(host, links)
+	if len(chain) == 0 {
+		return takeover.Evidence{}
+	}
+	status := ""
+	target := chain[len(chain)-1]
+	if takeover.ProviderForHost(target) != "" {
+		status = e.cnameTargetStatus(target)
+	}
+	return takeover.Assess(chain, status)
+}
+
+// cnameTargetStatus checks only address records. A known provider target with
+// NXDOMAIN or NODATA is a takeover candidate, not a confirmed claim.
+func (e *Engine) cnameTargetStatus(target string) string {
+	checked := false
+	for _, qtype := range []uint16{dns.TypeA, dns.TypeAAAA} {
+		msg, err := e.queryDNS(target, qtype)
+		if err != nil || msg == nil {
+			continue
+		}
+		checked = true
+		if msg.Rcode == dns.RcodeNameError {
+			return "nxdomain"
+		}
+		for _, answer := range msg.Answer {
+			switch answer.(type) {
+			case *dns.A, *dns.AAAA, *dns.CNAME:
+				return "resolved"
+			}
+		}
+	}
+	if checked {
+		return "nodata"
+	}
+	return ""
 }
 
 // primaryDNSRecord picks the record type the asset row can display. A host with

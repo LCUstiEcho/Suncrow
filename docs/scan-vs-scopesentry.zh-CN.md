@@ -17,7 +17,7 @@
   以及 active-passive 控制面。
 - **对“资产给 Agent 分析”这个目标，差距已经不是缺引擎**，而是采集广度、规则库规模和
   大规模速度。wildcard/IDN、企业/ICP/APP 目标解析、指纹/POC/字典包导入、指纹来源与
-  许可证、观测分页/导出、CDN 预检、WAF challenge/anycast-likely 识别、声明式采集插件和只读 MCP Server 均已落地；下一阶段
+  许可证、观测分页/导出、CDN 预检、WAF challenge/anycast-likely 识别、原生子域接管候选证据、声明式采集插件和只读 MCP Server 均已落地；下一阶段
   重点是继续扩大内置指纹库、补齐授权商店覆盖和大规模扫描速度。
 
 部署版本以 `git log -1`、`/api/health` 和节点上报版本为准；不要把本文的代码基线当成
@@ -49,7 +49,7 @@
 | 子域枚举 | ✅ subfinder 2.6.6 + dnsx 1.3.1 字典爆破，自动泛解析过滤 | ✅ subfinder + ksubdomain | 对等；ksubdomain 大规模更快 |
 | 被动 URL | ✅ gau 2.2.4，合并 wayback / commoncrawl / OTX / urlscan | ✅ wayback，聚合 Wayback / AlienVault / Common Crawl | Suncrow 源更多 |
 | Web 爬虫 | ✅ katana 1.1.2 + rad 1.0（Chromium） | ✅ katana + rad | 对等 |
-| 子域接管 | 🟡 nuclei takeover 模板 + dangling CNAME 模板 | ✅ 专用 SubdomainTakeover 插件 | ScopeSentry 证据链更深 |
+| 子域接管 | ✅ nuclei takeover 模板 + CNAME 链、托管商指纹和 NXDOMAIN/NODATA 候选证据 | ✅ 专用 SubdomainTakeover 插件 | 已对等；Suncrow 保留原始 DNS 证据并交给 Agent/人工复核 |
 | 外部资产源 | ✅ FOFA、Hunter、App Store、ICP、ScopeSentry、流量导入、扫描结果导入 | 🟡 以平台内采集和插件为主 | Suncrow 连接器更多 |
 | APP / 小程序 | 🟡 Apple iTunes 内置；运营方授权的 HTTP JSON 商店适配器；Android / 小程序 / HarmonyOS 可手工导入 | ✅ app / mp 模型和页面；README 标注自动收集 | 采集框架已补齐；Suncrow 不抓取未授权商店，覆盖取决于授权接口 |
 
@@ -104,7 +104,8 @@
 
 与 2026-12-09 的旧对照相比，以下 P0/P1 项已经落地，不再算缺口：
 
-1. 子域接管：`takeover` stage，nuclei takeover 模板 + dangling CNAME 模板，候选分类 `takeover`。
+1. 子域接管：`takeover` stage 的 nuclei 模板，加上 DNS 补全采集的 CNAME 链、托管商指纹和
+   NXDOMAIN/NODATA 候选证据，候选分类 `takeover`。
 2. 被动 URL：`urls` stage，gau 合并 wayback / commoncrawl / OTX / urlscan。
 3. 敏感信息：nuclei exposures + 自研模板 + trufflehog，节点侧哈希/掩码，支持文件、JS、PDF。
 4. 服务指纹：fingerprintx + nmap `-sV`，product/version/CPE 入库。
@@ -132,6 +133,9 @@
     支持资产类型/企业过滤、HMAC 签名、SSRF 防护、指数退避重试和投递记录。
 24. 采集插件分发：管理员配置的签名 HTTPS 注册源、隔离目录、SystemAdmin 审核、摘要/版本/Slug
     撤销、单 Slug 单启用版本和回滚；不下载可执行代码。
+25. 原生子域接管证据：DNS 补全保存 CNAME 链、托管商指纹和最终目标 NXDOMAIN/NODATA
+    候选状态，写入 `extra.takeover` 和 `takeover-candidate` 标签；不把 DNS 异常直接
+    升格为漏洞。
 
 ## 5. 当前真实差距（按“资产收集全和细”排序）
 
@@ -141,8 +145,6 @@
 |---|---|---|---|---|
 | 1 | 指纹/POC 规则库规模 | 指纹/POC/字典包导入、来源和许可证已落地；Suncrow 的内置指纹规则数量仍少于 ScopeSentry 的约 8.9 万行 | 技术栈识别覆盖面依赖运营导入 | 继续扩充内置规则库 |
 | 2 | APP/小程序采集 | Apple 和授权 HTTP 商店适配器已落地；Android/小程序仍以手工导入为主 | 未授权商店不能抓取，覆盖取决于运营方是否有合规接口 | 继续接有正式授权的 Google/华为/小米/OPPO/vivo/应用宝和微信/支付宝/百度小程序接口 |
-| 3 | 原生接管证据 | 主要依赖 nuclei takeover 和 dangling CNAME 模板 | CNAME 链和托管商指纹证据仍不够独立 | 增加 DNS/CNAME 链采集和托管商指纹匹配 |
-
 ### P1：影响扩展性和大规模运营
 
 | # | 差距 | 说明 | 建议 |
@@ -170,7 +172,8 @@
 **第二阶段：移动端和深度证据**
 
 6. 继续接有正式授权的商店和小程序接口，统一进 `app` 资产并保留来源、平台、开发者和商店链接。
-7. 原生子域接管证据：CNAME 链、托管商指纹、HTTP 响应和 DNS 记录。
+7. [已完成] 原生子域接管证据：CNAME 链、托管商指纹和 DNS NXDOMAIN/NODATA 候选状态；
+   HTTP 响应与 nuclei 验证继续作为后续确认证据。
 8. ksubdomain/rustscan 可选引擎 benchmark；只有在收益明确时才引入。
 
 **第三阶段：扩展生态**
