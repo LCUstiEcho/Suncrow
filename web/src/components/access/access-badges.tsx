@@ -1,6 +1,7 @@
 "use client";
 
 import { t } from "@/i18n";
+import { accessAttributionKind } from "@/lib/access-attribution";
 import type { AccessNetworkPath } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -126,15 +127,16 @@ export function AccessNetworkPathBadge({ path }: { path?: string }) {
   );
 }
 
-export function AccessAttributionBadge({ status }: { status?: string }) {
-  if (status === "unattributed") {
+export function AccessAttributionBadge({ status, method }: { status?: string; method?: string }) {
+  const kind = accessAttributionKind(status, method);
+  if (kind === "unattributed") {
     return (
       <span className="inline-flex h-5 items-center rounded-md border border-amber-500/25 bg-amber-500/10 px-1.5 font-medium text-[11px] text-amber-600 dark:text-amber-400">
         {t("Unattributed")}
       </span>
     );
   }
-  if (status === "operator_attested") {
+  if (kind === "manual") {
     return (
       <span className="inline-flex h-5 items-center rounded-md border border-violet-500/25 bg-violet-500/10 px-1.5 font-medium text-[11px] text-violet-600 dark:text-violet-400">
         {t("Manual")}

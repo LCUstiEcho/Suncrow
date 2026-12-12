@@ -348,7 +348,10 @@ export function C2Workspace({ defaultTab = "sessions" }: { defaultTab?: "session
                           <TableCell>
                             <div className="flex flex-col gap-1">
                               <span className="text-sm">{session.asset_label || "—"}</span>
-                              <AccessAttributionBadge status={session.attribution_status} />
+                              <AccessAttributionBadge
+                                status={session.attribution_status}
+                                method={session.attribution_method}
+                              />
                             </div>
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-muted-foreground text-xs">

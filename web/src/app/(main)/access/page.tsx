@@ -319,7 +319,10 @@ export default function AccessOverviewPage() {
                             <span className="text-sm">
                               {session.asset_label || (session.asset_id ? `#${session.asset_id}` : "—")}
                             </span>
-                            <AccessAttributionBadge status={session.attribution_status} />
+                            <AccessAttributionBadge
+                              status={session.attribution_status}
+                              method={session.attribution_method}
+                            />
                           </div>
                         </TableCell>
                         <TableCell>
