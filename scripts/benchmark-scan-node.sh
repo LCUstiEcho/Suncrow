@@ -18,6 +18,8 @@ Options:
                                                     rustscan supports top:1000 or full)
   --repeat <count>                                 (default: 3)
   --service <compose service>                      (default: suncrow-scan-node)
+  --image <engine image>                           (rustscan only, default:
+                                                    suncrow-scan-engine:local)
   --i-authorize-target                             required safety acknowledgement
 
 The script never chooses a target. Run it only against systems you are explicitly
@@ -31,6 +33,7 @@ wordlist="/opt/suncrow/wordlists/subdomains-top20k.txt"
 ports="top:1000"
 repeat=3
 service="${SUNCROW_SCAN_SERVICE:-suncrow-scan-node}"
+image="${SUNCROW_SCAN_BENCH_ENGINE_IMAGE:-suncrow-scan-engine:local}"
 authorized=0
 
 while (($# > 0)); do
@@ -41,6 +44,7 @@ while (($# > 0)); do
     --ports) ports="${2:-}"; shift 2 ;;
     --repeat) repeat="${2:-}"; shift 2 ;;
     --service) service="${2:-}"; shift 2 ;;
+    --image) image="${2:-}"; shift 2 ;;
     --i-authorize-target) authorized=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -70,6 +74,10 @@ if [[ ! "$repeat" =~ ^[1-9][0-9]*$ ]] || ((repeat > 20)); then
 fi
 if [[ ! "$service" =~ ^[A-Za-z0-9_.-]+$ ]]; then
   echo "--service must be a Docker Compose service name" >&2
+  exit 2
+fi
+if [[ ! "$image" =~ ^[A-Za-z0-9._/@:-]+$ ]]; then
+  echo "--image contains unsupported characters" >&2
   exit 2
 fi
 
@@ -141,7 +149,7 @@ case "$engine" in
     # nested engine container with only that capability, mirroring production.
     # The subshell keeps the benchmark harness's outer >/dev/null from
     # overriding rustscan's stdout-to-file redirection.
-    command_template="( docker run --rm --cap-add NET_RAW --user 0:0 --network host --entrypoint /usr/local/bin/rustscan \"\${SUNCROW_SCAN_ENGINE_IMAGE:-suncrow-scan-engine:local}\" -a '$target' $port_args -g --no-banner --no-config > '__OUTPUT__' )"
+    command_template="( docker run --rm --cap-add NET_RAW --user 0:0 --network host --entrypoint /usr/local/bin/rustscan '$image' -a '$target' $port_args -g --no-banner --no-config > '__OUTPUT__' )"
     ;;
 esac
 
