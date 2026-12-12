@@ -2,12 +2,12 @@
 
 import { useRouter } from "next/navigation";
 
-import { FileDiff, Fingerprint, LibraryBig, Puzzle } from "lucide-react";
+import { FileDiff, Fingerprint, LibraryBig, Puzzle, Webhook } from "lucide-react";
 
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { locale, t } from "@/i18n";
 
-export type ScanResourceTab = "content" | "fingerprints" | "page-monitors" | "collectors";
+export type ScanResourceTab = "content" | "fingerprints" | "page-monitors" | "collectors" | "ingest-hooks";
 
 const TABS = [
   { value: "content", url: "/scan/content", label: t("Content library"), icon: LibraryBig },
@@ -18,6 +18,12 @@ const TABS = [
     url: "/scan/collectors",
     label: locale === "zh-CN" ? "采集插件" : "Collector plugins",
     icon: Puzzle,
+  },
+  {
+    value: "ingest-hooks",
+    url: "/scan/ingest-hooks",
+    label: t("Asset ingest hooks"),
+    icon: Webhook,
   },
 ] as const;
 

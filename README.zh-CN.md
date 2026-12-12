@@ -156,8 +156,9 @@ FOFA 的搜索、预览和导入都在控制面执行，API Key 不会进入浏�
 | AI 运行时 | 规划器/Worker、Anthropic 与 OpenAI 兼容服务商、Provider 池、额度感知故障转移、在线模型测试 |
 | 证据链 | 流量抓取/重放、请求响应证据、命令输出、发现复测与复核状态 |
 | 资产 | 统一清单、来源追踪、资产族、DNS/HTTP 补全、favicon、截图、扫描历史 |
-| 扫描面 | 作业、版本化工作流、计划、本地/远程节点、引擎包、指纹、页面监控、作业间资产差异 |
+| 扫描面 | 作业、版本化工作流、计划、本地/远程节点、引擎包、指纹、页面监控、作业间资产差异、资产入库异步钩子 |
 | 外部数据源 | FOFA 配置/账号/查询/刷新计划、预览导入、ScopeSentry 同步、外部扫描结果接入 |
+| 集成 | 只读 MCP Server（`POST /api/mcp/server`，11 个资产/扫描/漏洞工具）和资产入库钩子（按资产类型/企业过滤、HMAC 签名、SSRF 防护、失败重试） |
 | 运营 | 企业与范围、任务、审批、消息中心、用户、审计日志、备份、重装 |
 | 部署 | Docker Compose、一键安装/更新/重装、单二进制、远程 Kali 部署脚本 |
 
@@ -382,6 +383,8 @@ skills/              内置智能体技能
 - [安装与排障](INSTALL.md)
 - [架构说明](docs/ARCHITECTURE.md)
 - [AI 执行护栏](docs/ai-guardrails.zh-CN.md)
+- [只读 MCP Server](docs/mcp-server.zh-CN.md)
+- [资产入库钩子](docs/asset-ingest-hooks.zh-CN.md)
 - [扫描面路线图](docs/scan-plane-roadmap.zh-CN.md)
 - [安全策略](SECURITY.md)
 - [贡献指南](CONTRIBUTING.md)

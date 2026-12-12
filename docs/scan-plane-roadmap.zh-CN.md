@@ -1,6 +1,7 @@
 # Suncrow 原生扫描面方案
 
 > 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；rad 1.0 Chromium 浏览器爬虫与内置 `web-browser` 工作流已落地；只读 MCP Server（`POST /api/mcp/server`，11 个资产/扫描/漏洞工具）已落地；控制面 active-active 仍属后续。
+> 更新（2026-12-12）：`0099_asset_ingest_hooks.sql` 已落地资产入库后的异步 webhook outbox：按资产类型/企业过滤、HMAC-SHA256 签名、指数退避重试、SSRF 防护、投递记录和 30 天保留；管理入口在“配置监控 → 资产钩子”。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 > 2026-12 增量：扫描内容支持 zip 批量导入（nuclei 模板/字典/Web 指纹 JSON，包名@版本、SHA-256、幂等与解压上限），扫描目标支持 `*.domain` 通配、Unicode 域名转 punycode、企业资产库/ICP/APP 网络目标自动解析；observations 支持 kind/asset_key/engine/q/since_id/category 过滤、分页和 CSV 导出；作业详情提供全部/URL/爬虫/敏感信息/目录视图；Web 指纹带来源/许可证，端口扫描前做 CDN CNAME 预检；多商店采集支持 Apple 内置和授权 HTTP JSON 适配器；声明式签名采集插件协议和管理页已落地。
@@ -87,7 +88,6 @@ Suncrow 单一控制面
 - 控制面 active-active（任务运行态外置、SSE 跨实例广播、无粘性会话）；
 - 弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
 - 公共采集插件市场（协议和管理页已落地，市场分发、撤销和审核仍未做）；
-- 资产 ingest 后的被动扫描钩子（webhook/collector，异步、不阻塞主链路）；
 - 完整 WAF challenge/anycast 识别（CDN CNAME 预检已完成）；
 - ksubdomain/rustscan 可选引擎 benchmark。
 
@@ -1235,7 +1235,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
   自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、
   节点生命周期和 active-passive 控制面。
 - **仍落后**：内置指纹规则库规模、授权商店/小程序覆盖面、完整 WAF 识别、
-  公共插件市场、被动扫描钩子、外部 MCP 接口、大规模 DNS/端口扫描速度。
+  公共插件市场、大规模 DNS/端口扫描速度。
 - **仍领先**：资产图谱与多源归一、作业间差异与历史、AI 原生消费、授权/出网/审计、
   节点生命周期、调度严格性和 active-passive 控制面。
 
@@ -1247,9 +1247,8 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 1. 继续扩大内置指纹规则库规模（来源/许可证和起始包已完成）；
 2. 授权商店和小程序采集覆盖面（Apple + 授权 HTTP 适配器已完成）；
 3. 完整 WAF challenge/anycast 识别（CDN CNAME 预检已完成）；
-4. 被动扫描钩子和外部 MCP 接口；
-5. 采集插件的公共分发、撤销列表和版本回滚；
-6. 大规模 DNS/端口扫描 benchmark。
+4. 采集插件的公共分发、撤销列表和版本回滚；
+5. 大规模 DNS/端口扫描 benchmark。
 
 ---
 

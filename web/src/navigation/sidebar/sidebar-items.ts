@@ -20,6 +20,7 @@ import {
   MonitorCog,
   Network,
   Plug,
+  Puzzle,
   Radar,
   Radio,
   RadioTower,
@@ -34,11 +35,12 @@ import {
   Target,
   Terminal,
   Users,
+  Webhook,
   Workflow,
   Wrench,
 } from "lucide-react";
 
-import { t } from "@/i18n";
+import { locale, t } from "@/i18n";
 
 export type NavBadge = "new" | "soon";
 
@@ -116,11 +118,13 @@ export const sidebarItems: NavGroup[] = [
         id: "scan-resources",
         title: t("Config & monitoring"),
         url: "/scan/content",
-        matchUrls: ["/scan/fingerprints", "/scan/page-monitors"],
+        matchUrls: ["/scan/fingerprints", "/scan/page-monitors", "/scan/collectors", "/scan/ingest-hooks"],
         searchItems: [
           { id: "scan-content", title: t("Content library"), url: "/scan/content", icon: LibraryBig },
           { id: "scan-fingerprints", title: t("Fingerprints"), url: "/scan/fingerprints", icon: Fingerprint },
           { id: "scan-page-monitors", title: t("Page monitors"), url: "/scan/page-monitors", icon: FileDiff },
+          { id: "scan-collectors", title: locale === "zh-CN" ? "采集插件" : "Collector plugins", url: "/scan/collectors", icon: Puzzle },
+          { id: "scan-ingest-hooks", title: t("Asset ingest hooks"), url: "/scan/ingest-hooks", icon: Webhook },
         ],
         icon: MonitorCog,
       },

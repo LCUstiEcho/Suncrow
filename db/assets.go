@@ -363,6 +363,7 @@ func (s *AssetStore) UpsertRootDomain(req UpsertRootDomainReq) (int64, error) {
 
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
 	var id int64
+	var inserted bool
 	err = s.tx.QueryRow(`
 INSERT INTO assets(type, domain, root_domain, icp, company_id, company_source, task_ids)
 VALUES ('root_domain', $1, $1, $2, $3, 'scope', $4::bigint[])
@@ -380,12 +381,15 @@ ON CONFLICT (domain) WHERE type = 'root_domain' DO UPDATE SET
     task_ids   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
     extra      = assets.extra || EXCLUDED.extra,
     last_seen  = CASE WHEN $5::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`, domain, icpVal, companyID, taskIDs, bumpLastSeen).Scan(&id)
+RETURNING id, (xmax = 0)`, domain, icpVal, companyID, taskIDs, bumpLastSeen).Scan(&id, &inserted)
 	if err != nil {
 		return 0, err
 	}
 	if err := s.recordDefaultProvenance(id, req.TaskID); err != nil {
 		return 0, err
+	}
+	if inserted {
+		s.db.AssetIngestHooks().EnqueueTx(s.tx, id)
 	}
 	return id, nil
 }
@@ -523,6 +527,7 @@ func (s *AssetStore) UpsertIP(req UpsertIPReq) (int64, error) {
 
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
 	var id int64
+	var inserted bool
 	err = s.tx.QueryRow(`
 INSERT INTO assets(type, ip, c_segment, bound_domains, open_ports, company_id, company_source, task_ids)
 VALUES ('ip', $1, $2::cidr, $3::text[], $4::jsonb[], $5, 'scope', $6::bigint[])
@@ -549,7 +554,7 @@ ON CONFLICT (ip) WHERE type = 'ip' DO UPDATE SET
     END,
     task_ids   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
     last_seen  = CASE WHEN $7::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`, req.IP, csegVal, boundDomains, openPortsJSON, companyID, taskIDs, bumpLastSeen).Scan(&id)
+RETURNING id, (xmax = 0)`, req.IP, csegVal, boundDomains, openPortsJSON, companyID, taskIDs, bumpLastSeen).Scan(&id, &inserted)
 	if err != nil {
 		return 0, err
 	}
@@ -557,6 +562,9 @@ RETURNING id`, req.IP, csegVal, boundDomains, openPortsJSON, companyID, taskIDs,
 		return 0, err
 	}
 	s.setCountryCode(id, req.IP)
+	if inserted {
+		s.db.AssetIngestHooks().EnqueueTx(s.tx, id)
+	}
 	return id, nil
 }
 
@@ -703,6 +711,7 @@ func (s *AssetStore) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err erro
 	recordValueArr := marshalStringArray(req.RecordValue)
 
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
+	var inserted bool
 	err = s.tx.QueryRow(`
 INSERT INTO assets(type, domain, root_domain, record_type, record_value, ip, c_segment, icp, company_id, company_source, task_ids)
 VALUES ('subdomain', $1, $2, $3, $4::text[], $5, $6::cidr, $7, $8, 'scope', $9::bigint[])
@@ -725,7 +734,7 @@ ON CONFLICT (domain) WHERE type = 'subdomain' DO UPDATE SET
     record_value = (SELECT ARRAY(SELECT DISTINCT unnest(assets.record_value || EXCLUDED.record_value))),
     extra        = assets.extra || EXCLUDED.extra,
     last_seen    = CASE WHEN $10::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`, domain, rootDomain, recordType, recordValueArr, ipVal, csegVal, icpVal, companyID, taskIDs, bumpLastSeen).Scan(&id)
+RETURNING id, (xmax = 0)`, domain, rootDomain, recordType, recordValueArr, ipVal, csegVal, icpVal, companyID, taskIDs, bumpLastSeen).Scan(&id, &inserted)
 	if err != nil {
 		return 0, err
 	}
@@ -733,6 +742,9 @@ RETURNING id`, domain, rootDomain, recordType, recordValueArr, ipVal, csegVal, i
 		return 0, err
 	}
 	s.setCountryCode(id, ipStr)
+	if inserted {
+		s.db.AssetIngestHooks().EnqueueTx(s.tx, id)
+	}
 	return id, nil
 }
 
@@ -833,6 +845,7 @@ func (s *AssetStore) UpsertApp(req UpsertAppReq) (int64, error) {
 	}
 
 	var id int64
+	var inserted bool
 	var err error
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
 	extraRaw, err := json.Marshal(req.Extra)
@@ -866,7 +879,7 @@ ON CONFLICT (bundle_id) WHERE type = 'app' AND bundle_id IS NOT NULL DO UPDATE S
     END,
     task_ids        = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
     last_seen       = CASE WHEN $10::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`, bundleVal, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs, extraRaw, bumpLastSeen).Scan(&id)
+RETURNING id, (xmax = 0)`, bundleVal, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs, extraRaw, bumpLastSeen).Scan(&id, &inserted)
 	} else {
 		err = s.tx.QueryRow(`
 INSERT INTO assets(type, bundle_id, app_name, category, app_description, app_icp, company_id, company_source, task_ids, extra)
@@ -889,13 +902,16 @@ ON CONFLICT (app_name) WHERE type = 'app' AND bundle_id IS NULL DO UPDATE SET
     END,
     task_ids        = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
     last_seen       = CASE WHEN $9::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs, extraRaw, bumpLastSeen).Scan(&id)
+RETURNING id, (xmax = 0)`, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs, extraRaw, bumpLastSeen).Scan(&id, &inserted)
 	}
 	if err != nil {
 		return 0, err
 	}
 	if err := s.recordDefaultProvenance(id, req.TaskID); err != nil {
 		return 0, err
+	}
+	if inserted {
+		s.db.AssetIngestHooks().EnqueueTx(s.tx, id)
 	}
 	return id, nil
 }
@@ -1003,6 +1019,7 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 	}
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
 	var id int64
+	var inserted bool
 	err = s.tx.QueryRow(`
 INSERT INTO assets(
     type, url, service_type, service_name, domain, ip, port, root_domain,
@@ -1050,12 +1067,12 @@ ON CONFLICT (url) WHERE type = 'service' AND service_type = 'http' DO UPDATE SET
         ELSE assets.company_source
     END,
     last_seen      = CASE WHEN $16::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`,
+RETURNING id, (xmax = 0)`,
 		normURL, serviceName, domainVal, ipVal, nullableInt(port), rootDomain,
 		csegVal, faviconVal, techsArr, req.StatusCode, req.ContentLength, titleVal,
 		authJSON, companyID, taskIDs, bumpLastSeen, req.FaviconURL,
 		req.Product, req.Version, cpeArr,
-	).Scan(&id)
+	).Scan(&id, &inserted)
 	if err != nil {
 		return 0, err
 	}
@@ -1063,6 +1080,9 @@ RETURNING id`,
 		return 0, err
 	}
 	s.setCountryCode(id, req.IP)
+	if inserted {
+		s.db.AssetIngestHooks().EnqueueTx(s.tx, id)
+	}
 
 	// side effects: register root_domain + subdomain as their own assets too
 	s.linkHostAssets(domain, rootDomain, req.TaskID)
@@ -1189,6 +1209,7 @@ func (s *AssetStore) UpsertOtherService(req UpsertOtherServiceReq) (int64, error
 
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
 	var id int64
+	var inserted bool
 	err = s.tx.QueryRow(`
 INSERT INTO assets(
     type, service_type, service_name, service_product, service_version, service_cpe,
@@ -1225,10 +1246,10 @@ ON CONFLICT (COALESCE(domain,''), COALESCE(ip,''), port, service_name) WHERE typ
         ELSE assets.company_source
     END,
     last_seen  = CASE WHEN $13::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`,
+RETURNING id, (xmax = 0)`,
 		serviceName, product, version, cpeArr, domainVal, ipVal, req.Port, rootDomainVal,
 		csegVal, authJSON, companyID, taskIDs, bumpLastSeen,
-	).Scan(&id)
+	).Scan(&id, &inserted)
 	if err != nil {
 		return 0, err
 	}
@@ -1236,6 +1257,9 @@ RETURNING id`,
 		return 0, err
 	}
 	s.setCountryCode(id, req.IP)
+	if inserted {
+		s.db.AssetIngestHooks().EnqueueTx(s.tx, id)
+	}
 
 	// side effects
 	if req.IP != "" && req.Port > 0 {
@@ -1340,6 +1364,7 @@ func (s *AssetStore) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 
 	bumpLastSeen := s.bumpsLastSeen(req.TaskID)
 	var id int64
+	var inserted bool
 	err = s.tx.QueryRow(`
 INSERT INTO assets(
     type, url, method, domain, ip, port, root_domain,
@@ -1369,10 +1394,10 @@ ON CONFLICT (url, method) WHERE type = 'endpoint' DO UPDATE SET
         ELSE assets.company_source
     END,
     last_seen  = CASE WHEN $11::boolean THEN now() ELSE assets.last_seen END
-RETURNING id`,
+RETURNING id, (xmax = 0)`,
 		normURL, method, domainVal, ipVal, nullableInt(port), rootDomainVal,
 		paramsJSON, companyID, taskIDs, csegVal, bumpLastSeen,
-	).Scan(&id)
+	).Scan(&id, &inserted)
 	if err != nil {
 		return 0, err
 	}
@@ -1380,6 +1405,9 @@ RETURNING id`,
 		return 0, err
 	}
 	s.setCountryCode(id, req.IP)
+	if inserted {
+		s.db.AssetIngestHooks().EnqueueTx(s.tx, id)
+	}
 	// side effects: endpoint previously registered none — register its host as
 	// root_domain + subdomain(+IP) so those asset types get populated too.
 	s.linkHostAssets(domain, rootDomain, req.TaskID)
