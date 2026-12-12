@@ -80,7 +80,7 @@ Suncrow 单一控制面
 - 内置内容包已扩充：Web 指纹 374 条自有规则 + 6,842 条 ScopeSentry 导入规则
   （独立 `scopesentry-bundled` 来源、AGPL-3.0、上游 commit 和许可证说明）；
   httpx 默认携带 8KB `body_preview`，导入规则支持标题/响应头/正文和嵌套 AND/OR；
-  快速字典保持 312 / 219 行，另在扫描镜像构建期
+  快速字典保持 309 / 216 条，另在扫描镜像构建期
   固定 SecLists commit 并校验 SHA-256，内置 20,000 行子域和 20,115 行目录 balanced 包；
   工作流使用 `wordlist_profile=small|balanced` 选择强度，新增 3 条 balanced 工作流；
 - `create_scan_job`、`get_scan_status`、`list_scan_results` 三个 AI 工具已落地；

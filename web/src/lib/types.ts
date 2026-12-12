@@ -3168,6 +3168,24 @@ export interface ScanDiscoveryProvider {
 
 export type ScanContentKind = "wordlist" | "nuclei_template";
 
+export type BuiltinScanContentKind = ScanContentKind | "web_fingerprint";
+
+export interface BuiltinScanContent {
+  id: string;
+  kind: BuiltinScanContentKind;
+  name: string;
+  profile?: "small" | "balanced";
+  engines?: string[];
+  entries: number;
+  version: string;
+  source: string;
+  source_url?: string;
+  license: string;
+  sha256?: string;
+  path?: string;
+  default: boolean;
+}
+
 export interface ScanContent {
   id: number;
   kind: ScanContentKind;
@@ -3177,6 +3195,17 @@ export interface ScanContent {
   size_bytes: number;
   created_by: string;
   created_at: string;
+}
+
+export interface ScanContentPackageResult {
+  name: string;
+  version: string;
+  kind: ScanContentKind;
+  created: number;
+  skipped: number;
+  failed: number;
+  items?: ScanContent[];
+  errors?: string[];
 }
 
 export interface ScanSchedule {

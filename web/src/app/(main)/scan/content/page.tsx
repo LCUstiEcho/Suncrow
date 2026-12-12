@@ -2,7 +2,19 @@
 
 import * as React from "react";
 
-import { FileCode2Icon, FileTextIcon, LibraryBigIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import Link from "next/link";
+
+import {
+  FileCode2Icon,
+  FileTextIcon,
+  FingerprintIcon,
+  FolderSearchIcon,
+  Globe2Icon,
+  LibraryBigIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+  UploadIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
@@ -26,7 +38,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import type { ScanContent, ScanContentKind } from "@/lib/types";
+import type { BuiltinScanContent, ScanContent, ScanContentKind } from "@/lib/types";
 
 import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
 import { ScanTime } from "../_components/scan-shared";
@@ -36,13 +48,80 @@ const KIND_ICON = {
   nuclei_template: FileCode2Icon,
 } satisfies Record<ScanContentKind, typeof FileTextIcon>;
 
+function builtinProfileLabel(item: BuiltinScanContent) {
+  if (item.profile === "balanced") return t("Balanced");
+  if (item.profile === "small") return t("Fast");
+  return item.version;
+}
+
+function ContentGroupCard({
+  title,
+  description,
+  icon: Icon,
+  items,
+  href,
+}: {
+  title: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+  items: BuiltinScanContent[];
+  href?: string;
+}) {
+  const total = items.reduce((sum, item) => sum + item.entries, 0);
+  return (
+    <Card className="border-border/70">
+      <CardContent className="p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className="mt-0.5 rounded-md bg-primary/10 p-1.5 text-primary">
+              <Icon className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-medium text-sm">{title}</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">{description}</p>
+            </div>
+          </div>
+          <Badge variant="secondary" className="shrink-0 tabular-nums">
+            {total.toLocaleString()}
+          </Badge>
+        </div>
+        <div className="mt-3 space-y-2">
+          {items.map((item) => (
+            <div key={item.id} className="rounded-md border bg-muted/20 px-2.5 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium text-xs" title={item.path || item.name}>
+                  {item.name}
+                </span>
+                <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[10px]">
+                  {builtinProfileLabel(item)}
+                </Badge>
+              </div>
+              <p className="mt-1 truncate text-[10px] text-muted-foreground">
+                {item.entries.toLocaleString()} {t("entries")} · {item.source} · {item.license}
+              </p>
+            </div>
+          ))}
+        </div>
+        {href ? (
+          <Link href={href} className="mt-3 inline-flex items-center gap-1 text-primary text-xs hover:underline">
+            <ShieldCheckIcon className="size-3.5" />
+            {t("Manage fingerprints")}
+          </Link>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function ScanContentPage() {
   const [items, setItems] = React.useState<ScanContent[]>([]);
+  const [builtin, setBuiltin] = React.useState<BuiltinScanContent[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [tab, setTab] = React.useState<"all" | ScanContentKind>("all");
   const [open, setOpen] = React.useState(false);
   const [kind, setKind] = React.useState<ScanContentKind>("wordlist");
   const [name, setName] = React.useState("");
+  const [packageVersion, setPackageVersion] = React.useState("");
   const [file, setFile] = React.useState<File | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [deleteTarget, setDeleteTarget] = React.useState<ScanContent | null>(null);
@@ -51,8 +130,9 @@ export default function ScanContentPage() {
   const load = React.useCallback(async () => {
     setLoading(true);
     try {
-      const result = await api.scanContent();
+      const [result, catalog] = await Promise.all([api.scanContent(), api.scanContentCatalog()]);
       setItems(result.content ?? []);
+      setBuiltin(catalog.items ?? []);
     } catch (err) {
       toast.error(t("Failed to load scan content: {error}", { error: (err as Error).message }));
     } finally {
@@ -70,10 +150,15 @@ export default function ScanContentPage() {
   );
   const wordlists = items.filter((item) => item.kind === "wordlist").length;
   const templates = items.filter((item) => item.kind === "nuclei_template").length;
+  const builtinDNS = builtin.filter((item) => item.kind === "wordlist" && item.engines?.includes("dnsx"));
+  const builtinDirs = builtin.filter((item) => item.kind === "wordlist" && item.engines?.includes("ffuf"));
+  const builtinTemplates = builtin.filter((item) => item.kind === "nuclei_template");
+  const builtinFingerprints = builtin.filter((item) => item.kind === "web_fingerprint");
 
   const openCreate = () => {
     setKind("wordlist");
     setName("");
+    setPackageVersion("");
     setFile(null);
     if (fileInput.current) fileInput.current.value = "";
     setOpen(true);
@@ -97,8 +182,22 @@ export default function ScanContentPage() {
     }
     setSaving(true);
     try {
-      await api.scanUploadContent(kind, name.trim(), file);
-      toast.success(t("Content uploaded"));
+      const result = await api.scanUploadContent(kind, name.trim(), file, packageVersion);
+      if (result.package) {
+        const summary = t("Package imported: {created} created, {skipped} skipped, {failed} failed.", {
+          created: result.package.created,
+          skipped: result.package.skipped,
+          failed: result.package.failed,
+        });
+        if (result.package.failed > 0) {
+          toast.error(summary);
+          if (result.package.errors?.length) toast.error(result.package.errors.slice(0, 3).join("\n"));
+        } else {
+          toast.success(summary);
+        }
+      } else {
+        toast.success(t("Content uploaded"));
+      }
       setOpen(false);
       await load();
     } catch (err) {
@@ -139,8 +238,45 @@ export default function ScanContentPage() {
         }
       />
 
+      <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-4">
+        <ContentGroupCard
+          title={t("Subdomain wordlists")}
+          description={t("Bundled with the scan engine image. Selectable by workflow profile.")}
+          icon={Globe2Icon}
+          items={builtinDNS}
+        />
+        <ContentGroupCard
+          title={t("Directory wordlists")}
+          description={t("Fast defaults plus a larger balanced profile for deeper authorized runs.")}
+          icon={FolderSearchIcon}
+          items={builtinDirs}
+        />
+        <ContentGroupCard
+          title={t("Nuclei templates")}
+          description={t("Pinned template tree. Custom templates are uploaded separately below.")}
+          icon={FileCode2Icon}
+          items={builtinTemplates}
+        />
+        <ContentGroupCard
+          title={t("Web fingerprints")}
+          description={t("Read-only native and imported expression rules.")}
+          icon={FingerprintIcon}
+          items={builtinFingerprints}
+          href="/scan/fingerprints"
+        />
+      </div>
+
       <Card className="min-h-0 flex-1 overflow-hidden">
         <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <p className="font-medium text-sm">{t("Custom content")}</p>
+              <p className="text-[11px] text-muted-foreground">
+                {t("Only files uploaded through this page appear in the custom library.")}
+              </p>
+            </div>
+            <Badge variant="outline">{t("Immutable versions")}</Badge>
+          </div>
           <Tabs
             value={tab}
             onValueChange={(value) => setTab(value as typeof tab)}
@@ -235,7 +371,7 @@ export default function ScanContentPage() {
                           <LibraryBigIcon className="mx-auto mb-2 size-7 opacity-40" />
                           <p className="text-sm">{t("No content uploaded yet.")}</p>
                           <p className="mt-1 text-[11px]">
-                            {t("Wordlists use .txt/.lst; nuclei templates use one .yaml/.yml file.")}
+                            {t("Upload single files or ZIP packages. Built-in content is listed above.")}
                           </p>
                         </TableCell>
                       </TableRow>
@@ -254,7 +390,7 @@ export default function ScanContentPage() {
             <DialogTitle>{t("Upload scan content")}</DialogTitle>
             <DialogDescription>
               {t(
-                "Files are stored in the panel database (2 MiB max) and downloaded by the node that claims a work item.",
+                "Single files are limited to 2 MiB. ZIP packages allow up to 500 entries and are imported as immutable versions.",
               )}
             </DialogDescription>
           </DialogHeader>
@@ -276,23 +412,36 @@ export default function ScanContentPage() {
                 id="scan-content-name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder={t("Production API paths")}
+                placeholder={file?.name.toLowerCase().endsWith(".zip") ? t("Package name") : t("Production API paths")}
               />
             </div>
+            {file?.name.toLowerCase().endsWith(".zip") ? (
+              <div className="grid gap-2">
+                <Label htmlFor="scan-content-package-version">{t("Package version")}</Label>
+                <Input
+                  id="scan-content-package-version"
+                  value={packageVersion}
+                  onChange={(event) => setPackageVersion(event.target.value)}
+                  placeholder="2026.12"
+                />
+              </div>
+            ) : null}
             <div className="grid gap-2">
               <Label htmlFor="scan-content-file">{t("File")}</Label>
               <Input
                 id="scan-content-file"
                 ref={fileInput}
                 type="file"
-                accept={kind === "wordlist" ? ".txt,.lst,.wordlist" : ".yaml,.yml"}
+                accept={
+                  kind === "wordlist" ? ".txt,.lst,.wordlist,.zip,application/zip" : ".yaml,.yml,.zip,application/zip"
+                }
                 onChange={(event) => chooseFile(event.target.files?.[0] ?? null)}
                 className="cursor-pointer file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-2 file:py-1 file:text-xs"
               />
               <p className="text-[11px] text-muted-foreground">
                 {kind === "wordlist"
-                  ? t("UTF-8 text, one entry per line. Blank lines are ignored.")
-                  : t("A single nuclei template containing id: and info: blocks.")}
+                  ? t("UTF-8 text, one entry per line. Blank lines and comments are removed before scanning.")
+                  : t("Upload one YAML template or a ZIP containing multiple .yaml/.yml files.")}
               </p>
             </div>
           </div>

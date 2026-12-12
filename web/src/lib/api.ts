@@ -54,6 +54,7 @@ import type {
   AuthMe,
   BatchCategoryItem,
   BatchControlItem,
+  BuiltinScanContent,
   C2Listener,
   C2Provider,
   C2ProviderInput,
@@ -136,6 +137,7 @@ import type {
   ScanCandidate,
   ScanContent,
   ScanContentKind,
+  ScanContentPackageResult,
   ScanDiscoveryProvider,
   ScanEnginePack,
   ScanInstallContext,
@@ -2414,12 +2416,17 @@ export const api = {
     post<{ started: boolean; last_sync_at: string; last_error: string }>("/scan/risk-calendar/sync"),
   scanContent: (kind?: ScanContentKind) =>
     get<{ content: ScanContent[]; count: number }>(`/scan/content${kind ? `?kind=${kind}` : ""}`),
-  scanUploadContent: (kind: ScanContentKind, name: string, file: File) => {
+  scanContentCatalog: () => get<{ items: BuiltinScanContent[]; count: number }>("/scan/content/catalog"),
+  scanUploadContent: (kind: ScanContentKind, name: string, file: File, packageVersion?: string) => {
     const body = new FormData();
     body.set("kind", kind);
     body.set("name", name);
     body.set("file", file);
-    return httpMultipart<{ content: ScanContent }>("/scan/content", body);
+    if (file.name.toLowerCase().endsWith(".zip")) {
+      body.set("package_name", name);
+      if (packageVersion?.trim()) body.set("package_version", packageVersion.trim());
+    }
+    return httpMultipart<{ content?: ScanContent; package?: ScanContentPackageResult }>("/scan/content", body);
   },
   scanDeleteContent: (id: number) => del<{ deleted: number }>(`/scan/content/${id}`),
   scanFingerprints: () =>
