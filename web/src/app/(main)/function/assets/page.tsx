@@ -3687,6 +3687,20 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
   const probeEmpty = httpFieldEmpty(asset);
   const geoEmpty = geoFieldEmpty(asset);
   const serviceEmpty = serviceDetectionEmpty();
+  const edge = edgeEvidence(asset);
+  const edgeFields: DetailFieldDef[] = [];
+  if (edge?.wafProvider) {
+    edgeFields.push({ label: t("WAF provider"), value: edge.wafProvider });
+  }
+  if (edge?.challenge) {
+    edgeFields.push({ label: t("Challenge"), value: firstNonEmpty(edge.challengeKind) ?? t("Yes") });
+  }
+  if (edge?.anycastLikely) {
+    edgeFields.push({ label: t("Anycast likely"), value: t("Yes") });
+  }
+  if (edge?.signals.length) {
+    edgeFields.push({ label: t("Edge signals"), value: edge.signals.join(", "), mono: true, wide: true });
+  }
   switch (asset.type) {
     case "root_domain":
       return [
@@ -3771,6 +3785,7 @@ function detailSections(asset: Asset, company: string): DetailSection[] {
             { label: t("Web server"), value: asset.web_server, empty: probeEmpty },
             { label: t("CDN"), value: asset.cdn_name, empty: probeEmpty },
             { label: t("JARM"), value: asset.jarm, mono: true, empty: probeEmpty },
+            ...edgeFields,
           ],
         },
         {
@@ -3910,6 +3925,33 @@ function assetSubtitle(asset: Asset): string | undefined {
 function recordValueText(asset: Asset): string {
   if (Array.isArray(asset.record_value)) return textOrDash(asset.record_value.join(", "));
   return textOrDash(asset.record_value);
+}
+
+type AssetEdgeEvidence = {
+  wafProvider?: string;
+  challenge: boolean;
+  challengeKind?: string;
+  anycastLikely: boolean;
+  signals: string[];
+};
+
+function edgeEvidence(asset: Asset): AssetEdgeEvidence | undefined {
+  const raw = asset.extra?.edge;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const evidence: AssetEdgeEvidence = {
+    wafProvider: firstValue(record.waf_provider),
+    challenge: record.challenge === true,
+    challengeKind: firstValue(record.challenge_kind),
+    anycastLikely: record.anycast_likely === true,
+    signals: Array.isArray(record.signals)
+      ? record.signals.filter((signal): signal is string => typeof signal === "string" && !!signal.trim())
+      : [],
+  };
+  if (!evidence.wafProvider && !evidence.challenge && !evidence.anycastLikely && !evidence.signals.length) {
+    return undefined;
+  }
+  return evidence;
 }
 
 function paramsLabel(asset: Asset): string[] {
