@@ -40,6 +40,17 @@
     "type": "http_json",
     "method": "GET",
     "url_template": "https://api.example.com/v1/search?q={target}",
+    "credential_headers": [
+      {
+        "header": "Authorization",
+        "secret": "token",
+        "prefix": "Bearer "
+      },
+      {
+        "header": "X-API-Key",
+        "secret": "api_key"
+      }
+    ],
     "results_path": "data.items",
     "field_map": {
       "domain": "host",
@@ -65,11 +76,15 @@
 - 默认只允许 HTTPS；只有 `egress.allow_http = true` 时才允许 HTTP；
 - 单次最多 500 个目标，响应上限最大 8 MiB；
 - `field_map` 至少映射一个资产身份字段：`domain`、`ip`、`url`、`app_name` 或 `bundle_id`；
-- `Authorization`、`Cookie`、`X-API-Key`、`Proxy-Authorization` 不允许写在公开 manifest 中。
+- `Authorization`、`Cookie`、`X-API-Key`、`Proxy-Authorization` 不允许把明文写在公开 manifest 中；
+  只能通过 `credential_headers` 引用逻辑密钥名。
 
-当前版本的 secret header 注入尚未开放。需要鉴权的数据源应优先使用已有的专用连接器
-（例如 FOFA/Hunter 凭据存储）；采集插件只适合匿名接口、内网白名单接口或由网关完成鉴权的端点。
-把长期密钥直接写进 `url_template` 会进入插件库和签名摘要，不建议使用。
+`credential_headers` 只声明“哪个 Header 使用哪个逻辑密钥”，签名清单中永远没有密钥值。
+操作员在插件管理页单独录入凭据，服务端使用实例密钥进行 AES-256-GCM 加密后再写入
+`scan_collection_plugin_credentials`。管理 API 只返回字段名，不返回明文。
+
+当前只支持把凭据注入 HTTP Header。需要 OAuth 交换、mTLS 或把密钥放进 query string 的数据源
+仍应使用专用连接器；不要把长期密钥直接写进 `url_template`，它会进入插件库和签名摘要。
 
 ## 3. 签名
 
@@ -92,6 +107,9 @@
 | `PATCH` | `/api/scan/collection-plugins/{id}` | Operate | 启用或禁用 |
 | `GET` | `/api/scan/collection-plugins/{id}/runs` | View | 运行记录 |
 | `POST` | `/api/scan/collection-plugins/{id}/run` | Operate | 试运行或正式运行 |
+| `GET` | `/api/scan/collection-plugins/{id}/credentials` | View | 查看已配置字段名，不返回值 |
+| `PUT` | `/api/scan/collection-plugins/{id}/credentials` | Operate | 新增或轮换凭据，留空字段保持原值 |
+| `DELETE` | `/api/scan/collection-plugins/{id}/credentials` | Operate | 删除该插件的全部凭据 |
 | `GET` | `/api/scan/collection-plugins/keys` | SystemAdmin | 列出签名公钥 |
 | `POST` | `/api/scan/collection-plugins/keys` | SystemAdmin | 登记签名公钥 |
 
@@ -107,6 +125,7 @@
 - 区分已签名和未签名插件；
 - 导入 JSON 文件或直接粘贴 manifest；
 - 启用/禁用、试运行、正式运行；
+- 配置、轮换和删除加密凭据；
 - 查看映射结果和错误摘要；
 - 查看正式运行历史；
 - 系统管理员登记 Ed25519 公钥。
@@ -114,6 +133,7 @@
 ## 6. 安全边界
 
 - 重定向会逐跳重新校验 scheme、主机和 allowlist，不能借助 302 跳出白名单；
+- 凭据只在服务端解密并注入请求 Header，API、运行结果和日志都不返回明文；
 - 客户端不会执行插件中的命令、模板或脚本；
 - 响应只在内存中解析，超过上限立即拒绝；
 - 输出字段使用固定白名单，不支持任意 SQL/JSONPath 写入；
@@ -122,7 +142,7 @@
 
 ## 7. 当前限制
 
-- 只有单次 HTTP JSON 请求，不支持分页游标、OAuth、mTLS 和 secret header；
+- 只有单次 HTTP JSON 请求，不支持分页游标、OAuth 交换和 mTLS；
 - 不支持插件市场、远程索引、自动更新和撤销列表；
 - 不支持响应中的二进制、文件下载或 HTML 抓取；
 - 不是被动扫描钩子；当前运行需要操作员显式选择目标和触发；

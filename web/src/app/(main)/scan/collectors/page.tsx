@@ -70,6 +70,13 @@ type PluginKey = {
   created_at: string;
 };
 
+type PluginCredential = {
+  plugin_id: number;
+  fields: string[];
+  updated_by?: string;
+  updated_at: string;
+};
+
 type PluginRun = {
   id: number;
   plugin_id: number;
@@ -119,6 +126,23 @@ function manifestURL(plugin: Plugin) {
   if (!action || typeof action !== "object") return "—";
   const value = (action as { url_template?: unknown }).url_template;
   return typeof value === "string" ? value : "—";
+}
+
+function requiredCredentialHeaders(plugin: Plugin) {
+  const action = plugin.manifest?.action;
+  if (!action || typeof action !== "object") return [];
+  const raw = (action as { credential_headers?: unknown }).credential_headers;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const record = item as Record<string, unknown>;
+    if (typeof record.header !== "string" || typeof record.secret !== "string") return [];
+    return [{
+      header: record.header,
+      secret: record.secret,
+      prefix: typeof record.prefix === "string" ? record.prefix : "",
+    }];
+  });
 }
 
 function trustBadge(plugin: Plugin) {
@@ -176,6 +200,11 @@ export default function CollectionPluginsPage() {
   const [historyTarget, setHistoryTarget] = React.useState<Plugin | null>(null);
   const [history, setHistory] = React.useState<PluginRun[]>([]);
   const [historyLoading, setHistoryLoading] = React.useState(false);
+  const [credentialTarget, setCredentialTarget] = React.useState<Plugin | null>(null);
+  const [credentialMeta, setCredentialMeta] = React.useState<PluginCredential | null>(null);
+  const [credentialValues, setCredentialValues] = React.useState<Record<string, string>>({});
+  const [credentialLoading, setCredentialLoading] = React.useState(false);
+  const [savingCredential, setSavingCredential] = React.useState(false);
   const [keysOpen, setKeysOpen] = React.useState(false);
   const [keyIDDraft, setKeyIDDraft] = React.useState("");
   const [keyLabelDraft, setKeyLabelDraft] = React.useState("");
@@ -429,6 +458,85 @@ export default function CollectionPluginsPage() {
     }
   };
 
+  const openCredentials = async (plugin: Plugin) => {
+    setCredentialTarget(plugin);
+    setCredentialMeta(null);
+    setCredentialValues({});
+    setCredentialLoading(true);
+    try {
+      const res = await apiFetch(`/scan/collection-plugins/${plugin.id}/credentials`);
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, tx("加载插件凭据失败", "Failed to load plugin credentials")));
+      }
+      const payload = (await res.json()) as { credential?: PluginCredential | null };
+      setCredentialMeta(payload.credential ?? null);
+      const fields = new Set([
+        ...requiredCredentialHeaders(plugin).map((item) => item.secret),
+        ...(payload.credential?.fields ?? []),
+      ]);
+      setCredentialValues(Object.fromEntries([...fields].map((name) => [name, ""])));
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setCredentialLoading(false);
+    }
+  };
+
+  const saveCredentials = async () => {
+    if (!credentialTarget) return;
+    const values = Object.fromEntries(
+      Object.entries(credentialValues)
+        .map(([name, value]) => [name, value.trim()] as const)
+        .filter(([, value]) => value),
+    );
+    if (!Object.keys(values).length) {
+      toast.error(tx("请至少填写一个凭据值", "Enter at least one credential value"));
+      return;
+    }
+    setSavingCredential(true);
+    try {
+      const res = await apiFetch(`/scan/collection-plugins/${credentialTarget.id}/credentials`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ values }),
+      });
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, tx("保存插件凭据失败", "Failed to save plugin credentials")));
+      }
+      const payload = (await res.json()) as { credential?: PluginCredential };
+      setCredentialMeta(payload.credential ?? null);
+      toast.success(tx("插件凭据已保存", "Plugin credentials saved"));
+      setCredentialTarget(null);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSavingCredential(false);
+    }
+  };
+
+  const deleteCredentials = async () => {
+    if (!credentialTarget || !credentialMeta) return;
+    if (!window.confirm(tx("删除该插件的全部凭据？", "Delete all credentials for this plugin?"))) return;
+    setSavingCredential(true);
+    try {
+      const res = await apiFetch(`/scan/collection-plugins/${credentialTarget.id}/credentials`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        throw new Error(await errorMessage(res, tx("删除插件凭据失败", "Failed to delete plugin credentials")));
+      }
+      toast.success(tx("插件凭据已删除", "Plugin credentials deleted"));
+      setCredentialTarget(null);
+      setCredentialMeta(null);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSavingCredential(false);
+    }
+  };
+
   const openKeys = () => {
     setKeysOpen(true);
     setKeyIDDraft("");
@@ -669,6 +777,17 @@ export default function CollectionPluginsPage() {
                             <HistoryIcon className="size-3.5" />
                             {tx("记录", "History")}
                           </Button>
+                          {requiredCredentialHeaders(plugin).length ? (
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-7"
+                              title={tx("插件凭据", "Plugin credentials")}
+                              onClick={() => void openCredentials(plugin)}
+                            >
+                              <KeyRoundIcon className="size-3.5" />
+                            </Button>
+                          ) : null}
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1029,6 +1148,114 @@ export default function CollectionPluginsPage() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setHistoryTarget(null)}>
               {tx("关闭", "Close")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!credentialTarget}
+        onOpenChange={(open) => {
+          if (!open) {
+            setCredentialTarget(null);
+            setCredentialMeta(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{tx("插件凭据", "Plugin credentials")}</DialogTitle>
+            <DialogDescription>
+              {credentialTarget?.name} · {tx(
+                "凭据只加密保存在服务端，接口和清单都不会返回明文。留空的字段保持原值。",
+                "Credentials are encrypted server-side and never returned in plaintext. Blank fields keep their current value.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          {credentialLoading ? (
+            <div className="flex h-48 items-center justify-center text-sm text-muted-foreground">
+              {tx("加载中…", "Loading…")}
+            </div>
+          ) : (
+            <div className="space-y-4 py-1">
+              <div className="rounded-lg border bg-muted/30 p-3">
+                <div className="mb-2 text-xs font-medium">{tx("清单请求的 Header", "Headers requested by the manifest")}</div>
+                <div className="space-y-1.5">
+                  {(credentialTarget ? requiredCredentialHeaders(credentialTarget) : []).map((credential) => (
+                    <div key={credential.header} className="flex items-center justify-between gap-3 font-mono text-[11px]">
+                      <span className="truncate">{credential.header}</span>
+                      <span className="shrink-0 text-muted-foreground">
+                        {credential.prefix ? `${JSON.stringify(credential.prefix)} + ` : ""}
+                        {credential.secret}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-muted-foreground">{tx("已配置字段", "Configured fields")}:</span>
+                {credentialMeta?.fields.length ? (
+                  credentialMeta.fields.map((field) => (
+                    <Badge key={field} variant="secondary" className="font-mono text-[10px] font-normal">
+                      {field}
+                    </Badge>
+                  ))
+                ) : (
+                  <Badge variant="outline" className="font-normal">
+                    {tx("尚未配置", "Not configured")}
+                  </Badge>
+                )}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {Object.keys(credentialValues).sort().map((name) => (
+                  <div key={name} className="space-y-2">
+                    <Label htmlFor={`credential-${name}`} className="font-mono text-xs">
+                      {name}
+                    </Label>
+                    <Input
+                      id={`credential-${name}`}
+                      type="password"
+                      autoComplete="new-password"
+                      value={credentialValues[name] ?? ""}
+                      onChange={(event) =>
+                        setCredentialValues((current) => ({ ...current, [name]: event.target.value }))
+                      }
+                      placeholder={
+                        credentialMeta?.fields.includes(name)
+                          ? tx("留空保持原值", "Leave blank to keep current value")
+                          : tx("输入凭据值", "Enter credential value")
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+              {Object.keys(credentialValues).length === 0 ? (
+                <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                  {tx("该插件没有声明可注入的凭据字段", "This plugin does not declare injectable credential fields")}
+                </div>
+              ) : null}
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            {credentialMeta ? (
+              <Button
+                variant="destructive"
+                className="mr-auto"
+                onClick={() => void deleteCredentials()}
+                disabled={savingCredential}
+              >
+                {tx("删除全部凭据", "Delete all credentials")}
+              </Button>
+            ) : null}
+            <Button variant="outline" onClick={() => setCredentialTarget(null)}>
+              {tx("取消", "Cancel")}
+            </Button>
+            <Button
+              onClick={() => void saveCredentials()}
+              disabled={savingCredential || credentialLoading || Object.keys(credentialValues).length === 0}
+            >
+              <KeyRoundIcon className="size-4" />
+              {savingCredential ? tx("保存中…", "Saving…") : tx("保存凭据", "Save credentials")}
             </Button>
           </DialogFooter>
         </DialogContent>

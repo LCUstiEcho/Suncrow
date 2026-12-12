@@ -83,6 +83,56 @@ func TestFetchRejectsCrossHostRedirect(t *testing.T) {
 	}
 }
 
+func TestFetchWithSecretsInjectsCredentialHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
+			t.Errorf("Authorization = %q", got)
+		}
+		if got := r.Header.Get("X-API-Key"); got != "key-123" {
+			t.Errorf("X-API-Key = %q", got)
+		}
+		_, _ = w.Write([]byte(`{"data":{"items":[{"host":"a.example.com"}]}}`))
+	}))
+	defer srv.Close()
+	m := testManifest(srv.URL + "/search?q={target}")
+	m.Action.CredentialHeaders = []CredentialHeader{
+		{Header: "Authorization", Secret: "token", Prefix: "Bearer "},
+		{Header: "X-API-Key", Secret: "api_key"},
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.FetchWithSecrets(context.Background(), "example.com", nil, map[string]string{
+		"token": "test-token", "api_key": "key-123",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFetchWithSecretsRequiresCredential(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"items":[{"host":"a.example.com"}]}}`))
+	}))
+	defer srv.Close()
+	m := testManifest(srv.URL + "/search?q={target}")
+	m.Action.CredentialHeaders = []CredentialHeader{{Header: "X-API-Key", Secret: "api_key"}}
+	if _, err := m.Fetch(context.Background(), "example.com", nil); err == nil {
+		t.Fatal("expected missing credential error")
+	}
+}
+
+func TestValidationRejectsUnsafeCredentialHeader(t *testing.T) {
+	m := testManifest("https://api.example.com/?q={target}")
+	m.Action.CredentialHeaders = []CredentialHeader{{Header: "Host", Secret: "api_key"}}
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected managed header rejection")
+	}
+	m.Action.CredentialHeaders = []CredentialHeader{{Header: "X-API-Key", Secret: "bad name"}}
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected secret name rejection")
+	}
+}
+
 func TestVerifySignature(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

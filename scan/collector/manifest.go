@@ -53,12 +53,19 @@ type Egress struct {
 }
 
 type Action struct {
-	Type        string            `json:"type"`
-	Method      string            `json:"method,omitempty"`
-	URLTemplate string            `json:"url_template"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	ResultsPath string            `json:"results_path,omitempty"`
-	FieldMap    map[string]string `json:"field_map"`
+	Type              string             `json:"type"`
+	Method            string             `json:"method,omitempty"`
+	URLTemplate       string             `json:"url_template"`
+	Headers           map[string]string  `json:"headers,omitempty"`
+	CredentialHeaders []CredentialHeader `json:"credential_headers,omitempty"`
+	ResultsPath       string             `json:"results_path,omitempty"`
+	FieldMap          map[string]string  `json:"field_map"`
+}
+
+type CredentialHeader struct {
+	Header string `json:"header"`
+	Secret string `json:"secret"`
+	Prefix string `json:"prefix,omitempty"`
 }
 
 type Limits struct {
@@ -66,7 +73,11 @@ type Limits struct {
 	MaxResponseBytes int `json:"max_response_bytes,omitempty"`
 }
 
-var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+var (
+	slugPattern       = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	headerNamePattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+	secretNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+)
 
 func (m *Manifest) Normalize() {
 	m.Schema = strings.TrimSpace(m.Schema)
@@ -83,6 +94,10 @@ func (m *Manifest) Normalize() {
 	}
 	m.Action.URLTemplate = strings.TrimSpace(m.Action.URLTemplate)
 	m.Action.ResultsPath = strings.TrimSpace(m.Action.ResultsPath)
+	for i := range m.Action.CredentialHeaders {
+		m.Action.CredentialHeaders[i].Header = http.CanonicalHeaderKey(strings.TrimSpace(m.Action.CredentialHeaders[i].Header))
+		m.Action.CredentialHeaders[i].Secret = strings.ToLower(strings.TrimSpace(m.Action.CredentialHeaders[i].Secret))
+	}
 	if m.Egress.MaxRequestsPerMinute == 0 {
 		m.Egress.MaxRequestsPerMinute = 60
 	}
@@ -152,6 +167,29 @@ func (m Manifest) Validate() error {
 		switch strings.ToLower(strings.TrimSpace(name)) {
 		case "authorization", "cookie", "x-api-key", "proxy-authorization":
 			return fmt.Errorf("%w: secret headers must come from a credential, not the public manifest", ErrInvalidManifest)
+		}
+	}
+	if len(m.Action.CredentialHeaders) > 8 {
+		return fmt.Errorf("%w: action.credential_headers supports at most 8 entries", ErrInvalidManifest)
+	}
+	seenHeaders := map[string]bool{}
+	for _, credential := range m.Action.CredentialHeaders {
+		if !headerNamePattern.MatchString(credential.Header) {
+			return fmt.Errorf("%w: credential header %q is invalid", ErrInvalidManifest, credential.Header)
+		}
+		switch strings.ToLower(credential.Header) {
+		case "host", "content-length", "connection", "transfer-encoding":
+			return fmt.Errorf("%w: credential header %q is managed by the HTTP client", ErrInvalidManifest, credential.Header)
+		}
+		if seenHeaders[strings.ToLower(credential.Header)] {
+			return fmt.Errorf("%w: credential header %q is duplicated", ErrInvalidManifest, credential.Header)
+		}
+		seenHeaders[strings.ToLower(credential.Header)] = true
+		if !secretNamePattern.MatchString(credential.Secret) {
+			return fmt.Errorf("%w: credential secret name %q must match %s", ErrInvalidManifest, credential.Secret, secretNamePattern.String())
+		}
+		if len(credential.Prefix) > 128 || strings.ContainsRune(credential.Prefix, 0) || strings.ContainsAny(credential.Prefix, "\r\n") {
+			return fmt.Errorf("%w: credential header %q has an invalid prefix", ErrInvalidManifest, credential.Header)
 		}
 	}
 	if len(m.Action.FieldMap) == 0 {
@@ -233,6 +271,13 @@ type Row map[string]string
 
 // Fetch runs the declared HTTP action for one target.
 func (m Manifest) Fetch(ctx context.Context, target string, client *http.Client) ([]Row, error) {
+	return m.FetchWithSecrets(ctx, target, client, nil)
+}
+
+// FetchWithSecrets runs the declared HTTP action and injects credential headers
+// from values supplied by the control plane. Manifest files contain only the
+// logical secret names, never the secret values.
+func (m Manifest) FetchWithSecrets(ctx context.Context, target string, client *http.Client, secrets map[string]string) ([]Row, error) {
 	m.Normalize()
 	if err := m.Validate(); err != nil {
 		return nil, err
@@ -268,6 +313,17 @@ func (m Manifest) Fetch(ctx context.Context, target string, client *http.Client)
 	req.Header.Set("User-Agent", "Suncrow collector "+m.Slug+"/"+m.Version)
 	for name, value := range m.Action.Headers {
 		req.Header.Set(name, value)
+	}
+	for _, credential := range m.Action.CredentialHeaders {
+		value, ok := secrets[credential.Secret]
+		if !ok || strings.TrimSpace(value) == "" {
+			return nil, fmt.Errorf("collector credential %q is not configured", credential.Secret)
+		}
+		value = credential.Prefix + value
+		if strings.ContainsAny(value, "\r\n") {
+			return nil, fmt.Errorf("collector credential %q contains invalid header characters", credential.Secret)
+		}
+		req.Header.Set(credential.Header, value)
 	}
 	resp, err := clientCopy.Do(req)
 	if err != nil {
