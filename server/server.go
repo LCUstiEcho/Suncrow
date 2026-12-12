@@ -1330,6 +1330,11 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "DELETE /api/mcp/{id}", perm.SystemAdmin, s.pgDeleteMCP)
 	s.handle(mux, "GET /api/mcp/{id}/tools", perm.SystemAdmin, s.pgMCPTools)
 	s.handle(mux, "POST /api/mcp/{id}/refresh", perm.SystemAdmin, s.pgRefreshMCP)
+	// Read-only MCP server for external agents. Auth is the normal session
+	// bearer token; every tool is read-only and audited.
+	s.handle(mux, "GET /api/mcp/server", perm.View, s.mcpServer)
+	s.handle(mux, "POST /api/mcp/server", perm.View, s.mcpServer)
+	s.handle(mux, "DELETE /api/mcp/server", perm.View, s.mcpServer)
 	// asset sync — ScopeSentry data source
 	s.handle(mux, "GET /api/sync/scopesentry/status", perm.SystemAdmin, s.syncSSStatus)
 	s.handle(mux, "POST /api/sync/scopesentry/datasource", perm.SystemAdmin, s.syncSSDatasource)

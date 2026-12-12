@@ -1,6 +1,6 @@
 # Suncrow 原生扫描面方案
 
-> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；rad 1.0 Chromium 浏览器爬虫与内置 `web-browser` 工作流已落地；控制面高可用仍属后续。
+> 状态（2026-12）：核心扫描面已落地并通过构建/测试；`0036_scan_plane.sql`、扫描领域契约、作业/调度/节点/工作流 API、独立调度器、扫描节点与引擎镜像、Egress 强制与节点标签、节点离线告警、AI 工具、扫描控制台、节点/工作流页面、作业级资产差异、资产扫描/服务历史、企业详情和运维恢复演练均已在 `main`。FOFA 资产源（`0041_asset_sources.sql`、控制面查询/预览/导入、资产同步页 FOFA Tab、定时刷新差异与失败 IM 告警）、httpx 截图、外部扫描结果导入 API 和 token 文件权限修复均已落地；`0075_asset_collection.sql` 进一步落地 DNS/证书/HTTP/服务/ASN/关系结构化采集和 Agent `get_asset_context`；`0081_risk_calendar.sql` 落地 CISA KEV + NVD + EPSS 外部情报、资产指纹匹配和风险日历页面；`0082_scan_candidate_dedup.sql` 落地跨作业候选去重；`0083_asset_traffic_source.sql` 与资产同步页落地流量捕获到资产库的批量导入；`0084_hunter_asset_source.sql`、`scan/hunter` 和资产同步页 Hunter Tab 落地第二家外部资产源；`0085_finding_dedup.sql` 落地 Agent 漏洞跨作业去重；nmap/naabu 的 IPv6 目标分组与 `-6` / `-iv 6` 参数链路已补齐；rad 1.0 Chromium 浏览器爬虫与内置 `web-browser` 工作流已落地；只读 MCP Server（`POST /api/mcp/server`，11 个资产/扫描/漏洞工具）已落地；控制面 active-active 仍属后续。
 > 目标：在 Suncrow 现有 AI 运行时、证据链和容器执行边界之上，补一个原生、可分布式扩展的扫描面，而不是把 ScopeSentry、LunaFox 或 ARTEX 再拼成另一套系统。
 
 > 2026-12 增量：扫描内容支持 zip 批量导入（nuclei 模板/字典/Web 指纹 JSON，包名@版本、SHA-256、幂等与解压上限），扫描目标支持 `*.domain` 通配、Unicode 域名转 punycode、企业资产库/ICP/APP 网络目标自动解析；observations 支持 kind/asset_key/engine/q/since_id/category 过滤、分页和 CSV 导出；作业详情提供全部/URL/爬虫/敏感信息/目录视图；Web 指纹带来源/许可证，端口扫描前做 CDN CNAME 预检；多商店采集支持 Apple 内置和授权 HTTP JSON 适配器；声明式签名采集插件协议和管理页已落地。
@@ -86,7 +86,10 @@ Suncrow 单一控制面
 
 - 控制面 active-active（任务运行态外置、SSE 跨实例广播、无粘性会话）；
 - 弱口令爆破暂缓（需要单独的授权门禁、限速/锁定保护和容器权限设计）；
-- 公共采集插件市场（协议和管理页已落地，市场分发、撤销和审核仍未做）。
+- 公共采集插件市场（协议和管理页已落地，市场分发、撤销和审核仍未做）；
+- 资产 ingest 后的被动扫描钩子（webhook/collector，异步、不阻塞主链路）；
+- 完整 WAF challenge/anycast 识别（CDN CNAME 预检已完成）；
+- ksubdomain/rustscan 可选引擎 benchmark。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API、运维演练和多控制面 active-passive 协调已落地，active-active 仍属于路线图。
 
@@ -3539,6 +3542,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 21. [已完成] 多商店采集适配器：Apple iTunes 内置，授权商店通过 HTTP JSON 端点接入。
 22. [已完成] 声明式可签名采集插件（`0096_collection_plugins.sql`）、运行 API 和管理页。
 23. [已完成] 采集插件加密 Header 凭据（`0097_collection_plugin_credentials.sql`）：清单只声明逻辑密钥名，服务端加密保存并在运行时注入。
+24. [已完成] 只读 MCP Server（`POST /api/mcp/server`）：复用会话 Bearer Token，暴露企业、资产、资产族、扫描作业、作业差异和漏洞共 11 个只读工具；敏感键脱敏、超大响应拒绝、调用写审计。详见 `docs/mcp-server.zh-CN.md`。
 
 ### 17.2 暂时不要做
 
