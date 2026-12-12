@@ -129,14 +129,38 @@ func TestScanExecutionLeaseAndObservations(t *testing.T) {
 		WebServer: "nginx", CDNName: "test-cdn", JARM: "test-jarm",
 		EdgeEvidence: &edgeEvidence, Tags: []string{"edge:cloudflare", "waf-challenge"},
 	})
-	if _, err := store.CompleteScanWorkForNode(local.ID, scan.ScanResultBatch{
+	webResult, err := store.CompleteScanWorkForNode(local.ID, scan.ScanResultBatch{
 		WorkItemID: web.ID, LeaseEpoch: web.LeaseEpoch, NodeInstanceID: instance,
 		Engine: "httpx", Status: scan.RunStatusSucceeded,
 		Observations: []scan.ScanObservation{{
 			Kind: "service", AssetKey: webURL, ObservedAt: time.Now().UTC(), Data: webObs, RecordHash: "hash-web",
+			MatchContext: &scan.ObservationMatchContext{
+				URL:             webURL,
+				ResponseHeaders: map[string][]string{"Server": {"YAMAHA RTX1200"}},
+			},
 		}},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(webResult.AssetIDs) != 1 {
+		t.Fatalf("web asset ids = %v", webResult.AssetIDs)
+	}
+	var technologies string
+	if err := d.QueryRow(`SELECT array_to_json(technologies)::text FROM assets WHERE id=$1`,
+		webResult.AssetIDs[0]).Scan(&technologies); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(technologies, "YAMAHA-RTX1200") {
+		t.Fatalf("technologies = %s, want YAMAHA-RTX1200", technologies)
+	}
+	var leaked bool
+	if err := d.QueryRow(`SELECT EXISTS(
+SELECT 1 FROM scan_observations WHERE job_id=$1 AND data::text LIKE '%YAMAHA%')`, job.ID).Scan(&leaked); err != nil {
+		t.Fatal(err)
+	}
+	if leaked {
+		t.Fatal("transient match context was written to observation history")
 	}
 	nuclei := firstPendingWork(t, store, job.ID, "nuclei")
 	claims, err = store.ClaimScanWork(local, instance, 1)
