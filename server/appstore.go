@@ -313,6 +313,10 @@ func (s *Server) appStoreSearch(w http.ResponseWriter, r *http.Request) {
 			writeAssetSourceErr(w, err)
 			return
 		}
+		if !connector.Enabled {
+			writeErr(w, http.StatusBadRequest, "connector is disabled")
+			return
+		}
 		platform = connector.Platform
 		base = connector.BaseURL
 		apiKey = connector.APIKey

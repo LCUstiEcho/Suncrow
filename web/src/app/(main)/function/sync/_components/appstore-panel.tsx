@@ -115,7 +115,10 @@ export function AppStorePanel() {
   }, []);
 
   React.useEffect(() => {
-    if (connectorID && connectors.some((item) => String(item.id) === connectorID && item.platform === platform)) {
+    if (
+      connectorID &&
+      connectors.some((item) => String(item.id) === connectorID && item.platform === platform && item.enabled)
+    ) {
       return;
     }
     const first = connectors.find((item) => item.platform === platform && item.enabled);
@@ -352,7 +355,7 @@ export function AppStorePanel() {
     }
   };
 
-  const platformConnectors = connectors.filter((item) => item.platform === platform);
+  const platformConnectors = connectors.filter((item) => item.platform === platform && item.enabled);
   const selectedConnector = connectors.find((item) => String(item.id) === connectorID) ?? null;
   let connectorStatus: React.ReactNode = null;
   if (selectedConnector) {
