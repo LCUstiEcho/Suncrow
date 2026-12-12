@@ -158,7 +158,7 @@
 
 | # | 差距 | 现状 | 影响 | 建议 |
 |---|---|---|---|---|
-| 1 | 内置 Web 指纹库 | Suncrow 374 条自有规则 + 6,842 条 ScopeSentry 导入规则；ScopeSentry 6,843 条 | 长尾产品覆盖已接近，但导入包只使用标题、响应头和 8KB 正文预览 | 为导入包增加命中率/误报率回归样例，并按需提高正文预览上限或做正文特征摘要 |
+| 1 | 内置 Web 指纹库 | Suncrow 374 条自有规则 + 6,842 条 ScopeSentry 导入规则；ScopeSentry 6,843 条 | 长尾产品覆盖已接近，但导入包只使用标题、响应头和 8KB 正文预览 | 已增加全量合成回归、10 个高价值产品正/负样例和良性页误报检查；锚点覆盖率提升到 6,841/6,842。正文预览暂保持 8KB，按真实漏检再评估提高到 16KB 或做正文摘要 |
 | 2 | Android/小程序官方采集 | Suncrow 有 iOS、授权商店适配器、手工导入；ScopeSentry 公开代码未核验自动采集器 | 移动端资产覆盖依赖运营方接口，无法稳定自动化 | 只接有正式授权的 Google/华为/小米/OPPO/vivo/应用宝及微信/支付宝/百度小程序接口，并保留来源和授权凭据 |
 
 ### P1：影响规模、生态和长期运营
@@ -214,6 +214,7 @@ rg -n 'Engine:' scan/engines.go
 rg -n 'name:\s+"[a-z0-9-]+"' db/scan_profiles.go
 (Select-String -Path db/web_fingerprint_builtin.go -Pattern '^\s*\{"[^"]+",').Matches.Count
 python -c "import gzip,json; p=json.load(gzip.open('db/fingerprints/scopesentry_fingerprints.json.gz')); print(p['rule_count'])"
+go test ./db -run "TestBundledFingerprintPack" -count=1 -v
 Get-Content scan/wordlists/subdomains.txt | Measure-Object -Line
 Get-Content scan/wordlists/common.txt | Measure-Object -Line
 Get-Content scan/wordlists/SOURCES.md

@@ -446,36 +446,77 @@ func compileExprNode(node *fingerprintExprNode) bool {
 	return true
 }
 
-// expressionAnchors returns a safe prefilter only when every root carries at
-// least one positive leaf that its top-level AND requires. If any root lacks
-// such a leaf the rule has no safe anchor and is always evaluated.
+// expressionAnchors returns a safe prefilter for a rule. Roots are OR
+// alternatives, so every root must contribute at least one necessary positive
+// pattern; otherwise a match could come from the anchorless branch. The
+// returned list is deliberately evaluated with anyAnchorPresent (OR), which is
+// weaker than the expression itself but never skips a real match.
 func expressionAnchors(roots []fingerprintExprNode) []string {
 	seen := map[string]bool{}
 	out := []string{}
 	for i := range roots {
-		root := &roots[i]
-		if root.Logic != "AND" {
+		required := expressionRequiredPatterns(&roots[i])
+		if len(required) == 0 {
 			return nil
 		}
-		required := ""
-		for j := range root.Conditions {
-			child := &root.Conditions[j]
-			if len(child.Conditions) > 0 || child.MatchType != "contains" {
-				continue
+		for _, pattern := range required {
+			if pattern != "" && !seen[pattern] {
+				seen[pattern] = true
+				out = append(out, pattern)
 			}
-			if required == "" || len(child.patternLower) > len(required) {
-				required = child.patternLower
-			}
-		}
-		if required == "" {
-			return nil
-		}
-		if !seen[required] {
-			seen[required] = true
-			out = append(out, required)
 		}
 	}
 	return out
+}
+
+// expressionRequiredPatterns returns a set of positive patterns where at least
+// one must be present whenever the node matches. A leaf "contains" returns its
+// pattern. AND picks the child requirement set with the strongest shortest
+// alternative because every child must match. OR unions every child's set and
+// gives up when any branch can match without a positive pattern.
+func expressionRequiredPatterns(node *fingerprintExprNode) []string {
+	if len(node.Conditions) == 0 {
+		if node.MatchType == "contains" {
+			return []string{node.patternLower}
+		}
+		return nil
+	}
+	if node.Logic == "OR" {
+		seen := map[string]bool{}
+		out := []string{}
+		for i := range node.Conditions {
+			required := expressionRequiredPatterns(&node.Conditions[i])
+			if len(required) == 0 {
+				return nil
+			}
+			for _, pattern := range required {
+				if pattern != "" && !seen[pattern] {
+					seen[pattern] = true
+					out = append(out, pattern)
+				}
+			}
+		}
+		return out
+	}
+	var best []string
+	bestShortest := 0
+	for i := range node.Conditions {
+		required := expressionRequiredPatterns(&node.Conditions[i])
+		if len(required) == 0 {
+			continue
+		}
+		shortest := len(required[0])
+		for _, pattern := range required[1:] {
+			if len(pattern) < shortest {
+				shortest = len(pattern)
+			}
+		}
+		if shortest > bestShortest {
+			best = required
+			bestShortest = shortest
+		}
+	}
+	return best
 }
 
 // matchWebFingerprintExpressionRules labels an asset from the bundled pack.
