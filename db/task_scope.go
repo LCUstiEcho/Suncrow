@@ -8,16 +8,19 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
-// TaskScope is one row of a task's test scope — coverage scope, not enforced: it is
-// the coverage denominator and the filter for asset queries, and nothing blocks a
-// tool call outside it. Rows come from insertAssets / intent asset_ids (source='auto',
-// conservative, one per explicitly-inserted asset), from the add_task_scope tool
-// (source='agent': the goal targets the decomposer registers, or planner widening),
-// or from the operator (source='manual'). An auto row counts toward coverage only
-// under a declared domain or IP root (a non-auto root_domain/subdomain/ip/cidr row),
-// see declaredScopeFilter.
+// TaskScope is one row of a task's test scope. It is the coverage denominator and
+// the filter for asset queries; tool calls themselves are not blocked by it.
+// Only operator-approved rows (approved_by_operator=true) grant sandbox egress;
+// agent/auto rows stay coverage-only until approved. Rows come from insertAssets /
+// intent asset_ids (source='auto', conservative, one per explicitly-inserted
+// asset), from the add_task_scope tool (source='agent': the goal targets the
+// decomposer registers, or planner widening), or from the operator
+// (source='manual'). An auto row counts toward coverage only under a declared
+// domain or IP root (a non-auto root_domain/subdomain/ip/cidr row, or an
+// operator-approved row), see declaredScopeFilter.
 type TaskScope struct {
 	ID        int64  `json:"id"`
 	TaskID    int64  `json:"task_id"`
@@ -33,6 +36,11 @@ type TaskScope struct {
 	Reason             string `json:"reason,omitempty"`
 	Expanded           bool   `json:"expanded,omitempty"`
 	ApprovedByOperator bool   `json:"approved_by_operator"`
+	// ApprovedBy/ApprovedAt record the operator decision that promoted this
+	// row. Source keeps who proposed it (agent/auto/manual), so approval does
+	// not erase provenance.
+	ApprovedBy string     `json:"approved_by,omitempty"`
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
 }
 
 // stripHostPort drops a trailing :port from a host:port / ip:port / [ipv6]:port
@@ -112,18 +120,22 @@ func (s *AssetStore) upsertTaskScopeResult(ts TaskScope) (bool, error) {
 		src = "auto"
 	}
 	query := `
-INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason, expanded, approved_by_operator)
-VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''),$9,$10)
+INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason, expanded, approved_by_operator, approved_by, approved_at)
+VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''),$9,$10,$11,$12)
 ON CONFLICT DO NOTHING`
 	if ts.ApprovedByOperator {
 		// Operator-only path may promote an existing unapproved coverage row to
 		// approved_by_operator=true (and clear expanded). Agent/auto paths never
 		// enter this branch and always use ON CONFLICT DO NOTHING with false.
+		// Source is left untouched: the row still records who proposed it.
 		query = `
-INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason, expanded, approved_by_operator)
-VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''),false,true)
+INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason, expanded, approved_by_operator, approved_by, approved_at)
+VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''),false,$10,$11,$12)
 ON CONFLICT (task_id, kind, COALESCE(domain,''), COALESCE(net::text,''), COALESCE(company_id,0), COALESCE(value,''))
-DO UPDATE SET approved_by_operator = TRUE, source = 'manual', expanded = FALSE`
+DO UPDATE SET approved_by_operator = TRUE,
+              expanded = FALSE,
+              approved_by = CASE WHEN EXCLUDED.approved_by = '' THEN task_scope.approved_by ELSE EXCLUDED.approved_by END,
+              approved_at = COALESCE(EXCLUDED.approved_at, task_scope.approved_at)`
 	}
 	var (
 		result sql.Result
@@ -131,14 +143,14 @@ DO UPDATE SET approved_by_operator = TRUE, source = 'manual', expanded = FALSE`
 	)
 	if ts.ApprovedByOperator {
 		if s.tx != nil {
-			result, err = s.tx.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason)
+			result, err = s.tx.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.Expanded, true, ts.ApprovedBy, ts.ApprovedAt)
 		} else {
-			result, err = s.db.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason)
+			result, err = s.db.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.Expanded, true, ts.ApprovedBy, ts.ApprovedAt)
 		}
 	} else if s.tx != nil {
-		result, err = s.tx.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.Expanded, false)
+		result, err = s.tx.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.Expanded, false, ts.ApprovedBy, ts.ApprovedAt)
 	} else {
-		result, err = s.db.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.Expanded, false)
+		result, err = s.db.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.Expanded, false, ts.ApprovedBy, ts.ApprovedAt)
 	}
 	if err != nil {
 		return false, err
@@ -198,8 +210,15 @@ func (s *AssetStore) AddAutoScope(taskID int64, assetType, domain, rawURL, ip st
 // at task creation). AddAgentScope and AddAutoScope always leave it false.
 // The task_scope row and a company grant's egress snapshot commit together.
 func (s *AssetStore) AddOperatorScope(taskID int64, kind, value, reason string) (TaskScope, error) {
+	return s.AddOperatorScopeAs(taskID, kind, value, reason, "")
+}
+
+// AddOperatorScopeAs is AddOperatorScope with the approving operator recorded
+// for audit. An empty actor keeps the row approved but leaves approved_by empty
+// (callers without identity, and existing tests).
+func (s *AssetStore) AddOperatorScopeAs(taskID int64, kind, value, reason, actor string) (TaskScope, error) {
 	if s.tx != nil {
-		return s.addScopeInternal(taskID, kind, value, reason, "manual", true)
+		return s.addScopeInternal(taskID, kind, value, reason, "manual", true, actor)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -207,7 +226,7 @@ func (s *AssetStore) AddOperatorScope(taskID int64, kind, value, reason string) 
 	}
 	defer tx.Rollback() //nolint:errcheck
 	scoped := &AssetStore{db: s.db, company: s.company, tx: tx, source: s.source}
-	ts, err := scoped.addScopeInternal(taskID, kind, value, reason, "manual", true)
+	ts, err := scoped.addScopeInternal(taskID, kind, value, reason, "manual", true, actor)
 	if err != nil {
 		return ts, err
 	}
@@ -218,14 +237,19 @@ func (s *AssetStore) AddOperatorScope(taskID int64, kind, value, reason string) 
 // scope (approved_by_operator is ALWAYS false). Call AddOperatorScope from
 // operator API/UI handlers when granting operator-approved scope.
 func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source string) (TaskScope, error) {
-	return s.addScopeInternal(taskID, kind, value, reason, source, false)
+	return s.addScopeInternal(taskID, kind, value, reason, source, false, "")
 }
 
-func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source string, approvedByOperator bool) (TaskScope, error) {
+func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source string, approvedByOperator bool, approvedBy string) (TaskScope, error) {
 	if source == "" {
 		source = "agent"
 	}
 	ts := TaskScope{TaskID: taskID, Kind: kind, Source: source, Reason: reason, ApprovedByOperator: approvedByOperator}
+	if approvedByOperator {
+		now := time.Now().UTC()
+		ts.ApprovedBy = strings.TrimSpace(approvedBy)
+		ts.ApprovedAt = &now
+	}
 	if taskID <= 0 {
 		return ts, fmt.Errorf("task_id is required")
 	}
@@ -300,6 +324,21 @@ func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source 
 	if err := s.upsertTaskScope(ts); err != nil {
 		return ts, err
 	}
+	if approvedByOperator {
+		// Read back the promoted row so the returned Source/ApprovedBy reflect
+		// what is stored: an existing agent/auto row keeps its provenance, and
+		// re-approving without an actor keeps the previous approver.
+		if rows, err := s.ListTaskScope(taskID); err == nil {
+			for _, r := range rows {
+				companyEqual := (r.CompanyID == nil && ts.CompanyID == nil) ||
+					(r.CompanyID != nil && ts.CompanyID != nil && *r.CompanyID == *ts.CompanyID)
+				if r.Kind == ts.Kind && r.Domain == ts.Domain && r.Net == ts.Net && r.Value == ts.Value && companyEqual {
+					ts = r
+					break
+				}
+			}
+		}
+	}
 	if approvedByOperator && ts.Kind == "company" && ts.CompanyID != nil {
 		// Freeze the inventory this approval covers. The sandbox proxy reads the
 		// snapshot, so a later agent write to company_scope cannot widen it.
@@ -326,7 +365,7 @@ func (s *AssetStore) isScopeExpansion(taskID int64, candidate TaskScope) (bool, 
 	}
 	var declared []TaskScope
 	for _, r := range existing {
-		if r.Source != "auto" {
+		if r.Source != "auto" || r.ApprovedByOperator {
 			declared = append(declared, r)
 		}
 	}
@@ -421,13 +460,20 @@ func (s *AssetStore) DeleteTaskScope(taskID, scopeID int64) (bool, error) {
 
 // ListTaskScope returns all scope rows for a task.
 func (s *AssetStore) ListTaskScope(taskID int64) ([]TaskScope, error) {
-	rows, err := s.db.Query(`
+	query := `
 SELECT ts.id, ts.kind, COALESCE(ts.company_id,0), COALESCE(c.name,''), COALESCE(ts.domain,''),
        COALESCE(ts.net::text,''), COALESCE(ts.value,''), ts.source, COALESCE(ts.reason,''), COALESCE(ts.expanded,false),
-       COALESCE(ts.approved_by_operator,false)
+       COALESCE(ts.approved_by_operator,false), COALESCE(ts.approved_by,''), ts.approved_at
 FROM task_scope ts
 LEFT JOIN companies c ON c.id=ts.company_id
-WHERE ts.task_id=$1 ORDER BY ts.id`, taskID)
+WHERE ts.task_id=$1 ORDER BY ts.id`
+	var rows *sql.Rows
+	var err error
+	if s.tx != nil {
+		rows, err = s.tx.Query(query, taskID)
+	} else {
+		rows, err = s.db.Query(query, taskID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -436,8 +482,12 @@ WHERE ts.task_id=$1 ORDER BY ts.id`, taskID)
 	for rows.Next() {
 		var t TaskScope
 		var cid int64
-		if err := rows.Scan(&t.ID, &t.Kind, &cid, &t.CompanyName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.Reason, &t.Expanded, &t.ApprovedByOperator); err != nil {
+		var approvedAt sql.NullTime
+		if err := rows.Scan(&t.ID, &t.Kind, &cid, &t.CompanyName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.Reason, &t.Expanded, &t.ApprovedByOperator, &t.ApprovedBy, &approvedAt); err != nil {
 			return nil, err
+		}
+		if approvedAt.Valid {
+			t.ApprovedAt = &approvedAt.Time
 		}
 		t.TaskID = taskID
 		if cid > 0 {
@@ -504,9 +554,9 @@ func (s *AssetStore) CoverageEnabled(taskID int64) (bool, error) {
 // declared ip/cidr. A declared company, icp or keyword row is not a root here. Auto
 // rows come from target-derived content (insert_assets, intent asset_ids), so
 // anything else stays out of the coverage denominator and list_untested_assets.
-const declaredScopeFilter = `(ts.source <> 'auto' OR EXISTS (
+const declaredScopeFilter = `(ts.source <> 'auto' OR ts.approved_by_operator OR EXISTS (
     SELECT 1 FROM task_scope d
-    WHERE d.task_id = ts.task_id AND d.source <> 'auto' AND (
+    WHERE d.task_id = ts.task_id AND (d.source <> 'auto' OR d.approved_by_operator) AND (
          (d.kind IN ('root_domain','subdomain') AND ts.domain IS NOT NULL
           AND (ts.domain = d.domain OR right(ts.domain, length(d.domain)+1) = '.' || d.domain))
       OR (d.kind IN ('ip','cidr') AND ts.net IS NOT NULL AND ts.net <<= d.net)

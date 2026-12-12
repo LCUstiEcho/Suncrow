@@ -508,6 +508,7 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 		"Add test scope to [this task] — "+taskScopeLabel+": it is the denominator of asset test coverage; nothing blocks a tool call outside it.\n"+
 			"Supported kinds: company (all assets under the company) / root_domain (a whole root domain, including all subdomains) / subdomain (a single precise subdomain) / ip / cidr / icp / keyword.\n"+
 			"Note: hosts a worker touches one by one are [automatically] added to the scope by the system (precise subdomains), but they count toward coverage and list_untested_assets only under a declared domain or IP root (a root_domain/subdomain/ip/cidr goal target or scope added here or manually; a company/icp/keyword entry is not such a root); this tool is for [deliberate widening] — pulling in a whole root domain / whole company, or adding a specific subdomain/IP.\n"+
+			"Operator approval in Task Scope is required before these rows grant sandbox egress; until then they are coverage-only.\n"+
 			"value: for company pass the company name or id (the company must already exist); for root_domain/subdomain pass a domain; for ip/cidr pass an IP or range; for icp/keyword pass an ICP number or company keyword.\n"+
 			"Always give reason explaining the basis (auditable). Use the entries array for multiple entries.",
 		obj(map[string]any{
@@ -548,9 +549,13 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 				added = append(added, map[string]any{
 					"kind": ts.Kind, "domain": ts.Domain, "net": ts.Net, "value": ts.Value,
 					"company_id": ts.CompanyID, "source": ts.Source, "reason": ts.Reason, "expanded": ts.Expanded,
+					"approved_by_operator": ts.ApprovedByOperator,
 				})
 			}
 			out := map[string]any{"added": added}
+			if len(added) > 0 {
+				out["note"] = "Agent-added scope is coverage-only until an operator approves it in Task Scope; it does not grant sandbox egress."
+			}
 			if len(errs) > 0 {
 				out["errors"] = errs
 			}

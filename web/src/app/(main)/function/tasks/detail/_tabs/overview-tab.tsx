@@ -67,6 +67,14 @@ function scopeValue(row: TaskScopeRow): string {
   return "—";
 }
 
+// Value expected by POST /scope when the operator approves this row. Company
+// rows need the id, not the display name.
+function scopeApproveValue(row: TaskScopeRow): string {
+  if (row.kind === "company" && row.company_id) return String(row.company_id);
+  if (row.kind === "ip" && row.net) return row.net.replace(/\/\d+$/, "");
+  return row.value || row.domain || row.net || "";
+}
+
 // splitScopeValues accepts the bulk paste formats operators actually use:
 // one per line, comma-separated, or space-separated. Company names and keywords
 // may contain spaces, so those kinds split only on newlines and semicolons.
@@ -107,6 +115,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   const { rows: scope } = state.scope;
   const { pending: scopeBusy, error: scopeErr } = state.requests.scope;
   const { kind: scopeKind, value: scopeValueInput } = state.scope.form;
+  const [approvingScopeId, setApprovingScopeId] = React.useState<number | null>(null);
   // Goal management: goal list + add form + inline edit state.
   const { items: goals } = state.goals;
   const { pending: goalBusy, error: goalErr } = state.requests.goals;
@@ -305,6 +314,26 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       await api.deleteTaskScope(taskId, row.id);
     } catch {
       await loadScope(); // delete failed: re-fetch to restore
+    }
+  };
+
+  // Promote an agent/auto coverage row to an operator-approved row without
+  // losing who proposed it. Reuses the normal operator scope endpoint.
+  const approveScope = async (row: TaskScopeRow) => {
+    const value = scopeApproveValue(row);
+    if (!value) return;
+    setApprovingScopeId(row.id);
+    try {
+      await api.addTaskScope(taskId, row.kind, value, "approved from task scope list");
+      await loadScope();
+    } catch (e) {
+      dispatch({
+        type: "request/failed",
+        key: "scope",
+        error: e instanceof Error ? e.message : t("Approve failed"),
+      });
+    } finally {
+      setApprovingScopeId(null);
     }
   };
 
@@ -918,6 +947,41 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{scopeValue(row)}</span>
                   <span className="text-muted-foreground shrink-0 text-xs">{SCOPE_SOURCE_LABELS[row.source]}</span>
+                  {row.task_id.toString() === taskId &&
+                    (row.approved_by_operator ? (
+                      <span
+                        className="shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-xs text-emerald-600 dark:text-emerald-400"
+                        title={
+                          [row.approved_by, row.approved_at ? new Date(row.approved_at).toLocaleString(intlLocale) : ""]
+                            .filter(Boolean)
+                            .join(" · ") || t("Approved")
+                        }
+                      >
+                        {t("Approved")}
+                      </span>
+                    ) : (
+                      <>
+                        <span
+                          className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400"
+                          title={t(
+                            "Coverage only: counts toward testing coverage but does not grant network egress.",
+                          )}
+                        >
+                          {t("Coverage only")}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-6 shrink-0 px-1.5"
+                          disabled={approvingScopeId !== null}
+                          title={t("Approve for this task")}
+                          onClick={() => void approveScope(row)}
+                        >
+                          <ShieldCheckIcon className="size-3.5" />
+                          {t("Approve")}
+                        </Button>
+                      </>
+                    ))}
                   {row.task_id.toString() === taskId ? (
                     <Button
                       size="sm"
