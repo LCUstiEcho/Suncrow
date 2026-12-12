@@ -300,6 +300,24 @@ func (s *ScanStore) RunCollectionPlugin(ctx context.Context, pluginID, companyID
 	if err := manifest.Validate(); err != nil {
 		return nil, err
 	}
+	if err := s.verifyStoredCollectionPlugin(plugin, manifest); err != nil {
+		return nil, err
+	}
+	var pluginCredentials map[string]string
+	if len(manifest.Action.CredentialHeaders) > 0 {
+		pluginCredentials, err = s.revealCollectionPluginCredentials(pluginID)
+		if errors.Is(err, ErrCollectionPluginCredentialsMissing) {
+			return nil, fmt.Errorf("%w: configure credentials before running this plugin", ErrCollectionPluginCredentialsMissing)
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, credential := range manifest.Action.CredentialHeaders {
+			if strings.TrimSpace(pluginCredentials[credential.Secret]) == "" {
+				return nil, fmt.Errorf("%w: credential field %q is missing", ErrCollectionPluginCredentialsMissing, credential.Secret)
+			}
+		}
+	}
 	cleaned := make([]string, 0, len(targets))
 	seen := map[string]bool{}
 	for _, target := range targets {
@@ -349,7 +367,7 @@ WHERE id=$1`, runID, err.Error(), result.Imported, result.Skipped)
 			case <-time.After(interval):
 			}
 		}
-		rows, err := manifest.Fetch(ctx, target, &http.Client{})
+		rows, err := manifest.FetchWithSecrets(ctx, target, &http.Client{}, pluginCredentials)
 		if err != nil {
 			result.Skipped++
 			if len(result.Errors) < 20 {
@@ -387,6 +405,37 @@ WHERE id=$1`, runID, status, result.Imported, result.Skipped,
 		return result, err
 	}
 	return result, nil
+}
+
+func (s *ScanStore) verifyStoredCollectionPlugin(plugin *CollectionPlugin, manifest collector.Manifest) error {
+	digest, err := manifest.SHA256()
+	if err != nil {
+		return err
+	}
+	if digest != plugin.ManifestSHA256 {
+		return fmt.Errorf("%w: stored manifest digest does not match", ErrCollectionPluginInvalid)
+	}
+	switch plugin.Trust {
+	case "unsigned":
+		return nil
+	case "signed":
+		if plugin.KeyID == "" || plugin.Signature == "" {
+			return fmt.Errorf("%w: signed plugin is missing signature metadata", ErrCollectionPluginInvalid)
+		}
+		var publicKey string
+		err := s.db.QueryRow(`SELECT public_key FROM scan_collection_plugin_keys WHERE key_id=$1`, plugin.KeyID).Scan(&publicKey)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrCollectionPluginKey
+		}
+		if err != nil {
+			return err
+		}
+		return collector.Verify(manifest, plugin.Signature, publicKey)
+	case "builtin":
+		return nil
+	default:
+		return fmt.Errorf("%w: unknown trust level %q", ErrCollectionPluginInvalid, plugin.Trust)
+	}
 }
 
 func (s *ScanStore) applyCollectionRows(plugin *CollectionPlugin, manifest collector.Manifest, companyID int64, groups [][]collector.Row, result *CollectionPluginRunResult) error {

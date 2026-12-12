@@ -3538,6 +3538,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 20. [已完成] 作业观测分页和 CSV 导出。
 21. [已完成] 多商店采集适配器：Apple iTunes 内置，授权商店通过 HTTP JSON 端点接入。
 22. [已完成] 声明式可签名采集插件（`0096_collection_plugins.sql`）、运行 API 和管理页。
+23. [已完成] 采集插件加密 Header 凭据（`0097_collection_plugin_credentials.sql`）：清单只声明逻辑密钥名，服务端加密保存并在运行时注入。
 
 ### 17.2 暂时不要做
 
