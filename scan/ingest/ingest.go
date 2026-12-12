@@ -51,6 +51,7 @@ var Formats = []string{
 	"subfinder-plain",
 	"urls-plain",
 	"naabu-jsonl",
+	"rustscan-greppable",
 	"katana-jsonl",
 	"rad-text",
 	"trufflehog-jsonl",
@@ -318,6 +319,8 @@ func Read(format string, r io.Reader, res *Result) error {
 		oversized, err := readJSONLines(r, res.addNaabu)
 		res.Oversized += oversized
 		return err
+	case "rustscan-greppable":
+		return ReadRustscanGreppable(r, res)
 	case "katana-jsonl":
 		oversized, err := readJSONLines(r, res.addKatana)
 		res.Oversized += oversized
@@ -883,6 +886,81 @@ func (s *Result) addNaabu(line []byte) {
 	s.Assets = append(s.Assets, Asset{Type: "ip", IP: ip, OpenPorts: []PortService{{Port: r.Port}}})
 	s.note("ports", fmt.Sprintf("%s %d", ip, r.Port))
 	s.fact(fmt.Sprintf("naabu: %s has open port %d", ip, r.Port), map[string]any{"host": r.Host, "ip": ip, "port": r.Port})
+}
+
+// ReadRustscanGreppable parses rustscan's `-g` output. Each line is
+// `host -> [port,port]`; the parser keeps one asset per host with all ports
+// merged so a multi-port scan does not create duplicate asset rows.
+func ReadRustscanGreppable(r io.Reader, s *Result) error {
+	type hostPorts struct {
+		host  string
+		ports []PortService
+		seen  map[int]bool
+	}
+	order := make([]*hostPorts, 0)
+	byHost := map[string]*hostPorts{}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), MaxLineBytes)
+	for sc.Scan() {
+		if s.full() {
+			continue
+		}
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		arrow := strings.Index(line, "->")
+		if arrow < 0 {
+			s.Skipped++
+			continue
+		}
+		host := Host(strings.TrimSpace(line[:arrow]))
+		rest := strings.TrimSpace(line[arrow+2:])
+		if host == "" || !strings.HasPrefix(rest, "[") || !strings.HasSuffix(rest, "]") {
+			s.Skipped++
+			continue
+		}
+		portsText := strings.TrimSpace(rest[1 : len(rest)-1])
+		if portsText == "" {
+			s.Skipped++
+			continue
+		}
+		entry := byHost[host]
+		if entry == nil {
+			entry = &hostPorts{host: host, seen: map[int]bool{}}
+			byHost[host] = entry
+			order = append(order, entry)
+		}
+		added := false
+		for _, part := range strings.Split(portsText, ",") {
+			port, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil || port < 1 || port > 65535 {
+				continue
+			}
+			added = true
+			if entry.seen[port] {
+				continue
+			}
+			entry.seen[port] = true
+			entry.ports = append(entry.ports, PortService{Port: port})
+			s.Events++
+			s.Ports++
+			s.note("ports", fmt.Sprintf("%s %d", host, port))
+			s.fact(fmt.Sprintf("rustscan: %s has open port %d", host, port),
+				map[string]any{"host": host, "port": port})
+		}
+		if !added {
+			s.Skipped++
+		}
+	}
+	for _, entry := range order {
+		if s.full() {
+			break
+		}
+		s.hosts[entry.host] = true
+		s.Assets = append(s.Assets, Asset{Type: "ip", IP: entry.host, OpenPorts: entry.ports})
+	}
+	return sc.Err()
 }
 
 type katanaResult struct {

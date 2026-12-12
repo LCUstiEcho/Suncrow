@@ -1474,6 +1474,11 @@ func createWorkItemsTx(tx *sql.Tx, jobID int64, st scan.Step, targets []string) 
 	if err != nil {
 		return err
 	}
+	if cfg.Engine == "rustscan" {
+		if _, v6 := splitTargetsByIPVersion(targets); len(v6) > 0 {
+			return fmt.Errorf("stage %d uses rustscan, which supports IPv4 targets only; use naabu for IPv6", st.ID)
+		}
+	}
 	// nmap cannot mix address families in one invocation and naabu only scans
 	// IPv4 unless told otherwise. Plan separate work items for literal IPv6
 	// targets so the node can pass -6 / -iv 6 without guessing per chunk.
@@ -1666,9 +1671,11 @@ func scanParamBool(params map[string]any, key string, fallback bool) bool {
 // filterCDNTargetsTx drops targets whose HTTP asset was already classified as
 // CDN-fronted. Port scanning a CDN edge produces the CDN's open ports and says
 // nothing about the customer origin, so skipping these targets is the default
-// for naabu stages. Templates can opt back in with {"skip_cdn": false}.
+// for naabu and rustscan stages. Templates can opt back in with
+// {"skip_cdn": false}.
 func filterCDNTargetsTx(tx *sql.Tx, jobID, stepID int64, engine string, params map[string]any, targets []string) ([]string, error) {
-	if engine != "naabu" || len(targets) == 0 || !scanParamBool(params, "skip_cdn", true) {
+	if (engine != "naabu" && engine != "rustscan") || len(targets) == 0 ||
+		!scanParamBool(params, "skip_cdn", true) {
 		return targets, nil
 	}
 	skip := map[string]CDNPreflightRow{}

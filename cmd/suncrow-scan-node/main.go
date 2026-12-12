@@ -730,6 +730,13 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	if len(targets) == 0 {
 		return c.finish(ctx, claim, scan.RunStatusFailed, -1, "work item has no targets", nil)
 	}
+	if item.Engine == "rustscan" {
+		switch scanTargetIPVersion(targets) {
+		case "6", "mixed":
+			return c.finish(ctx, claim, scan.RunStatusFailed, -1,
+				"rustscan supports IPv4 targets only; use naabu or nmap for IPv6", nil)
+		}
+	}
 	runTimeout := c.cfg.workTimeout
 	if item.Engine == "httpx" && screenshotRequested(item.Params) && (runTimeout <= 0 || runTimeout > 15*time.Minute) {
 		runTimeout = 15 * time.Minute
@@ -823,9 +830,23 @@ func (c *nodeClient) execute(parent context.Context, claim scan.WorkClaim) error
 	}
 	needsRaw := scanNeedsRawSockets(claim.WorkItem.Engine, claim.WorkItem.Params)
 	cmd := exec.CommandContext(ctx, c.cfg.docker, dockerArgs(c.cfg, containerName, workDir, image, claim.WorkItem.Engine, needsRaw, claim.EgressLabel, browserRequested(claim.WorkItem.Engine, claim.WorkItem.Params), engineArgs)...)
-	cmd.Stdout = os.Stderr
+	var stdoutFile *os.File
+	if item.Engine == "rustscan" {
+		// rustscan has no output-file flag. Capture its greppable stdout into
+		// the work directory so the normal parser path still applies.
+		stdoutFile, err = os.Create(outputPath)
+		if err != nil {
+			return c.finish(ctx, claim, scan.RunStatusFailed, -1, err.Error(), nil)
+		}
+		cmd.Stdout = stdoutFile
+	} else {
+		cmd.Stdout = os.Stderr
+	}
 	cmd.Stderr = os.Stderr
 	runErr := cmd.Run()
+	if stdoutFile != nil {
+		_ = stdoutFile.Close()
+	}
 	if ctx.Err() != nil {
 		_ = exec.Command(c.cfg.docker, "rm", "-f", containerName).Run()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -1191,9 +1212,12 @@ func dockerArgs(cfg config, name, workDir, image, engine string, needsRaw bool, 
 }
 
 // scanNeedsRawSockets reports whether an engine invocation needs raw-socket
-// privileges. Only nmap UDP scanning does; every other engine keeps the
-// hardened unprivileged defaults.
+// privileges. nmap needs them for UDP scanning and rustscan always needs them
+// for its SYN scan; every other engine keeps the hardened unprivileged default.
 func scanNeedsRawSockets(engine string, params json.RawMessage) bool {
+	if engine == "rustscan" {
+		return true
+	}
 	if engine != "nmap" {
 		return false
 	}
@@ -1456,6 +1480,66 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			args = append(args, "-top-ports", top)
 		}
 		return args, "output.jsonl", nil
+	case "rustscan":
+		args := []string{"-a", "/work/input.txt", "-g", "--no-banner", "--no-config"}
+		if ports := paramString(p, "ports"); ports != "" {
+			var err error
+			args, err = appendRustscanPorts(args, ports)
+			if err != nil {
+				return nil, "", err
+			}
+		} else if top := strings.TrimSpace(paramString(p, "top_ports")); top != "" {
+			switch top {
+			case "1000", "top":
+				args = append(args, "--top")
+			case "full":
+				args = append(args, "-r", "1-65535")
+			default:
+				return nil, "", fmt.Errorf("rustscan only supports top_ports=1000 or full, got %q", top)
+			}
+		} else {
+			args = append(args, "--top")
+		}
+		if ulimit := paramInt(p, "ulimit", 5000); ulimit > 0 {
+			if ulimit < 1024 {
+				ulimit = 1024
+			}
+			if ulimit > 65535 {
+				ulimit = 65535
+			}
+			args = append(args, "-u", strconv.Itoa(ulimit))
+		}
+		if batch := paramInt(p, "batch_size", 0); batch > 0 {
+			if batch > 65535 {
+				batch = 65535
+			}
+			args = append(args, "-b", strconv.Itoa(batch))
+		}
+		if tries := paramInt(p, "tries", 0); tries > 0 {
+			args = append(args, "--tries", strconv.Itoa(tries))
+		}
+		if timeoutMS := paramInt(p, "timeout_ms", 0); timeoutMS > 0 {
+			if timeoutMS < 100 {
+				timeoutMS = 100
+			}
+			if timeoutMS > 60000 {
+				timeoutMS = 60000
+			}
+			args = append(args, "-t", strconv.Itoa(timeoutMS))
+		}
+		if order := strings.ToLower(paramString(p, "scan_order")); order != "" {
+			if order != "serial" && order != "random" {
+				return nil, "", fmt.Errorf("rustscan scan_order must be serial or random")
+			}
+			args = append(args, "--scan-order", order)
+		}
+		if resolvers := paramString(p, "resolvers"); resolvers != "" {
+			args = append(args, "--resolver", resolvers)
+		}
+		if paramBool(p, "udp", false) {
+			args = append(args, "--udp")
+		}
+		return args, "output.txt", nil
 	case "katana":
 		threads := paramInt(p, "threads", defaultScanThreads())
 		args := []string{"-list", "/work/input.txt", "-jsonl", "-silent", "-o", "/work/output.jsonl",
@@ -1777,6 +1861,49 @@ var (
 
 func validPortSpec(spec string) bool {
 	return len(spec) <= 4096 && portSpec.MatchString(spec)
+}
+
+// appendRustscanPorts maps the shared port-spec syntax to rustscan's two
+// mutually exclusive forms: -r for one range and -p for a comma-separated
+// port list. Mixed ranges and lists are rejected instead of silently scanning
+// a different set than the operator requested.
+func appendRustscanPorts(args []string, spec string) ([]string, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return args, nil
+	}
+	if !validPortSpec(spec) {
+		return nil, fmt.Errorf("invalid port list %q", spec)
+	}
+	if strings.Contains(spec, ",") {
+		if strings.Contains(spec, "-") {
+			return nil, fmt.Errorf("rustscan accepts either a single range or a comma-separated port list")
+		}
+		for _, part := range strings.Split(spec, ",") {
+			port, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil || port < 1 || port > 65535 {
+				return nil, fmt.Errorf("invalid port list %q", spec)
+			}
+		}
+		return append(args, "-p", spec), nil
+	}
+	if strings.Contains(spec, "-") {
+		parts := strings.Split(spec, "-")
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("invalid port range %q", spec)
+		}
+		start, err1 := strconv.Atoi(parts[0])
+		end, err2 := strconv.Atoi(parts[1])
+		if err1 != nil || err2 != nil || start < 1 || end > 65535 || start > end {
+			return nil, fmt.Errorf("invalid port range %q", spec)
+		}
+		return append(args, "-r", spec), nil
+	}
+	port, err := strconv.Atoi(spec)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, fmt.Errorf("invalid port %q", spec)
+	}
+	return append(args, "-p", spec), nil
 }
 
 func allDigits(s string) bool {

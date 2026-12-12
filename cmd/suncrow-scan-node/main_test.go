@@ -492,6 +492,41 @@ func TestNaabuEngineCommandPortSelection(t *testing.T) {
 	}
 }
 
+func TestRustscanEngineCommandPortSelection(t *testing.T) {
+	args, out, err := engineCommand("rustscan", json.RawMessage(`{"top_ports":"1000"}`), "")
+	if err != nil || out != "output.txt" {
+		t.Fatalf("rustscan command: out=%q err=%v", out, err)
+	}
+	for _, want := range []string{"-a", "/work/input.txt", "-g", "--no-banner", "--no-config", "--top", "-u", "5000"} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("rustscan top args missing %q: %v", want, args)
+		}
+	}
+
+	args, _, err = engineCommand("rustscan", json.RawMessage(`{"ports":"1-1024"}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-r") || !slices.Contains(args, "1-1024") {
+		t.Fatalf("rustscan range args = %v", args)
+	}
+
+	args, _, err = engineCommand("rustscan", json.RawMessage(`{"ports":"80,443,8443"}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-p") || !slices.Contains(args, "80,443,8443") {
+		t.Fatalf("rustscan list args = %v", args)
+	}
+
+	if _, _, err := engineCommand("rustscan", json.RawMessage(`{"ports":"1-1024,3306"}`), ""); err == nil {
+		t.Fatal("rustscan mixed range and list must be rejected")
+	}
+	if _, _, err := engineCommand("rustscan", json.RawMessage(`{"top_ports":"full"}`), ""); err != nil {
+		t.Fatalf("rustscan full top_ports: %v", err)
+	}
+}
+
 func TestDNSXEngineCommandBruteforce(t *testing.T) {
 	args, out, err := engineCommand("dnsx", json.RawMessage(`{}`), "")
 	if err != nil || out != "output.txt" {
@@ -782,6 +817,9 @@ func TestScanNeedsRawSockets(t *testing.T) {
 	}
 	if scanNeedsRawSockets("naabu", json.RawMessage(`{"protocol":"udp"}`)) {
 		t.Fatal("only nmap UDP needs raw sockets")
+	}
+	if !scanNeedsRawSockets("rustscan", nil) {
+		t.Fatal("rustscan SYN scan needs raw sockets")
 	}
 }
 

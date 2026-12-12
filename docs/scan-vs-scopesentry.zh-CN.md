@@ -20,12 +20,17 @@
 > 只分发字典和 Nuclei 模板 ZIP，并逐包校验 SHA-256。它提升的是内容供应链可信度，
 > 不增加扫描引擎数量，因此不改变下表的引擎/插件计数口径。发布与验签规则见
 > `docs/scan-content-sources.zh-CN.md`。
+>
+> 2026-12-13 增量：接入 `rustscan 2.4.1` 作为可选高速 TCP 端口引擎，并新增内置
+> `port-surface-rustscan` 工作流（rustscan top-1000 → nmap 服务识别）。默认端口链路
+> 仍是 `naabu`，rustscan 只在操作员显式选择时启用，且仅支持 IPv4。引擎/工作流计数
+> 更新为 13 / 25。
 
 ## 1. 一句话结论
 
 - **ScopeSentry 仍然更“宽”**：17 个内置插件、插件市场、6,843 条 Web 指纹、
   20,024 行子域字典、10,769 行目录字典，以及 ksubdomain / rustscan 这类偏速度组件。
-- **Suncrow 明显更“深”**：12 个强类型引擎、24 条 DAG 工作流、结构化资产图谱、
+- **Suncrow 明显更“深”**：13 个强类型引擎、25 条 DAG 工作流、结构化资产图谱、
   多源归一与 provenance、作业差异/历史、候选与 finding 去重、AI 原生消费、
   scope/egress/镜像审计、节点生命周期、Ed25519 签名内容源和 active-passive 控制面。
 - **字典开箱覆盖已经追平**：Suncrow 保留 **309 / 216 条**的快速默认包，同时把
@@ -42,8 +47,8 @@
 
 | 指标 | Suncrow `10dca330` | ScopeSentry 两个仓 | 备注 |
 |---|---:|---:|---|
-| 扫描执行单元 | 12 个强类型引擎 | 17 个内置插件 | 两者不是同一计数口径 |
-| 编排模块 | 24 条内置 DAG 工作流 | 13 个主流水线模块 + PassiveScan/CustomPlugin | Suncrow 可按阶段组合 |
+| 扫描执行单元 | 13 个强类型引擎 | 17 个内置插件 | 两者不是同一计数口径 |
+| 编排模块 | 25 条内置 DAG 工作流 | 13 个主流水线模块 + PassiveScan/CustomPlugin | Suncrow 可按阶段组合 |
 | Web 指纹 | 374 条自有规则 + 6,842 条导入表达式规则 | 6,843 条规则 | 导入包保留 AGPL-3.0 来源和上游 commit |
 | 内置子域字典 | 309 条快速包 + 20,000 条 balanced 包 | 20,024 行 | 开箱覆盖已基本对等，Suncrow 默认仍走快速包 |
 | 内置目录字典 | 216 条快速包 + 20,115 条 balanced 包 | 10,769 行 | balanced 包更大，但不作为默认扫描强度 |
@@ -130,11 +135,11 @@
 
 | 能力 | Suncrow | ScopeSentry | 判断 |
 |---|---|---|---|
-| 工作流 | ✅ 24 条 DAG；typed stages；按阶段覆盖参数 | ✅ 13 主模块固定流水线 + 插件 | Suncrow 更灵活 |
+| 工作流 | ✅ 25 条 DAG；typed stages；按阶段覆盖参数 | ✅ 13 主模块固定流水线 + 插件 | Suncrow 更灵活 |
 | 定时调度 | ✅ cron/时区/错过策略/重叠策略/时间槽审计 | ✅ cron | Suncrow 更严格 |
 | 多节点 | ✅ 租约、标签、优先级、排空/维护、能力调度、资源健康 | ✅ 队列、节点模块配置、最大任务数 | Suncrow 更细 |
 | 版本治理 | ✅ 版本漂移、一键升级、闲时自动升级、维护态 | 🟡 插件安装/检查 | Suncrow 领先 |
-| 插件生态 | 🟡 固定 12 引擎；签名声明式采集器 + 注册源/审核/撤销/回滚 | ✅ 17 内置插件 + 插件市场 + 任意 Go 自定义插件 | ScopeSentry 更宽；Suncrow 边界更可控 |
+| 插件生态 | 🟡 固定 13 引擎；签名声明式采集器 + 注册源/审核/撤销/回滚 | ✅ 17 内置插件 + 插件市场 + 任意 Go 自定义插件 | ScopeSentry 更宽；Suncrow 边界更可控 |
 | MCP | ✅ 11 个只读资产/扫描/漏洞工具 | ✅ 17 个工具，可创建项目和扫描任务 | 定位不同，不建议为追平数量开放写权限 |
 | 授权/出网/审计 | ✅ scope 快照、Egress、镜像 digest、无 shell 引擎 | 🟡 用户/项目权限；自定义插件可执行进程 | Suncrow 更强 |
 | 控制面 HA | ✅ active-passive，角色租约和故障接管 | — 未核验到同级实现 | Suncrow 领先 |
@@ -142,8 +147,8 @@
 
 ## 5. Suncrow 已经对等或领先的部分
 
-1. 12 个固定版本引擎覆盖子域、DNS、HTTP、端口、服务、爬虫、目录、漏洞、敏感信息和被动 URL。
-2. 24 条可组合 DAG 工作流，覆盖 Web 基线、SPA、API、浏览器、目录、全端口、UDP、NSE、截图和秘密扫描。
+1. 13 个固定版本引擎覆盖子域、DNS、HTTP、端口、服务、爬虫、目录、漏洞、敏感信息和被动 URL。
+2. 25 条可组合 DAG 工作流，覆盖 Web 基线、SPA、API、浏览器、目录、全端口、UDP、NSE、截图和秘密扫描。
 3. nuclei-templates `v10.1.0` 固定进镜像，9,680 个 YAML，另有自定义/在线模板和 workflow。
 4. wildcard、IDN、IPv6、UDP、nmap NSE、自动泛解析过滤。
 5. 多源资产归一、provenance、质量分、资产族、CNAME/跳转关系。
@@ -170,7 +175,7 @@
 
 | # | 差距 | 说明 | 建议 |
 |---|---|---|---|
-| 4 | 大规模扫描速度 | ksubdomain 在超大字典、rustscan 在全端口场景更快；Suncrow 的 dnsx/naabu 更稳但未做大规模基准 | 用 1 万子域、10 万子域和 65,535 端口做 benchmark；只在收益明确时作为可选引擎，不替换默认链路 |
+| 4 | 大规模扫描速度 | rustscan 已作为可选端口引擎接入；ksubdomain 在超大字典场景仍更快，但依赖 libpcap/cgo 且无 linux/arm64 发布件，暂不接入。Suncrow 的 dnsx/naabu 更稳但未做大规模基准 | 用 1 万子域、10 万子域和 65,535 端口做 benchmark；rustscan 保持可选，不替换默认 naabu 链路；ksubdomain 只在解决 cgo/arm64 分发后评估 |
 | 5 | 内容包/插件分发规模 | Suncrow 已有签名采集器、注册源、撤销和回滚，但没有 ScopeSentry 那样的成熟公共插件市场 | 做“可信内容源”而不是任意 shell 市场：指纹包、字典包、POC 包和声明式采集器统一版本、签名、许可证和回滚 |
 | 6 | 内容质量评测 | 补齐数量后容易出现误报和重复结果 | 为指纹包和字典包增加命中率/误报率回归样本集，发布前自动评测 |
 
@@ -196,20 +201,21 @@
 
 **第三阶段：速度与生态**
 
-7. benchmark ksubdomain/rustscan；按节点能力作为可选引擎。
+7. rustscan 已作为可选引擎接入并纳入 benchmark；ksubdomain 在解决 libpcap/cgo 与 linux/arm64 分发前暂缓。
 8. 扩展可信采集器目录，但不引入任意 shell 插件；只导入经许可证审查的指纹数据，不复制其 POC、字典或前端资源。
 
 ## 8. 不建议照搬
 
 - 指纹库按 AGPL-3.0 导入并保留上游 commit、来源 URL 和商业使用附加条款提示；
   POC、字典和前端资源仍不直接复制，避免许可证和供应链边界失控。
-- 不把固定 12 引擎改成任意进程内插件。ScopeSentry 的 yaegi 自定义插件可使用标准库和
+- 不把固定 13 引擎改成任意进程内插件。ScopeSentry 的 yaegi 自定义插件可使用标准库和
   `os/exec`，灵活但安全边界明显弱于 Suncrow 的强类型引擎 + 签名声明式采集器。
 - 不为追平 MCP 工具数量开放写接口。Suncrow 的只读 MCP 更适合作为 Agent 资产上下文入口。
 - 不做两套资产库双向同步。Suncrow 资产图谱是唯一事实源，外部平台只做导入连接器。
 - 不引入 ScopeSentry 的“项目”概念。Suncrow 继续以企业、资产族、资产和任务范围组织数据；
   再叠一层项目会造成重复归属，并与企业权限、跨任务去重和资产归一冲突。
-- 不把“引入 ksubdomain/rustscan”当作默认答案。先 benchmark，再决定是否作为可选引擎。
+- 不把 rustscan 当作默认端口链路，也不为了追平而强行接入 ksubdomain：rustscan 保持操作员可选，
+  naabu 仍是默认；ksubdomain 需要先解决 libpcap/cgo 与 linux/arm64 分发问题。
 
 ## 9. 复验命令
 

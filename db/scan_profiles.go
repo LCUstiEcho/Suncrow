@@ -277,6 +277,18 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 			},
 		},
 		{
+			name:        "port-surface-rustscan",
+			description: "Top-1000 TCP port discovery with rustscan (raw SYN, IPv4 only), then nmap service and version detection",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{ID: "ports", Stage: "ports", Engine: "rustscan", Input: "host", BatchSize: 1,
+						Params: map[string]any{"top_ports": "1000"}},
+					{ID: "services", Stage: "services", Engine: "nmap", DependsOn: []string{"ports"}, Input: "host", BatchSize: 10},
+				},
+			},
+		},
+		{
 			name:        "full-port-surface",
 			description: "Full 1-65535 TCP port sweep with naabu, then nmap service and version detection",
 			definition: scan.ProfileDefinition{

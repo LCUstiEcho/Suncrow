@@ -8,12 +8,14 @@ Usage:
   scripts/benchmark-scan-node.sh --engine dnsx --target example.com \
       --wordlist /opt/suncrow/wordlists/subdomains-top20k.txt --i-authorize-target
   scripts/benchmark-scan-node.sh --engine naabu --target 192.0.2.10 --ports 1000 --i-authorize-target
+  scripts/benchmark-scan-node.sh --engine rustscan --target 192.0.2.10 --ports top:1000 --i-authorize-target
 
 Options:
-  --engine subfinder|dnsx|naabu
+  --engine subfinder|dnsx|naabu|rustscan
   --target <authorized host/domain>
   --wordlist <path inside the scan-node container>  (dnsx only)
-  --ports <1-65535|top:N|full>                     (naabu only, default: top:1000)
+  --ports <1-65535|top:N|full>                     (naabu/rustscan, default: top:1000;
+                                                    rustscan supports top:1000 or full)
   --repeat <count>                                 (default: 3)
   --service <compose service>                      (default: suncrow-scan-node)
   --i-authorize-target                             required safety acknowledgement
@@ -46,8 +48,8 @@ while (($# > 0)); do
 done
 
 case "$engine" in
-  subfinder|dnsx|naabu) ;;
-  *) echo "--engine must be subfinder, dnsx or naabu" >&2; exit 2 ;;
+  subfinder|dnsx|naabu|rustscan) ;;
+  *) echo "--engine must be subfinder, dnsx, naabu or rustscan" >&2; exit 2 ;;
 esac
 if [[ -z "$target" ]]; then
   echo "--target is required" >&2
@@ -92,6 +94,32 @@ naabu_ports_args() {
   esac
 }
 
+rustscan_ports_args() {
+  case "$ports" in
+    full) printf '%s' "-r 1-65535" ;;
+    top:1000) printf '%s' "--top" ;;
+    top:*)
+      echo "rustscan only supports --ports top:1000 or full" >&2
+      return 1
+      ;;
+    *)
+      if [[ ! "$ports" =~ ^[0-9,-]+$ ]]; then
+        echo "--ports must be full, top:1000 or a port list" >&2
+        return 1
+      fi
+      if [[ "$ports" == *-* && "$ports" == *,* ]]; then
+        echo "rustscan accepts either one range or a comma-separated list, not both" >&2
+        return 1
+      fi
+      if [[ "$ports" == *-* ]]; then
+        printf '%s' "-r $ports"
+      else
+        printf '%s' "-p $ports"
+      fi
+      ;;
+  esac
+}
+
 case "$engine" in
   subfinder)
     command_template="subfinder -d '$target' -silent -disable-update-check -o '__OUTPUT__'"
@@ -106,6 +134,14 @@ case "$engine" in
   naabu)
     port_args="$(naabu_ports_args)"
     command_template="naabu -host '$target' $port_args -silent -disable-update-check -json -o '__OUTPUT__'"
+    ;;
+  rustscan)
+    port_args="$(rustscan_ports_args)"
+    # The scan-node container itself does not hold NET_RAW. Run rustscan in a
+    # nested engine container with only that capability, mirroring production.
+    # The subshell keeps the benchmark harness's outer >/dev/null from
+    # overriding rustscan's stdout-to-file redirection.
+    command_template="( docker run --rm --cap-add NET_RAW --user 0:0 --network host --entrypoint /usr/local/bin/rustscan \"\${SUNCROW_SCAN_ENGINE_IMAGE:-suncrow-scan-engine:local}\" -a '$target' $port_args -g --no-banner --no-config > '__OUTPUT__' )"
     ;;
 esac
 
