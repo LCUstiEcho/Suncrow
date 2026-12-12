@@ -82,7 +82,7 @@ Agent 工具调用
 
 ## 6. 扫描节点
 
-### 6.1 引擎契约（`scan/engines.go`，12 个，版本锁定）
+### 6.1 引擎契约（`scan/engines.go`，13 个，版本锁定）
 
 | 引擎 | 版本 | 输入 | 用途 |
 |---|---|---|---|
@@ -90,6 +90,7 @@ Agent 工具调用
 | dnsx | 1.3.1 | 根域名 | 字典式 DNS 爆破，默认自动泛解析过滤 |
 | httpx | 1.6.9 | host / 子域 / URL | HTTP 探测、截图 |
 | naabu | 2.3.5 | IP / CIDR / host | 端口扫描 |
+| rustscan | 2.4.1 | IP / CIDR / host | 可选高速 TCP 端口发现；raw SYN，仅 IPv4，仅补 `NET_RAW` |
 | katana | 1.1.2 | URL | Web 爬虫 |
 | rad | 1.0 | URL | Chromium 浏览器爬虫，执行 JS 并跟踪渲染后的链接 |
 | nuclei | 3.3.7 | URL | 模板漏洞扫描 |
@@ -104,7 +105,7 @@ Agent 工具调用
 `directories-raft-small.txt`（20,115 行）和 `subdomains-top20k.txt`（20,000 行）。
 `nuclei-templates` 固定为 `v10.1.0`，当前为 9,680 个 YAML。模板和字典都随镜像构建固定，不自动更新。
 
-### 6.2 内置工作流（24 条）
+### 6.2 内置工作流（25 条）
 
 | 名称 | 阶段 |
 |---|---|
@@ -114,6 +115,7 @@ Agent 工具调用
 | `web-spa` | subfinder → httpx → katana（headless）→ nuclei |
 | `web-api` | subfinder → httpx → katana（JS/XHR）→ nuclei（可选 DAST） |
 | `port-surface` | naabu → nmap |
+| `port-surface-rustscan` | rustscan top-1000 → nmap（可选高速端口链路，IPv4 only） |
 | `port-surface-1000` | naabu top-1000 → nmap |
 | `full-port-surface` | naabu 1-65535 → nmap |
 | `domain-sweep` | subfinder |
