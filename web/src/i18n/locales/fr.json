@@ -5052,5 +5052,11 @@
   "Waiting for the target to return output…": "Waiting for the target to return output…",
   "WebShell": "WebShell",
   "WebShell file browsing, upload and download require the L4 approval flow.": "WebShell file browsing, upload and download require the L4 approval flow.",
-  "Yes": "Yes"
+  "Yes": "Yes",
+  "Asset ingest hooks": "Hooks d'ingestion d'actifs",
+  "Sliver operator token": "Jeton opérateur Sliver",
+  "A credential is already stored. Leave all fields empty to keep it, or replace the complete bundle.": "Un identifiant est déjà stocké. Laissez tous les champs vides pour le conserver, ou remplacez le bundle complet.",
+  "Paste the operator certificate, key, CA and Sliver operator token. They are write-only.": "Collez le certificat opérateur, la clé, le CA et le jeton opérateur Sliver. Ils sont en écriture seule.",
+  "Client certificate, private key, CA and operator token must be provided together.": "Le certificat client, la clé privée, le CA et le jeton opérateur doivent être fournis ensemble.",
+  "Client certificate, private key, CA and operator token are required.": "Le certificat client, la clé privée, le CA et le jeton opérateur sont requis."
 }

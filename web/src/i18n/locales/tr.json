@@ -5052,5 +5052,11 @@
   "Waiting for the target to return output…": "Waiting for the target to return output…",
   "WebShell": "WebShell",
   "WebShell file browsing, upload and download require the L4 approval flow.": "WebShell file browsing, upload and download require the L4 approval flow.",
-  "Yes": "Yes"
+  "Yes": "Yes",
+  "Asset ingest hooks": "Varlık alma kancaları",
+  "Sliver operator token": "Sliver operatör tokenı",
+  "A credential is already stored. Leave all fields empty to keep it, or replace the complete bundle.": "Zaten bir kimlik bilgisi saklanıyor. Korumak için tüm alanları boş bırakın veya paketin tamamını değiştirin.",
+  "Paste the operator certificate, key, CA and Sliver operator token. They are write-only.": "Operatör sertifikasını, anahtarı, CA'yı ve Sliver operatör tokenını yapıştırın. Salt yazılabilirler.",
+  "Client certificate, private key, CA and operator token must be provided together.": "İstemci sertifikası, özel anahtar, CA ve operatör tokenı birlikte verilmelidir.",
+  "Client certificate, private key, CA and operator token are required.": "İstemci sertifikası, özel anahtar, CA ve operatör tokenı gerekli."
 }

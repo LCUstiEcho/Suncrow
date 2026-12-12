@@ -313,7 +313,8 @@ CREATE TABLE c2_providers (
                       CHECK (kind IN ('sliver')),
     company_id      BIGINT NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
     endpoint        TEXT NOT NULL,
-    -- Sealed JSON: operator mTLS cert/key/CA PEM. Never returned by list/get.
+    -- Sealed JSON: operator mTLS cert/key/CA PEM + gRPC operator token.
+    -- Never returned by list/get.
     credential      JSONB NOT NULL DEFAULT '{}'::jsonb,
     tls_mode        TEXT NOT NULL DEFAULT 'verify'
                       CHECK (tls_mode IN ('verify','pinned')),
@@ -2059,7 +2060,7 @@ Sliver 的 gRPC 服务覆盖：
 
 | Suncrow | Sliver |
 | --- | --- |
-| `c2_providers.credential` | operator mTLS cert/key/CA（sealed） |
+| `c2_providers.credential` | operator mTLS cert/key/CA + gRPC operator token（sealed） |
 | `postex_sessions`（interactive） | `GetSessions` |
 | `postex_sessions`（beacon） | `GetBeacons` |
 | `postex_actions`（`exec`，interactive） | session 执行 RPC（流式） |
@@ -2154,8 +2155,9 @@ Sliver server 是**外部、有状态、由运维独立管理**的 C2 服务。S
   预分配长期 VM，按活跃演练池化，结束后归档或销毁。
 - Suncrow 只连 gRPC endpoint；listener/implant 端口由 Sliver 自己管理，Suncrow 不建
   listener、不生成/分发 payload。
-- `c2_providers.credential` 只存 sealed mTLS cert/key/CA；证书轮换由运维完成，再通过
-  UI 更新并写 audit。credential 为空时 Test/Sync 直接失败，不允许匿名 gRPC。
+- `c2_providers.credential` 只存 sealed mTLS cert/key/CA 和 Sliver operator token；
+  证书轮换由运维完成，再通过 UI 更新并写 audit。credential 为空或缺少 token 时
+  Test/Sync 直接失败，不允许匿名 gRPC。
 - P4 默认让 Sliver adapter 与 panel 同机部署（独立进程或独立容器），优先通过共享
   Unix socket 通信；只有同一网络命名空间（同容器或显式共享 netns）才使用 loopback
   mTLS，独立容器不能假设 `127.0.0.1` 互通。panel 只在建立/刷新 provider 连接时于

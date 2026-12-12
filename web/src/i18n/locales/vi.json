@@ -5052,5 +5052,11 @@
   "Waiting for the target to return output…": "Waiting for the target to return output…",
   "WebShell": "WebShell",
   "WebShell file browsing, upload and download require the L4 approval flow.": "WebShell file browsing, upload and download require the L4 approval flow.",
-  "Yes": "Yes"
+  "Yes": "Yes",
+  "Asset ingest hooks": "Hook nạp tài sản",
+  "Sliver operator token": "Token vận hành Sliver",
+  "A credential is already stored. Leave all fields empty to keep it, or replace the complete bundle.": "Thông tin xác thực đã được lưu. Để trống tất cả các trường để giữ nguyên hoặc thay thế toàn bộ gói.",
+  "Paste the operator certificate, key, CA and Sliver operator token. They are write-only.": "Dán chứng chỉ vận hành, khóa, CA và token vận hành Sliver. Chúng chỉ được ghi.",
+  "Client certificate, private key, CA and operator token must be provided together.": "Chứng chỉ máy khách, khóa riêng, CA và token vận hành phải được cung cấp cùng nhau.",
+  "Client certificate, private key, CA and operator token are required.": "Chứng chỉ máy khách, khóa riêng, CA và token vận hành là bắt buộc."
 }
