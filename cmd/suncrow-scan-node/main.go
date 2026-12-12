@@ -1330,6 +1330,12 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		}
 		args := []string{"-l", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl",
 			"-threads", strconv.Itoa(threads)}
+		if preview := paramInt(p, "body_preview", 8192); preview > 0 {
+			if preview > 32768 {
+				preview = 32768
+			}
+			args = append(args, "-bp", strconv.Itoa(preview))
+		}
 		if ua := scanUserAgent(); ua != "" {
 			args = append(args, "-H", "User-Agent: "+ua)
 		}
@@ -2345,8 +2351,18 @@ func observationsFromResult(res *ingest.Result, params json.RawMessage) []scan.S
 		}
 		raw, _ := json.Marshal(payload)
 		kind := a.Type
+		var matchContext *scan.ObservationMatchContext
+		if a.Type == "service" && a.URL != "" &&
+			(len(a.ResponseHeaders) > 0 || a.ResponseBodyPreview != "") {
+			matchContext = &scan.ObservationMatchContext{
+				URL:                 a.URL,
+				ResponseHeaders:     a.ResponseHeaders,
+				ResponseBodyPreview: a.ResponseBodyPreview,
+			}
+		}
 		out = append(out, scan.ScanObservation{
 			Kind: kind, AssetKey: key, ObservedAt: now, Data: raw, RecordHash: recordHash(kind, key, raw),
+			MatchContext: matchContext,
 		})
 	}
 	for _, cand := range res.Candidates {

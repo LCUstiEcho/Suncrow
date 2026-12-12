@@ -54,6 +54,9 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 			t.Errorf("default httpx args missing %s: %v", flag, args)
 		}
 	}
+	if idx := slices.Index(args, "-bp"); idx < 0 || idx+1 >= len(args) || args[idx+1] != "8192" {
+		t.Errorf("default httpx body preview missing: %v", args)
+	}
 
 	args, _, err = engineCommand("httpx", json.RawMessage(`{"jarm":false,"favicon":false,"screenshot":false}`), "")
 	if err != nil {
@@ -67,6 +70,14 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	}
 	if slices.Contains(args, "-ss") {
 		t.Fatalf("screenshot should stay disabled: %v", args)
+	}
+
+	args, _, err = engineCommand("httpx", json.RawMessage(`{"body_preview":0}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(args, "-bp") {
+		t.Fatalf("body preview 0 should disable -bp: %v", args)
 	}
 }
 

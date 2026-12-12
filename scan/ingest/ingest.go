@@ -119,9 +119,33 @@ type Asset struct {
 	EdgeEvidence     *edge.Evidence  `json:"edge_evidence,omitempty"`
 	TLS              json.RawMessage `json:"tls,omitempty"`
 	ResponseBodyHash string          `json:"response_body_hash,omitempty"`
+	// ResponseHeaders and ResponseBodyPreview are matching inputs for the
+	// web-fingerprint engine. They are deliberately excluded from JSON so they
+	// never reach scan history or asset rows; the scan-node carries them in the
+	// observation match context instead.
+	ResponseHeaders     map[string][]string `json:"-"`
+	ResponseBodyPreview string              `json:"-"`
 	// ScreenshotArtifactID is filled by the scan node after it uploads the
 	// screenshot file; parsers leave it zero.
 	ScreenshotArtifactID int64 `json:"screenshot_artifact_id,omitempty"`
+}
+
+// ApplyMatchInputs copies transient HTTP response evidence onto the asset while
+// enforcing the same bounds the parser uses. The control plane calls it for
+// node-supplied match contexts so a modified node cannot inflate a batch.
+func (a *Asset) ApplyMatchInputs(headers map[string][]string, bodyPreview string) {
+	if a == nil {
+		return
+	}
+	bounded := make(map[string]string, len(headers))
+	for key, values := range headers {
+		if len(values) == 0 {
+			continue
+		}
+		bounded[key] = values[0]
+	}
+	a.ResponseHeaders = boundedHeaderValues(bounded)
+	a.ResponseBodyPreview = boundedBodyPreview(bodyPreview)
 }
 
 // Fact is one fact produced by a parser. Detail is already a Go-quoted string.
@@ -570,6 +594,7 @@ type httpxResult struct {
 	FaviconURL    string            `json:"favicon_url"`
 	FaviconPath   string            `json:"favicon_path"`
 	ContentLength int64             `json:"content_length"`
+	BodyPreview   string            `json:"body_preview"`
 	Host          string            `json:"host"`
 	IP            string            `json:"ip"`
 	Header        map[string]string `json:"header"`
@@ -617,8 +642,9 @@ func (s *Result) addHttpx(line []byte) {
 	s.urls[u] = true
 	item := Asset{Type: "service", URL: u, PageTitle: r.Title, Technologies: r.Tech,
 		WebServer: r.Webserver, CDNName: r.CDNName, JARM: r.JARMHash, FaviconMMH3: r.Favicon,
-		FaviconURL: faviconURL(u, r.FaviconURL, r.FaviconPath), TLS: r.TLS, ResponseBodyHash: r.Hash.BodyMMH3}
-	edgeEvidence := edge.Inspect(stringHeaderValues(r.Header), r.Tech, r.Title, r.StatusCode)
+		FaviconURL: faviconURL(u, r.FaviconURL, r.FaviconPath), TLS: r.TLS, ResponseBodyHash: r.Hash.BodyMMH3,
+		ResponseHeaders: boundedHeaderValues(r.Header), ResponseBodyPreview: boundedBodyPreview(r.BodyPreview)}
+	edgeEvidence := edge.Inspect(item.ResponseHeaders, r.Tech, r.Title, r.StatusCode)
 	applyEdgeEvidence(&item, edgeEvidence)
 	for _, c := range []string{r.IP, r.Host} {
 		if ip := net.ParseIP(strings.TrimSpace(c)); ip != nil {
@@ -639,17 +665,55 @@ func (s *Result) addHttpx(line []byte) {
 			"host": StripUserinfo(r.Host), "ip": r.IP, "tls": r.TLS, "edge": edgeEvidence})
 }
 
-func stringHeaderValues(headers map[string]string) map[string][]string {
+const (
+	maxResponseHeaderCount = 64
+	maxResponseHeaderBytes = 16 << 10
+	maxResponseHeaderValue = 1024
+	maxBodyPreviewBytes    = 8 << 10
+)
+
+// boundedHeaderValues keeps fingerprint matching inputs small enough to travel
+// with a result batch. The limits also stop a hostile server from inflating a
+// scan result with unbounded header values.
+func boundedHeaderValues(headers map[string]string) map[string][]string {
 	if len(headers) == 0 {
 		return nil
 	}
-	out := make(map[string][]string, len(headers))
+	out := make(map[string][]string, min(len(headers), maxResponseHeaderCount))
+	total := 0
 	for key, value := range headers {
-		if value = strings.TrimSpace(value); value != "" {
-			out[key] = []string{value}
+		if len(out) >= maxResponseHeaderCount || total >= maxResponseHeaderBytes {
+			break
 		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if key == "" || value == "" {
+			continue
+		}
+		if len(key) > 256 {
+			key = key[:256]
+		}
+		if len(value) > maxResponseHeaderValue {
+			value = value[:maxResponseHeaderValue]
+		}
+		total += len(key) + len(value)
+		out[key] = []string{value}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
+}
+
+func boundedBodyPreview(body string) string {
+	if len(body) <= maxBodyPreviewBytes {
+		return body
+	}
+	cut := maxBodyPreviewBytes
+	for cut > 0 && cut < len(body) && body[cut]&0xc0 == 0x80 {
+		cut--
+	}
+	return body[:cut]
 }
 
 func applyEdgeEvidence(asset *Asset, evidence edge.Evidence) {

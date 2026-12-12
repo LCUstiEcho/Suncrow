@@ -3078,6 +3078,15 @@ export interface WebFingerprintRule {
   updated_at: string;
 }
 
+export interface WebFingerprintExpressionPackage {
+  source: string;
+  source_url: string;
+  license: string;
+  package: string;
+  package_version: string;
+  count: number;
+}
+
 export interface PageMonitor {
   id: number;
   company_id: number;

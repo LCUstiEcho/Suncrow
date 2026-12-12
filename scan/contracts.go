@@ -431,6 +431,18 @@ type ScanObservation struct {
 	ObservedAt time.Time       `json:"observed_at"`
 	Data       json.RawMessage `json:"data"`
 	RecordHash string          `json:"record_hash"`
+	// MatchContext carries bounded HTTP response evidence used only while
+	// ingesting this observation. It is never written to observation history.
+	MatchContext *ObservationMatchContext `json:"match_context,omitempty"`
+}
+
+// ObservationMatchContext is transient fingerprint-matching input. Headers and
+// the body preview can be large and may contain secrets, so the node sends them
+// separately from Data and the server discards them after matching.
+type ObservationMatchContext struct {
+	URL                 string              `json:"url,omitempty"`
+	ResponseHeaders     map[string][]string `json:"response_headers,omitempty"`
+	ResponseBodyPreview string              `json:"response_body_preview,omitempty"`
 }
 
 // Observation is a shorter alias for ScanObservation.

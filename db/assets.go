@@ -116,6 +116,8 @@ type AssetStore struct {
 	source        *AssetProvenanceInput
 	fpRules       []WebFingerprintRule
 	fpRulesLoaded bool
+	fpExprRules   []WebFingerprintExpressionRule
+	fpExprLoaded  bool
 }
 
 // Assets returns the asset store.

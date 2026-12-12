@@ -26,7 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { apiFetch } from "@/lib/api-fetch";
-import type { WebFingerprintRule } from "@/lib/types";
+import type { WebFingerprintExpressionPackage, WebFingerprintRule } from "@/lib/types";
 
 import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
 
@@ -60,6 +60,7 @@ const emptyDraft: RuleDraft = {
 
 export default function WebFingerprintsPage() {
   const [rules, setRules] = React.useState<RuleWithProvenance[]>([]);
+  const [packages, setPackages] = React.useState<WebFingerprintExpressionPackage[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [query, setQuery] = React.useState("");
   const [sourceFilter, setSourceFilter] = React.useState("");
@@ -79,6 +80,7 @@ export default function WebFingerprintsPage() {
     try {
       const r = await api.scanFingerprints();
       setRules(r.rules ?? []);
+      setPackages(r.packages ?? []);
     } catch (err) {
       toast.error(t("Failed to load fingerprint rules: {error}", { error: (err as Error).message }));
     } finally {
@@ -228,6 +230,39 @@ export default function WebFingerprintsPage() {
         }
       />
 
+      {packages.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs">
+          <Badge variant="outline" className="gap-1 font-normal">
+            <FingerprintIcon className="size-3.5" />
+            {t("Bundled fingerprint packs")}
+          </Badge>
+          {packages.map((pack) => (
+            <span key={`${pack.source}:${pack.package_version}`} className="flex items-center gap-1.5">
+              <Badge variant="secondary" className="font-mono text-[10px]">
+                {pack.package}@{pack.package_version}
+              </Badge>
+              <span className="tabular-nums">
+                {pack.count.toLocaleString()} {t("rules")}
+              </span>
+              <span className="text-muted-foreground">{pack.license}</span>
+              {pack.source_url ? (
+                <a
+                  href={pack.source_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-muted-foreground underline-offset-2 hover:underline"
+                >
+                  {t("Source")}
+                </a>
+              ) : null}
+            </span>
+          ))}
+          <span className="text-muted-foreground">
+            {t("Read-only pack matched on title, headers and a bounded body preview.")}
+          </span>
+        </div>
+      ) : null}
+
       <Card className="min-h-0 flex-1 overflow-hidden">
         <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
           <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
@@ -247,7 +282,9 @@ export default function WebFingerprintsPage() {
                 onChange={(event) => setSourceFilter(event.target.value)}
                 className="h-8 w-44"
               >
-                <NativeSelectOption value="">{t("Source")}: {t("All")}</NativeSelectOption>
+                <NativeSelectOption value="">
+                  {t("Source")}: {t("All")}
+                </NativeSelectOption>
                 {sources.map((source) => (
                   <NativeSelectOption key={source} value={source}>
                     {source}
@@ -374,9 +411,7 @@ export default function WebFingerprintsPage() {
                 <NativeSelect
                   className="w-full"
                   value={draft.match_type}
-                  onChange={(e) =>
-                    setDraft({ ...draft, match_type: e.target.value as RuleDraft["match_type"] })
-                  }
+                  onChange={(e) => setDraft({ ...draft, match_type: e.target.value as RuleDraft["match_type"] })}
                 >
                   <NativeSelectOption value="contains">contains</NativeSelectOption>
                   <NativeSelectOption value="equals">equals</NativeSelectOption>
@@ -458,9 +493,7 @@ export default function WebFingerprintsPage() {
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>{t("Import")}</DialogTitle>
-            <DialogDescription>
-              {t("Upload")} JSON / ZIP
-            </DialogDescription>
+            <DialogDescription>{t("Upload")} JSON / ZIP</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">

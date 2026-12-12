@@ -23,9 +23,9 @@
 - **字典开箱覆盖已经追平**：Suncrow 保留 **312 / 219 行**的快速默认包，同时把
   **20,000 行子域**和 **20,115 行目录**的 balanced 包固定进扫描镜像；可通过
   `wordlist_profile=small|balanced` 按工作流选择。ScopeSentry 为 20,024 / 10,769 行。
-- **当前最大内容差距是 Web 指纹**：Suncrow 已从 185 条扩充到 **374 条**，但
-  ScopeSentry 仍有 **6,843 条**。下一步应继续做版本化、带来源/许可证和回归样例的
-  指纹内容包，而不是再盲目增加扫描引擎。
+- **Web 指纹覆盖已追平**：Suncrow 保留 **374 条自有规则**，并以独立
+  `scopesentry-bundled` 包导入 **6,842 条** ScopeSentry 规则（标题、响应头、
+  8KB 正文预览和嵌套 AND/OR）。两套规则独立标记来源、许可证和上游 commit。
 - Suncrow 的漏洞模板并不弱：节点镜像固定 ProjectDiscovery `nuclei-templates`
   `v10.1.0`，本次核验为 **9,680 个 YAML**，并支持自定义模板/POC、在线模板 URL 和
   workflow URL。真正需要补的是 Web 指纹与字典，而不是盲目扩大 nuclei 数量。
@@ -36,7 +36,7 @@
 |---|---:|---:|---|
 | 扫描执行单元 | 12 个强类型引擎 | 17 个内置插件 | 两者不是同一计数口径 |
 | 编排模块 | 24 条内置 DAG 工作流 | 13 个主流水线模块 + PassiveScan/CustomPlugin | Suncrow 可按阶段组合 |
-| Web 指纹 | 374 条补充规则 | 6,843 条规则 | Suncrow 的 httpx 本身仍带 wappalyzergo |
+| Web 指纹 | 374 条自有规则 + 6,842 条导入表达式规则 | 6,843 条规则 | 导入包保留 AGPL-3.0 来源和上游 commit |
 | 内置子域字典 | 312 行快速包 + 20,000 行 balanced 包 | 20,024 行 | 开箱覆盖已基本对等，Suncrow 默认仍走快速包 |
 | 内置目录字典 | 219 行快速包 + 20,115 行 balanced 包 | 10,769 行 | balanced 包更大，但不作为默认扫描强度 |
 | 漏洞模板 | nuclei-templates `v10.1.0`，9,680 个 YAML | nuclei + POC 导入 | ScopeSentry 未核验到同规模随仓模板包 |
@@ -98,7 +98,7 @@
 | 能力 | Suncrow | ScopeSentry | 判断 |
 |---|---|---|---|
 | HTTP 测绘/截图 | ✅ httpx 全字段；自动截图补全、重试、失效引用清理 | ✅ httpx + screenshot | 对等；Suncrow 自动补全更强 |
-| Web 指纹 | 🟡 httpx/wappalyzergo + 374 条补充规则 + 导入包 | ✅ wappalyzergo + 6,843 条规则 | ScopeSentry 规则覆盖仍明显更强 |
+| Web 指纹 | ✅ httpx/wappalyzergo + 374 条自有规则 + 6,842 条导入规则；标题/响应头/8KB 正文 | ✅ wappalyzergo + 6,843 条规则 | 规则数量基本对等；Suncrow 仍缺完整正文匹配 |
 | 目录扫描 | ✅ ffuf 2.3.0，自动校准、递归、内容管理 | ✅ SentryDir | 引擎能力对等 |
 | 内置目录字典 | ✅ 219 行快速包 + 20,115 行 balanced 包 | ✅ 10,769 行 | Suncrow 的 balanced 包已超过对方，默认仍保持轻量 |
 | 漏洞扫描 | ✅ nuclei 3.3.7 + 9,680 个固定模板；自定义/在线模板 | ✅ nuclei 3.3.6 + POC 导入 | 对等；Suncrow 随镜像模板更完整 |
@@ -155,7 +155,7 @@
 
 | # | 差距 | 现状 | 影响 | 建议 |
 |---|---|---|---|---|
-| 1 | 内置 Web 指纹库 | Suncrow 374 条补充规则；ScopeSentry 6,843 条 | 国产 OA、安全设备、BMC、视频设备和行业系统已有基础覆盖，但长尾产品仍不足 | 继续做版本化、带来源/许可证和回归样例的指纹内容包，优先补行业系统与设备型号差异 |
+| 1 | 内置 Web 指纹库 | Suncrow 374 条自有规则 + 6,842 条 ScopeSentry 导入规则；ScopeSentry 6,843 条 | 长尾产品覆盖已接近，但导入包只使用标题、响应头和 8KB 正文预览 | 为导入包增加命中率/误报率回归样例，并按需提高正文预览上限或做正文特征摘要 |
 | 2 | Android/小程序官方采集 | Suncrow 有 iOS、授权商店适配器、手工导入；ScopeSentry 公开代码未核验自动采集器 | 移动端资产覆盖依赖运营方接口，无法稳定自动化 | 只接有正式授权的 Google/华为/小米/OPPO/vivo/应用宝及微信/支付宝/百度小程序接口，并保留来源和授权凭据 |
 
 ### P1：影响规模、生态和长期运营
@@ -176,7 +176,7 @@
 
 **第一阶段：内容覆盖（最高优先级）**
 
-1. 已落地第一版 curated 包：374 条自有 Web 指纹，固定 commit + SHA-256 的 20k 子域/20k 目录 balanced 字典。
+1. 已落地第一版 curated 包：374 条自有 Web 指纹、6,842 条 ScopeSentry 导入规则，固定 commit + SHA-256 的 20k 子域/20k 目录 balanced 字典。
 2. 建立签名内容包格式，统一承载 Web 指纹、子域字典、目录字典、nuclei 模板/POC 和采集器清单。
 3. 继续扩充高价值国产系统、安全设备、BMC、视频设备和行业系统指纹，并保留来源、许可证和版本。
 4. 增加包级回归样例，评测命中率、误报率和去重效果；内容包支持按节点能力按需下载与回滚。
@@ -189,12 +189,12 @@
 **第三阶段：速度与生态**
 
 7. benchmark ksubdomain/rustscan；按节点能力作为可选引擎。
-8. 扩展可信采集器目录，但不引入任意 shell 插件，不复制 ScopeSentry 的指纹、POC、字典或前端资源。
+8. 扩展可信采集器目录，但不引入任意 shell 插件；只导入经许可证审查的指纹数据，不复制其 POC、字典或前端资源。
 
 ## 8. 不建议照搬
 
-- 不直接复制 ScopeSentry 的指纹库、POC、字典或前端资源。ScopeSentry 使用 AGPL-3.0
-  并带商业使用附加条款，必须先做许可证和再分发审查。
+- 指纹库按 AGPL-3.0 导入并保留上游 commit、来源 URL 和商业使用附加条款提示；
+  POC、字典和前端资源仍不直接复制，避免许可证和供应链边界失控。
 - 不把固定 12 引擎改成任意进程内插件。ScopeSentry 的 yaegi 自定义插件可使用标准库和
   `os/exec`，灵活但安全边界明显弱于 Suncrow 的强类型引擎 + 签名声明式采集器。
 - 不为追平 MCP 工具数量开放写接口。Suncrow 的只读 MCP 更适合作为 Agent 资产上下文入口。
@@ -208,6 +208,7 @@
 rg -n 'Engine:' scan/engines.go
 rg -n 'name:\s+"[a-z0-9-]+"' db/scan_profiles.go
 (Select-String -Path db/web_fingerprint_builtin.go -Pattern '^\s*\{"[^"]+",').Matches.Count
+python -c "import gzip,json; p=json.load(gzip.open('db/fingerprints/scopesentry_fingerprints.json.gz')); print(p['rule_count'])"
 Get-Content scan/wordlists/subdomains.txt | Measure-Object -Line
 Get-Content scan/wordlists/common.txt | Measure-Object -Line
 Get-Content scan/wordlists/SOURCES.md

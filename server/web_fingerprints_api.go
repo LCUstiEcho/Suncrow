@@ -18,7 +18,12 @@ func (s *Server) listWebFingerprintRules(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
+	packages, err := s.m.pg.ListWebFingerprintExpressionPackages()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": rules, "packages": packages})
 }
 
 func (s *Server) createWebFingerprintRule(w http.ResponseWriter, r *http.Request) {

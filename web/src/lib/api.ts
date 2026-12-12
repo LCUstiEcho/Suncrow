@@ -207,6 +207,7 @@ import type {
   UserAuditEvent,
   UserRole,
   UserSession,
+  WebFingerprintExpressionPackage,
   WebFingerprintRule,
   WebShellConnection,
   WebShellConnectionInput,
@@ -2388,7 +2389,8 @@ export const api = {
     return httpMultipart<{ content: ScanContent }>("/scan/content", body);
   },
   scanDeleteContent: (id: number) => del<{ deleted: number }>(`/scan/content/${id}`),
-  scanFingerprints: () => get<{ rules: WebFingerprintRule[] }>("/scan/fingerprints"),
+  scanFingerprints: () =>
+    get<{ rules: WebFingerprintRule[]; packages?: WebFingerprintExpressionPackage[] }>("/scan/fingerprints"),
   scanCreateFingerprint: (body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">) =>
     post<{ rule: WebFingerprintRule }>("/scan/fingerprints", body),
   scanUpdateFingerprint: (id: number, body: Omit<WebFingerprintRule, "id" | "created_at" | "updated_at">) =>
