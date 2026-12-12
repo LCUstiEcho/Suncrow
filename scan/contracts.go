@@ -350,14 +350,18 @@ type Node struct {
 	MaxConcurrency int             `json:"max_concurrency"`
 	Labels         json.RawMessage `json:"labels"`
 	Version        string          `json:"version"`
-	RegisteredAt   time.Time       `json:"registered_at"`
-	LastHeartbeat  *time.Time      `json:"last_heartbeat,omitempty"`
-	LastError      string          `json:"last_error"`
-	LastErrorAt    *time.Time      `json:"last_error_at,omitempty"`
-	DisabledAt     *time.Time      `json:"disabled_at,omitempty"`
-	DrainedAt      *time.Time      `json:"drained_at,omitempty"`
-	DeletedAt      *time.Time      `json:"deleted_at,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
+	// ControlPlaneURL is the endpoint the node is currently using. It is
+	// reported in every heartbeat so the panel can show whether an endpoint
+	// migration is still pending.
+	ControlPlaneURL string     `json:"control_plane_url,omitempty"`
+	RegisteredAt    time.Time  `json:"registered_at"`
+	LastHeartbeat   *time.Time `json:"last_heartbeat,omitempty"`
+	LastError       string     `json:"last_error"`
+	LastErrorAt     *time.Time `json:"last_error_at,omitempty"`
+	DisabledAt      *time.Time `json:"disabled_at,omitempty"`
+	DrainedAt       *time.Time `json:"drained_at,omitempty"`
+	DeletedAt       *time.Time `json:"deleted_at,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
 	// Health and LastCommand are computed by the HTTP layer from the last
 	// heartbeat and the command queue. They are not stored columns.
 	Health      *NodeHealth  `json:"health,omitempty"`
@@ -1198,11 +1202,12 @@ type NodeRegisterRequest struct {
 
 // NodeHeartbeatRequest reports liveness and capabilities.
 type NodeHeartbeatRequest struct {
-	InstanceID   string          `json:"instance_id"`
-	Status       string          `json:"status"`
-	Version      string          `json:"version"`
-	Capabilities json.RawMessage `json:"capabilities"`
-	LastError    string          `json:"last_error,omitempty"`
+	InstanceID      string          `json:"instance_id"`
+	Status          string          `json:"status"`
+	Version         string          `json:"version"`
+	ControlPlaneURL string          `json:"control_plane_url,omitempty"`
+	Capabilities    json.RawMessage `json:"capabilities"`
+	LastError       string          `json:"last_error,omitempty"`
 }
 
 // WorkClaim is one leased work item plus the engine metadata the node needs.

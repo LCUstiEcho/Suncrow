@@ -173,7 +173,7 @@ func (s *ScanStore) ListScanNodes(includeDeleted bool) ([]scan.Node, error) {
 SELECT id, name, kind, managed_by, deletable, desired_state, status, instance_id,
        priority, token_hash, token_revoked_at, capabilities, max_concurrency, labels,
        version, registered_at, last_heartbeat, last_error, last_error_at,
-       disabled_at, drained_at, deleted_at, created_at
+       disabled_at, drained_at, deleted_at, created_at, control_plane_url
 FROM scan_nodes ` + where + ` ORDER BY kind, priority, id`)
 	if err != nil {
 		return nil, err
@@ -196,7 +196,7 @@ func (s *ScanStore) GetScanNode(id int64) (*scan.Node, error) {
 SELECT id, name, kind, managed_by, deletable, desired_state, status, instance_id,
        priority, token_hash, token_revoked_at, capabilities, max_concurrency, labels,
        version, registered_at, last_heartbeat, last_error, last_error_at,
-       disabled_at, drained_at, deleted_at, created_at
+       disabled_at, drained_at, deleted_at, created_at, control_plane_url
 FROM scan_nodes WHERE id=$1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrScanNodeNotFound
@@ -261,7 +261,8 @@ func scanNodeRow(sc interface{ Scan(...any) error }) (*scan.Node, error) {
 	if err := sc.Scan(&n.ID, &n.Name, &n.Kind, &n.ManagedBy, &n.Deletable,
 		&n.DesiredState, &n.Status, &n.InstanceID, &n.Priority, &n.TokenHash,
 		&revoked, &caps, &n.MaxConcurrency, &labels, &n.Version, &n.RegisteredAt,
-		&lastHB, &n.LastError, &lastErrAt, &disabledAt, &drainedAt, &deletedAt, &n.CreatedAt); err != nil {
+		&lastHB, &n.LastError, &lastErrAt, &disabledAt, &drainedAt, &deletedAt, &n.CreatedAt,
+		&n.ControlPlaneURL); err != nil {
 		return nil, err
 	}
 	n.TokenRevokedAt = nullTimePtr(revoked)
@@ -546,7 +547,7 @@ func (s *ScanStore) AuthenticateScanNode(token string) (*scan.Node, error) {
 SELECT id, name, kind, managed_by, deletable, desired_state, status, instance_id,
        priority, token_hash, token_revoked_at, capabilities, max_concurrency, labels,
        version, registered_at, last_heartbeat, last_error, last_error_at,
-       disabled_at, drained_at, deleted_at, created_at
+       disabled_at, drained_at, deleted_at, created_at, control_plane_url
 FROM scan_nodes WHERE token_hash=$1`, tokenHash(token)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrScanNodeNotFound
@@ -562,6 +563,7 @@ FROM scan_nodes WHERE token_hash=$1`, tokenHash(token)))
 
 // HeartbeatScanNode refreshes liveness and fences an older instance.
 func (s *ScanStore) HeartbeatScanNode(nodeID int64, req scan.NodeHeartbeatRequest) (*scan.Node, error) {
+	controlPlaneURL := truncateScanNodeField(req.ControlPlaneURL, 512)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -591,8 +593,10 @@ SELECT instance_id, token_revoked_at, deleted_at FROM scan_nodes WHERE id=$1 FOR
 		if _, err := tx.Exec(`
 UPDATE scan_nodes SET instance_id=$1, status=$2, last_heartbeat=now(), version=$3,
        capabilities=COALESCE(NULLIF($4::jsonb,'{}'::jsonb),capabilities),
-       last_error=$5, last_error_at=CASE WHEN $5='' THEN last_error_at ELSE now() END
-WHERE id=$6`, req.InstanceID, status, strings.TrimSpace(req.Version), rawJSONOrObject(req.Capabilities), strings.TrimSpace(req.LastError), nodeID); err != nil {
+       last_error=$5, last_error_at=CASE WHEN $5='' THEN last_error_at ELSE now() END,
+       control_plane_url=CASE WHEN $7='' THEN control_plane_url ELSE $7 END
+WHERE id=$6`, req.InstanceID, status, strings.TrimSpace(req.Version), rawJSONOrObject(req.Capabilities),
+			strings.TrimSpace(req.LastError), nodeID, controlPlaneURL); err != nil {
 			return nil, err
 		}
 		if err := insertNodeEvent(tx, nodeID, "instance_superseded", "a new process instance replaced the old one"); err != nil {
@@ -607,9 +611,10 @@ WHERE id=$6`, req.InstanceID, status, strings.TrimSpace(req.Version), rawJSONOrO
 UPDATE scan_nodes SET status=$1, last_heartbeat=now(), version=$2,
        capabilities=COALESCE(NULLIF($3::jsonb,'{}'::jsonb),capabilities),
        last_error=$4, last_error_at=CASE WHEN $4='' THEN last_error_at ELSE now() END,
-       instance_id=CASE WHEN $5='' THEN instance_id ELSE $5 END
-WHERE id=$6`, status, strings.TrimSpace(req.Version), rawJSONOrObject(req.Capabilities),
-			strings.TrimSpace(req.LastError), strings.TrimSpace(req.InstanceID), nodeID); err != nil {
+       instance_id=CASE WHEN $5='' THEN instance_id ELSE $5 END,
+       control_plane_url=CASE WHEN $6='' THEN control_plane_url ELSE $6 END
+WHERE id=$7`, status, strings.TrimSpace(req.Version), rawJSONOrObject(req.Capabilities),
+			strings.TrimSpace(req.LastError), strings.TrimSpace(req.InstanceID), controlPlaneURL, nodeID); err != nil {
 			return nil, err
 		}
 	}
@@ -627,6 +632,14 @@ func insertNodeEvent(tx *sql.Tx, nodeID int64, event, reason string) error {
 INSERT INTO scan_node_events(node_id, event, reason, payload)
 VALUES ($1,$2,$3,'{}'::jsonb)`, nodeID, event, reason)
 	return err
+}
+
+func truncateScanNodeField(value string, limit int) string {
+	value = strings.TrimSpace(value)
+	if limit <= 0 || len(value) <= limit {
+		return value
+	}
+	return value[:limit]
 }
 
 // NodeWorkHeartbeat renews a lease and reports cancellation.

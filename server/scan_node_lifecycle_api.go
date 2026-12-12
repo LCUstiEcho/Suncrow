@@ -28,6 +28,7 @@ func (s *Server) enrichScanNodes(items []scan.Node) {
 	if store == nil {
 		for i := range items {
 			health := scan.EvaluateNodeHealth(&items[i], BuildVersion)
+			s.applyScanNodeEndpointHealth(&items[i], &health)
 			items[i].Health = &health
 		}
 		return
@@ -42,6 +43,7 @@ func (s *Server) enrichScanNodes(items []scan.Node) {
 	}
 	for i := range items {
 		health := scan.EvaluateNodeHealth(&items[i], BuildVersion)
+		s.applyScanNodeEndpointHealth(&items[i], &health)
 		items[i].Health = &health
 		if cmd, ok := commands[items[i].ID]; ok {
 			copy := cmd
@@ -55,12 +57,29 @@ func (s *Server) enrichOneScanNode(node *scan.Node) {
 		return
 	}
 	health := scan.EvaluateNodeHealth(node, BuildVersion)
+	s.applyScanNodeEndpointHealth(node, &health)
 	node.Health = &health
 	if store := s.scanStore(); store != nil {
 		if commands, err := store.ListScanNodeCommands(node.ID, 1); err == nil && len(commands) > 0 {
 			cmd := commands[0]
 			node.LastCommand = &cmd
 		}
+	}
+}
+
+// applyScanNodeEndpointHealth compares the node's reported control-plane URL
+// with the explicitly configured migration target. A node that has not
+// reported an endpoint yet (older build) is not marked as drifting; the UI
+// shows "not reported" instead.
+func (s *Server) applyScanNodeEndpointHealth(node *scan.Node, health *scan.NodeHealth) {
+	if node == nil || health == nil || node.Kind == scan.NodeKindLocal {
+		return
+	}
+	expected := strings.TrimRight(s.scanControlPlaneAdvert(), "/")
+	health.ExpectedControlPlaneURL = expected
+	reported := strings.TrimRight(strings.TrimSpace(node.ControlPlaneURL), "/")
+	if expected != "" && reported != "" {
+		health.ControlPlaneDrift = reported != expected
 	}
 }
 

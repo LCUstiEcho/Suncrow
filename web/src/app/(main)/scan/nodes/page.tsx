@@ -1134,6 +1134,31 @@ function NodeCard({
                 <span className="text-[10px] text-muted-foreground">{t("Version not reported")}</span>
               )}
             </div>
+            {node.kind === "remote" && (
+              <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-muted-foreground">{t("Control plane")}</span>
+                <Badge variant="outline" className="max-w-full truncate font-mono text-[10px]">
+                  {node.control_plane_url || t("Not reported")}
+                </Badge>
+                {health?.control_plane_drift && health.expected_control_plane_url && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Badge
+                        variant="outline"
+                        className="cursor-help border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-400"
+                        tabIndex={0}
+                      >
+                        <TriangleAlertIcon className="size-3" />
+                        {t("Endpoint drift")}
+                      </Badge>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-[28rem] break-all">
+                      {t("Expected: {url}", { url: health.expected_control_plane_url })}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1 border-l pl-3 text-right text-[10px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">

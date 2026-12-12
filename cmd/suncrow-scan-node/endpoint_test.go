@@ -99,6 +99,54 @@ func TestApplyAdvertisedControlPlaneRejectsPublicHTTP(t *testing.T) {
 	}
 }
 
+func TestTryFallbackControlPlaneUsesReachableInstallEndpoint(t *testing.T) {
+	t.Setenv("SUNCROW_SCAN_ALLOW_INSECURE_HTTP", "0")
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/health" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer fallback.Close()
+
+	dir := t.TempDir()
+	c := &nodeClient{
+		cfg:                  config{controlPlane: "http://127.0.0.1:1", stateDir: dir},
+		fallbackControlPlane: fallback.URL,
+		http:                 &http.Client{Timeout: 5 * time.Second},
+	}
+	c.controlPlane = "https://broken.example.com"
+	c.tryFallbackControlPlane(context.Background())
+	if got := c.controlPlaneURL(); got != fallback.URL {
+		t.Fatalf("control plane = %q, want fallback %q", got, fallback.URL)
+	}
+	if got, err := readControlPlaneState(dir); err != nil {
+		t.Fatal(err)
+	} else if got != fallback.URL {
+		t.Fatalf("persisted fallback = %q", got)
+	}
+}
+
+func TestTryFallbackControlPlaneKeepsCurrentWhenFallbackFails(t *testing.T) {
+	t.Setenv("SUNCROW_SCAN_ALLOW_INSECURE_HTTP", "0")
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "not ready", http.StatusServiceUnavailable)
+	}))
+	defer fallback.Close()
+
+	c := &nodeClient{
+		cfg:                  config{controlPlane: "https://broken.example.com", stateDir: t.TempDir()},
+		fallbackControlPlane: fallback.URL,
+		http:                 &http.Client{Timeout: 5 * time.Second},
+	}
+	c.controlPlane = "https://broken.example.com"
+	c.tryFallbackControlPlane(context.Background())
+	if got := c.controlPlaneURL(); got != "https://broken.example.com" {
+		t.Fatalf("control plane moved to unhealthy fallback: %q", got)
+	}
+}
+
 func fileMode(t *testing.T, path string) os.FileMode {
 	t.Helper()
 	info, err := os.Stat(path)

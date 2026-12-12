@@ -38,29 +38,30 @@ import (
 )
 
 type config struct {
-	controlPlane      string
-	stateDir          string
-	forceControlPlane bool
-	nodeToken         string
-	registrationToken string
-	tokenFile         string
-	name              string
-	instanceID        string
-	version           string
-	pollInterval      time.Duration
-	heartbeatInterval time.Duration
-	leaseHeartbeat    time.Duration
-	maxConcurrency    int
-	docker            string
-	engineImage       string
-	allowUnpinned     bool
-	dockerNetwork     string
-	egressProxy       string
-	requireEgress     bool
-	engineMemory      string
-	engineCPUs        string
-	workRoot          string
-	workTimeout       time.Duration
+	controlPlane         string
+	fallbackControlPlane string
+	stateDir             string
+	forceControlPlane    bool
+	nodeToken            string
+	registrationToken    string
+	tokenFile            string
+	name                 string
+	instanceID           string
+	version              string
+	pollInterval         time.Duration
+	heartbeatInterval    time.Duration
+	leaseHeartbeat       time.Duration
+	maxConcurrency       int
+	docker               string
+	engineImage          string
+	allowUnpinned        bool
+	dockerNetwork        string
+	egressProxy          string
+	requireEgress        bool
+	engineMemory         string
+	engineCPUs           string
+	workRoot             string
+	workTimeout          time.Duration
 }
 
 // version is stamped by Dockerfile.scan-engine (-X main.version=...). It is
@@ -104,6 +105,10 @@ func main() {
 	if strings.TrimSpace(cfg.stateDir) == "" {
 		cfg.stateDir = cfg.workRoot
 	}
+	// Keep the install-time endpoint as a last-resort fallback. A persisted
+	// HTTPS migration may later become unreachable; the node can then probe the
+	// address that was reachable when it was enrolled.
+	cfg.fallbackControlPlane = cfg.controlPlane
 	havePersisted := false
 	if !cfg.forceControlPlane {
 		saved, err := readControlPlaneState(cfg.stateDir)
@@ -148,7 +153,11 @@ func main() {
 	}
 	log.Printf("[scan-node] starting version=%s name=%q control-plane=%s work-root=%s engine-image=%s concurrency=%d",
 		cfg.version, cfg.name, cfg.controlPlane, cfg.workRoot, cfg.engineImage, cfg.maxConcurrency)
-	client := &nodeClient{cfg: cfg, http: &http.Client{Timeout: 30 * time.Second}}
+	client := &nodeClient{
+		cfg:                  cfg,
+		fallbackControlPlane: cfg.fallbackControlPlane,
+		http:                 &http.Client{Timeout: 30 * time.Second},
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if cfg.nodeToken == "" {
@@ -319,21 +328,22 @@ func randomID() string {
 }
 
 type nodeClient struct {
-	cfg             config
-	http            *http.Client
-	endpointMu      sync.RWMutex
-	controlPlane    string
-	probeMu         sync.Mutex
-	probeCandidate  string
-	probeAfter      time.Time
-	tokenMu         sync.Mutex
-	contentMu       sync.Mutex
-	providerMu      sync.Mutex
-	token           string
-	providerYAML    string
-	providerFetched time.Time
-	fails           atomic.Int32
-	upgrading       atomic.Bool
+	cfg                  config
+	http                 *http.Client
+	fallbackControlPlane string
+	endpointMu           sync.RWMutex
+	controlPlane         string
+	probeMu              sync.Mutex
+	probeCandidate       string
+	probeAfter           time.Time
+	tokenMu              sync.Mutex
+	contentMu            sync.Mutex
+	providerMu           sync.Mutex
+	token                string
+	providerYAML         string
+	providerFetched      time.Time
+	fails                atomic.Int32
+	upgrading            atomic.Bool
 }
 
 func (c *nodeClient) apiBase() string {
@@ -511,6 +521,9 @@ func (c *nodeClient) heartbeatLoop(ctx context.Context) error {
 			// changes the instance id, expires the leases held by running
 			// engines, and turns one slow result write into a retry storm.
 			// Keep retrying; the control plane fences stale results by epoch.
+			if n%controlPlaneFallbackAfter == 0 {
+				c.tryFallbackControlPlane(ctx)
+			}
 		} else if n := c.fails.Swap(0); n > 0 {
 			log.Printf("[scan-node] heartbeat recovered after %d failures", n)
 		}
@@ -524,10 +537,18 @@ func (c *nodeClient) heartbeatLoop(ctx context.Context) error {
 
 var errFatalNode = errors.New("fatal node error")
 
+// controlPlaneFallbackAfter is roughly one minute at the default 10s
+// heartbeat. It avoids flapping on a single transient panel restart while
+// still recovering automatically from a broken HTTPS cutover.
+const controlPlaneFallbackAfter = 6
+
 func (c *nodeClient) heartbeat(ctx context.Context) error {
 	req := scan.NodeHeartbeatRequest{
-		InstanceID: c.cfg.instanceID, Status: scan.NodeStatusOnline,
-		Version: c.cfg.version, Capabilities: capabilities(c.cfg),
+		InstanceID:      c.cfg.instanceID,
+		Status:          scan.NodeStatusOnline,
+		Version:         c.cfg.version,
+		ControlPlaneURL: c.controlPlaneURL(),
+		Capabilities:    capabilities(c.cfg),
 	}
 	status, body, err := c.postJSON(ctx, "/heartbeat", req, true)
 	if err != nil {
@@ -606,6 +627,39 @@ func (c *nodeClient) applyAdvertisedControlPlane(ctx context.Context, raw string
 	c.probeAfter = time.Time{}
 	c.probeMu.Unlock()
 	log.Printf("[scan-node] control-plane endpoint moved from %s to %s", old, raw)
+}
+
+// tryFallbackControlPlane is the post-cutover safety net. The migration probe
+// protects the initial switch, but a later certificate/DNS/firewall failure
+// must not leave the node retrying a dead endpoint forever. After repeated
+// heartbeat failures it probes the install-time endpoint and switches back
+// only if that endpoint is healthy. The panel can still re-advertise the new
+// URL later; the migration probe will then decide whether to move again.
+func (c *nodeClient) tryFallbackControlPlane(ctx context.Context) {
+	fallback := strings.TrimRight(strings.TrimSpace(c.fallbackControlPlane), "/")
+	current := c.controlPlaneURL()
+	if fallback == "" || fallback == current {
+		return
+	}
+	if err := validateControlPlane(fallback); err != nil {
+		log.Printf("[scan-node] fallback control-plane endpoint %q is invalid: %v", fallback, err)
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err := c.probeControlPlane(probeCtx, fallback)
+	cancel()
+	if err != nil {
+		log.Printf("[scan-node] fallback control-plane endpoint %s is not ready: %v", fallback, err)
+		return
+	}
+	if err := writeControlPlaneState(c.cfg.stateDir, fallback); err != nil {
+		log.Printf("[scan-node] persist fallback control-plane endpoint %s: %v", fallback, err)
+	}
+	c.endpointMu.Lock()
+	c.controlPlane = fallback
+	c.endpointMu.Unlock()
+	c.http.CloseIdleConnections()
+	log.Printf("[scan-node] control-plane endpoint failed repeatedly; fell back from %s to %s", current, fallback)
 }
 
 func (c *nodeClient) probeControlPlane(ctx context.Context, base string) error {

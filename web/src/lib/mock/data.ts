@@ -5332,6 +5332,7 @@ for (const node of scanNodes) {
     expected_version: MOCK_SCAN_NODE_VERSION,
     version_drift:
       node.version.replace(/^v/, "") !== MOCK_SCAN_NODE_VERSION.replace(/^v/, ""),
+    control_plane_drift: false,
     effective_concurrency: effective,
     configured_concurrency: node.max_concurrency,
     resource_state: node.status === "offline" ? "unknown" : "ok",

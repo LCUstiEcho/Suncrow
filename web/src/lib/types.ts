@@ -639,7 +639,8 @@ export interface WorkspaceFile {
   content?: string;
 }
 
-// One row of a task's test scope (coverage denominator; coverage scope, not enforced).
+// One row of a task's test scope. approved_by_operator rows also grant target
+// gate / sandbox egress; agent/auto rows stay coverage-only until approved.
 export interface TaskScopeRow {
   id: number;
   task_id: number;
@@ -651,6 +652,10 @@ export interface TaskScopeRow {
   value?: string;
   source: "auto" | "agent" | "manual";
   reason?: string;
+  expanded?: boolean;
+  approved_by_operator: boolean;
+  approved_by?: string;
+  approved_at?: string;
 }
 
 // A host and port a human approved for one task, with the addresses shown at
@@ -3286,6 +3291,7 @@ export interface ScanNode {
   max_concurrency: number;
   labels?: Record<string, unknown>;
   version: string;
+  control_plane_url?: string;
   registered_at: string;
   last_heartbeat?: string;
   last_error: string;
@@ -3327,6 +3333,8 @@ export interface ScanInstallContext {
 export interface ScanNodeHealth {
   expected_version: string;
   version_drift: boolean;
+  expected_control_plane_url?: string;
+  control_plane_drift: boolean;
   effective_concurrency: number;
   configured_concurrency: number;
   resource_state: ScanNodeResourceState;
