@@ -2,6 +2,7 @@
 
 > 状态（2026-12-12）：`0107_scan_content_sources.sql`、`scan/content_source.go`、
 > `/api/scan/content/sources` 与“内容库 → 可信内容源”面板已落地。
+> 指纹和内置字典的发布前质量门禁见 `docs/scan-content-quality.zh-CN.md`。
 >
 > 边界：内容源只分发 **字典（wordlist）** 和 **Nuclei 模板包（nuclei_template）**。
 > 不支持可执行插件、脚本、命令或任意文件类型，也不引入 ScopeSentry 的 project
@@ -243,3 +244,12 @@ API：
 回滚不会自动删除已导入的 `scan_content`。如果必须完全撤销该能力，先停用所有源，
 再按需清理内容库；直接删除 `scan_content_sources` 不会影响既有内容，但会丢失来源
 审计记录。
+
+## 8. 内容质量门禁
+
+`scripts/audit-scan-content.sh` 会运行指纹包与默认字典的发布前回归：
+
+- 指纹：30 个正样本、30 个良性页、合成全量召回、锚点覆盖率、误报率和精确率门槛；
+- 字典：可用率、唯一率、注释/空白/超长条目、DNS 标签和 ffuf 路径安全检查。
+
+指标定义、当前基线和扩充样本的规则见 `docs/scan-content-quality.zh-CN.md`。

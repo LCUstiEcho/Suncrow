@@ -84,6 +84,37 @@ func TestMatchWebFingerprintExpressionOrRuleUsesBranchAnchors(t *testing.T) {
 	}
 }
 
+func TestMatchWebFingerprintExpressionRequiresAnchor(t *testing.T) {
+	rule := compileTestExpression(t, fingerprintExpression{Roots: []fingerprintExprNode{
+		{
+			Logic: "AND",
+			Conditions: []fingerprintExprNode{
+				{Location: "header", MatchType: "contains", Pattern: "x-acme-marker"},
+			},
+		},
+		{
+			Logic: "OR",
+			Conditions: []fingerprintExprNode{{
+				Logic: "AND",
+				Conditions: []fingerprintExprNode{
+					{Location: "header", MatchType: "not_contains", Pattern: "x-benign"},
+				},
+			}},
+		},
+	}})
+	if len(rule.Anchors) != 0 {
+		t.Fatalf("ambiguous rule unexpectedly has anchors: %v", rule.Anchors)
+	}
+	asset := &ingest.Asset{
+		Type:            "service",
+		URL:             "https://benign.example.com/",
+		ResponseHeaders: map[string][]string{"Content-Type": {"text/html"}},
+	}
+	if got := matchWebFingerprintExpressionRules([]WebFingerprintExpressionRule{rule}, asset); len(got) != 0 {
+		t.Fatalf("anchorless rule must be quarantined: %v", got)
+	}
+}
+
 func TestExpressionSummaryCountsConditions(t *testing.T) {
 	expr := fingerprintExpression{Roots: []fingerprintExprNode{
 		{
