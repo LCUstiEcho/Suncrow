@@ -54,6 +54,7 @@ import type {
   ScanWorkItem,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
 
 import {
   JsonBlock,
@@ -94,6 +95,8 @@ async function fetchScanObservations(jobID: number, view: ObservationView, offse
 
 export default function ScanJobDetailPage() {
   const params = useSearchParams();
+  const { can } = useAuth();
+  const canOperate = can("operate");
   const jobID = Number(params.get("id") ?? 0);
   const [job, setJob] = React.useState<ScanJob | null>(null);
   const [steps, setSteps] = React.useState<ScanStep[]>([]);
@@ -314,22 +317,22 @@ export default function ScanJobDetailPage() {
           <Button variant="outline" size="sm" onClick={() => void load()}>
             <RefreshCwIcon className="size-4" />
           </Button>
-          {job.status === "draft" && (
+          {canOperate && job.status === "draft" && (
             <Button size="sm" disabled={!!busy} onClick={() => act("start", () => api.scanStartJob(job.id), t("Scan started"))}>
               <PlayIcon className="size-4" /> {t("Start")}
             </Button>
           )}
-          {job.status === "running" && (
+          {canOperate && job.status === "running" && (
             <Button size="sm" variant="outline" disabled={!!busy} onClick={() => act("pause", () => api.scanPauseJob(job.id), t("Scan paused"))}>
               <PauseIcon className="size-4" /> {t("Pause")}
             </Button>
           )}
-          {job.status === "paused" && (
+          {canOperate && job.status === "paused" && (
             <Button size="sm" disabled={!!busy} onClick={() => act("resume", () => api.scanResumeJob(job.id), t("Scan resumed"))}>
               <PlayIcon className="size-4" /> {t("Resume")}
             </Button>
           )}
-          {!TERMINAL.has(job.status) && job.status !== "paused" && (
+          {canOperate && !TERMINAL.has(job.status) && job.status !== "paused" && (
             <Button size="sm" variant="destructive" disabled={!!busy} onClick={() => act("cancel", () => api.scanCancelJob(job.id), t("Scan cancelled"))}>
               <SquareIcon className="size-4" /> {t("Cancel")}
             </Button>

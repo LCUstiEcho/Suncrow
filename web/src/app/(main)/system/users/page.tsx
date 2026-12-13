@@ -4,11 +4,14 @@ import * as React from "react";
 
 import {
   ArrowUpRight,
+  ChevronDown,
   History,
   KeyRound,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
+  UserCog,
   UserRoundX,
   Users,
 } from "lucide-react";
@@ -44,9 +47,10 @@ import { updateQuery } from "@/lib/navigation";
 import type { AdminUserSummary, User, UserAuditEvent, UserRole, UserSession } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 
+import { AccountChangesPanel } from "./_components/account-changes-panel";
 import { LoginAuditPanel } from "./_components/login-audit-panel";
 
-const TABS = ["users", "audit"] as const;
+const TABS = ["users", "changes", "audit"] as const;
 type UsersTab = (typeof TABS)[number];
 
 function roleLabel(role: string) {
@@ -76,6 +80,8 @@ export default function UsersPage() {
   const [role, setRole] = React.useState("all");
   const [status, setStatus] = React.useState("all");
   const [loading, setLoading] = React.useState(true);
+  const [loadingMore, setLoadingMore] = React.useState(false);
+  const [nextCursor, setNextCursor] = React.useState(0);
   const [breakGlassUser, setBreakGlassUser] = React.useState<AdminUserSummary | null>(null);
 
   const [createOpen, setCreateOpen] = React.useState(false);
@@ -113,8 +119,10 @@ export default function UsersPage() {
         query: query.trim(),
         role: role === "all" ? "" : role,
         status: status === "all" ? "" : status,
+        limit: 50,
       });
       setUsers(out.users);
+      setNextCursor(out.nextCursor);
       const nextBreakGlass = out.users.find((u) => u.is_break_glass);
       if (nextBreakGlass) setBreakGlassUser(nextBreakGlass);
     } catch (err) {
@@ -123,6 +131,31 @@ export default function UsersPage() {
       setLoading(false);
     }
   }, [query, role, status]);
+
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const out = await api.adminUsers({
+        query: query.trim(),
+        role: role === "all" ? "" : role,
+        status: status === "all" ? "" : status,
+        cursor: nextCursor,
+        limit: 50,
+      });
+      setUsers((current) => {
+        const seen = new Set(current.map((user) => user.id));
+        return [...current, ...out.users.filter((user) => !seen.has(user.id))];
+      });
+      setNextCursor(out.nextCursor);
+      const nextBreakGlass = out.users.find((u) => u.is_break_glass);
+      if (nextBreakGlass) setBreakGlassUser(nextBreakGlass);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   React.useEffect(() => {
     if (activeTab !== "users") return;
@@ -139,7 +172,8 @@ export default function UsersPage() {
       setDetailRole(detail.user.role);
       setSessions(list);
       setDetailOpen(true);
-      setAudit(await api.adminAudit({ target: detail.user.username, limit: 20 }));
+      const auditPage = await api.adminAudit({ target: detail.user.username, limit: 20 });
+      setAudit(auditPage.events);
     } catch (err) {
       toast.error((err as Error).message);
     }
@@ -237,6 +271,10 @@ export default function UsersPage() {
                   <Users className="size-4" />
                   {t("Users")}
                 </TabsTrigger>
+                <TabsTrigger value="changes">
+                  <UserCog className="size-4" />
+                  {t("Account changes")}
+                </TabsTrigger>
                 <TabsTrigger value="audit">
                   <History className="size-4" />
                   {t("Login audit")}
@@ -256,9 +294,9 @@ export default function UsersPage() {
           }
         />
 
-        {activeTab === "audit" ? (
-          <LoginAuditPanel defaultQuery={auditQuery} />
-        ) : (
+        {activeTab === "changes" && <AccountChangesPanel />}
+        {activeTab === "audit" && <LoginAuditPanel defaultQuery={auditQuery} />}
+        {activeTab === "users" && (
           <div className="grid items-start gap-4 2xl:grid-cols-[minmax(0,1fr)_340px] 2xl:gap-5">
           <div className="flex min-w-0 flex-col gap-4 md:gap-5">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -451,6 +489,19 @@ export default function UsersPage() {
                     )}
                   </TableBody>
                 </Table>
+                {nextCursor > 0 && (
+                  <div className="border-t p-3">
+                    <Button
+                      variant="outline"
+                      className="w-full"
+                      disabled={loadingMore}
+                      onClick={() => void loadMore()}
+                    >
+                      {loadingMore ? <RefreshCw className="size-4 animate-spin" /> : <ChevronDown className="size-4" />}
+                      {loadingMore ? t("Loading…") : t("Load more")}
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -565,6 +616,15 @@ export default function UsersPage() {
                   </div>
                   <p className="mt-1.5 text-muted-foreground text-xs leading-relaxed">
                     {t("Runs tasks, manages task scope and approves task-level requests.")}
+                  </p>
+                </div>
+                <div className="rounded-lg border bg-muted/20 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-sm">{t("Viewer")}</span>
+                    <Badge variant="outline">{t("Read-only")}</Badge>
+                  </div>
+                  <p className="mt-1.5 text-muted-foreground text-xs leading-relaxed">
+                    {t("Reviews tasks, findings and reports without running or changing anything.")}
                   </p>
                 </div>
               </CardContent>

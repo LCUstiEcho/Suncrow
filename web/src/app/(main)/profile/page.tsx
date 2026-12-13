@@ -27,6 +27,12 @@ function deviceLabel(ua: string): string {
   return ua.slice(0, 80);
 }
 
+function roleBadgeLabel(role: string) {
+  if (role === "admin") return t("Administrator");
+  if (role === "viewer") return t("Viewer");
+  return t("Operator");
+}
+
 export default function ProfilePage() {
   const router = useRouter();
   const { user, mustChangePassword, refreshMe } = useAuth();
@@ -152,7 +158,7 @@ export default function ProfilePage() {
             <div className="space-y-1.5">
               <Label>{t("Role")}</Label>
               <div className="flex h-9 items-center">
-                <Badge variant="secondary">{user.role === "admin" ? t("Administrator") : t("Operator")}</Badge>
+                <Badge variant="secondary">{roleBadgeLabel(user.role)}</Badge>
               </div>
             </div>
             <div className="space-y-1.5">

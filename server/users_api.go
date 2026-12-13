@@ -473,18 +473,39 @@ func (s *Server) adminRevokeUserSessions(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, 200, map[string]any{"revoked": n})
 }
 
-// GET /api/admin/audit
+// GET /api/admin/audit?scope=&query=&action=&actor=&target=&before=&cursor=&limit=
+//
+// scope=user returns account changes only. An empty scope keeps the legacy
+// mixed auth/user stream for the per-user activity panel.
 func (s *Server) adminUserAudit(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
 		return
 	}
 	q := r.URL.Query()
+	limit := atoiDefault(q.Get("limit"), 100)
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 200 {
+		limit = 200
+	}
 	filter := db.UserAuditFilter{
-		Action: q.Get("action"),
-		Actor:  q.Get("actor"),
-		Target: q.Get("target"),
-		Limit:  atoiDefault(q.Get("limit"), 100),
+		Action: strings.TrimSpace(q.Get("action")),
+		Actor:  strings.TrimSpace(q.Get("actor")),
+		Target: strings.TrimSpace(q.Get("target")),
+		Query:  strings.TrimSpace(q.Get("query")),
+		Limit:  limit,
+	}
+	switch q.Get("scope") {
+	case "", "all":
+	case "user":
+		filter.UserOnly = true
+	case "auth":
+		filter.AuthOnly = true
+	default:
+		writeErr(w, 400, "bad audit scope")
+		return
 	}
 	if raw := q.Get("before"); raw != "" {
 		t, err := parseAuditTime(raw)
@@ -494,12 +515,17 @@ func (s *Server) adminUserAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		filter.Before = t
 	}
+	filter.BeforeID, _ = strconv.ParseInt(q.Get("cursor"), 10, 64)
 	events, err := pg.ListUserAudit(filter)
 	if err != nil {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"events": events})
+	var nextCursor int64
+	if len(events) == limit {
+		nextCursor = events[len(events)-1].ID
+	}
+	writeJSON(w, 200, map[string]any{"events": events, "next_cursor": nextCursor})
 }
 
 // GET /api/admin/auth-audit?query=&ip=&result=&since=&before=&cursor=&limit=

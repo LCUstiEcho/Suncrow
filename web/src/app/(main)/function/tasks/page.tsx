@@ -143,6 +143,7 @@ import type {
   TaskStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 
 // UPLOAD_MARKER labels the auto-appended block of uploaded-file paths inside the task
@@ -301,6 +302,8 @@ function compareTasks(left: Task, right: Task, field: TaskSortField, direction: 
 export default function TasksPage() {
   // The sidebar's company switcher: the server returns only the tasks scoped to it.
   const companyId = useActiveCompanyID();
+  const { can } = useAuth();
+  const canOperate = can("operate");
   const [activeTab, setActiveTab] = useQueryState("tab", "current", ["current", "archived"]);
   const [tasks, setTasks] = React.useState<Task[]>([]);
   const [categories, setCategories] = React.useState<TaskCategory[]>([]);
@@ -888,7 +891,7 @@ export default function TasksPage() {
               <span className="text-muted-foreground text-xs tabular-nums">
                 {t("{shown}/{total} tasks", { shown: filtered.length, total: tasks.length })}
               </span>
-              {selectedIds.size > 0 && (
+              {canOperate && selectedIds.size > 0 && (
                 <>
                   <span className="text-xs tabular-nums">{t("{count} selected", { count: selectedIds.size })}</span>
                   <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
@@ -945,19 +948,23 @@ export default function TasksPage() {
                   <BulkDeleteTasksDialog ids={[...selectedIds]} onDelete={deleteTasks} />
                 </>
               )}
-              <ConcurrencySettingsDialog />
-              <CategoryManagementSheet
-                categories={categories}
-                tasks={tasks}
-                onChanged={refreshCategoriesAndTasks}
-                onTaskMoved={applyTaskCategoryMove}
-              />
-              <CreateTaskSheet
-                tasks={tasks}
-                categories={categories}
-                onCreated={refreshCategoriesAndTasks}
-                onCategoriesChanged={refreshCategoriesAndTasks}
-              />
+              {canOperate && (
+                <>
+                  <ConcurrencySettingsDialog />
+                  <CategoryManagementSheet
+                    categories={categories}
+                    tasks={tasks}
+                    onChanged={refreshCategoriesAndTasks}
+                    onTaskMoved={applyTaskCategoryMove}
+                  />
+                  <CreateTaskSheet
+                    tasks={tasks}
+                    categories={categories}
+                    onCreated={refreshCategoriesAndTasks}
+                    onCategoriesChanged={refreshCategoriesAndTasks}
+                  />
+                </>
+              )}
             </div>
 
             {tasks.length === 0 ? (
@@ -973,11 +980,13 @@ export default function TasksPage() {
                 <TableHeader className="[&_tr]:border-t">
                   <TableRow className="group">
                     <TableHead className="w-10">
-                      <Checkbox
-                        checked={headerChecked}
-                        onCheckedChange={(checked) => toggleSelectedPage(checked === true)}
-                        aria-label={t("Select all tasks on this page")}
-                      />
+                      {canOperate && (
+                        <Checkbox
+                          checked={headerChecked}
+                          onCheckedChange={(checked) => toggleSelectedPage(checked === true)}
+                          aria-label={t("Select all tasks on this page")}
+                        />
+                      )}
                     </TableHead>
                     <SortableTaskHead
                       field="id"
@@ -1037,6 +1046,7 @@ export default function TasksPage() {
                       onRename={renameTask}
                       onTogglePinned={toggleTaskPinned}
                       onArchive={queueTaskArchive}
+                      canOperate={canOperate}
                       selected={selectedIds.has(task.id)}
                       onSelectedChange={toggleSelected}
                     />
@@ -1058,7 +1068,7 @@ export default function TasksPage() {
         </Card>
       </TabsContent>
       <TabsContent value="archived">
-        <TaskArchivesPanel onChanged={load} />
+        <TaskArchivesPanel onChanged={load} canOperate={canOperate} />
       </TabsContent>
     </Tabs>
   );
@@ -1223,6 +1233,7 @@ const TaskRow = React.memo(function TaskRow({
   onRename,
   onTogglePinned,
   onArchive,
+  canOperate,
   selected,
   onSelectedChange,
 }: {
@@ -1233,24 +1244,27 @@ const TaskRow = React.memo(function TaskRow({
   onRename: (task: Task, name: string) => Promise<void>;
   onTogglePinned: (task: Task) => Promise<void>;
   onArchive: (task: Task) => Promise<void>;
+  canOperate: boolean;
   selected: boolean;
   onSelectedChange: (id: string, checked: boolean) => void;
 }) {
   return (
     <TableRow className="group border-border/60" data-state={selected ? "selected" : undefined}>
       <TableCell>
-        <Checkbox
-          checked={selected}
-          onCheckedChange={(checked) => onSelectedChange(task.id, checked === true)}
-          aria-label={t("Select task {id}", { id: task.id })}
-        />
+        {canOperate && (
+          <Checkbox
+            checked={selected}
+            onCheckedChange={(checked) => onSelectedChange(task.id, checked === true)}
+            aria-label={t("Select task {id}", { id: task.id })}
+          />
+        )}
       </TableCell>
       <TableCell>
         <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{task.id}</code>
       </TableCell>
       <TableCell className="font-medium">
         <div className="flex max-w-xs items-center gap-2">
-          <TaskNameEditor task={task} onRename={onRename} />
+          <TaskNameEditor task={task} onRename={onRename} readOnly={!canOperate} />
           {task.active && <StarIcon className="size-4 shrink-0 fill-amber-400 text-amber-400" />}
           {taskIsPinned(task) && <PinIcon className="size-4 shrink-0 text-primary" aria-label={t("Pinned")} />}
         </div>
@@ -1354,17 +1368,29 @@ const TaskRow = React.memo(function TaskRow({
               <EyeIcon />
             </Link>
           </Button>
-          <TaskControlButton task={task} onControl={onControl} />
-          <TaskPinAction task={task} onTogglePinned={onTogglePinned} />
-          <TaskArchiveAction task={task} onArchive={onArchive} />
-          <DeleteTaskDialog task={task} onDelete={onDelete} />
+          {canOperate && (
+            <>
+              <TaskControlButton task={task} onControl={onControl} />
+              <TaskPinAction task={task} onTogglePinned={onTogglePinned} />
+              <TaskArchiveAction task={task} onArchive={onArchive} />
+              <DeleteTaskDialog task={task} onDelete={onDelete} />
+            </>
+          )}
         </div>
       </TableCell>
     </TableRow>
   );
 });
 
-function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task, name: string) => Promise<void> }) {
+function TaskNameEditor({
+  task,
+  onRename,
+  readOnly,
+}: {
+  task: Task;
+  onRename: (task: Task, name: string) => Promise<void>;
+  readOnly: boolean;
+}) {
   const [editing, setEditing] = React.useState(false);
   const [name, setName] = React.useState(task.name ?? "");
   const [saving, setSaving] = React.useState(false);
@@ -1440,20 +1466,22 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
       >
         {task.name?.trim() ? task.name : <span className="text-muted-foreground">{t("Unnamed")}</span>}
       </Link>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        className="shrink-0 opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
-        aria-label={t("Rename task #{id}", { id: task.id })}
-        title={t("Rename")}
-        onClick={() => {
-          setName(task.name ?? "");
-          setEditing(true);
-        }}
-      >
-        <PencilIcon />
-      </Button>
+      {!readOnly && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className="shrink-0 opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
+          aria-label={t("Rename task #{id}", { id: task.id })}
+          title={t("Rename")}
+          onClick={() => {
+            setName(task.name ?? "");
+            setEditing(true);
+          }}
+        >
+          <PencilIcon />
+        </Button>
+      )}
     </div>
   );
 }
@@ -1722,7 +1750,7 @@ function ArchiveDeleteDialog({
   );
 }
 
-function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
+function TaskArchivesPanel({ onChanged, canOperate }: { onChanged: () => void; canOperate: boolean }) {
   const [archives, setArchives] = React.useState<TaskArchive[]>([]);
   const [query, setQuery] = React.useState("");
   const [stateFilter, setStateFilter] = React.useState("all");
@@ -1905,7 +1933,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
             </SelectContent>
           </Select>
           <span className="text-muted-foreground text-xs tabular-nums">{t("{count} archives", { count: total })}</span>
-          {selectedArchives.length > 0 && (
+          {canOperate && selectedArchives.length > 0 && (
             <>
               <span className="text-xs tabular-nums">{t("{count} selected", { count: selectedArchives.length })}</span>
               {restorable.length > 0 && (
@@ -1947,13 +1975,15 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
             <TableHeader className="[&_tr]:border-t">
               <TableRow>
                 <TableHead className="w-10">
-                  <Checkbox
-                    checked={selectedAll || (selectedSome ? "indeterminate" : false)}
-                    onCheckedChange={(checked) =>
-                      setSelected(checked === true ? new Set(selectable.map((archive) => archive.id)) : new Set())
-                    }
-                    aria-label={t("Select the archives on this page")}
-                  />
+                  {canOperate && (
+                    <Checkbox
+                      checked={selectedAll || (selectedSome ? "indeterminate" : false)}
+                      onCheckedChange={(checked) =>
+                        setSelected(checked === true ? new Set(selectable.map((archive) => archive.id)) : new Set())
+                      }
+                      aria-label={t("Select the archives on this page")}
+                    />
+                  )}
                 </TableHead>
                 <TableHead>{t("Task")}</TableHead>
                 <TableHead>{t("Original status")}</TableHead>
@@ -1962,7 +1992,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                 <TableHead>{t("Compressed size")}</TableHead>
                 <TableHead>{t("Data records")}</TableHead>
                 <TableHead className="min-w-44">{t("State")}</TableHead>
-                <TableHead className="text-right">{t("Actions")}</TableHead>
+                {canOperate && <TableHead className="text-right">{t("Actions")}</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1973,19 +2003,21 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                 return (
                   <TableRow key={archive.id} data-state={selected.has(archive.id) ? "selected" : undefined}>
                     <TableCell>
-                      <Checkbox
-                        checked={selected.has(archive.id)}
-                        disabled={processing}
-                        onCheckedChange={(checked) =>
-                          setSelected((current) => {
-                            const next = new Set(current);
-                            if (checked === true) next.add(archive.id);
-                            else next.delete(archive.id);
-                            return next;
-                          })
-                        }
-                        aria-label={t("Select task archive #{id}", { id: archive.task_id })}
-                      />
+                      {canOperate && (
+                        <Checkbox
+                          checked={selected.has(archive.id)}
+                          disabled={processing}
+                          onCheckedChange={(checked) =>
+                            setSelected((current) => {
+                              const next = new Set(current);
+                              if (checked === true) next.add(archive.id);
+                              else next.delete(archive.id);
+                              return next;
+                            })
+                          }
+                          aria-label={t("Select task archive #{id}", { id: archive.task_id })}
+                        />
+                      )}
                     </TableCell>
                     <TableCell className="max-w-sm">
                       <div className="flex min-w-0 flex-col gap-0.5">
@@ -2047,8 +2079,9 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                         </span>
                       </div>
                     </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-0.5">
+                    {canOperate && (
+                      <TableCell className="text-right">
+                        <div className="flex justify-end gap-0.5">
                         {ARCHIVE_FAILED_STATES.has(archive.state) && (
                           <Button
                             size="icon"
@@ -2087,8 +2120,9 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                             }
                           />
                         )}
-                      </div>
-                    </TableCell>
+                        </div>
+                      </TableCell>
+                    )}
                   </TableRow>
                 );
               })}

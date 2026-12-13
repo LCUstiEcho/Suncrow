@@ -31,6 +31,10 @@ func TestAuthAuditFiltersSummaryAndCursor(t *testing.T) {
 			t.Errorf("event %d after is empty", e.ID)
 		}
 	}
+	changes, err := d.ListUserAudit(UserAuditFilter{UserOnly: true})
+	if err != nil || len(changes) != 1 || changes[0].Action != "user.update" {
+		t.Fatalf("user-only events = %+v, %v; want one user.update", changes, err)
+	}
 	byQuery, err := d.ListUserAudit(UserAuditFilter{AuthOnly: true, Query: "ali"})
 	if err != nil || len(byQuery) != 4 {
 		t.Fatalf("query events = %d, %v; want 4", len(byQuery), err)
