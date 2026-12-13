@@ -575,7 +575,17 @@ func (s *Server) microsoftSSOCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	token, session, err := s.newUserSession(r, user, microsoftOIDCSessionTTL)
 	if err != nil {
+		if errors.Is(err, db.ErrUserDisabled) {
+			fail("account_disabled", user)
+			return
+		}
 		fail("session_failed", user)
+		return
+	}
+	exchangeCode, err := s.newSSOExchangeCode(token, session.ExpiresAt)
+	if err != nil {
+		_, _ = pg.RevokeSession(session.ID)
+		fail("exchange_failed", user)
 		return
 	}
 	_ = pg.MarkUserLogin(user.ID)
@@ -585,12 +595,6 @@ func (s *Server) microsoftSSOCallback(w http.ResponseWriter, r *http.Request) {
 		"provider":   "microsoft",
 		"user_agent": r.UserAgent(),
 	})
-	exchangeCode, err := s.newSSOExchangeCode(token, session.ExpiresAt)
-	if err != nil {
-		_, _ = pg.RevokeSession(session.ID)
-		fail("exchange_failed", user)
-		return
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, "/login/sso?code="+url.QueryEscape(exchangeCode), http.StatusFound)
 }
