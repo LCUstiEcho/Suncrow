@@ -236,6 +236,7 @@ func TestBundledFingerprintPackSyntheticRecall(t *testing.T) {
 			if len(anchorlessIDs) < 10 {
 				anchorlessIDs = append(anchorlessIDs, rule.FingerprintID)
 			}
+			continue
 		}
 		asset, ok := fingerprintSyntheticAsset(rule.Roots)
 		if !ok {
@@ -352,17 +353,17 @@ func TestBundledFingerprintPackBenignSamples(t *testing.T) {
 	}
 	samples := []*ingest.Asset{
 		{
-			Type:            "service",
-			URL:             "https://welcome.example.com/",
-			PageTitle:       "Welcome",
-			ResponseHeaders: map[string][]string{"Server": {"nginx/1.24.0"}},
+			Type:                "service",
+			URL:                 "https://welcome.example.com/",
+			PageTitle:           "Welcome",
+			ResponseHeaders:     map[string][]string{"Server": {"nginx/1.24.0"}},
 			ResponseBodyPreview: `<html><body><h1>Welcome</h1><p>Hello world.</p></body></html>`,
 		},
 		{
-			Type:            "service",
-			URL:             "https://static.example.com/",
-			PageTitle:       "Static site",
-			ResponseHeaders: map[string][]string{"Content-Type": {"text/html"}},
+			Type:                "service",
+			URL:                 "https://static.example.com/",
+			PageTitle:           "Static site",
+			ResponseHeaders:     map[string][]string{"Content-Type": {"text/html"}},
 			ResponseBodyPreview: `<html><body><a href="/about">About</a></body></html>`,
 		},
 	}

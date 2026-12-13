@@ -59,8 +59,9 @@ type fingerprintExprNode struct {
 }
 
 // WebFingerprintExpressionRule is one loaded bundled rule. Anchors are required
-// positive strings; when none are present the full rule cannot match, which
-// keeps a 6.8k-rule pack cheap to evaluate per asset.
+// positive strings. Rules without a safe anchor are quarantined because a
+// negative-only or otherwise ambiguous expression can otherwise match every
+// asset. This also keeps a 6.8k-rule pack cheap to evaluate per asset.
 type WebFingerprintExpressionRule struct {
 	ID            int64
 	FingerprintID string
@@ -535,7 +536,10 @@ func matchWebFingerprintExpressionRules(rules []WebFingerprintExpressionRule, a 
 		seen[strings.ToLower(strings.TrimSpace(tech))] = true
 	}
 	for _, rule := range rules {
-		if len(rule.Anchors) > 0 && !anyAnchorPresent(combined, rule.Anchors) {
+		if len(rule.Anchors) == 0 {
+			continue
+		}
+		if !anyAnchorPresent(combined, rule.Anchors) {
 			continue
 		}
 		if !expressionMatches(rule.Roots, haystack) {

@@ -431,6 +431,7 @@ skills/              Built-in agent skills
 - [Read-only MCP server](docs/mcp-server.zh-CN.md)
 - [Asset ingest hooks](docs/asset-ingest-hooks.zh-CN.md)
 - [Scan plane roadmap](docs/scan-plane-roadmap.zh-CN.md)
+- [Scan content quality gates](docs/scan-content-quality.zh-CN.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
 - [Project provenance](docs/UPSTREAM.md)

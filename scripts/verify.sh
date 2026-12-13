@@ -115,6 +115,7 @@ if want_go; then
   run_step "go build" go build ./...
   run_step "go vet" go vet ./...
   run_step "go test -p 1" go test -p 1 ./...
+  run_step "scan content quality" bash scripts/audit-scan-content.sh
 
   if [ "$SECURITY" -eq 1 ]; then
     require_cmd govulncheck
@@ -157,7 +158,7 @@ if [ "$GO_ONLY" -eq 0 ] && [ "$WEB_ONLY" -eq 0 ]; then
   if command -v shellcheck >/dev/null 2>&1; then
     run_step "shellcheck" shellcheck -S warning \
       install.sh update.sh reinstall.sh start.sh scripts/backup.sh scripts/geoip-update.sh scripts/verify.sh \
-      reset-password.sh scripts/extract-changelog-section.sh \
+      reset-password.sh scripts/extract-changelog-section.sh scripts/audit-scan-content.sh \
       scripts/test-extract-changelog-section.sh .github/scripts/bot.sh \
       scripts/test-bot-context.sh scripts/test-docker-sock.sh \
       scripts/test-start-sh.sh

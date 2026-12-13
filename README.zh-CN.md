@@ -392,6 +392,7 @@ skills/              内置智能体技能
 - [只读 MCP Server](docs/mcp-server.zh-CN.md)
 - [资产入库钩子](docs/asset-ingest-hooks.zh-CN.md)
 - [扫描面路线图](docs/scan-plane-roadmap.zh-CN.md)
+- [扫描内容质量评测](docs/scan-content-quality.zh-CN.md)
 - [安全策略](SECURITY.md)
 - [贡献指南](CONTRIBUTING.md)
 - [项目来源](docs/UPSTREAM.md)

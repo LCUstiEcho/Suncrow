@@ -115,7 +115,9 @@ Suncrow 单一控制面
 - 采集插件分发已落地：管理员配置的签名 HTTPS 注册源、隔离目录、SystemAdmin 审核、撤销列表、
   版本切换和回滚（`0100_collection_plugin_registry.sql`），并支持注册源索引/撤销列表的内置定时同步
   （`0101_collection_plugin_source_sync.sql`）。不提供匿名公共市场，也不下载可执行代码；
-- ksubdomain 可选引擎 benchmark（rustscan 2.4.1 已接入为可选端口引擎，默认链路仍是 naabu）。
+- ksubdomain 可选引擎 benchmark（rustscan 2.4.1 已接入为可选端口引擎，默认链路仍是 naabu）；
+- 内容质量门禁已落地：`scripts/audit-scan-content.sh` 覆盖 30 个指纹正样本、30 个良性页、
+  全量合成召回和默认字典可用率/唯一率检查。
 
 README 已同步为当前状态：核心扫描面、资产差异、历史视图、FOFA、截图、外部导入 API、运维演练和多控制面 active-passive 协调已落地，active-active 仍属于路线图。
 
@@ -1273,11 +1275,12 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 
 下一步优先级按“资产收集全和细”排序，而不是按“再装几个漏洞工具”排序：
 
-1. [已完成] 为导入指纹包增加全量合成回归、高价值产品正/负样例和良性页误报检查；锚点覆盖率提升到 6,841/6,842，正文预览暂保持 8KB；
+1. [已完成] 为导入指纹包增加全量合成回归、30 个正样本、30 个良性页和命中率/误报率/精确率门槛；无锚点规则隔离后有效规则 6,841 条，正文预览暂保持 8KB；
 2. 授权商店和小程序采集覆盖面（Apple + 授权 HTTP 适配器已完成）；
 3. [已完成] WAF challenge/anycast-likely 识别（响应头指纹 + CNAME 预检）；
 4. 采集插件签名分发、撤销列表、版本回滚和定时同步（已完成，`0100` / `0101` migration）；
-5. 大规模 DNS/端口扫描 benchmark。
+5. [已完成] 内容质量发布门禁：`scripts/audit-scan-content.sh` 和 `scripts/verify.sh` 已接入；
+6. 大规模 DNS/端口扫描 benchmark。
 
 ---
 
