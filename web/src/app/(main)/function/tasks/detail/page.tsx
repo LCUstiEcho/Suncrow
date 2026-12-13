@@ -45,6 +45,7 @@ import type { LLMProfile, Task } from "@/lib/types";
 
 import { initialTaskDetailState, taskDetailReducer } from "./_state/task-detail.reducer";
 import { initTaskLLMControlState, type TaskLLMDraft, taskLLMControlReducer } from "./_state/task-llm-control.reducer";
+import { AccessTab } from "./_tabs/access-tab";
 import { AssetsTab } from "./_tabs/assets-tab";
 import { BroadcastTab } from "./_tabs/broadcast-tab";
 import { CoverageGraphTab } from "./_tabs/coverage-graph-tab";
@@ -60,6 +61,7 @@ import { SessionsTab } from "./_tabs/sessions-tab";
 
 const TABS = [
   { value: "sessions", label: t("Sessions") },
+  { value: "access", label: t("Access") },
   { value: "overview", label: t("Overview") },
   { value: "graph", label: t("Exploration graph") },
   { value: "broadcast", label: t("Broadcast") },
@@ -536,6 +538,9 @@ function TaskDetailInner() {
       <div className="flex-1 p-4 lg:p-6">
         <TabsContent value="sessions" className="mt-0">
           <SessionsTab taskId={id} taskPaused={task?.status === "paused"} pendingIntercepts={pendingSummary.agents} />
+        </TabsContent>
+        <TabsContent value="access" className="mt-0">
+          <AccessTab taskId={id} />
         </TabsContent>
         <TabsContent value="overview" className="mt-0">
           <OverviewTab taskId={id} />

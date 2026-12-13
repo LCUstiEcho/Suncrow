@@ -160,6 +160,16 @@ RETURNING id`, companyID, host, port, fmt.Sprintf("http://%s:%d/shell.php", host
 	if action.Status != "queued" || action.RiskTier != "L1" || action.NetworkPath != "direct" {
 		t.Fatalf("action = %+v", action)
 	}
+	if _, err := d.Exec(`UPDATE postex_sessions SET origin_task_id=NULL WHERE id=$1`, out.Session.ID); err != nil {
+		t.Fatal(err)
+	}
+	taskSessions, err := d.ListPostexSessions(ctx, db.PostexSessionFilter{TaskID: task.ID, IncludeC2: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(taskSessions) != 1 || taskSessions[0].ID != out.Session.ID {
+		t.Fatalf("task sessions = %+v, want session %d via postex_actions.task_id", taskSessions, out.Session.ID)
+	}
 	again, err := svc.Exec(ctx, ExecRequest{
 		SessionID: out.Session.ID, TaskID: task.ID, Command: "whoami",
 		ActorID: "tester", IdempotencyKey: key,
@@ -169,6 +179,16 @@ RETURNING id`, companyID, host, port, fmt.Sprintf("http://%s:%d/shell.php", host
 	}
 	if again.ID != action.ID {
 		t.Fatalf("idempotent replay created action %d, want %d", again.ID, action.ID)
+	}
+	var activityCount int
+	if err := d.QueryRow(`
+SELECT count(*) FROM activity
+WHERE exploration_id=$1 AND kind='access_action' AND metadata->>'action_id'=$2`,
+		task.ExplorationID, fmt.Sprint(action.ID)).Scan(&activityCount); err != nil {
+		t.Fatal(err)
+	}
+	if activityCount != 1 {
+		t.Fatalf("access activity rows = %d, want 1", activityCount)
 	}
 	if _, err := svc.Exec(ctx, ExecRequest{
 		SessionID: out.Session.ID, TaskID: task.ID, Command: "id",

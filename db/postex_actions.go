@@ -145,6 +145,9 @@ RETURNING id`,
 		}
 		return nil, err
 	}
+	if err := recordAccessActivityTx(ctx, tx, in, id); err != nil {
+		return nil, err
+	}
 	if err := recordAccessAuditTx(ctx, tx, AccessAuditEvent{
 		ActorType:       accessActorType(in.Source),
 		ActorID:         in.ActorID,
@@ -174,6 +177,62 @@ RETURNING id`,
 		return nil, err
 	}
 	return d.GetPostexAction(ctx, id)
+}
+
+// recordAccessActivityTx adds a compact task-audit entry for a newly created
+// Access action. Commands and output deliberately stay in postex_actions: the
+// task transcript only needs enough metadata to explain what happened and link
+// back to the Access workspace. Running this inside the insert transaction also
+// keeps idempotent retries from producing duplicate activity rows.
+func recordAccessActivityTx(ctx context.Context, tx *sql.Tx, in PostexActionInput, actionID int64) error {
+	if in.TaskID <= 0 {
+		return nil
+	}
+	var explorationID int64
+	err := tx.QueryRowContext(ctx, `
+SELECT exploration_id FROM tasks WHERE id=$1 AND deleted_at IS NULL`, in.TaskID).Scan(&explorationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	metadata, err := json.Marshal(map[string]any{
+		"action_id":          actionID,
+		"session_id":         in.SessionID,
+		"task_id":            in.TaskID,
+		"company_id":         in.CompanyID,
+		"asset_id":           in.AssetID,
+		"network_path":       in.NetworkPath,
+		"action":             in.Action,
+		"provider_task_type": in.ProviderTaskType,
+		"risk_tier":          in.RiskTier,
+		"risk_reason":        in.RiskReason,
+		"status":             in.Status,
+		"source":             in.Source,
+		"actor_id":           in.ActorID,
+		"agent_key":          in.AgentKey,
+	})
+	if err != nil {
+		return err
+	}
+	channel := "WebShell"
+	if in.NetworkPath == "provider" {
+		channel = "C2"
+	}
+	actionLabel := in.Action
+	if in.ProviderTaskType != "" {
+		actionLabel = in.ProviderTaskType
+	}
+	_, err = (&ExplorationStore{expID: explorationID}).appendActivity(tx, Activity{
+		Worker:   "system",
+		Kind:     "access_action",
+		Tool:     "Access",
+		IsError:  in.Status == "failed" || in.Status == "denied",
+		Summary:  fmt.Sprintf("%s %s · %s · %s", channel, actionLabel, in.TargetHost, in.Status),
+		Metadata: metadata,
+	})
+	return err
 }
 
 func (d *DB) postexActionByIdempotency(ctx context.Context, sessionID int64, actorID, key string) (*PostexAction, error) {
