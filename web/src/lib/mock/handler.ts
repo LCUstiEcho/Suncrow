@@ -1609,16 +1609,38 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     };
   }
   if (path === "/admin/audit" && m === "GET") {
+    const scope = (q.get("scope") ?? "").trim();
+    const query = (q.get("query") ?? "").trim().toLowerCase();
     const action = (q.get("action") ?? "").trim().toLowerCase();
     const actor = (q.get("actor") ?? "").trim().toLowerCase();
     const target = (q.get("target") ?? "").trim().toLowerCase();
-    const events = mockAudit.filter(
-      (event) =>
+    const limit = Math.min(200, Math.max(1, Number(q.get("limit")) || 100));
+    const before = q.get("before") ? Date.parse(q.get("before") ?? "") : 0;
+    const cursor = Number(q.get("cursor")) || 0;
+    const matching = mockAudit.filter((event) => {
+      if (
+        (scope !== "user" || event.action.startsWith("user.")) &&
+        (scope !== "auth" || event.action.startsWith("auth.")) &&
         (!action || event.action.toLowerCase().includes(action)) &&
         (!actor || event.actor_id.toLowerCase().includes(actor)) &&
-        (!target || event.target.toLowerCase().includes(target)),
-    );
-    return { events };
+        (!target || event.target.toLowerCase().includes(target)) &&
+        (!query ||
+          event.actor_id.toLowerCase().includes(query) ||
+          event.target.toLowerCase().includes(query))
+      ) {
+        return false;
+      }
+      if (cursor) {
+        if (before) return Date.parse(event.occurred_at) <= before && event.id < cursor;
+        return event.id < cursor;
+      }
+      return !before || Date.parse(event.occurred_at) < before;
+    });
+    const events = matching.slice(0, limit);
+    return {
+      events,
+      next_cursor: matching.length > limit ? events[events.length - 1].id : 0,
+    };
   }
   if (path === "/admin/users" && m === "GET") {
     const query = (q.get("query") ?? "").trim().toLowerCase();

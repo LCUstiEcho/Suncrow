@@ -84,6 +84,26 @@ func TestAdminUsersAPIAndForcedPasswordChange(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM users WHERE id=$1`, created.User.ID) })
 
+	changes := doAPI(t, h, http.MethodGet,
+		"/api/admin/audit?scope=user&target="+createdName+"&limit=100", adminToken, "")
+	if changes.Code != http.StatusOK {
+		t.Fatalf("user audit = %d %s", changes.Code, changes.Body.String())
+	}
+	var changeOut struct {
+		Events []db.UserAuditEvent `json:"events"`
+	}
+	if err := json.Unmarshal(changes.Body.Bytes(), &changeOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(changeOut.Events) == 0 {
+		t.Fatalf("user audit returned no events: %s", changes.Body.String())
+	}
+	for _, event := range changeOut.Events {
+		if !strings.HasPrefix(event.Action, "user.") {
+			t.Fatalf("user audit leaked %q for target %q", event.Action, event.Target)
+		}
+	}
+
 	login := doAPI(t, h, http.MethodPost, "/api/auth/login", "",
 		fmt.Sprintf(`{"username":%q,"password":%q}`, createdName, created.TemporaryPassword))
 	if login.Code != http.StatusOK || !strings.Contains(login.Body.String(), `"must_change_password":true`) {

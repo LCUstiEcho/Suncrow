@@ -47,6 +47,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { ScanJob, ScanProfile } from "@/lib/types";
+import { useAuth } from "@/providers/auth-provider";
 
 import {
   CompanyAssetScopeField,
@@ -89,6 +90,8 @@ const STATUS_FILTERS = [
 
 export default function ScanJobsPage() {
   const router = useRouter();
+  const { can } = useAuth();
+  const canOperate = can("operate");
   const [jobs, setJobs] = React.useState<ScanJob[]>([]);
   const [progress, setProgress] = React.useState<ProgressMap>({});
   const [total, setTotal] = React.useState(0);
@@ -224,9 +227,11 @@ export default function ScanJobsPage() {
               </Link>
             </Button>
             <RefreshButton busy={loading} onClick={() => void load()} />
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <PlusIcon className="size-4" /> {t("New scan")}
-            </Button>
+            {canOperate && (
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <PlusIcon className="size-4" /> {t("New scan")}
+              </Button>
+            )}
           </>
         }
       />
@@ -289,7 +294,7 @@ export default function ScanJobsPage() {
         </span>
       </div>
 
-      {selected.size > 0 && (
+      {canOperate && selected.size > 0 && (
         <div
           role="status"
           aria-live="polite"
@@ -401,9 +406,11 @@ export default function ScanJobsPage() {
                 {t("Create a one-shot scan for an operator-approved target, or let the planner create one from a task.")}
               </p>
             </div>
-            <Button onClick={() => setCreateOpen(true)}>
-              <PlusIcon className="size-4" /> {t("New scan")}
-            </Button>
+            {canOperate && (
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon className="size-4" /> {t("New scan")}
+              </Button>
+            )}
           </CardContent>
         </Card>
       ) : (
@@ -412,13 +419,15 @@ export default function ScanJobsPage() {
             <TableHeader className="bg-muted/35">
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-9 pl-4">
-                  <Checkbox
-                    checked={allSelected ? true : someSelected ? "indeterminate" : false}
-                    onCheckedChange={(checked) =>
-                      setSelected(checked ? new Set(jobs.map((job) => job.id)) : new Set())
-                    }
-                    aria-label={t("Select all")}
-                  />
+                  {canOperate && (
+                    <Checkbox
+                      checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                      onCheckedChange={(checked) =>
+                        setSelected(checked ? new Set(jobs.map((job) => job.id)) : new Set())
+                      }
+                      aria-label={t("Select all")}
+                    />
+                  )}
                 </TableHead>
                 <TableHead className="w-[260px]">{t("Job")}</TableHead>
                 <TableHead className="w-[130px]">{t("Status")}</TableHead>
@@ -446,6 +455,7 @@ export default function ScanJobsPage() {
                   }
                   onChanged={load}
                   onDelete={() => setDeleteTargets([job])}
+                  canOperate={canOperate}
                 />
               ))}
             </TableBody>
@@ -502,6 +512,7 @@ function JobRow({
   onToggle,
   onChanged,
   onDelete,
+  canOperate,
 }: {
   job: ScanJob;
   progress?: ProgressMap[string];
@@ -509,6 +520,7 @@ function JobRow({
   onToggle: () => void;
   onChanged: () => void;
   onDelete: () => void;
+  canOperate: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = React.useState(false);
@@ -577,12 +589,14 @@ function JobRow({
       tabIndex={0}
     >
       <TableCell className="pl-4">
-        <Checkbox
-          checked={selected}
-          onClick={(event) => event.stopPropagation()}
-          onCheckedChange={onToggle}
-          aria-label={job.name}
-        />
+        {canOperate && (
+          <Checkbox
+            checked={selected}
+            onClick={(event) => event.stopPropagation()}
+            onCheckedChange={onToggle}
+            aria-label={job.name}
+          />
+        )}
       </TableCell>
       <TableCell className="min-w-0">
         <div className="flex min-w-0 items-center gap-2">
@@ -665,7 +679,7 @@ function JobRow({
       </TableCell>
       <TableCell className="pr-4 text-right">
         <div className="flex items-center justify-end gap-0.5">
-          {job.status === "draft" && (
+          {canOperate && job.status === "draft" && (
             <Button
               variant="ghost"
               size="icon"
@@ -681,7 +695,7 @@ function JobRow({
               <PlayIcon className="size-3.5" />
             </Button>
           )}
-          {job.status === "running" && (
+          {canOperate && job.status === "running" && (
             <Button
               variant="ghost"
               size="icon"
@@ -697,7 +711,7 @@ function JobRow({
               <PauseIcon className="size-3.5" />
             </Button>
           )}
-          {job.status === "paused" && (
+          {canOperate && job.status === "paused" && (
             <Button
               variant="ghost"
               size="icon"
@@ -713,7 +727,7 @@ function JobRow({
               <PlayIcon className="size-3.5" />
             </Button>
           )}
-          {(job.status === "queued" || job.status === "running" || job.status === "paused") && (
+          {canOperate && (job.status === "queued" || job.status === "running" || job.status === "paused") && (
             <Button
               variant="ghost"
               size="icon"
@@ -743,7 +757,7 @@ function JobRow({
               </Link>
             </Button>
           )}
-          {terminal && targets.length > 0 && (
+          {canOperate && terminal && targets.length > 0 && (
             <Button
               variant="ghost"
               size="icon"
@@ -759,7 +773,7 @@ function JobRow({
               <RotateCcwIcon className={busy ? "size-3.5 animate-spin" : "size-3.5"} />
             </Button>
           )}
-          {terminal && (
+          {canOperate && terminal && (
             <Button
               variant="ghost"
               size="icon"

@@ -62,6 +62,7 @@ type UserAuditFilter struct {
 	Since      time.Time
 	BeforeID   int64
 	AuthOnly   bool
+	UserOnly   bool
 	Limit      int
 }
 
@@ -96,8 +97,10 @@ WHERE (action LIKE 'user.%' OR action LIKE 'auth.%')
   AND ($7::timestamptz IS NULL OR occurred_at >= $7)
   AND ($8::bigint = 0 OR $4::timestamptz IS NOT NULL OR id < $8)
   AND ($9::boolean = FALSE OR action LIKE 'auth.%')
+  AND ($11::boolean = FALSE OR action LIKE 'user.%')
 ORDER BY occurred_at DESC, id DESC
-LIMIT $10`, f.Action, f.Actor, f.Target, before, f.RemoteAddr, f.Query, since, f.BeforeID, f.AuthOnly, limit)
+LIMIT $10`, f.Action, f.Actor, f.Target, before, f.RemoteAddr, f.Query, since, f.BeforeID, f.AuthOnly,
+		limit, f.UserOnly)
 	if err != nil {
 		return nil, err
 	}

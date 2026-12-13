@@ -513,13 +513,27 @@ export const api = {
   adminRevokeUserSession: (id: number, sid: string) =>
     del<void>(`/admin/users/${id}/sessions/${encodeURIComponent(sid)}`),
   adminRevokeUserSessions: (id: number) => post<{ revoked: number }>(`/admin/users/${id}/sessions/revoke-all`),
-  adminAudit: (filter: { action?: string; actor?: string; target?: string; limit?: number } = {}) => {
+  adminAudit: (
+    filter: {
+      scope?: string;
+      query?: string;
+      action?: string;
+      actor?: string;
+      target?: string;
+      before?: string;
+      cursor?: number;
+      limit?: number;
+    } = {},
+  ) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(filter)) {
       if (v !== undefined && v !== "" && v !== 0) p.set(k, String(v));
     }
     const suffix = p.toString() ? `?${p.toString()}` : "";
-    return get<{ events: UserAuditEvent[] }>(`/admin/audit${suffix}`).then((r) => arr(r.events));
+    return get<{ events: UserAuditEvent[]; next_cursor: number }>(`/admin/audit${suffix}`).then((r) => ({
+      events: arr(r.events),
+      nextCursor: r.next_cursor ?? 0,
+    }));
   },
   adminAuthAudit: (
     filter: {
