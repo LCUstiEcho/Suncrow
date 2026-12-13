@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { stripTerminalControls } from "@/lib/terminal";
 import type { PostexAction } from "@/lib/types";
 
 function formatTime(value?: string): string {
@@ -129,7 +130,7 @@ export function AccessActionTimeline({
           </div>
           {action.output_preview && (
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-black/20 p-2 font-mono text-[11px]">
-              {action.output_preview}
+              {stripTerminalControls(action.output_preview)}
             </pre>
           )}
           {action.error && <p className="text-red-500 text-xs">{action.error}</p>}

@@ -235,7 +235,7 @@ const SYSTEM_ID = "s-system";
 const SYSTEM_SESSION: Session = {
   id: SYSTEM_ID,
   role: "system",
-  title: t("System events · LLM failover"),
+  title: t("System events"),
   status: "done",
   live: false,
   last_activity: "",

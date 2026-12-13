@@ -162,7 +162,10 @@ func (d *DB) ListPostexSessions(ctx context.Context, f PostexSessionFilter) ([]*
 	}
 	if f.TaskID > 0 {
 		args = append(args, f.TaskID)
-		where = append(where, fmt.Sprintf("s.origin_task_id=$%d", len(args)))
+		n := len(args)
+		where = append(where, fmt.Sprintf(`(s.origin_task_id=$%d OR EXISTS (
+			SELECT 1 FROM postex_actions x WHERE x.session_id=s.id AND x.task_id=$%d
+		))`, n, n))
 	}
 	if f.AssetID > 0 {
 		args = append(args, f.AssetID)

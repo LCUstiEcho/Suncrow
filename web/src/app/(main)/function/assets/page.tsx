@@ -40,6 +40,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { AccessSessionList } from "@/components/access/access-session-list";
 import { CompanyAvatar } from "@/components/company-avatar";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
@@ -97,6 +98,7 @@ import type {
   AssetSourceKind,
   Company,
   NewAssetType,
+  PostexSession,
 } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
@@ -2182,10 +2184,13 @@ function AssetDetailSheet({
   const [tagDraft, setTagDraft] = React.useState("");
   const [savedTags, setSavedTags] = React.useState<string[] | null>(null);
   const [detailTab, setDetailTab] = React.useState<
-    "overview" | "details" | "collection" | "history" | "family"
+    "overview" | "details" | "collection" | "access" | "history" | "family"
   >("overview");
   const [collection, setCollection] = React.useState<AssetCollection | null>(null);
   const [collectionLoading, setCollectionLoading] = React.useState(false);
+  const [accessSessions, setAccessSessions] = React.useState<PostexSession[]>([]);
+  const [accessLoading, setAccessLoading] = React.useState(false);
+  const [accessError, setAccessError] = React.useState("");
   const [familyDetail, setFamilyDetail] = React.useState<AssetFamilyDetail | null>(null);
   const [familyLoading, setFamilyLoading] = React.useState(false);
   const [familyError, setFamilyError] = React.useState("");
@@ -2271,6 +2276,8 @@ function AssetDetailSheet({
     setTagDraft("");
     setSavedTags(null);
     setDetailTab("overview");
+    setAccessSessions([]);
+    setAccessError("");
     setFamilyDetail(null);
     setFamilyError("");
   }, [assetID]);
@@ -2338,6 +2345,29 @@ function AssetDetailSheet({
       cancelled = true;
     };
   }, [assetID]);
+  React.useEffect(() => {
+    if (!assetID || detailTab !== "access") return;
+    let cancelled = false;
+    setAccessLoading(true);
+    setAccessError("");
+    api
+      .accessSessions({ asset: assetID, limit: 100 })
+      .then((result) => {
+        if (!cancelled) setAccessSessions(result.sessions);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setAccessSessions([]);
+          setAccessError(String((error as Error)?.message ?? error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAccessLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [assetID, detailTab]);
   const captureScreenshot = async () => {
     if (!asset?.url || screenshotBusy) return;
     const target = httpHref(asset.url);
@@ -2465,6 +2495,7 @@ function AssetDetailSheet({
     { key: "overview", label: t("Overview") },
     { key: "details", label: t("HTTP & TLS") },
     { key: "collection", label: t("Collection") },
+    { key: "access", label: t("Access") },
     { key: "history", label: t("History") },
   ];
   if (hasFamily) detailTabs.push({ key: "family", label: t("Family") });
@@ -2943,6 +2974,28 @@ function AssetDetailSheet({
               <AssetProvenanceTimeline items={provenance} loading={provenanceLoading} />
               <AssetServiceTimeline items={scanHistory} loading={scanHistoryLoading} />
               <AssetScanHistoryTimeline items={scanHistory} loading={scanHistoryLoading} />
+            </div>
+          )}
+          {detailTab === "access" && (
+            <div className="space-y-3">
+              <div>
+                <h3 className="font-medium text-sm">{t("Access sessions")}</h3>
+                <p className="text-muted-foreground text-xs">
+                  {t("C2 and WebShell sessions attributed to this asset.")}
+                </p>
+              </div>
+              {accessError ? (
+                <div className="rounded-lg border border-destructive/25 bg-destructive/[0.04] p-3 text-destructive text-xs">
+                  {accessError}
+                </div>
+              ) : (
+                <AccessSessionList
+                  sessions={accessSessions}
+                  loading={accessLoading}
+                  emptyTitle={t("No Access sessions for this asset")}
+                  emptyDescription={t("Probe a WebShell connection or sync a C2 session to attribute it here.")}
+                />
+              )}
             </div>
           )}
           {detailTab === "collection" && (
