@@ -3531,6 +3531,7 @@
   "Signed in now": "Şu anda oturum açık",
   "{count} users": "{count} kullanıcı",
   "User role": "Rol",
+  "You cannot change your own role.": "Kendi rolünüzü değiştiremezsiniz.",
   "Disabled users": "Devre dışı kullanıcılar",
   "Emergency account": "Acil durum hesabı",
   "Local recovery access": "Yerel kurtarma erişimi",

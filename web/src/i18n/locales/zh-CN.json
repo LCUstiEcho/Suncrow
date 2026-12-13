@@ -4211,6 +4211,7 @@
   "Signed in now": "当前在线",
   "{count} users": "{count} 个用户",
   "User role": "角色",
+  "You cannot change your own role.": "不能修改自己的角色。",
   "Disabled users": "已禁用用户",
   "Emergency account": "应急账号",
   "Local recovery access": "本地恢复访问",

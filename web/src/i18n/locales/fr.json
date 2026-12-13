@@ -3531,6 +3531,7 @@
   "Signed in now": "Connectés maintenant",
   "{count} users": "{count} utilisateurs",
   "User role": "Rôle",
+  "You cannot change your own role.": "Vous ne pouvez pas modifier votre propre rôle.",
   "Disabled users": "Utilisateurs désactivés",
   "Emergency account": "Compte d'urgence",
   "Local recovery access": "Accès de récupération local",

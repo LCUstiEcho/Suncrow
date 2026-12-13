@@ -3531,6 +3531,7 @@
   "Signed in now": "Đang đăng nhập",
   "{count} users": "{count} người dùng",
   "User role": "Vai trò",
+  "You cannot change your own role.": "Bạn không thể thay đổi vai trò của chính mình.",
   "Disabled users": "Người dùng bị vô hiệu hóa",
   "Emergency account": "Tài khoản khẩn cấp",
   "Local recovery access": "Truy cập khôi phục cục bộ",
