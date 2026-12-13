@@ -46,6 +46,7 @@ import { formatBytes } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import type {
   ScanArtifact,
+  ScanAssetDiffFieldChange,
   ScanCandidate,
   ScanJob,
   ScanJobAssetDiff,
@@ -114,10 +115,15 @@ export default function ScanJobDetailPage() {
   const [diff, setDiff] = React.useState<ScanJobAssetDiff | null>(null);
   const [diffLoading, setDiffLoading] = React.useState(false);
   const [diffFilter, setDiffFilter] = React.useState<"all" | "added" | "changed" | "removed">("all");
+  const [diffField, setDiffField] = React.useState("");
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState("");
   const [selectedItem, setSelectedItem] = React.useState<ScanWorkItem | null>(null);
-  const [selectedData, setSelectedData] = React.useState<{ title: string; value: unknown } | null>(null);
+  const [selectedData, setSelectedData] = React.useState<{
+    title: string;
+    value: unknown;
+    changes?: ScanAssetDiffFieldChange[];
+  } | null>(null);
 
   const visibleCandidates = React.useMemo(
     () =>
@@ -212,6 +218,8 @@ export default function ScanJobDetailPage() {
     if (!job) return;
     if (baseJobID && baseCandidates.some((candidate) => candidate.id === baseJobID)) return;
     setBaseJobID(baseCandidates[0]?.id ?? 0);
+    setDiffField("");
+    setDiffFilter("all");
   }, [baseCandidates, baseJobID, job]);
 
   React.useEffect(() => {
@@ -227,7 +235,10 @@ export default function ScanJobDetailPage() {
         setDiffLoading(true);
       }
       try {
-        const result = await api.scanJobDiff(jobID, baseJobID);
+        const result = await api.scanJobDiff(jobID, baseJobID, {
+          change: diffFilter,
+          field: diffField,
+        });
         if (!cancelled) setDiff(result.diff);
       } catch (err) {
         if (notify && !cancelled) {
@@ -243,7 +254,7 @@ export default function ScanJobDetailPage() {
       cancelled = true;
       stop();
     };
-  }, [baseJobID, jobID]);
+  }, [baseJobID, diffField, diffFilter, jobID]);
 
   const act = async (key: string, fn: () => Promise<unknown>, ok: string) => {
     setBusy(key);
@@ -285,10 +296,12 @@ export default function ScanJobDetailPage() {
   const pct = items.length > 0 ? Math.round((done / items.length) * 100) : SCAN_JOB_STATUS_META[job.status].progress;
   const failed = items.filter((i) => i.state === "failed" || i.state === "expired");
   const targets = scanTargets(job.scope_snapshot as Record<string, unknown> | undefined);
-  const filteredDiffItems = (diff?.items ?? []).filter((item) => diffFilter === "all" || item.change === diffFilter);
+  const filteredDiffItems = diff?.items ?? [];
   let diffEmptyMessage = t("No differences against the selected baseline.");
   if (baseCandidates.length === 0) {
     diffEmptyMessage = t("No other scan jobs are available for comparison.");
+  } else if (diffField) {
+    diffEmptyMessage = t("No changes in the selected field.");
   } else if (diffFilter !== "all") {
     diffEmptyMessage = t("No matching changes in this category.");
   }
@@ -489,7 +502,11 @@ export default function ScanJobDetailPage() {
                   <p className="mb-1 text-muted-foreground text-xs">{t("Baseline job")}</p>
                   <Select
                     value={baseJobID ? String(baseJobID) : ""}
-                    onValueChange={(value) => setBaseJobID(Number(value) || 0)}
+                    onValueChange={(value) => {
+                      setBaseJobID(Number(value) || 0);
+                      setDiffField("");
+                      setDiffFilter("all");
+                    }}
                     disabled={baseCandidates.length === 0}
                   >
                     <SelectTrigger className="w-full">
@@ -515,7 +532,10 @@ export default function ScanJobDetailPage() {
               )}
               {diff?.truncated && (
                 <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-amber-700 text-xs dark:text-amber-400">
-                  {t("Showing the first {count} of {total} changes.", { count: diff.items.length, total: diff.total })}
+                  {t("Showing the first {count} of {total} matching changes.", {
+                    count: diff.items.length,
+                    total: diff.matched,
+                  })}
                 </p>
               )}
               {diff && (
@@ -533,11 +553,64 @@ export default function ScanJobDetailPage() {
                       variant={diffFilter === value ? "secondary" : "ghost"}
                       size="sm"
                       className="h-7 px-2 text-xs"
-                      onClick={() => setDiffFilter(value)}
+                      onClick={() => {
+                        setDiffFilter(value);
+                        if (value !== "changed") setDiffField("");
+                      }}
                     >
                       {value === "all" ? t("All changes") : t(value)}
                     </Button>
                   ))}
+                </div>
+              )}
+              {diff && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {diff.fields.length > 0 && (
+                    <>
+                      <span className="text-muted-foreground text-xs">{t("Changed fields")}</span>
+                      <Select
+                        value={diffField || "__all__"}
+                        onValueChange={(value) => {
+                          const next = value === "__all__" ? "" : value;
+                          setDiffField(next);
+                          if (next) setDiffFilter("changed");
+                        }}
+                      >
+                        <SelectTrigger className="h-8 w-[220px]">
+                          <SelectValue placeholder={t("All fields")} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__all__">{t("All fields")}</SelectItem>
+                          {diff.fields.map((field) => (
+                            <SelectItem key={field} value={field}>
+                              {diffFieldLabel(field)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </>
+                  )}
+                  {(diffField || diffFilter !== "all") && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-xs"
+                      onClick={() => {
+                        setDiffField("");
+                        setDiffFilter("all");
+                      }}
+                    >
+                      {t("Clear filters")}
+                    </Button>
+                  )}
+                  {(diffField || diffFilter !== "all") && (
+                    <span className="text-muted-foreground text-xs tabular-nums">
+                      {t("{matched} of {total} changes match the current filters.", {
+                        matched: diff.matched,
+                        total: diff.total,
+                      })}
+                    </span>
+                  )}
                 </div>
               )}
               <p className="text-[10px] text-muted-foreground">
@@ -553,6 +626,7 @@ export default function ScanJobDetailPage() {
                   <TableRow>
                     <TableHead>{t("Asset")}</TableHead>
                     <TableHead>{t("Change type")}</TableHead>
+                    <TableHead>{t("Changed fields")}</TableHead>
                     <TableHead>{t("Baseline kind")}</TableHead>
                     <TableHead>{t("Current kind")}</TableHead>
                     <TableHead className="w-20" />
@@ -563,6 +637,9 @@ export default function ScanJobDetailPage() {
                     <TableRow key={`${item.change}:${item.asset_key}`}>
                       <TableCell className="max-w-[360px] truncate font-mono text-xs">{item.asset_key}</TableCell>
                       <TableCell><ChangeBadge change={item.change} /></TableCell>
+                      <TableCell>
+                        <DiffFieldSummary changes={item.changes ?? []} total={item.changes_total ?? 0} />
+                      </TableCell>
                       <TableCell className="font-mono text-xs">{item.base?.kind ?? "—"}</TableCell>
                       <TableCell className="font-mono text-xs">{item.current?.kind ?? "—"}</TableCell>
                       <TableCell>
@@ -573,6 +650,7 @@ export default function ScanJobDetailPage() {
                           onClick={() => setSelectedData({
                             title: `${item.asset_key} · ${item.change}`,
                             value: { base: item.base ?? null, current: item.current ?? null },
+                            changes: item.changes ?? [],
                           })}
                         >
                           {t("Compare")}
@@ -582,7 +660,7 @@ export default function ScanJobDetailPage() {
                   ))}
                   {!diffLoading && filteredDiffItems.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-sm">
+                      <TableCell colSpan={6} className="py-8 text-center text-muted-foreground text-sm">
                         {diffEmptyMessage}
                       </TableCell>
                     </TableRow>
@@ -861,11 +939,37 @@ export default function ScanJobDetailPage() {
       </Dialog>
 
       <Dialog open={!!selectedData} onOpenChange={(open) => !open && setSelectedData(null)}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-w-4xl">
           <DialogHeader>
             <DialogTitle>{selectedData?.title}</DialogTitle>
             <DialogDescription>{t("Typed data recorded by the scan plane; this is not raw scanner output.")}</DialogDescription>
           </DialogHeader>
+          {selectedData?.changes && selectedData.changes.length > 0 && (
+            <div className="max-h-[45vh] overflow-auto rounded-md border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-40">{t("Field")}</TableHead>
+                    <TableHead>{t("Before")}</TableHead>
+                    <TableHead>{t("After")}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {selectedData.changes.map((change) => (
+                    <TableRow key={change.field}>
+                      <TableCell className="font-mono text-xs">{diffFieldLabel(change.field)}</TableCell>
+                      <TableCell className="max-w-[280px] break-all font-mono text-[11px]">
+                        {compactDiffValue(change.before)}
+                      </TableCell>
+                      <TableCell className="max-w-[280px] break-all font-mono text-[11px]">
+                        {compactDiffValue(change.after)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
           <JsonBlock value={selectedData?.value} />
         </DialogContent>
       </Dialog>
@@ -920,6 +1024,39 @@ function ChangeBadge({ change }: { change: ScanJobAssetDiff["items"][number]["ch
   if (change === "added") cls = "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
   if (change === "removed") cls = "bg-destructive/10 text-destructive";
   return <Badge variant="outline" className={cn("border-transparent text-[10px]", cls)}>{t(change)}</Badge>;
+}
+
+function diffFieldLabel(field: string) {
+  return field === "asset_kind" ? t("Kind") : field;
+}
+
+function compactDiffValue(value: string) {
+  const text = value.replace(/\s+/g, " ").trim();
+  if (!text) return "—";
+  return text.length > 72 ? `${text.slice(0, 72)}…` : text;
+}
+
+function DiffFieldSummary({ changes, total }: { changes: ScanAssetDiffFieldChange[]; total: number }) {
+  if (total === 0) return <span className="text-muted-foreground text-xs">—</span>;
+  return (
+    <div className="flex max-w-[340px] flex-wrap gap-1">
+      {changes.slice(0, 3).map((change) => (
+        <Badge
+          key={change.field}
+          variant="secondary"
+          className="font-mono text-[10px]"
+          title={`${compactDiffValue(change.before)} → ${compactDiffValue(change.after)}`}
+        >
+          {diffFieldLabel(change.field)}
+        </Badge>
+      ))}
+      {total > 3 && (
+        <Badge variant="outline" className="text-[10px]">
+          +{total - 3}
+        </Badge>
+      )}
+    </div>
+  );
 }
 
 function SeverityBadge({ severity }: { severity: string }) {

@@ -167,6 +167,43 @@ VALUES($1,$2,'service',$3,$4,$5::jsonb,$6)`,
 	if items, _ := diff["items"].([]any); len(items) != 3 {
 		t.Fatalf("diff items = %v", diff["items"])
 	}
+	changedItem := func() map[string]any {
+		for _, raw := range diff["items"].([]any) {
+			item, _ := raw.(map[string]any)
+			if item["asset_key"] == "changed.example" {
+				return item
+			}
+		}
+		return nil
+	}()
+	if changedItem == nil {
+		t.Fatalf("changed item missing: %v", diff["items"])
+	}
+	changes, _ := changedItem["changes"].([]any)
+	if len(changes) != 2 || changedItem["changes_total"].(float64) != 2 {
+		t.Fatalf("field changes = %v", changedItem)
+	}
+
+	rec, out = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/diff?base=%d&change=added", currentJobID, baseJobID), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("filtered diff: %d %s", rec.Code, rec.Body.String())
+	}
+	diff, _ = out["diff"].(map[string]any)
+	if diff["matched"].(float64) != 1 || len(diff["items"].([]any)) != 1 {
+		t.Fatalf("added filter = %v", diff)
+	}
+
+	rec, out = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/diff?base=%d&field=v", currentJobID, baseJobID), h.token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("field-filtered diff: %d %s", rec.Code, rec.Body.String())
+	}
+	diff, _ = out["diff"].(map[string]any)
+	if diff["matched"].(float64) != 1 || len(diff["items"].([]any)) != 1 {
+		t.Fatalf("field filter = %v", diff)
+	}
+	if fields, _ := diff["fields"].([]any); len(fields) != 2 {
+		t.Fatalf("diff field list = %v", diff["fields"])
+	}
 
 	if rec, _ = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/diff", currentJobID), h.token, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("missing base = %d %s", rec.Code, rec.Body.String())
@@ -176,6 +213,9 @@ VALUES($1,$2,'service',$3,$4,$5::jsonb,$6)`,
 	}
 	if rec, _ = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/diff?base=%d", currentJobID, currentJobID+baseJobID+999999), h.token, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown base = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ = h.do(http.MethodGet, fmt.Sprintf("/api/scan/jobs/%d/diff?base=%d&change=invalid", currentJobID, baseJobID), h.token, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid change filter = %d %s", rec.Code, rec.Body.String())
 	}
 }
 

@@ -49,7 +49,7 @@ Token 通过控制台登录接口 `POST /api/auth/login` 获取。当前版本�
 | `suncrow_get_asset_family` | 单个资产族的根域、子域、服务、端点和关联 IP |
 | `suncrow_list_scan_jobs` | 扫描作业列表和进度 |
 | `suncrow_get_scan_job` | 单个作业、步骤、工作项、观测、候选和 artifact 元数据 |
-| `suncrow_get_scan_diff` | 两个扫描作业之间的新增、变更、消失资产 |
+| `suncrow_get_scan_diff` | 两个扫描作业之间的新增、变更、消失资产，包含字段级变化，可按变化类型和字段筛选 |
 | `suncrow_list_findings` | 漏洞列表，支持严重度、状态、任务、企业、资产范围和关键词过滤 |
 | `suncrow_get_finding` | 单个漏洞详情、报告、证据和关联资产 |
 
