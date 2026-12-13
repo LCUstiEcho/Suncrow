@@ -914,6 +914,7 @@ func authFailureDetail(reason string, r *http.Request) map[string]any {
 	return map[string]any{
 		"result":     "failure",
 		"reason":     reason,
+		"method":     "password",
 		"user_agent": r.UserAgent(),
 	}
 }
@@ -1032,6 +1033,7 @@ func (s *Server) loginUsers(w http.ResponseWriter, r *http.Request, pg *db.DB) {
 	s.loginLimit.reset(ip)
 	s.recordAuthAudit(r, &user.ID, user.Username, authActionLogin, user.Username, map[string]any{
 		"result":     "success",
+		"method":     "password",
 		"remember":   req.Remember,
 		"user_agent": r.UserAgent(),
 	})
@@ -1120,6 +1122,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 	}
 	s.recordAuthAudit(r, nil, "Suncrow", authActionLogin, "Suncrow", map[string]any{
 		"result":     "success",
+		"method":     "password",
 		"user_agent": r.UserAgent(),
 	})
 	writeJSON(w, 200, map[string]any{"token": tok})

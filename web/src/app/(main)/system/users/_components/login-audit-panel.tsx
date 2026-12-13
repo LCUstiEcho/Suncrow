@@ -90,10 +90,20 @@ function reasonText(reason: string) {
   }
 }
 
+function authMethodLabel(after?: Record<string, unknown>) {
+  if (after?.method === "oidc" && after?.provider === "microsoft") return t("Microsoft Entra ID");
+  if (after?.method === "password") return t("Password");
+  return "";
+}
+
 function detailText(event: UserAuditEvent) {
   const after = event.after && typeof event.after === "object" ? (event.after as Record<string, unknown>) : undefined;
   if (after && typeof after.reason === "string" && after.reason) return reasonText(after.reason);
-  if (after && typeof after.user_agent === "string" && after.user_agent.trim()) return after.user_agent;
+  const method = authMethodLabel(after);
+  const userAgent = after && typeof after.user_agent === "string" ? after.user_agent.trim() : "";
+  if (method && userAgent) return `${method} · ${userAgent}`;
+  if (method) return method;
+  if (userAgent) return userAgent;
   return t("No additional details");
 }
 
