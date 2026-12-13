@@ -414,11 +414,14 @@ func isLoopbackHost(host string) bool {
 // is exempt by prefix because those routes authenticate with their own node or
 // registration token inside the handler.
 var sessionFreePaths = map[string]struct{}{
-	"/api/auth/status": {},
-	"/api/auth/init":   {},
-	"/api/auth/login":  {},
-	"/api/health":      {},
-	"/api/ready":       {},
+	"/api/auth/status":                  {},
+	"/api/auth/init":                    {},
+	"/api/auth/login":                   {},
+	"/api/auth/oidc/microsoft/start":    {},
+	"/api/auth/oidc/microsoft/callback": {},
+	"/api/auth/sso/exchange":            {},
+	"/api/health":                       {},
+	"/api/ready":                        {},
 }
 
 func sessionFreePath(path string) bool {
@@ -470,7 +473,12 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"initialized": initialized})
+	writeJSON(w, 200, map[string]any{
+		"initialized": initialized,
+		"sso": map[string]any{
+			"microsoft": s.microsoftOIDC != nil,
+		},
+	})
 }
 
 func (s *Server) authStatusSettings(w http.ResponseWriter, r *http.Request) {
@@ -483,7 +491,12 @@ func (s *Server) authStatusSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"initialized": hash != ""})
+	writeJSON(w, 200, map[string]any{
+		"initialized": hash != "",
+		"sso": map[string]any{
+			"microsoft": s.microsoftOIDC != nil,
+		},
+	})
 }
 
 // setupTokenOut is where the setup token is printed: the stderr of the process.

@@ -582,6 +582,46 @@ func (d *DB) GetUserByIdentity(providerID, subject string) (*User, error) {
 WHERE id = (SELECT user_id FROM user_identities WHERE provider_id=$1 AND subject=$2)`, providerID, subject)
 }
 
+// UserIdentity is one identity-provider link shown in the user manager.
+type UserIdentity struct {
+	ID         int64     `json:"id"`
+	UserID     int64     `json:"user_id"`
+	ProviderID string    `json:"provider_id"`
+	Subject    string    `json:"subject"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// ListUserIdentities returns the identity links for a user, oldest first.
+func (d *DB) ListUserIdentities(userID int64) ([]UserIdentity, error) {
+	rows, err := d.Query(`SELECT id, user_id, provider_id, subject, created_at
+FROM user_identities WHERE user_id=$1 ORDER BY id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserIdentity
+	for rows.Next() {
+		var identity UserIdentity
+		if err := rows.Scan(&identity.ID, &identity.UserID, &identity.ProviderID, &identity.Subject, &identity.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, identity)
+	}
+	return out, rows.Err()
+}
+
+// UnlinkIdentity removes one identity from one user. The user_id predicate
+// keeps an administrator from deleting another user's link through a guessed
+// identity id. ok is false when the identity does not exist for that user.
+func (d *DB) UnlinkIdentity(userID, identityID int64) (ok bool, err error) {
+	res, err := d.Exec(`DELETE FROM user_identities WHERE id=$1 AND user_id=$2`, identityID, userID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // UserSession is one row of user_sessions. ID is the session token's jti.
 type UserSession struct {
 	ID         string     `json:"id"`

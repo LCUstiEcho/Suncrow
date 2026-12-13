@@ -2,8 +2,8 @@
 
 状态：已实施；2026-12-13 增补当前实现说明
 日期：2026-12-07  
-范围：本地多用户、固定角色、服务端会话、用户管理界面  
-不包含：OIDC / SAML / LDAP / SCIM、用户组、按公司数据隔离、个人访问令牌
+范围：本地多用户、固定角色、服务端会话、用户管理界面、Microsoft Entra ID OIDC SSO
+不包含：SAML / LDAP / SCIM、用户组、按公司数据隔离、个人访问令牌
 
 ### 当前实现状态（2026-12-13）
 
@@ -11,34 +11,36 @@
 - `/system/users` 已包含用户列表、创建/启用/禁用、角色调整、密码重置、会话撤销、账户变更审计和登录审计。
 - 用户列表支持游标分页、搜索和角色/状态过滤；账户变更与登录审计支持服务端分页及筛选。
 - `Suncrow` 保留为内置 break-glass 本地账号，不可删除、不可降级，最后一个启用实例不可禁用。
-- Microsoft Entra ID / OIDC SSO 尚未实施；本文中“v1 只有两角色”“v1 不提供 viewer”等表述属于原始设计记录，当前行为以上述实现状态为准。
+- Microsoft Entra ID OIDC SSO 已作为可选能力实施：单租户、Authorization Code + PKCE、`state`/`nonce`/JWKS 校验、管理员预创建并显式绑定 Microsoft `oid`；不做 JIT 自动开通、邮箱/UPN 自动关联或 Entra 组到角色同步。
+- `/login` 在 SSO 启用时显示 Microsoft 登录入口；回调通过 60 秒单次换票进入前端，不把 JWT 放进回调 URL。登录审计记录 `method=oidc` 与 `provider=microsoft`。
+- 本文中“v1 只有两角色”“v1 不提供 viewer”“SSO 尚未实施”等表述属于原始设计记录，当前行为以上述实现状态为准。
 
 ## 方案摘要
 
 - 复用已有的 `users` / `user_sessions` 存储，把登录从 settings 中的单账号迁移到 `users` 表。
-- v1 只定义两个固定角色：`operator`、`admin`，一个用户一个角色；operator 可以处理任务/会话内审批和任务级授权，admin 保留公司/全局策略、系统配置和用户管理。
+- 当前实现保留三个固定角色：`viewer`、`operator`、`admin`，一个用户一个角色；`viewer` 只读，operator 可以处理任务/会话内审批和任务级授权，admin 保留公司/全局策略、系统配置和用户管理。
 - JWT 只携带用户 ID 和会话 ID，`user_sessions` 是会话有效性的唯一权威；支持退出、单会话撤销、禁用即踢出。
 - 路由权限继续走现有注册表，但从“已登录”升级为能力位，默认拒绝；未完成全部路由标注前不开放非管理员账号。
 - 管理端提供 `/system/users`：创建/禁用用户、分配角色、重置密码、查看/撤销会话、认证审计；个人端提供 `/profile`。
 - v1 是共享工作区：角色限制“能做什么”，不做“只能看哪个客户”的数据隔离；如需客户只读账号，必须先做公司作用域。
 - 迁移现有 `Suncrow` 密码和管理员身份，升级后旧会话失效、重新登录一次；单操作员部署保持可用。
-- v1 只做本地账号；Microsoft Entra ID SSO 作为 v2/PR6，现有 `users.source` 和 `user_identities` 已预留，不阻塞本次实现。
+- 本地账号始终可用；Microsoft Entra ID SSO 作为可选扩展，已复用 `users.source`、`user_identities` 和服务端会话实现。
 
 ### 本次调整
 
-- 角色从四个收敛为两个：移除 `viewer` 和 `approver`。
-- 用户保持“一个用户一个角色”，v1 不建 `role_bindings`。
+- 角色最终保留 `viewer`、`operator`、`admin` 三个：`viewer` 只读，operator 负责执行和任务级审批，admin 负责全局策略、系统配置和用户管理；不再引入第四种 `approver` 或 `guest` 角色。
+- 用户保持“一个用户一个角色”，当前实现不建 `role_bindings`。
 - operator 获得任务/会话作用域内的审批与授权能力；公司作用域、全局规则/豁免、系统配置仍只给 admin。
 - 明确“任务作用域”和“公司/全局作用域”的边界：任务内的目标锁定、任务 scope、任务拦截规则归 operator；跨任务或全局的授权变更归 admin。
 - 明确聊天桥接审批必须绑定 Suncrow 用户并检查 `ApproveTask`，不能再让任意聊天用户直接点同意。
 - 确认 operator 可以拥有任务级持久授权（目标 pin、任务 scope、任务规则），但公司/全局授权仍归 admin。
-- 明确 Microsoft Entra ID SSO 不在 v1；先完成本地用户管理，再以 PR6 接入 OIDC。
+- Microsoft Entra ID SSO 已作为可选扩展接入：单租户、管理员预创建并显式绑定 `oid`，不做 JIT 自动开通。
 - 迁移拆成 `0048` 纯增量迁移和 `0049` 认证切换迁移，避免 PR1 单独部署时破坏旧登录。
 - 权限矩阵、API 示例、用户界面和测试用例同步改为两角色、单角色模型。
 
 ## 1. 背景与现状
 
-当前 Suncrow 是单账号模型：
+以下为 2026-12-07 设计时的单账号现状（现已完成多用户与 SSO 改造，保留作背景记录）：
 
 - 登录用户名固定为 `Suncrow`，密码哈希保存在 `settings.auth.password_hash`，见 `server/auth.go`。
 - 所有 JWT 的 `sub` 都是 `Suncrow`，有效期 7 天；密码修改通过全局 `auth.password_version` 让旧令牌失效。
@@ -68,8 +70,7 @@
 
 ### 2.2 非目标（v1 不做）
 
-- OIDC、SAML、LDAP/AD、SCIM 登录与自动开通。`users.source` 和 `user_identities` 已为后续预留，但 v1 只写 `local`。
-- Microsoft Entra ID（Azure AD）SSO 作为 v2 首选：v1 不实现，但保留 `user_identities(provider_id, subject)` 的安全绑定模型；不按邮箱/UPN 自动关联账号。
+- SAML、LDAP/AD、SCIM 登录与自动开通；Microsoft Entra ID OIDC SSO 作为可选能力单独实现，不在本地账号路径中隐式启用。
 - 用户组、角色继承、按公司/客户的数据隔离。
 - 硬删除用户。v1 只禁用，保留审计、审批和历史归属。
 - 邮件邀请、找回密码、邮件验证。管理员生成一次性临时密码，线下转交。
@@ -92,7 +93,7 @@
 | D7 | 升级后所有旧 JWT 失效，强制重新登录一次 | 旧令牌没有 `jti`，无法映射到服务端会话 |
 | D8 | 管理员创建/重置用户时生成一次性临时密码，并强制下次登录修改 | 管理员不长期掌握他人密码，也不引入邮件基础设施 |
 | D9 | 路由权限全部映射完成前，不开放非管理员账号创建 | 避免出现“已有 operator，但部分路由仍是登录即可访问”的窗口 |
-| D10 | v1 不做 Microsoft Entra ID SSO；v2/PR6 用 OIDC Authorization Code + PKCE 接入 | 先把本地账号、会话、权限和 break-glass 稳定，再做身份联邦；避免同时改认证协议和权限模型 |
+| D10 | Microsoft Entra ID SSO 作为可选扩展，用 OIDC Authorization Code + PKCE 接入；不做 JIT | 本地账号、会话、权限和 break-glass 稳定后再做身份联邦；显式绑定 `oid`，避免邮箱/UPN 自动关联带来接管风险 |
 
 ## 4. 角色与权限模型
 
@@ -937,7 +938,7 @@ Go 验证按仓库 `AGENTS.md` 在 Kali 上执行 `gofmt`、`go build ./...` 和
 | PR3 | Principal、权限位、精确公开白名单、全部路由能力标注、测试 | 所有现有用户仍是 admin，行为不变；完成非管理员角色的前置条件 |
 | PR4 | 用户管理 API（含详情）+ `/system/users` + `/profile` + 登录用户名 + 导航/403 | 开放多用户和非管理员角色 |
 | PR5 | 聊天桥接身份绑定 + 审批权限、SSE 权限复查、审计页、登录/改密限流、文档、CHANGELOG、i18n 收尾 | 安全与可运维性收尾 |
-| PR6（v2） | Microsoft Entra ID OIDC SSO、身份绑定/开通、登录按钮、回调换票、审计、测试 | 可选；不阻塞 PR1–PR5，见第 15 节 |
+| PR6（可选扩展，已实施） | Microsoft Entra ID OIDC SSO、身份绑定/解绑、登录按钮、回调换票、审计、测试 | 默认关闭；不影响 PR1–PR5 的本地登录，见第 15 节 |
 
 PR3 是风险最高的阶段：路由权限标注必须完整。建议用测试强制：
 
@@ -953,7 +954,7 @@ PR3 是风险最高的阶段：路由权限标注必须完整。建议用测试�
 2. **审批自主度**：operator 可以处理任务级 ask/目标门，并管理任务级 scope、任务级拦截规则和目标 pin；公司 scope、全局规则/豁免仍归 admin。
 3. **聊天桥接**：必须由 admin 显式绑定聊天用户与 Suncrow 用户；未绑定用户不能审批，不能保留“任何 allowlist 聊天用户都能审批”的现状。
 4. **任务凭据**：`/api/tasks/{id}/credentials*` 归 `Operate`，operator 可以管理；共享工作区下 operator 能看到任务凭据，这是已接受的风险。
-5. **登录方式**：v1 只做本地账号；Microsoft Entra ID SSO 放到 v2/PR6，不阻塞本次实现。
+5. **登录方式**：本地账号始终保留；Microsoft Entra ID SSO 已作为可选扩展实现，默认关闭，不改变本地登录和 break-glass 路径。
 6. **会话策略**：默认 24 小时、可勾选 7 天；v1 继续使用 localStorage bearer token，HttpOnly Cookie + CSRF 作为独立安全改造。
 
 v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建并绑定”还是允许 JIT 自动开通；是否只允许单一租户（推荐）还是配置租户 allowlist。
@@ -998,14 +999,14 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 - `useCurrentUser` 目前从 JWT 的 `sub` 解析用户名并硬编码 `role: "operator"`；PR4 必须改为 `/api/auth/me` + `AuthProvider`。
 - i18n 五个 locale、mock handler、用户页 reducer 测试按 8.5、11.3 执行。
 
-## 15. Microsoft Entra ID SSO 评估（建议 v2）
+## 15. Microsoft Entra ID SSO（已实施的可选能力）
 
 ### 15.1 结论
 
-- **建议做，但不放进 v1。** 先完成 PR1–PR5 的本地账号、服务端会话、权限矩阵、聊天桥接和 SSE 收尾，再把 Microsoft SSO 作为 PR6/v2。
-- **难度中等，不是大工程。** `users.source`、`user_identities`、`user_sessions`、`Principal` 和路由权限都已经与登录方式解耦；主要工作是 OIDC 客户端、身份绑定策略和前端换票，不需要重写账号/会话模型。
+- **已实现为可选能力，默认关闭。** 配置 Entra 应用注册和环境变量后，`/login` 才显示 Microsoft 登录入口；本地 `Suncrow` break-glass 始终保留。
+- **难度中等，不需要重写账号/会话模型。** `users.source`、`user_identities`、`user_sessions`、`Principal` 和路由权限已经与登录方式解耦；主要工作是 OIDC 客户端、身份绑定策略和前端换票。
 - **适用场景**：团队已经在用 Microsoft 365 / Entra ID，希望统一登录、集中禁用、减少共享密码。2–5 人的小团队本地账号足够；10 人以上或企业环境，SSO 的价值明显。
-- **不建议把 SSO 塞进 PR1–PR5**：那会把“认证协议重写”和“权限模型重写”绑在一起，延迟聊天桥接、SSE、角色边界这些安全修复。
+- **不做 JIT 自动开通**：管理员必须先创建 Suncrow 用户并显式绑定 Microsoft `oid`，未绑定账号一律拒绝登录。
 
 ### 15.2 现有基础
 
@@ -1021,10 +1022,10 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 | --- | --- |
 | 协议 | Microsoft Entra ID v2 OIDC，Authorization Code Flow + PKCE |
 | 租户 | 单租户优先；可选配置租户 allowlist，默认拒绝其他 `tid` |
-| 账号来源 | 管理员预创建并绑定（推荐）；可选 JIT 自动开通，默认角色 operator，且必须限制租户 |
+| 账号来源 | 管理员预创建并显式绑定 Microsoft `oid`；不做 JIT 自动开通，不按邮箱/UPN 自动关联 |
 | 角色 | 首版仍由 Suncrow 本地分配；不做 Entra 组到角色的自动同步 |
 | 本地登录 | 保留；`Suncrow` break-glass 始终可用 |
-| 不做 | SCIM、组同步、访客/多租户自助、按邮箱自动关联、MFA 策略托管 |
+| 不做 | SCIM、组同步、访客/多租户自助、JIT、按邮箱自动关联、MFA 策略托管 |
 
 ### 15.4 登录流程
 
@@ -1053,12 +1054,12 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 | 变量 | 用途 |
 | --- | --- |
 | `SUNCROW_OIDC_MICROSOFT_ENABLED` | 是否显示 Microsoft 登录入口 |
-| `SUNCROW_OIDC_MICROSOFT_TENANT_ID` | 单租户 ID 或 `organizations`（不推荐） |
+| `SUNCROW_OIDC_MICROSOFT_TENANT_ID` | 单租户 GUID；拒绝 `organizations` 等多租户占位符 |
 | `SUNCROW_OIDC_MICROSOFT_CLIENT_ID` | Entra 应用注册的 Application ID |
-| `SUNCROW_OIDC_MICROSOFT_CLIENT_SECRET` | 客户端密钥；优先支持证书/secret file，避免明文进镜像 |
+| `SUNCROW_OIDC_MICROSOFT_CLIENT_SECRET` | 客户端密钥；当前通过环境变量注入，生产环境应使用 Docker/K8s Secret 或受控 `.env` |
 | `SUNCROW_OIDC_MICROSOFT_REDIRECT_URL` | 回调地址，必须与 Entra 配置完全一致 |
-| `SUNCROW_OIDC_MICROSOFT_ALLOWED_TENANTS` | 可选租户 allowlist；单租户模式可省略 |
-| `SUNCROW_OIDC_MICROSOFT_JIT_ENABLED` | 是否允许未绑定用户自动开通，默认 false |
+| `SUNCROW_OIDC_MICROSOFT_ALLOWED_TENANTS` | 可选租户 allowlist；必须包含 `TENANT_ID`，默认拒绝其他 `tid` |
+| `SUNCROW_OIDC_MICROSOFT_JIT_ENABLED` | 必须为空或 false；设为 true 会拒绝启动 SSO，避免隐式开通 |
 
 ### 15.7 工作量估算
 
@@ -1074,7 +1075,7 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 
 ### 15.8 建议路线
 
-1. 先完成 PR1–PR5，保持 v1 单操作员和本地多用户都可用。
-2. PR6 首版只做单租户、管理员预创建 + 显式绑定、OIDC 登录、本地角色分配；不做组同步和 JIT。
-3. 观察实际使用后再决定是否开启 JIT、组映射或多租户。
-4. 若团队规模很小且没有统一身份源，SSO 可以继续延后；它不影响 v1 的账号/会话/权限设计。
+1. 本地账号、服务端会话、权限矩阵和 break-glass 保持默认可用。
+2. 需要统一登录时，创建单租户 Entra 应用注册，配置回调 URL 和相关 `SUNCROW_OIDC_MICROSOFT_*` 变量，再在用户详情页绑定 `oid`。
+3. 首版只做单租户、管理员预创建 + 显式绑定、OIDC 登录、本地角色分配；不做组同步和 JIT。
+4. 若团队规模很小且没有统一身份源，可继续只使用本地账号；SSO 不影响现有账号/会话/权限设计。

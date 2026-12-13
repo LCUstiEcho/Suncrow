@@ -14,6 +14,9 @@ All notable changes to Suncrow are documented in this file. The format is based 
 
 ### Added
 
+- Optional Microsoft Entra ID OIDC SSO with PKCE, single-tenant issuer/JWKS/nonce validation,
+  explicit user-identity binding in User management, one-time login-code exchange, and OIDC
+  audit records. Local break-glass login and JIT-disabled account provisioning remain the default.
 - Suncrow attribution, provenance and independent-maintenance documentation.
 - Tunnel-only Go 1.20 compatibility agent for Windows Server 2008 R2 SP1 / 2012 R2,
   with separate release artifacts and CI coverage.

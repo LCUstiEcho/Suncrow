@@ -214,6 +214,7 @@ import type {
   UsageStats,
   User,
   UserAuditEvent,
+  UserIdentity,
   UserRole,
   UserSession,
   WebFingerprintExpressionPackage,
@@ -467,7 +468,7 @@ export const api = {
     }>("/target-gate/posture", { signal }),
 
   // ---- auth ----
-  authStatus: () => get<{ initialized: boolean }>("/auth/status"),
+  authStatus: () => get<{ initialized: boolean; sso?: { microsoft?: boolean } }>("/auth/status"),
   login: (username: string, password: string, remember = false) =>
     post<{ token: string; expires_at: string; user: User; must_change_password: boolean }>("/auth/login", {
       username,
@@ -476,6 +477,7 @@ export const api = {
     }),
   initPassword: (password: string, setupToken: string) =>
     post<{ token: string }>("/auth/init", { password, setup_token: setupToken }),
+  exchangeSSO: (code: string) => post<{ token: string; expires_at: string }>("/auth/sso/exchange", { code }),
   changePassword: (oldPassword: string, newPassword: string) =>
     post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
   me: () => get<AuthMe>("/auth/me"),
@@ -499,7 +501,16 @@ export const api = {
       nextCursor: r.next_cursor ?? 0,
     }));
   },
-  adminUser: (id: number) => get<{ user: User; active_sessions: number }>(`/admin/users/${id}`),
+  adminUser: (id: number) =>
+    get<{
+      user: User;
+      active_sessions: number;
+      identities: UserIdentity[];
+      microsoft_provider_id?: string;
+    }>(`/admin/users/${id}`).then((r) => ({
+      ...r,
+      identities: arr(r.identities),
+    })),
   adminCreateUser: (input: { username: string; display_name: string; email?: string; role: UserRole }) =>
     post<{ user: User; temporary_password: string; must_change_password: boolean }>("/admin/users", input),
   adminUpdateUser: (id: number, input: { display_name?: string; email?: string | null; role?: UserRole }) =>
@@ -513,6 +524,9 @@ export const api = {
   adminRevokeUserSession: (id: number, sid: string) =>
     del<void>(`/admin/users/${id}/sessions/${encodeURIComponent(sid)}`),
   adminRevokeUserSessions: (id: number) => post<{ revoked: number }>(`/admin/users/${id}/sessions/revoke-all`),
+  adminLinkUserIdentity: (id: number, input: { provider_id: string; subject: string }) =>
+    post<{ identities: UserIdentity[] }>(`/admin/users/${id}/identities`, input).then((r) => arr(r.identities)),
+  adminUnlinkUserIdentity: (id: number, identityId: number) => del<void>(`/admin/users/${id}/identities/${identityId}`),
   adminAudit: (
     filter: {
       scope?: string;

@@ -7,10 +7,12 @@ import {
   ChevronDown,
   History,
   KeyRound,
+  Link2,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   UserCog,
   UserRoundX,
   Users,
@@ -45,7 +47,7 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { updateQuery } from "@/lib/navigation";
-import type { AdminUserSummary, User, UserAuditEvent, UserRole, UserSession } from "@/lib/types";
+import type { AdminUserSummary, User, UserAuditEvent, UserIdentity, UserRole, UserSession } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 
 import { AccountChangesPanel } from "./_components/account-changes-panel";
@@ -100,6 +102,10 @@ export default function UsersPage() {
   const [detailEmail, setDetailEmail] = React.useState("");
   const [detailRole, setDetailRole] = React.useState<UserRole>("operator");
   const [sessions, setSessions] = React.useState<UserSession[]>([]);
+  const [identities, setIdentities] = React.useState<UserIdentity[]>([]);
+  const [microsoftProviderID, setMicrosoftProviderID] = React.useState("");
+  const [identitySubject, setIdentitySubject] = React.useState("");
+  const [linkingIdentity, setLinkingIdentity] = React.useState(false);
   const [audit, setAudit] = React.useState<UserAuditEvent[]>([]);
 
   const hasFilters = query.trim() !== "" || role !== "all" || status !== "all";
@@ -174,6 +180,9 @@ export default function UsersPage() {
       setDetailEmail(detail.user.email ?? "");
       setDetailRole(detail.user.role);
       setSessions(list);
+      setIdentities(detail.identities);
+      setMicrosoftProviderID(detail.microsoft_provider_id ?? "");
+      setIdentitySubject("");
       setDetailOpen(true);
       const auditPage = await api.adminAudit({ target: detail.user.username, limit: 20 });
       setAudit(auditPage.events);
@@ -256,6 +265,37 @@ export default function UsersPage() {
     try {
       await api.adminRevokeUserSession(selected.id, sid);
       setSessions((prev) => prev.filter((s) => s.id !== sid));
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  }
+
+  async function linkIdentity(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected || !microsoftProviderID || !identitySubject.trim()) return;
+    setLinkingIdentity(true);
+    try {
+      const next = await api.adminLinkUserIdentity(selected.id, {
+        provider_id: microsoftProviderID,
+        subject: identitySubject.trim(),
+      });
+      setIdentities(next);
+      setIdentitySubject("");
+      toast.success(t("Microsoft identity linked"));
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setLinkingIdentity(false);
+    }
+  }
+
+  async function unlinkIdentity(identity: UserIdentity) {
+    if (!selected) return;
+    if (!window.confirm(t("Remove this Microsoft identity from the account?"))) return;
+    try {
+      await api.adminUnlinkUserIdentity(selected.id, identity.id);
+      setIdentities((current) => current.filter((item) => item.id !== identity.id));
+      toast.success(t("Microsoft identity removed"));
     } catch (err) {
       toast.error((err as Error).message);
     }
@@ -813,6 +853,84 @@ export default function UsersPage() {
                     <UserRoundX className="size-4" /> {selected.disabled_at ? t("Enable") : t("Disable")}
                   </Button>
                 </div>
+              </div>
+
+              <div className="rounded-xl border p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="flex items-center gap-2 font-medium text-sm">
+                      <Link2 className="size-4" />
+                      {t("Microsoft Entra ID")}
+                    </h3>
+                    <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+                      {t(
+                        "Link this account to its stable Microsoft object ID (oid). Email and UPN are never used for automatic linking.",
+                      )}
+                    </p>
+                  </div>
+                  <Badge variant={identities.length > 0 ? "secondary" : "outline"}>
+                    {identities.length > 0 ? t("Linked") : t("Not linked")}
+                  </Badge>
+                </div>
+
+                {identities.length > 0 && (
+                  <div className="mt-3 grid gap-2">
+                    {identities.map((identity) => (
+                      <div
+                        key={identity.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-xs">{identity.provider_id}</p>
+                          <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
+                            {identity.subject}
+                          </code>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="shrink-0 text-muted-foreground hover:text-destructive"
+                          onClick={() => void unlinkIdentity(identity)}
+                        >
+                          <Trash2 className="size-4" />
+                          {t("Remove")}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {microsoftProviderID ? (
+                  <form onSubmit={linkIdentity} className="mt-3 space-y-2">
+                    <Label htmlFor="microsoft-object-id">{t("Microsoft object ID (oid)")}</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        id="microsoft-object-id"
+                        value={identitySubject}
+                        onChange={(e) => setIdentitySubject(e.target.value)}
+                        placeholder={t("Paste the object ID from Entra ID")}
+                        className="font-mono"
+                      />
+                      <Button
+                        type="submit"
+                        variant="outline"
+                        className="shrink-0"
+                        disabled={linkingIdentity || !identitySubject.trim()}
+                      >
+                        {linkingIdentity ? <RefreshCw className="size-4 animate-spin" /> : <Link2 className="size-4" />}
+                        {t("Link identity")}
+                      </Button>
+                    </div>
+                    <p className="break-all text-[10px] text-muted-foreground">
+                      {t("Provider")}: <code>{microsoftProviderID}</code>
+                    </p>
+                  </form>
+                ) : (
+                  <p className="mt-3 rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-muted-foreground text-xs">
+                    {t("Configure Microsoft SSO environment variables to enable identity linking.")}
+                  </p>
+                )}
               </div>
 
               <div className="rounded-xl border p-4">

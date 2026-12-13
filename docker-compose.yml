@@ -90,6 +90,17 @@ services:
       SUNCROW_AGENT_SERVER_NAMES: ${SUNCROW_AGENT_SERVER_NAMES:-}
       SUNCROW_AGENT_SERVER_IPS: ${SUNCROW_AGENT_SERVER_IPS:-}
       SUNCROW_TRUSTED_PROXIES: ${SUNCROW_TRUSTED_PROXIES:-}
+      # Optional Microsoft Entra ID SSO. Enable only after the Entra app
+      # registration and redirect URI are configured; local break-glass login
+      # remains available when this is off or misconfigured.
+      SUNCROW_OIDC_MICROSOFT_ENABLED: ${SUNCROW_OIDC_MICROSOFT_ENABLED:-}
+      SUNCROW_OIDC_MICROSOFT_TENANT_ID: ${SUNCROW_OIDC_MICROSOFT_TENANT_ID:-}
+      SUNCROW_OIDC_MICROSOFT_CLIENT_ID: ${SUNCROW_OIDC_MICROSOFT_CLIENT_ID:-}
+      SUNCROW_OIDC_MICROSOFT_CLIENT_SECRET: ${SUNCROW_OIDC_MICROSOFT_CLIENT_SECRET:-}
+      SUNCROW_OIDC_MICROSOFT_REDIRECT_URL: ${SUNCROW_OIDC_MICROSOFT_REDIRECT_URL:-}
+      SUNCROW_OIDC_MICROSOFT_ALLOWED_TENANTS: ${SUNCROW_OIDC_MICROSOFT_ALLOWED_TENANTS:-}
+      # JIT is intentionally unsupported; a true value disables SSO at startup.
+      SUNCROW_OIDC_MICROSOFT_JIT_ENABLED: ${SUNCROW_OIDC_MICROSOFT_JIT_ENABLED:-}
       # Optional MaxMind-compatible MMDB. Unset: auto-detect <data>/geoip/*.mmdb.
       SUNCROW_GEOIP_DB: ${SUNCROW_GEOIP_DB:-}
       # Background DNS/HTTP asset completion. Empty/1 = on; 0 disables the

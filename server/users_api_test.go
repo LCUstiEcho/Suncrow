@@ -84,6 +84,31 @@ func TestAdminUsersAPIAndForcedPasswordChange(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM users WHERE id=$1`, created.User.ID) })
 
+	identityPath := fmt.Sprintf("/api/admin/users/%d/identities", created.User.ID)
+	linkBody := `{"provider_id":"microsoft:00000000-0000-0000-0000-000000000001","subject":"object-id"}`
+	linked := doAPI(t, h, http.MethodPost, identityPath, adminToken, linkBody)
+	if linked.Code != http.StatusCreated || !strings.Contains(linked.Body.String(), `"subject":"object-id"`) {
+		t.Fatalf("link identity = %d %s", linked.Code, linked.Body.String())
+	}
+	if duplicate := doAPI(t, h, http.MethodPost, identityPath, adminToken, linkBody); duplicate.Code != http.StatusConflict {
+		t.Fatalf("duplicate identity = %d %s, want 409", duplicate.Code, duplicate.Body.String())
+	}
+	detail := doAPI(t, h, http.MethodGet, fmt.Sprintf("/api/admin/users/%d", created.User.ID), adminToken, "")
+	if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), `"provider_id":"microsoft:`) {
+		t.Fatalf("user detail identities = %d %s", detail.Code, detail.Body.String())
+	}
+	var detailOut struct {
+		Identities []db.UserIdentity `json:"identities"`
+	}
+	if err := json.Unmarshal(detail.Body.Bytes(), &detailOut); err != nil || len(detailOut.Identities) != 1 {
+		t.Fatalf("user detail identity payload = %s, %v", detail.Body.String(), err)
+	}
+	unlink := doAPI(t, h, http.MethodDelete,
+		fmt.Sprintf("%s/%d", identityPath, detailOut.Identities[0].ID), adminToken, "")
+	if unlink.Code != http.StatusNoContent {
+		t.Fatalf("unlink identity = %d %s", unlink.Code, unlink.Body.String())
+	}
+
 	changes := doAPI(t, h, http.MethodGet,
 		"/api/admin/audit?scope=user&target="+createdName+"&limit=100", adminToken, "")
 	if changes.Code != http.StatusOK {

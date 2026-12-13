@@ -132,7 +132,16 @@ func (s *Server) adminGetUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"user": user, "active_sessions": active})
+	identities, err := pg.ListUserIdentities(id)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	payload := map[string]any{"user": user, "active_sessions": active, "identities": identities}
+	if s.microsoftOIDC != nil {
+		payload["microsoft_provider_id"] = s.microsoftOIDC.providerID()
+	}
+	writeJSON(w, 200, payload)
 }
 
 // POST /api/admin/users
@@ -484,6 +493,124 @@ func (s *Server) adminRevokeUserSessions(w http.ResponseWriter, r *http.Request)
 	}
 	s.auditUserChange(r, "user.sessions_revoke_all", user.Username, nil, map[string]any{"revoked": n})
 	writeJSON(w, 200, map[string]any{"revoked": n})
+}
+
+// POST /api/admin/users/{id}/identities
+func (s *Server) adminLinkUserIdentity(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeErr(w, 400, "bad user id")
+		return
+	}
+	user, err := pg.GetUserByID(id)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if user == nil {
+		writeErr(w, 404, "user not found")
+		return
+	}
+	var req struct {
+		ProviderID string `json:"provider_id"`
+		Subject    string `json:"subject"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, "Invalid request format")
+		return
+	}
+	providerID := strings.TrimSpace(req.ProviderID)
+	subject := strings.TrimSpace(req.Subject)
+	if providerID == "" || subject == "" {
+		writeErr(w, 400, "provider_id and subject are required")
+		return
+	}
+	if len(providerID) > 256 || len(subject) > 256 {
+		writeErr(w, 400, "provider_id and subject must be 256 characters or fewer")
+		return
+	}
+	if strings.ContainsAny(providerID, "\r\n\x00") || strings.ContainsAny(subject, "\r\n\x00") {
+		writeErr(w, 400, "provider_id and subject contain invalid characters")
+		return
+	}
+	if err := pg.LinkIdentity(id, providerID, subject); errors.Is(err, db.ErrIdentityLinked) {
+		writeErr(w, 409, "this identity is already linked")
+		return
+	} else if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	identities, err := pg.ListUserIdentities(id)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	s.auditUserChange(r, "user.identity_link", user.Username, nil, map[string]any{
+		"provider_id": providerID,
+		"subject":     subject,
+	})
+	writeJSON(w, 201, map[string]any{"identities": identities})
+}
+
+// DELETE /api/admin/users/{id}/identities/{iid}
+func (s *Server) adminUnlinkUserIdentity(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeErr(w, 400, "bad user id")
+		return
+	}
+	identityID, ok := pathID(r, "iid")
+	if !ok {
+		writeErr(w, 400, "bad identity id")
+		return
+	}
+	user, err := pg.GetUserByID(id)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if user == nil {
+		writeErr(w, 404, "user not found")
+		return
+	}
+	identities, err := pg.ListUserIdentities(id)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	var removed *db.UserIdentity
+	for i := range identities {
+		if identities[i].ID == identityID {
+			removed = &identities[i]
+			break
+		}
+	}
+	if removed == nil {
+		writeErr(w, 404, "identity not found")
+		return
+	}
+	okUnlink, err := pg.UnlinkIdentity(id, identityID)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if !okUnlink {
+		writeErr(w, 404, "identity not found")
+		return
+	}
+	s.auditUserChange(r, "user.identity_unlink", user.Username, map[string]any{
+		"provider_id": removed.ProviderID,
+		"subject":     removed.Subject,
+	}, nil)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // GET /api/admin/audit?scope=&query=&action=&actor=&target=&before=&cursor=&limit=
