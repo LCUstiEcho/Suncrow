@@ -175,7 +175,7 @@
 
 | # | 差距 | 说明 | 建议 |
 |---|---|---|---|
-| 4 | 大规模扫描速度 | rustscan 已作为可选端口引擎接入；ksubdomain 在超大字典场景仍更快，但依赖 libpcap/cgo 且无 linux/arm64 发布件，暂不接入。Suncrow 的 dnsx/naabu 更稳但未做大规模基准 | 用 1 万子域、10 万子域和 65,535 端口做 benchmark；rustscan 保持可选，不替换默认 naabu 链路；ksubdomain 只在解决 cgo/arm64 分发后评估 |
+| 4 | 大规模扫描速度 | 已完成本地合成基准：dnsx 100k 约 1.1 秒（91,074 条/秒），naabu full 65,535 端口约 133 秒，rustscan full 约 3.2 秒；rustscan 在 loopback 上快约 41 倍但仅支持 IPv4。ksubdomain 在超大字典场景仍更快，但依赖 libpcap/cgo 且无 linux/arm64 发布件，暂不接入 | 公网目标仍需按授权和相同资源规格复测；rustscan 保持可选，不替换默认 naabu 链路；ksubdomain 只在解决 cgo/arm64 分发后评估 |
 | 5 | 内容包/插件分发规模 | Suncrow 已有签名采集器、注册源、撤销和回滚，但没有 ScopeSentry 那样的成熟公共插件市场 | 做“可信内容源”而不是任意 shell 市场：指纹包、字典包、POC 包和声明式采集器统一版本、签名、许可证和回滚 |
 | 6 | 内容质量评测 | 已落地发布前门禁：指纹 30 正/30 良性样本，字典检查可用率、唯一率和非法项；当前基线为召回 100%、良性误报 1/30、精确率 96.77% | 持续扩充真实脱敏样本；已知 `OBSERVA` 标题子串误报留给上游规则治理，不写产品特判 |
 
@@ -201,7 +201,7 @@
 
 **第三阶段：速度与生态**
 
-7. rustscan 已作为可选引擎接入并纳入 benchmark；ksubdomain 在解决 libpcap/cgo 与 linux/arm64 分发前暂缓。
+7. [已完成] rustscan 已作为可选引擎接入，并完成 1k/20k/100k DNS 与 top:1000/full 端口的本地可复现 benchmark；ksubdomain 在解决 libpcap/cgo 与 linux/arm64 分发前暂缓。
 8. 扩展可信采集器目录，但不引入任意 shell 插件；只导入经许可证审查的指纹数据，不复制其 POC、字典或前端资源。
 
 ## 8. 不建议照搬

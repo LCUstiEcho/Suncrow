@@ -42,12 +42,22 @@
 ./scripts/benchmark-scan-node.sh \
   --engine rustscan --target 192.0.2.10 --ports full \
   --repeat 1 --i-authorize-target
+
+# 本地合成 DNS 基准（dnsmasq 仅监听 127.0.0.1，不访问外部目标）
+./scripts/benchmark-scan-node.sh \
+  --engine dnsx --target bench.test \
+  --wordlist /tmp/suncrow-bench-dns-100000.txt \
+  --resolver 127.0.0.1:15353 --label dnsx-100000 \
+  --repeat 3 --i-authorize-target
+
+# 一键复现 1k/20k/100k DNS 与 top:1000/full 端口基准
+./scripts/benchmark-scan-scale.sh --suite all --repeat 3
 ```
 
 输出示例：
 
 ```json
-{"engine":"naabu","target":"192.0.2.10","run":1,"repeat":3,"elapsed_ms":18420,"exit_code":0,"results":4}
+{"label":"naabu-top1000","engine":"naabu","target":"127.0.0.1","run":1,"repeat":3,"elapsed_ms":3032,"exit_code":0,"results":1,"input_entries":1000,"entries_per_second":329.82}
 ```
 
 ## 判读方式
@@ -55,6 +65,10 @@
 - 先跑一次预热，再取后续重复运行的中位数。
 - 子域规模分别用 1k、20k、100k 字典；端口分别用 top:1000 和 full。
 - 结果数只用于判断任务是否正常完成，不能单独用于判断发现质量。
+- `input_entries` 是本次输入规模：DNS 为字典行数，端口为端口数；`entries_per_second`
+  按输入规模计算吞吐，便于横向比较不同字典和端口范围。
+- `results` 的含义随引擎不同：`naabu` 为发现的开放端口行数，`rustscan` 为 greppable
+  模式下每主机一行的结果数，不能直接当作开放端口数。
 - `rustscan` 已作为可选端口引擎接入，但默认链路仍是 `naabu`。两者应在相同授权目标、
   相同资源规格下比较；rustscan 使用 raw SYN，benchmark 会在扫描节点内再起一个仅带
   `NET_RAW` 的引擎容器，和正式作业的权限边界一致。
@@ -74,3 +88,41 @@
 ./scripts/benchmark-scan-node.sh \
   --engine naabu --target 127.0.0.1 --ports top:100 --repeat 1 --i-authorize-target
 ```
+
+## 本地大规模基线
+
+`scripts/benchmark-scan-scale.sh` 会启动一个仅监听 `127.0.0.1` 的临时 `dnsmasq`，
+以合成域名 `bench.test` 解析到回环地址，因此整个过程不选择、不扫描任何外部目标。
+端口场景同样只扫描 `127.0.0.1`。脚本会输出环境信息、原始样本和中位数汇总。
+
+```bash
+# 只跑 DNS
+./scripts/benchmark-scan-scale.sh --suite dns --dns-sizes 1000,20000,100000 --repeat 3
+
+# 只跑端口
+./scripts/benchmark-scan-scale.sh --suite ports \
+  --port-engines naabu,rustscan --port-modes top:1000,full --repeat 3
+
+# 保留原始 JSONL，便于复算
+./scripts/benchmark-scan-scale.sh --suite all --raw-output /tmp/suncrow-scan-scale.jsonl
+```
+
+2026-12-13 在 Kali 扫描节点（4 vCPU、7,908 MiB 内存、loopback、合成环境）上的基线：
+
+| 场景 | 输入 | 中位耗时 | 中位吞吐 |
+| --- | ---: | ---: | ---: |
+| dnsx 1k | 1,000 | 74 ms | 13,513.51 条/秒 |
+| dnsx 20k | 20,000 | 260 ms | 76,923.08 条/秒 |
+| dnsx 100k | 100,000 | 1,098 ms | 91,074.68 条/秒 |
+| naabu top-1000 | 1,000 | 3,032 ms | 329.82 端口/秒 |
+| rustscan top-1000 | 1,000 | 3,272 ms | 305.62 端口/秒 |
+| naabu full | 65,535 | 133,042 ms | 492.59 端口/秒 |
+| rustscan full | 65,535 | 3,235 ms | 20,258.11 端口/秒 |
+
+结论：
+
+- DNS 吞吐随字典规模上升并趋于稳定，100k 合成解析约 1.1 秒完成。
+- `rustscan full` 在本地 loopback 上比 `naabu` connect scan 快约 41 倍；但 `rustscan`
+  仅支持 IPv4，仍保持操作员可选，不替换默认 `naabu` 链路。
+- 这些数字只反映本地合成环境，不代表公网扫描速度；公网结果受 DNS、丢包、限速和目标
+  防护影响，必须用相同授权目标与资源规格单独复测。
