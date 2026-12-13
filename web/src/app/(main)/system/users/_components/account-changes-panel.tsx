@@ -34,12 +34,14 @@ const ACTION_FILTERS = [
   { value: "all", label: "All account changes" },
   { value: "user.create", label: "Account created" },
   { value: "user.update", label: "Profile updated" },
+  { value: "user.profile_update", label: "Own profile updated" },
   { value: "user.role_change", label: "Role changed" },
   { value: "user.disable", label: "Account disabled" },
   { value: "user.enable", label: "Account enabled" },
   { value: "user.reset_password", label: "Password reset" },
-  { value: "user.session_revoke", label: "Sessions revoked" },
-  { value: "user.sessions_revoke_all", label: "Sessions revoked" },
+  { value: "user.session_revoke", label: "Session revoked" },
+  { value: "user.sessions_revoke_all", label: "All sessions revoked" },
+  { value: "user.sessions_revoke_others", label: "Other sessions revoked" },
 ] as const;
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -62,9 +64,14 @@ function eventMeta(action: string) {
         className: "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400",
       };
     case "user.update":
-    case "user.profile_update":
       return {
         label: t("Profile updated"),
+        icon: Pencil,
+        className: "border-border bg-muted/40 text-muted-foreground",
+      };
+    case "user.profile_update":
+      return {
+        label: t("Own profile updated"),
         icon: Pencil,
         className: "border-border bg-muted/40 text-muted-foreground",
       };
@@ -93,10 +100,20 @@ function eventMeta(action: string) {
         className: "border-amber-500/30 bg-amber-500/5 text-amber-700 dark:text-amber-400",
       };
     case "user.session_revoke":
+      return {
+        label: t("Session revoked"),
+        icon: LogOut,
+        className: "border-border bg-muted/40 text-muted-foreground",
+      };
     case "user.sessions_revoke_all":
+      return {
+        label: t("All sessions revoked"),
+        icon: LogOut,
+        className: "border-border bg-muted/40 text-muted-foreground",
+      };
     case "user.sessions_revoke_others":
       return {
-        label: t("Sessions revoked"),
+        label: t("Other sessions revoked"),
         icon: LogOut,
         className: "border-border bg-muted/40 text-muted-foreground",
       };
@@ -120,7 +137,8 @@ function detailText(event: UserAuditEvent) {
         : t("Account created.");
     case "user.role_change":
       return t("Role changed to {role}.", { role: roleName(event.after) });
-    case "user.update": {
+    case "user.update":
+    case "user.profile_update": {
       if (!before || !after) return t("Profile or role settings were updated.");
       const changed: string[] = [];
       if (before.display_name !== after.display_name) changed.push(t("Display name"));
