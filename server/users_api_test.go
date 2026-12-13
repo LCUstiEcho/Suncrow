@@ -216,6 +216,13 @@ func TestAdminUsersAPIAndForcedPasswordChange(t *testing.T) {
 	if rec := doAPI(t, h, http.MethodPost, fmt.Sprintf("/api/admin/users/%d/disable", admin.ID), adminToken, ""); rec.Code != http.StatusConflict {
 		t.Fatalf("self disable = %d %s, want 409", rec.Code, rec.Body.String())
 	}
+	if rec := doAPI(t, h, http.MethodPatch, fmt.Sprintf("/api/admin/users/%d", admin.ID), adminToken, `{"role":"operator"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("self role change = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	selfProfile := doAPI(t, h, http.MethodPatch, fmt.Sprintf("/api/admin/users/%d", admin.ID), adminToken, `{"display_name":"Admin Renamed"}`)
+	if selfProfile.Code != http.StatusOK || !strings.Contains(selfProfile.Body.String(), `"display_name":"Admin Renamed"`) {
+		t.Fatalf("self profile update = %d %s", selfProfile.Code, selfProfile.Body.String())
+	}
 }
 
 func doAPI(t *testing.T, h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {

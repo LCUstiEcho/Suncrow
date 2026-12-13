@@ -229,6 +229,10 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	before := map[string]any{"display_name": user.DisplayName, "email": user.Email, "role": user.Role}
 	if req.Role != nil {
 		role := strings.TrimSpace(*req.Role)
+		if p := s.requestPrincipal(r); p != nil && p.User != nil && p.User.ID == id && role != user.Role {
+			writeErr(w, 409, "you cannot change your own role")
+			return
+		}
 		if _, err := pg.SetUserRole(id, role); err != nil {
 			switch {
 			case errors.Is(err, db.ErrUserInvalid):
