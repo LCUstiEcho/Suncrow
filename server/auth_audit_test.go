@@ -99,6 +99,16 @@ func TestAuthAuditRecordsAndServesEvents(t *testing.T) {
 		if event.RemoteAddr == "" {
 			t.Errorf("event %d has no remote address", event.ID)
 		}
+		if event.Action == "auth.login" || event.Action == "auth.login_failed" {
+			var after struct {
+				Method string `json:"method"`
+			}
+			if err := json.Unmarshal(event.After, &after); err != nil {
+				t.Errorf("event %d after payload: %v", event.ID, err)
+			} else if after.Method != "password" {
+				t.Errorf("event %d method = %q, want password", event.ID, after.Method)
+			}
+		}
 	}
 	for _, want := range []string{"auth.login", "auth.login_failed", "auth.password_change", "auth.logout"} {
 		if actions[want] != 1 {
