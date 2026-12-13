@@ -24,6 +24,9 @@ var wantPublicRoutes = []string{
 	"GET /api/auth/status",
 	"POST /api/auth/init",
 	"POST /api/auth/login",
+	"GET /api/auth/oidc/microsoft/start",
+	"GET /api/auth/oidc/microsoft/callback",
+	"POST /api/auth/sso/exchange",
 	"GET /api/health",
 	"GET /api/ready",
 	"GET /api/scan-node/v1/install.sh",
@@ -187,7 +190,9 @@ func TestAuthRoutesAreNotImplicitlyPublic(t *testing.T) {
 			continue
 		}
 		switch pattern {
-		case "GET /api/auth/status", "POST /api/auth/init", "POST /api/auth/login":
+		case "GET /api/auth/status", "POST /api/auth/init", "POST /api/auth/login",
+			"GET /api/auth/oidc/microsoft/start", "GET /api/auth/oidc/microsoft/callback",
+			"POST /api/auth/sso/exchange":
 			if p != perm.Public {
 				t.Errorf("%s: permission %v, want public", pattern, p)
 			}

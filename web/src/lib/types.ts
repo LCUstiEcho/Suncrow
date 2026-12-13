@@ -3494,6 +3494,14 @@ export interface UserSession {
   current?: boolean;
 }
 
+export interface UserIdentity {
+  id: number;
+  user_id: number;
+  provider_id: string;
+  subject: string;
+  created_at: string;
+}
+
 export interface AuthMe {
   user: User;
   permissions: string[];

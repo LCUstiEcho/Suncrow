@@ -37,10 +37,23 @@ const GRID_BACKDROP = {
   WebkitMaskImage: "radial-gradient(ellipse at 60% 48%, black 12%, transparent 76%)",
 };
 
+function MicrosoftMark() {
+  return (
+    <span aria-hidden className="grid size-4 grid-cols-2 gap-0.5">
+      <span className="rounded-[1px] bg-[#f25022]" />
+      <span className="rounded-[1px] bg-[#7fba00]" />
+      <span className="rounded-[1px] bg-[#00a4ef]" />
+      <span className="rounded-[1px] bg-[#ffb900]" />
+    </span>
+  );
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [state, dispatch] = useReducer(loginPageReducer, initialLoginPageState);
   const [showPassword, setShowPassword] = useState(false);
+  const [ssoEnabled, setSsoEnabled] = useState(false);
+  const [ssoError, setSsoError] = useState("");
   const { username, password, remember, agreed } = state.form;
   const { open: termsOpen, readToEnd } = state.terms;
   const { checking, submitting: loading, error } = state.status;
@@ -57,6 +70,15 @@ export default function LoginPage() {
   useEffect(() => {
     const saved = window.localStorage.getItem("suncrow.last_username");
     dispatch({ type: "formChanged", patch: { username: saved || "Suncrow" } });
+    const reason = new URLSearchParams(window.location.search).get("sso_error");
+    if (reason) {
+      const messages: Record<string, string> = {
+        identity_not_linked: t("Your Microsoft account is not linked to a Suncrow user."),
+        account_disabled: t("This account has been disabled by an administrator"),
+        not_configured: t("Microsoft SSO is not configured"),
+      };
+      setSsoError(messages[reason] ?? t("Microsoft sign-in failed. Please try again."));
+    }
   }, []);
 
   useEffect(() => {
@@ -79,7 +101,8 @@ export default function LoginPage() {
     }
     api
       .authStatus()
-      .then(({ initialized }) => {
+      .then(({ initialized, sso }) => {
+        setSsoEnabled(Boolean(sso?.microsoft));
         if (!initialized) router.replace("/setup");
       })
       .catch(() => dispatch({ type: "statusCheckFailed", error: t("Unable to connect to the backend service") }))
@@ -88,6 +111,7 @@ export default function LoginPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setSsoError("");
     if (!agreed) {
       dispatch({ type: "validationFailed", error: t("Please read and agree to the Terms of Use first") });
       return;
@@ -96,7 +120,9 @@ export default function LoginPage() {
     try {
       const out = await api.login(username.trim(), password, remember);
       const expires = out.expires_at ? new Date(out.expires_at).getTime() : 0;
-      const ttl = expires > Date.now() ? Math.floor((expires - Date.now()) / 1000) : remember ? 7 * 24 * 3600 : 24 * 3600;
+      const now = Date.now();
+      const fallbackTTL = remember ? 7 * 24 * 3600 : 24 * 3600;
+      const ttl = expires > now ? Math.floor((expires - now) / 1000) : fallbackTTL;
       auth.setToken(out.token, ttl);
       window.localStorage.setItem("suncrow.last_username", username.trim());
       window.location.replace(out.must_change_password ? "/profile?required=1" : "/function/tasks");
@@ -304,13 +330,17 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-muted-foreground text-sm">
+              <Label
+                htmlFor="remember-session"
+                className="flex items-center gap-2 font-normal text-muted-foreground text-sm"
+              >
                 <Checkbox
+                  id="remember-session"
                   checked={remember}
                   onCheckedChange={(v) => dispatch({ type: "formChanged", patch: { remember: v === true } })}
                 />
                 {t("Keep me signed in for 7 days")}
-              </label>
+              </Label>
 
               <div className="rounded-[var(--radius)] border border-border/70 bg-muted/25 px-3 py-2.5">
                 <div className="flex items-start gap-2.5">
@@ -338,13 +368,13 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              {error && (
+              {(error || ssoError) && (
                 <div
                   role="alert"
                   className="flex items-start gap-2 rounded-[var(--radius)] border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-destructive text-sm"
                 >
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                  <span>{error}</span>
+                  <span>{ssoError || error}</span>
                 </div>
               )}
 
@@ -357,6 +387,31 @@ export default function LoginPage() {
                 {loading ? t("Signing in...") : t("Sign in")}
                 {!loading && <ArrowRight className="size-4" />}
               </Button>
+
+              {ssoEnabled && (
+                <>
+                  <div className="flex items-center gap-3">
+                    <span className="h-px flex-1 bg-border" />
+                    <span className="text-[10px] text-muted-foreground uppercase tracking-[0.16em]">{t("or")}</span>
+                    <span className="h-px flex-1 bg-border" />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-11 w-full gap-2.5 rounded-[var(--radius)] bg-background/70"
+                    disabled={!agreed}
+                    onClick={() => window.location.assign("/api/auth/oidc/microsoft/start")}
+                  >
+                    <MicrosoftMark />
+                    {t("Continue with Microsoft")}
+                  </Button>
+                  {!agreed && (
+                    <p className="-mt-1 text-center text-muted-foreground text-xs">
+                      {t("Agree to the Terms of Use to enable Microsoft sign-in.")}
+                    </p>
+                  )}
+                </>
+              )}
             </form>
           </div>
 

@@ -126,6 +126,9 @@ type Server struct {
 	loginLimit     *loginLimiter  // per-IP attempt limit on POST /api/auth/login
 	pwdLimit       *loginLimiter  // attempt limit on POST /api/auth/change-password (IP + session token)
 	trustedProxies []netip.Prefix // SUNCROW_TRUSTED_PROXIES; see clientIP
+	microsoftOIDC  *microsoftOIDC // nil unless Microsoft Entra ID SSO is configured
+	ssoCodesMu     sync.Mutex
+	ssoCodes       map[string]ssoExchange
 
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
@@ -267,7 +270,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now),
 		agentEnrollLimit: newLoginLimiter(time.Now), agentLinks: map[string]*agentLinkSession{},
-		agentAcks: map[string]chan link.EgressAck{}}
+		agentAcks: map[string]chan link.EgressAck{}, ssoCodes: map[string]ssoExchange{}}
+	if oidc, err := microsoftOIDCFromEnv(); err != nil {
+		log.Printf("[auth] Microsoft SSO disabled: %v", err)
+	} else {
+		s.microsoftOIDC = oidc
+	}
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
 	s.llmQuota = newLLMQuotaGate(m.pg)
 	for _, o := range opts {
@@ -899,6 +907,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/auth/status", perm.Public, s.authStatus)
 	s.handle(mux, "POST /api/auth/init", perm.Public, s.authInit)
 	s.handle(mux, "POST /api/auth/login", perm.Public, s.authLogin)
+	s.handle(mux, "GET /api/auth/oidc/microsoft/start", perm.Public, s.microsoftSSOStart)
+	s.handle(mux, "GET /api/auth/oidc/microsoft/callback", perm.Public, s.microsoftSSOCallback)
+	s.handle(mux, "POST /api/auth/sso/exchange", perm.Public, s.authSSOExchange)
 	s.handle(mux, "GET /api/auth/me", perm.Self, s.authMe)
 	s.handle(mux, "PATCH /api/auth/me", perm.Self, s.authUpdateMe)
 	s.handle(mux, "POST /api/auth/logout", perm.Self, s.authLogout)
@@ -918,6 +929,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/admin/users/{id}/sessions", perm.UserAdmin, s.adminListUserSessions)
 	s.handle(mux, "DELETE /api/admin/users/{id}/sessions/{sid}", perm.UserAdmin, s.adminRevokeUserSession)
 	s.handle(mux, "POST /api/admin/users/{id}/sessions/revoke-all", perm.UserAdmin, s.adminRevokeUserSessions)
+	s.handle(mux, "POST /api/admin/users/{id}/identities", perm.UserAdmin, s.adminLinkUserIdentity)
+	s.handle(mux, "DELETE /api/admin/users/{id}/identities/{iid}", perm.UserAdmin, s.adminUnlinkUserIdentity)
 	s.handle(mux, "GET /api/admin/audit", perm.UserAdmin, s.adminUserAudit)
 	s.handle(mux, "GET /api/admin/auth-audit", perm.UserAdmin, s.adminAuthAudit)
 
