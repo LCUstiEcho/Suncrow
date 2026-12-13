@@ -2413,8 +2413,15 @@ export const api = {
     external_ids?: string[];
     confirm_authorized: boolean;
   }) => post<AssetSourceImportResult>("/asset-sources/runs/import", body),
-  scanJobDiff: (id: number, baseID: number, limit = 500) =>
-    get<{ diff: ScanJobAssetDiff }>(`/scan/jobs/${id}/diff?base=${baseID}&limit=${limit}`),
+  scanJobDiff: (id: number, baseID: number, options: { limit?: number; change?: string; field?: string } = {}) => {
+    const query = new URLSearchParams({
+      base: String(baseID),
+      limit: String(options.limit ?? 500),
+    });
+    if (options.change && options.change !== "all") query.set("change", options.change);
+    if (options.field) query.set("field", options.field);
+    return get<{ diff: ScanJobAssetDiff }>(`/scan/jobs/${id}/diff?${query.toString()}`);
+  },
   scanArtifactBlob: async (id: number, inline = false, thumb = false) => {
     const query = new URLSearchParams();
     if (inline) query.set("inline", "1");

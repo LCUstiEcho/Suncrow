@@ -2780,9 +2780,18 @@ export interface ScanAssetDiffSnapshot {
   data?: Record<string, unknown>;
 }
 
+export interface ScanAssetDiffFieldChange {
+  field: string;
+  before: string;
+  after: string;
+}
+
 export interface ScanAssetDiffItem {
   asset_key: string;
   change: "added" | "changed" | "removed";
+  changes?: ScanAssetDiffFieldChange[];
+  changes_total?: number;
+  changes_truncated?: boolean;
   current?: ScanAssetDiffSnapshot;
   base?: ScanAssetDiffSnapshot;
 }
@@ -2790,10 +2799,14 @@ export interface ScanAssetDiffItem {
 export interface ScanJobAssetDiff {
   job_id: number;
   base_job_id: number;
+  change?: string;
+  field?: string;
   added: number;
   changed: number;
   removed: number;
   total: number;
+  matched: number;
+  fields: string[];
   limit: number;
   truncated: boolean;
   items: ScanAssetDiffItem[];

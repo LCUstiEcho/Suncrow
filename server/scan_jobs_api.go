@@ -279,7 +279,7 @@ func writeScanObservationsCSV(w http.ResponseWriter, store *db.ScanStore, jobID 
 	writer.Flush()
 }
 
-// GET /api/scan/jobs/{id}/diff?base={baseJobID}
+// GET /api/scan/jobs/{id}/diff?base={baseJobID}&change={type}&field={field}
 func (s *Server) diffScanJobAssets(w http.ResponseWriter, r *http.Request) {
 	store := s.scanStore()
 	if store == nil {
@@ -312,7 +312,20 @@ func (s *Server) diffScanJobAssets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	diff, err := store.DiffScanJobAssets(id, baseID, limit)
+	change := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("change")))
+	if change == "all" {
+		change = ""
+	}
+	if change != "" && change != "added" && change != "changed" && change != "removed" {
+		writeErr(w, http.StatusBadRequest, "change must be added, changed or removed")
+		return
+	}
+	field := strings.TrimSpace(r.URL.Query().Get("field"))
+	if len(field) > 128 {
+		writeErr(w, http.StatusBadRequest, "field is too long")
+		return
+	}
+	diff, err := store.DiffScanJobAssetsFiltered(id, baseID, limit, change, field)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

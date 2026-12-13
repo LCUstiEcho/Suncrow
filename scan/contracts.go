@@ -246,24 +246,40 @@ type AssetDiffSnapshot struct {
 	Data       json.RawMessage `json:"data"`
 }
 
+// AssetDiffFieldChange is one bounded field-level change inside an asset. The
+// values are display summaries, while the snapshots remain the source of truth.
+type AssetDiffFieldChange struct {
+	Field  string `json:"field"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
 // AssetDiffItem is one added, changed or removed asset key between two jobs.
 // Current is nil for removals and Base is nil for additions.
 type AssetDiffItem struct {
-	AssetKey string             `json:"asset_key"`
-	Change   string             `json:"change"`
-	Current  *AssetDiffSnapshot `json:"current,omitempty"`
-	Base     *AssetDiffSnapshot `json:"base,omitempty"`
+	AssetKey         string                 `json:"asset_key"`
+	Change           string                 `json:"change"`
+	Changes          []AssetDiffFieldChange `json:"changes,omitempty"`
+	ChangesTotal     int                    `json:"changes_total,omitempty"`
+	ChangesTruncated bool                   `json:"changes_truncated,omitempty"`
+	Current          *AssetDiffSnapshot     `json:"current,omitempty"`
+	Base             *AssetDiffSnapshot     `json:"base,omitempty"`
 }
 
 // JobAssetDiff is the bounded, read-only comparison of two scan jobs. Counts
-// cover every changed asset; Items may be truncated by Limit.
+// cover every changed asset; Matched reflects the optional change/field filter
+// and Items may be truncated by Limit.
 type JobAssetDiff struct {
 	JobID     int64           `json:"job_id"`
 	BaseJobID int64           `json:"base_job_id"`
+	Change    string          `json:"change,omitempty"`
+	Field     string          `json:"field,omitempty"`
 	Added     int             `json:"added"`
 	Changed   int             `json:"changed"`
 	Removed   int             `json:"removed"`
 	Total     int             `json:"total"`
+	Matched   int             `json:"matched"`
+	Fields    []string        `json:"fields"`
 	Limit     int             `json:"limit"`
 	Truncated bool            `json:"truncated"`
 	Items     []AssetDiffItem `json:"items"`

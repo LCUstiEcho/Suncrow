@@ -558,19 +558,44 @@ ORDER BY o.id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
 	return out, total, rows.Err()
 }
 
+const (
+	scanDiffMaxFields     = 12
+	scanDiffMaxFieldValue = 600
+)
+
 // DiffScanJobAssets compares the newest observation for every asset key in two
-// jobs. It deliberately reads observation history instead of the current asset
-// table, so the result remains an accurate point-in-time job comparison even
-// after later scans update shared assets.
+// jobs without an optional filter. It deliberately reads observation history
+// instead of the current asset table, so the result remains an accurate
+// point-in-time job comparison even after later scans update shared assets.
 func (s *ScanStore) DiffScanJobAssets(jobID, baseJobID int64, limit int) (*scan.JobAssetDiff, error) {
+	return s.DiffScanJobAssetsFiltered(jobID, baseJobID, limit, "", "")
+}
+
+// DiffScanJobAssetsFiltered additionally filters by asset change type and by a
+// top-level observation field. Counts always describe the complete comparison;
+// Matched and Items describe the filtered view.
+func (s *ScanStore) DiffScanJobAssetsFiltered(jobID, baseJobID int64, limit int, change, field string) (*scan.JobAssetDiff, error) {
 	if limit <= 0 || limit > 2000 {
 		limit = 500
+	}
+	change = strings.ToLower(strings.TrimSpace(change))
+	if change == "all" {
+		change = ""
+	}
+	if change != "" && !validScanDiffChange(change) {
+		return nil, fmt.Errorf("invalid asset diff change %q", change)
+	}
+	field = strings.TrimSpace(field)
+	if len(field) > 128 {
+		return nil, fmt.Errorf("asset diff field is too long")
 	}
 	var (
 		total   int
 		added   int
 		changed int
 		removed int
+		matched int
+		fields  []byte
 		raw     []byte
 	)
 	err := s.db.QueryRow(`
@@ -606,37 +631,115 @@ diff AS (
        OR c.kind IS DISTINCT FROM b.kind
        OR c.data IS DISTINCT FROM b.data
 ),
-ranked AS (
-    SELECT diff.*,
-           count(*) OVER () AS total,
-           count(*) FILTER (WHERE change='added') OVER () AS added,
-           count(*) FILTER (WHERE change='changed') OVER () AS changed,
-           count(*) FILTER (WHERE change='removed') OVER () AS removed,
-           row_number() OVER (
-               ORDER BY CASE change WHEN 'added' THEN 0 WHEN 'changed' THEN 1 ELSE 2 END,
-                        asset_key
-           ) AS rn
-    FROM diff
+field_changes AS (
+    SELECT d.asset_key,
+           k.key AS field,
+           left(COALESCE(
+               CASE WHEN jsonb_typeof(d.base_data->k.key)='string'
+                    THEN d.base_data->>k.key
+                    ELSE (d.base_data->k.key)::text END, ''
+           ), `+fmt.Sprint(scanDiffMaxFieldValue)+`) AS before,
+           left(COALESCE(
+               CASE WHEN jsonb_typeof(d.current_data->k.key)='string'
+                    THEN d.current_data->>k.key
+                    ELSE (d.current_data->k.key)::text END, ''
+           ), `+fmt.Sprint(scanDiffMaxFieldValue)+`) AS after
+    FROM diff d
+    CROSS JOIN LATERAL (
+        SELECT jsonb_object_keys(COALESCE(d.current_data,'{}'::jsonb)) AS key
+        UNION
+        SELECT jsonb_object_keys(COALESCE(d.base_data,'{}'::jsonb)) AS key
+    ) k
+    WHERE d.change='changed'
+      AND d.current_data->k.key IS DISTINCT FROM d.base_data->k.key
+    UNION ALL
+    SELECT d.asset_key,
+           'asset_kind' AS field,
+           left(COALESCE(d.base_kind,''), 80) AS before,
+           left(COALESCE(d.current_kind,''), 80) AS after
+    FROM diff d
+    WHERE d.change='changed'
+      AND d.current_kind IS DISTINCT FROM d.base_kind
+),
+change_agg AS (
+    SELECT asset_key,
+           count(*)::int AS changes_total,
+           COALESCE(jsonb_agg(
+               jsonb_build_object('field', field, 'before', before, 'after', after)
+               ORDER BY field
+           ) FILTER (WHERE rn <= `+fmt.Sprint(scanDiffMaxFields)+`), '[]'::jsonb) AS changes
+    FROM (
+        SELECT field_changes.*,
+               row_number() OVER (PARTITION BY asset_key ORDER BY field) AS rn
+        FROM field_changes
+    ) numbered
+    GROUP BY asset_key
+),
+filtered AS (
+    SELECT d.*,
+           COALESCE(a.changes_total, 0)::int AS changes_total,
+           COALESCE(a.changes, '[]'::jsonb) AS changes
+    FROM diff d
+    LEFT JOIN change_agg a USING (asset_key)
+    WHERE ($4 = '' OR d.change = $4)
+      AND ($5 = '' OR (
+          d.change = 'changed'
+          AND EXISTS (
+              SELECT 1 FROM field_changes f
+              WHERE f.asset_key = d.asset_key AND f.field = $5
+          )
+      ))
 )
-SELECT COALESCE(max(total), 0),
-       COALESCE(max(added), 0),
-       COALESCE(max(changed), 0),
-       COALESCE(max(removed), 0),
-       COALESCE(jsonb_agg(jsonb_build_object(
-           'asset_key', asset_key,
-           'change', change,
-           'current', CASE WHEN current_kind IS NULL THEN NULL ELSE jsonb_build_object(
-               'kind', current_kind,
-               'observed_at', current_observed_at,
-               'data', current_data
-           ) END,
-           'base', CASE WHEN base_kind IS NULL THEN NULL ELSE jsonb_build_object(
-               'kind', base_kind,
-               'observed_at', base_observed_at,
-               'data', base_data
-           ) END
-       ) ORDER BY rn) FILTER (WHERE rn <= $3), '[]'::jsonb)
-FROM ranked`, jobID, baseJobID, limit).Scan(&total, &added, &changed, &removed, &raw)
+SELECT stats.total,
+       stats.added,
+       stats.changed,
+       stats.removed,
+       stats.matched,
+       COALESCE(fields.fields, '[]'::jsonb),
+       COALESCE(items.items, '[]'::jsonb)
+FROM (
+    SELECT count(*)::int AS total,
+           count(*) FILTER (WHERE change='added')::int AS added,
+           count(*) FILTER (WHERE change='changed')::int AS changed,
+           count(*) FILTER (WHERE change='removed')::int AS removed,
+           (SELECT count(*)::int FROM filtered) AS matched
+    FROM diff
+) stats
+CROSS JOIN (
+    SELECT jsonb_agg(field ORDER BY occurrences DESC, field) AS fields
+    FROM (
+        SELECT field, count(*) AS occurrences
+        FROM field_changes
+        GROUP BY field
+    ) f
+) fields
+CROSS JOIN (
+    SELECT jsonb_agg(jsonb_build_object(
+               'asset_key', asset_key,
+               'change', change,
+               'changes', changes,
+               'changes_total', changes_total,
+               'current', CASE WHEN current_kind IS NULL THEN NULL ELSE jsonb_build_object(
+                   'kind', current_kind,
+                   'observed_at', current_observed_at,
+                   'data', current_data
+               ) END,
+               'base', CASE WHEN base_kind IS NULL THEN NULL ELSE jsonb_build_object(
+                   'kind', base_kind,
+                   'observed_at', base_observed_at,
+                   'data', base_data
+               ) END
+           ) ORDER BY CASE change WHEN 'added' THEN 0 WHEN 'changed' THEN 1 ELSE 2 END,
+                      asset_key) AS items
+    FROM (
+        SELECT *
+        FROM filtered
+        ORDER BY CASE change WHEN 'added' THEN 0 WHEN 'changed' THEN 1 ELSE 2 END,
+                 asset_key
+        LIMIT $3
+    ) picked
+) items`, jobID, baseJobID, limit, change, field).Scan(
+		&total, &added, &changed, &removed, &matched, &fields, &raw)
 	if err != nil {
 		return nil, err
 	}
@@ -646,17 +749,59 @@ FROM ranked`, jobID, baseJobID, limit).Scan(&total, &added, &changed, &removed, 
 			return nil, fmt.Errorf("decode asset diff: %w", err)
 		}
 	}
+	for i := range items {
+		items[i].ChangesTruncated = items[i].ChangesTotal > len(items[i].Changes)
+		for j := range items[i].Changes {
+			if scanDiffSensitiveField(items[i].Changes[j].Field) {
+				items[i].Changes[j].Before = "[redacted]"
+				items[i].Changes[j].After = "[redacted]"
+			}
+		}
+	}
+	fieldList := []string{}
+	if len(fields) > 0 {
+		if err := json.Unmarshal(fields, &fieldList); err != nil {
+			return nil, fmt.Errorf("decode asset diff fields: %w", err)
+		}
+	}
 	return &scan.JobAssetDiff{
 		JobID:     jobID,
 		BaseJobID: baseJobID,
+		Change:    change,
+		Field:     field,
 		Added:     added,
 		Changed:   changed,
 		Removed:   removed,
 		Total:     total,
+		Matched:   matched,
+		Fields:    fieldList,
 		Limit:     limit,
-		Truncated: total > len(items),
+		Truncated: matched > len(items),
 		Items:     items,
 	}, nil
+}
+
+func validScanDiffChange(change string) bool {
+	switch change {
+	case "added", "changed", "removed":
+		return true
+	default:
+		return false
+	}
+}
+
+func scanDiffSensitiveField(field string) bool {
+	field = strings.ToLower(field)
+	for _, token := range []string{
+		"authorization", "cookie", "password", "passwd", "secret", "token",
+		"credential", "api_key", "api-key", "apikey", "session", "csrf", "xsrf",
+		"header",
+	} {
+		if strings.Contains(field, token) {
+			return true
+		}
+	}
+	return false
 }
 
 // ListScanJobCandidates returns candidates; none of them is a finding. An

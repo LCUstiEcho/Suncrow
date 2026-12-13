@@ -632,9 +632,11 @@ func (s *Server) mcpGetScanJob(args json.RawMessage) (any, error) {
 
 func (s *Server) mcpGetScanDiff(args json.RawMessage) (any, error) {
 	var in struct {
-		JobID     int64 `json:"job_id"`
-		BaseJobID int64 `json:"base_job_id"`
-		Limit     int   `json:"limit"`
+		JobID     int64  `json:"job_id"`
+		BaseJobID int64  `json:"base_job_id"`
+		Limit     int    `json:"limit"`
+		Change    string `json:"change"`
+		Field     string `json:"field"`
 	}
 	if err := mcpDecodeArgs(args, &in); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
@@ -664,7 +666,18 @@ func (s *Server) mcpGetScanDiff(args json.RawMessage) (any, error) {
 	if !ok {
 		return nil, errors.New("base scan job not found")
 	}
-	diff, err := store.DiffScanJobAssets(in.JobID, in.BaseJobID, limit)
+	change := strings.ToLower(strings.TrimSpace(in.Change))
+	if change == "all" {
+		change = ""
+	}
+	if change != "" && change != "added" && change != "changed" && change != "removed" {
+		return nil, errors.New("change must be added, changed or removed")
+	}
+	field := strings.TrimSpace(in.Field)
+	if len(field) > 128 {
+		return nil, errors.New("field is too long")
+	}
+	diff, err := store.DiffScanJobAssetsFiltered(in.JobID, in.BaseJobID, limit, change, field)
 	if err != nil {
 		return nil, err
 	}
@@ -1099,11 +1112,13 @@ func mcpToolDefs() []mcpToolDef {
 		},
 		{
 			Name:        "suncrow_get_scan_diff",
-			Description: "Compare two scan jobs and return added, changed and removed assets with bounded snapshot items.",
+			Description: "Compare two scan jobs and return added, changed and removed assets with bounded field-level changes and snapshots.",
 			InputSchema: mcpObject(map[string]any{
 				"job_id":      mcpInteger("Current scan job id."),
 				"base_job_id": mcpInteger("Previous scan job id."),
 				"limit":       mcpInteger("Maximum diff items, default 100, max 500."),
+				"change":      mcpString("Optional filter: added, changed or removed."),
+				"field":       mcpString("Optional top-level observation field filter; only changed assets match."),
 			}, "job_id", "base_job_id"),
 		},
 		{

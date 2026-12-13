@@ -61,9 +61,9 @@ Suncrow 单一控制面
 - `cmd/suncrow-scan-node` 与 `Dockerfile.scan-engine` 已落地本机/远程节点执行、租约领取、心跳、自清理和固定版本引擎镜像；
 - 扫描节点可用 `egress` 标签声明出口（`direct` / `proxy-a` 等），控制面可通过 `SUNCROW_SCAN_REQUIRE_EGRESS=1` 拒绝无标签节点领取工作项，代理标签会向引擎容器注入 `HTTP(S)_PROXY`；节点页支持编辑标签；
 - 节点心跳超时会写入离线事件并投递 `scan_node_offline` 通知，通知渠道可单独开关；
-- `GET /api/scan/jobs`、`GET /api/scan/jobs/{id}` 及其阶段/工作项/观测/候选/artifact/差异接口已接入鉴权，列表带真实进度；差异接口按两个作业各自最新的标准化观测比较资产新增、变更和消失；
+- `GET /api/scan/jobs`、`GET /api/scan/jobs/{id}` 及其阶段/工作项/观测/候选/artifact/差异接口已接入鉴权，列表带真实进度；差异接口按两个作业各自最新的标准化观测比较资产新增、变更和消失，并返回有界的字段级 before/after、变化字段列表，支持按变化类型和字段筛选；
 - `GET /api/assets/{id}` 提供受鉴权的资产详情，`GET /api/assets/{id}/scan-history` 按资产 provenance 的 `scan_job:X/run:Y` 关联观测，资产详情可回到对应扫描作业和运行；
-- 资产页支持 `unassigned=1` 未归属范围（可与 DSL 组合）、显式标签编辑、服务历史时间表和 HTTP/TLS 页签；企业列表可进入企业详情，查看资产计数、范围规则和最近扫描作业；作业差异支持全部/新增/变更/消失筛选；
+- 资产页支持 `unassigned=1` 未归属范围（可与 DSL 组合）、显式标签编辑、服务历史时间表和 HTTP/TLS 页签；企业列表可进入企业详情，查看资产计数、范围规则和最近扫描作业；作业差异支持全部/新增/变更/消失筛选、字段级变化摘要和按变化字段下钻；
 - 服务/URL 观测会自动把 DNS 主机提升为子域名资产：FOFA、被动 URL（gau）、katana 和 httpx 发现的新主机不再只出现在服务页，子域名页与资产族计数保持一致；根域名和 IP 字面量不重复建行；
 - 资产 DSL 已支持 `first_seen`、`last_seen` 日期比较和 `scan_job_id` 来源过滤，扫描历史查询可复用于资产筛选；
 - `0075_asset_collection.sql` 已落地 `asset_dns_records`、`asset_certificates`、`asset_http_details`、`asset_services`、`asset_identities` 和 `asset_relationships`；`GET /api/assets/{id}/collection` 和资产详情“采集详情”页签可查看完整上下文；
@@ -3345,7 +3345,7 @@ Suncrow 与 ARTEX 的派生关系已经在 `NOTICE` 和 `docs/UPSTREAM.md` 中�
 
 ### M5：资产观测和 UI 完善（约 3 周）
 
-状态（2026-12）：部分落地。扫描作业/计划/节点/工作流页面、真实进度、artifact 下载、来源徽章、provenance 时间线、资产扫描历史和作业级资产差异已完成；Web Server、CDN、JARM、TLS、Tags 和 first_seen 已暴露到资产详情，并支持 facet/DSL 筛选。端口/服务历史、标签编辑、完整资产详情 Drawer 和更细的差异筛选仍未完成。
+状态（2026-12）：大部分落地。扫描作业/计划/节点/工作流页面、真实进度、artifact 下载、来源徽章、provenance 时间线、资产扫描历史和作业级资产差异已完成；Web Server、CDN、JARM、TLS、Tags 和 first_seen 已暴露到资产详情，并支持 facet/DSL 筛选。端口/服务历史、标签编辑、完整资产详情 Drawer 已完成；作业差异已支持字段级变化、变化类型筛选和字段下钻。剩余重点是跨作业趋势聚合与运营报表。
 
 目标：从“能扫”变成“能长期运营”。
 
