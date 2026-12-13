@@ -426,6 +426,15 @@ func (s *Server) adminRevokeUserSession(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, "bad user id")
 		return
 	}
+	user, err := pg.GetUserByID(id)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if user == nil {
+		writeErr(w, 404, "user not found")
+		return
+	}
 	sid := strings.TrimSpace(r.PathValue("sid"))
 	if sid == "" {
 		writeErr(w, 400, "bad session id")
@@ -440,7 +449,7 @@ func (s *Server) adminRevokeUserSession(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 404, "session not found")
 		return
 	}
-	s.auditUserChange(r, "user.session_revoke", r.PathValue("id"), nil, map[string]any{"session_id": sid})
+	s.auditUserChange(r, "user.session_revoke", user.Username, nil, map[string]any{"session_id": sid})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -632,16 +641,24 @@ func (s *Server) authUpdateMe(w http.ResponseWriter, r *http.Request) {
 	if req.Email != nil {
 		email = optionalEmail(req.Email)
 	}
+	before := map[string]any{
+		"display_name": p.User.DisplayName,
+		"email":        p.User.Email,
+	}
 	if _, err := pg.UpdateUserProfile(p.User.ID, displayName, email); err != nil {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
-	s.auditUserChange(r, "user.profile_update", p.User.Username, nil, nil)
 	updated, err := pg.GetUserByID(p.User.ID)
 	if err != nil || updated == nil {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
+	after := map[string]any{
+		"display_name": updated.DisplayName,
+		"email":        updated.Email,
+	}
+	s.auditUserChange(r, "user.profile_update", p.User.Username, before, after)
 	writeJSON(w, 200, map[string]any{"user": updated, "permissions": updatedPermissions(updated.Role)})
 }
 

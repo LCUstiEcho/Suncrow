@@ -141,6 +141,20 @@ func TestAdminUsersAPIAndForcedPasswordChange(t *testing.T) {
 	if patched.Code != http.StatusOK || !strings.Contains(patched.Body.String(), `"display_name":"Renamed"`) {
 		t.Fatalf("patch me = %d %s", patched.Code, patched.Body.String())
 	}
+	profileAudit := doAPI(t, h, http.MethodGet,
+		"/api/admin/audit?scope=user&action=user.profile_update&target="+createdName+"&limit=100", adminToken, "")
+	if profileAudit.Code != http.StatusOK {
+		t.Fatalf("profile audit = %d %s", profileAudit.Code, profileAudit.Body.String())
+	}
+	var profileAuditOut struct {
+		Events []db.UserAuditEvent `json:"events"`
+	}
+	if err := json.Unmarshal(profileAudit.Body.Bytes(), &profileAuditOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(profileAuditOut.Events) == 0 || len(profileAuditOut.Events[0].Before) == 0 || len(profileAuditOut.Events[0].After) == 0 {
+		t.Fatalf("profile audit did not record before/after: %+v", profileAuditOut.Events)
+	}
 
 	second := doAPI(t, h, http.MethodPost, "/api/auth/login", "",
 		fmt.Sprintf(`{"username":%q,"password":"changed-pass-1"}`, createdName))
@@ -156,6 +170,43 @@ func TestAdminUsersAPIAndForcedPasswordChange(t *testing.T) {
 	}
 	if rec := doAPI(t, h, http.MethodGet, "/api/auth/me", secondOut.Token, ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("other session after revoke = %d, want 401", rec.Code)
+	}
+	third := doAPI(t, h, http.MethodPost, "/api/auth/login", "",
+		fmt.Sprintf(`{"username":%q,"password":"changed-pass-1"}`, createdName))
+	var thirdOut struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(third.Body.Bytes(), &thirdOut); err != nil || thirdOut.Token == "" {
+		t.Fatalf("third login = %s", third.Body.String())
+	}
+	sessionList := doAPI(t, h, http.MethodGet, fmt.Sprintf("/api/admin/users/%d/sessions", created.User.ID), adminToken, "")
+	if sessionList.Code != http.StatusOK {
+		t.Fatalf("admin list sessions = %d %s", sessionList.Code, sessionList.Body.String())
+	}
+	var sessionsOut struct {
+		Sessions []db.UserSession `json:"sessions"`
+	}
+	if err := json.Unmarshal(sessionList.Body.Bytes(), &sessionsOut); err != nil || len(sessionsOut.Sessions) == 0 {
+		t.Fatalf("admin sessions = %s, %v", sessionList.Body.String(), err)
+	}
+	adminRevoke := doAPI(t, h, http.MethodDelete,
+		fmt.Sprintf("/api/admin/users/%d/sessions/%s", created.User.ID, sessionsOut.Sessions[0].ID), adminToken, "")
+	if adminRevoke.Code != http.StatusNoContent {
+		t.Fatalf("admin revoke session = %d %s", adminRevoke.Code, adminRevoke.Body.String())
+	}
+	sessionAudit := doAPI(t, h, http.MethodGet,
+		"/api/admin/audit?scope=user&action=user.session_revoke&target="+createdName+"&limit=100", adminToken, "")
+	if sessionAudit.Code != http.StatusOK {
+		t.Fatalf("session audit = %d %s", sessionAudit.Code, sessionAudit.Body.String())
+	}
+	var sessionAuditOut struct {
+		Events []db.UserAuditEvent `json:"events"`
+	}
+	if err := json.Unmarshal(sessionAudit.Body.Bytes(), &sessionAuditOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessionAuditOut.Events) == 0 || sessionAuditOut.Events[0].Target != createdName {
+		t.Fatalf("session audit target = %+v, want %q", sessionAuditOut.Events, createdName)
 	}
 	if rec := doAPI(t, h, http.MethodGet, "/api/auth/sessions", loginOut.Token, ""); rec.Code != http.StatusOK ||
 		!strings.Contains(rec.Body.String(), `"current":true`) {
