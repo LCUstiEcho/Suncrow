@@ -1672,7 +1672,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       email: typeof b.email === "string" ? b.email : "",
       source: "local",
       is_break_glass: false,
-      role: b.role === "admin" ? "admin" : "operator",
+      role: b.role === "admin" || b.role === "viewer" ? b.role : "operator",
       must_change_password: true,
       created_at: now,
       updated_at: now,
@@ -1703,7 +1703,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
         ...user,
         display_name: typeof b.display_name === "string" ? b.display_name : user.display_name,
         email: typeof b.email === "string" ? b.email : b.email === null ? null : user.email,
-        role: b.role === "admin" || b.role === "operator" ? b.role : user.role,
+        role: b.role === "admin" || b.role === "operator" || b.role === "viewer" ? b.role : user.role,
         updated_at: new Date().toISOString(),
       };
       return { user: mockUsers[index] };
