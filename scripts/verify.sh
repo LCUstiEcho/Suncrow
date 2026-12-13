@@ -159,6 +159,7 @@ if [ "$GO_ONLY" -eq 0 ] && [ "$WEB_ONLY" -eq 0 ]; then
     run_step "shellcheck" shellcheck -S warning \
       install.sh update.sh reinstall.sh start.sh scripts/backup.sh scripts/geoip-update.sh scripts/verify.sh \
       reset-password.sh scripts/extract-changelog-section.sh scripts/audit-scan-content.sh \
+      scripts/benchmark-scan-node.sh scripts/benchmark-scan-scale.sh \
       scripts/test-extract-changelog-section.sh .github/scripts/bot.sh \
       scripts/test-bot-context.sh scripts/test-docker-sock.sh \
       scripts/test-start-sh.sh

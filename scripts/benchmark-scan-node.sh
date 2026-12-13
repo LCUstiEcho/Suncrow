@@ -7,6 +7,9 @@ Usage:
   scripts/benchmark-scan-node.sh --engine subfinder --target example.com --i-authorize-target
   scripts/benchmark-scan-node.sh --engine dnsx --target example.com \
       --wordlist /opt/suncrow/wordlists/subdomains-top20k.txt --i-authorize-target
+  scripts/benchmark-scan-node.sh --engine dnsx --target bench.test \
+      --wordlist /tmp/suncrow-bench-dns-100000.txt \
+      --resolver 127.0.0.1:15353 --i-authorize-target
   scripts/benchmark-scan-node.sh --engine naabu --target 192.0.2.10 --ports 1000 --i-authorize-target
   scripts/benchmark-scan-node.sh --engine rustscan --target 192.0.2.10 --ports top:1000 --i-authorize-target
 
@@ -14,8 +17,10 @@ Options:
   --engine subfinder|dnsx|naabu|rustscan
   --target <authorized host/domain>
   --wordlist <path inside the scan-node container>  (dnsx only)
+  --resolver <host:port>                           (dnsx only)
   --ports <1-65535|top:N|full>                     (naabu/rustscan, default: top:1000;
                                                     rustscan supports top:1000 or full)
+  --label <name>                                   optional benchmark label
   --repeat <count>                                 (default: 3)
   --service <compose service>                      (default: suncrow-scan-node)
   --image <engine image>                           (rustscan only, default:
@@ -34,6 +39,8 @@ ports="top:1000"
 repeat=3
 service="${SUNCROW_SCAN_SERVICE:-suncrow-scan-node}"
 image="${SUNCROW_SCAN_BENCH_ENGINE_IMAGE:-suncrow-scan-engine:local}"
+resolver=""
+label=""
 authorized=0
 
 while (($# > 0)); do
@@ -41,7 +48,9 @@ while (($# > 0)); do
     --engine) engine="${2:-}"; shift 2 ;;
     --target) target="${2:-}"; shift 2 ;;
     --wordlist) wordlist="${2:-}"; shift 2 ;;
+    --resolver) resolver="${2:-}"; shift 2 ;;
     --ports) ports="${2:-}"; shift 2 ;;
+    --label) label="${2:-}"; shift 2 ;;
     --repeat) repeat="${2:-}"; shift 2 ;;
     --service) service="${2:-}"; shift 2 ;;
     --image) image="${2:-}"; shift 2 ;;
@@ -78,6 +87,20 @@ if [[ ! "$service" =~ ^[A-Za-z0-9_.-]+$ ]]; then
 fi
 if [[ ! "$image" =~ ^[A-Za-z0-9._/@:-]+$ ]]; then
   echo "--image contains unsupported characters" >&2
+  exit 2
+fi
+if [[ -n "$resolver" ]]; then
+  if [[ "$engine" != "dnsx" ]]; then
+    echo "--resolver is only supported with --engine dnsx" >&2
+    exit 2
+  fi
+  if [[ ! "$resolver" =~ ^[A-Za-z0-9._-]+(:[0-9]{1,5})?$ ]]; then
+    echo "--resolver contains unsupported characters" >&2
+    exit 2
+  fi
+fi
+if [[ -n "$label" && ! "$label" =~ ^[A-Za-z0-9_.:-]+$ ]]; then
+  echo "--label contains unsupported characters" >&2
   exit 2
 fi
 
@@ -137,7 +160,11 @@ case "$engine" in
       echo "--wordlist must be an absolute container path without spaces" >&2
       exit 2
     fi
-    command_template="dnsx -d '$target' -w '$wordlist' -silent -disable-update-check -o '__OUTPUT__'"
+    resolver_args=""
+    if [[ -n "$resolver" ]]; then
+      resolver_args=" -r '$resolver'"
+    fi
+    command_template="dnsx -d '$target' -w '$wordlist'$resolver_args -silent -disable-update-check -o '__OUTPUT__'"
     ;;
   naabu)
     port_args="$(naabu_ports_args)"
@@ -153,6 +180,33 @@ case "$engine" in
     ;;
 esac
 
+port_count() {
+  case "$ports" in
+    full) printf '65535' ;;
+    top:*) printf '%s' "${ports#top:}" ;;
+    *)
+      local total=0 part start end
+      IFS=',' read -r -a parts <<<"$ports"
+      for part in "${parts[@]}"; do
+        if [[ "$part" == *-* ]]; then
+          start="${part%-*}"
+          end="${part#*-}"
+          total=$((total + end - start + 1))
+        else
+          total=$((total + 1))
+        fi
+      done
+      printf '%d' "$total"
+      ;;
+  esac
+}
+
+case "$engine" in
+  dnsx) input_entries=0 ;;
+  naabu|rustscan) input_entries="$(port_count)" ;;
+  *) input_entries=0 ;;
+esac
+
 for ((run = 1; run <= repeat; run++)); do
   output="/tmp/suncrow-benchmark-$$-${run}.out"
   command="${command_template//__OUTPUT__/$output}"
@@ -164,12 +218,18 @@ for ((run = 1; run <= repeat; run++)); do
       code=\$?
       end=\$(date +%s%N)
       lines=\$(wc -l < '$output' 2>/dev/null || echo 0)
+      if [ '$engine' = dnsx ]; then
+        entries=\$(wc -l < '$wordlist' 2>/dev/null || echo 0)
+      else
+        entries='$input_entries'
+      fi
       rm -f '$output'
-      printf '%s %s %s %s' \"\$start\" \"\$end\" \"\$code\" \"\$lines\"
+      printf '%s %s %s %s %s' \"\$start\" \"\$end\" \"\$code\" \"\$lines\" \"\$entries\"
     "
   )"
-  read -r start_ns end_ns exit_code result_count <<<"$metrics"
+  read -r start_ns end_ns exit_code result_count entries <<<"$metrics"
   elapsed_ms=$(((end_ns - start_ns) / 1000000))
-  printf '{"engine":"%s","target":"%s","run":%d,"repeat":%d,"elapsed_ms":%d,"exit_code":%d,"results":%d}\n' \
-    "$engine" "$target" "$run" "$repeat" "$elapsed_ms" "$exit_code" "$result_count"
+  entries_per_second="$(awk -v n="$entries" -v ms="$elapsed_ms" 'BEGIN { if (ms > 0) printf "%.2f", (n * 1000) / ms; else printf "0.00" }')"
+  printf '{"label":"%s","engine":"%s","target":"%s","run":%d,"repeat":%d,"elapsed_ms":%d,"exit_code":%d,"results":%d,"input_entries":%d,"entries_per_second":%s}\n' \
+    "$label" "$engine" "$target" "$run" "$repeat" "$elapsed_ms" "$exit_code" "$result_count" "$entries" "$entries_per_second"
 done

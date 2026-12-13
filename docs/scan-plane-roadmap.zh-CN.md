@@ -115,7 +115,8 @@ Suncrow 单一控制面
 - 采集插件分发已落地：管理员配置的签名 HTTPS 注册源、隔离目录、SystemAdmin 审核、撤销列表、
   版本切换和回滚（`0100_collection_plugin_registry.sql`），并支持注册源索引/撤销列表的内置定时同步
   （`0101_collection_plugin_source_sync.sql`）。不提供匿名公共市场，也不下载可执行代码；
-- ksubdomain 可选引擎 benchmark（rustscan 2.4.1 已接入为可选端口引擎，默认链路仍是 naabu）；
+- 大规模 DNS/端口 benchmark 已落地（`scripts/benchmark-scan-scale.sh`，本地合成环境；
+  rustscan 2.4.1 已接入为可选端口引擎，默认链路仍是 naabu）；
 - 内容质量门禁已落地：`scripts/audit-scan-content.sh` 覆盖 30 个指纹正样本、30 个良性页、
   全量合成召回和默认字典可用率/唯一率检查。
 
@@ -1265,7 +1266,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 - **已补齐**：子域接管、被动 URL、敏感信息、fingerprintx、ffuf、rad、页面监控、
   自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、
   节点生命周期、active-passive 控制面、WAF challenge 和 anycast-likely 识别。
-- **仍落后**：授权商店/小程序覆盖面、公共插件市场的运营规模、大规模 DNS/端口扫描速度；
+- **仍落后**：授权商店/小程序覆盖面、公共插件市场的运营规模、ksubdomain 级超大字典吞吐；
   指纹规则数量已基本对等，但导入包只使用 8KB 正文预览。
 - **仍领先**：资产图谱与多源归一、作业间差异与历史、AI 原生消费、授权/出网/审计、
   节点生命周期、调度严格性和 active-passive 控制面。
@@ -1280,7 +1281,9 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 3. [已完成] WAF challenge/anycast-likely 识别（响应头指纹 + CNAME 预检）；
 4. 采集插件签名分发、撤销列表、版本回滚和定时同步（已完成，`0100` / `0101` migration）；
 5. [已完成] 内容质量发布门禁：`scripts/audit-scan-content.sh` 和 `scripts/verify.sh` 已接入；
-6. 大规模 DNS/端口扫描 benchmark。
+6. [已完成] 大规模 DNS/端口扫描 benchmark：`scripts/benchmark-scan-scale.sh` 在本地合成环境复测
+   1k/20k/100k DNS 与 top:1000/full 端口；dnsx 100k 中位 1,098 ms（91,074 条/秒），
+   naabu full 中位 133,042 ms，rustscan full 中位 3,235 ms（loopback，约快 41 倍，仅 IPv4）。
 
 ---
 
