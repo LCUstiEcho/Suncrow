@@ -438,44 +438,53 @@ function TaskDetailInner() {
 
       {/* Task-specific context and controls */}
       <header className="sticky top-0 z-10 flex flex-col gap-2 rounded-lg border bg-background/95 p-3 shadow-sm backdrop-blur lg:p-4">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <BackLink compact fallback="/function/tasks" label={t("Tasks")} />
-          <Separator orientation="vertical" className="mx-1 h-4" />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="truncate text-sm font-semibold" title={task.name || task.description}>
-              {task.name || task.description}
-            </h1>
-            <p className="truncate text-xs text-muted-foreground" title={task.goal}>
-              {task.goal}
-            </p>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex min-w-[18rem] flex-1 items-center gap-1.5">
+            <BackLink compact fallback="/function/tasks" label={t("Tasks")} />
+            <Separator orientation="vertical" className="mx-1 h-4" />
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <h1
+                className="max-w-[24rem] shrink-0 truncate text-sm font-semibold"
+                title={task.name || task.description}
+              >
+                {task.name || task.description}
+              </h1>
+              {task.goal ? (
+                <>
+                  <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
+                  <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={task.goal}>
+                    {task.goal}
+                  </p>
+                </>
+              ) : null}
+            </div>
+            <code className="hidden shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
+              {task.id}
+            </code>
           </div>
-          <code className="hidden shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
-            {task.id}
-          </code>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
-          <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
-          {planning && (
-            <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="inline-flex">
-                    <StatusBadge domain="planning" value={planning.state} dot />
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-sm break-words">{planning.reason}</TooltipContent>
-              </Tooltip>
-              {/* A paused task has the normal resume in the control button. */}
-              {!paused && (
-                <Button size="sm" variant="outline" onClick={() => void resumePlanning()} disabled={resumingPlanning}>
-                  {resumingPlanning ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
-                  {t("Resume planning")}
-                </Button>
-              )}
-            </>
-          )}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+            <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
+            {planning && (
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="inline-flex">
+                      <StatusBadge domain="planning" value={planning.state} dot />
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-sm break-words">{planning.reason}</TooltipContent>
+                </Tooltip>
+                {/* A paused task has the normal resume in the control button. */}
+                {!paused && (
+                  <Button size="sm" variant="outline" onClick={() => void resumePlanning()} disabled={resumingPlanning}>
+                    {resumingPlanning ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+                    {t("Resume planning")}
+                  </Button>
+                )}
+              </>
+            )}
+            <Separator orientation="vertical" className="mx-0.5 hidden h-5 sm:block" />
             {canArchive ? (
               <AlertDialog>
                 <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
@@ -518,7 +527,7 @@ function TaskDetailInner() {
           </div>
         </div>
         {/* Tabs */}
-        <div className="no-scrollbar min-w-0 overflow-x-auto">
+        <div className="no-scrollbar min-w-0 overflow-x-auto border-t pt-2">
           <TabsList variant="default" className="min-w-max">
             {TABS.map((tabItem) => (
               <TabsTrigger key={tabItem.value} value={tabItem.value}>
