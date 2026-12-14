@@ -77,7 +77,7 @@ const emptyDraft: RuleDraft = {
 
 const emptyFacets: ExpressionFacets = { categories: [], companies: [] };
 
-export function WebFingerprintsView() {
+export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }) {
   const [rules, setRules] = React.useState<RuleWithProvenance[]>([]);
   const [packages, setPackages] = React.useState<WebFingerprintExpressionPackage[]>([]);
   const [view, setView] = React.useState<"custom" | "bundled">("custom");
@@ -330,7 +330,7 @@ export function WebFingerprintsView() {
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className={embedded ? "flex flex-col gap-3" : "flex h-full min-h-0 flex-col gap-3"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-muted-foreground text-xs">
           {t("Rules enrich HTTP assets with product/technology labels during scan ingestion.")}
@@ -918,7 +918,7 @@ export function WebFingerprintsView() {
 export default function WebFingerprintsPage() {
   const router = useRouter();
   React.useEffect(() => {
-    router.replace("/scan/content?tab=fingerprints");
+    router.replace("/scan/content#fingerprints");
   }, [router]);
   return null;
 }

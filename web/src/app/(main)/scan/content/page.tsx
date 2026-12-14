@@ -32,10 +32,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
@@ -117,7 +115,6 @@ function ContentGroupCard({
 }
 
 export default function ScanContentPage() {
-  const [section, setSection] = useQueryState("tab", "library", ["library", "fingerprints"] as const);
   const [items, setItems] = React.useState<ScanContent[]>([]);
   const [builtin, setBuiltin] = React.useState<BuiltinScanContent[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -224,7 +221,7 @@ export default function ScanContentPage() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
+    <div className="flex flex-col gap-6 pb-2">
       <PageHeader
         title={t("Content library")}
         description={t(
@@ -232,35 +229,17 @@ export default function ScanContentPage() {
         )}
         tabs={<ScanResourcesTabs active="content" />}
         actions={
-          section === "library" ? (
-            <div className="flex items-center gap-2">
-              <RefreshButton onClick={() => void load()} />
-              <Button size="sm" onClick={openCreate}>
-                <UploadIcon className="size-4" />
-                {t("Upload content")}
-              </Button>
-            </div>
-          ) : undefined
+          <div className="flex items-center gap-2">
+            <RefreshButton onClick={() => void load()} />
+            <Button size="sm" onClick={openCreate}>
+              <UploadIcon className="size-4" />
+              {t("Upload content")}
+            </Button>
+          </div>
         }
       />
 
-      <Tabs
-        value={section}
-        onValueChange={(value) => setSection(value as "library" | "fingerprints")}
-        className="flex min-h-0 flex-1 flex-col gap-3"
-      >
-        <TabsList className="self-start">
-          <TabsTrigger value="library">
-            <LibraryBigIcon className="size-3.5" />
-            {t("Resources")}
-          </TabsTrigger>
-          <TabsTrigger value="fingerprints">
-            <FingerprintIcon className="size-3.5" />
-            {t("Fingerprints")}
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="library" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex flex-col gap-6">
           <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-4">
             <ContentGroupCard
               title={t("Subdomain wordlists")}
@@ -285,14 +264,14 @@ export default function ScanContentPage() {
               description={t("Read-only native and imported expression rules.")}
               icon={FingerprintIcon}
               items={builtinFingerprints}
-              href="/scan/content?tab=fingerprints"
+              href="#fingerprints"
             />
           </div>
 
           <ContentSourcesPanel onImported={load} />
 
-          <Card className="min-h-0 flex-1 overflow-hidden">
-            <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
+          <Card className="overflow-hidden">
+            <CardContent className="flex flex-col gap-3 p-4">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
                   <p className="font-medium text-sm">{t("Custom content")}</p>
@@ -304,23 +283,27 @@ export default function ScanContentPage() {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <NativeSelect
-                    aria-label={t("Kind")}
-                    size="sm"
-                    className="w-40"
+                  <Select
                     value={kindFilter}
-                    onChange={(event) => setKindFilter(event.target.value as "all" | ScanContentKind)}
+                    onValueChange={(value) => setKindFilter(value as "all" | ScanContentKind)}
                   >
-                    <NativeSelectOption value="all">
-                      {t("All kinds")} ({items.length})
-                    </NativeSelectOption>
-                    <NativeSelectOption value="wordlist">
-                      {t("Wordlists")} ({wordlists})
-                    </NativeSelectOption>
-                    <NativeSelectOption value="nuclei_template">
-                      {t("Nuclei templates")} ({templates})
-                    </NativeSelectOption>
-                  </NativeSelect>
+                    <SelectTrigger size="sm" className="w-44" aria-label={t("Kind")}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" align="start">
+                      <SelectGroup>
+                        <SelectItem value="all">
+                          {t("All kinds")} ({items.length})
+                        </SelectItem>
+                        <SelectItem value="wordlist">
+                          {t("Wordlists")} ({wordlists})
+                        </SelectItem>
+                        <SelectItem value="nuclei_template">
+                          {t("Nuclei templates")} ({templates})
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                   <Badge variant="secondary" className="tabular-nums">
                     {filtered.length}
                   </Badge>
@@ -330,8 +313,8 @@ export default function ScanContentPage() {
                 </p>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-hidden rounded-lg border">
-                <Table containerClassName="h-full overflow-auto overscroll-contain">
+              <div className="max-h-[32rem] overflow-hidden rounded-lg border">
+                <Table containerClassName="max-h-[32rem] overflow-auto overscroll-contain">
                   <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
                       <TableHead>{t("Name")}</TableHead>
@@ -402,12 +385,22 @@ export default function ScanContentPage() {
               </div>
             </CardContent>
           </Card>
-        </TabsContent>
 
-        <TabsContent value="fingerprints" className="mt-0 min-h-0 flex-1 overflow-hidden">
-          <WebFingerprintsView />
-        </TabsContent>
-      </Tabs>
+        <section id="fingerprints" className="flex scroll-mt-6 flex-col gap-3 border-t pt-6">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 rounded-md bg-primary/10 p-2 text-primary">
+              <FingerprintIcon className="size-4" />
+            </span>
+            <div>
+              <p className="font-medium text-sm">{t("Web fingerprints")}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t("Read-only native and imported expression rules.")}
+              </p>
+            </div>
+          </div>
+          <WebFingerprintsView embedded />
+        </section>
+      </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg">
@@ -422,14 +415,17 @@ export default function ScanContentPage() {
           <div className="grid gap-3">
             <div className="grid gap-2">
               <Label>{t("Kind")}</Label>
-              <NativeSelect
-                className="w-full"
-                value={kind}
-                onChange={(event) => setKind(event.target.value as ScanContentKind)}
-              >
-                <NativeSelectOption value="wordlist">{t("Wordlist")} (.txt / .lst)</NativeSelectOption>
-                <NativeSelectOption value="nuclei_template">{t("Nuclei template")} (.yaml / .yml)</NativeSelectOption>
-              </NativeSelect>
+              <Select value={kind} onValueChange={(value) => setKind(value as ScanContentKind)}>
+                <SelectTrigger className="w-full" aria-label={t("Kind")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper" align="start">
+                  <SelectGroup>
+                    <SelectItem value="wordlist">{t("Wordlist")} (.txt / .lst)</SelectItem>
+                    <SelectItem value="nuclei_template">{t("Nuclei template")} (.yaml / .yml)</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
             <div className="grid gap-2">
               <Label htmlFor="scan-content-name">{t("Name")}</Label>
