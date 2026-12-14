@@ -16,6 +16,12 @@ func TestFindingFingerprintCrossTaskIdentity(t *testing.T) {
 		t.Fatalf("same identity must ignore task, case, query string and asset order:\n%s\n%s", base, same)
 	}
 
+	rescored := findingFingerprint("XSS", "Possible reflected cross-site scripting in the search parameter", "low",
+		"payload reflected", "GET https://app.example/search?q=3 returned 200", assets, 1)
+	if base != rescored {
+		t.Fatalf("severity and report-style wording must not split identity:\n%s\n%s", base, rescored)
+	}
+
 	otherAsset := findingFingerprint("XSS", "Reflected XSS in search", "high",
 		"payload reflected", "GET https://app.example/search?q=1", []int64{42, 8}, 1)
 	if base == otherAsset {
