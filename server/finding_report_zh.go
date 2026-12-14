@@ -39,12 +39,20 @@ func translateFindingReport(ctx context.Context, provider llm.Provider, report s
 	if transcript.SessionIDFrom(ctx) == "" {
 		ctx = transcript.WithSessionID(ctx, "finding-report-zh-"+transcript.NewSessionID())
 	}
-	msg, stop, _, err := provider.Complete(ctx, llm.CompletionRequest{
+	request := llm.CompletionRequest{
 		System:    []string{findingReportZHSystemPrompt},
 		Messages:  []llm.Message{llm.UserText("<report>\n" + report + "\n</report>")},
 		MaxTokens: findingReportZHMaxTokens,
-		Thinking:  "disabled",
-	})
+	}
+	msg, stop, _, err := provider.Complete(ctx, request)
+	// Some OpenAI-compatible gateways reject optional request fields outright
+	// ("未注册的请求参数", "unknown parameter"). The translation still works
+	// without an explicit output cap, so retry once with only the required
+	// fields rather than failing the whole feature.
+	if err != nil && findingReportZHUnsupportedField(err) {
+		request.MaxTokens = 0
+		msg, stop, _, err = provider.Complete(ctx, request)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -57,6 +65,23 @@ func translateFindingReport(ctx context.Context, provider llm.Provider, report s
 		return "", errors.New("the Chinese report exceeded the model output limit")
 	}
 	return out, nil
+}
+
+// findingReportZHUnsupportedField reports whether a provider rejected an
+// optional completion field. The check is deliberately narrow: it only retries
+// when both an "unknown/unsupported parameter" phrase and a parameter-ish word
+// are present, so authentication and transport failures are not retried.
+func findingReportZHUnsupportedField(err error) bool {
+	text := strings.ToLower(err.Error())
+	unknown := strings.Contains(text, "未注册") ||
+		strings.Contains(text, "unknown") ||
+		strings.Contains(text, "unrecognized") ||
+		strings.Contains(text, "unsupported")
+	field := strings.Contains(text, "参数") ||
+		strings.Contains(text, "parameter") ||
+		strings.Contains(text, "field") ||
+		strings.Contains(text, "argument")
+	return unknown && field
 }
 
 // stripFindingReportZHWrapper removes the one wrapper models commonly add

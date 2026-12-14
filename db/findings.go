@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // DBFinding is a row in the standalone findings table. It persists across task
@@ -212,17 +213,21 @@ RETURNING id`,
 	return id, duplicateOf, err
 }
 
-// findingFingerprint is the cross-task identity of an agent finding. Titles,
-// severity and the anchored assets must match, plus the evidence's target path
-// (query strings and fragments dropped). Findings with no asset anchor include
-// the task id: without an owner there is no safe cross-task merge.
+// findingFingerprint is the cross-task identity of an agent finding. It is
+// deliberately versioned (fp2) so a changed policy never silently rewrites
+// existing rows; only new findings use the new rule. Severity is not part of
+// identity: re-rating the same issue must not create a second finding. The
+// anchored assets, normalized vulnerability class/name and the evidence's
+// host+path (plus query *names*, never values) identify the observation.
+// Findings with no asset anchor include the task id: without an owner there is
+// no safe cross-task merge.
 func findingFingerprint(vulnclass, name, severity, summary, evidence string, assetIDs []int64, taskID int64) string {
 	ids := append([]int64(nil), assetIDs...)
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	parts := []string{
-		normalizeFindingToken(vulnclass),
-		normalizeFindingToken(name),
-		normalizeFindingToken(severity),
+		"fp2",
+		canonicalFindingClass(vulnclass),
+		canonicalFindingName(name),
 	}
 	seen := map[int64]bool{}
 	assetCount := 0
@@ -238,12 +243,76 @@ func findingFingerprint(vulnclass, name, severity, summary, evidence string, ass
 		parts = append(parts, "task:"+strconv.FormatInt(taskID, 10))
 	}
 	parts = append(parts, "subject:"+findingEvidenceSubject(evidence, summary))
+	parts = append(parts, "params:"+findingEvidenceParameters(evidence))
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))
 	return hex.EncodeToString(sum[:])
 }
 
 func normalizeFindingToken(raw string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(raw))), " ")
+}
+
+// canonicalFindingClass folds the common spellings of a vulnerability family
+// so "XSS", "Cross-Site Scripting" and "cross site scripting" share a key.
+func canonicalFindingClass(raw string) string {
+	return canonicalFindingText(raw)
+}
+
+// canonicalFindingName normalizes a model-written title. Filler and
+// report-style words are dropped, so "Possible Reflected XSS in the search
+// parameter" and "Reflected cross-site scripting (search)" converge.
+func canonicalFindingName(raw string) string {
+	return canonicalFindingText(raw)
+}
+
+var findingAliases = []struct{ from, to string }{
+	{"cross site scripting", "xss"},
+	{"cross-site scripting", "xss"},
+	{"cross site script", "xss"},
+	{"sql injection", "sqli"},
+	{"server side request forgery", "ssrf"},
+	{"server-side request forgery", "ssrf"},
+	{"remote code execution", "rce"},
+	{"local file inclusion", "lfi"},
+	{"remote file inclusion", "rfi"},
+	{"directory traversal", "path traversal"},
+	{"open redirection", "open redirect"},
+	{"insecure direct object reference", "idor"},
+	{"broken object level authorization", "bola"},
+	{"broken access control", "access control"},
+}
+
+var findingFillerWords = map[string]bool{
+	"a": true, "an": true, "the": true, "in": true, "on": true, "at": true,
+	"via": true, "through": true, "to": true, "of": true, "for": true, "and": true,
+	"parameter": true, "param": true, "possible": true, "potential": true,
+	"confirmed": true, "detected": true, "found": true, "issue": true,
+	"vulnerability": true, "vulnerable": true, "appears": true, "seems": true,
+}
+
+func canonicalFindingText(raw string) string {
+	text := normalizeFindingToken(raw)
+	for _, alias := range findingAliases {
+		text = strings.ReplaceAll(text, alias.from, alias.to)
+	}
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return r
+		}
+		return ' '
+	}, text)
+	words := strings.Fields(text)
+	out := words[:0]
+	for _, word := range words {
+		if findingFillerWords[word] {
+			continue
+		}
+		out = append(out, word)
+	}
+	if len(out) == 0 {
+		return normalizeFindingToken(raw)
+	}
+	return strings.Join(out, " ")
 }
 
 // findingEvidenceSubject pulls the most stable location out of a proof blob.
@@ -269,14 +338,46 @@ func findingEvidenceSubject(evidence, summary string) string {
 			return strings.ToLower(u.Hostname()) + strings.ToLower(path)
 		}
 	}
-	subject := normalizeFindingToken(evidence)
+	subject := normalizeFindingToken(summary)
 	if subject == "" {
-		subject = normalizeFindingToken(summary)
+		subject = normalizeFindingToken(evidence)
 	}
 	if len(subject) > 240 {
 		subject = subject[:240]
 	}
 	return subject
+}
+
+// findingEvidenceParameters returns the sorted query parameter names from the
+// first URL in the evidence. Values are intentionally excluded: a new payload
+// is a new observation, not a new vulnerability.
+func findingEvidenceParameters(evidence string) string {
+	lower := strings.ToLower(evidence)
+	for _, prefix := range []string{"https://", "http://"} {
+		idx := strings.Index(lower, prefix)
+		if idx < 0 {
+			continue
+		}
+		raw := evidence[idx:]
+		if end := strings.IndexAny(raw, " \t\r\n\"'<>`"); end >= 0 {
+			raw = raw[:end]
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.RawQuery == "" {
+			return ""
+		}
+		values, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return ""
+		}
+		names := make([]string, 0, len(values))
+		for name := range values {
+			names = append(names, strings.ToLower(name))
+		}
+		sort.Strings(names)
+		return strings.Join(names, "&")
+	}
+	return ""
 }
 
 // findingSelectCols is the column list (with task_description join) every finding
