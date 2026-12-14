@@ -255,9 +255,30 @@ export default function FindingsPage() {
     if (!preferencesHydrated) return;
     setLocalStorageValue(
       FINDING_LIST_PREFERENCE_KEY,
-      JSON.stringify({ view, severity, status, reportState, verificationStatus, vulnclass, task, sort, showDuplicates }),
+      JSON.stringify({
+        view,
+        severity,
+        status,
+        reportState,
+        verificationStatus,
+        vulnclass,
+        task,
+        sort,
+        showDuplicates,
+      }),
     );
-  }, [preferencesHydrated, reportState, severity, showDuplicates, sort, status, task, verificationStatus, view, vulnclass]);
+  }, [
+    preferencesHydrated,
+    reportState,
+    severity,
+    showDuplicates,
+    sort,
+    status,
+    task,
+    verificationStatus,
+    view,
+    vulnclass,
+  ]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the reducer reads the latest search; re-arm on every keystroke.
   React.useEffect(() => {
@@ -937,15 +958,20 @@ export default function FindingsPage() {
 
   // The flat view and the asset view's right side are the same table + pagination, differing only in filter conditions.
   const flatListCard = (
-    <Card className="gap-0 py-0">
-      <CardContent className="px-0">
+    <Card className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden py-0">
+      <CardContent className="flex min-h-0 flex-1 flex-col px-0">
         {flat.loading && !flat.loaded ? (
-          <div className="flex min-h-36 items-center justify-center">
+          <div className="flex min-h-36 flex-1 items-center justify-center">
             <Spinner />
           </div>
         ) : (
           <>
-            <FindingsTable items={flat.items} selectAllLabel={t("Select all on this page")} {...rowProps} />
+            <FindingsTable
+              items={flat.items}
+              selectAllLabel={t("Select all on this page")}
+              containerClassName="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              {...rowProps}
+            />
             <TablePagination
               page={flatPage}
               pageSize={flatPageSize}
@@ -963,7 +989,7 @@ export default function FindingsPage() {
   );
 
   return (
-    <div className="flex flex-1 flex-col gap-4 md:gap-6">
+    <div className="flex h-full min-h-0 flex-col gap-4 md:gap-6">
       <PageHeader
         title={t("Findings")}
         description={t("Cross-task vulnerability overview")}
@@ -984,7 +1010,7 @@ export default function FindingsPage() {
           </Tabs>
         }
       />
-      <div className="flex flex-1 flex-col gap-4 md:gap-6">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-8">
           {statCards.map((stat) => {
             const StatIcon = stat.icon;
@@ -1224,8 +1250,8 @@ export default function FindingsPage() {
         {view === "flat" && flatListCard}
 
         {view === "asset" && (
-          <div className="grid min-h-0 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)]">
-            <Card className="gap-0 py-3 lg:sticky lg:top-4">
+          <div className="grid min-h-0 flex-1 items-stretch gap-4 lg:auto-rows-fr lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)]">
+            <Card className="gap-0 self-start py-3 lg:sticky lg:top-4">
               <CardContent className="flex flex-col px-3">
                 {assetTree.loading && !assetTree.loaded ? (
                   <div className="flex min-h-36 items-center justify-center">
@@ -1245,7 +1271,7 @@ export default function FindingsPage() {
                 )}
               </CardContent>
             </Card>
-            <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted-foreground">
                 <button
                   type="button"

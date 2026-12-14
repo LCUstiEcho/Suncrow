@@ -829,7 +829,7 @@ export default function TasksPage() {
   );
 
   return (
-    <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-1 flex-col gap-4">
+    <Tabs value={activeTab} onValueChange={setActiveTab} className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
         title={t("Tasks")}
         description={t("Track active and archived tasks across agents and scan workflows.")}
@@ -838,9 +838,9 @@ export default function TasksPage() {
         <TabsTrigger value="current">{t("Current tasks")}</TabsTrigger>
         <TabsTrigger value="archived">{t("Archived")}</TabsTrigger>
       </TabsList>
-      <TabsContent value="current">
-        <Card>
-          <CardContent className="flex flex-col gap-4 px-0 pt-6">
+      <TabsContent value="current" className="flex min-h-0 flex-1 flex-col">
+        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <CardContent className="flex min-h-0 flex-1 flex-col gap-4 px-0 pt-6">
             <div className="flex flex-wrap items-center gap-2 px-4 lg:px-6">
               <div className="relative w-full sm:max-w-xs">
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -972,17 +972,17 @@ export default function TasksPage() {
             </div>
 
             {tasks.length === 0 ? (
-              <div className="mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">
+              <div className="mx-4 flex flex-1 items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">
                 {t('No tasks yet. Click "New task" at the top right to start.')}
               </div>
             ) : filtered.length === 0 ? (
-              <div className="mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">
+              <div className="mx-4 flex flex-1 items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">
                 {t("No matching tasks.")}
               </div>
             ) : (
               <Table
                 className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4"
-                containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain"
+                containerClassName="min-h-0 flex-1 overflow-y-auto overscroll-contain"
               >
                 <TableHeader className="sticky top-0 z-10 bg-card [&_tr]:border-t">
                   <TableRow className="group">
@@ -1074,7 +1074,7 @@ export default function TasksPage() {
           </CardContent>
         </Card>
       </TabsContent>
-      <TabsContent value="archived">
+      <TabsContent value="archived" className="flex min-h-0 flex-1 flex-col">
         <TaskArchivesPanel onChanged={load} canOperate={canOperate} />
       </TabsContent>
     </Tabs>
@@ -1898,8 +1898,8 @@ function TaskArchivesPanel({ onChanged, canOperate }: { onChanged: () => void; c
   }
 
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-4 px-0 pt-6">
+    <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-4 px-0 pt-6">
         <div className="flex flex-wrap items-center gap-2 px-4 lg:px-6">
           <div className="relative w-full sm:max-w-xs">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -1965,11 +1965,11 @@ function TaskArchivesPanel({ onChanged, canOperate }: { onChanged: () => void; c
           )}
         </div>
         {loading ? (
-          <div className="flex justify-center py-20">
+          <div className="flex flex-1 justify-center py-20">
             <Spinner />
           </div>
         ) : archives.length === 0 ? (
-          <Empty className="mx-4 border border-dashed lg:mx-6">
+          <Empty className="mx-4 flex-1 border border-dashed lg:mx-6">
             <EmptyHeader>
               <EmptyTitle>{t("No task archives")}</EmptyTitle>
               <EmptyDescription>
@@ -1980,7 +1980,7 @@ function TaskArchivesPanel({ onChanged, canOperate }: { onChanged: () => void; c
         ) : (
           <Table
             className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4"
-            containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain"
+            containerClassName="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           >
             <TableHeader className="sticky top-0 z-10 bg-card [&_tr]:border-t">
               <TableRow>
