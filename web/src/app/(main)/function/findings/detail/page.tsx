@@ -229,16 +229,21 @@ function FindingDetailInner() {
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
       {/* Sticky header */}
-      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
-        <div className="flex flex-wrap items-center gap-2">
+      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 py-2.5 backdrop-blur">
+        <div className="flex min-w-0 items-center gap-1.5 px-4 lg:px-6">
           <SidebarTrigger className="-ml-1" />
-          <BackLink fallback={backHref} label={t("Findings")} />
+          <BackLink compact fallback={backHref} label={t("Findings")} />
+          <Separator orientation="vertical" className="mx-1 h-4" />
           <ShieldAlertIcon className="size-4 text-muted-foreground" />
-          <h1 className="max-w-md truncate text-sm font-semibold" title={title}>
+          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>
             {title}
           </h1>
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">#{finding.id}</code>
-          <Separator orientation="vertical" className="mx-1 h-4" />
+          <code className="hidden shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground md:inline">
+            #{finding.id}
+          </code>
+          <TargetGatePostureBell />
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 lg:px-6">
           <StatusBadge domain="severity" value={finding.severity} dot />
           <StatusBadge domain="finding" value={finding.status} dot />
           <ReportStateBadge state={finding.report_state} />
@@ -246,12 +251,11 @@ function FindingDetailInner() {
           {finding.inherited && finding.source_task_id && (
             <Badge variant="outline">{t("Source task #{id} · read-only", { id: finding.source_task_id })}</Badge>
           )}
-          <TargetGatePostureBell />
+          <TabsList className="ml-auto">
+            <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>
+            <TabsTrigger value="lineage">{t("Exploration graph")}</TabsTrigger>
+          </TabsList>
         </div>
-        <TabsList>
-          <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>
-          <TabsTrigger value="lineage">{t("Exploration graph")}</TabsTrigger>
-        </TabsList>
       </header>
 
       {/* Tab content */}

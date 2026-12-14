@@ -433,17 +433,25 @@ function TaskDetailInner() {
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
       {/* Top fixed area */}
-      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
-        <div className="flex items-center gap-2">
+      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 py-2.5 backdrop-blur">
+        <div className="flex min-w-0 items-center gap-1.5 px-4 lg:px-6">
           <SidebarTrigger className="-ml-1" />
-          <BackLink fallback="/function/tasks" label={t("Tasks")} />
-          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={task.name || task.description}>
-            {task.name || task.description}
-          </h1>
-          <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
+          <BackLink compact fallback="/function/tasks" label={t("Tasks")} />
+          <Separator orientation="vertical" className="mx-1 h-4" />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h1 className="truncate text-sm font-semibold" title={task.name || task.description}>
+              {task.name || task.description}
+            </h1>
+            <p className="truncate text-xs text-muted-foreground" title={task.goal}>
+              {task.goal}
+            </p>
+          </div>
+          <code className="hidden shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
             {task.id}
           </code>
-          <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
+          <TargetGatePostureBell />
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 lg:px-6">
           <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
           <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
           {planning && (
@@ -465,50 +473,50 @@ function TaskDetailInner() {
               )}
             </>
           )}
-          {canArchive ? (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{t("Archive task #{id}?", { id: task.id })}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {t(
-                      'The task graph, related records, exclusive assets and traffic, working files, and LLM history will be compressed into cold storage. Once archiving completes, restore it from the "Archived" tab of the task list.',
-                    )}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => void archiveTask()}>{t("Confirm archive")}</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">{archiveTrigger}</span>
-              </TooltipTrigger>
-              <TooltipContent>{archiveDisabledReason}</TooltipContent>
-            </Tooltip>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void extendTaskTimeout(900)}
-            disabled={terminal}
-            title={t("Extend task timeout by 15 minutes")}
-          >
-            {t("+15m")}
-          </Button>
-          <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
-            {controlIcon}
-            {controlLabel}
-          </Button>
-          <TargetGatePostureBell />
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {canArchive ? (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{t("Archive task #{id}?", { id: task.id })}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {t(
+                        'The task graph, related records, exclusive assets and traffic, working files, and LLM history will be compressed into cold storage. Once archiving completes, restore it from the "Archived" tab of the task list.',
+                      )}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => void archiveTask()}>{t("Confirm archive")}</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">{archiveTrigger}</span>
+                </TooltipTrigger>
+                <TooltipContent>{archiveDisabledReason}</TooltipContent>
+              </Tooltip>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void extendTaskTimeout(900)}
+              disabled={terminal}
+              title={t("Extend task timeout by 15 minutes")}
+            >
+              {t("+15m")}
+            </Button>
+            <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
+              {controlIcon}
+              {controlLabel}
+            </Button>
+          </div>
         </div>
-        <p className="truncate text-xs text-muted-foreground">{task.goal}</p>
         {/* Tabs */}
-        <div className="no-scrollbar min-w-0 overflow-x-auto">
+        <div className="no-scrollbar min-w-0 overflow-x-auto px-4 lg:px-6">
           <TabsList variant="default" className="min-w-max">
             {TABS.map((tabItem) => (
               <TabsTrigger key={tabItem.value} value={tabItem.value}>

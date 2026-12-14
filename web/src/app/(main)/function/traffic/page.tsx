@@ -396,7 +396,7 @@ export default function TrafficPage() {
   const rangeEnd = page * size + exchanges.length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
         title={t("Traffic")}
         description={t("Global recording proxy · all HTTP traffic")}
@@ -819,7 +819,7 @@ export default function TrafficPage() {
             ) : null}
           </div>
           {/* History table */}
-          <div className="flex h-[calc(100vh-15rem)] min-h-0 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col">
             <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
               <div className="min-h-0 flex-1 overflow-auto">
                 <Table>
