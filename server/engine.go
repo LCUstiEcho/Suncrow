@@ -1183,7 +1183,8 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		}
 		// Run budget (off by default): no worker affordable any more → the forced
 		// wrap-up (once) instead of a normal round.
-		if e.budgetStop(ctx, t) {
+		ledger, stop := e.budgetStop(ctx, t)
+		if stop {
 			return
 		}
 		allowed, progressErr := t.Store.PlanningAllowed(ctx, time.Now())
@@ -1230,7 +1231,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			}
 		}
 		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
-		pctx := e.withTaskSandbox(e.budgetRoundCtx(e.plannerGateContext(ectx, t, intercept.DefaultTargetWaitBound), t, false), t.ID)
+		pctx := e.withTaskSandbox(budgetRoundCtx(e.plannerGateContext(ectx, t, intercept.DefaultTargetWaitBound), ledger, false), t.ID)
 		resets := t.planResets.Load()
 		e.BeginLLMCall(t.ID)
 		met, reason, err := planner.Plan(pctx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, t.TargetGuard.Hooks(), emit)

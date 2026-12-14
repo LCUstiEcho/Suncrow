@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ func TestEngineBudgetPassthroughAndGate(t *testing.T) {
 	noSteer := func() (string, bool) { return "", false }
 	e := NewEngine(nil)
 	wctx, meter := e.budgetIntent(ctx, task.ID)
-	if e.budgetStop(ctx, task) || e.budgetBlocksClaim(task.ID) || e.budgetRoundCtx(ctx, task, false) != ctx || wctx != ctx || meter != nil {
+	if _, stop := e.budgetStop(ctx, task); stop || e.budgetBlocksClaim(task.ID) || budgetRoundCtx(ctx, nil, false) != ctx || wctx != ctx || meter != nil {
 		t.Fatal("no budget: a decision or a context changed")
 	}
 	if block, _, _ := (steerHooks{drain: noSteer}).PreToolUse(ctx, "Bash", nil); block {
@@ -59,17 +60,24 @@ func TestResetSettledRunRestartsBudget(t *testing.T) {
 	ctx, task := context.Background(), &Task{ID: "9"}
 	e := NewEngine(nil)
 	e.settling.Store(task.ID, true)
-	l := e.budgetFor(task.ID)
+	l, err := e.budgetFor(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	l.Record(llm.Usage{InputTokens: 90_000})
 	l.BeginWrapup()
-	if !e.isSettling(task.ID) || !e.budgetStop(ctx, task) || !e.budgetBlocksClaim(task.ID) {
+	if _, stop := e.budgetStop(ctx, task); !e.isSettling(task.ID) || !stop || !e.budgetBlocksClaim(task.ID) {
 		t.Fatal("settled run: wrap-up must gate the planner and the workers before the revive")
 	}
 	e.resetSettledRun(task.ID)
-	if e.isSettling(task.ID) || e.budgetStop(ctx, task) || e.budgetBlocksClaim(task.ID) {
+	if _, stop := e.budgetStop(ctx, task); e.isSettling(task.ID) || stop || e.budgetBlocksClaim(task.ID) {
 		t.Fatal("revived run: planner or workers still gated by the previous run")
 	}
-	if got := e.budgetFor(task.ID).State().Spent.Tokens; got != 0 {
+	l, err = e.budgetFor(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := l.State().Spent.Tokens; got != 0 {
 		t.Fatalf("revived run: ledger not fresh, spent %d tokens", got)
 	}
 }
@@ -101,7 +109,10 @@ func TestResetSettledRunReseedsBudgetFromUsage(t *testing.T) {
 	}
 	e := NewEngine(m)
 	task := &Task{ID: taskID}
-	l := e.budgetFor(task.ID)
+	l, err := e.budgetFor(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st := l.State()
 	if st.Spent.Tokens != 80_000 || st.Spent.Turns != 1 {
 		t.Fatalf("seed spent=%+v, want 80000 tokens and 1 turn", st.Spent)
@@ -121,7 +132,10 @@ func TestResetSettledRunReseedsBudgetFromUsage(t *testing.T) {
 	if e.isSettling(task.ID) {
 		t.Fatal("revived run is still marked settling")
 	}
-	again := e.budgetFor(task.ID)
+	again, err := e.budgetFor(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if again == l {
 		t.Fatal("revive reused the deleted ledger")
 	}
@@ -151,12 +165,15 @@ func TestHardExhaustedBudgetSkipsFinalPlannerRound(t *testing.T) {
 	})
 	task := &Task{ID: "705"}
 	execCtx := e.execContextFor(context.Background(), task.ID)
-	l := e.budgetFor(task.ID)
+	l, err := e.budgetFor(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Exact scale from #705: 347,003 tokens spent against a 250,000 token cap.
 	l.RestoreSpend(agent.Spend{Tokens: 347_003, Turns: 12})
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if !e.budgetStop(ctx, task) {
+	if _, stop := e.budgetStop(ctx, task); !stop {
 		t.Fatal("budgetStop did not stop a hard-exhausted task")
 	}
 	if plannerCalls != 0 {
@@ -164,6 +181,71 @@ func TestHardExhaustedBudgetSkipsFinalPlannerRound(t *testing.T) {
 	}
 	if !errors.Is(context.Cause(execCtx), agent.AbortSettleDrainTimeout) {
 		t.Fatalf("hard-exhausted settle did not cancel in-flight exec context: cause=%v", context.Cause(execCtx))
+	}
+}
+
+// A deadline can win the race to settle an already over-budget task. The
+// deadline path must still cancel in-flight work and skip the final planner
+// round, even though it was not entered through budgetStop.
+func TestDeadlineSettleHonorsHardBudget(t *testing.T) {
+	for _, k := range []string{"SUNCROW_TASK_BUDGET_TURNS", "SUNCROW_INTENT_BUDGET_TOKENS", "SUNCROW_INTENT_BUDGET_TURNS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("SUNCROW_TASK_BUDGET_TOKENS", "250000")
+	e := NewEngine(nil)
+	task := &Task{ID: "705-deadline"}
+	ledger, err := e.budgetFor(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 250k configured + the 20k wrap-up reserve is the hard ceiling.
+	ledger.RestoreSpend(agent.Spend{Tokens: 270_000})
+	execCtx := e.execContextFor(context.Background(), task.ID)
+	plannerCalls := 0
+	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
+		plannerCalls++
+		return nil, nil
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	e.settleTask(ctx, task, false)
+	if plannerCalls != 0 {
+		t.Fatalf("deadline settle attempted a final planner round %d time(s) after the hard ceiling", plannerCalls)
+	}
+	if !errors.Is(context.Cause(execCtx), agent.AbortSettleDrainTimeout) {
+		t.Fatalf("deadline settle did not cancel in-flight work: cause=%v", context.Cause(execCtx))
+	}
+}
+
+// A failed llm_usage read means the spend cannot be verified. Budget gates must
+// fail closed instead of treating the task as fresh and letting it spend again.
+func TestBudgetRestoreFailureFailsClosed(t *testing.T) {
+	t.Setenv("SUNCROW_TASK_BUDGET_TOKENS", "100000")
+	t.Setenv("SUNCROW_TASK_BUDGET_TURNS", "")
+	t.Setenv("SUNCROW_INTENT_BUDGET_TOKENS", "")
+	t.Setenv("SUNCROW_INTENT_BUDGET_TURNS", "")
+
+	raw, err := sql.Open("pgx", "postgres://127.0.0.1:1/suncrow-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEngine(&Manager{pg: &pgdb.DB{DB: raw}})
+
+	if _, err := e.budgetFor("unreadable-spend"); err == nil {
+		t.Fatal("budgetFor accepted an unreadable llm_usage ledger")
+	}
+	if !e.budgetBlocksClaim("unreadable-spend") || !e.budgetBlocksPlan("unreadable-spend") {
+		t.Fatal("budget gates did not fail closed when spend was unknown")
+	}
+	if err := e.checkPlanBudget("unreadable-spend"); err == nil {
+		t.Fatal("checkPlanBudget did not report the spend read failure")
+	}
+	if _, stop := e.budgetStop(context.Background(), &Task{ID: "unreadable-spend"}); !stop {
+		t.Fatal("budgetStop allowed a planner round with unknown spend")
 	}
 }
 
@@ -179,7 +261,11 @@ func TestBudgetStopReservesPlannerRoundCost(t *testing.T) {
 	e := NewEngine(nil)
 	task := &Task{ID: "706"}
 	// Run one metered planner round via budgetRoundCtx + llmrec.Wrap (40k tokens).
-	rctx := e.budgetRoundCtx(context.Background(), task, false)
+	l, err := e.budgetFor(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rctx := budgetRoundCtx(context.Background(), l, false)
 	rec := llmrec.Wrap(stopReasonProvider{stop: "end_turn"}, nil, "model", "profile", "", "", func() bool { return false })
 	for _, err := range rec.Stream(rctx, llm.CompletionRequest{}) {
 		if err != nil {
@@ -187,7 +273,6 @@ func TestBudgetStopReservesPlannerRoundCost(t *testing.T) {
 		}
 	}
 	// Simulate a 40k-token planner round and finish its meter.
-	l := e.budgetFor(task.ID)
 	pm := l.StartPlannerRound(false)
 	pm.Record(llm.Usage{InputTokens: 39_959}) // +41 from stream = 40,000 total
 	pm.Finish()
@@ -207,7 +292,7 @@ func TestBudgetStopReservesPlannerRoundCost(t *testing.T) {
 	// wait; it does not affect the gate under test.
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if !e.budgetStop(ctx, task) {
+	if _, stop := e.budgetStop(ctx, task); !stop {
 		t.Fatal("budgetStop did not stop a planner round that cannot afford planner+worker")
 	}
 }
@@ -264,7 +349,10 @@ func TestReviveGuardsPreventTimeoutSettlingAndBudgetLoops(t *testing.T) {
 		for _, status := range []string{"timeout", "done"} {
 			task := &Task{ID: "103", Status: status}
 			s := newTestServer(task)
-			l := s.engine.budgetFor(task.ID)
+			l, err := s.engine.budgetFor(task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			l.RestoreSpend(agent.Spend{Tokens: 250_000, Turns: 20})
 			if _, err := s.admitTask(task, "resume"); err == nil || !strings.Contains(err.Error(), "budget is exhausted") {
 				t.Fatalf("admitTask on budget-exhausted %s task = %v, want budget exhaustion refusal", status, err)
@@ -272,7 +360,11 @@ func TestReviveGuardsPreventTimeoutSettlingAndBudgetLoops(t *testing.T) {
 			if _, err := s.admitTaskWhen(task, "resume", false, true); err == nil {
 				t.Fatalf("agent revival on budget-exhausted %s task succeeded, want refusal", status)
 			}
-			if got := s.engine.budgetFor(task.ID); got != l {
+			got, err := s.engine.budgetFor(task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != l {
 				t.Fatal("refused revival dropped or replaced the budget ledger")
 			}
 		}
