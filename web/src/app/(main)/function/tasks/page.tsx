@@ -980,8 +980,11 @@ export default function TasksPage() {
                 {t("No matching tasks.")}
               </div>
             ) : (
-              <Table className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
-                <TableHeader className="[&_tr]:border-t">
+              <Table
+                className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4"
+                containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain"
+              >
+                <TableHeader className="sticky top-0 z-10 bg-card [&_tr]:border-t">
                   <TableRow className="group">
                     <TableHead className="w-10">
                       {canOperate && (
@@ -1975,8 +1978,11 @@ function TaskArchivesPanel({ onChanged, canOperate }: { onChanged: () => void; c
             </EmptyHeader>
           </Empty>
         ) : (
-          <Table className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
-            <TableHeader className="[&_tr]:border-t">
+          <Table
+            className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4"
+            containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain"
+          >
+            <TableHeader className="sticky top-0 z-10 bg-card [&_tr]:border-t">
               <TableRow>
                 <TableHead className="w-10">
                   {canOperate && (
