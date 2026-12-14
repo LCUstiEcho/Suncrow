@@ -5,9 +5,10 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { ArrowLeftIcon, ArrowUpRightIcon, BuildingIcon, NetworkIcon } from "lucide-react";
+import { ArrowUpRightIcon, BuildingIcon, NetworkIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { BackLink } from "@/components/back-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,11 +55,7 @@ export default function CompanyDetailPage() {
     }
     let cancelled = false;
     setLoading(true);
-    Promise.all([
-      api.company(id),
-      api.assetCounts("", id),
-      api.scanJobs({ company_id: id, limit: 8 }),
-    ])
+    Promise.all([api.company(id), api.assetCounts("", id), api.scanJobs({ company_id: id, limit: 8 })])
       .then(([detail, typeCounts, jobsResp]) => {
         if (cancelled) return;
         setCompany(detail.company);
@@ -82,7 +79,9 @@ export default function CompanyDetailPage() {
       <div className="space-y-4">
         <Skeleton className="h-28 rounded-xl" />
         <div className="grid gap-3 md:grid-cols-3">
-          {[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 rounded-xl" />)}
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-28 rounded-xl" />
+          ))}
         </div>
         <Skeleton className="h-64 rounded-xl" />
       </div>
@@ -91,9 +90,7 @@ export default function CompanyDetailPage() {
   if (!company) {
     return (
       <Card>
-        <CardContent className="py-16 text-center text-muted-foreground text-sm">
-          {t("Company not found.")}
-        </CardContent>
+        <CardContent className="py-16 text-center text-muted-foreground text-sm">{t("Company not found.")}</CardContent>
       </Card>
     );
   }
@@ -103,12 +100,7 @@ export default function CompanyDetailPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="ghost" size="sm" asChild>
-          <Link href="/function/companies">
-            <ArrowLeftIcon className="size-4" />
-            {t("Back to companies")}
-          </Link>
-        </Button>
+        <BackLink fallback="/function/companies" label={t("Back to companies")} className="px-2 py-1" />
         <div className="ml-auto flex gap-2">
           <Button variant="outline" size="sm" asChild>
             <Link href={`/function/assets?company_id=${company.id}`}>
@@ -127,7 +119,8 @@ export default function CompanyDetailPage() {
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-semibold text-xl">{company.name}</h1>
             <p className="mt-1 text-muted-foreground text-xs">
-              #{company.id} · {t("{count} assets", { count: total })} · {t("{count} scope rules", { count: scope.length })}
+              #{company.id} · {t("{count} assets", { count: total })} ·{" "}
+              {t("{count} scope rules", { count: scope.length })}
             </p>
           </div>
         </CardContent>
@@ -188,8 +181,12 @@ export default function CompanyDetailPage() {
                 className="flex items-center justify-between gap-3 rounded-lg border p-2.5 text-sm transition-colors hover:bg-muted/40"
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <Badge variant="outline" className="text-[10px]">{job.status}</Badge>
-                  <span className="truncate">#{job.id} {job.name}</span>
+                  <Badge variant="outline" className="text-[10px]">
+                    {job.status}
+                  </Badge>
+                  <span className="truncate">
+                    #{job.id} {job.name}
+                  </span>
                 </span>
                 <span className="shrink-0 text-muted-foreground text-xs">
                   {formatShortDateTime(job.created_at, { seconds: false, empty: "—" })}

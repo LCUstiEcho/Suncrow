@@ -4,15 +4,7 @@ import * as React from "react";
 
 import { useRouter } from "next/navigation";
 
-import {
-  AlertTriangleIcon,
-  ArrowLeftIcon,
-  Link2OffIcon,
-  LinkIcon,
-  RadioTowerIcon,
-  ShieldAlertIcon,
-  SkullIcon,
-} from "lucide-react";
+import { AlertTriangleIcon, Link2OffIcon, LinkIcon, RadioTowerIcon, ShieldAlertIcon, SkullIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { AccessActionComposer } from "@/components/access/access-action-composer";
@@ -24,6 +16,7 @@ import { AccessContextBar } from "@/components/access/access-context-bar";
 import { AccessEmptyState } from "@/components/access/access-empty";
 import { AccessEvidencePanel } from "@/components/access/access-evidence-panel";
 import { AccessFileBrowser } from "@/components/access/access-file-browser";
+import { BackLink } from "@/components/back-link";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -237,9 +230,7 @@ export function C2SessionDetail() {
         density="compact"
         title={
           <span className="flex items-center gap-2">
-            <Button variant="ghost" size="icon-sm" onClick={() => router.push("/access/c2")} aria-label={t("Back")}>
-              <ArrowLeftIcon className="size-4" />
-            </Button>
+            <BackLink fallback="/access/c2" label={t("C2")} />
             {session.hostname || session.target_host || `#${session.id}`}
           </span>
         }
@@ -260,12 +251,7 @@ export function C2SessionDetail() {
               </Button>
             )}
             {isAdmin && session.status !== "killed" && session.status !== "closed" && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-destructive"
-                onClick={() => setKillOpen(true)}
-              >
+              <Button variant="outline" size="sm" className="text-destructive" onClick={() => setKillOpen(true)}>
                 <SkullIcon className="size-4" />
                 {t("Kill implant")}
               </Button>
@@ -638,9 +624,7 @@ function KillImplantDialog({
     } catch (err) {
       const detail = (err as { details?: { risk_tier?: string } }).details;
       setError(
-        detail?.risk_tier
-          ? t("Kill requires approval by another user with ApprovePolicy.")
-          : (err as Error).message,
+        detail?.risk_tier ? t("Kill requires approval by another user with ApprovePolicy.") : (err as Error).message,
       );
     } finally {
       setBusy(false);

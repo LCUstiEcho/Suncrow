@@ -2,16 +2,15 @@
 
 import { useRouter } from "next/navigation";
 
-import { FileDiff, Fingerprint, LibraryBig, Puzzle, Webhook } from "lucide-react";
+import { FileDiff, LibraryBig, Puzzle, Webhook } from "lucide-react";
 
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { locale, t } from "@/i18n";
 
-export type ScanResourceTab = "content" | "fingerprints" | "page-monitors" | "collectors" | "ingest-hooks";
+export type ScanResourceTab = "content" | "page-monitors" | "collectors" | "ingest-hooks";
 
 const TABS = [
   { value: "content", url: "/scan/content", label: t("Content library"), icon: LibraryBig },
-  { value: "fingerprints", url: "/scan/fingerprints", label: t("Fingerprints"), icon: Fingerprint },
   { value: "page-monitors", url: "/scan/page-monitors", label: t("Page monitors"), icon: FileDiff },
   {
     value: "collectors",

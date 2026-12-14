@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -51,6 +52,8 @@ type NoiseReading =
 export function NoiseProfileCard() {
   const [reading, setReading] = React.useState<NoiseReading>({ state: "loading", status: null });
   const [saving, setSaving] = React.useState(false);
+  const [hostQuery, setHostQuery] = React.useState("");
+  const [showAllHosts, setShowAllHosts] = React.useState(false);
   const latestRequest = React.useRef(0);
 
   const refresh = React.useCallback(async () => {
@@ -93,6 +96,10 @@ export function NoiseProfileCard() {
   const { status } = reading;
   const loading = reading.state === "loading";
   const current = profiles.find((p) => p.value === status?.profile);
+  const hosts = status?.hosts ?? [];
+  const hostNeedle = hostQuery.trim().toLowerCase();
+  const filteredHosts = hostNeedle ? hosts.filter((host) => host.host.toLowerCase().includes(hostNeedle)) : hosts;
+  const visibleHosts = showAllHosts ? filteredHosts : filteredHosts.slice(0, 8);
   return (
     <Card className="mb-4 break-inside-avoid md:mb-6">
       <CardHeader>
@@ -139,42 +146,68 @@ export function NoiseProfileCard() {
           </p>
         )}
         {current && <p className="text-muted-foreground text-xs">{current.limits}</p>}
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-sm">
             {status && reading.state !== "ready" ? t("Last available host counters") : t("Hosts, current minute")}
           </span>
+          <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+            {filteredHosts.length}
+          </span>
+          <Input
+            value={hostQuery}
+            onChange={(event) => setHostQuery(event.target.value)}
+            placeholder={t("Filter hosts")}
+            className="ml-auto h-8 w-44"
+          />
           <Button variant="outline" size="sm" onClick={refresh} disabled={loading || saving}>
             <RefreshCwIcon data-icon="inline-start" className={loading ? "animate-spin" : undefined} />
             {t("Refresh")}
           </Button>
         </div>
-        {status?.hosts.length ? (
-          <Table aria-label={t("Noise counters per host")}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("Host")}</TableHead>
-                <TableHead className="text-right">RPM</TableHead>
-                <TableHead className="text-right">{t("Peak RPM")}</TableHead>
-                <TableHead className="text-right">{t("In flight (peak)")}</TableHead>
-                <TableHead className="text-right">{t("Duplicates")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {status.hosts.map((h) => (
-                <TableRow key={h.host}>
-                  <TableCell className="max-w-48 truncate font-mono text-xs" title={h.host}>
-                    {h.host}
-                  </TableCell>
-                  <TableCell className="text-right">{h.rpm}</TableCell>
-                  <TableCell className="text-right">{h.peak_rpm}</TableCell>
-                  <TableCell className="text-right">
-                    {h.inflight} ({h.peak_inflight})
-                  </TableCell>
-                  <TableCell className="text-right">{h.duplicates_avoided}</TableCell>
+        {hosts.length ? (
+          <>
+            <Table
+              aria-label={t("Noise counters per host")}
+              containerClassName="max-h-80 overflow-y-auto overscroll-contain"
+            >
+              <TableHeader className="sticky top-0 z-10 bg-card">
+                <TableRow>
+                  <TableHead>{t("Host")}</TableHead>
+                  <TableHead className="text-right">RPM</TableHead>
+                  <TableHead className="text-right">{t("Peak RPM")}</TableHead>
+                  <TableHead className="text-right">{t("In flight (peak)")}</TableHead>
+                  <TableHead className="text-right">{t("Duplicates")}</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {visibleHosts.map((h) => (
+                  <TableRow key={h.host}>
+                    <TableCell className="max-w-48 truncate font-mono text-xs" title={h.host}>
+                      {h.host}
+                    </TableCell>
+                    <TableCell className="text-right">{h.rpm}</TableCell>
+                    <TableCell className="text-right">{h.peak_rpm}</TableCell>
+                    <TableCell className="text-right">
+                      {h.inflight} ({h.peak_inflight})
+                    </TableCell>
+                    <TableCell className="text-right">{h.duplicates_avoided}</TableCell>
+                  </TableRow>
+                ))}
+                {visibleHosts.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-xs">
+                      {t("No hosts match this filter.")}
+                    </TableCell>
+                  </TableRow>
+                ) : null}
+              </TableBody>
+            </Table>
+            {filteredHosts.length > visibleHosts.length || showAllHosts ? (
+              <Button variant="ghost" size="sm" className="self-start" onClick={() => setShowAllHosts((v) => !v)}>
+                {showAllHosts ? t("Show fewer") : t("Show all {count} hosts", { count: filteredHosts.length })}
+              </Button>
+            ) : null}
+          </>
         ) : reading.state === "ready" ? (
           <p className="text-muted-foreground text-sm">
             {reading.status.profile === "off" ? t("Off counts no request.") : t("No paced request yet.")}

@@ -5,10 +5,11 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { ArrowLeftIcon, ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
+import { ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { TargetGatePostureBell } from "@/app/(main)/_components/target-gate-posture-banner";
+import { BackLink } from "@/components/back-link";
 import { CopyButton } from "@/components/copy-button";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
@@ -190,13 +191,7 @@ function FindingDetailInner() {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
         <p className="text-muted-foreground">{loaded ? t("Finding {id} not found", { id }) : t("Loading…")}</p>
-        {loaded && (
-          <Button asChild variant="outline">
-            <Link href={backHref}>
-              <ArrowLeftIcon /> {t("Back to findings")}
-            </Link>
-          </Button>
-        )}
+        {loaded && <BackLink fallback={backHref} label={t("Back to findings")} className="text-sm" />}
       </div>
     );
   }
@@ -237,11 +232,7 @@ function FindingDetailInner() {
       <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
         <div className="flex flex-wrap items-center gap-2">
           <SidebarTrigger className="-ml-1" />
-          <Button asChild variant="ghost" size="icon" className="size-7">
-            <Link href={backHref}>
-              <ArrowLeftIcon />
-            </Link>
-          </Button>
+          <BackLink fallback={backHref} label={t("Findings")} />
           <ShieldAlertIcon className="size-4 text-muted-foreground" />
           <h1 className="max-w-md truncate text-sm font-semibold" title={title}>
             {title}
@@ -351,9 +342,9 @@ function FindingDetailInner() {
                         </ToggleGroupItem>
                       </ToggleGroup>
                     )}
-                    {(reportLang === "en" ? finding.report : reportZh) && (
+                    {(finding.report || reportZh) && (
                       <CopyButton
-                        text={reportLang === "en" ? (finding.report ?? "") : reportZh}
+                        text={reportLang === "zh" && reportZh ? reportZh : (finding.report ?? "")}
                         successMessage={t("Detailed report copied")}
                       />
                     )}
@@ -497,7 +488,7 @@ function FindingDetailInner() {
                 <FieldRow label={t("Task")}>
                   {finding.task_id ? (
                     <Link
-                      href={`/function/tasks/detail?id=${finding.task_id}`}
+                      href={`/function/tasks/detail?id=${finding.task_id}&tab=findings&return_to=${encodeURIComponent(`/function/findings/detail?id=${id}`)}`}
                       className="inline-flex max-w-[16rem] items-center gap-1 text-primary hover:underline"
                       title={finding.task_description}
                     >
