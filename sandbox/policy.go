@@ -220,6 +220,12 @@ func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	if p.inNever(addr) {
 		return false
 	}
+	if nat64WKP.Contains(addr) {
+		b := addr.As16()
+		if v4 := netip.AddrFrom4([4]byte(b[12:])); p.inNever(v4) || isDefaultDeniedAddr(v4) {
+			return false
+		}
+	}
 	for _, pfx := range p.CIDRs {
 		if pfx.Contains(addr) {
 			return true

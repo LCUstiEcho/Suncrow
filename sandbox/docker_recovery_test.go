@@ -25,6 +25,10 @@ func TestDockerRecoveredWorkerStartsAfterProxyReconciliation(t *testing.T) {
 				map[string]any{"Id": "old-proxy", "Labels": labels(ComponentProxy), "State": "exited"},
 				map[string]any{"Id": "old-worker", "Labels": labels(ComponentWorker), "State": "exited"},
 			})
+		case "GET /networks":
+			_, _ = w.Write([]byte(`[
+				{"Name":"egress-net","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}},
+				{"Name":"suncrow-task-t1","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.31.1.0/24","Gateway":"172.31.1.1"}]}}]`))
 		case "GET /networks/suncrow-task-t1":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Internal": true,

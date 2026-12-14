@@ -511,6 +511,10 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 					"Config": []map[string]string{{"Subnet": "172.31.9.0/24"}},
 				},
 			})
+		case r.Method == http.MethodGet && p == "/networks":
+			_, _ = w.Write([]byte(`[
+				{"Name":"egress-net","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}},
+				{"Name":"suncrow-task-tdead","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.31.9.0/24","Gateway":"172.31.9.1"}]}}]`))
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"Internal": false, "Labels": map[string]string{}})
 		case r.Method == http.MethodPost && p == "/containers/dead-worker/start":

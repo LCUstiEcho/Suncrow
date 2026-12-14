@@ -28,6 +28,10 @@ func TestDockerBackendRecreatesProxyWhenScopeApproved(t *testing.T) {
 
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
+		case "GET /networks":
+			_, _ = w.Write([]byte(`[
+				{"Name":"egress-net","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}},
+				{"Name":"suncrow-task-6","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.31.6.0/24","Gateway":"172.31.6.1"}]}}]`))
 		case "GET /networks/suncrow-task-6":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Internal": true,
