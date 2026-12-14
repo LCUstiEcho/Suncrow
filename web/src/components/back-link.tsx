@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { ArrowLeftIcon } from "lucide-react";
 
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -23,23 +24,35 @@ export function BackLink({
   fallback,
   label,
   className,
+  compact = false,
 }: {
   fallback: string;
   label?: string;
   className?: string;
+  compact?: boolean;
 }) {
   const [returnTo] = useQueryState("return_to", "");
   const href = safeReturnTo(returnTo) ?? fallback;
-  return (
+  const text = label ?? t("Back");
+  const link = (
     <Link
       href={href}
+      aria-label={compact ? text : undefined}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-md text-muted-foreground text-xs transition-colors hover:text-foreground",
+        "inline-flex shrink-0 items-center text-muted-foreground text-xs transition-colors hover:text-foreground",
+        compact ? "size-7 justify-center rounded-md hover:bg-muted" : "gap-1.5 rounded-md",
         className,
       )}
     >
       <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
-      <span>{label ?? t("Back")}</span>
+      {!compact && <span>{text}</span>}
     </Link>
+  );
+  if (!compact) return link;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{link}</TooltipTrigger>
+      <TooltipContent side="bottom">{text}</TooltipContent>
+    </Tooltip>
   );
 }
