@@ -197,7 +197,7 @@ RUN unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy && \
       dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
       arp-scan arping fping iproute2 netdiscover net-tools nfs-common \
       python3-impacket python3-paramiko python3-scapy rpcbind sqlite3 xxd \
-      hashcat hydra john ncrack openssh-client ssh-audit sshpass \
+      hashcat hydra john ncrack openssh-client ssh-audit sshpass chromium \
     && rm -rf /var/lib/apt/lists/*
 # Python packages needed by agent-generated scripts
 RUN if [ -n "$PIP_INDEX_URL" ]; then pip config set global.index-url "$PIP_INDEX_URL"; fi && \
@@ -264,6 +264,8 @@ RUN set -eux; \
 # runtime, which would fail under a program's egress allowlist. The lock pins the
 # base install; bbot's module extras are still resolved by --install-all-deps.
 ARG BBOT_VERSION=3.0.2
+ARG GOWITNESS_VERSION=3.1.1
+ARG GOWITNESS_SHA256=57b3188e24782c27fdf72493ce599537efd3187d03b80f8afe733c72d68c5517
 COPY requirements-bbot.lock /tmp/requirements-bbot.lock
 # arm64: bbot's Chrome and retirejs's Node are x86-64; use native builds.
 RUN set -eux; \
@@ -281,12 +283,26 @@ RUN set -eux; \
       sed -i 's/linux-x64/linux-arm64/g' "$bbot_dir/modules/retirejs.py"; \
     fi; \
     bbot -y --install-all-deps; \
+    # BBOT's Ansible get_url step for this 46 MB binary is unreliable behind
+    # mirrors that reset large downloads. Fetch it separately with retries and
+    # verify the pinned digest; --ignore-failed-deps below lets gowitness use
+    # this verified binary instead of refusing to load after the Ansible timeout.
+    mkdir -p /root/.bbot/tools; \
+    gowitness_url="https://github.com/sensepost/gowitness/releases/download/${GOWITNESS_VERSION}/gowitness-${GOWITNESS_VERSION}-linux-amd64"; \
+    rm -f /tmp/gowitness; \
+    curl -fL --retry 5 --retry-all-errors --retry-delay 2 --continue-at - \
+      -o /tmp/gowitness "https://ghfast.top/${gowitness_url}" || \
+    curl -fL --retry 5 --retry-all-errors --retry-delay 2 --continue-at - \
+      -o /tmp/gowitness "$gowitness_url"; \
+    echo "$GOWITNESS_SHA256  /tmp/gowitness" | sha256sum -c -; \
+    install -m 0755 /tmp/gowitness /root/.bbot/tools/gowitness; \
+    rm -f /tmp/gowitness; \
     if [ "${TARGETARCH:-amd64}" = "arm64" ]; then \
       printf '\nmodules:\n  gowitness:\n    chrome_path: /usr/bin/chromium\n' >> /root/.config/bbot/bbot.yml; \
     fi; \
     bbot --version >/dev/null; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs >/dev/null 2>&1 || true; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
+    bbot --dry-run --ignore-failed-deps -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs >/dev/null 2>&1 || true; \
+    bbot --dry-run --ignore-failed-deps -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
     ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
 
 
