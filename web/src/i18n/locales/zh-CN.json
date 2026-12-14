@@ -4646,6 +4646,7 @@
   "Target pinned": "已固定该目标",
   "Too many targets": "目标过多",
   "Content library": "内容库",
+  "Resources": "资源",
   "Upload wordlists and single-file nuclei templates once. Scan nodes download them on demand, so no image rebuild or shared volume is needed.": "上传一次字典和单文件 nuclei 模板。扫描节点按需下载，无需重建镜像或共享存储。",
   "Upload content": "上传内容",
   "Wordlists": "字典",

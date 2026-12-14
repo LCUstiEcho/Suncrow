@@ -4594,6 +4594,7 @@
   "Target pinned": "Fixação criada",
   "Too many targets": "Destinos demais",
   "Content library": "Biblioteca de conteúdo",
+  "Resources": "Recursos",
   "Upload wordlists and single-file nuclei templates once. Scan nodes download them on demand, so no image rebuild or shared volume is needed.": "Envie listas de palavras e modelos nuclei de arquivo único uma vez. Os nós de scan baixam sob demanda; não é necessário reconstruir a imagem nem usar volume compartilhado.",
   "Upload content": "Enviar conteúdo",
   "Wordlists": "Listas de palavras",
@@ -4685,7 +4686,8 @@
   "Loading risk calendar": "Carregando calendário de riscos",
   "Failed to load the risk calendar": "Falha ao carregar o calendário de riscos",
   "View calendar": "Ver calendário",
-  "{count} KEV deadlines by {date}": "{count} prazos KEV até {date}",
+  "{count} KEV deadlines by {date}": "{count} prazos KEV até {date}"
+,
   "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes forward TCP streams and never execute commands.": "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes forward TCP streams and never execute commands.",
   "Role and capabilities": "Role and capabilities",
   "Runs task commands": "Runs task commands",
