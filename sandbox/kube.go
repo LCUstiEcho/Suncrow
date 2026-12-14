@@ -128,7 +128,8 @@ type KubernetesBackend struct {
 	// delete and recreate each other's pods. Entries are reference counted and
 	// removed when unused.
 	locks map[string]*kubeTaskLock
-	// never: prefixes no task scope may open (kubeNeverCIDRs, ClusterCIDRs, API server).
+	// never: prefixes no task scope may open (neverCIDRs, ClusterCIDRs, API
+	// server, NAT64 forms of ProxyDeniedCIDRs).
 	never []netip.Prefix
 }
 
@@ -139,12 +140,6 @@ var DefaultProxyDeniedCIDRs = []string{
 	"168.63.129.16/32", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
 	"224.0.0.0/4", "240.0.0.0/4",
 }
-
-// kubeNeverCIDRs are never reachable through a task's proxy, whatever its scope.
-// It includes the unspecified addresses (0.0.0.0/8, ::), which reach the proxy's
-// own host, IPv4-mapped IPv6, and link-local reached through NAT64.
-var kubeNeverCIDRs = []string{"0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "168.63.129.16/32", "100.100.100.200/32",
-	"::/128", "::1/128", "::ffff:0:0/96", "fe80::/10", "fd00:ec2::254/128", "fd20:ce::254/128", "64:ff9b::a9fe:0/112"}
 
 // kubeProbePublicAddr is dialled from the worker to prove it has no direct egress.
 // A deny probe passes only when it prints kubeProbeBlocked.
@@ -222,7 +217,7 @@ func NewKubernetesBackend(cfg KubeConfig) (*KubernetesBackend, error) {
 	if cfg.AuditRoot == "" {
 		cfg.AuditRoot = DefaultAuditRoot
 	}
-	never := mustParsePrefixes(kubeNeverCIDRs)
+	never := mustParsePrefixes(neverCIDRs)
 	for _, c := range cfg.ClusterCIDRs {
 		p, err := configPrefix(c)
 		if err != nil {
@@ -240,8 +235,8 @@ func NewKubernetesBackend(cfg KubeConfig) (*KubernetesBackend, error) {
 		}
 	}
 	// The proxy's public rule excepts the defaults, the configured extras and the
-	// IPv4 never-reachable ranges, skipping any already covered.
-	extra := slices.Clone(never)
+	// IPv4 never-reachable ranges. Their NAT64 forms are never reachable too.
+	var extra []netip.Prefix
 	for _, c := range cfg.ProxyDeniedCIDRs {
 		p, err := configPrefix(c)
 		if err != nil || !p.Addr().Is4() {
@@ -249,12 +244,7 @@ func NewKubernetesBackend(cfg KubeConfig) (*KubernetesBackend, error) {
 		}
 		extra = append(extra, p.Masked())
 	}
-	denied := mustParsePrefixes(DefaultProxyDeniedCIDRs)
-	for _, p := range extra {
-		if p.Addr().Is4() && !slices.ContainsFunc(denied, func(d netip.Prefix) bool { return d.Bits() <= p.Bits() && d.Contains(p.Addr()) }) {
-			denied = append(denied, p)
-		}
-	}
+	never, denied := withNAT64Never(never, extra)
 	cfg.ProxyDeniedCIDRs = nil
 	for _, p := range denied {
 		cfg.ProxyDeniedCIDRs = append(cfg.ProxyDeniedCIDRs, p.String())
