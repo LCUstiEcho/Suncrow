@@ -330,7 +330,7 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
   );
 
   return (
-    <div className={embedded ? "flex flex-col gap-3" : "flex h-full min-h-0 flex-col gap-3"}>
+    <div className={embedded ? "flex min-h-0 flex-1 flex-col gap-3" : "flex h-full min-h-0 flex-col gap-3"}>
       <div
         className={
           embedded
@@ -446,11 +446,10 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
         </div>
       ) : null}
 
-      <Card
-        id="fingerprint-rule-browser"
-        className={embedded ? "scroll-mt-4 overflow-hidden" : "min-h-0 flex-1 scroll-mt-4 overflow-hidden"}
-      >
-        <CardContent className={embedded ? "flex flex-col gap-3 p-3" : "flex h-full min-h-0 flex-col gap-3 p-4"}>
+      <Card id="fingerprint-rule-browser" className="min-h-0 flex-1 scroll-mt-4 overflow-hidden">
+        <CardContent
+          className={embedded ? "flex h-full min-h-0 flex-col gap-3 p-3" : "flex h-full min-h-0 flex-col gap-3 p-4"}
+        >
           <div className="flex flex-wrap items-center gap-3">
             <Tabs value={view} onValueChange={(value) => setView(value as "custom" | "bundled")}>
               <TabsList className="h-9">
@@ -524,13 +523,7 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                   </NativeSelect>
                 </div>
               </div>
-              <div
-                className={
-                  embedded
-                    ? "h-[20rem] overflow-auto rounded-lg border"
-                    : "min-h-0 flex-1 overflow-auto rounded-lg border"
-                }
-              >
+              <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
                 <Table containerClassName="overflow-visible">
                   <TableHeader className="sticky top-0 z-10 bg-background">
                     <TableRow>
@@ -671,13 +664,7 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                   ) : null}
                 </div>
               </div>
-              <div
-                className={
-                  embedded
-                    ? "h-[20rem] overflow-auto rounded-lg border"
-                    : "min-h-0 flex-1 overflow-auto rounded-lg border"
-                }
-              >
+              <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
                 <Table className="table-fixed" containerClassName="overflow-visible">
                   <TableHeader className="sticky top-0 z-10 bg-background">
                     <TableRow>
