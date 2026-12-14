@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
@@ -120,6 +121,15 @@ function KpiCard({
   );
 }
 
+function DayMetric({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) {
+  return (
+    <div className="min-w-0 rounded-lg border bg-muted/20 px-2.5 py-2">
+      <div className="truncate text-[10px] text-muted-foreground">{label}</div>
+      <div className={cn("mt-0.5 text-lg font-semibold tabular-nums", tone)}>{value}</div>
+    </div>
+  );
+}
+
 function EventRow({ event }: { event: RiskCalendarEvent }) {
   const title = event.title || [event.vendor, event.product].filter(Boolean).join(" · ") || event.cve_id;
   return (
@@ -199,6 +209,7 @@ export default function RiskCalendarPage() {
   const [loading, setLoading] = React.useState(true);
   const [syncing, setSyncing] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [inspectorTab, setInspectorTab] = React.useState<"external" | "internal" | "kev">("external");
   const requestSeq = React.useRef(0);
 
   const load = React.useCallback(async () => {
@@ -321,7 +332,7 @@ export default function RiskCalendarPage() {
         />
       </div>
 
-      <div className="grid min-h-0 grid-cols-1 items-stretch gap-3 xl:grid-cols-[minmax(0,1.55fr)_minmax(360px,1fr)]">
+      <div className="grid min-h-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(0,1.6fr)_minmax(360px,1fr)]">
         <Card className="p-0">
           <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
             <div className="min-w-0">
@@ -453,26 +464,62 @@ export default function RiskCalendarPage() {
           </div>
         </Card>
 
-        <div className="flex min-h-0 flex-col gap-3">
-          <Card className="flex min-h-0 flex-1 flex-col p-0">
-            <div className="border-b px-4 py-3">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <div className="text-sm font-semibold">{t("External intel")}</div>
-                <div className="text-[10px] text-muted-foreground">{day}</div>
-                <div className="ml-auto flex flex-wrap gap-1.5">
-                  <Badge variant="secondary" className="h-5 text-[10px]">
-                    {t("{count} events", { count: data?.events.length ?? 0 })}
-                  </Badge>
-                  <Badge variant="secondary" className="h-5 text-[10px]">
-                    {t("Affected assets")} {data?.totals.affected ?? 0}
-                  </Badge>
-                  <Badge variant="secondary" className="h-5 text-[10px]">
-                    {t("KEV")} {data?.totals.kev ?? 0}
-                  </Badge>
-                </div>
+        <Card className="flex max-h-[620px] min-h-[420px] flex-col overflow-hidden p-0">
+          <div className="border-b px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="rounded-md bg-primary/10 p-1.5 text-primary">
+                <CalendarDaysIcon className="size-3.5" />
+              </span>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-semibold">{day}</div>
+                <div className="text-[10px] text-muted-foreground">{monthTitle(month)}</div>
               </div>
+              <Badge variant="outline" className="ml-auto shrink-0 text-[10px]">
+                {t("Risk overview")}
+              </Badge>
             </div>
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2">
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <DayMetric label={t("External intel")} value={data?.events.length ?? 0} />
+              <DayMetric label={t("Affected assets")} value={data?.totals.affected ?? 0} tone="text-primary" />
+              <DayMetric label={t("Findings")} value={data?.findings.length ?? 0} tone="text-emerald-500" />
+            </div>
+          </div>
+
+          <Tabs
+            value={inspectorTab}
+            onValueChange={(value) => setInspectorTab(value as typeof inspectorTab)}
+            className="flex min-h-0 flex-1 flex-col gap-0"
+          >
+            <div className="border-b p-2">
+              <TabsList className="grid w-full grid-cols-3">
+                <TabsTrigger value="external" className="min-w-0 gap-1 px-2 text-xs">
+                  <RadarIcon className="size-3.5" />
+                  <span className="truncate">{t("External intel")}</span>
+                  <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
+                    {data?.events.length ?? 0}
+                  </Badge>
+                </TabsTrigger>
+                <TabsTrigger value="internal" className="min-w-0 gap-1 px-2 text-xs">
+                  <BugIcon className="size-3.5" />
+                  <span className="truncate">{t("Findings")}</span>
+                  <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
+                    {data?.findings.length ?? 0}
+                  </Badge>
+                </TabsTrigger>
+                <TabsTrigger value="kev" className="min-w-0 gap-1 px-2 text-xs">
+                  <ShieldAlertIcon className="size-3.5 text-rose-500" />
+                  <span>{t("KEV")}</span>
+                  <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
+                    {data?.upcoming.length ?? 0}
+                  </Badge>
+                </TabsTrigger>
+              </TabsList>
+            </div>
+
+            <TabsContent
+              value="external"
+              className="m-0 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2"
+            >
               {loading && !data ? (
                 <div className="space-y-2 p-2">
                   <Skeleton className="h-12 w-full" />
@@ -489,29 +536,6 @@ export default function RiskCalendarPage() {
                       {t("No intel events for this day")}
                     </div>
                   )}
-                  <section className="border-t pt-2">
-                    <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {t("Upcoming KEV deadlines")}
-                    </div>
-                    {data?.upcoming.length ? (
-                      data.upcoming.map((item) => (
-                        <div
-                          key={item.date}
-                          className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] hover:bg-muted/40"
-                        >
-                          <span className="font-mono text-[10px] text-amber-500">{shortDate(item.date)}</span>
-                          <span className="text-muted-foreground">{t("{count} KEV", { count: item.kev })}</span>
-                          <span className="ml-auto text-[10px] text-muted-foreground">
-                            {t("Affected {count} assets", { count: item.affected })}
-                          </span>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                        {t("No KEV deadlines in the next 14 days")}
-                      </div>
-                    )}
-                  </section>
                   {!data?.events.length && !data?.sync.last_sync_at ? (
                     <div className="rounded-lg border border-dashed p-3 text-center text-[10px] text-muted-foreground">
                       {t("No intel data yet. The first sync runs automatically after startup.")}
@@ -519,20 +543,12 @@ export default function RiskCalendarPage() {
                   ) : null}
                 </>
               )}
-            </div>
-          </Card>
+            </TabsContent>
 
-          <Card className="flex min-h-0 flex-1 flex-col p-0">
-            <div className="border-b px-4 py-3">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <div className="text-sm font-semibold">{t("Internal finding")}</div>
-                <div className="text-[10px] text-muted-foreground">{day}</div>
-                <Badge variant="secondary" className="ml-auto h-5 text-[10px]">
-                  {t("{count} events", { count: data?.findings.length ?? 0 })}
-                </Badge>
-              </div>
-            </div>
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2">
+            <TabsContent
+              value="internal"
+              className="m-0 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2"
+            >
               {loading && !data ? (
                 <div className="space-y-2 p-2">
                   <Skeleton className="h-12 w-full" />
@@ -545,9 +561,33 @@ export default function RiskCalendarPage() {
                   {t("No findings for this day")}
                 </div>
               )}
-            </div>
-          </Card>
-        </div>
+            </TabsContent>
+
+            <TabsContent value="kev" className="m-0 min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+              <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                {t("Upcoming KEV deadlines")}
+              </div>
+              {data?.upcoming.length ? (
+                data.upcoming.map((item) => (
+                  <div
+                    key={item.date}
+                    className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] hover:bg-muted/40"
+                  >
+                    <span className="font-mono text-[10px] text-amber-500">{shortDate(item.date)}</span>
+                    <span className="text-muted-foreground">{t("{count} KEV", { count: item.kev })}</span>
+                    <span className="ml-auto text-[10px] text-muted-foreground">
+                      {t("Affected {count} assets", { count: item.affected })}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                  {t("No KEV deadlines in the next 14 days")}
+                </div>
+              )}
+            </TabsContent>
+          </Tabs>
+        </Card>
       </div>
     </div>
   );
