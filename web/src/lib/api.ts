@@ -1078,6 +1078,7 @@ export const api = {
   proxyRejectNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/reject`, { reason }),
   proxyDrainNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/drain`, { reason }),
   proxyRevokeNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/revoke`, { reason }),
+  proxyDeleteNode: (id: string) => del<{ ok: boolean }>(`/proxy/nodes/${id}`),
   proxyNodeAudit: (id: string, limit = 100) =>
     get<{ items: ProxyAuditEvent[]; next_cursor: number }>(`/proxy/nodes/${id}/audit?limit=${limit}`),
   proxyAudit: (params?: {

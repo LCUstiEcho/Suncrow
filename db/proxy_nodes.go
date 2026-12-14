@@ -154,6 +154,7 @@ type ProxyAccessAuditItem struct {
 var (
 	ErrProxyNodeNotFound = errors.New("proxy node not found")
 	ErrProxyNodeConflict = errors.New("proxy node name already exists")
+	ErrProxyNodeInUse    = errors.New("proxy node is still referenced by a task")
 	ErrProxyNodeInvalid  = errors.New("invalid proxy node")
 )
 
@@ -480,6 +481,52 @@ func (s *ProxyNodeStore) Revoke(ctx context.Context, id, reason, actor string) (
 	return s.mutate(ctx, id, actor, "proxy.node.revoke", false, "", reason, func(node *ProxyNode) (string, string, error) {
 		return "revoked", "revoked", nil
 	})
+}
+
+// Delete removes a revoked node and the rows that belong only to it
+// (enrollments, certificates, reachability and the control outbox cascade).
+// Task history keeps the node alive: a task that still references it blocks the
+// delete with ErrProxyNodeInUse so an audit trail never loses its runner.
+func (s *ProxyNodeStore) Delete(ctx context.Context, id, actor string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	row := tx.QueryRowContext(ctx, proxyNodeSelect+` WHERE r.id=$1 FOR UPDATE OF r`, id)
+	current, err := scanProxyNode(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrProxyNodeNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if current.Status != "revoked" {
+		return fmt.Errorf("%w: only a revoked node can be deleted", ErrProxyNodeInvalid)
+	}
+	var references int
+	if err := tx.QueryRowContext(ctx, `
+SELECT count(*) FROM tasks WHERE runner_id=$1 OR egress_runner_id=$1`, id).Scan(&references); err != nil {
+		return err
+	}
+	if references > 0 {
+		return fmt.Errorf("%w (%d task(s))", ErrProxyNodeInUse, references)
+	}
+	if err := recordAuditTx(ctx, tx, auditEntry{
+		ActorType: "user", ActorID: actor, CompanyID: current.CompanyID, RunnerID: id,
+		Action: "proxy.node.delete", Target: current.Name,
+		Before: map[string]any{
+			"status": current.Status, "desired_state": current.DesiredState,
+			"build_channel": current.BuildChannel, "execution_mode": current.ExecutionMode,
+		},
+	}); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM runners WHERE id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // mutate is the common lifecycle path. It takes a row lock, applies the state

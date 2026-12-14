@@ -52,6 +52,20 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     SUNCROW_BUILD_VERSION="${SUNCROW_VERSION}" \
     SUNCROW_REVISION="${SUNCROW_REVISION}" \
     bash ./build.sh --target "${TARGETOS:-linux}/${TARGETARCH:-amd64}"
+# Downloadable proxy agents for the common remote hosts. These are
+# cross-compiled on the build platform (CGO-free), so one panel image can serve
+# Linux amd64/arm64 and Windows amd64 installers. The runtime fallback for an
+# unsupported platform is the manual command.
+RUN set -eux; \
+    mkdir -p /out/agents; \
+    for target in linux/amd64 linux/arm64 windows/amd64; do \
+      os="${target%/*}"; arch="${target#*/}"; ext=""; \
+      if [ "$os" = "windows" ]; then ext=".exe"; fi; \
+      CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
+        -ldflags="-s -w -X main.version=${SUNCROW_VERSION}" \
+        -o "/out/agents/suncrow-runner-${os}-${arch}${ext}" ./cmd/suncrow-runner; \
+    done; \
+    ls -l /out/agents
 
 # ------------------------------------------------------- third-party tools ---
 # Web-recon toolbox (drost-community take 1, #100): pinned release binaries, staged
@@ -304,6 +318,8 @@ RUN groupadd --gid 10001 suncrow-exec \
        --shell /usr/sbin/nologin suncrow-exec
 # Binary compiled from source in the build stage above.
 COPY --from=build /out/suncrow /app/suncrow
+COPY --from=build /out/agents /app/bin/agents
+ENV SUNCROW_AGENT_BINARY_DIR=/app/bin/agents
 # Daemon startup script: relaunches the process after a crash and forwards SIGTERM
 # to suncrow — docker stop only signals PID 1; without forwarding, suncrow never receives it,
 # cannot shut down gracefully, and is hard-killed by SIGKILL after 10 seconds.

@@ -70,6 +70,7 @@ type Server struct {
 	agentCA          *link.CA
 	agentListenAddr  string
 	agentPublicURL   string
+	agentBinaryDir   string
 	agentServerNames []string
 	agentServerIPs   []string
 	agentEnrollLimit *loginLimiter
@@ -1204,6 +1205,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/proxy/nodes/{id}/enrollment-token", perm.SystemAdmin, s.proxyEnrollmentToken)
 	s.handle(mux, "GET /api/proxy/nodes/{id}", perm.Operate, s.proxyGetNode)
 	s.handle(mux, "PATCH /api/proxy/nodes/{id}", perm.SystemAdmin, s.proxyPatchNode)
+	s.handle(mux, "DELETE /api/proxy/nodes/{id}", perm.SystemAdmin, s.proxyDeleteNode)
 	s.handle(mux, "POST /api/proxy/nodes/{id}/approve", perm.SystemAdmin, s.proxyApproveNode)
 	s.handle(mux, "POST /api/proxy/nodes/{id}/reject", perm.SystemAdmin, s.proxyRejectNode)
 	s.handle(mux, "POST /api/proxy/nodes/{id}/drain", perm.SystemAdmin, s.proxyDrainNode)
@@ -1213,6 +1215,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/proxy/summary", perm.Operate, s.proxySummary)
 	s.handle(mux, "GET /api/proxy/coverage", perm.Operate, s.proxyCoverage)
 	s.handle(mux, "POST /api/proxy/reachability/probe", perm.SystemAdmin, s.proxyReachabilityProbe)
+	s.handle(mux, "GET /api/proxy/agent/{channel}/{os}/{arch}", perm.Public, s.proxyAgentDownload)
 
 	s.handle(mux, "GET /api/exploration/frontier", perm.View, s.frontier)
 	s.handle(mux, "GET /api/exploration/findings", perm.View, s.findings)

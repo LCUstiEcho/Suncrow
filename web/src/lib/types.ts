@@ -779,6 +779,8 @@ export interface ProxyEnrollmentCommand {
   build_channel: ProxyNodeChannel;
   command_linux: string;
   command_windows: string;
+  auto_download_linux?: boolean;
+  auto_download_windows?: boolean;
 }
 
 export interface ProxyAuditEvent {

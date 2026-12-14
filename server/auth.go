@@ -411,8 +411,9 @@ func isLoopbackHost(host string) bool {
 // sessionFreePaths are the only /api/ routes that requireAuth serves without
 // a bearer token. The list is exact, not a prefix: a new /api/auth/* route is
 // authenticated unless it is added here deliberately. The scan-node protocol
-// is exempt by prefix because those routes authenticate with their own node or
-// registration token inside the handler.
+// and proxy-agent download are exempt by prefix because those routes
+// authenticate with their own node, registration, or enrollment token inside
+// the handler.
 var sessionFreePaths = map[string]struct{}{
 	"/api/auth/status":                  {},
 	"/api/auth/init":                    {},
@@ -428,7 +429,8 @@ func sessionFreePath(path string) bool {
 	if _, ok := sessionFreePaths[path]; ok {
 		return true
 	}
-	return strings.HasPrefix(path, "/api/scan-node/v1/")
+	return strings.HasPrefix(path, "/api/scan-node/v1/") ||
+		strings.HasPrefix(path, "/api/proxy/agent/")
 }
 
 // requireAuth wraps h with session validation and injects the resolved
