@@ -1413,6 +1413,12 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 			return 0, fmt.Errorf("parent_id %d is a %q node and cannot anchor an intent: intents can only anchor on confirmed [fact/finding] nodes, not on intents/goals/hints; leave parent_ids empty for a top-level brand-new direction", pidv, n.Kind)
 		}
 	}
+	// Duplicate dispatch: refuse a direction an in-flight intent already
+	// covers. Prompt-only dedup let the planner run two workers on the same
+	// direction; the server now enforces it.
+	if err := t.checkDuplicateIntent(it); err != nil {
+		return 0, err
+	}
 	priority := it.Priority
 	if priority == 0 {
 		priority = 5
