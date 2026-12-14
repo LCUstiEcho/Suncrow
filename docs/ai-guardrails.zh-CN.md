@@ -143,8 +143,8 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 
 | 项 | 当前值 |
 | --- | --- |
-| Kali 源码 | 主仓 `/home/kali/Projects/Suncrow` 已同步到 origin main 最新；运行功能提交为 `877046d`，其后的提交仅更新本文档，不改变运行时镜像 |
-| 与 Windows 关系 | Windows、origin main 与 Kali 主仓保持同步；运行镜像仍由 `877046d` 构建 |
+| Kali 源码 | 主仓 `/home/kali/Projects/Suncrow` 已同步到 origin main 最新；运行镜像构建自功能提交 `877046d`，之后的提交尚未进入运行镜像 |
+| 与 Windows 关系 | Windows、origin main 与 Kali 主仓保持同步；运行镜像版本仍为 `877046d` |
 | 运行镜像 | `suncrow:local`（镜像 `60269d7cb481`）；面板与 scan-node 均报告版本 `877046d` |
 | 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V10 `api_docs` 状态闸门、V11 4 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
 | 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；来源徽章区分内置 / 护栏 / 加固 / 自定义；旧深链 `/system/intercept/assets` 保留 |
