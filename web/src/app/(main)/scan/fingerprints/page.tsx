@@ -331,14 +331,22 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
 
   return (
     <div className={embedded ? "flex flex-col gap-3" : "flex h-full min-h-0 flex-col gap-3"}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-muted-foreground text-xs">
-          {t("Rules enrich HTTP assets with product/technology labels during scan ingestion.")}
-        </p>
+      <div
+        className={
+          embedded
+            ? "flex flex-wrap items-center justify-end gap-2"
+            : "flex flex-wrap items-center justify-between gap-2"
+        }
+      >
+        {!embedded ? (
+          <p className="text-muted-foreground text-xs">
+            {t("Rules enrich HTTP assets with product/technology labels during scan ingestion.")}
+          </p>
+        ) : null}
         {actions}
       </div>
 
-      {bundledPack ? (
+      {!embedded && bundledPack ? (
         <Card className="relative overflow-hidden border-primary/25 bg-primary/[0.045]">
           <div className="pointer-events-none absolute inset-y-0 right-0 w-1/2 bg-gradient-to-l from-primary/10 via-primary/[0.03] to-transparent" />
           <CardContent className="relative flex flex-col gap-4 p-4 lg:flex-row lg:items-center">
@@ -400,7 +408,7 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
         </Card>
       ) : null}
 
-      {importedPacks.length > 0 ? (
+      {!embedded && importedPacks.length > 0 ? (
         <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
           {importedPacks.map((pack) => (
             <Card key={`${pack.source}:${pack.package_version}`} className="border-border/70">
@@ -438,8 +446,11 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
         </div>
       ) : null}
 
-      <Card id="fingerprint-rule-browser" className="min-h-0 flex-1 scroll-mt-4 overflow-hidden">
-        <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
+      <Card
+        id="fingerprint-rule-browser"
+        className={embedded ? "scroll-mt-4 overflow-hidden" : "min-h-0 flex-1 scroll-mt-4 overflow-hidden"}
+      >
+        <CardContent className={embedded ? "flex flex-col gap-3 p-3" : "flex h-full min-h-0 flex-col gap-3 p-4"}>
           <div className="flex flex-wrap items-center gap-3">
             <Tabs value={view} onValueChange={(value) => setView(value as "custom" | "bundled")}>
               <TabsList className="h-9">
@@ -513,7 +524,13 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                   </NativeSelect>
                 </div>
               </div>
-              <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+              <div
+                className={
+                  embedded
+                    ? "h-[20rem] overflow-auto rounded-lg border"
+                    : "min-h-0 flex-1 overflow-auto rounded-lg border"
+                }
+              >
                 <Table containerClassName="overflow-visible">
                   <TableHeader className="sticky top-0 z-10 bg-background">
                     <TableRow>
@@ -654,7 +671,13 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                   ) : null}
                 </div>
               </div>
-              <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+              <div
+                className={
+                  embedded
+                    ? "h-[20rem] overflow-auto rounded-lg border"
+                    : "min-h-0 flex-1 overflow-auto rounded-lg border"
+                }
+              >
                 <Table className="table-fixed" containerClassName="overflow-visible">
                   <TableHeader className="sticky top-0 z-10 bg-background">
                     <TableRow>

@@ -10,6 +10,7 @@ import {
   ClockIcon,
   ContainerIcon,
   CopyIcon,
+  EyeIcon,
   InfoIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -28,6 +29,7 @@ import { RefreshButton } from "@/components/refresh-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -117,7 +119,8 @@ export default function ProxyNodesPage() {
   const [detailId, setDetailId] = useQueryState("node", "");
   const [createOpen, setCreateOpen] = React.useState(false);
   const [enrollNode, setEnrollNode] = React.useState<ProxyNode | null>(null);
-  const [action, setAction] = React.useState<{ node: ProxyNode; kind: ActionKind } | null>(null);
+  const [action, setAction] = React.useState<{ nodes: ProxyNode[]; kind: ActionKind } | null>(null);
+  const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const loadSeq = React.useRef(0);
 
   const load = React.useCallback(
@@ -140,7 +143,13 @@ export default function ProxyNodesPage() {
           api.companies(),
         ]);
         if (seq !== loadSeq.current) return;
-        setNodes(nodeResp.items ?? []);
+        const nextNodes = nodeResp.items ?? [];
+        const nodeIDs = new Set(nextNodes.map((node) => node.id));
+        setNodes(nextNodes);
+        setSelected((current) => {
+          const next = new Set([...current].filter((id) => nodeIDs.has(id)));
+          return next.size === current.size ? current : next;
+        });
         setSummary(summaryResp);
         setCompanies(companyResp ?? []);
       } catch (err) {
@@ -167,14 +176,63 @@ export default function ProxyNodesPage() {
     return () => window.clearInterval(timer);
   }, [load]);
 
+  const filterKey = `${companyId}:${query}:${status}:${mode}:${channel}`;
+  const previousFilterKey = React.useRef(filterKey);
+  React.useEffect(() => {
+    if (previousFilterKey.current === filterKey) return;
+    previousFilterKey.current = filterKey;
+    setSelected(new Set());
+  }, [filterKey]);
+
+  const selectedNodes = React.useMemo(() => nodes.filter((node) => selected.has(node.id)), [nodes, selected]);
+  const allSelected = nodes.length > 0 && nodes.every((node) => selected.has(node.id));
+  const someSelected = nodes.some((node) => selected.has(node.id));
+  let pageSelection: boolean | "indeterminate" = false;
+  if (allSelected) pageSelection = true;
+  else if (someSelected) pageSelection = "indeterminate";
+
   const act = async (fn: () => Promise<unknown>, message: string) => {
     try {
       await fn();
       toast.success(message);
       setAction(null);
       await load(true);
+      return true;
     } catch (err) {
       toast.error((err as Error).message);
+      return false;
+    }
+  };
+
+  const toggleSelected = (id: string, checked: boolean) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const toggleSelectedPage = (checked: boolean) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const node of nodes) {
+        if (checked) next.add(node.id);
+        else next.delete(node.id);
+      }
+      return next;
+    });
+  };
+
+  const approveSelected = async () => {
+    const targets = selectedNodes.filter((node) => node.status === "pending" && node.enrolled_at);
+    if (targets.length === 0) return;
+    if (
+      await act(async () => {
+        for (const node of targets) await api.proxyApproveNode(node.id);
+      }, t("Proxy node approved"))
+    ) {
+      setSelected(new Set());
     }
   };
 
@@ -205,9 +263,16 @@ export default function ProxyNodesPage() {
     );
   } else {
     nodeContent = (
-      <Table containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain">
+      <Table containerClassName="h-full overflow-auto overscroll-contain">
         <TableHeader className="sticky top-0 z-10 bg-card">
           <TableRow>
+            <TableHead className="w-10 pr-2">
+              <Checkbox
+                checked={pageSelection}
+                onCheckedChange={(checked) => toggleSelectedPage(checked === true)}
+                aria-label={t("Select all on this page")}
+              />
+            </TableHead>
             <TableHead>{t("Company")}</TableHead>
             <TableHead>{t("Name")}</TableHead>
             <TableHead>{t("Role and capabilities")}</TableHead>
@@ -216,12 +281,24 @@ export default function ProxyNodesPage() {
             <TableHead>{t("Capacity")}</TableHead>
             <TableHead>{t("Heartbeat")}</TableHead>
             <TableHead>{t("Certificate")}</TableHead>
-            <TableHead className="text-right">{t("Actions")}</TableHead>
+            <TableHead className="w-44 text-right">{t("Actions")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {nodes.map((node) => (
-            <TableRow key={node.id} className="cursor-pointer" onClick={() => setDetailId(node.id)}>
+            <TableRow
+              key={node.id}
+              data-state={selected.has(node.id) ? "selected" : undefined}
+              className="cursor-pointer"
+              onClick={() => setDetailId(node.id)}
+            >
+              <TableCell className="pr-2" onClick={(event) => event.stopPropagation()}>
+                <Checkbox
+                  checked={selected.has(node.id)}
+                  onCheckedChange={(checked) => toggleSelected(node.id, checked === true)}
+                  aria-label={node.name}
+                />
+              </TableCell>
               <TableCell>{node.company_name}</TableCell>
               <TableCell>
                 <div className="font-medium">{node.name}</div>
@@ -255,7 +332,8 @@ export default function ProxyNodesPage() {
               <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                 <NodeActions
                   node={node}
-                  onAction={setAction}
+                  onOpen={() => setDetailId(node.id)}
+                  onAction={(value) => setAction({ nodes: [value.node], kind: value.kind })}
                   onEnroll={setEnrollNode}
                   onApprove={() =>
                     void act(async () => {
@@ -304,9 +382,9 @@ export default function ProxyNodesPage() {
   ];
 
   return (
-    <div>
+    <div className="flex h-full min-h-0 flex-col">
       <PageHeader
-        className="mb-5"
+        className="mb-4 shrink-0"
         title={t("Proxy nodes")}
         description={t(
           "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes forward TCP streams and never execute commands.",
@@ -322,7 +400,7 @@ export default function ProxyNodesPage() {
       />
 
       {pending > 0 && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm">
+        <div className="mb-4 flex shrink-0 items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm">
           <CircleAlertIcon className="size-4 text-amber-600" />
           <span>{t("{count} node(s) are waiting for approval.", { count: pending })}</span>
           <Button variant="link" size="sm" className="h-auto px-0 text-amber-700" onClick={() => setStatus("pending")}>
@@ -331,7 +409,7 @@ export default function ProxyNodesPage() {
         </div>
       )}
 
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mb-4 grid shrink-0 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {kpis.map((kpi) => (
           <Card key={kpi.label}>
             <CardContent className="flex items-start justify-between gap-3 p-4">
@@ -346,14 +424,14 @@ export default function ProxyNodesPage() {
         ))}
       </div>
 
-      <Tabs value={tab} onValueChange={setTab} className="gap-3">
-        <TabsList>
+      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-3">
+        <TabsList className="shrink-0 self-start">
           <TabsTrigger value="nodes">{t("Nodes")}</TabsTrigger>
           <TabsTrigger value="audit">{t("Access audit")}</TabsTrigger>
         </TabsList>
-        <TabsContent value="nodes">
-          <Card>
-            <CardHeader className="gap-3 border-b">
+        <TabsContent value="nodes" className="mt-0 flex min-h-0 flex-1 flex-col">
+          <Card className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden py-0">
+            <CardHeader className="shrink-0 gap-3 border-b">
               <CardTitle className="text-base">{t("Nodes")}</CardTitle>
               <div className="flex flex-wrap items-center gap-2">
                 <Input
@@ -416,11 +494,55 @@ export default function ProxyNodesPage() {
                   {t("Clear filters")}
                 </Button>
               </div>
+              {selected.size > 0 ? (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/35 px-3 py-2">
+                  <span className="mr-auto font-medium text-xs">{t("{count} selected", { count: selected.size })}</span>
+                  <Button
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={!selectedNodes.some((node) => node.status === "pending" && node.enrolled_at)}
+                    onClick={() => void approveSelected()}
+                  >
+                    {t("Approve")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={!selectedNodes.some((node) => node.status === "online" || node.status === "approved")}
+                    onClick={() =>
+                      setAction({
+                        nodes: selectedNodes.filter((node) => node.status === "online" || node.status === "approved"),
+                        kind: "drain",
+                      })
+                    }
+                  >
+                    {t("Drain")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-destructive text-xs"
+                    disabled={!selectedNodes.some((node) => node.status !== "revoked")}
+                    onClick={() =>
+                      setAction({
+                        nodes: selectedNodes.filter((node) => node.status !== "revoked"),
+                        kind: "revoke",
+                      })
+                    }
+                  >
+                    {t("Revoke")}
+                  </Button>
+                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelected(new Set())}>
+                    {t("Clear selection")}
+                  </Button>
+                </div>
+              ) : null}
             </CardHeader>
-            <CardContent className="p-0">{nodeContent}</CardContent>
+            <CardContent className="min-h-0 flex-1 p-0">{nodeContent}</CardContent>
           </Card>
         </TabsContent>
-        <TabsContent value="audit">
+        <TabsContent value="audit" className="mt-0 flex min-h-0 flex-1 flex-col">
           <AccessAuditPanel companies={companies} />
         </TabsContent>
       </Tabs>
@@ -441,14 +563,19 @@ export default function ProxyNodesPage() {
         onClose={() => setAction(null)}
         onSubmit={(reason) => {
           if (!action) return;
-          const { node, kind } = action;
-          if (kind === "reject") {
-            void act(() => api.proxyRejectNode(node.id, reason), t("Proxy node rejected"));
-          } else if (kind === "drain") {
-            void act(() => api.proxyDrainNode(node.id, reason), t("Proxy node is draining"));
-          } else {
-            void act(() => api.proxyRevokeNode(node.id, reason), t("Proxy node revoked"));
-          }
+          const { nodes: targets, kind } = action;
+          let message = t("Proxy node revoked");
+          if (kind === "reject") message = t("Proxy node rejected");
+          else if (kind === "drain") message = t("Proxy node is draining");
+          void act(async () => {
+            for (const node of targets) {
+              if (kind === "reject") await api.proxyRejectNode(node.id, reason);
+              else if (kind === "drain") await api.proxyDrainNode(node.id, reason);
+              else await api.proxyRevokeNode(node.id, reason);
+            }
+          }, message).then((success) => {
+            if (success) setSelected(new Set());
+          });
         }}
       />
 
@@ -462,7 +589,7 @@ export default function ProxyNodesPage() {
         }}
         onAction={(node, kind) => {
           setDetailId("");
-          setAction({ node, kind });
+          setAction({ nodes: [node], kind });
         }}
       />
 
@@ -578,22 +705,39 @@ function nodeStatusLabel(status: ProxyNode["status"]): string {
 
 function NodeActions({
   node,
+  onOpen,
   onAction,
   onEnroll,
   onApprove,
 }: {
   node: ProxyNode;
+  onOpen: () => void;
   onAction: (value: { node: ProxyNode; kind: ActionKind }) => void;
   onEnroll: (node: ProxyNode) => void;
   onApprove: () => void;
 }) {
+  const openButton = (
+    <Button variant="ghost" size="icon" className="size-7" title={t("Open node")} onClick={onOpen}>
+      <EyeIcon className="size-3.5" />
+    </Button>
+  );
+  const installButton = (
+    <Button variant="ghost" size="icon" className="size-7" title={t("Install command")} onClick={() => onEnroll(node)}>
+      <TerminalIcon className="size-3.5" />
+    </Button>
+  );
+
   if (node.status === "pending") {
     return (
-      <div className="flex justify-end gap-1">
+      <div className="flex items-center justify-end gap-1">
+        {openButton}
         {node.enrolled_at ? (
-          <Button size="sm" className="h-7 px-2 text-xs" onClick={onApprove}>
-            {t("Approve")}
-          </Button>
+          <>
+            <Button size="sm" className="h-7 px-2 text-xs" onClick={onApprove}>
+              {t("Approve")}
+            </Button>
+            {installButton}
+          </>
         ) : (
           <Button size="sm" className="h-7 px-2 text-xs" onClick={() => onEnroll(node)}>
             {t("Install command")}
@@ -601,18 +745,21 @@ function NodeActions({
         )}
         <Button
           variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-destructive text-xs"
+          size="icon"
+          className="size-7 text-destructive"
+          title={t("Reject")}
           onClick={() => onAction({ node, kind: "reject" })}
         >
-          {t("Reject")}
+          <XIcon className="size-3.5" />
         </Button>
       </div>
     );
   }
   if (node.status === "online" || node.status === "approved" || node.status === "offline") {
     return (
-      <div className="flex justify-end gap-1">
+      <div className="flex items-center justify-end gap-1">
+        {openButton}
+        {installButton}
         {node.status !== "offline" && (
           <Button
             variant="outline"
@@ -636,17 +783,21 @@ function NodeActions({
   }
   if (node.status === "draining") {
     return (
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 px-2 text-destructive text-xs"
-        onClick={() => onAction({ node, kind: "revoke" })}
-      >
-        {t("Revoke")}
-      </Button>
+      <div className="flex items-center justify-end gap-1">
+        {openButton}
+        {installButton}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-destructive text-xs"
+          onClick={() => onAction({ node, kind: "revoke" })}
+        >
+          {t("Revoke")}
+        </Button>
+      </div>
     );
   }
-  return <span className="text-muted-foreground text-xs">{t("Read only")}</span>;
+  return <div className="flex items-center justify-end gap-1">{openButton}</div>;
 }
 
 function CreateNodeDialog({
@@ -838,12 +989,12 @@ function ReasonDialog({
   onClose,
   onSubmit,
 }: {
-  action: { node: ProxyNode; kind: ActionKind } | null;
+  action: { nodes: ProxyNode[]; kind: ActionKind } | null;
   onClose: () => void;
   onSubmit: (reason: string) => void;
 }) {
   const [reason, setReason] = React.useState("");
-  const actionKey = action ? `${action.node.id}:${action.kind}` : "";
+  const actionKey = action ? `${action.nodes.map((node) => node.id).join(",")}:${action.kind}` : "";
   React.useEffect(() => {
     if (actionKey) setReason("");
   }, [actionKey]);
@@ -858,7 +1009,13 @@ function ReasonDialog({
         <DialogHeader>
           <DialogTitle>{action ? labels[action.kind] : ""}</DialogTitle>
           <DialogDescription>
-            {action ? t("This action is audited. The reason is shown to operators.") : ""}
+            {action
+              ? `${
+                  action.nodes.length > 1
+                    ? t("{count} selected", { count: action.nodes.length })
+                    : (action.nodes[0]?.name ?? "")
+                } · ${t("This action is audited. The reason is shown to operators.")}`
+              : ""}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-2 py-2">
@@ -1387,7 +1544,7 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
     );
   } else {
     content = (
-      <Table containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain">
+      <Table containerClassName="h-full overflow-auto overscroll-contain">
         <TableHeader className="sticky top-0 z-10 bg-card">
           <TableRow>
             <TableHead>{t("Time")}</TableHead>
@@ -1438,8 +1595,8 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
   }
 
   return (
-    <Card>
-      <CardHeader className="gap-3 border-b">
+    <Card className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden py-0">
+      <CardHeader className="shrink-0 gap-3 border-b">
         <CardTitle className="text-base">{t("Access audit")}</CardTitle>
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -1487,7 +1644,7 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
           />
         </div>
       </CardHeader>
-      <CardContent className="p-0">{content}</CardContent>
+      <CardContent className="min-h-0 flex-1 p-0">{content}</CardContent>
     </Card>
   );
 }

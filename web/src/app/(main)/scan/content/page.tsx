@@ -5,13 +5,13 @@ import * as React from "react";
 import Link from "next/link";
 
 import {
+  ChevronRightIcon,
   FileCode2Icon,
   FileTextIcon,
   FingerprintIcon,
   FolderSearchIcon,
   Globe2Icon,
   LibraryBigIcon,
-  ShieldCheckIcon,
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
@@ -55,60 +55,57 @@ function builtinProfileLabel(item: BuiltinScanContent) {
   return item.version;
 }
 
-function ContentGroupCard({
-  title,
-  description,
-  icon: Icon,
-  items,
-  href,
-}: {
+type BuiltinGroup = {
   title: string;
-  description: string;
   icon: React.ComponentType<{ className?: string }>;
   items: BuiltinScanContent[];
   href?: string;
-}) {
+};
+
+function BuiltinGroupTile({ title, icon: Icon, items, href }: BuiltinGroup) {
   const total = items.reduce((sum, item) => sum + item.entries, 0);
+  const summary = items.map((item) => `${builtinProfileLabel(item)} ${item.entries.toLocaleString()}`).join(" · ");
+  const details = items
+    .map(
+      (item) =>
+        `${item.name}: ${builtinProfileLabel(item)} · ${item.entries.toLocaleString()} · ${item.source} · ${item.license}`,
+    )
+    .join("\n");
+
+  return (
+    <div className="group flex min-w-0 items-center gap-2.5 rounded-lg border bg-muted/15 px-3 py-2.5" title={details}>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <Icon className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <p className="truncate font-medium text-xs">{title}</p>
+          <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">
+            {total.toLocaleString()}
+          </span>
+          {href ? (
+            <Link
+              href={href}
+              className="shrink-0 text-muted-foreground transition-colors hover:text-primary"
+              aria-label={t("Manage fingerprints")}
+            >
+              <ChevronRightIcon className="size-3.5" />
+            </Link>
+          ) : null}
+        </div>
+        <p className="mt-0.5 truncate text-[10px] text-muted-foreground">{summary}</p>
+      </div>
+    </div>
+  );
+}
+
+function BuiltinCatalog({ groups }: { groups: BuiltinGroup[] }) {
   return (
     <Card className="border-border/70">
-      <CardContent className="p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <span className="mt-0.5 rounded-md bg-primary/10 p-1.5 text-primary">
-              <Icon className="size-4" />
-            </span>
-            <div className="min-w-0">
-              <p className="font-medium text-sm">{title}</p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">{description}</p>
-            </div>
-          </div>
-          <Badge variant="secondary" className="shrink-0 tabular-nums">
-            {total.toLocaleString()}
-          </Badge>
-        </div>
-        <div className="mt-3 space-y-2">
-          {items.map((item) => (
-            <div key={item.id} className="rounded-md border bg-muted/20 px-2.5 py-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium text-xs" title={item.path || item.name}>
-                  {item.name}
-                </span>
-                <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[10px]">
-                  {builtinProfileLabel(item)}
-                </Badge>
-              </div>
-              <p className="mt-1 truncate text-[10px] text-muted-foreground">
-                {item.entries.toLocaleString()} {t("entries")} · {item.source} · {item.license}
-              </p>
-            </div>
-          ))}
-        </div>
-        {href ? (
-          <Link href={href} className="mt-3 inline-flex items-center gap-1 text-primary text-xs hover:underline">
-            <ShieldCheckIcon className="size-3.5" />
-            {t("Manage fingerprints")}
-          </Link>
-        ) : null}
+      <CardContent className="grid gap-2 p-3 sm:grid-cols-2 min-[1800px]:grid-cols-4">
+        {groups.map((group) => (
+          <BuiltinGroupTile key={group.title} {...group} />
+        ))}
       </CardContent>
     </Card>
   );
@@ -239,167 +236,172 @@ export default function ScanContentPage() {
         }
       />
 
-      <div className="flex flex-col gap-6">
-          <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-4">
-            <ContentGroupCard
-              title={t("Subdomain wordlists")}
-              description={t("Bundled with the scan engine image. Selectable by workflow profile.")}
-              icon={Globe2Icon}
-              items={builtinDNS}
-            />
-            <ContentGroupCard
-              title={t("Directory wordlists")}
-              description={t("Fast defaults plus a larger balanced profile for deeper authorized runs.")}
-              icon={FolderSearchIcon}
-              items={builtinDirs}
-            />
-            <ContentGroupCard
-              title={t("Nuclei templates")}
-              description={t("Pinned template tree. Custom templates are uploaded separately below.")}
-              icon={FileCode2Icon}
-              items={builtinTemplates}
-            />
-            <ContentGroupCard
-              title={t("Web fingerprints")}
-              description={t("Read-only native and imported expression rules.")}
-              icon={FingerprintIcon}
-              items={builtinFingerprints}
-              href="#fingerprints"
-            />
-          </div>
+      <div className="flex flex-col gap-4">
+        <BuiltinCatalog
+          groups={[
+            {
+              title: t("Subdomain wordlists"),
+              icon: Globe2Icon,
+              items: builtinDNS,
+            },
+            {
+              title: t("Directory wordlists"),
+              icon: FolderSearchIcon,
+              items: builtinDirs,
+            },
+            {
+              title: t("Nuclei templates"),
+              icon: FileCode2Icon,
+              items: builtinTemplates,
+            },
+            {
+              title: t("Web fingerprints"),
+              icon: FingerprintIcon,
+              items: builtinFingerprints,
+              href: "#fingerprints",
+            },
+          ]}
+        />
 
-          <ContentSourcesPanel onImported={load} />
+        <div className="grid items-start gap-4 min-[2200px]:grid-cols-[minmax(0,0.95fr)_minmax(0,1.2fr)]">
+          <div className="flex min-w-0 flex-col gap-4">
+            <ContentSourcesPanel onImported={load} />
 
-          <Card className="overflow-hidden">
-            <CardContent className="flex flex-col gap-3 p-4">
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div>
-                  <p className="font-medium text-sm">{t("Custom content")}</p>
+            <Card className="overflow-hidden">
+              <CardContent className="flex flex-col gap-3 p-3.5">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <p className="font-medium text-sm">{t("Custom content")}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("Only files uploaded through this page appear in the custom library.")}
+                    </p>
+                  </div>
+                  <Badge variant="outline">{t("Immutable versions")}</Badge>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={kindFilter}
+                      onValueChange={(value) => setKindFilter(value as "all" | ScanContentKind)}
+                    >
+                      <SelectTrigger size="sm" className="w-44" aria-label={t("Kind")}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent position="popper" align="start">
+                        <SelectGroup>
+                          <SelectItem value="all">
+                            {t("All kinds")} ({items.length})
+                          </SelectItem>
+                          <SelectItem value="wordlist">
+                            {t("Wordlists")} ({wordlists})
+                          </SelectItem>
+                          <SelectItem value="nuclei_template">
+                            {t("Nuclei templates")} ({templates})
+                          </SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <Badge variant="secondary" className="tabular-nums">
+                      {filtered.length}
+                    </Badge>
+                  </div>
                   <p className="text-[11px] text-muted-foreground">
-                    {t("Only files uploaded through this page appear in the custom library.")}
+                    {t("Uploaded files are immutable. Upload a new name to change content.")}
                   </p>
                 </div>
-                <Badge variant="outline">{t("Immutable versions")}</Badge>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Select
-                    value={kindFilter}
-                    onValueChange={(value) => setKindFilter(value as "all" | ScanContentKind)}
-                  >
-                    <SelectTrigger size="sm" className="w-44" aria-label={t("Kind")}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper" align="start">
-                      <SelectGroup>
-                        <SelectItem value="all">
-                          {t("All kinds")} ({items.length})
-                        </SelectItem>
-                        <SelectItem value="wordlist">
-                          {t("Wordlists")} ({wordlists})
-                        </SelectItem>
-                        <SelectItem value="nuclei_template">
-                          {t("Nuclei templates")} ({templates})
-                        </SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <Badge variant="secondary" className="tabular-nums">
-                    {filtered.length}
-                  </Badge>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  {t("Uploaded files are immutable. Upload a new name to change content.")}
-                </p>
-              </div>
 
-              <div className="max-h-[32rem] overflow-hidden rounded-lg border">
-                <Table containerClassName="max-h-[32rem] overflow-auto overscroll-contain">
-                  <TableHeader className="sticky top-0 z-10 bg-card">
-                    <TableRow>
-                      <TableHead>{t("Name")}</TableHead>
-                      <TableHead className="w-36">{t("Kind")}</TableHead>
-                      <TableHead>{t("File")}</TableHead>
-                      <TableHead className="w-24 text-right">{t("Size")}</TableHead>
-                      <TableHead className="w-40">{t("SHA-256")}</TableHead>
-                      <TableHead className="w-36">{t("Uploaded by")}</TableHead>
-                      <TableHead className="w-36">{t("Created")}</TableHead>
-                      <TableHead className="w-20 text-right">{t("Actions")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filtered.map((item) => {
-                      const Icon = KIND_ICON[item.kind];
-                      return (
-                        <TableRow key={item.id}>
-                          <TableCell>
-                            <span className="flex items-center gap-2 font-medium">
-                              <Icon className="size-4 text-primary" />
-                              {item.name}
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={item.kind === "wordlist" ? "secondary" : "outline"} className="font-normal">
-                              {item.kind === "wordlist" ? t("Wordlist") : t("Nuclei template")}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="max-w-[260px] truncate font-mono text-xs" title={item.filename}>
-                            {item.filename}
-                          </TableCell>
-                          <TableCell className="text-right text-xs tabular-nums">
-                            {formatBytes(item.size_bytes)}
-                          </TableCell>
-                          <TableCell className="font-mono text-[11px] text-muted-foreground" title={item.sha256}>
-                            {item.sha256.slice(0, 16)}…
-                          </TableCell>
-                          <TableCell className="truncate text-xs">{item.created_by || "—"}</TableCell>
-                          <TableCell className="text-xs">
-                            <ScanTime value={item.created_at} />
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-7 text-destructive"
-                              onClick={() => setDeleteTarget(item)}
-                            >
-                              <Trash2Icon className="size-3.5" />
-                            </Button>
+                <div className="h-[21rem] overflow-hidden rounded-lg border">
+                  <Table containerClassName="h-full overflow-auto overscroll-contain">
+                    <TableHeader className="sticky top-0 z-10 bg-card">
+                      <TableRow>
+                        <TableHead>{t("Name")}</TableHead>
+                        <TableHead className="w-36">{t("Kind")}</TableHead>
+                        <TableHead>{t("File")}</TableHead>
+                        <TableHead className="w-24 text-right">{t("Size")}</TableHead>
+                        <TableHead className="w-40">{t("SHA-256")}</TableHead>
+                        <TableHead className="w-36">{t("Uploaded by")}</TableHead>
+                        <TableHead className="w-36">{t("Created")}</TableHead>
+                        <TableHead className="w-20 text-right">{t("Actions")}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filtered.map((item) => {
+                        const Icon = KIND_ICON[item.kind];
+                        return (
+                          <TableRow key={item.id}>
+                            <TableCell>
+                              <span className="flex items-center gap-2 font-medium">
+                                <Icon className="size-4 text-primary" />
+                                {item.name}
+                              </span>
+                            </TableCell>
+                            <TableCell>
+                              <Badge
+                                variant={item.kind === "wordlist" ? "secondary" : "outline"}
+                                className="font-normal"
+                              >
+                                {item.kind === "wordlist" ? t("Wordlist") : t("Nuclei template")}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="max-w-[260px] truncate font-mono text-xs" title={item.filename}>
+                              {item.filename}
+                            </TableCell>
+                            <TableCell className="text-right text-xs tabular-nums">
+                              {formatBytes(item.size_bytes)}
+                            </TableCell>
+                            <TableCell className="font-mono text-[11px] text-muted-foreground" title={item.sha256}>
+                              {item.sha256.slice(0, 16)}…
+                            </TableCell>
+                            <TableCell className="truncate text-xs">{item.created_by || "—"}</TableCell>
+                            <TableCell className="text-xs">
+                              <ScanTime value={item.created_at} />
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-7 text-destructive"
+                                onClick={() => setDeleteTarget(item)}
+                              >
+                                <Trash2Icon className="size-3.5" />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                      {!loading && filtered.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={8} className="h-44 text-center text-muted-foreground">
+                            <LibraryBigIcon className="mx-auto mb-2 size-7 opacity-40" />
+                            <p className="text-sm">{t("No content uploaded yet.")}</p>
+                            <p className="mt-1 text-[11px]">
+                              {t("Upload single files or ZIP packages. Built-in content is listed above.")}
+                            </p>
                           </TableCell>
                         </TableRow>
-                      );
-                    })}
-                    {!loading && filtered.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={8} className="h-44 text-center text-muted-foreground">
-                          <LibraryBigIcon className="mx-auto mb-2 size-7 opacity-40" />
-                          <p className="text-sm">{t("No content uploaded yet.")}</p>
-                          <p className="mt-1 text-[11px]">
-                            {t("Upload single files or ZIP packages. Built-in content is listed above.")}
-                          </p>
-                        </TableCell>
-                      </TableRow>
-                    ) : null}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-
-        <section id="fingerprints" className="flex scroll-mt-6 flex-col gap-3 border-t pt-6">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 rounded-md bg-primary/10 p-2 text-primary">
-              <FingerprintIcon className="size-4" />
-            </span>
-            <div>
-              <p className="font-medium text-sm">{t("Web fingerprints")}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {t("Read-only native and imported expression rules.")}
-              </p>
-            </div>
+                      ) : null}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
           </div>
-          <WebFingerprintsView embedded />
-        </section>
+
+          <section id="fingerprints" className="flex scroll-mt-6 flex-col gap-3 rounded-xl border bg-card/30 p-3.5">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 rounded-md bg-primary/10 p-2 text-primary">
+                <FingerprintIcon className="size-4" />
+              </span>
+              <div>
+                <p className="font-medium text-sm">{t("Web fingerprints")}</p>
+                <p className="mt-0.5 text-muted-foreground text-xs">
+                  {t("Read-only native and imported expression rules.")}
+                </p>
+              </div>
+            </div>
+            <WebFingerprintsView embedded />
+          </section>
+        </div>
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>

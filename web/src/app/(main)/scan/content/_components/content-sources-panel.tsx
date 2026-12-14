@@ -258,7 +258,7 @@ export function ContentSourcesPanel({ onImported }: { onImported: () => void | P
   return (
     <>
       <Card className="border-border/70">
-        <CardContent className="p-4">
+        <CardContent className="p-3.5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
               <span className="mt-0.5 rounded-md bg-primary/10 p-1.5 text-primary">
@@ -271,96 +271,99 @@ export function ContentSourcesPanel({ onImported }: { onImported: () => void | P
                 </p>
               </div>
             </div>
-            <Button size="sm" variant="outline" onClick={openCreate}>
+            <Button size="sm" variant="outline" className="h-8" onClick={openCreate}>
               <PlusIcon />
               {t("Add source")}
             </Button>
           </div>
 
-          <div className="mt-3 grid gap-2 xl:grid-cols-2">
-            {sources.map((source) => (
-              <div key={source.id} className="rounded-lg border bg-muted/15 p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate font-medium text-xs">{source.name}</span>
-                      <Badge variant={source.enabled ? "secondary" : "outline"} className="h-5 px-1.5 text-[10px]">
-                        {source.enabled ? t("Enabled") : t("Disabled")}
-                      </Badge>
-                      {source.allow_http ? (
-                        <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">
-                          HTTP
+          {sources.length > 0 ? (
+            <div className="mt-3 grid gap-2 xl:grid-cols-2">
+              {sources.map((source) => (
+                <div key={source.id} className="rounded-lg border bg-muted/15 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate font-medium text-xs">{source.name}</span>
+                        <Badge variant={source.enabled ? "secondary" : "outline"} className="h-5 px-1.5 text-[10px]">
+                          {source.enabled ? t("Enabled") : t("Disabled")}
                         </Badge>
-                      ) : null}
+                        {source.allow_http ? (
+                          <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">
+                            HTTP
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground" title={source.index_url}>
+                        {source.index_url}
+                      </p>
                     </div>
-                    <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground" title={source.index_url}>
-                      {source.index_url}
-                    </p>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        title={t("View packages")}
+                        onClick={() => void openEntries(source)}
+                      >
+                        <PackageIcon />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        title={t("Sync source")}
+                        disabled={syncingID === source.id || !source.enabled}
+                        onClick={() => void sync(source)}
+                      >
+                        <RefreshCwIcon className={syncingID === source.id ? "animate-spin" : ""} />
+                      </Button>
+                      <Button size="icon-sm" variant="ghost" title={t("Edit")} onClick={() => openEdit(source)}>
+                        <PencilIcon />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        title={t("Delete")}
+                        className="text-destructive"
+                        onClick={() => setDeleteTarget(source)}
+                      >
+                        <Trash2Icon />
+                      </Button>
+                    </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      title={t("View packages")}
-                      onClick={() => void openEntries(source)}
-                    >
-                      <PackageIcon />
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      title={t("Sync source")}
-                      disabled={syncingID === source.id || !source.enabled}
-                      onClick={() => void sync(source)}
-                    >
-                      <RefreshCwIcon className={syncingID === source.id ? "animate-spin" : ""} />
-                    </Button>
-                    <Button size="icon-sm" variant="ghost" title={t("Edit")} onClick={() => openEdit(source)}>
-                      <PencilIcon />
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      title={t("Delete")}
-                      className="text-destructive"
-                      onClick={() => setDeleteTarget(source)}
-                    >
-                      <Trash2Icon />
-                    </Button>
-                  </div>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
-                  <span>
-                    {source.imported_count}/{source.entry_count} {t("packages imported")}
-                  </span>
-                  {source.failed_count > 0 ? (
-                    <span className="text-destructive">
-                      {source.failed_count} {t("failed")}
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+                    <span>
+                      {source.imported_count}/{source.entry_count} {t("packages imported")}
                     </span>
+                    {source.failed_count > 0 ? (
+                      <span className="text-destructive">
+                        {source.failed_count} {t("failed")}
+                      </span>
+                    ) : null}
+                    <span className="inline-flex items-center gap-1">
+                      <KeyRoundIcon className="size-3" />
+                      Ed25519
+                    </span>
+                    <span>
+                      {t("Last sync")}:{" "}
+                      {source.last_synced_at ? <ScanTime value={source.last_synced_at} /> : t("Never")}
+                    </span>
+                  </div>
+                  {source.last_error ? (
+                    <p className="mt-2 line-clamp-2 text-[10px] text-destructive" title={source.last_error}>
+                      {source.last_error}
+                    </p>
                   ) : null}
-                  <span className="inline-flex items-center gap-1">
-                    <KeyRoundIcon className="size-3" />
-                    Ed25519
-                  </span>
-                  <span>
-                    {t("Last sync")}: {source.last_synced_at ? <ScanTime value={source.last_synced_at} /> : t("Never")}
-                  </span>
                 </div>
-                {source.last_error ? (
-                  <p className="mt-2 line-clamp-2 text-[10px] text-destructive" title={source.last_error}>
-                    {source.last_error}
-                  </p>
-                ) : null}
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : null}
 
           {!loading && sources.length === 0 ? (
-            <div className="mt-3 rounded-lg border border-dashed px-4 py-6 text-center text-muted-foreground">
-              <ShieldCheckIcon className="mx-auto mb-2 size-6 opacity-40" />
-              <p className="text-xs">{t("No trusted content sources configured.")}</p>
-              <p className="mt-1 text-[10px]">
-                {t("Only HTTPS indexes signed by an Ed25519 key you trust are accepted.")}
+            <div className="mt-2 flex items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-muted-foreground">
+              <ShieldCheckIcon className="size-3.5 shrink-0 opacity-60" />
+              <p className="min-w-0 truncate text-[11px]">
+                <span className="font-medium text-foreground">{t("No trusted content sources configured.")}</span>
+                <span className="ml-1">{t("Only HTTPS indexes signed by an Ed25519 key you trust are accepted.")}</span>
               </p>
             </div>
           ) : null}
