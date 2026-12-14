@@ -225,7 +225,8 @@ RUN set -eux; \
     esac; \
     base="https://nodejs.org/dist/v${NODE_VERSION}"; \
     asset="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"; \
-    curl -fsSL "$base/$asset" -o "/tmp/$asset"; \
+    curl -fL --http1.1 --retry 8 --retry-all-errors --retry-delay 2 \
+      -o "/tmp/$asset" "$base/$asset"; \
     [ -n "$want" ] || { echo "no pinned digest for $asset" >&2; exit 1; }; \
     got="$(sha256sum "/tmp/$asset" | cut -d' ' -f1)"; \
     if [ "$want" != "$got" ]; then echo "checksum mismatch for $asset: want $want got $got" >&2; exit 1; fi; \
