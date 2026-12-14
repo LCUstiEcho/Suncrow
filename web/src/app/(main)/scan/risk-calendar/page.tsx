@@ -272,7 +272,7 @@ export default function RiskCalendarPage() {
     : t("Never synced");
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
         title={t("Risk")}
         description={t("External vulnerability intel and internal findings, aggregated by day for your assets.")}
@@ -332,8 +332,8 @@ export default function RiskCalendarPage() {
         />
       </div>
 
-      <div className="grid min-h-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(0,1.6fr)_minmax(360px,1fr)]">
-        <Card className="p-0">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:auto-rows-fr xl:grid-cols-[minmax(0,1.6fr)_minmax(360px,1fr)]">
+        <Card className="flex min-h-0 flex-col p-0">
           <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
             <div className="min-w-0">
               <div className="text-sm font-semibold">{monthTitle(month)}</div>
@@ -379,16 +379,16 @@ export default function RiskCalendarPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <div className="min-w-[640px]">
-              <div className="grid grid-cols-7 border-b bg-muted/20 text-[10px] font-medium text-muted-foreground">
+          <div className="min-h-0 flex-1 overflow-auto">
+            <div className="flex h-full min-w-[640px] flex-col">
+              <div className="grid shrink-0 grid-cols-7 border-b bg-muted/20 text-[10px] font-medium text-muted-foreground">
                 {weekdays.map((label) => (
                   <div key={label} className="px-2 py-1.5">
                     {label}
                   </div>
                 ))}
               </div>
-              <div className="grid grid-cols-7">
+              <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-7">
                 {Array.from({ length: cellCount }, (_, index) => {
                   const dayNumber = index - firstWeekday + 1;
                   if (dayNumber < 1 || dayNumber > daysInMonth) {
@@ -464,7 +464,7 @@ export default function RiskCalendarPage() {
           </div>
         </Card>
 
-        <Card className="flex max-h-[620px] min-h-[420px] flex-col overflow-hidden p-0">
+        <Card className="flex min-h-[420px] flex-col overflow-hidden p-0">
           <div className="border-b px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
               <span className="rounded-md bg-primary/10 p-1.5 text-primary">
