@@ -17,6 +17,12 @@ documentation and attribution notices, and ongoing work on a unified scan
 plane. The complete corresponding source for this distribution is available
 at https://github.com/LCUstiEcho/Suncrow.
 
+Recent reliability and hardening changes adapted from ARTEX include atomic
+major compaction with profile-aware output limits, LLM failover after an empty
+message_start, fail-closed budget restoration, Docker egress never-lists with
+NAT64 validation, target loader/install approval rules, and server-side
+rejection of duplicate in-flight intents.
+
 The full AGPL-3.0 license text is in the LICENSE file.
 
 The provider marks under web/public/icons/providers are from lobehub/icons
