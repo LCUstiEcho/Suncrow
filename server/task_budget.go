@@ -83,7 +83,11 @@ func (s *Server) taskBudgetStatus(w http.ResponseWriter, r *http.Request) {
 		DefaultTokens: cfg.DefaultTokens, DefaultTurns: cfg.DefaultTurns,
 		State: "unlimited",
 	}
-	ledger := s.engine.budgetFor(id)
+	ledger, err := s.engine.budgetFor(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if ledger == nil {
 		writeJSON(w, http.StatusOK, out)
 		return
