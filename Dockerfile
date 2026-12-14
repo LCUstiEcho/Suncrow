@@ -266,7 +266,8 @@ RUN set -eux; \
 # base install; bbot's module extras are still resolved by --install-all-deps.
 ARG BBOT_VERSION=3.0.2
 ARG GOWITNESS_VERSION=3.1.1
-ARG GOWITNESS_SHA256=57b3188e24782c27fdf72493ce599537efd3187d03b80f8afe733c72d68c5517
+ARG GOWITNESS_SHA256_AMD64=57b3188e24782c27fdf72493ce599537efd3187d03b80f8afe733c72d68c5517
+ARG GOWITNESS_SHA256_ARM64=a24284b4df4ea94a34edc55232b5d102555dcd01c73b1eb950ac4e304f753784
 COPY requirements-bbot.lock /tmp/requirements-bbot.lock
 # arm64: bbot's Chrome and retirejs's Node are x86-64; use native builds.
 RUN set -eux; \
@@ -289,13 +290,18 @@ RUN set -eux; \
     # verify the pinned digest; --ignore-failed-deps below lets gowitness use
     # this verified binary instead of refusing to load after the Ansible timeout.
     mkdir -p /root/.bbot/tools; \
-    gowitness_url="https://github.com/sensepost/gowitness/releases/download/${GOWITNESS_VERSION}/gowitness-${GOWITNESS_VERSION}-linux-amd64"; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) gowitness_arch=amd64; gowitness_sha="$GOWITNESS_SHA256_AMD64" ;; \
+      arm64) gowitness_arch=arm64; gowitness_sha="$GOWITNESS_SHA256_ARM64" ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    gowitness_url="https://github.com/sensepost/gowitness/releases/download/${GOWITNESS_VERSION}/gowitness-${GOWITNESS_VERSION}-linux-${gowitness_arch}"; \
     rm -f /tmp/gowitness; \
     curl -fL --retry 5 --retry-all-errors --retry-delay 2 --continue-at - \
       -o /tmp/gowitness "https://ghfast.top/${gowitness_url}" || \
     curl -fL --retry 5 --retry-all-errors --retry-delay 2 --continue-at - \
       -o /tmp/gowitness "$gowitness_url"; \
-    echo "$GOWITNESS_SHA256  /tmp/gowitness" | sha256sum -c -; \
+    echo "$gowitness_sha  /tmp/gowitness" | sha256sum -c -; \
     install -m 0755 /tmp/gowitness /root/.bbot/tools/gowitness; \
     rm -f /tmp/gowitness; \
     if [ "${TARGETARCH:-amd64}" = "arm64" ]; then \
