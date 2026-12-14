@@ -16,6 +16,7 @@ import {
   ServerCogIcon,
   ShieldAlertIcon,
   TerminalIcon,
+  Trash2Icon,
   WaypointsIcon,
   WifiOffIcon,
   XIcon,
@@ -901,10 +902,13 @@ function NodeDetailSheet({
 }) {
   const [node, setNode] = React.useState<ProxyNode | null>(null);
   const [audit, setAudit] = React.useState<ProxyAuditEvent[]>([]);
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
   React.useEffect(() => {
     if (!nodeId) {
       setNode(null);
       setAudit([]);
+      setConfirmDelete(false);
       return;
     }
     let alive = true;
@@ -1039,6 +1043,17 @@ function NodeDetailSheet({
                   {t("Revoke")}
                 </Button>
               )}
+              {node.status === "revoked" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2Icon className="size-3.5" />
+                  {t("Delete node")}
+                </Button>
+              )}
             </div>
             <div>
               <h3 className="mb-2 font-medium text-sm">{t("Lifecycle audit")}</h3>
@@ -1062,6 +1077,44 @@ function NodeDetailSheet({
             </div>
           </div>
         )}
+        <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>{t("Delete this proxy node?")}</DialogTitle>
+              <DialogDescription>
+                {t(
+                  "The revoked node, its enrollment tokens and certificates are removed. The lifecycle audit is kept. Tasks that still reference this node block deletion; delete those tasks first.",
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setConfirmDelete(false)} disabled={deleting}>
+                {t("Cancel")}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={deleting || !node}
+                onClick={async () => {
+                  if (!node) return;
+                  setDeleting(true);
+                  try {
+                    await api.proxyDeleteNode(node.id);
+                    toast.success(t("Proxy node deleted"));
+                    setConfirmDelete(false);
+                    await onChanged();
+                    onOpenChange(false);
+                  } catch (error) {
+                    toast.error((error as Error).message);
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+              >
+                {deleting ? t("Deleting…") : t("Delete")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </SheetContent>
     </Sheet>
   );
@@ -1189,9 +1242,13 @@ function EnrollmentDialog({
           </TabsContent>
         </Tabs>
         <p className="text-muted-foreground text-xs">
-          {t(
-            "The command performs enrollment. On Windows it also registers and starts the service. No inbound port is opened on the target host.",
-          )}
+          {data.auto_download_linux || data.auto_download_windows
+            ? t(
+                "The command downloads the matching agent binary from this panel, verifies its SHA-256, enrolls, then installs and starts the service. No inbound port is opened on the target host.",
+              )
+            : t(
+                "The command performs enrollment. On Windows it also registers and starts the service. No inbound port is opened on the target host.",
+              )}
         </p>
         {data.build_channel === "legacy" ? (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs">

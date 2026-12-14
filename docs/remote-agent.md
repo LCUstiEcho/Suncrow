@@ -275,6 +275,7 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 | --- | --- | --- |
 | `SUNCROW_AGENT_ADDR` | `:8443` | Agent 入网/link mTLS 监听地址；空值关闭 |
 | `SUNCROW_AGENT_URL` | 空 | 写入安装命令的公网/内网基址；为空时按请求 Host 推导 |
+| `SUNCROW_AGENT_BINARY_DIR` | `<exe>/bin/agents` | 可下载代理程序目录；镜像内默认 `/app/bin/agents`，支持 linux/amd64、linux/arm64、windows/amd64 |
 | `SUNCROW_AGENT_SERVER_NAMES` | 空 | 追加到服务端证书的 DNS 名，逗号分隔 |
 | `SUNCROW_AGENT_SERVER_IPS` | 空 | 追加到服务端证书的 IP，逗号分隔 |
 | `SUNCROW_EGRESS_BRIDGE_ADDR` | 空 | worker egress bridge 监听地址，例如 `0.0.0.0:0`；空值禁用 |
@@ -345,6 +346,12 @@ sudo ./suncrow-runner enroll \
 批准）；`--capacity` 为 0 时使用节点记录值。当前二进制提供
 `pivot-fingerprint`、`install-service` / `uninstall-service`；尚未提供
 `doctor`、`rotate-cert` 子命令。
+
+面板生成安装命令时会优先使用内置代理程序：命令从
+`GET /api/proxy/agent/{channel}/{os}/{arch}?token=...` 下载匹配当前架构的
+二进制，校验 SHA-256 后执行 `enroll --run=false`，再用 `install-service`
+注册并启动服务。Linux 支持 amd64/arm64，Windows 支持 amd64；镜像未包含的
+平台（例如 legacy 通道）会自动退回“自行放置二进制”的旧命令。
 
 安装命令内联了一次性 token。它 15 分钟内有效且只能使用一次，但仍应避免把
 命令写进脚本、工单或 shell 历史；需要自动化时用 `--token-file` 从临时文件或

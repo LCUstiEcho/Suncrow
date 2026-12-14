@@ -64,6 +64,13 @@ func WithAgentEndpoint(addr, publicURL string, names, ips []string) Option {
 	}
 }
 
+// WithAgentBinaryDir points the panel at the directory holding the downloadable
+// proxy-agent binaries. An empty value falls back to <exe-dir>/bin/agents and
+// then ./bin/agents, so a source checkout and the container both work.
+func WithAgentBinaryDir(dir string) Option {
+	return func(s *Server) { s.agentBinaryDir = strings.TrimSpace(dir) }
+}
+
 func (s *Server) ensureAgentCA() (*link.CA, error) {
 	s.agentCAMu.Lock()
 	defer s.agentCAMu.Unlock()
