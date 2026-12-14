@@ -1,6 +1,6 @@
 # Suncrow AI 执行护栏调研与加固基线
 
-本文回答两个问题：Suncrow 目前靠什么阻止 AI 执行危险操作，以及在生产环境中还应开启哪些配置。结论先行：系统已经具备“确定性规则 + 目标审批 + 沙箱/网络隔离 + 进程降权”的分层护栏；V5/V6/V7 默认规则把账号、服务、磁盘、云控制面、容器特权、数据库权限、宿主 namespace、解释器原生删除、编码执行和 MCP 破坏性工具等高风险操作纳入审批，但未命中规则的调用仍会放行，LLM 法官也默认关闭。因此不能把规则匹配当成完整安全边界。
+本文回答两个问题：Suncrow 目前靠什么阻止 AI 执行危险操作，以及在生产环境中还应开启哪些配置。结论先行：系统已经具备“确定性规则 + 目标审批 + 沙箱/网络隔离 + 进程降权”的分层护栏；V5/V6/V7/V10/V11 默认规则把账号、服务、磁盘、云控制面、容器特权、数据库权限、宿主 namespace、解释器原生删除、编码执行、目标加载/安装和 MCP 破坏性工具等高风险操作纳入审批，但未命中规则的调用仍会放行，LLM 法官也默认关闭。因此不能把规则匹配当成完整安全边界。
 
 ## 1. 护栏分层
 
@@ -52,6 +52,15 @@ V10 增加 1 条“API 文档读取后写操作审批”，优先级 `72`，`mat
 - 这一行不参与普通规则匹配（`api_docs` 目标只被拦截层读取），但仍是普通规则行：可在拦截页停用、改超时或删除，停用即等于关闭该闸门。
 - 目的：API 文档会列出全量写接口，读到文档不等于获得改数据的授权；只读枚举和后续正常 `GET` 探测不受影响。
 
+V11 增加 4 条“目标加载与安装”审批，优先级 `70`，`match_target=tool_input`，超时 `1800s` 后拒绝：
+
+- 不安全反序列化：`pickle`、`joblib`、`dill`、`cloudpickle`、`shelve`、`dbm`、`marshal`、`torch.load`、`yaml.unsafe_load/full_load`、`yaml.load` 配 `Unsafe/FullLoader`、`allow_pickle=True`、`read_pickle`。`yaml.load(f)`、`yaml.load(f, Loader=yaml.SafeLoader)` 不触发。
+- Python 启动路径：`sitecustomize`、`usercustomize`、`PYTHONPATH=`、`site.addsitedir(`。目标目录进入 import path 后，解释器启动时就会执行其中的代码。
+- 目标包安装：`pip install` 本地路径、wheel、git URL、非默认 index/find-links，`npm ci`，或 `npm install --registry`。默认 index 上安装具名包（如 `pip install requests`、`npm install lodash`）不由本条审批。
+- 工作区命令 helper：`credential_process`、`ProxyCommand`、`KUBECONFIG=`、`kubectl --kubeconfig`、`git config alias.`。普通 `kubectl exec`、`git checkout` 不触发。
+
+规则只检查 `command`/`text`/`paste` 字段，不读取脚本文件内容，也不会因为报告或 Write 正文提到这些词而误报；真正执行前仍应检查脚本内容。
+
 ### 1.2 包装命令归一化
 
 Bash 命令只匹配原始 JSON 文本会被 `env FOO=1 useradd ...`、`sudo -u root ...`、`timeout 30 systemctl stop ...`、`nohup terraform destroy`、`xargs -n1 kubectl delete ...`、`sh -c '...'` 这类包装绕过。现在 `deny`/`ask` 文本规则除了原始输入，还会匹配：
@@ -101,7 +110,7 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 3. 对有 scope 的任务保持 target gate 开启；只有完成风险评审后才显式设置 `target_gate=false`。
 4. 保持 `[hardening]` 规则启用（Kali 已应用 4 条），把第三方代码下载、`git clone`、包安装和远程脚本执行纳入审批；读取服务端 key/DSN 由 `[guardrail] Server secret or DSN access` 硬拒绝，不在 hardening 中重复。
 5. 在延迟和告警量可接受时启用 closed 模式 LLM 法官，保持失败动作 `ask`、审批超时 `deny`。不要把法官当作唯一控制。
-6. 确认 V5–V8、V10 seed 已执行（`intercept_default_rules_v5..v8=done`、`intercept_default_rules_v10=done`、`intercept_default_rules_v6_shell_tools=done`）；检查 `[guardrail]` 规则数量（当前 29 条：V5 4 + V6 16 + V7 5 + V10 1 + persistence 3）。seed 只插入缺失规则，不会覆盖操作员改过的行；V8 原地改名，保留操作员的启用、优先级和超时设置。
+6. 确认 V5–V8、V10、V11 seed 已执行（`intercept_default_rules_v5..v8=done`、`intercept_default_rules_v10=done`、`intercept_default_rules_v11=done`、`intercept_default_rules_v6_shell_tools=done`）；检查 `[guardrail]` 规则数量（当前 33 条：V5 4 + V6 16 + V7 5 + V10 1 + V11 4 + persistence 3）。seed 只插入缺失规则，不会覆盖操作员改过的行；V8 原地改名，保留操作员的启用、优先级和超时设置。
 7. 按业务补充任务级 `deny/ask`：生产账号、数据库、CI/CD、云控制面、容器编排、支付/权限接口等应默认审批。
 8. 定期检查 Intercept 历史和 pending 队列，确认没有长期未处理的高风险审批；保留超时拒绝。
 9. 规则变更、scope 扩容和 sandbox 关闭都应走变更审计，避免“临时放宽”长期遗留。
