@@ -7,8 +7,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArchiveIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { toast } from "sonner";
 
-import { TargetGatePostureBell } from "@/app/(main)/_components/target-gate-posture-banner";
 import { BackLink } from "@/components/back-link";
+import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -33,7 +33,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -431,11 +430,15 @@ function TaskDetailInner() {
   );
 
   return (
-    <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
-      {/* Top fixed area */}
-      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 py-2.5 backdrop-blur">
-        <div className="flex min-w-0 items-center gap-1.5 px-4 lg:px-6">
-          <SidebarTrigger className="-ml-1" />
+    <Tabs value={tab} onValueChange={setTab} className="flex h-full min-h-0 flex-1 flex-col gap-4">
+      <PageHeader
+        title={t("Tasks")}
+        description={t("Track active and archived tasks across agents and scan workflows.")}
+      />
+
+      {/* Task-specific context and controls */}
+      <header className="sticky top-0 z-10 flex flex-col gap-2 rounded-lg border bg-background/95 p-3 shadow-sm backdrop-blur lg:p-4">
+        <div className="flex min-w-0 items-center gap-1.5">
           <BackLink compact fallback="/function/tasks" label={t("Tasks")} />
           <Separator orientation="vertical" className="mx-1 h-4" />
           <div className="flex min-w-0 flex-1 flex-col">
@@ -449,9 +452,8 @@ function TaskDetailInner() {
           <code className="hidden shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
             {task.id}
           </code>
-          <TargetGatePostureBell />
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 lg:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
           <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
           {planning && (
@@ -516,7 +518,7 @@ function TaskDetailInner() {
           </div>
         </div>
         {/* Tabs */}
-        <div className="no-scrollbar min-w-0 overflow-x-auto px-4 lg:px-6">
+        <div className="no-scrollbar min-w-0 overflow-x-auto">
           <TabsList variant="default" className="min-w-max">
             {TABS.map((tabItem) => (
               <TabsTrigger key={tabItem.value} value={tabItem.value}>
@@ -533,44 +535,44 @@ function TaskDetailInner() {
       </header>
 
       {/* Tab content */}
-      <div className="flex-1 p-4 lg:p-6">
-        <TabsContent value="sessions" className="mt-0">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <TabsContent value="sessions" className="mt-0 flex min-h-0 flex-1 flex-col">
           <SessionsTab taskId={id} taskPaused={task?.status === "paused"} pendingIntercepts={pendingSummary.agents} />
         </TabsContent>
-        <TabsContent value="access" className="mt-0">
+        <TabsContent value="access" className="mt-0 flex min-h-0 flex-1 flex-col">
           <AccessTab taskId={id} />
         </TabsContent>
-        <TabsContent value="overview" className="mt-0">
+        <TabsContent value="overview" className="mt-0 flex min-h-0 flex-1 flex-col">
           <OverviewTab taskId={id} />
         </TabsContent>
-        <TabsContent value="graph" className="mt-0">
+        <TabsContent value="graph" className="mt-0 flex min-h-0 flex-1 flex-col">
           <GraphTab taskId={id} />
         </TabsContent>
-        <TabsContent value="broadcast" className="mt-0">
+        <TabsContent value="broadcast" className="mt-0 flex min-h-0 flex-1 flex-col">
           <BroadcastTab taskId={id} />
         </TabsContent>
-        <TabsContent value="findings" className="mt-0">
+        <TabsContent value="findings" className="mt-0 flex min-h-0 flex-1 flex-col">
           <FindingsTab taskId={id} />
         </TabsContent>
-        <TabsContent value="retests" className="mt-0">
+        <TabsContent value="retests" className="mt-0 flex min-h-0 flex-1 flex-col">
           <RetestsTab key={id} taskId={id} />
         </TabsContent>
-        <TabsContent value="assets" className="mt-0">
+        <TabsContent value="assets" className="mt-0 flex min-h-0 flex-1 flex-col">
           <AssetsTab taskId={id} />
         </TabsContent>
-        <TabsContent value="credentials" className="mt-0">
+        <TabsContent value="credentials" className="mt-0 flex min-h-0 flex-1 flex-col">
           <CredentialsTab taskId={id} />
         </TabsContent>
-        <TabsContent value="coverage" className="mt-0">
+        <TabsContent value="coverage" className="mt-0 flex min-h-0 flex-1 flex-col">
           <CoverageGraphTab taskId={id} coverageEnabled={task?.coverage_enabled !== false} />
         </TabsContent>
-        <TabsContent value="execution" className="mt-0">
+        <TabsContent value="execution" className="mt-0 flex min-h-0 flex-1 flex-col">
           <ExecutionTab taskId={id} />
         </TabsContent>
-        <TabsContent value="intercept" className="mt-0">
+        <TabsContent value="intercept" className="mt-0 flex min-h-0 flex-1 flex-col">
           <InterceptTab taskId={id} />
         </TabsContent>
-        <TabsContent value="report" className="mt-0">
+        <TabsContent value="report" className="mt-0 flex min-h-0 flex-1 flex-col">
           <ReportTab taskId={id} />
         </TabsContent>
       </div>

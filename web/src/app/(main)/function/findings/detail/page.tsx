@@ -8,12 +8,12 @@ import { useSearchParams } from "next/navigation";
 import { ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
-import { TargetGatePostureBell } from "@/app/(main)/_components/target-gate-posture-banner";
 import { BackLink } from "@/components/back-link";
 import { CopyButton } from "@/components/copy-button";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
+import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -227,11 +226,12 @@ function FindingDetailInner() {
   }
 
   return (
-    <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
-      {/* Sticky header */}
-      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 py-2.5 backdrop-blur">
-        <div className="flex min-w-0 items-center gap-1.5 px-4 lg:px-6">
-          <SidebarTrigger className="-ml-1" />
+    <Tabs value={tab} onValueChange={setTab} className="flex h-full min-h-0 flex-1 flex-col gap-4">
+      <PageHeader title={t("Findings")} description={t("Cross-task vulnerability overview")} />
+
+      {/* Finding-specific context and controls */}
+      <header className="sticky top-0 z-10 flex flex-col gap-2 rounded-lg border bg-background/95 p-3 shadow-sm backdrop-blur lg:p-4">
+        <div className="flex min-w-0 items-center gap-1.5">
           <BackLink compact fallback={backHref} label={t("Findings")} />
           <Separator orientation="vertical" className="mx-1 h-4" />
           <ShieldAlertIcon className="size-4 text-muted-foreground" />
@@ -241,9 +241,8 @@ function FindingDetailInner() {
           <code className="hidden shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground md:inline">
             #{finding.id}
           </code>
-          <TargetGatePostureBell />
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 lg:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <StatusBadge domain="severity" value={finding.severity} dot />
           <StatusBadge domain="finding" value={finding.status} dot />
           <ReportStateBadge state={finding.report_state} />
@@ -259,9 +258,9 @@ function FindingDetailInner() {
       </header>
 
       {/* Tab content */}
-      <div className="flex-1 p-4 lg:p-6">
+      <div className="flex min-h-0 flex-1 flex-col">
         {/* Overview: left (digest + evidence) / right (status panel) */}
-        <TabsContent value="overview" className="mt-0">
+        <TabsContent value="overview" className="mt-0 flex min-h-0 flex-1 flex-col">
           <div className="grid gap-4 lg:grid-cols-3">
             {/* Left column */}
             <div className="flex flex-col gap-4 lg:col-span-2">
@@ -514,7 +513,7 @@ function FindingDetailInner() {
         </TabsContent>
 
         {/* Exploration graph: the attack chain traced back from the task's initial node to this finding's node */}
-        <TabsContent value="lineage" className="mt-0">
+        <TabsContent value="lineage" className="mt-0 flex min-h-0 flex-1 flex-col">
           <FindingLineageView findingId={finding.id} />
         </TabsContent>
       </div>
