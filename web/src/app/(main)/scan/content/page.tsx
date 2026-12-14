@@ -102,7 +102,7 @@ function BuiltinGroupTile({ title, icon: Icon, items, href }: BuiltinGroup) {
 function BuiltinCatalog({ groups }: { groups: BuiltinGroup[] }) {
   return (
     <Card className="border-border/70">
-      <CardContent className="grid gap-2 p-3 sm:grid-cols-2 min-[1800px]:grid-cols-4">
+      <CardContent className="grid gap-2 p-2.5 sm:grid-cols-2 xl:grid-cols-4">
         {groups.map((group) => (
           <BuiltinGroupTile key={group.title} {...group} />
         ))}
@@ -218,8 +218,9 @@ export default function ScanContentPage() {
   };
 
   return (
-    <div className="flex flex-col gap-6 pb-2">
+    <div className="flex h-full min-h-0 flex-col gap-3 pb-1">
       <PageHeader
+        className="shrink-0"
         title={t("Content library")}
         description={t(
           "Upload wordlists and single-file nuclei templates once. Scan nodes download them on demand, so no image rebuild or shared volume is needed.",
@@ -236,7 +237,7 @@ export default function ScanContentPage() {
         }
       />
 
-      <div className="flex flex-col gap-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
         <BuiltinCatalog
           groups={[
             {
@@ -263,12 +264,12 @@ export default function ScanContentPage() {
           ]}
         />
 
-        <div className="grid items-start gap-4 min-[2200px]:grid-cols-[minmax(0,0.95fr)_minmax(0,1.2fr)]">
-          <div className="flex min-w-0 flex-col gap-4">
+        <div className="grid min-h-0 flex-1 items-stretch gap-3 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.2fr)]">
+          <div className="flex min-h-0 min-w-0 flex-col gap-3">
             <ContentSourcesPanel onImported={load} />
 
-            <Card className="overflow-hidden">
-              <CardContent className="flex flex-col gap-3 p-3.5">
+            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <CardContent className="flex min-h-0 flex-1 flex-col gap-3 p-3.5">
                 <div className="flex flex-wrap items-end justify-between gap-2">
                   <div>
                     <p className="font-medium text-sm">{t("Custom content")}</p>
@@ -310,7 +311,7 @@ export default function ScanContentPage() {
                   </p>
                 </div>
 
-                <div className="h-[21rem] overflow-hidden rounded-lg border">
+                <div className="min-h-0 flex-1 overflow-hidden rounded-lg border">
                   <Table containerClassName="h-full overflow-auto overscroll-contain">
                     <TableHeader className="sticky top-0 z-10 bg-card">
                       <TableRow>
@@ -387,7 +388,10 @@ export default function ScanContentPage() {
             </Card>
           </div>
 
-          <section id="fingerprints" className="flex scroll-mt-6 flex-col gap-3 rounded-xl border bg-card/30 p-3.5">
+          <section
+            id="fingerprints"
+            className="flex min-h-0 scroll-mt-6 flex-col gap-3 overflow-hidden rounded-xl border bg-card/30 p-3.5"
+          >
             <div className="flex items-start gap-3">
               <span className="mt-0.5 rounded-md bg-primary/10 p-2 text-primary">
                 <FingerprintIcon className="size-4" />
