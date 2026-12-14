@@ -205,8 +205,8 @@ export default function ProxyNodesPage() {
     );
   } else {
     nodeContent = (
-      <Table>
-        <TableHeader>
+      <Table containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain">
+        <TableHeader className="sticky top-0 z-10 bg-card">
           <TableRow>
             <TableHead>{t("Company")}</TableHead>
             <TableHead>{t("Name")}</TableHead>
@@ -1387,8 +1387,8 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
     );
   } else {
     content = (
-      <Table>
-        <TableHeader>
+      <Table containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain">
+        <TableHeader className="sticky top-0 z-10 bg-card">
           <TableRow>
             <TableHead>{t("Time")}</TableHead>
             <TableHead>{t("Company")}</TableHead>

@@ -4594,6 +4594,7 @@
   "Target pinned": "Đã ghim mục tiêu",
   "Too many targets": "Quá nhiều mục tiêu",
   "Content library": "Thư viện nội dung",
+  "Resources": "Tài nguyên",
   "Upload wordlists and single-file nuclei templates once. Scan nodes download them on demand, so no image rebuild or shared volume is needed.": "Tải lên một lần danh sách từ và mẫu nuclei một tệp. Các nút quét tải chúng khi cần, không cần build lại image hay dùng volume chia sẻ.",
   "Upload content": "Tải nội dung lên",
   "Wordlists": "Danh sách từ",
@@ -4685,7 +4686,8 @@
   "Loading risk calendar": "Đang tải lịch rủi ro",
   "Failed to load the risk calendar": "Không tải được lịch rủi ro",
   "View calendar": "Xem lịch",
-  "{count} KEV deadlines by {date}": "{count} hạn KEV trước {date}",
+  "{count} KEV deadlines by {date}": "{count} hạn KEV trước {date}"
+,
   "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes forward TCP streams and never execute commands.": "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes forward TCP streams and never execute commands.",
   "Role and capabilities": "Role and capabilities",
   "Runs task commands": "Runs task commands",

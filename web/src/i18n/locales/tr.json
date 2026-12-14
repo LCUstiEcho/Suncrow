@@ -4594,6 +4594,7 @@
   "Target pinned": "Hedef sabitlendi",
   "Too many targets": "Çok fazla hedef",
   "Content library": "İçerik kitaplığı",
+  "Resources": "Kaynaklar",
   "Upload wordlists and single-file nuclei templates once. Scan nodes download them on demand, so no image rebuild or shared volume is needed.": "Kelime listelerini ve tek dosyalık nuclei şablonlarını bir kez yükleyin. Tarama düğümleri bunları istek üzerine indirir; imaj yeniden oluşturma veya paylaşılan disk gerekmez.",
   "Upload content": "İçerik yükle",
   "Wordlists": "Kelime listeleri",
@@ -4685,7 +4686,8 @@
   "Loading risk calendar": "Risk takvimi yükleniyor",
   "Failed to load the risk calendar": "Risk takvimi yüklenemedi",
   "View calendar": "Takvimi görüntüle",
-  "{count} KEV deadlines by {date}": "{date} tarihine kadar {count} KEV son tarihi",
+  "{count} KEV deadlines by {date}": "{date} tarihine kadar {count} KEV son tarihi"
+,
   "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes forward TCP streams and never execute commands.": "Manage outbound agents deployed inside target company networks. Execution nodes run tasks; egress nodes forward TCP streams and never execute commands.",
   "Role and capabilities": "Role and capabilities",
   "Runs task commands": "Runs task commands",
