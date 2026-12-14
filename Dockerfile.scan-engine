@@ -24,10 +24,10 @@ FROM ${GO_IMAGE} AS fingerprintxbuild
 ARG TARGETARCH=amd64
 ARG FINGERPRINTX_VERSION=1.1.19
 ARG FINGERPRINTX_SHA256=90cf8b96f3d1ad0f525486d10bc83588144b3eed62ef2b431629f5bb030a5468
-ARG APT_MIRROR=deb.debian.org
+ARG APT_MIRROR=http://deb.debian.org
 RUN unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy && \
     find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
-      -exec sed -i "s|deb.debian.org|${APT_MIRROR}|g" {} + && \
+      -exec sed -i "s|http://deb.debian.org|${APT_MIRROR}|g" {} + && \
     apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSLo /tmp/fingerprintx.tar.gz \
       "https://github.com/praetorian-inc/fingerprintx/archive/refs/tags/v${FINGERPRINTX_VERSION}.tar.gz" && \
@@ -71,13 +71,13 @@ ARG RUSTSCAN_SHA256_ARM64=4f49103e2dfc9e9709a36da2cd61f1f81613f8d0a203307f750439
 ARG SECLISTS_COMMIT=d5bda8ae2d59ef644dec34d6da5e76f78d62f807
 ARG SECLISTS_SUBDOMAINS_SHA256=685fad386d19c3b7ecbcd18645606bc5c47a3b2339fa3d79f44c46bd9e79c1ef
 ARG SECLISTS_DIRECTORIES_SHA256=06e1ac7b390c17eb9e0da416d0599c785a1541813daa95b01c676bc92d55185f
-ARG APT_MIRROR=deb.debian.org
+ARG APT_MIRROR=http://deb.debian.org
 RUN test -n "$SUBFINDER_SHA256" && test -n "$DNSX_SHA256" && test -n "$HTTPX_SHA256" && \
     test -n "$NAABU_SHA256" && test -n "$KATANA_SHA256" && \
     test -n "$NUCLEI_SHA256" && test -n "$NUCLEI_TEMPLATES_SHA256"
 RUN unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy && \
     find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
-      -exec sed -i "s|deb.debian.org|${APT_MIRROR}|g" {} + && \
+      -exec sed -i "s|http://deb.debian.org|${APT_MIRROR}|g" {} + && \
     apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl unzip tar nmap && rm -rf /var/lib/apt/lists/*
 RUN set -eux; \
@@ -150,10 +150,10 @@ RUN set -eux; \
     mv /opt/nuclei/nuclei-templates-* /opt/nuclei-templates
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-ARG APT_MIRROR=deb.debian.org
+ARG APT_MIRROR=http://deb.debian.org
 RUN unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy && \
     find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
-      -exec sed -i "s|deb.debian.org|${APT_MIRROR}|g" {} + && \
+      -exec sed -i "s|http://deb.debian.org|${APT_MIRROR}|g" {} + && \
     apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates nmap docker.io chromium fonts-liberation && rm -rf /var/lib/apt/lists/* && \
     groupadd --gid 65532 suncrow && \
