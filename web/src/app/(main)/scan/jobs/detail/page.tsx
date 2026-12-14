@@ -2,11 +2,9 @@
 
 import * as React from "react";
 
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import {
-  ArrowLeftIcon,
   ArrowLeftRightIcon,
   BugIcon,
   CircleAlertIcon,
@@ -22,17 +20,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { BackLink } from "@/components/back-link";
 import { StatCard } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
@@ -210,7 +203,10 @@ export default function ScanJobDetailPage() {
   }, [companyID, jobID, jobReady]);
 
   const baseCandidates = React.useMemo(
-    () => jobOptions.filter((candidate) => candidate.id !== jobID && (!job?.company_id || candidate.company_id === job.company_id)),
+    () =>
+      jobOptions.filter(
+        (candidate) => candidate.id !== jobID && (!job?.company_id || candidate.company_id === job.company_id),
+      ),
     [job?.company_id, jobID, jobOptions],
   );
 
@@ -285,9 +281,7 @@ export default function ScanJobDetailPage() {
     return (
       <div>
         <p className="text-muted-foreground text-sm">{t("Scan job not found.")}</p>
-        <Button variant="outline" className="mt-3" asChild>
-          <Link href="/scan/jobs">{t("Back to scan jobs")}</Link>
-        </Button>
+        <BackLink fallback="/scan/jobs" label={t("Back to scan jobs")} className="mt-3 text-sm" />
       </div>
     );
   }
@@ -310,11 +304,7 @@ export default function ScanJobDetailPage() {
     <div>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <Button variant="ghost" size="sm" className="mb-1 -ml-2 h-7 px-2 text-muted-foreground" asChild>
-            <Link href="/scan/jobs">
-              <ArrowLeftIcon className="size-3.5" /> {t("Scan jobs")}
-            </Link>
-          </Button>
+          <BackLink fallback="/scan/jobs" label={t("Scan jobs")} className="mb-1" />
           <h1 className="flex flex-wrap items-center gap-2 font-semibold text-xl">
             <span className="truncate">{job.name}</span>
             <span className="font-mono text-muted-foreground text-sm">#{job.id}</span>
@@ -331,22 +321,40 @@ export default function ScanJobDetailPage() {
             <RefreshCwIcon className="size-4" />
           </Button>
           {canOperate && job.status === "draft" && (
-            <Button size="sm" disabled={!!busy} onClick={() => act("start", () => api.scanStartJob(job.id), t("Scan started"))}>
+            <Button
+              size="sm"
+              disabled={!!busy}
+              onClick={() => act("start", () => api.scanStartJob(job.id), t("Scan started"))}
+            >
               <PlayIcon className="size-4" /> {t("Start")}
             </Button>
           )}
           {canOperate && job.status === "running" && (
-            <Button size="sm" variant="outline" disabled={!!busy} onClick={() => act("pause", () => api.scanPauseJob(job.id), t("Scan paused"))}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!!busy}
+              onClick={() => act("pause", () => api.scanPauseJob(job.id), t("Scan paused"))}
+            >
               <PauseIcon className="size-4" /> {t("Pause")}
             </Button>
           )}
           {canOperate && job.status === "paused" && (
-            <Button size="sm" disabled={!!busy} onClick={() => act("resume", () => api.scanResumeJob(job.id), t("Scan resumed"))}>
+            <Button
+              size="sm"
+              disabled={!!busy}
+              onClick={() => act("resume", () => api.scanResumeJob(job.id), t("Scan resumed"))}
+            >
               <PlayIcon className="size-4" /> {t("Resume")}
             </Button>
           )}
           {canOperate && !TERMINAL.has(job.status) && job.status !== "paused" && (
-            <Button size="sm" variant="destructive" disabled={!!busy} onClick={() => act("cancel", () => api.scanCancelJob(job.id), t("Scan cancelled"))}>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={!!busy}
+              onClick={() => act("cancel", () => api.scanCancelJob(job.id), t("Scan cancelled"))}
+            >
               <SquareIcon className="size-4" /> {t("Cancel")}
             </Button>
           )}
@@ -363,9 +371,12 @@ export default function ScanJobDetailPage() {
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-amber-700 text-sm dark:text-amber-400">
           <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
           <span>
-            {t("{count} work items failed or expired. Open the work item for the engine error; retry policy is shown per step.", {
-              count: failed.length,
-            })}
+            {t(
+              "{count} work items failed or expired. Open the work item for the engine error; retry policy is shown per step.",
+              {
+                count: failed.length,
+              },
+            )}
           </span>
         </div>
       )}
@@ -416,7 +427,11 @@ export default function ScanJobDetailPage() {
                 <span className="truncate">{target}</span>
               </Badge>
             ))}
-            {targets.length > 8 && <Badge variant="outline" className="text-[10px]">+{targets.length - 8}</Badge>}
+            {targets.length > 8 && (
+              <Badge variant="outline" className="text-[10px]">
+                +{targets.length - 8}
+              </Badge>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -427,9 +442,15 @@ export default function ScanJobDetailPage() {
           <TabsTrigger value="diff">
             <ArrowLeftRightIcon className="size-3.5" /> {t("Asset changes")}
           </TabsTrigger>
-          <TabsTrigger value="observations">{t("Observations")} ({obsTotal})</TabsTrigger>
-          <TabsTrigger value="candidates">{t("Candidates")} ({candidates.length})</TabsTrigger>
-          <TabsTrigger value="artifacts">{t("Artifacts")} ({artifacts.length})</TabsTrigger>
+          <TabsTrigger value="observations">
+            {t("Observations")} ({obsTotal})
+          </TabsTrigger>
+          <TabsTrigger value="candidates">
+            {t("Candidates")} ({candidates.length})
+          </TabsTrigger>
+          <TabsTrigger value="artifacts">
+            {t("Artifacts")} ({artifacts.length})
+          </TabsTrigger>
           <TabsTrigger value="config">{t("Configuration")}</TabsTrigger>
         </TabsList>
 
@@ -463,12 +484,20 @@ export default function ScanJobDetailPage() {
                     <TableRow key={item.id} className="cursor-pointer" onClick={() => setSelectedItem(item)}>
                       <TableCell className="font-mono text-xs">{item.id}</TableCell>
                       <TableCell>
-                        <Badge variant="secondary" className="font-mono text-[10px]">{item.engine}</Badge>
+                        <Badge variant="secondary" className="font-mono text-[10px]">
+                          {item.engine}
+                        </Badge>
                       </TableCell>
-                      <TableCell><WorkState state={item.state} /></TableCell>
-                      <TableCell className="text-xs tabular-nums">{item.attempt}/{item.max_attempts}</TableCell>
+                      <TableCell>
+                        <WorkState state={item.state} />
+                      </TableCell>
+                      <TableCell className="text-xs tabular-nums">
+                        {item.attempt}/{item.max_attempts}
+                      </TableCell>
                       <TableCell className="max-w-[280px] truncate font-mono text-[10px]">{item.input_key}</TableCell>
-                      <TableCell className="max-w-[240px] truncate text-destructive text-xs" title={item.error}>{item.error || "—"}</TableCell>
+                      <TableCell className="max-w-[240px] truncate text-destructive text-xs" title={item.error}>
+                        {item.error || "—"}
+                      </TableCell>
                       <TableCell>
                         <Button variant="ghost" size="sm" className="h-7 px-2 text-xs">
                           {t("Open")}
@@ -614,7 +643,9 @@ export default function ScanJobDetailPage() {
                 </div>
               )}
               <p className="text-[10px] text-muted-foreground">
-                {t("The comparison uses each job's newest normalized observation per asset key, not the mutable asset table.")}
+                {t(
+                  "The comparison uses each job's newest normalized observation per asset key, not the mutable asset table.",
+                )}
               </p>
             </CardContent>
           </Card>
@@ -636,7 +667,9 @@ export default function ScanJobDetailPage() {
                   {filteredDiffItems.map((item) => (
                     <TableRow key={`${item.change}:${item.asset_key}`}>
                       <TableCell className="max-w-[360px] truncate font-mono text-xs">{item.asset_key}</TableCell>
-                      <TableCell><ChangeBadge change={item.change} /></TableCell>
+                      <TableCell>
+                        <ChangeBadge change={item.change} />
+                      </TableCell>
                       <TableCell>
                         <DiffFieldSummary changes={item.changes ?? []} total={item.changes_total ?? 0} />
                       </TableCell>
@@ -647,11 +680,13 @@ export default function ScanJobDetailPage() {
                           variant="ghost"
                           size="sm"
                           className="h-7 px-2 text-xs"
-                          onClick={() => setSelectedData({
-                            title: `${item.asset_key} · ${item.change}`,
-                            value: { base: item.base ?? null, current: item.current ?? null },
-                            changes: item.changes ?? [],
-                          })}
+                          onClick={() =>
+                            setSelectedData({
+                              title: `${item.asset_key} · ${item.change}`,
+                              value: { base: item.base ?? null, current: item.current ?? null },
+                              changes: item.changes ?? [],
+                            })
+                          }
                         >
                           {t("Compare")}
                         </Button>
@@ -738,16 +773,29 @@ export default function ScanJobDetailPage() {
                 <TableBody>
                   {observations.map((obs) => (
                     <TableRow key={obs.id}>
-                      <TableCell><Badge variant="outline" className="text-[10px]">{obs.kind}</Badge></TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="text-[10px]">
+                          {obs.kind}
+                        </Badge>
+                      </TableCell>
                       <TableCell className="max-w-[320px] truncate font-mono text-xs">{obs.asset_key}</TableCell>
                       <TableCell className="font-mono text-xs">
                         {(obs as ScanObservation & { engine?: string }).engine ?? ""}
                       </TableCell>
-                      <TableCell><ScanTime value={obs.observed_at} /></TableCell>
-                      <TableCell className="font-mono text-xs">{obs.run_id}</TableCell>
-                      <TableCell className="max-w-[180px] truncate font-mono text-[10px] text-muted-foreground">{obs.record_hash}</TableCell>
                       <TableCell>
-                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelectedData({ title: `Observation ${obs.id}`, value: obs.data })}>
+                        <ScanTime value={obs.observed_at} />
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">{obs.run_id}</TableCell>
+                      <TableCell className="max-w-[180px] truncate font-mono text-[10px] text-muted-foreground">
+                        {obs.record_hash}
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => setSelectedData({ title: `Observation ${obs.id}`, value: obs.data })}
+                        >
                           {t("Data")}
                         </Button>
                       </TableCell>
@@ -782,8 +830,7 @@ export default function ScanJobDetailPage() {
                 item.key === "all"
                   ? (showDuplicates ? candidates : candidates.filter((candidate) => !candidate.duplicate_of)).length
                   : candidates.filter(
-                      (candidate) =>
-                        !candidate.duplicate_of && (candidate.category || "vulnerability") === item.key,
+                      (candidate) => !candidate.duplicate_of && (candidate.category || "vulnerability") === item.key,
                     ).length;
               return (
                 <button
@@ -811,7 +858,9 @@ export default function ScanJobDetailPage() {
               }`}
             >
               {t("Duplicates")}
-              <span className="ml-1.5 opacity-60">{candidates.filter((candidate) => candidate.duplicate_of).length}</span>
+              <span className="ml-1.5 opacity-60">
+                {candidates.filter((candidate) => candidate.duplicate_of).length}
+              </span>
             </button>
           </div>
           <Card>
@@ -831,14 +880,24 @@ export default function ScanJobDetailPage() {
                 <TableBody>
                   {visibleCandidates.map((c) => (
                     <TableRow key={c.id}>
-                      <TableCell><SeverityBadge severity={c.severity} /></TableCell>
-                      <TableCell><CandidateCategoryBadge category={c.category} /></TableCell>
+                      <TableCell>
+                        <SeverityBadge severity={c.severity} />
+                      </TableCell>
+                      <TableCell>
+                        <CandidateCategoryBadge category={c.category} />
+                      </TableCell>
                       <TableCell className="max-w-[280px] truncate text-sm">{c.title || "—"}</TableCell>
                       <TableCell className="max-w-[280px] truncate font-mono text-xs">{c.asset_key}</TableCell>
-                      <TableCell><Badge variant="secondary" className="font-mono text-[10px]">{c.engine}</Badge></TableCell>
+                      <TableCell>
+                        <Badge variant="secondary" className="font-mono text-[10px]">
+                          {c.engine}
+                        </Badge>
+                      </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-1">
-                          <Badge variant="outline" className="text-[10px]">{c.state}</Badge>
+                          <Badge variant="outline" className="text-[10px]">
+                            {c.state}
+                          </Badge>
                           {c.duplicate_of && (
                             <Badge variant="secondary" className="text-[10px]">
                               {t("Duplicate of job #{id}", { id: c.canonical_job_id ?? c.duplicate_of })}
@@ -847,7 +906,12 @@ export default function ScanJobDetailPage() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelectedData({ title: c.title || `Candidate ${c.id}`, value: c.data })}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => setSelectedData({ title: c.title || `Candidate ${c.id}`, value: c.data })}
+                        >
                           {t("Data")}
                         </Button>
                       </TableCell>
@@ -869,7 +933,9 @@ export default function ScanJobDetailPage() {
         <TabsContent value="artifacts" className="mt-4">
           <Card>
             <CardContent className="space-y-2 pt-4">
-              {artifacts.length === 0 && <p className="py-8 text-center text-muted-foreground text-sm">{t("No artifacts yet.")}</p>}
+              {artifacts.length === 0 && (
+                <p className="py-8 text-center text-muted-foreground text-sm">{t("No artifacts yet.")}</p>
+              )}
               {artifacts.map((a) => (
                 <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
                   <div className="flex min-w-0 items-center gap-2">
@@ -882,7 +948,9 @@ export default function ScanJobDetailPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="max-w-[180px] truncate font-mono text-[10px] text-muted-foreground">{a.sha256?.slice(0, 16)}</span>
+                    <span className="max-w-[180px] truncate font-mono text-[10px] text-muted-foreground">
+                      {a.sha256?.slice(0, 16)}
+                    </span>
                     <Button variant="outline" size="sm" asChild>
                       <a href={api.scanArtifactUrl(a.id)} target="_blank" rel="noreferrer">
                         <DownloadIcon className="size-4" /> {t("Download")}
@@ -898,16 +966,28 @@ export default function ScanJobDetailPage() {
         <TabsContent value="config" className="mt-4">
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-base">{t("Resolved scope")}</CardTitle></CardHeader>
-              <CardContent><JsonBlock value={job.scope_snapshot} /></CardContent>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">{t("Resolved scope")}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <JsonBlock value={job.scope_snapshot} />
+              </CardContent>
             </Card>
             <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-base">{t("Job options")}</CardTitle></CardHeader>
-              <CardContent><JsonBlock value={job.options} /></CardContent>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">{t("Job options")}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <JsonBlock value={job.options} />
+              </CardContent>
             </Card>
             <Card className="lg:col-span-2">
-              <CardHeader className="pb-2"><CardTitle className="text-base">{t("Source reference")}</CardTitle></CardHeader>
-              <CardContent><JsonBlock value={job.target_source_ref} /></CardContent>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">{t("Source reference")}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <JsonBlock value={job.target_source_ref} />
+              </CardContent>
             </Card>
           </div>
         </TabsContent>
@@ -918,17 +998,27 @@ export default function ScanJobDetailPage() {
           <DialogHeader>
             <DialogTitle>{t("Work item #{id}", { id: selectedItem?.id ?? "" })}</DialogTitle>
             <DialogDescription>
-              {selectedItem?.engine} · {selectedItem?.state} · {t("attempt {attempt}/{max}", { attempt: selectedItem?.attempt ?? 0, max: selectedItem?.max_attempts ?? 0 })}
+              {selectedItem?.engine} · {selectedItem?.state} ·{" "}
+              {t("attempt {attempt}/{max}", {
+                attempt: selectedItem?.attempt ?? 0,
+                max: selectedItem?.max_attempts ?? 0,
+              })}
             </DialogDescription>
           </DialogHeader>
           {selectedItem && (
             <div className="grid gap-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <FieldBox label={t("Input key")} value={selectedItem.input_key} mono />
-                <FieldBox label={t("Lease")} value={`epoch ${selectedItem.lease_epoch} · node ${selectedItem.lease_node_id ?? "—"} · ${selectedItem.lease_instance_id || "—"}`} mono />
+                <FieldBox
+                  label={t("Lease")}
+                  value={`epoch ${selectedItem.lease_epoch} · node ${selectedItem.lease_node_id ?? "—"} · ${selectedItem.lease_instance_id || "—"}`}
+                  mono
+                />
               </div>
               {selectedItem.error && (
-                <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-destructive text-xs">{selectedItem.error}</div>
+                <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-destructive text-xs">
+                  {selectedItem.error}
+                </div>
               )}
               <Section title={t("Inputs")} value={selectedItem.inputs} />
               <Section title={t("Params")} value={selectedItem.params} />
@@ -942,7 +1032,9 @@ export default function ScanJobDetailPage() {
         <DialogContent className="max-w-4xl">
           <DialogHeader>
             <DialogTitle>{selectedData?.title}</DialogTitle>
-            <DialogDescription>{t("Typed data recorded by the scan plane; this is not raw scanner output.")}</DialogDescription>
+            <DialogDescription>
+              {t("Typed data recorded by the scan plane; this is not raw scanner output.")}
+            </DialogDescription>
           </DialogHeader>
           {selectedData?.changes && selectedData.changes.length > 0 && (
             <div className="max-h-[45vh] overflow-auto rounded-md border">
@@ -984,13 +1076,19 @@ function StepCard({ step, items }: { step: ScanStep; items: ScanWorkItem[] }) {
     <div className="rounded-lg border p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="flex size-5 items-center justify-center rounded-full bg-muted font-mono text-[10px]">{step.ordinal + 1}</span>
+          <span className="flex size-5 items-center justify-center rounded-full bg-muted font-mono text-[10px]">
+            {step.ordinal + 1}
+          </span>
           <span className="font-medium text-sm">{step.stage}</span>
         </div>
-        <Badge variant="outline" className="text-[10px]">{step.state}</Badge>
+        <Badge variant="outline" className="text-[10px]">
+          {step.state}
+        </Badge>
       </div>
       <Progress value={pct} className="mt-3 h-1.5" />
-      <p className="mt-1 text-[10px] text-muted-foreground">{done}/{items.length} {t("done")}</p>
+      <p className="mt-1 text-[10px] text-muted-foreground">
+        {done}/{items.length} {t("done")}
+      </p>
     </div>
   );
 }
@@ -1004,7 +1102,11 @@ function WorkState({ state }: { state: ScanWorkItem["state"] }) {
         : state === "running" || state === "leased"
           ? "bg-blue-500/10 text-blue-600 dark:text-blue-400"
           : "bg-muted text-muted-foreground";
-  return <Badge variant="outline" className={cn("border-transparent text-[10px]", cls)}>{state}</Badge>;
+  return (
+    <Badge variant="outline" className={cn("border-transparent text-[10px]", cls)}>
+      {state}
+    </Badge>
+  );
 }
 
 function ChangeMetric({ label, value, tone }: { label: string; value: number; tone: "added" | "changed" | "removed" }) {
@@ -1023,7 +1125,11 @@ function ChangeBadge({ change }: { change: ScanJobAssetDiff["items"][number]["ch
   let cls = "bg-amber-500/10 text-amber-600 dark:text-amber-400";
   if (change === "added") cls = "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
   if (change === "removed") cls = "bg-destructive/10 text-destructive";
-  return <Badge variant="outline" className={cn("border-transparent text-[10px]", cls)}>{t(change)}</Badge>;
+  return (
+    <Badge variant="outline" className={cn("border-transparent text-[10px]", cls)}>
+      {t(change)}
+    </Badge>
+  );
 }
 
 function diffFieldLabel(field: string) {
@@ -1068,7 +1174,11 @@ function SeverityBadge({ severity }: { severity: string }) {
         : severity === "medium"
           ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
           : "bg-muted text-muted-foreground";
-  return <Badge variant="outline" className={cn("border-transparent text-[10px] uppercase", cls)}>{severity || "—"}</Badge>;
+  return (
+    <Badge variant="outline" className={cn("border-transparent text-[10px] uppercase", cls)}>
+      {severity || "—"}
+    </Badge>
+  );
 }
 
 function FieldBox({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
@@ -1089,7 +1199,14 @@ const CANDIDATE_CATEGORY_CLASS: Record<string, string> = {
 
 function CandidateCategoryBadge({ category }: { category?: string }) {
   const key = category?.trim() ? category : "vulnerability";
-  const label = key === "takeover" ? t("Takeover") : key === "secret" ? t("Secret") : key === "exposure" ? t("Exposure") : t("Vulnerability");
+  const label =
+    key === "takeover"
+      ? t("Takeover")
+      : key === "secret"
+        ? t("Secret")
+        : key === "exposure"
+          ? t("Exposure")
+          : t("Vulnerability");
   return (
     <Badge variant="outline" className={cn("text-[10px]", CANDIDATE_CATEGORY_CLASS[key])}>
       {label}

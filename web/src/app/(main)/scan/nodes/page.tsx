@@ -1133,32 +1133,37 @@ function NodeCard({
               ) : (
                 <span className="text-[10px] text-muted-foreground">{t("Version not reported")}</span>
               )}
+              {node.kind === "remote" && (
+                <>
+                  <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-border" />
+                  <span className="text-[10px] text-muted-foreground">{t("Control plane")}</span>
+                  <Badge
+                    variant="outline"
+                    className="max-w-[16rem] truncate font-mono text-[10px]"
+                    title={node.control_plane_url ? node.control_plane_url : t("Not reported")}
+                  >
+                    {node.control_plane_url ? node.control_plane_url : t("Not reported")}
+                  </Badge>
+                  {health?.control_plane_drift && health.expected_control_plane_url && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Badge
+                          variant="outline"
+                          className="cursor-help border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-400"
+                          tabIndex={0}
+                        >
+                          <TriangleAlertIcon className="size-3" />
+                          {t("Endpoint drift")}
+                        </Badge>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-[28rem] break-all">
+                        {t("Expected: {url}", { url: health.expected_control_plane_url })}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                </>
+              )}
             </div>
-            {node.kind === "remote" && (
-              <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="text-[10px] text-muted-foreground">{t("Control plane")}</span>
-                <Badge variant="outline" className="max-w-full truncate font-mono text-[10px]">
-                  {node.control_plane_url || t("Not reported")}
-                </Badge>
-                {health?.control_plane_drift && health.expected_control_plane_url && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Badge
-                        variant="outline"
-                        className="cursor-help border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-400"
-                        tabIndex={0}
-                      >
-                        <TriangleAlertIcon className="size-3" />
-                        {t("Endpoint drift")}
-                      </Badge>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-[28rem] break-all">
-                      {t("Expected: {url}", { url: health.expected_control_plane_url })}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-              </div>
-            )}
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1 border-l pl-3 text-right text-[10px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
@@ -2285,6 +2290,9 @@ function DeployDialog({
   const [contextLoading, setContextLoading] = React.useState(false);
   const [contextNonce, setContextNonce] = React.useState(0);
   const [autoInstall, setAutoInstall] = React.useState(true);
+  const [caFile, setCaFile] = React.useState("");
+  const [insecureTLS, setInsecureTLS] = React.useState(false);
+  const [checkOnly, setCheckOnly] = React.useState(false);
 
   const pack =
     enginePacks.find((item) => item.enabled && PINNED_DIGEST.test(item.image_digest)) ??
@@ -2300,6 +2308,9 @@ function DeployDialog({
       setContextError("");
       setContextLoading(false);
       setAutoInstall(true);
+      setCaFile("");
+      setInsecureTLS(false);
+      setCheckOnly(false);
       setNameHint("");
       setTtl("900");
       setLabels("region=default,egress=direct");
@@ -2385,7 +2396,7 @@ function DeployDialog({
         issued.token,
         installContext?.engine_image || pack?.image || "ghcr.io/example/suncrow-scan-engine",
         installContext?.engine_digest || pack?.image_digest || "sha256:REPLACE_ME",
-        autoInstall,
+        { autoInstall, caFile, insecureTLS, checkOnly },
       )
     : "";
 
@@ -2590,6 +2601,63 @@ function DeployDialog({
                   className="mt-1"
                 />
               </div>
+
+              <details className="rounded-xl border bg-muted/20 p-3.5">
+                <summary className="cursor-pointer select-none text-xs font-medium">
+                  {t("HTTPS & private CA options")}
+                </summary>
+                <div className="mt-3 grid gap-3">
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="scan-ca-file" className="text-xs">
+                      {t("CA bundle path on the target host")}
+                    </Label>
+                    <Input
+                      id="scan-ca-file"
+                      value={caFile}
+                      onChange={(event) => setCaFile(event.target.value)}
+                      className="h-9 font-mono text-xs"
+                      placeholder="/etc/ssl/certs/corporate-ca.pem"
+                    />
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {t(
+                        "Used for both the installer download and the install script. Leave empty to use the system trust store.",
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex items-start gap-2 text-xs">
+                    <Switch
+                      checked={insecureTLS}
+                      onCheckedChange={setInsecureTLS}
+                      aria-label={t("Allow self-signed certificate for the installer download")}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      {t("Allow a self-signed certificate for the installer download (not recommended)")}
+                      <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                        {t(
+                          "Useful only while rolling out a private CA. Enrollment still pins the agent CA fingerprint.",
+                        )}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2 text-xs">
+                    <Switch
+                      checked={checkOnly}
+                      onCheckedChange={setCheckOnly}
+                      aria-label={t("Run environment checks only")}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      {t("Run environment checks only")}
+                      <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                        {t(
+                          "Checks root/sudo, curl, CA trust, the control-plane connection, Docker and disk without changing the host.",
+                        )}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              </details>
 
               <div className="flex items-start gap-3 rounded-xl border bg-muted/20 p-3">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground ring-1 ring-border">

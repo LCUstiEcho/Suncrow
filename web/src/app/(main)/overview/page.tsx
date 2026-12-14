@@ -234,9 +234,10 @@ export default function DashboardPage() {
     let alive = true;
     const load = async () => {
       const now = new Date();
-      const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
-        now.getDate(),
-      ).padStart(2, "0")}`;
+      const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(
+        2,
+        "0",
+      )}`;
       const month = day.slice(0, 7);
       const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1);
       const previousMonth = `${previous.getFullYear()}-${String(previous.getMonth() + 1).padStart(2, "0")}`;
@@ -472,16 +473,14 @@ export default function DashboardPage() {
     const now = new Date();
     return Array.from({ length: 7 }, (_, index) => {
       const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - index));
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-        d.getDate(),
-      ).padStart(2, "0")}`;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(
+        2,
+        "0",
+      )}`;
       return { key, row: byDate.get(key) };
     });
   }, [riskCal]);
-  const riskMaxIntel = React.useMemo(
-    () => Math.max(1, ...riskWeek.map(({ row }) => row?.intel ?? 0)),
-    [riskWeek],
-  );
+  const riskMaxIntel = React.useMemo(() => Math.max(1, ...riskWeek.map(({ row }) => row?.intel ?? 0)), [riskWeek]);
   const scanJobCounts = React.useMemo(() => {
     const counts: Record<string, number> = {};
     for (const job of ops.scanJobs) counts[job.status] = (counts[job.status] ?? 0) + 1;
@@ -996,10 +995,7 @@ export default function DashboardPage() {
                       {isToday ? t("Today") : riskWeekdayFmt.format(date)}
                     </span>
                     <span
-                      className={cn(
-                        "shrink-0 tabular-nums",
-                        isToday ? "text-primary/70" : "text-muted-foreground/70",
-                      )}
+                      className={cn("shrink-0 tabular-nums", isToday ? "text-primary/70" : "text-muted-foreground/70")}
                     >
                       {date.getDate()}
                     </span>
@@ -1628,7 +1624,10 @@ export default function DashboardPage() {
                 return (
                   <tr key={t.id} className="border-b last:border-0 transition-colors hover:bg-muted/30">
                     <td className="max-w-xs px-4 py-3">
-                      <Link href={`/function/tasks/detail?id=${t.id}`} className="group flex flex-col">
+                      <Link
+                        href={`/function/tasks/detail?id=${t.id}&return_to=${encodeURIComponent("/overview")}`}
+                        className="group flex flex-col"
+                      >
                         <span className="truncate font-medium group-hover:underline">{t.description}</span>
                         <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">{t.id}</span>
                       </Link>

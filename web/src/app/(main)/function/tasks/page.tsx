@@ -263,6 +263,10 @@ function taskIsPinned(task: Task): boolean {
   return task.pinned ?? Boolean(task.pinned_at);
 }
 
+function taskDetailHref(id: string): string {
+  return `/function/tasks/detail?id=${encodeURIComponent(id)}&return_to=${encodeURIComponent("/function/tasks")}`;
+}
+
 function compareTaskIDs(left: string, right: string): number {
   return left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
 }
@@ -1271,7 +1275,7 @@ const TaskRow = React.memo(function TaskRow({
       </TableCell>
       <TableCell className="max-w-40 text-muted-foreground">
         <Link
-          href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
+          href={taskDetailHref(task.id)}
           className="block truncate rounded-sm hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           title={task.description}
         >
@@ -1364,7 +1368,7 @@ const TaskRow = React.memo(function TaskRow({
             aria-label={t("View task details")}
             title={t("View task details")}
           >
-            <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}>
+            <Link href={taskDetailHref(task.id)}>
               <EyeIcon />
             </Link>
           </Button>
@@ -1460,7 +1464,7 @@ function TaskNameEditor({
   return (
     <div className="flex min-w-0 items-center gap-1">
       <Link
-        href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
+        href={taskDetailHref(task.id)}
         className="min-w-0 truncate rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         title={task.name?.trim() ? task.name : task.description}
       >
@@ -2082,44 +2086,44 @@ function TaskArchivesPanel({ onChanged, canOperate }: { onChanged: () => void; c
                     {canOperate && (
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-0.5">
-                        {ARCHIVE_FAILED_STATES.has(archive.state) && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            onClick={() => void retry(archive)}
-                            aria-label={t("Retry archive operation")}
-                            title={t("Retry")}
-                          >
-                            <Undo2Icon />
-                          </Button>
-                        )}
-                        {canRestore && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            onClick={() => void restoreMany([archive])}
-                            aria-label={t("Restore task")}
-                            title={t("Restore task")}
-                          >
-                            <Undo2Icon />
-                          </Button>
-                        )}
-                        {canDelete && (
-                          <ArchiveDeleteDialog
-                            archives={[archive]}
-                            onConfirm={() => deleteMany([archive])}
-                            trigger={
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                aria-label={t("Permanently delete archive")}
-                                title={t("Permanently delete")}
-                              >
-                                <Trash2Icon />
-                              </Button>
-                            }
-                          />
-                        )}
+                          {ARCHIVE_FAILED_STATES.has(archive.state) && (
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              onClick={() => void retry(archive)}
+                              aria-label={t("Retry archive operation")}
+                              title={t("Retry")}
+                            >
+                              <Undo2Icon />
+                            </Button>
+                          )}
+                          {canRestore && (
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              onClick={() => void restoreMany([archive])}
+                              aria-label={t("Restore task")}
+                              title={t("Restore task")}
+                            >
+                              <Undo2Icon />
+                            </Button>
+                          )}
+                          {canDelete && (
+                            <ArchiveDeleteDialog
+                              archives={[archive]}
+                              onConfirm={() => deleteMany([archive])}
+                              trigger={
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  aria-label={t("Permanently delete archive")}
+                                  title={t("Permanently delete")}
+                                >
+                                  <Trash2Icon />
+                                </Button>
+                              }
+                            />
+                          )}
                         </div>
                       </TableCell>
                     )}
@@ -2874,7 +2878,7 @@ function DraggableCategoryTask({ task, disabled, moving }: { task: Task; disable
       </ItemMedia>
       <ItemContent className="min-w-0">
         <ItemTitle className="w-full min-w-0">
-          <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`} className="truncate hover:underline">
+          <Link href={taskDetailHref(task.id)} className="truncate hover:underline">
             {task.name?.trim() || task.description || t("Task #{id}", { id: task.id })}
           </Link>
         </ItemTitle>

@@ -208,8 +208,8 @@ export function FindingsTable({
 
   return (
     /* Fixed column widths keep expanded content from stretching the table; narrow screens scroll horizontally inside the table only. */
-    <Table className="min-w-[68rem] table-fixed">
-      <TableHeader>
+    <Table className="min-w-[68rem] table-fixed" containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain">
+      <TableHeader className="sticky top-0 z-10 bg-card">
         <TableRow>
           <TableHead className="w-8">
             <Checkbox
@@ -269,7 +269,7 @@ export function FindingsTable({
                   <div className="flex min-w-0 flex-col gap-0.5">
                     {f.finding_id ? (
                       <Link
-                        href={`/function/findings/detail?id=${f.finding_id}`}
+                        href={`/function/findings/detail?id=${f.finding_id}&return_to=${encodeURIComponent("/function/findings")}`}
                         onClick={(e) => e.stopPropagation()}
                         className="truncate font-medium hover:text-primary hover:underline"
                         title={t("View finding details")}
@@ -351,7 +351,7 @@ export function FindingsTable({
                 <TableCell>
                   {f.task_id ? (
                     <Link
-                      href={`/function/tasks/detail?id=${f.task_id}`}
+                      href={`/function/tasks/detail?id=${f.task_id}&tab=findings&return_to=${encodeURIComponent("/function/findings")}`}
                       onClick={(e) => e.stopPropagation()}
                       className="inline-flex max-w-full items-center gap-1 text-primary hover:underline"
                       title={f.task_description}

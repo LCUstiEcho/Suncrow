@@ -2,13 +2,10 @@
 
 import * as React from "react";
 
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { ArrowLeftIcon } from "lucide-react";
-
 import { AgentEditor } from "@/components/agent-editor";
-import { Button } from "@/components/ui/button";
+import { BackLink } from "@/components/back-link";
 import { t } from "@/i18n";
 
 // Deep-link editor page for one agent. The primary flow is the drawer on
@@ -21,11 +18,7 @@ function AgentDetailInner() {
   return (
     <div className="flex flex-1 flex-col gap-4">
       <div className="flex items-center gap-2">
-        <Button asChild variant="ghost" size="icon-sm">
-          <Link href="/system/agents" aria-label={t("Back")}>
-            <ArrowLeftIcon className="size-4" />
-          </Link>
-        </Button>
+        <BackLink fallback="/system/agents" label={t("Back")} />
         <div>
           <h1 className="text-xl font-semibold tracking-tight">{t("Agent")}</h1>
           <p className="text-muted-foreground font-mono text-xs">{key}</p>

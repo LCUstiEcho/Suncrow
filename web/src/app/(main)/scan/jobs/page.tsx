@@ -22,11 +22,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
+import { RefreshButton } from "@/components/refresh-button";
 import { StatCard } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { PageHeader } from "@/components/page-header";
-import { RefreshButton } from "@/components/refresh-button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -141,9 +141,7 @@ export default function ScanJobsPage() {
   const pausable = selectedJobs.filter((job) => job.status === "running");
   const resumable = selectedJobs.filter((job) => job.status === "paused");
   const cancellable = selectedJobs.filter((job) => ["queued", "running", "paused"].includes(job.status));
-  const deletable = selectedJobs.filter((job) =>
-    ["completed", "partial", "failed", "cancelled"].includes(job.status),
-  );
+  const deletable = selectedJobs.filter((job) => ["completed", "partial", "failed", "cancelled"].includes(job.status));
   const allSelected = jobs.length > 0 && jobs.every((job) => selected.has(job.id));
   const someSelected = jobs.some((job) => selected.has(job.id));
 
@@ -157,11 +155,7 @@ export default function ScanJobsPage() {
     return out;
   }, [jobs]);
 
-  const bulkAct = async (
-    jobsToUpdate: ScanJob[],
-    action: (id: number) => Promise<unknown>,
-    successMessage: string,
-  ) => {
+  const bulkAct = async (jobsToUpdate: ScanJob[], action: (id: number) => Promise<unknown>, successMessage: string) => {
     if (jobsToUpdate.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     let done = 0;
@@ -289,9 +283,7 @@ export default function ScanJobsPage() {
             <SelectItem value="schedule">{t("Scheduled")}</SelectItem>
           </SelectContent>
         </Select>
-        <span className="text-muted-foreground text-xs">
-          {t("{count} jobs", { count: jobs.length })}
-        </span>
+        <span className="text-muted-foreground text-xs">{t("{count} jobs", { count: jobs.length })}</span>
       </div>
 
       {canOperate && selected.size > 0 && (
@@ -403,7 +395,9 @@ export default function ScanJobsPage() {
             <div>
               <p className="font-medium">{t("No scan jobs yet")}</p>
               <p className="mt-1 text-muted-foreground text-sm">
-                {t("Create a one-shot scan for an operator-approved target, or let the planner create one from a task.")}
+                {t(
+                  "Create a one-shot scan for an operator-approved target, or let the planner create one from a task.",
+                )}
               </p>
             </div>
             {canOperate && (
@@ -415,8 +409,8 @@ export default function ScanJobsPage() {
         </Card>
       ) : (
         <Card className="overflow-hidden py-0">
-          <Table className="min-w-[1120px]">
-            <TableHeader className="bg-muted/35">
+          <Table className="min-w-[1120px]" containerClassName="max-h-[65vh] overflow-y-auto overscroll-contain">
+            <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-9 pl-4">
                   {canOperate && (
@@ -472,10 +466,7 @@ export default function ScanJobsPage() {
         }}
       />
 
-      <Dialog
-        open={deleteTargets.length > 0}
-        onOpenChange={(open) => !open && !deleteBusy && setDeleteTargets([])}
-      >
+      <Dialog open={deleteTargets.length > 0} onOpenChange={(open) => !open && !deleteBusy && setDeleteTargets([])}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
@@ -526,9 +517,7 @@ function JobRow({
   const [busy, setBusy] = React.useState(false);
   const meta = SCAN_JOB_STATUS_META[job.status] ?? SCAN_JOB_STATUS_META.draft;
   const pct =
-    progress && progress.work_items > 0
-      ? Math.round((progress.work_done / progress.work_items) * 100)
-      : meta.progress;
+    progress && progress.work_items > 0 ? Math.round((progress.work_done / progress.work_items) * 100) : meta.progress;
   const targets = scanTargets(job.scope_snapshot as Record<string, unknown> | undefined);
   const detailHref = `/scan/jobs/detail?id=${job.id}`;
   const terminal = ["completed", "partial", "failed", "cancelled"].includes(job.status);
@@ -634,7 +623,10 @@ function JobRow({
           <span className="shrink-0 text-foreground">{pct}%</span>
         </div>
         <Progress value={pct} className="h-1" />
-        <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground" title={progress?.engines?.join(", ")}>
+        <div
+          className="mt-1 truncate font-mono text-[10px] text-muted-foreground"
+          title={progress?.engines?.join(", ")}
+        >
           {progress?.engines?.length ? progress.engines.join(" · ") : "—"}
         </div>
       </TableCell>
@@ -744,15 +736,11 @@ function JobRow({
             </Button>
           )}
           {job.task_id && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              title={t("Task")}
-              aria-label={t("Task")}
-              asChild
-            >
-              <Link href={`/function/tasks/detail?id=${job.task_id}`} onClick={(event) => event.stopPropagation()}>
+            <Button variant="ghost" size="icon" className="size-7" title={t("Task")} aria-label={t("Task")} asChild>
+              <Link
+                href={`/function/tasks/detail?id=${job.task_id}&return_to=${encodeURIComponent("/scan/jobs")}`}
+                onClick={(event) => event.stopPropagation()}
+              >
                 <ExternalLinkIcon className="size-3.5" />
               </Link>
             </Button>
@@ -789,14 +777,7 @@ function JobRow({
               <Trash2Icon className="size-3.5" />
             </Button>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7"
-            title={t("Details")}
-            aria-label={t("Details")}
-            asChild
-          >
+          <Button variant="ghost" size="icon" className="size-7" title={t("Details")} aria-label={t("Details")} asChild>
             <Link href={detailHref} onClick={(event) => event.stopPropagation()}>
               <ArrowRightIcon className="size-3.5" />
             </Link>
@@ -868,9 +849,7 @@ function CreateScanDialog({
         name: name.trim() || undefined,
         profile_id: profileId ? Number(profileId) : undefined,
         company_id: companyId !== "" && companyId !== "0" ? Number(companyId) : undefined,
-        scope: useCompanyScope
-          ? { ...scope, company_assets: useCompanyAssets, icps: icpValues }
-          : scope,
+        scope: useCompanyScope ? { ...scope, company_assets: useCompanyAssets, icps: icpValues } : scope,
         node_placement: placement,
         allow_remote_overflow: placement === "local_first" && overflow,
         options:
@@ -906,7 +885,9 @@ function CreateScanDialog({
           <div className="grid min-w-0 flex-1 gap-1 pr-7">
             <DialogTitle className="text-base">{t("New one-shot scan")}</DialogTitle>
             <DialogDescription className="text-xs leading-relaxed">
-              {t("Targets must already be operator-approved in the task or company scope. The server snapshots the resolved scope on the job.")}
+              {t(
+                "Targets must already be operator-approved in the task or company scope. The server snapshots the resolved scope on the job.",
+              )}
             </DialogDescription>
           </div>
         </DialogHeader>

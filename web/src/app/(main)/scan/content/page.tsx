@@ -35,6 +35,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
@@ -42,6 +43,7 @@ import type { BuiltinScanContent, ScanContent, ScanContentKind } from "@/lib/typ
 
 import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
 import { ScanTime } from "../_components/scan-shared";
+import { WebFingerprintsView } from "../fingerprints/page";
 import { ContentSourcesPanel } from "./_components/content-sources-panel";
 
 const KIND_ICON = {
@@ -115,6 +117,7 @@ function ContentGroupCard({
 }
 
 export default function ScanContentPage() {
+  const [section, setSection] = useQueryState("tab", "library", ["library", "fingerprints"] as const);
   const [items, setItems] = React.useState<ScanContent[]>([]);
   const [builtin, setBuiltin] = React.useState<BuiltinScanContent[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -229,163 +232,191 @@ export default function ScanContentPage() {
         )}
         tabs={<ScanResourcesTabs active="content" />}
         actions={
-          <div className="flex items-center gap-2">
-            <RefreshButton onClick={() => void load()} />
-            <Button size="sm" onClick={openCreate}>
-              <UploadIcon className="size-4" />
-              {t("Upload content")}
-            </Button>
-          </div>
+          section === "library" ? (
+            <div className="flex items-center gap-2">
+              <RefreshButton onClick={() => void load()} />
+              <Button size="sm" onClick={openCreate}>
+                <UploadIcon className="size-4" />
+                {t("Upload content")}
+              </Button>
+            </div>
+          ) : undefined
         }
       />
 
-      <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-4">
-        <ContentGroupCard
-          title={t("Subdomain wordlists")}
-          description={t("Bundled with the scan engine image. Selectable by workflow profile.")}
-          icon={Globe2Icon}
-          items={builtinDNS}
-        />
-        <ContentGroupCard
-          title={t("Directory wordlists")}
-          description={t("Fast defaults plus a larger balanced profile for deeper authorized runs.")}
-          icon={FolderSearchIcon}
-          items={builtinDirs}
-        />
-        <ContentGroupCard
-          title={t("Nuclei templates")}
-          description={t("Pinned template tree. Custom templates are uploaded separately below.")}
-          icon={FileCode2Icon}
-          items={builtinTemplates}
-        />
-        <ContentGroupCard
-          title={t("Web fingerprints")}
-          description={t("Read-only native and imported expression rules.")}
-          icon={FingerprintIcon}
-          items={builtinFingerprints}
-          href="/scan/fingerprints"
-        />
-      </div>
+      <Tabs
+        value={section}
+        onValueChange={(value) => setSection(value as "library" | "fingerprints")}
+        className="flex min-h-0 flex-1 flex-col gap-3"
+      >
+        <TabsList className="self-start">
+          <TabsTrigger value="library">
+            <LibraryBigIcon className="size-3.5" />
+            {t("Content library")}
+          </TabsTrigger>
+          <TabsTrigger value="fingerprints">
+            <FingerprintIcon className="size-3.5" />
+            {t("Fingerprints")}
+          </TabsTrigger>
+        </TabsList>
 
-      <ContentSourcesPanel onImported={load} />
-
-      <Card className="min-h-0 flex-1 overflow-hidden">
-        <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <p className="font-medium text-sm">{t("Custom content")}</p>
-              <p className="text-[11px] text-muted-foreground">
-                {t("Only files uploaded through this page appear in the custom library.")}
-              </p>
-            </div>
-            <Badge variant="outline">{t("Immutable versions")}</Badge>
+        <TabsContent value="library" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
+          <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-4">
+            <ContentGroupCard
+              title={t("Subdomain wordlists")}
+              description={t("Bundled with the scan engine image. Selectable by workflow profile.")}
+              icon={Globe2Icon}
+              items={builtinDNS}
+            />
+            <ContentGroupCard
+              title={t("Directory wordlists")}
+              description={t("Fast defaults plus a larger balanced profile for deeper authorized runs.")}
+              icon={FolderSearchIcon}
+              items={builtinDirs}
+            />
+            <ContentGroupCard
+              title={t("Nuclei templates")}
+              description={t("Pinned template tree. Custom templates are uploaded separately below.")}
+              icon={FileCode2Icon}
+              items={builtinTemplates}
+            />
+            <ContentGroupCard
+              title={t("Web fingerprints")}
+              description={t("Read-only native and imported expression rules.")}
+              icon={FingerprintIcon}
+              items={builtinFingerprints}
+              href="/scan/content?tab=fingerprints"
+            />
           </div>
-          <Tabs
-            value={tab}
-            onValueChange={(value) => setTab(value as typeof tab)}
-            className="flex min-h-0 flex-1 flex-col"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <TabsList>
-                <TabsTrigger value="all">
-                  {t("All")}
-                  <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px] tabular-nums">
-                    {items.length}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="wordlist">
-                  {t("Wordlists")}
-                  <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px] tabular-nums">
-                    {wordlists}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="nuclei_template">
-                  {t("Nuclei templates")}
-                  <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px] tabular-nums">
-                    {templates}
-                  </Badge>
-                </TabsTrigger>
-              </TabsList>
-              <p className="text-[11px] text-muted-foreground">
-                {t("Uploaded files are immutable. Upload a new name to change content.")}
-              </p>
-            </div>
 
-            <TabsContent value={tab} className="mt-3 min-h-0 flex-1">
-              <div className="h-full min-h-0 overflow-auto rounded-lg border">
-                <Table>
-                  <TableHeader className="sticky top-0 z-10 bg-background">
-                    <TableRow>
-                      <TableHead>{t("Name")}</TableHead>
-                      <TableHead className="w-36">{t("Kind")}</TableHead>
-                      <TableHead>{t("File")}</TableHead>
-                      <TableHead className="w-24 text-right">{t("Size")}</TableHead>
-                      <TableHead className="w-40">{t("SHA-256")}</TableHead>
-                      <TableHead className="w-36">{t("Uploaded by")}</TableHead>
-                      <TableHead className="w-36">{t("Created")}</TableHead>
-                      <TableHead className="w-20 text-right">{t("Actions")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filtered.map((item) => {
-                      const Icon = KIND_ICON[item.kind];
-                      return (
-                        <TableRow key={item.id}>
-                          <TableCell>
-                            <span className="flex items-center gap-2 font-medium">
-                              <Icon className="size-4 text-primary" />
-                              {item.name}
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={item.kind === "wordlist" ? "secondary" : "outline"} className="font-normal">
-                              {item.kind === "wordlist" ? t("Wordlist") : t("Nuclei template")}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="max-w-[260px] truncate font-mono text-xs" title={item.filename}>
-                            {item.filename}
-                          </TableCell>
-                          <TableCell className="text-right text-xs tabular-nums">
-                            {formatBytes(item.size_bytes)}
-                          </TableCell>
-                          <TableCell className="font-mono text-[11px] text-muted-foreground" title={item.sha256}>
-                            {item.sha256.slice(0, 16)}…
-                          </TableCell>
-                          <TableCell className="truncate text-xs">{item.created_by || "—"}</TableCell>
-                          <TableCell className="text-xs">
-                            <ScanTime value={item.created_at} />
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-7 text-destructive"
-                              onClick={() => setDeleteTarget(item)}
-                            >
-                              <Trash2Icon className="size-3.5" />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                    {!loading && filtered.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={8} className="h-44 text-center text-muted-foreground">
-                          <LibraryBigIcon className="mx-auto mb-2 size-7 opacity-40" />
-                          <p className="text-sm">{t("No content uploaded yet.")}</p>
-                          <p className="mt-1 text-[11px]">
-                            {t("Upload single files or ZIP packages. Built-in content is listed above.")}
-                          </p>
-                        </TableCell>
-                      </TableRow>
-                    ) : null}
-                  </TableBody>
-                </Table>
+          <ContentSourcesPanel onImported={load} />
+
+          <Card className="min-h-0 flex-1 overflow-hidden">
+            <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <p className="font-medium text-sm">{t("Custom content")}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("Only files uploaded through this page appear in the custom library.")}
+                  </p>
+                </div>
+                <Badge variant="outline">{t("Immutable versions")}</Badge>
               </div>
-            </TabsContent>
-          </Tabs>
-        </CardContent>
-      </Card>
+              <Tabs
+                value={tab}
+                onValueChange={(value) => setTab(value as typeof tab)}
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <TabsList>
+                    <TabsTrigger value="all">
+                      {t("All")}
+                      <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px] tabular-nums">
+                        {items.length}
+                      </Badge>
+                    </TabsTrigger>
+                    <TabsTrigger value="wordlist">
+                      {t("Wordlists")}
+                      <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px] tabular-nums">
+                        {wordlists}
+                      </Badge>
+                    </TabsTrigger>
+                    <TabsTrigger value="nuclei_template">
+                      {t("Nuclei templates")}
+                      <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px] tabular-nums">
+                        {templates}
+                      </Badge>
+                    </TabsTrigger>
+                  </TabsList>
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("Uploaded files are immutable. Upload a new name to change content.")}
+                  </p>
+                </div>
+
+                <TabsContent value={tab} className="mt-3 min-h-0 flex-1">
+                  <div className="h-full min-h-0 overflow-auto rounded-lg border">
+                    <Table containerClassName="overflow-visible">
+                      <TableHeader className="sticky top-0 z-10 bg-background">
+                        <TableRow>
+                          <TableHead>{t("Name")}</TableHead>
+                          <TableHead className="w-36">{t("Kind")}</TableHead>
+                          <TableHead>{t("File")}</TableHead>
+                          <TableHead className="w-24 text-right">{t("Size")}</TableHead>
+                          <TableHead className="w-40">{t("SHA-256")}</TableHead>
+                          <TableHead className="w-36">{t("Uploaded by")}</TableHead>
+                          <TableHead className="w-36">{t("Created")}</TableHead>
+                          <TableHead className="w-20 text-right">{t("Actions")}</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {filtered.map((item) => {
+                          const Icon = KIND_ICON[item.kind];
+                          return (
+                            <TableRow key={item.id}>
+                              <TableCell>
+                                <span className="flex items-center gap-2 font-medium">
+                                  <Icon className="size-4 text-primary" />
+                                  {item.name}
+                                </span>
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant={item.kind === "wordlist" ? "secondary" : "outline"}
+                                  className="font-normal"
+                                >
+                                  {item.kind === "wordlist" ? t("Wordlist") : t("Nuclei template")}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="max-w-[260px] truncate font-mono text-xs" title={item.filename}>
+                                {item.filename}
+                              </TableCell>
+                              <TableCell className="text-right text-xs tabular-nums">
+                                {formatBytes(item.size_bytes)}
+                              </TableCell>
+                              <TableCell className="font-mono text-[11px] text-muted-foreground" title={item.sha256}>
+                                {item.sha256.slice(0, 16)}…
+                              </TableCell>
+                              <TableCell className="truncate text-xs">{item.created_by || "—"}</TableCell>
+                              <TableCell className="text-xs">
+                                <ScanTime value={item.created_at} />
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="size-7 text-destructive"
+                                  onClick={() => setDeleteTarget(item)}
+                                >
+                                  <Trash2Icon className="size-3.5" />
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                        {!loading && filtered.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={8} className="h-44 text-center text-muted-foreground">
+                              <LibraryBigIcon className="mx-auto mb-2 size-7 opacity-40" />
+                              <p className="text-sm">{t("No content uploaded yet.")}</p>
+                              <p className="mt-1 text-[11px]">
+                                {t("Upload single files or ZIP packages. Built-in content is listed above.")}
+                              </p>
+                            </TableCell>
+                          </TableRow>
+                        ) : null}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </TabsContent>
+              </Tabs>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="fingerprints" className="mt-0 min-h-0 flex-1 overflow-hidden">
+          <WebFingerprintsView />
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg">

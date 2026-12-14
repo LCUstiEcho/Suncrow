@@ -261,9 +261,9 @@ export default function RiskCalendarPage() {
     : t("Never synced");
 
   return (
-    <div className="flex flex-1 flex-col gap-4 pb-6">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       <PageHeader
-        title={t("Risk calendar")}
+        title={t("Risk")}
         description={t("External vulnerability intel and internal findings, aggregated by day for your assets.")}
         actions={
           <>
@@ -321,7 +321,7 @@ export default function RiskCalendarPage() {
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.55fr)_minmax(360px,1fr)]">
+      <div className="grid min-h-0 grid-cols-1 items-stretch gap-3 xl:grid-cols-[minmax(0,1.55fr)_minmax(360px,1fr)]">
         <Card className="p-0">
           <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
             <div className="min-w-0">
@@ -453,99 +453,101 @@ export default function RiskCalendarPage() {
           </div>
         </Card>
 
-        <Card className="flex flex-col p-0">
-          <div className="border-b px-4 py-3">
-            <div className="flex items-baseline gap-2">
-              <div className="text-sm font-semibold">{day}</div>
-              <div className="text-[10px] text-muted-foreground">
-                {t("{count} events", { count: (data?.events.length ?? 0) + (data?.findings.length ?? 0) })}
+        <div className="flex min-h-0 flex-col gap-3">
+          <Card className="flex min-h-0 flex-1 flex-col p-0">
+            <div className="border-b px-4 py-3">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <div className="text-sm font-semibold">{t("External intel")}</div>
+                <div className="text-[10px] text-muted-foreground">{day}</div>
+                <div className="ml-auto flex flex-wrap gap-1.5">
+                  <Badge variant="secondary" className="h-5 text-[10px]">
+                    {t("{count} events", { count: data?.events.length ?? 0 })}
+                  </Badge>
+                  <Badge variant="secondary" className="h-5 text-[10px]">
+                    {t("Affected assets")} {data?.totals.affected ?? 0}
+                  </Badge>
+                  <Badge variant="secondary" className="h-5 text-[10px]">
+                    {t("KEV")} {data?.totals.kev ?? 0}
+                  </Badge>
+                </div>
               </div>
             </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              <Badge variant="secondary" className="h-5 text-[10px]">
-                {t("External intel")} {data?.totals.intel ?? 0}
-              </Badge>
-              <Badge variant="secondary" className="h-5 text-[10px]">
-                {t("KEV")} {data?.totals.kev ?? 0}
-              </Badge>
-              <Badge variant="secondary" className="h-5 text-[10px]">
-                {t("Affected assets")} {data?.totals.affected ?? 0}
-              </Badge>
-              <Badge variant="secondary" className="h-5 text-[10px]">
-                {t("New findings")} {data?.totals.findings ?? 0}
-              </Badge>
-            </div>
-          </div>
-
-          <div className="flex-1 space-y-3 overflow-y-auto p-2 xl:max-h-[620px]">
-            {loading && !data ? (
-              <div className="space-y-2 p-2">
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-                <span className="sr-only">{t("Loading risk calendar")}</span>
-              </div>
-            ) : (
-              <>
-                <section>
-                  <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {t("External intel")}
-                  </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2">
+              {loading && !data ? (
+                <div className="space-y-2 p-2">
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                  <span className="sr-only">{t("Loading risk calendar")}</span>
+                </div>
+              ) : (
+                <>
                   {data?.events.length ? (
                     data.events.map((event) => <EventRow key={event.cve_id} event={event} />)
                   ) : (
-                    <div className="px-2 py-4 text-center text-[11px] text-muted-foreground">
+                    <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
                       {t("No intel events for this day")}
                     </div>
                   )}
-                </section>
-
-                <section>
-                  <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {t("Internal finding")}
-                  </div>
-                  {data?.findings.length ? (
-                    data.findings.map((finding) => <FindingRow key={finding.id} finding={finding} />)
-                  ) : (
-                    <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                      {t("No findings for this day")}
+                  <section className="border-t pt-2">
+                    <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      {t("Upcoming KEV deadlines")}
                     </div>
-                  )}
-                </section>
-
-                <section className="border-t pt-2">
-                  <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {t("Upcoming KEV deadlines")}
-                  </div>
-                  {data?.upcoming.length ? (
-                    data.upcoming.map((item) => (
-                      <div
-                        key={item.date}
-                        className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] hover:bg-muted/40"
-                      >
-                        <span className="font-mono text-[10px] text-amber-500">{shortDate(item.date)}</span>
-                        <span className="text-muted-foreground">{t("{count} KEV", { count: item.kev })}</span>
-                        <span className="ml-auto text-[10px] text-muted-foreground">
-                          {t("Affected {count} assets", { count: item.affected })}
-                        </span>
+                    {data?.upcoming.length ? (
+                      data.upcoming.map((item) => (
+                        <div
+                          key={item.date}
+                          className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] hover:bg-muted/40"
+                        >
+                          <span className="font-mono text-[10px] text-amber-500">{shortDate(item.date)}</span>
+                          <span className="text-muted-foreground">{t("{count} KEV", { count: item.kev })}</span>
+                          <span className="ml-auto text-[10px] text-muted-foreground">
+                            {t("Affected {count} assets", { count: item.affected })}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
+                        {t("No KEV deadlines in the next 14 days")}
                       </div>
-                    ))
-                  ) : (
-                    <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                      {t("No KEV deadlines in the next 14 days")}
+                    )}
+                  </section>
+                  {!data?.events.length && !data?.sync.last_sync_at ? (
+                    <div className="rounded-lg border border-dashed p-3 text-center text-[10px] text-muted-foreground">
+                      {t("No intel data yet. The first sync runs automatically after startup.")}
                     </div>
-                  )}
-                </section>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </Card>
 
-                {!data?.events.length && !data?.findings.length && !data?.sync.last_sync_at ? (
-                  <div className="rounded-lg border border-dashed p-3 text-center text-[10px] text-muted-foreground">
-                    {t("No intel data yet. The first sync runs automatically after startup.")}
-                  </div>
-                ) : null}
-              </>
-            )}
-          </div>
-        </Card>
+          <Card className="flex min-h-0 flex-1 flex-col p-0">
+            <div className="border-b px-4 py-3">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <div className="text-sm font-semibold">{t("Internal finding")}</div>
+                <div className="text-[10px] text-muted-foreground">{day}</div>
+                <Badge variant="secondary" className="ml-auto h-5 text-[10px]">
+                  {t("{count} events", { count: data?.findings.length ?? 0 })}
+                </Badge>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2">
+              {loading && !data ? (
+                <div className="space-y-2 p-2">
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              ) : data?.findings.length ? (
+                data.findings.map((finding) => <FindingRow key={finding.id} finding={finding} />)
+              ) : (
+                <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                  {t("No findings for this day")}
+                </div>
+              )}
+            </div>
+          </Card>
+        </div>
       </div>
     </div>
   );

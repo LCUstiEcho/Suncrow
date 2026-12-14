@@ -2,12 +2,9 @@
 
 import * as React from "react";
 
-import Link from "next/link";
-
 import {
   ActivityIcon,
   AlertCircleIcon,
-  ArrowLeftIcon,
   CheckCircle2Icon,
   DownloadIcon,
   PlugZapIcon,
@@ -16,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { BackLink } from "@/components/back-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -55,12 +53,7 @@ export default function AssetSyncPage() {
   return (
     <div>
       <div className="mb-4">
-        <Button variant="ghost" size="sm" asChild className="-ml-2 mb-2 h-7 px-2 text-muted-foreground">
-          <Link href="/function/assets">
-            <ArrowLeftIcon className="size-4" />
-            {t("Assets")}
-          </Link>
-        </Button>
+        <BackLink fallback="/function/assets" label={t("Assets")} className="mb-2" />
         <h1 className="font-semibold text-xl">{t("Asset sync")}</h1>
         <p className="text-muted-foreground text-sm">{t("Sync assets into the store from external data sources")}</p>
       </div>

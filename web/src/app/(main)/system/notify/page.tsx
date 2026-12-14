@@ -9,10 +9,17 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -486,19 +493,19 @@ export default function NotifyPage() {
         </TabsContent>
       </Tabs>
 
-      <Sheet open={open} onOpenChange={(next) => dispatch({ type: "editorOpenChanged", open: next })}>
-        <SheetContent side="right" className="w-full data-[side=right]:sm:max-w-lg">
-          <SheetHeader>
-            <SheetTitle>{editing ? editing.name : t("Add notification channel")}</SheetTitle>
-            <SheetDescription>
+      <Dialog open={open} onOpenChange={(next) => dispatch({ type: "editorOpenChanged", open: next })}>
+        <DialogContent className="flex max-h-[88vh] w-[min(46rem,calc(100%-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[46rem]">
+          <DialogHeader className="border-b px-5 py-4">
+            <DialogTitle>{editing ? editing.name : t("Add notification channel")}</DialogTitle>
+            <DialogDescription>
               {KIND_LABEL[form.kind] ?? form.kind}
               {" · "}
               {defaultRate > 0 ? t("default rate limit {rate}/min", { rate: defaultRate }) : t("no rate limit")}
-            </SheetDescription>
-          </SheetHeader>
+            </DialogDescription>
+          </DialogHeader>
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
-            <div className="grid gap-4 py-4">
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <div className="grid gap-4">
               <div className="grid gap-2">
                 <Label>{t("Channel type")}</Label>
                 <Select
@@ -680,7 +687,9 @@ export default function NotifyPage() {
                       onCheckedChange={(v) => setF({ onScanNodeOffline: v })}
                       aria-label={t("Include scan node health alerts")}
                     />
-                    {t("Also push scan node health alerts: offline, build drift and resource pressure (realtime mode only)")}
+                    {t(
+                      "Also push scan node health alerts: offline, build drift and resource pressure (realtime mode only)",
+                    )}
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <Switch
@@ -722,20 +731,20 @@ export default function NotifyPage() {
                 {t("Enable this channel")}
               </div>
             </div>
-
-            <div className="flex gap-2 pt-2 pb-6">
-              <Button onClick={saveForm} disabled={saving}>
-                {editing ? t("Save") : t("Add")}
-              </Button>
-              {editing && (
-                <Button variant="outline" onClick={testChannel} disabled={testing}>
-                  <SendIcon /> {t("Send test message")}
-                </Button>
-              )}
-            </div>
           </div>
-        </SheetContent>
-      </Sheet>
+
+          <DialogFooter className="border-t bg-muted/30 px-5 py-3">
+            <Button onClick={saveForm} disabled={saving}>
+              {editing ? t("Save") : t("Add")}
+            </Button>
+            {editing && (
+              <Button variant="outline" onClick={testChannel} disabled={testing}>
+                <SendIcon /> {t("Send test message")}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

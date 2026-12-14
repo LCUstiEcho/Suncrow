@@ -19,9 +19,21 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { StatCard } from "@/components/stat-card";
 import { StatusBadge } from "@/components/status-badge";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -72,7 +84,10 @@ function scopeValue(row: TaskScopeRow): string {
 function scopeApproveValue(row: TaskScopeRow): string {
   if (row.kind === "company" && row.company_id) return String(row.company_id);
   if (row.kind === "ip" && row.net) return row.net.replace(/\/\d+$/, "");
-  return row.value || row.domain || row.net || "";
+  if (row.value) return row.value;
+  if (row.domain) return row.domain;
+  if (row.net) return row.net;
+  return "";
 }
 
 // splitScopeValues accepts the bulk paste formats operators actually use:
@@ -116,6 +131,23 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   const { pending: scopeBusy, error: scopeErr } = state.requests.scope;
   const { kind: scopeKind, value: scopeValueInput } = state.scope.form;
   const [approvingScopeId, setApprovingScopeId] = React.useState<number | null>(null);
+  const [bulkApprovingScope, setBulkApprovingScope] = React.useState(false);
+  const pendingScopeRows = React.useMemo(
+    () =>
+      scope.filter(
+        (row) => row.task_id.toString() === taskId && !row.approved_by_operator && scopeApproveValue(row).trim() !== "",
+      ),
+    [scope, taskId],
+  );
+  const pendingScopeGroups = React.useMemo(() => {
+    const groups = new Map<TaskScopeRow["kind"], string[]>();
+    for (const row of pendingScopeRows) {
+      const values = groups.get(row.kind) ?? [];
+      values.push(scopeApproveValue(row));
+      groups.set(row.kind, values);
+    }
+    return [...groups.entries()];
+  }, [pendingScopeRows]);
   // Goal management: goal list + add form + inline edit state.
   const { items: goals } = state.goals;
   const { pending: goalBusy, error: goalErr } = state.requests.goals;
@@ -334,6 +366,39 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       });
     } finally {
       setApprovingScopeId(null);
+    }
+  };
+
+  const approveAllScope = async () => {
+    if (pendingScopeRows.length === 0 || bulkApprovingScope) return;
+    setBulkApprovingScope(true);
+    let added = 0;
+    let failed = 0;
+    const errors: string[] = [];
+    try {
+      for (const [kind, values] of pendingScopeGroups) {
+        try {
+          const result = await api.addTaskScopeBatch(taskId, kind, values, "bulk approved from task scope list");
+          added += result.added;
+          failed += result.failed;
+          for (const item of result.errors ?? []) errors.push(`${item.value}: ${item.error}`);
+        } catch (error) {
+          failed += values.length;
+          errors.push(error instanceof Error ? error.message : t("Approve failed"));
+        }
+      }
+      await loadScope();
+      if (added > 0) {
+        toast.success(t("Approved {count} scope rows", { count: added }));
+      }
+      if (failed > 0) {
+        toast.error(t("{count} scope rows failed to approve", { count: failed }), {
+          description: errors.slice(0, 3).join("\n") || undefined,
+          duration: 12000,
+        });
+      }
+    } finally {
+      setBulkApprovingScope(false);
     }
   };
 
@@ -870,7 +935,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       </Card>
       {/* Test scope: operator-added rows also grant target-gate egress; agent/auto rows are coverage-only. */}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldCheckIcon className="size-4 text-emerald-500" /> {t("Test scope")}
             <span className="text-muted-foreground text-xs font-normal">
@@ -880,6 +945,44 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               )}
             </span>
           </CardTitle>
+          {pendingScopeRows.length > 0 && (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={scopeBusy || bulkApprovingScope || approvingScopeId !== null}
+                >
+                  <ShieldCheckIcon className="size-3.5" />
+                  {t("Approve all ({count})", { count: pendingScopeRows.length })}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t("Approve all pending test scope?")}</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t(
+                      "This grants network egress for every pending domain, CIDR, IP, company, ICP or keyword row listed below. Agent/auto coverage rows that are already approved are not changed.",
+                    )}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <div className="max-h-56 space-y-1.5 overflow-auto rounded-md border p-2 text-xs">
+                  {pendingScopeGroups.map(([kind, values]) => (
+                    <div key={kind} className="flex items-center justify-between gap-3">
+                      <span className="font-medium">{SCOPE_KIND_LABELS[kind]}</span>
+                      <span className="text-muted-foreground tabular-nums">{values.length}</span>
+                    </div>
+                  ))}
+                </div>
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={bulkApprovingScope}>{t("Cancel")}</AlertDialogCancel>
+                  <AlertDialogAction disabled={bulkApprovingScope} onClick={() => void approveAllScope()}>
+                    {bulkApprovingScope ? t("Approving…") : t("Approve all")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <p className="text-muted-foreground text-xs">
@@ -963,9 +1066,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       <>
                         <span
                           className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400"
-                          title={t(
-                            "Coverage only: counts toward testing coverage but does not grant network egress.",
-                          )}
+                          title={t("Coverage only: counts toward testing coverage but does not grant network egress.")}
                         >
                           {t("Coverage only")}
                         </span>

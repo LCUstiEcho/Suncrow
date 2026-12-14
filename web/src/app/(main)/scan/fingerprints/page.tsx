@@ -2,6 +2,8 @@
 
 import * as React from "react";
 
+import { useRouter } from "next/navigation";
+
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -17,7 +19,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,8 +41,6 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { apiFetch } from "@/lib/api-fetch";
 import type { WebFingerprintExpressionPackage, WebFingerprintExpressionRule, WebFingerprintRule } from "@/lib/types";
-
-import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
 
 type RuleWithProvenance = WebFingerprintRule & {
   source?: string;
@@ -78,7 +77,7 @@ const emptyDraft: RuleDraft = {
 
 const emptyFacets: ExpressionFacets = { categories: [], companies: [] };
 
-export default function WebFingerprintsPage() {
+export function WebFingerprintsView() {
   const [rules, setRules] = React.useState<RuleWithProvenance[]>([]);
   const [packages, setPackages] = React.useState<WebFingerprintExpressionPackage[]>([]);
   const [view, setView] = React.useState<"custom" | "bundled">("custom");
@@ -316,28 +315,28 @@ export default function WebFingerprintsPage() {
     }
   };
 
+  const actions = (
+    <div className="flex items-center gap-2">
+      <RefreshButton onClick={() => void load()} />
+      <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+        <UploadIcon className="size-4" />
+        {t("Import")}
+      </Button>
+      <Button size="sm" onClick={openCreate}>
+        <PlusIcon className="size-4" />
+        {t("New rule")}
+      </Button>
+    </div>
+  );
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
-      <PageHeader
-        title={t("Web fingerprints")}
-        description={t(
-          "Rules enrich HTTP assets with product/technology labels during scan ingestion. They run on already-collected fields and need no image rebuild.",
-        )}
-        tabs={<ScanResourcesTabs active="fingerprints" />}
-        actions={
-          <div className="flex items-center gap-2">
-            <RefreshButton onClick={() => void load()} />
-            <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-              <UploadIcon className="size-4" />
-              {t("Import")}
-            </Button>
-            <Button size="sm" onClick={openCreate}>
-              <PlusIcon className="size-4" />
-              {t("New rule")}
-            </Button>
-          </div>
-        }
-      />
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-muted-foreground text-xs">
+          {t("Rules enrich HTTP assets with product/technology labels during scan ingestion.")}
+        </p>
+        {actions}
+      </div>
 
       {bundledPack ? (
         <Card className="relative overflow-hidden border-primary/25 bg-primary/[0.045]">
@@ -515,7 +514,7 @@ export default function WebFingerprintsPage() {
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
-                <Table>
+                <Table containerClassName="overflow-visible">
                   <TableHeader className="sticky top-0 z-10 bg-background">
                     <TableRow>
                       <TableHead className="w-16">{t("Enabled")}</TableHead>
@@ -656,7 +655,7 @@ export default function WebFingerprintsPage() {
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
-                <Table className="table-fixed">
+                <Table className="table-fixed" containerClassName="overflow-visible">
                   <TableHeader className="sticky top-0 z-10 bg-background">
                     <TableRow>
                       <TableHead className="w-12">#</TableHead>
@@ -914,4 +913,12 @@ export default function WebFingerprintsPage() {
       </Dialog>
     </div>
   );
+}
+
+export default function WebFingerprintsPage() {
+  const router = useRouter();
+  React.useEffect(() => {
+    router.replace("/scan/content?tab=fingerprints");
+  }, [router]);
+  return null;
 }

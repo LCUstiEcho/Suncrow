@@ -9,7 +9,6 @@ import {
   ClipboardList,
   Crosshair,
   FileDiff,
-  Fingerprint,
   FolderOpen,
   Globe,
   LayoutDashboard,
@@ -102,6 +101,7 @@ export const sidebarItems: NavGroup[] = [
     id: 3,
     label: t("Assets"),
     items: [
+      { id: "risk-calendar", title: t("Risk"), url: "/scan/risk-calendar", icon: CalendarSearch },
       { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
       { id: "companies", title: t("Companies"), url: "/function/companies", icon: BuildingIcon },
     ],
@@ -110,7 +110,6 @@ export const sidebarItems: NavGroup[] = [
     id: 2,
     label: t("Scan"),
     items: [
-      { id: "scan-risk-calendar", title: t("Risk calendar"), url: "/scan/risk-calendar", icon: CalendarSearch },
       { id: "scan-jobs", title: t("On-demand jobs"), url: "/scan/jobs", icon: ScanLine },
       { id: "scan-schedules", title: t("Scheduled jobs"), url: "/scan/schedules", icon: CalendarClock },
       { id: "scan-nodes", title: t("Scan nodes"), url: "/scan/nodes", icon: Server },
@@ -121,9 +120,13 @@ export const sidebarItems: NavGroup[] = [
         matchUrls: ["/scan/fingerprints", "/scan/page-monitors", "/scan/collectors", "/scan/ingest-hooks"],
         searchItems: [
           { id: "scan-content", title: t("Content library"), url: "/scan/content", icon: LibraryBig },
-          { id: "scan-fingerprints", title: t("Fingerprints"), url: "/scan/fingerprints", icon: Fingerprint },
           { id: "scan-page-monitors", title: t("Page monitors"), url: "/scan/page-monitors", icon: FileDiff },
-          { id: "scan-collectors", title: locale === "zh-CN" ? "采集插件" : "Collector plugins", url: "/scan/collectors", icon: Puzzle },
+          {
+            id: "scan-collectors",
+            title: locale === "zh-CN" ? "采集插件" : "Collector plugins",
+            url: "/scan/collectors",
+            icon: Puzzle,
+          },
           { id: "scan-ingest-hooks", title: t("Asset ingest hooks"), url: "/scan/ingest-hooks", icon: Webhook },
         ],
         icon: MonitorCog,
