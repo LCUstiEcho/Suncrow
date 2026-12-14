@@ -187,6 +187,7 @@ RUN set -eux; \
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 ARG TARGETARCH
 ARG APT_MIRROR=http://deb.debian.org
+ARG PIP_INDEX_URL=
 # Common tools: ripgrep / curl / vim, plus a set of recon staples (add/remove as needed).
 RUN unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy && \
     find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
@@ -199,7 +200,8 @@ RUN unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy && \
       hashcat hydra john ncrack openssh-client ssh-audit sshpass \
     && rm -rf /var/lib/apt/lists/*
 # Python packages needed by agent-generated scripts
-RUN pip install --no-cache-dir --break-system-packages \
+RUN if [ -n "$PIP_INDEX_URL" ]; then pip config set global.index-url "$PIP_INDEX_URL"; fi && \
+    pip install --no-cache-dir --break-system-packages \
       requests==2.32.3 \
       beautifulsoup4==4.12.3 \
       lxml==5.3.0 \
@@ -266,6 +268,7 @@ COPY requirements-bbot.lock /tmp/requirements-bbot.lock
 # arm64: bbot's Chrome and retirejs's Node are x86-64; use native builds.
 RUN set -eux; \
     python -m venv /opt/bbot; \
+    if [ -n "$PIP_INDEX_URL" ]; then /opt/bbot/bin/pip config set global.index-url "$PIP_INDEX_URL"; fi; \
     /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot.lock; \
     /opt/bbot/bin/python -c 'import bbot, sys; assert bbot.__version__ == sys.argv[1], bbot.__version__' "$BBOT_VERSION"; \
     rm -f /tmp/requirements-bbot.lock; \

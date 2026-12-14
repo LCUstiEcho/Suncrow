@@ -9,6 +9,7 @@ x-logging: &default-logging
 
 x-build-args: &default-build-args
   APT_MIRROR: ${SUNCROW_APT_MIRROR:-http://deb.debian.org}
+  PIP_INDEX_URL: ${SUNCROW_PIP_INDEX_URL:-}
   HTTP_PROXY: ${SUNCROW_BUILD_PROXY:-}
   HTTPS_PROXY: ${SUNCROW_BUILD_PROXY:-}
   ALL_PROXY: ${SUNCROW_BUILD_PROXY:-}
