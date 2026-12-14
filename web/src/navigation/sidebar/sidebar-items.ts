@@ -136,7 +136,7 @@ export const sidebarItems: NavGroup[] = [
   },
   {
     id: 7,
-    label: t("Access"),
+    label: t("Access menu"),
     requiresAccess: true,
     items: [
       { id: "access-overview", title: t("Access overview"), url: "/access", icon: Crosshair, permission: "view" },
@@ -152,7 +152,7 @@ export const sidebarItems: NavGroup[] = [
   },
   {
     id: 4,
-    label: t("Internal proxy"),
+    label: t("Proxy menu"),
     items: [
       { id: "proxy-nodes", title: t("Proxy nodes"), url: "/proxy/nodes", icon: ServerCog, permission: "operate" },
       {
@@ -166,7 +166,7 @@ export const sidebarItems: NavGroup[] = [
   },
   {
     id: 6,
-    label: t("Runtime"),
+    label: t("Runtime menu"),
     items: [
       {
         id: "workspace",
