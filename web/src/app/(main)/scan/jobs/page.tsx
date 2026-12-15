@@ -52,11 +52,13 @@ import { useAuth } from "@/providers/auth-provider";
 import {
   CompanyAssetScopeField,
   ScanPlacementSelect,
+  ScanResourcePlaneField,
   TargetScopeField,
   WorkflowSelect,
 } from "../_components/scan-form";
 import {
   SCAN_JOB_STATUS_META,
+  ScanAssetPlaneBadge,
   ScanSourceBadge,
   ScanStatusBadge,
   ScanTime,
@@ -545,6 +547,8 @@ function JobRow({
         profile_id: job.profile_id,
         task_id: job.task_id,
         company_id: job.company_id,
+        asset_plane: job.asset_plane,
+        network_scope_id: job.network_scope_id,
         target_source: job.target_source,
         target_source_ref: job.target_source_ref,
         scope: job.scope_snapshot ?? {},
@@ -603,6 +607,7 @@ function JobRow({
             <span className="max-w-[130px] truncate text-[11px] text-muted-foreground">{job.profile_name}</span>
           )}
           <ScanSourceBadge source={job.target_source} />
+          <ScanAssetPlaneBadge plane={job.asset_plane} networkScopeId={job.network_scope_id} />
         </div>
       </TableCell>
       <TableCell>
@@ -803,6 +808,8 @@ function CreateScanDialog({
   const [companyId, setCompanyId] = React.useState("0");
   const [useCompanyAssets, setUseCompanyAssets] = React.useState(false);
   const [icps, setICPs] = React.useState("");
+  const [assetPlane, setAssetPlane] = React.useState<"external" | "intranet">("external");
+  const [networkScopeId, setNetworkScopeId] = React.useState("");
   const [profileId, setProfileId] = React.useState("");
   const [placement, setPlacement] = React.useState("local_only");
   const [overflow, setOverflow] = React.useState(false);
@@ -849,6 +856,8 @@ function CreateScanDialog({
         name: name.trim() || undefined,
         profile_id: profileId ? Number(profileId) : undefined,
         company_id: companyId !== "" && companyId !== "0" ? Number(companyId) : undefined,
+        asset_plane: assetPlane,
+        network_scope_id: assetPlane === "intranet" && networkScopeId ? Number(networkScopeId) : undefined,
         scope: useCompanyScope ? { ...scope, company_assets: useCompanyAssets, icps: icpValues } : scope,
         node_placement: placement,
         allow_remote_overflow: placement === "local_first" && overflow,
@@ -865,6 +874,8 @@ function CreateScanDialog({
       setCompanyId("0");
       setUseCompanyAssets(false);
       setICPs("");
+      setAssetPlane("external");
+      setNetworkScopeId("");
       setOverflow(false);
       setExcludeText("");
       setExcludeKnown(false);
@@ -907,11 +918,25 @@ function CreateScanDialog({
             <CompanyAssetScopeField
               idPrefix="scan-job"
               companyId={companyId}
-              onCompanyChange={setCompanyId}
+              onCompanyChange={(value) => {
+                setCompanyId(value);
+                setNetworkScopeId("");
+              }}
               useAssets={useCompanyAssets}
               onUseAssetsChange={setUseCompanyAssets}
               icps={icps}
               onICPsChange={setICPs}
+            />
+            <ScanResourcePlaneField
+              idPrefix="scan-job"
+              assetPlane={assetPlane}
+              onAssetPlaneChange={(value) => {
+                setAssetPlane(value);
+                if (value === "external") setNetworkScopeId("");
+              }}
+              companyId={companyId}
+              networkScopeId={networkScopeId}
+              onNetworkScopeChange={setNetworkScopeId}
             />
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="grid gap-2">

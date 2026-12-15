@@ -34,6 +34,7 @@ type DBFinding struct {
 	Evidence           string
 	Worker             string
 	AssetIDs           []int64
+	AssetRefs          []AssetRefSummary
 	Status             string
 	ReportState        string // none / submitted / accepted / rejected / duplicate; separate from Status
 	PoELevel           int    // proof-of-exploitation level 0-4 (S1); 0 = none declared
@@ -137,6 +138,7 @@ func (d *DB) AddFinding(taskID, nodeID int64, vulnclass, name, severity, summary
 // so agent findings and standalone findings get identical dedup semantics.
 type findingQuerier interface {
 	QueryRow(query string, args ...any) *sql.Row
+	Exec(query string, args ...any) (sql.Result, error)
 }
 
 type findingInsert struct {
@@ -144,11 +146,13 @@ type findingInsert struct {
 	vulnclass, name, severity, summary, evidence string
 	worker, assetIDsJSON                         string
 	counterevidence, confidenceRationale         string
+	assetRefIDs                                  []int64
+	assetRefSource                               string
 }
 
 // insertFindingRow records one finding. The first observation of an identity
 // becomes the canonical row (dedup_key set); later observations keep their own
-// task/node history, get dedup_key = '' and point at it through duplicate_of.
+// task/node history, get dedup_key = ” and point at it through duplicate_of.
 // The returned id is always the row just inserted; duplicateOf is the canonical
 // id when this was a duplicate.
 func insertFindingRow(q findingQuerier, in findingInsert) (id int64, duplicateOf int64, err error) {
@@ -166,9 +170,9 @@ func insertFindingRow(q findingQuerier, in findingInsert) (id int64, duplicateOf
 	}
 	rawAssets, _ := json.Marshal(assetIDs)
 	in.assetIDsJSON = string(rawAssets)
-	fingerprint := findingFingerprint(in.vulnclass, in.name, in.severity, in.summary, in.evidence, assetIDs, taskID)
+	fingerprint := findingFingerprint(in.vulnclass, in.name, in.severity, in.summary, in.evidence, assetIDs, taskID, in.assetRefIDs...)
 	key := fingerprint
-	if len(assetIDs) == 0 && taskID == 0 {
+	if len(assetIDs) == 0 && len(in.assetRefIDs) == 0 && taskID == 0 {
 		// Without an asset or task there is no safe identity to merge on.
 		key = ""
 	}
@@ -180,7 +184,13 @@ VALUES(NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, ''
 RETURNING id`,
 			taskID, nodeID, in.vulnclass, in.name, in.severity, in.summary, in.evidence, in.worker,
 			in.assetIDsJSON, in.counterevidence, in.confidenceRationale, fingerprint).Scan(&id)
-		return id, 0, err
+		if err != nil {
+			return 0, 0, err
+		}
+		if err := insertFindingAssetRefs(q, id, in.assetRefIDs, in.assetRefSource); err != nil {
+			return 0, 0, err
+		}
+		return id, 0, nil
 	}
 
 	// ON CONFLICT on the partial unique index makes this race-safe even inside
@@ -195,6 +205,9 @@ RETURNING id`,
 		taskID, nodeID, in.vulnclass, in.name, in.severity, in.summary, in.evidence, in.worker,
 		in.assetIDsJSON, in.counterevidence, in.confidenceRationale, fingerprint, key).Scan(&id)
 	if err == nil {
+		if err := insertFindingAssetRefs(q, id, in.assetRefIDs, in.assetRefSource); err != nil {
+			return 0, 0, err
+		}
 		return id, 0, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -210,6 +223,12 @@ VALUES(NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, ''
 RETURNING id`,
 		taskID, nodeID, in.vulnclass, in.name, in.severity, in.summary, in.evidence, in.worker,
 		in.assetIDsJSON, in.counterevidence, in.confidenceRationale, fingerprint, duplicateOf).Scan(&id)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := insertFindingAssetRefs(q, id, in.assetRefIDs, in.assetRefSource); err != nil {
+		return 0, 0, err
+	}
 	return id, duplicateOf, err
 }
 
@@ -221,9 +240,11 @@ RETURNING id`,
 // host+path (plus query *names*, never values) identify the observation.
 // Findings with no asset anchor include the task id: without an owner there is
 // no safe cross-task merge.
-func findingFingerprint(vulnclass, name, severity, summary, evidence string, assetIDs []int64, taskID int64) string {
+func findingFingerprint(vulnclass, name, severity, summary, evidence string, assetIDs []int64, taskID int64, assetRefIDs ...int64) string {
 	ids := append([]int64(nil), assetIDs...)
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	refs := append([]int64(nil), assetRefIDs...)
+	sort.Slice(refs, func(i, j int) bool { return refs[i] < refs[j] })
 	parts := []string{
 		"fp2",
 		canonicalFindingClass(vulnclass),
@@ -239,7 +260,17 @@ func findingFingerprint(vulnclass, name, severity, summary, evidence string, ass
 		assetCount++
 		parts = append(parts, "asset:"+strconv.FormatInt(id, 10))
 	}
-	if assetCount == 0 {
+	seenRefs := map[int64]bool{}
+	refCount := 0
+	for _, id := range refs {
+		if id <= 0 || seenRefs[id] {
+			continue
+		}
+		seenRefs[id] = true
+		refCount++
+		parts = append(parts, "ref:"+strconv.FormatInt(id, 10))
+	}
+	if assetCount == 0 && refCount == 0 {
 		parts = append(parts, "task:"+strconv.FormatInt(taskID, 10))
 	}
 	parts = append(parts, "subject:"+findingEvidenceSubject(evidence, summary))
@@ -432,7 +463,14 @@ func (d *DB) ListFindings(limit int) ([]*DBFinding, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanFindings(rows)
+	out, err := scanFindings(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.hydrateFindingRefs(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // FindingFilter narrows a paginated findings query. Empty-string fields mean "no
@@ -615,6 +653,12 @@ func (d *DB) ListFindingsPage(f FindingFilter, page, pageSize int) ([]*DBFinding
 	}
 	defer rows.Close()
 	out, err := scanFindings(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = d.hydrateFindingRefs(out); err != nil {
+		return nil, 0, err
+	}
 	return out, total, err
 }
 
@@ -640,7 +684,14 @@ func (d *DB) ListFindingsFiltered(f FindingFilter, limit int) ([]*DBFinding, err
 		return nil, err
 	}
 	defer rows.Close()
-	return scanFindings(rows)
+	out, err := scanFindings(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.hydrateFindingRefs(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // orderBy is the list order: severity first when asked, newest first otherwise.
@@ -899,7 +950,13 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
 		out = append(out, f)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.hydrateFindingRefs(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // FindingStats is the whole-table aggregate powering the findings page's stat
@@ -1059,6 +1116,9 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 	if duplicateOf.Valid {
 		canonical := duplicateOf.Int64
 		f.DuplicateOf = &canonical
+	}
+	if err := d.hydrateFindingRefs([]*DBFinding{f}); err != nil {
+		return nil, err
 	}
 	return f, nil
 }
@@ -1281,9 +1341,10 @@ func (d *DB) SetFindingVulnClass(id int64, vulnclass string) (int64, error) {
 type FindingMeta struct {
 	TrafficCount int
 
-	ID       int64
-	Status   string
-	AssetIDs []int64
+	ID        int64
+	Status    string
+	AssetIDs  []int64
+	AssetRefs []AssetRefSummary
 }
 
 // FindingQuality is the report-only view of one standalone row: the triage meta
@@ -1346,7 +1407,25 @@ func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
 		_ = json.Unmarshal([]byte(aidsJSON), &m.AssetIDs)
 		out[nid] = m
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	ids := make([]int64, 0, len(out))
+	byID := make(map[int64]int64, len(out))
+	for nid, m := range out {
+		ids = append(ids, m.ID)
+		byID[m.ID] = nid
+	}
+	refs, err := d.findingRefsByIDs(ids)
+	if err != nil {
+		return out, err
+	}
+	for findingID, nid := range byID {
+		m := out[nid]
+		m.AssetRefs = refs[findingID]
+		out[nid] = m
+	}
+	return out, nil
 }
 
 // findingTrafficCountCol is the per-row bound-evidence count, spelled once so both
@@ -1388,5 +1467,23 @@ func (d *DB) FindingQualityByNodeID(taskID int64) (map[int64]FindingQuality, err
 		_ = json.Unmarshal([]byte(aidsJSON), &q.AssetIDs)
 		out[nid] = q
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	ids := make([]int64, 0, len(out))
+	byID := make(map[int64]int64, len(out))
+	for nid, q := range out {
+		ids = append(ids, q.ID)
+		byID[q.ID] = nid
+	}
+	refs, err := d.findingRefsByIDs(ids)
+	if err != nil {
+		return out, err
+	}
+	for findingID, nid := range byID {
+		q := out[nid]
+		q.AssetRefs = refs[findingID]
+		out[nid] = q
+	}
+	return out, nil
 }

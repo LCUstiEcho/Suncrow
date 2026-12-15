@@ -380,6 +380,7 @@ type RecordFindingInput struct {
 	VulnClass, Name, Severity, Summary, Evidence, Worker string
 	Counterevidence, ConfidenceRationale                 string // optional; "" = not given
 	AssetIDs                                             []int64
+	AssetRefIDs                                          []int64
 }
 
 type RecordedFinding struct {
@@ -415,11 +416,25 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 			return nil, errors.New("intent_id must be an intent of this task (intents of associated tasks are read-only)")
 		}
 	}
+	assetRefIDs, err := validateFindingAssetRefIDsTx(tx, in.TaskID, in.AssetRefIDs)
+	if err != nil {
+		return nil, err
+	}
 	// The severity comes from the model as free text. Store the canonical level
 	// ("High" -> "high"): the severity counters and the min_severity filter of
 	// the notification channels compare it exactly.
 	in.Severity = strings.ToLower(strings.TrimSpace(in.Severity))
-	payload, _ := json.Marshal(map[string]any{"vulnclass": in.VulnClass, "name": in.Name, "severity": in.Severity, "summary": in.Summary, "evidence": map[string]any{"by": in.Worker, "poc": in.Evidence}})
+	nodePayload := map[string]any{
+		"vulnclass": in.VulnClass,
+		"name":      in.Name,
+		"severity":  in.Severity,
+		"summary":   in.Summary,
+		"evidence":  map[string]any{"by": in.Worker, "poc": in.Evidence},
+	}
+	if len(assetRefIDs) > 0 {
+		nodePayload["asset_ref_ids"] = assetRefIDs
+	}
+	payload, _ := json.Marshal(nodePayload)
 	out := &RecordedFinding{}
 	if err := tx.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin)
 VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string(payload), in.Worker).Scan(&out.NodeID); err != nil {
@@ -427,6 +442,11 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 	}
 	for _, asset := range in.AssetIDs {
 		if _, err := tx.Exec(`INSERT INTO exploration_anchors(node_id,asset_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, out.NodeID, asset); err != nil {
+			return nil, err
+		}
+	}
+	for _, refID := range assetRefIDs {
+		if _, err := tx.Exec(`INSERT INTO exploration_asset_refs(node_id,asset_ref_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, out.NodeID, refID); err != nil {
 			return nil, err
 		}
 	}
@@ -441,12 +461,12 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 	}
 	raw, _ := json.Marshal(assets)
 	var duplicateOf int64
-	var err error
 	out.FindingID, duplicateOf, err = insertFindingRow(tx, findingInsert{
 		taskID: &in.TaskID, nodeID: &out.NodeID,
 		vulnclass: in.VulnClass, name: in.Name, severity: in.Severity, summary: in.Summary,
 		evidence: in.Evidence, worker: in.Worker, assetIDsJSON: string(raw),
 		counterevidence: in.Counterevidence, confidenceRationale: in.ConfidenceRationale,
+		assetRefIDs: assetRefIDs, assetRefSource: "agent",
 	})
 	if err != nil {
 		return nil, err
@@ -460,14 +480,15 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 	// write (see the function comment), so the return value is ignored.
 	if duplicateOf == 0 {
 		RecordNotificationEventTx(ctx, tx, notify.EventFindingCreated, out.FindingID, notify.Snapshot{
-			Kind:      notify.EventFindingCreated,
-			FindingID: out.FindingID,
-			TaskID:    in.TaskID,
-			VulnClass: in.VulnClass,
-			Name:      in.Name,
-			Severity:  in.Severity,
-			Summary:   in.Summary,
-			AssetIDs:  assets,
+			Kind:        notify.EventFindingCreated,
+			FindingID:   out.FindingID,
+			TaskID:      in.TaskID,
+			VulnClass:   in.VulnClass,
+			Name:        in.Name,
+			Severity:    in.Severity,
+			Summary:     in.Summary,
+			AssetIDs:    assets,
+			AssetRefIDs: assetRefIDs,
 		})
 	}
 	if err := AddFindingTrafficTx(tx, out.FindingID, prepared); err != nil {

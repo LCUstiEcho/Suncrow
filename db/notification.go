@@ -490,6 +490,45 @@ func (d *DB) NotificationAssetNames(ctx context.Context, ids []int64) ([]string,
 	return out, nil
 }
 
+// NotificationAssetRefNames resolves cross-plane ref ids into display labels
+// with their plane/kind suffix so push messages stay unambiguous.
+func (d *DB) NotificationAssetRefNames(ctx context.Context, ids []int64) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ph, args := placeholders(1, ids)
+	rows, err := d.QueryContext(ctx, `SELECT id, plane, kind, COALESCE(NULLIF(display_name, ''), ref_key) FROM asset_refs WHERE id IN (`+ph+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	labels := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var plane, kind, name string
+		if err := rows.Scan(&id, &plane, &kind, &name); err != nil {
+			return nil, err
+		}
+		if name == "" {
+			continue
+		}
+		labels[id] = name + " (" + plane + "/" + kind + ")"
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		label := labels[id]
+		if label != "" && !seen[label] {
+			seen[label] = true
+			out = append(out, label)
+		}
+	}
+	return out, nil
+}
+
 // assetDisplayName picks the most recognizable identifier for an asset type.
 // It falls back to an empty string and lets the caller decide how to present an asset
 // whose name cannot be resolved — this function does not invent placeholders, otherwise
@@ -702,17 +741,28 @@ FROM findings WHERE id=$1 FOR UPDATE`, id).
 	}
 	var assets []int64
 	_ = json.Unmarshal(assetIDs, &assets)
+	var assetRefIDs []int64
+	if refRows, refErr := tx.QueryContext(ctx, `SELECT asset_ref_id FROM finding_asset_refs WHERE finding_id=$1 ORDER BY asset_ref_id`, id); refErr == nil {
+		for refRows.Next() {
+			var refID int64
+			if scanErr := refRows.Scan(&refID); scanErr == nil {
+				assetRefIDs = append(assetRefIDs, refID)
+			}
+		}
+		refRows.Close()
+	}
 	notified = RecordNotificationEventTx(ctx, tx, notify.EventFindingStatusChanged, id, notify.Snapshot{
-		Kind:       notify.EventFindingStatusChanged,
-		FindingID:  id,
-		TaskID:     taskID.Int64,
-		VulnClass:  vulnclass,
-		Name:       name,
-		Severity:   severity,
-		Summary:    summary,
-		AssetIDs:   assets,
-		FromStatus: from,
-		ToStatus:   status,
+		Kind:        notify.EventFindingStatusChanged,
+		FindingID:   id,
+		TaskID:      taskID.Int64,
+		VulnClass:   vulnclass,
+		Name:        name,
+		Severity:    severity,
+		Summary:     summary,
+		AssetIDs:    assets,
+		AssetRefIDs: assetRefIDs,
+		FromStatus:  from,
+		ToStatus:    status,
 	})
 	return from, true, true, notified, nil
 }

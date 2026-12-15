@@ -74,8 +74,9 @@ func (s *ExplorationStore) FindingsSharingAssets(assetIDs []int64, excludeTask i
 // FindingDedupMeta carries the finding metadata needed by deterministic
 // fingerprint deduplication (#473) without requiring any schema migration.
 type FindingDedupMeta struct {
-	AssetIDs []int64
-	Status   string
+	AssetIDs    []int64
+	AssetRefIDs []int64
+	Status      string
 }
 
 // FindingDedupMetadata returns asset_ids and status keyed by finding id.
@@ -119,6 +120,70 @@ func (s *ExplorationStore) FindingDedupMetadata(findingIDs []int64) (map[int64]F
 		var aids []int64
 		_ = json.Unmarshal(rawAssets, &aids)
 		out[id] = FindingDedupMeta{AssetIDs: aids, Status: status}
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	refRows, err := s.db.Query(
+		`SELECT finding_id, asset_ref_id FROM finding_asset_refs WHERE finding_id = ANY($1::bigint[])`,
+		formatBigintArray(findingIDs),
+	)
+	if err != nil {
+		return out, err
+	}
+	defer refRows.Close()
+	for refRows.Next() {
+		var findingID, refID int64
+		if err := refRows.Scan(&findingID, &refID); err != nil {
+			return out, err
+		}
+		m := out[findingID]
+		m.AssetRefIDs = append(m.AssetRefIDs, refID)
+		out[findingID] = m
+	}
+	return out, refRows.Err()
+}
+
+// FindingsSharingRefs returns finding nodes from OTHER tasks that reference at
+// least one of refIDs through finding_asset_refs.
+func (s *ExplorationStore) FindingsSharingRefs(refIDs []int64, excludeTask int64, limit int) ([]*Node, error) {
+	refIDs = sortedUniqueInt64(refIDs)
+	if len(refIDs) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`
+SELECT `+prefixedNodeCols+`, f.id, f.task_id
+FROM findings f
+JOIN exploration_nodes n ON n.id = f.node_id
+WHERE f.task_id <> $1
+  AND EXISTS (
+      SELECT 1 FROM finding_asset_refs far
+      WHERE far.finding_id = f.id
+        AND far.asset_ref_id = ANY($2::bigint[])
+  )
+ORDER BY f.id DESC
+LIMIT $3`, excludeTask, formatBigintArray(refIDs), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Node
+	for rows.Next() {
+		var n Node
+		var payload []byte
+		var findingID, taskID int64
+		if err := rows.Scan(&n.ID, &n.Kind, &payload, &n.Priority, &n.State, &n.Origin, &n.Owner,
+			&n.BlockedReason, &n.DeleteReason, &n.CreatedAt, &findingID, &taskID); err != nil {
+			return nil, err
+		}
+		n.Payload = payload
+		n.FindingID = findingID
+		n.SourceTaskID = taskID
+		n.Inherited = true
+		out = append(out, &n)
 	}
 	return out, rows.Err()
 }

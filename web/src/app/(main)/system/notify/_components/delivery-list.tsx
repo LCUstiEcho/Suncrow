@@ -5,6 +5,7 @@ import * as React from "react";
 import { RefreshCwIcon, RotateCcwIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -120,16 +121,19 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
                     {formatTime(d.created_at)}
                   </TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline" className={toneClasses[statusMeta("severity", d.severity).tone]}>
-                        {statusMeta("severity", d.severity).label}
-                      </Badge>
-                      <span className="truncate text-sm">{d.title || t("(untitled)")}</span>
-                      {d.event_kind === "finding_status_changed" && (
-                        <Badge variant="outline" className="shrink-0">
-                          {t("Status change")}
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline" className={toneClasses[statusMeta("severity", d.severity).tone]}>
+                          {statusMeta("severity", d.severity).label}
                         </Badge>
-                      )}
+                        <span className="truncate text-sm">{d.title || t("(untitled)")}</span>
+                        {d.event_kind === "finding_status_changed" && (
+                          <Badge variant="outline" className="shrink-0">
+                            {t("Status change")}
+                          </Badge>
+                        )}
+                      </div>
+                      <AssetRefBadges refs={d.asset_refs} max={3} />
                     </div>
                   </TableCell>
                   <TableCell className="text-sm">{d.channel_name}</TableCell>

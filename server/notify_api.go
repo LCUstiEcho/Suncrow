@@ -56,8 +56,9 @@ type notifyDeliveryDTO struct {
 	NextAttempt time.Time  `json:"next_attempt_at"`
 	// Message title digest, so the history list can show what this delivery is
 	// about without expanding it.
-	Title    string `json:"title"`
-	Severity string `json:"severity"`
+	Title     string        `json:"title"`
+	Severity  string        `json:"severity"`
+	AssetRefs []AssetRefDTO `json:"asset_refs,omitempty"`
 }
 
 func toNotifyChannelDTO(ch *db.NotificationChannel) notifyChannelDTO {
@@ -87,7 +88,7 @@ func toNotifyChannelDTO(ch *db.NotificationChannel) notifyChannelDTO {
 	}
 }
 
-func toNotifyDeliveryDTO(dl *db.NotificationDelivery) notifyDeliveryDTO {
+func toNotifyDeliveryDTO(dl *db.NotificationDelivery, refByID map[int64]db.AssetRefSummary) notifyDeliveryDTO {
 	snap, _ := parseSnapshot(dl)
 	dto := notifyDeliveryDTO{
 		ID:          dl.ID,
@@ -105,6 +106,13 @@ func toNotifyDeliveryDTO(dl *db.NotificationDelivery) notifyDeliveryDTO {
 		NextAttempt: dl.NextAttemptAt,
 		Severity:    snap.Severity,
 	}
+	refs := make([]db.AssetRefSummary, 0, len(snap.AssetRefIDs))
+	for _, refID := range snap.AssetRefIDs {
+		if ref, ok := refByID[refID]; ok {
+			refs = append(refs, ref)
+		}
+	}
+	dto.AssetRefs = findingAssetRefDTOs(refs)
 	if snap.Headline != "" {
 		dto.Title = snap.Headline
 	} else if snap.Name != "" {
@@ -510,9 +518,33 @@ func (s *Server) notifyListDeliveries(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	refIDSet := map[int64]bool{}
+	for _, dl := range items {
+		snap, _ := parseSnapshot(dl)
+		for _, refID := range snap.AssetRefIDs {
+			if refID > 0 {
+				refIDSet[refID] = true
+			}
+		}
+	}
+	refIDs := make([]int64, 0, len(refIDSet))
+	for refID := range refIDSet {
+		refIDs = append(refIDs, refID)
+	}
+	refByID := map[int64]db.AssetRefSummary{}
+	if len(refIDs) > 0 {
+		summaries, err := pg.AssetRefSummaries(refIDs)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		for _, summary := range summaries {
+			refByID[summary.RefID] = summary
+		}
+	}
 	out := make([]notifyDeliveryDTO, 0, len(items))
 	for _, dl := range items {
-		out = append(out, toNotifyDeliveryDTO(dl))
+		out = append(out, toNotifyDeliveryDTO(dl, refByID))
 	}
 	writeJSON(w, 200, map[string]any{"deliveries": out, "total": total, "page": page, "page_size": pageSize})
 }

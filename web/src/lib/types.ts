@@ -44,6 +44,22 @@ export interface Task {
   budget_turns?: number;
   planning?: TaskPlanning; // planner recovery state; task detail only, absent without a planner_progress row
   target_gate?: boolean; // target approval gate (opt-in; defaults on for scoped tasks); off = no network-target approval and no target rule enforcement
+  asset_refs?: TaskAssetRefItem[]; // cross-plane asset references, task detail only
+}
+
+export interface AssetRefSummary {
+  ref_id: string;
+  plane: "external" | "intranet" | "cloud";
+  kind: string;
+  name: string;
+  ref_key?: string;
+  owner_scope?: string;
+  owner_scope_id?: string;
+}
+
+export interface TaskAssetRefItem extends AssetRefSummary {
+  role?: string;
+  source_kind?: string;
 }
 
 // TaskPlanning is the planner_progress row of GET /tasks/{id}.
@@ -501,6 +517,7 @@ export type AssetPlaneCapabilityState =
   | "configured_not_synced"
   | "syncing"
   | "ready"
+  | "empty"
   | "stale"
   | "error"
   | "disabled"
@@ -515,6 +532,7 @@ export interface AssetPlaneCapability {
   last_success_at?: string;
   stale_after?: string;
   last_error?: string;
+  detail?: Record<string, unknown>;
 }
 
 export interface AssetPlaneSource {
@@ -530,6 +548,59 @@ export interface AssetPlaneSource {
   last_error?: string;
 }
 
+export interface AssetPlaneSourceCapabilityDetail {
+  key: string;
+  state: AssetPlaneCapabilityState;
+  last_success_at?: string;
+  last_error?: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface AssetPlaneSourceDetail {
+  id: number;
+  owner_scope_id: number;
+  plane: AssetPlaneKind;
+  source_kind: string;
+  source_key: string;
+  name: string;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  status: string;
+  credential_configured: boolean;
+  sync_cursor_set: boolean;
+  last_attempt_at?: string;
+  last_success_at?: string;
+  last_full_sync_at?: string;
+  stale_after?: string;
+  next_sync_at?: string;
+  last_error: string;
+  sync_interval_minutes: number;
+  capabilities: AssetPlaneSourceCapabilityDetail[];
+}
+
+export interface AssetPlaneSourceInput {
+  source_key?: string;
+  source_kind: string;
+  name?: string;
+  config: Record<string, unknown>;
+  credentials?: Record<string, string>;
+  clear_credentials?: boolean;
+  enabled?: boolean;
+  sync_interval_minutes?: number;
+}
+
+export interface AssetPlaneSourceRun {
+  id: number;
+  source_id: number;
+  mode: "manual" | "scheduled" | "full" | "incremental";
+  status: "running" | "succeeded" | "failed";
+  started_at: string;
+  finished_at?: string;
+  duration_ms: number;
+  counts?: Record<string, number>;
+  error: string;
+}
+
 export interface AssetPlaneNetworkScope {
   id: number;
   name: string;
@@ -538,6 +609,7 @@ export interface AssetPlaneNetworkScope {
   status: string;
   provisional: boolean;
   source_kind?: string;
+  labels?: Record<string, unknown>;
 }
 
 export interface AssetPlaneOverview {
@@ -621,13 +693,63 @@ export interface AssetPlaneRelation {
   confirmed_at?: string;
 }
 
+export interface AssetPlaneStructured {
+  acl_entries?: Record<string, unknown>[];
+  adcs_authorities?: Record<string, unknown>[];
+  adcs_templates?: Record<string, unknown>[];
+  ous?: Record<string, unknown>[];
+  gpos?: Record<string, unknown>[];
+  trusts?: Record<string, unknown>[];
+  addresses?: Record<string, unknown>[];
+  directory_bindings?: Record<string, unknown>[];
+  local_identities?: Record<string, unknown>[];
+  services?: Record<string, unknown>[];
+  apps?: Record<string, unknown>[];
+  nat_views?: Record<string, unknown>[];
+  pim_assignments?: Record<string, unknown>[];
+  conditional_access_policies?: Record<string, unknown>[];
+  rbac_assignments?: Record<string, unknown>[];
+  app_permission_grants?: Record<string, unknown>[];
+  federation_configs?: Record<string, unknown>[];
+  external_tenants?: Record<string, unknown>[];
+  intune_records?: Record<string, unknown>[];
+}
+
 export interface AssetPlaneDetail {
   plane: AssetPlaneKind;
   owner_scope: AssetOwnerScope;
   item: AssetPlaneItem;
   fields: Record<string, unknown>;
+  structured?: AssetPlaneStructured;
   observations: AssetPlaneObservation[];
   relations: AssetPlaneRelation[];
+}
+
+export interface AssetPlaneDHCPLease {
+  lease_id?: string;
+  ip_address: string;
+  mac_address?: string;
+  hostname?: string;
+  network_scope_id?: number;
+  valid_from?: string;
+  valid_to?: string;
+  extra?: Record<string, unknown>;
+}
+
+export interface AssetPlaneDHCPLeaseSnapshot {
+  full?: boolean;
+  started_at?: string;
+  leases: AssetPlaneDHCPLease[];
+}
+
+export interface AssetPlaneApplyResult {
+  created: number;
+  updated: number;
+  stale: number;
+  deleted: number;
+  observations: number;
+  relations: number;
+  counts: Record<string, number>;
 }
 
 export interface AssetHealth {
@@ -1129,6 +1251,7 @@ export interface ExplorationNodePage {
   refs: Record<string, TaskNode>;
   // node id → assets anchored to that node (shown alongside broadcast expansion, incl. this page's nodes and their neighbors).
   assets: Record<string, FindingAsset[]>;
+  asset_refs?: Record<string, AssetRefSummary[]>;
 }
 
 export interface ExplorationNodeQuery {
@@ -1218,6 +1341,7 @@ export interface Finding {
   source_task_id?: string;
   inherited?: boolean;
   assets?: FindingAsset[];
+  asset_refs?: AssetRefSummary[]; // cross-plane references (intranet/cloud), external assets remain in assets
   ts: string;
 }
 
@@ -1932,6 +2056,7 @@ export interface NotificationDelivery {
   next_attempt_at: string;
   title: string;
   severity: string;
+  asset_refs?: AssetRefSummary[];
 }
 
 // ---- LLM config ----
@@ -2866,6 +2991,8 @@ export interface ScanJob {
   id: number;
   task_id?: number;
   company_id?: number;
+  asset_plane?: "external" | "intranet";
+  network_scope_id?: number;
   name: string;
   profile_id?: number;
   profile_name?: string;
@@ -3433,6 +3560,8 @@ export interface ScanSchedule {
   profile_id: number;
   company_id?: number;
   scope: Record<string, unknown>;
+  asset_plane?: "external" | "intranet";
+  network_scope_id?: number;
   node_placement: ScanNodePlacement;
   pinned_node_id?: number;
   allow_remote_overflow: boolean;
@@ -3505,6 +3634,13 @@ export interface RiskCalendarFinding {
   task_id: number;
   created_at: string;
   assets: RiskCalendarAsset[];
+  asset_refs?: {
+    ref_id: number;
+    plane: string;
+    kind: string;
+    name: string;
+    owner_scope?: string;
+  }[];
 }
 
 export interface RiskCalendarUpcoming {

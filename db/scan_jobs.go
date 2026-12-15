@@ -27,6 +27,8 @@ var ErrScanJobState = errors.New("scan job state does not allow this operation")
 type CreateScanJobReq struct {
 	TaskID              int64
 	CompanyID           int64
+	AssetPlane          string
+	NetworkScopeID      *int64
 	ProfileID           int64
 	Name                string
 	TargetSource        string
@@ -51,6 +53,21 @@ func (s *ScanStore) CreateScanJob(req CreateScanJobReq) (*scan.Job, error) {
 	}
 	if !scan.ValidTargetSource(req.TargetSource) {
 		return nil, fmt.Errorf("invalid target_source %q", req.TargetSource)
+	}
+	req.AssetPlane = strings.TrimSpace(req.AssetPlane)
+	if req.AssetPlane == "" {
+		req.AssetPlane = scan.AssetPlaneExternal
+	}
+	if !scan.ValidScanAssetPlane(req.AssetPlane) {
+		return nil, fmt.Errorf("invalid asset_plane %q", req.AssetPlane)
+	}
+	if req.NetworkScopeID != nil {
+		if *req.NetworkScopeID <= 0 {
+			return nil, errors.New("network_scope_id must be a positive integer")
+		}
+		if req.AssetPlane != scan.AssetPlaneIntranet {
+			return nil, errors.New("network_scope_id is only allowed for intranet scan jobs")
+		}
 	}
 	if req.NodePlacement == "" {
 		req.NodePlacement = scan.NodePlacementLocalOnly
@@ -122,20 +139,51 @@ SELECT id FROM scan_profiles WHERE name='web-baseline' ORDER BY version DESC LIM
 	}
 	targetRef := rawJSONOrObject(req.TargetSourceRef)
 	options := rawJSONOrObject(req.Options)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	var ownerScopeID int64
+	var networkScopeID any
+	if req.AssetPlane == scan.AssetPlaneIntranet {
+		ownerScopeID, err = ensureScanOwnerScopeTx(tx, req.CompanyID)
+		if err != nil {
+			return nil, err
+		}
+		if req.NetworkScopeID != nil {
+			if err := validateScanNetworkScopeTx(tx, ownerScopeID, *req.NetworkScopeID); err != nil {
+				return nil, err
+			}
+			networkScopeID = *req.NetworkScopeID
+		}
+	}
 	var id int64
-	err = s.db.QueryRow(`
+	err = tx.QueryRow(`
 INSERT INTO scan_jobs(
-    task_id, company_id, name, profile_id, status, origin, target_source,
+    task_id, company_id, asset_plane, network_scope_id, name, profile_id, status, origin, target_source,
     target_source_ref, scope_snapshot, node_placement, pinned_node_id,
     allow_remote_overflow, options, created_by
 ) VALUES (
-    NULLIF($1,0), NULLIF($2,0), $3, $4, 'draft', 'manual', $5,
-    $6::jsonb, $7::jsonb, $8, $9, $10, $11::jsonb, $12
+    NULLIF($1,0), NULLIF($2,0), $3, $4, $5, $6, 'draft', 'manual', $7,
+    $8::jsonb, $9::jsonb, $10, $11, $12, $13::jsonb, $14
 ) RETURNING id`,
-		req.TaskID, req.CompanyID, name, req.ProfileID, req.TargetSource,
+		req.TaskID, req.CompanyID, req.AssetPlane, networkScopeID, name, req.ProfileID, req.TargetSource,
 		targetRef, snapshot, req.NodePlacement, req.PinnedNodeID,
 		req.AllowRemoteOverflow, options, strings.TrimSpace(req.CreatedBy)).Scan(&id)
 	if err != nil {
+		return nil, err
+	}
+	if req.AssetPlane == scan.AssetPlaneIntranet && networkScopeID == nil {
+		scopeID, err := ensureScanNetworkScopeTx(tx, ownerScopeID, id, name, scope)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(`UPDATE scan_jobs SET network_scope_id=$2 WHERE id=$1`, id, scopeID); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.GetScanJob(id)

@@ -225,6 +225,16 @@ func (s *ExplorationStore) Root() (description, goal string, err error) {
 
 // AddNode writes a typed reasoning node with optional anchors to asset ids.
 func (s *ExplorationStore) AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error) {
+	return s.AddNodeWithAssetRefs(kind, payload, priority, state, origin, anchors, nil)
+}
+
+// AddNodeWithAssetRefs writes a reasoning node and records optional
+// cross-plane asset references in the same transaction as the node itself.
+func (s *ExplorationStore) AddNodeWithAssetRefs(kind string, payload map[string]any, priority int, state, origin string, anchors []int64, assetRefIDs []int64) (int64, error) {
+	refIDs, err := normalizeAssetRefIDs(assetRefIDs)
+	if err != nil {
+		return 0, err
+	}
 	raw, _ := json.Marshal(payload)
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -235,6 +245,11 @@ func (s *ExplorationStore) AddNode(kind string, payload map[string]any, priority
 	// checked assets through commit, closing the check/insert deletion race.
 	if kind == KindFact && len(anchors) > 0 {
 		if err := checkFactAnchorAssets(tx, anchors); err != nil {
+			return 0, err
+		}
+	}
+	if len(refIDs) > 0 {
+		if err := checkExplorationAssetRefs(tx, refIDs); err != nil {
 			return 0, err
 		}
 	}
@@ -250,7 +265,46 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
 			return 0, err
 		}
 	}
+	for _, refID := range refIDs {
+		if _, err := tx.Exec(`INSERT INTO exploration_asset_refs(node_id, asset_ref_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, id, refID); err != nil {
+			return 0, err
+		}
+	}
 	return id, tx.Commit()
+}
+
+func checkExplorationAssetRefs(tx *sql.Tx, ids []int64) error {
+	rows, err := tx.Query("SELECT id FROM asset_refs WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE", ids)
+	if err != nil {
+		return err
+	}
+	found := make(map[int64]bool, len(ids))
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		found[id] = true
+	}
+	err = rows.Err()
+	closeErr := rows.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	var missing []int64
+	for _, id := range ids {
+		if !found[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) != 0 {
+		return fmt.Errorf("asset_ref_ids do not exist: %v; use ref_id values from asset-plane search or context tools", missing)
+	}
+	return nil
 }
 
 func checkFactAnchorAssets(tx *sql.Tx, ids []int64) error {
@@ -289,6 +343,10 @@ func checkFactAnchorAssets(tx *sql.Tx, ids []int64) error {
 
 // AddIntent is a convenience: an open intent.
 func (s *ExplorationStore) AddIntent(payload map[string]any, priority int, anchors []int64, origin string) (int64, error) {
+	return s.AddIntentWithAssetRefs(payload, priority, anchors, nil, origin)
+}
+
+func (s *ExplorationStore) AddIntentWithAssetRefs(payload map[string]any, priority int, anchors []int64, assetRefIDs []int64, origin string) (int64, error) {
 	if origin == "" {
 		origin = "planner"
 	}
@@ -296,7 +354,7 @@ func (s *ExplorationStore) AddIntent(payload map[string]any, priority int, ancho
 	if err != nil {
 		return 0, err
 	}
-	return s.AddNode("intent", normalized, priority, "open", origin, anchors)
+	return s.AddNodeWithAssetRefs("intent", normalized, priority, "open", origin, anchors, assetRefIDs)
 }
 
 // AddGoal writes a goal node (state open).
@@ -328,6 +386,37 @@ func (s *ExplorationStore) Anchor(nodeID, assetID int64) error {
 	}
 	_, err := s.db.Exec(`INSERT INTO exploration_anchors(node_id, asset_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, nodeID, assetID)
 	return err
+}
+
+// AnchorAssetRef records a node→cross-plane asset reference edge. It requires
+// the node to belong to this exploration; the edge is idempotent.
+func (s *ExplorationStore) AnchorAssetRef(nodeID, assetRefID int64) error {
+	if nodeID <= 0 || assetRefID <= 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var nodeExists int
+	if err := tx.QueryRow(`SELECT 1 FROM exploration_nodes WHERE id=$1 AND exploration_id=$2`, nodeID, s.expID).Scan(&nodeExists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("exploration node %d not found in this exploration", nodeID)
+		}
+		return err
+	}
+	var refExists int
+	if err := tx.QueryRow(`SELECT 1 FROM asset_refs WHERE id=$1`, assetRefID).Scan(&refExists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("asset_ref_id %d does not exist", assetRefID)
+		}
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO exploration_asset_refs(node_id, asset_ref_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, nodeID, assetRefID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Link adds a typed exploration edge (idempotent).
@@ -2619,6 +2708,29 @@ ORDER BY en.id DESC`, assetID, s.expID)
 		return nil, err
 	}
 	defer rows.Close()
+	return scanAssetRefs(rows)
+}
+
+// AssetRefsByAssetRefID returns the intents / facts / findings / hints in THIS
+// exploration linked to the given cross-plane asset reference.
+func (s *ExplorationStore) AssetRefsByAssetRefID(assetRefID int64) ([]AssetRef, error) {
+	if assetRefID <= 0 {
+		return []AssetRef{}, nil
+	}
+	rows, err := s.db.Query(`
+SELECT en.id, en.kind, en.state, en.payload
+FROM exploration_asset_refs ear
+JOIN exploration_nodes en ON en.id = ear.node_id
+WHERE ear.asset_ref_id = $1 AND en.exploration_id = $2 AND en.kind IN ('intent','fact','finding','hint')
+ORDER BY en.id DESC`, assetRefID, s.expID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAssetRefs(rows)
+}
+
+func scanAssetRefs(rows *sql.Rows) ([]AssetRef, error) {
 	out := []AssetRef{}
 	for rows.Next() {
 		var r AssetRef
@@ -2635,6 +2747,33 @@ ORDER BY en.id DESC`, assetID, s.expID)
 			}
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// NodeAssetRefs returns cross-plane asset_ref_ids linked to the given nodes in
+// this exploration, keyed by exploration node id.
+func (s *ExplorationStore) NodeAssetRefs(ids []int64) (map[int64][]int64, error) {
+	out := map[int64][]int64{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.Query(`
+SELECT ear.node_id, ear.asset_ref_id
+FROM exploration_asset_refs ear
+JOIN exploration_nodes en ON en.id = ear.node_id
+WHERE en.exploration_id = $1 AND ear.node_id = ANY($2::bigint[])
+ORDER BY ear.node_id, ear.asset_ref_id`, s.expID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var nodeID, refID int64
+		if err := rows.Scan(&nodeID, &refID); err != nil {
+			return nil, err
+		}
+		out[nodeID] = append(out[nodeID], refID)
 	}
 	return out, rows.Err()
 }

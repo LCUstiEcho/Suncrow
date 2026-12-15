@@ -8,6 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { BackLink } from "@/components/back-link";
 import { CopyButton } from "@/components/copy-button";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
@@ -470,17 +471,23 @@ function FindingDetailInner() {
 
                 {/* Assets */}
                 <FieldRow label={t("Assets")}>
-                  {finding.assets && finding.assets.length > 0 ? (
-                    <div className="flex flex-wrap justify-end gap-1">
-                      {finding.assets.map((a) => (
-                        <code
-                          key={a.id}
-                          className="max-w-[16rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
-                          title={`${a.type} · ${a.label}`}
-                        >
-                          {a.label}
-                        </code>
-                      ))}
+                  {(finding.assets && finding.assets.length > 0) ||
+                  finding.asset_refs?.some((ref) => ref.plane !== "external") ? (
+                    <div className="flex min-w-0 flex-col items-end gap-1">
+                      {finding.assets && finding.assets.length > 0 ? (
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {finding.assets.map((a) => (
+                            <code
+                              key={a.id}
+                              className="max-w-[16rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
+                              title={`${a.type} · ${a.label}`}
+                            >
+                              {a.label}
+                            </code>
+                          ))}
+                        </div>
+                      ) : null}
+                      <AssetRefBadges refs={finding.asset_refs} max={8} className="justify-end" />
                     </div>
                   ) : (
                     <span className="text-muted-foreground">—</span>

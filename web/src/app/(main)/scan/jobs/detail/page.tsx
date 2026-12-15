@@ -53,6 +53,7 @@ import { useAuth } from "@/providers/auth-provider";
 import {
   JsonBlock,
   SCAN_JOB_STATUS_META,
+  ScanAssetPlaneBadge,
   ScanSourceBadge,
   ScanStatusBadge,
   ScanTime,
@@ -109,6 +110,7 @@ export default function ScanJobDetailPage() {
   const [diffLoading, setDiffLoading] = React.useState(false);
   const [diffFilter, setDiffFilter] = React.useState<"all" | "added" | "changed" | "removed">("all");
   const [diffField, setDiffField] = React.useState("");
+  const [networkScopeName, setNetworkScopeName] = React.useState("");
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState("");
   const [selectedItem, setSelectedItem] = React.useState<ScanWorkItem | null>(null);
@@ -177,6 +179,31 @@ export default function ScanJobDetailPage() {
     }
   }, [jobID, obsView]);
   React.useEffect(() => setVisibleInterval(load, 4000), [load]);
+
+  const jobAssetPlane = job?.asset_plane;
+  const jobNetworkScopeID = job?.network_scope_id;
+  const jobCompanyID = job?.company_id;
+  React.useEffect(() => {
+    if (jobAssetPlane !== "intranet" || !jobNetworkScopeID) {
+      setNetworkScopeName("");
+      return;
+    }
+    let cancelled = false;
+    const ownerScope = jobCompanyID ? `company:${jobCompanyID}` : "unassigned";
+    api
+      .assetPlaneNetworkScopes("intranet", ownerScope, true)
+      .then((res) => {
+        if (cancelled) return;
+        const match = (res.items ?? []).find((scope) => scope.id === jobNetworkScopeID);
+        setNetworkScopeName(match?.name || `#${jobNetworkScopeID}`);
+      })
+      .catch(() => {
+        if (!cancelled) setNetworkScopeName(`#${jobNetworkScopeID}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [jobAssetPlane, jobCompanyID, jobNetworkScopeID]);
 
   const companyID = job?.company_id;
   const jobReady = job !== null;
@@ -310,6 +337,11 @@ export default function ScanJobDetailPage() {
             <span className="font-mono text-muted-foreground text-sm">#{job.id}</span>
             <ScanStatusBadge status={job.status} />
             <ScanSourceBadge source={job.target_source} />
+            <ScanAssetPlaneBadge
+              plane={job.asset_plane}
+              networkScopeId={job.network_scope_id}
+              networkScopeName={networkScopeName}
+            />
           </h1>
           <p className="mt-1 text-muted-foreground text-xs">
             {job.profile_name || t("No workflow")} · {t("Created")} <ScanTime value={job.created_at} /> · {t("Started")}{" "}

@@ -112,11 +112,15 @@ FROM scan_work_items WHERE id=$1 FOR UPDATE`, batch.WorkItemID).
 		return nil, fmt.Errorf("engine mismatch: work item is %s", engine)
 	}
 	var (
-		jobStatus string
-		companyID sql.NullInt64
+		jobStatus      string
+		companyID      sql.NullInt64
+		assetPlane     string
+		networkScopeID sql.NullInt64
 	)
-	if err := tx.QueryRow(`SELECT status, COALESCE(task_id,0), company_id FROM scan_jobs WHERE id=$1 FOR UPDATE`, jobID).
-		Scan(&jobStatus, &taskID, &companyID); err != nil {
+	if err := tx.QueryRow(`
+SELECT status, COALESCE(task_id,0), company_id, COALESCE(asset_plane,'external'), network_scope_id
+FROM scan_jobs WHERE id=$1 FOR UPDATE`, jobID).
+		Scan(&jobStatus, &taskID, &companyID, &assetPlane, &networkScopeID); err != nil {
 		return nil, err
 	}
 	if jobStatus == scan.JobStatusCancelled || jobStatus == scan.JobStatusCancelling {
@@ -144,6 +148,30 @@ RETURNING id`,
 	}
 	if runInstance != "" && (runInstance != batch.NodeInstanceID || runEpoch != batch.LeaseEpoch) {
 		return nil, ErrScanLeaseStale
+	}
+	var intranetCtx *intranetScanContext
+	var jobNetworkScopeID *int64
+	if networkScopeID.Valid {
+		value := networkScopeID.Int64
+		jobNetworkScopeID = &value
+	}
+	if assetPlane == scan.AssetPlaneIntranet {
+		ownerScopeID, err := ensureScanOwnerScopeTx(tx, companyID.Int64)
+		if err != nil {
+			return nil, err
+		}
+		sourceID, err := ensureInternalScanSourceTx(tx, ownerScopeID)
+		if err != nil {
+			return nil, err
+		}
+		intranetCtx = &intranetScanContext{
+			ownerScopeID: ownerScopeID,
+			sourceID:     sourceID,
+			jobID:        jobID,
+			runID:        runID,
+			taskID:       taskID.Int64,
+			engine:       batch.Engine,
+		}
 	}
 	if batch.Status == "" {
 		batch.Status = scan.RunStatusSucceeded
@@ -198,7 +226,7 @@ RETURNING id`,
 			return nil, fmt.Errorf("observation %d: %w", i, err)
 		}
 		result.Observations++
-		applied, err := applyObservationTx(as, tx, jobID, runID, obsID, taskID.Int64, companyID.Int64, batch.Engine, defaultCategory, redact, obs)
+		applied, err := applyObservationTx(as, tx, jobID, runID, obsID, taskID.Int64, companyID.Int64, batch.Engine, defaultCategory, redact, obs, assetPlane, jobNetworkScopeID, intranetCtx)
 		if err != nil {
 			return nil, fmt.Errorf("observation %d: %w", i, err)
 		}
@@ -210,6 +238,11 @@ RETURNING id`,
 		}
 		if applied.Candidate {
 			result.Candidates++
+		}
+	}
+	if intranetCtx != nil {
+		if err := touchInternalScanSourceTx(tx, intranetCtx.sourceID, time.Now().UTC()); err != nil {
+			return nil, err
 		}
 	}
 	summary, _ := json.Marshal(map[string]any{
@@ -275,7 +308,7 @@ func candidatePolicy(params []byte) (string, bool) {
 	return category, redact
 }
 
-func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID, companyID int64, engine, defaultCategory string, redact bool, obs scan.ScanObservation) (observationApplied, error) {
+func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID, companyID int64, engine, defaultCategory string, redact bool, obs scan.ScanObservation, assetPlane string, jobNetworkScopeID *int64, intranetCtx *intranetScanContext) (observationApplied, error) {
 	var out observationApplied
 	var payload scan.ObservationPayload
 	if len(obs.Data) > 0 {
@@ -284,6 +317,21 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID,
 		}
 	}
 	if payload.Asset != nil {
+		if assetPlane == scan.AssetPlaneIntranet && intranetCtx != nil {
+			refs, err := applyIntranetScanObservationTx(tx, *intranetCtx, jobNetworkScopeID, payload.Asset, obs)
+			if err != nil {
+				return out, err
+			}
+			if len(refs) > 0 {
+				out.Asset = true
+			}
+			if payload.Candidate != nil {
+				if err := applyObservationCandidateTx(tx, jobID, runID, obsID, companyID, engine, defaultCategory, redact, obs, payload.Candidate, &out); err != nil {
+					return out, err
+				}
+			}
+			return out, nil
+		}
 		if obs.MatchContext != nil &&
 			(payload.Asset.URL == "" || strings.EqualFold(payload.Asset.URL, obs.MatchContext.URL)) {
 			payload.Asset.ApplyMatchInputs(obs.MatchContext.ResponseHeaders, obs.MatchContext.ResponseBodyPreview)
@@ -330,31 +378,40 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID,
 		}
 	}
 	if payload.Candidate != nil {
-		c := payload.Candidate
-		data := c.Data
-		if len(data) == 0 {
-			data = []byte(`{}`)
-		}
-		if redact {
-			masked := &ingest.Result{Candidates: []ingest.Candidate{{Data: data}}}
-			masked.RedactCandidateSecrets()
-			data = masked.Candidates[0].Data
-		}
-		title := strings.TrimSpace(c.Title)
-		if title == "" {
-			title = strings.TrimSpace(c.TemplateID)
-		}
-		category := scan.NormalizeCandidateCategory(c.Category)
-		if strings.TrimSpace(c.Category) == "" {
-			category = defaultCategory
-		}
-		if _, err := insertScanCandidate(tx, jobID, runID, obsID, companyID, engine,
-			strings.ToLower(c.Severity), title, obs.AssetKey, category, data, c.TemplateID); err != nil {
+		if err := applyObservationCandidateTx(tx, jobID, runID, obsID, companyID, engine, defaultCategory, redact, obs, payload.Candidate, &out); err != nil {
 			return out, err
 		}
-		out.Candidate = true
 	}
 	return out, nil
+}
+
+func applyObservationCandidateTx(tx *sql.Tx, jobID, runID, obsID, companyID int64, engine, defaultCategory string, redact bool, obs scan.ScanObservation, c *scan.CandidatePayload, out *observationApplied) error {
+	if c == nil || out == nil {
+		return nil
+	}
+	data := c.Data
+	if len(data) == 0 {
+		data = []byte(`{}`)
+	}
+	if redact {
+		masked := &ingest.Result{Candidates: []ingest.Candidate{{Data: data}}}
+		masked.RedactCandidateSecrets()
+		data = masked.Candidates[0].Data
+	}
+	title := strings.TrimSpace(c.Title)
+	if title == "" {
+		title = strings.TrimSpace(c.TemplateID)
+	}
+	category := scan.NormalizeCandidateCategory(c.Category)
+	if strings.TrimSpace(c.Category) == "" {
+		category = defaultCategory
+	}
+	if _, err := insertScanCandidate(tx, jobID, runID, obsID, companyID, engine,
+		strings.ToLower(c.Severity), title, obs.AssetKey, category, data, c.TemplateID); err != nil {
+		return err
+	}
+	out.Candidate = true
+	return nil
 }
 
 // screenshotIsGenericErrorPage identifies the default server/vendor error

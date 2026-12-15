@@ -127,6 +127,9 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 		} else if tg, ok := p["target_id"]; ok && tg != nil && tg != "" {
 			m["asset_ids"] = []any{tg}
 		}
+		if refs, ok := p["asset_ref_ids"]; ok && refs != nil {
+			m["asset_ref_ids"] = refs
+		}
 		if ps := parentsOf[n.ID]; len(ps) > 0 {
 			m["parents"] = ps // upstream: which nodes this intent derived from (multiple facts can jointly produce one intent)
 		}
@@ -390,6 +393,32 @@ func pidList(raw []json.RawMessage) []int64 {
 		}
 	}
 	return out
+}
+
+func strictPIDList(raw []json.RawMessage, field string) ([]int64, error) {
+	out := make([]int64, 0, len(raw))
+	for i, r := range raw {
+		if v := pid(r); v > 0 {
+			out = append(out, v)
+			continue
+		}
+		return nil, fmt.Errorf("%s[%d] must be a positive integer", field, i)
+	}
+	return out, nil
+}
+
+func (t *ToolSet) validateAssetRefIDs(raw []json.RawMessage) ([]int64, error) {
+	ids, err := strictPIDList(raw, "asset_ref_ids")
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if t.as == nil {
+		return nil, fmt.Errorf("asset_ref_ids require the asset store; asset-plane references are unavailable in this tool context")
+	}
+	return t.as.ValidateTaskAssetRefIDs(t.taskID, ids)
 }
 
 func obj(props map[string]any, required ...string) map[string]any {
@@ -1368,6 +1397,7 @@ type intentItem struct {
 	NotBefore    string            `json:"not_before"`
 	Summary      string            `json:"summary"`
 	AssetIDs     []json.RawMessage `json:"asset_ids"`
+	AssetRefIDs  []json.RawMessage `json:"asset_ref_ids"`
 	ParentIDs    []json.RawMessage `json:"parent_ids"`
 	Priority     int               `json:"priority"`
 	HypothesisID json.RawMessage   `json:"hypothesis_id"`
@@ -1423,6 +1453,10 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if priority == 0 {
 		priority = 5
 	}
+	assetRefIDs, err := t.validateAssetRefIDs(it.AssetRefIDs)
+	if err != nil {
+		return 0, err
+	}
 	anchors := pidList(it.AssetIDs)
 	// Asset interception: if the assets bound to an intent hit the system's asset
 	// interception rules, the intent is forbidden from being dispatched.
@@ -1447,6 +1481,9 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
 	}
+	if len(assetRefIDs) > 0 {
+		payload["asset_ref_ids"] = assetRefIDs
+	}
 	if len(it.Gains) > 0 {
 		payload["gains"] = it.Gains
 	}
@@ -1462,7 +1499,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if gateWarn != "" {
 		payload["gate_constant_shadow_warning"] = gateWarn
 	}
-	id, err := t.ts.AddIntent(payload, priority, anchors, "planner")
+	id, err := t.ts.AddIntentWithAssetRefs(payload, priority, anchors, assetRefIDs, "planner")
 	if err != nil {
 		return 0, err
 	}
@@ -1490,6 +1527,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"intents":        map[string]any{"type": "array", "description": "[Prefer this] array of exploration directions to add, processed in order. Each element has the same fields as the top-level ones below (summary/asset_ids/parent_ids/priority). The returned ids match this array in length and order.", "items": map[string]any{"type": "object"}},
 			"summary":        str("[single] one sentence describing this exploration direction: what to do + why. Just write the direction clearly; asset ids are not required."),
 			"asset_ids":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "the [target asset ids] this direction tests/attacks (**pass whenever possible**, 0/1/many; these are asset ids from list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts etc.) this direction targets. Whenever the direction revolves around concrete assets, be sure to pass them — it is the structured marker of 'which targets this exploration hits', used for coverage dedup and linking the intent into the asset lineage. Leave empty only for pure global recon with truly no concrete target assets."},
+			"asset_ref_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "optional: cross-plane asset ref ids (intranet hosts/AD objects or cloud identities/apps/devices) targeted by this direction. Use ref_id values from asset-plane search/context tools; external asset ids still go in asset_ids."},
 			"not_before":     str("Optional RFC3339 time; do not execute this intent before it is due."),
 			"parent_ids":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "upstream anchor ids (optional, 0/1/many): which [confirmed fact/finding] nodes this direction is synthesized from. **Only existing fact/finding node ids may be passed — not intents/goals/hints** — an intent must anchor on confirmed knowledge, finding-driven rather than planned out of thin air. Pass several when multiple facts jointly produce one new intent; leave empty for a top-level brand-new recon direction (it is automatically attached to the task's origin fact)."},
 			"priority":       intp("priority 0-10, default 5"),
@@ -1803,6 +1841,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 	return writeTool("report_finding", "Record a confirmed finding, with evidence providing verifiable proof such as command output and logs. In a task context, pass the current intent_id. The returned finding_id is the standalone finding record ID; finding_node_id is the exploration node ID (the first line keeps that node number). A finding without bound traffic stays recorded and visible, but cannot close a goal via prove_goal until verified traffic matching its asset host is bound (for non-HTTP goals, prove with a fact backed by a recorded operator message).", obj(map[string]any{
 		"vulnclass": str("vulnerability class"), "name": str("vulnerability name"), "severity": str("critical|high|medium|low"), "summary": str("finding summary"),
 		"intent_id": idp("the current task's intent id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "affected asset ids"},
+		"asset_ref_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "optional: cross-plane asset ref ids (internal hosts, AD/Entra identities and cloud apps) affected by this finding. External asset ids still go in asset_ids; use ref_id values returned by asset-plane search/context tools."},
 		"evidence":         str("evidence/PoC text"),
 		"evidence_hint_id": idp("optional: the hint node ID in this task corresponding to this finding; automatically carries its structured traffic_refs; cannot reference an inherited hint or another finding's hint"),
 		"traffic_refs": map[string]any{"type": "array", "description": "optional; for HTTP/HTTPS findings, first search and verify entry by entry that the requests/responses actually support the finding's conclusion, then fill in real IDs in reproduction order. For TCP and other non-HTTP findings, or when nothing was captured or no exact record is found, omit or pass [] — it does not block reporting; explain why in evidence and provide other verifiable evidence. Don't guess IDs, infer association by domain/time, or re-probe just to pad the packet count. Roles: baseline = normal control / proof = vulnerability proof / verification = supplementary verification / supporting = auxiliary evidence.",
@@ -1818,6 +1857,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			ForceRegister                                bool              `json:"force_register"`
 			IntentID                                     json.RawMessage   `json:"intent_id"`
 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
+			AssetRefIDs                                  []json.RawMessage `json:"asset_ref_ids"`
 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
 			EvidenceHintID                               json.RawMessage   `json:"evidence_hint_id"`
 		}
@@ -1826,6 +1866,10 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		}
 		if t.ts == nil {
 			return actool.Errorf("report_finding requires a task context; from a platform conversation, hand the finding to the corresponding task via add_task_hint with the existing traffic_refs in the hint, and let the task agent register it. Already-registered findings can be bound later via bind_finding_traffic."), nil
+		}
+		assetRefIDs, err := t.validateAssetRefIDs(a.AssetRefIDs)
+		if err != nil {
+			return actool.Errorf(err.Error()), nil
 		}
 		// Auto-binding off: ignore the evidence params instead of rejecting the call.
 		// stripTrafficParameters already removes them from the advertised schema, but
@@ -1858,7 +1902,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 		}
-		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs), Counterevidence: a.Counterevidence, ConfidenceRationale: a.ConfidenceRationale}
+		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs), AssetRefIDs: assetRefIDs, Counterevidence: a.Counterevidence, ConfidenceRationale: a.ConfidenceRationale}
 		// Advisory dedup (agent/triage.go): a decision model answers "same defect as
 		// an already registered finding?" in one small request instead of a
 		// main-model turn. A confident duplicate is not registered a second time —
@@ -1968,6 +2012,7 @@ type factItem struct {
 	Source           string            `json:"source"`     // where the content came from, one of factSources; empty = inference
 	IntentID         json.RawMessage   `json:"intent_id"`
 	AssetIDs         []json.RawMessage `json:"asset_ids"`
+	AssetRefIDs      []json.RawMessage `json:"asset_ref_ids"`
 	TestedAssetIDs   []json.RawMessage `json:"tested_asset_ids"`
 }
 
@@ -2124,6 +2169,10 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if err != nil {
 		return 0, err
 	}
+	assetRefIDs, err := t.validateAssetRefIDs(it.AssetRefIDs)
+	if err != nil {
+		return 0, err
+	}
 	intent := pid(it.IntentID)
 	if intent <= 0 {
 		intent = defaultIntent
@@ -2172,8 +2221,11 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if provNote != "" {
 		payload["provenance_note"] = provNote
 	}
+	if len(assetRefIDs) > 0 {
+		payload["asset_ref_ids"] = assetRefIDs
+	}
 	// a fact is its OWN node kind (distinct from a vuln finding).
-	id, err := t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, anchors)
+	id, err := t.ts.AddNodeWithAssetRefs(db.KindFact, payload, 5, "confirmed", t.worker, anchors, assetRefIDs)
 	if err != nil {
 		return 0, err
 	}
@@ -2264,6 +2316,7 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 type hintItem struct {
 	Text        string            `json:"text"`
 	AssetIDs    []json.RawMessage `json:"asset_ids"`
+	AssetRefIDs []json.RawMessage `json:"asset_ref_ids"`
 	TrafficRefs []db.TrafficRef   `json:"traffic_refs"`
 }
 
@@ -2283,6 +2336,10 @@ func (t *ToolSet) addOneHint(it hintItem) (int64, error) {
 			anchors = append(anchors, tid)
 		}
 	}
+	assetRefIDs, err := t.validateAssetRefIDs(it.AssetRefIDs)
+	if err != nil {
+		return 0, err
+	}
 	refs, err := db.NormalizeTrafficRefs(it.TrafficRefs)
 	if err != nil {
 		return 0, err
@@ -2291,10 +2348,13 @@ func (t *ToolSet) addOneHint(it hintItem) (int64, error) {
 	if len(refs) > 0 {
 		payload["traffic_refs"] = refs
 	}
+	if len(assetRefIDs) > 0 {
+		payload["asset_ref_ids"] = assetRefIDs
+	}
 	// Waking the planner is not done here per item — addHint fires it once after the
 	// whole batch is written (carrying the hint texts), so one add_hint with multiple
 	// hints doesn't spam the planner's trigger lines one by one.
-	return t.ts.AddNode(db.KindHint, payload, 0, "active", t.worker, anchors)
+	return t.ts.AddNodeWithAssetRefs(db.KindHint, payload, 0, "active", t.worker, anchors, assetRefIDs)
 }
 
 type goalItem struct {
@@ -2489,10 +2549,11 @@ func (t *ToolSet) addHint() actool.CoreTool {
 	return t.writeExpTool("add_hint", "Attach a strategic hint to the exploration graph; the planner reads it the next time it generates intents. The hint is stored with the calling agent as its origin (human for the main-agent chat, orchestrator for cross-task orchestration, otherwise the agent's name).\n"+
 		"★Batch preferred: put multiple hints in the hints array in a single submission (saves round trips vs. one call per item). Returns an ids array, same length and order as hints (failed items get id=0, details in errors). For a single hint, omit hints and pass the top-level text.",
 		obj(map[string]any{
-			"hints":        map[string]any{"type": "array", "description": "[Prefer this] array of hints to add, processed in order. Each element has the same fields as the top-level ones below (text/asset_ids/traffic_refs). The returned ids match this array in length and order.", "items": obj(map[string]any{"text": str("hint content"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": HintTrafficSchema()})},
-			"text":         str("[single] hint content, e.g. 'focus on post-auth endpoints'"),
-			"traffic_refs": HintTrafficSchema(),
-			"asset_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "asset ids to anchor (optional, 0/1/many)"},
+			"hints":         map[string]any{"type": "array", "description": "[Prefer this] array of hints to add, processed in order. Each element has the same fields as the top-level ones below (text/asset_ids/asset_ref_ids/traffic_refs). The returned ids match this array in length and order.", "items": obj(map[string]any{"text": str("hint content"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "asset_ref_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": HintTrafficSchema()})},
+			"text":          str("[single] hint content, e.g. 'focus on post-auth endpoints'"),
+			"traffic_refs":  HintTrafficSchema(),
+			"asset_ids":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "asset ids to anchor (optional, 0/1/many)"},
+			"asset_ref_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "optional: cross-plane asset ref ids to anchor"},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -2919,6 +2980,9 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// (complementing list_untested_assets' "in-scope untested" view with the ability
 		// to "query the whole library by domain/fingerprint/port/status code etc.").
 		t.listAssets(), t.getAssetContext(),
+		// Resource-plane context (intranet hosts/AD, cloud identities/apps/devices)
+		// restricted to this task's operator-approved companies.
+		t.getAssetPlaneOverview(), t.searchAssetPlane(), t.getAssetPlaneItem(),
 		// add_company_scope: while planning, pull domains/IPs/CIDRs/ICP
 		// registrations/keywords into a company's asset scope (matching assets are
 		// auto-claimed).

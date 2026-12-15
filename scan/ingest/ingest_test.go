@@ -306,6 +306,70 @@ func TestReadNmapUDPPortProtocol(t *testing.T) {
 	}
 }
 
+func TestReadNmapSMBOsDiscoveryWorkgroupAndAD(t *testing.T) {
+	nmap := `<nmaprun><host><status state="up"/><address addr="198.51.100.32" addrtype="ipv4"/>` +
+		`<hostscript><script id="smb-os-discovery" output="` +
+		`OS: Windows Server 2019 Standard 17763&#xa;` +
+		`Computer name: DC01&#xa;` +
+		`NetBIOS computer name: DC01\\x00&#xa;` +
+		`Domain name: northstar.test&#xa;` +
+		`Forest name: northstar.test&#xa;` +
+		`FQDN: dc01.northstar.test&#xa;` +
+		`NetBIOS domain name: NORTHSTAR"/></hostscript></host></nmaprun>`
+	res, err := Parse("nmap-xml", strings.NewReader(nmap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ipAsset *Asset
+	for i := range res.Assets {
+		if res.Assets[i].Type == "ip" {
+			ipAsset = &res.Assets[i]
+		}
+	}
+	if ipAsset == nil {
+		t.Fatalf("missing ip asset: %+v", res.Assets)
+	}
+	if ipAsset.ADDomain != "northstar.test" || ipAsset.JoinState != "ad_domain" || ipAsset.Workgroup != "" {
+		t.Fatalf("AD smb discovery = %+v", ipAsset)
+	}
+	if ipAsset.OperatingSystem != "Windows Server 2019 Standard 17763" {
+		t.Fatalf("os = %q", ipAsset.OperatingSystem)
+	}
+	if len(ipAsset.Hostnames) == 0 || len(ipAsset.BoundDomains) == 0 {
+		t.Fatalf("hostnames=%v bound=%v", ipAsset.Hostnames, ipAsset.BoundDomains)
+	}
+	foundFQDN := false
+	for _, name := range ipAsset.BoundDomains {
+		if name == "dc01.northstar.test" {
+			foundFQDN = true
+		}
+	}
+	if !foundFQDN {
+		t.Fatalf("SMB FQDN missing from bound domains: %v", ipAsset.BoundDomains)
+	}
+
+	workgroupNmap := `<nmaprun><host><status state="up"/><address addr="198.51.100.33" addrtype="ipv4"/>` +
+		`<ports><port protocol="tcp" portid="445"><state state="open"/><service name="microsoft-ds"/>` +
+		`<script id="smb-os-discovery" output="OS: Windows 11 Pro&#xa;Computer name: LAB-PC&#xa;Workgroup: LABWORK&#xa;Domain name: WORKGROUP"/></port></ports>` +
+		`</host></nmaprun>`
+	res, err = Parse("nmap-xml", strings.NewReader(workgroupNmap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workgroupAsset *Asset
+	for i := range res.Assets {
+		if res.Assets[i].Type == "ip" {
+			workgroupAsset = &res.Assets[i]
+		}
+	}
+	if workgroupAsset == nil || workgroupAsset.JoinState != "workgroup" {
+		t.Fatalf("workgroup asset = %+v", workgroupAsset)
+	}
+	if workgroupAsset.Workgroup != "WORKGROUP" && workgroupAsset.Workgroup != "LABWORK" {
+		t.Fatalf("workgroup name = %q", workgroupAsset.Workgroup)
+	}
+}
+
 func TestParseRejectsUnknownFormat(t *testing.T) {
 	if _, err := Parse("made-up", strings.NewReader("")); err == nil {
 		t.Fatal("unknown format accepted")

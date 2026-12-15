@@ -39,8 +39,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { AssetDslSearch } from "@/components/asset-dsl-search";
 import { AccessSessionList } from "@/components/access/access-session-list";
+import { AssetDslSearch } from "@/components/asset-dsl-search";
 import { CompanyAvatar } from "@/components/company-avatar";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
@@ -66,7 +66,14 @@ import {
   ComboboxItem,
   ComboboxList,
 } from "@/components/ui/combobox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -80,7 +87,13 @@ import { api } from "@/lib/api";
 import { useAssetFavicon } from "@/lib/asset-icons";
 import { formatShortDateTime } from "@/lib/format";
 import { httpHref } from "@/lib/http-href";
-import { readQuery, updateQuery } from "@/lib/navigation";
+import {
+  type OwnerScopeSelection,
+  ownerScopeURLParams,
+  readQuery,
+  resolveOwnerScopeQuery,
+  updateQuery,
+} from "@/lib/navigation";
 import { countryLabel } from "@/lib/region";
 import { httpStatusTone } from "@/lib/status";
 import type {
@@ -240,13 +253,22 @@ export default function AssetsPage() {
   const router = useRouter();
   const storeCompanyId = useActiveCompanyID();
   const setCompany = useCompanyStore((store) => store.setCompany);
+  const [urlOwnerScope] = useQueryState("owner_scope", "");
   const [urlCompany] = useQueryState("company_id", "");
-  const [urlUnassigned, setUrlUnassigned] = useQueryState("unassigned", "");
-  const unassignedOnly = urlUnassigned === "1";
-  const parsedURLCompany = Number(urlCompany);
-  const urlCompanyId = Number.isInteger(parsedURLCompany) && parsedURLCompany > 0 ? parsedURLCompany : null;
-  const companyId = unassignedOnly ? null : (urlCompanyId ?? storeCompanyId);
-  const ownerScope = unassignedOnly ? "unassigned" : companyId ? `company:${companyId}` : "all";
+  const [urlUnassigned] = useQueryState("unassigned", "");
+  const resolvedOwnerScope = React.useMemo(
+    () =>
+      resolveOwnerScopeQuery({
+        ownerScope: urlOwnerScope,
+        companyId: urlCompany,
+        unassigned: urlUnassigned,
+        storeCompanyId,
+      }),
+    [storeCompanyId, urlCompany, urlOwnerScope, urlUnassigned],
+  );
+  const companyId = resolvedOwnerScope.companyId;
+  const unassignedOnly = resolvedOwnerScope.unassigned;
+  const ownerScope = resolvedOwnerScope.value;
   const [urlPlane] = useQueryState("plane", "external", ["external", "intranet", "cloud"]);
   const plane = urlPlane as AssetPlane;
   const [urlPlaneType] = useQueryState("type", "");
@@ -255,59 +277,89 @@ export default function AssetsPage() {
     if (readQuery(window.location.search, "tab", "") === "company") router.replace("/function/companies");
   }, [router]);
 
-  // ?company_id= wins when the page is entered from a company link; otherwise
-  // the sidebar's active company seeds the URL. Later changes stay mirrored in
-  // both directions so back/forward and the sidebar never disagree.
-  const companyWrite = React.useCallback((id: number | null) => {
-    updateQuery({ company_id: id && id > 0 ? String(id) : null }, "replace");
-  }, []);
-  const companySyncRef = React.useRef<string | null>(null);
+  // owner_scope is the canonical query parameter. Legacy company_id/unassigned
+  // links are still read and mirrored so back/forward and the sidebar agree.
   const companyPendingRef = React.useRef<string | null>(null);
-  const lastURLCompanyRef = React.useRef<string | null>(null);
+  const lastURLScopeRef = React.useRef<string | null>(null);
   const companyInitRef = React.useRef(false);
+  const storeKey = storeCompanyId ? `company:${storeCompanyId}` : "";
+  const syncStoreFromURL = React.useCallback(
+    (selection: OwnerScopeSelection) => {
+      const targetStoreKey = selection.kind === "company" ? `company:${selection.companyId}` : "";
+      if (!selection.companyId) {
+        if (storeKey !== "") {
+          companyPendingRef.current = targetStoreKey;
+          setCompany(null);
+        }
+        return;
+      }
+      if (storeKey !== targetStoreKey) {
+        companyPendingRef.current = targetStoreKey;
+        setCompany(selection.companyId);
+      }
+    },
+    [setCompany, storeKey],
+  );
+  const selectOwnerScope = React.useCallback(
+    (selection: OwnerScopeSelection, companyName?: string) => {
+      const targetStoreKey = selection.kind === "company" ? `company:${selection.companyId}` : "";
+      lastURLScopeRef.current = selection.value;
+      if (storeKey !== targetStoreKey) {
+        companyPendingRef.current = targetStoreKey;
+        if (selection.companyId) setCompany(selection.companyId, companyName ?? "");
+        else setCompany(null);
+      }
+      updateQuery(ownerScopeURLParams(selection), "replace");
+    },
+    [setCompany, storeKey],
+  );
   React.useEffect(() => {
-    if (companyInitRef.current) return;
-    companyInitRef.current = true;
-    const urlKey = urlCompanyId === null ? "" : String(urlCompanyId);
-    lastURLCompanyRef.current = urlKey;
-    if (urlCompanyId !== null) {
-      if (urlCompanyId !== storeCompanyId) {
-        companyPendingRef.current = urlKey;
-        companySyncRef.current = urlKey;
-        setCompany(urlCompanyId);
+    if (!companyInitRef.current) {
+      companyInitRef.current = true;
+      lastURLScopeRef.current = ownerScope;
+      if (resolvedOwnerScope.source === "legacy") {
+        updateQuery(ownerScopeURLParams(resolvedOwnerScope), "replace");
+        syncStoreFromURL(resolvedOwnerScope);
+      } else if (resolvedOwnerScope.source === "store") {
+        updateQuery(ownerScopeURLParams(resolvedOwnerScope), "replace");
+      } else if (resolvedOwnerScope.source === "owner_scope") {
+        syncStoreFromURL(resolvedOwnerScope);
       }
       return;
     }
-    if (urlCompany !== "") companyWrite(null);
-    if (storeCompanyId !== null) {
-      companySyncRef.current = String(storeCompanyId);
-      companyWrite(storeCompanyId);
+    if (ownerScope === lastURLScopeRef.current) return;
+    lastURLScopeRef.current = ownerScope;
+    if (resolvedOwnerScope.source === "owner_scope" || resolvedOwnerScope.source === "legacy") {
+      if (resolvedOwnerScope.source === "legacy") {
+        updateQuery(ownerScopeURLParams(resolvedOwnerScope), "replace");
+      }
+      syncStoreFromURL(resolvedOwnerScope);
     }
-  }, [urlCompany, urlCompanyId, storeCompanyId, setCompany, companyWrite]);
+  }, [ownerScope, resolvedOwnerScope, syncStoreFromURL]);
 
   React.useEffect(() => {
     if (!companyInitRef.current) return;
-    const urlKey = urlCompanyId === null ? "" : String(urlCompanyId);
-    if (urlKey === lastURLCompanyRef.current) return;
-    lastURLCompanyRef.current = urlKey;
-    if (urlCompanyId === storeCompanyId) return;
-    companyPendingRef.current = urlKey;
-    companySyncRef.current = urlKey;
-    setCompany(urlCompanyId);
-  }, [urlCompanyId, storeCompanyId, setCompany]);
-
-  React.useEffect(() => {
-    if (!companyInitRef.current) return;
-    const storeKey = storeCompanyId === null ? "" : String(storeCompanyId);
     if (companyPendingRef.current !== null) {
       if (storeKey === companyPendingRef.current) companyPendingRef.current = null;
       return;
     }
-    const urlKey = urlCompanyId === null ? "" : String(urlCompanyId);
-    if (storeKey === urlKey || companySyncRef.current === storeKey) return;
-    companySyncRef.current = storeKey;
-    companyWrite(storeCompanyId);
-  }, [storeCompanyId, urlCompanyId, companyWrite]);
+    if (storeCompanyId) {
+      const next: OwnerScopeSelection = {
+        kind: "company",
+        companyId: storeCompanyId,
+        value: `company:${storeCompanyId}`,
+      };
+      if (next.value === ownerScope) return;
+      lastURLScopeRef.current = next.value;
+      updateQuery(ownerScopeURLParams(next), "replace");
+      return;
+    }
+    if (ownerScope.startsWith("company:")) {
+      const next: OwnerScopeSelection = { kind: "all", companyId: null, value: "all" };
+      lastURLScopeRef.current = next.value;
+      updateQuery(ownerScopeURLParams(next), "replace");
+    }
+  }, [storeCompanyId, storeKey, ownerScope]);
   const [state, dispatch] = React.useReducer(assetsPageReducer, urlTab, (initialTab) => ({
     ...initialAssetsPageState,
     filters: { ...initialAssetsPageState.filters, tab: initialTab },
@@ -737,17 +789,19 @@ export default function AssetsPage() {
         value={selectedCompanyFilter}
         onValueChange={(option) => {
           if (!option || option.kind === "all") {
-            setUrlUnassigned("");
-            setCompany(null);
+            selectOwnerScope({ kind: "all", companyId: null, value: "all" });
             return;
           }
           if (option.kind === "unassigned") {
-            setUrlUnassigned("1");
-            setCompany(null);
+            selectOwnerScope({ kind: "unassigned", companyId: null, value: "unassigned" });
             return;
           }
-          setUrlUnassigned("");
-          if (option.company) setCompany(option.company.id, option.company.name);
+          if (option.company) {
+            selectOwnerScope(
+              { kind: "company", companyId: option.company.id, value: `company:${option.company.id}` },
+              option.company.name,
+            );
+          }
         }}
         itemToStringLabel={(option) => option.label}
         itemToStringValue={(option) => option.id}
@@ -830,8 +884,7 @@ export default function AssetsPage() {
           size="sm"
           className="h-8 px-2 text-xs"
           onClick={() => {
-            setUrlUnassigned("");
-            setCompany(null);
+            selectOwnerScope({ kind: "all", companyId: null, value: "all" });
           }}
         >
           {t("Clear")}
@@ -990,13 +1043,11 @@ export default function AssetsPage() {
               loading={overviewLoading}
               onOpenType={(type) => selectTab(type)}
               onOpenCompany={(id, name) => {
-                setUrlUnassigned("");
-                setCompany(id, name);
+                selectOwnerScope({ kind: "company", companyId: id, value: `company:${id}` }, name);
                 selectTab("root_domain");
               }}
               onOpenUnassigned={() => {
-                setUrlUnassigned("1");
-                setCompany(null);
+                selectOwnerScope({ kind: "unassigned", companyId: null, value: "unassigned" });
                 selectTab("root_domain");
               }}
               onReviewQuality={openQuality}
@@ -1280,9 +1331,7 @@ export default function AssetsPage() {
             </div>
 
             <p className="text-muted-foreground text-xs">
-              {t(
-                "Pagination does not limit the export; every matching row is included, not just the current page.",
-              )}
+              {t("Pagination does not limit the export; every matching row is included, not just the current page.")}
             </p>
 
             {exportTruncated ? (
@@ -1309,11 +1358,7 @@ export default function AssetsPage() {
               {t("Cancel")}
             </Button>
             <Button onClick={() => void exportAssets()} disabled={exporting || exportCount === 0 || exportBlocked}>
-              {exporting ? (
-                <LoaderCircleIcon className="size-4 animate-spin" />
-              ) : (
-                <DownloadIcon className="size-4" />
-              )}
+              {exporting ? <LoaderCircleIcon className="size-4 animate-spin" /> : <DownloadIcon className="size-4" />}
               {exporting ? t("Exporting…") : t("Export")}
             </Button>
           </DialogFooter>
@@ -1424,9 +1469,7 @@ export default function AssetsPage() {
                 onClick={() => void markQualityValid()}
               >
                 <CheckIcon className="size-3.5" />
-                {qualityReviewing
-                  ? t("Saving…")
-                  : t("Mark valid ({count})", { count: qualitySelected.size })}
+                {qualityReviewing ? t("Saving…") : t("Mark valid ({count})", { count: qualitySelected.size })}
               </Button>
               <Button
                 variant="destructive"
@@ -1523,8 +1566,9 @@ export default function AssetsPage() {
                 </TableCell>
                 <TableCell>
                   <CappedBadges
-                    items={(asset.open_ports ?? []).map((port) =>
-                      `${port.port}${port.protocol === "udp" ? "/udp" : ""}${port.service ? `/${port.service}` : ""}`,
+                    items={(asset.open_ports ?? []).map(
+                      (port) =>
+                        `${port.port}${port.protocol === "udp" ? "/udp" : ""}${port.service ? `/${port.service}` : ""}`,
                     )}
                     max={3}
                     mono
@@ -2124,9 +2168,7 @@ function SourceBadge({ kind, count }: { kind: AssetSourceKind; count?: number })
 
 function completionIsActive(completion: AssetCompletion | null): boolean {
   if (!completion) return false;
-  return [completion.dns, completion.http].some(
-    (lane) => lane.state === "queued" || lane.state === "running",
-  );
+  return [completion.dns, completion.http].some((lane) => lane.state === "queued" || lane.state === "running");
 }
 
 function completionStateLabel(state: AssetCompletionLane["state"]): string {
@@ -2214,10 +2256,7 @@ function CompletionLaneBadge({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge
-          variant="outline"
-          className={cn("gap-1 text-[10px] font-normal", completionTone(lane.state), className)}
-        >
+        <Badge variant="outline" className={cn("gap-1 text-[10px] font-normal", completionTone(lane.state), className)}>
           <span className={cn("size-1.5 rounded-full", completionDot(lane.state))} />
           {label} · {completionStateLabel(lane.state)}
         </Badge>
@@ -2547,11 +2586,12 @@ function AssetDetailSheet({
   const autoRunning = completionIsActive(completion);
   const enrichDisabled = enrichBusy || autoRunning || !hasDomainOrURL;
   const enrichAttempted = Boolean(completion && (completion.dns.attempts > 0 || completion.http.attempts > 0));
-  const screenshotReasonHint = !asset.screenshot_artifact_id && completion?.screenshot.reason
-    ? completionReasonLabel(completion.screenshot.reason)
-    : asset.status_code != null && asset.status_code >= 400 && !asset.screenshot_artifact_id
-      ? t("Error responses usually cannot be rendered; automatic capture will keep retrying in the background.")
-      : "";
+  const screenshotReasonHint =
+    !asset.screenshot_artifact_id && completion?.screenshot.reason
+      ? completionReasonLabel(completion.screenshot.reason)
+      : asset.status_code != null && asset.status_code >= 400 && !asset.screenshot_artifact_id
+        ? t("Error responses usually cannot be rendered; automatic capture will keep retrying in the background.")
+        : "";
   const enrichLabel =
     enrichBusy || autoRunning ? t("Enriching…") : enrichAttempted ? t("Re-enrich") : t("Immediate enrich");
   let enrichHint = t("Enrichment runs automatically; use this button to retry now.");
@@ -2710,8 +2750,10 @@ function AssetDetailSheet({
                       {t("Auto completion")}
                     </h3>
                     <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                      {[completion.dns, completion.http, completion.screenshot].filter((lane) => lane.state === "done")
-                        .length}
+                      {
+                        [completion.dns, completion.http, completion.screenshot].filter((lane) => lane.state === "done")
+                          .length
+                      }
                       /3
                     </span>
                   </div>
@@ -2804,9 +2846,7 @@ function AssetDetailSheet({
               )}
               {detailGroups.map((section) => (
                 <section key={section.title}>
-                  <h3 className="mb-2 font-medium text-muted-foreground text-xs tracking-wide">
-                    {section.title}
-                  </h3>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs tracking-wide">{section.title}</h3>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {section.fields.map((field) => (
                       <DetailField
@@ -2829,8 +2869,9 @@ function AssetDetailSheet({
               {asset.open_ports && asset.open_ports.length > 0 && (
                 <DetailList
                   title={t("Open ports")}
-                  items={asset.open_ports.map((port) =>
-                    `${port.port}${port.protocol === "udp" ? "/udp" : ""}${port.service ? `/${port.service}` : ""}`,
+                  items={asset.open_ports.map(
+                    (port) =>
+                      `${port.port}${port.protocol === "udp" ? "/udp" : ""}${port.service ? `/${port.service}` : ""}`,
                   )}
                   mono
                 />
@@ -3074,22 +3115,14 @@ function AssetDetailSheet({
               )}
             </div>
           )}
-          {detailTab === "collection" && (
-            <AssetCollectionView collection={collection} loading={collectionLoading} />
-          )}
+          {detailTab === "collection" && <AssetCollectionView collection={collection} loading={collectionLoading} />}
         </div>
       </SheetContent>
     </Sheet>
   );
 }
 
-function AssetCollectionView({
-  collection,
-  loading,
-}: {
-  collection: AssetCollection | null;
-  loading: boolean;
-}) {
+function AssetCollectionView({ collection, loading }: { collection: AssetCollection | null; loading: boolean }) {
   if (loading) {
     return (
       <div className="space-y-2">
@@ -3112,9 +3145,7 @@ function AssetCollectionView({
   return (
     <div className="space-y-6">
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-          {t("DNS records")}
-        </h3>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("DNS records")}</h3>
         {collection.dns.length > 0 ? (
           <div className="space-y-1.5">
             {collection.dns.map((record) => (
@@ -3141,18 +3172,14 @@ function AssetCollectionView({
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-          {t("Certificates")}
-        </h3>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Certificates")}</h3>
         {collection.certificates.length > 0 ? (
           <div className="space-y-2">
             {collection.certificates.map((cert) => (
               <div key={cert.fingerprint_sha256} className="rounded-lg border bg-muted/15 p-3">
                 <div className="flex items-start justify-between gap-2">
                   <p className="min-w-0 truncate font-medium text-xs">{cert.subject || t("Certificate")}</p>
-                  <span className="shrink-0 text-[10px] text-muted-foreground">
-                    {formatTime(cert.not_after)}
-                  </span>
+                  <span className="shrink-0 text-[10px] text-muted-foreground">{formatTime(cert.not_after)}</span>
                 </div>
                 <p className="mt-1 truncate text-[11px] text-muted-foreground">{cert.issuer}</p>
                 {cert.sans.length > 0 && (
@@ -3160,9 +3187,7 @@ function AssetCollectionView({
                     SAN: {cert.sans.join(", ")}
                   </p>
                 )}
-                <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
-                  {cert.fingerprint_sha256}
-                </p>
+                <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">{cert.fingerprint_sha256}</p>
               </div>
             ))}
           </div>
@@ -3172,9 +3197,7 @@ function AssetCollectionView({
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-          {t("HTTP detail")}
-        </h3>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("HTTP detail")}</h3>
         {collection.http ? (
           <div className="space-y-2 rounded-lg border bg-muted/15 p-3 text-[11px]">
             <div className="flex flex-wrap items-center gap-2">
@@ -3220,9 +3243,7 @@ function AssetCollectionView({
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-          {t("Services")}
-        </h3>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Services")}</h3>
         {collection.services.length > 0 ? (
           <div className="space-y-1.5">
             {collection.services.map((svc) => (
@@ -3253,9 +3274,7 @@ function AssetCollectionView({
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-          {t("Attribution")}
-        </h3>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Attribution")}</h3>
         {collection.identities.length > 0 ? (
           <div className="space-y-1.5">
             {collection.identities.map((identity) => (
@@ -3284,9 +3303,7 @@ function AssetCollectionView({
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-          {t("Relationships")}
-        </h3>
+        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Relationships")}</h3>
         {collection.relationships.length > 0 ? (
           <div className="space-y-1.5">
             {collection.relationships.map((rel) => (
@@ -3322,7 +3339,7 @@ function CollectionKV({ label, value, mono }: { label: string; value?: string; m
   return (
     <div className="min-w-0">
       <p className="text-[10px] text-muted-foreground">{label}</p>
-      <p className={cn("break-all", mono && "font-mono text-[10px]")}>{value || "—"}</p>
+      <p className={cn("break-all", mono && "font-mono text-[10px]")}>{value ? value : "—"}</p>
     </div>
   );
 }
@@ -3618,9 +3635,7 @@ function DetailField({
   return (
     <div className={cn("rounded-lg border bg-muted/15 p-2.5", wide && "sm:col-span-2")}>
       <p className="mb-1 text-[10px] text-muted-foreground uppercase tracking-wide">{label}</p>
-      <p className={cn("break-all text-xs", mono && "font-mono", !value && "text-muted-foreground")}>
-        {body}
-      </p>
+      <p className={cn("break-all text-xs", mono && "font-mono", !value && "text-muted-foreground")}>{body}</p>
     </div>
   );
 }
@@ -4010,8 +4025,8 @@ function assetIconURL(asset: Asset): string | undefined {
 
 function AssetFavicon({ asset, className }: { asset: Asset; className?: string }) {
   const { src, failed } = useAssetFavicon(assetIconURL(asset));
-  const [broken, setBroken] = React.useState(false);
-  React.useEffect(() => setBroken(false), [src]);
+  const [brokenSrc, setBrokenSrc] = React.useState<string | undefined>(undefined);
+  const broken = Boolean(src) && brokenSrc === src;
   if (!src || failed || broken) {
     return (
       <span
@@ -4029,7 +4044,7 @@ function AssetFavicon({ asset, className }: { asset: Asset; className?: string }
       src={src}
       alt=""
       loading="lazy"
-      onError={() => setBroken(true)}
+      onError={() => setBrokenSrc(src)}
       className={cn("object-contain", className)}
     />
   );

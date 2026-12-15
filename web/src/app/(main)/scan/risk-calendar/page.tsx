@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { Badge } from "@/components/ui/badge";
@@ -194,6 +195,7 @@ function FindingRow({ finding }: { finding: RiskCalendarFinding }) {
           {asset ? <span className="truncate">{asset.name}</span> : null}
           {finding.assets.length > 1 ? <span>+{finding.assets.length - 1}</span> : null}
         </div>
+        <AssetRefBadges refs={finding.asset_refs} max={3} className="mt-1" />
       </div>
     </Link>
   );

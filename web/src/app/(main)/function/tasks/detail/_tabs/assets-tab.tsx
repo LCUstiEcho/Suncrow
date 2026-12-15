@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
 import {
   AlertDialog,
@@ -45,7 +46,7 @@ import { formatBytes } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import { httpStatusTone } from "@/lib/status";
 import { taskAssetSourceLabel } from "@/lib/task-assets";
-import type { Asset, NewAssetType } from "@/lib/types";
+import type { Asset, NewAssetType, TaskAssetRefItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { assetsTabReducer, initialAssetsTabState } from "../_state/assets-tab.reducer";
@@ -344,7 +345,7 @@ function AddTaskAssetsSheet({
   );
 }
 
-export function AssetsTab({ taskId }: { taskId: string }) {
+export function AssetsTab({ taskId, assetRefs }: { taskId: string; assetRefs?: TaskAssetRefItem[] }) {
   const [state, dispatch] = React.useReducer(assetsTabReducer, initialAssetsTabState);
   const { filters, pagination, list, listMeta, dialogs } = state;
   const { tab, query } = filters;
@@ -472,6 +473,12 @@ export function AssetsTab({ taskId }: { taskId: string }) {
           {t("Add test assets")}
         </Button>
       </div>
+      {assetRefs?.some((ref) => ref.plane !== "external") ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+          <span className="text-muted-foreground text-xs">{t("Linked intranet / cloud assets")}</span>
+          <AssetRefBadges refs={assetRefs} max={8} />
+        </div>
+      ) : null}
 
       <Tabs
         value={tab}
@@ -521,8 +528,9 @@ export function AssetsTab({ taskId }: { taskId: string }) {
                 </TableCell>
                 <TableCell>
                   <Chips
-                    items={(asset.open_ports ?? []).map((item) =>
-                      `${item.port}${item.protocol === "udp" ? "/udp" : ""}${item.service ? `/${item.service}` : ""}`,
+                    items={(asset.open_ports ?? []).map(
+                      (item) =>
+                        `${item.port}${item.protocol === "udp" ? "/udp" : ""}${item.service ? `/${item.service}` : ""}`,
                     )}
                     mono
                   />

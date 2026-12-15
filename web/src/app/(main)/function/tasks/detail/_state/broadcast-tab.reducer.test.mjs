@@ -33,7 +33,7 @@ test("back to live resets order, page and the unread count", () => {
 });
 
 test("an unchanged poll keeps the same state; a changed one does not", () => {
-  const content = { items: [{ id: "n1", title: "a" }], edges: [], refs: {}, assets: {} };
+  const content = { items: [{ id: "n1", title: "a" }], edges: [], refs: {}, assets: {}, assetRefs: {} };
   const loaded = { type: "feedLoaded", total: 1, content, freshIDs: new Set(["n1"]), pending: 0 };
   const s = reduce([loaded]);
   // The poll parses a fresh response every time: equal content, new objects.
@@ -41,6 +41,16 @@ test("an unchanged poll keeps the same state; a changed one does not", () => {
   assert.equal(reduce([again], s), s);
   const changed = { ...again, content: { ...again.content, items: [{ id: "n1", title: "b" }] } };
   assert.equal(reduce([changed], s).feed.items[0].title, "b");
+  const refChanged = {
+    ...again,
+    content: {
+      ...again.content,
+      assetRefs: {
+        n1: [{ ref_id: "42", plane: "intranet", kind: "host", name: "DC01" }],
+      },
+    },
+  };
+  assert.equal(reduce([refChanged], s).feed.assetRefs.n1[0].name, "DC01");
   assert.equal(reduce([{ ...again, pending: 2 }], s).feed.items, s.feed.items);
 });
 

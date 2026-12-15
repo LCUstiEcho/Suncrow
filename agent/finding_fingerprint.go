@@ -46,7 +46,20 @@ func FindingFingerprint(in db.RecordFindingInput) string {
 		return ""
 	}
 	corpus := strings.Join([]string{in.Name, in.Summary, in.Evidence}, "\n")
-	assetKey := canonicalFindingAssetKey(in.AssetIDs, corpus)
+	assetKey := ""
+	if len(in.AssetIDs) > 0 {
+		assetKey = canonicalFindingAssetKey(in.AssetIDs, corpus)
+	}
+	if refKey := canonicalFindingRefKey(in.AssetRefIDs); refKey != "" {
+		if assetKey == "" {
+			assetKey = refKey
+		} else {
+			assetKey += "|" + refKey
+		}
+	}
+	if assetKey == "" {
+		assetKey = canonicalFindingAssetKey(nil, corpus)
+	}
 	if assetKey == "" {
 		return ""
 	}
@@ -56,6 +69,30 @@ func FindingFingerprint(in db.RecordFindingInput) string {
 	}
 	h := sha256.Sum256([]byte(vulnClass + "\x00" + assetKey + "\x00" + endpointKey))
 	return "fp:" + hex.EncodeToString(h[:16])
+}
+
+func canonicalFindingRefKey(refIDs []int64) string {
+	seen := make(map[int64]struct{}, len(refIDs))
+	ids := make([]int64, 0, len(refIDs))
+	for _, id := range refIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	slices.Sort(ids)
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return "refs:" + strings.Join(parts, ",")
 }
 
 func normalizeFingerprintToken(s string) string {
@@ -251,6 +288,21 @@ func (t *ToolSet) fingerprintDuplicate(in db.RecordFindingInput) (findingFingerp
 			}
 		}
 	}
+	if len(in.AssetRefIDs) > 0 {
+		if cross, err := t.ts.FindingsSharingRefs(in.AssetRefIDs, t.taskID, 100); err == nil {
+			seen := make(map[int64]bool, len(nodes))
+			for _, n := range nodes {
+				if n != nil {
+					seen[n.ID] = true
+				}
+			}
+			for _, n := range cross {
+				if n != nil && !seen[n.ID] {
+					nodes = append(nodes, n)
+				}
+			}
+		}
+	}
 	if len(nodes) == 0 {
 		return findingFingerprintMatch{}, false
 	}
@@ -298,11 +350,12 @@ func (t *ToolSet) fingerprintDuplicate(in db.RecordFindingInput) (findingFingerp
 			continue
 		}
 		existingFP := FindingFingerprint(db.RecordFindingInput{
-			VulnClass: payload.VulnClass,
-			Name:      payload.Name,
-			Summary:   payload.Summary,
-			Evidence:  payload.Evidence.PoC,
-			AssetIDs:  m.AssetIDs,
+			VulnClass:   payload.VulnClass,
+			Name:        payload.Name,
+			Summary:     payload.Summary,
+			Evidence:    payload.Evidence.PoC,
+			AssetIDs:    m.AssetIDs,
+			AssetRefIDs: m.AssetRefIDs,
 		})
 		if existingFP != "" && existingFP == candFP {
 			slog.Info("[dedup] deterministic fingerprint matched existing finding",

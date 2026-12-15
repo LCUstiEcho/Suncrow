@@ -21,6 +21,7 @@ import {
   TargetIcon,
 } from "lucide-react";
 
+import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
@@ -33,7 +34,7 @@ import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import { type Tone, toneClasses, toneDot } from "@/lib/status";
 import { taskAssetTypeLabel } from "@/lib/task-assets";
-import type { Edge, ExploreKind, FindingAsset, NewAssetType, TaskNode } from "@/lib/types";
+import type { AssetRefSummary, Edge, ExploreKind, FindingAsset, NewAssetType, TaskNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import {
@@ -250,9 +251,29 @@ function AssetList({ assets, dense = false }: { assets: FindingAsset[]; dense?: 
   );
 }
 
+function AssetRefList({ refs, dense = false }: { refs: AssetRefSummary[]; dense?: boolean }) {
+  if (refs.length === 0) return null;
+  return (
+    <div>
+      <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+        {t("Cross-plane references · {count}", { count: refs.length })}
+      </div>
+      <AssetRefBadges refs={refs} max={dense ? 3 : 5} />
+    </div>
+  );
+}
+
 // Node card shown when hovering an upstream/downstream entry: type/state/source/time + summary + payload snippet + involved assets.
 // Data comes from refs already fetched on this page — the broadcast API returns neighbor nodes in full.
-function RelatedNodeCard({ node, assets }: { node: TaskNode; assets: FindingAsset[] }) {
+function RelatedNodeCard({
+  node,
+  assets,
+  assetRefs,
+}: {
+  node: TaskNode;
+  assets: FindingAsset[];
+  assetRefs: AssetRefSummary[];
+}) {
   const kind = viewKind(node);
   const meta = KIND_META[kind] ?? KIND_META.fact;
   const ts = Date.parse(node.ts);
@@ -274,6 +295,7 @@ function RelatedNodeCard({ node, assets }: { node: TaskNode; assets: FindingAsse
       </div>
       <p className="line-clamp-4 text-xs break-words">{summary || t("(no summary)")}</p>
       <AssetList assets={assets} dense />
+      <AssetRefList refs={assetRefs} dense />
       <pre className="max-h-40 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
         {prettyPayload(node.payload)}
       </pre>
@@ -287,11 +309,13 @@ function RelatedList({
   rows,
   refs,
   assets,
+  assetRefs,
 }: {
   title: string;
   rows: Array<{ rel: string; id: string }>;
   refs: Record<string, TaskNode>;
   assets: Record<string, FindingAsset[]>;
+  assetRefs: Record<string, AssetRefSummary[]>;
 }) {
   if (rows.length === 0) return null;
   return (
@@ -317,7 +341,7 @@ function RelatedList({
                     </button>
                   </HoverCardTrigger>
                   <HoverCardContent align="start" className="w-96">
-                    <RelatedNodeCard node={node} assets={assets[node.id] ?? []} />
+                    <RelatedNodeCard node={node} assets={assets[node.id] ?? []} assetRefs={assetRefs[node.id] ?? []} />
                   </HoverCardContent>
                 </HoverCard>
               ) : (
@@ -336,6 +360,7 @@ function BroadcastRow({
   edges,
   refs,
   assets,
+  assetRefs,
   now,
   fresh,
 }: {
@@ -343,6 +368,7 @@ function BroadcastRow({
   edges: Edge[];
   refs: Record<string, TaskNode>;
   assets: Record<string, FindingAsset[]>;
+  assetRefs: Record<string, AssetRefSummary[]>;
   now: number;
   fresh: boolean;
 }) {
@@ -422,10 +448,23 @@ function BroadcastRow({
               </div>
             )}
             <AssetList assets={assets[node.id] ?? []} />
+            <AssetRefList refs={assetRefs[node.id] ?? []} />
             {(upstream.length > 0 || downstream.length > 0) && (
               <div className="flex flex-col gap-3 sm:flex-row">
-                <RelatedList title={t("Upstream · comes from these")} rows={upstream} refs={refs} assets={assets} />
-                <RelatedList title={t("Downstream · produced by this")} rows={downstream} refs={refs} assets={assets} />
+                <RelatedList
+                  title={t("Upstream · comes from these")}
+                  rows={upstream}
+                  refs={refs}
+                  assets={assets}
+                  assetRefs={assetRefs}
+                />
+                <RelatedList
+                  title={t("Downstream · produced by this")}
+                  rows={downstream}
+                  refs={refs}
+                  assets={assets}
+                  assetRefs={assetRefs}
+                />
               </div>
             )}
             <div>
@@ -446,7 +485,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
   const { filters, pagination, live, feed, now } = state;
   const { kinds, queryInput, query, order } = filters;
   const { page, size } = pagination;
-  const { items, edges, refs, assets, total, loaded, freshIDs, pending } = feed;
+  const { items, edges, refs, assets, assetRefs, total, loaded, freshIDs, pending } = feed;
 
   const seenRef = React.useRef<Set<string>>(new Set());
   const baselineRef = React.useRef<number | null>(null);
@@ -489,7 +528,13 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
           let content: BroadcastFeedContent | null = null;
           if (atLive || !rendered) {
             rendered = true;
-            content = { items: r.items, edges: r.edges, refs: r.refs, assets: r.assets };
+            content = {
+              items: r.items,
+              edges: r.edges,
+              refs: r.refs,
+              assets: r.assets,
+              assetRefs: r.asset_refs ?? {},
+            };
           }
           let freshIDs: Set<string> | null = null;
           let pending: number;
@@ -668,6 +713,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
                   edges={edges}
                   refs={nodeIndex}
                   assets={assets}
+                  assetRefs={assetRefs}
                   now={now}
                   fresh={freshIDs.has(node.id)}
                 />

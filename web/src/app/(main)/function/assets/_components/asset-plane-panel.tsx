@@ -61,12 +61,14 @@ import {
   joinStateLabel,
   type PlaneSummaryCard,
   planeHasConfiguredSource,
+  planeTypeCountReady,
   planeTypeIcon,
   planeTypeLabel,
   planeTypes,
   sourceLabel,
   statusTone,
 } from "./asset-plane-shared";
+import { AssetPlaneSourcesManager } from "./asset-plane-sources-manager";
 
 type FilterState = {
   joinState?: string;
@@ -173,6 +175,57 @@ const FIELD_LABELS: Record<string, string> = {
   compliance_state: "合规状态",
   owner_display: "所有者",
   last_sync_at: "最近同步",
+  binding_kind: "绑定类型",
+  target_key: "绑定目标",
+  confidence: "置信度",
+  source_kind: "来源类型",
+  source_ref: "来源引用",
+  ip_address: "IP 地址",
+  mac_address: "MAC 地址",
+  valid_from: "生效时间",
+  valid_to: "失效时间",
+  outside_address: "NAT 外部地址",
+  outside_port: "NAT 外部端口",
+  inside_address: "NAT 内部地址",
+  inside_port: "NAT 内部端口",
+  relation_direction: "信任方向",
+  relation_role: "信任端点角色",
+  stored_direction: "存储的信任方向",
+  trust_type: "信任类型",
+  trust_attributes: "信任属性",
+  relation_state: "关系状态",
+  relation_last_seen: "最近确认",
+  ad_domain_fqdn: "AD 域",
+  entra_tenant_name: "Entra 租户",
+  entra_tenant_id: "Entra 租户 ID",
+  local_identity_count: "本地身份数",
+  local_admin_count: "本地管理员数",
+  directory_binding_kinds: "目录绑定类型",
+  forest_name: "所属林名称",
+  domain_controller_count: "域控数量",
+  domain_controllers: "域控列表",
+  adcs_authority_count: "ADCS 机构数",
+  trust_count: "域信任数量",
+  trust_partners: "信任伙伴",
+  federation_config_count: "联邦配置数",
+  ad_identity_count: "AD 身份数",
+  identity_subtype: "身份子类型",
+  relation_kinds: "关联类型",
+  host_fqdn: "主机 FQDN",
+  host_hostname: "主机名",
+  network_scope: "网络作用域",
+  service_port: "服务端口",
+  service_protocol: "服务协议",
+  tenant_name: "共享租户名称",
+  tenant_verified_domain: "租户验证域名",
+  tenant_last_sync_at: "租户最近同步",
+  on_prem_synced: "已与 AD 同步",
+  external_or_guest: "外部 / 来宾身份",
+  permission_grant_count: "权限授权数",
+  linked_hosts: "关联主机",
+  linked_host_count: "关联主机数",
+  linked_ad_domains: "关联 AD 域",
+  linked_ad_domain_count: "关联 AD 域数量",
 };
 
 const SKIP_DETAIL_FIELDS = new Set([
@@ -228,17 +281,168 @@ function fieldLabel(key: string): string {
   return FIELD_LABELS[key] ?? key.replaceAll("_", " ");
 }
 
+function isEmptyDisplayValue(value: unknown): boolean {
+  if (value == null) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) {
+    return value.every((item) => isEmptyDisplayValue(item));
+  }
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).every((item) => isEmptyDisplayValue(item));
+  }
+  return false;
+}
+
 function formatFieldValue(value: unknown): string {
-  if (value == null) return "";
+  if (isEmptyDisplayValue(value)) return "";
   if (typeof value === "boolean") return value ? planeText("是", "Yes") : planeText("否", "No");
   if (Array.isArray(value)) {
     return value
-      .map((item) => (typeof item === "object" ? JSON.stringify(item) : String(item)))
+      .map((item) => formatFieldValue(item))
       .filter(Boolean)
       .join(", ");
   }
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => [key, formatFieldValue(item)] as const)
+      .filter(([, text]) => Boolean(text));
+    if (entries.length === 0) return "";
+    return entries.map(([key, text]) => `${fieldLabel(key)}: ${text}`).join(" · ");
+  }
+  return String(value).trim();
+}
+
+function truncateDisplayText(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, Math.max(0, limit - 1)).trimEnd()}…`;
+}
+
+function ExpandableText({ text, limit = 220, className }: { text: string; limit?: number; className?: string }) {
+  const [expandedText, setExpandedText] = React.useState<string | null>(null);
+  const expanded = expandedText === text;
+  if (text.length <= limit) {
+    return <span className={className}>{text}</span>;
+  }
+  return (
+    <span className={className}>
+      {expanded ? text : truncateDisplayText(text, limit)}{" "}
+      <button
+        type="button"
+        className="font-medium text-primary hover:underline"
+        onClick={(event) => {
+          event.stopPropagation();
+          setExpandedText(expanded ? null : text);
+        }}
+      >
+        {expanded ? planeText("收起", "Show less") : planeText("展开", "Show more")}
+      </button>
+    </span>
+  );
+}
+
+const STRUCTURED_SKIP_FIELDS = new Set([
+  "id",
+  "owner_scope_id",
+  "domain_ref_id",
+  "object_ref_id",
+  "trustee_ref_id",
+  "cloud_tenant_ref_id",
+  "principal_ref_id",
+  "app_ref_id",
+  "device_ref_id",
+  "status",
+  "created_at",
+  "updated_at",
+  "first_seen",
+  "last_seen",
+  "extra",
+]);
+
+function formatStructuredValue(value: unknown): string {
+  return formatFieldValue(value);
+}
+
+function structuredTitle(row: Record<string, unknown>, keys: string[], index: number): string {
+  for (const key of keys) {
+    if (STRUCTURED_SKIP_FIELDS.has(key)) continue;
+    const text = truncateDisplayText(formatStructuredValue(row[key]), 140);
+    if (text) return text;
+  }
+  for (const [key, value] of Object.entries(row)) {
+    if (STRUCTURED_SKIP_FIELDS.has(key)) continue;
+    const text = truncateDisplayText(formatStructuredValue(value), 140);
+    if (text) return text;
+  }
+  return planeText(`记录 ${index + 1}`, `Record ${index + 1}`);
+}
+
+function StructuredSection({
+  title,
+  rows,
+  titleKeys,
+  detailKeys,
+}: {
+  title: string;
+  rows?: Record<string, unknown>[];
+  titleKeys: string[];
+  detailKeys: string[];
+}) {
+  const [expandedSignature, setExpandedSignature] = React.useState<string | null>(null);
+  const rowSignature = (rows ?? [])
+    .slice(0, 3)
+    .map((row, index) => structuredTitle(row, titleKeys, index))
+    .join("\u001f");
+  const expanded = expandedSignature === rowSignature;
+  if (!rows || rows.length === 0) return null;
+  const visible = expanded ? rows : rows.slice(0, 6);
+  return (
+    <section>
+      <h3 className="mb-2 flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
+        {title}
+        <span className="font-mono text-[10px] opacity-70">{rows.length}</span>
+      </h3>
+      <div className="space-y-1.5">
+        {visible.map((row, index) => {
+          const heading = structuredTitle(row, titleKeys, index);
+          const details = detailKeys
+            .map((key) => ({ key, text: formatStructuredValue(row[key]) }))
+            .filter((entry) => entry.text);
+          return (
+            <div
+              key={`${heading}:${index}`}
+              className="rounded-lg border border-border/70 bg-muted/10 px-3 py-2 text-xs"
+            >
+              <div className="break-words font-medium leading-relaxed">{heading}</div>
+              {details.length > 0 && (
+                <dl className="mt-1.5 grid gap-x-3 gap-y-1 sm:grid-cols-2">
+                  {details.map((entry) => (
+                    <div key={entry.key} className="min-w-0">
+                      <dt className="text-[10px] text-muted-foreground">{fieldLabel(entry.key)}</dt>
+                      <dd className="break-words text-[11px] leading-relaxed">
+                        <ExpandableText text={entry.text} />
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {rows.length > 6 && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mt-1 h-7 px-2 text-[11px]"
+          onClick={() => setExpandedSignature(expanded ? null : rowSignature)}
+        >
+          {expanded
+            ? planeText("收起", "Show less")
+            : planeText(`显示全部 ${rows.length} 条`, `Show all ${rows.length}`)}
+        </Button>
+      )}
+    </section>
+  );
 }
 
 export function AssetPlanePanel({
@@ -274,6 +478,7 @@ export function AssetPlanePanel({
   const [detail, setDetail] = React.useState<AssetPlaneDetail | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [capabilityDialog, setCapabilityDialog] = React.useState<AssetPlaneCapability | null>(null);
+  const [sourcesManagerOpen, setSourcesManagerOpen] = React.useState(false);
   const [reassignOpen, setReassignOpen] = React.useState(false);
   const [reassignTarget, setReassignTarget] = React.useState(ownerScope);
   const [reassigning, setReassigning] = React.useState(false);
@@ -562,8 +767,7 @@ export function AssetPlanePanel({
             const active = effectiveType === item.key;
             const count = list ? typeCount(item.key, counts) : null;
             const Icon = item.icon;
-            const showCount =
-              count != null && (count > 0 || (item.key !== "all" && hasActiveSource) || item.key === "all");
+            const showCount = count != null && (count > 0 || planeTypeCountReady(plane, item.key, overview));
             return (
               <button
                 key={item.key}
@@ -654,6 +858,15 @@ export function AssetPlanePanel({
             <WaypointsIcon className="size-3.5" />
             {currentOwnerLabel}
           </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-[11px]"
+            onClick={() => setSourcesManagerOpen(true)}
+          >
+            <DatabaseIcon className="size-3" />
+            {planeText("管理数据源", "Manage sources")}
+          </Button>
         </span>
       </div>
 
@@ -778,6 +991,7 @@ export function AssetPlanePanel({
                 capabilities={capabilities}
                 onClear={clearFilters}
                 onInspectCapability={() => setCapabilityDialog(capabilities[0] ?? null)}
+                onManageSources={() => setSourcesManagerOpen(true)}
               />
             ) : (
               <Table containerClassName="overflow-visible">
@@ -999,6 +1213,37 @@ export function AssetPlanePanel({
                   {capabilityDialog.last_error}
                 </div>
               )}
+              {capabilityDialog.detail && Object.keys(capabilityDialog.detail).length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="font-medium text-muted-foreground text-xs">
+                    {planeText("采集摘要", "Collection summary")}
+                  </h3>
+                  <dl className="grid gap-2 sm:grid-cols-2">
+                    {Object.entries(capabilityDialog.detail)
+                      .filter(([, value]) => value != null)
+                      .map(([key, value]) => {
+                        const text = formatFieldValue(value);
+                        if (!text) return null;
+                        return (
+                          <div
+                            key={key}
+                            className={cn(
+                              "rounded-lg border border-border/70 bg-muted/15 px-3 py-2",
+                              text.length > 48 && "sm:col-span-2",
+                            )}
+                          >
+                            <dt className="text-[10px] text-muted-foreground uppercase tracking-wide">
+                              {fieldLabel(key)}
+                            </dt>
+                            <dd className="mt-0.5 break-words text-xs leading-relaxed">
+                              <ExpandableText text={text} limit={240} />
+                            </dd>
+                          </div>
+                        );
+                      })}
+                  </dl>
+                </div>
+              )}
               {capabilityDialog.state === "not_configured" && (
                 <p className="rounded-lg border border-dashed bg-muted/15 px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
                   {plane === "intranet"
@@ -1021,6 +1266,16 @@ export function AssetPlanePanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AssetPlaneSourcesManager
+        open={sourcesManagerOpen}
+        onOpenChange={setSourcesManagerOpen}
+        plane={plane}
+        ownerScope={ownerScope}
+        ownerLabel={currentOwnerLabel}
+        companies={companies}
+        onChanged={refresh}
+      />
     </div>
   );
 }
@@ -1067,6 +1322,7 @@ function EmptyPlaneState({
   capabilities,
   onClear,
   onInspectCapability,
+  onManageSources,
 }: {
   plane: AssetPlaneKind;
   hasActiveSource: boolean;
@@ -1075,6 +1331,7 @@ function EmptyPlaneState({
   capabilities: AssetPlaneCapability[];
   onClear: () => void;
   onInspectCapability: () => void;
+  onManageSources: () => void;
 }) {
   if (!hasActiveSource && !hasQuery && activeFilterCount === 0) {
     return (
@@ -1101,8 +1358,12 @@ function EmptyPlaneState({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button variant="outline" size="sm" onClick={onInspectCapability}>
+          <Button size="sm" onClick={onManageSources}>
             <PlugZapIcon className="size-3.5" />
+            {planeText("配置数据源", "Configure sources")}
+          </Button>
+          <Button variant="outline" size="sm" onClick={onInspectCapability}>
+            <DatabaseIcon className="size-3.5" />
             {planeText("查看能力状态", "View capability status")}
           </Button>
           <Badge variant="outline" className="text-[10px] font-normal text-muted-foreground">
@@ -1148,14 +1409,83 @@ function DetailBody({
   canReassign: boolean;
 }) {
   const item = detail.item;
-  const fields = Object.entries(detail.fields).filter(
-    ([key, value]) =>
-      !SKIP_DETAIL_FIELDS.has(key) &&
-      value != null &&
-      !(typeof value === "string" && value.trim() === "") &&
-      !(Array.isArray(value) && value.length === 0),
-  );
+  const fields = Object.entries(detail.fields).flatMap(([key, value]) => {
+    if (SKIP_DETAIL_FIELDS.has(key)) return [];
+    const text = formatFieldValue(value);
+    return text ? ([[key, text]] as const) : [];
+  });
   const missingFields = item.missing_fields ?? [];
+  const rawExtra = detail.fields.extra;
+  const extraEntries =
+    rawExtra && typeof rawExtra === "object" && !Array.isArray(rawExtra)
+      ? Object.entries(rawExtra as Record<string, unknown>).flatMap(([key, value]) => {
+          const text = formatFieldValue(value);
+          return text ? ([[key, text]] as const) : [];
+        })
+      : [];
+  const structured = detail.structured;
+  const hasStructured =
+    structured != null && Object.values(structured).some((rows) => Array.isArray(rows) && rows.length > 0);
+  const metricItems: { label: string; value: string; hint?: string }[] = [];
+  if (item.kind === "host") {
+    const local = attrNumber(item, "local_identity_count");
+    const admins = attrNumber(item, "local_admin_count");
+    const services = (item.services ?? []).length;
+    if (local > 0) {
+      metricItems.push(
+        { label: planeText("本地身份", "Local identities"), value: String(local) },
+        { label: planeText("本地管理员", "Local admins"), value: String(admins) },
+      );
+    }
+    if (services > 0) {
+      metricItems.push({ label: planeText("开放服务", "Open services"), value: String(services) });
+    }
+  } else if (item.kind === "ad_domain") {
+    const dc = attrList(item, "domain_controllers");
+    const dcCount = Math.max(attrNumber(item, "domain_controller_count"), dc.length);
+    const trustCount = attrNumber(item, "trust_count");
+    const trustPartners = attrList(item, "trust_partners");
+    const adcs = attrNumber(item, "adcs_authority_count");
+    const identities = attrNumber(item, "ad_identity_count");
+    if (dcCount > 0) {
+      metricItems.push({
+        label: planeText("域控", "Domain controllers"),
+        value: String(dcCount),
+        hint: joinSummary(dc, 2),
+      });
+    }
+    if (trustCount > 0) {
+      metricItems.push({
+        label: planeText("域信任", "Domain trusts"),
+        value: String(trustCount),
+        hint: joinSummary(trustPartners, 2),
+      });
+    }
+    if (adcs > 0) {
+      metricItems.push({ label: "ADCS", value: String(adcs) });
+    }
+    if (identities > 0) {
+      metricItems.push({ label: planeText("AD 身份", "AD identities"), value: String(identities) });
+    }
+  } else if (item.kind === "aad_tenant") {
+    const linkedDomains = attrList(item, "linked_ad_domains");
+    metricItems.push(
+      {
+        label: planeText("身份主体", "Identity principals"),
+        value: String(attrNumber(item, "identity_count")),
+      },
+      {
+        label: planeText("应用与服务主体", "Apps & SPs"),
+        value: String(attrNumber(item, "app_count")),
+      },
+      { label: planeText("设备", "Devices"), value: String(attrNumber(item, "device_count")) },
+      {
+        label: planeText("关联 AD 域", "Linked AD domains"),
+        value: String(attrNumber(item, "linked_ad_domain_count")),
+        hint: joinSummary(linkedDomains, 2),
+      },
+    );
+  }
   return (
     <>
       <div className="space-y-3 pt-4">
@@ -1177,6 +1507,21 @@ function DetailBody({
           )}
         </div>
         {item.summary && <p className="text-muted-foreground text-xs leading-relaxed">{item.summary}</p>}
+        {metricItems.length > 0 && (
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {metricItems.map((metric) => (
+              <div key={metric.label} className="rounded-lg border border-border/70 bg-muted/10 px-3 py-2">
+                <div className="text-[10px] text-muted-foreground">{metric.label}</div>
+                <div className="mt-0.5 font-semibold text-lg tabular-nums leading-none">{metric.value}</div>
+                {metric.hint && (
+                  <div className="mt-1 truncate text-[10px] text-muted-foreground" title={metric.hint}>
+                    {metric.hint}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/15 px-3 py-2">
           <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
             <Building2Icon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -1224,9 +1569,7 @@ function DetailBody({
         <section>
           <h3 className="mb-2 font-medium text-muted-foreground text-xs">{planeText("资产字段", "Asset fields")}</h3>
           <dl className="grid gap-2 sm:grid-cols-2">
-            {fields.map(([key, value]) => {
-              const text = formatFieldValue(value);
-              if (!text) return null;
+            {fields.map(([key, text]) => {
               const wide = text.length > 56 || key === "banner" || key === "redirect_uris";
               return (
                 <div
@@ -1234,12 +1577,190 @@ function DetailBody({
                   className={cn("rounded-lg border border-border/70 bg-muted/15 px-3 py-2", wide && "sm:col-span-2")}
                 >
                   <dt className="text-[10px] text-muted-foreground uppercase tracking-wide">{fieldLabel(key)}</dt>
-                  <dd className="mt-0.5 break-words text-xs leading-relaxed">{text}</dd>
+                  <dd className="mt-0.5 break-words text-xs leading-relaxed">
+                    <ExpandableText text={text} limit={320} />
+                  </dd>
                 </div>
               );
             })}
           </dl>
         </section>
+      )}
+
+      {extraEntries.length > 0 && (
+        <section>
+          <h3 className="mb-2 font-medium text-muted-foreground text-xs">
+            {planeText("目录与权限配置", "Directory & permission metadata")}
+          </h3>
+          <dl className="grid gap-2 sm:grid-cols-2">
+            {extraEntries.map(([key, text]) => {
+              const wide = text.length > 56;
+              return (
+                <div
+                  key={key}
+                  className={cn("rounded-lg border border-border/70 bg-muted/15 px-3 py-2", wide && "sm:col-span-2")}
+                >
+                  <dt className="text-[10px] text-muted-foreground uppercase tracking-wide">{fieldLabel(key)}</dt>
+                  <dd className="mt-0.5 break-words text-xs leading-relaxed">
+                    <ExpandableText text={text} limit={320} />
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </section>
+      )}
+
+      {hasStructured && (
+        <div className="space-y-4">
+          <StructuredSection
+            title={planeText("域信任关系", "Domain trusts")}
+            rows={structured.trusts}
+            titleKeys={["fqdn", "netbios"]}
+            detailKeys={[
+              "netbios",
+              "domain_sid",
+              "relation_role",
+              "stored_direction",
+              "relation_direction",
+              "trust_type",
+              "trust_attributes",
+              "relation_state",
+              "relation_last_seen",
+            ]}
+          />
+          <StructuredSection
+            title={planeText("地址历史", "Address history")}
+            rows={structured.addresses}
+            titleKeys={["ip_address"]}
+            detailKeys={["mac_address", "valid_from", "valid_to", "source_kind", "last_seen"]}
+          />
+          <StructuredSection
+            title={planeText("目录绑定", "Directory bindings")}
+            rows={structured.directory_bindings}
+            titleKeys={["target_key", "binding_kind"]}
+            detailKeys={["binding_kind", "confidence", "source_kind", "source_ref", "first_seen", "last_seen"]}
+          />
+          <StructuredSection
+            title={planeText("本地身份", "Local identities")}
+            rows={structured.local_identities}
+            titleKeys={["display_name", "username", "sid"]}
+            detailKeys={[
+              "username",
+              "sid",
+              "subtype",
+              "account_enabled",
+              "is_admin",
+              "roles",
+              "group_names",
+              "last_seen",
+            ]}
+          />
+          <StructuredSection
+            title={planeText("开放服务", "Open services")}
+            rows={structured.services}
+            titleKeys={["service_name", "sub_type"]}
+            detailKeys={["port", "transport", "protocol", "product", "version", "banner", "auth_method"]}
+          />
+          <StructuredSection
+            title={planeText("主机应用", "Host applications")}
+            rows={structured.apps}
+            titleKeys={["name", "url"]}
+            detailKeys={["url", "sub_type", "tech_stack", "auth_method", "last_seen"]}
+          />
+          <StructuredSection
+            title={planeText("NAT 前视图", "NAT views")}
+            rows={structured.nat_views}
+            titleKeys={["outside_address"]}
+            detailKeys={[
+              "outside_port",
+              "inside_address",
+              "inside_port",
+              "transport",
+              "protocol",
+              "confidence",
+              "source_kind",
+            ]}
+          />
+          <StructuredSection
+            title={planeText("AD ACL 权限", "AD ACL entries")}
+            rows={structured.acl_entries}
+            titleKeys={["trustee_name", "trustee_sid"]}
+            detailKeys={["object_name", "object_dn", "access_type", "rights", "inherited", "trustee_sid", "trustee_dn"]}
+          />
+          <StructuredSection
+            title={planeText("ADCS 证书颁发机构", "ADCS certificate authorities")}
+            rows={structured.adcs_authorities}
+            titleKeys={["dns_host_name", "name"]}
+            detailKeys={["display_name", "certificate_templates", "flags"]}
+          />
+          <StructuredSection
+            title={planeText("ADCS 证书模板", "ADCS certificate templates")}
+            rows={structured.adcs_templates}
+            titleKeys={["display_name", "name"]}
+            detailKeys={["indicators", "extended_key_usage", "schema_version", "enrollment_flags", "ra_signature"]}
+          />
+          <StructuredSection
+            title={planeText("OU 组织单元", "Organizational units")}
+            rows={structured.ous}
+            titleKeys={["name"]}
+            detailKeys={["dn", "linked_gpo_dns", "gpo_options"]}
+          />
+          <StructuredSection
+            title={planeText("GPO 组策略", "Group Policy Objects")}
+            rows={structured.gpos}
+            titleKeys={["display_name"]}
+            detailKeys={["dn", "sysvol_path", "version", "flags"]}
+          />
+          <StructuredSection
+            title={planeText("PIM 角色分配", "PIM role assignments")}
+            rows={structured.pim_assignments}
+            titleKeys={["principal_display", "principal_object_id"]}
+            detailKeys={["role_name", "assignment_type", "scope", "start_time", "end_time"]}
+          />
+          <StructuredSection
+            title={planeText("条件访问策略", "Conditional Access policies")}
+            rows={structured.conditional_access_policies}
+            titleKeys={["display_name", "policy_id"]}
+            detailKeys={["state", "target_summary", "grant_controls", "session_controls", "conditions"]}
+          />
+          <StructuredSection
+            title={planeText("Azure RBAC 分配", "Azure RBAC assignments")}
+            rows={structured.rbac_assignments}
+            titleKeys={["principal_display", "principal_object_id"]}
+            detailKeys={["role_name", "subscription_name", "scope"]}
+          />
+          <StructuredSection
+            title={planeText("应用权限授权", "Application permission grants")}
+            rows={structured.app_permission_grants}
+            titleKeys={["resource_display", "resource_id"]}
+            detailKeys={["grant_kind", "permission", "principal_type", "principal_id", "consent_type", "app_role_id"]}
+          />
+          <StructuredSection
+            title={planeText("联合与混合同步配置", "Federation and hybrid sync")}
+            rows={structured.federation_configs}
+            titleKeys={["display_name", "identifier"]}
+            detailKeys={["config_kind", "enabled", "details"]}
+          />
+          <StructuredSection
+            title={planeText("外部租户", "External tenants")}
+            rows={structured.external_tenants}
+            titleKeys={["display_name", "external_tenant_id"]}
+            detailKeys={["default_domain"]}
+          />
+          <StructuredSection
+            title={planeText("Intune 设备记录", "Intune records")}
+            rows={structured.intune_records}
+            titleKeys={["device_name", "managed_device_id"]}
+            detailKeys={[
+              "compliance_state",
+              "management_agent",
+              "operating_system",
+              "owner_type",
+              "azure_ad_device_id",
+            ]}
+          />
+        </div>
       )}
 
       {item.sources && item.sources.length > 0 && (
@@ -1319,6 +1840,24 @@ function DetailBody({
                   <span className="truncate text-foreground">{relation.other_name}</span>
                   <span>· {relation.other_plane}</span>
                 </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground">
+                  {relation.source_kind && <span>{sourceLabel(relation.source_kind)}</span>}
+                  {relation.confidence > 0 && (
+                    <span>
+                      {planeText(
+                        `置信度 ${Math.round(relation.confidence * 100)}%`,
+                        `Confidence ${Math.round(relation.confidence * 100)}%`,
+                      )}
+                    </span>
+                  )}
+                  <span>
+                    {planeText("最近确认", "Last confirmed")}{" "}
+                    {formatShortDateTime(relation.confirmed_at ?? relation.last_seen, {
+                      seconds: false,
+                      empty: planeText("未确认", "Unconfirmed"),
+                    })}
+                  </span>
+                </div>
               </div>
             ))}
           </div>
@@ -1330,63 +1869,195 @@ function DetailBody({
 
 type ColumnDef = { key: string; label: string; className?: string };
 
+const ORIGIN_LABELS: Record<string, string> = {
+  cloud: planeText("云端创建", "Cloud"),
+  ad_synced: planeText("AD 同步", "AD synced"),
+  guest: planeText("来宾", "Guest"),
+  external: planeText("外部", "External"),
+};
+
+function attrString(item: AssetPlaneItem, key: string): string {
+  const value = item.attrs?.[key];
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return "";
+}
+
+function attrNumber(item: AssetPlaneItem, key: string): number {
+  const value = item.attrs?.[key];
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function attrBool(item: AssetPlaneItem, key: string): boolean {
+  return item.attrs?.[key] === true;
+}
+
+function attrList(item: AssetPlaneItem, key: string): string[] {
+  const value = item.attrs?.[key];
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) => String(entry ?? "").trim()).filter(Boolean);
+}
+
+function hasItemSource(item: AssetPlaneItem, source: string): boolean {
+  return (item.sources ?? []).includes(source);
+}
+
+function joinSummary(values: string[], limit = 3): string {
+  const cleaned = values.map((value) => value.trim()).filter(Boolean);
+  if (cleaned.length === 0) return "";
+  if (cleaned.length <= limit) return cleaned.join(" · ");
+  return `${cleaned.slice(0, limit).join(" · ")} +${cleaned.length - limit}`;
+}
+
+function firstNonEmpty(...values: Array<string | undefined>): string {
+  for (const value of values) {
+    if (value) return value;
+  }
+  return "";
+}
+
+function EmptyCell({ label }: { label?: string }) {
+  return <span className="text-muted-foreground text-xs">{label ?? planeText("未采集", "Not collected")}</span>;
+}
+
+function TextCell({ text, mono, title }: { text: string; mono?: boolean; title?: string }) {
+  return (
+    <span
+      className={cn("block truncate text-xs", mono && "font-mono text-[11px] text-muted-foreground")}
+      title={firstNonEmpty(title, text)}
+    >
+      {text}
+    </span>
+  );
+}
+
 function columnsFor(plane: AssetPlaneKind, type: string): ColumnDef[] {
   const col = {
-    asset: { key: "asset", label: planeText("资产", "Asset"), className: "min-w-[220px] max-w-[360px]" },
+    asset: { key: "asset", label: planeText("资产", "Asset"), className: "min-w-[200px] max-w-[320px]" },
     kind: { key: "kind", label: planeText("类型", "Type") },
+    roles: { key: "roles", label: planeText("关键角色", "Critical roles") },
     join: { key: "join", label: planeText("加域状态", "Join state") },
+    joinType: { key: "joinType", label: planeText("加入类型", "Join type") },
     domain: { key: "domain", label: planeText("AD域 / 工作组", "Domain / workgroup") },
     scope: { key: "scope", label: planeText("范围 / 位置", "Scope / location") },
-    summary: { key: "summary", label: planeText("关键摘要", "Summary"), className: "min-w-[220px] max-w-[420px]" },
+    networkScope: { key: "scope", label: planeText("网络位置", "Network location") },
+    identitySummary: {
+      key: "identitySummary",
+      label: planeText("身份 / 权限摘要", "Identity / privilege"),
+      className: "min-w-[170px] max-w-[260px]",
+    },
+    services: {
+      key: "services",
+      label: planeText("开放服务", "Open services"),
+      className: "min-w-[140px] max-w-[240px]",
+    },
+    summary: { key: "summary", label: planeText("关键摘要", "Summary"), className: "min-w-[200px] max-w-[360px]" },
     lastSeen: { key: "lastSeen", label: planeText("最近发现", "Last seen") },
+    lastSync: { key: "lastSync", label: planeText("最近同步", "Last sync") },
     secondary: { key: "secondary", label: planeText("标识", "Identifier") },
+    forest: { key: "forest", label: planeText("所属林", "Forest") },
+    domainControllers: { key: "domainControllers", label: planeText("域控", "Domain controllers") },
+    trusts: { key: "trusts", label: planeText("域信任", "Domain trusts") },
+    authServices: { key: "authServices", label: planeText("认证服务", "Auth services") },
+    source: { key: "source", label: planeText("来源", "Source") },
+    identitySubtype: { key: "identitySubtype", label: planeText("身份子类型", "Identity subtype") },
+    identityAnchor: { key: "identityAnchor", label: planeText("AD域 / 所属主机", "Domain / host") },
+    rolesGroups: { key: "rolesGroups", label: planeText("角色 / 组", "Roles / groups") },
+    related: { key: "related", label: planeText("关联对象", "Related objects") },
+    serviceSubtype: { key: "serviceSubtype", label: planeText("服务子类型", "Service subtype") },
+    protocolPort: { key: "protocolPort", label: planeText("协议 / 端口", "Protocol / port") },
+    host: { key: "host", label: planeText("所属主机", "Host") },
+    productVersion: { key: "productVersion", label: planeText("产品 / 版本", "Product / version") },
+    url: { key: "url", label: "URL" },
+    hostService: { key: "hostService", label: planeText("所属主机 / 服务", "Host / service") },
+    techStack: { key: "techStack", label: planeText("技术栈", "Tech stack") },
+    authMethod: { key: "authMethod", label: planeText("认证方式", "Auth method") },
+    path: { key: "path", label: planeText("路径 / URL", "Path / URL") },
+    method: { key: "method", label: planeText("方法", "Method") },
+    app: { key: "app", label: planeText("所属应用", "Application") },
+    tenant: { key: "tenant", label: planeText("AAD租户", "AAD tenant") },
+    verifiedDomains: { key: "verifiedDomains", label: planeText("验证域名", "Verified domains") },
+    linkedAdDomains: { key: "linkedAdDomains", label: planeText("关联AD域", "Linked AD domains") },
+    counts: { key: "counts", label: planeText("身份 / 应用 / 设备", "Identities / apps / devices") },
+    subtype: { key: "subtype", label: planeText("子类型", "Subtype") },
+    originSync: { key: "originSync", label: planeText("来源 / 同步", "Origin / sync") },
+    externalAccess: { key: "externalAccess", label: planeText("外部访问 / 信任", "External access / trust") },
+    permissions: {
+      key: "permissions",
+      label: planeText("权限 / 同意摘要", "Permissions / consent"),
+      className: "min-w-[170px] max-w-[260px]",
+    },
+    credential: { key: "credential", label: planeText("凭据引用状态", "Credential status") },
+    management: { key: "management", label: planeText("管理状态", "Management") },
+    linkedHosts: { key: "linkedHosts", label: planeText("关联AD / 内网主机", "Linked AD / hosts") },
   } satisfies Record<string, ColumnDef>;
   if (plane === "intranet") {
     switch (type) {
       case "host":
-        return [col.asset, col.join, col.domain, col.scope, col.summary, col.lastSeen];
+        return [
+          col.asset,
+          col.roles,
+          col.join,
+          col.networkScope,
+          col.domain,
+          col.identitySummary,
+          col.services,
+          col.lastSeen,
+        ];
       case "ad_domain":
         return [
           col.asset,
-          { key: "scope", label: planeText("所属林", "Forest") },
+          col.forest,
           col.secondary,
-          col.summary,
+          col.domainControllers,
+          col.trusts,
+          col.authServices,
           col.lastSeen,
         ];
       case "identity":
         return [
           col.asset,
-          { key: "subtype", label: planeText("来源", "Source") },
-          col.domain,
-          col.scope,
-          col.summary,
+          col.source,
+          col.identitySubtype,
+          col.identityAnchor,
+          col.rolesGroups,
+          col.related,
           col.lastSeen,
         ];
       case "service":
+        return [
+          col.asset,
+          col.serviceSubtype,
+          col.protocolPort,
+          col.host,
+          col.domain,
+          col.productVersion,
+          col.lastSeen,
+        ];
       case "app":
+        return [col.asset, col.url, col.hostService, col.techStack, col.authMethod, col.lastSeen];
       case "endpoint":
-        return [col.asset, col.secondary, col.domain, col.scope, col.summary, col.lastSeen];
+        return [col.asset, col.path, col.method, col.app, col.authMethod, col.lastSeen];
       default:
-        return [col.asset, col.kind, col.join, col.scope, col.summary, col.lastSeen];
+        return [col.asset, col.kind, col.join, col.networkScope, col.domain, col.summary, col.lastSeen];
     }
   }
   switch (type) {
     case "aad_tenant":
-      return [
-        col.asset,
-        col.secondary,
-        { key: "domain", label: planeText("验证域名", "Verified domain") },
-        col.summary,
-        col.lastSeen,
-      ];
+      return [col.asset, col.secondary, col.verifiedDomains, col.linkedAdDomains, col.counts, col.lastSync];
     case "identity_principal":
-      return [col.asset, col.secondary, col.scope, col.summary, col.lastSeen];
+      return [col.asset, col.subtype, col.tenant, col.originSync, col.rolesGroups, col.externalAccess, col.lastSync];
     case "app_sp":
-      return [col.asset, col.secondary, col.scope, col.summary, col.lastSeen];
+      return [col.asset, col.subtype, col.tenant, col.permissions, col.externalAccess, col.credential, col.lastSync];
     case "device":
-      return [col.asset, col.secondary, col.scope, col.summary, col.lastSeen];
+      return [col.asset, col.joinType, col.tenant, col.management, col.linkedHosts, col.lastSync];
     default:
-      return [col.asset, col.kind, col.scope, col.summary, col.lastSeen];
+      return [col.asset, col.kind, col.tenant, col.originSync, col.summary, col.lastSync];
   }
 }
 
@@ -1420,56 +2091,342 @@ function PlaneTableCell({ plane, column, item }: { plane: AssetPlaneKind; column
         </div>
       );
     }
-    case "kind":
+    case "kind": {
+      const roles = item.critical_roles ?? [];
+      const subtype = item.subtype && item.subtype !== item.kind ? item.subtype : "";
       return (
-        <Badge variant="outline" className="text-[10px] font-normal">
-          {planeTypeLabel(plane, item.kind)}
-        </Badge>
+        <div className="space-y-0.5">
+          <Badge variant="outline" className="text-[10px] font-normal">
+            {planeTypeLabel(plane, item.kind)}
+          </Badge>
+          {subtype && <div className="truncate text-[11px] text-muted-foreground">{subtype}</div>}
+          {roles.length > 0 && (
+            <div className="truncate text-[11px] text-muted-foreground" title={roles.join(" · ")}>
+              {joinSummary(roles, 2)}
+            </div>
+          )}
+        </div>
       );
+    }
+    case "roles": {
+      const roles = item.critical_roles ?? [];
+      return roles.length > 0 ? <TextCell text={joinSummary(roles)} title={roles.join(" · ")} /> : <EmptyCell />;
+    }
     case "join":
       return item.join_state ? (
         <Badge variant="outline" className="text-[10px] font-normal">
           {joinStateLabel(item.join_state)}
         </Badge>
       ) : (
-        <span className="text-muted-foreground text-xs">{planeText("未采集", "Not collected")}</span>
+        <EmptyCell />
       );
+    case "joinType": {
+      const value = firstNonEmpty(item.join_state, item.subtype);
+      return value ? (
+        <Badge variant="outline" className="text-[10px] font-normal">
+          {joinStateLabel(value)}
+        </Badge>
+      ) : (
+        <EmptyCell />
+      );
+    }
     case "subtype":
+    case "serviceSubtype":
       return (
         <Badge variant="outline" className="text-[10px] font-normal">
           {item.subtype ? item.subtype : planeTypeLabel(plane, item.kind)}
         </Badge>
       );
     case "secondary":
-      return (
-        <span className="font-mono text-[11px] text-muted-foreground">{item.secondary ? item.secondary : "—"}</span>
-      );
+      return item.secondary ? <TextCell text={item.secondary} mono /> : <EmptyCell />;
     case "domain":
-      return item.domain ? (
-        <span className="text-xs">{item.domain}</span>
-      ) : (
-        <span className="text-muted-foreground text-xs">{planeText("未采集", "Not collected")}</span>
-      );
+      return item.domain ? <TextCell text={item.domain} /> : <EmptyCell />;
     case "scope":
-      return item.scope ? (
-        <span className="text-xs" title={item.scope}>
-          {item.scope}
-        </span>
-      ) : (
-        <span className="text-muted-foreground text-xs">—</span>
-      );
+      return item.scope ? <TextCell text={item.scope} /> : <EmptyCell />;
     case "summary":
-      return (
-        <span className="block truncate text-xs text-muted-foreground" title={item.summary ? item.summary : ""}>
-          {item.summary ? item.summary : "—"}
-        </span>
-      );
+      return item.summary ? <TextCell text={item.summary} /> : <EmptyCell />;
     case "lastSeen":
       return (
         <span className="text-muted-foreground text-xs tabular-nums">
-          {formatShortDateTime(item.last_seen, { seconds: false, empty: "—" })}
+          {formatShortDateTime(item.last_seen, { seconds: false, empty: planeText("未记录", "Not recorded") })}
         </span>
       );
+    case "lastSync": {
+      const value = attrString(item, "tenant_last_sync_at") || item.last_seen;
+      return (
+        <span className="text-muted-foreground text-xs tabular-nums">
+          {formatShortDateTime(value, { seconds: false, empty: planeText("未同步", "Not synced") })}
+        </span>
+      );
+    }
+    case "forest": {
+      const root = attrString(item, "forest_root_domain") || item.scope;
+      const name = attrString(item, "forest_name");
+      if (!root) return <EmptyCell />;
+      return <TextCell text={name ? `${root} (${name})` : root} />;
+    }
+    case "domainControllers": {
+      const names = attrList(item, "domain_controllers");
+      const count = Math.max(attrNumber(item, "domain_controller_count"), names.length);
+      if (count > 0) {
+        return (
+          <TextCell
+            text={names.length > 0 ? `${count} · ${joinSummary(names, 2)}` : String(count)}
+            title={names.join(" · ")}
+          />
+        );
+      }
+      return (
+        <EmptyCell
+          label={hasItemSource(item, "ad_directory") ? planeText("未发现域控", "No domain controllers") : undefined}
+        />
+      );
+    }
+    case "trusts": {
+      const count = attrNumber(item, "trust_count");
+      const partners = attrList(item, "trust_partners");
+      if (count > 0) {
+        return (
+          <TextCell
+            text={`${count} ${planeText("条", "trusts")}${partners.length ? ` · ${joinSummary(partners, 2)}` : ""}`}
+            title={partners.join(" · ")}
+          />
+        );
+      }
+      return (
+        <EmptyCell
+          label={hasItemSource(item, "ad_directory") ? planeText("无域信任", "No domain trusts") : undefined}
+        />
+      );
+    }
+    case "authServices": {
+      const adcs = attrNumber(item, "adcs_authority_count");
+      const federation = attrNumber(item, "federation_config_count");
+      const parts: string[] = [];
+      if (adcs > 0) parts.push(`ADCS ${adcs}`);
+      if (federation > 0) parts.push(planeText(`联邦 ${federation}`, `Federation ${federation}`));
+      if (parts.length > 0) return <TextCell text={parts.join(" · ")} />;
+      return (
+        <EmptyCell
+          label={
+            hasItemSource(item, "ad_directory") ? planeText("未发现认证服务", "No auth services found") : undefined
+          }
+        />
+      );
+    }
+    case "identitySummary": {
+      const parts: string[] = [];
+      const local = attrNumber(item, "local_identity_count");
+      const admins = attrNumber(item, "local_admin_count");
+      if (local > 0) {
+        parts.push(planeText(`本地身份 ${local}（管理员 ${admins}）`, `Local ${local} (admins ${admins})`));
+      }
+      const bindings = attrList(item, "directory_binding_kinds").filter(
+        (binding) => binding !== "workgroup" && binding !== "standalone",
+      );
+      if (bindings.length > 0) parts.push(bindings.join(" / "));
+      const entra = attrString(item, "entra_tenant_name") || attrString(item, "entra_tenant_id");
+      if (entra) parts.push(entra);
+      if (parts.length === 0) return <EmptyCell />;
+      return <TextCell text={parts.join(" · ")} title={parts.join(" · ")} />;
+    }
+    case "services": {
+      const services = item.services ?? [];
+      if (services.length > 0) {
+        return <TextCell text={joinSummary(services)} title={services.join(" · ")} />;
+      }
+      return (
+        <EmptyCell
+          label={hasItemSource(item, "internal_scan") ? planeText("未发现开放服务", "No open services") : undefined}
+        />
+      );
+    }
+    case "source": {
+      const raw = firstNonEmpty(item.subtype, item.facet_a);
+      if (!raw) return <EmptyCell />;
+      return (
+        <Badge variant="outline" className="text-[10px] font-normal">
+          {sourceLabel(raw)}
+        </Badge>
+      );
+    }
+    case "identitySubtype": {
+      const subtype = attrString(item, "identity_subtype") || item.subtype;
+      return subtype ? (
+        <Badge variant="outline" className="text-[10px] font-normal">
+          {subtype}
+        </Badge>
+      ) : (
+        <EmptyCell />
+      );
+    }
+    case "identityAnchor": {
+      const anchor = firstNonEmpty(
+        item.scope,
+        attrString(item, "domain_fqdn"),
+        attrString(item, "host_fqdn"),
+        attrString(item, "host_hostname"),
+      );
+      return anchor ? <TextCell text={anchor} /> : <EmptyCell />;
+    }
+    case "rolesGroups": {
+      const groups = attrList(item, "group_names");
+      const all = [...(item.critical_roles ?? []), ...(groups.length > 0 ? groups : attrList(item, "groups"))];
+      if (all.length === 0) return <EmptyCell />;
+      return <TextCell text={joinSummary(all, 2)} title={all.join(" · ")} />;
+    }
+    case "related": {
+      const kinds = attrList(item, "relation_kinds");
+      if (kinds.length === 0) return <EmptyCell label={planeText("暂无关联", "No relations")} />;
+      return <TextCell text={joinSummary(kinds)} title={kinds.join(" · ")} />;
+    }
+    case "protocolPort": {
+      const protocol = attrString(item, "protocol") || attrString(item, "transport");
+      const port = attrNumber(item, "port");
+      const parts = [protocol, port > 0 ? String(port) : ""].filter(Boolean);
+      if (parts.length === 0) return <EmptyCell />;
+      return <TextCell text={parts.join("/")} mono />;
+    }
+    case "host": {
+      const host = attrString(item, "host_fqdn") || attrString(item, "host_hostname") || item.domain;
+      return host ? <TextCell text={host} /> : <EmptyCell />;
+    }
+    case "productVersion": {
+      const text = [attrString(item, "product"), attrString(item, "version")].filter(Boolean).join(" ");
+      if (text) return <TextCell text={text} />;
+      return item.secondary ? <TextCell text={item.secondary} /> : <EmptyCell />;
+    }
+    case "url": {
+      const url = firstNonEmpty(item.secondary, attrString(item, "url"), item.name);
+      return url ? <TextCell text={url} /> : <EmptyCell />;
+    }
+    case "hostService": {
+      const host = attrString(item, "host_fqdn") || attrString(item, "host_hostname");
+      const serviceName = attrString(item, "service_name");
+      const port = attrNumber(item, "service_port");
+      const service = serviceName || port > 0 ? `${serviceName}${port > 0 ? `:${port}` : ""}` : "";
+      const parts = [host, service].filter(Boolean);
+      if (parts.length === 0) return <EmptyCell />;
+      return <TextCell text={parts.join(" · ")} />;
+    }
+    case "techStack": {
+      const stack = attrList(item, "tech_stack");
+      return stack.length > 0 ? <TextCell text={joinSummary(stack)} title={stack.join(" · ")} /> : <EmptyCell />;
+    }
+    case "authMethod": {
+      const method = attrString(item, "auth_method");
+      return method ? <TextCell text={method} /> : <EmptyCell />;
+    }
+    case "path": {
+      const path = attrString(item, "path") || item.name;
+      const url = attrString(item, "url") || item.secondary;
+      return path ? <TextCell text={path} mono title={firstNonEmpty(url, path)} /> : <EmptyCell />;
+    }
+    case "method": {
+      const method = attrString(item, "method") || item.subtype;
+      return method ? (
+        <Badge variant="outline" className="text-[10px] font-normal">
+          {method}
+        </Badge>
+      ) : (
+        <EmptyCell />
+      );
+    }
+    case "app": {
+      const app = attrString(item, "app_name");
+      return app ? <TextCell text={app} /> : <EmptyCell />;
+    }
+    case "tenant": {
+      const tenant = firstNonEmpty(item.scope, attrString(item, "tenant_name"), attrString(item, "tenant_id"));
+      return tenant ? <TextCell text={tenant} /> : <EmptyCell />;
+    }
+    case "verifiedDomains": {
+      const domains = attrList(item, "verified_domains");
+      if (domains.length > 0) {
+        return <TextCell text={joinSummary(domains)} title={domains.join(" · ")} />;
+      }
+      return item.domain ? (
+        <TextCell text={item.domain} />
+      ) : (
+        <EmptyCell label={planeText("未配置", "Not configured")} />
+      );
+    }
+    case "linkedAdDomains": {
+      const domains = attrList(item, "linked_ad_domains");
+      if (domains.length === 0) return <EmptyCell label={planeText("未建立关联", "Not linked")} />;
+      return <TextCell text={joinSummary(domains)} title={domains.join(" · ")} />;
+    }
+    case "counts": {
+      const identities = attrNumber(item, "identity_count");
+      const apps = attrNumber(item, "app_count");
+      const devices = attrNumber(item, "device_count");
+      return (
+        <TextCell
+          text={planeText(
+            `身份 ${identities} · 应用 ${apps} · 设备 ${devices}`,
+            `Idents ${identities} · Apps ${apps} · Devices ${devices}`,
+          )}
+        />
+      );
+    }
+    case "originSync": {
+      const raw = firstNonEmpty(item.facet_a, attrString(item, "origin"));
+      if (!raw) return <EmptyCell />;
+      const origin = ORIGIN_LABELS[raw] ?? sourceLabel(raw);
+      const synced = attrBool(item, "on_prem_synced");
+      return <TextCell text={synced ? `${origin} · ${planeText("已同步", "Synced")}` : origin} />;
+    }
+    case "externalAccess": {
+      if (item.kind === "app_sp") {
+        const external = attrNumber(item, "external_tenant_count");
+        return (
+          <TextCell
+            text={
+              external > 0
+                ? planeText(`${external} 个外部租户`, `${external} external tenants`)
+                : planeText("仅本租户", "Home tenant only")
+            }
+          />
+        );
+      }
+      const access = attrString(item, "external_access");
+      if (access) return <TextCell text={access} />;
+      if (attrBool(item, "external_or_guest") || item.facet_a === "guest" || item.facet_a === "external") {
+        return <TextCell text={planeText("来宾 / 外部", "Guest / external")} />;
+      }
+      return <TextCell text={planeText("仅内部", "Internal only")} />;
+    }
+    case "permissions": {
+      const grants = attrNumber(item, "permission_grant_count");
+      const consent = attrString(item, "consent_state");
+      const summary = item.attrs?.permissions_summary;
+      const summaryCount =
+        summary && typeof summary === "object" && !Array.isArray(summary)
+          ? Object.keys(summary as Record<string, unknown>).length
+          : 0;
+      const count = Math.max(grants, summaryCount);
+      const parts: string[] = [];
+      if (count > 0) parts.push(planeText(`授权 ${count} 项`, `Grants ${count}`));
+      if (consent) parts.push(consent);
+      if (parts.length === 0) return <EmptyCell />;
+      return <TextCell text={parts.join(" · ")} />;
+    }
+    case "credential": {
+      const status = attrString(item, "credential_status");
+      const expires = attrString(item, "credential_expires_at");
+      if (!status && !expires) return <EmptyCell label={planeText("未记录凭据", "No credential metadata")} />;
+      const parts = [status, expires ? formatShortDateTime(expires, { seconds: false }) : ""].filter(Boolean);
+      return <TextCell text={parts.join(" · ")} />;
+    }
+    case "management": {
+      const parts = [attrString(item, "management_state"), attrString(item, "compliance_state")].filter(Boolean);
+      return parts.length > 0 ? <TextCell text={parts.join(" · ")} /> : <EmptyCell />;
+    }
+    case "linkedHosts": {
+      const hosts = attrList(item, "linked_hosts");
+      if (hosts.length === 0) return <EmptyCell label={planeText("未关联主机", "No linked host")} />;
+      return <TextCell text={joinSummary(hosts, 2)} title={hosts.join(" · ")} />;
+    }
     default:
       return null;
   }

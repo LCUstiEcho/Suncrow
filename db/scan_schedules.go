@@ -19,6 +19,8 @@ type CreateScanScheduleReq struct {
 	ProfileID           int64
 	CompanyID           int64
 	Scope               json.RawMessage
+	AssetPlane          string
+	NetworkScopeID      *int64
 	NodePlacement       string
 	PinnedNodeID        *int64
 	AllowRemoteOverflow bool
@@ -33,7 +35,7 @@ type CreateScanScheduleReq struct {
 	UpdatedBy           string
 }
 
-const scanScheduleCols = `id, name, profile_id, company_id, scope, node_placement,
+const scanScheduleCols = `id, name, profile_id, company_id, scope, asset_plane, network_scope_id, node_placement,
 	pinned_node_id, allow_remote_overflow, cron_expr, timezone, enabled,
 	next_run_at, last_run_at, grace_seconds, missed_policy, overlap_policy,
 	max_runtime_seconds, created_by, updated_by, created_at, updated_at, deleted_at`
@@ -42,6 +44,7 @@ func scanSchedule(sc interface{ Scan(...any) error }) (*scan.Schedule, error) {
 	var (
 		s         scan.Schedule
 		companyID sql.NullInt64
+		networkID sql.NullInt64
 		pinned    sql.NullInt64
 		next      sql.NullTime
 		last      sql.NullTime
@@ -49,6 +52,7 @@ func scanSchedule(sc interface{ Scan(...any) error }) (*scan.Schedule, error) {
 		scope     []byte
 	)
 	if err := sc.Scan(&s.ID, &s.Name, &s.ProfileID, &companyID, &scope,
+		&s.AssetPlane, &networkID,
 		&s.NodePlacement, &pinned, &s.AllowRemoteOverflow, &s.CronExpr,
 		&s.Timezone, &s.Enabled, &next, &last, &s.GraceSeconds,
 		&s.MissedPolicy, &s.OverlapPolicy, &s.MaxRuntimeSeconds,
@@ -56,12 +60,57 @@ func scanSchedule(sc interface{ Scan(...any) error }) (*scan.Schedule, error) {
 		return nil, err
 	}
 	s.CompanyID = nullInt64Ptr(companyID)
+	s.NetworkScopeID = nullInt64Ptr(networkID)
 	s.PinnedNodeID = nullInt64Ptr(pinned)
 	s.NextRunAt = nullTimePtr(next)
 	s.LastRunAt = nullTimePtr(last)
 	s.DeletedAt = nullTimePtr(deleted)
 	s.Scope = rawJSONOrObject(scope)
+	if s.AssetPlane == "" {
+		s.AssetPlane = scan.AssetPlaneExternal
+	}
 	return &s, nil
+}
+
+func (s *ScanStore) normalizeSchedulePlane(assetPlane string, networkScopeID *int64, companyID int64) (string, *int64, error) {
+	assetPlane = strings.TrimSpace(assetPlane)
+	if assetPlane == "" {
+		assetPlane = scan.AssetPlaneExternal
+	}
+	if !scan.ValidScanAssetPlane(assetPlane) {
+		return "", nil, fmt.Errorf("invalid asset_plane %q", assetPlane)
+	}
+	if assetPlane != scan.AssetPlaneIntranet {
+		if networkScopeID != nil && *networkScopeID > 0 {
+			return "", nil, errors.New("network_scope_id is only allowed for intranet scan schedules")
+		}
+		return assetPlane, nil, nil
+	}
+	if networkScopeID == nil {
+		return assetPlane, nil, nil
+	}
+	if *networkScopeID <= 0 {
+		return "", nil, errors.New("network_scope_id must be a positive integer")
+	}
+	var exists bool
+	if err := s.db.QueryRow(`
+SELECT EXISTS(
+    SELECT 1
+    FROM network_scopes ns
+    JOIN asset_owner_scopes aos ON aos.id = ns.owner_scope_id
+    WHERE ns.id=$1
+      AND ns.status <> 'archived'
+      AND (
+          ($2 > 0 AND aos.kind='company' AND aos.company_id=$2)
+          OR ($2 = 0 AND aos.kind='unassigned')
+      )
+)`, *networkScopeID, companyID).Scan(&exists); err != nil {
+		return "", nil, err
+	}
+	if !exists {
+		return "", nil, errors.New("network_scope_id does not belong to this company or is archived")
+	}
+	return assetPlane, networkScopeID, nil
 }
 
 // CreateScanSchedule validates cron/timezone/scope and computes the first run.
@@ -120,6 +169,10 @@ func (s *ScanStore) CreateScanSchedule(req CreateScanScheduleReq) (*scan.Schedul
 	if _, err := s.resolveScanScope(0, req.CompanyID, scope); err != nil {
 		return nil, err
 	}
+	assetPlane, networkScopeID, err := s.normalizeSchedulePlane(req.AssetPlane, req.NetworkScopeID, req.CompanyID)
+	if err != nil {
+		return nil, err
+	}
 	rawScope, _ := json.Marshal(scope)
 	if req.Timezone == "" {
 		req.Timezone = "Asia/Shanghai"
@@ -152,12 +205,12 @@ func (s *ScanStore) CreateScanSchedule(req CreateScanScheduleReq) (*scan.Schedul
 	}
 	var id int64
 	err = s.db.QueryRow(`
-INSERT INTO scan_schedules(name, profile_id, company_id, scope, node_placement,
+INSERT INTO scan_schedules(name, profile_id, company_id, scope, asset_plane, network_scope_id, node_placement,
     pinned_node_id, allow_remote_overflow, cron_expr, timezone, enabled, next_run_at,
     grace_seconds, missed_policy, overlap_policy, max_runtime_seconds, created_by, updated_by)
-VALUES ($1,$2,NULLIF($3,0),$4::jsonb,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+VALUES ($1,$2,NULLIF($3,0),$4::jsonb,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 RETURNING id`,
-		name, req.ProfileID, req.CompanyID, rawScope, req.NodePlacement, req.PinnedNodeID,
+		name, req.ProfileID, req.CompanyID, rawScope, assetPlane, networkScopeID, req.NodePlacement, req.PinnedNodeID,
 		req.AllowRemoteOverflow, strings.TrimSpace(req.CronExpr), req.Timezone, req.Enabled,
 		next, req.GraceSeconds, req.MissedPolicy, req.OverlapPolicy, req.MaxRuntimeSeconds,
 		strings.TrimSpace(req.CreatedBy), strings.TrimSpace(req.CreatedBy)).Scan(&id)
@@ -224,6 +277,15 @@ func (s *ScanStore) UpdateScanSchedule(id int64, req CreateScanScheduleReq) (*sc
 	if len(req.Scope) == 0 {
 		req.Scope = old.Scope
 	}
+	oldCompanyID := derefInt64(old.CompanyID)
+	if strings.TrimSpace(req.AssetPlane) == "" {
+		req.AssetPlane = old.AssetPlane
+	}
+	if strings.TrimSpace(req.AssetPlane) == scan.AssetPlaneExternal {
+		req.NetworkScopeID = nil
+	} else if req.NetworkScopeID == nil && old.NetworkScopeID != nil && req.CompanyID == oldCompanyID {
+		req.NetworkScopeID = old.NetworkScopeID
+	}
 	if req.NodePlacement == "" {
 		req.NodePlacement = old.NodePlacement
 	}
@@ -265,6 +327,10 @@ func (s *ScanStore) UpdateScanSchedule(id int64, req CreateScanScheduleReq) (*sc
 	if _, err := s.resolveScanScope(0, req.CompanyID, scope); err != nil {
 		return nil, err
 	}
+	assetPlane, networkScopeID, err := s.normalizeSchedulePlane(req.AssetPlane, req.NetworkScopeID, req.CompanyID)
+	if err != nil {
+		return nil, err
+	}
 	rawScope, _ := json.Marshal(scope)
 	nextRun, err := scan.NextCronRun(req.CronExpr, req.Timezone, time.Now())
 	if err != nil {
@@ -277,12 +343,12 @@ func (s *ScanStore) UpdateScanSchedule(id int64, req CreateScanScheduleReq) (*sc
 	_, err = s.db.Exec(`
 UPDATE scan_schedules SET
     name=$1, profile_id=$2, company_id=NULLIF($3,0), scope=$4::jsonb,
-    node_placement=$5, pinned_node_id=$6, allow_remote_overflow=$7,
-    cron_expr=$8, timezone=$9, next_run_at=$10, grace_seconds=$11,
-    missed_policy=$12, overlap_policy=$13, max_runtime_seconds=$14, updated_by=$15
-WHERE id=$16 AND deleted_at IS NULL`,
+    asset_plane=$5, network_scope_id=$6, node_placement=$7, pinned_node_id=$8, allow_remote_overflow=$9,
+    cron_expr=$10, timezone=$11, next_run_at=$12, grace_seconds=$13,
+    missed_policy=$14, overlap_policy=$15, max_runtime_seconds=$16, updated_by=$17
+WHERE id=$18 AND deleted_at IS NULL`,
 		strings.TrimSpace(req.Name), req.ProfileID, req.CompanyID, rawScope,
-		req.NodePlacement, req.PinnedNodeID, req.AllowRemoteOverflow,
+		assetPlane, networkScopeID, req.NodePlacement, req.PinnedNodeID, req.AllowRemoteOverflow,
 		strings.TrimSpace(req.CronExpr), req.Timezone, next, req.GraceSeconds,
 		req.MissedPolicy, req.OverlapPolicy, req.MaxRuntimeSeconds, strings.TrimSpace(req.UpdatedBy), id)
 	if err != nil {
@@ -344,6 +410,8 @@ func (s *ScanStore) RunScanScheduleNow(id int64, createdBy string) (*scan.Job, e
 	}
 	job, err := s.CreateScanJob(CreateScanJobReq{
 		CompanyID:           derefInt64(sc.CompanyID),
+		AssetPlane:          sc.AssetPlane,
+		NetworkScopeID:      sc.NetworkScopeID,
 		ProfileID:           sc.ProfileID,
 		Name:                sc.Name + " (run now)",
 		TargetSource:        scan.TargetSourceManual,
@@ -513,6 +581,22 @@ RETURNING id`, sc.ID, slot).Scan(&runID)
 			_, _ = tx.Exec(`UPDATE scan_schedules SET next_run_at=$1 WHERE id=$2`, next, sc.ID)
 			continue
 		}
+		var ownerScopeID int64
+		if sc.AssetPlane == scan.AssetPlaneIntranet {
+			ownerScopeID, err = ensureScanOwnerScopeTx(tx, derefInt64(sc.CompanyID))
+			if err != nil {
+				_, _ = tx.Exec(`UPDATE scan_schedule_runs SET state='blocked_scope', reason=$1 WHERE id=$2`, err.Error(), runID)
+				_, _ = tx.Exec(`UPDATE scan_schedules SET next_run_at=$1 WHERE id=$2`, next, sc.ID)
+				continue
+			}
+			if sc.NetworkScopeID != nil {
+				if err := validateScanNetworkScopeTx(tx, ownerScopeID, *sc.NetworkScopeID); err != nil {
+					_, _ = tx.Exec(`UPDATE scan_schedule_runs SET state='blocked_scope', reason=$1 WHERE id=$2`, err.Error(), runID)
+					_, _ = tx.Exec(`UPDATE scan_schedules SET next_run_at=$1 WHERE id=$2`, next, sc.ID)
+					continue
+				}
+			}
+		}
 		snapshot, err := s.resolveScanScope(0, derefInt64(sc.CompanyID), scope)
 		if err != nil {
 			_, _ = tx.Exec(`UPDATE scan_schedule_runs SET state='blocked_scope', reason=$1 WHERE id=$2`, err.Error(), runID)
@@ -521,18 +605,27 @@ RETURNING id`, sc.ID, slot).Scan(&runID)
 		}
 		var jobID int64
 		err = tx.QueryRow(`
-INSERT INTO scan_jobs(task_id, company_id, name, profile_id, status, origin,
+INSERT INTO scan_jobs(task_id, company_id, asset_plane, network_scope_id, name, profile_id, status, origin,
     target_source, target_source_ref, schedule_id, scheduled_for, scope_snapshot,
     node_placement, pinned_node_id, allow_remote_overflow, options, created_by)
-VALUES (NULL,$1,$2,$3,'queued','schedule','manual','{}'::jsonb,$4,$5,$6::jsonb,
-        $7,$8,$9,'{}'::jsonb,$10)
+VALUES (NULL,$1,$2,$3,$4,$5,'queued','schedule','manual','{}'::jsonb,$6,$7,$8::jsonb,
+        $9,$10,$11,'{}'::jsonb,$12)
 RETURNING id`,
-			sc.CompanyID, sc.Name, sc.ProfileID, sc.ID, slot, snapshot,
+			sc.CompanyID, sc.AssetPlane, sc.NetworkScopeID, sc.Name, sc.ProfileID, sc.ID, slot, snapshot,
 			sc.NodePlacement, sc.PinnedNodeID, sc.AllowRemoteOverflow, sc.CreatedBy).Scan(&jobID)
 		if err != nil {
 			_, _ = tx.Exec(`UPDATE scan_schedule_runs SET state='failed', reason=$1 WHERE id=$2`, err.Error(), runID)
 			_, _ = tx.Exec(`UPDATE scan_schedules SET next_run_at=$1 WHERE id=$2`, next, sc.ID)
 			continue
+		}
+		if sc.AssetPlane == scan.AssetPlaneIntranet && sc.NetworkScopeID == nil {
+			scopeID, scopeErr := ensureScanNetworkScopeTx(tx, ownerScopeID, jobID, sc.Name, scope)
+			if scopeErr != nil {
+				return fired, scopeErr
+			}
+			if _, scopeErr = tx.Exec(`UPDATE scan_jobs SET network_scope_id=$2 WHERE id=$1`, jobID, scopeID); scopeErr != nil {
+				return fired, scopeErr
+			}
 		}
 		profileID := sc.ProfileID
 		if err := ensureScanSteps(tx, &scan.Job{ID: jobID, ProfileID: &profileID}); err != nil {

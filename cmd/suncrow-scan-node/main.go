@@ -1854,7 +1854,7 @@ var (
 	}
 	nseDefaultTCP = []string{
 		"http-title", "http-headers", "http-methods",
-		"http-security-headers", "ssl-cert",
+		"http-security-headers", "ssl-cert", "smb-os-discovery",
 	}
 	nseDefaultUDP = []string{"dns-nsid", "ntp-info", "snmp-info"}
 )

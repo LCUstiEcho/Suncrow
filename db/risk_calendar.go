@@ -54,6 +54,14 @@ type RiskCalendarAsset struct {
 	CompanyName string `json:"company_name"`
 }
 
+type RiskCalendarAssetRef struct {
+	RefID      int64  `json:"ref_id"`
+	Plane      string `json:"plane"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	OwnerScope string `json:"owner_scope,omitempty"`
+}
+
 type RiskCalendarEvent struct {
 	CVEID          string              `json:"cve_id"`
 	Kind           string              `json:"kind"`
@@ -72,14 +80,15 @@ type RiskCalendarEvent struct {
 }
 
 type RiskCalendarFinding struct {
-	ID        int64               `json:"id"`
-	Name      string              `json:"name"`
-	VulnClass string              `json:"vulnclass"`
-	Severity  string              `json:"severity"`
-	Status    string              `json:"status"`
-	TaskID    int64               `json:"task_id"`
-	CreatedAt string              `json:"created_at"`
-	Assets    []RiskCalendarAsset `json:"assets"`
+	ID        int64                  `json:"id"`
+	Name      string                 `json:"name"`
+	VulnClass string                 `json:"vulnclass"`
+	Severity  string                 `json:"severity"`
+	Status    string                 `json:"status"`
+	TaskID    int64                  `json:"task_id"`
+	CreatedAt string                 `json:"created_at"`
+	Assets    []RiskCalendarAsset    `json:"assets"`
+	AssetRefs []RiskCalendarAssetRef `json:"asset_refs,omitempty"`
 }
 
 type RiskCalendarUpcoming struct {
@@ -561,6 +570,7 @@ LIMIT 40`, dayKey, companyID)
 	}
 
 	var findingIDs [][]int64
+	var findingRowIDs []int64
 	rows, err = s.db.QueryContext(ctx, `
 SELECT f.id, f.name, f.vulnclass, f.severity, f.status, COALESCE(f.task_id, 0),
        f.created_at::text, COALESCE(f.asset_ids::text, '[]')
@@ -583,8 +593,40 @@ ORDER BY f.created_at DESC LIMIT 20`, day, day.AddDate(0, 0, 1), companyID)
 		f.Assets = []RiskCalendarAsset{}
 		resp.Findings = append(resp.Findings, f)
 		findingIDs = append(findingIDs, ids)
+		findingRowIDs = append(findingRowIDs, f.ID)
 	}
 	rows.Close()
+
+	findingRefs := map[int64][]RiskCalendarAssetRef{}
+	if len(findingRowIDs) > 0 {
+		raw, _ := json.Marshal(findingRowIDs)
+		refRows, refErr := s.db.QueryContext(ctx, `
+SELECT far.finding_id, r.id, r.plane, r.kind,
+       COALESCE(NULLIF(r.display_name, ''), r.ref_key),
+       CASE WHEN s.kind='company' THEN 'company:' || s.company_id::text ELSE 'unassigned' END
+FROM finding_asset_refs far
+JOIN asset_refs r ON r.id = far.asset_ref_id
+JOIN asset_owner_scopes s ON s.id = r.owner_scope_id
+WHERE far.finding_id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint)
+ORDER BY far.finding_id, CASE WHEN r.plane='external' THEN 0 ELSE 1 END, r.id`, string(raw))
+		if refErr != nil {
+			return refErr
+		}
+		for refRows.Next() {
+			var findingID int64
+			var ref RiskCalendarAssetRef
+			if err := refRows.Scan(&findingID, &ref.RefID, &ref.Plane, &ref.Kind, &ref.Name, &ref.OwnerScope); err != nil {
+				refRows.Close()
+				return err
+			}
+			findingRefs[findingID] = append(findingRefs[findingID], ref)
+		}
+		if err := refRows.Err(); err != nil {
+			refRows.Close()
+			return err
+		}
+		refRows.Close()
+	}
 
 	names, err := s.assetNames(ctx, allIDs)
 	if err != nil {
@@ -596,15 +638,26 @@ ORDER BY f.created_at DESC LIMIT 20`, day, day.AddDate(0, 0, 1), companyID)
 	}
 	for i := range resp.Findings {
 		resp.Findings[i].Assets = namesFor(findingIDs[i], names, companyID)
+		resp.Findings[i].AssetRefs = findingRefs[findingRowIDs[i]]
 	}
 	return nil
 }
 
 func findingCompanyFilter(companyID int64, arg string) string {
-	return fmt.Sprintf(` AND (%s = 0 OR EXISTS (
-		SELECT 1 FROM jsonb_array_elements_text(f.asset_ids) x
-		JOIN assets a ON a.id = x::bigint
-		WHERE a.company_id = %s))`, arg, arg)
+	return fmt.Sprintf(` AND (%s = 0
+		OR EXISTS (
+			SELECT 1 FROM jsonb_array_elements_text(COALESCE(f.asset_ids, '[]'::jsonb)) x
+			JOIN assets a ON a.id = x::bigint
+			WHERE a.company_id = %s)
+		OR EXISTS (
+			SELECT 1 FROM finding_asset_refs far
+			JOIN asset_refs r ON r.id = far.asset_ref_id
+			JOIN asset_owner_scopes s ON s.id = r.owner_scope_id
+			WHERE far.finding_id = f.id AND s.kind = 'company' AND s.company_id = %s)
+		OR EXISTS (
+			SELECT 1 FROM task_scope ts
+			WHERE ts.task_id = f.task_id AND ts.kind = 'company' AND ts.company_id = %s))`,
+		arg, arg, arg, arg)
 }
 
 func (s *RiskCalendarStore) assetNames(ctx context.Context, ids []int64) (map[int64]RiskCalendarAsset, error) {

@@ -498,6 +498,40 @@ WHERE ts.task_id=$1 ORDER BY ts.id`
 	return out, rows.Err()
 }
 
+// TaskApprovedCompanyIDs returns the operator-approved company grants of one
+// task. Agent and auto scope rows are coverage-only and must not widen reads.
+func (s *AssetStore) TaskApprovedCompanyIDs(taskID int64) ([]int64, error) {
+	if s == nil || s.db == nil || taskID <= 0 {
+		return nil, nil
+	}
+	query := `
+SELECT company_id FROM task_scope
+WHERE task_id=$1 AND kind='company' AND company_id IS NOT NULL AND approved_by_operator=true
+ORDER BY id`
+	var rows *sql.Rows
+	var err error
+	if s.tx != nil {
+		rows, err = s.tx.Query(query, taskID)
+	} else {
+		rows, err = s.db.Query(query, taskID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id > 0 {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
+}
+
 // CoverageAsset is one in-scope asset (used for the untested backlog sample).
 type CoverageAsset struct {
 	ID    int64  `json:"id"`

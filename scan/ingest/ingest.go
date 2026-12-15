@@ -84,9 +84,15 @@ type Asset struct {
 	RecordType  string   `json:"record_type,omitempty"`
 	RecordValue []string `json:"record_value,omitempty"`
 
-	IP           string        `json:"ip,omitempty"`
-	BoundDomains []string      `json:"bound_domains,omitempty"`
-	OpenPorts    []PortService `json:"open_ports,omitempty"`
+	IP              string        `json:"ip,omitempty"`
+	BoundDomains    []string      `json:"bound_domains,omitempty"`
+	Hostnames       []string      `json:"hostnames,omitempty"`
+	MACAddresses    []string      `json:"mac_addresses,omitempty"`
+	OperatingSystem string        `json:"operating_system,omitempty"`
+	OpenPorts       []PortService `json:"open_ports,omitempty"`
+	Workgroup       string        `json:"workgroup,omitempty"`
+	ADDomain        string        `json:"ad_domain,omitempty"`
+	JoinState       string        `json:"join_state,omitempty"`
 
 	AppName     string `json:"app_name,omitempty"`
 	BundleID    string `json:"bundle_id,omitempty"`
@@ -348,8 +354,9 @@ type nmapHost struct {
 		State string `xml:"state,attr"`
 	} `xml:"status"`
 	Addrs []struct {
-		Addr string `xml:"addr,attr"`
-		Type string `xml:"addrtype,attr"`
+		Addr   string `xml:"addr,attr"`
+		Type   string `xml:"addrtype,attr"`
+		Vendor string `xml:"vendor,attr"`
 	} `xml:"address"`
 	Names []struct {
 		Name string `xml:"name,attr"`
@@ -368,11 +375,25 @@ type nmapHost struct {
 			Tunnel  string   `xml:"tunnel,attr"`
 			CPE     []string `xml:"cpe"`
 		} `xml:"service"`
+		Scripts []nmapScript `xml:"script"`
 	} `xml:"ports>port"`
 	OS []struct {
 		Name     string `xml:"name,attr"`
 		Accuracy string `xml:"accuracy,attr"`
 	} `xml:"os>osmatch"`
+	HostScripts []nmapScript `xml:"hostscript>script"`
+}
+
+type nmapScript struct {
+	ID     string `xml:"id,attr"`
+	Output string `xml:"output,attr"`
+	Tables []struct {
+		Key   string `xml:"key,attr"`
+		Elems []struct {
+			Key   string `xml:"key,attr"`
+			Value string `xml:",chardata"`
+		} `xml:"elem"`
+	} `xml:"table"`
 }
 
 // ReadNmapXML streams one <host> element at a time.
@@ -438,10 +459,42 @@ func (s *Result) addNmapHost(h nmapHost) {
 	s.hosts[ip] = true
 	detail := map[string]any{"ip": ip, "hostnames": h.Names, "os": h.OS}
 	var bound []string
+	var hostnames []string
 	for _, n := range h.Names {
 		if hn := Host(n.Name); n.Type == "user" && hn != "" && net.ParseIP(hn) == nil {
 			bound = append(bound, hn)
+			hostnames = append(hostnames, hn)
 		}
+	}
+	var macs []string
+	for _, addr := range h.Addrs {
+		if addr.Type == "mac" && strings.TrimSpace(addr.Addr) != "" {
+			macs = append(macs, strings.TrimSpace(addr.Addr))
+		}
+	}
+	osName := ""
+	if len(h.OS) > 0 {
+		osName = strings.TrimSpace(h.OS[0].Name)
+	}
+	smbInfo := extractSMBOsDiscovery(h.HostScripts)
+	if smbInfo.empty() {
+		for _, p := range h.Ports {
+			if info := extractSMBOsDiscovery(p.Scripts); !info.empty() {
+				smbInfo = info
+				break
+			}
+		}
+	}
+	if smbInfo.OS != "" {
+		osName = firstNonEmptyString(osName, smbInfo.OS)
+	}
+	for _, name := range []string{smbInfo.FQDN, smbInfo.ComputerName} {
+		hn := Host(name)
+		if hn == "" || net.ParseIP(hn) != nil {
+			continue
+		}
+		hostnames = appendUniqueString(hostnames, hn)
+		bound = appendUniqueString(bound, hn)
 	}
 	var open []PortService
 	var list []string
@@ -469,6 +522,7 @@ func (s *Result) addNmapHost(h nmapHost) {
 			s.note("urls", u)
 			s.Assets = append(s.Assets, Asset{
 				Type: "service", URL: u, IP: ip,
+				Port: port, Proto: strings.ToLower(p.Proto),
 				ServiceName: name, ServiceProduct: product, ServiceVersion: version, ServiceCPE: cpe,
 			})
 		} else if name != "" {
@@ -476,11 +530,16 @@ func (s *Result) addNmapHost(h nmapHost) {
 			// ports stay on the host asset's open_ports list.
 			s.Assets = append(s.Assets, Asset{
 				Type: "service", IP: ip, Port: port, ServiceName: name,
+				Proto:          strings.ToLower(p.Proto),
 				ServiceProduct: product, ServiceVersion: version, ServiceCPE: cpe,
 			})
 		}
 	}
-	s.Assets = append(s.Assets, Asset{Type: "ip", IP: ip, BoundDomains: bound, OpenPorts: open})
+	s.Assets = append(s.Assets, Asset{
+		Type: "ip", IP: ip, BoundDomains: bound, Hostnames: hostnames,
+		MACAddresses: macs, OperatingSystem: osName, OpenPorts: open,
+		Workgroup: smbInfo.Workgroup, ADDomain: smbInfo.ADDomain, JoinState: smbInfo.JoinState,
+	})
 	s.note("hosts", fmt.Sprintf("%s (%d open ports)", ip, len(list)))
 	shown := list
 	if len(shown) > 50 {
@@ -491,7 +550,166 @@ func (s *Result) addNmapHost(h nmapHost) {
 		summary += fmt.Sprintf(" and %d more", len(list)-len(shown))
 	}
 	detail["ports"] = ports
+	if !smbInfo.empty() {
+		detail["smb"] = smbInfo.evidence()
+	}
 	s.fact(summary, detail)
+}
+
+type smbOsDiscovery struct {
+	OS            string
+	ComputerName  string
+	FQDN          string
+	DomainName    string
+	ForestName    string
+	NetBIOSDomain string
+	Workgroup     string
+	ADDomain      string
+	JoinState     string
+}
+
+func (s smbOsDiscovery) empty() bool {
+	return s.OS == "" && s.ComputerName == "" && s.FQDN == "" && s.DomainName == "" &&
+		s.ForestName == "" && s.Workgroup == "" && s.ADDomain == ""
+}
+
+func (s smbOsDiscovery) evidence() map[string]any {
+	out := map[string]any{}
+	if s.OS != "" {
+		out["os"] = s.OS
+	}
+	if s.ComputerName != "" {
+		out["computer_name"] = s.ComputerName
+	}
+	if s.FQDN != "" {
+		out["fqdn"] = s.FQDN
+	}
+	if s.DomainName != "" {
+		out["domain_name"] = s.DomainName
+	}
+	if s.ForestName != "" {
+		out["forest_name"] = s.ForestName
+	}
+	if s.NetBIOSDomain != "" {
+		out["netbios_domain"] = s.NetBIOSDomain
+	}
+	if s.Workgroup != "" {
+		out["workgroup"] = s.Workgroup
+	}
+	if s.ADDomain != "" {
+		out["ad_domain"] = s.ADDomain
+	}
+	if s.JoinState != "" {
+		out["join_state"] = s.JoinState
+	}
+	return out
+}
+
+func extractSMBOsDiscovery(scripts []nmapScript) smbOsDiscovery {
+	for _, script := range scripts {
+		if !strings.EqualFold(strings.TrimSpace(script.ID), "smb-os-discovery") {
+			continue
+		}
+		fields := map[string]string{}
+		for _, line := range strings.Split(script.Output, "\n") {
+			line = strings.TrimSpace(line)
+			idx := strings.IndexByte(line, ':')
+			if idx <= 0 {
+				continue
+			}
+			fields[strings.ToLower(strings.TrimSpace(line[:idx]))] = cleanSMBOsValue(line[idx+1:])
+		}
+		for _, table := range script.Tables {
+			for _, elem := range table.Elems {
+				key := strings.ToLower(strings.TrimSpace(elem.Key))
+				if key == "" {
+					key = strings.ToLower(strings.TrimSpace(table.Key))
+				}
+				if value := cleanSMBOsValue(elem.Value); value != "" {
+					// Eclipse/table scripts can nest attributes; keep the
+					// script output values authoritative when both exist.
+					if fields[key] == "" {
+						fields[key] = value
+					}
+				}
+			}
+		}
+		lookup := func(keys ...string) string {
+			for _, key := range keys {
+				if value := strings.TrimSpace(fields[key]); value != "" {
+					return value
+				}
+			}
+			return ""
+		}
+		info := smbOsDiscovery{
+			OS:            fingerprintText(lookup("os")),
+			ComputerName:  lookup("computer name", "netbios computer name", "computer_name", "workstation"),
+			FQDN:          strings.ToLower(strings.TrimSuffix(lookup("fqdn", "dns name"), ".")),
+			DomainName:    strings.TrimSuffix(lookup("domain name", "domain"), "."),
+			ForestName:    strings.TrimSuffix(lookup("forest name", "forest"), "."),
+			NetBIOSDomain: lookup("netbios domain name", "netbios domain"),
+			Workgroup:     lookup("workgroup"),
+		}
+		if info.FQDN != "" && Host(info.FQDN) == "" {
+			info.FQDN = ""
+		}
+		if info.ComputerName != "" && Host(info.ComputerName) == "" {
+			info.ComputerName = ""
+		}
+		domain := strings.TrimSpace(info.DomainName)
+		if domain != "" && !strings.EqualFold(domain, "WORKGROUP") && Host(domain) != "" {
+			info.ADDomain = strings.ToLower(domain)
+			info.JoinState = "ad_domain"
+		} else if domain != "" && strings.EqualFold(domain, "WORKGROUP") {
+			if info.Workgroup == "" {
+				info.Workgroup = domain
+			}
+			info.JoinState = "workgroup"
+		} else if info.Workgroup != "" {
+			info.JoinState = "workgroup"
+		} else if info.ComputerName != "" || info.FQDN != "" || info.OS != "" {
+			info.JoinState = "standalone"
+		}
+		if info.Workgroup == "" && strings.EqualFold(info.DomainName, "WORKGROUP") {
+			info.Workgroup = "WORKGROUP"
+		}
+		return info
+	}
+	return smbOsDiscovery{}
+}
+
+func cleanSMBOsValue(raw string) string {
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimSuffix(raw, `\x00`)
+	raw = strings.TrimSuffix(raw, "\x00")
+	raw = strings.TrimSpace(raw)
+	if len(raw) > 256 {
+		raw = raw[:256]
+	}
+	return raw
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func appendUniqueString(list []string, value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return list
+	}
+	for _, existing := range list {
+		if existing == value {
+			return list
+		}
+	}
+	return append(list, value)
 }
 
 // ---- JSONL ----

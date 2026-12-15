@@ -87,9 +87,10 @@
 ### 1.5 状态与能力显示
 
 - 数据源能力与对象状态分开表达：
-  - 数据源能力：`not_configured`、`configured_not_synced`、`syncing`、`ready`、`stale`、`error`。
+  - 数据源能力：`not_configured`、`configured_not_synced`、`syncing`、`ready`、`empty`、`stale`、`error`、`disabled`、`unsupported`。
   - 对象状态：`active`、`deleted`、`stale`。
   - 字段状态：有值、`unknown`（未采集）、待补全；不用大量 `—` 混在一起。
+- `empty` 表示能力已成功同步但当前没有记录，属于已结算状态，页面可以显示 `0`；`disabled` 表示数据源已停用，`unsupported` 表示该能力在数据源配置中被关闭。
 - 未配置显示“未配置 + 连接入口”，已配置但未采集显示等待状态；只有采集成功且确实为空才显示 `0`。
 - 依赖未接入能力的列（例如“关联发现”）通过能力标记控制显隐，未接入时隐藏或显示“未接入”，不能显示 `0`。
 
@@ -430,9 +431,12 @@ Entra 设备 ↔ AD 计算机 ↔ 内网主机
 
 - 企业创建 AD / Entra 数据源连接，保存配置和受保护的凭据引用，并校验权限。
 - 首次执行全量同步；之后优先增量同步（如 AD 变更号、Graph delta），定期全量校正以发现删除。
+- Entra 增量游标按 users / groups / servicePrincipals / applications / devices 分别保存；只有对应资源确实完成全量快照时，才把本次未返回的旧对象标记为 `stale`，局部回退不得误伤其他资源。
 - 同步在事务中落入本地快照；完整快照成功后才应用删除/失联标记，失败不得清空上次成功数据。
 - 记录 `last_attempt_at`、`last_success_at`、`stale_after`、错误摘要和游标；超期显示过期。
 - 停用数据源时保留历史快照和证据，标记来源停用；清理策略需显式触发并留审计。
+- AD 域与 AAD 租户的关系只在同一 `owner_scope` 存在显式 `cloud_federation_configs(config_kind='domain_auth')` 时建立：`Federated` 记为 `federates_with / observed`，其他认证方式只记为 `domain_config / candidate`；仅验证域名相同不自动建边，完整联邦刷新移除已不存在的配置关系。
+- DHCP 租约使用 `POST /api/asset-planes/intranet/items/{refId}/dhcp-leases` 写入 `intranet_host_addresses`（`source_kind='dhcp_lease'`），按 `valid_from/valid_to` 保留占用历史；同作用域地址复用时关闭其他主机的旧占用，全量快照关闭未返回的旧租约，敏感 `extra` 字段在写入观察前脱敏。
 
 ### 7.3 多来源观察与时间口径
 
@@ -442,11 +446,12 @@ Entra 设备 ↔ AD 计算机 ↔ 内网主机
 
 ### 7.4 权限与敏感信息
 
-- 所有查询按当前用户可查看的 `owner_scope` 过滤；`unassigned` 单独鉴权，不因 `all` 查询自动可见。
+- 当前运行架构使用全局角色能力（`View` / `Operate` / `ApprovePolicy` / `SystemAdmin`），尚未建设企业成员级 ACL。`company:*` 与 `all` 查询要求 `View`；`unassigned` 是系统桶，除 `View` 外还必须具备 `Operate`、`ApprovePolicy` 或 `SystemAdmin`，只读 Viewer 不可见。后续若增加企业级 ACL，再把可见企业集合注入统一查询层。
+- `unassigned` 不因 `all` 查询自动可见；MCP 只读工具与 HTTP API 使用相同的归属范围鉴权。
 - 重新归属、跨范围合并、作用域合并和清理操作写审计日志。
 - 内网/云数据不使用 `company_id ON DELETE SET NULL` 产生新的未归属对象。
 - 凭据只保存受保护的引用和状态元数据；界面、API、日志、证据摘要和默认 AI 上下文都不返回明文秘密。
-- LDAP 使用 TLS 并校验证书；Graph 使用最小权限和可轮换凭据；不在日志中输出令牌、密钥或绑定凭据。
+- LDAP 使用 TLS 并校验证书；Graph 使用最小权限和可轮换凭据；不在日志中输出令牌、密钥或绑定凭据。错误摘要、同步运行记录、MCP 结果和诊断信息统一脱敏凭据值、Bearer 令牌、PEM 私钥及常见 secret/password/token 字段。
 
 ## 8. 与现有实现的兼容边界
 
