@@ -22,6 +22,7 @@
 - 现有 `assets` 表不能被直接扩展为三类资产共用表：它承载外网六类资产，存在全局 `ip`、根域、URL 等唯一约束，无法表达跨企业/跨网段重复的内网 IP，也无法容纳 AD/AAD 目录对象。
 - 现有 `asset_identities` 是 ASN、RDAP、WHOIS 等外部 enrich 元数据表，不是 AD/AAD 身份主体表，不能复用。
 - 现有 `asset_families` 只按公网根域聚合，仅属于外网；内网 AD 域和 AAD 租户不能塞进资产族模型。
+- “未归属”是系统归属范围 `unassigned`，不是 `companies` 中的企业记录；真实企业、未归属和“全部企业”查询必须分开建模。
 - 资源域切换在 URL 中使用 `plane`，不使用 `domain`，避免与 DNS/AD 域混淆；现有外网 `tab` 参数保持不变。
 - 表格列随类型变化，避免在 `AD身份`、`AD域`、`AAD租户` 等行里出现大量不适用字段和破折号。
 - 目录角色、权限、信任、组成员关系属于字段或详情关系，不单独做 Tab、菜单或资产类型。
@@ -55,8 +56,13 @@
 
 ### 2.1 公共页头
 
-- 页面标题和全局企业范围位于页头，切换资源域时保留当前 `company_id`。
-- 现有“全部企业 / 未归属 / 具体企业”逻辑继续复用；内网、云不再各放一份企业筛选。
+- 页面标题和全局归属范围位于页头，切换资源域时保留当前 `owner_scope` 选择；内网、云不再各放一份归属范围筛选。
+- 归属范围使用统一的 `owner_scope` 表达：
+  - `company:<id>`：真实企业，对应一条 `companies` 记录。
+  - `unassigned`：系统未归属桶，不进入企业管理、成员授权、计费或企业列表。
+  - `all`：当前用户可见的真实企业集合，只是查询模式，不包含 `unassigned`。
+- 内网、云的写入目标默认是明确企业；来源无法确认归属时进入 `unassigned`，后续可重新分配给企业。外网旧数据中的 `company_id IS NULL` 在统一适配层解释为 `unassigned`。
+- 内网、云和跨资源域引用使用 `owner_scope=company:<id>|unassigned|all`；外网原有 `company_id` 参数继续兼容，由适配层转换，不改变现有接口语义。
 - 公共操作只放与资产范围有关的动作，例如资产同步、刷新；不把资源域专用的创建、标记按钮混入页头。
 
 ### 2.2 资源域切换
@@ -67,8 +73,9 @@
 - URL 约定：
   - 资源域：`?plane=external|intranet|cloud`。
   - 内网/云类型：`?plane=intranet&type=host`，类型筛选写入 URL，刷新和分享可还原。
+  - 归属范围：新查询使用 `owner_scope=company:<id>|unassigned|all`；外网兼容 `company_id`，`company_id` 为空映射为 `unassigned`。
   - 外网继续使用现有 `tab` 参数，不把资源域写入 `tab`。
-  - `company_id`、每域各自的搜索/筛选状态互不串用；切换资源域不能把外网 DSL 带到内网或云。
+  - 归属范围在资源域间保留，但每域各自的搜索/筛选状态互不串用；切换资源域不能把外网 DSL 带到内网或云。
 
 ### 2.3 布局和滚动
 
@@ -241,18 +248,20 @@ AAD设备 ↔ 本地AD计算机 ↔ 内网主机
 
 ### 5.1 唯一标识
 
-所有唯一约束都包含 `company_id`，不同企业之间不能全局合并同一 AD 域、AAD 租户或私有地址。
+内网、云的唯一约束统一使用非空 `owner_scope_id`，不使用可空的 `company_id`。`asset_owner_scopes` 为每个真实企业保存一条 `kind='company'` 的范围记录，并为未归属保存一条全局唯一的 `kind='unassigned'` 记录；`all` 不落库，只作为查询模式。
+
+真实企业与 `unassigned` 不共享对象身份。`unassigned` 可以包含归属尚未确认的对象，但不代表这些对象属于同一个组织，仍须按稳定对象标识、网络作用域和采集来源分别归一，不能因为同处一个桶就合并私有地址或弱证据主机。
 
 | 对象 | 主标识 | 回退/辅助 | 说明 |
 | --- | --- | --- | --- |
 | 内网主机 | 主机对象 ID + 稳定证据 | AD 计算机对象 GUID/SID、网络作用域 + MAC/FQDN | IP 作为地址占用，不直接等于主机身份 |
-| 内网地址 | `company_id + network_scope_id + ip` | 来源和 MAC | 作用域包含站点/VLAN/VRF；IP 可重用，保留历史关联 |
-| AD域 | `company_id + domain_sid` | 规范化 FQDN | FQDN 改名保留历史 |
-| AD身份 | `company_id + ad_domain_id + object_guid` | SID | `sAMAccountName` 可变更，不作唯一键 |
-| AAD租户 | `company_id + tenant_id` | — | 一个租户在当前企业内唯一 |
-| AAD身份 | `company_id + tenant_id + object_id` | UPN/显示名仅作搜索 | UPN 可变，来宾仍属于资源租户内对象 |
-| 应用与服务主体 | `company_id + tenant_id + app_id` | Service Principal ID | 同一租户合并应用注册和 Service Principal；跨租户实例分别保留 |
-| AAD设备 | `company_id + tenant_id + device_id` | 主机名仅作关联证据 | 与 AD 计算机/内网主机通过关系连接，不直接合并 |
+| 内网地址 | `owner_scope_id + network_scope_id + ip` | 来源和 MAC | 作用域包含站点/VLAN/VRF；IP 可重用，保留历史关联 |
+| AD域 | `owner_scope_id + domain_sid` | 规范化 FQDN | FQDN 改名保留历史 |
+| AD身份 | `owner_scope_id + ad_domain_id + object_guid` | SID | `sAMAccountName` 可变更，不作唯一键 |
+| AAD租户 | `owner_scope_id + tenant_id` | — | 一个租户在当前归属范围内唯一；`tenant_id` 本身仍可跨范围判等 |
+| AAD身份 | `owner_scope_id + tenant_id + object_id` | UPN/显示名仅作搜索 | UPN 可变，来宾仍属于资源租户内对象 |
+| 应用与服务主体 | `owner_scope_id + tenant_id + app_id` | Service Principal ID | 同一租户合并应用注册和 Service Principal；跨租户实例分别保留 |
+| AAD设备 | `owner_scope_id + tenant_id + device_id` | 主机名仅作关联证据 | 与 AD 计算机/内网主机通过关系连接，不直接合并 |
 
 ### 5.2 合并与关联规则
 
@@ -260,6 +269,8 @@ AAD设备 ↔ 本地AD计算机 ↔ 内网主机
 - AD 域和 AAD 租户各自独立，不因验证域名相同合并；建立关系必须来自同步/联邦配置或其他可审计证据。
 - 同一个人的本地 AD 身份与 AAD 身份是两套安全主体，分别保留角色和权限，通过同步/联邦关系连接。
 - AAD 设备与本地 AD 计算机/内网主机关联时，优先使用稳定设备/计算机 ID；只有主机名等弱证据时标记为 `candidate`，不自动合并。
+- 关系只允许连接同一 `owner_scope_id` 内的对象；需要建立跨企业关系时必须走显式跨域关系模型，不能通过合并归属范围实现。
+- 将对象从 `unassigned` 重新归属到企业只改变 `owner_scope_id`，不改变对象 ID 和统一资产引用。若目标范围内已经存在同一对象，必须先按唯一标识合并并记录审计，不能直接覆盖。
 - 外网发现 AAD 登录入口或应用 URL 时，外网保留原资产；云侧保存租户/应用，并建立“登录入口”关系，不复制出无来源的云身份。
 - 同一应用在多个租户中的 Service Principal 是不同租户实例，分别计数并通过 `app_id` 关联到主租户应用。
 - 关系采用与现有采集模型一致的语义：`observed`、`inferred`、`candidate`，并记录来源和最近确认时间。
@@ -281,7 +292,7 @@ AAD设备 ↔ 本地AD计算机 ↔ 内网主机
 ### 6.2 新增资源域的建议边界
 
 - 内网和云使用独立的持久化对象与唯一约束，不写入外网 `assets` 表。
-- 内网、云共享受控的只读查询契约：`overview`、`facets`、`items`、`item detail`；响应包含 `plane`、`kind`、`subtype`、`identifiers`、`scope`、`source`、`first_seen`、`last_seen`、`missing_fields`。
+- 内网、云共享受控的只读查询契约：`overview`、`facets`、`items`、`item detail`；响应包含 `plane`、`kind`、`subtype`、`owner_scope`、`identifiers`、`scope`、`source`、`first_seen`、`last_seen`、`missing_fields`。
 - 使用统一的资源引用 `(plane, id)` 连接跨资源域关系、发现和详情跳转；外网旧引用按 `plane=external` 解释。
 - 内网/AAD 数据按类型保存结构化字段，核心筛选和排序列建索引，不宜把全部对象塞进单个无约束 JSONB。
 - 新资源域使用独立字段元数据和查询解析，不复用外网 `asset_dsl.go` 的字段白名单。
@@ -310,7 +321,8 @@ AAD设备 ↔ 本地AD计算机 ↔ 内网主机
 
 ### 7.3 权限与敏感信息
 
-- 所有查询按当前用户可查看的企业范围过滤；内网/AAD 对象按企业隔离。
+- 所有查询按当前用户可查看的 `owner_scope` 过滤；`unassigned` 作为独立系统范围校验权限，不因使用 `all` 查询模式而自动可见。
+- 重新归属、跨范围合并、删除归属范围都必须写审计记录；内网、云对象不使用 `company_id ON DELETE SET NULL`。
 - 凭据只允许保存受保护的引用和状态元数据；界面、API 响应、日志、证据摘要和默认 AI 上下文都不返回明文秘密。
 - 不把 AD 口令、NTLM 哈希、Kerberos 票据或 AAD 应用密钥写入资产详情。若未来实现独立凭据模块，必须沿用现有的密钥保护、权限和审计机制。
 - 外部来宾身份按资源租户内对象保存，不自动把其主租户资产纳入当前企业数据。
@@ -329,6 +341,7 @@ AAD设备 ↔ 本地AD计算机 ↔ 内网主机
 - 顶部只有 `外网 / 内网 / 云` 三个资源域；AD域、身份、信任、角色、权限等没有变成 Tab。
 - 外网现有页面、字段、URL `tab` 和 API 不回归。
 - 企业筛选跨资源域保留，内网/云搜索和筛选互不污染。
+- “未归属”是独立的系统归属范围，不出现在企业列表；`all` 不包含 `unassigned`；重新归属不改变对象身份和引用。
 - 私有 IP 不跨企业或跨网段被全局合并；AD域、AD身份、AAD租户、AAD身份、应用实例、设备使用各自的唯一键。
 - AD域与 AAD 租户同名不自动合并；同步身份保留双记录并建立关系。
 - 表格表头固定、表体内部滚动；切换类型后列和筛选随之变化，不出现大量空列和 `—`。
