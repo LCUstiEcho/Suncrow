@@ -1,55 +1,93 @@
 # Suncrow operations
 
-## Access Plane / Sliver adapter
+## Access Plane / Sliver server and adapter
 
-Suncrow does not run Sliver Server. The C2 pages connect to an operator-managed
-Sliver Server through a local `sliver-adapter` process so the Sliver client
-libraries and mTLS material stay out of the panel process:
+The default Compose stack starts Sliver as two separate support containers next
+to the panel, so Sliver's GPL code, server data and operator credentials never
+enter the `suncrow` container:
+
+- `sliver-server` runs the pinned Sliver Server release in its own container
+  with the persistent `sliver-server-data` volume. Its gRPC port 31337 is
+  reachable only on the internal Compose network; no host port is published.
+- `sliver-adapter` links the Sliver client libraries and exposes only the Unix
+  socket on the shared `sliver-adapter-run` volume. The panel sends credentials
+  to the adapter per request over that socket; the adapter never persists or
+  logs them.
 
 ```bash
-# .env
-SUNCROW_C2_ADAPTER_SOCKET=/run/suncrow/sliver-adapter.sock
-
-docker compose --profile sliver-adapter up -d sliver-adapter
-docker compose up -d --no-deps suncrow
+docker compose up -d --build
 ```
 
-- Provision one Sliver operator for Suncrow. The operator config contains the
-  mTLS certificate, private key, CA and operator token; do not reuse a personal
-  console profile:
+The install, update and Kali deploy scripts also build and start both
+containers by default. A deployment that only uses external Sliver servers can
+start `postgres`, `suncrow-runner`, `sliver-adapter` and `suncrow` without
+`sliver-server`; the missing bootstrap bundle simply disables automatic
+provider registration.
 
-  ```bash
-  sliver-server operator \
-    --name suncrow-prod \
-    --lhost sliver.example.internal \
-    --lport 31337 \
-    --permissions all \
-    --save /secure/suncrow-operator.cfg
-  ```
+- On first start, `sliver-server` generates one operator profile named
+  `suncrow-default`, keeps it in `sliver-server-data`, and copies it to
+  `/run/suncrow-bootstrap/default-provider.json` in the `sliver-bootstrap`
+  volume. The file is root-only (`0600`), mounted read-only into the panel, and
+  is never returned by an API.
+- The panel's singleton bootstrap reads that file and creates one provider
+  named `Local Sliver` (`grpc+tls://sliver-server:31337`, `tls_mode=verify`)
+  for the first company by ID. Set `SUNCROW_C2_DEFAULT_COMPANY_ID` to target a
+  specific company, or `SUNCROW_C2_DEFAULT_PROVIDER_NAME` to rename it. If no
+  company exists yet, the panel retries every 5 seconds and registers the
+  provider after the first company is created.
+- Automatic registration is create-only and idempotent: a provider that was
+  edited, disabled or already existed with the same name is left untouched.
+  Provider changes still require `SystemAdmin` and follow the existing
+  degrade-on-trust-change rules.
+- `SUNCROW_C2_DEFAULT_PROVIDER_ENDPOINT` overrides the endpoint derived from
+  the operator bundle. For Compose deployments, omit the `sliver-server`
+  service to disable automatic registration; native runs treat an unset/empty
+  `SUNCROW_C2_DEFAULT_PROVIDER_FILE` as disabled.
+- The default local server belongs to one company. Other companies still need
+  separate Sliver Server instances and providers; one adapter process serves
+  every provider on the host.
 
-  In the C2 Server dialog, paste `certificate`, `private_key` and
-  `ca_certificate` as the certificate, key and CA fields, and `token` as the
-  operator token. The bundle is encrypted with the panel secret key and is never
-  returned by list/get APIs.
-- Deploy Sliver Server separately (binary/systemd or its own compose project).
-  Do not put listeners, implant data or operator certificates in the `suncrow`
-  container.
-- A provider endpoint is the Sliver gRPC address. The sealed mTLS bundle is
-  decrypted in panel memory, sent to the adapter per request and never written
-  to disk or logs by the adapter.
-- The adapter exposes only a Unix socket. Do not publish a TCP port for it.
-- Run the adapter on the same host as the panel. The default compose service
-  shares the `sliver-adapter-run` volume and uses the Compose network. If the
-  Sliver gRPC listener only binds loopback, use a deployment-specific override
-  with `network_mode: host`; do not publish the gRPC port to the public
-  network. An endpoint must be reachable from the adapter, not from the browser.
+### TLS trust model
+
+Sliver's generated server certificate is issued by the operator bundle CA with
+`SAN DNS:multiplayer`, not the deployment hostname. The adapter therefore
+validates the server certificate chain against the CA in the operator bundle
+and does not match the endpoint hostname, matching Sliver's official client
+trust model. `tls_mode=pinned` keeps the CA chain check and additionally
+requires the leaf certificate's SHA-256 fingerprint to match. Neither mode
+allows disabling verification.
+
+### External Sliver servers
+
+External Sliver servers are still supported through the C2 Server dialog. For
+an external instance, provision a dedicated operator profile and paste its
+`certificate`, `private_key`, `ca_certificate` and `token` into the provider
+form; the bundle is encrypted with the panel secret key and is never returned
+by list/get APIs.
+
+```bash
+sliver-server operator \
+  --name suncrow-prod \
+  --lhost sliver.example.internal \
+  --lport 31337 \
+  --permissions all \
+  --output file \
+  --save /secure/suncrow-operator.cfg
+```
+
+- A provider endpoint is the Sliver gRPC address reachable from the adapter,
+  not from the browser. Do not publish the adapter socket or the Sliver gRPC
+  port to the public network. The adapter dialer ignores HTTP proxy
+  environment variables.
 - `Test` is a read-only health check and remains available while C2 is off.
   `Sync` and target actions require `c2.enabled=true`. Sync imports sessions and
   mirrors `GetJobs` listener metadata into the read-only Listeners tab; it never
   starts, stops or edits a listener.
-- One adapter process serves every provider. Isolation is per Sliver Server
-  process: different companies need separate Sliver Server instances and must
-  not share one process just to save resources.
+- `sliver-server-data` and `sliver-bootstrap` contain operator credentials and
+  Sliver runtime state. Back them up only to protected storage and never mount
+  them into agent-accessible paths. Deleting `sliver-server-data` creates a new
+  CA/operator bundle, so treat it as replacing the server and update or replace
+  the old provider credential.
 - Rotate the operator token and mTLS bundle together: create a replacement
   operator profile, update the provider credential in the UI, run `Test` and
   `Sync`, then remove the old Sliver operator. Provider create/update, Test and

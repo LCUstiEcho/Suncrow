@@ -367,6 +367,16 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 					}
 				}
 			}
+			callerTaskID := callerID
+			if callerTaskID <= 0 {
+				callerTaskID = agent.RunInfoFrom(ctx).TaskID
+			}
+			var createdBy *int64
+			if callerTaskID > 0 {
+				if uid, err := s.m.pg.TaskCreatedByUserID(ctx, callerTaskID); err == nil && uid > 0 {
+					createdBy = &uid
+				}
+			}
 			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
 				SourceTaskIDs:        sourceIDs,
 				CompanyIDs:           companyIDs,
@@ -377,6 +387,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				PlanHeartbeatSeconds: a.PlanHeartbeatSeconds,
 				InterceptRules:       blockRules,
 				TargetGate:           gate,
+				CreatedByUserID:      createdBy,
 			})
 			if err != nil {
 				return actool.Errorf(err.Error()), nil

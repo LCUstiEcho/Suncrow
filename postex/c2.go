@@ -392,6 +392,14 @@ func (s *Service) SendTask(ctx context.Context, req C2TaskRequest) (*db.PostexAc
 	if specType == "terminate_process" && req.Pid <= 0 {
 		return nil, fmt.Errorf("%w: pid is required", ErrInvalidRequest)
 	}
+	if specType == "reconfigure" {
+		if req.IntervalSeconds <= 0 {
+			return nil, fmt.Errorf("%w: positive interval_seconds is required", ErrInvalidRequest)
+		}
+		if req.JitterPercent < 0 || req.JitterPercent > 100 {
+			return nil, fmt.Errorf("%w: jitter_percent must be between 0 and 100", ErrInvalidRequest)
+		}
+	}
 	var artifact *db.PostexArtifact
 	if req.Action == "upload" {
 		if req.ArtifactID <= 0 {
@@ -482,7 +490,7 @@ func (s *Service) SendTask(ctx context.Context, req C2TaskRequest) (*db.PostexAc
 		AttributionMethod:   session.AttributionMethod,
 		AttributionNote:     session.AttributionNote,
 		AttributedBy:        session.AttributedBy,
-		AttributedByUserID:  req.ActorUserID,
+		AttributedByUserID:  session.AttributedByUserID,
 		AttributionRevision: session.AttributionRevision,
 		TargetHostSource:    session.TargetHostSource,
 		TaskID:              req.TaskID,

@@ -158,7 +158,7 @@ func (s *Service) FileOp(ctx context.Context, req FileRequest) (*db.PostexAction
 		AttributionMethod:   session.AttributionMethod,
 		AttributionNote:     session.AttributionNote,
 		AttributedBy:        session.AttributedBy,
-		AttributedByUserID:  req.ActorUserID,
+		AttributedByUserID:  session.AttributedByUserID,
 		AttributionRevision: session.AttributionRevision,
 		TargetHostSource:    "url",
 		TaskID:              req.TaskID,

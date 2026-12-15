@@ -34,8 +34,8 @@ gRPC/mTLS 可以独立进程集成。当前只实现 Sliver 适配器，不抽�
 ### 0.2 设计不变量
 
 1. **Access Plane 不是 C2 产品**：Suncrow 统一会话、动作、审批、证据和 AI 工具，不统一传输协议。
-2. **C2 只接 Sliver 已有会话**：Sliver Server 外部独立部署；只读镜像已有 listener，
-   不建/停 listener、不生成/分发 payload。
+2. **C2 只接 Sliver 已有会话**：默认由独立 `sliver-server` 容器提供本地 Sliver Server，
+   也支持外部独立部署；只读镜像已有 listener，不建/停 listener、不生成/分发 payload。
 3. **WebShell 的 connection 是唯一归属源**：session 不提供 attach/detach；改资产必须改 connection。
 4. **所有执行类目标动作（`exec`/文件/`task`）必须有 task_id**，进 `postex_actions`，
    并在 insert 前和 dispatch 前各过一遍门禁；`probe`/`close` 是控制面，写 audit，
@@ -224,7 +224,7 @@ flowchart LR
     WS -->|task_egress| EGRESS
     EGRESS --> TUNNEL["Tunnel Runner"]
     TUNNEL --> TARGET
-    SLIVER --> EXT["Sliver Server"]
+    SLIVER --> EXT["Sliver Server<br/>默认本地容器 / 外部实例"]
     DISP --> ART["postex_artifacts<br/>hash + storage"]
     DISP --> ACT["activity"]
     DISP --> AUDIT["audit_events"]
@@ -251,7 +251,7 @@ flowchart TB
     end
 
     subgraph C2["每公司/演练独立"]
-        SL["外部 Sliver Server<br/>beacon / interactive"]
+        SL["Sliver Server<br/>默认本地容器或外部部署<br/>beacon / interactive"]
     end
 
     UI --> SVC
@@ -263,7 +263,7 @@ flowchart TB
     WS -->|direct| T1["目标 HTTP(S)"]
     WS -->|task_egress| TUN
     TUN --> T2["目标 HTTP(S)"]
-    SLAD -->|gRPC + mTLS| SL
+    SLAD -->|gRPC + mTLS<br/>Compose 内网 / 外部 endpoint| SL
     SL -->|implant 通道| T3["目标主机"]
 ```
 
@@ -1829,6 +1829,7 @@ SSE 只推摘要；完整输出走 action/artifact。
 | `access_list` | 列出可见会话 | 所有执行 Agent；无 |
 | `access_get` | 会话详情 + 最近动作 | 所有执行 Agent；无 |
 | `access_exec` | 执行命令 | Worker / Pentest；仅精确 L1/L2 白名单免审批，复合命令 L4+ |
+| `access_c2_task` | C2 原生任务：`ps`、`pwd`、`cd`、`terminate_process`、`kill_implant`、`reconfigure` | Worker / Pentest；按任务类型 L2–L5 分级/审批；仅 C2 会话 |
 | `access_file_list` | 列目录 | Worker / Pentest；L2 |
 | `access_file_read` | 读文件 | Worker / Pentest；L3 审批 |
 | `access_file_write` | 写文件 | 不默认绑定；管理员显式勾选，L4 审批 |
@@ -1844,9 +1845,23 @@ SSE 只推摘要；完整输出走 action/artifact。
   否则模型可以伪造 task_id 绕过 scope。
 - `access_list` 和 `access_get` 的过滤条件都绑定到 run 的 task 及其已批准公司
   scope；不允许跨任务枚举/读取。公司 switcher 只是 UI 过滤，不能替代 task scope。
+- 任务创建时记录发起人 `created_by_user_id`；Access 动作执行前按该用户当前数据库
+  角色重新校验权限：C2 动作需要 `C2Operate`，WebShell 动作需要 `Operate`。账号停用、
+  降权或旧任务没有发起人记录时，执行/文件/任务动作 fail closed，不能仅凭 Agent
+  工具绑定放行；无发起人的旧任务仍可做受 task scope 限制的只读查询。
+- AI 动作把该发起人的用户名写入 `actor_id` 和审批 `requester`，`actor_user_id` 与
+  `agent_key` 继续保留完整审计身份；因此 L4/L5 的 `requester != approver` 同样约束
+  由 Agent 发起的动作。
+- `access_c2_task` 只接受 C2 会话；WebShell 会话应使用 `access_exec` / 文件工具。
+  其 `cd`、`terminate_process`、`reconfigure` 参数在工具层与服务层双重校验，并复用
+  `SendTask` 的风险分级、审批、账本与 `WaitAction`；`kill_implant` 额外要求 `SystemAdmin`。
 - 工具描述加 untrusted-output note（复用 `mcpUntrustedNote`）。
 - 输出超过阈值返回 `truncated=true` + `artifact_id`。
 - 连接管理（`manage_webshell`）和 provider 管理不注册给任何 Agent。
+- 后台周期同步由 singleton role `c2-sync-scheduler` 执行，默认每 60 秒、最小 10 秒
+  （`SUNCROW_C2_SYNC_INTERVAL`，设为 `0`/`off`/`false` 可关闭）；仅当 Access/C2
+  开关均开启且 provider 非 `disabled`、credential 已配置时同步。C2 server 配置、
+  Test/Sync、listener/payload 生命周期仍只由 `SystemAdmin` 界面/API 和 Sliver 自身管理。
 
 ### 5.8 权限映射
 
@@ -2174,24 +2189,43 @@ session 状态。Kill 是排队任务，不是抢占式断开：同会话已经�
 
 #### 7.2.1 部署形态
 
-Sliver server 是**外部、有状态、由运维独立管理**的 C2 服务。Suncrow 不把 Sliver
-做成内置容器，也不管理它的启动、停止、升级和 listener/payload 生命周期；只通过
-`GetJobs` 只读镜像 listener 供展示和排障。
+Sliver server 是**独立、有状态**的 C2 服务。默认 `docker compose` 会在独立容器中
+启动一个本地 `sliver-server`（固定 Sliver 版本、独立数据卷）和 `sliver-adapter`，
+并自动把本地服务器注册为一个默认 provider；同时保留外部 Sliver server 接入。
+Suncrow 不把 Sliver 放进 `suncrow` 容器，也不通过 API 管理它的启动、停止、升级、
+listener 或 payload 生命周期；只通过 `GetJobs` 只读镜像 listener 供展示和排障。
 
 | 形态 | 是否推荐 | 说明 |
 | --- | --- | --- |
-| 外部 Sliver server（二进制/systemd） | 推荐 | 运维独立管理；Suncrow 只通过 gRPC/mTLS 连接 |
-| 独立 Sliver 容器 | 可用 | 单独 compose/profile，持久化数据卷；不要并入 `suncrow` 容器 |
+| 默认本地 Sliver 容器 | 推荐（默认） | 独立 `sliver-server` 容器 + 持久化数据卷；面板自动注册默认 provider |
+| 外部 Sliver server（二进制/systemd 或独立容器） | 推荐（多公司/隔离） | 运维独立管理；Suncrow 只通过 gRPC/mTLS 连接 |
 | Suncrow 内置/同容器 | 不做 | 生命周期、GPL、权限边界都不合适 |
 | 一个 Sliver server 进程多公司共享 | 当前不做 | 会话/操作员隔离不足；同主机可跑多个独立实例 |
 
 约束：
 
-- 默认不把 Sliver 放进主 `docker-compose.yml`；需要容器化时用独立 compose/profile，
-  由运维单独部署。Suncrow 只保存 provider endpoint 和 sealed mTLS 凭据。
+- 默认部署在主 `docker-compose.yml` 中启动独立 `sliver-server` 与 `sliver-adapter`
+  服务：`sliver-server` 只存在于内部 Compose 网络，不发布 gRPC 端口；Sliver 数据卷
+  与 operator 引导卷使用独立命名卷，不放进 `suncrow` 数据目录或 agent 可读路径。
+  只使用外部 Sliver 的部署可以只启动 panel、runner 和 adapter，不启动
+  `sliver-server`。
+- 本地 `sliver-server` 首次启动时生成一次 `suncrow-default` operator 配置，保存在
+  数据卷并原子写入共享引导卷（`0600`、只读挂载给 panel）。panel 的 singleton
+  bootstrap 读取该配置后，为第一个公司（或 `SUNCROW_C2_DEFAULT_COMPANY_ID` 指定
+  的公司）创建一个名为 `Local Sliver` 的 provider（`grpc+tls://sliver-server:31337`）。
+  如果还没有公司，bootstrap 每 5 秒重试，首个公司创建后自动注册。该注册**只创建、
+  不覆盖**：已有同名 provider、管理员编辑或 Disable 过的 provider 都不会被自动改写
+  或重新启用。bootstrap 写入的 `c2.provider.created` 审计事件 `actor_type=system`、
+  `actor_id=system:c2-default-bootstrap`，凭据不进入日志或 API 返回值。
+- 默认本地服务器只绑定一个公司。其他公司需要独立 Sliver 实例；不能为了省资源把
+  一个 Sliver 进程共享给多个公司。一个 adapter 进程可以服务多个 provider。
 - 每个 provider 绑定一个公司；一个 Sliver server 进程可以承载多个会话，但不跨公司复用。
 - `endpoint` 只接受 `https://host:port`、`grpc+tls://host:port` 或 `unix:///path`；
   不允许路径/query 注入，不允许明文 `http://`。连接必须走独立 DNS pin/allowlist。
+- Sliver 默认生成的服务端证书由 operator bundle 的 CA 签发，SAN 固定为
+  `DNS:multiplayer`，不是部署 hostname。`tls_mode=verify` 必须校验证书链到 bundle CA，
+  不匹配 endpoint hostname（与官方 Sliver 客户端一致）；`tls_mode=pinned` 在 CA 链校验
+  之外再校验叶子证书 SHA-256 指纹。两种模式都不允许关闭校验，也不提供 insecure。
 - Sliver adapter 的 gRPC dialer 必须显式忽略 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`
   和 `NO_PROXY` 的隐式行为，使用自定义 dialer + endpoint allowlist；否则宿主环境代理
   可以绕过 provider pin/allowlist。需要代理时只能走显式配置并写 audit，不能靠环境变量。
@@ -2199,8 +2233,9 @@ Sliver server 是**外部、有状态、由运维独立管理**的 C2 服务。S
   先把 provider 置 `degraded`，把该 provider 下 active session 置 `offline`，未执行动作
   `denied`，已经发出的 running 动作不重试，按真实结果或 `unknown` 收敛；重新健康检查/
   同步后才恢复，不能沿用旧会话继续执行。
-- 隔离单元是信任边界，不是公司数量。一台主机可以跑多个独立 Sliver 实例，每个实例有
-  独立容器/数据卷/端口/证书；按活跃公司或演练创建，不要求每家公司永久在线。
+- 隔离单元是信任边界，不是公司数量。默认本地实例服务一个公司；需要多公司时，一台
+  主机可以跑多个独立 Sliver 实例，每个实例有独立容器/数据卷/端口/证书；按活跃公司
+  或演练创建，不要求每家公司永久在线。
 - 同一公司的多个项目可以复用同一实例；只有客户要求项目级隔离时才拆实例。
 - Sliver 实例的资源主要随并发 beacon/session、listener 和 loot 增长；不要按公司总数
   预分配长期 VM，按活跃演练池化，结束后归档或销毁。
@@ -2224,8 +2259,11 @@ Sliver server 是**外部、有状态、由运维独立管理**的 C2 服务。S
   只读对账接口，中断或无法确认直接置 `unknown`。都不重试；queued/awaiting 动作置
   `denied`；dispatching 尚未发出则 `denied`，已经发出则按 running 规则收敛。WebShell
   连接和动作不受 C2 服务器 Disable 影响。
-- 如果 Sliver 跑在 Docker：数据目录必须持久化并备份，镜像 tag 固定 digest；
-  gRPC 端口只对 panel 放行，不对公网开放。
+- 如果 Sliver 跑在 Docker：数据目录必须持久化并备份，镜像固定 Sliver 版本和发布包
+  SHA-256；gRPC 端口只在内部网络放行，不对公网开放。删除 `sliver-server-data`
+  等于更换服务器（CA/operator 证书会重新生成），旧 provider 凭据随之失效，必须更新
+  或替换。容器由 Compose 的 restart policy 拉起，但 Suncrow 不自动重启、不自动升级
+  Sliver 进程。
 - Suncrow 只把 session 同步进自己的账本；Sliver 自己的 session/history 仍是它的事实源，
   Suncrow 不备份、不迁移。
 - Sliver 不可达或版本不兼容 → provider degraded，新动作 fail closed；不自动重启、
@@ -2234,12 +2272,13 @@ Sliver server 是**外部、有状态、由运维独立管理**的 C2 服务。S
 
 **资源模型**
 
-- 容量按峰值并发的活跃演练数规划，不按公司总数规划；没有 C2 需求的客户不分配实例。
+- 容量按峰值并发的活跃演练数规划，不按公司总数规划；默认只保留一个本地实例，额外
+  实例按活跃演练创建，没有 C2 需求的客户不分配实例。
 - 同一公司多个项目复用实例；演练结束后归档或销毁，warm pool 只保留少量干净实例。
 - 空闲实例也有固定开销：进程内存、端口、证书、升级和备份；不能无限堆叠。
 - 如果活跃演练数持续很高，需要实例池/调度和独立 C2 基础设施，这是容量规划问题，
   不是把一个 Sliver server 进程共享给多个公司。
-- Suncrow 不管理实例生命周期，但运维必须维护一份 **C2 instance inventory**：实例 ID、
+- Suncrow 不通过 API 管理实例/listener 生命周期，但运维必须维护一份 **C2 instance inventory**：实例 ID、
   所属公司/演练、endpoint、证书指纹、数据卷、当前 beacon/session 数、RSS、最后清理时间，
   以及 Sliver 侧是否启用 implant HTTP proxy、TCP/named-pipe pivot、SOCKS/portfwd 或
   WireGuard。`c2_providers` 只存控制面 endpoint/凭据，不假装自己是调度器或代理配置中心。
@@ -2637,8 +2676,10 @@ WebShell：
 Sliver Provider：
 
 - `endpoint` 只允许 `https`/`grpc+tls` 或本地 unix socket。
-- `c2_providers.tls_mode` 只有 `verify`/`pinned`，不提供 `insecure`；自签证书用
-  pinned 指纹，不允许关闭校验。
+- `c2_providers.tls_mode` 只有 `verify`/`pinned`，不提供 `insecure`。`verify` 校验
+  服务端证书链到 operator bundle CA；Sliver 默认证书的 SAN 是固定的
+  `DNS:multiplayer`，因此不匹配 endpoint hostname（与官方客户端一致）。`pinned`
+  在 CA 链校验之外再校验叶子证书 SHA-256 指纹。不允许关闭校验。
 - provider allowlist + TLS 校验/证书 pin；gRPC dial 必须做 DNS pin/IP allowlist，
   不能只校验 endpoint 字符串；禁用不必要代理环境变量，防止 endpoint 解析漂移。
 - 不允许任意重定向；gRPC 连接失败只记录 host/port/错误类别。
@@ -2994,6 +3035,9 @@ Card > DataTable
 ```
 
 - 这里展示的是公司级 Sliver Server 连接，不是会话列表，也不是另一个 C2 产品。
+- 默认 Compose 部署会自动出现 `Local Sliver`（`created_by=system:c2-default-bootstrap`）；
+  它和手工添加的外部 provider 使用同一张表、同一套 Test/Sync/Edit/Disable 规则，
+  bootstrap 不会覆盖管理员后续编辑或 Disable。
 - `C2 服务器` tab 只对 `SystemAdmin` 显示；普通 operator 只看到 `会话` tab。
 - 表格/卡片：name、company、endpoint、TLS mode、version、health、last sync、last error。
 - 操作：Test、Sync、Edit、Disable；`disabled` 状态额外显示 Enable。`endpoint` 和
@@ -3534,6 +3578,9 @@ Card > DataTable
 | `postex/c2_adapter.go` | Adapter 客户端/协议；不 import Sliver 生成代码 |
 | `cmd/sliver-adapter/main.go` | 独立 adapter 进程；Sliver gRPC 客户端、Session/Beacon/Job 字段映射、ProxyURL 脱敏、环境代理禁用 |
 | `cmd/sliver-adapter/sliver.go` | Sliver 映射实现；独立 package/进程，主进程不 import Sliver 生成代码 |
+| `Dockerfile.sliver-server` | 固定版本/校验和的 Sliver Server 独立镜像 |
+| `scripts/sliver-server-entrypoint.sh` | 启动 Sliver daemon、生成并持久化默认 operator 配置、原子发布到共享引导卷 |
+| `server/c2_default_provider.go` | 默认本地 provider 的幂等注册、公司选择、审计与等待重试 |
 | `db/c2_listeners.go` | `GetJobs` 快照 upsert、stale 标记、只读列表 |
 | `db/migrations/0103_c2_listeners.sql` | `c2_listeners` 只读镜像表 |
 | `intercept/approval_request.go` | 非阻塞 `Request`（创建 pending + expires_at） |

@@ -641,7 +641,7 @@ install_docker(){
   fi
   install_geoip
   info "building the panel and the sandbox images from this checkout..."
-  "${COMPOSE_CMD[@]}" build suncrow suncrow-runner
+  "${COMPOSE_CMD[@]}" build suncrow suncrow-runner sliver-server sliver-adapter
   "${COMPOSE_CMD[@]}" --profile build-only build suncrow-worker suncrow-egress-proxy
   if [ "$enable_scan" -eq 1 ]; then
     if ! build_scan_node; then
@@ -672,9 +672,9 @@ install_docker(){
   # migrations. Keep the scan profile active whenever a node exists:
   # --remove-orphans would otherwise delete it.
   if [ "$enable_scan" -eq 1 ]; then
-    "${COMPOSE_CMD[@]}" --profile scan up -d --remove-orphans suncrow
+    "${COMPOSE_CMD[@]}" --profile scan up -d --remove-orphans suncrow suncrow-runner sliver-server sliver-adapter
   else
-    COMPOSE_PROFILES= "${COMPOSE_CMD[@]}" up -d --remove-orphans suncrow
+    COMPOSE_PROFILES= "${COMPOSE_CMD[@]}" up -d --remove-orphans suncrow suncrow-runner sliver-server sliver-adapter
   fi
   if ! wait_for_panel; then
     warn "panel did not become healthy; recent logs:"

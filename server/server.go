@@ -396,6 +396,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.addSingletonRole("evidence-gc", func(ctx context.Context) { s.evidenceStore().RunGC(ctx) })
 		s.addSingletonRole("access-approval-reconciler", s.runAccessApprovalReconciler)
 		s.addSingletonRole("access-artifact-gc", s.runAccessArtifactGC)
+		s.addSingletonRole("c2-sync-scheduler", func(ctx context.Context) { newC2SyncScheduler(s).Run(ctx) })
+		s.addSingletonRole("c2-default-provider-bootstrap", s.runDefaultC2ProviderBootstrap)
 		s.seedPythonInterpreter() // custom script tool: detect the python interpreter at boot and store it (only when empty)
 		s.addSingletonRole("agent-trigger-scheduler", func(ctx context.Context) {
 			newScheduler(s).Run(ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
@@ -2350,12 +2352,18 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
+	var createdBy *int64
+	if p := s.requestPrincipal(r); p != nil && p.User != nil && p.User.ID > 0 {
+		id := p.User.ID
+		createdBy = &id
+	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds, PlanQuietMode: req.PlanQuietMode,
 		CoverageEnabled: req.CoverageEnabled,
 		InterceptRules:  interceptRules,
+		CreatedByUserID: createdBy,
 		LLMRotate:       req.LLMRotate,
 		TargetGate:      req.TargetGate,
 	})

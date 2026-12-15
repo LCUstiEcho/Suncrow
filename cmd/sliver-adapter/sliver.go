@@ -130,19 +130,26 @@ func buildTLSConfig(serverName string, bundle credentialBundle, mode, fingerprin
 	if !roots.AppendCertsFromPEM([]byte(bundle.CA)) {
 		return nil, errors.New("ca certificate is not valid PEM")
 	}
+	pinned := strings.EqualFold(strings.TrimSpace(mode), "pinned")
+	wantFingerprint := ""
+	if pinned {
+		wantFingerprint = normalizeFingerprint(fingerprint)
+		if wantFingerprint == "" {
+			return nil, errors.New("pinned TLS requires a fingerprint")
+		}
+	}
 	cfg := &tls.Config{
 		ServerName:   serverName,
 		RootCAs:      roots,
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS12,
-	}
-	if strings.EqualFold(strings.TrimSpace(mode), "pinned") {
-		want := normalizeFingerprint(fingerprint)
-		if want == "" {
-			return nil, errors.New("pinned TLS requires a fingerprint")
-		}
-		cfg.InsecureSkipVerify = true
-		cfg.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+		// Sliver's server certificate is issued by the operator bundle CA with
+		// SAN DNS:multiplayer, not the deployment hostname. The official
+		// Sliver client therefore verifies the chain against the bundle CA
+		// without hostname matching. Keep that trust anchor, optionally pin
+		// the leaf fingerprint, and never offer insecure mode.
+		InsecureSkipVerify: true,
+		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
 				return errors.New("server presented no certificate")
 			}
@@ -157,15 +164,18 @@ func buildTLSConfig(serverName string, bundle credentialBundle, mode, fingerprin
 					intermediates.AddCert(c)
 				}
 			}
-			if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, DNSName: serverName}); err != nil {
+			opts := x509.VerifyOptions{Roots: roots, Intermediates: intermediates}
+			if _, err := leaf.Verify(opts); err != nil {
 				return err
 			}
-			sum := sha256.Sum256(rawCerts[0])
-			if got := hex.EncodeToString(sum[:]); got != want {
-				return fmt.Errorf("server certificate fingerprint mismatch: got %s", got)
+			if pinned {
+				sum := sha256.Sum256(rawCerts[0])
+				if got := hex.EncodeToString(sum[:]); got != wantFingerprint {
+					return fmt.Errorf("server certificate fingerprint mismatch: got %s", got)
+				}
 			}
 			return nil
-		}
+		},
 	}
 	return cfg, nil
 }
