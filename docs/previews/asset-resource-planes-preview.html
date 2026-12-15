@@ -1,0 +1,1858 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suncrow · 资产资源域设计预览</title>
+  <link rel="stylesheet" href="./access-preview.css">
+  <style>
+    .content.asset-page { padding-bottom: 18px; }
+    .eyebrow { display: flex; align-items: center; gap: 7px; }
+    .demo-flag {
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid rgba(216, 168, 78, .35);
+      background: rgba(216, 168, 78, .08);
+      color: #e9c171;
+      font-size: 8.5px;
+      letter-spacing: .05em;
+    }
+    .company-select {
+      height: 31px;
+      padding: 0 10px;
+      border: 1px solid #34353c;
+      border-radius: 7px;
+      background: #131418;
+      color: #d9d7d0;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+    }
+    .company-select .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--gold);
+      box-shadow: 0 0 8px rgba(216, 168, 78, .45);
+    }
+    .company-select svg { width: 12px; height: 12px; color: #787a83; }
+    .plane-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 37px;
+      margin-bottom: 10px;
+    }
+    .plane-tabs {
+      display: inline-flex;
+      gap: 3px;
+      padding: 3px;
+      border: 1px solid #292a30;
+      border-radius: 9px;
+      background: #0d0e11;
+    }
+    .plane-tab {
+      height: 29px;
+      padding: 0 14px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: #9a9ca4;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 550;
+    }
+    .plane-tab svg { width: 14px; height: 14px; opacity: .8; }
+    .plane-tab:hover { color: #d8d6cf; background: #141519; }
+    .plane-tab.active {
+      color: #f6dfb1;
+      border-color: rgba(216, 168, 78, .32);
+      background: linear-gradient(180deg, rgba(216, 168, 78, .16), rgba(216, 168, 78, .07));
+      box-shadow: inset 0 1px 0 rgba(255, 229, 170, .06);
+    }
+    .plane-tab.active svg { color: var(--gold-2); opacity: 1; }
+    .plane-note {
+      margin-left: auto;
+      color: #777983;
+      font-size: 10.5px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .plane-note strong { color: #b9bac1; font-weight: 550; }
+    .plane-view { display: none; flex: 1; min-height: 0; flex-direction: column; }
+    .plane-view.active { display: flex; }
+    .asset-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .asset-stat {
+      min-height: 78px;
+      padding: 11px 13px 10px;
+      position: relative;
+      overflow: hidden;
+    }
+    .asset-stat::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 2px;
+      width: 46px;
+      opacity: .6;
+      background: var(--stat-accent, var(--gold));
+    }
+    .asset-stat-top { display: flex; align-items: center; gap: 7px; color: #999ba4; font-size: 10.5px; }
+    .asset-stat-top svg { width: 14px; height: 14px; color: var(--stat-accent, var(--gold)); }
+    .asset-stat-value { margin-top: 7px; font-size: 25px; line-height: 1; font-weight: 650; letter-spacing: -.025em; }
+    .asset-stat-sub { margin-top: 7px; color: #74767f; font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .asset-workspace {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .asset-toolbar {
+      min-height: 48px;
+      padding: 8px 11px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .type-filter {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .type-chip {
+      height: 28px;
+      padding: 0 9px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: #8f9199;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 10.5px;
+      white-space: nowrap;
+    }
+    .type-chip:hover { color: #d8d6cf; background: #111216; }
+    .type-chip.active {
+      color: #f1d598;
+      border-color: rgba(216, 168, 78, .29);
+      background: rgba(216, 168, 78, .085);
+    }
+    .type-count {
+      min-width: 16px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 8px;
+      display: inline-grid;
+      place-items: center;
+      background: #1b1c21;
+      color: #777983;
+      font-family: var(--mono);
+      font-size: 8.5px;
+    }
+    .type-chip.active .type-count { color: #d7b56f; background: rgba(216, 168, 78, .1); }
+    .asset-toolbar-right {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .asset-search {
+      width: 236px;
+      height: 30px;
+      border: 1px solid #2a2b31;
+      border-radius: 7px;
+      background: #0e0f12;
+      color: #c7c5be;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 9px;
+    }
+    .asset-search svg { width: 13px; height: 13px; color: #6f717a; flex: 0 0 13px; }
+    .asset-search input {
+      width: 100%;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: #d5d3cc;
+      font-size: 10.5px;
+    }
+    .asset-search input::placeholder { color: #656771; }
+    .asset-grid-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 214px minmax(0, 1fr);
+    }
+    .facet-rail {
+      min-height: 0;
+      overflow-y: auto;
+      border-right: 1px solid var(--border-soft);
+      padding: 12px 10px 14px;
+      background: rgba(12, 13, 16, .36);
+    }
+    .facet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      color: #90929b;
+      font-size: 10px;
+      letter-spacing: .04em;
+    }
+    .facet-reset {
+      border: 0;
+      background: transparent;
+      color: #98815a;
+      font-size: 9.5px;
+      padding: 0;
+    }
+    .facet-reset:hover { color: #e0bd78; }
+    .facet-group { margin-bottom: 14px; }
+    .facet-title {
+      margin-bottom: 5px;
+      color: #6f717a;
+      font-size: 9.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .facet-title span:last-child { color: #555760; font-family: var(--mono); font-size: 8.5px; }
+    .facet-item {
+      width: 100%;
+      min-height: 25px;
+      padding: 3px 6px;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      color: #a7a9b1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      text-align: left;
+      font-size: 10px;
+    }
+    .facet-item:hover { background: #141519; color: #d8d6cf; }
+    .facet-item.active {
+      color: #efd08e;
+      border-color: rgba(216, 168, 78, .24);
+      background: rgba(216, 168, 78, .07);
+    }
+    .facet-item .facet-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .facet-item .facet-count { color: #5f616a; font-family: var(--mono); font-size: 8.5px; }
+    .facet-item.active .facet-count { color: #bf9d5c; }
+    .asset-table-area {
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .asset-table-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+    }
+    .asset-table {
+      width: 100%;
+      min-width: 1040px;
+      border-collapse: collapse;
+      table-layout: auto;
+    }
+    .asset-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      height: 35px;
+      padding: 0 10px;
+      border-bottom: 1px solid #25262c;
+      background: #101115;
+      color: #858790;
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: .025em;
+      text-align: left;
+      white-space: nowrap;
+    }
+    .asset-table tbody td {
+      height: 54px;
+      padding: 7px 10px;
+      border-bottom: 1px solid #1e1f24;
+      color: #b9bac1;
+      font-size: 10.5px;
+      vertical-align: middle;
+    }
+    .asset-table tbody tr { cursor: pointer; }
+    .asset-table tbody tr:hover { background: rgba(216, 168, 78, .035); }
+    .asset-table tbody tr.selected { background: rgba(216, 168, 78, .065); }
+    .asset-table tbody tr:last-child td { border-bottom: 0; }
+    .asset-cell { min-width: 170px; max-width: 250px; }
+    .asset-name {
+      color: #ebe7dd;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .asset-sub {
+      margin-top: 4px;
+      color: #74767f;
+      font-family: var(--mono);
+      font-size: 9px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cell-mono { font-family: var(--mono); font-size: 9.5px; color: #aeb0b8; }
+    .cell-muted { color: #777983; font-size: 10px; }
+    .cell-truncate { display: block; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tag-stack { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .tag-stack .tag { height: 19px; font-size: 9px; }
+    .finding-pill {
+      width: 24px;
+      height: 20px;
+      border-radius: 10px;
+      display: inline-grid;
+      place-items: center;
+      border: 1px solid #2b2c32;
+      background: #17181c;
+      color: #6f717a;
+      font-family: var(--mono);
+      font-size: 9px;
+    }
+    .finding-pill.has {
+      color: #f0c97a;
+      border-color: rgba(216, 168, 78, .27);
+      background: rgba(216, 168, 78, .07);
+    }
+    .asset-foot {
+      height: 34px;
+      padding: 0 12px;
+      border-top: 1px solid #222329;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #6f717a;
+      font-size: 9.5px;
+    }
+    .asset-empty {
+      height: 240px;
+      display: grid;
+      place-items: center;
+      color: #777983;
+      font-size: 11px;
+    }
+    .external-stack { display: flex; flex-direction: column; gap: 11px; min-height: 0; }
+    .external-banner {
+      min-height: 102px;
+      padding: 17px 18px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .external-banner .icon-box {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      border: 1px solid rgba(62, 207, 142, .22);
+      background: rgba(62, 207, 142, .07);
+      color: #7edeb1;
+      display: grid;
+      place-items: center;
+      flex: 0 0 40px;
+    }
+    .external-banner .icon-box svg { width: 19px; height: 19px; }
+    .external-banner h2 { margin: 0; font-size: 15px; letter-spacing: -.01em; }
+    .external-banner p { margin: 6px 0 0; color: #898b93; font-size: 11px; line-height: 1.65; }
+    .external-banner .tag { margin-left: auto; flex: 0 0 auto; }
+    .existing-preview { padding: 15px 16px 17px; }
+    .existing-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
+    .existing-head h3 { margin: 0; font-size: 12.5px; }
+    .existing-tabs { display: flex; gap: 5px; padding-bottom: 12px; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap; }
+    .existing-tab {
+      height: 27px;
+      padding: 0 10px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      color: #858790;
+      font-size: 10.5px;
+    }
+    .existing-tab.active { color: #efd18f; border-color: rgba(216, 168, 78, .25); background: rgba(216, 168, 78, .07); }
+    .existing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+    .existing-note {
+      padding: 13px;
+      border: 1px solid #24252b;
+      border-radius: 8px;
+      background: rgba(12, 13, 16, .38);
+    }
+    .existing-note .k { color: #6f717a; font-size: 9.5px; letter-spacing: .04em; margin-bottom: 6px; }
+    .existing-note .v { color: #d2d0c9; font-size: 11px; font-weight: 600; }
+    .existing-note p { color: #777983; font-size: 10px; line-height: 1.6; margin: 6px 0 0; }
+    .drawer-layer {
+      position: fixed;
+      inset: 56px 0 0 0;
+      z-index: 80;
+      background: rgba(0, 0, 0, .48);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .18s ease;
+    }
+    .drawer-layer.open { opacity: 1; pointer-events: auto; }
+    .asset-drawer {
+      position: fixed;
+      top: 56px;
+      right: 0;
+      bottom: 0;
+      z-index: 90;
+      width: 432px;
+      max-width: calc(100vw - 280px);
+      display: flex;
+      flex-direction: column;
+      border-left: 1px solid #303138;
+      background: linear-gradient(180deg, #121317 0%, #0e0f12 100%);
+      box-shadow: -18px 0 45px rgba(0, 0, 0, .34);
+      transform: translateX(103%);
+      transition: transform .22s ease;
+    }
+    .asset-drawer.open { transform: translateX(0); }
+    .drawer-head {
+      padding: 16px 16px 13px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .drawer-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      border: 1px solid rgba(216, 168, 78, .28);
+      background: rgba(216, 168, 78, .08);
+      color: #edc97e;
+      display: grid;
+      place-items: center;
+      flex: 0 0 34px;
+    }
+    .drawer-mark svg { width: 16px; height: 16px; }
+    .drawer-title { min-width: 0; flex: 1; }
+    .drawer-title h2 { margin: 0; font-size: 14px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .drawer-sub { margin-top: 5px; color: #787a83; font-family: var(--mono); font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .drawer-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+    .drawer-close {
+      width: 27px;
+      height: 27px;
+      border: 1px solid #2b2c32;
+      border-radius: 7px;
+      background: #141519;
+      color: #82848d;
+      display: grid;
+      place-items: center;
+    }
+    .drawer-close:hover { color: #e5e1d8; border-color: #3b3c44; }
+    .drawer-close svg { width: 13px; height: 13px; }
+    .drawer-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 20px; }
+    .drawer-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 14px; }
+    .drawer-fact {
+      min-height: 54px;
+      padding: 9px 10px;
+      border: 1px solid #24252b;
+      border-radius: 8px;
+      background: rgba(11, 12, 15, .38);
+    }
+    .drawer-fact .l { color: #666872; font-size: 9px; letter-spacing: .04em; }
+    .drawer-fact .v { margin-top: 5px; color: #dbd8cf; font-size: 10.5px; line-height: 1.35; }
+    .drawer-section { padding: 13px 0; border-top: 1px solid #202127; }
+    .drawer-section h4 { margin: 0 0 9px; color: #b1b2ba; font-size: 10px; font-weight: 650; letter-spacing: .04em; }
+    .kv-row { display: grid; grid-template-columns: 106px minmax(0, 1fr); gap: 8px; padding: 4px 0; font-size: 10px; }
+    .kv-row .k { color: #6d6f78; }
+    .kv-row .v { color: #c4c3bc; word-break: break-word; }
+    .kv-row .v.mono { font-family: var(--mono); font-size: 9.5px; color: #b3b5bd; }
+    .relation-box {
+      padding: 10px;
+      border: 1px solid #27282e;
+      border-radius: 8px;
+      background: rgba(13, 14, 17, .55);
+    }
+    .relation-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; color: #aeb0b8; font-size: 10px; flex-wrap: wrap; }
+    .relation-node { padding: 2px 6px; border: 1px solid #31323a; border-radius: 4px; background: #18191e; color: #d3d1ca; }
+    .relation-node.accent { color: #efd08f; border-color: rgba(216, 168, 78, .28); background: rgba(216, 168, 78, .06); }
+    .relation-op { color: #6e7079; font-size: 9px; }
+    .relation-note { margin-top: 8px; color: #666872; font-size: 9.5px; line-height: 1.55; }
+    .gap-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .gap-chip {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 5px;
+      border: 1px dashed rgba(240, 179, 90, .28);
+      background: rgba(240, 179, 90, .045);
+      color: #cfa96b;
+      display: inline-flex;
+      align-items: center;
+      font-size: 9.5px;
+    }
+    .drawer-foot-note { margin-top: 8px; color: #666872; font-size: 9.5px; line-height: 1.6; }
+    @media (max-width: 1180px) {
+      .asset-grid-body { grid-template-columns: 190px minmax(0, 1fr); }
+      .asset-search { width: 190px; }
+    }
+  </style>
+</head>
+<body>
+  <svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></symbol>
+    <symbol id="i-tasks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h10M9 12h10M9 19h10"/><path d="m3 5 1.4 1.4L6.8 4M3 12l1.4 1.4L6.8 11M3 19l1.4 1.4L6.8 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M15 9h3a2 2 0 0 1 2 2v10M2 21h20"/><path d="M8 7h3M8 11h3M8 15h3M8 19h3"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9v2a6 6 0 0 1-6 6H8"/></symbol>
+    <symbol id="i-fingerprint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 11a2 2 0 0 1 2 2c0 3-.6 5.5-1.5 8M8.5 20c1-3 1.5-5 1.5-7a2 2 0 0 1 4 0M5 18c1-2 1.5-4 1.5-6a5.5 5.5 0 0 1 11 0c0 1.5-.1 3-.4 4.5M3 13a9 9 0 0 1 18 0"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3z"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7.2 18.2A4.2 4.2 0 0 1 7.7 9.9a5.7 5.7 0 0 1 10.8 1.8 3.2 3.2 0 0 1 .1 6.5z"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 12h4l2.5-7 4.5 14 3-7h6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 16H17"/></symbol>
+    <symbol id="i-crosshair" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.6"/></symbol>
+    <symbol id="i-radio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9 9 0 0 0 0 13M18.5 5.5a9 9 0 0 1 0 13M12 14v7"/></symbol>
+    <symbol id="i-network" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><circle cx="12" cy="12" r="2"/><path d="m6.5 6.5 4 4M17.5 6.5l-4 4M6.5 17.5l4-4M17.5 17.5l-4-4"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 20 6v6c0 5-3.4 8-8 9.2C7.4 20 4 17 4 12V6z"/><path d="m8.5 12 2.3 2.3 4.7-4.8"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.3"/><path d="M16 15.2a5.2 5.2 0 0 1 5 4.8"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6v5h-5M4 18v-5h5"/><path d="M6.3 9a7 7 0 0 1 11.6-2.6L20 9M4 15l2.1 2.6A7 7 0 0 0 17.7 15"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="m8 10 4 4 4-4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 9 5 5 5-5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">S</div>
+        <div>
+          <div class="brand-name">Suncrow</div>
+          <div class="brand-sub">自主渗透测试</div>
+        </div>
+      </div>
+
+      <div class="company-switcher">
+        <div>
+          <div class="cs-label">当前企业</div>
+          <div class="cs-name">Northstar 集团</div>
+        </div>
+        <span class="chev">⌄</span>
+      </div>
+
+      <nav class="nav">
+        <div class="nav-section">
+          <div class="nav-title">功能</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-grid"/></svg>总览</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-chat"/></svg>对话</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-tasks"/></svg>任务</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-search"/></svg>发现</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">资产</div>
+          <div class="nav-item active"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg>资产</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-building"/></svg>企业</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">扫描</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-layers"/></svg>作业</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-calendar"/></svg>计划</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-cpu"/></svg>扫描节点</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-branch"/></svg>工作流</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-fingerprint"/></svg>内容库</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-monitor"/></svg>页面监控</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">运行时</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-folder"/></svg>工作空间</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-globe"/></svg>浏览器</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-activity"/></svg>流量</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-terminal"/></svg>工具执行</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">访问</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-crosshair"/></svg>总览</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-terminal"/></svg>WebShell</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-radio"/></svg>C2</div>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-title">网络</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-network"/></svg>代理节点</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24"><use href="#i-map"/></svg>网络覆盖</div>
+        </div>
+      </nav>
+
+      <div class="sidebar-foot"><span>设计预览</span><span>demo</span></div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <button class="icon-btn" aria-label="收起侧边栏">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+        <div class="search">
+          <svg width="13" height="13" viewBox="0 0 24 24"><use href="#i-search"/></svg>
+          搜索任务、资产或命令...
+          <kbd>Ctrl K</kbd>
+        </div>
+        <div class="topbar-right">
+          <button class="icon-btn" aria-label="消息"><svg width="15" height="15" viewBox="0 0 24 24"><use href="#i-bell"/></svg></button>
+          <div class="avatar">LC</div>
+        </div>
+      </header>
+
+      <main class="content asset-page">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow">资产 · 设计预览 <span class="demo-flag">DEMO · 虚构数据</span></div>
+            <h1>资产</h1>
+            <div class="subtitle">按作战面查看外网入口、内网横向与本地 AD、AAD / Entra ID 云身份</div>
+          </div>
+          <div class="head-actions">
+            <button class="company-select"><span class="dot"></span>Northstar 集团<svg viewBox="0 0 24 24"><use href="#i-chevron"/></svg></button>
+            <button class="btn"><svg viewBox="0 0 24 24"><use href="#i-import"/></svg>资产同步</button>
+            <button class="btn"><svg viewBox="0 0 24 24"><use href="#i-refresh"/></svg>刷新</button>
+          </div>
+        </div>
+
+        <div class="plane-bar">
+          <div class="plane-tabs" role="tablist" aria-label="资产资源域">
+            <button class="plane-tab" data-plane="external" role="tab"><svg viewBox="0 0 24 24"><use href="#i-globe"/></svg>外网</button>
+            <button class="plane-tab active" data-plane="intranet" role="tab"><svg viewBox="0 0 24 24"><use href="#i-network"/></svg>内网</button>
+            <button class="plane-tab" data-plane="cloud" role="tab"><svg viewBox="0 0 24 24"><use href="#i-cloud"/></svg>云</button>
+          </div>
+          <div class="plane-note" id="planeNote"></div>
+        </div>
+
+        <section class="plane-view" id="view-external" aria-label="外网">
+          <div class="external-stack">
+            <div class="card external-banner">
+              <div class="icon-box"><svg viewBox="0 0 24 24"><use href="#i-shield"/></svg></div>
+              <div>
+                <h2>外网资产页保持现有实现</h2>
+                <p>资源域切换只提供内网和云的新入口，不重做当前外网的数据模型、筛选、表格、导出与详情。</p>
+              </div>
+              <span class="tag green">兼容保留</span>
+            </div>
+
+            <div class="card existing-preview">
+              <div class="existing-head">
+                <h3>当前外网页面结构</h3>
+                <span class="tag">仅作结构示意</span>
+              </div>
+              <div class="existing-tabs">
+                <span class="existing-tab active">概览</span>
+                <span class="existing-tab">资产族</span>
+                <span class="existing-tab">根域</span>
+                <span class="existing-tab">IP</span>
+                <span class="existing-tab">子域</span>
+                <span class="existing-tab">应用</span>
+                <span class="existing-tab">服务</span>
+                <span class="existing-tab">接口</span>
+              </div>
+              <div class="existing-grid">
+                <div class="existing-note">
+                  <div class="k">字段</div>
+                  <div class="v">保持现有外网字段</div>
+                  <p>根域、子域、IP、应用、服务、接口及现有筛选和详情不增删。</p>
+                </div>
+                <div class="existing-note">
+                  <div class="k">URL</div>
+                  <div class="v">继续使用现有 tab 参数</div>
+                  <p>新增 plane 参数只负责资源域切换，外网子视图仍走当前方式。</p>
+                </div>
+                <div class="existing-note">
+                  <div class="k">复用</div>
+                  <div class="v">公共页头与详情交互</div>
+                  <p>企业范围、表内滚动和右侧抽屉保持同一种体验。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="plane-view active" id="view-intranet" aria-label="内网">
+          <div class="asset-kpi-grid">
+            <div class="card asset-stat" style="--stat-accent:#64a9ff">
+              <div class="asset-stat-top"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg>内网主机</div>
+              <div class="asset-stat-value">128</div>
+              <div class="asset-stat-sub">去重主机 · 4 个网段</div>
+            </div>
+            <div class="card asset-stat" style="--stat-accent:#d8a84e">
+              <div class="asset-stat-top"><svg viewBox="0 0 24 24"><use href="#i-network"/></svg>AD域</div>
+              <div class="asset-stat-value">2</div>
+              <div class="asset-stat-sub">1 个森林根域 · 1 个子域</div>
+            </div>
+            <div class="card asset-stat" style="--stat-accent:#f0b35a">
+              <div class="asset-stat-top"><svg viewBox="0 0 24 24"><use href="#i-shield"/></svg>域控</div>
+              <div class="asset-stat-value">4</div>
+              <div class="asset-stat-sub">主机中的角色子集</div>
+            </div>
+            <div class="card asset-stat" style="--stat-accent:#b29cff">
+              <div class="asset-stat-top"><svg viewBox="0 0 24 24"><use href="#i-users"/></svg>AD身份</div>
+              <div class="asset-stat-value">342</div>
+              <div class="asset-stat-sub">用户、组、服务账号</div>
+            </div>
+          </div>
+
+          <div class="card asset-workspace">
+            <div class="asset-toolbar">
+              <div class="type-filter" id="intranet-types"></div>
+              <div class="asset-toolbar-right">
+                <label class="asset-search">
+                  <svg viewBox="0 0 24 24"><use href="#i-search"/></svg>
+                  <input id="intranet-search" type="search" placeholder="搜索主机、AD域、身份、服务…" autocomplete="off">
+                </label>
+                <button class="btn small"><svg viewBox="0 0 24 24"><use href="#i-sliders"/></svg>高级查询</button>
+              </div>
+            </div>
+            <div class="asset-grid-body">
+              <aside class="facet-rail" id="intranet-facets" aria-label="内网筛选"></aside>
+              <div class="asset-table-area">
+                <div class="asset-table-scroll">
+                  <table class="asset-table">
+                    <thead id="intranet-thead"></thead>
+                    <tbody id="intranet-tbody"></tbody>
+                  </table>
+                </div>
+                <div class="asset-foot">
+                  <span id="intranet-foot">演示样本 · 点击行查看详情</span>
+                  <span>表内滚动 · 表头固定</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="plane-view" id="view-cloud" aria-label="云">
+          <div class="asset-kpi-grid">
+            <div class="card asset-stat" style="--stat-accent:#64a9ff">
+              <div class="asset-stat-top"><svg viewBox="0 0 24 24"><use href="#i-cloud"/></svg>AAD租户</div>
+              <div class="asset-stat-value">1</div>
+              <div class="asset-stat-sub">northstar.onmicrosoft.com</div>
+            </div>
+            <div class="card asset-stat" style="--stat-accent:#b29cff">
+              <div class="asset-stat-top"><svg viewBox="0 0 24 24"><use href="#i-users"/></svg>身份主体</div>
+              <div class="asset-stat-value">168</div>
+              <div class="asset-stat-sub">用户、组、托管身份</div>
+            </div>
+            <div class="card asset-stat" style="--stat-accent:#d8a84e">
+              <div class="asset-stat-top"><svg viewBox="0 0 24 24"><use href="#i-layers"/></svg>应用与服务主体</div>
+              <div class="asset-stat-value">36</div>
+              <div class="asset-stat-sub">同租户应用注册与 SP 合并</div>
+            </div>
+            <div class="card asset-stat" style="--stat-accent:#3ecf8e">
+              <div class="asset-stat-top"><svg viewBox="0 0 24 24"><use href="#i-monitor"/></svg>设备</div>
+              <div class="asset-stat-value">92</div>
+              <div class="asset-stat-sub">Entra Joined / Registered / Hybrid</div>
+            </div>
+          </div>
+
+          <div class="card asset-workspace">
+            <div class="asset-toolbar">
+              <div class="type-filter" id="cloud-types"></div>
+              <div class="asset-toolbar-right">
+                <label class="asset-search">
+                  <svg viewBox="0 0 24 24"><use href="#i-search"/></svg>
+                  <input id="cloud-search" type="search" placeholder="搜索租户、UPN、应用、设备…" autocomplete="off">
+                </label>
+                <button class="btn small"><svg viewBox="0 0 24 24"><use href="#i-sliders"/></svg>高级查询</button>
+              </div>
+            </div>
+            <div class="asset-grid-body">
+              <aside class="facet-rail" id="cloud-facets" aria-label="云目录筛选"></aside>
+              <div class="asset-table-area">
+                <div class="asset-table-scroll">
+                  <table class="asset-table">
+                    <thead id="cloud-thead"></thead>
+                    <tbody id="cloud-tbody"></tbody>
+                  </table>
+                </div>
+                <div class="asset-foot">
+                  <span id="cloud-foot">演示样本 · 点击行查看详情</span>
+                  <span>表内滚动 · 表头固定</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="drawer-layer" id="drawer-layer"></div>
+  <aside class="asset-drawer" id="asset-drawer" aria-label="资产详情">
+    <div class="drawer-head">
+      <div class="drawer-mark" id="drawer-mark"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg></div>
+      <div class="drawer-title">
+        <h2 id="drawer-title">资产详情</h2>
+        <div class="drawer-sub" id="drawer-sub"></div>
+        <div class="drawer-tags" id="drawer-tags"></div>
+      </div>
+      <button class="drawer-close" id="drawer-close" aria-label="关闭详情"><svg viewBox="0 0 24 24"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="drawer-scroll" id="drawer-scroll"></div>
+  </aside>
+
+  <script>
+    const iconByType = {
+      host: "i-server",
+      ad_domain: "i-network",
+      ad_identity: "i-users",
+      service: "i-activity",
+      app: "i-layers",
+      endpoint: "i-globe",
+      aad_tenant: "i-cloud",
+      identity: "i-users",
+      app_sp: "i-layers",
+      device: "i-monitor",
+    };
+
+    const internalTypes = [
+      { key: "all", label: "全部", total: 768 },
+      { key: "host", label: "主机", total: 128 },
+      { key: "ad_domain", label: "AD域", total: 2 },
+      { key: "ad_identity", label: "AD身份", total: 342 },
+      { key: "service", label: "服务", total: 214 },
+      { key: "app", label: "应用", total: 18 },
+      { key: "endpoint", label: "接口", total: 64 },
+    ];
+
+    const cloudTypes = [
+      { key: "all", label: "全部", total: 297 },
+      { key: "aad_tenant", label: "AAD租户", total: 1 },
+      { key: "identity", label: "身份主体", total: 168 },
+      { key: "app_sp", label: "应用与服务主体", total: 36 },
+      { key: "device", label: "设备", total: 92 },
+    ];
+
+    const internalFacets = [
+      { key: "segment", title: "网络位置", items: [["HQ · 10.20.1.0/24", 86], ["Branch · 10.30.4.0/24", 42], ["多网段", 2]] },
+      { key: "adDomain", title: "AD域", items: [["NORTHSTAR.CORP", 114], ["EU.NORTHSTAR.CORP", 14]] },
+      { key: "subtype", title: "身份子类型", items: [["服务账号", 38], ["组", 46], ["用户", 258]] },
+      { key: "role", title: "关键角色", items: [["域控", 4], ["数据库", 12], ["文件服务器", 18], ["工作站", 94]] },
+      { key: "protocol", title: "服务协议", items: [["SMB", 64], ["RDP", 41], ["LDAP", 4], ["Kerberos", 4], ["WinRM", 12]] },
+      { key: "source", title: "数据来源", items: [["AD 目录采集", 352], ["内网扫描", 416]] },
+      { key: "completeness", title: "补全状态", items: [["完整", 742], ["待补全", 26]] },
+    ];
+
+    const cloudFacets = [
+      { key: "tenant", title: "AAD租户", items: [["Northstar Group", 297]] },
+      { key: "subtype", title: "对象子类型", items: [["AAD租户", 1], ["用户", 142], ["组", 24], ["托管身份", 2], ["来宾", 17], ["企业应用", 36], ["设备", 92]] },
+      { key: "source", title: "来源 / 同步", items: [["AD 同步", 116], ["云端创建", 147], ["外部来宾", 17], ["AAD 连接器", 1]] },
+      { key: "permission", title: "角色 / 权限", items: [["Global Administrator", 4], ["Directory Readers", 11], ["Key Vault Secrets User", 6], ["应用权限", 36], ["无目录角色", 240]] },
+      { key: "external", title: "外部访问 / 信任", items: [["跨租户信任", 18], ["外部来宾", 17], ["仅本租户", 262]] },
+      { key: "joinType", title: "设备加入方式", items: [["Hybrid Joined", 34], ["Entra Joined", 49], ["Entra Registered", 9]] },
+      { key: "completeness", title: "补全状态", items: [["完整", 284], ["待补全", 13]] },
+    ];
+
+    const internalColumns = {
+      all: [
+        { key: "asset", label: "资产" },
+        { key: "type", label: "类型 / 关键角色" },
+        { key: "scope", label: "范围 / 位置" },
+        { key: "domain", label: "归属 / 域" },
+        { key: "summary", label: "关键摘要" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSeen", label: "最近发现" },
+      ],
+      host: [
+        { key: "asset", label: "资产" },
+        { key: "role", label: "关键角色" },
+        { key: "scope", label: "网络位置" },
+        { key: "domain", label: "AD域" },
+        { key: "privilege", label: "身份 / 权限摘要" },
+        { key: "services", label: "开放服务" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSeen", label: "最近发现" },
+      ],
+      ad_domain: [
+        { key: "asset", label: "资产" },
+        { key: "forest", label: "Forest" },
+        { key: "sid", label: "域 SID", mono: true },
+        { key: "dcs", label: "域控" },
+        { key: "trusts", label: "域信任" },
+        { key: "services", label: "认证服务" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSeen", label: "最近发现" },
+      ],
+      ad_identity: [
+        { key: "asset", label: "资产" },
+        { key: "subtype", label: "身份子类型" },
+        { key: "domain", label: "AD域" },
+        { key: "privilege", label: "角色 / 组" },
+        { key: "related", label: "关联对象" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSeen", label: "最近发现" },
+      ],
+      service: [
+        { key: "asset", label: "资产" },
+        { key: "protocolPort", label: "协议 / 端口" },
+        { key: "host", label: "所属主机" },
+        { key: "domain", label: "AD域" },
+        { key: "product", label: "产品 / 版本" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSeen", label: "最近发现" },
+      ],
+      app: [
+        { key: "asset", label: "资产" },
+        { key: "url", label: "URL", mono: true },
+        { key: "host", label: "所属主机 / 服务" },
+        { key: "techStack", label: "技术栈" },
+        { key: "auth", label: "认证方式" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSeen", label: "最近发现" },
+      ],
+      endpoint: [
+        { key: "asset", label: "资产" },
+        { key: "path", label: "路径 / URL", mono: true },
+        { key: "method", label: "方法" },
+        { key: "app", label: "所属应用" },
+        { key: "auth", label: "认证方式" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSeen", label: "最近发现" },
+      ],
+    };
+
+    const cloudColumns = {
+      all: [
+        { key: "asset", label: "资产" },
+        { key: "type", label: "类型 / 子类型" },
+        { key: "tenant", label: "所属AAD租户" },
+        { key: "source", label: "来源 / 同步" },
+        { key: "summary", label: "关键摘要" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSync", label: "最近同步" },
+      ],
+      aad_tenant: [
+        { key: "asset", label: "租户" },
+        { key: "tenantId", label: "租户 ID", mono: true },
+        { key: "verifiedDomains", label: "验证域名" },
+        { key: "adDomains", label: "关联 AD 域" },
+        { key: "assetCounts", label: "身份 / 应用 / 设备" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSync", label: "最近同步" },
+      ],
+      identity: [
+        { key: "asset", label: "资产" },
+        { key: "subtype", label: "子类型" },
+        { key: "tenant", label: "AAD租户" },
+        { key: "source", label: "来源 / 同步" },
+        { key: "roles", label: "目录角色 / 组" },
+        { key: "external", label: "外部访问 / 信任" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSync", label: "最近同步" },
+      ],
+      app_sp: [
+        { key: "asset", label: "应用" },
+        { key: "subtype", label: "子类型" },
+        { key: "tenant", label: "AAD租户" },
+        { key: "permissions", label: "权限 / 同意摘要" },
+        { key: "external", label: "外部访问 / 信任" },
+        { key: "credential", label: "凭据引用状态" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSync", label: "最近同步" },
+      ],
+      device: [
+        { key: "asset", label: "设备" },
+        { key: "joinType", label: "加入类型" },
+        { key: "tenant", label: "AAD租户" },
+        { key: "management", label: "管理状态" },
+        { key: "linkedHost", label: "关联 AD / 内网主机" },
+        { key: "findings", label: "关联发现" },
+        { key: "lastSync", label: "最近同步" },
+      ],
+    };
+
+    const internalRows = [
+      {
+        id: "int-dc01",
+        type: "host",
+        typeLabel: "主机",
+        role: "域控",
+        badge: "gold",
+        name: "DC01.northstar.corp",
+        secondary: "10.20.1.10 · Windows Server",
+        scope: "HQ · 10.20.1.0/24",
+        domain: "NORTHSTAR.CORP",
+        privilege: "Domain Admins 组关联",
+        services: ["DNS 53", "Kerberos 88", "LDAP 389", "SMB 445"],
+        summary: "域控 · 5 个认证/横向服务",
+        findings: 3,
+        lastSeen: "2 分钟前",
+        search: "dc01 northstar corp 10.20.1.10 域控 host northstar.corp",
+        attrs: { segment: "HQ · 10.20.1.0/24", adDomain: "NORTHSTAR.CORP", role: "域控", protocol: ["DNS", "Kerberos", "LDAP", "SMB"], source: ["AD 目录采集", "内网扫描"], completeness: "完整" },
+        detail: {
+          facts: [["网络位置", "HQ · 10.20.1.0/24"], ["AD归属", "NORTHSTAR.CORP"], ["关键角色", "域控"], ["关联发现", "3 项"]],
+          sections: [
+            { title: "主机与身份", kv: [["主机名 / FQDN", "DC01.northstar.corp", true], ["IP", "10.20.1.10", true], ["操作系统", "Windows Server"], ["AD 域", "NORTHSTAR.CORP"], ["对象关联", "域控计算机对象 · GUID 关联"], ["权限线索", "Domain Admins 组关联"]] },
+            { title: "开放服务", tags: ["DNS 53", "Kerberos 88", "LDAP 389", "LDAP 636", "SMB 445"] },
+            { title: "关联链", chain: [["DC01.northstar.corp", "所属域", "NORTHSTAR.CORP"], ["NORTHSTAR.CORP", "信任", "EU.NORTHSTAR.CORP"]], note: "来源：AD 目录采集 + 内网扫描，2 分钟前确认。" },
+          ],
+          gaps: [],
+          note: "主机计一次，域控作为关键角色统计，不在 AD 域数量中重复计数。",
+        },
+      },
+      {
+        id: "int-fs01",
+        type: "host",
+        typeLabel: "主机",
+        role: "文件服务器",
+        badge: "blue",
+        name: "FS01.northstar.corp",
+        secondary: "10.20.1.21 · Windows Server",
+        scope: "HQ · 10.20.1.0/24",
+        domain: "NORTHSTAR.CORP",
+        privilege: "共享管理员组待确认",
+        services: ["SMB 445", "RDP 3389", "WinRM 5985"],
+        summary: "文件服务器 · 共享面暴露",
+        findings: 1,
+        lastSeen: "8 分钟前",
+        search: "fs01 northstar corp 10.20.1.21 文件服务器 smb rdp winrm",
+        attrs: { segment: "HQ · 10.20.1.0/24", adDomain: "NORTHSTAR.CORP", role: "文件服务器", protocol: ["SMB", "RDP", "WinRM"], source: ["内网扫描"], completeness: "待补全" },
+        detail: {
+          facts: [["网络位置", "HQ · 10.20.1.0/24"], ["AD归属", "NORTHSTAR.CORP"], ["关键角色", "文件服务器"], ["关联发现", "1 项"]],
+          sections: [
+            { title: "主机与身份", kv: [["主机名 / FQDN", "FS01.northstar.corp", true], ["IP", "10.20.1.21", true], ["操作系统", "Windows Server"], ["AD 域", "NORTHSTAR.CORP"], ["权限线索", "共享管理员组待确认"]] },
+            { title: "开放服务", tags: ["SMB 445", "RDP 3389", "WinRM 5985"] },
+            { title: "关联链", chain: [["FS01.northstar.corp", "所属域", "NORTHSTAR.CORP"]], note: "入口来源：内网扫描，尚未关联外网入口。" },
+          ],
+          gaps: ["本地管理员组成员", "共享权限与访问 ACL"],
+          note: "缺失字段集中显示在待补全区，不在表格和详情里逐行显示破折号。",
+        },
+      },
+      {
+        id: "int-db01",
+        type: "host",
+        typeLabel: "主机",
+        role: "数据库",
+        badge: "amber",
+        name: "DB01.northstar.corp",
+        secondary: "10.30.4.12 · Ubuntu 22.04",
+        scope: "Branch · 10.30.4.0/24",
+        domain: "NORTHSTAR.CORP",
+        privilege: "本地 sudo 组未采集",
+        services: ["MSSQL 1433", "SSH 22"],
+        summary: "数据库 · 分支网段",
+        findings: 1,
+        lastSeen: "11 分钟前",
+        search: "db01 northstar corp 10.30.4.12 数据库 mssql ssh branch",
+        attrs: { segment: "Branch · 10.30.4.0/24", adDomain: "NORTHSTAR.CORP", role: "数据库", protocol: ["MSSQL", "SSH"], source: ["内网扫描"], completeness: "待补全" },
+        detail: {
+          facts: [["网络位置", "Branch · 10.30.4.0/24"], ["AD归属", "NORTHSTAR.CORP"], ["关键角色", "数据库"], ["关联发现", "1 项"]],
+          sections: [
+            { title: "主机与身份", kv: [["主机名 / FQDN", "DB01.northstar.corp", true], ["IP", "10.30.4.12", true], ["操作系统", "Ubuntu 22.04"], ["AD 域", "NORTHSTAR.CORP"], ["权限线索", "本地 sudo 组未采集"]] },
+            { title: "开放服务", tags: ["MSSQL 1433", "SSH 22"] },
+            { title: "关联链", chain: [["Branch · 10.30.4.0/24", "包含", "DB01.northstar.corp"]], note: "来源：内网扫描，尚未关联 AD 计算机对象。" },
+          ],
+          gaps: ["AD 计算机对象关联", "本地权限组"],
+          note: "私有 IP 的主机身份依赖作用域与稳定证据，不能跨网段按 IP 合并。",
+        },
+      },
+      {
+        id: "int-ws023",
+        type: "host",
+        typeLabel: "主机",
+        role: "工作站",
+        badge: "blue",
+        name: "WS023.northstar.corp",
+        secondary: "10.20.1.44 · Windows 11",
+        scope: "HQ · 10.20.1.0/24",
+        domain: "NORTHSTAR.CORP",
+        privilege: "普通域用户",
+        services: ["RDP 3389"],
+        summary: "工作站 · 混合加入设备",
+        findings: 0,
+        lastSeen: "15 分钟前",
+        search: "ws023 northstar corp 10.20.1.44 工作站 workstation laptop hybrid",
+        attrs: { segment: "HQ · 10.20.1.0/24", adDomain: "NORTHSTAR.CORP", role: "工作站", protocol: ["RDP"], source: ["AD 目录采集", "内网扫描"], completeness: "完整" },
+        detail: {
+          facts: [["网络位置", "HQ · 10.20.1.0/24"], ["AD归属", "NORTHSTAR.CORP"], ["关键角色", "工作站"], ["关联发现", "0 项"]],
+          sections: [
+            { title: "主机与身份", kv: [["主机名 / FQDN", "WS023.northstar.corp", true], ["IP", "10.20.1.44", true], ["操作系统", "Windows 11"], ["AD 域", "NORTHSTAR.CORP"], ["权限线索", "普通域用户"]] },
+            { title: "开放服务", tags: ["RDP 3389"] },
+            { title: "跨资源域关系", chain: [["WS023.northstar.corp", "关联", "LAPTOP-023（AAD 设备）"], ["LAPTOP-023", "Hybrid Joined", "Northstar Group"]], note: "内网主机与 AAD 设备分别保留记录，通过关系连接。" },
+          ],
+          gaps: [],
+          note: "同一物理端点在不同作战面分别保留字段，通过关系连接，不覆盖彼此的身份与权限。",
+        },
+      },
+      {
+        id: "int-ad-root",
+        type: "ad_domain",
+        typeLabel: "AD域",
+        role: "Forest Root",
+        badge: "gold",
+        name: "NORTHSTAR.CORP",
+        secondary: "northstar.example · 森林根域",
+        scope: "多网段",
+        domain: "NORTHSTAR.CORP",
+        forest: "northstar.example",
+        sid: "S-1-5-21-****-1000",
+        dcs: "2 台",
+        trusts: "2 条",
+        services: ["LDAP 389", "Kerberos 88", "SMB 445"],
+        summary: "Forest Root · 2 个域信任",
+        findings: 4,
+        lastSeen: "12 分钟前",
+        search: "northstar.corp northstar.example ad domain forest root trust ldap kerberos",
+        attrs: { adDomain: "NORTHSTAR.CORP", role: "Forest Root", protocol: ["LDAP", "Kerberos", "SMB"], source: ["AD 目录采集"], completeness: "完整" },
+        detail: {
+          facts: [["Forest", "northstar.example"], ["域控", "2 台"], ["域信任", "2 条"], ["关联发现", "4 项"]],
+          sections: [
+            { title: "域信息", kv: [["FQDN", "NORTHSTAR.CORP", true], ["NetBIOS", "NORTHSTAR"], ["Forest", "northstar.example"], ["域名 SID", "S-1-5-21-****-1000", true]] },
+            { title: "域控", tags: ["DC01.northstar.corp", "DC02.northstar.corp"] },
+            { title: "信任关系", kv: [["EU.NORTHSTAR.CORP", "子域 · 已经验证"], ["PARTNER.CORP", "入站信任 · 待确认"]] },
+            { title: "认证服务", tags: ["LDAP 389", "LDAPS 636", "Kerberos 88", "SMB 445"] },
+            { title: "关联链", chain: [["NORTHSTAR.CORP", "同步关系", "Northstar Group（AAD）"]], note: "域名曾出现在 AAD 验证域名中；同步/联邦状态以目录连接信息为准。" },
+          ],
+          gaps: [],
+          note: "AD 域是独立逻辑资产；域控主机只在主机数中计一次，这里展示角色关联。",
+        },
+      },
+      {
+        id: "int-ad-eu",
+        type: "ad_domain",
+        typeLabel: "AD域",
+        role: "子域",
+        badge: "gold",
+        name: "EU.NORTHSTAR.CORP",
+        secondary: "子域 · 父域 NORTHSTAR.CORP",
+        scope: "多网段",
+        domain: "EU.NORTHSTAR.CORP",
+        forest: "northstar.example",
+        sid: "S-1-5-21-****-2001",
+        dcs: "1 台",
+        trusts: "1 条",
+        services: ["LDAP 389", "Kerberos 88"],
+        summary: "子域 · 父域双向信任",
+        findings: 1,
+        lastSeen: "16 分钟前",
+        search: "eu northstar corp ad domain child forest trust",
+        attrs: { adDomain: "EU.NORTHSTAR.CORP", role: "子域", protocol: ["LDAP", "Kerberos"], source: ["AD 目录采集"], completeness: "完整" },
+        detail: {
+          facts: [["Forest", "northstar.example"], ["域控", "1 台"], ["域信任", "1 条"], ["关联发现", "1 项"]],
+          sections: [
+            { title: "域信息", kv: [["FQDN", "EU.NORTHSTAR.CORP", true], ["NetBIOS", "EU"], ["Forest", "northstar.example"], ["父域", "NORTHSTAR.CORP"]] },
+            { title: "域控", tags: ["EUDC01.northstar.corp"] },
+            { title: "信任关系", kv: [["NORTHSTAR.CORP", "父子域信任 · 双向"]] },
+            { title: "认证服务", tags: ["LDAP 389", "Kerberos 88"] },
+            { title: "关联链", chain: [["EU.NORTHSTAR.CORP", "父子域信任", "NORTHSTAR.CORP"]], note: "域信任关系保留方向、来源和最近确认时间。" },
+          ],
+          gaps: [],
+          note: "AD 域与公网根域使用不同对象类型和唯一键。",
+        },
+      },
+      {
+        id: "int-svc-backup",
+        type: "ad_identity",
+        typeLabel: "AD身份",
+        subtype: "服务账号",
+        role: "服务账号",
+        badge: "purple",
+        name: "svc_backup",
+        secondary: "NORTHSTAR\\svc_backup",
+        scope: "目录对象",
+        domain: "NORTHSTAR.CORP",
+        privilege: "Backup Operators",
+        related: "3 台关联主机",
+        summary: "服务账号 · Backup Operators",
+        findings: 2,
+        lastSeen: "18 分钟前",
+        search: "svc_backup backup operators service account ad identity northstar",
+        attrs: { adDomain: "NORTHSTAR.CORP", subtype: "服务账号", role: "服务账号", source: ["AD 目录采集"], completeness: "完整" },
+        detail: {
+          facts: [["AD域", "NORTHSTAR.CORP"], ["身份子类型", "服务账号"], ["角色 / 组", "Backup Operators"], ["关联发现", "2 项"]],
+          sections: [
+            { title: "身份信息", kv: [["账号", "NORTHSTAR\\svc_backup"], ["对象 ID", "按域内 objectGUID 唯一", true], ["所属域", "NORTHSTAR.CORP"], ["身份子类型", "服务账号"]] },
+            { title: "角色与组", tags: ["Backup Operators"] },
+            { title: "关联对象", kv: [["关联主机", "FS01、DB01、APP01"], ["关联发现", "2 项"]] },
+            { title: "关联链", chain: [["svc_backup", "成员", "Backup Operators"], ["svc_backup", "凭据引用关联", "FS01.northstar.corp"]], note: "仅在受保护凭据模块中保留引用，不在资产字段中保存口令或哈希。" },
+          ],
+          gaps: [],
+          note: "身份对象属于 AD 身份计数，不重复计入主机。",
+        },
+      },
+      {
+        id: "int-domain-admins",
+        type: "ad_identity",
+        typeLabel: "AD身份",
+        subtype: "组",
+        role: "组",
+        badge: "purple",
+        name: "Domain Admins",
+        secondary: "NORTHSTAR\\Domain Admins",
+        scope: "目录对象",
+        domain: "NORTHSTAR.CORP",
+        privilege: "2 位直接成员",
+        related: "域控 ×2 · 成员主机 ×6",
+        summary: "高权限组 · 2 位直接成员",
+        findings: 3,
+        lastSeen: "19 分钟前",
+        search: "domain admins group privileged ad identity northstar",
+        attrs: { adDomain: "NORTHSTAR.CORP", subtype: "组", role: "组", source: ["AD 目录采集"], completeness: "完整" },
+        detail: {
+          facts: [["AD域", "NORTHSTAR.CORP"], ["身份子类型", "组"], ["直接成员", "2 位"], ["关联发现", "3 项"]],
+          sections: [
+            { title: "身份信息", kv: [["名称", "NORTHSTAR\\Domain Admins"], ["对象 ID", "按域内 objectGUID 唯一", true], ["所属域", "NORTHSTAR.CORP"], ["身份子类型", "组"]] },
+            { title: "权限摘要", tags: ["高权限组", "域控管理", "域内主机管理"] },
+            { title: "直接成员", kv: [["成员 1", "adm_alice（用户）"], ["成员 2", "adm_ops（用户）"]] },
+            { title: "关联链", chain: [["Domain Admins", "管理", "DC01.northstar.corp"], ["Domain Admins", "关联", "2 个域控会话 / 凭据引用"]], note: "关系由 AD 目录采集，保留证据来源和最近确认时间。" },
+          ],
+          gaps: [],
+          note: "组成员、权限和信任关系放在详情里展示，不新增独立 Tab。",
+        },
+      },
+      {
+        id: "int-smb",
+        type: "service",
+        typeLabel: "服务",
+        role: "SMB",
+        badge: "blue",
+        name: "smb://10.20.1.21:445",
+        secondary: "FS01.northstar.corp",
+        scope: "HQ · 10.20.1.0/24",
+        domain: "NORTHSTAR.CORP",
+        protocolPort: "TCP / 445",
+        host: "FS01.northstar.corp",
+        product: "Samba 4.17 · 待复核",
+        summary: "SMB 文件共享",
+        findings: 1,
+        lastSeen: "8 分钟前",
+        search: "smb 445 fs01 northstar service",
+        attrs: { segment: "HQ · 10.20.1.0/24", adDomain: "NORTHSTAR.CORP", role: "SMB", protocol: ["SMB"], source: ["内网扫描"], completeness: "完整" },
+        detail: {
+          facts: [["协议 / 端口", "TCP / 445"], ["所属主机", "FS01.northstar.corp"], ["AD域", "NORTHSTAR.CORP"], ["关联发现", "1 项"]],
+          sections: [
+            { title: "服务信息", kv: [["服务", "SMB", true], ["端口", "445"], ["Banner", "Samba 4.17（待复核）"], ["认证方式", "域认证"]] },
+            { title: "关联链", chain: [["FS01.northstar.corp", "暴露", "SMB 445"], ["FS01.northstar.corp", "所属域", "NORTHSTAR.CORP"]], note: "服务归一到主机 + 协议 + 端口，Banner 变化不创建重复服务。" },
+          ],
+          gaps: [],
+          note: "服务不是主机，关联主机的主机计数不增加。",
+        },
+      },
+      {
+        id: "int-portal",
+        type: "app",
+        typeLabel: "应用",
+        role: "内部业务应用",
+        badge: "gold",
+        name: "intranet.northstar.corp",
+        secondary: "http://10.20.1.30",
+        scope: "HQ · 10.20.1.0/24",
+        domain: "NORTHSTAR.CORP",
+        url: "http://10.20.1.30",
+        host: "APP01.northstar.corp",
+        techStack: "Nginx · Java",
+        auth: "AD SSO",
+        summary: "内部门户 · AD 登录",
+        findings: 2,
+        lastSeen: "22 分钟前",
+        search: "intranet northstar corp portal app nginx java ad sso",
+        attrs: { segment: "HQ · 10.20.1.0/24", adDomain: "NORTHSTAR.CORP", role: "内部业务应用", source: ["内网扫描"], completeness: "完整" },
+        detail: {
+          facts: [["URL", "http://10.20.1.30"], ["所属主机", "APP01.northstar.corp"], ["技术栈", "Nginx · Java"], ["关联发现", "2 项"]],
+          sections: [
+            { title: "应用信息", kv: [["名称", "intranet.northstar.corp"], ["URL", "http://10.20.1.30", true], ["技术栈", "Nginx · Java"], ["认证方式", "AD SSO"]] },
+            { title: "入口与接口", tags: ["/login", "/api/session/export", "/admin"] },
+            { title: "关联链", chain: [["intranet.northstar.corp", "运行于", "APP01.northstar.corp"], ["APP01.northstar.corp", "所属域", "NORTHSTAR.CORP"]], note: "入口来源：内网扫描。" },
+          ],
+          gaps: [],
+          note: "应用为逻辑资产，URL 仅作为入口字段。",
+        },
+      },
+      {
+        id: "int-endpoint",
+        type: "endpoint",
+        typeLabel: "接口",
+        role: "API",
+        badge: "red",
+        name: "/api/session/export",
+        secondary: "intranet.northstar.corp",
+        scope: "HQ · 10.20.1.0/24",
+        domain: "NORTHSTAR.CORP",
+        path: "/api/session/export",
+        method: "POST",
+        app: "intranet.northstar.corp",
+        auth: "已认证",
+        summary: "会话导出接口",
+        findings: 1,
+        lastSeen: "22 分钟前",
+        search: "api session export intranet endpoint post",
+        attrs: { segment: "HQ · 10.20.1.0/24", adDomain: "NORTHSTAR.CORP", role: "API", source: ["内网扫描"], completeness: "完整" },
+        detail: {
+          facts: [["方法", "POST"], ["路径", "/api/session/export"], ["所属应用", "intranet.northstar.corp"], ["关联发现", "1 项"]],
+          sections: [
+            { title: "接口信息", kv: [["路径", "/api/session/export", true], ["方法", "POST"], ["认证方式", "已认证"], ["所属应用", "intranet.northstar.corp"]] },
+            { title: "关联链", chain: [["/api/session/export", "属于", "intranet.northstar.corp"], ["intranet.northstar.corp", "运行于", "APP01.northstar.corp"]], note: "接口归一到应用 + 路径 + 方法。" },
+          ],
+          gaps: [],
+          note: "接口详情显示归属应用和认证方式，不把接口计成独立主机。",
+        },
+      },
+    ];
+
+    const cloudRows = [
+      {
+        id: "cloud-tenant",
+        type: "aad_tenant",
+        typeLabel: "AAD租户",
+        subtype: "主租户",
+        role: "主租户",
+        badge: "blue",
+        name: "Northstar Group",
+        secondary: "northstar.onmicrosoft.com",
+        tenant: "Northstar Group",
+        source: "AAD / Entra ID",
+        tenantId: "8f4c2a1e-****-4b7a",
+        verifiedDomains: ["northstar.example", "northstar-cn.example"],
+        adDomains: ["NORTHSTAR.CORP", "EU.NORTHSTAR.CORP"],
+        assetCounts: "身份 168 · 应用 36 · 设备 92",
+        summary: "2 个 AD 域关联 · 混合身份",
+        findings: 3,
+        lastSync: "4 分钟前",
+        search: "northstar group aad tenant entraid northstar.example",
+        attrs: { tenant: "Northstar Group", subtype: "AAD租户", source: "AAD 连接器", external: "跨租户信任", completeness: "完整" },
+        detail: {
+          facts: [["租户 ID", "8f4c2a1e-****-4b7a"], ["验证域名", "2 个"], ["关联 AD 域", "2 个"], ["最近同步", "4 分钟前"]],
+          sections: [
+            { title: "租户标识", kv: [["名称", "Northstar Group"], ["租户 ID", "8f4c2a1e-****-4b7a", true], ["服务商", "Microsoft Entra ID / AAD"], ["验证域名", "northstar.example、northstar-cn.example"]] },
+            { title: "与本地 AD 的关系", kv: [["NORTHSTAR.CORP", "同步关系 · 已确认"], ["EU.NORTHSTAR.CORP", "域名重叠 · 待确认联邦配置"]] },
+            { title: "目录概况", kv: [["身份主体", "168"], ["应用与服务主体", "36"], ["设备", "92"], ["目录角色分配", "已采集摘要"]] },
+            { title: "关联链", chain: [["NORTHSTAR.CORP", "同步关系", "Northstar Group"], ["LAPTOP-023", "Hybrid Joined", "Northstar Group"]], note: "域名相同只作候选证据；同步/联邦关系必须来自目录连接信息。" },
+          ],
+          gaps: [],
+          note: "第一版云 Tab 以 AAD / Entra ID 云目录为主，不展示 VPC、ECS、OSS 等基础设施资源清单。",
+        },
+      },
+      {
+        id: "cloud-alice",
+        type: "identity",
+        typeLabel: "身份主体",
+        subtype: "用户",
+        role: "用户",
+        badge: "purple",
+        name: "alice.chen@northstar.example",
+        secondary: "对象 3a1b-****-9c2d",
+        tenant: "Northstar Group",
+        source: "AD 同步",
+        roles: "Global Administrator（PIM 可激活）",
+        external: "仅本租户",
+        summary: "AD 同步用户 · 2 个目录角色",
+        findings: 2,
+        lastSync: "4 分钟前",
+        search: "alice chen northstar.example 用户 global administrator ad sync",
+        attrs: { tenant: "Northstar Group", subtype: "用户", source: "AD 同步", permission: "Global Administrator", external: "仅本租户", completeness: "完整" },
+        detail: {
+          facts: [["所属租户", "Northstar Group"], ["身份子类型", "用户 · AD同步"], ["目录角色", "Global Administrator"], ["关联发现", "2 项"]],
+          sections: [
+            { title: "身份信息", kv: [["显示名", "Alice Chen"], ["UPN", "alice.chen@northstar.example", true], ["对象 ID", "3a1b-****-9c2d", true], ["来源", "从本地 AD 同步"], ["关联 AD 身份", "NORTHSTAR\\alice.chen"]] },
+            { title: "角色与组", tags: ["Global Administrator（PIM 可激活）", "Cloud-Admins"] },
+            { title: "外部关系", kv: [["外部访问", "仅本租户"], ["来宾身份", "否"]] },
+            { title: "关联链", chain: [["NORTHSTAR\\alice.chen", "AD 同步", "alice.chen@northstar.example"], ["alice.chen@northstar.example", "角色", "Global Administrator"]], note: "本地 AD 身份与 AAD 身份分别保留记录，通过同步关系连接。" },
+          ],
+          gaps: [],
+          note: "角色和权限是 AAD 身份详情字段，不是独立资产类型。",
+        },
+      },
+      {
+        id: "cloud-cloud-admins",
+        type: "identity",
+        typeLabel: "身份主体",
+        subtype: "组",
+        role: "组",
+        badge: "purple",
+        name: "Cloud-Admins",
+        secondary: "组对象 5c14-****-7e10",
+        tenant: "Northstar Group",
+        source: "云端创建",
+        roles: "Directory Readers（组分配）",
+        external: "仅本租户",
+        summary: "组 · 8 位成员",
+        findings: 1,
+        lastSync: "4 分钟前",
+        search: "cloud-admins group directory readers northstar group",
+        attrs: { tenant: "Northstar Group", subtype: "组", source: "云端创建", permission: "Directory Readers", external: "仅本租户", completeness: "完整" },
+        detail: {
+          facts: [["所属租户", "Northstar Group"], ["身份子类型", "组"], ["权限摘要", "Directory Readers"], ["关联发现", "1 项"]],
+          sections: [
+            { title: "组信息", kv: [["名称", "Cloud-Admins"], ["对象 ID", "5c14-****-7e10", true], ["来源", "云端创建"], ["成员数", "8 位（详情分页展示）"]] },
+            { title: "权限摘要", tags: ["Directory Readers", "组分配"] },
+            { title: "关联链", chain: [["Cloud-Admins", "成员", "alice.chen@northstar.example"]], note: "组成员关系可能变化，显示最近确认时间与来源。" },
+          ],
+          gaps: [],
+          note: "大组不在列表中展开成员，详情内分页或折叠展示。",
+        },
+      },
+      {
+        id: "cloud-mi-payments",
+        type: "identity",
+        typeLabel: "身份主体",
+        subtype: "托管身份",
+        role: "工作负载身份",
+        badge: "purple",
+        name: "mi-payments-prod",
+        secondary: "服务主体 8d43-****-2f6a",
+        tenant: "Northstar Group",
+        source: "云端创建",
+        roles: "Key Vault Secrets User（RBAC）",
+        external: "仅本租户",
+        summary: "工作负载身份 · 1 项资源角色",
+        findings: 1,
+        lastSync: "4 分钟前",
+        search: "mi-payments-prod managed identity workload key vault secrets user",
+        attrs: { tenant: "Northstar Group", subtype: "托管身份", source: "云端创建", permission: "Key Vault Secrets User", external: "仅本租户", completeness: "完整" },
+        detail: {
+          facts: [["所属租户", "Northstar Group"], ["身份子类型", "托管身份"], ["资源角色", "Key Vault Secrets User"], ["关联发现", "1 项"]],
+          sections: [
+            { title: "身份信息", kv: [["名称", "mi-payments-prod"], ["对象 ID", "8d43-****-2f6a", true], ["来源", "云端创建"], ["绑定工作负载", "payments-worker（演示资源）"]] },
+            { title: "权限摘要", tags: ["Key Vault Secrets User（RBAC）"] },
+            { title: "关联链", chain: [["payments-worker", "绑定身份", "mi-payments-prod"], ["mi-payments-prod", "可访问资源", "Key Vault（资源引用）"]], note: "云资源只作为身份的关联目标，不作为本版主资产类型。" },
+          ],
+          gaps: [],
+          note: "托管身份与应用 Service Principal 分开归类，避免重复计数。",
+        },
+      },
+      {
+        id: "cloud-vendor",
+        type: "identity",
+        typeLabel: "身份主体",
+        subtype: "来宾",
+        role: "用户",
+        badge: "purple",
+        name: "vendor@partner.example",
+        secondary: "来宾对象 b20e-****-1a7f",
+        tenant: "Northstar Group",
+        source: "外部来宾",
+        roles: "无目录角色",
+        external: "主租户 partner.example",
+        summary: "外部来宾 · Payments API 已分配",
+        findings: 0,
+        lastSync: "4 分钟前",
+        search: "vendor partner.example guest external identity",
+        attrs: { tenant: "Northstar Group", subtype: "来宾", source: "外部来宾", permission: "无目录角色", external: "外部来宾", completeness: "完整" },
+        detail: {
+          facts: [["所属租户", "Northstar Group"], ["身份子类型", "来宾"], ["主租户", "partner.example"], ["关联发现", "0 项"]],
+          sections: [
+            { title: "身份信息", kv: [["显示名", "Vendor Engineer"], ["UPN", "vendor@partner.example", true], ["对象 ID", "b20e-****-1a7f", true], ["类型", "外部来宾"]] },
+            { title: "外部关系", kv: [["主租户", "partner.example"], ["访问范围", "Payments API"], ["目录角色", "无"]] },
+            { title: "关联链", chain: [["partner.example", "来宾信任", "vendor@partner.example"], ["vendor@partner.example", "分配访问", "Payments API"]], note: "来宾按资源租户内对象保存，不自动把其主租户资产纳入当前企业。" },
+          ],
+          gaps: [],
+          note: "来宾仍在资源租户中计数，但标注外部来源以便红队识别。",
+        },
+      },
+      {
+        id: "cloud-payments-api",
+        type: "app_sp",
+        typeLabel: "应用与服务主体",
+        subtype: "多租户企业应用",
+        role: "多租户企业应用",
+        badge: "gold",
+        name: "Payments API",
+        secondary: "App ID 7c91-**** · SP 41af-****",
+        tenant: "Northstar Group",
+        source: "云端创建",
+        permissions: "User.Read.All（应用权限） · 管理员已同意",
+        external: "3 个外部租户",
+        credential: "凭据引用 1 · 90 天后到期",
+        summary: "多租户应用 · 3 个外部租户",
+        findings: 2,
+        lastSync: "4 分钟前",
+        search: "payments api app registration service principal permission multi tenant",
+        attrs: { tenant: "Northstar Group", subtype: "企业应用", source: "云端创建", permission: "应用权限", external: "跨租户信任", completeness: "完整" },
+        detail: {
+          facts: [["所属租户", "Northstar Group"], ["应用子类型", "多租户企业应用"], ["外部租户", "3 个"], ["关联发现", "2 项"]],
+          sections: [
+            { title: "应用标识", kv: [["应用名", "Payments API"], ["App ID", "7c91-****", true], ["Service Principal ID", "41af-****", true], ["主租户", "Northstar Group"]] },
+            { title: "权限与同意", kv: [["API 权限", "User.Read.All（应用权限）"], ["同意状态", "管理员已同意"], ["重定向 URI", "已采集，详情按需加载"]] },
+            { title: "凭据引用", kv: [["凭据状态", "存在 1 个凭据引用"], ["到期时间", "90 天后"], ["明文值", "不展示、不写入资产字段"]] },
+            { title: "关联链", chain: [["Payments API", "跨租户", "partner.example Service Principal"], ["vendor@partner.example", "分配访问", "Payments API"]], note: "同一租户内 App Registration 与 Service Principal 归一为一条应用实例。" },
+          ],
+          gaps: [],
+          note: "应用权限与凭据引用属于详情字段，不单独做 Tab。",
+        },
+      },
+      {
+        id: "cloud-legacy-sso",
+        type: "app_sp",
+        typeLabel: "应用与服务主体",
+        subtype: "企业应用",
+        role: "企业应用",
+        badge: "amber",
+        name: "Legacy SSO Portal",
+        secondary: "App ID 1b6f-**** · SP 60cd-****",
+        tenant: "Northstar Group",
+        source: "云端创建",
+        permissions: "openid · profile · User.Read",
+        external: "仅本租户",
+        credential: "凭据引用 1 · 已过期",
+        summary: "企业应用 · 凭据引用已过期",
+        findings: 1,
+        lastSync: "4 分钟前",
+        search: "legacy sso portal enterprise app credential expired",
+        attrs: { tenant: "Northstar Group", subtype: "企业应用", source: "云端创建", permission: "应用权限", external: "仅本租户", completeness: "完整" },
+        detail: {
+          facts: [["所属租户", "Northstar Group"], ["应用子类型", "企业应用"], ["凭据状态", "1 个引用 · 已过期"], ["关联发现", "1 项"]],
+          sections: [
+            { title: "应用标识", kv: [["应用名", "Legacy SSO Portal"], ["App ID", "1b6f-****", true], ["Service Principal ID", "60cd-****", true], ["主租户", "Northstar Group"]] },
+            { title: "权限与同意", kv: [["委派权限", "openid、profile、User.Read"], ["同意状态", "用户同意"]] },
+            { title: "凭据引用", kv: [["凭据状态", "存在 1 个凭据引用"], ["到期时间", "已过期"], ["明文值", "不展示、不写入资产字段"]] },
+            { title: "关联链", chain: [["Legacy SSO Portal", "运行于", "Northstar Group"]], note: "过期凭据只作为元数据提示，不展示密钥内容。" },
+          ],
+          gaps: [],
+          note: "凭据类型、到期时间与验证状态可在详情中展示，密钥值永不进入资产表。",
+        },
+      },
+      {
+        id: "cloud-laptop",
+        type: "device",
+        typeLabel: "设备",
+        subtype: "Hybrid Joined",
+        role: "Hybrid Joined",
+        badge: "green",
+        name: "LAPTOP-023",
+        secondary: "deviceId 9e21-****-4d0c",
+        tenant: "Northstar Group",
+        source: "AD 同步",
+        joinType: "Hybrid Joined",
+        management: "已纳管 · 合规",
+        linkedHost: "ws023.northstar.corp",
+        summary: "Hybrid Joined · 关联内网主机",
+        findings: 0,
+        lastSync: "4 分钟前",
+        search: "laptop-023 hybrid joined device ws023 northstar",
+        attrs: { tenant: "Northstar Group", subtype: "设备", source: "AD 同步", external: "仅本租户", joinType: "Hybrid Joined", completeness: "完整" },
+        detail: {
+          facts: [["所属租户", "Northstar Group"], ["加入类型", "Hybrid Joined"], ["管理状态", "已纳管 · 合规"], ["关联发现", "0 项"]],
+          sections: [
+            { title: "设备信息", kv: [["设备名", "LAPTOP-023"], ["设备 ID", "9e21-****-4d0c", true], ["加入类型", "Hybrid Joined"], ["所有者", "Alice Chen"]] },
+            { title: "关联主机", kv: [["内网主机", "ws023.northstar.corp"], ["AD 计算机", "NORTHSTAR\\WS023"], ["主机名证据", "ws023.northstar.corp"]] },
+            { title: "关联链", chain: [["LAPTOP-023", "Hybrid Joined", "Northstar Group"], ["LAPTOP-023", "关联", "ws023.northstar.corp"], ["ws023.northstar.corp", "所属域", "NORTHSTAR.CORP"]], note: "云端设备与内网主机分别保留，通过稳定 ID 与主机名证据关联。" },
+          ],
+          gaps: [],
+          note: "设备与主机不是同一条记录的两个 Tab，跨域只做关系连接。",
+        },
+      },
+    ];
+
+    const state = {
+      plane: "intranet",
+      type: { intranet: "all", cloud: "all" },
+      query: { intranet: "", cloud: "" },
+      facets: { intranet: {}, cloud: {} },
+      selected: null,
+    };
+
+    const rowsByPlane = { intranet: internalRows, cloud: cloudRows };
+    const typesByPlane = { intranet: internalTypes, cloud: cloudTypes };
+    const facetsByPlane = { intranet: internalFacets, cloud: cloudFacets };
+    const columnsByPlane = { intranet: internalColumns, cloud: cloudColumns };
+    const planeNoteByPlane = {
+      external: "<strong>外网</strong>：保持现有页面、数据模型和字段",
+      intranet: "<strong>内网</strong>：本地网络 + 本地 AD · 横向移动与域信任",
+      cloud: "<strong>云</strong>：AAD / Entra ID 云目录与身份 · 第一版不做云资源台账",
+    };
+
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      }[char]));
+    }
+
+    function tagsHtml(values) {
+      if (!values || !values.length) return "";
+      return `<div class="tag-stack">${values.map((value) => `<span class="tag">${esc(value)}</span>`).join("")}</div>`;
+    }
+
+    function initTypeFilter(plane) {
+      const container = document.getElementById(`${plane}-types`);
+      container.innerHTML = typesByPlane[plane].map((item) => `
+        <button class="type-chip${state.type[plane] === item.key ? " active" : ""}" data-plane="${plane}" data-type="${item.key}">
+          ${esc(item.label)}<span class="type-count">${item.total}</span>
+        </button>
+      `).join("");
+    }
+
+    function initFacets(plane) {
+      const container = document.getElementById(`${plane}-facets`);
+      const active = state.facets[plane];
+      container.innerHTML = `
+        <div class="facet-head">
+          <span>筛选字段</span>
+          <button class="facet-reset" data-reset="${plane}">重置</button>
+        </div>
+        ${facetsByPlane[plane].map((group) => `
+          <div class="facet-group">
+            <div class="facet-title"><span>${esc(group.title)}</span><span>${group.items.length}</span></div>
+            ${group.items.map(([value, count]) => `
+              <button class="facet-item${active[group.key] === value ? " active" : ""}" data-plane="${plane}" data-facet="${group.key}" data-value="${esc(value)}">
+                <span class="facet-label">${esc(value)}</span>
+                <span class="facet-count">${count}</span>
+              </button>
+            `).join("")}
+          </div>
+        `).join("")}
+      `;
+    }
+
+    function facetMatched(row, facets) {
+      return Object.entries(facets).every(([key, wanted]) => {
+        if (!wanted) return true;
+        const actual = row.attrs ? row.attrs[key] : undefined;
+        if (Array.isArray(actual)) return actual.includes(wanted);
+        return actual === wanted;
+      });
+    }
+
+    function filteredRows(plane) {
+      const type = state.type[plane];
+      const query = state.query[plane].trim().toLowerCase();
+      return rowsByPlane[plane].filter((row) => {
+        if (type !== "all" && row.type !== type) return false;
+        if (query && !(row.search || "").toLowerCase().includes(query)) return false;
+        return facetMatched(row, state.facets[plane]);
+      });
+    }
+
+    function cellHtml(row, column) {
+      switch (column.key) {
+        case "asset":
+          return `<div class="asset-cell"><div class="asset-name">${esc(row.name)}</div><div class="asset-sub">${esc(row.secondary || "")}</div></div>`;
+        case "type":
+          return `<span class="tag ${row.badge || ""}">${esc(row.typeLabel)}${row.role ? ` · ${esc(row.role)}` : ""}</span>`;
+        case "findings":
+          return `<span class="finding-pill${row.findings ? " has" : ""}">${row.findings}</span>`;
+        case "services":
+          return tagsHtml(row.services);
+        case "verifiedDomains":
+        case "adDomains":
+          return tagsHtml(row[column.key]);
+        case "source":
+          return `<span class="tag ${row.source === "AD 同步" ? "blue" : row.source === "外部来宾" ? "amber" : ""}">${esc(row.source)}</span>`;
+        case "subtype":
+          return `<span class="tag ${row.type === "ad_identity" ? "purple" : row.type === "app_sp" ? "gold" : row.type === "device" ? "green" : ""}">${esc(row.subtype || row.role || "")}</span>`;
+        case "role":
+        case "joinType":
+          return `<span class="tag">${esc(row[column.key] || "")}</span>`;
+        default: {
+          const value = row[column.key];
+          const classes = column.mono ? "cell-mono" : column.key === "lastSeen" || column.key === "lastSync" ? "cell-muted" : "";
+          return `<span class="${classes} cell-truncate" title="${esc(value || "")}">${esc(value || "")}</span>`;
+        }
+      }
+    }
+
+    function renderTable(plane) {
+      const type = state.type[plane];
+      const columns = columnsByPlane[plane][type];
+      const rows = filteredRows(plane);
+      const thead = document.getElementById(`${plane}-thead`);
+      const tbody = document.getElementById(`${plane}-tbody`);
+      thead.innerHTML = `<tr>${columns.map((column) => `<th>${esc(column.label)}</th>`).join("")}</tr>`;
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="${columns.length}"><div class="asset-empty">当前筛选下没有示例资产</div></td></tr>`;
+      } else {
+        tbody.innerHTML = rows.map((row) => `
+          <tr data-plane="${plane}" data-row-id="${row.id}" class="${state.selected === row.id ? "selected" : ""}">
+            ${columns.map((column) => `<td>${cellHtml(row, column)}</td>`).join("")}
+          </tr>
+        `).join("");
+      }
+      const foot = document.getElementById(`${plane}-foot`);
+      foot.textContent = `当前筛选显示 ${rows.length} 条示例 · 表格内部滚动`;
+    }
+
+    function refreshFacets(plane) {
+      const container = document.getElementById(`${plane}-facets`);
+      container.querySelectorAll(".facet-item").forEach((button) => {
+        const active = state.facets[plane][button.dataset.facet] === button.dataset.value;
+        button.classList.toggle("active", active);
+      });
+    }
+
+    function switchPlane(plane) {
+      state.plane = plane;
+      document.querySelectorAll(".plane-tab").forEach((button) => {
+        button.classList.toggle("active", button.dataset.plane === plane);
+      });
+      document.querySelectorAll(".plane-view").forEach((view) => {
+        view.classList.toggle("active", view.id === `view-${plane}`);
+      });
+      document.getElementById("planeNote").innerHTML = planeNoteByPlane[plane];
+      closeDrawer();
+      if (plane !== "external") {
+        initFacets(plane);
+        renderTable(plane);
+      }
+    }
+
+    function openDrawer(row) {
+      state.selected = row.id;
+      const drawer = document.getElementById("asset-drawer");
+      const layer = document.getElementById("drawer-layer");
+      document.getElementById("drawer-mark").innerHTML = `<svg viewBox="0 0 24 24"><use href="#${iconByType[row.type] || "i-server"}"/></svg>`;
+      document.getElementById("drawer-title").textContent = row.name;
+      document.getElementById("drawer-sub").textContent = row.secondary || "";
+      document.getElementById("drawer-tags").innerHTML = [
+        `<span class="tag ${row.badge || ""}">${esc(row.typeLabel)}</span>`,
+        row.subtype ? `<span class="tag">${esc(row.subtype)}</span>` : "",
+        row.role && row.role !== row.typeLabel ? `<span class="tag">${esc(row.role)}</span>` : "",
+      ].join("");
+      const detail = row.detail;
+      const facts = detail.facts.map(([label, value]) => `
+        <div class="drawer-fact"><div class="l">${esc(label)}</div><div class="v">${esc(value)}</div></div>
+      `).join("");
+      const sections = detail.sections.map((section) => {
+        let body = "";
+        if (section.kv) {
+          body += section.kv.map(([label, value, mono]) => `
+            <div class="kv-row"><div class="k">${esc(label)}</div><div class="v${mono ? " mono" : ""}">${esc(value)}</div></div>
+          `).join("");
+        }
+        if (section.tags) body += tagsHtml(section.tags);
+        if (section.chain) {
+          body += `<div class="relation-box">${section.chain.map(([from, op, to]) => `
+            <div class="relation-row">
+              <span class="relation-node">${esc(from)}</span>
+              <span class="relation-op">${esc(op)} →</span>
+              <span class="relation-node accent">${esc(to)}</span>
+            </div>
+          `).join("")}${section.note ? `<div class="relation-note">${esc(section.note)}</div>` : ""}</div>`;
+        }
+        return `<section class="drawer-section"><h4>${esc(section.title)}</h4>${body}</section>`;
+      }).join("");
+      const gaps = detail.gaps && detail.gaps.length ? `
+        <section class="drawer-section">
+          <h4>待补全字段</h4>
+          <div class="gap-list">${detail.gaps.map((gap) => `<span class="gap-chip">${esc(gap)}</span>`).join("")}</div>
+          <div class="drawer-foot-note">缺失字段集中显示，不在正文逐行显示破折号。</div>
+        </section>
+      ` : "";
+      document.getElementById("drawer-scroll").innerHTML = `
+        <div class="drawer-facts">${facts}</div>
+        ${sections}
+        ${gaps}
+        <div class="drawer-foot-note">${esc(detail.note || "")}</div>
+      `;
+      drawer.classList.add("open");
+      layer.classList.add("open");
+      if (state.plane !== "external") renderTable(state.plane);
+    }
+
+    function closeDrawer() {
+      state.selected = null;
+      document.getElementById("asset-drawer").classList.remove("open");
+      document.getElementById("drawer-layer").classList.remove("open");
+      if (state.plane !== "external") renderTable(state.plane);
+    }
+
+    document.querySelectorAll(".plane-tab").forEach((button) => {
+      button.addEventListener("click", () => switchPlane(button.dataset.plane));
+    });
+
+    document.querySelectorAll(".type-filter").forEach((container) => {
+      container.addEventListener("click", (event) => {
+        const button = event.target.closest(".type-chip");
+        if (!button) return;
+        const plane = button.dataset.plane;
+        state.type[plane] = button.dataset.type;
+        container.querySelectorAll(".type-chip").forEach((item) => {
+          item.classList.toggle("active", item.dataset.type === state.type[plane]);
+        });
+        renderTable(plane);
+      });
+    });
+
+    ["intranet", "cloud"].forEach((plane) => {
+      const input = document.getElementById(`${plane}-search`);
+      input.addEventListener("input", () => {
+        state.query[plane] = input.value;
+        renderTable(plane);
+      });
+      document.getElementById(`${plane}-facets`).addEventListener("click", (event) => {
+        const reset = event.target.closest("[data-reset]");
+        if (reset) {
+          state.facets[plane] = {};
+          refreshFacets(plane);
+          renderTable(plane);
+          return;
+        }
+        const button = event.target.closest(".facet-item");
+        if (!button) return;
+        const key = button.dataset.facet;
+        const value = button.dataset.value;
+        state.facets[plane][key] = state.facets[plane][key] === value ? "" : value;
+        refreshFacets(plane);
+        renderTable(plane);
+      });
+      document.getElementById(`${plane}-tbody`).addEventListener("click", (event) => {
+        const tr = event.target.closest("tr[data-row-id]");
+        if (!tr) return;
+        const row = rowsByPlane[plane].find((item) => item.id === tr.dataset.rowId);
+        if (row) openDrawer(row);
+      });
+    });
+
+    document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+    document.getElementById("drawer-layer").addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeDrawer();
+    });
+
+    initTypeFilter("intranet");
+    initTypeFilter("cloud");
+    initFacets("intranet");
+    initFacets("cloud");
+    renderTable("intranet");
+    renderTable("cloud");
+
+    const previewParams = new URLSearchParams(window.location.search);
+    const requestedPlane = previewParams.get("plane");
+    const initialPlane = ["external", "intranet", "cloud"].includes(requestedPlane) ? requestedPlane : "intranet";
+    switchPlane(initialPlane);
+
+    const requestedRow = previewParams.get("row");
+    if (requestedRow && initialPlane !== "external") {
+      const previewRow = rowsByPlane[initialPlane].find((row) => row.id === requestedRow);
+      if (previewRow) openDrawer(previewRow);
+    }
+  </script>
+</body>
+</html>

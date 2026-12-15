@@ -391,6 +391,7 @@ skills/              内置智能体技能
 - [AI 执行护栏](docs/ai-guardrails.zh-CN.md)
 - [只读 MCP Server](docs/mcp-server.zh-CN.md)
 - [资产入库钩子](docs/asset-ingest-hooks.zh-CN.md)
+- [资产资源域设计](docs/asset-resource-planes-design.zh-CN.md)（含交互预览）
 - [扫描面路线图](docs/scan-plane-roadmap.zh-CN.md)
 - [扫描内容质量评测](docs/scan-content-quality.zh-CN.md)
 - [安全策略](SECURITY.md)
