@@ -781,6 +781,8 @@ export interface ProxyEnrollmentCommand {
   command_windows: string;
   one_click_linux: string;
   one_click_windows: string;
+  install_command_linux?: string;
+  install_command_windows?: string;
   download_command_linux: string;
   setup_command_linux: string;
   download_command_windows: string;

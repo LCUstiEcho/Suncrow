@@ -4,12 +4,15 @@ import * as React from "react";
 
 import {
   ActivityIcon,
+  ArrowLeftIcon,
   BadgeCheckIcon,
   CheckIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   ClockIcon,
   ContainerIcon,
   CopyIcon,
+  DownloadIcon,
   EyeIcon,
   InfoIcon,
   PlusIcon,
@@ -814,9 +817,9 @@ function CreateNodeDialog({
   const [name, setName] = React.useState("");
   const [company, setCompany] = React.useState("");
   const [mode, setMode] = React.useState<"worker" | "tunnel">("tunnel");
-  const [channel, setChannel] = React.useState<"modern" | "legacy">("modern");
   const [capacity, setCapacity] = React.useState("1");
   const [labels, setLabels] = React.useState("network=office");
+  const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
 
   React.useEffect(() => {
@@ -834,7 +837,7 @@ function CreateNodeDialog({
         name,
         company_id: Number(company),
         execution_mode: mode,
-        build_channel: mode === "tunnel" ? channel : "modern",
+        build_channel: "modern",
         capacity: Number(capacity) || 1,
         labels: parseLabels(labels),
       });
@@ -900,7 +903,6 @@ function CreateNodeDialog({
                       checked={selected}
                       onChange={() => {
                         setMode(option.value);
-                        if (option.value === "worker") setChannel("modern");
                       }}
                       className="sr-only"
                     />
@@ -931,44 +933,43 @@ function CreateNodeDialog({
               {t("The role is fixed after creation. Use separate nodes for execution and network exit.")}
             </p>
           </div>
-          {mode === "tunnel" && (
-            <div className="grid gap-2">
-              <Label>{t("Install channel")}</Label>
-              <Select value={channel} onValueChange={(v) => setChannel(v as "modern" | "legacy")}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="modern">{t("Standard")}</SelectItem>
-                  <SelectItem value="legacy" disabled>
-                    {t("Compatibility (not shipped)")}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          )}
           <div className="grid gap-2">
-            <Label htmlFor="proxy-capacity">{t("Capacity")}</Label>
-            <Input
-              id="proxy-capacity"
-              type="number"
-              min={1}
-              max={64}
-              value={capacity}
-              onChange={(e) => setCapacity(e.target.value)}
-            />
-            <p className="text-[11px] text-muted-foreground">
-              {mode === "tunnel" ? t("Concurrent proxy streams") : t("Concurrent tasks")}
-            </p>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="proxy-labels">{t("Labels")}</Label>
-            <Input
-              id="proxy-labels"
-              value={labels}
-              onChange={(e) => setLabels(e.target.value)}
-              placeholder="network=office,site=hq"
-            />
+            <button
+              type="button"
+              className="inline-flex w-fit items-center gap-1 text-muted-foreground text-xs transition-colors hover:text-foreground"
+              onClick={() => setAdvancedOpen((value) => !value)}
+              aria-expanded={advancedOpen}
+            >
+              <ChevronRightIcon className={cn("size-3.5 transition-transform", advancedOpen && "rotate-90")} />
+              {t("Advanced options")}
+            </button>
+            {advancedOpen ? (
+              <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 sm:grid-cols-2">
+                <div className="grid gap-2">
+                  <Label htmlFor="proxy-capacity">{t("Capacity")}</Label>
+                  <Input
+                    id="proxy-capacity"
+                    type="number"
+                    min={1}
+                    max={64}
+                    value={capacity}
+                    onChange={(e) => setCapacity(e.target.value)}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    {mode === "tunnel" ? t("Concurrent proxy streams") : t("Concurrent tasks")}
+                  </p>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="proxy-labels">{t("Labels")}</Label>
+                  <Input
+                    id="proxy-labels"
+                    value={labels}
+                    onChange={(e) => setLabels(e.target.value)}
+                    placeholder="network=office,site=hq"
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
         <DialogFooter>
@@ -1292,7 +1293,7 @@ function EnrollmentDialog({
   const [data, setData] = React.useState<ProxyEnrollmentCommand | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
-  const [installMode, setInstallMode] = React.useState<"one-click" | "steps">("one-click");
+  const [view, setView] = React.useState<"quick" | "manual">("quick");
   const [platform, setPlatform] = React.useState<"linux" | "windows">("linux");
   const [copied, setCopied] = React.useState<string | null>(null);
   const nodeId = node?.id;
@@ -1302,7 +1303,7 @@ function EnrollmentDialog({
       setData(null);
       setError("");
       setCopied(null);
-      setInstallMode("one-click");
+      setView("quick");
       return;
     }
     let alive = true;
@@ -1310,7 +1311,7 @@ function EnrollmentDialog({
     setData(null);
     setError("");
     setCopied(null);
-    setInstallMode("one-click");
+    setView("quick");
     void api
       .proxyEnrollmentToken(nodeId)
       .then((resp) => {
@@ -1343,8 +1344,8 @@ function EnrollmentDialog({
   if (loading) {
     body = (
       <div className="space-y-2 py-2">
-        <Skeleton className="h-20 w-full" />
-        <Skeleton className="h-36 w-full" />
+        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-24 w-full" />
       </div>
     );
   } else if (error) {
@@ -1355,182 +1356,243 @@ function EnrollmentDialog({
       </div>
     );
   } else if (data) {
-    const isWindows = platform === "windows";
-    const autoDownload = isWindows ? Boolean(data.auto_download_windows) : Boolean(data.auto_download_linux);
-    const oneClickCommand = isWindows
-      ? data.one_click_windows || data.command_windows
-      : data.one_click_linux || data.command_linux;
-    const downloadCommand = isWindows ? data.download_command_windows : data.download_command_linux;
-    const setupCommand = isWindows ? data.setup_command_windows : data.setup_command_linux;
-    const binaryPath = isWindows ? data.binary_path_windows : data.binary_path_linux;
-    const isLegacyLinux = data.build_channel === "legacy" && !isWindows;
-    let oneClickDescription = t(
-      "Downloads the matching binary, verifies SHA-256, installs it to a fixed path, enrolls the node, and starts the agent service.",
-    );
-    if (autoDownload && isLegacyLinux) {
-      oneClickDescription = t(
-        "Downloads the matching binary, verifies SHA-256, installs it to a fixed path, enrolls the node, and runs the legacy link in this terminal.",
-      );
-    } else if (!autoDownload && isLegacyLinux) {
-      oneClickDescription = t(
-        "No binary is bundled for this platform. Place the release binary in the current directory; the script installs it to a fixed path, enrolls the node, and runs the legacy link in this terminal.",
-      );
-    } else if (!autoDownload) {
-      oneClickDescription = t(
-        "No binary is bundled for this platform. Place the release binary in the current directory; the script installs it to a fixed path, enrolls the node, and starts the agent service.",
-      );
+    const canChooseWindows = data.execution_mode !== "worker";
+    const quickRows: Array<{ key: string; os: "linux" | "windows"; label: string; command: string }> = [];
+    const linuxQuickCommand = data.install_command_linux || data.one_click_linux || data.command_linux;
+    const windowsQuickCommand = data.install_command_windows || data.one_click_windows || data.command_windows;
+    if (linuxQuickCommand) {
+      quickRows.push({
+        key: "quick-linux",
+        os: "linux",
+        label: t("Terminal (root or sudo)"),
+        command: linuxQuickCommand,
+      });
     }
-    body = (
-      <div className="space-y-4 py-2">
-        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
-          <InfoIcon className="mt-0.5 size-4 shrink-0 text-amber-600" />
-          <div>
-            <div className="font-medium text-amber-700">{t("The token is shown only once")}</div>
-            <p className="mt-1 text-muted-foreground text-xs">
+    if (canChooseWindows && windowsQuickCommand) {
+      quickRows.push({
+        key: "quick-windows",
+        os: "windows",
+        label: t("PowerShell (Administrator)"),
+        command: windowsQuickCommand,
+      });
+    }
+    const missingBundle = quickRows.some((row) =>
+      row.os === "windows" ? !data.auto_download_windows : !data.auto_download_linux,
+    );
+    if (view === "quick") {
+      body = (
+        <div className="space-y-3 py-1">
+          <div className="space-y-2">
+            {quickRows.map((row) => (
+              <div key={row.key} className="rounded-lg border bg-muted/25">
+                <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <Badge variant="outline" className="rounded px-1.5 py-0 font-medium font-mono text-[10px]">
+                      {row.os === "windows" ? "Windows" : "Linux"}
+                    </Badge>
+                    <span className="font-medium">{row.label}</span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1.5 px-2 text-xs"
+                    onClick={() => void copyCommand(row.key, row.command)}
+                  >
+                    {copied === row.key ? (
+                      <CheckIcon className="size-3.5 text-emerald-600" />
+                    ) : (
+                      <CopyIcon className="size-3.5" />
+                    )}
+                    {copied === row.key ? t("Copied") : t("Copy")}
+                  </Button>
+                </div>
+                <pre className="whitespace-pre-wrap break-all px-3 py-2.5 font-mono text-xs leading-relaxed">
+                  {row.command}
+                </pre>
+              </div>
+            ))}
+          </div>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            {t("The command handles download, enrollment, and startup automatically.")}
+          </p>
+          <ol className="grid gap-2 rounded-lg bg-muted/35 px-3 py-2 text-[11px] text-muted-foreground sm:grid-cols-3">
+            {[t("Copy command"), t("Run in an elevated terminal"), t("Approve the node on this page")].map(
+              (step, index) => (
+                <li key={step} className="flex items-start gap-1.5">
+                  <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-[10px] text-primary">
+                    {index + 1}
+                  </span>
+                  <span>{step}</span>
+                </li>
+              ),
+            )}
+          </ol>
+          {missingBundle ? (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-700 text-xs">
               {t(
-                "After enrollment the node stays pending until you approve it. If you close this dialog, generating a new command invalidates the previous token.",
+                "No binary is bundled for this platform. Place the release binary in the current directory; the script installs it to a fixed path, enrolls the node, and starts the agent service.",
               )}
-            </p>
+            </div>
+          ) : null}
+          <p className="text-[11px] text-muted-foreground">
+            {t("Single-use token, valid for 15 minutes. No inbound port is required.")}
+          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              onClick={() => {
+                setView("manual");
+                setCopied(null);
+              }}
+            >
+              <DownloadIcon className="size-3.5" />
+              {t("Manual download and steps")}
+            </button>
+            {data.build_channel === "legacy" ? (
+              <span className="text-amber-600">{t("Compatibility build")}</span>
+            ) : null}
           </div>
         </div>
-        <div className="grid gap-2 text-xs sm:grid-cols-2">
-          <div>
-            <span className="text-muted-foreground">{t("Panel URL")}: </span>
-            <span className="font-mono">{data.panel_url}</span>
+      );
+    } else {
+      const isWindows = platform === "windows";
+      const autoDownload = isWindows ? Boolean(data.auto_download_windows) : Boolean(data.auto_download_linux);
+      const downloadCommand = isWindows ? data.download_command_windows : data.download_command_linux;
+      const setupCommand = isWindows ? data.setup_command_windows : data.setup_command_linux;
+      const binaryPath = isWindows ? data.binary_path_windows : data.binary_path_linux;
+      const isLegacyLinux = data.build_channel === "legacy" && !isWindows;
+      body = (
+        <div className="space-y-3 py-1">
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-2 h-7 gap-1.5 px-2 text-muted-foreground text-xs"
+              onClick={() => {
+                setView("quick");
+                setCopied(null);
+              }}
+            >
+              <ArrowLeftIcon className="size-3.5" />
+              {t("Back to one-click install")}
+            </Button>
+            {canChooseWindows ? (
+              <Tabs
+                value={platform}
+                onValueChange={(value) => {
+                  setPlatform(value as "linux" | "windows");
+                  setCopied(null);
+                }}
+              >
+                <TabsList className="h-8">
+                  <TabsTrigger value="linux" className="text-xs">
+                    Linux
+                  </TabsTrigger>
+                  <TabsTrigger value="windows" className="text-xs">
+                    Windows
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            ) : (
+              <Badge variant="outline" className="font-mono text-[10px]">
+                Linux
+              </Badge>
+            )}
           </div>
-          <div>
-            <span className="text-muted-foreground">{t("Expires")}: </span>
-            <span>{formatDate(data.expires_at)}</span>
-          </div>
-          <div className="sm:col-span-2">
-            <span className="text-muted-foreground">{t("CA fingerprint")}: </span>
-            <span className="break-all font-mono">{data.ca_fingerprint}</span>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Tabs
-            value={installMode}
-            onValueChange={(value) => {
-              setInstallMode(value as "one-click" | "steps");
-              setCopied(null);
-            }}
-          >
-            <TabsList>
-              <TabsTrigger value="one-click">{t("One-click script")}</TabsTrigger>
-              <TabsTrigger value="steps">{t("Step-by-step")}</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <Tabs
-            value={platform}
-            onValueChange={(value) => {
-              setPlatform(value as "linux" | "windows");
-              setCopied(null);
-            }}
-          >
-            <TabsList>
-              <TabsTrigger value="linux">Linux</TabsTrigger>
-              <TabsTrigger value="windows">Windows</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
-        {installMode === "one-click" ? (
+          {!autoDownload ? (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+              <div className="font-medium text-amber-700">{t("Manual binary required")}</div>
+              <p className="mt-1 text-muted-foreground leading-relaxed">
+                {t(
+                  "No {platform} binary is bundled for this channel. Step 1 expects the release file in the current directory and installs it to {path}.",
+                  { platform: isWindows ? "Windows" : "Linux", path: binaryPath },
+                )}
+              </p>
+            </div>
+          ) : null}
           <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
-            <p className="text-muted-foreground text-xs leading-relaxed">{oneClickDescription}</p>
+            <div className="flex items-center gap-2">
+              <span className="flex size-5 items-center justify-center rounded-full bg-primary/10 font-medium text-[11px] text-primary">
+                1
+              </span>
+              <div className="font-medium text-sm">
+                {autoDownload ? t("Download and verify binary") : t("Prepare binary")}
+              </div>
+            </div>
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {autoDownload
+                ? t("Downloads the matching binary, verifies SHA-256, and installs it to a fixed path.")
+                : t(
+                    "Installs the release binary from the current directory to a fixed path so the service never points at a temporary file.",
+                  )}
+            </p>
             <CommandBlock
-              command={oneClickCommand}
-              copied={copied === `${platform}-one-click`}
-              onCopy={() => void copyCommand(`${platform}-one-click`, oneClickCommand)}
+              command={downloadCommand}
+              copied={copied === `${platform}-download`}
+              onCopy={() => void copyCommand(`${platform}-download`, downloadCommand)}
             />
           </div>
-        ) : (
-          <div className="space-y-3">
-            {!autoDownload ? (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
-                <div className="font-medium text-amber-700">{t("Manual binary required")}</div>
-                <p className="mt-1 text-muted-foreground leading-relaxed">
-                  {t(
-                    "No {platform} binary is bundled for this channel. Step 1 expects the release file in the current directory and installs it to {path}.",
-                    { platform: isWindows ? "Windows" : "Linux", path: binaryPath },
-                  )}
-                </p>
+          <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+            <div className="flex items-center gap-2">
+              <span className="flex size-5 items-center justify-center rounded-full bg-primary/10 font-medium text-[11px] text-primary">
+                2
+              </span>
+              <div className="font-medium text-sm">
+                {isLegacyLinux ? t("Enroll agent") : t("Configure and install service")}
               </div>
-            ) : null}
-            <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
-              <div className="flex items-center gap-2">
-                <span className="flex size-5 items-center justify-center rounded-full bg-primary/10 font-medium text-[11px] text-primary">
-                  1
-                </span>
-                <div className="font-medium text-sm">
-                  {autoDownload ? t("Download and verify binary") : t("Prepare binary")}
-                </div>
-              </div>
-              <p className="text-muted-foreground text-xs leading-relaxed">
-                {autoDownload
-                  ? t("Downloads the matching binary, verifies SHA-256, and installs it to a fixed path.")
-                  : t(
-                      "Installs the release binary from the current directory to a fixed path so the service never points at a temporary file.",
-                    )}
-              </p>
-              <CommandBlock
-                command={downloadCommand}
-                copied={copied === `${platform}-download`}
-                onCopy={() => void copyCommand(`${platform}-download`, downloadCommand)}
-              />
             </div>
-            <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
-              <div className="flex items-center gap-2">
-                <span className="flex size-5 items-center justify-center rounded-full bg-primary/10 font-medium text-[11px] text-primary">
-                  2
-                </span>
-                <div className="font-medium text-sm">
-                  {isLegacyLinux ? t("Enroll agent") : t("Configure and install service")}
-                </div>
-              </div>
-              <p className="text-muted-foreground text-xs leading-relaxed">
-                {isLegacyLinux
-                  ? t("Writes node credentials and runs the legacy link in the foreground.")
-                  : t("Writes node credentials, registers the service from the fixed path, and starts it.")}
-              </p>
-              <CommandBlock
-                command={setupCommand}
-                copied={copied === `${platform}-setup`}
-                onCopy={() => void copyCommand(`${platform}-setup`, setupCommand)}
-              />
-            </div>
-          </div>
-        )}
-        <p className="text-muted-foreground text-xs">
-          {t("No inbound port is opened on the target host. The token is consumed when enrollment succeeds.")}
-        </p>
-        {data.build_channel === "legacy" ? (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
-            <div className="font-medium text-amber-700">{t("Compatibility build")}</div>
-            <p className="mt-1 text-muted-foreground">
-              {t(
-                "This legacy build is tunnel-only and supports Windows Server 2008 R2 SP1+ / 2012 R2. Download suncrow-legacy-windows-amd64.zip from the release assets and keep the file name.",
-              )}
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {isLegacyLinux
+                ? t("Writes node credentials and runs the legacy link in the foreground.")
+                : t("Writes node credentials, registers the service from the fixed path, and starts it.")}
             </p>
+            <CommandBlock
+              command={setupCommand}
+              copied={copied === `${platform}-setup`}
+              onCopy={() => void copyCommand(`${platform}-setup`, setupCommand)}
+            />
           </div>
-        ) : null}
-      </div>
-    );
+          {data.build_channel === "legacy" ? (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+              <div className="font-medium text-amber-700">{t("Compatibility build")}</div>
+              <p className="mt-1 text-muted-foreground">
+                {t(
+                  "This legacy build is tunnel-only and supports Windows Server 2008 R2 SP1+ / 2012 R2. Download suncrow-legacy-windows-amd64.zip from the release assets and keep the file name.",
+                )}
+              </p>
+            </div>
+          ) : null}
+        </div>
+      );
+    }
   }
 
   return (
-    <Dialog open={!!node} onOpenChange={onOpenChange}>
-      <DialogContent ref={contentRef} className="sm:max-w-3xl">
+    <Dialog
+      open={!!node}
+      onOpenChange={(open) => {
+        if (!open) setView("quick");
+        onOpenChange(open);
+      }}
+    >
+      <DialogContent ref={contentRef} className={view === "manual" ? "sm:max-w-3xl" : "sm:max-w-xl"}>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <TerminalIcon className="size-4" />
-            {t("Install proxy agent")}
+          <DialogTitle className="flex min-w-0 items-center gap-2 pr-8">
+            <TerminalIcon className="size-4 shrink-0" />
+            <span className="truncate">{view === "manual" ? t("Manual installation") : t("Install proxy agent")}</span>
+            {node ? (
+              <Badge variant="outline" className="max-w-[180px] truncate font-mono font-normal text-[10px]">
+                {node.name}
+              </Badge>
+            ) : null}
           </DialogTitle>
           <DialogDescription>
-            {node
-              ? t(
-                  "Run this command on the target host for {name}. The token is single-use and expires in 15 minutes.",
-                  { name: node.name },
-                )
-              : ""}
+            {view === "manual"
+              ? t("Download the agent and configure the service in two steps.")
+              : t(
+                  "Run one command as administrator on the target host. The agent connects outbound and appears as pending approval.",
+                )}
           </DialogDescription>
         </DialogHeader>
 
@@ -1559,7 +1621,7 @@ function EnrollmentDialog({
 function CommandBlock({ command, copied, onCopy }: { command: string; copied: boolean; onCopy: () => void }) {
   return (
     <div className="relative rounded-md border bg-muted/45 p-3 pr-12">
-      <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">
+      <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">
         {command}
       </pre>
       <Button

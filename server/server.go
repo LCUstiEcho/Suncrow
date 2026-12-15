@@ -1216,6 +1216,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/proxy/coverage", perm.Operate, s.proxyCoverage)
 	s.handle(mux, "POST /api/proxy/reachability/probe", perm.SystemAdmin, s.proxyReachabilityProbe)
 	s.handle(mux, "GET /api/proxy/agent/{channel}/{os}/{arch}", perm.Public, s.proxyAgentDownload)
+	s.handle(mux, "GET /api/proxy/agent/install/{os}", perm.Public, s.proxyAgentInstallScript)
 
 	s.handle(mux, "GET /api/exploration/frontier", perm.View, s.frontier)
 	s.handle(mux, "GET /api/exploration/findings", perm.View, s.findings)

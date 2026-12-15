@@ -154,6 +154,50 @@ func (s *Server) proxyAgentDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, filepath.Base(path), info.ModTime(), f)
 }
 
+// proxyAgentInstallScript serves the complete one-click installer for a
+// pending enrollment token. The operator only copies a short command; all
+// runtime flags stay on the server and never clutter the install dialog.
+func (s *Server) proxyAgentInstallScript(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	osName := strings.ToLower(strings.TrimSpace(r.PathValue("os")))
+	if osName != "linux" && osName != "windows" {
+		writeErr(w, http.StatusNotFound, "unsupported agent platform")
+		return
+	}
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	if !strings.HasPrefix(token, "sc_enroll_") || len(token) < 32 {
+		writeErr(w, http.StatusForbidden, "invalid enrollment token")
+		return
+	}
+	store := s.proxyNodeStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	enrollment, err := store.PendingEnrollment(ctx, link.TokenHash(token))
+	if err != nil {
+		writeErr(w, http.StatusForbidden, "invalid or expired enrollment token")
+		return
+	}
+	ca, err := s.ensureAgentCA()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "agent-link CA unavailable")
+		return
+	}
+	commands := buildProxyEnrollmentCommands(s.proxyEnrollmentCommandInput(r, enrollment, token, ca))
+	script := commands.OneClickLinux
+	contentType := "text/x-shellscript; charset=utf-8"
+	if osName == "windows" {
+		script = commands.OneClickWindows
+		contentType = "text/plain; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(w, script+"\n")
+}
+
 // panelBaseURL derives the browser-facing panel origin from the enrollment
 // request. It is used only for downloading the agent binary; enrollment itself
 // still goes to the mTLS agent listener.

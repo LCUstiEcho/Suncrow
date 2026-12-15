@@ -111,9 +111,12 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 - Hello/心跳按模式上报能力集：tunnel 为 `proxy/connect`，worker 为
   `exec/taskfs/egress`；`exec`、`taskfs`、`egress` 三条数据面均已接线。
 - 面板 API：`POST /api/proxy/nodes/{id}/enrollment-token` 返回 Linux/Windows
-  一键安装脚本、分步下载/配置命令、固定安装路径、CA 指纹、面板 URL、过期时间。
-- Web：代理节点列表、详情、批准/拒绝/排水/吊销、安装命令 Dialog、
-  一键脚本/分步命令切换、Linux/Windows 切换与独立命令复制、10 秒自动刷新；
+  单行安装命令、完整一键安装脚本、分步下载/配置命令、固定安装路径、CA 指纹、
+  面板 URL、过期时间；`GET /api/proxy/agent/install/{os}?token=...` 按待入网
+  令牌返回对应的完整安装脚本，供单行命令直接执行。
+- Web：代理节点列表、详情、批准/拒绝/排水/吊销、极简安装 Dialog（默认直接
+  展示 Linux/Windows 单行回连命令与复制按钮，隐藏内部参数；手动下载与分步
+  命令收纳在二级视图）、10 秒自动刷新；
   网络覆盖页展示真实覆盖矩阵，并提供“探活”Dialog。
 - 数据面切片：`SCRL` 流头（`link/stream.go`）、tunnel 侧
   `proxy` 流（`agent/linkclient/proxy.go`）、HTTP CONNECT / SOCKS5
