@@ -726,6 +726,121 @@ export default function AssetsPage() {
     </div>
   );
 
+  const companyFilter = (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
+        <BuildingIcon className="size-3.5" />
+        <span className="hidden sm:inline">{t("Filter by company")}</span>
+      </span>
+      <Combobox
+        items={companyFilterOptions}
+        value={selectedCompanyFilter}
+        onValueChange={(option) => {
+          if (!option || option.kind === "all") {
+            setUrlUnassigned("");
+            setCompany(null);
+            return;
+          }
+          if (option.kind === "unassigned") {
+            setUrlUnassigned("1");
+            setCompany(null);
+            return;
+          }
+          setUrlUnassigned("");
+          if (option.company) setCompany(option.company.id, option.company.name);
+        }}
+        itemToStringLabel={(option) => option.label}
+        itemToStringValue={(option) => option.id}
+      >
+        <ComboboxInput
+          className="h-9 w-48 bg-background sm:w-56"
+          placeholder={t("Search companies…")}
+          showClear
+          aria-label={t("Filter by company")}
+          leading={
+            selectedCompanyFilter.kind === "company" && selectedCompanyFilter.company ? (
+              <CompanyAvatar
+                name={selectedCompanyFilter.company.name}
+                logo={selectedCompanyFilter.company.logo_url}
+                shape="square"
+                className="size-5"
+                imageClassName="p-0"
+                fallbackClassName="text-[9px]"
+              />
+            ) : (
+              <span className="flex size-5 items-center justify-center rounded-md bg-muted/60 text-muted-foreground ring-1 ring-border/60 ring-inset">
+                <BuildingIcon className="size-3" />
+              </span>
+            )
+          }
+        />
+        <ComboboxContent align="start" className="w-[24rem] shadow-lg ring-border/60 sm:w-[26rem]">
+          <ComboboxEmpty>{t("No matching companies")}</ComboboxEmpty>
+          <ComboboxList>
+            {(option) => (
+              <ComboboxItem
+                key={option.id}
+                value={option}
+                className="gap-2.5 rounded-md py-1.5 pr-8 pl-1.5 data-highlighted:bg-primary/10"
+              >
+                {option.kind === "company" && option.company ? (
+                  <CompanyAvatar
+                    name={option.company.name}
+                    logo={option.company.logo_url}
+                    shape="square"
+                    className="size-6"
+                    imageClassName="p-0.5"
+                    fallbackClassName="text-[10px]"
+                  />
+                ) : (
+                  <span
+                    className={cn(
+                      "flex size-6 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset",
+                      option.kind === "all"
+                        ? "bg-primary/10 text-primary ring-primary/15"
+                        : "bg-muted/60 text-muted-foreground ring-border/60",
+                    )}
+                  >
+                    <BuildingIcon className="size-3.5" />
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-[13px]" title={option.label}>
+                  {option.label}
+                </span>
+                {option.kind === "company" && option.count != null && (
+                  <span
+                    className={cn(
+                      "ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium text-[11px] tabular-nums ring-1 ring-inset ring-border/50",
+                      (option.count ?? 0) > 0
+                        ? "bg-muted/60 text-foreground/80"
+                        : "bg-muted/30 text-muted-foreground/60",
+                    )}
+                  >
+                    {option.count ?? 0}
+                  </span>
+                )}
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+      {(companyId !== null || unassignedOnly) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 px-2 text-xs"
+          onClick={() => {
+            setUrlUnassigned("");
+            setCompany(null);
+          }}
+        >
+          {t("Clear")}
+        </Button>
+      )}
+      <span className="hidden text-muted-foreground text-xs xl:inline">{t("Applies to all asset tabs")}</span>
+    </div>
+  );
+
   return (
     <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-3">
       <PageHeader
@@ -743,7 +858,12 @@ export default function AssetsPage() {
                   "Entra ID directory surface: tenants, identities, apps and service principals, devices and permissions.",
                 )
         }
-        tabs={<AssetPlaneSwitch value={plane} onChange={selectPlane} />}
+        tabs={
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <AssetPlaneSwitch value={plane} onChange={selectPlane} />
+            <div className="ml-auto min-w-0">{companyFilter}</div>
+          </div>
+        }
         actions={
           <>
             {plane === "external" && (
@@ -813,117 +933,6 @@ export default function AssetsPage() {
           </Button>
         </div>
       )}
-
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/20 px-3 py-2">
-        <BuildingIcon className="size-4 text-muted-foreground" />
-        <span className="text-muted-foreground text-xs">{t("Filter by company")}</span>
-        <Combobox
-          items={companyFilterOptions}
-          value={selectedCompanyFilter}
-          onValueChange={(option) => {
-            if (!option || option.kind === "all") {
-              setUrlUnassigned("");
-              setCompany(null);
-              return;
-            }
-            if (option.kind === "unassigned") {
-              setUrlUnassigned("1");
-              setCompany(null);
-              return;
-            }
-            setUrlUnassigned("");
-            if (option.company) setCompany(option.company.id, option.company.name);
-          }}
-          itemToStringLabel={(option) => option.label}
-          itemToStringValue={(option) => option.id}
-        >
-          <ComboboxInput
-            className="h-9 w-52 bg-background sm:w-56"
-            placeholder={t("Search companies…")}
-            showClear
-            aria-label={t("Filter by company")}
-            leading={
-              selectedCompanyFilter.kind === "company" && selectedCompanyFilter.company ? (
-                <CompanyAvatar
-                  name={selectedCompanyFilter.company.name}
-                  logo={selectedCompanyFilter.company.logo_url}
-                  shape="square"
-                  className="size-5"
-                  imageClassName="p-0"
-                  fallbackClassName="text-[9px]"
-                />
-              ) : (
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted/60 text-muted-foreground ring-1 ring-border/60 ring-inset">
-                  <BuildingIcon className="size-3" />
-                </span>
-              )
-            }
-          />
-          <ComboboxContent align="start" className="w-[24rem] shadow-lg ring-border/60 sm:w-[26rem]">
-            <ComboboxEmpty>{t("No matching companies")}</ComboboxEmpty>
-            <ComboboxList>
-              {(option) => (
-                <ComboboxItem
-                  key={option.id}
-                  value={option}
-                  className="gap-2.5 rounded-md py-1.5 pr-8 pl-1.5 data-highlighted:bg-primary/10"
-                >
-                  {option.kind === "company" && option.company ? (
-                    <CompanyAvatar
-                      name={option.company.name}
-                      logo={option.company.logo_url}
-                      shape="square"
-                      className="size-6"
-                      imageClassName="p-0.5"
-                      fallbackClassName="text-[10px]"
-                    />
-                  ) : (
-                    <span
-                      className={cn(
-                        "flex size-6 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset",
-                        option.kind === "all"
-                          ? "bg-primary/10 text-primary ring-primary/15"
-                          : "bg-muted/60 text-muted-foreground ring-border/60",
-                      )}
-                    >
-                      <BuildingIcon className="size-3.5" />
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-[13px]" title={option.label}>
-                    {option.label}
-                  </span>
-                  {option.kind === "company" && option.count != null && (
-                    <span
-                      className={cn(
-                        "ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium text-[11px] tabular-nums ring-1 ring-inset ring-border/50",
-                        (option.count ?? 0) > 0
-                          ? "bg-muted/60 text-foreground/80"
-                          : "bg-muted/30 text-muted-foreground/60",
-                      )}
-                    >
-                      {option.count ?? 0}
-                    </span>
-                  )}
-                </ComboboxItem>
-              )}
-            </ComboboxList>
-          </ComboboxContent>
-        </Combobox>
-        {(companyId !== null || unassignedOnly) && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2 text-xs"
-            onClick={() => {
-              setUrlUnassigned("");
-              setCompany(null);
-            }}
-          >
-            {t("Clear")}
-          </Button>
-        )}
-        <span className="ml-auto text-muted-foreground text-xs">{t("Applies to all asset tabs")}</span>
-      </div>
 
       {plane === "external" ? (
         <Tabs value={tab} onValueChange={selectTab} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
