@@ -118,7 +118,10 @@ var (
 	// Asset ingest hook credentials: HMAC signing secret and optional headers.
 	colAssetIngestHookSecret  = secretColumn{"asset_ingest_hooks", "secret", false, ""}
 	colAssetIngestHookHeaders = secretColumn{"asset_ingest_hooks", "headers", true, ""}
-	secretColumns             = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential, colAppStoreConnectorCredential, colScanDiscoveryConfig, colWebshellSecret, colC2Credential, colAssetIngestHookSecret, colAssetIngestHookHeaders}, secretSettingColumns()...)
+	// Resource-plane directory connectors: LDAP bind credentials and Entra
+	// client secrets/certificate private keys are write-only through the API.
+	colAssetPlaneCredential = secretColumn{"asset_plane_sources", "credential", false, ""}
+	secretColumns           = append([]secretColumn{colLLMKey, colLLMProxy, colLLMHeaders, colMCPEnv, colCredPass, colNotifConfig, colChatBridgeConfig, colToolExec, colEvReqHead, colEvRespHead, colRewriteMatchers, colRewriteActions, colHookMatchers, colHookSource, colHookVerMatchers, colHookVerSource, colProxyPoolAddress, colAssetSourceCredential, colAppStoreConnectorCredential, colScanDiscoveryConfig, colWebshellSecret, colC2Credential, colAssetIngestHookSecret, colAssetIngestHookHeaders, colAssetPlaneCredential}, secretSettingColumns()...)
 )
 
 // secretSettingKeys are the settings stored encrypted, AAD "settings.<key>".

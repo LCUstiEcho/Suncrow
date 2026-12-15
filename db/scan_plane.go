@@ -13,13 +13,14 @@ import (
 // ErrScanJobNotFound is returned when a scan job id does not exist.
 var ErrScanJobNotFound = errors.New("scan job not found")
 
-// ScanStore operates on the native scan-plane tables from migration 0035.
+// ScanStore operates on the native scan-plane tables from migration 0036.
 type ScanStore struct{ db *DB }
 
 // Scans returns the scan-plane store.
 func (d *DB) Scans() *ScanStore { return &ScanStore{db: d} }
 
-const scanJobCols = `j.id, j.task_id, j.company_id, j.name, j.profile_id,
+const scanJobCols = `j.id, j.task_id, j.company_id, COALESCE(j.asset_plane, 'external'), j.network_scope_id,
+	j.name, j.profile_id,
 	COALESCE(p.name, ''), j.status, j.origin, j.target_source,
 	j.target_source_ref, j.schedule_id, j.scheduled_for, j.scope_snapshot,
 	j.node_placement, j.pinned_node_id, j.allow_remote_overflow, j.options,
@@ -33,6 +34,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*scan.Job, error) {
 		job             scan.Job
 		taskID          sql.NullInt64
 		companyID       sql.NullInt64
+		networkScopeID  sql.NullInt64
 		profileID       sql.NullInt64
 		scheduleID      sql.NullInt64
 		pinnedNodeID    sql.NullInt64
@@ -44,7 +46,8 @@ func scanJob(sc interface{ Scan(...any) error }) (*scan.Job, error) {
 		finishedAt      sql.NullTime
 	)
 	if err := sc.Scan(
-		&job.ID, &taskID, &companyID, &job.Name, &profileID, &job.ProfileName,
+		&job.ID, &taskID, &companyID, &job.AssetPlane, &networkScopeID,
+		&job.Name, &profileID, &job.ProfileName,
 		&job.Status, &job.Origin, &job.TargetSource, &targetSourceRef,
 		&scheduleID, &scheduledFor, &scopeSnapshot, &job.NodePlacement,
 		&pinnedNodeID, &job.AllowRemoteOverflow, &options, &job.CreatedBy,
@@ -54,6 +57,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*scan.Job, error) {
 	}
 	job.TaskID = nullInt64Ptr(taskID)
 	job.CompanyID = nullInt64Ptr(companyID)
+	job.NetworkScopeID = nullInt64Ptr(networkScopeID)
 	job.ProfileID = nullInt64Ptr(profileID)
 	job.ScheduleID = nullInt64Ptr(scheduleID)
 	job.PinnedNodeID = nullInt64Ptr(pinnedNodeID)
@@ -119,6 +123,12 @@ func scanJobWhere(filter scan.JobFilter) (string, []any) {
 	}
 	if filter.TaskID > 0 {
 		add("j.task_id", filter.TaskID)
+	}
+	if filter.AssetPlane != "" {
+		add("j.asset_plane", filter.AssetPlane)
+	}
+	if filter.NetworkScopeID > 0 {
+		add("j.network_scope_id", filter.NetworkScopeID)
 	}
 	return where, args
 }

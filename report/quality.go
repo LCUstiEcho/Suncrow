@@ -29,6 +29,7 @@ type Quality struct {
 	Report                string // reporter-written detailed report body (Markdown)
 	EvidenceVersion       int64  // version of the evidence bound to the row
 	ReportEvidenceVersion int64  // evidence version the stored report was written against
+	AssetRefs             []db.AssetRefSummary
 
 	// Missing marks a finding node with no standalone findings row at all: no
 	// PoE level, no verification state and no traffic binding was ever recorded.
@@ -77,6 +78,7 @@ func qualityFromRows(nodeID int64, rows map[int64]db.FindingQuality) Quality {
 		Report:                q.Report,
 		EvidenceVersion:       q.EvidenceVersion,
 		ReportEvidenceVersion: q.ReportEvidenceVersion,
+		AssetRefs:             q.AssetRefs,
 	}
 }
 
@@ -93,6 +95,7 @@ func qualityFromDBFinding(f *db.DBFinding) Quality {
 		Report:                f.Report,
 		EvidenceVersion:       f.EvidenceVersion,
 		ReportEvidenceVersion: f.ReportEvidenceVersion,
+		AssetRefs:             f.AssetRefs,
 	}
 }
 
@@ -114,6 +117,18 @@ func qualityBullets(q Quality, alwaysProof bool) string {
 	}
 	if q.RecordID > 0 {
 		fmt.Fprintf(&b, "- **Finding record**: #%d\n", q.RecordID)
+	}
+	if len(q.AssetRefs) > 0 {
+		names := make([]string, 0, len(q.AssetRefs))
+		for _, ref := range q.AssetRefs {
+			if strings.TrimSpace(ref.Name) == "" {
+				continue
+			}
+			names = append(names, fmt.Sprintf("%s (%s/%s)", ref.Name, ref.Plane, ref.Kind))
+		}
+		if len(names) > 0 {
+			fmt.Fprintf(&b, "- **Cross-plane assets**: %s\n", strings.Join(names, ", "))
+		}
 	}
 	fmt.Fprintf(&b, "- **PoE level**: %d\n", q.PoE)
 	fmt.Fprintf(&b, "- **Verification**: %s\n", verificationLabel(q.Verification))

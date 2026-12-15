@@ -841,6 +841,7 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// add_company_scope is not given to workers: defining a company's asset scope is
 		// the duty of planning/main-control/Auto; a worker only executes exploration.
 		t.insertAssets(), t.listAssets(), t.getAssetContext(),
+		t.getAssetPlaneOverview(), t.searchAssetPlane(), t.getAssetPlaneItem(),
 		// bbot output by path: in-scope assets via insert_assets, the rest as
 		// third_party_intel facts (never auto-scoped).
 		t.ingestBbot(),
@@ -894,6 +895,7 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.setConstraints(),
 		// asset management (handlers guard nil store internally)
 		t.insertAssets(), t.addCompanyScope(), t.listAssets(), t.getAssetContext(),
+		t.getAssetPlaneOverview(), t.searchAssetPlane(), t.getAssetPlaneItem(),
 		// one-shot native scans from the human-facing chat; schedules remain
 		// operator-only tools in the web console/API.
 		t.createScanJobTool(), t.getScanStatusTool(), t.listScanResultsTool(),

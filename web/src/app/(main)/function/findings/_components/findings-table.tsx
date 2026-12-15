@@ -14,6 +14,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 
+import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { CopyButton } from "@/components/copy-button";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
@@ -293,20 +294,25 @@ export function FindingsTable({
                   </div>
                 </TableCell>
                 <TableCell>
-                  {f.assets && f.assets.length > 0 ? (
-                    <div className="flex flex-wrap gap-1">
-                      {f.assets.slice(0, 3).map((a) => (
-                        <code
-                          key={a.id}
-                          className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
-                          title={`${a.type} · ${a.label}`}
-                        >
-                          {a.label}
-                        </code>
-                      ))}
-                      {f.assets.length > 3 && (
-                        <span className="text-xs text-muted-foreground">+{f.assets.length - 3}</span>
-                      )}
+                  {(f.assets && f.assets.length > 0) || f.asset_refs?.some((ref) => ref.plane !== "external") ? (
+                    <div className="flex min-w-0 flex-col gap-1">
+                      {f.assets && f.assets.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {f.assets.slice(0, 3).map((a) => (
+                            <code
+                              key={a.id}
+                              className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
+                              title={`${a.type} · ${a.label}`}
+                            >
+                              {a.label}
+                            </code>
+                          ))}
+                          {f.assets.length > 3 && (
+                            <span className="text-xs text-muted-foreground">+{f.assets.length - 3}</span>
+                          )}
+                        </div>
+                      ) : null}
+                      <AssetRefBadges refs={f.asset_refs} max={3} />
                     </div>
                   ) : (
                     <span className="text-muted-foreground">—</span>
@@ -496,6 +502,7 @@ export function FindingsTable({
                             ))}
                           </span>
                         )}
+                        <AssetRefBadges refs={f.asset_refs} max={6} />
                       </div>
                       <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap">
                         {f.evidence}

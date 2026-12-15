@@ -7,7 +7,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LCUstiEcho/suncrow/assetplane"
 	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/server/perm"
 )
 
 func (s *Server) assetPlaneStore() *db.AssetPlaneStore {
@@ -15,6 +17,25 @@ func (s *Server) assetPlaneStore() *db.AssetPlaneStore {
 		return nil
 	}
 	return s.m.pg.AssetPlanes()
+}
+
+// authorizeAssetPlaneScope enforces the current global-role model: viewing
+// company and all scopes needs View, while the synthetic unassigned bucket
+// additionally needs Operate or a policy/system administrator capability.
+// Enterprise-level ACLs are not present in this architecture yet.
+func authorizeAssetPlaneScope(principal *Principal, scope db.AssetOwnerScope) bool {
+	if scope.Kind == "unassigned" {
+		if principal == nil {
+			return false
+		}
+		permissions := principal.Permissions()
+		return permissions.Has(perm.View) &&
+			(permissions.Has(perm.Operate) || permissions.Has(perm.ApprovePolicy) || permissions.Has(perm.SystemAdmin))
+	}
+	if principal != nil && !principal.Permissions().Has(perm.View) {
+		return false
+	}
+	return true
 }
 
 func (s *Server) ownerScopeForRequest(w http.ResponseWriter, r *http.Request) (db.AssetOwnerScope, bool) {
@@ -26,8 +47,12 @@ func (s *Server) ownerScopeForRequest(w http.ResponseWriter, r *http.Request) (d
 		if errors.Is(err, db.ErrAssetOwnerScopeNotFound) {
 			writeErr(w, http.StatusNotFound, "owner scope not found")
 		} else {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, sanitizeAssetPlaneError(err.Error(), nil))
 		}
+		return db.AssetOwnerScope{}, false
+	}
+	if !authorizeAssetPlaneScope(s.requestPrincipal(r), scope) {
+		writeErr(w, http.StatusForbidden, "Forbidden")
 		return db.AssetOwnerScope{}, false
 	}
 	return scope, true
@@ -47,13 +72,13 @@ func (s *Server) assetPlaneOverview(w http.ResponseWriter, r *http.Request) {
 	out, err := store.Overview(plane, scope)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "invalid asset plane") {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, sanitizeAssetPlaneError(err.Error(), nil))
 		} else {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, assetplane.RedactJSONValue(out))
 }
 
 func parseOptionalBool(raw string) *bool {
@@ -102,21 +127,21 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 	result, err := store.ListItems(filter)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "invalid asset plane") {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, sanitizeAssetPlaneError(err.Error(), nil))
 		} else {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 		}
 		return
 	}
 	if q.Get("facets") != "0" {
 		facets, err := store.Facets(filter)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 			return
 		}
 		result.Facets = facets
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, assetplane.RedactJSONValue(result))
 }
 
 func (s *Server) getAssetPlaneItem(w http.ResponseWriter, r *http.Request) {
@@ -139,13 +164,13 @@ func (s *Server) getAssetPlaneItem(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, db.ErrAssetPlaneNotFound) {
 			writeErr(w, http.StatusNotFound, "asset not found")
 		} else if strings.HasPrefix(err.Error(), "invalid asset plane") {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, sanitizeAssetPlaneError(err.Error(), nil))
 		} else {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, detail)
+	writeJSON(w, http.StatusOK, redactAssetPlaneDetail(detail))
 }
 
 func (s *Server) reassignAssetPlaneOwner(w http.ResponseWriter, r *http.Request) {
@@ -170,7 +195,7 @@ func (s *Server) reassignAssetPlaneOwner(w http.ResponseWriter, r *http.Request)
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+sanitizeAssetPlaneError(err.Error(), nil))
 		return
 	}
 	target, err := store.ResolveOwnerScope(req.OwnerScope, req.CompanyID, req.Unassigned)
@@ -178,7 +203,7 @@ func (s *Server) reassignAssetPlaneOwner(w http.ResponseWriter, r *http.Request)
 		if errors.Is(err, db.ErrAssetOwnerScopeNotFound) {
 			writeErr(w, http.StatusNotFound, "owner scope not found")
 		} else {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, sanitizeAssetPlaneError(err.Error(), nil))
 		}
 		return
 	}
@@ -194,13 +219,22 @@ func (s *Server) reassignAssetPlaneOwner(w http.ResponseWriter, r *http.Request)
 		case errors.Is(err, db.ErrAssetOwnerScopeNotFound):
 			writeErr(w, http.StatusNotFound, "owner scope not found")
 		case errors.Is(err, db.ErrAssetPlaneOwnerConflict):
-			writeErr(w, http.StatusConflict, err.Error())
+			writeErr(w, http.StatusConflict, sanitizeAssetPlaneError(err.Error(), nil))
 		case strings.HasPrefix(err.Error(), "invalid asset plane"):
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeErr(w, http.StatusBadRequest, sanitizeAssetPlaneError(err.Error(), nil))
 		default:
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, detail)
+	writeJSON(w, http.StatusOK, redactAssetPlaneDetail(detail))
+}
+
+func redactAssetPlaneDetail(detail *db.AssetPlaneDetail) any {
+	if detail != nil {
+		for i := range detail.Observations {
+			detail.Observations[i].Evidence = nil
+		}
+	}
+	return assetplane.RedactJSONValue(detail)
 }

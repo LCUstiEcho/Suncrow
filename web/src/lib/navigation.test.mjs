@@ -1,4 +1,11 @@
-import { findingReturnHref, NAVIGATION_EVENT, readQuery, updateQuery } from "./navigation.ts";
+import {
+  findingReturnHref,
+  NAVIGATION_EVENT,
+  ownerScopeURLParams,
+  readQuery,
+  resolveOwnerScopeQuery,
+  updateQuery,
+} from "./navigation.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -99,4 +106,67 @@ test("finding return destinations are local and preserve the task context", () =
   assert.equal(findingReturnHref(null), "/function/findings");
   assert.equal(findingReturnHref("7"), "/function/tasks/detail?id=7&tab=findings");
   assert.equal(findingReturnHref("x&tab=report"), "/function/tasks/detail?id=x%26tab%3Dreport&tab=findings");
+});
+
+test("owner_scope accepts canonical values and falls back to legacy company filters", () => {
+  assert.deepEqual(resolveOwnerScopeQuery({ ownerScope: "all", companyId: "9" }), {
+    kind: "all",
+    companyId: null,
+    value: "all",
+    unassigned: false,
+    source: "owner_scope",
+  });
+  assert.deepEqual(resolveOwnerScopeQuery({ ownerScope: "unassigned", storeCompanyId: 9 }), {
+    kind: "unassigned",
+    companyId: null,
+    value: "unassigned",
+    unassigned: true,
+    source: "owner_scope",
+  });
+  assert.deepEqual(resolveOwnerScopeQuery({ ownerScope: "company:12", companyId: "9" }), {
+    kind: "company",
+    companyId: 12,
+    value: "company:12",
+    unassigned: false,
+    source: "owner_scope",
+  });
+  assert.deepEqual(resolveOwnerScopeQuery({ companyId: "7", storeCompanyId: 9 }), {
+    kind: "company",
+    companyId: 7,
+    value: "company:7",
+    unassigned: false,
+    source: "legacy",
+  });
+  assert.deepEqual(resolveOwnerScopeQuery({ unassigned: "1", companyId: "7" }), {
+    kind: "unassigned",
+    companyId: null,
+    value: "unassigned",
+    unassigned: true,
+    source: "legacy",
+  });
+  assert.deepEqual(resolveOwnerScopeQuery({ ownerScope: "company:0", storeCompanyId: 9 }), {
+    kind: "company",
+    companyId: 9,
+    value: "company:9",
+    unassigned: false,
+    source: "store",
+  });
+});
+
+test("owner_scope writes canonical and legacy query parameters together", () => {
+  assert.deepEqual(ownerScopeURLParams({ kind: "company", companyId: 12, value: "company:12" }), {
+    owner_scope: "company:12",
+    company_id: "12",
+    unassigned: null,
+  });
+  assert.deepEqual(ownerScopeURLParams({ kind: "unassigned", companyId: null, value: "unassigned" }), {
+    owner_scope: "unassigned",
+    company_id: null,
+    unassigned: "1",
+  });
+  assert.deepEqual(ownerScopeURLParams({ kind: "all", companyId: null, value: "all" }), {
+    owner_scope: "all",
+    company_id: null,
+    unassigned: null,
+  });
 });

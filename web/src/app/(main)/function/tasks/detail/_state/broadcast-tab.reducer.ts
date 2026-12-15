@@ -7,7 +7,7 @@ import {
   toFirstPage,
 } from "@/lib/reducers/pagination";
 import { setSlice } from "@/lib/reducers/slice";
-import type { Edge, ExploreKind, FindingAsset, TaskNode } from "@/lib/types";
+import type { AssetRefSummary, Edge, ExploreKind, FindingAsset, TaskNode } from "@/lib/types";
 
 export const DEFAULT_PAGE_SIZE = 20;
 
@@ -28,6 +28,7 @@ export type BroadcastFeed = {
   edges: Edge[];
   refs: Record<string, TaskNode>;
   assets: Record<string, FindingAsset[]>;
+  assetRefs: Record<string, AssetRefSummary[]>;
   total: number;
   /** Whether the first response has arrived. */
   loaded: boolean;
@@ -48,7 +49,7 @@ export type BroadcastTabState = {
   now: number;
 };
 
-export type BroadcastFeedContent = Pick<BroadcastFeed, "items" | "edges" | "refs" | "assets">;
+export type BroadcastFeedContent = Pick<BroadcastFeed, "items" | "edges" | "refs" | "assets" | "assetRefs">;
 
 export type BroadcastTabAction =
   | PaginationAction
@@ -83,6 +84,7 @@ export const initialBroadcastTabState: BroadcastTabState = {
     edges: [],
     refs: {},
     assets: {},
+    assetRefs: {},
     total: 0,
     loaded: false,
     freshIDs: new Set(),
@@ -93,9 +95,10 @@ export const initialBroadcastTabState: BroadcastTabState = {
 
 /** One page of broadcast content is small, so comparing it serialized is cheap and exact. */
 function sameContent(feed: BroadcastFeed, content: BroadcastFeedContent): boolean {
+  const assetRefs = content.assetRefs ?? {};
   return (
-    JSON.stringify([feed.items, feed.edges, feed.refs, feed.assets]) ===
-    JSON.stringify([content.items, content.edges, content.refs, content.assets])
+    JSON.stringify([feed.items, feed.edges, feed.refs, feed.assets, feed.assetRefs]) ===
+    JSON.stringify([content.items, content.edges, content.refs, content.assets, assetRefs])
   );
 }
 

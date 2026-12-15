@@ -38,14 +38,15 @@ type AssetOwnerScope struct {
 }
 
 type AssetPlaneCapability struct {
-	Key           string     `json:"key"`
-	Label         string     `json:"label"`
-	State         string     `json:"state"`
-	SourceID      *int64     `json:"source_id,omitempty"`
-	SourceName    string     `json:"source_name,omitempty"`
-	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
-	StaleAfter    *time.Time `json:"stale_after,omitempty"`
-	LastError     string     `json:"last_error,omitempty"`
+	Key           string         `json:"key"`
+	Label         string         `json:"label"`
+	State         string         `json:"state"`
+	SourceID      *int64         `json:"source_id,omitempty"`
+	SourceName    string         `json:"source_name,omitempty"`
+	LastSuccessAt *time.Time     `json:"last_success_at,omitempty"`
+	StaleAfter    *time.Time     `json:"stale_after,omitempty"`
+	LastError     string         `json:"last_error,omitempty"`
+	Detail        map[string]any `json:"detail,omitempty"`
 }
 
 type AssetPlaneSource struct {
@@ -62,13 +63,14 @@ type AssetPlaneSource struct {
 }
 
 type AssetPlaneNetworkScope struct {
-	ID          int64    `json:"id"`
-	Name        string   `json:"name"`
-	ScopeKind   string   `json:"scope_kind"`
-	CIDRs       []string `json:"cidrs"`
-	Status      string   `json:"status"`
-	Provisional bool     `json:"provisional"`
-	SourceKind  string   `json:"source_kind,omitempty"`
+	ID          int64          `json:"id"`
+	Name        string         `json:"name"`
+	ScopeKind   string         `json:"scope_kind"`
+	CIDRs       []string       `json:"cidrs"`
+	Status      string         `json:"status"`
+	Provisional bool           `json:"provisional"`
+	SourceKind  string         `json:"source_kind,omitempty"`
+	Labels      map[string]any `json:"labels,omitempty"`
 }
 
 type AssetPlaneOverview struct {
@@ -173,8 +175,31 @@ type AssetPlaneDetail struct {
 	OwnerScope   AssetOwnerScope         `json:"owner_scope"`
 	Item         AssetPlaneItem          `json:"item"`
 	Fields       map[string]any          `json:"fields"`
+	Structured   *AssetPlaneStructured   `json:"structured,omitempty"`
 	Observations []AssetPlaneObservation `json:"observations"`
 	Relations    []AssetPlaneRelation    `json:"relations"`
+}
+
+type AssetPlaneStructured struct {
+	ACLs                      []map[string]any `json:"acl_entries,omitempty"`
+	ADCSAuthorities           []map[string]any `json:"adcs_authorities,omitempty"`
+	ADCSTemplates             []map[string]any `json:"adcs_templates,omitempty"`
+	OUs                       []map[string]any `json:"ous,omitempty"`
+	GPOs                      []map[string]any `json:"gpos,omitempty"`
+	Trusts                    []map[string]any `json:"trusts,omitempty"`
+	Addresses                 []map[string]any `json:"addresses,omitempty"`
+	DirectoryBindings         []map[string]any `json:"directory_bindings,omitempty"`
+	LocalIdentities           []map[string]any `json:"local_identities,omitempty"`
+	Services                  []map[string]any `json:"services,omitempty"`
+	Apps                      []map[string]any `json:"apps,omitempty"`
+	NATViews                  []map[string]any `json:"nat_views,omitempty"`
+	PIMAssignments            []map[string]any `json:"pim_assignments,omitempty"`
+	ConditionalAccessPolicies []map[string]any `json:"conditional_access_policies,omitempty"`
+	RBACAssignments           []map[string]any `json:"rbac_assignments,omitempty"`
+	AppPermissionGrants       []map[string]any `json:"app_permission_grants,omitempty"`
+	FederationConfigs         []map[string]any `json:"federation_configs,omitempty"`
+	ExternalTenants           []map[string]any `json:"external_tenants,omitempty"`
+	IntuneRecords             []map[string]any `json:"intune_records,omitempty"`
 }
 
 func validAssetPlane(plane string) bool {
@@ -286,6 +311,9 @@ func expectedCapabilities(plane string) map[string]string {
 	if plane == AssetPlaneIntranet {
 		return map[string]string{
 			"ad_directory":  "AD directory",
+			"ad_acl":        "AD ACL / delegation",
+			"ad_adcs":       "ADCS",
+			"ad_ou_gpo":     "OU / GPO",
 			"internal_scan": "Internal scan",
 		}
 	}
@@ -295,26 +323,40 @@ func expectedCapabilities(plane string) map[string]string {
 		"entra_conditional_access": "Conditional Access",
 		"entra_rbac":               "Azure RBAC",
 		"entra_intune":             "Intune / device compliance",
+		"entra_app_grants":         "Application permission grants",
+		"entra_federation":         "Federation / hybrid sync",
+		"entra_external_tenants":   "External tenants",
 	}
 }
 
 func capabilityPriority(state string) int {
 	switch state {
 	case "ready":
-		return 7
+		return 10
+	case "empty":
+		return 9
 	case "syncing":
-		return 6
+		return 8
 	case "stale":
-		return 5
+		return 7
 	case "error":
-		return 4
+		return 6
 	case "configured_not_synced":
-		return 3
+		return 5
+	case "disabled":
+		return 4
 	case "unsupported":
-		return 2
+		return 3
 	default:
 		return 1
 	}
+}
+
+func effectiveCapabilityState(state string, staleAfter sql.NullTime, now time.Time) string {
+	if (state == "ready" || state == "empty") && staleAfter.Valid && staleAfter.Time.Before(now) {
+		return "stale"
+	}
+	return state
 }
 
 func (s *AssetPlaneStore) listSources(plane string, scope AssetOwnerScope) ([]AssetPlaneSource, error) {
@@ -331,6 +373,7 @@ func (s *AssetPlaneStore) listSources(plane string, scope AssetOwnerScope) ([]As
 	}
 	defer rows.Close()
 	out := make([]AssetPlaneSource, 0)
+	now := time.Now().UTC()
 	for rows.Next() {
 		var src AssetPlaneSource
 		var lastAttempt, lastSuccess, staleAfter sql.NullTime
@@ -341,6 +384,9 @@ func (s *AssetPlaneStore) listSources(plane string, scope AssetOwnerScope) ([]As
 		src.LastAttemptAt = nullTimePtr(lastAttempt)
 		src.LastSuccessAt = nullTimePtr(lastSuccess)
 		src.StaleAfter = nullTimePtr(staleAfter)
+		if src.Enabled {
+			src.Status = effectiveCapabilityState(src.Status, staleAfter, now)
+		}
 		out = append(out, src)
 	}
 	return out, rows.Err()
@@ -351,11 +397,11 @@ func (s *AssetPlaneStore) capabilities(plane string, scope AssetOwnerScope) ([]A
 	args := []any{plane}
 	pred := appendOwnerScopePredicate("s.owner_scope_id", scope, &args)
 	rows, err := s.db.Query(`
-		SELECT c.capability_key, c.state, c.last_success_at, c.last_error,
+		SELECT c.capability_key, c.state, c.last_success_at, c.last_error, c.detail,
 		       s.id, s.name, s.stale_after
 		FROM asset_plane_capabilities c
 		JOIN asset_plane_sources s ON s.id = c.source_id
-		WHERE s.plane=$1 AND s.enabled AND `+pred+`
+		WHERE s.plane=$1 AND `+pred+`
 		ORDER BY c.capability_key, s.id`, args...)
 	if err != nil {
 		return nil, err
@@ -368,10 +414,14 @@ func (s *AssetPlaneStore) capabilities(plane string, scope AssetOwnerScope) ([]A
 			sourceID    sql.NullInt64
 			lastSuccess sql.NullTime
 			staleAfter  sql.NullTime
+			detailRaw   []byte
 		)
-		if err := rows.Scan(&capability.Key, &capability.State, &lastSuccess, &capability.LastError,
+		if err := rows.Scan(&capability.Key, &capability.State, &lastSuccess, &capability.LastError, &detailRaw,
 			&sourceID, &capability.SourceName, &staleAfter); err != nil {
 			return nil, err
+		}
+		if len(detailRaw) > 0 {
+			_ = json.Unmarshal(detailRaw, &capability.Detail)
 		}
 		if sourceID.Valid {
 			id := sourceID.Int64
@@ -379,6 +429,7 @@ func (s *AssetPlaneStore) capabilities(plane string, scope AssetOwnerScope) ([]A
 		}
 		capability.LastSuccessAt = nullTimePtr(lastSuccess)
 		capability.StaleAfter = nullTimePtr(staleAfter)
+		capability.State = effectiveCapabilityState(capability.State, staleAfter, time.Now().UTC())
 		existing, ok := best[capability.Key]
 		if !ok || capabilityPriority(capability.State) > capabilityPriority(existing.State) {
 			best[capability.Key] = capability
@@ -400,9 +451,12 @@ func (s *AssetPlaneStore) capabilities(plane string, scope AssetOwnerScope) ([]A
 	// Serialize capability order deterministically for stable UI snapshots.
 	order := []string{}
 	if plane == AssetPlaneIntranet {
-		order = []string{"ad_directory", "internal_scan"}
+		order = []string{"ad_directory", "ad_acl", "ad_adcs", "ad_ou_gpo", "internal_scan"}
 	} else {
-		order = []string{"entra_directory", "entra_pim", "entra_conditional_access", "entra_rbac", "entra_intune"}
+		order = []string{
+			"entra_directory", "entra_pim", "entra_conditional_access", "entra_rbac",
+			"entra_intune", "entra_app_grants", "entra_federation", "entra_external_tenants",
+		}
 	}
 	ordered := make([]AssetPlaneCapability, 0, len(out))
 	for _, key := range order {
@@ -453,7 +507,7 @@ func (s *AssetPlaneStore) listNetworkScopes(scope AssetOwnerScope) ([]AssetPlane
 	pred := appendOwnerScopePredicate("owner_scope_id", scope, &args)
 	rows, err := s.db.Query(`
 		SELECT id, name, scope_kind, COALESCE(array_to_json(cidrs)::text, '[]'),
-		       status, provisional, source_kind
+		       status, provisional, source_kind, COALESCE(labels, '{}'::jsonb)::text
 		FROM network_scopes
 		WHERE `+pred+` AND status <> 'archived'
 		ORDER BY name, id`, args...)
@@ -464,13 +518,16 @@ func (s *AssetPlaneStore) listNetworkScopes(scope AssetOwnerScope) ([]AssetPlane
 	out := make([]AssetPlaneNetworkScope, 0)
 	for rows.Next() {
 		var ns AssetPlaneNetworkScope
-		var cidrsJSON string
-		if err := rows.Scan(&ns.ID, &ns.Name, &ns.ScopeKind, &cidrsJSON, &ns.Status, &ns.Provisional, &ns.SourceKind); err != nil {
+		var cidrsJSON, labelsJSON string
+		if err := rows.Scan(&ns.ID, &ns.Name, &ns.ScopeKind, &cidrsJSON, &ns.Status, &ns.Provisional, &ns.SourceKind, &labelsJSON); err != nil {
 			return nil, err
 		}
 		ns.CIDRs = decodeJSONStringArray(cidrsJSON)
 		if ns.CIDRs == nil {
 			ns.CIDRs = []string{}
+		}
+		if strings.TrimSpace(labelsJSON) != "" {
+			_ = json.Unmarshal([]byte(labelsJSON), &ns.Labels)
 		}
 		out = append(out, ns)
 	}
@@ -508,7 +565,7 @@ func (s *AssetPlaneStore) Overview(plane string, scope AssetOwnerScope) (*AssetP
 		if err != nil {
 			return nil, err
 		}
-		domain, err := s.countScoped("ad_domains", "status <> 'deleted'", scope)
+		domain, err := s.countScoped("ad_domains", "status <> 'deleted' AND COALESCE(extra->>'is_trust','false') <> 'true'", scope)
 		if err != nil {
 			return nil, err
 		}
@@ -607,19 +664,66 @@ SELECT h.owner_scope_id, h.ref_id, 'host' AS kind, 'host' AS subtype,
        COALESCE(NULLIF(h.fqdn,''), NULLIF(h.hostname,''), r.ref_key) AS name,
        COALESCE(NULLIF(h.ip_addresses[1],''), NULLIF(h.fqdn,''), '') AS secondary,
        COALESCE(ns.name,'') AS scope,
-       COALESCE(NULLIF(h.fqdn,''), NULLIF(h.workgroup_name,''), '') AS domain,
+       COALESCE(NULLIF(ad_bind.fqdn,''), NULLIF(h.workgroup_name,''), '') AS domain,
        h.join_state,
        COALESCE(NULLIF(CONCAT_WS(' · ', NULLIF(h.operating_system,''), NULLIF(array_to_string(h.critical_roles,' / '),'')),''), h.host_key) AS summary,
        h.status, h.last_seen, h.join_state AS facet_a, '' AS facet_b,
        (cardinality(COALESCE(h.missing_fields,'{}')) > 0) AS has_missing,
        COALESCE(array_to_json(h.critical_roles)::text,'[]') AS critical_roles_json,
-       COALESCE((SELECT json_agg(s.protocol || ' ' || COALESCE(s.port::text,'') ORDER BY s.port) FROM intranet_services s WHERE s.host_ref_id=h.ref_id),'[]')::text AS services_json,
+       COALESCE((
+           SELECT json_agg(svc.label ORDER BY svc.port NULLS LAST)
+           FROM (
+               SELECT CASE WHEN s.port IS NOT NULL
+                           THEN COALESCE(NULLIF(s.service_name,''), NULLIF(s.product,''), NULLIF(s.protocol,''),
+                                         NULLIF(s.transport,''), 'service') || ':' || s.port::text
+                           ELSE COALESCE(NULLIF(s.service_name,''), NULLIF(s.product,''), NULLIF(s.protocol,''),
+                                         NULLIF(s.transport,''), s.sub_type) END AS label,
+                      s.port
+               FROM intranet_services s
+               WHERE s.host_ref_id=h.ref_id AND s.status <> 'deleted'
+           ) svc
+       ),'[]')::text AS services_json,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=h.ref_id),'[]')::text AS sources_json,
        COALESCE(array_to_json(COALESCE(h.missing_fields,'{}'))::text,'[]') AS missing_json,
-       to_jsonb(h)::text AS attrs_json
+       (to_jsonb(h) || jsonb_build_object(
+           'ad_domain_fqdn', COALESCE(ad_bind.fqdn,''),
+           'entra_tenant_name', COALESCE(cloud_bind.display_name,''),
+           'entra_tenant_id', COALESCE(cloud_bind.tenant_id,''),
+           'local_identity_count', (
+               SELECT count(*) FROM intranet_identities i
+               WHERE i.owner_scope_id=h.owner_scope_id AND i.host_ref_id=h.ref_id
+                 AND i.identity_source='local' AND i.status <> 'deleted'
+           ),
+           'local_admin_count', (
+               SELECT count(*) FROM intranet_identities i
+               WHERE i.owner_scope_id=h.owner_scope_id AND i.host_ref_id=h.ref_id
+                 AND i.identity_source='local' AND i.is_admin AND i.status <> 'deleted'
+           ),
+           'directory_binding_kinds', COALESCE((
+               SELECT json_agg(DISTINCT b.binding_kind)
+               FROM host_directory_bindings b
+               WHERE b.owner_scope_id=h.owner_scope_id AND b.host_ref_id=h.ref_id
+           ),'[]'::json)
+       ))::text AS attrs_json
 FROM intranet_hosts h
 JOIN asset_refs r ON r.id = h.ref_id
 LEFT JOIN network_scopes ns ON ns.id = h.network_scope_id
+LEFT JOIN LATERAL (
+    SELECT ad.fqdn
+    FROM host_directory_bindings b
+    JOIN ad_domains ad ON ad.ref_id = b.ad_domain_ref_id AND ad.owner_scope_id = b.owner_scope_id
+    WHERE b.owner_scope_id=h.owner_scope_id AND b.host_ref_id=h.ref_id AND b.binding_kind='ad_domain'
+    ORDER BY b.last_seen DESC, b.id DESC
+    LIMIT 1
+) ad_bind ON TRUE
+LEFT JOIN LATERAL (
+    SELECT ct.display_name, ct.tenant_id
+    FROM host_directory_bindings b
+    JOIN cloud_tenants ct ON ct.ref_id = b.cloud_tenant_ref_id AND ct.owner_scope_id = b.owner_scope_id
+    WHERE b.owner_scope_id=h.owner_scope_id AND b.host_ref_id=h.ref_id AND b.cloud_tenant_ref_id IS NOT NULL
+    ORDER BY b.last_seen DESC, b.id DESC
+    LIMIT 1
+) cloud_bind ON TRUE
 UNION ALL
 SELECT d.owner_scope_id, d.ref_id, 'ad_domain', 'ad_domain',
        COALESCE(NULLIF(d.fqdn,''), NULLIF(d.netbios,''), r.ref_key),
@@ -632,15 +736,63 @@ SELECT d.owner_scope_id, d.ref_id, 'ad_domain', 'ad_domain',
        '[]'::text,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=d.ref_id),'[]')::text,
        COALESCE(array_to_json(COALESCE(d.missing_fields,'{}'))::text,'[]'),
-       (to_jsonb(d) || jsonb_build_object('forest_root_domain', COALESCE(f.root_domain,'')))::text
+       (to_jsonb(d) || jsonb_build_object(
+           'forest_root_domain', COALESCE(f.root_domain,''),
+           'forest_name', COALESCE(f.name,''),
+           'domain_controller_count', (
+               SELECT count(DISTINCT h.ref_id)
+               FROM host_directory_bindings b
+               JOIN intranet_hosts h ON h.ref_id = b.host_ref_id AND h.status <> 'deleted'
+               WHERE b.owner_scope_id=d.owner_scope_id AND b.ad_domain_ref_id=d.ref_id
+                 AND 'domain_controller' = ANY(COALESCE(h.critical_roles,'{}'))
+           ),
+           'domain_controllers', COALESCE((
+               SELECT json_agg(DISTINCT COALESCE(NULLIF(h.fqdn,''), NULLIF(h.hostname,''), h.host_key))
+               FROM host_directory_bindings b
+               JOIN intranet_hosts h ON h.ref_id = b.host_ref_id AND h.status <> 'deleted'
+               WHERE b.owner_scope_id=d.owner_scope_id AND b.ad_domain_ref_id=d.ref_id
+                 AND 'domain_controller' = ANY(COALESCE(h.critical_roles,'{}'))
+           ),'[]'::json),
+           'adcs_authority_count', (
+               SELECT count(*) FROM adcs_authorities ca
+               WHERE ca.owner_scope_id=d.owner_scope_id AND ca.domain_ref_id=d.ref_id
+                 AND ca.status <> 'deleted'
+           ),
+           'trust_count', (
+               SELECT count(*) FROM asset_relations ar
+               WHERE ar.owner_scope_id=d.owner_scope_id AND ar.relation_kind='trusts'
+                 AND (ar.from_ref_id=d.ref_id OR ar.to_ref_id=d.ref_id)
+           ),
+           'trust_partners', COALESCE((
+               SELECT json_agg(DISTINCT COALESCE(NULLIF(od.fqdn,''), NULLIF(od.netbios,''), oref.ref_key))
+               FROM asset_relations ar
+               JOIN ad_domains od
+                 ON od.ref_id = CASE WHEN ar.from_ref_id=d.ref_id THEN ar.to_ref_id ELSE ar.from_ref_id END
+                AND od.owner_scope_id = ar.owner_scope_id
+               JOIN asset_refs oref ON oref.id = od.ref_id
+               WHERE ar.owner_scope_id=d.owner_scope_id AND ar.relation_kind='trusts'
+                 AND (ar.from_ref_id=d.ref_id OR ar.to_ref_id=d.ref_id)
+           ),'[]'::json),
+           'federation_config_count', (
+               SELECT count(*) FROM cloud_federation_configs fc
+               WHERE fc.owner_scope_id=d.owner_scope_id
+                 AND lower(fc.identifier)=lower(d.fqdn) AND fc.status='active'
+           ),
+           'ad_identity_count', (
+               SELECT count(*) FROM intranet_identities i
+               WHERE i.owner_scope_id=d.owner_scope_id AND i.ad_domain_ref_id=d.ref_id
+                 AND i.identity_source='ad' AND i.status <> 'deleted'
+           )
+       ))::text
 FROM ad_domains d
 JOIN asset_refs r ON r.id = d.ref_id
 LEFT JOIN ad_forests f ON f.ref_id = d.forest_ref_id
+WHERE COALESCE(d.extra->>'is_trust','false') <> 'true'
 UNION ALL
 SELECT i.owner_scope_id, i.ref_id, 'identity', i.identity_source,
        COALESCE(NULLIF(i.upn,''), NULLIF(i.username,''), NULLIF(i.display_name,''), r.ref_key),
        COALESCE(NULLIF(i.display_name,''), NULLIF(i.sid,''), ''),
-       COALESCE(h.hostname, d.fqdn, ''),
+       COALESCE(NULLIF(d.fqdn,''), NULLIF(h.fqdn,''), NULLIF(h.hostname,''), ''),
        COALESCE(d.fqdn, h.fqdn, h.workgroup_name, ''),
        '',
        COALESCE(NULLIF(i.subtype,''), i.identity_source) || CASE WHEN i.is_admin THEN ' · Admin' ELSE '' END,
@@ -650,7 +802,18 @@ SELECT i.owner_scope_id, i.ref_id, 'identity', i.identity_source,
        '[]'::text,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=i.ref_id),'[]')::text,
        COALESCE(array_to_json(COALESCE(i.missing_fields,'{}'))::text,'[]'),
-       (to_jsonb(i) || jsonb_build_object('host_hostname', COALESCE(h.hostname,''), 'domain_fqdn', COALESCE(d.fqdn,'')))::text
+       (to_jsonb(i) || jsonb_build_object(
+           'host_hostname', COALESCE(h.hostname,''),
+           'host_fqdn', COALESCE(h.fqdn,''),
+           'domain_fqdn', COALESCE(d.fqdn,''),
+           'identity_subtype', COALESCE(NULLIF(i.subtype,''), i.identity_source),
+           'relation_kinds', COALESCE((
+               SELECT json_agg(DISTINCT ar.relation_kind)
+               FROM asset_relations ar
+               WHERE ar.owner_scope_id=i.owner_scope_id
+                 AND (ar.from_ref_id=i.ref_id OR ar.to_ref_id=i.ref_id)
+           ),'[]'::json)
+       ))::text
 FROM intranet_identities i
 JOIN asset_refs r ON r.id = i.ref_id
 LEFT JOIN intranet_hosts h ON h.ref_id = i.host_ref_id
@@ -660,9 +823,9 @@ SELECT s.owner_scope_id, s.ref_id, 'service', s.sub_type,
        COALESCE(NULLIF(s.service_name,''), NULLIF(s.product,''), NULLIF(CONCAT_WS(':', NULLIF(s.protocol,''), NULLIF(s.port::text,'')), ''), r.ref_key),
        COALESCE(NULLIF(s.product,''), NULLIF(s.version,''), ''),
        COALESCE(ns.name,''),
-       COALESCE(h.fqdn, h.workgroup_name, ''),
+       COALESCE(NULLIF(ad_bind.fqdn,''), NULLIF(h.workgroup_name,''), ''),
        '',
-       CONCAT_WS(' · ', NULLIF(s.protocol,''), NULLIF(s.port::text,''), NULLIF(s.product,'')),
+       CONCAT_WS(' · ', NULLIF(s.service_name,''), NULLIF(s.protocol,''), NULLIF(s.port::text,''), NULLIF(s.product,'')),
        s.status, s.last_seen, s.sub_type, s.protocol,
        (cardinality(COALESCE(s.missing_fields,'{}')) > 0),
        '[]'::text,
@@ -671,15 +834,28 @@ SELECT s.owner_scope_id, s.ref_id, 'service', s.sub_type,
             ELSE '[]'::text END,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=s.ref_id),'[]')::text,
        COALESCE(array_to_json(COALESCE(s.missing_fields,'{}'))::text,'[]'),
-       (to_jsonb(s) || jsonb_build_object('host_hostname', COALESCE(h.hostname,''), 'host_fqdn', COALESCE(h.fqdn,'')))::text
+       (to_jsonb(s) || jsonb_build_object(
+           'host_hostname', COALESCE(h.hostname,''),
+           'host_fqdn', COALESCE(h.fqdn,''),
+           'network_scope', COALESCE(ns.name,''),
+           'ad_domain_fqdn', COALESCE(ad_bind.fqdn,'')
+       ))::text
 FROM intranet_services s
 JOIN asset_refs r ON r.id = s.ref_id
 JOIN intranet_hosts h ON h.ref_id = s.host_ref_id
 LEFT JOIN network_scopes ns ON ns.id = h.network_scope_id
+LEFT JOIN LATERAL (
+    SELECT ad.fqdn
+    FROM host_directory_bindings b
+    JOIN ad_domains ad ON ad.ref_id = b.ad_domain_ref_id AND ad.owner_scope_id = b.owner_scope_id
+    WHERE b.owner_scope_id=h.owner_scope_id AND b.host_ref_id=h.ref_id AND b.binding_kind='ad_domain'
+    ORDER BY b.last_seen DESC, b.id DESC
+    LIMIT 1
+) ad_bind ON TRUE
 UNION ALL
 SELECT a.owner_scope_id, a.ref_id, 'app', a.sub_type,
        COALESCE(NULLIF(a.name,''), NULLIF(a.url,''), r.ref_key),
-       a.url, COALESCE(ns.name,''), COALESCE(h.fqdn, h.workgroup_name, ''), '',
+       a.url, COALESCE(ns.name,''), COALESCE(NULLIF(ad_bind.fqdn,''), NULLIF(h.workgroup_name,''), ''), '',
        COALESCE(NULLIF(array_to_string(a.tech_stack,' / '),''), NULLIF(a.auth_method,''), ''),
        a.status, a.last_seen, a.sub_type, a.auth_method,
        (cardinality(COALESCE(a.missing_fields,'{}')) > 0),
@@ -687,15 +863,33 @@ SELECT a.owner_scope_id, a.ref_id, 'app', a.sub_type,
        '[]'::text,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=a.ref_id),'[]')::text,
        COALESCE(array_to_json(COALESCE(a.missing_fields,'{}'))::text,'[]'),
-       (to_jsonb(a) || jsonb_build_object('host_hostname', COALESCE(h.hostname,''), 'host_fqdn', COALESCE(h.fqdn,'')))::text
+       (to_jsonb(a) || jsonb_build_object(
+           'host_hostname', COALESCE(h.hostname,''),
+           'host_fqdn', COALESCE(h.fqdn,''),
+           'network_scope', COALESCE(ns.name,''),
+           'ad_domain_fqdn', COALESCE(ad_bind.fqdn,''),
+           'service_name', COALESCE(NULLIF(svc.service_name,''), NULLIF(svc.product,''), ''),
+           'service_port', svc.port,
+           'service_protocol', COALESCE(NULLIF(svc.protocol,''), NULLIF(svc.transport,''), '')
+       ))::text
 FROM intranet_apps a
 JOIN asset_refs r ON r.id = a.ref_id
 LEFT JOIN intranet_hosts h ON h.ref_id = a.host_ref_id
+LEFT JOIN intranet_services svc ON svc.ref_id = a.service_ref_id
 LEFT JOIN network_scopes ns ON ns.id = h.network_scope_id
+LEFT JOIN LATERAL (
+    SELECT ad.fqdn
+    FROM host_directory_bindings b
+    JOIN ad_domains ad ON ad.ref_id = b.ad_domain_ref_id AND ad.owner_scope_id = b.owner_scope_id
+    WHERE h.ref_id IS NOT NULL AND b.owner_scope_id=h.owner_scope_id AND b.host_ref_id=h.ref_id
+      AND b.binding_kind='ad_domain'
+    ORDER BY b.last_seen DESC, b.id DESC
+    LIMIT 1
+) ad_bind ON TRUE
 UNION ALL
 SELECT e.owner_scope_id, e.ref_id, 'endpoint', COALESCE(NULLIF(e.method,''), 'ANY'),
        COALESCE(NULLIF(e.path,''), NULLIF(e.url,''), r.ref_key),
-       e.url, COALESCE(ns.name,''), COALESCE(h.fqdn, h.workgroup_name, ''), '',
+       e.url, COALESCE(ns.name,''), COALESCE(NULLIF(ad_bind.fqdn,''), NULLIF(h.workgroup_name,''), ''), '',
        COALESCE(NULLIF(a.name,''), '') || COALESCE(' · ' || NULLIF(e.method,''), ''),
        e.status, e.last_seen, COALESCE(NULLIF(e.method,''), 'ANY'), e.auth_method,
        (cardinality(COALESCE(e.missing_fields,'{}')) > 0),
@@ -703,12 +897,28 @@ SELECT e.owner_scope_id, e.ref_id, 'endpoint', COALESCE(NULLIF(e.method,''), 'AN
        '[]'::text,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=e.ref_id),'[]')::text,
        COALESCE(array_to_json(COALESCE(e.missing_fields,'{}'))::text,'[]'),
-       (to_jsonb(e) || jsonb_build_object('app_name', COALESCE(a.name,'')))::text
+       (to_jsonb(e) || jsonb_build_object(
+           'app_name', COALESCE(a.name,''),
+           'app_sub_type', COALESCE(a.sub_type,''),
+           'host_hostname', COALESCE(h.hostname,''),
+           'host_fqdn', COALESCE(h.fqdn,''),
+           'network_scope', COALESCE(ns.name,''),
+           'ad_domain_fqdn', COALESCE(ad_bind.fqdn,'')
+       ))::text
 FROM intranet_endpoints e
 JOIN asset_refs r ON r.id = e.ref_id
 JOIN intranet_apps a ON a.ref_id = e.app_ref_id
 LEFT JOIN intranet_hosts h ON h.ref_id = a.host_ref_id
-LEFT JOIN network_scopes ns ON ns.id = h.network_scope_id`
+LEFT JOIN network_scopes ns ON ns.id = h.network_scope_id
+LEFT JOIN LATERAL (
+    SELECT ad.fqdn
+    FROM host_directory_bindings b
+    JOIN ad_domains ad ON ad.ref_id = b.ad_domain_ref_id AND ad.owner_scope_id = b.owner_scope_id
+    WHERE h.ref_id IS NOT NULL AND b.owner_scope_id=h.owner_scope_id AND b.host_ref_id=h.ref_id
+      AND b.binding_kind='ad_domain'
+    ORDER BY b.last_seen DESC, b.id DESC
+    LIMIT 1
+) ad_bind ON TRUE`
 }
 
 func (s *AssetPlaneStore) cloudItemSQL() string {
@@ -728,7 +938,25 @@ SELECT t.owner_scope_id, t.ref_id, 'aad_tenant' AS kind, t.cloud_environment AS 
        (to_jsonb(t) || jsonb_build_object(
            'identity_count', (SELECT count(*) FROM cloud_identities ci WHERE ci.cloud_tenant_ref_id=t.ref_id AND ci.status <> 'deleted'),
            'app_count', (SELECT count(*) FROM cloud_applications ca WHERE ca.cloud_tenant_ref_id=t.ref_id AND ca.status <> 'deleted'),
-           'device_count', (SELECT count(*) FROM cloud_devices cd WHERE cd.cloud_tenant_ref_id=t.ref_id AND cd.status <> 'deleted')
+           'device_count', (SELECT count(*) FROM cloud_devices cd WHERE cd.cloud_tenant_ref_id=t.ref_id AND cd.status <> 'deleted'),
+           'linked_ad_domains', COALESCE((
+               SELECT json_agg(DISTINCT ad.fqdn)
+               FROM asset_relations ar
+               JOIN ad_domains ad
+                 ON ad.ref_id = ar.to_ref_id AND ad.owner_scope_id = ar.owner_scope_id
+                AND ad.status <> 'deleted'
+               WHERE ar.owner_scope_id=t.owner_scope_id AND ar.from_ref_id=t.ref_id
+                 AND ar.relation_kind IN ('federates_with', 'domain_config')
+           ),'[]'::json),
+           'linked_ad_domain_count', (
+               SELECT count(DISTINCT ad.ref_id)
+               FROM asset_relations ar
+               JOIN ad_domains ad
+                 ON ad.ref_id = ar.to_ref_id AND ad.owner_scope_id = ar.owner_scope_id
+                AND ad.status <> 'deleted'
+               WHERE ar.owner_scope_id=t.owner_scope_id AND ar.from_ref_id=t.ref_id
+                 AND ar.relation_kind IN ('federates_with', 'domain_config')
+           )
        ))::text AS attrs_json
 FROM cloud_tenants t
 JOIN asset_refs r ON r.id = t.ref_id
@@ -745,7 +973,14 @@ SELECT i.owner_scope_id, i.ref_id, 'identity_principal', i.identity_kind,
        '[]'::text,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=i.ref_id),'[]')::text,
        COALESCE(array_to_json(COALESCE(i.missing_fields,'{}'))::text,'[]'),
-       to_jsonb(i)::text
+       (to_jsonb(i) || jsonb_build_object(
+           'tenant_id', t.tenant_id,
+           'tenant_name', t.display_name,
+           'tenant_verified_domain', COALESCE(t.verified_domains[1],''),
+           'tenant_last_sync_at', t.last_sync_at,
+           'on_prem_synced', (i.on_prem_immutable_id <> '' OR i.on_prem_sid <> ''),
+           'external_or_guest', (i.origin IN ('guest', 'external'))
+       ))::text
 FROM cloud_identities i
 JOIN asset_refs r ON r.id = i.ref_id
 JOIN cloud_tenants t ON t.ref_id = i.cloud_tenant_ref_id
@@ -761,7 +996,16 @@ SELECT a.owner_scope_id, a.ref_id, 'app_sp', a.app_sub_type,
        '[]'::text, '[]'::text,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=a.ref_id),'[]')::text,
        COALESCE(array_to_json(COALESCE(a.missing_fields,'{}'))::text,'[]'),
-       to_jsonb(a)::text
+       (to_jsonb(a) || jsonb_build_object(
+           'tenant_id', t.tenant_id,
+           'tenant_name', t.display_name,
+           'tenant_verified_domain', COALESCE(t.verified_domains[1],''),
+           'permission_grant_count', (
+               SELECT count(*) FROM cloud_app_permission_grants g
+               WHERE g.owner_scope_id=a.owner_scope_id AND g.app_ref_id=a.ref_id
+                 AND g.status <> 'deleted'
+           )
+       ))::text
 FROM cloud_applications a
 JOIN asset_refs r ON r.id = a.ref_id
 JOIN cloud_tenants t ON t.ref_id = a.cloud_tenant_ref_id
@@ -777,7 +1021,29 @@ SELECT d.owner_scope_id, d.ref_id, 'device', d.join_type,
        '[]'::text, '[]'::text,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=d.ref_id),'[]')::text,
        COALESCE(array_to_json(COALESCE(d.missing_fields,'{}'))::text,'[]'),
-       to_jsonb(d)::text
+       (to_jsonb(d) || jsonb_build_object(
+           'tenant_id', t.tenant_id,
+           'tenant_name', t.display_name,
+           'tenant_verified_domain', COALESCE(t.verified_domains[1],''),
+           'linked_hosts', COALESCE((
+               SELECT json_agg(DISTINCT COALESCE(NULLIF(h.fqdn,''), NULLIF(h.hostname,''), h.host_key))
+               FROM asset_relations ar
+               JOIN intranet_hosts h
+                 ON h.ref_id = CASE WHEN ar.from_ref_id=d.ref_id THEN ar.to_ref_id ELSE ar.from_ref_id END
+                AND h.owner_scope_id = ar.owner_scope_id
+               WHERE ar.owner_scope_id=d.owner_scope_id AND ar.relation_kind='corresponds_to'
+                 AND (ar.from_ref_id=d.ref_id OR ar.to_ref_id=d.ref_id)
+           ),'[]'::json),
+           'linked_host_count', (
+               SELECT count(DISTINCT h.ref_id)
+               FROM asset_relations ar
+               JOIN intranet_hosts h
+                 ON h.ref_id = CASE WHEN ar.from_ref_id=d.ref_id THEN ar.to_ref_id ELSE ar.from_ref_id END
+                AND h.owner_scope_id = ar.owner_scope_id
+               WHERE ar.owner_scope_id=d.owner_scope_id AND ar.relation_kind='corresponds_to'
+                 AND (ar.from_ref_id=d.ref_id OR ar.to_ref_id=d.ref_id)
+           )
+       ))::text
 FROM cloud_devices d
 JOIN asset_refs r ON r.id = d.ref_id
 JOIN cloud_tenants t ON t.ref_id = d.cloud_tenant_ref_id`
@@ -1271,7 +1537,11 @@ func (s *AssetPlaneStore) Detail(plane string, owner AssetOwnerScope, refID int6
 	if err != nil {
 		return nil, err
 	}
-	rels, err := s.relations(refID)
+	rels, err := s.relations(refID, owner)
+	if err != nil {
+		return nil, err
+	}
+	structured, err := s.structuredDetail(plane, kind, rowOwner, refID)
 	if err != nil {
 		return nil, err
 	}
@@ -1280,9 +1550,240 @@ func (s *AssetPlaneStore) Detail(plane string, owner AssetOwnerScope, refID int6
 		OwnerScope:   itemOwner,
 		Item:         list.Items[0],
 		Fields:       fields,
+		Structured:   structured,
 		Observations: obs,
 		Relations:    rels,
 	}, nil
+}
+
+func (s *AssetPlaneStore) structuredDetail(plane, kind string, ownerScopeID, refID int64) (*AssetPlaneStructured, error) {
+	out := &AssetPlaneStructured{}
+	var err error
+	switch plane {
+	case AssetPlaneIntranet:
+		switch kind {
+		case "ad_domain":
+			if out.ACLs, err = s.structuredRows("ad_acl_entries", "owner_scope_id=$1 AND domain_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.ADCSAuthorities, err = s.structuredRows("adcs_authorities", "owner_scope_id=$1 AND domain_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.ADCSTemplates, err = s.structuredRows("adcs_templates", "owner_scope_id=$1 AND domain_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.OUs, err = s.structuredRows("ad_ous", "owner_scope_id=$1 AND domain_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.GPOs, err = s.structuredRows("ad_gpos", "owner_scope_id=$1 AND domain_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.Trusts, err = s.structuredTrusts(ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+		case "identity":
+			if out.ACLs, err = s.structuredRows("ad_acl_entries", "owner_scope_id=$1 AND (object_ref_id=$2 OR trustee_ref_id=$2)", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+		case "host":
+			if out.ACLs, err = s.structuredRows("ad_acl_entries", "owner_scope_id=$1 AND (object_ref_id=$2 OR trustee_ref_id=$2)", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.Addresses, err = s.structuredRowsRaw("intranet_host_addresses", "owner_scope_id=$1 AND host_ref_id=$2", "last_seen DESC, id DESC", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.DirectoryBindings, err = s.structuredRowsRaw("host_directory_bindings", "owner_scope_id=$1 AND host_ref_id=$2", "last_seen DESC, id DESC", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.LocalIdentities, err = s.structuredRows("intranet_identities", "owner_scope_id=$1 AND host_ref_id=$2 AND identity_source='local'", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.Services, err = s.structuredRows("intranet_services", "owner_scope_id=$1 AND host_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.Apps, err = s.structuredRows("intranet_apps", "owner_scope_id=$1 AND host_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.NATViews, err = s.structuredRows("intranet_nat_views", "owner_scope_id=$1 AND host_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+		}
+	case AssetPlaneCloud:
+		switch kind {
+		case "aad_tenant":
+			if out.PIMAssignments, err = s.structuredRows("cloud_pim_assignments", "owner_scope_id=$1 AND cloud_tenant_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.ConditionalAccessPolicies, err = s.structuredRows("cloud_conditional_access_policies", "owner_scope_id=$1 AND cloud_tenant_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.RBACAssignments, err = s.structuredRows("cloud_rbac_assignments", "owner_scope_id=$1 AND cloud_tenant_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.AppPermissionGrants, err = s.structuredRows("cloud_app_permission_grants", "owner_scope_id=$1 AND cloud_tenant_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.FederationConfigs, err = s.structuredRows("cloud_federation_configs", "owner_scope_id=$1 AND cloud_tenant_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.ExternalTenants, err = s.structuredRows("cloud_external_tenants", "owner_scope_id=$1 AND cloud_tenant_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.IntuneRecords, err = s.structuredRows("cloud_intune_records", "owner_scope_id=$1 AND cloud_tenant_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+		case "identity_principal":
+			if out.PIMAssignments, err = s.structuredRows("cloud_pim_assignments", "owner_scope_id=$1 AND principal_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+			if out.RBACAssignments, err = s.structuredRows("cloud_rbac_assignments", "owner_scope_id=$1 AND principal_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+		case "app_sp":
+			if out.AppPermissionGrants, err = s.structuredRows("cloud_app_permission_grants", "owner_scope_id=$1 AND app_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+		case "device":
+			if out.IntuneRecords, err = s.structuredRows("cloud_intune_records", "owner_scope_id=$1 AND device_ref_id=$2", ownerScopeID, refID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if len(out.ACLs) == 0 && len(out.ADCSAuthorities) == 0 && len(out.ADCSTemplates) == 0 &&
+		len(out.OUs) == 0 && len(out.GPOs) == 0 && len(out.Trusts) == 0 &&
+		len(out.Addresses) == 0 && len(out.DirectoryBindings) == 0 && len(out.LocalIdentities) == 0 &&
+		len(out.Services) == 0 && len(out.Apps) == 0 && len(out.NATViews) == 0 &&
+		len(out.PIMAssignments) == 0 &&
+		len(out.ConditionalAccessPolicies) == 0 && len(out.RBACAssignments) == 0 &&
+		len(out.AppPermissionGrants) == 0 && len(out.FederationConfigs) == 0 &&
+		len(out.ExternalTenants) == 0 && len(out.IntuneRecords) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func (s *AssetPlaneStore) structuredRowsRaw(table, predicate, order string, args ...any) ([]map[string]any, error) {
+	if strings.TrimSpace(order) == "" {
+		order = structuredRowOrderKey(table) + " DESC"
+	}
+	rows, err := s.db.Query(`
+SELECT to_jsonb(t)
+FROM `+table+` t
+WHERE `+predicate+`
+ORDER BY `+order+`
+LIMIT 200`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		item := map[string]any{}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *AssetPlaneStore) structuredTrusts(ownerScopeID, domainRefID int64) ([]map[string]any, error) {
+	rows, err := s.db.Query(`
+SELECT to_jsonb(other_d) ||
+       jsonb_build_object(
+           'relation_role', CASE WHEN r.from_ref_id=$2 THEN 'outgoing' ELSE 'incoming' END,
+           'stored_direction', COALESCE(r.evidence->>'direction', ''),
+           'relation_direction', CASE
+               WHEN dir.raw_direction IN ('bidirectional', 'both') THEN 'bidirectional'
+               WHEN dir.raw_direction IN ('inbound', 'incoming') THEN
+                   CASE WHEN r.from_ref_id=$2 THEN 'inbound' ELSE 'outbound' END
+               WHEN dir.raw_direction IN ('outbound', 'outgoing') THEN
+                   CASE WHEN r.from_ref_id=$2 THEN 'outbound' ELSE 'inbound' END
+               ELSE COALESCE(r.evidence->>'direction', '')
+           END,
+           'trust_type', COALESCE(r.evidence->>'type', ''),
+           'trust_attributes', COALESCE(r.evidence->>'attributes', ''),
+           'relation_state', r.state,
+           'relation_last_seen', r.last_seen
+       )
+FROM asset_relations r
+JOIN ad_domains other_d
+  ON other_d.owner_scope_id = r.owner_scope_id
+ AND other_d.ref_id = CASE WHEN r.from_ref_id=$2 THEN r.to_ref_id ELSE r.from_ref_id END
+CROSS JOIN LATERAL (
+    SELECT lower(COALESCE(r.evidence->>'direction', '')) AS raw_direction
+) dir
+WHERE r.owner_scope_id=$1
+  AND (r.from_ref_id=$2 OR r.to_ref_id=$2)
+  AND r.relation_kind='trusts'
+ORDER BY r.last_seen DESC, r.id DESC
+LIMIT 200`, ownerScopeID, domainRefID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		item := map[string]any{}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *AssetPlaneStore) structuredRows(table, predicate string, args ...any) ([]map[string]any, error) {
+	orderKey := structuredRowOrderKey(table)
+	rows, err := s.db.Query(`
+SELECT to_jsonb(t)
+FROM `+table+` t
+WHERE t.status IN ('active','stale') AND (`+predicate+`)
+ORDER BY t.last_seen DESC, `+orderKey+` DESC
+LIMIT 200`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		item := map[string]any{}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// Most resource-plane tables use a surrogate id, while the six primary asset
+// tables are keyed by the shared asset_refs id. Keep structured aggregation
+// safe for both schemas without embedding untrusted identifiers in SQL.
+func structuredRowOrderKey(table string) string {
+	switch table {
+	case "intranet_identities", "intranet_services", "intranet_apps", "intranet_endpoints":
+		return "t.ref_id"
+	default:
+		return "t.id"
+	}
 }
 
 func (s *AssetPlaneStore) observations(refID int64) ([]AssetPlaneObservation, error) {
@@ -1312,7 +1813,9 @@ func (s *AssetPlaneStore) observations(refID int64) ([]AssetPlaneObservation, er
 	return out, rows.Err()
 }
 
-func (s *AssetPlaneStore) relations(refID int64) ([]AssetPlaneRelation, error) {
+func (s *AssetPlaneStore) relations(refID int64, owner AssetOwnerScope) ([]AssetPlaneRelation, error) {
+	args := []any{refID}
+	scopePredicate := appendOwnerScopePredicate("r.owner_scope_id", owner, &args)
 	rows, err := s.db.Query(`
 		SELECT r.relation_kind, r.direction, r.state, r.source_kind, r.source_id,
 		       r.confidence,
@@ -1323,8 +1826,9 @@ func (s *AssetPlaneStore) relations(refID int64) ([]AssetPlaneRelation, error) {
 		FROM asset_relations r
 		JOIN asset_refs other
 		  ON other.id = CASE WHEN r.from_ref_id=$1 THEN r.to_ref_id ELSE r.from_ref_id END
-		WHERE r.from_ref_id=$1 OR r.to_ref_id=$1
-		ORDER BY r.last_seen DESC, r.id DESC`, refID)
+		 AND other.owner_scope_id = r.owner_scope_id
+		WHERE (r.from_ref_id=$1 OR r.to_ref_id=$1) AND `+scopePredicate+`
+		ORDER BY r.last_seen DESC, r.id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1346,33 +1850,6 @@ func (s *AssetPlaneStore) relations(refID int64) ([]AssetPlaneRelation, error) {
 		out = append(out, rel)
 	}
 	return out, rows.Err()
-}
-
-// UpsertSource records a non-secret connector configuration and its status.
-func (s *AssetPlaneStore) UpsertSource(scopeID int64, plane, sourceKind, sourceKey, name string, config map[string]any, credentialRef string, enabled bool, status string) (int64, error) {
-	if !validAssetPlane(plane) {
-		return 0, fmt.Errorf("invalid asset plane %q", plane)
-	}
-	if status == "" {
-		status = "configured_not_synced"
-	}
-	if config == nil {
-		config = map[string]any{}
-	}
-	raw, err := json.Marshal(config)
-	if err != nil {
-		return 0, err
-	}
-	var id int64
-	err = s.db.QueryRow(`
-		INSERT INTO asset_plane_sources(owner_scope_id, plane, source_kind, source_key, name, config, credential_ref, enabled, status)
-		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)
-		ON CONFLICT (owner_scope_id, plane, source_kind, source_key) DO UPDATE SET
-		    name=EXCLUDED.name, config=EXCLUDED.config, credential_ref=EXCLUDED.credential_ref,
-		    enabled=EXCLUDED.enabled, status=EXCLUDED.status, updated_at=now()
-		RETURNING id`,
-		scopeID, plane, sourceKind, sourceKey, name, string(raw), credentialRef, enabled, status).Scan(&id)
-	return id, err
 }
 
 // SetCapability updates or inserts one capability state for a source.

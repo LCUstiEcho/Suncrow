@@ -28,6 +28,8 @@ func (s *Server) createScanJob(w http.ResponseWriter, r *http.Request) {
 		Name                string          `json:"name"`
 		ProfileID           int64           `json:"profile_id"`
 		CompanyID           int64           `json:"company_id"`
+		AssetPlane          string          `json:"asset_plane"`
+		NetworkScopeID      *int64          `json:"network_scope_id"`
 		TaskID              int64           `json:"task_id"`
 		TargetSource        string          `json:"target_source"`
 		Scope               json.RawMessage `json:"scope"`
@@ -45,6 +47,8 @@ func (s *Server) createScanJob(w http.ResponseWriter, r *http.Request) {
 	job, err := store.CreateScanJob(db.CreateScanJobReq{
 		TaskID:              req.TaskID,
 		CompanyID:           req.CompanyID,
+		AssetPlane:          req.AssetPlane,
+		NetworkScopeID:      req.NetworkScopeID,
 		ProfileID:           req.ProfileID,
 		Name:                req.Name,
 		TargetSource:        req.TargetSource,

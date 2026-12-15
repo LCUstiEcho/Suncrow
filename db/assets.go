@@ -137,6 +137,16 @@ func (s *AssetStore) Scans() *ScanStore {
 	return s.db.Scans()
 }
 
+// AssetPlanes returns the intranet/cloud resource-plane store backed by the
+// same database. Tools that already hold an AssetStore use it instead of
+// carrying a second DB handle.
+func (s *AssetStore) AssetPlanes() *AssetPlaneStore {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.AssetPlanes()
+}
+
 // withCompanyScopeMutation serializes scope resolution and every asset write
 // that consumes its result in one transaction. Nested asset side effects reuse
 // the same transaction through the scoped store.

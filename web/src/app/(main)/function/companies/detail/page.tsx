@@ -15,6 +15,7 @@ import {
   NetworkIcon,
   PlugZapIcon,
   ServerIcon,
+  Settings2Icon,
   SmartphoneIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -51,12 +52,14 @@ import {
   capabilityLabel,
   capabilityRollup,
   capabilityStateMeta,
+  isCapabilityConfigured,
   isCapabilitySettled,
   type PlaneSummaryCard,
   planeHealthSummary,
   planeTypes,
   statusTone,
 } from "../../assets/_components/asset-plane-shared";
+import { AssetPlaneSourcesManager } from "../../assets/_components/asset-plane-sources-manager";
 import { AssetPlaneSwitch } from "../../assets/_components/asset-plane-switch";
 
 const PLANE_VALUES = ["external", "intranet", "cloud"] as const;
@@ -139,6 +142,7 @@ export default function CompanyDetailPage() {
   const [tenants, setTenants] = React.useState<AssetPlaneItem[]>([]);
   const [tenantError, setTenantError] = React.useState<string | null>(null);
   const [planeErrors, setPlaneErrors] = React.useState<PlaneErrors>({ intranet: null, cloud: null });
+  const [sourcesManagerOpen, setSourcesManagerOpen] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const requestSeq = React.useRef(0);
 
@@ -281,6 +285,7 @@ export default function CompanyDetailPage() {
 
   const assetHref = (targetPlane: AssetPlane, type?: string) => {
     const params = new URLSearchParams({
+      owner_scope: `company:${company.id}`,
       company_id: String(company.id),
       plane: targetPlane,
     });
@@ -304,6 +309,12 @@ export default function CompanyDetailPage() {
                 <FolderSync className="size-4" />
                 {t("Asset Sync")}
               </Link>
+            </Button>
+          )}
+          {plane !== "external" && (
+            <Button variant="outline" size="sm" onClick={() => setSourcesManagerOpen(true)}>
+              <PlugZapIcon className="size-4" />
+              {planeText("数据源与同步", "Data sources & sync")}
             </Button>
           )}
           <RefreshButton busy={loading} onClick={() => void load()} />
@@ -383,6 +394,17 @@ export default function CompanyDetailPage() {
           tenants={tenants}
           tenantError={tenantError}
           assetHref={assetHref}
+          onManage={() => setSourcesManagerOpen(true)}
+        />
+      )}
+      {plane !== "external" && (
+        <AssetPlaneSourcesManager
+          open={sourcesManagerOpen}
+          onOpenChange={setSourcesManagerOpen}
+          plane={plane}
+          ownerScope={`company:${company.id}`}
+          companies={[]}
+          onChanged={() => void load()}
         />
       )}
     </div>
@@ -495,6 +517,7 @@ function DirectoryPlaneContent({
   tenants,
   tenantError,
   assetHref,
+  onManage,
 }: {
   plane: AssetPlaneKind;
   companyId: number;
@@ -504,6 +527,7 @@ function DirectoryPlaneContent({
   tenants: AssetPlaneItem[];
   tenantError: string | null;
   assetHref: (plane: AssetPlane, type?: string) => string;
+  onManage: () => void;
 }) {
   const cards = React.useMemo(() => buildPlaneSummaryCards(plane, overview), [plane, overview]);
   const capabilities = overview?.capabilities ?? [];
@@ -535,16 +559,22 @@ function DirectoryPlaneContent({
       </div>
 
       <div className="grid gap-3 lg:grid-cols-2">
-        <CapabilitiesCard plane={plane} capabilities={capabilities} loading={loading && !overview} error={error} />
+        <CapabilitiesCard
+          plane={plane}
+          capabilities={capabilities}
+          loading={loading && !overview}
+          error={error}
+          onManage={onManage}
+        />
         {plane === "intranet" ? (
-          <NetworkScopesCard scopes={networkScopes} loading={loading && !overview} />
+          <NetworkScopesCard scopes={networkScopes} loading={loading && !overview} onManage={onManage} />
         ) : (
           <CloudTenantsCard
             companyId={companyId}
             tenants={tenants}
             loading={loading && !overview}
             error={tenantError}
-            configured={capabilities.some((item) => item.key === "entra_directory" && item.state !== "not_configured")}
+            configured={capabilities.some((item) => item.key === "entra_directory" && isCapabilityConfigured(item))}
           />
         )}
       </div>
@@ -712,19 +742,27 @@ function CapabilitiesCard({
   capabilities,
   loading,
   error,
+  onManage,
 }: {
   plane: AssetPlaneKind;
   capabilities: AssetPlaneOverview["capabilities"];
   loading: boolean;
   error: string | null;
+  onManage: () => void;
 }) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <PlugZapIcon className="size-4 text-primary" />
-          {planeText("数据源与能力", "Sources and capabilities")}
-        </CardTitle>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <PlugZapIcon className="size-4 text-primary" />
+            {planeText("数据源与能力", "Sources and capabilities")}
+          </CardTitle>
+          <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={onManage}>
+            <Settings2Icon className="size-3.5" />
+            {planeText("管理", "Manage")}
+          </Button>
+        </div>
       </CardHeader>
       <CardContent className="space-y-2">
         {loading ? (
@@ -785,14 +823,28 @@ function CapabilitiesCard({
   );
 }
 
-function NetworkScopesCard({ scopes, loading }: { scopes: AssetPlaneNetworkScope[]; loading: boolean }) {
+function NetworkScopesCard({
+  scopes,
+  loading,
+  onManage,
+}: {
+  scopes: AssetPlaneNetworkScope[];
+  loading: boolean;
+  onManage: () => void;
+}) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <NetworkIcon className="size-4 text-muted-foreground" />
-          {planeText("网络作用域", "Network scopes")}
-        </CardTitle>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <NetworkIcon className="size-4 text-muted-foreground" />
+            {planeText("网络作用域", "Network scopes")}
+          </CardTitle>
+          <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={onManage}>
+            <Settings2Icon className="size-3.5" />
+            {planeText("管理", "Manage")}
+          </Button>
+        </div>
       </CardHeader>
       <CardContent className="space-y-2">
         {loading ? (
@@ -898,7 +950,7 @@ function CloudTenantsCard({
           tenants.map((tenant) => (
             <Link
               key={tenant.ref_id}
-              href={`/function/assets?company_id=${companyId}&plane=cloud&type=aad_tenant`}
+              href={`/function/assets?owner_scope=${encodeURIComponent(`company:${companyId}`)}&company_id=${companyId}&plane=cloud&type=aad_tenant`}
               className="block rounded-lg border border-border/70 bg-muted/10 px-3 py-2.5 transition-colors hover:border-foreground/20 hover:bg-muted/20"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">

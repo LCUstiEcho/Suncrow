@@ -38,10 +38,16 @@ import type {
   AssetInterceptRule,
   AssetInterceptRuleInput,
   AssetOverview,
+  AssetPlaneApplyResult,
   AssetPlaneDetail,
+  AssetPlaneDHCPLeaseSnapshot,
   AssetPlaneKind,
   AssetPlaneList,
+  AssetPlaneNetworkScope,
   AssetPlaneOverview,
+  AssetPlaneSourceDetail,
+  AssetPlaneSourceInput,
+  AssetPlaneSourceRun,
   AssetProvenance,
   AssetQualityReport,
   AssetScanHistoryItem,
@@ -933,12 +939,109 @@ export const api = {
     if (ownerScope) p.set("owner_scope", ownerScope);
     return get<AssetPlaneDetail>(`/asset-planes/${plane}/items/${refId}?${p.toString()}`);
   },
+  assetPlaneImportDHCPLeases: (
+    plane: AssetPlaneKind,
+    refId: number,
+    ownerScope: string,
+    snapshot: AssetPlaneDHCPLeaseSnapshot,
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<{ ok: boolean; result: AssetPlaneApplyResult }>(
+      `/asset-planes/${plane}/items/${refId}/dhcp-leases?${p.toString()}`,
+      snapshot,
+    );
+  },
   reassignAssetPlaneOwner: (plane: AssetPlaneKind, refId: number, ownerScope: string, currentOwnerScope: string) => {
     const p = new URLSearchParams();
     if (currentOwnerScope) p.set("owner_scope", currentOwnerScope);
     return patch<AssetPlaneDetail>(`/asset-planes/${plane}/items/${refId}/owner?${p.toString()}`, {
       owner_scope: ownerScope,
     });
+  },
+  assetPlaneSources: (plane: AssetPlaneKind, ownerScope: string) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    const qs = p.toString();
+    return get<{ items: AssetPlaneSourceDetail[] }>(`/asset-planes/${plane}/sources${qs ? `?${qs}` : ""}`).then(
+      (r) => ({ items: arr(r?.items) }),
+    );
+  },
+  assetPlaneSourceCreate: (plane: AssetPlaneKind, ownerScope: string, input: AssetPlaneSourceInput) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetPlaneSourceDetail>(`/asset-planes/${plane}/sources?${p.toString()}`, input);
+  },
+  assetPlaneSourceUpdate: (plane: AssetPlaneKind, ownerScope: string, id: number, input: AssetPlaneSourceInput) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return put<AssetPlaneSourceDetail>(`/asset-planes/${plane}/sources/${id}?${p.toString()}`, input);
+  },
+  assetPlaneSourceSetEnabled: (plane: AssetPlaneKind, ownerScope: string, id: number, enabled: boolean) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetPlaneSourceDetail>(`/asset-planes/${plane}/sources/${id}/enabled?${p.toString()}`, { enabled });
+  },
+  assetPlaneSourceTest: (plane: AssetPlaneKind, ownerScope: string, id: number) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<{ ok: boolean; source_id: number; source_kind: string; details?: Record<string, unknown> }>(
+      `/asset-planes/${plane}/sources/${id}/test?${p.toString()}`,
+      {},
+    );
+  },
+  assetPlaneSourceSync: (plane: AssetPlaneKind, ownerScope: string, id: number, mode = "manual") => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<{ source: AssetPlaneSourceDetail; result: Record<string, unknown>; runs: AssetPlaneSourceRun[] }>(
+      `/asset-planes/${plane}/sources/${id}/sync?${p.toString()}`,
+      { mode },
+    );
+  },
+  assetPlaneSourceRuns: (plane: AssetPlaneKind, ownerScope: string, id: number, limit = 30) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    p.set("limit", String(limit));
+    return get<{ items: AssetPlaneSourceRun[] }>(`/asset-planes/${plane}/sources/${id}/runs?${p.toString()}`).then(
+      (r) => ({ items: arr(r?.items) }),
+    );
+  },
+  assetPlaneNetworkScopes: (plane: AssetPlaneKind, ownerScope: string, includeArchived = false) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    if (includeArchived) p.set("include_archived", "1");
+    return get<{ items: AssetPlaneNetworkScope[] }>(`/asset-planes/${plane}/network-scopes?${p.toString()}`).then(
+      (r) => ({ items: arr(r?.items) }),
+    );
+  },
+  assetPlaneNetworkScopeCreate: (
+    plane: AssetPlaneKind,
+    ownerScope: string,
+    input: { name: string; scope_kind?: string; cidrs: string[]; labels?: Record<string, unknown>; status?: string },
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetPlaneNetworkScope>(`/asset-planes/${plane}/network-scopes?${p.toString()}`, input);
+  },
+  assetPlaneNetworkScopeUpdate: (
+    plane: AssetPlaneKind,
+    ownerScope: string,
+    id: number,
+    input: { name?: string; scope_kind?: string; cidrs?: string[]; labels?: Record<string, unknown>; status?: string },
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return patch<AssetPlaneNetworkScope>(`/asset-planes/${plane}/network-scopes/${id}?${p.toString()}`, input);
+  },
+  assetPlaneNetworkScopeConfirm: (
+    plane: AssetPlaneKind,
+    ownerScope: string,
+    id: number,
+    input: { name?: string; scope_kind?: string; cidrs?: string[]; labels?: Record<string, unknown> } = {},
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetPlaneNetworkScope>(`/asset-planes/${plane}/network-scopes/${id}/confirm?${p.toString()}`, input);
   },
   exportAssets: async (params: {
     format: "csv" | "json" | "xlsx";
@@ -1399,6 +1502,7 @@ export const api = {
       edges: arr(r.edges),
       refs: r.refs ?? {},
       assets: r.assets ?? {},
+      asset_refs: r.asset_refs ?? {},
     }));
   },
   activity: (task?: string, opts?: { intent?: string; since?: number; limit?: number }) => {
@@ -2143,6 +2247,8 @@ export const api = {
     origin?: string;
     target_source?: string;
     node_placement?: string;
+    asset_plane?: string;
+    network_scope_id?: number;
     schedule_id?: number;
     task_id?: number;
     company_id?: number;
@@ -2180,6 +2286,8 @@ export const api = {
     profile_id?: number;
     task_id?: number;
     company_id?: number;
+    asset_plane?: string;
+    network_scope_id?: number;
     target_source?: string;
     target_source_ref?: Record<string, unknown>;
     scope: Record<string, unknown>;

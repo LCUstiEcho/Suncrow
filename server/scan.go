@@ -185,6 +185,12 @@ func parseScanJobFilter(q url.Values) (scan.JobFilter, error) {
 		}
 		filter.NodePlacement = v
 	}
+	if v := strings.TrimSpace(q.Get("asset_plane")); v != "" {
+		if !scan.ValidScanAssetPlane(v) {
+			return filter, fmt.Errorf("invalid asset_plane %q", v)
+		}
+		filter.AssetPlane = v
+	}
 
 	var err error
 	if filter.NodeID, err = optionalPositiveInt64(q, "node_id"); err != nil {
@@ -197,6 +203,9 @@ func parseScanJobFilter(q url.Values) (scan.JobFilter, error) {
 		return filter, err
 	}
 	if filter.TaskID, err = optionalPositiveInt64(q, "task_id"); err != nil {
+		return filter, err
+	}
+	if filter.NetworkScopeID, err = optionalPositiveInt64(q, "network_scope_id"); err != nil {
 		return filter, err
 	}
 

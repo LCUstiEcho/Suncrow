@@ -405,6 +405,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.initScanPlane()
 		s.addSingletonRole("asset-completion", s.runAssetCompletion)
 		s.addSingletonRole("asset-ingest-dispatcher", func(ctx context.Context) { newAssetIngestDispatcher(s).Run(ctx) })
+		s.addSingletonRole("asset-plane-source-scheduler", func(ctx context.Context) { newAssetPlaneSourceScheduler(s).Run(ctx) })
 		s.addSingletonRole("scan-schedule-scheduler", func(ctx context.Context) { newScanScheduleScheduler(s).Run(ctx) })
 		s.addSingletonRole("collection-registry-scheduler", func(ctx context.Context) { newCollectionPluginRegistryScheduler(s).Run(ctx) })
 		s.addSingletonRole("fofa-refresh-scheduler", func(ctx context.Context) { newFofaRefreshScheduler(s).Run(ctx) })
@@ -1175,6 +1176,21 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/asset-planes/{plane}/items", perm.View, s.listAssetPlaneItems)
 	s.handle(mux, "GET /api/asset-planes/{plane}/items/{refId}", perm.View, s.getAssetPlaneItem)
 	s.handle(mux, "PATCH /api/asset-planes/{plane}/items/{refId}/owner", perm.Operate, s.reassignAssetPlaneOwner)
+	s.handle(mux, "POST /api/asset-planes/{plane}/items/{refId}/local-identities", perm.Operate, s.importAssetPlaneLocalIdentities)
+	s.handle(mux, "POST /api/asset-planes/{plane}/items/{refId}/nat-views", perm.Operate, s.importAssetPlaneNATViews)
+	s.handle(mux, "POST /api/asset-planes/{plane}/items/{refId}/dhcp-leases", perm.Operate, s.importAssetPlaneDHCPLeases)
+	s.handle(mux, "GET /api/asset-planes/{plane}/sources", perm.View, s.assetPlaneSourceList)
+	s.handle(mux, "POST /api/asset-planes/{plane}/sources", perm.Operate, s.assetPlaneSourceCreate)
+	s.handle(mux, "GET /api/asset-planes/{plane}/sources/{id}", perm.View, s.assetPlaneSourceGet)
+	s.handle(mux, "PUT /api/asset-planes/{plane}/sources/{id}", perm.Operate, s.assetPlaneSourceUpdate)
+	s.handle(mux, "POST /api/asset-planes/{plane}/sources/{id}/enabled", perm.Operate, s.assetPlaneSourceSetEnabled)
+	s.handle(mux, "POST /api/asset-planes/{plane}/sources/{id}/test", perm.Operate, s.assetPlaneSourceTest)
+	s.handle(mux, "POST /api/asset-planes/{plane}/sources/{id}/sync", perm.Operate, s.assetPlaneSourceSync)
+	s.handle(mux, "GET /api/asset-planes/{plane}/sources/{id}/runs", perm.View, s.assetPlaneSourceRuns)
+	s.handle(mux, "GET /api/asset-planes/{plane}/network-scopes", perm.View, s.assetPlaneNetworkScopeList)
+	s.handle(mux, "POST /api/asset-planes/{plane}/network-scopes", perm.Operate, s.assetPlaneNetworkScopeCreate)
+	s.handle(mux, "PATCH /api/asset-planes/{plane}/network-scopes/{id}", perm.Operate, s.assetPlaneNetworkScopeUpdate)
+	s.handle(mux, "POST /api/asset-planes/{plane}/network-scopes/{id}/confirm", perm.Operate, s.assetPlaneNetworkScopeConfirm)
 	s.handle(mux, "GET /api/assets/families", perm.View, s.listAssetFamilies)
 	s.handle(mux, "GET /api/assets/family", perm.View, s.getAssetFamily)
 	s.handle(mux, "GET /api/assets/duplicates", perm.View, s.listAssetDuplicates)
@@ -2643,7 +2659,11 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 			dto.Planning = planningDTO(progress)
 		}
 	}
-	writeJSON(w, 200, dto)
+	refs, err := s.m.PG().ListTaskAssetRefs(taskID)
+	if err != nil {
+		log.Printf("[tasks] detail asset refs query failed for %s: %v", t.ID, err)
+	}
+	writeJSON(w, 200, TaskDetailDTO{TaskDTO: dto, AssetRefs: taskAssetRefDTOs(refs)})
 }
 
 // taskCoverage returns a task's rough asset test coverage (denominator/tested/backlog).
@@ -2702,7 +2722,8 @@ func (s *Server) taskCoverageGraph(w http.ResponseWriter, r *http.Request) {
 }
 
 // taskAssetRefs returns the intents / facts / findings in this task anchored to a
-// given asset id — powers the coverage-graph node drawer's "linked intents / linked facts".
+// given external asset id or cross-plane asset reference — powers the
+// coverage-graph node drawer's "linked intents / linked facts".
 func (s *Server) taskAssetRefs(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.m.Task(r.PathValue("id"))
 	if !ok {
@@ -2710,11 +2731,20 @@ func (s *Server) taskAssetRefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	assetID, _ := strconv.ParseInt(r.URL.Query().Get("asset_id"), 10, 64)
-	if assetID <= 0 {
-		writeErr(w, 400, "asset_id required")
+	refID, _ := strconv.ParseInt(r.URL.Query().Get("ref_id"), 10, 64)
+	if assetID <= 0 && refID <= 0 {
+		writeErr(w, 400, "asset_id or ref_id required")
 		return
 	}
-	refs, err := t.Store.AssetRefsWithSources(assetID)
+	var (
+		refs []db.AssetRef
+		err  error
+	)
+	if refID > 0 {
+		refs, err = t.Store.AssetRefsWithSourcesByAssetRefID(refID)
+	} else {
+		refs, err = t.Store.AssetRefsWithSources(assetID)
+	}
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -3653,7 +3683,7 @@ func (s *Server) explorationNodes(w http.ResponseWriter, r *http.Request) {
 	if t == nil {
 		writeJSON(w, 200, map[string]any{
 			"items": []any{}, "total": 0, "page": page, "size": size,
-			"edges": []any{}, "refs": map[string]any{},
+			"edges": []any{}, "refs": map[string]any{}, "asset_refs": map[string]any{},
 		})
 		return
 	}
@@ -3701,14 +3731,16 @@ func (s *Server) explorationNodes(w http.ResponseWriter, r *http.Request) {
 	for _, n := range neighbours {
 		refs[i64s(n.ID)] = taskNodeDTO(n)
 	}
+	allNodeIDs := append(append([]int64(nil), ids...), neighbourIDs...)
 	writeJSON(w, 200, map[string]any{
-		"items":  taskNodeDTOs(nodes),
-		"total":  total,
-		"page":   page,
-		"size":   size,
-		"edges":  edgeDTOs(edges),
-		"refs":   refs,
-		"assets": s.nodeAnchoredAssets(t, append(ids, neighbourIDs...)),
+		"items":      taskNodeDTOs(nodes),
+		"total":      total,
+		"page":       page,
+		"size":       size,
+		"edges":      edgeDTOs(edges),
+		"refs":       refs,
+		"assets":     s.nodeAnchoredAssets(t, allNodeIDs),
+		"asset_refs": s.nodeAssetRefs(t, allNodeIDs),
 	})
 }
 
@@ -3731,6 +3763,52 @@ func (s *Server) nodeAnchoredAssets(t *Task, nodeIDs []int64) map[string][]Findi
 	for nodeID, ids := range anchors {
 		if dtos := findingAssetDTOs(ids, assets); len(dtos) > 0 {
 			out[i64s(nodeID)] = dtos
+		}
+	}
+	return out
+}
+
+// nodeAssetRefs resolves cross-plane exploration_asset_refs for the given
+// nodes. Like external anchors, this is provenance decoration for the board:
+// errors log and degrade to "no references" instead of failing the page.
+func (s *Server) nodeAssetRefs(t *Task, nodeIDs []int64) map[string][]AssetRefDTO {
+	out := map[string][]AssetRefDTO{}
+	links, err := t.Store.NodeAssetRefs(nodeIDs)
+	if err != nil {
+		log.Printf("[broadcast] node asset refs: %v", err)
+		return out
+	}
+	seen := map[int64]bool{}
+	var flat []int64
+	for _, refIDs := range links {
+		for _, id := range refIDs {
+			if !seen[id] {
+				seen[id] = true
+				flat = append(flat, id)
+			}
+		}
+	}
+	if len(flat) == 0 {
+		return out
+	}
+	summaries, err := s.m.PG().AssetRefSummaries(flat)
+	if err != nil {
+		log.Printf("[broadcast] asset ref summaries: %v", err)
+		return out
+	}
+	byID := make(map[int64]db.AssetRefSummary, len(summaries))
+	for _, summary := range summaries {
+		byID[summary.RefID] = summary
+	}
+	for nodeID, refIDs := range links {
+		items := make([]db.AssetRefSummary, 0, len(refIDs))
+		for _, refID := range refIDs {
+			if summary, ok := byID[refID]; ok {
+				items = append(items, summary)
+			}
+		}
+		if len(items) > 0 {
+			out[i64s(nodeID)] = findingAssetRefDTOs(items)
 		}
 	}
 	return out

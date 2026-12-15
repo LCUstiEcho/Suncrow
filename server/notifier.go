@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -507,6 +508,17 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 		// far less severe than missing the notification — the message just has one
 		// fewer asset line.
 		log.Printf("[notify] failed to resolve asset names finding=%d: %v", snap.FindingID, err)
+	}
+	if len(snap.AssetRefIDs) > 0 {
+		if refs, refErr := n.pg.NotificationAssetRefNames(ctx, snap.AssetRefIDs); refErr != nil {
+			log.Printf("[notify] failed to resolve asset ref names finding=%d: %v", snap.FindingID, refErr)
+		} else {
+			for _, ref := range refs {
+				if !slices.Contains(assets, ref) {
+					assets = append(assets, ref)
+				}
+			}
+		}
 	}
 	item := notify.Item{
 		FindingID:  snap.FindingID,

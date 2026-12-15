@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LCUstiEcho/suncrow/assetplane"
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/scan"
 )
@@ -202,6 +203,12 @@ func (s *Server) mcpCallTool(ctx context.Context, principal *Principal, name str
 		return s.mcpListAssetFamilies(ctx, args)
 	case "suncrow_get_asset_family":
 		return s.mcpGetAssetFamily(ctx, args)
+	case "suncrow_asset_plane_overview":
+		return s.mcpAssetPlaneOverview(args, principal)
+	case "suncrow_search_asset_plane":
+		return s.mcpSearchAssetPlane(args, principal)
+	case "suncrow_get_asset_plane_item":
+		return s.mcpGetAssetPlaneItem(args, principal)
 	case "suncrow_list_scan_jobs":
 		return s.mcpListScanJobs(args)
 	case "suncrow_get_scan_job":
@@ -385,12 +392,12 @@ func (s *Server) mcpGetAssetContext(args json.RawMessage) (any, error) {
 	}
 
 	type contextItem struct {
-		Asset            *db.Asset                `json:"asset"`
-		Collection       *db.AssetCollection      `json:"collection"`
-		Provenance       []db.AssetProvenance     `json:"provenance"`
+		Asset            *db.Asset                 `json:"asset"`
+		Collection       *db.AssetCollection       `json:"collection"`
+		Provenance       []db.AssetProvenance      `json:"provenance"`
 		ScanHistory      []db.AssetScanHistoryItem `json:"scan_history,omitempty"`
-		ScanHistoryTotal int                      `json:"scan_history_total,omitempty"`
-		Gaps             []string                 `json:"gaps"`
+		ScanHistoryTotal int                       `json:"scan_history_total,omitempty"`
+		Gaps             []string                  `json:"gaps"`
 	}
 	items := make([]contextItem, 0, len(assets))
 	for _, asset := range assets {
@@ -545,13 +552,13 @@ func (s *Server) mcpListScanJobs(args json.RawMessage) (any, error) {
 
 func (s *Server) mcpGetScanJob(args json.RawMessage) (any, error) {
 	var in struct {
-		ID                 int64 `json:"id"`
-		IncludeSteps       *bool `json:"include_steps"`
-		IncludeWorkItems   bool  `json:"include_work_items"`
-		IncludeObservations bool `json:"include_observations"`
-		IncludeCandidates  bool  `json:"include_candidates"`
-		IncludeArtifacts   bool  `json:"include_artifacts"`
-		Limit              int   `json:"limit"`
+		ID                  int64 `json:"id"`
+		IncludeSteps        *bool `json:"include_steps"`
+		IncludeWorkItems    bool  `json:"include_work_items"`
+		IncludeObservations bool  `json:"include_observations"`
+		IncludeCandidates   bool  `json:"include_candidates"`
+		IncludeArtifacts    bool  `json:"include_artifacts"`
+		Limit               int   `json:"limit"`
 	}
 	if err := mcpDecodeArgs(args, &in); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
@@ -778,6 +785,125 @@ func (s *Server) mcpGetFinding(args json.RawMessage) (any, error) {
 	return mcpRedactFinding(findingFromDB(f, assets)), nil
 }
 
+func (s *Server) mcpAssetPlaneStore() (*db.AssetPlaneStore, error) {
+	pg := s.mcpPG()
+	if pg == nil {
+		return nil, errors.New("database unavailable")
+	}
+	return pg.AssetPlanes(), nil
+}
+
+func (s *Server) mcpAssetPlaneOverview(args json.RawMessage, principal *Principal) (any, error) {
+	var in struct {
+		Plane      string `json:"plane"`
+		OwnerScope string `json:"owner_scope"`
+		CompanyID  int64  `json:"company_id"`
+		Unassigned bool   `json:"unassigned"`
+	}
+	if err := mcpDecodeArgs(args, &in); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	store, err := s.mcpAssetPlaneStore()
+	if err != nil {
+		return nil, err
+	}
+	scope, err := store.ResolveOwnerScope(in.OwnerScope, in.CompanyID, in.Unassigned)
+	if err != nil {
+		return nil, err
+	}
+	if !authorizeAssetPlaneScope(principal, scope) {
+		return nil, errors.New("forbidden")
+	}
+	return store.Overview(strings.TrimSpace(in.Plane), scope)
+}
+
+func (s *Server) mcpSearchAssetPlane(args json.RawMessage, principal *Principal) (any, error) {
+	var in struct {
+		Plane      string `json:"plane"`
+		OwnerScope string `json:"owner_scope"`
+		CompanyID  int64  `json:"company_id"`
+		Unassigned bool   `json:"unassigned"`
+		Type       string `json:"type"`
+		Query      string `json:"q"`
+		JoinState  string `json:"join_state"`
+		Domain     string `json:"domain"`
+		FacetA     string `json:"facet_a"`
+		FacetB     string `json:"facet_b"`
+		Source     string `json:"source"`
+		Missing    *bool  `json:"missing"`
+		Limit      int    `json:"limit"`
+		Offset     int    `json:"offset"`
+	}
+	if err := mcpDecodeArgs(args, &in); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	store, err := s.mcpAssetPlaneStore()
+	if err != nil {
+		return nil, err
+	}
+	scope, err := store.ResolveOwnerScope(in.OwnerScope, in.CompanyID, in.Unassigned)
+	if err != nil {
+		return nil, err
+	}
+	if !authorizeAssetPlaneScope(principal, scope) {
+		return nil, errors.New("forbidden")
+	}
+	limit := mcpClampInt(in.Limit, 20, 1, 100)
+	offset := in.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	return store.ListItems(db.AssetPlaneFilter{
+		Plane:     strings.TrimSpace(in.Plane),
+		Owner:     scope,
+		Type:      strings.TrimSpace(in.Type),
+		Query:     strings.TrimSpace(in.Query),
+		JoinState: strings.TrimSpace(in.JoinState),
+		Domain:    strings.TrimSpace(in.Domain),
+		FacetA:    strings.TrimSpace(in.FacetA),
+		FacetB:    strings.TrimSpace(in.FacetB),
+		Source:    strings.TrimSpace(in.Source),
+		Missing:   in.Missing,
+		Limit:     limit,
+		Offset:    offset,
+	})
+}
+
+func (s *Server) mcpGetAssetPlaneItem(args json.RawMessage, principal *Principal) (any, error) {
+	var in struct {
+		Plane      string `json:"plane"`
+		RefID      int64  `json:"ref_id"`
+		OwnerScope string `json:"owner_scope"`
+		CompanyID  int64  `json:"company_id"`
+		Unassigned bool   `json:"unassigned"`
+	}
+	if err := mcpDecodeArgs(args, &in); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if in.RefID <= 0 {
+		return nil, errors.New("ref_id must be positive")
+	}
+	store, err := s.mcpAssetPlaneStore()
+	if err != nil {
+		return nil, err
+	}
+	scope, err := store.ResolveOwnerScope(in.OwnerScope, in.CompanyID, in.Unassigned)
+	if err != nil {
+		return nil, err
+	}
+	if !authorizeAssetPlaneScope(principal, scope) {
+		return nil, errors.New("forbidden")
+	}
+	detail, err := store.Detail(strings.TrimSpace(in.Plane), scope, in.RefID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range detail.Observations {
+		detail.Observations[i].Evidence = nil
+	}
+	return detail, nil
+}
+
 func (s *Server) mcpPG() *db.DB {
 	if s == nil || s.m == nil {
 		return nil
@@ -948,6 +1074,7 @@ func mcpSanitize(value any, depth int) any {
 		}
 		return out
 	case string:
+		v = assetplane.RedactSecretPatterns(v, nil)
 		runes := []rune(v)
 		if len(runes) > mcpMaxStringRunes {
 			return string(runes[:mcpMaxStringRunes]) + "...[truncated]"
@@ -965,12 +1092,14 @@ func mcpSensitiveKey(key string) bool {
 	case "password", "passwd", "pass", "secret", "secrets",
 		"token", "tokens", "access_token", "refresh_token", "id_token",
 		"api_key", "apikey", "api_secret", "client_secret",
+		"credential", "credentials",
 		"authorization", "cookie", "set_cookie",
 		"private_key", "session_key", "session_id", "sessionid":
 		return true
 	}
 	return strings.HasSuffix(key, "_password") || strings.HasSuffix(key, "_secret") ||
-		strings.HasSuffix(key, "_token")
+		strings.HasSuffix(key, "_token") || strings.HasSuffix(key, "_credential") ||
+		strings.HasSuffix(key, "_credentials") || strings.Contains(key, "private_key")
 }
 
 func mcpRedactFinding(dto FindingDTO) FindingDTO {
@@ -1082,6 +1211,47 @@ func mcpToolDefs() []mcpToolDef {
 			}, "root_domain"),
 		},
 		{
+			Name:        "suncrow_asset_plane_overview",
+			Description: "Read the intranet or cloud resource-plane overview for a company, unassigned scope, or all companies: type counts, join states, missing-field count, network scopes, source health and capability states. Read-only; never returns credentials.",
+			InputSchema: mcpObject(map[string]any{
+				"plane":       mcpString("Resource plane: intranet|cloud."),
+				"owner_scope": mcpString("Optional owner scope: all|unassigned|company:<id>. Overrides company_id/unassigned."),
+				"company_id":  mcpInteger("Company id filter."),
+				"unassigned":  mcpBool("Query unassigned resources. Mutually exclusive with company_id."),
+			}, "plane"),
+		},
+		{
+			Name:        "suncrow_search_asset_plane",
+			Description: "Search intranet hosts/services/domains/identities or cloud tenants/identities/apps/devices in one resource plane. Returns stable ref_id values that can be passed to suncrow_get_asset_plane_item and report_finding.asset_ref_ids. Read-only.",
+			InputSchema: mcpObject(map[string]any{
+				"plane":       mcpString("Resource plane: intranet|cloud."),
+				"owner_scope": mcpString("Optional owner scope: all|unassigned|company:<id>."),
+				"company_id":  mcpInteger("Company id filter."),
+				"unassigned":  mcpBool("Query unassigned resources. Mutually exclusive with company_id."),
+				"type":        mcpString("Optional item kind filter, e.g. host|service|ad_domain|ad_identity|aad_tenant|aad_identity|aad_app|aad_device."),
+				"q":           mcpString("Fuzzy search text."),
+				"join_state":  mcpString("Optional AD join state filter."),
+				"domain":      mcpString("Optional AD domain / workgroup filter."),
+				"facet_a":     mcpString("Optional primary facet value."),
+				"facet_b":     mcpString("Optional secondary facet value."),
+				"source":      mcpString("Optional observation source filter."),
+				"missing":     mcpBool("Filter to items with/without missing fields."),
+				"limit":       mcpInteger("Page size, default 20, max 100."),
+				"offset":      mcpInteger("Pagination offset, default 0."),
+			}, "plane"),
+		},
+		{
+			Name:        "suncrow_get_asset_plane_item",
+			Description: "Read one intranet or cloud resource item by ref_id: normalized summary, structured fields, source observations and cross-plane relations. Observation evidence is omitted. Never returns credentials. Read-only.",
+			InputSchema: mcpObject(map[string]any{
+				"plane":       mcpString("Resource plane: intranet|cloud."),
+				"ref_id":      mcpInteger("Stable asset ref_id from suncrow_search_asset_plane."),
+				"owner_scope": mcpString("Optional owner scope: all|unassigned|company:<id>."),
+				"company_id":  mcpInteger("Company id filter."),
+				"unassigned":  mcpBool("Query unassigned resources. Mutually exclusive with company_id."),
+			}, "plane", "ref_id"),
+		},
+		{
 			Name:        "suncrow_list_scan_jobs",
 			Description: "List scan jobs with status, origin, target source, placement and progress counters. Read-only.",
 			InputSchema: mcpObject(map[string]any{
@@ -1098,7 +1268,7 @@ func mcpToolDefs() []mcpToolDef {
 			}),
 		},
 		{
-			Name: "suncrow_get_scan_job",
+			Name:        "suncrow_get_scan_job",
 			Description: "Read one scan job with progress and optional steps, work items, observations, candidates and artifacts. Use include_* flags for the large sections.",
 			InputSchema: mcpObject(map[string]any{
 				"id":                   mcpInteger("Scan job id."),
@@ -1122,8 +1292,8 @@ func mcpToolDefs() []mcpToolDef {
 			}, "job_id", "base_job_id"),
 		},
 		{
-			Name: "suncrow_list_findings",
-			Description: "List findings/vulnerabilities with the same filters as the Findings page. Returns paginated DTOs with anchored assets. Read-only.",
+			Name:        "suncrow_list_findings",
+			Description: "List findings/vulnerabilities with the same filters as the Findings page. Returns paginated DTOs with anchored external assets (assets) and cross-plane references (asset_refs). Read-only.",
 			InputSchema: mcpObject(map[string]any{
 				"severity":            mcpString("critical|high|medium|low."),
 				"status":              mcpString("Finding status, e.g. pending|confirmed|resolved|false_positive|ignored."),
@@ -1143,7 +1313,7 @@ func mcpToolDefs() []mcpToolDef {
 		},
 		{
 			Name:        "suncrow_get_finding",
-			Description: "Read one finding by standalone finding id, including report, evidence and anchored assets. Traffic header snapshots are redacted.",
+			Description: "Read one finding by standalone finding id, including report, evidence, anchored external assets and cross-plane asset_refs. Traffic header snapshots are redacted.",
 			InputSchema: mcpObject(map[string]any{
 				"id": mcpInteger("Standalone finding id."),
 			}, "id"),

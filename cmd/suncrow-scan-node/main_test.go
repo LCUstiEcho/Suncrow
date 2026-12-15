@@ -789,8 +789,28 @@ func TestNmapBothProtocolsAndCustomScripts(t *testing.T) {
 		t.Fatalf("both protocol scan should use -sSU: %v", args)
 	}
 	scripts := flagValue(args, "--script")
-	if !strings.Contains(scripts, "http-title") || !strings.Contains(scripts, "dns-nsid") || !strings.Contains(scripts, "http-vhosts") {
+	if !strings.Contains(scripts, "http-title") || !strings.Contains(scripts, "dns-nsid") ||
+		!strings.Contains(scripts, "smb-os-discovery") || !strings.Contains(scripts, "http-vhosts") {
 		t.Fatalf("combined scripts = %q", scripts)
+	}
+}
+
+func TestNmapSafeScriptsIncludeSMBDiscoveryOnlyForTCP(t *testing.T) {
+	tcpParams := json.RawMessage(`{"protocol":"tcp","nse_safe":true}`)
+	tcpArgs, _, err := engineCommand("nmap", tcpParams, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scripts := flagValue(tcpArgs, "--script"); !strings.Contains(scripts, "smb-os-discovery") {
+		t.Fatalf("TCP safe scripts missing smb-os-discovery: %v", tcpArgs)
+	}
+	udpParams := json.RawMessage(`{"protocol":"udp","nse_safe":true}`)
+	udpArgs, _, err := engineCommand("nmap", udpParams, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scripts := flagValue(udpArgs, "--script"); strings.Contains(scripts, "smb-os-discovery") {
+		t.Fatalf("UDP safe scripts must not include smb-os-discovery: %v", udpArgs)
 	}
 }
 

@@ -328,6 +328,10 @@ func TestFindingsCSVNeutralizesFormulas(t *testing.T) {
 		TaskDescription: "@SUM(1+1)",
 		CreatedAt:       time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		Summary:         "-2+3",
+		AssetRefs: []db.AssetRefSummary{
+			{RefID: 41, Plane: "intranet", Kind: "host", RefKey: "dc01.lab.test", Name: "DC01"},
+			{RefID: 42, Plane: "cloud", Kind: "app_sp", RefKey: "app-1", Name: "Payments API"},
+		},
 	}})
 	if !bytes.HasPrefix(out, []byte("\xEF\xBB\xBF")) {
 		t.Fatal("CSV lost the UTF-8 BOM")
@@ -353,6 +357,12 @@ func TestFindingsCSVNeutralizesFormulas(t *testing.T) {
 	}
 	if strings.HasPrefix(row[3], "'") {
 		t.Errorf("plain severity %q should not be prefixed", row[3])
+	}
+	if len(records[0]) != 12 || records[0][11] != "Asset Refs" {
+		t.Fatalf("CSV header = %#v", records[0])
+	}
+	if row[11] != "intranet/host:dc01.lab.test; cloud/app_sp:app-1" {
+		t.Errorf("asset refs column = %q", row[11])
 	}
 }
 

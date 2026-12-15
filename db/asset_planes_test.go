@@ -308,12 +308,24 @@ func TestAssetPlaneCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceID, err := store.UpsertSource(scope.ID, AssetPlaneIntranet, "ad_directory", "test-ad", "Test AD", map[string]any{"domain": "northstar.test"}, "", true, "ready")
+	source, err := store.SaveSource(scope, AssetPlaneIntranet, 0, AssetPlaneSourceInput{
+		SourceKind: "ad_directory",
+		SourceKey:  "test-ad",
+		Name:       "Test AD",
+		Config: map[string]any{
+			"url":     "ldaps://dc.northstar.test:636",
+			"base_dn": "DC=northstar,DC=test",
+		},
+		Credentials: map[string]string{
+			"bind_dn":  "CN=svc,DC=northstar,DC=test",
+			"password": "test-password",
+		},
+	})
 	if err != nil {
-		t.Fatalf("upsert source: %v", err)
+		t.Fatalf("save source: %v", err)
 	}
 	now := time.Now()
-	if err := store.SetCapability(sourceID, "ad_directory", "ready", "", &now); err != nil {
+	if err := store.SetCapability(source.ID, "ad_directory", "ready", "", &now); err != nil {
 		t.Fatalf("set capability: %v", err)
 	}
 	overview, err := store.Overview(AssetPlaneIntranet, scope)

@@ -14,14 +14,15 @@ package notify
 // findings/tasks/assets tables.
 type Snapshot struct {
 	// Event kind: finding_created / finding_status_changed / llm_quota_alert
-	Kind      string  `json:"kind"`
-	FindingID int64   `json:"finding_id,omitempty"`
-	TaskID    int64   `json:"task_id,omitempty"`
-	VulnClass string  `json:"vulnclass,omitempty"`
-	Name      string  `json:"name,omitempty"`
-	Severity  string  `json:"severity,omitempty"`
-	Summary   string  `json:"summary,omitempty"`
-	AssetIDs  []int64 `json:"asset_ids,omitempty"`
+	Kind        string  `json:"kind"`
+	FindingID   int64   `json:"finding_id,omitempty"`
+	TaskID      int64   `json:"task_id,omitempty"`
+	VulnClass   string  `json:"vulnclass,omitempty"`
+	Name        string  `json:"name,omitempty"`
+	Severity    string  `json:"severity,omitempty"`
+	Summary     string  `json:"summary,omitempty"`
+	AssetIDs    []int64 `json:"asset_ids,omitempty"`
+	AssetRefIDs []int64 `json:"asset_ref_ids,omitempty"`
 	// Non-empty only when kind=finding_status_changed.
 	FromStatus string `json:"from_status,omitempty"`
 	ToStatus   string `json:"to_status,omitempty"`

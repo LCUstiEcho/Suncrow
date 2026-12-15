@@ -63,11 +63,17 @@ export const JOIN_STATE_LABELS: Record<string, string> = {
 
 export const CAPABILITY_LABELS: Record<string, string> = {
   ad_directory: planeText("AD 目录", "AD directory"),
+  ad_acl: planeText("ACL 与委派", "ACL & delegation"),
+  ad_adcs: planeText("ADCS 证书服务", "ADCS"),
+  ad_ou_gpo: planeText("OU 与 GPO", "OU & GPO"),
   internal_scan: planeText("内网扫描", "Internal scan"),
   entra_directory: planeText("Entra 目录", "Entra directory"),
   entra_pim: planeText("PIM 特权身份", "Privileged Identity Management"),
   entra_conditional_access: planeText("条件访问", "Conditional Access"),
   entra_rbac: planeText("Azure RBAC", "Azure RBAC"),
+  entra_app_grants: planeText("应用权限授权", "App permission grants"),
+  entra_federation: planeText("联合与混合同步", "Federation & hybrid sync"),
+  entra_external_tenants: planeText("外部租户", "External tenants"),
   entra_intune: planeText("Intune 设备合规", "Intune / device compliance"),
 };
 
@@ -91,6 +97,11 @@ export const CAPABILITY_STATE_META: Record<AssetPlaneCapabilityState, { label: s
     label: planeText("正常", "Ready"),
     dot: "bg-emerald-500",
     badge: "border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-400",
+  },
+  empty: {
+    label: planeText("已同步 · 无数据", "Synced, no data"),
+    dot: "bg-slate-400",
+    badge: "border-border bg-muted/35 text-muted-foreground",
   },
   stale: {
     label: planeText("已过期", "Stale"),
@@ -118,6 +129,9 @@ export const SOURCE_LABELS: Record<string, string> = {
   internal_scan: planeText("内网扫描", "Internal scan"),
   ad_directory: planeText("AD 目录", "AD directory"),
   entra_directory: planeText("Entra 目录", "Entra directory"),
+  ad: planeText("AD 目录", "AD directory"),
+  local: planeText("本地", "Local"),
+  dhcp_lease: planeText("DHCP 租约", "DHCP lease"),
   manual: planeText("手动", "Manual"),
   import: planeText("导入", "Import"),
   scan: planeText("扫描", "Scan"),
@@ -164,7 +178,7 @@ export function hasConfiguredCapability(capabilities: AssetPlaneCapability[], ke
 }
 
 export function isCapabilitySettled(state: AssetPlaneCapabilityState): boolean {
-  return state === "ready" || state === "stale";
+  return state === "ready" || state === "empty" || state === "stale";
 }
 
 export function capabilityRollup(capabilities: AssetPlaneCapability[], keys: string[]): AssetPlaneCapabilityState {
@@ -176,11 +190,46 @@ export function capabilityRollup(capabilities: AssetPlaneCapability[], keys: str
     "stale",
     "configured_not_synced",
     "ready",
+    "empty",
     "disabled",
     "unsupported",
     "not_configured",
   ];
   return precedence.find((state) => matched.some((item) => item.state === state)) ?? "not_configured";
+}
+
+function capabilityStateFor(capabilities: AssetPlaneCapability[], key: string): AssetPlaneCapabilityState {
+  return capabilities.find((item) => item.key === key)?.state ?? "not_configured";
+}
+
+function settledCapabilityState(capabilities: AssetPlaneCapability[], keys: string[]): AssetPlaneCapabilityState {
+  const states = keys.map((key) => capabilityStateFor(capabilities, key));
+  const settled = states.filter(isCapabilitySettled);
+  if (settled.includes("ready")) return "ready";
+  if (settled.includes("empty")) return "empty";
+  if (settled.includes("stale")) return "stale";
+  return capabilityRollup(capabilities, keys);
+}
+
+function adDirectoryNote(state: AssetPlaneCapabilityState): string {
+  switch (state) {
+    case "not_configured":
+      return planeText("AD 目录未配置", "AD directory not configured");
+    case "configured_not_synced":
+      return planeText("AD 目录待同步", "AD directory pending sync");
+    case "syncing":
+      return planeText("AD 目录同步中", "AD directory syncing");
+    case "error":
+      return planeText("AD 目录异常", "AD directory error");
+    case "stale":
+      return planeText("AD 目录已过期", "AD directory stale");
+    case "disabled":
+      return planeText("AD 目录已停用", "AD directory disabled");
+    case "unsupported":
+      return planeText("AD 目录不支持", "AD directory unsupported");
+    default:
+      return planeText("AD 目录已同步", "AD directory synced");
+  }
 }
 
 export function statusTone(status: string): string {
@@ -210,19 +259,29 @@ export function buildPlaneSummaryCards(plane: AssetPlaneKind, overview: AssetPla
   if (plane === "intranet") {
     const domainHosts = joinStates.ad_domain ?? 0;
     const workgroupHosts = (joinStates.workgroup ?? 0) + (joinStates.standalone ?? 0);
-    const hostState = capabilityRollup(capabilities, ["internal_scan", "ad_directory"]);
-    const adState = capabilityRollup(capabilities, ["ad_directory", "internal_scan"]);
-    const identityState = capabilityRollup(capabilities, ["internal_scan", "ad_directory"]);
-    const adSettled = isCapabilitySettled(capabilityRollup(capabilities, ["ad_directory"]));
+    const hostState = settledCapabilityState(capabilities, ["internal_scan", "ad_directory"]);
+    const adState = hostState;
+    const identityState = hostState;
+    const adDirectoryState = capabilityStateFor(capabilities, "ad_directory");
+    const scanState = capabilityStateFor(capabilities, "internal_scan");
+    const adSettled = isCapabilitySettled(adDirectoryState);
+    const scanSettled = isCapabilitySettled(scanState);
+    const directoryNote = adDirectoryNote(adDirectoryState);
+    const hostDetail =
+      domainHosts + workgroupHosts > 0 || adSettled
+        ? planeText(
+            `AD 域主机 ${domainHosts} · 工作组/独立 ${workgroupHosts}`,
+            `AD hosts ${domainHosts} · workgroup/standalone ${workgroupHosts}`,
+          )
+        : scanSettled
+          ? planeText(`内网扫描已完成 · ${directoryNote}`, `Internal scan completed · ${directoryNote}`)
+          : planeText("AD 域主机 / 工作组与独立主机拆分", "AD hosts / workgroup and standalone split");
     return [
       {
         key: "host",
         label: planeText("内网主机", "Intranet hosts"),
         value: counts.host ?? 0,
-        detail: planeText(
-          `AD 域主机 ${domainHosts} · 工作组/独立 ${workgroupHosts}`,
-          `AD hosts ${domainHosts} · workgroup/standalone ${workgroupHosts}`,
-        ),
+        detail: hostDetail,
         icon: ServerIcon,
         tone: "bg-sky-500/10 text-sky-600",
         capabilityState: hostState,
@@ -232,7 +291,11 @@ export function buildPlaneSummaryCards(plane: AssetPlaneKind, overview: AssetPla
         key: "ad_domain",
         label: planeText("AD域", "AD domains"),
         value: counts.ad_domain ?? 0,
-        detail: planeText("林 / 域边界与认证服务线索", "Forest/domain boundaries and auth services"),
+        detail: adSettled
+          ? planeText("林 / 域边界与认证服务线索", "Forest/domain boundaries and auth services")
+          : scanSettled
+            ? planeText(`扫描发现的 AD 线索 · ${directoryNote}`, `AD clues from scan · ${directoryNote}`)
+            : planeText("林 / 域边界与认证服务线索", "Forest/domain boundaries and auth services"),
         icon: Building2Icon,
         tone: "bg-violet-500/10 text-violet-600",
         capabilityState: adState,
@@ -242,7 +305,11 @@ export function buildPlaneSummaryCards(plane: AssetPlaneKind, overview: AssetPla
         key: "domain_controller",
         label: planeText("域控", "Domain controllers"),
         value: counts.domain_controller ?? 0,
-        detail: planeText("主机关键角色子集", "Subset of hosts with DC role"),
+        detail: adSettled
+          ? planeText("主机关键角色子集", "Subset of hosts with DC role")
+          : scanSettled
+            ? planeText(`扫描主机角色子集 · ${directoryNote}`, `Scanned host role subset · ${directoryNote}`)
+            : planeText("主机关键角色子集", "Subset of hosts with DC role"),
         icon: ShieldCheckIcon,
         tone: "bg-amber-500/10 text-amber-600",
         capabilityState: adState,
@@ -258,8 +325,8 @@ export function buildPlaneSummaryCards(plane: AssetPlaneKind, overview: AssetPla
               `AD ${counts.ad_identity ?? 0} · local ${counts.local_identity ?? 0}`,
             )
           : planeText(
-              `AD 目录未配置 · 本地 ${counts.local_identity ?? 0}`,
-              `AD directory not configured · local ${counts.local_identity ?? 0}`,
+              `${directoryNote} · 本地 ${counts.local_identity ?? 0}`,
+              `${directoryNote} · local ${counts.local_identity ?? 0}`,
             ),
         icon: UsersIcon,
         tone: "bg-emerald-500/10 text-emerald-600",
@@ -319,6 +386,22 @@ export function planeHasConfiguredSource(plane: AssetPlaneKind, overview: AssetP
   return plane === "intranet"
     ? hasConfiguredCapability(capabilities, ["internal_scan", "ad_directory"])
     : hasConfiguredCapability(capabilities, ["entra_directory"]);
+}
+
+/**
+ * A zero count is only trustworthy when every capability that can contribute
+ * to that asset type has completed at least one collection. Otherwise the
+ * chip hides the number instead of presenting an uncollected source as empty.
+ */
+export function planeTypeCountReady(plane: AssetPlaneKind, type: string, overview: AssetPlaneOverview | null): boolean {
+  const capabilities = overview?.capabilities ?? [];
+  const keys =
+    plane === "cloud"
+      ? ["entra_directory"]
+      : type === "service" || type === "app" || type === "endpoint"
+        ? ["internal_scan"]
+        : ["internal_scan", "ad_directory"];
+  return keys.some((key) => isCapabilitySettled(capabilityStateFor(capabilities, key)));
 }
 
 export function planeHealthSummary(overview: AssetPlaneOverview | null): {

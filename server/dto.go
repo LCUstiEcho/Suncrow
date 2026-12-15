@@ -81,6 +81,50 @@ type PlanningDTO struct {
 	NextCheckAt *string `json:"next_check_at"`
 }
 
+// TaskDetailDTO is the single-task detail payload: the task plus its
+// cross-plane asset references. List endpoints keep TaskDTO lean and do not
+// compute references.
+type TaskDetailDTO struct {
+	TaskDTO
+	AssetRefs []TaskAssetRefDTO `json:"asset_refs,omitempty"`
+}
+
+type TaskAssetRefDTO struct {
+	RefID        string `json:"ref_id"`
+	Plane        string `json:"plane"`
+	Kind         string `json:"kind"`
+	Name         string `json:"name"`
+	RefKey       string `json:"ref_key,omitempty"`
+	OwnerScope   string `json:"owner_scope,omitempty"`
+	OwnerScopeID string `json:"owner_scope_id,omitempty"`
+	Role         string `json:"role,omitempty"`
+	SourceKind   string `json:"source_kind,omitempty"`
+}
+
+func taskAssetRefDTOs(refs []db.TaskAssetRef) []TaskAssetRefDTO {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]TaskAssetRefDTO, 0, len(refs))
+	for _, ref := range refs {
+		item := TaskAssetRefDTO{
+			RefID:      i64s(ref.RefID),
+			Plane:      ref.Plane,
+			Kind:       ref.Kind,
+			Name:       ref.Name,
+			RefKey:     ref.RefKey,
+			OwnerScope: ref.OwnerScope,
+			Role:       ref.Role,
+			SourceKind: ref.SourceKind,
+		}
+		if ref.OwnerScopeID > 0 {
+			item.OwnerScopeID = i64s(ref.OwnerScopeID)
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 func planningDTO(p db.PlanningProgress) *PlanningDTO {
 	if p.State == "" {
 		return nil
@@ -378,6 +422,7 @@ type FindingDTO struct {
 	SourceTaskID    string            `json:"source_task_id,omitempty"`
 	Inherited       bool              `json:"inherited,omitempty"`
 	Assets          []FindingAssetDTO `json:"assets,omitempty"`
+	AssetRefs       []AssetRefDTO     `json:"asset_refs,omitempty"`
 	TS              string            `json:"ts"`
 }
 
@@ -386,6 +431,41 @@ type FindingAssetDTO struct {
 	ID    string `json:"id"`
 	Type  string `json:"type"`
 	Label string `json:"label"`
+}
+
+// AssetRefDTO is a cross-plane reference summary attached to findings, tasks
+// and AI read models. It carries identifiers and labels only, never evidence or
+// credentials.
+type AssetRefDTO struct {
+	RefID        string `json:"ref_id"`
+	Plane        string `json:"plane"`
+	Kind         string `json:"kind"`
+	Name         string `json:"name"`
+	RefKey       string `json:"ref_key,omitempty"`
+	OwnerScope   string `json:"owner_scope,omitempty"`
+	OwnerScopeID string `json:"owner_scope_id,omitempty"`
+}
+
+func findingAssetRefDTOs(refs []db.AssetRefSummary) []AssetRefDTO {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]AssetRefDTO, 0, len(refs))
+	for _, ref := range refs {
+		item := AssetRefDTO{
+			RefID:      i64s(ref.RefID),
+			Plane:      ref.Plane,
+			Kind:       ref.Kind,
+			Name:       ref.Name,
+			RefKey:     ref.RefKey,
+			OwnerScope: ref.OwnerScope,
+		}
+		if ref.OwnerScopeID > 0 {
+			item.OwnerScopeID = i64s(ref.OwnerScopeID)
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 // assetLabel renders an asset's most identifying field for compact display.
@@ -470,6 +550,7 @@ func findingDTOsForOwner(taskID, description string, in []*db.Node, meta map[int
 			d.Status = m.Status
 			d.TrafficCount = m.TrafficCount
 			d.Assets = findingAssetDTOs(m.AssetIDs, assets)
+			d.AssetRefs = findingAssetRefDTOs(m.AssetRefs)
 		}
 		out = append(out, d)
 	}
@@ -518,6 +599,7 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		TS:          rfc3339(f.CreatedAt),
 	}
 	d.Assets = findingAssetDTOs(f.AssetIDs, assets)
+	d.AssetRefs = findingAssetRefDTOs(f.AssetRefs)
 	if f.DuplicateOf != nil {
 		d.DuplicateOf = i64s(*f.DuplicateOf)
 	}

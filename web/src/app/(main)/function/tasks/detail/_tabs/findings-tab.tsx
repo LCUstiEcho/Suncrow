@@ -7,6 +7,7 @@ import Link from "next/link";
 import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -77,9 +78,9 @@ function Row({
           </div>
         </button>
         <Badge variant="outline">{t("Traffic evidence {count}", { count: f.traffic_count ?? 0 })}</Badge>
-        {f.assets && f.assets.length > 0 && (
+        {(f.assets?.length ?? 0) > 0 || Boolean(f.asset_refs?.some((ref) => ref.plane !== "external")) ? (
           <div className="hidden shrink-0 flex-wrap justify-end gap-1 sm:flex">
-            {f.assets.slice(0, 2).map((a) => (
+            {f.assets?.slice(0, 2).map((a) => (
               <code
                 key={a.id}
                 className="max-w-[10rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
@@ -88,9 +89,12 @@ function Row({
                 {a.label}
               </code>
             ))}
-            {f.assets.length > 2 && <span className="text-xs text-muted-foreground">+{f.assets.length - 2}</span>}
+            {f.assets && f.assets.length > 2 && (
+              <span className="text-xs text-muted-foreground">+{f.assets.length - 2}</span>
+            )}
+            <AssetRefBadges refs={f.asset_refs} max={2} />
           </div>
-        )}
+        ) : null}
         {f.finding_id && !f.inherited ? (
           <Select value={f.status} onValueChange={(v) => onStatus(f, v as FindingStatus)}>
             <SelectTrigger size="sm" className="h-7 w-28 shrink-0 border-none px-1 shadow-none focus-visible:ring-0">

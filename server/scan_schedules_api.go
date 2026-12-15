@@ -14,6 +14,8 @@ type scanScheduleBody struct {
 	ProfileID           int64           `json:"profile_id"`
 	CompanyID           int64           `json:"company_id"`
 	Scope               json.RawMessage `json:"scope"`
+	AssetPlane          string          `json:"asset_plane"`
+	NetworkScopeID      *int64          `json:"network_scope_id"`
 	NodePlacement       string          `json:"node_placement"`
 	PinnedNodeID        *int64          `json:"pinned_node_id"`
 	AllowRemoteOverflow bool            `json:"allow_remote_overflow"`
@@ -29,7 +31,8 @@ type scanScheduleBody struct {
 func (b scanScheduleBody) req(createdBy string) db.CreateScanScheduleReq {
 	return db.CreateScanScheduleReq{
 		Name: b.Name, ProfileID: b.ProfileID, CompanyID: b.CompanyID,
-		Scope: b.Scope, NodePlacement: b.NodePlacement, PinnedNodeID: b.PinnedNodeID,
+		Scope: b.Scope, AssetPlane: b.AssetPlane, NetworkScopeID: b.NetworkScopeID,
+		NodePlacement: b.NodePlacement, PinnedNodeID: b.PinnedNodeID,
 		AllowRemoteOverflow: b.AllowRemoteOverflow, CronExpr: b.CronExpr,
 		Timezone: b.Timezone, GraceSeconds: b.GraceSeconds,
 		MissedPolicy: b.MissedPolicy, OverlapPolicy: b.OverlapPolicy,

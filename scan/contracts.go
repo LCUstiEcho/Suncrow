@@ -78,6 +78,11 @@ const (
 )
 
 const (
+	AssetPlaneExternal = "external"
+	AssetPlaneIntranet = "intranet"
+)
+
+const (
 	TargetSourceManual       = "manual"
 	TargetSourceAssetLibrary = "asset_library"
 	TargetSourceFOFA         = "fofa"
@@ -165,6 +170,8 @@ type Schedule struct {
 	ProfileID           int64           `json:"profile_id"`
 	CompanyID           *int64          `json:"company_id,omitempty"`
 	Scope               json.RawMessage `json:"scope"`
+	AssetPlane          string          `json:"asset_plane"`
+	NetworkScopeID      *int64          `json:"network_scope_id,omitempty"`
 	NodePlacement       string          `json:"node_placement"`
 	PinnedNodeID        *int64          `json:"pinned_node_id,omitempty"`
 	AllowRemoteOverflow bool            `json:"allow_remote_overflow"`
@@ -191,6 +198,8 @@ type Job struct {
 	ID                  int64           `json:"id"`
 	TaskID              *int64          `json:"task_id,omitempty"`
 	CompanyID           *int64          `json:"company_id,omitempty"`
+	AssetPlane          string          `json:"asset_plane"`
+	NetworkScopeID      *int64          `json:"network_scope_id,omitempty"`
 	Name                string          `json:"name"`
 	ProfileID           *int64          `json:"profile_id,omitempty"`
 	ProfileName         string          `json:"profile_name,omitempty"`
@@ -214,16 +223,18 @@ type Job struct {
 
 // JobFilter is the server-side filter for GET /api/scan/jobs.
 type JobFilter struct {
-	Status        string
-	Origin        string
-	TargetSource  string
-	NodePlacement string
-	NodeID        int64
-	ScheduleID    int64
-	CompanyID     int64
-	TaskID        int64
-	Limit         int
-	Offset        int
+	Status         string
+	Origin         string
+	TargetSource   string
+	NodePlacement  string
+	NodeID         int64
+	ScheduleID     int64
+	CompanyID      int64
+	TaskID         int64
+	AssetPlane     string
+	NetworkScopeID int64
+	Limit          int
+	Offset         int
 }
 
 // JobProgress is the display rollup for a job list. It is computed from the
@@ -583,6 +594,13 @@ func ValidJobStatus(v string) bool {
 		return true
 	}
 	return false
+}
+
+// ValidScanAssetPlane reports whether a scan job may target this resource
+// plane. Cloud directory sync is not a network scan, so only external and
+// intranet targets are accepted by the scan plane.
+func ValidScanAssetPlane(v string) bool {
+	return v == AssetPlaneExternal || v == AssetPlaneIntranet
 }
 
 func ValidStepStatus(v string) bool {

@@ -207,7 +207,7 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "Name", "Class", "Severity", "Status", "Report Stage", "Task", "Found At", "Summary", "Traffic Evidence Count", "Traffic Evidence IDs"})
+	_ = w.Write([]string{"ID", "Name", "Class", "Severity", "Status", "Report Stage", "Task", "Found At", "Summary", "Traffic Evidence Count", "Traffic Evidence IDs", "Asset Refs"})
 	for _, f := range items {
 		_ = w.Write([]string{
 			fmt.Sprintf("%d", f.ID),
@@ -221,10 +221,26 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 			csvCell(strings.TrimSpace(f.Summary)),
 			fmt.Sprint(len(f.TrafficBindings)),
 			csvCell(findingTrafficIDs(f)),
+			csvCell(findingAssetRefLabels(f.AssetRefs)),
 		})
 	}
 	w.Flush()
 	return buf.Bytes()
+}
+
+func findingAssetRefLabels(refs []db.AssetRefSummary) string {
+	labels := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		key := strings.TrimSpace(ref.RefKey)
+		if key == "" {
+			key = strings.TrimSpace(ref.Name)
+		}
+		if key == "" {
+			key = fmt.Sprintf("#%d", ref.RefID)
+		}
+		labels = append(labels, ref.Plane+"/"+ref.Kind+":"+key)
+	}
+	return strings.Join(labels, "; ")
 }
 
 // csvCell prefixes cells that spreadsheet apps treat as formulas. encoding/csv

@@ -30,10 +30,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -62,11 +62,12 @@ import {
   CompanyAssetScopeField,
   ScanFormSection,
   ScanPlacementSelect,
+  ScanResourcePlaneField,
+  scanPlacementDescription,
   TargetScopeField,
   WorkflowSelect,
-  scanPlacementDescription,
 } from "../_components/scan-form";
-import { ScanTime, scanTargets, scopeFromLines } from "../_components/scan-shared";
+import { ScanAssetPlaneBadge, ScanTime, scanTargets, scopeFromLines } from "../_components/scan-shared";
 
 type ScheduleMode = "interval" | "daily" | "weekly" | "monthly" | "custom";
 
@@ -196,14 +197,15 @@ function overlapPolicyLabel(policy: ScanSchedule["overlap_policy"]): string {
   return policy === "queue_one" ? t("Queue one") : t("Skip while running");
 }
 
-const RUN_STATE_META: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
-  fired: { label: "Fired", variant: "default" },
-  manual: { label: "Manual run", variant: "outline" },
-  skipped_overlap: { label: "Skipped · overlap", variant: "secondary" },
-  skipped_missed: { label: "Skipped · missed", variant: "secondary" },
-  blocked_scope: { label: "Blocked · scope", variant: "destructive" },
-  failed: { label: "Failed", variant: "destructive" },
-};
+const RUN_STATE_META: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> =
+  {
+    fired: { label: "Fired", variant: "default" },
+    manual: { label: "Manual run", variant: "outline" },
+    skipped_overlap: { label: "Skipped · overlap", variant: "secondary" },
+    skipped_missed: { label: "Skipped · missed", variant: "secondary" },
+    blocked_scope: { label: "Blocked · scope", variant: "destructive" },
+    failed: { label: "Failed", variant: "destructive" },
+  };
 
 export default function ScanSchedulesPage() {
   const router = useRouter();
@@ -286,11 +288,7 @@ export default function ScanSchedulesPage() {
     }
   };
 
-  const bulkApply = async (
-    items: ScanSchedule[],
-    action: (id: number) => Promise<unknown>,
-    successMessage: string,
-  ) => {
+  const bulkApply = async (items: ScanSchedule[], action: (id: number) => Promise<unknown>, successMessage: string) => {
     if (items.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     let done = 0;
@@ -500,10 +498,7 @@ export default function ScanSchedulesPage() {
         </Card>
       )}
 
-      <Dialog
-        open={deleteTargets.length > 0}
-        onOpenChange={(open) => !open && !deleteBusy && setDeleteTargets([])}
-      >
+      <Dialog open={deleteTargets.length > 0} onOpenChange={(open) => !open && !deleteBusy && setDeleteTargets([])}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{t("Permanently delete {count}", { count: deleteTargets.length })}</DialogTitle>
@@ -567,6 +562,7 @@ function ScheduleRow({
           <Badge variant="outline" className="text-[10px] text-muted-foreground">
             {schedule.node_placement}
           </Badge>
+          <ScanAssetPlaneBadge plane={schedule.asset_plane} networkScopeId={schedule.network_scope_id} />
         </div>
       </TableCell>
       <TableCell>
@@ -707,6 +703,8 @@ function ScheduleDialog({
   const [companyId, setCompanyId] = React.useState("0");
   const [useCompanyAssets, setUseCompanyAssets] = React.useState(false);
   const [icps, setICPs] = React.useState("");
+  const [assetPlane, setAssetPlane] = React.useState<"external" | "intranet">("external");
+  const [networkScopeId, setNetworkScopeId] = React.useState("");
   const [busy, setBusy] = React.useState(false);
 
   const defaultTimezone = React.useMemo(() => {
@@ -744,6 +742,8 @@ function ScheduleDialog({
       setName(edit.name);
       setTargets(scanTargets(edit.scope as Record<string, unknown>).join("\n"));
       setCompanyId(edit.company_id ? String(edit.company_id) : "0");
+      setAssetPlane(edit.asset_plane === "intranet" ? "intranet" : "external");
+      setNetworkScopeId(edit.network_scope_id ? String(edit.network_scope_id) : "");
       setUseCompanyAssets(edit.scope?.company_assets === true);
       setICPs(Array.isArray(edit.scope?.icps) ? (edit.scope.icps as string[]).join("\n") : "");
       setProfileId(String(edit.profile_id));
@@ -767,6 +767,8 @@ function ScheduleDialog({
       setName("");
       setTargets("");
       setCompanyId("0");
+      setAssetPlane("external");
+      setNetworkScopeId("");
       setUseCompanyAssets(false);
       setICPs("");
       setMode("daily");
@@ -864,9 +866,9 @@ function ScheduleDialog({
       name: name.trim(),
       profile_id: Number(profileId) || 0,
       company_id: companyId !== "" && companyId !== "0" ? Number(companyId) : undefined,
-      scope: useCompanyScope
-        ? { ...scope, company_assets: useCompanyAssets, icps: icpValues }
-        : scope,
+      asset_plane: assetPlane,
+      network_scope_id: assetPlane === "intranet" && networkScopeId ? Number(networkScopeId) : undefined,
+      scope: useCompanyScope ? { ...scope, company_assets: useCompanyAssets, icps: icpValues } : scope,
       cron_expr: cron.trim(),
       timezone: timezone.trim(),
       node_placement: placement,
@@ -924,9 +926,7 @@ function ScheduleDialog({
             <CalendarClockIcon className="size-4" />
           </span>
           <div className="grid min-w-0 flex-1 gap-1 pr-7">
-            <DialogTitle className="text-base">
-              {edit ? t("Edit scan schedule") : t("New scan schedule")}
-            </DialogTitle>
+            <DialogTitle className="text-base">{edit ? t("Edit scan schedule") : t("New scan schedule")}</DialogTitle>
             <DialogDescription className="text-xs leading-relaxed">
               {t(
                 "Choose a recurring time or use advanced Cron in an IANA timezone. The schedule creates jobs; execution still uses the same lease queue and node placement.",
@@ -965,11 +965,8 @@ function ScheduleDialog({
                 icon={CalendarClockIcon}
                 title={t("Run frequency")}
               >
-                <div
-                  role="group"
-                  aria-label={t("Run frequency")}
-                  className="grid grid-cols-5 gap-1 rounded-xl border border-border/60 bg-background/40 p-1"
-                >
+                <fieldset className="m-0 grid min-w-0 grid-cols-5 gap-1 rounded-xl border border-border/60 bg-background/40 p-1">
+                  <legend className="sr-only">{t("Run frequency")}</legend>
                   {modes.map((item) => {
                     const ModeIcon = item.icon;
                     const active = mode === item.value;
@@ -991,12 +988,13 @@ function ScheduleDialog({
                       </button>
                     );
                   })}
-                </div>
+                </fieldset>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
                     className="mr-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-muted/60 text-muted-foreground"
                     title={t("Quick presets")}
+                    role="img"
                     aria-label={t("Quick presets")}
                   >
                     <SparklesIcon className="size-3" />
@@ -1242,11 +1240,25 @@ function ScheduleDialog({
                 <CompanyAssetScopeField
                   idPrefix="scan-schedule"
                   companyId={companyId}
-                  onCompanyChange={setCompanyId}
+                  onCompanyChange={(value) => {
+                    setCompanyId(value);
+                    setNetworkScopeId("");
+                  }}
                   useAssets={useCompanyAssets}
                   onUseAssetsChange={setUseCompanyAssets}
                   icps={icps}
                   onICPsChange={setICPs}
+                />
+                <ScanResourcePlaneField
+                  idPrefix="scan-schedule"
+                  assetPlane={assetPlane}
+                  onAssetPlaneChange={(value) => {
+                    setAssetPlane(value);
+                    if (value === "external") setNetworkScopeId("");
+                  }}
+                  companyId={companyId}
+                  networkScopeId={networkScopeId}
+                  onNetworkScopeChange={setNetworkScopeId}
                 />
               </ScanFormSection>
 

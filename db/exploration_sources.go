@@ -378,7 +378,22 @@ func (s *ExplorationStore) ActivityByIDsWithSources(ids []int64) ([]Activity, er
 // direct source. Inherited entries retain their owning task id so API/UI callers
 // can present them as immutable context.
 func (s *ExplorationStore) AssetRefsWithSources(assetID int64) ([]AssetRef, error) {
-	out, err := s.AssetRefs(assetID)
+	return s.assetRefsWithSources(func(store *ExplorationStore) ([]AssetRef, error) {
+		return store.AssetRefs(assetID)
+	})
+}
+
+// AssetRefsWithSourcesByAssetRefID returns nodes linked to a cross-plane asset
+// reference from this exploration and each direct source. Inherited entries
+// retain their owning task id so API/UI callers can present immutable context.
+func (s *ExplorationStore) AssetRefsWithSourcesByAssetRefID(assetRefID int64) ([]AssetRef, error) {
+	return s.assetRefsWithSources(func(store *ExplorationStore) ([]AssetRef, error) {
+		return store.AssetRefsByAssetRefID(assetRefID)
+	})
+}
+
+func (s *ExplorationStore) assetRefsWithSources(load func(*ExplorationStore) ([]AssetRef, error)) ([]AssetRef, error) {
+	out, err := load(s)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +402,7 @@ func (s *ExplorationStore) AssetRefsWithSources(assetID int64) ([]AssetRef, erro
 		return nil, err
 	}
 	for _, source := range sources {
-		refs, err := source.Store.AssetRefs(assetID)
+		refs, err := load(source.Store)
 		if err != nil {
 			return nil, err
 		}

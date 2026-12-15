@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { CpuIcon, NetworkIcon, ServerIcon, WorkflowIcon } from "lucide-react";
+import { CpuIcon, Globe2Icon, NetworkIcon, ServerIcon, WorkflowIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { Company, ScanProfile } from "@/lib/types";
+import type { AssetPlaneNetworkScope, Company, ScanProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { scopeFromLines } from "./scan-shared";
@@ -184,6 +184,124 @@ export function CompanyAssetScopeField({
   );
 }
 
+export function ScanResourcePlaneField({
+  idPrefix,
+  assetPlane,
+  onAssetPlaneChange,
+  companyId,
+  networkScopeId,
+  onNetworkScopeChange,
+}: {
+  idPrefix: string;
+  assetPlane: "external" | "intranet";
+  onAssetPlaneChange: (value: "external" | "intranet") => void;
+  companyId: string;
+  networkScopeId: string;
+  onNetworkScopeChange: (value: string) => void;
+}) {
+  const [scopes, setScopes] = React.useState<AssetPlaneNetworkScope[]>([]);
+  const [loading, setLoading] = React.useState(false);
+  const ownerScope = companyId !== "" && companyId !== "0" ? `company:${companyId}` : "unassigned";
+  const intranet = assetPlane === "intranet";
+
+  React.useEffect(() => {
+    if (!intranet) return;
+    let cancelled = false;
+    setLoading(true);
+    api
+      .assetPlaneNetworkScopes("intranet", ownerScope)
+      .then((res) => {
+        if (!cancelled) setScopes((res.items ?? []).filter((scope) => scope.status !== "archived"));
+      })
+      .catch(() => {
+        if (!cancelled) setScopes([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [intranet, ownerScope]);
+
+  const selectedScope = scopes.find((scope) => String(scope.id) === networkScopeId);
+  const value = networkScopeId || "auto";
+
+  return (
+    <div className="grid gap-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+      <div className="grid gap-2">
+        <span className="font-medium text-sm leading-none">{t("Resource plane")}</span>
+        <fieldset className="m-0 grid grid-cols-2 gap-2 p-0">
+          <legend className="sr-only">{t("Resource plane")}</legend>
+          <button
+            type="button"
+            aria-pressed={!intranet}
+            onClick={() => onAssetPlaneChange("external")}
+            className={cn(
+              "flex h-10 items-center gap-2 rounded-lg border px-3 text-left text-xs transition-colors",
+              !intranet
+                ? "border-sky-500/40 bg-sky-500/10 text-sky-700 shadow-xs dark:text-sky-300"
+                : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Globe2Icon className="size-3.5 shrink-0" />
+            <span className="min-w-0">
+              <span className="block truncate font-medium">{t("External")}</span>
+              <span className="block truncate text-[10px] opacity-75">{t("Public exposure")}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={intranet}
+            onClick={() => onAssetPlaneChange("intranet")}
+            className={cn(
+              "flex h-10 items-center gap-2 rounded-lg border px-3 text-left text-xs transition-colors",
+              intranet
+                ? "border-violet-500/40 bg-violet-500/10 text-violet-700 shadow-xs dark:text-violet-300"
+                : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <NetworkIcon className="size-3.5 shrink-0" />
+            <span className="min-w-0">
+              <span className="block truncate font-medium">{t("Intranet")}</span>
+              <span className="block truncate text-[10px] opacity-75">{t("Private network")}</span>
+            </span>
+          </button>
+        </fieldset>
+      </div>
+
+      {intranet && (
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${idPrefix}-network-scope`}>{t("Network scope")}</Label>
+          <Select value={value} onValueChange={(next) => onNetworkScopeChange(next === "auto" ? "" : next)}>
+            <SelectTrigger id={`${idPrefix}-network-scope`} className="h-9 w-full rounded-lg bg-background/70">
+              <SelectValue placeholder={t("Automatic provisional scope")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="auto">{t("Automatic provisional scope")}</SelectItem>
+              {scopes.map((scope) => (
+                <SelectItem key={scope.id} value={String(scope.id)}>
+                  {scope.name} · {scope.cidrs.join(", ")}
+                </SelectItem>
+              ))}
+              {networkScopeId && !loading && !selectedScope ? (
+                <SelectItem value={networkScopeId}>#{networkScopeId}</SelectItem>
+              ) : null}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {selectedScope
+              ? selectedScope.provisional
+                ? t("This provisional scope should be confirmed in the intranet asset plane.")
+                : t("Intranet results are attributed to this network scope.")
+              : t("When left automatic, the server creates or reuses a provisional scope for this target set.")}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function WorkflowSelect({
   value,
   onValueChange,
@@ -213,9 +331,7 @@ export function WorkflowSelect({
               </Badge>
             </span>
           ) : (
-            <span className="truncate text-sm text-muted-foreground">
-              {placeholder ?? t("Built-in web baseline")}
-            </span>
+            <span className="truncate text-sm text-muted-foreground">{placeholder ?? t("Built-in web baseline")}</span>
           )}
           <span className="sr-only" aria-hidden="true">
             <SelectValue />

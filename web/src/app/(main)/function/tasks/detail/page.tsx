@@ -567,7 +567,7 @@ function TaskDetailInner() {
           <RetestsTab key={id} taskId={id} />
         </TabsContent>
         <TabsContent value="assets" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <AssetsTab taskId={id} />
+          <AssetsTab taskId={id} assetRefs={task?.asset_refs} />
         </TabsContent>
         <TabsContent value="credentials" className="mt-0 flex min-h-0 flex-1 flex-col">
           <CredentialsTab taskId={id} />
