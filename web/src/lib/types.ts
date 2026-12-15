@@ -484,6 +484,152 @@ export interface AssetOverview {
   top_companies: AssetCompanyCount[];
 }
 
+// ---- Resource planes (external | intranet | cloud) ----
+export type AssetPlane = "external" | "intranet" | "cloud";
+export type AssetPlaneKind = "intranet" | "cloud";
+
+export interface AssetOwnerScope {
+  id?: number;
+  kind: "company" | "unassigned" | "all";
+  company_id?: number;
+  value: string;
+  company_name?: string;
+}
+
+export type AssetPlaneCapabilityState =
+  | "not_configured"
+  | "configured_not_synced"
+  | "syncing"
+  | "ready"
+  | "stale"
+  | "error"
+  | "disabled"
+  | "unsupported";
+
+export interface AssetPlaneCapability {
+  key: string;
+  label: string;
+  state: AssetPlaneCapabilityState;
+  source_id?: number;
+  source_name?: string;
+  last_success_at?: string;
+  stale_after?: string;
+  last_error?: string;
+}
+
+export interface AssetPlaneSource {
+  id: number;
+  name: string;
+  source_kind: string;
+  source_key: string;
+  enabled: boolean;
+  status: string;
+  last_attempt_at?: string;
+  last_success_at?: string;
+  stale_after?: string;
+  last_error?: string;
+}
+
+export interface AssetPlaneNetworkScope {
+  id: number;
+  name: string;
+  scope_kind: string;
+  cidrs: string[];
+  status: string;
+  provisional: boolean;
+  source_kind?: string;
+}
+
+export interface AssetPlaneOverview {
+  plane: AssetPlaneKind;
+  owner_scope: AssetOwnerScope;
+  counts: Record<string, number>;
+  join_states?: Record<string, number>;
+  missing_count: number;
+  network_scopes?: AssetPlaneNetworkScope[];
+  capabilities: AssetPlaneCapability[];
+  sources: AssetPlaneSource[];
+  generated_at: string;
+}
+
+export interface AssetPlaneItem {
+  ref_id: number;
+  kind: string;
+  subtype?: string;
+  name: string;
+  secondary?: string;
+  scope?: string;
+  domain?: string;
+  join_state?: string;
+  summary?: string;
+  status: string;
+  last_seen?: string;
+  facet_a?: string;
+  facet_b?: string;
+  has_missing: boolean;
+  critical_roles?: string[];
+  services?: string[];
+  sources?: string[];
+  missing_fields?: string[];
+  attrs?: Record<string, unknown>;
+}
+
+export interface AssetPlaneFacetValue {
+  value: string;
+  label: string;
+  count: number;
+}
+
+export interface AssetPlaneFacetGroup {
+  key: string;
+  label: string;
+  values: AssetPlaneFacetValue[];
+}
+
+export interface AssetPlaneList {
+  plane: AssetPlaneKind;
+  owner_scope: AssetOwnerScope;
+  items: AssetPlaneItem[];
+  total: number;
+  count: number;
+  facets?: AssetPlaneFacetGroup[];
+}
+
+export interface AssetPlaneObservation {
+  source_kind: string;
+  source_id?: string;
+  method: string;
+  confidence: number;
+  first_seen: string;
+  last_seen: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface AssetPlaneRelation {
+  relation_kind: string;
+  direction: string;
+  state: string;
+  source_kind?: string;
+  source_id?: string;
+  confidence: number;
+  endpoint_role: string;
+  other_ref_id: number;
+  other_plane: string;
+  other_kind: string;
+  other_name: string;
+  last_seen: string;
+  confirmed_at?: string;
+}
+
+export interface AssetPlaneDetail {
+  plane: AssetPlaneKind;
+  owner_scope: AssetOwnerScope;
+  item: AssetPlaneItem;
+  fields: Record<string, unknown>;
+  observations: AssetPlaneObservation[];
+  relations: AssetPlaneRelation[];
+}
+
 export interface AssetHealth {
   http_total: number;
   status_covered: number;
