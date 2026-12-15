@@ -30,6 +30,7 @@ var wantPublicRoutes = []string{
 	"GET /api/health",
 	"GET /api/ready",
 	"GET /api/proxy/agent/{channel}/{os}/{arch}",
+	"GET /api/proxy/agent/install/{os}",
 	"GET /api/scan-node/v1/install.sh",
 	"POST /api/scan-node/v1/register",
 	"POST /api/scan-node/v1/heartbeat",

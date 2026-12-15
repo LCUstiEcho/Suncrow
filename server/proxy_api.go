@@ -148,6 +148,34 @@ func (s *Server) proxyEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, err)
 		return
 	}
+	in := s.proxyEnrollmentCommandInput(r, enrollment, token, ca)
+	commands := buildProxyEnrollmentCommands(in)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"token":                    token,
+		"expires_at":               enrollment.ExpiresAt,
+		"ca_fingerprint":           ca.Fingerprint(),
+		"panel_url":                in.PanelURL,
+		"execution_mode":           enrollment.ExecutionMode,
+		"build_channel":            enrollment.BuildChannel,
+		"command_linux":            commands.OneClickLinux,
+		"command_windows":          commands.OneClickWindows,
+		"one_click_linux":          commands.OneClickLinux,
+		"one_click_windows":        commands.OneClickWindows,
+		"install_command_linux":    commands.InstallLinux,
+		"install_command_windows":  commands.InstallWindows,
+		"download_command_linux":   commands.DownloadLinux,
+		"setup_command_linux":      commands.SetupLinux,
+		"download_command_windows": commands.DownloadWindows,
+		"setup_command_windows":    commands.SetupWindows,
+		"binary_path_linux":        commands.BinaryPathLinux,
+		"binary_path_windows":      commands.BinaryPathWindows,
+		"auto_download_linux":      len(in.LinuxChecksums) > 0,
+		"auto_download_windows":    in.WindowsChecksum != "",
+	})
+}
+
+func (s *Server) proxyEnrollmentCommandInput(r *http.Request, enrollment *db.ProxyEnrollment, token string, ca *link.CA) proxyEnrollmentCommandInput {
 	baseURL := s.agentBaseURL(r)
 	dataDirLinux := "/var/lib/suncrow/agent"
 	dataDirWindows := `C:\ProgramData\Suncrow\agent`
@@ -172,7 +200,7 @@ func (s *Server) proxyEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	commands := buildProxyEnrollmentCommands(proxyEnrollmentCommandInput{
+	return proxyEnrollmentCommandInput{
 		Channel:         enrollment.BuildChannel,
 		Mode:            enrollment.ExecutionMode,
 		PanelURL:        baseURL,
@@ -184,28 +212,7 @@ func (s *Server) proxyEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		WorkerMode:      enrollment.ExecutionMode == "worker",
 		LinuxChecksums:  linuxSums,
 		WindowsChecksum: windowsSum,
-	})
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"token":                    token,
-		"expires_at":               enrollment.ExpiresAt,
-		"ca_fingerprint":           ca.Fingerprint(),
-		"panel_url":                baseURL,
-		"execution_mode":           enrollment.ExecutionMode,
-		"build_channel":            enrollment.BuildChannel,
-		"command_linux":            commands.OneClickLinux,
-		"command_windows":          commands.OneClickWindows,
-		"one_click_linux":          commands.OneClickLinux,
-		"one_click_windows":        commands.OneClickWindows,
-		"download_command_linux":   commands.DownloadLinux,
-		"setup_command_linux":      commands.SetupLinux,
-		"download_command_windows": commands.DownloadWindows,
-		"setup_command_windows":    commands.SetupWindows,
-		"binary_path_linux":        commands.BinaryPathLinux,
-		"binary_path_windows":      commands.BinaryPathWindows,
-		"auto_download_linux":      len(linuxSums) > 0,
-		"auto_download_windows":    windowsSum != "",
-	})
+	}
 }
 
 func enrollmentBinaryNames(channel string) (linux, windows string) {

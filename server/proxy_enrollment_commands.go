@@ -28,6 +28,8 @@ type proxyEnrollmentCommandInput struct {
 type proxyEnrollmentCommands struct {
 	OneClickLinux     string
 	OneClickWindows   string
+	InstallLinux      string
+	InstallWindows    string
 	DownloadLinux     string
 	SetupLinux        string
 	DownloadWindows   string
@@ -62,12 +64,32 @@ func buildProxyEnrollmentCommands(in proxyEnrollmentCommandInput) proxyEnrollmen
 	return proxyEnrollmentCommands{
 		OneClickLinux:     linuxOneClick,
 		OneClickWindows:   windowsOneClickScript(in, windowsBin, windowsDownload),
+		InstallLinux:      installerShortCommand(in.DownloadBaseURL, "linux", in.Token),
+		InstallWindows:    installerShortCommand(in.DownloadBaseURL, "windows", in.Token),
 		DownloadLinux:     linuxDownloadStep,
 		SetupLinux:        linuxSetupStep,
 		DownloadWindows:   windowsDownloadScript(in, windowsBin, windowsDownload),
 		SetupWindows:      windowsSetupScript(in, windowsBin),
 		BinaryPathLinux:   linuxBin,
 		BinaryPathWindows: windowsBin,
+	}
+}
+
+func installerShortCommand(downloadBaseURL, goos, token string) string {
+	base := strings.TrimRight(strings.TrimSpace(downloadBaseURL), "/")
+	token = strings.TrimSpace(token)
+	if base == "" || token == "" {
+		return ""
+	}
+	url := base + "/api/proxy/agent/install/" + goos + "?token=" + token
+	switch goos {
+	case "linux":
+		return "curl -fsSL " + shellQuote(url) + " | sudo sh"
+	case "windows":
+		return `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm '` +
+			strings.ReplaceAll(url, "'", "''") + `' | iex"`
+	default:
+		return ""
 	}
 }
 

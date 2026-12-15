@@ -97,6 +97,13 @@ func TestEnrollmentBinaryPaths(t *testing.T) {
 func TestModernEnrollmentCommandsInstallStablePath(t *testing.T) {
 	commands := buildProxyEnrollmentCommands(enrollmentCommandTestInput())
 
+	if commands.InstallLinux != `curl -fsSL 'https://panel.example:9443/api/proxy/agent/install/linux?token=sc_enroll_0123456789abcdef0123456789abcdef' | sudo sh` {
+		t.Errorf("unexpected linux short install command: %q", commands.InstallLinux)
+	}
+	if commands.InstallWindows != `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm 'https://panel.example:9443/api/proxy/agent/install/windows?token=sc_enroll_0123456789abcdef0123456789abcdef' | iex"` {
+		t.Errorf("unexpected windows short install command: %q", commands.InstallWindows)
+	}
+
 	requireContains(t, "linux one-click", commands.OneClickLinux,
 		"set -eu",
 		`TMP="$(mktemp /tmp/suncrow-runner.XXXXXX)"`,
@@ -301,4 +308,19 @@ func TestWindowsDownloadCommandQuotesPanelBaseAndToken(t *testing.T) {
 		`$base = 'https://panel.example:9443/o''brien'`,
 		`$url = $base + '/api/proxy/agent/modern/windows/amd64?token=' + 'sc_enroll_quote''test_0123456789abcdef'`,
 	)
+	requireContains(t, "linux short install quoting", commands.InstallLinux,
+		`curl -fsSL 'https://panel.example:9443/o'\''brien/api/proxy/agent/install/linux?token=sc_enroll_quote'\''test_0123456789abcdef' | sudo sh`,
+	)
+	requireContains(t, "windows short install quoting", commands.InstallWindows,
+		`powershell -NoProfile -ExecutionPolicy Bypass -Command "irm 'https://panel.example:9443/o''brien/api/proxy/agent/install/windows?token=sc_enroll_quote''test_0123456789abcdef' | iex"`,
+	)
+}
+
+func TestShortInstallCommandsRequireDownloadBaseURL(t *testing.T) {
+	in := enrollmentCommandTestInput()
+	in.DownloadBaseURL = ""
+	commands := buildProxyEnrollmentCommands(in)
+	if commands.InstallLinux != "" || commands.InstallWindows != "" {
+		t.Fatalf("expected empty short install commands, got %q / %q", commands.InstallLinux, commands.InstallWindows)
+	}
 }
