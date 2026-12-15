@@ -38,6 +38,10 @@ import type {
   AssetInterceptRule,
   AssetInterceptRuleInput,
   AssetOverview,
+  AssetPlaneDetail,
+  AssetPlaneKind,
+  AssetPlaneList,
+  AssetPlaneOverview,
   AssetProvenance,
   AssetQualityReport,
   AssetScanHistoryItem,
@@ -881,6 +885,60 @@ export const api = {
     if (unassigned) p.set("unassigned", "1");
     const qs = p.toString();
     return get<AssetHealth>(`/assets/health${qs ? `?${qs}` : ""}`);
+  },
+  assetPlaneOverview: (plane: AssetPlaneKind, ownerScope: string) => {
+    const q = new URLSearchParams();
+    if (ownerScope) q.set("owner_scope", ownerScope);
+    const qs = q.toString();
+    return get<AssetPlaneOverview>(`/asset-planes/${plane}/overview${qs ? `?${qs}` : ""}`);
+  },
+  assetPlaneItems: (
+    plane: AssetPlaneKind,
+    params: {
+      ownerScope: string;
+      type?: string;
+      query?: string;
+      joinState?: string;
+      domain?: string;
+      facetA?: string;
+      facetB?: string;
+      source?: string;
+      missing?: boolean;
+      limit?: number;
+      offset?: number;
+      facets?: boolean;
+    },
+  ) => {
+    const p = new URLSearchParams();
+    if (params.ownerScope) p.set("owner_scope", params.ownerScope);
+    if (params.type && params.type !== "all") p.set("type", params.type);
+    if (params.query?.trim()) p.set("q", params.query.trim());
+    if (params.joinState) p.set("join_state", params.joinState);
+    if (params.domain) p.set("domain", params.domain);
+    if (params.facetA) p.set("facet_a", params.facetA);
+    if (params.facetB) p.set("facet_b", params.facetB);
+    if (params.source) p.set("source", params.source);
+    if (params.missing !== undefined) p.set("missing", params.missing ? "1" : "0");
+    if (params.limit) p.set("limit", String(params.limit));
+    if (params.offset) p.set("offset", String(params.offset));
+    if (params.facets === false) p.set("facets", "0");
+    return get<AssetPlaneList>(`/asset-planes/${plane}/items?${p.toString()}`).then((r) => ({
+      ...r,
+      items: arr(r?.items),
+      facets: arr(r?.facets),
+    }));
+  },
+  assetPlaneItem: (plane: AssetPlaneKind, refId: number, ownerScope: string) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return get<AssetPlaneDetail>(`/asset-planes/${plane}/items/${refId}?${p.toString()}`);
+  },
+  reassignAssetPlaneOwner: (plane: AssetPlaneKind, refId: number, ownerScope: string, currentOwnerScope: string) => {
+    const p = new URLSearchParams();
+    if (currentOwnerScope) p.set("owner_scope", currentOwnerScope);
+    return patch<AssetPlaneDetail>(`/asset-planes/${plane}/items/${refId}/owner?${p.toString()}`, {
+      owner_scope: ownerScope,
+    });
   },
   exportAssets: async (params: {
     format: "csv" | "json" | "xlsx";

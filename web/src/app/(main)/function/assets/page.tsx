@@ -92,6 +92,7 @@ import type {
   AssetFamilyDetail,
   AssetHealth,
   AssetOverview,
+  AssetPlane,
   AssetProvenance,
   AssetQualityReport,
   AssetScanHistoryItem,
@@ -103,6 +104,7 @@ import type {
 import { cn, copyText } from "@/lib/utils";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
 
+import { AppNetworkTargetsCard } from "./_components/app-network-targets-card";
 import { ArtifactImage } from "./_components/artifact-image";
 import {
   AssetFacetFilter,
@@ -112,7 +114,9 @@ import {
 } from "./_components/asset-facet-filter";
 import { AssetFamiliesPanel, FamilyDetailBody, familyKey } from "./_components/asset-families";
 import { AssetOverviewPanel } from "./_components/asset-overview";
-import { AppNetworkTargetsCard } from "./_components/app-network-targets-card";
+import { planeText } from "./_components/asset-plane-i18n";
+import { AssetPlanePanel } from "./_components/asset-plane-panel";
+import { AssetPlaneSwitch } from "./_components/asset-plane-switch";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
@@ -242,6 +246,10 @@ export default function AssetsPage() {
   const parsedURLCompany = Number(urlCompany);
   const urlCompanyId = Number.isInteger(parsedURLCompany) && parsedURLCompany > 0 ? parsedURLCompany : null;
   const companyId = unassignedOnly ? null : (urlCompanyId ?? storeCompanyId);
+  const ownerScope = unassignedOnly ? "unassigned" : companyId ? `company:${companyId}` : "all";
+  const [urlPlane] = useQueryState("plane", "external", ["external", "intranet", "cloud"]);
+  const plane = urlPlane as AssetPlane;
+  const [urlPlaneType] = useQueryState("type", "");
   const [urlTab, setUrlTab] = useQueryState("tab", "root_domain", TAB_KEYS);
   React.useEffect(() => {
     if (readQuery(window.location.search, "tab", "") === "company") router.replace("/function/companies");
@@ -334,6 +342,21 @@ export default function AssetsPage() {
   const [health, setHealth] = React.useState<AssetHealth | null>(null);
   const [overviewLoading, setOverviewLoading] = React.useState(false);
 
+  const selectPlane = React.useCallback(
+    (next: AssetPlane) => {
+      if (next === plane) return;
+      updateQuery({
+        plane: next === "external" ? null : next,
+        type: null,
+        ...(next === "external" ? {} : { tab: null }),
+      });
+    },
+    [plane],
+  );
+  const selectPlaneType = React.useCallback((next: string) => {
+    updateQuery({ type: next && next !== "all" ? next : null });
+  }, []);
+
   const setQuery = React.useCallback((value: string) => dispatch({ type: "queryChanged", query: value }), []);
   const setPage = React.useCallback(
     (value: React.SetStateAction<number>) => dispatch({ type: "pageChanged", page: value }),
@@ -403,19 +426,30 @@ export default function AssetsPage() {
 
   const refresh = React.useCallback(() => {
     loadMeta();
-    loadQuality();
-    loadOverview();
-    loadHealth();
+    if (plane === "external") {
+      loadQuality();
+      loadOverview();
+      loadHealth();
+    }
     dispatch({ type: "refreshRequested" });
     if (qualityOpen) void loadQualityRows();
-  }, [loadMeta, loadQuality, loadOverview, loadHealth, loadQualityRows, qualityOpen]);
+  }, [loadMeta, loadQuality, loadOverview, loadHealth, loadQualityRows, qualityOpen, plane]);
 
   React.useEffect(() => {
     loadMeta();
+  }, [loadMeta]);
+
+  React.useEffect(() => {
+    if (plane !== "external") return;
     loadQuality();
     loadOverview();
     loadHealth();
-  }, [loadMeta, loadQuality, loadOverview, loadHealth]);
+  }, [plane, loadQuality, loadOverview, loadHealth]);
+
+  React.useEffect(() => {
+    if (plane === "external") return;
+    setDetail(null);
+  }, [plane]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a company or quick-filter change intentionally resets server pagination.
   React.useEffect(() => dispatch({ type: "pagination/pageChanged", page: 0 }), [companyId, unassignedOnly, facets]);
@@ -427,6 +461,7 @@ export default function AssetsPage() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is an explicit manual-reload trigger.
   React.useEffect(() => {
+    if (plane !== "external") return;
     if (tab === "overview" || tab === "families") return;
     const request = ++assetsRequestRef.current;
     const dsl = effectiveQuery;
@@ -451,7 +486,7 @@ export default function AssetsPage() {
       clearTimeout(timer);
       if (assetsRequestRef.current === request) assetsRequestRef.current++;
     };
-  }, [tab, page, size, effectiveQuery, manualQuery, refreshKey, companyId, unassignedOnly]);
+  }, [plane, tab, page, size, effectiveQuery, manualQuery, refreshKey, companyId, unassignedOnly]);
 
   React.useEffect(() => {
     const lastPage = Math.max(0, Math.ceil(total / size) - 1);
@@ -467,11 +502,11 @@ export default function AssetsPage() {
         id: String(company.id),
         label: company.name,
         kind: "company" as const,
-        count: company.asset_count,
+        count: plane === "external" ? company.asset_count : undefined,
         company,
       })),
     ],
-    [companies],
+    [companies, plane],
   );
   const selectedCompanyFilter =
     companyFilterOptions.find(
@@ -695,45 +730,62 @@ export default function AssetsPage() {
     <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-3">
       <PageHeader
         title={t("Assets")}
-        description={t("Unified inventory from recon, scans, and agent-reported assets.")}
+        description={
+          plane === "external"
+            ? t("Unified inventory from recon, scans, and agent-reported assets.")
+            : plane === "intranet"
+              ? planeText(
+                  "主机、AD 域与身份，以及内网可横向访问的服务、应用和接口。",
+                  "Hosts, AD domains and identities, plus reachable internal services, apps and endpoints.",
+                )
+              : planeText(
+                  "以 Entra ID 云目录为核心：租户、身份主体、应用与服务主体、设备及其权限关系。",
+                  "Entra ID directory surface: tenants, identities, apps and service principals, devices and permissions.",
+                )
+        }
+        tabs={<AssetPlaneSwitch value={plane} onChange={selectPlane} />}
         actions={
           <>
-            <Badge variant="secondary" className="h-8 px-3 font-normal tabular-nums">
-              {t("{count} assets in total", { count: totalAssets })}
-            </Badge>
+            {plane === "external" && (
+              <Badge variant="secondary" className="h-8 px-3 font-normal tabular-nums">
+                {t("{count} assets in total", { count: totalAssets })}
+              </Badge>
+            )}
             <Button variant="outline" size="sm" asChild>
               <Link href="/function/companies">
                 <BuildingIcon className="size-4" />
                 {t("Companies")}
               </Link>
             </Button>
-            <Button variant="outline" size="sm" asChild>
-              <Link href="/function/sync">
-                <FolderSync className="size-4" />
-                {t("Asset Sync")}
-              </Link>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={exporting || (exportTabForcesCompany && !companyScopeAvailable)}
-              title={
-                exportTabForcesCompany && !companyScopeAvailable ? t("Select a company first.") : undefined
-              }
-              onClick={() => {
-                if (exportTabForcesCompany) setExportScope("company");
-                setExportOpen(true);
-              }}
-            >
-              <DownloadIcon className="size-4" />
-              {exporting ? t("Exporting…") : t("Export")}
-            </Button>
-            <RefreshButton busy={loading} onClick={refresh} />
+            {plane === "external" && (
+              <>
+                <Button variant="outline" size="sm" asChild>
+                  <Link href="/function/sync">
+                    <FolderSync className="size-4" />
+                    {t("Asset Sync")}
+                  </Link>
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={exporting || (exportTabForcesCompany && !companyScopeAvailable)}
+                  title={exportTabForcesCompany && !companyScopeAvailable ? t("Select a company first.") : undefined}
+                  onClick={() => {
+                    if (exportTabForcesCompany) setExportScope("company");
+                    setExportOpen(true);
+                  }}
+                >
+                  <DownloadIcon className="size-4" />
+                  {exporting ? t("Exporting…") : t("Export")}
+                </Button>
+                <RefreshButton busy={loading} onClick={refresh} />
+              </>
+            )}
           </>
         }
       />
 
-      {qualityReport && qualityReport.suspicious > 0 && (
+      {plane === "external" && qualityReport && qualityReport.suspicious > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-600">
             <ShieldAlertIcon className="size-4" />
@@ -840,7 +892,7 @@ export default function AssetsPage() {
                   <span className="min-w-0 flex-1 truncate text-[13px]" title={option.label}>
                     {option.label}
                   </span>
-                  {option.kind === "company" && (
+                  {option.kind === "company" && option.count != null && (
                     <span
                       className={cn(
                         "ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium text-[11px] tabular-nums ring-1 ring-inset ring-border/50",
@@ -873,134 +925,149 @@ export default function AssetsPage() {
         <span className="ml-auto text-muted-foreground text-xs">{t("Applies to all asset tabs")}</span>
       </div>
 
-      <Tabs value={tab} onValueChange={selectTab} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-        <div className="no-scrollbar -mx-1 overflow-x-auto overflow-y-hidden px-1">
-          <TabsList
-            variant="line"
-            className="h-10 w-full min-w-max justify-start gap-0 rounded-none border-b bg-transparent px-0"
-          >
-            {TABS.map((item) => (
-              <TabsTrigger
-                key={item.key}
-                value={item.key}
-                className="h-10 flex-none gap-2 rounded-none px-3 after:bottom-0 data-active:after:opacity-100"
-              >
-                <item.icon className="size-3.5" />
-                <span>{item.label}</span>
-                {item.key !== "families" && (
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
-                    {item.key === "overview" ? totalAssets : (counts[item.key] ?? 0)}
-                  </span>
-                )}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </div>
+      {plane === "external" ? (
+        <Tabs value={tab} onValueChange={selectTab} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+          <div className="no-scrollbar -mx-1 overflow-x-auto overflow-y-hidden px-1">
+            <TabsList
+              variant="line"
+              className="h-10 w-full min-w-max justify-start gap-0 rounded-none border-b bg-transparent px-0"
+            >
+              {TABS.map((item) => (
+                <TabsTrigger
+                  key={item.key}
+                  value={item.key}
+                  className="h-10 flex-none gap-2 rounded-none px-3 after:bottom-0 data-active:after:opacity-100"
+                >
+                  <item.icon className="size-3.5" />
+                  <span>{item.label}</span>
+                  {item.key !== "families" && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+                      {item.key === "overview" ? totalAssets : (counts[item.key] ?? 0)}
+                    </span>
+                  )}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
 
-        <div className="flex flex-wrap items-start gap-2">
-          {tab !== "overview" && tab !== "families" && searchBox}
-          {tab !== "overview" && tab !== "families" && (
-            <div className="mt-[5px] flex min-w-0 flex-wrap items-center gap-2">
-              <AssetFacetFilter
+          <div className="flex flex-wrap items-start gap-2">
+            {tab !== "overview" && tab !== "families" && searchBox}
+            {tab !== "overview" && tab !== "families" && (
+              <div className="mt-[5px] flex min-w-0 flex-wrap items-center gap-2">
+                <AssetFacetFilter
+                  type={tab}
+                  companyId={companyId}
+                  unassigned={unassignedOnly}
+                  selection={facets}
+                  onChange={setFacets}
+                />
+              </div>
+            )}
+            {tab !== "overview" && tab !== "families" && (
+              <div className="ml-auto mt-[5px] shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
+                {t("{count} assets", { count: total })}
+              </div>
+            )}
+          </div>
+
+          {tab === "overview" ? (
+            <AssetOverviewPanel
+              overview={overview}
+              health={health}
+              quality={qualityReport}
+              tabs={DATA_TABS}
+              companyName={companyId ? companyName(companyId) : undefined}
+              unassigned={unassignedOnly}
+              loading={overviewLoading}
+              onOpenType={(type) => selectTab(type)}
+              onOpenCompany={(id, name) => {
+                setUrlUnassigned("");
+                setCompany(id, name);
+                selectTab("root_domain");
+              }}
+              onOpenUnassigned={() => {
+                setUrlUnassigned("1");
+                setCompany(null);
+                selectTab("root_domain");
+              }}
+              onReviewQuality={openQuality}
+              onRefresh={refresh}
+              onBackfillCollection={() => void openBackfill()}
+            />
+          ) : tab === "families" ? (
+            <AssetFamiliesPanel
+              companyId={companyId}
+              unassigned={unassignedOnly}
+              onOpenAsset={setDetail}
+              onOpenType={(type, nextQuery) => {
+                selectTab(type);
+                if (nextQuery) setQuery(nextQuery);
+              }}
+            />
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 gap-3">
+              <AssetFacetSidebar
                 type={tab}
                 companyId={companyId}
                 unassigned={unassignedOnly}
                 selection={facets}
                 onChange={setFacets}
               />
-            </div>
-          )}
-          {tab !== "overview" && tab !== "families" && (
-            <div className="ml-auto mt-[5px] shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
-              {t("{count} assets", { count: total })}
-            </div>
-          )}
-        </div>
-
-        {tab === "overview" ? (
-          <AssetOverviewPanel
-            overview={overview}
-            health={health}
-            quality={qualityReport}
-            tabs={DATA_TABS}
-            companyName={companyId ? companyName(companyId) : undefined}
-            unassigned={unassignedOnly}
-            loading={overviewLoading}
-            onOpenType={(type) => selectTab(type)}
-            onOpenCompany={(id, name) => {
-              setUrlUnassigned("");
-              setCompany(id, name);
-              selectTab("root_domain");
-            }}
-            onOpenUnassigned={() => {
-              setUrlUnassigned("1");
-              setCompany(null);
-              selectTab("root_domain");
-            }}
-            onReviewQuality={openQuality}
-            onRefresh={refresh}
-            onBackfillCollection={() => void openBackfill()}
-          />
-        ) : tab === "families" ? (
-          <AssetFamiliesPanel
-            companyId={companyId}
-            unassigned={unassignedOnly}
-            onOpenAsset={setDetail}
-            onOpenType={(type, nextQuery) => {
-              selectTab(type);
-              if (nextQuery) setQuery(nextQuery);
-            }}
-          />
-        ) : (
-          <div className="flex min-h-0 min-w-0 flex-1 gap-3">
-            <AssetFacetSidebar
-              type={tab}
-              companyId={companyId}
-              unassigned={unassignedOnly}
-              selection={facets}
-              onChange={setFacets}
-            />
-            <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
-              {selected.size > 0 && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-primary/20 bg-primary/[0.045] px-3 py-1.5"
-                >
-                  <Badge variant="secondary" className="h-6 px-2 font-medium tabular-nums">
-                    {t("{count} selected", { count: selected.size })}
-                  </Badge>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs text-muted-foreground"
-                    onClick={() => dispatch({ type: "selection/cleared" })}
+              <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
+                {selected.size > 0 && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-primary/20 bg-primary/[0.045] px-3 py-1.5"
                   >
-                    <XIcon className="size-3.5" />
-                    {t("Clear selection")}
-                  </Button>
-                  <div className="ml-auto flex items-center gap-2">
-                    <Button variant="outline" size="sm" disabled={bulkEnriching} onClick={() => void enrichSelected()}>
-                      <SparklesIcon className="size-3.5" />
-                      {bulkEnriching ? t("Enriching…") : t("Enrich")}
-                    </Button>
+                    <Badge variant="secondary" className="h-6 px-2 font-medium tabular-nums">
+                      {t("{count} selected", { count: selected.size })}
+                    </Badge>
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
-                      className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      onClick={() => openDelete(Array.from(selected))}
+                      className="h-7 px-2 text-xs text-muted-foreground"
+                      onClick={() => dispatch({ type: "selection/cleared" })}
                     >
-                      <Trash2Icon className="size-3.5" />
-                      {t("Delete selected ({count})", { count: selected.size })}
+                      <XIcon className="size-3.5" />
+                      {t("Clear selection")}
                     </Button>
+                    <div className="ml-auto flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={bulkEnriching}
+                        onClick={() => void enrichSelected()}
+                      >
+                        <SparklesIcon className="size-3.5" />
+                        {bulkEnriching ? t("Enriching…") : t("Enrich")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() => openDelete(Array.from(selected))}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                        {t("Delete selected ({count})", { count: selected.size })}
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              )}
-              {renderAssetTable(tab)}
-            </TabsContent>
-          </div>
-        )}
-      </Tabs>
+                )}
+                {renderAssetTable(tab)}
+              </TabsContent>
+            </div>
+          )}
+        </Tabs>
+      ) : (
+        <AssetPlanePanel
+          plane={plane}
+          ownerScope={ownerScope}
+          type={urlPlaneType}
+          onTypeChange={selectPlaneType}
+          companies={companies}
+        />
+      )}
 
       <AlertDialog open={deleteOpen} onOpenChange={(open) => dispatch({ type: "assetDeleteChanged", patch: { open } })}>
         <AlertDialogContent>
