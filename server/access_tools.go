@@ -18,6 +18,7 @@ import (
 	"github.com/LCUstiEcho/suncrow/agent"
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/postex"
+	"github.com/LCUstiEcho/suncrow/server/perm"
 )
 
 // Access tools deliberately expose no connection/provider configuration. The
@@ -28,6 +29,7 @@ func (s *Server) accessTools() []actool.CoreTool {
 		s.toolAccessList(),
 		s.toolAccessGet(),
 		s.toolAccessExec(),
+		s.toolAccessC2Task(),
 		s.toolAccessFileList(),
 		s.toolAccessFileRead(),
 		s.toolAccessFileWrite(),
@@ -42,6 +44,7 @@ var accessToolBindings = map[string][]string{
 	"access_list":       {"auto", "worker", "pentest"},
 	"access_get":        {"auto", "worker", "pentest"},
 	"access_exec":       {"worker", "pentest"},
+	"access_c2_task":    {"worker", "pentest"},
 	"access_file_list":  {"worker", "pentest"},
 	"access_file_read":  {"worker", "pentest"},
 	"access_download":   {"worker", "pentest"},
@@ -108,6 +111,72 @@ func (s *Server) accessToolTask(ctx context.Context) (agent.RunInfo, error) {
 	return ri, nil
 }
 
+// accessToolInitiator resolves the task's recorded initiator and their live
+// role from the database. The model cannot supply or widen this identity.
+func (s *Server) accessToolInitiator(ctx context.Context, taskID int64) (*db.User, perm.Perm, error) {
+	store := s.accessDB()
+	if store == nil {
+		return nil, 0, errors.New("access plane is not configured")
+	}
+	userID, err := store.TaskCreatedByUserID(ctx, taskID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if userID <= 0 {
+		return nil, 0, nil
+	}
+	user, err := store.GetUserByID(userID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if user == nil || user.DisabledAt != nil {
+		return nil, 0, errors.New("task initiator is disabled or no longer exists")
+	}
+	return user, perm.ForRole(user.Role), nil
+}
+
+// accessToolReadable keeps task/asset scoping intact for reads while denying
+// disabled initiators and roles that no longer hold View. Tasks created by
+// legacy/system paths (no initiator) remain limited to read-only scope checks.
+func (s *Server) accessToolReadable(ctx context.Context, taskID int64) error {
+	user, perms, err := s.accessToolInitiator(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if user != nil && !perms.Has(perm.View) {
+		return errors.New("task initiator lacks View permission")
+	}
+	return nil
+}
+
+func accessToolRequireSystemAdminForC2Task(perms perm.Perm, taskType string) error {
+	if taskType == "kill_implant" && !perms.Has(perm.SystemAdmin) {
+		return errors.New("SystemAdmin permission is required for kill_implant")
+	}
+	return nil
+}
+
+// accessToolAuthorizeAction enforces the same split as the HTTP API: C2
+// operations require C2Operate, while WebShell operations require Operate.
+// Missing initiator attribution fails closed instead of silently granting.
+func (s *Server) accessToolAuthorizeAction(ctx context.Context, taskID int64, session *db.PostexSession) (*db.User, perm.Perm, error) {
+	user, perms, err := s.accessToolInitiator(ctx, taskID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if user == nil {
+		return nil, 0, errors.New("access actions require a task created by an authenticated user")
+	}
+	if session != nil && session.Kind == "c2" {
+		if !perms.Has(perm.C2Operate) {
+			return nil, 0, errors.New("C2Operate permission is required for C2 actions")
+		}
+	} else if !perms.Has(perm.Operate) {
+		return nil, 0, errors.New("Operate permission is required for Access actions")
+	}
+	return user, perms, nil
+}
+
 func (s *Server) accessToolService() (*postex.Service, error) {
 	svc, _, err := s.accessPlane()
 	if err != nil {
@@ -138,6 +207,9 @@ func (s *Server) accessToolSession(ctx context.Context, taskID, sessionID int64)
 	if sessionID <= 0 {
 		return nil, errors.New("postex_session_id is required")
 	}
+	if err := s.accessToolReadable(ctx, taskID); err != nil {
+		return nil, err
+	}
 	cfg, err := s.accessToolConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -162,7 +234,7 @@ func (s *Server) accessToolSession(ctx context.Context, taskID, sessionID int64)
 	return session, nil
 }
 
-func (s *Server) accessToolActor(ri agent.RunInfo, tc *actool.ToolContext) (actor, agentKey string) {
+func (s *Server) accessToolActor(ri agent.RunInfo, tc *actool.ToolContext, requester string) (actor, agentKey string) {
 	agentKey = ""
 	if tc != nil {
 		agentKey = strings.TrimSpace(tc.AgentID)
@@ -170,7 +242,11 @@ func (s *Server) accessToolActor(ri agent.RunInfo, tc *actool.ToolContext) (acto
 	if agentKey == "" {
 		agentKey = "agent"
 	}
-	return fmt.Sprintf("agent:%s:task-%d", agentKey, ri.TaskID), agentKey
+	actor = strings.TrimSpace(requester)
+	if actor == "" {
+		actor = fmt.Sprintf("agent:%s:task-%d", agentKey, ri.TaskID)
+	}
+	return actor, agentKey
 }
 
 // accessToolIdempotency uses the model tool-call id, so retrying the same call
@@ -278,6 +354,9 @@ func (s *Server) toolAccessList() actool.CoreTool {
 			}
 			cfg, err := s.accessToolConfig(ctx)
 			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if err := s.accessToolReadable(ctx, ri.TaskID); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			if strings.EqualFold(strings.TrimSpace(f.Kind), "c2") && !cfg.C2Enabled {
@@ -412,23 +491,27 @@ func (s *Server) toolAccessExec() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
+			user, _, err := s.accessToolAuthorizeAction(ctx, ri.TaskID, session)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
 			svc, err := s.accessToolService()
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			actor, agentKey := s.accessToolActor(ri, tc)
+			actor, agentKey := s.accessToolActor(ri, tc, user.Username)
 			key := accessToolIdempotency(tc, "access_exec", in, ri)
 			var action *db.PostexAction
 			if session.Kind == "c2" {
 				action, err = svc.SendTask(ctx, postex.C2TaskRequest{
 					SessionID: session.ID, TaskID: ri.TaskID, Action: "exec", Command: req.Command,
-					Reason: req.Reason, ActorID: actor, AgentKey: agentKey,
+					Reason: req.Reason, ActorID: actor, ActorUserID: &user.ID, AgentKey: agentKey,
 					IdempotencyKey: key, Source: "ai",
 				})
 			} else {
 				action, err = svc.Exec(ctx, postex.ExecRequest{
 					SessionID: session.ID, TaskID: ri.TaskID, Command: req.Command,
-					Reason: req.Reason, ActorID: actor, AgentKey: agentKey,
+					Reason: req.Reason, ActorID: actor, ActorUserID: &user.ID, AgentKey: agentKey,
 					IdempotencyKey: key, Source: "ai",
 				})
 			}
@@ -442,12 +525,112 @@ func (s *Server) toolAccessExec() actool.CoreTool {
 		})
 }
 
+func (s *Server) toolAccessC2Task() actool.CoreTool {
+	return accessTool("access_c2_task",
+		"Run a native C2 provider task on an existing C2 session (ps, pwd, cd, terminate_process, kill_implant, reconfigure). Server enforces C2Operate, risk classification, approval and the action ledger; L3+ waits for approval. Use ps/pwd for read-only process/directory queries, cd with path, terminate_process with pid, reconfigure with interval_seconds and jitter_percent. WebShell sessions must use access_exec or the file tools.",
+		objSchema(map[string]any{
+			"postex_session_id": map[string]any{"type": "integer", "description": "C2 Access session id"},
+			"provider_task_type": map[string]any{
+				"type":        "string",
+				"enum":        []string{"ps", "pwd", "cd", "terminate_process", "kill_implant", "reconfigure"},
+				"description": "native C2 task type",
+			},
+			"path":             strParam("directory path; required for cd"),
+			"pid":              map[string]any{"type": "integer", "description": "process id; required for terminate_process"},
+			"interval_seconds": map[string]any{"type": "integer", "description": "beacon interval seconds; required for reconfigure"},
+			"jitter_percent":   map[string]any{"type": "integer", "description": "beacon jitter 0-100; required for reconfigure"},
+			"reason":           strParam("why this operation is needed (shown to an approver)"),
+			"wait_seconds":     map[string]any{"type": "integer", "description": "wait for a terminal result (default 20, max 90)"},
+		}, "postex_session_id", "provider_task_type"),
+		false,
+		func(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
+			ri, err := s.accessToolTask(ctx)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			var req struct {
+				PostexSessionID  int64  `json:"postex_session_id"`
+				ProviderTaskType string `json:"provider_task_type"`
+				Path             string `json:"path"`
+				Pid              int    `json:"pid"`
+				IntervalSeconds  int    `json:"interval_seconds"`
+				JitterPercent    int    `json:"jitter_percent"`
+				Reason           string `json:"reason"`
+				WaitSeconds      int    `json:"wait_seconds"`
+			}
+			if err := decodeAccessTool(in, &req); err != nil {
+				return actool.Errorf("invalid arguments: " + err.Error()), nil
+			}
+			taskType := strings.TrimSpace(req.ProviderTaskType)
+			switch taskType {
+			case "ps", "pwd", "cd", "terminate_process", "kill_implant", "reconfigure":
+			default:
+				return actool.Errorf(fmt.Sprintf("unsupported provider_task_type %q", taskType)), nil
+			}
+			switch taskType {
+			case "cd":
+				if strings.TrimSpace(req.Path) == "" {
+					return actool.Errorf("path is required for cd"), nil
+				}
+			case "terminate_process":
+				if req.Pid <= 0 {
+					return actool.Errorf("pid is required for terminate_process"), nil
+				}
+			case "reconfigure":
+				if req.IntervalSeconds <= 0 {
+					return actool.Errorf("interval_seconds must be positive for reconfigure"), nil
+				}
+				if req.JitterPercent < 0 || req.JitterPercent > 100 {
+					return actool.Errorf("jitter_percent must be between 0 and 100"), nil
+				}
+			}
+			session, err := s.accessToolSession(ctx, ri.TaskID, req.PostexSessionID)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if session.Kind != "c2" {
+				return actool.Errorf("access_c2_task requires a C2 session; use access_exec or the file tools for WebShell"), nil
+			}
+			user, perms, err := s.accessToolAuthorizeAction(ctx, ri.TaskID, session)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if err := accessToolRequireSystemAdminForC2Task(perms, taskType); err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			svc, err := s.accessToolService()
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			actor, agentKey := s.accessToolActor(ri, tc, user.Username)
+			key := accessToolIdempotency(tc, "access_c2_task", in, ri)
+			action, err := svc.SendTask(ctx, postex.C2TaskRequest{
+				SessionID: session.ID, TaskID: ri.TaskID, Action: "task",
+				ProviderTaskType: taskType, Path: req.Path, Pid: req.Pid,
+				IntervalSeconds: req.IntervalSeconds, JitterPercent: req.JitterPercent,
+				Reason: req.Reason, ActorID: actor, ActorUserID: &user.ID, AgentKey: agentKey,
+				IdempotencyKey: key, Source: "ai",
+			})
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if _, disp, derr := s.accessPlane(); derr == nil && disp != nil {
+				disp.Notify()
+			}
+			return s.accessToolActionResult(ctx, svc, action, accessToolWaitSeconds(req.WaitSeconds))
+		})
+}
+
 func (s *Server) accessToolFileRequest(ctx context.Context, ri agent.RunInfo, tc *actool.ToolContext, session *db.PostexSession, action, path, newPath, reason string, artifactID int64, wait int) (actool.Result, error) {
+	user, _, err := s.accessToolAuthorizeAction(ctx, ri.TaskID, session)
+	if err != nil {
+		return actool.Errorf(err.Error()), nil
+	}
 	svc, err := s.accessToolService()
 	if err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
-	actor, agentKey := s.accessToolActor(ri, tc)
+	actor, agentKey := s.accessToolActor(ri, tc, user.Username)
 	canonical := fmt.Sprintf("%s\x00%s\x00%d", path, newPath, artifactID)
 	key := accessToolIdempotency(tc, "access_"+action, []byte(canonical), ri)
 	var out *db.PostexAction
@@ -466,13 +649,13 @@ func (s *Server) accessToolFileRequest(ctx context.Context, ri agent.RunInfo, tc
 		}
 		out, err = svc.SendTask(ctx, postex.C2TaskRequest{
 			SessionID: session.ID, TaskID: ri.TaskID, Action: c2Action, Path: path,
-			ArtifactID: artifactID, Reason: reason, ActorID: actor, AgentKey: agentKey,
+			ArtifactID: artifactID, Reason: reason, ActorID: actor, ActorUserID: &user.ID, AgentKey: agentKey,
 			IdempotencyKey: key, Source: "ai",
 		})
 	default:
 		out, err = svc.FileOp(ctx, postex.FileRequest{
 			SessionID: session.ID, TaskID: ri.TaskID, Action: action, Path: path, NewPath: newPath,
-			ArtifactID: artifactID, Reason: reason, ActorID: actor, AgentKey: agentKey,
+			ArtifactID: artifactID, Reason: reason, ActorID: actor, ActorUserID: &user.ID, AgentKey: agentKey,
 			IdempotencyKey: key, Source: "ai",
 		})
 	}

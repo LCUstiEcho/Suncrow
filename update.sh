@@ -437,7 +437,7 @@ restore_after_failure(){
   if [ "$status" -ne 0 ] && [ "$UPDATE_LOW_MEMORY" -eq 1 ]; then
     warn "update failed; restarting the previous containers"
     if [ "$UPDATE_PANEL_WAS_RUNNING" -eq 1 ]; then
-      "${COMPOSE_CMD[@]}" up -d suncrow suncrow-runner || true
+      "${COMPOSE_CMD[@]}" up -d suncrow suncrow-runner sliver-server sliver-adapter || true
     fi
     if [ "$UPDATE_SCAN_WAS_RUNNING" -eq 1 ]; then
       "${COMPOSE_CMD[@]}" --profile scan up -d --no-deps suncrow-scan-node || true
@@ -494,7 +494,7 @@ update_docker(){
   # risks compatibility). The worker and proxy images are built locally because the
   # runner creates one container of each per task.
   info "Building the panel and the sandbox images from this checkout…"
-  "${COMPOSE_CMD[@]}" build suncrow suncrow-runner
+  "${COMPOSE_CMD[@]}" build suncrow suncrow-runner sliver-server sliver-adapter
   "${COMPOSE_CMD[@]}" --profile build-only build suncrow-worker suncrow-egress-proxy
   if [ "$UPDATE_SCAN_ENABLED" -eq 1 ]; then
     info "Rebuilding the enabled scan node…"
@@ -502,7 +502,7 @@ update_docker(){
     pin_scan_engine || die "scan engine pinning failed; nothing was restarted"
   fi
   info "Recreating suncrow and suncrow-runner (schema migrates automatically on restart)…"
-  "${COMPOSE_CMD[@]}" up -d suncrow suncrow-runner
+  "${COMPOSE_CMD[@]}" up -d suncrow suncrow-runner sliver-server sliver-adapter
   wait_for_panel || die "update finished building but the panel did not become healthy"
   if [ "$UPDATE_SCAN_ENABLED" -eq 1 ]; then
     start_scan_node || die "scan node did not register after the update"

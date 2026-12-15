@@ -148,10 +148,17 @@ services:
       SUNCROW_LOCAL_EGRESS_ADDR: ${SUNCROW_LOCAL_EGRESS_ADDR:-0.0.0.0:8790}
       SUNCROW_LOCAL_EGRESS_ADVERTISE: ${SUNCROW_LOCAL_EGRESS_ADVERTISE:-suncrow:8790}
       SUNCROW_LOCAL_EGRESS_DOCKER_NET: ${SUNCROW_LOCAL_EGRESS_DOCKER_NET:-suncrow-runner-net}
-      # Optional local Sliver adapter. Empty keeps Test/Sync at the explicit
-      # "adapter not configured" state. Enable the sidecar with:
-      #   docker compose --profile sliver-adapter up -d
-      SUNCROW_C2_ADAPTER_SOCKET: ${SUNCROW_C2_ADAPTER_SOCKET:-}
+      # Local Sliver adapter sidecar (started by default with Compose). It
+      # connects to Sliver providers over gRPC/mTLS and exposes only a Unix
+      # socket on the shared volume below.
+      SUNCROW_C2_ADAPTER_SOCKET: ${SUNCROW_C2_ADAPTER_SOCKET:-/run/suncrow/sliver-adapter.sock}
+      # Auto-register the bundled local Sliver server as one C2 provider. The
+      # operator bundle is written into the shared bootstrap volume by
+      # sliver-server and never returned through the API.
+      SUNCROW_C2_DEFAULT_PROVIDER_FILE: ${SUNCROW_C2_DEFAULT_PROVIDER_FILE:-/run/suncrow-bootstrap/default-provider.json}
+      SUNCROW_C2_DEFAULT_PROVIDER_NAME: ${SUNCROW_C2_DEFAULT_PROVIDER_NAME:-Local Sliver}
+      SUNCROW_C2_DEFAULT_PROVIDER_ENDPOINT: ${SUNCROW_C2_DEFAULT_PROVIDER_ENDPOINT:-}
+      SUNCROW_C2_DEFAULT_COMPANY_ID: ${SUNCROW_C2_DEFAULT_COMPANY_ID:-}
       # Scan engine pack. install.sh/update.sh publish the toolbox to the local
       # registry and fill image+digest. local-dev plus ALLOW_UNPINNED=1 is only
       # for a deliberate single-host development image.
@@ -194,9 +201,11 @@ services:
       # Mount skills/ from the project root into the container (overriding the image's built-in /app/skills);
       # skill changes require no image rebuild — the container reads the host copy.
       - ./skills:/app/skills
-      # Shared with the optional sliver-adapter sidecar. The socket is local to
-      # this host; the Sliver server itself stays external.
+      # Unix socket shared with the sliver-adapter sidecar. The Sliver server
+      # stays in its own container and is reached over the Compose network.
       - sliver-adapter-run:/run/suncrow
+      # Read-only operator bundle emitted by the default sliver-server.
+      - sliver-bootstrap:/run/suncrow-bootstrap:ro
     logging: *default-logging
     restart: unless-stopped
 
@@ -328,16 +337,43 @@ services:
     image: suncrow-egress-proxy:local
     profiles: ["build-only"]
 
+  sliver-server:
+    # Default local Sliver C2 server. It runs in a separate container and data
+    # volume from the panel and adapter. gRPC 31337 is reachable only on the
+    # internal Compose network; no host port is published.
+    build:
+      context: .
+      dockerfile: Dockerfile.sliver-server
+    image: suncrow-sliver-server:local
+    security_opt:
+      - "no-new-privileges:true"
+    environment:
+      SLIVER_ROOT_DIR: /var/lib/sliver
+      SLIVER_GRPC_PORT: "31337"
+      SLIVER_OPERATOR_NAME: ${SUNCROW_C2_OPERATOR_NAME:-suncrow-default}
+      SLIVER_OPERATOR_HOST: ${SUNCROW_C2_OPERATOR_HOST:-sliver-server}
+      SUNCROW_C2_BOOTSTRAP_FILE: /run/suncrow-bootstrap/default-provider.json
+    volumes:
+      - sliver-server-data:/var/lib/sliver
+      - sliver-bootstrap:/run/suncrow-bootstrap
+    healthcheck:
+      test: ["CMD-SHELL", "test -s \"$$SUNCROW_C2_BOOTSTRAP_FILE\""]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 15s
+    logging: *default-logging
+    restart: unless-stopped
+
   sliver-adapter:
-    # Connects to external Sliver servers over gRPC/mTLS. It contains the
-    # Sliver client libraries only, never the Sliver server or its data.
+    # Connects to local or external Sliver servers over gRPC/mTLS. It contains
+    # the Sliver client libraries only, never the Sliver server or its data.
     build:
       context: .
       dockerfile: Dockerfile.sliver-adapter
       args:
         <<: *default-build-args
     image: suncrow-sliver-adapter:local
-    profiles: ["sliver-adapter"]
     volumes:
       - sliver-adapter-run:/run/suncrow
     logging: *default-logging
@@ -354,3 +390,5 @@ networks:
 volumes:
   pgdata:
   sliver-adapter-run:
+  sliver-server-data:
+  sliver-bootstrap:

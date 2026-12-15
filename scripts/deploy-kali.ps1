@@ -195,6 +195,51 @@ wait_panel(){
   return 1
 }
 
+wait_sliver_server(){
+  local attempt cid health
+  for ((attempt = 1; attempt <= 60; attempt++)); do
+    cid="$(docker compose ps -q sliver-server 2>/dev/null || true)"
+    if [ -n "$cid" ]; then
+      health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null || true)"
+      if [ "$health" = "healthy" ] && docker compose exec -T sliver-server test -s /run/suncrow-bootstrap/default-provider.json >/dev/null 2>&1; then
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  docker compose logs --tail=60 sliver-server >&2 || true
+  return 1
+}
+
+# wait_default_c2_provider verifies that the panel registered the bundled
+# Sliver provider once a company exists. A fresh install has no company until
+# /setup, so that case only prints a notice.
+wait_default_c2_provider(){
+  local attempt user db providers company_count provider_name escaped_name
+  user="$(env_value POSTGRES_USER suncrow)"
+  db="$(env_value POSTGRES_DB suncrow)"
+  provider_name="$(env_value SUNCROW_C2_DEFAULT_PROVIDER_NAME "Local Sliver")"
+  escaped_name="${provider_name//\'/\'\'}"
+  for ((attempt = 1; attempt <= 20; attempt++)); do
+    company_count="$(docker compose exec -T postgres psql -U "$user" -d "$db" -tAc \
+      "SELECT count(*) FROM companies" 2>/dev/null | tr -d '\r' | xargs || true)"
+    if [ "$company_count" = "0" ]; then
+      echo "no company exists yet; the default C2 provider will register after setup creates one"
+      return 0
+    fi
+    providers="$(docker compose exec -T postgres psql -U "$user" -d "$db" -tAc \
+      "SELECT count(*) FROM c2_providers WHERE created_by='system:c2-default-bootstrap' OR lower(name)=lower('${escaped_name}')" \
+      2>/dev/null | tr -d '\r' | xargs || true)"
+    if [ -n "$providers" ] && [ "$providers" != "0" ]; then
+      echo "default C2 provider registered (${providers} matching provider(s))"
+      return 0
+    fi
+    sleep 2
+  done
+  echo "warning: no default C2 provider was found; check suncrow logs" >&2
+  return 1
+}
+
 # scan_node_db_status prints "status age version" for the built-in local node.
 scan_node_db_status(){
   local user db row
@@ -272,7 +317,7 @@ restore_on_failure(){
   status=$?
   if [ "$status" -ne 0 ]; then
     echo "deploy failed; restoring the previous containers" >&2
-    docker compose up -d suncrow suncrow-runner || true
+    docker compose up -d suncrow suncrow-runner sliver-server sliver-adapter || true
     if [ "$scan_node" -eq 1 ]; then
       docker compose --profile scan up -d --no-deps suncrow-scan-node || true
     fi
@@ -289,20 +334,32 @@ if [ "$low_memory" -eq 1 ]; then
   fi
 fi
 
-docker compose build suncrow suncrow-runner
+docker compose build suncrow suncrow-runner sliver-server sliver-adapter
 docker compose --profile build-only build suncrow-worker suncrow-egress-proxy
 if [ "$scan_node" -eq 1 ]; then
   docker compose --profile scan build suncrow-scan-node
 fi
 pin_scan_engine || exit 1
 
-docker compose up -d suncrow suncrow-runner
+docker compose up -d suncrow suncrow-runner sliver-server sliver-adapter
 if ! wait_panel; then
   echo "panel did not answer http://${panel_host}:${panel_port}/api/health" >&2
   docker compose logs --tail=60 suncrow >&2 || true
   exit 1
 fi
 echo "panel health OK (http://${panel_host}:${panel_port}/api/health)"
+if ! wait_sliver_server; then
+  echo "bundled Sliver server did not become healthy" >&2
+  exit 1
+fi
+echo "bundled Sliver server health OK"
+wait_default_c2_provider || exit 1
+if [ "$(docker compose ps --format '{{.Service}} {{.State}}' 2>/dev/null | awk '$1=="sliver-adapter" {print $2}')" != "running" ]; then
+  echo "sliver-adapter is not running" >&2
+  docker compose logs --tail=60 sliver-adapter >&2 || true
+  exit 1
+fi
+echo "sliver-adapter running"
 if [ "$scan_node" -eq 1 ]; then
   start_scan_node || exit 1
 fi
