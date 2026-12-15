@@ -779,6 +779,14 @@ export interface ProxyEnrollmentCommand {
   build_channel: ProxyNodeChannel;
   command_linux: string;
   command_windows: string;
+  one_click_linux: string;
+  one_click_windows: string;
+  download_command_linux: string;
+  setup_command_linux: string;
+  download_command_windows: string;
+  setup_command_windows: string;
+  binary_path_linux: string;
+  binary_path_windows: string;
   auto_download_linux?: boolean;
   auto_download_windows?: boolean;
 }

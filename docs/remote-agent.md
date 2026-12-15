@@ -111,10 +111,10 @@ v1.4 将用户可见的一级能力统一为“内网代理”：导航是“代
 - Hello/心跳按模式上报能力集：tunnel 为 `proxy/connect`，worker 为
   `exec/taskfs/egress`；`exec`、`taskfs`、`egress` 三条数据面均已接线。
 - 面板 API：`POST /api/proxy/nodes/{id}/enrollment-token` 返回 Linux/Windows
-  安装命令、CA 指纹、面板 URL、过期时间。
+  一键安装脚本、分步下载/配置命令、固定安装路径、CA 指纹、面板 URL、过期时间。
 - Web：代理节点列表、详情、批准/拒绝/排水/吊销、安装命令 Dialog、
-  Linux/Windows 命令 Tab、10 秒自动刷新；网络覆盖页展示真实覆盖矩阵，
-  并提供“探活”Dialog。
+  一键脚本/分步命令切换、Linux/Windows 切换与独立命令复制、10 秒自动刷新；
+  网络覆盖页展示真实覆盖矩阵，并提供“探活”Dialog。
 - 数据面切片：`SCRL` 流头（`link/stream.go`）、tunnel 侧
   `proxy` 流（`agent/linkclient/proxy.go`）、HTTP CONNECT / SOCKS5
   单流服务（`sandbox/proxy_stream.go`）；tunnel 不监听任何代理端口。
@@ -347,11 +347,32 @@ sudo ./suncrow-runner enroll \
 `pivot-fingerprint`、`install-service` / `uninstall-service`；尚未提供
 `doctor`、`rotate-cert` 子命令。
 
-面板生成安装命令时会优先使用内置代理程序：命令从
-`GET /api/proxy/agent/{channel}/{os}/{arch}?token=...` 下载匹配当前架构的
-二进制，校验 SHA-256 后执行 `enroll --run=false`，再用 `install-service`
-注册并启动服务。Linux 支持 amd64/arm64，Windows 支持 amd64；镜像未包含的
-平台（例如 legacy 通道）会自动退回“自行放置二进制”的旧命令。
+面板生成安装命令时提供两种形态：
+
+- **一键脚本**（兼容字段 `command_linux` / `command_windows`，新字段
+  `one_click_linux` / `one_click_windows`）：从
+  `GET /api/proxy/agent/{channel}/{os}/{arch}?token=...` 下载匹配当前架构的
+  二进制到临时文件，校验 SHA-256 后安装到固定路径并清理临时文件，然后从固定
+  路径执行 `enroll --run=false`，再用 `install-service` 注册并启动服务。
+- **分步命令**（`download_command_linux` / `download_command_windows` 与
+  `setup_command_linux` / `setup_command_windows`）：第 1 步下载、校验并安装
+  二进制到固定路径；第 2 步从固定路径入网并注册/启动服务。两步可以分别复制、
+  分开执行。
+
+固定安装路径为：
+
+- Linux：`/usr/local/bin/suncrow-runner`（legacy 为
+  `/usr/local/bin/suncrow-runner-legacy`）；
+- Windows：`C:\Program Files\Suncrow\suncrow-runner.exe`（legacy 为
+  `C:\Program Files\Suncrow\suncrow-runner-legacy.exe`）。
+
+systemd unit 和 Windows 服务镜像路径都指向固定安装路径，脚本不会把服务注册到
+`/tmp` 或 `%TEMP%` 中的临时文件。Linux 支持 amd64/arm64，Windows 支持 amd64；
+只有当镜像内置对应二进制且 SHA-256 计算成功时 `auto_download_*` 才为 `true`。
+未内置二进制时（例如默认未打包的 legacy 通道），第 1 步会从当前目录的发布包
+文件安装到同一固定路径，再执行第 2 步。legacy Linux 仅支持前台 `enroll`，
+不提供 `install-service`；legacy Windows 与 modern Windows 都注册为
+`SuncrowAgent` 服务。
 
 安装命令内联了一次性 token。它 15 分钟内有效且只能使用一次，但仍应避免把
 命令写进脚本、工单或 shell 历史；需要自动化时用 `--token-file` 从临时文件或
@@ -1379,8 +1400,10 @@ Windows 的 P1 验收标准是“复制一个 exe、enroll、装服务、上线�
    和任意服务器角色。
 3. Server 2016 及以上使用 `modern` 通道；Server 2012 R2/2012/2008 R2 使用
    `legacy` 通道。下载文件名分别为 `suncrow-runner.exe` 和
-   `suncrow-runner-legacy.exe`，安装到主机后统一改名为
-   `suncrow-runner.exe`；CLI、配置、协议版本、服务名和审计格式完全一致。
+   `suncrow-runner-legacy.exe`，面板分别安装到
+   `C:\Program Files\Suncrow\suncrow-runner.exe` /
+   `C:\Program Files\Suncrow\suncrow-runner-legacy.exe`；CLI、配置、协议版本、
+   服务名和审计格式完全一致。
 4. 同一主机不能叠加两个通道；升级只能同通道升级，`legacy` 主机不得被自动
    升级到 `modern`。
 5. 不支持 x86 和 Server 2003/Server 2008（非 R2）。这不是漏编译：`legacy`
@@ -2748,9 +2771,9 @@ suncrow-runner doctor --mode tunnel --check route --to 10.20.0.0/16
    临时属性，例如
    `deployment=ephemeral`、`site=company-a-office`、`network=10.20.0.0/16`。
 2. 生成一次性 enrollment token；token 绑定该 runner 和公司，短 TTL。
-3. 把 `suncrow-runner` / `suncrow-runner.exe`（legacy 下载名为
-   `suncrow-runner-legacy.exe`，落到主机后改名）单文件复制到主机，执行
-   `enroll`。
+3. 把 `suncrow-runner` / `suncrow-runner.exe`（legacy 为
+   `suncrow-runner-legacy.exe`）单文件复制到主机，按面板给出的固定安装路径
+   安装后执行 `enroll`。
 4. 操作员在 panel 批准；agent 建立 mTLS link 并进入 `online`。
 5. 创建任务前跑 preflight：执行 worker 可用（panel 本地或 Linux worker）、
    tunnel 在线、证书有效、目标可达、scope 非空。
@@ -4001,7 +4024,7 @@ token、私钥、请求正文中的凭据必须脱敏。审计事件独立追加
 | `POST /api/proxy/reachability/probe` | `{company_id,node_id?,target,port,scheme?}` | `{request_id,reachable,latency_ms,resolved_ip,error?}` | 单目标 TCP 建连探活；必须已有 active 授权与 approved scope |
 | `GET /api/proxy/nodes/{id}` | — | ProxyNode DTO + `audit_tail` | 详情 |
 | `PATCH /api/proxy/nodes/{id}` | `{name?,labels?,capacity?,quota?}` | ProxyNode DTO | admin 或该公司 operator；运行中改容量只影响新任务 |
-| `POST /api/proxy/nodes/{id}/enrollment-token` | `{}` | `{token,expires_at,command_linux,command_windows}` | admin 或该公司 operator；token 只显示一次 |
+| `POST /api/proxy/nodes/{id}/enrollment-token` | `{}` | `{token,expires_at,ca_fingerprint,panel_url,execution_mode,build_channel,command_linux,command_windows,one_click_linux,one_click_windows,download_command_linux,setup_command_linux,download_command_windows,setup_command_windows,binary_path_linux,binary_path_windows,auto_download_linux,auto_download_windows}` | admin 或该公司 operator；token 只显示一次 |
 | `POST /api/proxy/nodes/{id}/approve` | `{expected_cert_serial?,note?}` | ProxyNode DTO | admin；pending；approved/online 幂等 |
 | `POST /api/proxy/nodes/{id}/reject` | `{reason}` | ProxyNode DTO | admin；终态，作废 token/证书 |
 | `POST /api/proxy/nodes/{id}/drain` | `{reason}` | ProxyNode DTO | admin/该公司 operator；立即停止接新任务 |
@@ -4139,19 +4162,39 @@ scope。匹配到多条时取 `last_verified_at` 最新的一条作为该行证�
 `reject` 只用于 `pending`；作废 token、吊销已签发的证书并进入 `revoked`，不删除
 审计和已产生的 enrollment 记录。
 
-`enrollment-token` 的 `command_linux` 示例：
+`enrollment-token` 的安装字段：
+
+- `command_linux` / `command_windows` 是向后兼容别名，值等于
+  `one_click_linux` / `one_click_windows`；
+- `one_click_linux` / `one_click_windows` 是一键脚本，包含下载、校验、安装到
+  固定路径、入网、注册服务和启动；
+- `download_command_linux` / `download_command_windows` 是分步第 1 步，只负责
+  下载/准备并安装到固定路径；
+- `setup_command_linux` / `setup_command_windows` 是分步第 2 步，从固定路径
+  入网并注册/启动服务；
+- `binary_path_linux` / `binary_path_windows` 是固定安装路径；
+- `auto_download_linux` / `auto_download_windows` 表示面板是否已内置对应通道
+  和平台的二进制并通过 SHA-256 计算；为 `false` 时第 1 步从当前目录读取发布包
+  文件安装到固定路径。
+
+Linux 分步第 2 步（`setup_command_linux`）的 modern 示例：
 
 ```bash
-sudo ./suncrow-runner enroll --panel https://panel:8443 \
+BIN=/usr/local/bin/suncrow-runner
+sudo "$BIN" enroll --panel https://panel:8443 \
   --ca-fingerprint sha256:... --token "<one-time-token>" \
   --data-dir /var/lib/suncrow/agent \
-  --execution-mode worker
+  --execution-mode worker --build-channel modern --run=false
+sudo "$BIN" install-service --data-dir /var/lib/suncrow/agent
+sudo systemctl restart suncrow-agent
 ```
 
-`command_windows` 使用 Windows 数据目录和 `--execution-mode tunnel`。
-`build_channel=modern` 时下载/使用 `suncrow-runner.exe`，`legacy` 时下载
-`suncrow-runner-legacy.exe` 并在主机上改名为 `suncrow-runner.exe`。token 只在
-响应中出现一次，不写入审计、日志或浏览器本地存储。
+`setup_command_windows` 使用 `C:\Program Files\Suncrow\suncrow-runner.exe`
+（legacy 为 `suncrow-runner-legacy.exe`）和 `C:\ProgramData\Suncrow\agent`，
+依次执行 `enroll --run=false`、移除已存在的旧 `SuncrowAgent` 服务（若存在）、
+`install-service` 和 `Start-Service`。legacy Linux 的 setup 不包含
+`--run=false`、`install-service` 或 systemctl 重启，而是保持前台 `enroll`。
+token 只在响应中出现一次，不写入审计、日志或浏览器本地存储。
 
 ### 43.4 公司与授权接口
 
@@ -4834,7 +4877,9 @@ panel 本地 worker 不是已部署代理节点，不出现在代理节点表和
 
 - 安装包按节点类型显示：执行节点给 Linux 命令，出口节点给 Windows 命令；出口节点
   根据 `build_channel` 显示 `suncrow-runner.exe` 或 `suncrow-runner-legacy.exe`；
-- 展示 41/42 节的 enroll 命令；
+- 提供“一键脚本 / 分步命令”切换；分步模式展示第 1 步下载/准备二进制到固定
+  路径和第 2 步从固定路径入网、注册并启动服务；
+- 每个命令块独立复制，并显示固定安装路径以及未内置二进制时的手动准备提示；
 - token 过期倒计时（15 分钟），只显示一次；
 - 复制按钮；复制后仍可再次复制，但关闭 Sheet 后不再显示；
 - 提示“命令包含一次性 token，不要发到群聊/工单”。

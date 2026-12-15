@@ -1292,8 +1292,9 @@ function EnrollmentDialog({
   const [data, setData] = React.useState<ProxyEnrollmentCommand | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
-  const [tab, setTab] = React.useState<"linux" | "windows">("linux");
-  const [copied, setCopied] = React.useState<"linux" | "windows" | null>(null);
+  const [installMode, setInstallMode] = React.useState<"one-click" | "steps">("one-click");
+  const [platform, setPlatform] = React.useState<"linux" | "windows">("linux");
+  const [copied, setCopied] = React.useState<string | null>(null);
   const nodeId = node?.id;
 
   React.useEffect(() => {
@@ -1301,18 +1302,21 @@ function EnrollmentDialog({
       setData(null);
       setError("");
       setCopied(null);
+      setInstallMode("one-click");
       return;
     }
     let alive = true;
     setLoading(true);
     setData(null);
     setError("");
+    setCopied(null);
+    setInstallMode("one-click");
     void api
       .proxyEnrollmentToken(nodeId)
       .then((resp) => {
         if (alive) {
           setData(resp);
-          setTab(resp.execution_mode === "tunnel" ? "windows" : "linux");
+          setPlatform(resp.execution_mode === "tunnel" ? "windows" : "linux");
         }
       })
       .catch((err) => {
@@ -1326,7 +1330,7 @@ function EnrollmentDialog({
     };
   }, [nodeId]);
 
-  async function copyCommand(kind: "linux" | "windows", command: string) {
+  async function copyCommand(kind: string, command: string) {
     if (await copyText(command, { container: contentRef.current })) {
       setCopied(kind);
       window.setTimeout(() => setCopied((current) => (current === kind ? null : current)), 1500);
@@ -1351,6 +1355,31 @@ function EnrollmentDialog({
       </div>
     );
   } else if (data) {
+    const isWindows = platform === "windows";
+    const autoDownload = isWindows ? Boolean(data.auto_download_windows) : Boolean(data.auto_download_linux);
+    const oneClickCommand = isWindows
+      ? data.one_click_windows || data.command_windows
+      : data.one_click_linux || data.command_linux;
+    const downloadCommand = isWindows ? data.download_command_windows : data.download_command_linux;
+    const setupCommand = isWindows ? data.setup_command_windows : data.setup_command_linux;
+    const binaryPath = isWindows ? data.binary_path_windows : data.binary_path_linux;
+    const isLegacyLinux = data.build_channel === "legacy" && !isWindows;
+    let oneClickDescription = t(
+      "Downloads the matching binary, verifies SHA-256, installs it to a fixed path, enrolls the node, and starts the agent service.",
+    );
+    if (autoDownload && isLegacyLinux) {
+      oneClickDescription = t(
+        "Downloads the matching binary, verifies SHA-256, installs it to a fixed path, enrolls the node, and runs the legacy link in this terminal.",
+      );
+    } else if (!autoDownload && isLegacyLinux) {
+      oneClickDescription = t(
+        "No binary is bundled for this platform. Place the release binary in the current directory; the script installs it to a fixed path, enrolls the node, and runs the legacy link in this terminal.",
+      );
+    } else if (!autoDownload) {
+      oneClickDescription = t(
+        "No binary is bundled for this platform. Place the release binary in the current directory; the script installs it to a fixed path, enrolls the node, and starts the agent service.",
+      );
+    }
     body = (
       <div className="space-y-4 py-2">
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
@@ -1378,34 +1407,100 @@ function EnrollmentDialog({
             <span className="break-all font-mono">{data.ca_fingerprint}</span>
           </div>
         </div>
-        <Tabs value={tab} onValueChange={(value) => setTab(value as "linux" | "windows")}>
-          <TabsList>
-            <TabsTrigger value="linux">Linux</TabsTrigger>
-            <TabsTrigger value="windows">Windows</TabsTrigger>
-          </TabsList>
-          <TabsContent value="linux">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Tabs
+            value={installMode}
+            onValueChange={(value) => {
+              setInstallMode(value as "one-click" | "steps");
+              setCopied(null);
+            }}
+          >
+            <TabsList>
+              <TabsTrigger value="one-click">{t("One-click script")}</TabsTrigger>
+              <TabsTrigger value="steps">{t("Step-by-step")}</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Tabs
+            value={platform}
+            onValueChange={(value) => {
+              setPlatform(value as "linux" | "windows");
+              setCopied(null);
+            }}
+          >
+            <TabsList>
+              <TabsTrigger value="linux">Linux</TabsTrigger>
+              <TabsTrigger value="windows">Windows</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+        {installMode === "one-click" ? (
+          <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+            <p className="text-muted-foreground text-xs leading-relaxed">{oneClickDescription}</p>
             <CommandBlock
-              command={data.command_linux}
-              copied={copied === "linux"}
-              onCopy={() => void copyCommand("linux", data.command_linux)}
+              command={oneClickCommand}
+              copied={copied === `${platform}-one-click`}
+              onCopy={() => void copyCommand(`${platform}-one-click`, oneClickCommand)}
             />
-          </TabsContent>
-          <TabsContent value="windows">
-            <CommandBlock
-              command={data.command_windows}
-              copied={copied === "windows"}
-              onCopy={() => void copyCommand("windows", data.command_windows)}
-            />
-          </TabsContent>
-        </Tabs>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {!autoDownload ? (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+                <div className="font-medium text-amber-700">{t("Manual binary required")}</div>
+                <p className="mt-1 text-muted-foreground leading-relaxed">
+                  {t(
+                    "No {platform} binary is bundled for this channel. Step 1 expects the release file in the current directory and installs it to {path}.",
+                    { platform: isWindows ? "Windows" : "Linux", path: binaryPath },
+                  )}
+                </p>
+              </div>
+            ) : null}
+            <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+              <div className="flex items-center gap-2">
+                <span className="flex size-5 items-center justify-center rounded-full bg-primary/10 font-medium text-[11px] text-primary">
+                  1
+                </span>
+                <div className="font-medium text-sm">
+                  {autoDownload ? t("Download and verify binary") : t("Prepare binary")}
+                </div>
+              </div>
+              <p className="text-muted-foreground text-xs leading-relaxed">
+                {autoDownload
+                  ? t("Downloads the matching binary, verifies SHA-256, and installs it to a fixed path.")
+                  : t(
+                      "Installs the release binary from the current directory to a fixed path so the service never points at a temporary file.",
+                    )}
+              </p>
+              <CommandBlock
+                command={downloadCommand}
+                copied={copied === `${platform}-download`}
+                onCopy={() => void copyCommand(`${platform}-download`, downloadCommand)}
+              />
+            </div>
+            <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+              <div className="flex items-center gap-2">
+                <span className="flex size-5 items-center justify-center rounded-full bg-primary/10 font-medium text-[11px] text-primary">
+                  2
+                </span>
+                <div className="font-medium text-sm">
+                  {isLegacyLinux ? t("Enroll agent") : t("Configure and install service")}
+                </div>
+              </div>
+              <p className="text-muted-foreground text-xs leading-relaxed">
+                {isLegacyLinux
+                  ? t("Writes node credentials and runs the legacy link in the foreground.")
+                  : t("Writes node credentials, registers the service from the fixed path, and starts it.")}
+              </p>
+              <CommandBlock
+                command={setupCommand}
+                copied={copied === `${platform}-setup`}
+                onCopy={() => void copyCommand(`${platform}-setup`, setupCommand)}
+              />
+            </div>
+          </div>
+        )}
         <p className="text-muted-foreground text-xs">
-          {data.auto_download_linux || data.auto_download_windows
-            ? t(
-                "The command downloads the matching agent binary from this panel, verifies its SHA-256, enrolls, then installs and starts the service. No inbound port is opened on the target host.",
-              )
-            : t(
-                "The command performs enrollment. On Windows it also registers and starts the service. No inbound port is opened on the target host.",
-              )}
+          {t("No inbound port is opened on the target host. The token is consumed when enrollment succeeds.")}
         </p>
         {data.build_channel === "legacy" ? (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
@@ -1464,7 +1559,9 @@ function EnrollmentDialog({
 function CommandBlock({ command, copied, onCopy }: { command: string; copied: boolean; onCopy: () => void }) {
   return (
     <div className="relative rounded-md border bg-muted/45 p-3 pr-12">
-      <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">{command}</pre>
+      <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">
+        {command}
+      </pre>
       <Button
         variant="ghost"
         size="icon"

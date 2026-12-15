@@ -151,105 +151,60 @@ func (s *Server) proxyEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 	baseURL := s.agentBaseURL(r)
 	dataDirLinux := "/var/lib/suncrow/agent"
 	dataDirWindows := `C:\ProgramData\Suncrow\agent`
-	workerEgressFlags := ""
-	if enrollment.ExecutionMode == "worker" {
-		// A worker without a bridge cannot satisfy the panel's egress grant.
-		// Bind on all interfaces so the operator can point containers at a
-		// host/IP that is actually reachable on that host.
-		workerEgressFlags = " --egress-listen 0.0.0.0:0"
-	}
-	commonLinux := fmt.Sprintf("--panel %s --token %s --ca-fingerprint %s --data-dir %s --execution-mode %s --build-channel %s",
-		shellQuote(baseURL), shellQuote(token), shellQuote(ca.Fingerprint()),
-		shellQuote(dataDirLinux), shellQuote(enrollment.ExecutionMode), shellQuote(enrollment.BuildChannel)) +
-		workerEgressFlags
-	commonWindows := fmt.Sprintf("--panel %s --token %s --ca-fingerprint %s --data-dir %s --execution-mode %s --build-channel %s",
-		windowsQuote(baseURL), windowsQuote(token), windowsQuote(ca.Fingerprint()),
-		windowsQuote(dataDirWindows), windowsQuote(enrollment.ExecutionMode), windowsQuote(enrollment.BuildChannel)) +
-		workerEgressFlags
-	// The compatibility channel ships a separate binary name so an operator
-	// cannot accidentally drop the modern (Server 2016+) exe on an old host.
-	exeLinux, exeWindows := enrollmentBinaryNames(enrollment.BuildChannel)
 	panelBase := panelBaseURL(r)
 	linuxSums := map[string]string{}
-	linuxDownload := false
 	if panelBase != "" {
 		for _, arch := range []string{"amd64", "arm64"} {
 			path, ok := s.findAgentBinary(enrollment.BuildChannel, "linux", arch)
 			if !ok {
 				continue
 			}
-			linuxDownload = true
 			if sum, err := agentBinarySHA256(path); err == nil {
 				linuxSums[arch] = sum
 			}
 		}
 	}
-	windowsDownload := false
 	windowsSum := ""
 	if panelBase != "" {
 		if path, ok := s.findAgentBinary(enrollment.BuildChannel, "windows", "amd64"); ok {
-			windowsDownload = true
 			if sum, err := agentBinarySHA256(path); err == nil {
 				windowsSum = sum
 			}
 		}
 	}
-	commandLinux := "sudo " + exeLinux + " enroll " + commonLinux
-	if linuxDownload {
-		commandLinux = strings.Join([]string{
-			`(`,
-			`set -e`,
-			`if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif command -v sudo >/dev/null 2>&1; then SUDO="sudo"; else echo 'root privileges or sudo are required' >&2; exit 1; fi`,
-			`case "$(uname -m)" in`,
-			`  x86_64|amd64) ARCH=amd64; SUM=` + shellQuote(linuxSums["amd64"]) + ` ;;`,
-			`  aarch64|arm64) ARCH=arm64; SUM=` + shellQuote(linuxSums["arm64"]) + ` ;;`,
-			`  *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;`,
-			`esac`,
-			`BIN="$(mktemp /tmp/suncrow-runner.XXXXXX)"`,
-			`trap 'rm -f "$BIN"' EXIT`,
-			`curl -fsSL "` + strings.TrimRight(panelBase, "/") + `/api/proxy/agent/` + enrollment.BuildChannel + `/linux/$ARCH?token=` + token + `" -o "$BIN"`,
-			`if [ -n "$SUM" ]; then echo "$SUM  $BIN" | sha256sum -c -; fi`,
-			`chmod +x "$BIN"`,
-			`$SUDO "$BIN" enroll ` + commonLinux + ` --run=false`,
-			`$SUDO "$BIN" install-service --data-dir ` + shellQuote(dataDirLinux) + workerEgressFlags,
-			`)`,
-		}, "\n")
-	}
-	commandWindows := "# Run these commands in an elevated PowerShell\r\n" +
-		exeWindows + " enroll " + commonWindows + " --run=false\r\n" +
-		exeWindows + " install-service --data-dir " + windowsQuote(dataDirWindows) + workerEgressFlags + "\r\n" +
-		"sc.exe start SuncrowAgent"
-	if windowsDownload {
-		var b strings.Builder
-		b.WriteString("# Run these commands in an elevated PowerShell\r\n")
-		b.WriteString("$ErrorActionPreference = 'Stop'\r\n")
-		b.WriteString("$bin = Join-Path $env:TEMP 'suncrow-runner.exe'\r\n")
-		b.WriteString("Invoke-WebRequest -UseBasicParsing -Uri \"")
-		b.WriteString(strings.TrimRight(panelBase, "/") + "/api/proxy/agent/" + enrollment.BuildChannel + "/windows/amd64?token=" + token)
-		b.WriteString("\" -OutFile $bin\r\n")
-		if windowsSum != "" {
-			b.WriteString("if ((Get-FileHash -Algorithm SHA256 -LiteralPath $bin).Hash.ToLower() -ne '")
-			b.WriteString(windowsSum)
-			b.WriteString("') { throw 'agent binary checksum mismatch' }\r\n")
-		}
-		b.WriteString("Unblock-File -LiteralPath $bin\r\n")
-		b.WriteString("& $bin enroll " + commonWindows + " --run=false\r\n")
-		b.WriteString("& $bin install-service --data-dir " + windowsQuote(dataDirWindows) + workerEgressFlags + "\r\n")
-		b.WriteString("sc.exe start SuncrowAgent")
-		commandWindows = b.String()
-	}
+	commands := buildProxyEnrollmentCommands(proxyEnrollmentCommandInput{
+		Channel:         enrollment.BuildChannel,
+		Mode:            enrollment.ExecutionMode,
+		PanelURL:        baseURL,
+		DownloadBaseURL: panelBase,
+		Token:           token,
+		CAFingerprint:   ca.Fingerprint(),
+		DataDirLinux:    dataDirLinux,
+		DataDirWindows:  dataDirWindows,
+		WorkerMode:      enrollment.ExecutionMode == "worker",
+		LinuxChecksums:  linuxSums,
+		WindowsChecksum: windowsSum,
+	})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"token":                 token,
-		"expires_at":            enrollment.ExpiresAt,
-		"ca_fingerprint":        ca.Fingerprint(),
-		"panel_url":             baseURL,
-		"execution_mode":        enrollment.ExecutionMode,
-		"build_channel":         enrollment.BuildChannel,
-		"command_linux":         commandLinux,
-		"command_windows":       commandWindows,
-		"auto_download_linux":   linuxDownload,
-		"auto_download_windows": windowsDownload,
+		"token":                    token,
+		"expires_at":               enrollment.ExpiresAt,
+		"ca_fingerprint":           ca.Fingerprint(),
+		"panel_url":                baseURL,
+		"execution_mode":           enrollment.ExecutionMode,
+		"build_channel":            enrollment.BuildChannel,
+		"command_linux":            commands.OneClickLinux,
+		"command_windows":          commands.OneClickWindows,
+		"one_click_linux":          commands.OneClickLinux,
+		"one_click_windows":        commands.OneClickWindows,
+		"download_command_linux":   commands.DownloadLinux,
+		"setup_command_linux":      commands.SetupLinux,
+		"download_command_windows": commands.DownloadWindows,
+		"setup_command_windows":    commands.SetupWindows,
+		"binary_path_linux":        commands.BinaryPathLinux,
+		"binary_path_windows":      commands.BinaryPathWindows,
+		"auto_download_linux":      len(linuxSums) > 0,
+		"auto_download_windows":    windowsSum != "",
 	})
 }
 
