@@ -16,7 +16,6 @@ import {
   EyeIcon,
   InfoIcon,
   PlusIcon,
-  RefreshCwIcon,
   ServerCogIcon,
   ShieldAlertIcon,
   TerminalIcon,
@@ -85,20 +84,23 @@ const ROLE_OPTIONS = [
   {
     value: "worker" as const,
     title: "Execution node",
-    description: "Runs task commands and TaskFS on Linux. Requires Docker Engine 24+.",
-    can: "Runs task containers and reads/writes TaskFS.",
-    cannot: "Does not provide the final network exit to target subnets.",
+    description: "Runs task containers on Linux. Requires Docker Engine 24+.",
     icon: ContainerIcon,
   },
   {
     value: "tunnel" as const,
     title: "Egress node",
-    description: "Provides the controlled TCP exit. Windows Server 2016+ only needs one exe.",
-    can: "Forwards HTTP CONNECT and SOCKS5 TCP streams.",
-    cannot: "Never executes task commands or opens TaskFS.",
+    description: "Provides a controlled outbound path. Windows Server 2016+ only needs one exe.",
     icon: WaypointsIcon,
   },
 ];
+
+function defaultProxyNodeName(mode: "worker" | "tunnel") {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const stamp = `${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `${mode === "worker" ? "worker" : "egress"}-${stamp}`;
+}
 
 const EMPTY_SUMMARY: ProxyNodeSummary = {
   nodes: { online: 0, total: 0, pending: 0, offline: 0, draining: 0 },
@@ -167,6 +169,8 @@ export default function ProxyNodesPage() {
     },
     [companyId, query, status, mode, channel],
   );
+
+  const refreshNodes = React.useCallback(() => load(true), [load]);
 
   React.useEffect(() => {
     void load();
@@ -260,7 +264,7 @@ export default function ProxyNodesPage() {
           </p>
         </div>
         <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <PlusIcon className="size-4" /> {t("New proxy node")}
+          <PlusIcon className="size-4" /> {t("Connect agent")}
         </Button>
       </div>
     );
@@ -396,7 +400,7 @@ export default function ProxyNodesPage() {
           <>
             <RefreshButton busy={refreshing} onClick={() => void load()} />
             <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <PlusIcon className="size-4" /> {t("New proxy node")}
+              <PlusIcon className="size-4" /> {t("Connect agent")}
             </Button>
           </>
         }
@@ -553,6 +557,7 @@ export default function ProxyNodesPage() {
       <CreateNodeDialog
         open={createOpen}
         companies={companies}
+        defaultCompanyId={companyId !== "all" && Number.isFinite(Number(companyId)) ? Number(companyId) : undefined}
         onOpenChange={setCreateOpen}
         onCreated={async (node) => {
           setCreateOpen(false);
@@ -603,7 +608,7 @@ export default function ProxyNodesPage() {
           setEnrollNode(null);
           setDetailId(node.id);
         }}
-        onRefresh={() => load(true)}
+        onRefresh={refreshNodes}
       />
     </div>
   );
@@ -806,15 +811,18 @@ function NodeActions({
 function CreateNodeDialog({
   open,
   companies,
+  defaultCompanyId,
   onOpenChange,
   onCreated,
 }: {
   open: boolean;
   companies: Company[];
+  defaultCompanyId?: number;
   onOpenChange: (open: boolean) => void;
   onCreated: (node: ProxyNode) => Promise<void>;
 }) {
   const [name, setName] = React.useState("");
+  const [nameEdited, setNameEdited] = React.useState(false);
   const [company, setCompany] = React.useState("");
   const [mode, setMode] = React.useState<"worker" | "tunnel">("tunnel");
   const [capacity, setCapacity] = React.useState("1");
@@ -823,18 +831,41 @@ function CreateNodeDialog({
   const [saving, setSaving] = React.useState(false);
 
   React.useEffect(() => {
-    if (open && !company && companies[0]) setCompany(String(companies[0].id));
-  }, [open, company, companies]);
+    if (!open) return;
+    setMode("tunnel");
+    setName(defaultProxyNodeName("tunnel"));
+    setNameEdited(false);
+    setCapacity("1");
+    setLabels("network=office");
+    setAdvancedOpen(false);
+    setSaving(false);
+    setCompany("");
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!open || company || !companies[0]) return;
+    if (defaultCompanyId && companies.some((item) => item.id === defaultCompanyId)) {
+      setCompany(String(defaultCompanyId));
+    } else {
+      setCompany(String(companies[0].id));
+    }
+  }, [open, company, companies, defaultCompanyId]);
+
+  const activeRole = mode === "worker" ? ROLE_OPTIONS[0] : ROLE_OPTIONS[1];
+  const nameValid = name.trim().length >= 3;
 
   async function submit() {
     if (!company) {
       toast.error(t("Select a company first"));
       return;
     }
+    if (!nameValid) {
+      return;
+    }
     setSaving(true);
     try {
       const node = await api.proxyCreateNode({
-        name,
+        name: name.trim(),
         company_id: Number(company),
         execution_mode: mode,
         build_channel: "modern",
@@ -855,34 +886,50 @@ function CreateNodeDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{t("New proxy node")}</DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            <TerminalIcon className="size-4" />
+            {t("Connect agent")}
+          </DialogTitle>
           <DialogDescription>
-            {t("The node starts as pending. Approve it only after you have installed the agent on the target host.")}
+            {t("Create a node and get one outbound command to run on the target host.")}
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4 py-2">
-          <div className="grid gap-2">
-            <Label>{t("Company")}</Label>
-            <Select value={company} onValueChange={setCompany}>
-              <SelectTrigger>
-                <SelectValue placeholder={t("Select a company")} />
-              </SelectTrigger>
-              <SelectContent>
-                {companies.map((c) => (
-                  <SelectItem key={c.id} value={String(c.id)}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+        <div className="grid gap-4 py-1">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-2">
+              <Label>{t("Company")}</Label>
+              <Select value={company} onValueChange={setCompany}>
+                <SelectTrigger>
+                  <SelectValue placeholder={t("Select a company")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {companies.map((c) => (
+                    <SelectItem key={c.id} value={String(c.id)}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="proxy-name">{t("Name")}</Label>
+              <Input
+                id="proxy-name"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameEdited(true);
+                }}
+                placeholder={defaultProxyNodeName(mode)}
+              />
+            </div>
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="proxy-name">{t("Name")}</Label>
-            <Input id="proxy-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="a-office" />
-          </div>
-          <div className="grid gap-2">
-            <Label>{t("Node role")}</Label>
-            <div role="radiogroup" aria-label={t("Node role")} className="grid gap-2 sm:grid-cols-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label>{t("Node role")}</Label>
+              <span className="text-[11px] text-muted-foreground">{t("Fixed after creation")}</span>
+            </div>
+            <div role="radiogroup" aria-label={t("Node role")} className="grid grid-cols-2 gap-2">
               {ROLE_OPTIONS.map((option) => {
                 const Icon = option.icon;
                 const selected = mode === option.value;
@@ -890,7 +937,7 @@ function CreateNodeDialog({
                   <label
                     key={option.value}
                     className={cn(
-                      "cursor-pointer rounded-lg border p-3 text-left transition-colors focus-within:ring-2 focus-within:ring-ring",
+                      "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors focus-within:ring-2 focus-within:ring-ring",
                       selected
                         ? "border-primary bg-primary/5 ring-1 ring-primary"
                         : "hover:border-muted-foreground/40 hover:bg-muted/30",
@@ -903,35 +950,18 @@ function CreateNodeDialog({
                       checked={selected}
                       onChange={() => {
                         setMode(option.value);
+                        if (!nameEdited) setName(defaultProxyNodeName(option.value));
                       }}
                       className="sr-only"
                     />
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="flex items-center gap-2 font-medium text-sm">
-                        <Icon className="size-4" />
-                        {t(option.title)}
-                      </span>
-                      {selected && <CheckIcon className="mt-0.5 size-4 shrink-0 text-primary" />}
-                    </div>
-                    <p className="mt-1 text-muted-foreground text-xs">{t(option.description)}</p>
-                    <ul className="mt-2 space-y-1 text-[11px]">
-                      <li className="flex items-start gap-1">
-                        <CheckIcon className="mt-0.5 size-3 shrink-0 text-emerald-600" />
-                        <span>{t(option.can)}</span>
-                      </li>
-                      <li className="flex items-start gap-1 text-muted-foreground">
-                        <XIcon className="mt-0.5 size-3 shrink-0" />
-                        <span>{t(option.cannot)}</span>
-                      </li>
-                    </ul>
+                    <Icon className={cn("size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
+                    <span className="font-medium">{t(option.title)}</span>
+                    {selected ? <CheckIcon className="ml-auto size-3.5 shrink-0 text-primary" /> : null}
                   </label>
                 );
               })}
             </div>
-            <p className="flex items-start gap-1 text-[11px] text-muted-foreground">
-              <InfoIcon className="mt-0.5 size-3 shrink-0" />
-              {t("The role is fixed after creation. Use separate nodes for execution and network exit.")}
-            </p>
+            <p className="text-muted-foreground text-xs leading-relaxed">{t(activeRole.description)}</p>
           </div>
           <div className="grid gap-2">
             <button
@@ -976,8 +1006,8 @@ function CreateNodeDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t("Cancel")}
           </Button>
-          <Button onClick={() => void submit()} disabled={saving || !name.trim()}>
-            {saving ? t("Creating...") : t("Create node")}
+          <Button onClick={() => void submit()} disabled={saving || !nameValid}>
+            {saving ? t("Creating...") : t("Generate install command")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1290,20 +1320,44 @@ function EnrollmentDialog({
   onRefresh: () => void | Promise<void>;
 }) {
   const contentRef = React.useRef<HTMLDivElement>(null);
+  const activeNodeIdRef = React.useRef<string | undefined>(undefined);
+  const lastStatusRef = React.useRef<string | null>(null);
   const [data, setData] = React.useState<ProxyEnrollmentCommand | null>(null);
+  const [polledNode, setPolledNode] = React.useState<ProxyNode | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
   const [view, setView] = React.useState<"quick" | "manual">("quick");
   const [platform, setPlatform] = React.useState<"linux" | "windows">("linux");
   const [copied, setCopied] = React.useState<string | null>(null);
+  const [approving, setApproving] = React.useState(false);
   const nodeId = node?.id;
+  const liveNode = polledNode?.id === nodeId ? polledNode : node;
+
+  const refreshLiveNode = React.useCallback(async () => {
+    if (!nodeId) return;
+    try {
+      const resp = await api.proxyNode(nodeId);
+      if (activeNodeIdRef.current !== nodeId) return;
+      setPolledNode(resp.node);
+      const key = `${nodeId}:${resp.node.status}`;
+      if (lastStatusRef.current?.startsWith(`${nodeId}:`) && lastStatusRef.current !== key) {
+        void onRefresh();
+      }
+      lastStatusRef.current = key;
+    } catch {
+      // Transient polling failures keep the last known node state.
+    }
+  }, [nodeId, onRefresh]);
 
   React.useEffect(() => {
+    activeNodeIdRef.current = nodeId;
     if (!nodeId) {
       setData(null);
       setError("");
       setCopied(null);
       setView("quick");
+      setPolledNode(null);
+      setApproving(false);
       return;
     }
     let alive = true;
@@ -1312,6 +1366,7 @@ function EnrollmentDialog({
     setError("");
     setCopied(null);
     setView("quick");
+    setApproving(false);
     void api
       .proxyEnrollmentToken(nodeId)
       .then((resp) => {
@@ -1331,6 +1386,15 @@ function EnrollmentDialog({
     };
   }, [nodeId]);
 
+  React.useEffect(() => {
+    if (!nodeId) return;
+    void refreshLiveNode();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshLiveNode();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [nodeId, refreshLiveNode]);
+
   async function copyCommand(kind: string, command: string) {
     if (await copyText(command, { container: contentRef.current })) {
       setCopied(kind);
@@ -1340,11 +1404,54 @@ function EnrollmentDialog({
     }
   }
 
+  async function approveLiveNode() {
+    if (!liveNode) return;
+    setApproving(true);
+    try {
+      await api.proxyApproveNode(liveNode.id);
+      toast.success(t("Proxy node approved"));
+      await refreshLiveNode();
+      await onRefresh();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  let statusLabel = t("Waiting for the agent to enroll");
+  let statusDot = "bg-amber-500";
+  let statusPulse = true;
+  if (liveNode) {
+    if (liveNode.status === "pending" && liveNode.enrolled_at) {
+      statusLabel = t("Agent connected; waiting for approval");
+    } else if (liveNode.status === "approved") {
+      statusLabel = `${t("Approved")} · ${t("Waiting for the first heartbeat")}`;
+      statusDot = "bg-emerald-500";
+      statusPulse = false;
+    } else if (liveNode.status === "online") {
+      statusLabel = t("Agent online");
+      statusDot = "bg-emerald-500";
+      statusPulse = false;
+    } else if (liveNode.status === "offline") {
+      statusLabel = t("Offline");
+      statusDot = "bg-muted-foreground/50";
+      statusPulse = false;
+    } else if (liveNode.status === "draining") {
+      statusLabel = t("Draining");
+      statusPulse = false;
+    } else if (liveNode.status === "revoked") {
+      statusLabel = t("Revoked");
+      statusDot = "bg-destructive";
+      statusPulse = false;
+    }
+  }
+
   let body: React.ReactNode;
   if (loading) {
     body = (
       <div className="space-y-2 py-2">
-        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-8 w-40" />
         <Skeleton className="h-24 w-full" />
       </div>
     );
@@ -1357,77 +1464,87 @@ function EnrollmentDialog({
     );
   } else if (data) {
     const canChooseWindows = data.execution_mode !== "worker";
-    const quickRows: Array<{ key: string; os: "linux" | "windows"; label: string; command: string }> = [];
     const linuxQuickCommand = data.install_command_linux || data.one_click_linux || data.command_linux;
     const windowsQuickCommand = data.install_command_windows || data.one_click_windows || data.command_windows;
-    if (linuxQuickCommand) {
-      quickRows.push({
-        key: "quick-linux",
-        os: "linux",
-        label: t("Terminal (root or sudo)"),
-        command: linuxQuickCommand,
-      });
-    }
-    if (canChooseWindows && windowsQuickCommand) {
-      quickRows.push({
-        key: "quick-windows",
-        os: "windows",
-        label: t("PowerShell (Administrator)"),
-        command: windowsQuickCommand,
-      });
-    }
-    const missingBundle = quickRows.some((row) =>
-      row.os === "windows" ? !data.auto_download_windows : !data.auto_download_linux,
-    );
     if (view === "quick") {
+      const quickCommand = platform === "windows" ? windowsQuickCommand : linuxQuickCommand;
+      const quickHint = platform === "windows" ? t("PowerShell (Administrator)") : t("Terminal (root or sudo)");
+      const quickAutoDownload =
+        platform === "windows" ? Boolean(data.auto_download_windows) : Boolean(data.auto_download_linux);
       body = (
-        <div className="space-y-3 py-1">
-          <div className="space-y-2">
-            {quickRows.map((row) => (
-              <div key={row.key} className="rounded-lg border bg-muted/25">
-                <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-                  <div className="flex items-center gap-2 text-xs">
-                    <Badge variant="outline" className="rounded px-1.5 py-0 font-medium font-mono text-[10px]">
-                      {row.os === "windows" ? "Windows" : "Linux"}
-                    </Badge>
-                    <span className="font-medium">{row.label}</span>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 gap-1.5 px-2 text-xs"
-                    onClick={() => void copyCommand(row.key, row.command)}
-                  >
-                    {copied === row.key ? (
-                      <CheckIcon className="size-3.5 text-emerald-600" />
-                    ) : (
-                      <CopyIcon className="size-3.5" />
-                    )}
-                    {copied === row.key ? t("Copied") : t("Copy")}
-                  </Button>
-                </div>
-                <pre className="whitespace-pre-wrap break-all px-3 py-2.5 font-mono text-xs leading-relaxed">
-                  {row.command}
-                </pre>
-              </div>
-            ))}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {canChooseWindows ? (
+              <Tabs
+                value={platform}
+                onValueChange={(value) => {
+                  setPlatform(value as "linux" | "windows");
+                  setCopied(null);
+                }}
+              >
+                <TabsList className="h-8">
+                  <TabsTrigger value="linux" className="px-3 text-xs">
+                    Linux
+                  </TabsTrigger>
+                  <TabsTrigger value="windows" className="px-3 text-xs">
+                    Windows
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            ) : (
+              <Badge variant="outline" className="font-mono text-[10px]">
+                Linux
+              </Badge>
+            )}
+            <button
+              type="button"
+              className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
+              onClick={() => {
+                setView("manual");
+                setCopied(null);
+              }}
+            >
+              <DownloadIcon className="size-3.5" />
+              {t("Manual installation")}
+            </button>
           </div>
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            {t("The command handles download, enrollment, and startup automatically.")}
-          </p>
-          <ol className="grid gap-2 rounded-lg bg-muted/35 px-3 py-2 text-[11px] text-muted-foreground sm:grid-cols-3">
+          {quickCommand ? (
+            <div className="overflow-hidden rounded-lg border bg-muted/25">
+              <div className="flex items-center justify-between gap-3 border-b bg-muted/30 px-3 py-2">
+                <span className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+                  <TerminalIcon className="size-3.5 shrink-0" />
+                  <span className="truncate">{quickHint}</span>
+                </span>
+                <Button
+                  size="sm"
+                  className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+                  onClick={() => void copyCommand("quick", quickCommand)}
+                >
+                  {copied === "quick" ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+                  {copied === "quick" ? t("Copied") : t("Copy command")}
+                </Button>
+              </div>
+              <pre className="whitespace-pre-wrap break-all px-3 py-3 font-mono text-xs leading-relaxed">
+                {quickCommand}
+              </pre>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-muted-foreground text-xs">
             {[t("Copy command"), t("Run in an elevated terminal"), t("Approve the node on this page")].map(
               (step, index) => (
-                <li key={step} className="flex items-start gap-1.5">
-                  <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-[10px] text-primary">
-                    {index + 1}
+                <React.Fragment key={step}>
+                  {index > 0 ? <span className="text-muted-foreground/40">→</span> : null}
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/10 font-medium text-[10px] text-primary">
+                      {index + 1}
+                    </span>
+                    {step}
                   </span>
-                  <span>{step}</span>
-                </li>
+                </React.Fragment>
               ),
             )}
-          </ol>
-          {missingBundle ? (
+          </div>
+          {!quickAutoDownload ? (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-700 text-xs">
               {t(
                 "No binary is bundled for this platform. Place the release binary in the current directory; the script installs it to a fixed path, enrolls the node, and starts the agent service.",
@@ -1437,22 +1554,9 @@ function EnrollmentDialog({
           <p className="text-[11px] text-muted-foreground">
             {t("Single-use token, valid for 15 minutes. No inbound port is required.")}
           </p>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-              onClick={() => {
-                setView("manual");
-                setCopied(null);
-              }}
-            >
-              <DownloadIcon className="size-3.5" />
-              {t("Manual download and steps")}
-            </button>
-            {data.build_channel === "legacy" ? (
-              <span className="text-amber-600">{t("Compatibility build")}</span>
-            ) : null}
-          </div>
+          {data.build_channel === "legacy" ? (
+            <p className="text-amber-600 text-xs">{t("Compatibility build")}</p>
+          ) : null}
         </div>
       );
     } else {
@@ -1576,42 +1680,59 @@ function EnrollmentDialog({
         onOpenChange(open);
       }}
     >
-      <DialogContent ref={contentRef} className={view === "manual" ? "sm:max-w-3xl" : "sm:max-w-xl"}>
+      <DialogContent ref={contentRef} className={view === "manual" ? "sm:max-w-3xl" : "sm:max-w-2xl"}>
         <DialogHeader>
-          <DialogTitle className="flex min-w-0 items-center gap-2 pr-8">
-            <TerminalIcon className="size-4 shrink-0" />
+          <DialogTitle className="flex min-w-0 items-center gap-2">
+            {view === "manual" ? (
+              <DownloadIcon className="size-4 shrink-0" />
+            ) : (
+              <TerminalIcon className="size-4 shrink-0" />
+            )}
             <span className="truncate">{view === "manual" ? t("Manual installation") : t("Install proxy agent")}</span>
-            {node ? (
-              <Badge variant="outline" className="max-w-[180px] truncate font-mono font-normal text-[10px]">
-                {node.name}
-              </Badge>
-            ) : null}
           </DialogTitle>
           <DialogDescription>
+            {node ? (
+              <>
+                {t("Node")} <span className="font-mono text-foreground">{node.name}</span>
+                {" · "}
+              </>
+            ) : null}
             {view === "manual"
               ? t("Download the agent and configure the service in two steps.")
-              : t(
-                  "Run one command as administrator on the target host. The agent connects outbound and appears as pending approval.",
-                )}
+              : t("Run one command as administrator; it downloads, enrolls, and starts the agent automatically.")}
           </DialogDescription>
         </DialogHeader>
 
         {body}
 
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t("Close")}
-          </Button>
-          <Button variant="outline" onClick={() => void onRefresh()}>
-            <RefreshCwIcon className="size-4" />
-            {t("Refresh status")}
-          </Button>
-          {node && (
-            <Button onClick={() => onOpenNode(node)}>
-              <ServerCogIcon className="size-4" />
-              {t("Open node")}
+        <DialogFooter className="items-center sm:justify-between">
+          <div className="flex items-center gap-2 text-muted-foreground text-xs">
+            <span className="relative flex size-2 shrink-0">
+              {statusPulse ? (
+                <span
+                  className={cn("absolute inline-flex size-full animate-ping rounded-full opacity-60", statusDot)}
+                />
+              ) : null}
+              <span className={cn("relative inline-flex size-2 rounded-full", statusDot)} />
+            </span>
+            <span>{statusLabel}</span>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {liveNode?.status === "pending" && liveNode.enrolled_at ? (
+              <Button size="sm" onClick={() => void approveLiveNode()} disabled={approving}>
+                {approving ? t("Approving…") : t("Approve")}
+              </Button>
+            ) : null}
+            {liveNode && ["approved", "online", "offline", "draining"].includes(liveNode.status) ? (
+              <Button variant="outline" size="sm" onClick={() => onOpenNode(liveNode)}>
+                <ServerCogIcon className="size-3.5" />
+                {t("Open node")}
+              </Button>
+            ) : null}
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              {t("Close")}
             </Button>
-          )}
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1621,9 +1742,7 @@ function EnrollmentDialog({
 function CommandBlock({ command, copied, onCopy }: { command: string; copied: boolean; onCopy: () => void }) {
   return (
     <div className="relative rounded-md border bg-muted/45 p-3 pr-12">
-      <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">
-        {command}
-      </pre>
+      <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">{command}</pre>
       <Button
         variant="ghost"
         size="icon"
