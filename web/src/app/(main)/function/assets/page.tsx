@@ -135,6 +135,7 @@ import { AssetOverviewPanel } from "./_components/asset-overview";
 import { planeText } from "./_components/asset-plane-i18n";
 import { AssetPlanePanel } from "./_components/asset-plane-panel";
 import { AssetPlaneSwitch } from "./_components/asset-plane-switch";
+import { AssetPriorityPanel } from "./_components/asset-priority-panel";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
@@ -981,6 +982,7 @@ export default function AssetsPage() {
             </Button>
             {plane === "external" && (
               <>
+                <AssetPriorityPanel companyId={companyId} />
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/function/sync">
                     <FolderSync className="size-4" />
