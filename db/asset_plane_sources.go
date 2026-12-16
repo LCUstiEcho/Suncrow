@@ -1619,7 +1619,12 @@ LIMIT 1`, scopeID, parsedIP.String()).Scan(&id)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
-	cidr := strings.TrimSpace(suggestedCIDR)
+	cidr := ""
+	if raw := strings.TrimSpace(suggestedCIDR); raw != "" {
+		if _, network, parseErr := net.ParseCIDR(raw); parseErr == nil {
+			cidr = network.String()
+		}
+	}
 	if cidr == "" {
 		if parsedIP.To4() != nil {
 			cidr = parsedIP.Mask(net.CIDRMask(24, 32)).String() + "/24"
@@ -1627,22 +1632,9 @@ LIMIT 1`, scopeID, parsedIP.String()).Scan(&id)
 			cidr = parsedIP.Mask(net.CIDRMask(64, 128)).String() + "/64"
 		}
 	}
-	if _, _, parseErr := net.ParseCIDR(cidr); parseErr != nil {
-		if parsedIP.To4() != nil {
-			cidr = parsedIP.String() + "/32"
-		} else {
-			cidr = parsedIP.String() + "/128"
-		}
-	}
 	key := "provisional:" + cidr
 	name := "待确认网段 " + cidr
-	now := time.Now().UTC()
-	err = tx.QueryRow(`
-INSERT INTO network_scopes(owner_scope_id, scope_key, name, scope_kind, cidrs, provisional, status,
-                           source_kind, source_ref, first_seen, last_seen)
-VALUES ($1,$2,$3,'scan_source',$4::text[],true,'needs_confirmation',$5,$6,$7,$7)
-ON CONFLICT (owner_scope_id, scope_key) DO UPDATE SET
-    last_seen=GREATEST(network_scopes.last_seen, EXCLUDED.last_seen), updated_at=now()
-RETURNING id`, scopeID, key, name, marshalStringArray([]string{cidr}), sourceKind, sourceRef, now).Scan(&id)
-	return id, err
+	return upsertProvisionalNetworkScopeTx(
+		tx, scopeID, key, name, []string{cidr}, sourceKind, sourceRef, time.Now().UTC(),
+	)
 }

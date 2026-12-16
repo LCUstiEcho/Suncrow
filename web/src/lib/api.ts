@@ -1086,6 +1086,18 @@ export const api = {
     if (ownerScope) p.set("owner_scope", ownerScope);
     return post<AssetPlaneNetworkScope>(`/asset-planes/${plane}/network-scopes/${id}/confirm?${p.toString()}`, input);
   },
+  assetPlaneNetworkScopeReassignOwner: (
+    plane: AssetPlaneKind,
+    ownerScope: string,
+    id: number,
+    targetOwnerScope: string,
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return patch<AssetPlaneNetworkScope>(`/asset-planes/${plane}/network-scopes/${id}/owner?${p.toString()}`, {
+      owner_scope: targetOwnerScope,
+    });
+  },
   exportAssets: async (params: {
     format: "csv" | "json" | "xlsx";
     type?: string;
