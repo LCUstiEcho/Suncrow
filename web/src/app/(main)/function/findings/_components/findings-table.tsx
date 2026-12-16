@@ -37,7 +37,6 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { t } from "@/i18n";
 import { formatShortDateTime } from "@/lib/format";
 import { statusMeta, type Tone, toneClasses } from "@/lib/status";
@@ -52,6 +51,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 import { useFindingReportLanguage } from "./finding-report-language";
+import { FindingReportLanguageToggle } from "./finding-report-language-toggle";
 
 export const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
 
@@ -190,22 +190,7 @@ function ExpandedFindingReport({
         </span>
         <div className="flex items-center gap-1.5">
           {translated && !report.stale && (
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              value={shownLanguage}
-              onValueChange={selectLanguage}
-              aria-label={t("Report language")}
-            >
-              <ToggleGroupItem value="en" aria-label={t("English report")} className="h-6 px-2 text-[11px]">
-                EN
-              </ToggleGroupItem>
-              <ToggleGroupItem value="zh" aria-label={t("Chinese report")} className="h-6 px-2 text-[11px]">
-                中文
-              </ToggleGroupItem>
-            </ToggleGroup>
+            <FindingReportLanguageToggle value={shownLanguage} onValueChange={selectLanguage} compact />
           )}
           {!translated && !report.stale && (
             <Button
