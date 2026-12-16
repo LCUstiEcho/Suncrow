@@ -102,6 +102,7 @@ export default function UsersPage() {
   const [detailEmail, setDetailEmail] = React.useState("");
   const [detailRole, setDetailRole] = React.useState<UserRole>("operator");
   const [sessions, setSessions] = React.useState<UserSession[]>([]);
+  const [revokingAllSessions, setRevokingAllSessions] = React.useState(false);
   const [identities, setIdentities] = React.useState<UserIdentity[]>([]);
   const [microsoftProviderID, setMicrosoftProviderID] = React.useState("");
   const [identitySubject, setIdentitySubject] = React.useState("");
@@ -267,6 +268,22 @@ export default function UsersPage() {
       setSessions((prev) => prev.filter((s) => s.id !== sid));
     } catch (err) {
       toast.error((err as Error).message);
+    }
+  }
+
+  async function revokeAllSessions() {
+    if (!selected || sessions.length === 0) return;
+    if (!window.confirm(t("Revoke all active sessions for this user?"))) return;
+    setRevokingAllSessions(true);
+    try {
+      await api.adminRevokeUserSessions(selected.id);
+      setSessions([]);
+      toast.success(t("All sessions revoked"));
+      void load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setRevokingAllSessions(false);
     }
   }
 
@@ -934,9 +951,20 @@ export default function UsersPage() {
               </div>
 
               <div className="rounded-xl border p-4">
-                <h3 className="mb-2 flex items-center gap-2 font-medium text-sm">
-                  <ShieldCheck className="size-4" /> {t("Active sessions")}
-                </h3>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 font-medium text-sm">
+                    <ShieldCheck className="size-4" /> {t("Active sessions")}
+                  </h3>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={sessions.length === 0 || revokingAllSessions}
+                    onClick={() => void revokeAllSessions()}
+                  >
+                    <Trash2 className="size-4" />
+                    {revokingAllSessions ? t("Revoking…") : t("Revoke all")}
+                  </Button>
+                </div>
                 {sessions.length === 0 && <p className="text-muted-foreground text-sm">{t("No active sessions")}</p>}
                 {sessions.map((session) => (
                   <div key={session.id} className="flex items-center justify-between gap-2 border-b py-2 last:border-0">

@@ -124,10 +124,11 @@ type Server struct {
 	modelDialContext    func(ctx context.Context, network, addr string) (net.Conn, error)
 	modelRootCAs        *x509.CertPool
 
-	loginLimit     *loginLimiter  // per-IP attempt limit on POST /api/auth/login
-	pwdLimit       *loginLimiter  // attempt limit on POST /api/auth/change-password (IP + session token)
-	trustedProxies []netip.Prefix // SUNCROW_TRUSTED_PROXIES; see clientIP
-	microsoftOIDC  *microsoftOIDC // nil unless Microsoft Entra ID SSO is configured
+	loginLimit     *loginLimiter    // per-IP attempt limit on POST /api/auth/login
+	accountLimit   *usernameLimiter // progressive per-username backoff on POST /api/auth/login
+	pwdLimit       *loginLimiter    // attempt limit on POST /api/auth/change-password (IP + session token)
+	trustedProxies []netip.Prefix   // SUNCROW_TRUSTED_PROXIES; see clientIP
+	microsoftOIDC  *microsoftOIDC   // nil unless Microsoft Entra ID SSO is configured
 	ssoCodesMu     sync.Mutex
 	ssoCodes       map[string]ssoExchange
 
@@ -269,7 +270,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
-		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now),
+		loginLimit: newLoginLimiter(time.Now), accountLimit: newUsernameLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now),
 		agentEnrollLimit: newLoginLimiter(time.Now), agentLinks: map[string]*agentLinkSession{},
 		agentAcks: map[string]chan link.EgressAck{}, ssoCodes: map[string]ssoExchange{}}
 	if oidc, err := microsoftOIDCFromEnv(); err != nil {
@@ -396,6 +397,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.addSingletonRole("evidence-gc", func(ctx context.Context) { s.evidenceStore().RunGC(ctx) })
 		s.addSingletonRole("access-approval-reconciler", s.runAccessApprovalReconciler)
 		s.addSingletonRole("access-artifact-gc", s.runAccessArtifactGC)
+		s.addSingletonRole("auth-session-gc", s.runSessionGC)
 		s.addSingletonRole("c2-sync-scheduler", func(ctx context.Context) { newC2SyncScheduler(s).Run(ctx) })
 		s.addSingletonRole("c2-default-provider-bootstrap", s.runDefaultC2ProviderBootstrap)
 		s.seedPythonInterpreter() // custom script tool: detect the python interpreter at boot and store it (only when empty)
@@ -1317,6 +1319,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/chat-bridges", perm.SystemAdmin, s.chatBridgeList)
 	s.handle(mux, "PUT /api/chat-bridges/{kind}", perm.SystemAdmin, s.chatBridgeSave)
 	s.handle(mux, "POST /api/chat-bridges/{kind}/test", perm.SystemAdmin, s.chatBridgeTest)
+	s.handle(mux, "GET /api/chat-bridges/{kind}/links", perm.SystemAdmin, s.chatBridgeLinksList)
+	s.handle(mux, "PUT /api/chat-bridges/{kind}/links/{chat_user_id}", perm.SystemAdmin, s.chatBridgeLinkSet)
+	s.handle(mux, "DELETE /api/chat-bridges/{kind}/links/{chat_user_id}", perm.SystemAdmin, s.chatBridgeLinkDelete)
 	s.handle(mux, "POST /api/settings/web-search/test", perm.SystemAdmin, s.testWebSearch)
 	s.handle(mux, "GET /api/report", perm.View, s.getReport)
 	s.handle(mux, "GET /api/chat/mentions", perm.Operate, s.searchChatMentions)
@@ -4123,8 +4128,7 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := extractToken(r)
-	if !s.sessionOK(tok) {
-		writeErr(w, 401, "token is invalid or expired")
+	if !s.requireStreamAccess(w, tok, perm.SystemAdmin) {
 		return
 	}
 	since := int64(atoiDefault(r.URL.Query().Get("since"), 0))
@@ -4142,7 +4146,7 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	lines, cursor := logSink.recent(since, 1000)
 	for _, l := range lines {
-		if !s.sessionOK(tok) {
+		if !s.streamAllowed(tok, perm.SystemAdmin) {
 			return
 		}
 		send(l)
@@ -4160,7 +4164,7 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case l, ok := <-ch:
-			if !ok || !s.sessionOK(tok) {
+			if !ok || !s.streamAllowed(tok, perm.SystemAdmin) {
 				return
 			}
 			if l.Seq <= since {
@@ -4169,7 +4173,7 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 			since = l.Seq
 			send(l)
 		case <-ping.C:
-			if !s.sessionOK(tok) {
+			if !s.streamAllowed(tok, perm.SystemAdmin) {
 				return
 			}
 			fmt.Fprint(w, ": ping\n\n")
@@ -4180,8 +4184,7 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 	tok := extractToken(r)
-	if !s.sessionOK(tok) {
-		writeErr(w, 401, "token is invalid or expired")
+	if !s.requireStreamAccess(w, tok, perm.View) {
 		return
 	}
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
@@ -4244,7 +4247,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, a := range items {
-			if !s.sessionOK(tok) {
+			if !s.streamAllowed(tok, perm.View) {
 				return
 			}
 			sendSSE(a)
@@ -4266,7 +4269,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case a, ok := <-ch:
-			if !ok || !s.sessionOK(tok) {
+			if !ok || !s.streamAllowed(tok, perm.View) {
 				return
 			}
 			if a.ID <= since {
@@ -4278,7 +4281,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 			since = a.ID
 			sendSSE(a)
 		case <-ping.C:
-			if !s.sessionOK(tok) {
+			if !s.streamAllowed(tok, perm.View) {
 				return
 			}
 			fmt.Fprint(w, ": ping\n\n")
