@@ -282,7 +282,7 @@ export default function AssetsPage() {
   const [urlPlane] = useQueryState("plane", "external", ["external", "intranet", "cloud"]);
   const plane = urlPlane as AssetPlane;
   const [urlPlaneType] = useQueryState("type", "");
-  const [urlTab, setUrlTab] = useQueryState("tab", "root_domain", TAB_KEYS);
+  const [urlTab, setUrlTab] = useQueryState("tab", "overview", TAB_KEYS);
   React.useEffect(() => {
     if (readQuery(window.location.search, "tab", "") === "company") router.replace("/function/companies");
   }, [router]);
@@ -379,7 +379,7 @@ export default function AssetsPage() {
     dispatch({ type: "tabChanged", tab: urlTab });
   }, [urlTab]);
 
-  const tab = (TAB_KEYS.includes(urlTab as AssetTab) ? urlTab : "root_domain") as AssetTab;
+  const tab = (TAB_KEYS.includes(urlTab as AssetTab) ? urlTab : "overview") as AssetTab;
   const { query } = state.filters;
   const [facets, setFacets] = React.useState<FacetSelection>({});
   const manualQuery = query.trim();
@@ -411,7 +411,7 @@ export default function AssetsPage() {
       updateQuery({
         plane: next === "external" ? null : next,
         type: null,
-        ...(next === "external" ? {} : { tab: null }),
+        tab: null,
       });
     },
     [plane],
