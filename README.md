@@ -39,7 +39,7 @@
   <a href="README.md"><strong>English</strong></a> | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-![Suncrow operator overview](screenshots/overview.png)
+![Suncrow operator overview](screenshots/v2/overview.png)
 
 Suncrow is an independently maintained, open-source platform for authorized security testing. It
 keeps the whole engagement loop in one place: map the attack surface, decide what to test, run
@@ -121,29 +121,29 @@ The screenshots below use synthetic demo data. Full-size light/dark comparisons 
 are included in the [theme gallery](#themes).
 
 <p align="center">
-  <img src="screenshots/assets-overview.png" alt="Asset overview" width="49%">
-  <img src="screenshots/assets-families.png" alt="Asset families" width="49%">
+  <img src="screenshots/v2/assets-overview.png" alt="Asset overview" width="49%">
+  <img src="screenshots/v2/assets-families.png" alt="Asset families" width="49%">
 </p>
 
-![Asset family detail](screenshots/asset-family-detail.png)
+![Asset family detail](screenshots/v2/asset-family-detail.png)
 
 <details>
 <summary><strong>Scan plane screenshots</strong></summary>
 <br>
 
 <p align="center">
-  <img src="screenshots/scan-jobs.png" alt="Scan jobs" width="49%">
-  <img src="screenshots/scan-nodes.png" alt="Scan nodes" width="49%">
+  <img src="screenshots/v2/scan-jobs.png" alt="Scan jobs" width="49%">
+  <img src="screenshots/v2/scan-nodes.png" alt="Scan nodes" width="49%">
 </p>
 
 <p align="center">
-  <img src="screenshots/scan-workflows.png" alt="Scan workflows" width="49%">
-  <img src="screenshots/scan-schedules.png" alt="Scan schedules" width="49%">
+  <img src="screenshots/v2/scan-workflows.png" alt="Scan workflows" width="49%">
+  <img src="screenshots/v2/scan-schedules.png" alt="Scan schedules" width="49%">
 </p>
 
 <p align="center">
-  <img src="screenshots/scan-fingerprints.png" alt="Web fingerprints" width="49%">
-  <img src="screenshots/scan-page-monitors.png" alt="Page monitors" width="49%">
+  <img src="screenshots/v2/scan-fingerprints.png" alt="Web fingerprints" width="49%">
+  <img src="screenshots/v2/scan-page-monitors.png" alt="Page monitors" width="49%">
 </p>
 
 </details>
@@ -152,19 +152,19 @@ are included in the [theme gallery](#themes).
 <summary><strong>Findings, operations and asset sources</strong></summary>
 <br>
 
-![Findings](screenshots/findings.png)
+![Findings](screenshots/v2/findings.png)
 
 <p align="center">
-  <img src="screenshots/tasks.png" alt="Tasks" width="49%">
-  <img src="screenshots/companies.png" alt="Companies" width="49%">
+  <img src="screenshots/v2/tasks.png" alt="Tasks" width="49%">
+  <img src="screenshots/v2/companies.png" alt="Companies" width="49%">
 </p>
 
 <p align="center">
-  <img src="screenshots/fofa-sync.png" alt="FOFA asset sync" width="49%">
-  <img src="screenshots/fofa-preview.png" alt="FOFA preview" width="49%">
+  <img src="screenshots/v2/fofa-sync.png" alt="FOFA asset sync" width="49%">
+  <img src="screenshots/v2/fofa-preview.png" alt="FOFA preview" width="49%">
 </p>
 
-![Message center](screenshots/message-center.png)
+![Message center](screenshots/v2/message-center.png)
 
 </details>
 
@@ -279,47 +279,47 @@ stored in a cookie and applied before first paint.
 
 **Suncrow Gold** — the palette used throughout this README
 
-![Suncrow Gold light and dark](screenshots/themes/suncrow-gold.png)
+![Suncrow Gold light and dark](screenshots/v2/themes/suncrow-gold.png)
 
 **Suncrow Aurora**
 
-![Suncrow Aurora light and dark](screenshots/themes/suncrow-aurora.png)
+![Suncrow Aurora light and dark](screenshots/v2/themes/suncrow-aurora.png)
 
 **Suncrow Dusk**
 
-![Suncrow Dusk light and dark](screenshots/themes/suncrow-dusk.png)
+![Suncrow Dusk light and dark](screenshots/v2/themes/suncrow-dusk.png)
 
 **Suncrow Jade**
 
-![Suncrow Jade light and dark](screenshots/themes/suncrow-jade.png)
+![Suncrow Jade light and dark](screenshots/v2/themes/suncrow-jade.png)
 
 **Suncrow Dawn**
 
-![Suncrow Dawn light and dark](screenshots/themes/suncrow-dawn.png)
+![Suncrow Dawn light and dark](screenshots/v2/themes/suncrow-dawn.png)
 
 **Suncrow Ember**
 
-![Suncrow Ember light and dark](screenshots/themes/suncrow-ember.png)
+![Suncrow Ember light and dark](screenshots/v2/themes/suncrow-ember.png)
 
 **Suncrow Iris**
 
-![Suncrow Iris light and dark](screenshots/themes/suncrow-iris.png)
+![Suncrow Iris light and dark](screenshots/v2/themes/suncrow-iris.png)
 
 **Suncrow Cyan**
 
-![Suncrow Cyan light and dark](screenshots/themes/suncrow-cyan.png)
+![Suncrow Cyan light and dark](screenshots/v2/themes/suncrow-cyan.png)
 
 **Suncrow Citrus**
 
-![Suncrow Citrus light and dark](screenshots/themes/suncrow-citrus.png)
+![Suncrow Citrus light and dark](screenshots/v2/themes/suncrow-citrus.png)
 
 **Suncrow Signal**
 
-![Suncrow Signal light and dark](screenshots/themes/suncrow-signal.png)
+![Suncrow Signal light and dark](screenshots/v2/themes/suncrow-signal.png)
 
 **Suncrow Mono**
 
-![Suncrow Mono light and dark](screenshots/themes/default.png)
+![Suncrow Mono light and dark](screenshots/v2/themes/default.png)
 
 </details>
 
