@@ -990,58 +990,61 @@ export function AssetPlanePanel({
                   </span>
                 </div>
 
-                <div className="min-h-0 flex-1 overflow-auto">
-                  {listLoading && !list ? (
-                    <div className="space-y-2 p-3">
-                      {Array.from({ length: 8 }).map((_, index) => (
-                        <Skeleton key={index} className="h-11 w-full rounded-lg" />
-                      ))}
-                    </div>
-                  ) : items.length === 0 ? (
-                    <EmptyPlaneState
-                      plane={plane}
-                      hasActiveSource={hasActiveSource}
-                      hasQuery={Boolean(query.trim())}
-                      activeFilterCount={activeFilterCount}
-                      capabilities={capabilities}
-                      onClear={clearFilters}
-                      onInspectCapability={() => setCapabilityDialog(capabilities[0] ?? null)}
-                      onManageSources={() => setSourcesManagerOpen(true)}
-                    />
-                  ) : (
-                    <Table containerClassName="overflow-visible">
-                      <TableHeader className="sticky top-0 z-10 bg-card shadow-[inset_0_-1px_0_var(--border)]">
-                        <TableRow className="hover:bg-transparent">
-                          {columns.map((column) => (
-                            <TableHead key={column.key} className="h-9 bg-card px-3 text-[11px] text-muted-foreground">
-                              {column.label}
-                            </TableHead>
-                          ))}
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {items.map((item) => (
-                          <TableRow
-                            key={item.ref_id}
-                            tabIndex={0}
-                            onClick={() => setSelectedRefId(item.ref_id)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" || event.key === " ") {
-                                event.preventDefault();
-                                setSelectedRefId(item.ref_id);
-                              }
-                            }}
-                            className="cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
-                          >
-                            {columns.map((column) => (
-                              <TableCell key={column.key} className={cn("px-3 py-2.5", column.className)}>
-                                <PlaneTableCell plane={plane} column={column.key} item={item} />
-                              </TableCell>
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  {items.length === 0 ? (
+                    <>
+                      <Table containerClassName="shrink-0 overflow-x-auto">
+                        <PlaneTableHeader columns={columns} />
+                      </Table>
+                      <div className="min-h-0 flex-1 overflow-auto">
+                        {listLoading && !list ? (
+                          <div className="space-y-2 p-3">
+                            {Array.from({ length: 8 }).map((_, index) => (
+                              <Skeleton key={index} className="h-11 w-full rounded-lg" />
                             ))}
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                          </div>
+                        ) : (
+                          <EmptyPlaneState
+                            plane={plane}
+                            hasActiveSource={hasActiveSource}
+                            hasQuery={Boolean(query.trim())}
+                            activeFilterCount={activeFilterCount}
+                            capabilities={capabilities}
+                            onClear={clearFilters}
+                            onInspectCapability={() => setCapabilityDialog(capabilities[0] ?? null)}
+                            onManageSources={() => setSourcesManagerOpen(true)}
+                          />
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="min-h-0 flex-1 overflow-auto">
+                      <Table containerClassName="overflow-visible">
+                        <PlaneTableHeader columns={columns} />
+                        <TableBody>
+                          {items.map((item) => (
+                            <TableRow
+                              key={item.ref_id}
+                              tabIndex={0}
+                              onClick={() => setSelectedRefId(item.ref_id)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  setSelectedRefId(item.ref_id);
+                                }
+                              }}
+                              className="cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
+                            >
+                              {columns.map((column) => (
+                                <TableCell key={column.key} className={cn("px-3 py-2.5", column.className)}>
+                                  <PlaneTableCell plane={plane} column={column.key} item={item} />
+                                </TableCell>
+                              ))}
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
                   )}
                 </div>
 
@@ -2268,6 +2271,20 @@ function columnsFor(plane: AssetPlaneKind, type: string): ColumnDef[] {
     default:
       return [col.asset, col.kind, col.tenant, col.originSync, col.summary, col.lastSync];
   }
+}
+
+function PlaneTableHeader({ columns }: { columns: ColumnDef[] }) {
+  return (
+    <TableHeader className="sticky top-0 z-10 bg-card shadow-[inset_0_-1px_0_var(--border)]">
+      <TableRow className="hover:bg-transparent">
+        {columns.map((column) => (
+          <TableHead key={column.key} className="h-9 bg-card px-3 text-[11px] text-muted-foreground">
+            {column.label}
+          </TableHead>
+        ))}
+      </TableRow>
+    </TableHeader>
+  );
 }
 
 function PlaneTableCell({ plane, column, item }: { plane: AssetPlaneKind; column: string; item: AssetPlaneItem }) {
