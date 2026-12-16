@@ -81,6 +81,8 @@ services:
       SUNCROW_AGENT_SERVER_NAMES: ${SUNCROW_AGENT_SERVER_NAMES:-}
       SUNCROW_AGENT_SERVER_IPS: ${SUNCROW_AGENT_SERVER_IPS:-}
       SUNCROW_TRUSTED_PROXIES: ${SUNCROW_TRUSTED_PROXIES:-}
+      # Optional user/auth audit retention in days; empty or 0 disables pruning.
+      SUNCROW_USER_AUDIT_RETENTION_DAYS: ${SUNCROW_USER_AUDIT_RETENTION_DAYS:-}
       # Optional MaxMind-compatible MMDB. Unset: auto-detect <data>/geoip/*.mmdb.
       SUNCROW_GEOIP_DB: ${SUNCROW_GEOIP_DB:-}
       # Loopback is denied by default for SSRF protection. Set either switch to

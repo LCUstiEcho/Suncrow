@@ -52,6 +52,7 @@ import { cn, copyText } from "@/lib/utils";
 
 import { AccountChangesPanel } from "./_components/account-changes-panel";
 import { LoginAuditPanel } from "./_components/login-audit-panel";
+import { summarizeUsers } from "./_state/user-management-view";
 
 const TABS = ["users", "changes", "audit"] as const;
 type UsersTab = (typeof TABS)[number];
@@ -110,9 +111,7 @@ export default function UsersPage() {
   const [audit, setAudit] = React.useState<UserAuditEvent[]>([]);
 
   const hasFilters = query.trim() !== "" || role !== "all" || status !== "all";
-  const adminCount = users.filter((u) => u.role === "admin").length;
-  const disabledCount = users.filter((u) => u.disabled_at).length;
-  const activeSessions = users.reduce((sum, u) => sum + u.active_sessions, 0);
+  const summary = summarizeUsers(users);
   const breakGlass = users.find((u) => u.is_break_glass) ?? breakGlassUser;
   const editingSelf = Boolean(selected && String(selected.id) === currentUser.id);
 
@@ -362,28 +361,28 @@ export default function UsersPage() {
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <StatCard
                   label={t("Users")}
-                  value={users.length}
+                  value={summary.total}
                   hint={t("In this view")}
                   icon={<Users className="size-4" />}
                   tone="primary"
                 />
                 <StatCard
                   label={t("Administrators")}
-                  value={adminCount}
+                  value={summary.administrators}
                   hint={t("Full access")}
                   icon={<ShieldCheck className="size-4" />}
                   tone="amber"
                 />
                 <StatCard
                   label={t("Disabled users")}
-                  value={disabledCount}
+                  value={summary.disabled}
                   hint={t("In this view")}
                   icon={<UserRoundX className="size-4" />}
-                  tone={disabledCount > 0 ? "red" : "muted"}
+                  tone={summary.disabled > 0 ? "red" : "muted"}
                 />
                 <StatCard
                   label={t("Active sessions")}
-                  value={activeSessions}
+                  value={summary.activeSessions}
                   hint={t("Signed in now")}
                   icon={<KeyRound className="size-4" />}
                   tone="emerald"

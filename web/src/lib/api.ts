@@ -299,6 +299,71 @@ async function httpMultipart<T>(path: string, body: FormData): Promise<T> {
   return r.json();
 }
 
+type AdminAuditFilter = {
+  scope?: string;
+  query?: string;
+  action?: string;
+  actor?: string;
+  target?: string;
+  before?: string;
+  cursor?: number;
+  limit?: number;
+};
+
+type AdminAuthAuditFilter = {
+  query?: string;
+  ip?: string;
+  result?: string;
+  since?: string;
+  before?: string;
+  cursor?: number;
+  limit?: number;
+};
+
+function auditFilterQuery(filter: AdminAuditFilter | AdminAuthAuditFilter): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(filter)) {
+    if (v !== undefined && v !== "" && v !== 0) p.set(k, String(v));
+  }
+  const suffix = p.toString();
+  return suffix ? `?${suffix}` : "";
+}
+
+async function downloadAuditExport(
+  path: string,
+  filter: AdminAuditFilter | AdminAuthAuditFilter,
+  fallbackName: string,
+): Promise<{ exported: number; truncated: boolean }> {
+  if (MOCK) throw new Error(t("Audit export is not available in mock mode"));
+  const r = await apiFetch(`${path}${auditFilterQuery(filter)}`);
+  if (!r.ok) {
+    let msg = String(r.status);
+    try {
+      const payload = (await r.json()) as { error?: unknown };
+      if (typeof payload.error === "string" && payload.error.trim()) msg = payload.error.trim();
+    } catch {
+      // Keep the status fallback when the server did not return JSON.
+    }
+    throw new ApiError(t("Export failed: {error}", { error: msg }), r.status);
+  }
+  const blob = await r.blob();
+  const disposition = r.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^"]+)"?/);
+  const filename = match?.[1] ?? fallbackName;
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
+  return {
+    exported: Number(r.headers.get("X-SUNCROW-Audit-Exported") ?? "0") || 0,
+    truncated: r.headers.get("X-SUNCROW-Audit-Truncated") === "true",
+  };
+}
+
 function fileAsDataURL(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -542,52 +607,23 @@ export const api = {
   adminLinkUserIdentity: (id: number, input: { provider_id: string; subject: string }) =>
     post<{ identities: UserIdentity[] }>(`/admin/users/${id}/identities`, input).then((r) => arr(r.identities)),
   adminUnlinkUserIdentity: (id: number, identityId: number) => del<void>(`/admin/users/${id}/identities/${identityId}`),
-  adminAudit: (
-    filter: {
-      scope?: string;
-      query?: string;
-      action?: string;
-      actor?: string;
-      target?: string;
-      before?: string;
-      cursor?: number;
-      limit?: number;
-    } = {},
-  ) => {
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(filter)) {
-      if (v !== undefined && v !== "" && v !== 0) p.set(k, String(v));
-    }
-    const suffix = p.toString() ? `?${p.toString()}` : "";
-    return get<{ events: UserAuditEvent[]; next_cursor: number }>(`/admin/audit${suffix}`).then((r) => ({
+  adminAudit: (filter: AdminAuditFilter = {}) =>
+    get<{ events: UserAuditEvent[]; next_cursor: number }>(`/admin/audit${auditFilterQuery(filter)}`).then((r) => ({
       events: arr(r.events),
       nextCursor: r.next_cursor ?? 0,
-    }));
-  },
-  adminAuthAudit: (
-    filter: {
-      query?: string;
-      ip?: string;
-      result?: string;
-      since?: string;
-      before?: string;
-      cursor?: number;
-      limit?: number;
-    } = {},
-  ) => {
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(filter)) {
-      if (v !== undefined && v !== "" && v !== 0) p.set(k, String(v));
-    }
-    const suffix = p.toString() ? `?${p.toString()}` : "";
-    return get<{ events: UserAuditEvent[]; summary: AuthAuditSummary; next_cursor: number }>(
-      `/admin/auth-audit${suffix}`,
+    })),
+  adminAuditExport: (filter: AdminAuditFilter = {}) =>
+    downloadAuditExport("/admin/audit/export", filter, "suncrow-account-audit.csv"),
+  adminAuthAudit: (filter: AdminAuthAuditFilter = {}) =>
+    get<{ events: UserAuditEvent[]; summary: AuthAuditSummary; next_cursor: number }>(
+      `/admin/auth-audit${auditFilterQuery(filter)}`,
     ).then((r) => ({
       events: arr(r.events),
       summary: r.summary ?? { sign_ins: 0, failures: 0, unique_ips: 0 },
       nextCursor: r.next_cursor ?? 0,
-    }));
-  },
+    })),
+  adminAuthAuditExport: (filter: AdminAuthAuditFilter = {}) =>
+    downloadAuditExport("/admin/auth-audit/export", filter, "suncrow-login-audit.csv"),
 
   // ---- tasks ----
   tasks: (companyId: number | null = null) =>

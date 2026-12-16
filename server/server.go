@@ -398,6 +398,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.addSingletonRole("access-approval-reconciler", s.runAccessApprovalReconciler)
 		s.addSingletonRole("access-artifact-gc", s.runAccessArtifactGC)
 		s.addSingletonRole("auth-session-gc", s.runSessionGC)
+		s.addSingletonRole("user-audit-retention", s.runUserAuditRetention)
 		s.addSingletonRole("c2-sync-scheduler", func(ctx context.Context) { newC2SyncScheduler(s).Run(ctx) })
 		s.addSingletonRole("c2-default-provider-bootstrap", s.runDefaultC2ProviderBootstrap)
 		s.seedPythonInterpreter() // custom script tool: detect the python interpreter at boot and store it (only when empty)
@@ -938,7 +939,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/admin/users/{id}/identities", perm.UserAdmin, s.adminLinkUserIdentity)
 	s.handle(mux, "DELETE /api/admin/users/{id}/identities/{iid}", perm.UserAdmin, s.adminUnlinkUserIdentity)
 	s.handle(mux, "GET /api/admin/audit", perm.UserAdmin, s.adminUserAudit)
+	s.handle(mux, "GET /api/admin/audit/export", perm.UserAdmin, s.adminUserAuditExport)
 	s.handle(mux, "GET /api/admin/auth-audit", perm.UserAdmin, s.adminAuthAudit)
+	s.handle(mux, "GET /api/admin/auth-audit/export", perm.UserAdmin, s.adminAuthAuditExport)
 
 	s.handle(mux, "GET /api/health", perm.Public, s.health)
 	s.handle(mux, "GET /api/ready", perm.Public, s.ready)
