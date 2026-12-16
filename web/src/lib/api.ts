@@ -75,6 +75,7 @@ import type {
   ChatAttachment,
   ChatBridge,
   ChatBridgeIdentity,
+  ChatBridgeUserLink,
   CommandRecord,
   Company,
   CompanyAuthorization,
@@ -1787,6 +1788,14 @@ export const api = {
     post<{ ok: boolean; bot: ChatBridgeIdentity; latency_ms: number }>(
       `/chat-bridges/${encodeURIComponent(kind)}/test`,
     ),
+  chatBridgeLinks: (kind: string) =>
+    get<ChatBridgeUserLink[]>(`/chat-bridges/${encodeURIComponent(kind)}/links`).then(arr),
+  chatBridgeLinkSet: (kind: string, chatUserId: string, userId: number) =>
+    put<ChatBridgeUserLink>(`/chat-bridges/${encodeURIComponent(kind)}/links/${encodeURIComponent(chatUserId)}`, {
+      user_id: userId,
+    }),
+  chatBridgeLinkDelete: (kind: string, chatUserId: string) =>
+    del<void>(`/chat-bridges/${encodeURIComponent(kind)}/links/${encodeURIComponent(chatUserId)}`),
   report: async (task?: string) => {
     if (MOCK) return mockReport(task);
     const r = await apiFetch(`/report${tq(task)}`);

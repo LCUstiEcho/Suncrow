@@ -2917,6 +2917,19 @@ export interface ChatBridge {
   updated_at?: string;
 }
 
+export interface ChatBridgeUserLink {
+  chat_user_id: string;
+  in_allowlist: boolean;
+  user_id?: number;
+  username?: string;
+  display_name?: string;
+  role?: UserRole;
+  user_disabled?: boolean;
+  can_approve: boolean;
+  linked_by?: number;
+  created_at?: string;
+}
+
 // ---- shared browser (Function → Browser; server/sharedbrowser.go) ----
 export interface SharedBrowserTab {
   id: string;
