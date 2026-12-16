@@ -24,7 +24,6 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -34,6 +33,7 @@ import { statusMeta } from "@/lib/status";
 import type { Finding, FindingReportState, FindingStatus, Severity } from "@/lib/types";
 
 import { useFindingReportLanguage } from "../_components/finding-report-language";
+import { FindingReportLanguageToggle } from "../_components/finding-report-language-toggle";
 import {
   FINDING_REPORT_STATES,
   REPORT_STATE_META,
@@ -403,30 +403,7 @@ function FindingDetailInner() {
                             {t("Auto")}
                           </Button>
                         )}
-                        <ToggleGroup
-                          type="single"
-                          variant="outline"
-                          size="sm"
-                          spacing={0}
-                          value={reportLang}
-                          onValueChange={selectReportLanguage}
-                          aria-label={t("Report language")}
-                        >
-                          <ToggleGroupItem
-                            value="en"
-                            aria-label={t("English report")}
-                            className="h-7 px-2.5 font-medium text-[11px]"
-                          >
-                            EN
-                          </ToggleGroupItem>
-                          <ToggleGroupItem
-                            value="zh"
-                            aria-label={t("Chinese report")}
-                            className="h-7 px-2.5 font-medium text-[11px]"
-                          >
-                            中文
-                          </ToggleGroupItem>
-                        </ToggleGroup>
+                        <FindingReportLanguageToggle value={reportLang} onValueChange={selectReportLanguage} />
                       </>
                     )}
                     {(finding.report || translation.zh) && (
