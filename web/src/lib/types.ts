@@ -4116,10 +4116,75 @@ export interface C2Listener {
   port?: number;
   domains: string[];
   profile_name?: string;
-  status: "online" | "stale" | string;
+  host?: string;
+  label?: string;
+  status: "online" | "stale" | "stopped" | string;
+  started_by?: string;
+  stopped_by?: string;
+  stopped_at?: string;
+  spec?: Record<string, unknown>;
   first_seen_at: string;
   last_seen_at: string;
   last_synced_at: string;
+}
+
+export interface C2ListenerInput {
+  protocol: string;
+  host?: string;
+  label?: string;
+  port?: number;
+  domain?: string;
+  domains?: string[];
+  acme?: boolean;
+  disable_otp?: boolean;
+  long_poll_timeout_ms?: number;
+  long_poll_jitter_ms?: number;
+  wg_n_port?: number;
+  wg_key_port?: number;
+}
+
+export interface C2Payload {
+  id: number;
+  company_id: number;
+  company_name?: string;
+  provider_id: number;
+  provider_name?: string;
+  listener_id?: number;
+  listener_label?: string;
+  name: string;
+  implant_build_id: string;
+  filename: string;
+  format: string;
+  os: string;
+  arch: string;
+  is_beacon: boolean;
+  beacon_interval_seconds: number;
+  beacon_jitter_percent: number;
+  c2_url: string;
+  size_bytes: number;
+  sha256: string;
+  config?: Record<string, unknown>;
+  created_by: string;
+  created_by_user_id?: number;
+  source: "human" | "ai" | string;
+  task_id?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface C2PayloadInput {
+  listener_id?: number;
+  name: string;
+  os: string;
+  arch: string;
+  format?: string;
+  is_beacon: boolean;
+  beacon_interval_seconds?: number;
+  beacon_jitter_percent?: number;
+  c2_url?: string;
+  wg_n_port?: number;
+  wg_key_port?: number;
+  wg_peer_tun_ip?: string;
 }
 
 export interface C2SyncSummary {
