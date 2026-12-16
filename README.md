@@ -27,7 +27,7 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#why-suncrow">Why Suncrow</a> ·
-  <a href="#shipped-here">Shipped here</a> ·
+  <a href="#highlights">Highlights</a> ·
   <a href="#product-map">Product map</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#themes">Themes</a> ·
@@ -83,13 +83,13 @@ mark carries the same idea: four birds circling one solar core.
    approval records, risk calendar, backups and active-passive control-plane coordination sit next
    to 11 light/dark themes and six interface languages.
 
-<a id="shipped-here"></a>
+<a id="highlights"></a>
 
-## Shipped in this repository
+## Engineering highlights
 
-Suncrow begins from the ARTEX baseline recorded in [`NOTICE`](NOTICE) and
-[`docs/UPSTREAM.md`](docs/UPSTREAM.md). It is not a rebrand-only fork: the product model, storage,
-execution paths, integrations and console have evolved independently in this tree.
+Suncrow is independently evolved from the ARTEX baseline recorded in [`NOTICE`](NOTICE) and
+[`docs/UPSTREAM.md`](docs/UPSTREAM.md). It is not a rebrand or theme swap: the product model,
+storage, execution paths, integrations and console are developed in this tree.
 
 | Area | Shipped in current `main` |
 | --- | --- |
@@ -107,13 +107,13 @@ The console is organized around operator work, not backend packages.
 
 | Navigation group | What is inside |
 | --- | --- |
-| **Functions** | Overview, Chat, Tasks, Findings, evidence and reports. |
+| **Functions** | Overview, Chat, Tasks, and Findings with evidence and reports. |
 | **Assets** | Risk calendar, external/intranet/cloud assets, asset families, and companies with authorization scopes. |
-| **Scan** | On-demand jobs, scheduled jobs, scan nodes, config and monitoring (content library, page monitors, collector plugins, ingest hooks), and workflows. |
-| **Access** | Access overview, WebShell workspace and C2 server/session control. |
-| **Internal proxy** | Proxy nodes, enrollment, execution/egress roles, reachability and network coverage. |
-| **Runtime** | Workspace, traffic capture, tool execution, LLM recording and shared browser. |
-| **System** | Models, agents, MCP, skills, tools, interception rules, message center, approvals, users, logs and settings. |
+| **Scan** | On-demand jobs, scheduled jobs, scan nodes, config & monitoring (content library, page monitors, collector plugins, ingest hooks), and workflows. |
+| **Access** | Access plane overview, WebShell workspace and C2 server/session control. |
+| **Proxy** | Proxy nodes (enrollment, execution/egress roles, reachability) and network coverage. |
+| **Runtime** | Workspace, traffic capture, tool execution, LLM recording and browser. |
+| **System** | Models, agents, MCP, skills, tools, interception, message center, approval records, users, system logs and settings. |
 
 ## Product tour
 

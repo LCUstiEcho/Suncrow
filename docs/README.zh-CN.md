@@ -20,9 +20,9 @@ English: [Documentation index](README.md)
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
-| [`README.md`](../README.md) · [`README.zh-CN.md`](../README.zh-CN.md) | 产品概览、二开成果、快速开始与维护者入口。 | 指南 |
+| [`README.md`](../README.md) · [`README.zh-CN.md`](../README.zh-CN.md) | 产品概览、核心能力与工程亮点、快速开始与维护者入口。 | 指南 |
 | [`INSTALL.md`](../INSTALL.md) | Docker、Compose、本地构建、平台注意事项与排障。 | 指南 |
-| [`OPS.md`](OPS.md) | 运维、备份/密钥处理、Access 平面/Sliver 服务与生产注意事项。 | 指南 |
+| [`OPS.md`](OPS.md) | 运维、备份/密钥处理、访问面/Sliver 服务与生产注意事项。 | 指南 |
 | [`local-systemd-deployment.md`](local-systemd-deployment.md) | 以本地 systemd 服务方式运行 Suncrow。 | 指南 |
 | [`CONTRIBUTING.zh-CN.md`](../CONTRIBUTING.zh-CN.md) · [`CONTRIBUTING.md`](../CONTRIBUTING.md) | 贡献方向、本地开发、验证与评审约定。 | 指南 |
 | [`SECURITY.md`](../SECURITY.md) | 安全模型与漏洞私下报告方式。 | 指南 |
@@ -64,15 +64,15 @@ English: [Documentation index](README.md)
 | [`scan-benchmark.zh-CN.md`](scan-benchmark.zh-CN.md) | 可复现的扫描节点吞吐与规模基准。 | 指南 |
 | [`scanner-user-agent.md`](scanner-user-agent.md) | 扫描器 User-Agent 约定与归属行为。 | 参考 |
 
-## Access、代理与远程执行
+## 访问面、代理与远程执行
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [`remote-agent-status.md`](remote-agent-status.md) | 已实现的内网代理/远程 Agent 切片、验证状态与剩余边界。 | 状态 / 指南 |
 | [`remote-agent.md`](remote-agent.md) | 完整远程 Agent 协议、数据模型、安全模型与交付契约。 | 设计 / 参考 |
-| [`c2-webshell-design-v2.zh-CN.md`](c2-webshell-design-v2.zh-CN.md) | Access 平面 v2：WebShell 与 Sliver 范围、动作账本、审批、证据和风险模型。 | 设计 / 实现说明 |
+| [`c2-webshell-design-v2.zh-CN.md`](c2-webshell-design-v2.zh-CN.md) | 访问面 v2：WebShell 与 Sliver 范围、动作账本、审批、证据和风险模型。 | 设计 / 实现说明 |
 | [`OPS.md`](OPS.md) | Sliver server/adapter 与操作员凭据处理的运行时拓扑。 | 指南 |
-| [`c2-webshell-design-v1.zh-CN.md`](c2-webshell-design-v1.zh-CN.md) | 早期 Access 平面设计，保留作设计历史。 | 历史 / 设计 |
+| [`c2-webshell-design-v1.zh-CN.md`](c2-webshell-design-v1.zh-CN.md) | 早期访问面设计，保留作设计历史。 | 历史 / 设计 |
 | [`c2-webshell-design.zh-CN.md`](c2-webshell-design.zh-CN.md) | WebShell/C2 长文档调研与组合设计说明。 | 研究 / 设计 |
 
 ## 流量捕获与拦截

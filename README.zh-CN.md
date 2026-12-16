@@ -27,7 +27,7 @@
 <p align="center">
   <a href="#quick-start">快速开始</a> ·
   <a href="#why-suncrow">为什么选择 Suncrow</a> ·
-  <a href="#shipped-here">二开成果</a> ·
+  <a href="#highlights">工程亮点</a> ·
   <a href="#product-map">产品地图</a> ·
   <a href="#architecture">架构</a> ·
   <a href="#themes">界面主题</a> ·
@@ -46,7 +46,7 @@ Suncrow 是一个独立维护的开源授权安全测试平台。它把完整的
 审批和审计模型管理访问动作。
 
 > [!NOTE]
-> Suncrow 正在持续开发。AI 运行时、外网资产工作流、原生扫描面、Access 平面、代理/远程 Agent
+> Suncrow 正在持续开发。AI 运行时、外网资产工作流、原生扫描面、访问面、代理/远程 Agent
 > 栈和控制台均已在 `main` 落地；内网/云数据源覆盖、active-active 任务运行时和部分长尾集成仍在
 > 演进。设计基线与路线图已在[文档导航](docs/README.zh-CN.md)中单独标注，避免与已交付能力混淆。
 
@@ -74,19 +74,21 @@ Suncrow 是一个独立维护的开源授权安全测试平台。它把完整的
 7. **按日常运营来打磨。** Entra ID OIDC SSO、只读 Viewer 角色、按用户审计、审批记录、风险日历、
    备份和主备控制面协同，与 11 套亮/暗主题、6 种界面语言放在同一个控制台里。
 
-<a id="shipped-here"></a>
+<a id="highlights"></a>
 
-## 二开成果：当前仓库已经交付了什么
+## 核心能力与工程亮点
 
-Suncrow 的独立历史始于 [`NOTICE`](NOTICE) 与 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) 中记录的
-ARTEX 基线。它不是只做换壳：产品模型、存储、执行链路、集成和控制台都在本仓库中独立演进。
+Suncrow 基于 [`NOTICE`](NOTICE) 与 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) 记录的 ARTEX 基线
+独立演进。它不是换壳或换肤：产品模型、存储、执行链路、集成和控制台都在当前仓库持续迭代。
+
+以下是在当前 `main` 中已经落地的核心能力与工程实现。
 
 | 方向 | 当前 `main` 的落地成果 |
 | --- | --- |
 | **产品与体验** | Suncrow 品牌、标识与 favicon；11 套亮/暗主题；6 种界面语言；重构后的导航、表格、弹窗、筛选器和资产导出流程。 |
 | **资产情报** | 外网 / 内网 / 云三资源域与统一引用、统一归属；外网六类资产；AD、Entra ID 与内网扫描数据源接入框架；FOFA、Hunter、App Store、ICP、ScopeSentry、流量和 Agent 来源；DNS/HTTP/TLS/RDAP/ASN 结构化补全；favicon 与企业 Logo；资产族、质量复核、健康报告、CSV/JSON/XLSX 导出；CISA KEV / NVD / EPSS 风险日历。 |
 | **扫描面** | 13 个摘要锁定的引擎与 25 条内置工作流；即时作业与计划作业；本地/远程节点心跳、排水、维护、吊销与升级；内容库、签名内容源与发布质量门禁；Web 指纹、页面监控、字段级差异、候选去重和可复现基准。 |
-| **Access 平面** | WebShell 连接与工作区；独立容器部署的 Sliver server 与 adapter；Provider、Listener、Payload、Session 与任务视图；异步后渗透动作账本、审批桥、产物、密钥脱敏和审计；由任务范围与发起人权限约束的 AI 访问工具。 |
+| **访问面** | WebShell 连接与工作区；独立容器部署的 Sliver server 与 adapter；Provider、Listener、Payload、Session 与任务视图；异步后渗透动作账本、审批桥、产物、密钥脱敏和审计；由任务范围与发起人权限约束的 AI 访问工具。 |
 | **远程执行与代理** | Docker runner、每任务独立 worker 与出站代理；专属任务子网池与回收；内网代理一键入网；mTLS 链路；执行预检、TaskFS、出站预留、实时范围更新、可达性探测和多跳 pivot；面向 Windows Server 2008 R2/2012 R2 的 Go 1.20 兼容隧道 Agent。 |
 | **AI 与集成** | 服务商目录、配置档、凭据池、健康检查、额度感知故障转移与重试策略；自定义智能体、技能和工具；MCP 客户端与包含 11 个资产/扫描/发现工具的只读 MCP Server；入站聊天桥；人工 side-question 工作流；ATT&CK、CWE、WSTG 知识库；带签名注册源和撤销机制的声明式采集插件。 |
 | **治理与运维** | Microsoft Entra ID OIDC SSO、本地应急登录、Viewer 只读角色、按用户会话与审计视图；AES-256-GCM 密钥字段；目标门禁与固定拨号；审批记录；任务归档/恢复；active-passive 控制面 leader lock；一键安装、更新、重装、备份与 GeoIP 流程。 |
@@ -106,13 +108,13 @@ ARTEX 基线。它不是只做换壳：产品模型、存储、执行链路、�
 
 | 导航分组 | 包含内容 |
 | --- | --- |
-| **功能** | 总览、对话、任务、发现、证据与报告。 |
+| **功能** | 总览、对话、任务，以及包含证据与报告的发现。 |
 | **资产** | 风险日历、外网/内网/云资产、资产族，以及带授权范围的企业。 |
 | **扫描** | 即时作业、计划作业、扫描节点、配置监控（内容库、页面监控、采集插件、资产钩子）和工作流。 |
-| **访问** | 访问总览、WebShell 工作区与 C2 Server/Session 控制。 |
-| **内网代理** | 代理节点、入网、执行/出口角色、可达性与网络覆盖。 |
-| **运行时** | 工作空间、流量捕获、工具执行、LLM 录制与共享浏览器。 |
-| **系统** | 模型、智能体、MCP、技能、工具、拦截规则、消息中心、审批记录、用户、日志与设置。 |
+| **访问** | 访问面总览、WebShell 工作区与 C2 服务器/会话控制。 |
+| **代理** | 代理节点（入网、执行/出口角色与可达性）和网络覆盖。 |
+| **运行** | 工作空间、流量捕获、工具执行、LLM 录制与浏览器。 |
+| **系统** | 模型、智能体、MCP、技能、工具、拦截、消息中心、审批记录、用户管理、系统日志与设置。 |
 
 <details>
 <summary><strong>展开查看扫描面截图</strong></summary>
@@ -177,7 +179,7 @@ ARTEX 基线。它不是只做换壳：产品模型、存储、执行链路、�
                     mTLS 远程 Agent
                     tunnel + worker + pivot
         │
-        └──► Access 平面：WebShell + Sliver server/adapter
+        └──► 访问面：WebShell + Sliver server/adapter
 ```
 
 | 组件 | 职责 |
@@ -188,7 +190,7 @@ ARTEX 基线。它不是只做换壳：产品模型、存储、执行链路、�
 | `agent/`、`sandbox/`、`cmd/suncrow-runner` | 规划器/Worker 运行时、每任务 Docker worker 与范围感知出站代理，以及专属任务网段地址池。 |
 | `scan/`、`cmd/suncrow-scan-node` | 扫描作业/工作流调度、签名租约、引擎适配器、内容包、节点生命周期与产物。 |
 | `link/`、`egress/`、`agent/linkclient`、`legacy/agent` | 内网代理入网、mTLS 多路复用链路、TaskFS、资源预留、可达性、pivot 链与 legacy 隧道 Agent。 |
-| `postex/`、`server/access*`、`sliver-*` | Access 平面服务、WebShell 传输、动作账本、审批分发与 Sliver server/adapter 集成。 |
+| `postex/`、`server/access*`、`sliver-*` | 访问面服务、WebShell 传输、动作账本、审批分发与 Sliver server/adapter 集成。 |
 | `traffic/`、`evidence/`、`intercept/`、`report/` | 录制/重放/改写代理、证据归档、确定性目标护栏与发现报告。 |
 | `mcphttp/`、`notify/`、`scan/collector`、`scan/assetsource`、`knowledge/` | MCP 客户端/服务端、通知渠道、声明式采集插件、外部资产连接器和 ATT&CK/CWE/WSTG 知识库。 |
 
@@ -413,7 +415,7 @@ npm run build:static
 
 - **内网与云资产面：** AD/Entra 采集覆盖、网络作用域、身份与权限关系、快照可靠性。
 - **扫描内容与引擎：** 新增摘要锁定引擎适配器、工作流、指纹包、字典、质量门禁和可复现基准。
-- **Access 平面：** WebShell/Sliver 工作流、安全动作模板、可审计性，以及有真实需求后的新 Provider。
+- **访问面：** WebShell/Sliver 工作流、安全动作模板、可审计性，以及有真实需求后的新 Provider。
 - **远程 Agent 与代理：** 跨平台稳定性、Windows 兼容性验证、可达性、出站策略、pivot 链和恢复测试。
 - **AI 运行时与集成：** 服务商兼容性、MCP 工具/客户端、Agent/技能编写、知识包、聊天桥和评测工具。
 - **前端与无障碍：** 主题细节、信息密度、大表格体验、弹窗、键盘导航、移动端适配和 6 种语言翻译。
@@ -442,7 +444,7 @@ npm run build:static
 - [声明式采集插件](docs/collection-plugins.zh-CN.md)
 - [只读 MCP Server](docs/mcp-server.zh-CN.md)
 - [内网代理与远程 Agent 状态](docs/remote-agent-status.md)
-- [Access 平面设计 v2](docs/c2-webshell-design-v2.zh-CN.md)
+- [访问面设计 v2](docs/c2-webshell-design-v2.zh-CN.md)
 - [扫描面路线图](docs/scan-plane-roadmap.zh-CN.md)
 - [贡献指南](CONTRIBUTING.zh-CN.md)
 - [安全策略](SECURITY.md)
@@ -455,7 +457,7 @@ npm run build:static
 cmd/                 控制面、Runner、扫描节点、出站代理和辅助二进制
 agent/               规划器、Worker、工具目录、MCP 与远程 Agent 客户端
 assetplane/          内网/云资产采集器与标准化模型
-postex/              Access 平面账本、审批、产物、WebShell 与 Sliver 适配
+postex/              访问面账本、审批、产物、WebShell 与 Sliver 适配
 scan/                扫描契约、引擎、工作流、内容源与入库
 server/              HTTP API、编排、认证/SSO、审批与 SSE
 db/                  PostgreSQL schema、迁移与存储
