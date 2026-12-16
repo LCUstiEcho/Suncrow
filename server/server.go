@@ -2300,6 +2300,7 @@ func truncateReply(s string) string {
 type createTaskReq struct {
 	Name                 string   `json:"name,omitempty"` // optional task name; omitted/empty = unnamed
 	CategoryID           *int64   `json:"category_id,omitempty"`
+	CategoryMode         string   `json:"category_mode,omitempty"` // auto | manual | none; omitted = manual when category_id is set, otherwise auto
 	Description          string   `json:"description"`
 	Goal                 string   `json:"goal"`
 	LLMProfileID         *int64   `json:"llm_profile_id,omitempty"`  // the LLM profile to run this task on; omitted/null = use the active profile
@@ -2380,6 +2381,41 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid task-level intercept rules: "+err.Error())
 		return
 	}
+	categoryMode := strings.ToLower(strings.TrimSpace(req.CategoryMode))
+	if categoryMode == "" {
+		if req.CategoryID != nil {
+			categoryMode = "manual"
+		} else {
+			categoryMode = "auto"
+		}
+	}
+	var categoryAssignment newTaskCategoryAssignment
+	switch categoryMode {
+	case "manual":
+		if req.CategoryID == nil || *req.CategoryID <= 0 {
+			writeErr(w, http.StatusBadRequest, "category_id is required in manual category mode")
+			return
+		}
+		categoryAssignment = newTaskCategoryAssignment{
+			CategoryID: req.CategoryID,
+			Source:     db.TaskCategorySourceManual,
+		}
+	case "auto":
+		if req.CategoryID != nil {
+			writeErr(w, http.StatusBadRequest, "category_id must be omitted in auto category mode")
+			return
+		}
+		categoryAssignment = s.autoTaskCategory(req.Name, req.Description, req.Goal)
+	case "none":
+		if req.CategoryID != nil {
+			writeErr(w, http.StatusBadRequest, "category_id must be omitted in none category mode")
+			return
+		}
+		categoryAssignment = newTaskCategoryAssignment{Source: db.TaskCategorySourceUncategorized}
+	default:
+		writeErr(w, http.StatusBadRequest, "category_mode must be auto, manual, or none")
+		return
+	}
 	if err := s.checkSandboxReady(r.Context()); err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
@@ -2390,7 +2426,9 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		createdBy = &id
 	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
-		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
+		Name: strings.TrimSpace(req.Name), CategoryID: categoryAssignment.CategoryID,
+		CategorySource: categoryAssignment.Source, CategoryConfidence: categoryAssignment.Confidence,
+		CategoryReason: categoryAssignment.Reason, CategoryClassifierVersion: categoryAssignment.ClassifierVersion,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds, PlanQuietMode: req.PlanQuietMode,
 		CoverageEnabled: req.CoverageEnabled,

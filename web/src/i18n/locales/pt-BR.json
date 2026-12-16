@@ -1691,6 +1691,7 @@
   "Operation failed: {error}": "Operação falhou: {error}",
   "operator": "operador",
   "optional — a local Ollama server runs keyless": "opcional — um servidor Ollama local funciona sem chave",
+  "Auto-detected by default; used for task list filtering and archiving, never affecting agent execution.": "Detectado automaticamente por padrão; usado para filtrar e arquivar tarefas, sem nunca afetar a execução do agente.",
   "Optional, single category; used for task list filtering and archiving, never affecting agent execution.": "Opcional, categoria única; usada para filtrar e arquivar tarefas, sem nunca afetar a execução do agente.",
   "Optional: leave empty for the keyless endpoint": "Opcional: deixe vazio para o endpoint sem chave",
   "OR (either one matches)": "OR (qualquer um dos dois corresponde)",

@@ -1691,6 +1691,7 @@
   "Operation failed: {error}": "İşlem başarısız: {error}",
   "operator": "Operatör",
   "optional — a local Ollama server runs keyless": "isteğe bağlı — yerel Ollama sunucusu anahtarsız çalışır",
+  "Auto-detected by default; used for task list filtering and archiving, never affecting agent execution.": "Varsayılan olarak otomatik algılanır; görevleri filtrelemek ve arşivlemek için kullanılır, ajan yürütmesini asla etkilemez.",
   "Optional, single category; used for task list filtering and archiving, never affecting agent execution.": "İsteğe bağlı, tek kategori; görev listesini süzmek ve arşivlemek için kullanılır, ajan yürütmesini asla etkilemez.",
   "Optional: leave empty for the keyless endpoint": "İsteğe bağlı: anahtarsız uç nokta için boş bırakın",
   "OR (either one matches)": "OR (herhangi biri eşleşir)",

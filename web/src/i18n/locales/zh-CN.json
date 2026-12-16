@@ -1725,6 +1725,7 @@
   "Operation failed: {error}": "操作失败：{error}",
   "operator": "操作员",
   "optional — a local Ollama server runs keyless": "可选——本地 Ollama 服务无需密钥",
+  "Auto-detected by default; used for task list filtering and archiving, never affecting agent execution.": "默认自动识别；仅用于任务列表筛选与归档，不影响 Agent 执行。",
   "Optional, single category; used for task list filtering and archiving, never affecting agent execution.": "可选，单个分类；用于任务列表筛选和归档，不影响 Agent 执行。",
   "Optional: leave empty for the keyless endpoint": "可选：留空使用无需密钥的端点",
   "OR (either one matches)": "或（满足其中之一）",

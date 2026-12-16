@@ -197,6 +197,7 @@ import type {
   TaskAssetScopeMutation,
   TaskBudgetStatus,
   TaskCategory,
+  TaskCategoryMode,
   TaskConstraint,
   TaskCredential,
   TaskCredentialInput,
@@ -598,6 +599,7 @@ export const api = {
   createTask: (input: {
     name?: string;
     categoryId?: number;
+    categoryMode?: TaskCategoryMode;
     description: string;
     goal: string;
     llmProfileIds?: number[];
@@ -614,7 +616,8 @@ export const api = {
   }) =>
     post<Task>("/tasks", {
       name: input.name ?? "",
-      category_id: input.categoryId ?? null,
+      category_id: (input.categoryMode ?? "auto") === "manual" ? (input.categoryId ?? null) : null,
+      category_mode: input.categoryMode ?? "auto",
       description: input.description,
       goal: input.goal,
       llm_profile_ids: input.llmProfileIds ?? [],
