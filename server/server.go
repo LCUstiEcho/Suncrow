@@ -1196,6 +1196,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/asset-planes/{plane}/network-scopes", perm.Operate, s.assetPlaneNetworkScopeCreate)
 	s.handle(mux, "PATCH /api/asset-planes/{plane}/network-scopes/{id}", perm.Operate, s.assetPlaneNetworkScopeUpdate)
 	s.handle(mux, "POST /api/asset-planes/{plane}/network-scopes/{id}/confirm", perm.Operate, s.assetPlaneNetworkScopeConfirm)
+	s.handle(mux, "PATCH /api/asset-planes/{plane}/network-scopes/{id}/owner", perm.Operate, s.assetPlaneNetworkScopeReassignOwner)
 	s.handle(mux, "GET /api/assets/families", perm.View, s.listAssetFamilies)
 	s.handle(mux, "GET /api/assets/family", perm.View, s.getAssetFamily)
 	s.handle(mux, "GET /api/assets/duplicates", perm.View, s.listAssetDuplicates)
