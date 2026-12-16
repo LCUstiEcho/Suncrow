@@ -282,7 +282,10 @@ export function AssetPlaneSourcesManager({
   companies?: Company[];
   onChanged?: () => void;
 }) {
-  const canManage = ownerScope === "unassigned" || ownerScope.startsWith("company:");
+  const canManage =
+    plane === "intranet"
+      ? ownerScope.startsWith("company:")
+      : ownerScope === "unassigned" || ownerScope.startsWith("company:");
   const [tab, setTab] = React.useState("sources");
   const [sources, setSources] = React.useState<AssetPlaneSourceDetail[]>([]);
   const [loading, setLoading] = React.useState(false);
@@ -577,8 +580,8 @@ export function AssetPlaneSourcesManager({
   }, [availableCompanies, ownerLabel, ownerScope]);
 
   const openScopeReassign = (scope: AssetPlaneNetworkScope) => {
-    const defaultTarget =
-      ownerScope === "unassigned" ? (availableCompanies[0] ? `company:${availableCompanies[0].id}` : "") : "unassigned";
+    const firstCompany = availableCompanies[0];
+    const defaultTarget = !ownerScope.startsWith("company:") && firstCompany ? `company:${firstCompany.id}` : "";
     setScopeOwnerTarget(defaultTarget);
     setReassignScope(scope);
   };
@@ -641,8 +644,12 @@ export function AssetPlaneSourcesManager({
             <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
             <span>
               {planeText(
-                "当前为“全部企业”视图，配置修改需要先选择具体企业或“未归属”。下方仅展示只读汇总。",
-                "This is the all-companies view. Select a specific company or Unassigned to modify sources; the list below is read-only.",
+                plane === "intranet"
+                  ? "内网资产必须归属具体企业。当前视图只读，请先选择企业再配置数据源和网络作用域。"
+                  : "当前为“全部企业”视图，配置修改需要先选择具体企业或“未归属”。下方仅展示只读汇总。",
+                plane === "intranet"
+                  ? "Intranet assets must belong to a specific company. This view is read-only; select a company to configure sources and network scopes."
+                  : "This is the all-companies view. Select a specific company or Unassigned to modify sources; the list below is read-only.",
               )}
             </span>
           </div>
@@ -1550,9 +1557,6 @@ export function AssetPlaneSourcesManager({
                 value={scopeOwnerTarget}
                 onChange={(event) => setScopeOwnerTarget(event.target.value)}
               >
-                {ownerScope !== "unassigned" && (
-                  <NativeSelectOption value="unassigned">{planeText("未归属", "Unassigned")}</NativeSelectOption>
-                )}
                 {availableCompanies
                   .filter((company) => `company:${company.id}` !== ownerScope)
                   .map((company) => (

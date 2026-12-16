@@ -661,6 +661,14 @@ func (s *AssetPlaneStore) SaveSource(scope AssetOwnerScope, plane string, id int
 	if !validAssetPlane(plane) || (scope.Kind != "company" && scope.Kind != "unassigned") {
 		return nil, fmt.Errorf("a concrete owner scope is required")
 	}
+	if plane == AssetPlaneIntranet {
+		if scope.Kind != "company" {
+			return nil, ErrIntranetCompanyRequired
+		}
+		if err := requireIntranetCompanyScope(s.db, scope.ID); err != nil {
+			return nil, err
+		}
+	}
 	if !validPlaneSourceKind(plane, in.SourceKind) {
 		return nil, fmt.Errorf("source_kind %q is not supported in plane %s", in.SourceKind, plane)
 	}
@@ -1439,6 +1447,12 @@ ORDER BY provisional DESC, name, id`, args...)
 func (s *AssetPlaneStore) SaveNetworkScope(scope AssetOwnerScope, id int64, in NetworkScopeInput) (*AssetPlaneNetworkScope, error) {
 	if scope.Kind != "company" && scope.Kind != "unassigned" {
 		return nil, errors.New("a concrete owner scope is required")
+	}
+	if scope.Kind != "company" {
+		return nil, ErrIntranetCompanyRequired
+	}
+	if err := requireIntranetCompanyScope(s.db, scope.ID); err != nil {
+		return nil, err
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
