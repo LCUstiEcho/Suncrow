@@ -87,6 +87,8 @@ All notable changes to Suncrow are documented in this file. The format is based 
   losing evidence, rescoring history or lifecycle state.
 - Fixed asset attribution and UI overflow issues across task, finding, scan, proxy, access and
   settings pages, including table scrolling within the viewport and consistent selected states.
+- Fixed the English sidebar group labels that exposed internal translation keys
+  (`Access menu`, `Proxy menu`, `Runtime menu`).
 
 ### Security
 

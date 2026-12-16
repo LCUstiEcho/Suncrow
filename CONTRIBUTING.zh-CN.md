@@ -15,7 +15,7 @@ Suncrow 是一个独立维护、持续演进的安全平台。我们欢迎维护
   引用层。
 - **扫描内容与引擎：** 摘要锁定的引擎适配器、版本化工作流、指纹包、字典、发布质量门禁和可复现
   基准。
-- **Access 平面：** WebShell 与 Sliver 工作流、安全动作模板、审批语义、产物处理、可审计性，
+- **访问面：** WebShell 与 Sliver 工作流、安全动作模板、审批语义、产物处理、可审计性，
   以及有明确使用场景的新 Provider 适配器。
 - **远程 Agent 与代理：** Windows 兼容性验证、跨平台稳定性、可达性探测、出站策略、pivot 链、
   范围更新和恢复测试。
@@ -38,7 +38,7 @@ Suncrow 是一个独立维护、持续演进的安全平台。我们欢迎维护
 | 资产与资源域 | `db/`、`server/`、`assetplane/`、`scan/assetsource/` |
 | 扫描面与内容 | `scan/`、`cmd/suncrow-scan-node/`、`db/scan_*` |
 | 流量捕获、重放与拦截 | `traffic/`、`evidence/`、`intercept/` |
-| Access 平面 | `postex/`、`server/access*`、`web/src/app/(main)/access/` |
+| 访问面 | `postex/`、`server/access*`、`web/src/app/(main)/access/` |
 | Docker 运行时与内网代理 | `sandbox/`、`link/`、`egress/`、`agent/linkclient/`、`cmd/suncrow-runner/` |
 | 操作员控制台 | `web/` |
 | 文档与截图 | `docs/`、`screenshots/`、`README*.md` |

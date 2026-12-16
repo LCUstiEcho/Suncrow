@@ -22,7 +22,7 @@ in Chinese.
 
 | Document | What it covers | Status |
 | --- | --- | --- |
-| [`README.md`](../README.md) · [`README.zh-CN.md`](../README.zh-CN.md) | Product overview, derivative-work highlights, quick start and contributor entry points. | Guide |
+| [`README.md`](../README.md) · [`README.zh-CN.md`](../README.zh-CN.md) | Product overview, engineering highlights, quick start and contributor entry points. | Guide |
 | [`INSTALL.md`](../INSTALL.md) | Docker, Compose, local build, platform caveats and troubleshooting. | Guide |
 | [`OPS.md`](OPS.md) | Operations, backup/key handling, Access plane / Sliver services and production notes. | Guide |
 | [`local-systemd-deployment.md`](local-systemd-deployment.md) | Running Suncrow as a local systemd service. | Guide |
