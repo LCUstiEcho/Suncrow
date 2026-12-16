@@ -808,6 +808,11 @@ export function AssetPlanePanel({
                 {planeTypeLabel(plane, effectiveType)}
                 <span className="text-muted-foreground tabular-nums">· {overview?.counts?.[effectiveType] ?? 0}</span>
               </Badge>
+              {activeFilterCount > 0 && (
+                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs md:hidden" onClick={clearFilters}>
+                  {planeText(`清除筛选 (${activeFilterCount})`, `Clear filters (${activeFilterCount})`)}
+                </Button>
+              )}
               <div className="ml-auto flex min-w-[220px] flex-1 items-center justify-end gap-2 sm:max-w-xl">
                 <div className="relative w-full max-w-md">
                   <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -972,31 +977,14 @@ export function AssetPlanePanel({
                 </div>
               </aside>
 
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-card">
-                <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <planeMeta.icon className="size-4 shrink-0 text-primary" />
-                    <span className="truncate font-medium text-sm">
-                      {planeTypeLabel(plane, effectiveType) + planeText(" · ", " · ") + currentOwnerLabel}
-                    </span>
-                    {activeFilterCount > 0 && (
-                      <Button variant="ghost" size="sm" className="h-7 px-2 text-xs md:hidden" onClick={clearFilters}>
-                        {planeText("清除筛选", "Clear filters")}
-                      </Button>
-                    )}
-                  </div>
-                  <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                    {listLoading ? planeText("加载中…", "Loading…") : `${firstItem}-${lastItem} / ${total}`}
-                  </span>
-                </div>
-
+              <Card className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden py-0">
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   {items.length === 0 ? (
                     <>
-                      <Table containerClassName="shrink-0 overflow-x-auto">
+                      <Table className="min-w-[1040px]" containerClassName="scrollbar-soft shrink-0 overflow-x-auto">
                         <PlaneTableHeader columns={columns} />
                       </Table>
-                      <div className="min-h-0 flex-1 overflow-auto">
+                      <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
                         {listLoading && !list ? (
                           <div className="space-y-2 p-3">
                             {Array.from({ length: 8 }).map((_, index) => (
@@ -1018,8 +1006,8 @@ export function AssetPlanePanel({
                       </div>
                     </>
                   ) : (
-                    <div className="min-h-0 flex-1 overflow-auto">
-                      <Table containerClassName="overflow-visible">
+                    <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                      <Table className="min-w-[1040px]">
                         <PlaneTableHeader columns={columns} />
                         <TableBody>
                           {items.map((item) => (
@@ -1033,10 +1021,10 @@ export function AssetPlanePanel({
                                   setSelectedRefId(item.ref_id);
                                 }
                               }}
-                              className="cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
+                              className="group h-14 cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
                             >
                               {columns.map((column) => (
-                                <TableCell key={column.key} className={cn("px-3 py-2.5", column.className)}>
+                                <TableCell key={column.key} className={column.className}>
                                   <PlaneTableCell plane={plane} column={column.key} item={item} />
                                 </TableCell>
                               ))}
@@ -1048,52 +1036,60 @@ export function AssetPlanePanel({
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs">
-                  <span className="text-muted-foreground">
-                    {planeText("共 ", "Total ")}
-                    <span className="font-medium text-foreground tabular-nums">{total}</span>
-                    {planeText(" 项", " items")}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <NativeSelect
-                      size="sm"
-                      value={String(pageSize)}
-                      onChange={(event) => {
-                        setPageSize(Number(event.target.value));
-                        setPage(0);
-                      }}
-                      aria-label={planeText("每页数量", "Page size")}
-                    >
-                      {PAGE_SIZES.map((size) => (
-                        <NativeSelectOption key={size} value={String(size)}>
-                          {size}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                    <Button
-                      variant="outline"
-                      size="icon-sm"
-                      disabled={page <= 0 || listLoading}
-                      onClick={() => setPage((value) => Math.max(0, value - 1))}
-                      aria-label={planeText("上一页", "Previous page")}
-                    >
-                      <ChevronLeftIcon className="size-3.5" />
-                    </Button>
-                    <span className="min-w-16 text-center text-muted-foreground tabular-nums">
-                      {page + 1} / {lastPage + 1}
+                {total > 0 && (
+                  <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-muted-foreground text-xs">
+                    <span className="tabular-nums">
+                      {firstItem}–{lastItem} / {total}
                     </span>
-                    <Button
-                      variant="outline"
-                      size="icon-sm"
-                      disabled={page >= lastPage || listLoading}
-                      onClick={() => setPage((value) => Math.min(lastPage, value + 1))}
-                      aria-label={planeText("下一页", "Next page")}
-                    >
-                      <ChevronRightIcon className="size-3.5" />
-                    </Button>
+                    <div className="ml-auto flex items-center gap-2">
+                      <NativeSelect
+                        size="sm"
+                        className="w-fit"
+                        selectClassName="text-xs"
+                        value={String(pageSize)}
+                        onChange={(event) => {
+                          setPageSize(Number(event.target.value));
+                          setPage(0);
+                        }}
+                        aria-label={planeText("每页数量", "Page size")}
+                      >
+                        {PAGE_SIZES.map((size) => (
+                          <NativeSelectOption key={size} value={String(size)}>
+                            {planeText(`${size} 条/页`, `${size} / page`)}
+                          </NativeSelectOption>
+                        ))}
+                      </NativeSelect>
+                      {lastPage > 0 && (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            className="size-7"
+                            disabled={page <= 0 || listLoading}
+                            onClick={() => setPage((value) => Math.max(0, value - 1))}
+                            aria-label={planeText("上一页", "Previous page")}
+                          >
+                            <ChevronLeftIcon />
+                          </Button>
+                          <span className="tabular-nums">
+                            {page + 1} / {lastPage + 1}
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            className="size-7"
+                            disabled={page >= lastPage || listLoading}
+                            onClick={() => setPage((value) => Math.min(lastPage, value + 1))}
+                            aria-label={planeText("下一页", "Next page")}
+                          >
+                            <ChevronRightIcon />
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </div>
+                )}
+              </Card>
             </div>
           </>
         )}
@@ -2275,10 +2271,13 @@ function columnsFor(plane: AssetPlaneKind, type: string): ColumnDef[] {
 
 function PlaneTableHeader({ columns }: { columns: ColumnDef[] }) {
   return (
-    <TableHeader className="sticky top-0 z-10 bg-card shadow-[inset_0_-1px_0_var(--border)]">
+    <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-20 [&_th]:bg-card">
       <TableRow className="hover:bg-transparent">
         {columns.map((column) => (
-          <TableHead key={column.key} className="h-9 bg-card px-3 text-[11px] text-muted-foreground">
+          <TableHead
+            key={column.key}
+            className={cn("font-medium text-[11px] text-muted-foreground uppercase tracking-wide", column.className)}
+          >
             {column.label}
           </TableHead>
         ))}
@@ -2292,13 +2291,13 @@ function PlaneTableCell({ plane, column, item }: { plane: AssetPlaneKind; column
     case "asset": {
       const Icon = planeTypeIcon(plane, item.kind);
       return (
-        <div className="flex min-w-0 items-start gap-2">
-          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted/50 text-muted-foreground">
-            <Icon className="size-3.5" />
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-transparent bg-muted text-muted-foreground">
+            <Icon className="size-4" />
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="truncate font-medium text-xs" title={item.name}>
+              <span className="block truncate font-mono font-medium text-xs" title={item.name}>
                 {item.name}
               </span>
               {item.has_missing && (
@@ -2309,7 +2308,7 @@ function PlaneTableCell({ plane, column, item }: { plane: AssetPlaneKind; column
               )}
             </div>
             {item.secondary && item.secondary !== item.name && (
-              <div className="truncate text-[11px] text-muted-foreground" title={item.secondary}>
+              <div className="mt-0.5 truncate text-[11px] text-muted-foreground" title={item.secondary}>
                 {item.secondary}
               </div>
             )}
