@@ -79,7 +79,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
@@ -406,7 +406,7 @@ export default function AssetsPage() {
     [plane],
   );
   const selectPlaneType = React.useCallback((next: string) => {
-    updateQuery({ type: next && next !== "all" ? next : null });
+    updateQuery({ type: next && next !== "all" && next !== "overview" ? next : null });
   }, []);
 
   const setQuery = React.useCallback((value: string) => dispatch({ type: "queryChanged", query: value }), []);
@@ -989,27 +989,38 @@ export default function AssetsPage() {
 
       {plane === "external" ? (
         <Tabs value={tab} onValueChange={selectTab} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-          <div className="no-scrollbar -mx-1 overflow-x-auto overflow-y-hidden px-1">
-            <TabsList
-              variant="line"
-              className="h-10 w-full min-w-max justify-start gap-0 rounded-none border-b bg-transparent px-0"
-            >
-              {TABS.map((item) => (
-                <TabsTrigger
+          <div role="tablist" className="flex flex-wrap items-center gap-1">
+            {TABS.map((item) => {
+              const active = tab === item.key;
+              return (
+                <button
                   key={item.key}
-                  value={item.key}
-                  className="h-10 flex-none gap-2 rounded-none px-3 after:bottom-0 data-active:after:opacity-100"
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => selectTab(item.key)}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
+                    active
+                      ? "border-primary/35 bg-primary/8 text-foreground"
+                      : "border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                  )}
                 >
-                  <item.icon className="size-3.5" />
+                  <item.icon className={cn("size-3.5", active && "text-primary")} />
                   <span>{item.label}</span>
                   {item.key !== "families" && (
-                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+                    <span
+                      className={cn(
+                        "rounded px-1.5 py-0.5 text-[10px] tabular-nums",
+                        active ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
+                      )}
+                    >
                       {item.key === "overview" ? totalAssets : (counts[item.key] ?? 0)}
                     </span>
                   )}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex flex-wrap items-start gap-2">
