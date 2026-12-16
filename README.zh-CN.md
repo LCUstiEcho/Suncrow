@@ -39,7 +39,7 @@
   <a href="README.md">English</a> | <a href="README.zh-CN.md"><strong>简体中文</strong></a>
 </p>
 
-![Suncrow 总览](screenshots/overview.zh-CN.png)
+![Suncrow 总览](screenshots/v2/overview.zh-CN.png)
 
 Suncrow 是一个独立维护的开源授权安全测试平台。它把完整的工作闭环放进同一个产品：看清攻击面，
 决定测什么，在明确护栏下运行固定版本工具，保留原始请求与响应证据，复核发现，并用同一套范围、
@@ -100,11 +100,11 @@ Suncrow 基于 [`NOTICE`](NOTICE) 与 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) 记
 控制台按操作员的工作路径组织，而不是按后端包名堆叠。截图使用合成演示数据，不含真实目标信息。
 
 <p align="center">
-  <img src="screenshots/assets-overview.zh-CN.png" alt="资产总览" width="49%">
-  <img src="screenshots/assets-families.zh-CN.png" alt="资产族" width="49%">
+  <img src="screenshots/v2/assets-overview.zh-CN.png" alt="资产总览" width="49%">
+  <img src="screenshots/v2/assets-families.zh-CN.png" alt="资产族" width="49%">
 </p>
 
-![资产族详情](screenshots/asset-family-detail.zh-CN.png)
+![资产族详情](screenshots/v2/asset-family-detail.zh-CN.png)
 
 | 导航分组 | 包含内容 |
 | --- | --- |
@@ -122,18 +122,18 @@ Suncrow 基于 [`NOTICE`](NOTICE) 与 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) 记
 <br>
 
 <p align="center">
-  <img src="screenshots/scan-jobs.zh-CN.png" alt="扫描作业" width="49%">
-  <img src="screenshots/scan-nodes.zh-CN.png" alt="扫描节点" width="49%">
+  <img src="screenshots/v2/scan-jobs.zh-CN.png" alt="扫描作业" width="49%">
+  <img src="screenshots/v2/scan-nodes.zh-CN.png" alt="扫描节点" width="49%">
 </p>
 
 <p align="center">
-  <img src="screenshots/scan-workflows.zh-CN.png" alt="扫描工作流" width="49%">
-  <img src="screenshots/scan-schedules.zh-CN.png" alt="扫描计划" width="49%">
+  <img src="screenshots/v2/scan-workflows.zh-CN.png" alt="扫描工作流" width="49%">
+  <img src="screenshots/v2/scan-schedules.zh-CN.png" alt="扫描计划" width="49%">
 </p>
 
 <p align="center">
-  <img src="screenshots/scan-fingerprints.zh-CN.png" alt="Web 指纹" width="49%">
-  <img src="screenshots/scan-page-monitors.zh-CN.png" alt="页面监控" width="49%">
+  <img src="screenshots/v2/scan-fingerprints.zh-CN.png" alt="Web 指纹" width="49%">
+  <img src="screenshots/v2/scan-page-monitors.zh-CN.png" alt="页面监控" width="49%">
 </p>
 
 </details>
@@ -143,19 +143,19 @@ Suncrow 基于 [`NOTICE`](NOTICE) 与 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) 记
 
 <br>
 
-![发现](screenshots/findings.zh-CN.png)
+![发现](screenshots/v2/findings.zh-CN.png)
 
 <p align="center">
-  <img src="screenshots/tasks.zh-CN.png" alt="任务" width="49%">
-  <img src="screenshots/companies.zh-CN.png" alt="企业" width="49%">
+  <img src="screenshots/v2/tasks.zh-CN.png" alt="任务" width="49%">
+  <img src="screenshots/v2/companies.zh-CN.png" alt="企业" width="49%">
 </p>
 
 <p align="center">
-  <img src="screenshots/fofa-sync.zh-CN.png" alt="FOFA 资产同步" width="49%">
-  <img src="screenshots/fofa-preview.zh-CN.png" alt="FOFA 预览" width="49%">
+  <img src="screenshots/v2/fofa-sync.zh-CN.png" alt="FOFA 资产同步" width="49%">
+  <img src="screenshots/v2/fofa-preview.zh-CN.png" alt="FOFA 预览" width="49%">
 </p>
 
-![消息中心](screenshots/message-center.zh-CN.png)
+![消息中心](screenshots/v2/message-center.zh-CN.png)
 
 </details>
 
@@ -272,47 +272,47 @@ Suncrow 内置 11 套主题，每套都有亮色和暗色 token。可在 **偏�
 
 **Suncrow Gold** — 本文截图所用主题
 
-![Suncrow Gold 亮暗对比](screenshots/themes/suncrow-gold.zh-CN.png)
+![Suncrow Gold 亮暗对比](screenshots/v2/themes/suncrow-gold.zh-CN.png)
 
 **Suncrow Aurora**
 
-![Suncrow Aurora 亮暗对比](screenshots/themes/suncrow-aurora.zh-CN.png)
+![Suncrow Aurora 亮暗对比](screenshots/v2/themes/suncrow-aurora.zh-CN.png)
 
 **Suncrow Dusk**
 
-![Suncrow Dusk 亮暗对比](screenshots/themes/suncrow-dusk.zh-CN.png)
+![Suncrow Dusk 亮暗对比](screenshots/v2/themes/suncrow-dusk.zh-CN.png)
 
 **Suncrow Jade**
 
-![Suncrow Jade 亮暗对比](screenshots/themes/suncrow-jade.zh-CN.png)
+![Suncrow Jade 亮暗对比](screenshots/v2/themes/suncrow-jade.zh-CN.png)
 
 **Suncrow Dawn**
 
-![Suncrow Dawn 亮暗对比](screenshots/themes/suncrow-dawn.zh-CN.png)
+![Suncrow Dawn 亮暗对比](screenshots/v2/themes/suncrow-dawn.zh-CN.png)
 
 **Suncrow Ember**
 
-![Suncrow Ember 亮暗对比](screenshots/themes/suncrow-ember.zh-CN.png)
+![Suncrow Ember 亮暗对比](screenshots/v2/themes/suncrow-ember.zh-CN.png)
 
 **Suncrow Iris**
 
-![Suncrow Iris 亮暗对比](screenshots/themes/suncrow-iris.zh-CN.png)
+![Suncrow Iris 亮暗对比](screenshots/v2/themes/suncrow-iris.zh-CN.png)
 
 **Suncrow Cyan**
 
-![Suncrow Cyan 亮暗对比](screenshots/themes/suncrow-cyan.zh-CN.png)
+![Suncrow Cyan 亮暗对比](screenshots/v2/themes/suncrow-cyan.zh-CN.png)
 
 **Suncrow Citrus**
 
-![Suncrow Citrus 亮暗对比](screenshots/themes/suncrow-citrus.zh-CN.png)
+![Suncrow Citrus 亮暗对比](screenshots/v2/themes/suncrow-citrus.zh-CN.png)
 
 **Suncrow Signal**
 
-![Suncrow Signal 亮暗对比](screenshots/themes/suncrow-signal.zh-CN.png)
+![Suncrow Signal 亮暗对比](screenshots/v2/themes/suncrow-signal.zh-CN.png)
 
 **Suncrow Mono**
 
-![Suncrow Mono 亮暗对比](screenshots/themes/default.zh-CN.png)
+![Suncrow Mono 亮暗对比](screenshots/v2/themes/default.zh-CN.png)
 
 </details>
 
