@@ -177,6 +177,7 @@ boundary and trusted proxies. No password or token value is ever logged there.
 | Noise profile | `SUNCROW_NOISE_PROFILE` (`off` default; `quiet`, `balanced`, `aggressive`), also settable in UI | `egress.ProfileFromEnv` |
 | Untrusted-output boundary | on by default; `SUNCROW_UNTRUSTED_BOUNDARY=0\|false\|off\|no` disables it | `agent/untrusted_boundary.go` |
 | Trusted proxies for login rate limit | `SUNCROW_TRUSTED_PROXIES` (comma-separated IPs/CIDRs; empty trusts none) | `server.ParseTrustedProxies` |
+| User/auth audit retention | `SUNCROW_USER_AUDIT_RETENTION_DAYS` (unset or `0` disables; `1`–`36500` prunes `auth.*` and `user.*` rows older than N days at startup and daily; other audit families are untouched) | `server/audit_retention.go` |
 | Target user agent | `SUNCROW_TARGET_USER_AGENT` (applied by non-`off` noise profiles) | `egress.ProfileByName` |
 | Budgets | `SUNCROW_TASK_BUDGET_TOKENS` / `_TURNS`, `SUNCROW_INTENT_BUDGET_TOKENS` / `_TURNS` | `agent/budget.go` |
 | Live model judge test | `SUNCROW_REVIEW_LIVE_CONFIG` (opt-in integration test only) | `server/intercept_live_test.go` |

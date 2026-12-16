@@ -302,6 +302,8 @@ func TestRepresentativeRouteCapabilities(t *testing.T) {
 		"GET /api/auth/sessions":                               perm.Self,
 		"GET /api/admin/users":                                 perm.UserAdmin,
 		"POST /api/admin/users/{id}/reset-password":            perm.UserAdmin,
+		"GET /api/admin/audit/export":                          perm.UserAdmin,
+		"GET /api/admin/auth-audit/export":                     perm.UserAdmin,
 		"GET /api/access/sessions":                             perm.View,
 		"POST /api/access/sessions/{id}/attach":                perm.C2Operate,
 		"POST /api/access/sessions/{id}/detach":                perm.C2Operate,
