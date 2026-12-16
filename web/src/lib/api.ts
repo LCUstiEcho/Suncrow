@@ -48,6 +48,11 @@ import type {
   AssetPlaneSourceDetail,
   AssetPlaneSourceInput,
   AssetPlaneSourceRun,
+  AssetPriorityBusinessImpact,
+  AssetPriorityBusinessImpactHistoryEntry,
+  AssetPriorityDecision,
+  AssetPriorityEntry,
+  AssetPriorityHistoryEntry,
   AssetProvenance,
   AssetQualityReport,
   AssetScanHistoryItem,
@@ -860,6 +865,33 @@ export const api = {
   revokeTaskTargetPin: (id: string, pinId: number) => post<TargetPin>(`/tasks/${id}/target-pins/${pinId}/revoke`, {}),
   // Intents / facts / findings of an asset within this task (for the coverage graph node drawer).
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
+  taskPriorityEntries: (id: string, limit = 50, offset = 0) =>
+    get<{ entries: AssetPriorityEntry[]; count: number; total: number }>(
+      `/tasks/${encodeURIComponent(id)}/priority-entries?limit=${limit}&offset=${offset}`,
+    ).then((r) => ({ entries: arr(r.entries), count: r.count ?? 0, total: r.total ?? 0 })),
+  taskPriorityDecisions: (id: string, limit = 100) =>
+    get<{ entries: AssetPriorityDecision[]; count: number }>(
+      `/tasks/${encodeURIComponent(id)}/priority-decisions?limit=${limit}`,
+    ).then((r) => ({ entries: arr(r.entries), count: r.count ?? 0 })),
+  refreshTaskPriorityEntries: (id: string) =>
+    post<{ result: unknown; refreshed_at: string }>(`/tasks/${encodeURIComponent(id)}/priority-entries/refresh`, {}),
+  taskPriorityHistory: (id: string, scoreId: number, limit = 20) =>
+    get<{ entries: AssetPriorityHistoryEntry[]; count: number }>(
+      `/tasks/${encodeURIComponent(id)}/priority-entries/${scoreId}/history?limit=${limit}`,
+    ).then((r) => ({ entries: arr(r.entries), count: r.count ?? 0 })),
+  taskPriorityBusinessImpact: (id: string, scoreId: number) =>
+    get<{ business_impact: AssetPriorityBusinessImpact | null }>(
+      `/tasks/${encodeURIComponent(id)}/priority-entries/${scoreId}/business-impact`,
+    ),
+  setTaskPriorityBusinessImpact: (id: string, scoreId: number, rating: number, rationale: string) =>
+    put<{ business_impact: AssetPriorityBusinessImpact }>(
+      `/tasks/${encodeURIComponent(id)}/priority-entries/${scoreId}/business-impact`,
+      { rating, rationale },
+    ),
+  taskPriorityBusinessImpactHistory: (id: string, scoreId: number, limit = 20) =>
+    get<{ entries: AssetPriorityBusinessImpactHistoryEntry[]; count: number }>(
+      `/tasks/${encodeURIComponent(id)}/priority-entries/${scoreId}/business-impact/history?limit=${limit}`,
+    ).then((r) => ({ entries: arr(r.entries), count: r.count ?? 0 })),
 
   // ---- workspace file manager (workDir) ----
   workspaceList: (path = "") => get<WorkspaceListing>(`/workspace/list?path=${encodeURIComponent(path)}`),

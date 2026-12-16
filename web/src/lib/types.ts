@@ -326,6 +326,64 @@ export interface Asset {
   quality_reason?: string;
 }
 
+export interface AssetPriorityEntry {
+  score_id: number;
+  asset_id: number;
+  label?: string;
+  asset_type?: string;
+  entry_kind: string;
+  entry_key: string;
+  priority_score: number | null;
+  priority_band: "critical" | "high" | "normal" | "low" | "insufficient_data" | string;
+  confidence: number | null;
+  profile_completeness: number | null;
+  profile_status: string;
+  score_status: string;
+  components: unknown;
+  reasons: unknown;
+  business_impact?: AssetPriorityBusinessImpact | null;
+  missing_data: unknown;
+  model_version: string;
+  profile_model_version: string;
+  evidence_updated_at?: string | null;
+  scored_at: string;
+}
+
+export interface AssetPriorityHistoryEntry {
+  history_id: number;
+  score_id: number;
+  trigger_reason: string;
+  snapshot: unknown;
+  created_at: string;
+}
+
+export interface AssetPriorityBusinessImpact {
+  score_id: number;
+  rating: number;
+  rationale: string;
+  actor_name: string;
+  updated_at: string;
+}
+
+export interface AssetPriorityBusinessImpactHistoryEntry {
+  history_id: number;
+  score_id: number;
+  rating: number;
+  rationale: string;
+  actor_name: string;
+  created_at: string;
+}
+
+export interface AssetPriorityDecision {
+  decision_id: number;
+  score_id: number;
+  decision: "selected" | "skipped" | "outside_queue";
+  reason: string;
+  action_id?: string;
+  snapshot: unknown;
+  created_at: string;
+}
+
 export type AssetCompletionState = "pending" | "queued" | "running" | "done" | "skipped" | "failed";
 
 export interface AssetCompletionLane {

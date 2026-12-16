@@ -2990,6 +2990,10 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// list_untested_assets: query untested assets in this task's scope on demand
 		// (by type + paginated), and decide on supplementary testing yourself.
 		t.listUntestedAssets(),
+		// list_priority_entries: deterministic candidate queue for uncovered scoped assets.
+		t.listPriorityEntries(),
+		t.getPriorityExplanation(),
+		t.recordPriorityDecision(),
 		// Native scan plane: one-shot scan jobs only. The scheduler stays
 		// operator-owned; the planner can create, wait/poll and inspect results.
 		t.createScanJobTool(), t.getScanStatusTool(), t.listScanResultsTool(),
