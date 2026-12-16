@@ -20,7 +20,23 @@ var (
 	ErrAssetPlaneNotFound      = errors.New("asset plane item not found")
 	ErrAssetOwnerScopeNotFound = errors.New("asset owner scope not found")
 	ErrAssetPlaneOwnerConflict = errors.New("asset owner scope conflict")
+	ErrIntranetCompanyRequired = errors.New("intranet assets must be assigned to a company")
 )
+
+func requireIntranetCompanyScope(db *DB, scopeID int64) error {
+	var kind string
+	err := db.QueryRow(`SELECT kind FROM asset_owner_scopes WHERE id=$1`, scopeID).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrAssetOwnerScopeNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if kind != "company" {
+		return ErrIntranetCompanyRequired
+	}
+	return nil
+}
 
 // AssetPlaneStore operates on the intranet/cloud asset read models and their
 // shared owner-scope/reference registry.
@@ -2146,8 +2162,16 @@ func (s *AssetPlaneStore) ReassignOwner(plane string, currentOwner AssetOwnerSco
 	if !validAssetPlane(plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", plane)
 	}
+	if plane == AssetPlaneIntranet && target.Kind != "company" {
+		return nil, ErrIntranetCompanyRequired
+	}
 	if target.Kind != "company" && target.Kind != "unassigned" {
 		return nil, fmt.Errorf("target owner scope must be a company or unassigned")
+	}
+	if plane == AssetPlaneIntranet {
+		if err := requireIntranetCompanyScope(s.db, target.ID); err != nil {
+			return nil, err
+		}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

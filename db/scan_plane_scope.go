@@ -14,20 +14,18 @@ import (
 )
 
 func ensureScanOwnerScopeTx(tx *sql.Tx, companyID int64) (int64, error) {
-	if companyID > 0 {
-		if _, err := tx.Exec(`
+	if companyID <= 0 {
+		return 0, ErrIntranetCompanyRequired
+	}
+	if _, err := tx.Exec(`
 INSERT INTO asset_owner_scopes(kind, company_id)
 VALUES ('company', $1)
 ON CONFLICT DO NOTHING`, companyID); err != nil {
-			return 0, err
-		}
-		var id int64
-		err := tx.QueryRow(`
-SELECT id FROM asset_owner_scopes WHERE kind='company' AND company_id=$1`, companyID).Scan(&id)
-		return id, err
+		return 0, err
 	}
 	var id int64
-	err := tx.QueryRow(`SELECT id FROM asset_owner_scopes WHERE kind='unassigned' LIMIT 1`).Scan(&id)
+	err := tx.QueryRow(`
+SELECT id FROM asset_owner_scopes WHERE kind='company' AND company_id=$1`, companyID).Scan(&id)
 	return id, err
 }
 

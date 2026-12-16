@@ -326,6 +326,11 @@ export default function AssetsPage() {
     [setCompany, storeKey],
   );
   React.useEffect(() => {
+    if (plane === "intranet" && resolvedOwnerScope.kind === "unassigned") {
+      selectOwnerScope({ kind: "all", companyId: null, value: "all" });
+    }
+  }, [plane, resolvedOwnerScope.kind, selectOwnerScope]);
+  React.useEffect(() => {
     if (!companyInitRef.current) {
       companyInitRef.current = true;
       lastURLScopeRef.current = ownerScope;
@@ -561,7 +566,7 @@ export default function AssetsPage() {
   const companyFilterOptions = React.useMemo<CompanyFilterOption[]>(
     () => [
       { id: "all", label: t("All companies"), kind: "all" },
-      { id: "unassigned", label: t("Unassigned"), kind: "unassigned" },
+      ...(plane === "intranet" ? [] : [{ id: "unassigned", label: t("Unassigned"), kind: "unassigned" as const }]),
       ...companies.map((company) => ({
         id: String(company.id),
         label: company.name,

@@ -565,6 +565,9 @@ func (s *AssetPlaneStore) ReassignNetworkScopeOwner(current AssetOwnerScope, id 
 	if target.Kind != "company" && target.Kind != "unassigned" {
 		return nil, errors.New("target owner scope must be a company or unassigned")
 	}
+	if target.Kind != "company" {
+		return nil, ErrIntranetCompanyRequired
+	}
 	if id <= 0 {
 		return nil, ErrNetworkScopeNotFound
 	}

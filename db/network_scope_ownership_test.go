@@ -53,12 +53,9 @@ func TestReassignOwnerMigratesNetworkScopeOwnership(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close() })
 	store := d.AssetPlanes()
 	stamp := time.Now().UnixNano()
+	_, sourceScope := networkScopeTestCompany(t, d, "Scope Source", stamp)
 	_, companyScope := networkScopeTestCompany(t, d, "Scope Reassign", stamp)
-	unassigned, err := store.ResolveOwnerScope("unassigned", 0, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shared, err := store.SaveNetworkScope(unassigned, 0, NetworkScopeInput{
+	shared, err := store.SaveNetworkScope(sourceScope, 0, NetworkScopeInput{
 		Name:      fmt.Sprintf("Shared LAN %d", stamp),
 		ScopeKind: "manual",
 		CIDRs:     []string{"10.40.0.0/24"},
@@ -67,10 +64,10 @@ func TestReassignOwnerMigratesNetworkScopeOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create shared network scope: %v", err)
 	}
-	hostA := networkScopeTestHost(t, d, unassigned.ID, shared.ID, fmt.Sprintf("host-a-%d", stamp), "10.40.0.10")
-	hostB := networkScopeTestHost(t, d, unassigned.ID, shared.ID, fmt.Sprintf("host-b-%d", stamp), "10.40.0.11")
+	hostA := networkScopeTestHost(t, d, sourceScope.ID, shared.ID, fmt.Sprintf("host-a-%d", stamp), "10.40.0.10")
+	hostB := networkScopeTestHost(t, d, sourceScope.ID, shared.ID, fmt.Sprintf("host-b-%d", stamp), "10.40.0.11")
 
-	if _, err := store.ReassignOwner(AssetPlaneIntranet, unassigned, hostA, companyScope, "tester"); err != nil {
+	if _, err := store.ReassignOwner(AssetPlaneIntranet, sourceScope, hostA, companyScope, "tester"); err != nil {
 		t.Fatalf("reassign host A: %v", err)
 	}
 	var aScopeID, bScopeID int64
@@ -103,8 +100,8 @@ FROM network_scopes WHERE id=$1`, aScopeID).Scan(&targetOwner, &targetCIDRs); er
 	if err := d.QueryRow(`SELECT owner_scope_id, status FROM network_scopes WHERE id=$1`, shared.ID).Scan(&sourceOwner, &sourceStatus); err != nil {
 		t.Fatal(err)
 	}
-	if sourceOwner != unassigned.ID || sourceStatus == "archived" {
-		t.Fatalf("shared source scope owner=%d status=%s, want active under unassigned", sourceOwner, sourceStatus)
+	if sourceOwner != sourceScope.ID || sourceStatus == "archived" {
+		t.Fatalf("shared source scope owner=%d status=%s, want active under source company", sourceOwner, sourceStatus)
 	}
 	var addressScopeID int64
 	if err := d.QueryRow(`SELECT network_scope_id FROM intranet_host_addresses WHERE host_ref_id=$1`, hostA).Scan(&addressScopeID); err != nil {
@@ -114,7 +111,7 @@ FROM network_scopes WHERE id=$1`, aScopeID).Scan(&targetOwner, &targetCIDRs); er
 		t.Fatalf("host A address scope = %d, want %d", addressScopeID, aScopeID)
 	}
 
-	if _, err := store.ReassignOwner(AssetPlaneIntranet, unassigned, hostB, companyScope, "tester"); err != nil {
+	if _, err := store.ReassignOwner(AssetPlaneIntranet, sourceScope, hostB, companyScope, "tester"); err != nil {
 		t.Fatalf("reassign host B: %v", err)
 	}
 	if err := d.QueryRow(`SELECT network_scope_id FROM intranet_hosts WHERE ref_id=$1`, hostB).Scan(&bScopeID); err != nil {
@@ -136,12 +133,12 @@ FROM network_scopes WHERE id=$1`, aScopeID).Scan(&targetOwner, &targetCIDRs); er
 	if len(targetScopes) != 1 || targetScopes[0].ID != aScopeID {
 		t.Fatalf("target scopes = %+v, want single scope %d", targetScopes, aScopeID)
 	}
-	sourceScopes, err := store.ListNetworkScopes(unassigned, false)
+	sourceScopes, err := store.ListNetworkScopes(sourceScope, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(sourceScopes) != 0 {
-		t.Fatalf("unassigned active scopes = %+v, want none", sourceScopes)
+		t.Fatalf("source company active scopes = %+v, want none", sourceScopes)
 	}
 }
 
@@ -153,12 +150,9 @@ func TestReassignOwnerTransfersUnusedNetworkScope(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close() })
 	store := d.AssetPlanes()
 	stamp := time.Now().UnixNano()
+	_, sourceScope := networkScopeTestCompany(t, d, "Unused Source", stamp)
 	_, companyScope := networkScopeTestCompany(t, d, "Unused Transfer", stamp)
-	unassigned, err := store.ResolveOwnerScope("unassigned", 0, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope, err := store.SaveNetworkScope(unassigned, 0, NetworkScopeInput{
+	scope, err := store.SaveNetworkScope(sourceScope, 0, NetworkScopeInput{
 		Name:      fmt.Sprintf("Solo LAN %d", stamp),
 		ScopeKind: "manual",
 		CIDRs:     []string{"10.41.0.0/24"},
@@ -167,8 +161,8 @@ func TestReassignOwnerTransfersUnusedNetworkScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := networkScopeTestHost(t, d, unassigned.ID, scope.ID, fmt.Sprintf("host-solo-%d", stamp), "10.41.0.5")
-	if _, err := store.ReassignOwner(AssetPlaneIntranet, unassigned, host, companyScope, "tester"); err != nil {
+	host := networkScopeTestHost(t, d, sourceScope.ID, scope.ID, fmt.Sprintf("host-solo-%d", stamp), "10.41.0.5")
+	if _, err := store.ReassignOwner(AssetPlaneIntranet, sourceScope, host, companyScope, "tester"); err != nil {
 		t.Fatalf("reassign host: %v", err)
 	}
 	var hostScopeID, ownerID int64
@@ -188,7 +182,7 @@ func TestReassignOwnerTransfersUnusedNetworkScope(t *testing.T) {
 	if err := d.QueryRow(`
 SELECT count(*) FROM asset_scope_audit
 WHERE action='network_scope_reassign' AND from_owner_scope_id=$1 AND to_owner_scope_id=$2`,
-		unassigned.ID, companyScope.ID).Scan(&audits); err != nil {
+		sourceScope.ID, companyScope.ID).Scan(&audits); err != nil {
 		t.Fatal(err)
 	}
 	if audits != 1 {
@@ -204,12 +198,9 @@ func TestReassignNetworkScopeOwnerMovesHostsAndPreservesHistory(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close() })
 	store := d.AssetPlanes()
 	stamp := time.Now().UnixNano()
+	_, sourceScope := networkScopeTestCompany(t, d, "Manual Scope Source", stamp)
 	_, companyScope := networkScopeTestCompany(t, d, "Manual Scope Move", stamp)
-	unassigned, err := store.ResolveOwnerScope("unassigned", 0, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope, err := store.SaveNetworkScope(unassigned, 0, NetworkScopeInput{
+	scope, err := store.SaveNetworkScope(sourceScope, 0, NetworkScopeInput{
 		Name:      fmt.Sprintf("History LAN %d", stamp),
 		ScopeKind: "manual",
 		CIDRs:     []string{"10.42.0.0/24"},
@@ -218,8 +209,8 @@ func TestReassignNetworkScopeOwnerMovesHostsAndPreservesHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hostA := networkScopeTestHost(t, d, unassigned.ID, scope.ID, fmt.Sprintf("move-a-%d", stamp), "10.42.0.10")
-	hostB := networkScopeTestHost(t, d, unassigned.ID, scope.ID, fmt.Sprintf("move-b-%d", stamp), "10.42.0.11")
+	hostA := networkScopeTestHost(t, d, sourceScope.ID, scope.ID, fmt.Sprintf("move-a-%d", stamp), "10.42.0.10")
+	hostB := networkScopeTestHost(t, d, sourceScope.ID, scope.ID, fmt.Sprintf("move-b-%d", stamp), "10.42.0.11")
 	var jobID int64
 	if err := d.QueryRow(`
 INSERT INTO scan_jobs(name, status, asset_plane, network_scope_id)
@@ -228,7 +219,7 @@ RETURNING id`, fmt.Sprintf("history job %d", stamp), scope.ID).Scan(&jobID); err
 		t.Fatalf("insert historical job: %v", err)
 	}
 
-	reassigned, err := store.ReassignNetworkScopeOwner(unassigned, scope.ID, companyScope, "tester")
+	reassigned, err := store.ReassignNetworkScopeOwner(sourceScope, scope.ID, companyScope, "tester")
 	if err != nil {
 		t.Fatalf("reassign network scope: %v", err)
 	}
@@ -279,7 +270,7 @@ SELECT owner_scope_id, network_scope_id FROM intranet_host_addresses WHERE host_
 	if err := d.QueryRow(`
 SELECT count(*) FROM asset_scope_audit
 WHERE action='network_scope_copy' AND from_owner_scope_id=$1 AND to_owner_scope_id=$2`,
-		unassigned.ID, companyScope.ID).Scan(&scopeAudits); err != nil {
+		sourceScope.ID, companyScope.ID).Scan(&scopeAudits); err != nil {
 		t.Fatal(err)
 	}
 	if scopeAudits != 1 {
@@ -288,7 +279,7 @@ WHERE action='network_scope_copy' AND from_owner_scope_id=$1 AND to_owner_scope_
 	if err := d.QueryRow(`
 SELECT count(*) FROM asset_scope_audit
 WHERE action='reassign' AND from_owner_scope_id=$1 AND to_owner_scope_id=$2 AND entity_ref_id IN ($3,$4)`,
-		unassigned.ID, companyScope.ID, hostA, hostB).Scan(&hostAudits); err != nil {
+		sourceScope.ID, companyScope.ID, hostA, hostB).Scan(&hostAudits); err != nil {
 		t.Fatal(err)
 	}
 	if hostAudits != 2 {
@@ -296,7 +287,7 @@ WHERE action='reassign' AND from_owner_scope_id=$1 AND to_owner_scope_id=$2 AND 
 	}
 
 	// Active jobs must block changing scope ownership.
-	activeScope, err := store.SaveNetworkScope(unassigned, 0, NetworkScopeInput{
+	activeScope, err := store.SaveNetworkScope(sourceScope, 0, NetworkScopeInput{
 		Name:      fmt.Sprintf("Active LAN %d", stamp),
 		ScopeKind: "manual",
 		CIDRs:     []string{"10.43.0.0/24"},
@@ -305,20 +296,20 @@ WHERE action='reassign' AND from_owner_scope_id=$1 AND to_owner_scope_id=$2 AND 
 	if err != nil {
 		t.Fatal(err)
 	}
-	activeHost := networkScopeTestHost(t, d, unassigned.ID, activeScope.ID, fmt.Sprintf("active-host-%d", stamp), "10.43.0.5")
+	activeHost := networkScopeTestHost(t, d, sourceScope.ID, activeScope.ID, fmt.Sprintf("active-host-%d", stamp), "10.43.0.5")
 	if _, err := d.Exec(`
 INSERT INTO scan_jobs(name, status, asset_plane, network_scope_id)
 VALUES ($1, 'running', 'intranet', $2)`, fmt.Sprintf("active job %d", stamp), activeScope.ID); err != nil {
 		t.Fatalf("insert active job: %v", err)
 	}
-	if _, err := store.ReassignNetworkScopeOwner(unassigned, activeScope.ID, companyScope, "tester"); !errors.Is(err, ErrAssetPlaneOwnerConflict) {
+	if _, err := store.ReassignNetworkScopeOwner(sourceScope, activeScope.ID, companyScope, "tester"); !errors.Is(err, ErrAssetPlaneOwnerConflict) {
 		t.Fatalf("active job reassign error = %v, want ErrAssetPlaneOwnerConflict", err)
 	}
 	var activeOwner int64
 	if err := d.QueryRow(`SELECT owner_scope_id FROM intranet_hosts WHERE ref_id=$1`, activeHost).Scan(&activeOwner); err != nil {
 		t.Fatal(err)
 	}
-	if activeOwner != unassigned.ID {
+	if activeOwner != sourceScope.ID {
 		t.Fatalf("active job conflict changed host owner to %d", activeOwner)
 	}
 }
@@ -331,12 +322,9 @@ func TestReassignNetworkScopeOwnerMergesEquivalentTargetScope(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close() })
 	store := d.AssetPlanes()
 	stamp := time.Now().UnixNano()
+	_, sourceScope := networkScopeTestCompany(t, d, "Equivalent Source", stamp)
 	_, companyScope := networkScopeTestCompany(t, d, "Equivalent Merge", stamp)
-	unassigned, err := store.ResolveOwnerScope("unassigned", 0, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	source, err := store.SaveNetworkScope(unassigned, 0, NetworkScopeInput{
+	source, err := store.SaveNetworkScope(sourceScope, 0, NetworkScopeInput{
 		Name:      fmt.Sprintf("Source LAN %d", stamp),
 		ScopeKind: "manual",
 		CIDRs:     []string{"10.44.0.0/24"},
@@ -354,9 +342,9 @@ func TestReassignNetworkScopeOwnerMergesEquivalentTargetScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := networkScopeTestHost(t, d, unassigned.ID, source.ID, fmt.Sprintf("merge-host-%d", stamp), "10.44.0.20")
+	host := networkScopeTestHost(t, d, sourceScope.ID, source.ID, fmt.Sprintf("merge-host-%d", stamp), "10.44.0.20")
 
-	reassigned, err := store.ReassignNetworkScopeOwner(unassigned, source.ID, companyScope, "tester")
+	reassigned, err := store.ReassignNetworkScopeOwner(sourceScope, source.ID, companyScope, "tester")
 	if err != nil {
 		t.Fatalf("reassign network scope: %v", err)
 	}
@@ -383,7 +371,7 @@ SELECT owner_scope_id, network_scope_id FROM intranet_hosts WHERE ref_id=$1`, ho
 	if err := d.QueryRow(`
 SELECT count(*) FROM asset_scope_audit
 WHERE action='network_scope_merge' AND from_owner_scope_id=$1 AND to_owner_scope_id=$2`,
-		unassigned.ID, companyScope.ID).Scan(&mergeAudits); err != nil {
+		sourceScope.ID, companyScope.ID).Scan(&mergeAudits); err != nil {
 		t.Fatal(err)
 	}
 	if mergeAudits != 1 {
@@ -399,12 +387,9 @@ func TestReassignNetworkScopeOwnerIgnoresDeletedSchedule(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close() })
 	store := d.AssetPlanes()
 	stamp := time.Now().UnixNano()
+	_, sourceScope := networkScopeTestCompany(t, d, "Deleted Schedule Source", stamp)
 	_, companyScope := networkScopeTestCompany(t, d, "Deleted Schedule", stamp)
-	unassigned, err := store.ResolveOwnerScope("unassigned", 0, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope, err := store.SaveNetworkScope(unassigned, 0, NetworkScopeInput{
+	scope, err := store.SaveNetworkScope(sourceScope, 0, NetworkScopeInput{
 		Name:      fmt.Sprintf("Released LAN %d", stamp),
 		ScopeKind: "manual",
 		CIDRs:     []string{"10.45.0.0/24"},
@@ -427,7 +412,7 @@ VALUES ($1,$2,NULL,'{}'::jsonb,'0 * * * *','UTC',false,'intranet',$3,now())
 RETURNING id`, fmt.Sprintf("deleted schedule %d", stamp), profileID, scope.ID).Scan(&scheduleID); err != nil {
 		t.Fatal(err)
 	}
-	reassigned, err := store.ReassignNetworkScopeOwner(unassigned, scope.ID, companyScope, "tester")
+	reassigned, err := store.ReassignNetworkScopeOwner(sourceScope, scope.ID, companyScope, "tester")
 	if err != nil {
 		t.Fatalf("deleted schedule should not block reassign: %v", err)
 	}
@@ -520,32 +505,8 @@ WHERE owner_scope_id=$1 AND cidrs @> ARRAY['10.70.0.0/24']::text[]`, companyOwne
 		t.Fatalf("company duplicate scope count = %d, want 1", scopeCount)
 	}
 
-	unassignedOwner, err := ensureScanOwnerScopeTx(tx, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	unassignedScope, err := ensureScanNetworkScopeTx(tx, unassignedOwner, 9004, "unassigned scan", scan.Scope{
-		IPs: []string{"10.70.0.8"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if unassignedScope == firstID {
-		t.Fatalf("unassigned scan reused company scope %d", firstID)
-	}
-	var unassignedScopeOwner int64
-	if err := tx.QueryRow(`SELECT owner_scope_id FROM network_scopes WHERE id=$1`, unassignedScope).Scan(&unassignedScopeOwner); err != nil {
-		t.Fatal(err)
-	}
-	if unassignedScopeOwner != unassignedOwner {
-		t.Fatalf("unassigned scope owner = %d, want %d", unassignedScopeOwner, unassignedOwner)
-	}
-	unassignedResolved, err := resolveNetworkScopeTx(tx, unassignedOwner, "10.70.0.9", "internal_scan", "scan_job:9005", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if unassignedResolved != unassignedScope {
-		t.Fatalf("unassigned resolve = %d, want %d", unassignedResolved, unassignedScope)
+	if _, err := ensureScanOwnerScopeTx(tx, 0); !errors.Is(err, ErrIntranetCompanyRequired) {
+		t.Fatalf("unassigned intranet scan owner error = %v, want ErrIntranetCompanyRequired", err)
 	}
 
 	placeholderID, err := ensureScanNetworkScopeTx(tx, companyOwner, 9006, "domain-only", scan.Scope{

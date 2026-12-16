@@ -642,12 +642,12 @@ export function AssetPlanePanel({
         ? `company:${detail.owner_scope.company_id}`
         : detail.owner_scope.kind
       : ownerScope;
-    const next =
-      current === "unassigned" || current === "all"
-        ? companies[0]
-          ? `company:${companies[0].id}`
-          : "unassigned"
-        : current;
+    let next = current;
+    if (current === "unassigned" || current === "all") {
+      const firstCompany = companies[0];
+      if (firstCompany) next = `company:${firstCompany.id}`;
+      else next = plane === "intranet" ? "" : "unassigned";
+    }
     setReassignTarget(next);
     setReassignOpen(true);
   };
@@ -1129,7 +1129,9 @@ export function AssetPlanePanel({
                 detail={detail}
                 ownerLabel={ownerLabelForScope(detail.owner_scope)}
                 onReassign={openReassign}
-                canReassign={Boolean(companies.length) || ownerScope !== "unassigned"}
+                canReassign={
+                  plane === "intranet" ? companies.length > 0 : Boolean(companies.length) || ownerScope !== "unassigned"
+                }
               />
             ) : null}
           </div>
@@ -1159,7 +1161,9 @@ export function AssetPlanePanel({
                 value={reassignTarget}
                 onChange={(event) => setReassignTarget(event.target.value)}
               >
-                <NativeSelectOption value="unassigned">{planeText("未归属", "Unassigned")}</NativeSelectOption>
+                {plane !== "intranet" && (
+                  <NativeSelectOption value="unassigned">{planeText("未归属", "Unassigned")}</NativeSelectOption>
+                )}
                 {companies.map((company) => (
                   <NativeSelectOption key={company.id} value={`company:${company.id}`}>
                     {company.name}
@@ -1167,7 +1171,7 @@ export function AssetPlanePanel({
                 ))}
               </NativeSelect>
             </div>
-            {ownerScope === "unassigned" && companies.length === 0 && (
+            {companies.length === 0 && (
               <p className="text-amber-600 text-xs dark:text-amber-400">
                 {planeText("还没有可归属的企业，请先创建企业。", "No companies exist yet. Create a company first.")}
               </p>
@@ -1180,7 +1184,9 @@ export function AssetPlanePanel({
             <Button
               disabled={
                 reassigning ||
+                !reassignTarget ||
                 reassignTarget === ownerScope ||
+                (plane === "intranet" && !reassignTarget.startsWith("company:")) ||
                 (ownerScope === "unassigned" && reassignTarget === "unassigned")
               }
               onClick={() => void confirmReassign()}
