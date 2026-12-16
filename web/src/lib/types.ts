@@ -1057,6 +1057,12 @@ export interface ProxyEnrollmentCommand {
   setup_command_windows: string;
   binary_path_linux: string;
   binary_path_windows: string;
+  direct_download_command_linux?: string;
+  direct_run_command_linux?: string;
+  direct_download_command_windows?: string;
+  direct_run_command_windows?: string;
+  direct_binary_linux?: string;
+  direct_binary_windows?: string;
   auto_download_linux?: boolean;
   auto_download_windows?: boolean;
 }
