@@ -66,6 +66,9 @@ import type {
   BatchControlItem,
   BuiltinScanContent,
   C2Listener,
+  C2ListenerInput,
+  C2Payload,
+  C2PayloadInput,
   C2Provider,
   C2ProviderInput,
   C2SyncSummary,
@@ -2803,9 +2806,13 @@ export const api = {
     session_id: number;
     action: string;
     task_id: number;
+    provider_task_type?: string;
     command?: string;
     path?: string;
     new_path?: string;
+    pid?: number;
+    interval_seconds?: number;
+    jitter_percent?: number;
   }) => postDetailed<AccessActionPreview>("/access/actions/preview", input),
   executeAccessAction: (
     sessionId: number,
@@ -2818,6 +2825,8 @@ export const api = {
       artifact_id?: number;
       provider_task_type?: string;
       pid?: number;
+      interval_seconds?: number;
+      jitter_percent?: number;
       reason?: string;
     },
     idempotencyKey: string,
@@ -2915,5 +2924,28 @@ export const api = {
       listeners: arr(r.listeners),
       count: r.count ?? 0,
     }));
+  },
+  createC2Listener: (providerId: number, input: C2ListenerInput) =>
+    post<C2Listener>(`/c2/providers/${providerId}/listeners`, input),
+  stopC2Listener: (id: number) => post<C2Listener>(`/c2/listeners/${id}/stop`, {}),
+  c2Payloads: (company?: number | null, provider?: number | null, listener?: number | null) => {
+    const p = new URLSearchParams();
+    if (company && company > 0) p.set("company", String(company));
+    if (provider && provider > 0) p.set("provider", String(provider));
+    if (listener && listener > 0) p.set("listener", String(listener));
+    const q = p.toString();
+    return get<{ payloads: C2Payload[]; count: number }>(`/c2/payloads${q ? `?${q}` : ""}`).then((r) => ({
+      payloads: arr(r.payloads),
+      count: r.count ?? 0,
+    }));
+  },
+  c2Payload: (id: number) => get<C2Payload>(`/c2/payloads/${id}`),
+  generateC2Payload: (providerId: number, input: C2PayloadInput) =>
+    post<C2Payload>(`/c2/providers/${providerId}/payloads`, input),
+  deleteC2Payload: (id: number) => del<C2Payload>(`/c2/payloads/${id}`),
+  c2PayloadBlob: async (id: number) => {
+    const r = await apiFetch(`/c2/payloads/${id}/download`);
+    if (!r.ok) throw new Error(await errorMessage(r, t("Failed to download payload")));
+    return r.blob();
   },
 };

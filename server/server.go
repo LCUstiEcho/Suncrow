@@ -1481,8 +1481,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "PUT /api/intercept/judge", perm.ApprovePolicy, s.interceptSetJudgeConfig)
 	s.handle(mux, "GET /api/intercept/judge/usage", perm.ApprovePolicy, s.interceptJudgeUsage) // cumulative token usage of fallback approval
 
-	// Access Plane: global switches, read-only session/action views, C2 server
-	// configuration and WebShell connection configuration.
+	// Access Plane: global switches, session/action views, C2 server
+	// configuration and control plane, and WebShell connection configuration.
 	s.handle(mux, "GET /api/access/settings", perm.SystemAdmin, s.getAccessSettings)
 	s.handle(mux, "PUT /api/access/settings", perm.SystemAdmin, s.putAccessSettings)
 	s.handle(mux, "POST /api/access/policy-epoch", perm.SystemAdmin, s.bumpAccessPolicyEpoch)
@@ -1518,7 +1518,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "DELETE /api/webshell/connections/{id}", perm.Operate, s.revokeWebShellConnection)
 	s.handle(mux, "POST /api/webshell/connections/{id}/probe", perm.Operate, s.probeWebShellConnection)
 
-	s.handle(mux, "GET /api/c2/listeners", perm.SystemAdmin, s.listC2Listeners)
+	s.handle(mux, "GET /api/c2/listeners", perm.C2Operate, s.listC2Listeners)
 	s.handle(mux, "GET /api/c2/providers", perm.SystemAdmin, s.listC2Providers)
 	s.handle(mux, "POST /api/c2/providers", perm.SystemAdmin, s.createC2Provider)
 	s.handle(mux, "GET /api/c2/providers/{id}", perm.SystemAdmin, s.getC2Provider)
@@ -1527,6 +1527,13 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/c2/providers/{id}/enable", perm.SystemAdmin, s.enableC2Provider)
 	s.handle(mux, "POST /api/c2/providers/{id}/test", perm.SystemAdmin, s.testC2Provider)
 	s.handle(mux, "POST /api/c2/providers/{id}/sync", perm.SystemAdmin, s.syncC2Provider)
+	s.handle(mux, "POST /api/c2/providers/{id}/listeners", perm.C2Operate, s.createC2Listener)
+	s.handle(mux, "POST /api/c2/listeners/{id}/stop", perm.SystemAdmin, s.stopC2Listener)
+	s.handle(mux, "GET /api/c2/payloads", perm.C2Operate, s.listC2Payloads)
+	s.handle(mux, "POST /api/c2/providers/{id}/payloads", perm.C2Operate, s.generateC2Payload)
+	s.handle(mux, "GET /api/c2/payloads/{id}", perm.C2Operate, s.getC2Payload)
+	s.handle(mux, "DELETE /api/c2/payloads/{id}", perm.SystemAdmin, s.deleteC2Payload)
+	s.handle(mux, "GET /api/c2/payloads/{id}/download", perm.C2Operate, s.downloadC2Payload)
 
 	return mux
 }
