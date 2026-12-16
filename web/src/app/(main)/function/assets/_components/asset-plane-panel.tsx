@@ -680,9 +680,9 @@ export function AssetPlanePanel({
   };
 
   const currentOwnerLabel = React.useMemo(() => {
-    if (overview?.owner_scope.kind === "unassigned") return planeText("未归属", "Unassigned");
-    if (overview?.owner_scope.kind === "all") return planeText("全部企业", "All companies");
-    if (overview?.owner_scope.company_name) return overview.owner_scope.company_name;
+    if (overview?.owner_scope?.kind === "unassigned") return planeText("未归属", "Unassigned");
+    if (overview?.owner_scope?.kind === "all") return planeText("全部企业", "All companies");
+    if (overview?.owner_scope?.company_name) return overview.owner_scope.company_name;
     if (ownerScope.startsWith("company:")) {
       const id = Number(ownerScope.slice("company:".length));
       return companies.find((company) => company.id === id)?.name ?? ownerScope;
