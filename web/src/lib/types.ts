@@ -3,12 +3,19 @@
 
 export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | "failed" | "timeout";
 export type EngineMode = "exploring" | "paused" | "stalled" | "idle";
+export type TaskCategoryMode = "auto" | "manual" | "none";
+export type TaskCategorySource = "auto" | "manual" | "agent" | "uncategorized";
 
 export interface Task {
   id: string;
   name?: string; // optional task name; empty/absent = untitled, display falls back to the description
   category_id?: number;
   category_name?: string;
+  category_source?: TaskCategorySource;
+  category_confidence?: number;
+  category_reason?: string;
+  category_classifier_version?: string;
+  category_classified_at?: string;
   pinned?: boolean;
   pinned_at?: string | null;
   description: string;
@@ -73,6 +80,9 @@ export interface TaskPlanning {
 export interface TaskCategory {
   id: number;
   name: string;
+  system_key?: string;
+  is_system?: boolean;
+  sort_order?: number;
   task_count: number;
   created_at: string;
   updated_at: string;

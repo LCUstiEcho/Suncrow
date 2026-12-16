@@ -129,7 +129,8 @@ AND NOT EXISTS (
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE tasks SET
- name='',category_id=NULL,description='',goal='',paused=true,queued=false,queued_at=NULL,queue_mode='',
+ name='',category_id=NULL,category_source='uncategorized',category_confidence=NULL,category_reason='',
+ category_classifier_version='',category_classified_at=NULL,description='',goal='',paused=true,queued=false,queued_at=NULL,queue_mode='',
  llm_profile_id=NULL,active_llm_profile_id=NULL,llm_chain_revision=llm_chain_revision+1,
  company_id=NULL,parent_ref=NULL,timeout_seconds=0,coverage_enabled=true,pinned_at=NULL,
  first_run_at=NULL,deadline_at=NULL,archived_at=now(),deleted_at=now()
@@ -221,6 +222,11 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 	categoryID, _ := jsonInt64(taskRow["category_id"])
 	if categoryID > 0 && !rowExists(tx, "task_categories", categoryID) {
 		taskRow["category_id"] = nil
+		taskRow["category_source"] = "uncategorized"
+		taskRow["category_confidence"] = nil
+		taskRow["category_reason"] = ""
+		taskRow["category_classifier_version"] = ""
+		taskRow["category_classified_at"] = nil
 		warnings = append(warnings, fmt.Sprintf("task category %d has been deleted; restored as uncategorized", categoryID))
 	}
 	companyID, _ := jsonInt64(taskRow["company_id"])
@@ -331,7 +337,13 @@ func restoreTaskStub(tx *sql.Tx, row map[string]any, taskID, remaining int64) er
 		return err
 	}
 	_, err = tx.Exec(`UPDATE tasks current SET
- name=archived.name,category_id=archived.category_id,description=archived.description,goal=archived.goal,
+ name=archived.name,category_id=archived.category_id,
+ category_source=COALESCE(archived.category_source, CASE WHEN archived.category_id IS NULL THEN 'uncategorized' ELSE 'manual' END),
+ category_confidence=archived.category_confidence,
+ category_reason=COALESCE(archived.category_reason,''),
+ category_classifier_version=COALESCE(archived.category_classifier_version,''),
+ category_classified_at=archived.category_classified_at,
+ description=archived.description,goal=archived.goal,
  status=archived.status,paused=archived.paused,queued=false,queued_at=NULL,queue_mode='',
  llm_profile_id=archived.llm_profile_id,active_llm_profile_id=archived.active_llm_profile_id,
  llm_chain_revision=archived.llm_chain_revision,company_id=archived.company_id,parent_ref=archived.parent_ref,
