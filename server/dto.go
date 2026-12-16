@@ -551,6 +551,9 @@ func findingDTOsForOwner(taskID, description string, in []*db.Node, meta map[int
 			d.TrafficCount = m.TrafficCount
 			d.Assets = findingAssetDTOs(m.AssetIDs, assets)
 			d.AssetRefs = findingAssetRefDTOs(m.AssetRefs)
+			if m.DuplicateOf != nil {
+				d.DuplicateOf = i64s(*m.DuplicateOf)
+			}
 		}
 		out = append(out, d)
 	}

@@ -895,6 +895,13 @@ DELETE FROM assets a USING deletable d WHERE a.id=d.id`, id, expID)
 		result.AssetsDetached, _ = res.RowsAffected()
 	}
 	if deleteFindings {
+		findingIDs, err := findingIDsForTaskTx(context.Background(), tx, id)
+		if err != nil {
+			return result, err
+		}
+		if err := rehomeFindingDedupRootsTx(context.Background(), tx, findingIDs); err != nil {
+			return result, err
+		}
 		res, err := tx.Exec(`DELETE FROM findings WHERE task_id = $1`, id)
 		if err != nil {
 			return result, err

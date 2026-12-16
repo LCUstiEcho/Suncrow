@@ -236,6 +236,10 @@ func openWithMigrations(dsn string, migrations fs.FS) (*DB, error) {
 		sqlDB.Close()
 		return nil, err
 	}
+	if err := d.repairFindingDedup(context.Background()); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("repair finding dedup identities: %w", err)
+	}
 	return d, nil
 }
 

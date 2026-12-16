@@ -1254,6 +1254,7 @@ CREATE TABLE IF NOT EXISTS findings (
     -- unique only on the canonical row. Duplicates point at it with duplicate_of.
     fingerprint TEXT NOT NULL DEFAULT '',
     dedup_key   TEXT NOT NULL DEFAULT '',
+    dedup_bypass BOOLEAN NOT NULL DEFAULT FALSE,
     duplicate_of BIGINT REFERENCES findings(id) ON DELETE SET NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -1263,6 +1264,7 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS report TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_zh TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS fingerprint TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS dedup_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS dedup_bypass BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS duplicate_of BIGINT REFERENCES findings(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_findings_task ON findings(task_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_findings_time ON findings(created_at DESC);
