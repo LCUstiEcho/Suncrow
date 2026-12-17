@@ -5499,5 +5499,16 @@
   "No chat identities yet. Add an allowed user above or link a chat user ID below.": "还没有聊天身份。请在上方添加允许的用户，或在下方绑定聊天用户 ID。",
   "Link user": "绑定用户",
   "Chat user ID": "聊天用户 ID",
-  "Use /whoami in the chat to get the chat user ID.": "在聊天中发送 /whoami 可获取聊天用户 ID。"
+  "Use /whoami in the chat to get the chat user ID.": "在聊天中发送 /whoami 可获取聊天用户 ID。",
+  "Asset priorities": "资产优先级",
+  "{count} stale": "{count} 项已过期",
+  "Asset priorities rank review order from stored evidence. Updating this field is independent of tasks and never starts scans; the Planner chooses concrete actions inside a task.": "资产优先级根据已存证据排列检查顺序。更新该字段不依赖任务，也不会启动扫描；具体动作由 Planner 在任务内选择。",
+  "Updated {assets} assets · {entries} entries": "已更新 {assets} 个资产 · {entries} 个入口",
+  "Recalculate asset priorities from stored evidence; no scans or network probes are started.": "根据已存证据重新计算资产优先级；不会启动扫描或网络探测。",
+  "Calculate asset priorities": "计算资产优先级",
+  "Update asset priorities": "更新资产优先级",
+  "No asset priority scores exist in this scope yet. Calculate them from stored evidence.": "当前范围内暂无资产优先级评分。请根据已存证据计算。",
+  "Priority is stored per external asset entry and updated from stored evidence. No task is required and no scans are started.": "优先级按外网资产入口存储并根据已存证据更新，不需要绑定任务，也不会启动扫描。",
+  "Evidence updated": "证据更新时间",
+  "Load score history": "加载评分历史"
 }
