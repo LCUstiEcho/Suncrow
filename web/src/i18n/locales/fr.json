@@ -3800,6 +3800,8 @@
   "No services yet": "No services yet",
   "HTTP enrichment failures": "HTTP enrichment failures",
   "DNS completion pending": "DNS completion pending",
+  "Structured collection coverage": "Couverture de la collecte structurée",
+  "{covered} of {total} assets": "{covered} sur {total} actifs",
   "Quality queue": "Quality queue",
   "Suspicious assets hidden from the list": "Suspicious assets hidden from the list",
   "No quality issues detected.": "No quality issues detected.",

@@ -474,6 +474,7 @@ export interface AssetServiceDetail {
   banner?: string;
   os?: string;
   extra?: Record<string, unknown>;
+  source?: string;
   first_seen: string;
   last_seen: string;
 }
@@ -850,6 +851,20 @@ export interface AssetHealth {
   screenshot_artifacts: number;
   screenshot_zero_bytes: number;
   screenshot_bytes: number;
+  structured_total: number;
+  structured_covered: number;
+  http_detail_total: number;
+  http_detail_covered: number;
+  dns_total: number;
+  dns_covered: number;
+  certificate_total: number;
+  certificate_covered: number;
+  service_total: number;
+  service_covered: number;
+  identity_total: number;
+  identity_covered: number;
+  relationship_total: number;
+  relationship_covered: number;
 }
 
 export interface AssetFacetValue {

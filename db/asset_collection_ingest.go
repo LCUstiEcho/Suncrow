@@ -119,9 +119,7 @@ func applyObservationCollectionTx(as *AssetStore, assetID int64, payload *scan.O
 		}
 		for _, cert := range certs {
 			cert.AssetID = assetID
-			if cert.Source == "" {
-				cert.Source = "tls"
-			}
+			cert.Source = source
 			if err := as.UpsertAssetCertificate(cert); err != nil {
 				return err
 			}
@@ -129,9 +127,7 @@ func applyObservationCollectionTx(as *AssetStore, assetID int64, payload *scan.O
 	} else {
 		for _, cert := range certs {
 			cert.AssetID = assetID
-			if cert.Source == "" {
-				cert.Source = "tls"
-			}
+			cert.Source = source
 			if err := as.UpsertAssetCertificate(cert); err != nil {
 				return err
 			}
@@ -190,6 +186,7 @@ func applyObservationServicesTx(as *AssetStore, assetID int64, a *ingest.Asset, 
 			Banner:      collectionFirstNonEmpty(a.ServiceVersion, headers["server"]),
 			OS:          a.OperatingSystem,
 			Extra:       extra,
+			Source:      source,
 		})
 	case "ip":
 		if len(a.OpenPorts) == 0 {
@@ -210,12 +207,12 @@ func applyObservationServicesTx(as *AssetStore, assetID int64, a *ingest.Asset, 
 				Protocol:    protocol,
 				State:       "open",
 				ServiceName: p.Service,
+				Source:      source,
 			}); err != nil {
 				return err
 			}
 		}
 	}
-	_ = source
 	_ = observedAt
 	return nil
 }
@@ -668,7 +665,7 @@ func materializeFOFASourceCollectionTx(as *AssetStore, assetID int64, runSource,
 	if hasCert {
 		tlsMap["certificates"] = []any{certSummary}
 		cert.AssetID = assetID
-		cert.Source = "tls"
+		cert.Source = source
 		if err := as.UpsertAssetCertificate(cert); err != nil {
 			return err
 		}
@@ -731,6 +728,7 @@ func materializeFOFASourceCollectionTx(as *AssetStore, assetID int64, runSource,
 			Banner:      rawValues["banner"],
 			OS:          rawValues["os"],
 			Extra:       extra,
+			Source:      source,
 		}); err != nil {
 			return err
 		}
@@ -749,6 +747,7 @@ func materializeFOFASourceCollectionTx(as *AssetStore, assetID int64, runSource,
 			Product:     collectionFirstNonEmpty(rawValues["product"], item.Server),
 			Banner:      rawValues["banner"],
 			OS:          rawValues["os"],
+			Source:      source,
 		}); err != nil {
 			return err
 		}

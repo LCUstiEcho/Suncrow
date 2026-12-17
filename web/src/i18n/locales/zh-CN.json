@@ -3915,6 +3915,8 @@
   "No services yet": "暂无服务资产",
   "HTTP enrichment failures": "HTTP 补全失败",
   "DNS completion pending": "DNS 补全待处理",
+  "Structured collection coverage": "结构化采集覆盖率",
+  "{covered} of {total} assets": "{covered} / {total} 个资产",
   "No source data.": "暂无来源数据。",
   "New · 7d": "新增 · 7 天",
   "Stale · 30d": "陈旧 · 30 天",
