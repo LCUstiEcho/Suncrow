@@ -303,8 +303,17 @@ func (s *Server) assetCompletionStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	hasLiveTask := false
+	if s.m != nil {
+		for _, taskID := range assets[0].TaskIDs {
+			if _, ok := s.m.Task(strconv.FormatInt(taskID, 10)); ok {
+				hasLiveTask = true
+				break
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"completion": buildAssetCompletion(assets[0], states[id], screenshotOK, hasHTTPDetail),
+		"completion": buildAssetCompletion(assets[0], states[id], screenshotOK, hasHTTPDetail, hasLiveTask),
 	})
 }
 
@@ -315,10 +324,10 @@ type completionLane struct {
 	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
 }
 
-func buildAssetCompletion(asset *db.Asset, states map[string]db.CompletionRow, screenshotOK, hasHTTPDetail bool) map[string]completionLane {
+func buildAssetCompletion(asset *db.Asset, states map[string]db.CompletionRow, screenshotOK, hasHTTPDetail, hasLiveTask bool) map[string]completionLane {
 	return map[string]completionLane{
 		"dns":        dnsCompletionLane(asset, states[db.CompletionKindDNS]),
-		"http":       httpCompletionLane(asset, states[db.CompletionKindHTTP], hasHTTPDetail),
+		"http":       httpCompletionLane(asset, states[db.CompletionKindHTTP], hasHTTPDetail, hasLiveTask),
 		"identity":   identityCompletionLane(asset, states[db.CompletionKindIdentity]),
 		"discovery":  discoveryCompletionLane(asset, states[db.CompletionKindDiscovery]),
 		"screenshot": screenshotCompletionLane(asset, screenshotOK),
@@ -360,21 +369,15 @@ func dnsCompletionLane(asset *db.Asset, row db.CompletionRow) completionLane {
 	return completionLane{State: db.CompletionPending}
 }
 
-func httpCompletionLane(asset *db.Asset, row db.CompletionRow, hasDetail bool) completionLane {
+func httpCompletionLane(asset *db.Asset, row db.CompletionRow, hasDetail, hasLiveTask bool) completionLane {
 	if !isHTTPURL(asset.URL) {
 		return completionLane{State: db.CompletionSkipped, Reason: "no_url"}
 	}
 	if asset.StatusCode != nil && hasDetail {
 		return completionLane{State: db.CompletionDone}
 	}
-	if len(asset.TaskIDs) == 0 {
-		if asset.ProbeAttempts >= 3 {
-			return completionLane{State: db.CompletionPending, Reason: "probe_backoff"}
-		}
-		if asset.StatusCode != nil && !hasDetail {
-			return completionLane{State: db.CompletionPending, Reason: "details_missing"}
-		}
-		return completionLane{State: db.CompletionPending, Reason: "awaiting_probe"}
+	if !hasLiveTask {
+		return completionLane{State: db.CompletionSkipped, Reason: "no_task"}
 	}
 	if row.State != "" {
 		if completionRowStale(row) {
@@ -385,7 +388,13 @@ func httpCompletionLane(asset *db.Asset, row db.CompletionRow, hasDetail bool) c
 		}
 		return completionLane{State: row.State, Reason: row.LastError, Attempts: row.Attempts, LastAttemptAt: row.LastAttemptAt}
 	}
-	return completionLane{State: db.CompletionPending}
+	if asset.ProbeAttempts >= 3 {
+		return completionLane{State: db.CompletionPending, Reason: "probe_backoff"}
+	}
+	if asset.StatusCode != nil && !hasDetail {
+		return completionLane{State: db.CompletionPending, Reason: "details_missing"}
+	}
+	return completionLane{State: db.CompletionPending, Reason: "awaiting_probe"}
 }
 
 func identityCompletionLane(asset *db.Asset, row db.CompletionRow) completionLane {
