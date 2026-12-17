@@ -154,13 +154,17 @@ type ToolSet struct {
 	// exists in the live capture store during prove_goal. Planner.Plan wires it
 	// from the finding recorder; nil or any error fails closed.
 	trafficProofChecker func(ctx context.Context, trafficID string) (bool, error)
-	as                  *db.AssetStore   // asset store (optional; nil = asset tools not available)
-	cs                  *db.CompanyStore // company store (optional)
-	ts                  *db.ExplorationStore
-	statefulGuard       *intercept.StatefulTargetGuard
-	strictGateConstant  *bool
-	worker              string
-	taskID              int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	// taskTrafficChecker verifies that a traffic id cited by record_coverage
+	// exists and belongs to the current task. Nil or any error fails closed when
+	// the evidence cites a traffic id.
+	taskTrafficChecker func(ctx context.Context, taskID int64, trafficID string) (bool, error)
+	as                 *db.AssetStore   // asset store (optional; nil = asset tools not available)
+	cs                 *db.CompanyStore // company store (optional)
+	ts                 *db.ExplorationStore
+	statefulGuard      *intercept.StatefulTargetGuard
+	strictGateConstant *bool
+	worker             string
+	taskID             int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
 	// zero value (all existing ToolSet constructions) means ENABLED — matching the
 	// DB default (true). When true: graphOverviewData drops the coverage block, the
@@ -1655,6 +1659,12 @@ func (t *ToolSet) listGoals() actool.CoreTool {
 // when checking a finding's bound traffic_ref. Returning an error fails closed.
 func (t *ToolSet) SetTrafficProofChecker(fn func(ctx context.Context, trafficID string) (bool, error)) {
 	t.trafficProofChecker = fn
+}
+
+// SetTaskTrafficChecker wires the task-owned capture verifier used by
+// record_coverage when evidence cites traffic ids.
+func (t *ToolSet) SetTaskTrafficChecker(fn func(ctx context.Context, taskID int64, trafficID string) (bool, error)) {
+	t.taskTrafficChecker = fn
 }
 
 // normalizeOperatorMatchText collapses runs of whitespace and lowercases text

@@ -299,6 +299,7 @@ type Manager struct {
 	pg            *pgdb.DB
 	assets        *pgdb.AssetStore
 	traffic       *traffic.Traffic // process-wide recording proxy (may be nil)
+	recordingTask func()           // clears this manager's recording-proxy URL signer
 	enrich        *enrich.Engine   // engine-side asset auto-completion (DNS/HTTP)
 	geoip         *geoip.Resolver  // optional country enrichment for asset rankings
 	geoipMu       sync.Mutex       // serializes update/reload/close
@@ -584,6 +585,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		}
 		if tr != nil {
 			m.traffic = tr
+			m.recordingTask = agent.RegisterRecordingProxyTaskURL(tr.TaskProxyURL)
 			m.reloadRewriteRules() // in place before the proxy accepts a connection
 			m.reloadTamperHooks()  // opt-in behind SUNCROW_TAMPER_HOOKS_ENABLED=1
 			if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
@@ -1104,6 +1106,10 @@ func (m *Manager) Close() error {
 	defer m.mu.Unlock()
 	if m.geoipCancel != nil {
 		m.geoipCancel()
+	}
+	if m.recordingTask != nil {
+		m.recordingTask()
+		m.recordingTask = nil
 	}
 	if m.traffic != nil {
 		m.traffic.Close()
