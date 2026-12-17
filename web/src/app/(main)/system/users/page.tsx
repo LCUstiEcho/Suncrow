@@ -826,9 +826,9 @@ export default function UsersPage() {
 
           {selected && (
             <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
-              <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-start">
-                <div className="flex min-w-0 flex-col gap-4">
-                  <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
+              <div className="flex flex-col gap-4 p-4 sm:p-6">
+                <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.32fr)_minmax(0,0.78fr)] lg:items-stretch">
+                  <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
                     <div className="mb-4 flex items-center gap-2">
                       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                         <UserCog className="size-4" />
@@ -874,39 +874,45 @@ export default function UsersPage() {
                     {editingSelf && (
                       <p className="mt-2 text-muted-foreground text-xs">{t("You cannot change your own role.")}</p>
                     )}
-                    <div className="mt-4 flex justify-end border-t pt-4">
-                      <Button className="w-full sm:w-auto sm:min-w-28" onClick={saveDetail}>
-                        {t("Save changes")}
-                      </Button>
+                    <div className="mt-4 flex flex-1 flex-col justify-end">
+                      <div className="flex justify-end border-t pt-4">
+                        <Button className="w-full sm:w-auto sm:min-w-28" onClick={saveDetail}>
+                          {t("Save changes")}
+                        </Button>
+                      </div>
                     </div>
                   </section>
 
-                  <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
-                    <div className="mb-3 flex items-center gap-2">
+                  <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
+                    <div className="flex items-center gap-2">
                       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                         <KeyRound className="size-4" />
                       </span>
                       <h3 className="font-medium text-sm">{t("Account actions")}</h3>
                     </div>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <div className="rounded-lg bg-muted/35 px-3 py-2">
-                        <p className="text-[11px] text-muted-foreground">{t("Created at")}</p>
-                        <p className="mt-0.5 text-xs tabular-nums">{time(selected.created_at)}</p>
+                    <dl className="mt-4 grid gap-2">
+                      <div className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-muted/35 px-3 py-2.5">
+                        <dt className="shrink-0 text-[11px] text-muted-foreground">{t("Created at")}</dt>
+                        <dd className="truncate text-xs tabular-nums" title={time(selected.created_at)}>
+                          {time(selected.created_at)}
+                        </dd>
                       </div>
-                      <div className="rounded-lg bg-muted/35 px-3 py-2">
-                        <p className="text-[11px] text-muted-foreground">{t("Last login")}</p>
-                        <p className="mt-0.5 text-xs tabular-nums">{time(selected.last_login_at)}</p>
+                      <div className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-muted/35 px-3 py-2.5">
+                        <dt className="shrink-0 text-[11px] text-muted-foreground">{t("Last login")}</dt>
+                        <dd className="truncate text-xs tabular-nums" title={time(selected.last_login_at)}>
+                          {time(selected.last_login_at)}
+                        </dd>
                       </div>
-                    </div>
-                    <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                      <Button size="sm" variant="outline" className="w-full sm:w-auto" onClick={resetPassword}>
+                    </dl>
+                    <div className="mt-auto grid gap-2 pt-4">
+                      <Button size="sm" variant="outline" className="w-full" onClick={resetPassword}>
                         <KeyRound className="size-4" /> {t("Reset password")}
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
                         className={cn(
-                          "w-full sm:w-auto",
+                          "w-full",
                           selected.disabled_at
                             ? "border-emerald-500/30 text-emerald-700 hover:bg-emerald-500/10 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-400"
                             : "border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive",
@@ -919,8 +925,8 @@ export default function UsersPage() {
                   </section>
                 </div>
 
-                <div className="flex min-w-0 flex-col gap-4">
-                  <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
+                <div className="grid min-w-0 gap-4 lg:grid-cols-2 lg:items-stretch">
+                  <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-2.5">
                         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -1012,7 +1018,7 @@ export default function UsersPage() {
                     )}
                   </section>
 
-                  <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
+                  <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
                     <div className="mb-3 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2">
                         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -1031,7 +1037,7 @@ export default function UsersPage() {
                       </Button>
                     </div>
                     {sessions.length === 0 && (
-                      <p className="rounded-lg border border-dashed px-3 py-6 text-center text-muted-foreground text-xs">
+                      <p className="flex-1 rounded-lg border border-dashed px-3 py-6 text-center text-muted-foreground text-xs">
                         {t("No active sessions")}
                       </p>
                     )}
@@ -1068,7 +1074,7 @@ export default function UsersPage() {
                   </section>
                 </div>
 
-                <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs lg:col-span-2">
+                <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
                   <div className="mb-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -1095,10 +1101,13 @@ export default function UsersPage() {
                   )}
                   {audit.length > 0 && (
                     <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-                      {audit.map((event) => (
+                      {audit.map((event, index) => (
                         <div
                           key={event.id}
-                          className="flex min-w-0 items-center justify-between gap-3 overflow-hidden rounded-lg border bg-muted/25 px-3 py-2 text-xs"
+                          className={cn(
+                            "flex min-w-0 items-center justify-between gap-3 overflow-hidden rounded-lg border bg-muted/25 px-3 py-2 text-xs",
+                            audit.length % 2 === 1 && index === audit.length - 1 && "sm:col-span-2",
+                          )}
                         >
                           <span className="min-w-0 truncate font-medium" title={event.action}>
                             {event.action}
