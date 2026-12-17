@@ -32,6 +32,8 @@
   <a href="#architecture">Architecture</a> ·
   <a href="#themes">Themes</a> ·
   <a href="#contribute">Contribute</a> ·
+  <a href="#security">Security</a> ·
+  <a href="#disclaimer">Disclaimer</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
 
@@ -53,11 +55,18 @@ manage access actions through the same scope, approval and audit model.
 > work. Design baselines and roadmaps are labeled separately in the
 > [documentation index](docs/README.md).
 
+> [!CAUTION]
+> Suncrow is an offensive-security platform for lawful, authorized testing only. Do not use it
+> against any system, account, network, cloud tenant, directory, or data without explicit
+> authorization. Read [Disclaimer and prohibited use](#disclaimer) before deployment.
+
 ## The name
 
 **Suncrow** joins *sun* and *crow*, inspired by 金乌, the solar crow of Chinese myth. The sun stands
 for clarity and proof; the crow stands for watchful, adaptive operators working as a flock. The
 mark carries the same idea: four birds circling one solar core.
+
+<a id="why-suncrow"></a>
 
 ## Why Suncrow
 
@@ -489,6 +498,8 @@ screenshots/         Demo screenshots and theme comparisons
 skills/              Built-in agent skills
 ```
 
+<a id="security"></a>
+
 ## Security
 
 - Use Suncrow only against systems you own or are explicitly authorized to test.
@@ -499,6 +510,9 @@ skills/              Built-in agent skills
 - Review findings, captured evidence and approval requests before reporting or acting on them.
 - Report vulnerabilities privately as described in [`SECURITY.md`](SECURITY.md).
 
+This list is a deployment and reporting summary. The full legal, operational, and prohibited-use
+boundaries are described in [Disclaimer and prohibited use](#disclaimer).
+
 ## License and attribution
 
 Suncrow is released under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. See
@@ -506,4 +520,126 @@ Suncrow is released under the **GNU Affero General Public License v3.0 (AGPL-3.0
 [`NOTICE`](NOTICE). Suncrow is independently maintained and is not endorsed by or affiliated with
 the upstream maintainers.
 
-Suncrow is an offensive-security tool. Use it only within an agreed scope and rules of engagement.
+<a id="disclaimer"></a>
+
+## Disclaimer and prohibited use
+
+> [!CAUTION]
+> **Suncrow is an offensive-security platform intended only for lawful, authorized security
+> testing.** Possession of the software, documentation, API keys, scan results, or credentials
+> does not grant permission to access, scan, or test any third-party system, account, network,
+> application, cloud tenant, directory, or data. If you do not own the target or do not have
+> explicit, documented authorization, do not use Suncrow against it.
+
+### Authorized use and user responsibility
+
+- Use Suncrow only on systems you own or are explicitly authorized to test. Obtain written
+  authorization before testing where required, and strictly observe the agreed scope, time window,
+  testing methods, rate limits, data-handling rules, rules of engagement, and disclosure terms.
+- You are solely responsible for determining whether your deployment and actions are lawful in
+  every relevant jurisdiction and comply with applicable laws, regulations, contracts, terms of
+  service, industry rules, and internal policies.
+- You are responsible for verifying every target, scope rule, approval, credential, asset source,
+  AI-generated action, and output before execution or disclosure. Keep human review and recorded
+  approvals for consequential actions.
+- The project maintainers do not verify your authorization and cannot grant permission to test
+  any target on your behalf.
+
+### No warranty
+
+- Suncrow is provided **"AS IS" and "AS AVAILABLE"**, without warranties of any kind, whether
+  express, implied, statutory, or otherwise, including warranties of title, merchantability,
+  fitness for a particular purpose, non-infringement, accuracy, completeness, availability,
+  security, compatibility, or uninterrupted and error-free operation.
+- No guarantee is made that Suncrow will detect every vulnerability, asset, misconfiguration,
+  permission issue, relationship, or exposure, or that its results, fingerprints, reports, risk
+  scores, AI suggestions, or third-party data are accurate, current, complete, or free of false
+  positives and false negatives.
+- Scanning and exploitation may cause service degradation, rate limiting, account lockouts, data
+  modification or loss, unexpected third-party effects, or legal and contractual consequences.
+  Test carefully in controlled environments, back up important data, start with conservative
+  settings, and monitor the target and your own deployment.
+- Some features depend on third-party engines, templates, wordlists, data feeds, AI providers,
+  APIs, and services. Their availability, behavior, terms, licenses, and accuracy are outside the
+  project's control.
+
+### Limitation of liability
+
+- To the maximum extent permitted by applicable law, the authors, maintainers, contributors,
+  copyright holders, and distributors of Suncrow are not liable for any direct, indirect,
+  incidental, special, consequential, exemplary, or punitive damages, or for any loss of profits,
+  revenue, data, goodwill, business, or opportunity, arising from or related to the use, misuse,
+  inability to use, performance, or reliance on Suncrow, its outputs, or third-party components.
+- This includes, without limitation, claims arising from unauthorized or unlawful testing,
+  unauthorized access, data disclosure or loss, service interruption, system damage, regulatory
+  penalties, third-party claims, or decisions made based on automated results or AI output.
+- Nothing in this disclaimer excludes or limits liability that cannot be excluded or limited under
+  applicable law.
+
+### Prohibited use
+
+The following activities are **strictly prohibited** and are not supported or endorsed by the
+project:
+
+- Unauthorized scanning, probing, enumeration, fuzzing, exploitation, credential attacks,
+  password cracking, session hijacking, privilege escalation, lateral movement, persistence,
+  defense evasion, data access, exfiltration, alteration, deletion, or disruption against any
+  system, network, application, device, account, cloud tenant, identity directory, or data.
+- Exceeding an authorized scope, time window, testing method, rate limit, or rules of engagement;
+  hiding, forging, or destroying audit logs and evidence; impersonating another person or entity;
+  or using Suncrow to conceal unauthorized activity.
+- Deploying access agents, proxy nodes, WebShells, C2 sessions, or other persistence mechanisms on
+  systems outside the authorized scope.
+- Creating, distributing, or operating malware, ransomware, botnets, phishing, spam,
+  denial-of-service attacks, cryptomining, traffic interception, or any other activity that
+  endangers public safety, national security, public interests, or the lawful rights of others.
+- Attacking critical information infrastructure, government, financial, healthcare, energy,
+  transportation, telecommunications, or other high-impact systems without full legal and written
+  authorization.
+- Violating privacy, data-protection, trade-secret, confidentiality, export-control, or other
+  applicable laws; processing personal data, sensitive data, or state secrets without lawful
+  authority; or infringing any party's intellectual property or contractual rights.
+- Removing, hiding, or altering copyright, license, attribution, or `NOTICE` notices; misusing
+  Suncrow's or third parties' names, logos, or trademarks; falsely claiming affiliation,
+  sponsorship, or endorsement; or redistributing Suncrow in violation of `LICENSE` or third-party
+  licenses.
+- Using third-party APIs, data sources, models, or services—including FOFA, Hunter, App Store,
+  ICP, ScopeSentry, LLM providers, GeoIP, and vulnerability data feeds—without valid
+  authorization, without complying with their terms, or in a way that bypasses quotas, billing,
+  access controls, or rate limits.
+- Treating automated findings, screenshots, AI output, or reports as sole proof for attribution,
+  accusations, legal action, or disclosure without independent human verification.
+- Any other illegal, unauthorized, deceptive, or harmful purpose.
+
+### Third-party services, content, and trademarks
+
+- Optional integrations and bundled or downloaded content remain subject to their own licenses,
+  terms of service, acceptable-use policies, and privacy policies. You are responsible for
+  reviewing those terms before connecting accounts, uploading data, or using the integration.
+- Suncrow is independently maintained and is not affiliated with, sponsored by, or endorsed by the
+  upstream project, integration providers, tool authors, or trademark owners. All third-party
+  names, logos, and brands belong to their respective owners.
+- Third-party scans, templates, fingerprints, wordlists, skills, content packages, and imports
+  may be incomplete, outdated, or subject to additional restrictions. Validate rights, licenses,
+  and safety before use or redistribution.
+
+### AI, automation, and sensitive data
+
+- AI features can make mistakes, follow unintended paths, disclose data to configured providers,
+  consume credits, or take unsafe actions. Do not grant access or autonomy beyond what you can
+  monitor and justify. Review prompts, provider settings, tool permissions, approvals, and logs.
+- Never submit real credentials, API keys, customer data, target secrets, or unredacted evidence
+  to public issues, pull requests, screenshots, shared logs, or external services without lawful
+  authorization and appropriate safeguards.
+- Protect your deployment: keep it off the public internet, restrict access, use least privilege,
+  rotate secrets and keys, maintain backups, and review security advisories in
+  [`SECURITY.md`](SECURITY.md).
+
+### License relationship and legal notice
+
+- This disclaimer describes operational and legal boundaries for using the project; it does not
+  replace or modify the **GNU Affero General Public License v3.0 (AGPL-3.0)** or any third-party
+  license. If there is a conflict between this document and an applicable license or mandatory
+  law, the license and applicable law control.
+- Nothing in this document is legal advice. Consult qualified legal counsel for your jurisdiction,
+  authorization, data handling, and compliance obligations before deploying or using Suncrow.
