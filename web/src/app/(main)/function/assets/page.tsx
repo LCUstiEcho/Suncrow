@@ -2291,7 +2291,22 @@ function SourceBadge({ kind, count }: { kind: AssetSourceKind; count?: number })
 
 function completionIsActive(completion: AssetCompletion | null): boolean {
   if (!completion) return false;
-  return [completion.dns, completion.http].some((lane) => lane.state === "queued" || lane.state === "running");
+  return [completion.dns, completion.http, completion.identity, completion.discovery, completion.screenshot].some(
+    (lane) => lane?.state === "queued" || lane?.state === "running",
+  );
+}
+
+function completionLanes(completion: AssetCompletion): { key: string; label: string; lane: AssetCompletionLane }[] {
+  const entries: { key: string; label: string; lane?: AssetCompletionLane }[] = [
+    { key: "dns", label: "DNS", lane: completion.dns },
+    { key: "http", label: "HTTP", lane: completion.http },
+    { key: "identity", label: t("Identity"), lane: completion.identity },
+    { key: "discovery", label: t("Discovery"), lane: completion.discovery },
+    { key: "screenshot", label: t("Screenshot"), lane: completion.screenshot },
+  ];
+  return entries.filter((entry): entry is { key: string; label: string; lane: AssetCompletionLane } =>
+    Boolean(entry.lane),
+  );
 }
 
 function completionStateLabel(state: AssetCompletionLane["state"]): string {
@@ -2324,7 +2339,13 @@ function completionReasonLabel(reason?: string): string {
     case "queue_full":
       return t("Enrichment queue is busy");
     case "disabled":
-      return t("DNS resolution is disabled");
+      return t("Automatic completion is disabled");
+    case "root_domain_only":
+      return t("Root domain only");
+    case "no_subject":
+      return t("Not an identity-capable asset");
+    case "details_missing":
+      return t("HTTP status known; structured details are missing and will be retried");
     case "awaiting_capture":
       return t("Awaiting automatic capture");
     case "screenshot_unavailable":
@@ -2342,6 +2363,77 @@ function completionReasonLabel(reason?: string): string {
     default:
       return reason ?? "";
   }
+}
+
+function completionLaneHint(lane: AssetCompletionLane | null | undefined, fallback: string): string {
+  if (!lane) return fallback;
+  if (lane.state === "queued" || lane.state === "running") return t("Waiting for the automatic pass");
+  if (lane.state === "pending") return completionReasonLabel(lane.reason) || t("Waiting for the automatic pass");
+  if (lane.state === "skipped" || lane.state === "failed") {
+    return completionReasonLabel(lane.reason) || completionStateLabel(lane.state);
+  }
+  return fallback;
+}
+
+type HTTPCollectionNotice = {
+  tone: "muted" | "error";
+  title: string;
+  detail?: string;
+};
+
+function httpCollectionNotice(
+  asset: Asset,
+  completion: AssetCompletion | null,
+  loading: boolean,
+  error: string,
+): HTTPCollectionNotice {
+  if (error) {
+    return {
+      tone: "error",
+      title: t("Failed to load collection details: {error}", { error }),
+    };
+  }
+  if (loading) {
+    return { tone: "muted", title: t("Loading…") };
+  }
+  if (!asset.url) {
+    return { tone: "muted", title: t("Not applicable"), detail: t("No URL") };
+  }
+  const lane = completion?.http;
+  if (!lane) {
+    return { tone: "muted", title: t("No HTTP detail collected yet.") };
+  }
+  if (lane.state === "done") {
+    return { tone: "muted", title: t("No HTTP detail collected yet.") };
+  }
+  if (lane.state === "queued" || lane.state === "running") {
+    return {
+      tone: "muted",
+      title: t("Waiting for the automatic HTTP probe."),
+      detail: completionStateLabel(lane.state),
+    };
+  }
+  if (lane.state === "failed") {
+    const reason = completionReasonLabel(lane.reason) || completionStateLabel(lane.state);
+    const attemptedAt = lane.last_attempt_at
+      ? formatShortDateTime(lane.last_attempt_at, { seconds: false, empty: "" })
+      : "";
+    return {
+      tone: "error",
+      title: t("HTTP probe failed"),
+      detail: [reason, attemptedAt ? t("Last attempt: {time}", { time: attemptedAt }) : ""].filter(Boolean).join(" · "),
+    };
+  }
+  if (lane.state === "skipped" && lane.reason === "no_task") {
+    return { tone: "muted", title: t("No active task linked; HTTP probing is skipped.") };
+  }
+  if (lane.state === "skipped" || lane.state === "pending") {
+    return {
+      tone: "muted",
+      title: completionReasonLabel(lane.reason) || t("Waiting for the automatic HTTP probe."),
+    };
+  }
+  return { tone: "muted", title: t("No HTTP detail collected yet.") };
 }
 
 function completionTone(state: AssetCompletionLane["state"]): string {
@@ -2426,6 +2518,8 @@ function AssetDetailSheet({
   >("overview");
   const [collection, setCollection] = React.useState<AssetCollection | null>(null);
   const [collectionLoading, setCollectionLoading] = React.useState(false);
+  const [collectionError, setCollectionError] = React.useState("");
+  const collectionRequestRef = React.useRef(0);
   const [accessSessions, setAccessSessions] = React.useState<PostexSession[]>([]);
   const [accessLoading, setAccessLoading] = React.useState(false);
   const [accessError, setAccessError] = React.useState("");
@@ -2544,6 +2638,7 @@ function AssetDetailSheet({
       setScanHistory([]);
       setScanHistoryLoading(false);
       setCollection(null);
+      setCollectionError("");
       setCollectionLoading(false);
       return;
     }
@@ -2564,25 +2659,44 @@ function AssetDetailSheet({
       cancelled = true;
     };
   }, [assetID]);
-  React.useEffect(() => {
-    if (!assetID) return;
-    let cancelled = false;
+  const loadCollection = React.useCallback(async () => {
+    const requestID = ++collectionRequestRef.current;
+    if (!assetID) {
+      setCollection(null);
+      setCollectionError("");
+      setCollectionLoading(false);
+      return;
+    }
     setCollectionLoading(true);
-    api
-      .assetCollection(assetID)
-      .then((result) => {
-        if (!cancelled) setCollection(result.collection);
-      })
-      .catch(() => {
-        if (!cancelled) setCollection(null);
-      })
-      .finally(() => {
-        if (!cancelled) setCollectionLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+    setCollectionError("");
+    try {
+      const result = await api.assetCollection(assetID);
+      if (collectionRequestRef.current !== requestID) return;
+      setCollection(result.collection);
+    } catch (error) {
+      if (collectionRequestRef.current !== requestID) return;
+      setCollection(null);
+      setCollectionError(String((error as Error)?.message ?? error));
+    } finally {
+      if (collectionRequestRef.current === requestID) setCollectionLoading(false);
+    }
   }, [assetID]);
+  React.useEffect(() => {
+    void loadCollection();
+  }, [loadCollection]);
+  const completionSignature = completion
+    ? completionLanes(completion)
+        .map(({ lane }) => `${lane.state}:${lane.reason ?? ""}:${lane.attempts}`)
+        .join("|")
+    : "";
+  const completionActive = completionIsActive(completion);
+  const previousCompletionSignature = React.useRef("");
+  React.useEffect(() => {
+    const previous = previousCompletionSignature.current;
+    previousCompletionSignature.current = completionSignature;
+    if (!previous || !completionSignature || previous === completionSignature) return;
+    if (!completionActive) void loadCollection();
+  }, [completionSignature, completionActive, loadCollection]);
   React.useEffect(() => {
     if (!assetID || detailTab !== "access") return;
     let cancelled = false;
@@ -2690,7 +2804,10 @@ function AssetDetailSheet({
       }
       const nextAsset = await api.asset(asset.id).catch(() => null);
       if (nextAsset) onAssetUpdated(nextAsset);
-      if (latest && (latest.dns.state === "done" || latest.http.state === "done")) {
+      if (
+        latest &&
+        [latest.dns, latest.http, latest.identity, latest.discovery].some((lane) => lane?.state === "done")
+      ) {
         toast.success(t("Enrichment finished"));
       }
       onRefresh();
@@ -2714,7 +2831,20 @@ function AssetDetailSheet({
   const missingTaskForURL = Boolean(asset.url) && (asset.task_ids?.length ?? 0) === 0;
   const autoRunning = completionIsActive(completion);
   const enrichDisabled = enrichBusy || autoRunning || !hasDomainOrURL;
-  const enrichAttempted = Boolean(completion && (completion.dns.attempts > 0 || completion.http.attempts > 0));
+  const enrichAttempted = Boolean(
+    completion &&
+      [completion.dns, completion.http, completion.identity, completion.discovery].some(
+        (lane) => (lane?.attempts ?? 0) > 0,
+      ),
+  );
+  const completionItems = completion ? completionLanes(completion) : [];
+  const extraEntries = assetExtraEntries(asset);
+  const tlsRecord =
+    collection?.http?.tls && Object.keys(collection.http.tls).length > 0 ? collection.http.tls : asset.tls;
+  const certificates: TLSCertificateView[] = collection
+    ? collectionCertificateViews(collection)
+    : tlsCertificateViews(tlsRecord);
+  const tlsMetadata = tlsMetadataEntries(tlsRecord);
   const screenshotReasonHint =
     !asset.screenshot_artifact_id && completion?.screenshot.reason
       ? completionReasonLabel(completion.screenshot.reason)
@@ -2872,36 +3002,25 @@ function AssetDetailSheet({
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {detailTab === "overview" && (
             <div className="space-y-5">
-              {completion && (
+              {completion && completionItems.length > 0 && (
                 <section className="rounded-xl border bg-muted/15 p-2.5">
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <h3 className="font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
                       {t("Auto completion")}
                     </h3>
                     <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                      {
-                        [completion.dns, completion.http, completion.screenshot].filter((lane) => lane.state === "done")
-                          .length
-                      }
-                      /3
+                      {completionItems.filter(({ lane }) => lane.state === "done").length}/{completionItems.length}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <CompletionLaneBadge
-                      className="h-6 w-full justify-start overflow-hidden"
-                      label="DNS"
-                      lane={completion.dns}
-                    />
-                    <CompletionLaneBadge
-                      className="h-6 w-full justify-start overflow-hidden"
-                      label="HTTP"
-                      lane={completion.http}
-                    />
-                    <CompletionLaneBadge
-                      className="h-6 w-full justify-start overflow-hidden"
-                      label={t("Screenshot")}
-                      lane={completion.screenshot}
-                    />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {completionItems.map(({ key, label, lane }) => (
+                      <CompletionLaneBadge
+                        key={key}
+                        className="h-6 w-full justify-start overflow-hidden whitespace-nowrap"
+                        label={label}
+                        lane={lane}
+                      />
+                    ))}
                   </div>
                 </section>
               )}
@@ -2933,6 +3052,7 @@ function AssetDetailSheet({
                   ))}
                 </div>
               </section>
+              {collection && <AssetCollectionSummary collection={collection} onOpen={(tab) => setDetailTab(tab)} />}
               {asset.screenshot_artifact_id && (
                 <section>
                   <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
@@ -2991,6 +3111,24 @@ function AssetDetailSheet({
                   </div>
                 </section>
               ))}
+              {extraEntries.length > 0 && (
+                <section>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                    {t("Source metadata")}
+                  </h3>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {extraEntries.map((entry) => (
+                      <DetailField
+                        key={entry.key}
+                        label={entry.label}
+                        value={entry.value}
+                        mono={entry.mono}
+                        wide={extraEntries.length === 1}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
               {asset.type === "app" && <AppNetworkTargetsCard appId={asset.id} />}
 
               {asset.bound_domains && asset.bound_domains.length > 0 && (
@@ -3108,6 +3246,45 @@ function AssetDetailSheet({
           {detailTab === "details" && (
             <div className="space-y-6">
               <section>
+                <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                  {t("HTTP detail")}
+                </h3>
+                {collection?.http ? (
+                  <AssetHTTPDetailCard detail={collection.http} />
+                ) : (
+                  <HTTPCollectionNoticeCard
+                    asset={asset}
+                    completion={completion}
+                    loading={collectionLoading}
+                    error={collectionError}
+                    onRetry={() => void loadCollection()}
+                  />
+                )}
+              </section>
+              <section>
+                <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>
+                {certificates.length > 0 ? (
+                  <AssetCertificateCards certificates={certificates} />
+                ) : (
+                  <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
+                    {completionLaneHint(completion?.http, t("No certificate collected yet."))}
+                  </p>
+                )}
+                {tlsMetadata.length > 0 && (
+                  <details className="mt-2 rounded-lg border bg-muted/15 p-3" open={certificates.length === 0}>
+                    <summary className="cursor-pointer font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                      {t("TLS metadata")}
+                      <span className="ml-1.5 font-mono text-[10px] tabular-nums">({tlsMetadata.length})</span>
+                    </summary>
+                    <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                      {tlsMetadata.map((entry) => (
+                        <CollectionKV key={entry.key} label={entry.label} value={entry.value} mono />
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </section>
+              <section>
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
                     {t("Screenshot")}
@@ -3153,14 +3330,6 @@ function AssetDetailSheet({
                   </div>
                 )}
               </section>
-              {asset.tls && Object.keys(asset.tls).length > 0 && (
-                <section>
-                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>
-                  <pre className="overflow-x-auto rounded-lg border bg-muted/20 p-3 text-xs">
-                    {JSON.stringify(asset.tls, null, 2)}
-                  </pre>
-                </section>
-              )}
               {asset.auth && asset.auth.length > 0 && (
                 <DetailList
                   title={t("Auth")}
@@ -3245,37 +3414,449 @@ function AssetDetailSheet({
               )}
             </div>
           )}
-          {detailTab === "collection" && <AssetCollectionView collection={collection} loading={collectionLoading} />}
+          {detailTab === "collection" && (
+            <AssetCollectionView
+              asset={asset}
+              collection={collection}
+              loading={collectionLoading}
+              error={collectionError}
+              completion={completion}
+              onRetry={() => void loadCollection()}
+            />
+          )}
         </div>
       </SheetContent>
     </Sheet>
   );
 }
 
-function AssetCollectionView({ collection, loading }: { collection: AssetCollection | null; loading: boolean }) {
-  if (loading) {
+type TLSCertificateView = {
+  key: string;
+  subject?: string;
+  issuer?: string;
+  serial?: string;
+  sans: string[];
+  notBefore?: string;
+  notAfter?: string;
+  fingerprint?: string;
+  source?: string;
+};
+
+const TLS_CERTIFICATE_KEYS = new Set([
+  "certificates",
+  "subject",
+  "subject_cn",
+  "subject_dn",
+  "issuer",
+  "issuer_cn",
+  "issuer_dn",
+  "issuer_org",
+  "serial",
+  "serial_number",
+  "sans",
+  "subject_an",
+  "dns_names",
+  "not_before",
+  "not_after",
+  "notBefore",
+  "notAfter",
+  "fingerprint_sha256",
+  "fingerprint_hash",
+  "fingerprint",
+]);
+
+function formatCollectionTime(value?: string): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() < 1970) return "—";
+  return date.toLocaleString();
+}
+
+function sortedHeaderEntries(record: Record<string, string> | undefined): [string, string][] {
+  return Object.entries(record ?? {}).sort(([a], [b]) => a.localeCompare(b));
+}
+
+function tlsCertificateViews(tls?: Record<string, unknown>): TLSCertificateView[] {
+  if (!tls) return [];
+  const raw = Array.isArray(tls.certificates) ? tls.certificates : [];
+  const looksLikeCertificate = ["subject", "subject_dn", "subject_cn", "issuer_dn", "fingerprint_sha256"].some(
+    (key) => key in tls,
+  );
+  const nodes = raw.length > 0 ? raw : looksLikeCertificate ? [tls] : [];
+  const views: TLSCertificateView[] = [];
+  for (const item of nodes) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const node = item as Record<string, unknown>;
+    const fingerprintHash = node.fingerprint_hash;
+    const fingerprint =
+      firstValue(node.fingerprint_sha256) ??
+      (fingerprintHash && typeof fingerprintHash === "object"
+        ? firstValue((fingerprintHash as Record<string, unknown>).sha256)
+        : undefined) ??
+      firstValue(node.fingerprint);
+    const subject = firstValue(node.subject, node.subject_dn, node.subject_cn);
+    const issuer = firstValue(node.issuer, node.issuer_dn, node.issuer_cn);
+    if (!subject && !issuer && !fingerprint) continue;
+    const sans = [
+      ...new Set(
+        [node.sans, node.subject_an, node.dns_names].flatMap((value) =>
+          Array.isArray(value)
+            ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+            : [],
+        ),
+      ),
+    ];
+    views.push({
+      key: fingerprint || `${subject ?? "certificate"}-${views.length}`,
+      subject,
+      issuer,
+      serial: firstValue(node.serial, node.serial_number),
+      sans,
+      notBefore: firstValue(node.not_before, node.notBefore),
+      notAfter: firstValue(node.not_after, node.notAfter),
+      fingerprint,
+    });
+  }
+  return views;
+}
+
+function tlsMetadataEntries(tls?: Record<string, unknown>): { key: string; label: string; value: string }[] {
+  if (!tls) return [];
+  return Object.entries(tls)
+    .filter(([key, value]) => !TLS_CERTIFICATE_KEYS.has(key) && value !== null && value !== undefined && value !== "")
+    .map(([key, value]) => ({
+      key,
+      label: key,
+      value: collectionValue(value),
+    }))
+    .filter((entry) => entry.value && entry.value !== "—" && entry.value !== "{}" && entry.value !== "[]");
+}
+
+function collectionCertificateViews(collection: AssetCollection): TLSCertificateView[] {
+  if (collection.certificates.length > 0) {
+    return collection.certificates.map((cert) => ({
+      key: cert.fingerprint_sha256 || `${cert.subject}-${cert.serial}`,
+      subject: cert.subject,
+      issuer: cert.issuer,
+      serial: cert.serial,
+      sans: cert.sans,
+      notBefore: cert.not_before,
+      notAfter: cert.not_after,
+      fingerprint: cert.fingerprint_sha256,
+      source: cert.source,
+    }));
+  }
+  return tlsCertificateViews(collection.http?.tls);
+}
+
+function assetExtraEntries(asset: Asset): { key: string; label: string; value: string; mono?: boolean }[] {
+  const extra = asset.extra;
+  if (!extra) return [];
+  const labelMap: Record<string, string> = {
+    fofa_country: t("Country / region"),
+    fofa_province: t("Province"),
+    fofa_city: t("City"),
+    fofa_os: t("Operating system"),
+    fofa_jarm: t("JARM"),
+    fofa_icon_hash: t("Icon hash"),
+    fofa_product_category: t("Product category"),
+    fofa_link: t("FOFA link"),
+  };
+  return Object.entries(extra)
+    .filter(
+      ([key, value]) => key !== "edge" && key !== "takeover" && value !== null && value !== undefined && value !== "",
+    )
+    .map(([key, value]) => {
+      const raw = collectionValue(value);
+      return {
+        key,
+        label: labelMap[key] ?? key.replace(/^fofa_/, "FOFA "),
+        value: key === "fofa_country" && raw ? (countryLabel(raw) ?? raw) : raw,
+        mono: key === "fofa_jarm" || key === "fofa_icon_hash",
+      };
+    })
+    .filter((entry) => entry.value && entry.value !== "—" && entry.value !== "{}" && entry.value !== "[]");
+}
+
+function AssetCollectionSummary({
+  collection,
+  onOpen,
+}: {
+  collection: AssetCollection;
+  onOpen: (tab: "details" | "collection") => void;
+}) {
+  const certificateCount =
+    collection.certificates.length +
+    (collection.certificates.length === 0 ? tlsCertificateViews(collection.http?.tls).length : 0);
+  const items: { key: string; label: string; count: number; tab: "details" | "collection" }[] = [
+    { key: "dns", label: t("DNS records"), count: collection.dns.length, tab: "collection" },
+    { key: "certificates", label: t("Certificates"), count: certificateCount, tab: "collection" },
+    { key: "http", label: t("HTTP detail"), count: collection.http ? 1 : 0, tab: "details" },
+    { key: "services", label: t("Services"), count: collection.services.length, tab: "collection" },
+    { key: "identities", label: t("Attribution"), count: collection.identities.length, tab: "collection" },
+    { key: "relationships", label: t("Relationships"), count: collection.relationships.length, tab: "collection" },
+  ];
+  if (items.every((item) => item.count === 0)) return null;
+  return (
+    <section>
+      <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+        {t("Collection overview")}
+      </h3>
+      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+        {items.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => onOpen(item.tab)}
+            className="flex min-w-0 items-center justify-between gap-2 rounded-lg border bg-muted/15 px-2.5 py-2 text-left transition-colors hover:bg-muted/30"
+          >
+            <span className="truncate text-[11px] text-muted-foreground">{item.label}</span>
+            <span
+              className={cn(
+                "font-mono text-xs tabular-nums",
+                item.count > 0 ? "text-foreground" : "text-muted-foreground/50",
+              )}
+            >
+              {item.count}
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function HTTPCollectionNoticeCard({
+  asset,
+  completion,
+  loading,
+  error,
+  onRetry,
+}: {
+  asset: Asset;
+  completion: AssetCompletion | null;
+  loading: boolean;
+  error: string;
+  onRetry: () => void;
+}) {
+  const notice = httpCollectionNotice(asset, completion, loading, error);
+  return (
+    <div
+      className={cn(
+        "flex items-start gap-2 rounded-lg border border-dashed p-3 text-xs",
+        notice.tone === "error"
+          ? "border-destructive/25 bg-destructive/[0.04] text-destructive"
+          : "bg-muted/15 text-muted-foreground",
+      )}
+    >
+      <InfoIcon className="mt-0.5 size-3.5 shrink-0" />
+      <div className="min-w-0 flex-1">
+        <p className="break-words font-medium">{notice.title}</p>
+        {notice.detail && <p className="mt-0.5 break-words opacity-80">{notice.detail}</p>}
+      </div>
+      {error && (
+        <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={onRetry}>
+          {t("Retry")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function AssetHTTPDetailCard({ detail }: { detail: NonNullable<AssetCollection["http"]> }) {
+  const target = httpHref(detail.final_url || detail.url);
+  const displayURL = detail.final_url || detail.url;
+  const securityHeaders = sortedHeaderEntries(detail.security_headers);
+  const headers = sortedHeaderEntries(detail.headers);
+  const redirects = detail.redirect_chain ?? [];
+  return (
+    <div className="space-y-2.5 rounded-lg border bg-muted/15 p-3 text-[11px]">
+      <div className="flex flex-wrap items-center gap-2">
+        {detail.status_code != null && (
+          <span
+            className={cn(
+              "shrink-0 rounded-md border px-1.5 py-0.5 font-mono font-semibold text-[10px] tabular-nums",
+              statusPillClass(detail.status_code),
+            )}
+          >
+            {detail.status_code}
+          </span>
+        )}
+        {target ? (
+          <a
+            href={target}
+            target="_blank"
+            rel="noreferrer"
+            className="min-w-0 flex-1 break-all font-mono text-xs underline-offset-2 hover:underline"
+          >
+            {displayURL}
+          </a>
+        ) : (
+          <span className="min-w-0 flex-1 break-all font-mono text-xs">{displayURL}</span>
+        )}
+        {detail.source && (
+          <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-normal text-[9px]">
+            {detail.source}
+          </Badge>
+        )}
+      </div>
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        <CollectionKV label={t("Server")} value={detail.server} mono />
+        <CollectionKV label={t("Content type")} value={detail.content_type} mono />
+        <CollectionKV label={t("Body SHA-256")} value={detail.body_sha256} mono />
+        <CollectionKV label={t("Observed")} value={formatCollectionTime(detail.observed_at)} />
+      </div>
+      {redirects.length > 0 && (
+        <div>
+          <p className="mb-1 text-[10px] text-muted-foreground uppercase tracking-wide">{t("Redirects")}</p>
+          <div className="space-y-1">
+            {redirects.map((hop) => (
+              <p key={`${hop.from}-${hop.to}-${hop.status_code}`} className="break-all font-mono text-[10px]">
+                {hop.status_code} {hop.from} → {hop.to}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
+      {securityHeaders.length > 0 && (
+        <div>
+          <p className="mb-1 text-[10px] text-muted-foreground uppercase tracking-wide">{t("Security headers")}</p>
+          <div className="space-y-1">
+            {securityHeaders.map(([key, value]) => (
+              <p key={key} className="break-all font-mono text-[10px]">
+                <span className="text-muted-foreground">{key}:</span> {value}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
+      {headers.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-[10px] text-muted-foreground uppercase tracking-wide">
+            {t("Response headers")} · {headers.length}
+          </summary>
+          <div className="mt-1 max-h-48 space-y-1 overflow-auto rounded-md border bg-background/60 p-2">
+            {headers.map(([key, value]) => (
+              <p key={key} className="break-all font-mono text-[10px]">
+                <span className="text-muted-foreground">{key}:</span> {value}
+              </p>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function AssetCertificateCards({ certificates }: { certificates: TLSCertificateView[] }) {
+  return (
+    <div className="space-y-2">
+      {certificates.map((cert) => (
+        <div key={cert.key} className="rounded-lg border bg-muted/15 p-3 text-[11px]">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Subject")}</p>
+              <p className="break-all font-medium text-xs">{cert.subject || t("Certificate")}</p>
+            </div>
+            {cert.source && (
+              <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-normal text-[9px]">
+                {cert.source}
+              </Badge>
+            )}
+          </div>
+          <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+            <CollectionKV label={t("Issuer")} value={cert.issuer} />
+            <CollectionKV label={t("Serial")} value={cert.serial} mono />
+            <CollectionKV label={t("Valid from")} value={formatCollectionTime(cert.notBefore)} />
+            <CollectionKV label={t("Expires")} value={formatCollectionTime(cert.notAfter)} />
+          </div>
+          {cert.sans.length > 0 && (
+            <div className="mt-2">
+              <p className="mb-1 text-[10px] text-muted-foreground uppercase tracking-wide">{t("SANs")}</p>
+              <div className="flex flex-wrap gap-1">
+                {cert.sans.map((san) => (
+                  <Badge key={san} variant="outline" className="h-5 max-w-full px-1.5 font-mono font-normal text-[9px]">
+                    <span className="truncate" title={san}>
+                      {san}
+                    </span>
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+          {cert.fingerprint && (
+            <div className="mt-2 flex items-center gap-1.5">
+              <span className="shrink-0 text-[10px] text-muted-foreground">{t("Fingerprint")}</span>
+              <span className="min-w-0 truncate font-mono text-[10px] text-muted-foreground" title={cert.fingerprint}>
+                {cert.fingerprint}
+              </span>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function CollectionSectionTitle({ title, count }: { title: string; count?: number }) {
+  return (
+    <h3 className="mb-2 flex items-center gap-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+      {title}
+      {count != null && count > 0 && (
+        <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
+          {count}
+        </Badge>
+      )}
+    </h3>
+  );
+}
+
+function AssetCollectionView({
+  asset,
+  collection,
+  loading,
+  error,
+  completion,
+  onRetry,
+}: {
+  asset: Asset;
+  collection: AssetCollection | null;
+  loading: boolean;
+  error: string;
+  completion: AssetCompletion | null;
+  onRetry: () => void;
+}) {
+  if (loading && !collection) {
     return (
-      <div className="space-y-2">
+      <div className="space-y-3">
+        <div className="h-8 w-1/3 animate-pulse rounded bg-muted" />
         <div className="h-24 animate-pulse rounded-lg bg-muted" />
         <div className="h-24 animate-pulse rounded-lg bg-muted" />
       </div>
     );
   }
-  if (!collection) {
+  if (error && !collection) {
     return (
-      <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
-        {t("No structured collection data yet.")}
-      </p>
+      <div className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/[0.04] p-3 text-destructive text-xs">
+        <InfoIcon className="mt-0.5 size-3.5 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="break-words font-medium">{t("Failed to load collection details: {error}", { error })}</p>
+          <Button variant="outline" size="sm" className="mt-2 h-7 px-2 text-xs" onClick={onRetry}>
+            {t("Retry")}
+          </Button>
+        </div>
+      </div>
     );
   }
-  const formatTime = (value: string) => {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-  };
+  if (!collection) {
+    return <CollectionEmpty message={t("No structured collection data yet.")} />;
+  }
+  const certificates = collectionCertificateViews(collection);
+  const httpEmpty = httpCollectionNotice(asset, completion, false, "").title;
   return (
     <div className="space-y-6">
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("DNS records")}</h3>
+        <CollectionSectionTitle title={t("DNS records")} count={collection.dns.length} />
         {collection.dns.length > 0 ? (
           <div className="space-y-1.5">
             {collection.dns.map((record) => (
@@ -3290,90 +3871,34 @@ function AssetCollectionView({ collection, loading }: { collection: AssetCollect
                   <p className="truncate font-mono text-[11px]">{record.name}</p>
                   <p className="break-all font-mono text-[11px] text-muted-foreground">{record.value}</p>
                 </div>
-                {record.ttl != null && (
-                  <span className="shrink-0 text-[10px] text-muted-foreground">TTL {record.ttl}</span>
-                )}
+                <div className="flex shrink-0 flex-col items-end gap-0.5">
+                  {record.ttl != null && <span className="text-[10px] text-muted-foreground">TTL {record.ttl}</span>}
+                  {record.source && <span className="text-[9px] text-muted-foreground/70">{record.source}</span>}
+                </div>
               </div>
             ))}
           </div>
         ) : (
-          <CollectionEmpty />
+          <CollectionEmpty message={completionLaneHint(completion?.dns, t("No DNS records collected yet."))} />
         )}
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Certificates")}</h3>
-        {collection.certificates.length > 0 ? (
-          <div className="space-y-2">
-            {collection.certificates.map((cert) => (
-              <div key={cert.fingerprint_sha256} className="rounded-lg border bg-muted/15 p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="min-w-0 truncate font-medium text-xs">{cert.subject || t("Certificate")}</p>
-                  <span className="shrink-0 text-[10px] text-muted-foreground">{formatTime(cert.not_after)}</span>
-                </div>
-                <p className="mt-1 truncate text-[11px] text-muted-foreground">{cert.issuer}</p>
-                {cert.sans.length > 0 && (
-                  <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
-                    SAN: {cert.sans.join(", ")}
-                  </p>
-                )}
-                <p className="mt-1 break-all font-mono text-[10px] text-muted-foreground">{cert.fingerprint_sha256}</p>
-              </div>
-            ))}
-          </div>
+        <CollectionSectionTitle title={t("Certificates")} count={certificates.length} />
+        {certificates.length > 0 ? (
+          <AssetCertificateCards certificates={certificates} />
         ) : (
-          <CollectionEmpty />
+          <CollectionEmpty message={completionLaneHint(completion?.http, t("No certificate collected yet."))} />
         )}
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("HTTP detail")}</h3>
-        {collection.http ? (
-          <div className="space-y-2 rounded-lg border bg-muted/15 p-3 text-[11px]">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className="font-mono text-[10px]">
-                {collection.http.status_code ?? "—"}
-              </Badge>
-              <span className="min-w-0 break-all font-mono">{collection.http.final_url}</span>
-            </div>
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              <CollectionKV label={t("Server")} value={collection.http.server} mono />
-              <CollectionKV label={t("Content type")} value={collection.http.content_type} mono />
-              <CollectionKV label={t("Body SHA-256")} value={collection.http.body_sha256} mono />
-              <CollectionKV label={t("Observed")} value={formatTime(collection.http.observed_at)} />
-            </div>
-            {collection.http.redirect_chain.length > 0 && (
-              <div>
-                <p className="mb-1 text-[10px] text-muted-foreground uppercase">{t("Redirects")}</p>
-                <div className="space-y-1">
-                  {collection.http.redirect_chain.map((hop) => (
-                    <p key={`${hop.from}-${hop.to}`} className="break-all font-mono text-[10px]">
-                      {hop.status_code} {hop.from} → {hop.to}
-                    </p>
-                  ))}
-                </div>
-              </div>
-            )}
-            {Object.keys(collection.http.security_headers).length > 0 && (
-              <div>
-                <p className="mb-1 text-[10px] text-muted-foreground uppercase">{t("Security headers")}</p>
-                <div className="space-y-1">
-                  {Object.entries(collection.http.security_headers).map(([key, value]) => (
-                    <p key={key} className="break-all font-mono text-[10px]">
-                      {key}: {value}
-                    </p>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <CollectionEmpty />
-        )}
+        <CollectionSectionTitle title={t("HTTP detail")} count={collection.http ? 1 : 0} />
+        {collection.http ? <AssetHTTPDetailCard detail={collection.http} /> : <CollectionEmpty message={httpEmpty} />}
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Services")}</h3>
+        <CollectionSectionTitle title={t("Services")} count={collection.services.length} />
         {collection.services.length > 0 ? (
           <div className="space-y-1.5">
             {collection.services.map((svc) => (
@@ -3389,31 +3914,59 @@ function AssetCollectionView({ collection, loading }: { collection: AssetCollect
                       {svc.version ? ` ${svc.version}` : ""}
                     </span>
                   )}
+                  {svc.state && (
+                    <Badge variant="secondary" className="h-5 px-1.5 text-[9px]">
+                      {svc.state}
+                    </Badge>
+                  )}
                 </div>
+                {svc.ip && <p className="mt-1 font-mono text-[10px] text-muted-foreground">{svc.ip}</p>}
+                {(svc.os || svc.cpe.length > 0) && (
+                  <p className="mt-1 break-all text-[10px] text-muted-foreground">
+                    {svc.os ? `${t("OS")}: ${svc.os}` : ""}
+                    {svc.os && svc.cpe.length > 0 ? " · " : ""}
+                    {svc.cpe.length > 0 ? `CPE: ${svc.cpe.join(", ")}` : ""}
+                  </p>
+                )}
+                {svc.extra && Object.keys(svc.extra).length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+                    {Object.entries(svc.extra).map(([key, value]) => (
+                      <span key={key} className="break-all">
+                        <span className="font-mono">{key.replace(/^fofa_/, "")}:</span> {collectionValue(value)}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {svc.banner && (
-                  <pre className="mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded bg-background/60 p-1.5 font-mono text-[10px]">
-                    {svc.banner}
-                  </pre>
+                  <details className="mt-1.5">
+                    <summary className="cursor-pointer text-[10px] text-muted-foreground">{t("Banner")}</summary>
+                    <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-background/60 p-1.5 font-mono text-[10px]">
+                      {svc.banner}
+                    </pre>
+                  </details>
                 )}
               </div>
             ))}
           </div>
         ) : (
-          <CollectionEmpty />
+          <CollectionEmpty message={t("No service details collected yet.")} />
         )}
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Attribution")}</h3>
+        <CollectionSectionTitle title={t("Attribution")} count={collection.identities.length} />
         {collection.identities.length > 0 ? (
           <div className="space-y-1.5">
             {collection.identities.map((identity) => (
               <div key={`${identity.kind}-${identity.key}`} className="rounded-lg border bg-muted/15 p-2.5">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline" className="text-[10px] uppercase">
                     {identity.kind}
                   </Badge>
-                  <span className="min-w-0 break-all font-mono text-[11px]">{identity.value}</span>
+                  <span className="min-w-0 flex-1 break-all font-mono text-[11px]">{identity.value}</span>
+                  {identity.source && (
+                    <span className="shrink-0 text-[10px] text-muted-foreground">{identity.source}</span>
+                  )}
                 </div>
                 {Object.keys(identity.data).length > 0 && (
                   <div className="mt-1 grid gap-1 sm:grid-cols-2">
@@ -3428,12 +3981,12 @@ function AssetCollectionView({ collection, loading }: { collection: AssetCollect
             ))}
           </div>
         ) : (
-          <CollectionEmpty />
+          <CollectionEmpty message={completionLaneHint(completion?.identity, t("No identity data collected yet."))} />
         )}
       </section>
 
       <section>
-        <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Relationships")}</h3>
+        <CollectionSectionTitle title={t("Relationships")} count={collection.relationships.length} />
         {collection.relationships.length > 0 ? (
           <div className="space-y-1.5">
             {collection.relationships.map((rel) => (
@@ -3445,22 +3998,25 @@ function AssetCollectionView({ collection, loading }: { collection: AssetCollect
                   {rel.relation}
                 </Badge>
                 <span className="min-w-0 break-all font-mono">{rel.to_key || `#${rel.to_asset_id}`}</span>
-                <span className="ml-auto text-[10px] text-muted-foreground">{rel.confidence}</span>
+                <span className="ml-auto flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  {rel.source && <span>{rel.source}</span>}
+                  <span>{rel.confidence}</span>
+                </span>
               </div>
             ))}
           </div>
         ) : (
-          <CollectionEmpty />
+          <CollectionEmpty message={t("No relationship data collected yet.")} />
         )}
       </section>
     </div>
   );
 }
 
-function CollectionEmpty() {
+function CollectionEmpty({ message }: { message?: string }) {
   return (
     <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
-      {t("Not collected yet.")}
+      {message ?? t("Not collected yet.")}
     </p>
   );
 }
@@ -3634,19 +4190,20 @@ function AssetServiceTimeline({ items, loading }: { items: AssetScanHistoryItem[
 }
 
 function AssetScanHistoryTimeline({ items, loading }: { items: AssetScanHistoryItem[]; loading: boolean }) {
+  const rows = items.filter((item) => item.kind !== "service" && item.kind !== "port");
   let body: React.ReactNode;
   if (loading) {
     body = <div className="h-24 animate-pulse rounded-lg bg-muted" />;
-  } else if (items.length === 0) {
+  } else if (rows.length === 0) {
     body = (
       <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
-        {t("No scan observations recorded for this asset.")}
+        {t("No other scan observations recorded for this asset.")}
       </p>
     );
   } else {
     body = (
       <div className="space-y-2">
-        {items.map((item) => (
+        {rows.map((item) => (
           <div key={item.id} className="rounded-lg border bg-muted/15 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Link
@@ -3691,9 +4248,9 @@ function AssetScanHistoryTimeline({ items, loading }: { items: AssetScanHistoryI
     <section>
       <h3 className="mb-2 flex items-center gap-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
         {t("Scan history")}
-        {items.length > 0 && (
+        {rows.length > 0 && (
           <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
-            {items.length}
+            {rows.length}
           </Badge>
         )}
       </h3>
