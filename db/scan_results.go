@@ -330,6 +330,9 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID,
 					return out, err
 				}
 			}
+			if _, err := tx.Exec(`UPDATE scan_observations SET collection_materialized_at=now() WHERE id=$1`, obsID); err != nil {
+				return out, err
+			}
 			return out, nil
 		}
 		if obs.MatchContext != nil &&
@@ -375,12 +378,18 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID,
 					return out, err
 				}
 			}
+			if err := applyObservationCollectionTx(as, id, &payload, engine, "scan"); err != nil {
+				return out, err
+			}
 		}
 	}
 	if payload.Candidate != nil {
 		if err := applyObservationCandidateTx(tx, jobID, runID, obsID, companyID, engine, defaultCategory, redact, obs, payload.Candidate, &out); err != nil {
 			return out, err
 		}
+	}
+	if _, err := tx.Exec(`UPDATE scan_observations SET collection_materialized_at=now() WHERE id=$1`, obsID); err != nil {
+		return out, err
 	}
 	return out, nil
 }
