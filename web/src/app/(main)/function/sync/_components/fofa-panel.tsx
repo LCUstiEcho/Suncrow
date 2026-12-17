@@ -1751,7 +1751,7 @@ const REFRESH_INTERVALS = [
   { value: 720, label: "12 hours" },
   { value: 1440, label: "24 hours" },
   { value: 10080, label: "7 days" },
-];
+] as const;
 
 function FofaRefreshPlansCard({
   companyId,

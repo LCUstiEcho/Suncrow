@@ -924,6 +924,9 @@ export interface TaskAssetScopeMutation {
 }
 
 // ---- Asset coverage graph (per task) ----
+// Gap kinds mirror the backend db.Gap* constants for the coverage ledger.
+export type TaskCoverageGapKind = "needs_follow_up" | "unrecorded_risk_class" | "missing_evidence" | "missing_reason";
+
 // One node of the force-directed "asset coverage graph". key is unique: asset="a:<id>",
 // company="c:<id>", root domain without an asset row="r:<domain>". in_scope=false nodes are grey context nodes used only for connecting.
 export interface CoverageGraphNode {
@@ -3687,7 +3690,7 @@ export interface ScanScheduleRun {
   id: number;
   schedule_id: number;
   scheduled_for: string;
-  state: "fired" | "skipped_overlap" | "skipped_missed" | "blocked_scope" | "failed";
+  state: "fired" | "manual" | "skipped_overlap" | "skipped_missed" | "blocked_scope" | "failed";
   job_id?: number;
   reason: string;
   created_at: string;
