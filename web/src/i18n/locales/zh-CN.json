@@ -5514,5 +5514,18 @@
   "Automatic provisional scope": "自动临时范围",
   "This provisional scope should be confirmed in the intranet asset plane.": "该临时范围应到内网资产平面中确认。",
   "Intranet results are attributed to this network scope.": "内网结果将归属到此网络范围。",
-  "When left automatic, the server creates or reuses a provisional scope for this target set.": "保持自动时，服务端会为该目标集合创建或复用临时范围。"
+  "When left automatic, the server creates or reuses a provisional scope for this target set.": "保持自动时，服务端会为该目标集合创建或复用临时范围。",
+  "Traffic & access": "流量与接入",
+  "Traffic capture, proxy routing, and access plane controls.": "流量捕获、代理路由与访问面控制。",
+  "Scanning & data": "扫描与数据",
+  "Request pacing and geographic data.": "请求节奏控制与地域数据。",
+  "Runtime & tools": "运行时与工具",
+  "Concurrency limits and script runtime.": "并发限制与脚本运行环境。",
+  "Agent behavior": "智能体行为",
+  "Prompt constraints and experimental capabilities.": "提示词约束与实验能力。",
+  "Search & interaction": "搜索与交互",
+  "Web search and chat input preferences.": "网络搜索与会话输入偏好。",
+  "Search settings": "搜索设置",
+  "No settings match your search.": "没有匹配的设置项。",
+  "Settings categories": "设置分类"
 }

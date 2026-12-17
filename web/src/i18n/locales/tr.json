@@ -5514,5 +5514,18 @@
   "Update priority": "Önceliği güncelle",
   "Update to calculate priority from stored evidence. No scans are started.": "Saklanan kanıtlardan önceliği hesaplamak için güncelleyin. Hiçbir tarama başlatılmaz.",
   "Updated priorities for {count} assets": "{count} varlık için öncelikler güncellendi",
-  "Weakness": "Zayıflık"
+  "Weakness": "Zayıflık",
+  "Traffic & access": "Trafik ve erişim",
+  "Traffic capture, proxy routing, and access plane controls.": "Trafik yakalama, proxy yönlendirmesi ve erişim düzlemi kontrolleri.",
+  "Scanning & data": "Tarama ve veri",
+  "Request pacing and geographic data.": "İstek temposu ve coğrafi veriler.",
+  "Runtime & tools": "Çalışma zamanı ve araçlar",
+  "Concurrency limits and script runtime.": "Eşzamanlılık sınırları ve betik çalışma ortamı.",
+  "Agent behavior": "Ajan davranışı",
+  "Prompt constraints and experimental capabilities.": "İstem kısıtlamaları ve deneysel yetenekler.",
+  "Search & interaction": "Arama ve etkileşim",
+  "Web search and chat input preferences.": "Web araması ve sohbet girişi tercihleri.",
+  "Search settings": "Ayarlarda ara",
+  "No settings match your search.": "Aramanızla eşleşen ayar yok.",
+  "Settings categories": "Ayar kategorileri"
 }

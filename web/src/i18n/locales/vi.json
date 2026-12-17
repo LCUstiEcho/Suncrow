@@ -5514,5 +5514,18 @@
   "Update priority": "Cập nhật ưu tiên",
   "Update to calculate priority from stored evidence. No scans are started.": "Cập nhật để tính ưu tiên từ bằng chứng đã lưu. Không khởi chạy quét.",
   "Updated priorities for {count} assets": "Đã cập nhật ưu tiên cho {count} tài sản",
-  "Weakness": "Điểm yếu"
+  "Weakness": "Điểm yếu",
+  "Traffic & access": "Lưu lượng & truy cập",
+  "Traffic capture, proxy routing, and access plane controls.": "Ghi lại lưu lượng, định tuyến proxy và điều khiển mặt phẳng truy cập.",
+  "Scanning & data": "Quét & dữ liệu",
+  "Request pacing and geographic data.": "Điều tiết nhịp yêu cầu và dữ liệu địa lý.",
+  "Runtime & tools": "Thời gian chạy & công cụ",
+  "Concurrency limits and script runtime.": "Giới hạn đồng thời và môi trường chạy tập lệnh.",
+  "Agent behavior": "Hành vi agent",
+  "Prompt constraints and experimental capabilities.": "Ràng buộc lời nhắc và khả năng thử nghiệm.",
+  "Search & interaction": "Tìm kiếm & tương tác",
+  "Web search and chat input preferences.": "Tìm kiếm web và tùy chọn nhập trò chuyện.",
+  "Search settings": "Tìm kiếm cài đặt",
+  "No settings match your search.": "Không có cài đặt nào khớp với tìm kiếm của bạn.",
+  "Settings categories": "Danh mục cài đặt"
 }
