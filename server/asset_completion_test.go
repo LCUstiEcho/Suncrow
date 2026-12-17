@@ -39,14 +39,26 @@ func TestScreenshotCompletionLaneSkipsNonRenderableResponses(t *testing.T) {
 
 func TestHTTPCompletionLaneExplainsMissingTask(t *testing.T) {
 	asset := &db.Asset{Type: "service", URL: "https://example.com"}
-	lane := httpCompletionLane(asset, db.CompletionRow{})
+	lane := httpCompletionLane(asset, db.CompletionRow{}, false)
 	if lane.State != db.CompletionPending || lane.Reason != "awaiting_probe" {
 		t.Fatalf("no-task lane = %+v", lane)
 	}
 	asset.ProbeAttempts = 3
-	lane = httpCompletionLane(asset, db.CompletionRow{})
+	lane = httpCompletionLane(asset, db.CompletionRow{}, false)
 	if lane.State != db.CompletionPending || lane.Reason != "probe_backoff" {
 		t.Fatalf("probe backoff lane = %+v", lane)
+	}
+}
+
+func TestHTTPCompletionLaneRequiresStructuredDetail(t *testing.T) {
+	status := 200
+	asset := &db.Asset{Type: "service", URL: "https://example.com", StatusCode: &status, TaskIDs: []int64{1}}
+	lane := httpCompletionLane(asset, db.CompletionRow{State: db.CompletionDone}, false)
+	if lane.State != db.CompletionPending || lane.Reason != "details_missing" {
+		t.Fatalf("summary-only lane = %+v, want pending details_missing", lane)
+	}
+	if lane := httpCompletionLane(asset, db.CompletionRow{State: db.CompletionDone}, true); lane.State != db.CompletionDone {
+		t.Fatalf("detailed lane = %+v, want done", lane)
 	}
 }
 

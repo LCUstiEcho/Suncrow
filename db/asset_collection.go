@@ -178,6 +178,30 @@ ON CONFLICT (asset_id, record_type, name, value) DO UPDATE SET
 	return nil
 }
 
+// UpsertAssetDNSRecord adds one observed record without replacing the rest of
+// the asset's DNS set. Scanner and index observations usually contain a single
+// CNAME or address, while enrich owns the complete answer set for its source.
+func (s *AssetStore) UpsertAssetDNSRecord(assetID int64, source string, record AssetDNSRecord) error {
+	if assetID <= 0 {
+		return fmt.Errorf("asset id is required")
+	}
+	source = sanitizeCollectionSource(source, assetCollectionSourceEnrich)
+	clean, err := normalizeDNSRecords(assetID, source, []AssetDNSRecord{record})
+	if err != nil || len(clean) == 0 {
+		return err
+	}
+	r := clean[0]
+	_, err = s.execer().Exec(`
+INSERT INTO asset_dns_records(asset_id, name, record_type, value, ttl, source, first_seen, last_seen)
+VALUES($1,$2,$3,$4,$5,$6,now(),now())
+ON CONFLICT (asset_id, record_type, name, value) DO UPDATE SET
+    ttl=COALESCE(EXCLUDED.ttl, asset_dns_records.ttl),
+    source=EXCLUDED.source,
+    last_seen=now()`,
+		r.AssetID, r.Name, r.RecordType, r.Value, r.TTL, r.Source)
+	return err
+}
+
 func normalizeDNSRecords(assetID int64, source string, in []AssetDNSRecord) ([]AssetDNSRecord, error) {
 	if len(in) > 500 {
 		return nil, fmt.Errorf("too many DNS records: %d", len(in))
@@ -634,6 +658,28 @@ FROM asset_http_details WHERE asset_id=$1`, assetID).Scan(
 	_ = json.Unmarshal(securityRaw, &d.SecurityHeaders)
 	_ = json.Unmarshal(tlsRaw, &d.TLS)
 	return &d, nil
+}
+
+// HasAssetHTTPDetail reports whether the structured HTTP table has a row for
+// this asset. Summary fields on assets are not enough to mark the HTTP lane
+// complete.
+func (s *AssetStore) HasAssetHTTPDetail(assetID int64) (bool, error) {
+	if assetID <= 0 {
+		return false, nil
+	}
+	var exists bool
+	if err := s.queryRow(`SELECT EXISTS (SELECT 1 FROM asset_http_details WHERE asset_id=$1)`, assetID).
+		Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
+func (s *AssetStore) queryRow(query string, args ...any) *sql.Row {
+	if s.tx != nil {
+		return s.tx.QueryRow(query, args...)
+	}
+	return s.db.QueryRow(query, args...)
 }
 
 // ListAssetServices returns port-level details ordered by port.
