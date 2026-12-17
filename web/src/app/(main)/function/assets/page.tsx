@@ -2828,7 +2828,10 @@ function AssetDetailSheet({
   }
   const href = httpHref(asset.url);
   const hasDomainOrURL = Boolean(asset.domain || asset.root_domain || asset.url);
-  const missingTaskForURL = Boolean(asset.url) && (asset.task_ids?.length ?? 0) === 0;
+  const missingTaskForURL =
+    Boolean(asset.url) &&
+    ((asset.task_ids?.length ?? 0) === 0 ||
+      (completion?.http.state === "skipped" && completion.http.reason === "no_task"));
   const autoRunning = completionIsActive(completion);
   const enrichDisabled = enrichBusy || autoRunning || !hasDomainOrURL;
   const enrichAttempted = Boolean(
