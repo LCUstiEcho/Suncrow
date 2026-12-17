@@ -19,12 +19,14 @@
 <p align="center">
   <a href="LICENSE"><img alt="许可证：AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0284c7?style=flat-square"></a>
   <a href="https://github.com/LCUstiEcho/Suncrow/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/LCUstiEcho/Suncrow/ci.yml?branch=main&style=flat-square"></a>
+  <a href="https://suncrow.vercel.app"><img alt="Vercel 在线预览" src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E9%A2%84%E8%A7%88-Vercel-000000?style=flat-square&logo=vercel&logoColor=white"></a>
   <img alt="状态：持续开发" src="https://img.shields.io/badge/status-active%20development-06b6d4?style=flat-square">
   <img alt="Go 1.26.12" src="https://img.shields.io/badge/Go-1.26.12-00ADD8?style=flat-square&logo=go&logoColor=white">
   <img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white">
 </p>
 
 <p align="center">
+  <a href="https://suncrow.vercel.app">在线预览</a> ·
   <a href="#quick-start">快速开始</a> ·
   <a href="#why-suncrow">为什么选择 Suncrow</a> ·
   <a href="#highlights">工程亮点</a> ·
@@ -206,6 +208,9 @@ Suncrow 基于 [`NOTICE`](NOTICE) 与 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) 记
 <a id="quick-start"></a>
 
 ## 快速开始
+
+> **在线预览：** 可直接体验控制台：<https://suncrow.vercel.app>。Vercel 部署运行在 Mock 演示模式，
+> 使用合成数据，不连接后端，也不包含真实目标；完整部署请使用下方自托管安装方式。
 
 ### 一键安装
 
