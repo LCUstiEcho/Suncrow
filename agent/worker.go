@@ -238,17 +238,33 @@ func (w *Worker) SetWebSearch(o WebSearchOpts) { w.webSearch = o }
 // only reads from ALL_PROXY, not HTTP(S)_PROXY) works in the capture-off path.
 // Empty proxyAddr → nil (direct, unchanged env).
 //
-// With a MITM CA (capture on) the proxy URL carries the pace marker userinfo
-// (egress.MarkProxyURL): the recording proxy then paces this connection's
-// requests by the noise profile. Only Bash gets the marker; WebFetch, the http
-// custom tools and enrich keep the plain URL, since egress paces them already.
-// The global proxy (capture off) is left as configured.
+// With a MITM CA (capture on) the proxy URL carries a signed task attribution
+// credential and the pace marker when a task id is known; the recording proxy
+// then paces this connection and attributes every request/tunnel flow to that
+// task. The pace-only marker remains the fallback when no task id is present.
+// Only Bash uses the pace marker; WebFetch, the http custom tools and enrich
+// are already paced by egress, so they carry only a signed task marker when
+// applicable. The global proxy (capture off) is left as configured.
 func proxyEnv(proxyAddr, caCert string) []string {
+	return proxyEnvForTask(proxyAddr, caCert, 0)
+}
+
+func proxyEnvForTask(proxyAddr, caCert string, taskID int64) []string {
 	if proxyAddr == "" {
 		return nil
 	}
 	if caCert != "" {
-		proxyAddr = egress.MarkProxyURL(proxyAddr)
+		marked := ""
+		if taskID > 0 {
+			signed := RecordingProxyTaskURLFor(proxyAddr, strconv.FormatInt(taskID, 10), true)
+			if signed != "" && signed != proxyAddr {
+				marked = signed
+			}
+		}
+		if marked == "" {
+			marked = egress.MarkProxyURL(proxyAddr)
+		}
+		proxyAddr = marked
 	}
 	env := []string{
 		"HTTP_PROXY=" + proxyAddr, "HTTPS_PROXY=" + proxyAddr,
@@ -594,6 +610,12 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
 	tsx := NewToolSet(ts, name)
 	tsx.SetFindingRecorder(w.findingRecorder)
+	if c, ok := w.findingRecorder.(TrafficCaptureChecker); ok {
+		tsx.SetTrafficProofChecker(c.TrafficExists)
+	}
+	if c, ok := w.findingRecorder.(TaskTrafficCaptureChecker); ok {
+		tsx.SetTaskTrafficChecker(c.TrafficExistsForTask)
+	}
 	tsx.SetTriageClient(w.triage)
 	tsx.SetTaskID(taskID)
 	tsx.SetStatefulGuard(intercept.StatefulGuardFromContext(ctx))
@@ -730,7 +752,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		WebSearchProxy:        w.webSearch.Proxy,
 		// Bash subcommands' HTTP goes through the recording proxy + trusts its CA by
 		// default (tools need no -x/-k).
-		BashEnv:    append(proxyEnv(w.proxyAddr, w.proxyCACert), taskEnv(taskID)),
+		BashEnv:    append(proxyEnvForTask(w.proxyAddr, w.proxyCACert, taskID), taskEnv(taskID)),
 		WorkingDir: runDir,
 		MaxTurns:   w.turnCap(ctx), // 0 = unlimited (configurable in agent management); clamped by the intent budget
 		// Wall-clock budget, judged at turn boundaries without interrupting mid-flight;
