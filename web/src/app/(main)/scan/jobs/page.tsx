@@ -88,7 +88,7 @@ const STATUS_FILTERS = [
   { value: "partial", label: "Partial" },
   { value: "failed", label: "Failed" },
   { value: "cancelled", label: "Cancelled" },
-];
+] as const;
 
 export default function ScanJobsPage() {
   const router = useRouter();
