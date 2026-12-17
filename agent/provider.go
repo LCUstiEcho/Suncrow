@@ -463,6 +463,11 @@ func (c Config) NewProvider() (llm.Provider, error) {
 		client.Transport = qt
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
+	if wireFormat == llm.FormatOpenAI {
+		// Keep the compatibility layer outside quotaAwareTransport so the LLM
+		// recorder still captures the provider's raw response body.
+		client.Transport = openAIContentCompatTransport{base: client.Transport}
+	}
 	lc := llm.Config{
 		Format:     wireFormat,
 		BaseURL:    baseURL,
