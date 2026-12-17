@@ -38,7 +38,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -237,6 +236,7 @@ export default function UsersPage() {
       const out = await api.adminResetUserPassword(selected.id);
       setTempPassword(out.temporary_password);
       setSessions([]);
+      setDetailOpen(false);
       void load();
     } catch (err) {
       toast.error((err as Error).message);
@@ -772,20 +772,24 @@ export default function UsersPage() {
         </DialogContent>
       </Dialog>
 
-      <Sheet open={detailOpen} onOpenChange={setDetailOpen}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-          <SheetHeader className="border-b">
-            <div className="flex items-start gap-3">
-              <Avatar className="size-11">
+      <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
+        <DialogContent className="flex max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:max-h-[min(90dvh,56rem)]">
+          <DialogHeader className="shrink-0 border-b bg-gradient-to-br from-muted/60 via-muted/20 to-background px-5 py-5 sm:px-6">
+            <div className="flex min-w-0 items-start gap-3.5 pr-9">
+              <Avatar className="size-12 shrink-0 ring-1 ring-primary/15">
                 <AvatarFallback className="bg-primary/10 font-semibold text-primary text-sm">
                   {selected ? initials(selected) : "?"}
                 </AvatarFallback>
               </Avatar>
               <div className="min-w-0 flex-1">
-                <SheetTitle className="truncate">{selected?.display_name || selected?.username}</SheetTitle>
-                <SheetDescription className="mt-0.5 truncate">{selected?.username}</SheetDescription>
+                <DialogTitle className="truncate font-semibold text-lg leading-tight">
+                  {selected?.display_name || selected?.username || t("User")}
+                </DialogTitle>
+                <DialogDescription className="mt-1 truncate font-mono text-xs">
+                  {selected?.username}
+                </DialogDescription>
                 {selected && (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     <Badge variant={selected.role === "admin" ? "default" : "secondary"}>
                       {roleLabel(selected.role)}
                     </Badge>
@@ -818,198 +822,292 @@ export default function UsersPage() {
                 )}
               </div>
             </div>
-          </SheetHeader>
+          </DialogHeader>
+
           {selected && (
-            <div className="flex flex-col gap-6 px-4 pb-6">
-              <div className="grid gap-3 rounded-xl border bg-muted/10 p-4">
-                <div className="space-y-1.5">
-                  <Label>{t("Display name")}</Label>
-                  <Input value={detailName} onChange={(e) => setDetailName(e.target.value)} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>{t("Email")}</Label>
-                  <Input value={detailEmail} onChange={(e) => setDetailEmail(e.target.value)} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>{t("User role")}</Label>
-                  <Select value={detailRole} onValueChange={(v) => setDetailRole(v as UserRole)} disabled={editingSelf}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="operator">{t("Operator")}</SelectItem>
-                      <SelectItem value="viewer">{t("Viewer")}</SelectItem>
-                      <SelectItem value="admin">{t("Administrator")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {editingSelf && (
-                    <p className="text-muted-foreground text-xs">{t("You cannot change your own role.")}</p>
-                  )}
-                </div>
-                <Button onClick={saveDetail}>{t("Save changes")}</Button>
-              </div>
-
-              <div className="rounded-xl border p-4">
-                <h3 className="font-medium text-sm">{t("Account actions")}</h3>
-                <p className="mt-1 text-muted-foreground text-xs">
-                  {t("Created {created}. Last login {login}.", {
-                    created: time(selected.created_at),
-                    login: time(selected.last_login_at),
-                  })}
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" onClick={resetPassword}>
-                    <KeyRound className="size-4" /> {t("Reset password")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={selected.disabled_at ? "secondary" : "destructive"}
-                    onClick={toggleDisabled}
-                  >
-                    <UserRoundX className="size-4" /> {selected.disabled_at ? t("Enable") : t("Disable")}
-                  </Button>
-                </div>
-              </div>
-
-              <div className="rounded-xl border p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 className="flex items-center gap-2 font-medium text-sm">
-                      <Link2 className="size-4" />
-                      {t("Microsoft Entra ID")}
-                    </h3>
-                    <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
-                      {t(
-                        "Link this account to its stable Microsoft object ID (oid). Email and UPN are never used for automatic linking.",
-                      )}
-                    </p>
-                  </div>
-                  <Badge variant={identities.length > 0 ? "secondary" : "outline"}>
-                    {identities.length > 0 ? t("Linked") : t("Not linked")}
-                  </Badge>
-                </div>
-
-                {identities.length > 0 && (
-                  <div className="mt-3 grid gap-2">
-                    {identities.map((identity) => (
-                      <div
-                        key={identity.id}
-                        className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-xs">{identity.provider_id}</p>
-                          <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
-                            {identity.subject}
-                          </code>
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="shrink-0 text-muted-foreground hover:text-destructive"
-                          onClick={() => void unlinkIdentity(identity)}
-                        >
-                          <Trash2 className="size-4" />
-                          {t("Remove")}
-                        </Button>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-start">
+                <div className="flex min-w-0 flex-col gap-4">
+                  <section className="rounded-xl border bg-card/90 p-4 shadow-xs">
+                    <div className="mb-4 flex items-center gap-2">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                        <UserCog className="size-4" />
+                      </span>
+                      <h3 className="font-medium text-sm">{t("Account info")}</h3>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="detail-display-name">{t("Display name")}</Label>
+                        <Input
+                          id="detail-display-name"
+                          value={detailName}
+                          onChange={(e) => setDetailName(e.target.value)}
+                        />
                       </div>
-                    ))}
-                  </div>
-                )}
-
-                {microsoftProviderID ? (
-                  <form onSubmit={linkIdentity} className="mt-3 space-y-2">
-                    <Label htmlFor="microsoft-object-id">{t("Microsoft object ID (oid)")}</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="microsoft-object-id"
-                        value={identitySubject}
-                        onChange={(e) => setIdentitySubject(e.target.value)}
-                        placeholder={t("Paste the object ID from Entra ID")}
-                        className="font-mono"
-                      />
-                      <Button
-                        type="submit"
-                        variant="outline"
-                        className="shrink-0"
-                        disabled={linkingIdentity || !identitySubject.trim()}
-                      >
-                        {linkingIdentity ? <RefreshCw className="size-4 animate-spin" /> : <Link2 className="size-4" />}
-                        {t("Link identity")}
+                      <div className="space-y-1.5">
+                        <Label htmlFor="detail-role">{t("User role")}</Label>
+                        <Select
+                          value={detailRole}
+                          onValueChange={(v) => setDetailRole(v as UserRole)}
+                          disabled={editingSelf}
+                        >
+                          <SelectTrigger id="detail-role" className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="operator">{t("Operator")}</SelectItem>
+                            <SelectItem value="viewer">{t("Viewer")}</SelectItem>
+                            <SelectItem value="admin">{t("Administrator")}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <Label htmlFor="detail-email">{t("Email")}</Label>
+                        <Input
+                          id="detail-email"
+                          type="email"
+                          value={detailEmail}
+                          onChange={(e) => setDetailEmail(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    {editingSelf && (
+                      <p className="mt-2 text-muted-foreground text-xs">{t("You cannot change your own role.")}</p>
+                    )}
+                    <div className="mt-4 flex justify-end border-t pt-4">
+                      <Button className="w-full sm:w-auto sm:min-w-28" onClick={saveDetail}>
+                        {t("Save changes")}
                       </Button>
                     </div>
-                    <p className="break-all text-[10px] text-muted-foreground">
-                      {t("Provider")}: <code>{microsoftProviderID}</code>
-                    </p>
-                  </form>
-                ) : (
-                  <p className="mt-3 rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-muted-foreground text-xs">
-                    {t("Configure Microsoft SSO environment variables to enable identity linking.")}
-                  </p>
-                )}
-              </div>
+                  </section>
 
-              <div className="rounded-xl border p-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-2 font-medium text-sm">
-                    <ShieldCheck className="size-4" /> {t("Active sessions")}
-                  </h3>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={sessions.length === 0 || revokingAllSessions}
-                    onClick={() => void revokeAllSessions()}
-                  >
-                    <Trash2 className="size-4" />
-                    {revokingAllSessions ? t("Revoking…") : t("Revoke all")}
-                  </Button>
-                </div>
-                {sessions.length === 0 && <p className="text-muted-foreground text-sm">{t("No active sessions")}</p>}
-                {sessions.map((session) => (
-                  <div key={session.id} className="flex items-center justify-between gap-2 border-b py-2 last:border-0">
-                    <div className="min-w-0 text-sm">
-                      <div className="truncate">{session.user_agent || t("Unknown device")}</div>
-                      <div className="text-muted-foreground text-xs">
-                        {session.client_ip || t("Unknown IP")} · {time(session.last_seen_at)}
+                  <section className="rounded-xl border bg-card/90 p-4 shadow-xs">
+                    <div className="mb-3 flex items-center gap-2">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                        <KeyRound className="size-4" />
+                      </span>
+                      <h3 className="font-medium text-sm">{t("Account actions")}</h3>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="rounded-lg bg-muted/35 px-3 py-2">
+                        <p className="text-[11px] text-muted-foreground">{t("Created at")}</p>
+                        <p className="mt-0.5 text-xs tabular-nums">{time(selected.created_at)}</p>
+                      </div>
+                      <div className="rounded-lg bg-muted/35 px-3 py-2">
+                        <p className="text-[11px] text-muted-foreground">{t("Last login")}</p>
+                        <p className="mt-0.5 text-xs tabular-nums">{time(selected.last_login_at)}</p>
                       </div>
                     </div>
-                    <Button size="sm" variant="ghost" onClick={() => revokeSession(session.id)}>
-                      {t("Revoke")}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-
-              <div className="rounded-xl border p-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h3 className="font-medium text-sm">{t("Recent activity")}</h3>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateQuery({ tab: "audit", query: selected.username });
-                      setDetailOpen(false);
-                    }}
-                    className="inline-flex items-center gap-1 text-primary text-xs hover:underline"
-                  >
-                    {t("View all sign-in records")}
-                    <ArrowUpRight className="size-3.5" />
-                  </button>
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                      <Button size="sm" variant="outline" className="w-full sm:w-auto" onClick={resetPassword}>
+                        <KeyRound className="size-4" /> {t("Reset password")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className={cn(
+                          "w-full sm:w-auto",
+                          selected.disabled_at
+                            ? "border-emerald-500/30 text-emerald-700 hover:bg-emerald-500/10 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-400"
+                            : "border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive",
+                        )}
+                        onClick={toggleDisabled}
+                      >
+                        <UserRoundX className="size-4" /> {selected.disabled_at ? t("Enable") : t("Disable")}
+                      </Button>
+                    </div>
+                  </section>
                 </div>
-                {audit.length === 0 && <p className="text-muted-foreground text-sm">{t("No activity recorded")}</p>}
-                {audit.map((event) => (
-                  <div
-                    key={event.id}
-                    className="flex items-center justify-between gap-2 border-b py-1.5 text-sm last:border-0"
-                  >
-                    <span>{event.action}</span>
-                    <span className="text-muted-foreground text-xs">{time(event.occurred_at)}</span>
+
+                <div className="flex min-w-0 flex-col gap-4">
+                  <section className="rounded-xl border bg-card/90 p-4 shadow-xs">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                          <Link2 className="size-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <h3 className="font-medium text-sm">{t("Microsoft Entra ID")}</h3>
+                          <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+                            {t(
+                              "Link this account to its stable Microsoft object ID (oid). Email and UPN are never used for automatic linking.",
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <Badge variant={identities.length > 0 ? "secondary" : "outline"} className="shrink-0">
+                        {identities.length > 0 ? t("Linked") : t("Not linked")}
+                      </Badge>
+                    </div>
+
+                    {identities.length > 0 && (
+                      <div className="mt-3 grid gap-2">
+                        {identities.map((identity) => (
+                          <div
+                            key={identity.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate font-medium text-xs">{identity.provider_id}</p>
+                              <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
+                                {identity.subject}
+                              </code>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 shrink-0 px-2 text-muted-foreground hover:text-destructive"
+                              onClick={() => void unlinkIdentity(identity)}
+                            >
+                              <Trash2 className="size-3.5" />
+                              {t("Remove")}
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {microsoftProviderID ? (
+                      <form
+                        onSubmit={linkIdentity}
+                        className="mt-3 space-y-2 rounded-lg border border-dashed bg-muted/15 p-3"
+                      >
+                        <Label htmlFor="microsoft-object-id" className="text-xs">
+                          {t("Microsoft object ID (oid)")}
+                        </Label>
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <Input
+                            id="microsoft-object-id"
+                            value={identitySubject}
+                            onChange={(e) => setIdentitySubject(e.target.value)}
+                            placeholder={t("Paste the object ID from Entra ID")}
+                            className="min-w-0 font-mono sm:flex-1"
+                          />
+                          <Button
+                            type="submit"
+                            variant="outline"
+                            className="shrink-0"
+                            disabled={linkingIdentity || !identitySubject.trim()}
+                          >
+                            {linkingIdentity ? (
+                              <RefreshCw className="size-4 animate-spin" />
+                            ) : (
+                              <Link2 className="size-4" />
+                            )}
+                            {t("Link identity")}
+                          </Button>
+                        </div>
+                        <p className="break-all text-[10px] text-muted-foreground">
+                          {t("Provider")}: <code>{microsoftProviderID}</code>
+                        </p>
+                      </form>
+                    ) : (
+                      <p className="mt-3 rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-muted-foreground text-xs leading-relaxed">
+                        {t("Configure Microsoft SSO environment variables to enable identity linking.")}
+                      </p>
+                    )}
+                  </section>
+
+                  <section className="rounded-xl border bg-card/90 p-4 shadow-xs">
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                          <ShieldCheck className="size-4" />
+                        </span>
+                        <h3 className="font-medium text-sm">{t("Active sessions")}</h3>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={sessions.length === 0 || revokingAllSessions}
+                        onClick={() => void revokeAllSessions()}
+                      >
+                        <Trash2 className="size-3.5" />
+                        {revokingAllSessions ? t("Revoking…") : t("Revoke all")}
+                      </Button>
+                    </div>
+                    {sessions.length === 0 && (
+                      <p className="rounded-lg border border-dashed px-3 py-6 text-center text-muted-foreground text-xs">
+                        {t("No active sessions")}
+                      </p>
+                    )}
+                    {sessions.length > 0 && (
+                      <div className="grid gap-2">
+                        {sessions.map((session) => (
+                          <div
+                            key={session.id}
+                            className="flex items-center justify-between gap-3 rounded-lg border bg-muted/25 px-3 py-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-xs">
+                                {session.user_agent || t("Unknown device")}
+                              </p>
+                              <p className="mt-0.5 truncate text-muted-foreground text-[11px]">
+                                {session.client_ip || t("Unknown IP")} · {time(session.last_seen_at)}
+                              </p>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 shrink-0 px-2"
+                              onClick={() => revokeSession(session.id)}
+                            >
+                              {t("Revoke")}
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+
+                <section className="rounded-xl border bg-card/90 p-4 shadow-xs lg:col-span-2">
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                        <History className="size-4" />
+                      </span>
+                      <h3 className="font-medium text-sm">{t("Recent activity")}</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateQuery({ tab: "audit", query: selected.username });
+                        setDetailOpen(false);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 text-primary text-xs hover:underline"
+                    >
+                      {t("View all sign-in records")}
+                      <ArrowUpRight className="size-3.5" />
+                    </button>
                   </div>
-                ))}
+                  {audit.length === 0 && (
+                    <p className="rounded-lg border border-dashed px-3 py-6 text-center text-muted-foreground text-xs">
+                      {t("No activity recorded")}
+                    </p>
+                  )}
+                  {audit.length > 0 && (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {audit.map((event) => (
+                        <div
+                          key={event.id}
+                          className="flex items-center justify-between gap-3 rounded-lg border bg-muted/25 px-3 py-2 text-xs"
+                        >
+                          <span className="truncate font-medium">{event.action}</span>
+                          <span className="shrink-0 text-muted-foreground tabular-nums">
+                            {time(event.occurred_at)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
               </div>
             </div>
           )}
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(tempPassword)} onOpenChange={(open) => !open && setTempPassword("")}>
         <DialogContent>
