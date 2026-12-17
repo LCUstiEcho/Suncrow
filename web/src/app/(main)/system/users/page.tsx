@@ -828,7 +828,7 @@ export default function UsersPage() {
             <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
               <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-start">
                 <div className="flex min-w-0 flex-col gap-4">
-                  <section className="rounded-xl border bg-card/90 p-4 shadow-xs">
+                  <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
                     <div className="mb-4 flex items-center gap-2">
                       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                         <UserCog className="size-4" />
@@ -881,7 +881,7 @@ export default function UsersPage() {
                     </div>
                   </section>
 
-                  <section className="rounded-xl border bg-card/90 p-4 shadow-xs">
+                  <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
                     <div className="mb-3 flex items-center gap-2">
                       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                         <KeyRound className="size-4" />
@@ -920,7 +920,7 @@ export default function UsersPage() {
                 </div>
 
                 <div className="flex min-w-0 flex-col gap-4">
-                  <section className="rounded-xl border bg-card/90 p-4 shadow-xs">
+                  <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-2.5">
                         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -945,11 +945,14 @@ export default function UsersPage() {
                         {identities.map((identity) => (
                           <div
                             key={identity.id}
-                            className="flex items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3 py-2"
+                            className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 overflow-hidden rounded-lg border bg-muted/25 px-3 py-2"
                           >
                             <div className="min-w-0">
                               <p className="truncate font-medium text-xs">{identity.provider_id}</p>
-                              <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
+                              <code
+                                className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground"
+                                title={identity.subject}
+                              >
                                 {identity.subject}
                               </code>
                             </div>
@@ -1003,13 +1006,13 @@ export default function UsersPage() {
                         </p>
                       </form>
                     ) : (
-                      <p className="mt-3 rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-muted-foreground text-xs leading-relaxed">
+                      <p className="mt-3 break-words rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-muted-foreground text-xs leading-relaxed">
                         {t("Configure Microsoft SSO environment variables to enable identity linking.")}
                       </p>
                     )}
                   </section>
 
-                  <section className="rounded-xl border bg-card/90 p-4 shadow-xs">
+                  <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs">
                     <div className="mb-3 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2">
                         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -1033,14 +1036,17 @@ export default function UsersPage() {
                       </p>
                     )}
                     {sessions.length > 0 && (
-                      <div className="grid gap-2">
+                      <div className="grid min-w-0 gap-2">
                         {sessions.map((session) => (
                           <div
                             key={session.id}
-                            className="flex items-center justify-between gap-3 rounded-lg border bg-muted/25 px-3 py-2"
+                            className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 overflow-hidden rounded-lg border bg-muted/25 px-3 py-2"
                           >
                             <div className="min-w-0 flex-1">
-                              <p className="truncate font-medium text-xs">
+                              <p
+                                className="truncate font-medium text-xs"
+                                title={session.user_agent || t("Unknown device")}
+                              >
                                 {session.user_agent || t("Unknown device")}
                               </p>
                               <p className="mt-0.5 truncate text-muted-foreground text-[11px]">
@@ -1062,7 +1068,7 @@ export default function UsersPage() {
                   </section>
                 </div>
 
-                <section className="rounded-xl border bg-card/90 p-4 shadow-xs lg:col-span-2">
+                <section className="min-w-0 overflow-hidden rounded-xl border bg-card/90 p-4 shadow-xs lg:col-span-2">
                   <div className="mb-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -1088,13 +1094,15 @@ export default function UsersPage() {
                     </p>
                   )}
                   {audit.length > 0 && (
-                    <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="grid min-w-0 gap-2 sm:grid-cols-2">
                       {audit.map((event) => (
                         <div
                           key={event.id}
-                          className="flex items-center justify-between gap-3 rounded-lg border bg-muted/25 px-3 py-2 text-xs"
+                          className="flex min-w-0 items-center justify-between gap-3 overflow-hidden rounded-lg border bg-muted/25 px-3 py-2 text-xs"
                         >
-                          <span className="truncate font-medium">{event.action}</span>
+                          <span className="min-w-0 truncate font-medium" title={event.action}>
+                            {event.action}
+                          </span>
                           <span className="shrink-0 text-muted-foreground tabular-nums">
                             {time(event.occurred_at)}
                           </span>
