@@ -19,12 +19,14 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0284c7?style=flat-square"></a>
   <a href="https://github.com/LCUstiEcho/Suncrow/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/LCUstiEcho/Suncrow/ci.yml?branch=main&style=flat-square"></a>
+  <a href="https://suncrow.vercel.app"><img alt="Live demo on Vercel" src="https://img.shields.io/badge/Live%20demo-Vercel-000000?style=flat-square&logo=vercel&logoColor=white"></a>
   <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-06b6d4?style=flat-square">
   <img alt="Go 1.26.12" src="https://img.shields.io/badge/Go-1.26.12-00ADD8?style=flat-square&logo=go&logoColor=white">
   <img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white">
 </p>
 
 <p align="center">
+  <a href="https://suncrow.vercel.app">Live demo</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#why-suncrow">Why Suncrow</a> ·
   <a href="#highlights">Highlights</a> ·
@@ -217,6 +219,10 @@ network and is not published to the host.
 <a id="quick-start"></a>
 
 ## Quick start
+
+> **Live demo:** Try the console at <https://suncrow.vercel.app>. The Vercel deployment runs in
+> mock mode with synthetic data; it does not connect to a backend or contain real targets. Use the
+> self-hosted installation below for a full deployment.
 
 ### One-click install
 
