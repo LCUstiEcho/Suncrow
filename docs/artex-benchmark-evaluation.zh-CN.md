@@ -7,6 +7,7 @@
 > - BaaRai/ARTEX：`9c5069c6`（2026-12-17）
 > - jiwoochris/artex-global：`06b36d72`（HEAD 日期 2026-11-19）
 > 状态：Research / Reference
+> 补正记录：2026-12-17 追加 Agent SDK（Norma）依赖线核对；此前版本遗漏了 Suncrow 与 BaaRai 的 Norma 版本差，详见 4.11。
 > 范围：对三个仓库近几个月提交记录做主题归纳，并逐项对照 Suncrow 当前源码核实缺口。本文是静态代码评估，未运行三个上游项目或其测试，也不以 GitHub 热度作为工程结论依据。
 
 ## 1. 执行摘要
@@ -27,13 +28,16 @@
 - **RuoJi6/ARTEX 适合借“小而准的工程修复”**：目标去重与质量约束、首步种子意图、`exhausted_reason`、worker 墙钟预算、LLM/MCP 侧安全加固等，改动集中、收益直接。
 - **jiwoochris/artex-global 适合借原则，不适合整体迁移代码**：它在 2026-11 之后没有近期核心 agent 演进；可借的点主要是“输出语言与内部推理分离”和“文档/检测规则可执行、纳入 CI 门禁”。
 
-### 1.2 最值得立即落地的五项
+**补正：Agent SDK（Norma）依赖线此前漏评。** Suncrow 实际生效的 SDK 不是 `go.mod` 的 `require` 行所写的 `v0.4.11`，而是 `replace` 指向的 `BaaRai/Norma v0.4.13`；BaaRai/ARTEX 已在 2026-12-14 升到 `v0.4.14`。虽然只差一个 patch，但包含 hook fail-closed、PreToolUse 顺序与重写输入二次校验、Skill 参数注入防护、LLM 响应体读取上限、NOA 窗口增长节奏修复，应列入 P0。RuoJi6（`v0.4.3`）和 Global（`v0.4.4`）使用的官方 Norma 反而更旧。
 
-1. **P0：覆盖账本引用流量 ID 的任务归属校验**。Suncrow 目前只校验路线发现工件，没有校验 `no_issue_found` 证据里引用的 traffic ID 是否真实存在且属于当前任务。
-2. **P0：目标/意图卫生 bundle**。包括 `set_goals` 去重、拒绝回显操作员目标、代码固定的目标质量规则、把种子意图改成“起始攻击面盘点”、持久化 `exhausted_reason`、向 worker 注入数值墙钟预算。
-3. **P0：平台拒绝/预算语义的防伪造**。Suncrow 已有平台控制横幅和不可信边界，但缺少对这类“平台口吻”的统一规范化引用、harness 签发的拒绝归因，以及等待校验对 `target_response`/未验证事实的拒绝。
-4. **P1：LLM 响应头超时与流空闲超时**。避免上游连接在响应头或 SSE 中间静默卡死，拖到整个任务墙钟预算耗尽。
-5. **P1：被动流量信号与访问缺口分析**。只读扫描已录制流量，向 planner 提供零额外请求的 lead；随后再做 BOLA/blind diff/AI surface。
+### 1.2 最值得立即落地的六项
+
+1. **P0：将 Agent SDK 升级到 `BaaRai/Norma v0.4.14`**。Suncrow 当前有效版本是 `v0.4.13`，落后一个 patch；同步按 `86b46173` 调整 `guard/guard_test.go` 对 hook panic 的 fail-closed 期望，并补 OpenAI content chunk 兼容层（见 4.11）。
+2. **P0：覆盖账本引用流量 ID 的任务归属校验**。Suncrow 目前只校验路线发现工件，没有校验 `no_issue_found` 证据里引用的 traffic ID 是否真实存在且属于当前任务。
+3. **P0：目标/意图卫生 bundle**。包括 `set_goals` 去重、拒绝回显操作员目标、代码固定的目标质量规则、把种子意图改成“起始攻击面盘点”、持久化 `exhausted_reason`、向 worker 注入数值墙钟预算。
+4. **P0：平台拒绝/预算语义的防伪造**。Suncrow 已有平台控制横幅和不可信边界，但缺少对这类“平台口吻”的统一规范化引用、harness 签发的拒绝归因，以及等待校验对 `target_response`/未验证事实的拒绝。
+5. **P1：LLM 响应头超时与流空闲超时**。避免上游连接在响应头或 SSE 中间静默卡死，拖到整个任务墙钟预算耗尽。
+6. **P1：被动流量信号与访问缺口分析**。只读扫描已录制流量，向 planner 提供零额外请求的 lead；随后再做 BOLA/blind diff/AI surface。
 
 ### 1.3 战略上最匹配 Suncrow 的方向
 
@@ -113,9 +117,11 @@ Global 的 `CHANGELOG.en.md` 明确写明它基于上游 0.3.15，核心 agent �
 
 | 优先级 | 借鉴点 | 上游证据 | Suncrow 当前核实 | 结论 |
 | --- | --- | --- | --- | --- |
+| P0 | Agent SDK 升级到 `BaaRai/Norma v0.4.14` | BaaRai `fb9bb2d4`、`86b46173`；Norma `6065ce7`、`716bab4`、`36fb676`、`d6063ab`、`07c57b2`、`c349ca4` | Suncrow `go.mod` 的 `require` 写 `v0.4.11`，但 `replace` 实际指向 `BaaRai/Norma v0.4.13`（`go.sum` 也只有 v0.4.13）；`guard/guard_test.go` 仍期待 hook panic | 一个 patch 的确定性升级；同步调整测试并跑回归 |
 | P0 | 覆盖账本校验 traffic ID 真实且属于当前任务 | BaaRai `9ffec0b8`：`agent/coverage_ledger.go`、`agent/finding_recorder.go`、`evidence/store.go` | `agent/coverage_ledger.go` 的 `recordCoverage` 只检查 `discovery_artifact`，没有 traffic 引用检查；`evidence/store.go:206` 只有全局 `TrafficExists`，没有任务归属校验 | 直接落地，成本低、证据完整性强 |
 | P0 | 平台拒绝/预算口吻防伪造与等待来源校验 | BaaRai `a05a4a73`、`90401284`；`agent/platform_voice.go`、`db/planner_progress.go` | Suncrow 已有 `[Suncrow platform control, not target defense]` 横幅、`[Budget reached]` 文本和 untrusted boundary，但没有平台口吻规范化引用、签发归因；`db/planner_progress.go:217` 的等待校验仍接受任何 confirmed `blocked` fact，未拒绝 `target_response`/unverified | 高价值适配项；先做等待来源校验，再做完整规范化 |
 | P0 | 目标/意图卫生 bundle | RuoJi6 `fb2b525c`、`7880e482`、`471d3131`、`e6f57d77`、`67459a5f`、`19c70119` | Suncrow `agent/tools.go:2367-2453` 只判空后插入，无去重/回显拒绝；`agent/goals.go` 只有 `goalsScopeTail`；`server/server.go:2693` 仍是“完成整个目标”的种子；`server/engine.go` 标记 exhausted 但不保存原因；worker 只有抽象预算描述 | 直接落地，拆成 6 个小提交或 2 个 bundle |
+| P1 | OpenAI-compatible content chunk 列表兼容 | BaaRai `8acde562`：`agent/openai_content_compat.go`、`agent/provider.go` | Suncrow `agent/provider.go` 直接使用 Norma provider，无等价传输层；Norma 仍把 `content` 按字符串解码 | 若接入 Mistral 等返回 typed chunk 的 reasoning 模型，必须补流式/非流式归一化 |
 | P1 | LLM 响应头超时 + 流空闲超时 | BaaRai `921bdf9f`：`agent/llm_timeout.go` | `agent/provider.go:660` 构造 transport 时未设置显式 response-header/stream-idle 超时；未发现对应 `llm_timeout` 模块 | 直接落地，重试/健康轮换前先把卡死连接分类出来 |
 | P1 | 被动流量信号、访问缺口、BOLA/blind diff、AI surface | BaaRai `665f2e38`、`9ffec0b8`、`2dc5dde2`、`f870da0a`、`595f7f6d` | `traffic/` 只有捕获、回放、重写、证据、归档等文件；不存在 `signals.go`、`access_gaps.go`、`blind_diff.go`、`producer_consumer.go`、`ai_surface.go` | 最有战略价值；按“被动信号/访问缺口 → blind/BOLA/AI surface”分阶段落地 |
 | P1 | 信息增益停滞、`observation_scope`、链式感知 | BaaRai `2269d7ba`、`4e0452a9`、`b315368b` | `agent/tools.go:51-108` 只有简单文本重复 + finding 的 `detectStagnation`；无 observation scope、unlocked chain、host 连续零增益；`docs/pentest-graph-evolution.zh-CN.md` 仍是设计提案 | 与 Suncrow 双图演进最匹配；先做 typed observation scope + gain-aware stagnation，再做 typed chain rules |
@@ -369,6 +375,47 @@ Suncrow 现状：`traffic/` 无 `signals.go`；现有 traffic 搜索/读取/证�
 
 上游把 `set_finding_status` 作为需要人工审批的内置工具，普通 allow rule、Turbo、target-only guard 不能绕过，deny rule 仍优先。Suncrow 当前 finding 状态主要由 UI/API 修改；目前没有让 agent 自动改状态的强需求。若未来开放自动 triage，必须复用不可绕过的审批与审计，不能与普通持久化工具混为一谈。
 
+### 4.11 P0/P1：Agent SDK（Norma）版本线与 OpenAI 兼容补丁（补正）
+
+#### 4.11.1 实际生效版本
+
+| 对象 | `go.mod` 关键声明 | 实际生效 SDK | 判断 |
+| --- | --- | --- | --- |
+| Suncrow | `require github.com/Autumn-27/norma v0.4.11`；`replace github.com/Autumn-27/norma => github.com/BaaRai/Norma v0.4.13` | `BaaRai/Norma v0.4.13`（`go.sum` 只有 v0.4.13 哈希） | 比 BaaRai 当前少一个 patch |
+| BaaRai/ARTEX | `require ... v0.4.11`；`replace ... => github.com/BaaRai/Norma v0.4.14`（`fb9bb2d4`，2026-12-14） | `BaaRai/Norma v0.4.14` | 当前对比基线 |
+| RuoJi6/ARTEX | `require ... v0.4.3`，无 `replace` | 官方 `Autumn-27/norma v0.4.3` | 明显更旧，不是 Suncrow 的升级来源 |
+| jiwoochris/artex-global | `require ... v0.4.4`，无 `replace` | 官方 `Autumn-27/norma v0.4.4` | 更旧；核心 agent 已基本停更 |
+
+不能把 `require github.com/Autumn-27/norma v0.4.11` 当作 Suncrow 的真实 SDK 版本：Go modules 的 `replace` 会把它重定向到 `github.com/BaaRai/Norma v0.4.13`，实际编译和 `go.sum` 证据都以 BaaRai 的 tag 为准。BaaRai/ARTEX 也使用同样的 `require` + `replace` 结构，只是 `replace` 已升到 `v0.4.14`。
+
+#### 4.11.2 `v0.4.13` → `v0.4.14` 的关键提交
+
+`v0.4.13..v0.4.14` 共 23 个文件改动（+753/-70），与 Suncrow 相关的部分如下：
+
+| Norma 提交 | 改动 | 对 Suncrow 的判断 |
+| --- | --- | --- |
+| `6065ce7` | PreToolUse hook 链改为 fail-closed：按注册顺序传递 `UpdatedInput`，未知 `Decision`、无效 JSON 重写或 hook panic 都阻断调用 | Suncrow `guard` 只注册单个 PreToolUse hook 且返回值规范，正常路径不变；hook panic 从进程恐慌变为阻断调用，更安全。需要调整 `guard/guard_test.go` 的 panic 期望 |
+| `716bab4` | PreToolUse 提前到 schema 校验前执行；审批回调或 tool `CheckPermissions` 返回的重写输入重新做 schema 校验与 hard-deny 校验 | Suncrow 所有 agent 会话使用 `PermissionMode: ModeBypass`，且当前没有 `UpdatedInput` 生产点，静态看无直接破坏；但 guard 现在会看到未经 schema 校验的原始输入，升级后需跑 guard/intercept/harness 回归 |
+| `36fb676` | skill 的调用方 `args` 改为 JSON 字符串引用，避免模型输入伪造标题或指令块进入特权 guidance 消息 | Suncrow `server/assembly.go` 直接装配 Norma `skill.Registry.Tool()`，直接受益 |
+| `d6063ab` | 非流式成功响应体限制 64 MiB、错误响应体限制 1 MiB，超限返回错误而不是截断解析 | Suncrow 使用 Norma provider；可阻止异常或恶意网关耗尽进程内存 |
+| `07c57b2` | 任务通知经 `RenderNotifications` 纳入 untrusted 边界，覆盖 harness 注入和 agentcore 预注入两处 | Suncrow 默认开启 untrusted boundary；沙箱必需或无 shell 的会话禁用 background tasks，但本地无沙箱且带 shell 的会话仍可能使用，因此属于纵深修复 |
+| `c349ca4` | NOA `DefaultConfig` 的 growth pacing 改为窗口的 40%（限制在 10k–50k），不再把 Floor 与 Cap 都写死为 50k | Suncrow `agent/noa.go` 接入实验性 NOA（默认关闭）；开启 NOA 且窗口不是 200k 时节奏更合理 |
+| `d14bb97` | 增加请求级 `CompletionRequest.PromptCacheKey`（写入 OpenAI Chat/Responses 请求）和 `ResolvedBaseURL()` | Suncrow 目前用自定义 `SessionHeaderKey` + `transcript.WithSessionID` 做会话粘性/缓存头，未设置 `PromptCacheKey`；Norma 也没有在 agentcore 自动填充该字段，属于需要 host 适配的 P2 选项 |
+
+#### 4.11.3 升级时的确定性兼容变化
+
+- `guard/guard_test.go` 的 control 分支当前显式期待 `PreToolUse` panic（`recover() == nil` 即失败）。在 `v0.4.14` 中，hook panic 会被恢复并返回 `block=true`、消息 `a PreToolUse hook failed; the call was blocked`；升级时应参照 BaaRai `86b46173` 把断言改为期待 fail-closed block。这不是生产 guard 回归，而是测试契约随 SDK 安全语义更新。
+- Suncrow 需要更新 `go.mod` 的 `replace` 以及 `go.sum` 中 BaaRai/Norma 的哈希。由于当前工作区 `go.mod`/`go.sum` 已有无关未提交改动，且本轮核对环境未找到 Go 工具链，本文只做文档补正和升级方案，不把依赖改动混入本次文档提交；实际升级应在独立提交中完成并跑 Go 回归。
+
+#### 4.11.4 另一个 SDK 兼容缺口：OpenAI content chunk 列表
+
+BaaRai 在 `8acde562`（2026-12-16，已包含在 `9c5069c6`）新增 `agent/openai_content_compat.go`，并在 `Config.NewProvider` 对 `llm.FormatOpenAI` 挂载 `openAIContentCompatTransport`：
+
+- OpenAI-compatible reasoning 模型（如 Mistral Large 4）会把非流式 `choices[].message.content` 或流式 `choices[].delta.content` 返回为 typed chunk 数组，而不是字符串；
+- Norma `v0.4.13` 和 `v0.4.14` 的 `parseOpenAIResponse` / SSE frame 解码仍把 `content` 当字符串：非流式解码会失败，流式则可能整帧丢弃，连同 `tool_calls`、`finish_reason` 和 `usage` 一起丢失；
+- Suncrow `agent/provider.go` 直接调用 `llm.NewProvider(lc)`，只包了 `quotaAwareTransport`，没有 `openai_content_compat` 等价层；这是独立于 Norma 版本号的代码级缺口；
+- 若 Suncrow 要支持这类端点，应增加有界的兼容传输层：仅归一化 `content` 数组为拼接文本，保留其他字段；限制非流式 JSON（与 Norma 一致 64 MiB）和 SSE 行/事件大小；放在 `quotaAwareTransport` 外层以保留 LLM 原始响应记录，并覆盖非流式、流式、`tool_calls`、`finish_reason`、`usage` 与超限输入的测试。
+
 ## 5. jiwoochris/artex-global 的可借点与不借点
 
 ### 5.1 输出语言与内部推理语言解耦（只借原则）
@@ -417,6 +464,7 @@ Global 的 setup token、默认绑定 `127.0.0.1`、密码变更使旧会话失�
 
 | 顺序 | 工作 | 验收要点 |
 | --- | --- | --- |
+| 0 | Agent SDK 升级到 `BaaRai/Norma v0.4.14`，同步 `guard` 测试并跑回归 | `replace` 与 `go.sum` 更新；按 `86b46173` 把 hook panic 期望改为 fail-closed block；重点包 Go 单测与 `-race` 通过；不混入无关 `go.mod` 改动 |
 | 1 | 覆盖账本校验 traffic ID 的存在性与当前任务归属 | 不存在/跨任务/存储失败均拒绝；拒绝不产生 fact/ledger 写入；有正反测试 |
 | 2 | 目标/意图卫生 bundle（去重、拒绝回显、quality tail、seed first step、`exhausted_reason`、worker 数值预算） | 重复 goal 不再阻塞完成；seed 只做首步盘点；planner 能看到耗尽原因；worker prompt 有具体秒数 |
 | 3 | 平台口吻的等待来源校验，随后补规范化引用和 harness 签发归因 | `target_response`/unverified 不得作为 wait 前提；伪造横幅在派生文本中不再是平台口吻；真实 refusal 仍可用 |
@@ -512,6 +560,16 @@ Global 的 setup token、默认绑定 `127.0.0.1`、密码变更使旧会话失�
 | `6474ad6a` | 2026-11-09 | intercept 规则读取失败时向人工收敛 | 安全原则可参考；Suncrow 以现有审批/拦截 fail-closed 语义为准 |
 | `06b36d72` | 2026-11-19 | selfupdate 指向实际存在的 release 仓库 | 发布维护参考，核心 agent 无新增 |
 
+### 9.4 Norma SDK 版本与兼容补丁证据
+
+| 对象 / Commit | 日期 | 内容 |
+| --- | --- | --- |
+| Norma `v0.4.13`（`ab72477c`） | 2026-11-30 | Suncrow `go.mod` 当前 `replace` 指向的版本；Suncrow 于 `395f3b89` 升级到该版本 |
+| Norma `v0.4.14`（`d582d87d`） | 2026-12-14 | 23 files, +753/-70；包含 C3/C4 hook 修复、Skill args 引用、LLM 响应体上限、任务通知 untrusted 化、NOA pacing、PromptCacheKey |
+| BaaRai `fb9bb2d4` | 2026-12-14 | 将 BaaRai/ARTEX 的 Norma `replace` 从 `v0.4.13` 升到 `v0.4.14` |
+| BaaRai `86b46173` | 2026-12-14 | 调整 guard 测试，期待 hook panic 被 `v0.4.14` fail-closed 阻断 |
+| BaaRai `8acde562` | 2026-12-16 | 新增 OpenAI-compatible content chunk 列表兼容；不是 Norma 版本本身，但属于 Suncrow 当前缺失的 SDK 适配缺口 |
+
 ## 10. 结语
 
 对 Suncrow 而言，最划算的借鉴路线不是追随某个上游的全量功能，而是吸收它已经验证过的**工程约束**：
@@ -521,6 +579,7 @@ Global 的 setup token、默认绑定 `127.0.0.1`、密码变更使旧会话失�
 3. 让已捕获流量产生确定性 lead，而不是让模型反复读原始流量；
 4. 让模型/传输层的卡死、目标内容的平台口吻伪造、目标重复和预算耗尽都有确定性的边界；
 5. 让大规模能力以 shadow/read-only/lead 的方式接入，永远不取代 Suncrow 现有的严格 provenance 和人工审批。
+6. 先修正代码可控的 SDK 版本差：从 `BaaRai/Norma v0.4.13` 升到 `v0.4.14`，获得 hook fail-closed、PreToolUse 顺序安全、Skill 参数隔离和有界响应读取，再按实际模型接入 OpenAI content chunk 兼容层。
 
 按 Phase 0 先落地小修复，再推进 passive traffic 和 typed observation/gain 模型，风险最低，也最能形成 Suncrow 自己的渗透方法论增量。
 
