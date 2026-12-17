@@ -104,7 +104,7 @@ export function SettingsLayout({
   };
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-[82rem] flex-1 flex-col gap-4 md:gap-5">
+    <div className="mx-auto flex min-h-0 w-full max-w-[112rem] flex-1 flex-col gap-4 md:gap-5">
       <PageHeader
         title={title}
         description={description}
