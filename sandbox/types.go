@@ -67,6 +67,9 @@ const (
 	WorkerUID = 10001
 	WorkerGID = 10001
 
+	// WorkerPycachePrefix is prebuilt by Dockerfile.worker on the read-only rootfs.
+	WorkerPycachePrefix = "/usr/local/lib/suncrow-pycache"
+
 	runnerCodeTaskNetworkPoolExhausted = "task_network_pool_exhausted"
 )
 
