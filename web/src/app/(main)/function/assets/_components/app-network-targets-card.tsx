@@ -21,13 +21,7 @@ type AppNetworkTarget = {
   source_ref?: string;
 };
 
-const TARGET_TYPES: AppNetworkTarget["target_type"][] = [
-  "root_domain",
-  "subdomain",
-  "ip",
-  "cidr",
-  "url",
-];
+const TARGET_TYPES: AppNetworkTarget["target_type"][] = ["root_domain", "subdomain", "ip", "cidr", "url"];
 
 const TYPE_LABEL: Record<AppNetworkTarget["target_type"], string> = {
   root_domain: "Root domain",

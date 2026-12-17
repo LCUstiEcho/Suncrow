@@ -9,8 +9,8 @@ import {
   normalizeCompanyScopeValue,
 } from "../company-scope";
 import type {
-  AdminUserSummary,
   Activity,
+  AdminUserSummary,
   ArchiveBatchItem,
   Asset,
   AssetCompletion,
@@ -30,8 +30,8 @@ import type {
   FindingTraffic,
   FindingTrafficBinding,
   IntentAsset,
-  ScopeRow,
   ScanNodeCommand,
+  ScopeRow,
   Task,
   TaskArchive,
   TaskAssetMutation,
@@ -872,13 +872,7 @@ function mockAssetProvenance(asset: Asset): AssetProvenance[] {
     confidence,
   });
   const items = [
-    item(
-      asset.id * 10 + 1,
-      asset.source_kind,
-      asset.source_ref ?? "",
-      engineFor(asset.source_kind),
-      "observed",
-    ),
+    item(asset.id * 10 + 1, asset.source_kind, asset.source_ref ?? "", engineFor(asset.source_kind), "observed"),
   ];
   if (asset.source_count > 1) {
     items.push(
@@ -896,22 +890,20 @@ function mockAssetProvenance(asset: Asset): AssetProvenance[] {
 
 function mockAssetMatchesDSL(asset: Asset, dsl: string): boolean {
   const haystack = JSON.stringify(asset).toLowerCase();
-  return dsl
-    .split(/\s+AND\s+/i)
-    .every((group) =>
-      group
-        .trim()
-        .replace(/^\(([\s\S]*)\)$/, "$1")
-        .split(/\s+OR\s+/i)
-        .some((part) => {
-          const query = part
-            .replaceAll(/[()"]/g, " ")
-            .replaceAll(/\b[a-z_][a-z0-9_]*(?:==|!=|>=|<=|=|>|<)/gi, " ")
-            .trim()
-            .toLowerCase();
-          return !query || query.split(/\s+/).every((term) => haystack.includes(term));
-        }),
-    );
+  return dsl.split(/\s+AND\s+/i).every((group) =>
+    group
+      .trim()
+      .replace(/^\(([\s\S]*)\)$/, "$1")
+      .split(/\s+OR\s+/i)
+      .some((part) => {
+        const query = part
+          .replaceAll(/[()"]/g, " ")
+          .replaceAll(/\b[a-z_][a-z0-9_]*(?:==|!=|>=|<=|=|>|<)/gi, " ")
+          .trim()
+          .toLowerCase();
+        return !query || query.split(/\s+/).every((term) => haystack.includes(term));
+      }),
+  );
 }
 
 // mockFilterFindings applies the findings page's common filters (severity/status/type/task/keyword); asset
@@ -1727,9 +1719,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
         (!action || event.action.toLowerCase().includes(action)) &&
         (!actor || event.actor_id.toLowerCase().includes(actor)) &&
         (!target || event.target.toLowerCase().includes(target)) &&
-        (!query ||
-          event.actor_id.toLowerCase().includes(query) ||
-          event.target.toLowerCase().includes(query))
+        (!query || event.actor_id.toLowerCase().includes(query) || event.target.toLowerCase().includes(query))
       ) {
         return false;
       }
@@ -3041,7 +3031,10 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const assets = mockAssetFamilyGroups(companyID, unassignedOnly).get(root) ?? [];
     if (assets.length === 0) throw new Error("asset family not found");
     const summary = mockAssetFamilySummary(root, assets);
-    const sources = new Map<string, { source_kind: Asset["source_kind"]; asset_count: number; observation_count: number }>();
+    const sources = new Map<
+      string,
+      { source_kind: Asset["source_kind"]; asset_count: number; observation_count: number }
+    >();
     for (const asset of assets) {
       const source = sources.get(asset.source_kind) ?? {
         source_kind: asset.source_kind,

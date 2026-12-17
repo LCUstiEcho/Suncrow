@@ -325,9 +325,7 @@ function graphRgba([red, green, blue]: GraphRgb, alpha: number): string {
 
 function readCoverageGraphPalette(resolvedMode: "light" | "dark"): CoverageGraphPalette {
   const isDark =
-    typeof document !== "undefined"
-      ? document.documentElement.classList.contains("dark")
-      : resolvedMode === "dark";
+    typeof document !== "undefined" ? document.documentElement.classList.contains("dark") : resolvedMode === "dark";
   const fallback = isDark ? DARK_GRAPH_FALLBACK : LIGHT_GRAPH_FALLBACK;
   let rootStyle: CSSStyleDeclaration | null = null;
   let context: CanvasRenderingContext2D | null = null;
@@ -367,7 +365,7 @@ function readCoverageGraphPalette(resolvedMode: "light" | "dark"): CoverageGraph
     outOfScopeFill: graphRgb(mixGraphRgb(background, foreground, isDark ? 0.07 : 0.11)),
     outOfScopeStroke: graphRgb(mixGraphRgb(background, muted, isDark ? 0.36 : 0.54)),
     untestedFill: graphRgb(mixGraphRgb(background, foreground, isDark ? 0.36 : 0.46)),
-    untestedStroke: graphRgb(mixGraphRgb(background, foreground, isDark ? 0.62 : 0.60)),
+    untestedStroke: graphRgb(mixGraphRgb(background, foreground, isDark ? 0.62 : 0.6)),
     testedStroke: isDark ? "#34d399" : "#0f766e",
   };
 }
