@@ -22,9 +22,9 @@ import {
   type SettingsSwitch,
   systemSettingsPageReducer,
 } from "./_state/system-settings-page.reducer";
-import { NoiseProfileCard } from "./noise-profile-card";
-import { GeoIPCard } from "./geoip-card";
 import { AccessPlaneCard } from "./access-plane-card";
+import { GeoIPCard } from "./geoip-card";
+import { NoiseProfileCard } from "./noise-profile-card";
 
 // Renders a translated string, turning <b>…</b> and <code>…</code> spans into elements, so a sentence with emphasis stays one key.
 function rich(s: string): React.ReactNode[] {

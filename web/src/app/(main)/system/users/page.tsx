@@ -785,9 +785,7 @@ export default function UsersPage() {
                 <DialogTitle className="truncate font-semibold text-lg leading-tight">
                   {selected?.display_name || selected?.username || t("User")}
                 </DialogTitle>
-                <DialogDescription className="mt-1 truncate font-mono text-xs">
-                  {selected?.username}
-                </DialogDescription>
+                <DialogDescription className="mt-1 truncate font-mono text-xs">{selected?.username}</DialogDescription>
                 {selected && (
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     <Badge variant={selected.role === "admin" ? "default" : "secondary"}>
@@ -1112,9 +1110,7 @@ export default function UsersPage() {
                           <span className="min-w-0 truncate font-medium" title={event.action}>
                             {event.action}
                           </span>
-                          <span className="shrink-0 text-muted-foreground tabular-nums">
-                            {time(event.occurred_at)}
-                          </span>
+                          <span className="shrink-0 text-muted-foreground tabular-nums">{time(event.occurred_at)}</span>
                         </div>
                       ))}
                     </div>

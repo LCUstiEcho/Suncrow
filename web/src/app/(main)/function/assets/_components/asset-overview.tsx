@@ -456,8 +456,8 @@ export function AssetOverviewPanel({
                   </div>
                   {((health.invalid_screenshot_refs ?? 0) > 0 || (health.stale_screenshot_jobs ?? 0) > 0) && (
                     <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-2.5 py-2 text-[11px] text-amber-700 dark:text-amber-400">
-                      {t("Invalid screenshot refs")}: {health.invalid_screenshot_refs ?? 0} ·{" "}
-                      {t("Stale jobs")}: {health.stale_screenshot_jobs ?? 0}
+                      {t("Invalid screenshot refs")}: {health.invalid_screenshot_refs ?? 0} · {t("Stale jobs")}:{" "}
+                      {health.stale_screenshot_jobs ?? 0}
                     </div>
                   )}
                 </>
@@ -476,7 +476,6 @@ export function AssetOverviewPanel({
               </Button>
             </CardContent>
           </Card>
-
         </div>
       </div>
     </div>

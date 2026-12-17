@@ -411,10 +411,7 @@ export default function ScanJobsPage() {
         </Card>
       ) : (
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <Table
-            className="min-w-[1120px]"
-            containerClassName="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-          >
+          <Table className="min-w-[1120px]" containerClassName="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-9 pl-4">
