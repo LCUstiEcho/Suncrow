@@ -35,7 +35,7 @@ export type SettingsStatus = {
 };
 
 function scrollToElement(id: string) {
-  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 function focusSearch() {
@@ -61,6 +61,7 @@ export function SettingsLayout({
 }) {
   const [query, setQuery] = React.useState("");
   const [activeCategory, setActiveCategory] = React.useState(categories.at(0)?.id ?? "");
+  const [pendingJump, setPendingJump] = React.useState<{ id: string; nonce: number } | null>(null);
 
   const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const searching = tokens.length > 0;
@@ -77,11 +78,20 @@ export function SettingsLayout({
     }));
     return { category, items, count: items.filter((entry) => entry.visible).length };
   });
-  const totalMatches = visibleCategories.reduce((total, entry) => total + entry.count, 0);
-  const highlightedCategory = searching
-    ? (visibleCategories.find((entry) => entry.category.id === activeCategory && entry.count > 0)?.category.id ??
-      visibleCategories.find((entry) => entry.count > 0)?.category.id)
-    : activeCategory;
+  const searchMatches = visibleCategories.flatMap(({ category, items }) =>
+    items.filter((entry) => entry.visible).map(({ item }) => ({ category, item })),
+  );
+  const activeCategoryData =
+    visibleCategories.find(({ category }) => category.id === activeCategory)?.category ??
+    visibleCategories[0]?.category;
+  const activeCategoryId = activeCategoryData?.id ?? "";
+  const ActiveCategoryIcon = activeCategoryData?.icon;
+  const activeItems = visibleCategories.find(({ category }) => category.id === activeCategoryId)?.items ?? [];
+  const totalMatches = searching ? searchMatches.length : activeItems.length;
+  const PanelIcon = searching ? SearchIcon : ActiveCategoryIcon;
+  const panelTitle = searching ? t("Search settings") : (activeCategoryData?.title ?? "");
+  const panelDescription = searching ? query.trim() : (activeCategoryData?.description ?? "");
+  const panelCount = totalMatches;
 
   const clearSearch = () => {
     setQuery("");
@@ -89,19 +99,27 @@ export function SettingsLayout({
   };
 
   const selectCategory = (id: string) => {
+    if (searching) setQuery("");
     setActiveCategory(id);
-    scrollToElement(`settings-section-${id}`);
   };
 
   const jumpToStatus = (targetId: string) => {
-    const run = () => scrollToElement(`settings-item-${targetId}`);
-    if (query) {
-      setQuery("");
-      window.requestAnimationFrame(() => window.requestAnimationFrame(run));
-    } else {
-      run();
-    }
+    const category = categories.find((entry) => entry.items.some((item) => item.id === targetId));
+    if (query) setQuery("");
+    if (category) setActiveCategory(category.id);
+    setPendingJump((previous) => ({ id: targetId, nonce: (previous?.nonce ?? 0) + 1 }));
   };
+
+  React.useEffect(() => {
+    if (!pendingJump || searching) return;
+    const targetId = pendingJump.id;
+    const category = categories.find((entry) => entry.items.some((item) => item.id === targetId));
+    if (!category || category.id !== activeCategoryId) return;
+    const element = document.getElementById(`settings-item-${targetId}`);
+    if (!element) return;
+    setPendingJump(null);
+    scrollToElement(element.id);
+  }, [activeCategoryId, categories, pendingJump, searching]);
 
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-[112rem] flex-1 flex-col gap-4 md:gap-5">
@@ -176,14 +194,14 @@ export function SettingsLayout({
             >
               {visibleCategories.map(({ category, count }) => {
                 const Icon = category.icon;
-                const active = highlightedCategory === category.id;
+                const active = !searching && activeCategoryId === category.id;
                 const unavailable = searching && count === 0;
                 return (
                   <button
                     key={category.id}
                     type="button"
                     disabled={unavailable}
-                    aria-current={active ? "location" : undefined}
+                    aria-current={active ? "page" : undefined}
                     className={cn(
                       "group flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 lg:w-full lg:min-w-0",
                       categoryButtonClass(active, unavailable),
@@ -207,7 +225,7 @@ export function SettingsLayout({
           </div>
         </aside>
 
-        <div className="min-w-0 flex-1 space-y-6">
+        <div className="min-w-0 flex-1 space-y-4">
           {totalMatches === 0 ? (
             <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-muted/20 px-4 py-10 text-center">
               <SearchIcon aria-hidden="true" className="size-7 text-muted-foreground/60" />
@@ -221,37 +239,45 @@ export function SettingsLayout({
             </div>
           ) : null}
 
-          {visibleCategories.map(({ category, items, count }) => {
-            const Icon = category.icon;
-            return (
-              <section
-                key={category.id}
-                id={`settings-section-${category.id}`}
-                hidden={count === 0}
-                className="scroll-mt-4 space-y-3"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="flex items-center gap-2 font-semibold text-sm">
-                      <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
-                      {category.title}
-                    </h2>
-                    <p className="mt-0.5 text-muted-foreground text-xs">{category.description}</p>
-                  </div>
-                  <Badge variant="outline" className="shrink-0 text-muted-foreground tabular-nums">
-                    {count}
+          {totalMatches > 0 ? (
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="flex items-center gap-2 font-semibold text-sm">
+                  {PanelIcon ? <PanelIcon aria-hidden="true" className="size-4 text-muted-foreground" /> : null}
+                  {panelTitle}
+                </h2>
+                <p className="mt-0.5 text-muted-foreground text-xs">{panelDescription}</p>
+              </div>
+              <Badge variant="outline" className="shrink-0 text-muted-foreground tabular-nums">
+                {panelCount}
+              </Badge>
+            </div>
+          ) : null}
+
+          {totalMatches > 0 && searching ? (
+            <div className="space-y-4">
+              {searchMatches.map(({ category, item }) => (
+                <div key={item.id} className="space-y-1.5">
+                  <Badge variant="outline" className="font-normal text-[11px] text-muted-foreground">
+                    {category.title}
                   </Badge>
+                  <div id={`settings-item-${item.id}`} className="scroll-mt-4">
+                    {item.content}
+                  </div>
                 </div>
-                <div className="space-y-4">
-                  {items.map(({ item, visible }) => (
-                    <div key={item.id} id={`settings-item-${item.id}`} hidden={!visible} className="scroll-mt-4">
-                      {item.content}
-                    </div>
-                  ))}
+              ))}
+            </div>
+          ) : null}
+
+          {totalMatches > 0 && !searching ? (
+            <div className="space-y-4">
+              {activeItems.map(({ item }) => (
+                <div key={item.id} id={`settings-item-${item.id}`} className="scroll-mt-4">
+                  {item.content}
                 </div>
-              </section>
-            );
-          })}
+              ))}
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
