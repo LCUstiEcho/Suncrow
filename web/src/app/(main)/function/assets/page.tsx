@@ -163,7 +163,7 @@ const DATA_TABS: { key: AssetTypeTab; label: string; icon: LucideIcon; tone: str
 ];
 const TABS: { key: AssetTab; label: string; icon: LucideIcon; tone: string }[] = [
   { key: "overview", label: t("Overview"), icon: LayoutDashboardIcon, tone: "bg-cyan-500/12 text-cyan-600" },
-  { key: "priority", label: t("Priority queue"), icon: SparklesIcon, tone: "bg-rose-500/12 text-rose-600" },
+  { key: "priority", label: t("Asset priorities"), icon: SparklesIcon, tone: "bg-rose-500/12 text-rose-600" },
   { key: "families", label: t("Asset families"), icon: WaypointsIcon, tone: "bg-emerald-500/12 text-emerald-600" },
   ...DATA_TABS,
 ];

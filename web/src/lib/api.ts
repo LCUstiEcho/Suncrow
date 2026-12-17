@@ -893,6 +893,41 @@ export const api = {
       `/tasks/${encodeURIComponent(id)}/priority-entries/${scoreId}/business-impact/history?limit=${limit}`,
     ).then((r) => ({ entries: arr(r.entries), count: r.count ?? 0 })),
 
+  // ---- task-independent asset entry priority field ----
+  assetPriorities: (companyId: number | null = null, unassigned = false, limit = 50, offset = 0) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (unassigned) params.set("unassigned", "true");
+    else if (companyId) params.set("company_id", String(companyId));
+    return get<{ entries: AssetPriorityEntry[]; count: number; total: number }>(
+      `/asset-priorities?${params.toString()}`,
+    ).then((r) => ({ entries: arr(r.entries), count: r.count ?? 0, total: r.total ?? 0 }));
+  },
+  refreshAssetPriorities: (companyId: number | null = null, unassigned = false) => {
+    const params = new URLSearchParams();
+    if (unassigned) params.set("unassigned", "true");
+    else if (companyId) params.set("company_id", String(companyId));
+    const suffix = params.size > 0 ? `?${params.toString()}` : "";
+    return post<{
+      result: { model_version: string; asset_count: number; entry_count: number; updated_at: string };
+      refreshed_at: string;
+    }>(`/asset-priorities/refresh${suffix}`, {});
+  },
+  assetPriorityHistory: (scoreId: number, limit = 20) =>
+    get<{ entries: AssetPriorityHistoryEntry[]; count: number }>(
+      `/asset-priorities/${scoreId}/history?limit=${limit}`,
+    ).then((r) => ({ entries: arr(r.entries), count: r.count ?? 0 })),
+  assetPriorityBusinessImpact: (scoreId: number) =>
+    get<{ business_impact: AssetPriorityBusinessImpact | null }>(`/asset-priorities/${scoreId}/business-impact`),
+  setAssetPriorityBusinessImpact: (scoreId: number, rating: number, rationale: string) =>
+    put<{ business_impact: AssetPriorityBusinessImpact }>(`/asset-priorities/${scoreId}/business-impact`, {
+      rating,
+      rationale,
+    }),
+  assetPriorityBusinessImpactHistory: (scoreId: number, limit = 20) =>
+    get<{ entries: AssetPriorityBusinessImpactHistoryEntry[]; count: number }>(
+      `/asset-priorities/${scoreId}/business-impact/history?limit=${limit}`,
+    ).then((r) => ({ entries: arr(r.entries), count: r.count ?? 0 })),
+
   // ---- workspace file manager (workDir) ----
   workspaceList: (path = "") => get<WorkspaceListing>(`/workspace/list?path=${encodeURIComponent(path)}`),
   workspaceRead: (path: string) => get<WorkspaceFile>(`/workspace/read?path=${encodeURIComponent(path)}`),
