@@ -5514,5 +5514,18 @@
   "Update priority": "Atualizar prioridade",
   "Update to calculate priority from stored evidence. No scans are started.": "Atualize para calcular a prioridade a partir das evidências armazenadas. Nenhuma varredura é iniciada.",
   "Updated priorities for {count} assets": "Prioridades atualizadas para {count} ativos",
-  "Weakness": "Fraqueza"
+  "Weakness": "Fraqueza",
+  "Traffic & access": "Tráfego e acesso",
+  "Traffic capture, proxy routing, and access plane controls.": "Captura de tráfego, roteamento por proxy e controles do plano de acesso.",
+  "Scanning & data": "Varredura e dados",
+  "Request pacing and geographic data.": "Ritmo das solicitações e dados geográficos.",
+  "Runtime & tools": "Execução e ferramentas",
+  "Concurrency limits and script runtime.": "Limites de concorrência e ambiente de execução de scripts.",
+  "Agent behavior": "Comportamento dos agentes",
+  "Prompt constraints and experimental capabilities.": "Restrições de prompt e recursos experimentais.",
+  "Search & interaction": "Busca e interação",
+  "Web search and chat input preferences.": "Busca na web e preferências de entrada do chat.",
+  "Search settings": "Pesquisar configurações",
+  "No settings match your search.": "Nenhuma configuração corresponde à sua pesquisa.",
+  "Settings categories": "Categorias de configurações"
 }
