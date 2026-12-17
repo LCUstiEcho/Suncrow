@@ -81,6 +81,26 @@ type Asset struct {
 	TaskSourceNodeID     *int64          `json:"task_source_node_id,omitempty"`
 	Quality              string          `json:"quality,omitempty"`
 	QualityReason        string          `json:"quality_reason,omitempty"`
+	// Priority is the task-independent priority summary attached when the
+	// asset is loaded for the asset inventory UI. It is derived from
+	// asset_entry_scores and is not stored on the assets row itself.
+	Priority *AssetPrioritySummary `json:"priority,omitempty"`
+}
+
+// AssetPrioritySummary is the compact asset-facing view of the highest
+// scored external entry. Full per-entry explanations remain in
+// asset_entry_scores.
+type AssetPrioritySummary struct {
+	ScoreID             int64      `json:"score_id"`
+	EntryKind           string     `json:"entry_kind,omitempty"`
+	EntryKey            string     `json:"entry_key,omitempty"`
+	PriorityScore       *float64   `json:"priority_score"`
+	PriorityBand        string     `json:"priority_band"`
+	ScoreStatus         string     `json:"score_status"`
+	ProfileCompleteness *float64   `json:"profile_completeness,omitempty"`
+	EntryCount          int        `json:"entry_count"`
+	ScoredAt            *time.Time `json:"scored_at,omitempty"`
+	EvidenceUpdatedAt   *time.Time `json:"evidence_updated_at,omitempty"`
 }
 
 // AuthItem is one entry in the auth array.

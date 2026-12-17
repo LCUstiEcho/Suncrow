@@ -324,6 +324,21 @@ export interface Asset {
   task_source_node_id?: number;
   quality?: "ok" | "suspicious";
   quality_reason?: string;
+  /** Task-independent entry priority summary attached by the asset list API. */
+  priority?: AssetPrioritySummary | null;
+}
+
+export interface AssetPrioritySummary {
+  score_id: number;
+  entry_kind?: string;
+  entry_key?: string;
+  priority_score: number | null;
+  priority_band: "critical" | "high" | "normal" | "low" | "insufficient_data" | string;
+  score_status: string;
+  profile_completeness?: number | null;
+  entry_count: number;
+  scored_at?: string | null;
+  evidence_updated_at?: string | null;
 }
 
 export interface AssetPriorityEntry {

@@ -177,4 +177,39 @@ func TestGlobalAssetPriorityQueriesAreCompanyScoped(t *testing.T) {
 			t.Errorf("all-company entries omitted score %d", scoreID)
 		}
 	}
+
+	singleEntries, err := store.ListGlobalAssetPriorityExplanationsForAsset(assetB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(singleEntries) != 1 || singleEntries[0].ScoreID != scoreB {
+		t.Fatalf("asset-specific entries=%+v, want score %d", singleEntries, scoreB)
+	}
+	inventoryAsset, err := store.GetGlobalAssetPriorityInventoryAsset(assetB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inventoryAsset == nil || inventoryAsset.ID != assetB {
+		t.Fatalf("inventory asset=%+v, want asset %d", inventoryAsset, assetB)
+	}
+	missingInventory, err := store.GetGlobalAssetPriorityInventoryAsset(999999999999)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missingInventory != nil {
+		t.Fatalf("missing inventory asset=%+v, want nil", missingInventory)
+	}
+
+	loaded := []*Asset{{ID: assetA}, {ID: assetB}, {ID: assetUnassigned}}
+	if err := store.AttachAssetPriorities(loaded); err != nil {
+		t.Fatal(err)
+	}
+	for _, asset := range loaded {
+		if asset.Priority == nil || asset.Priority.PriorityScore == nil || asset.Priority.EntryCount != 1 {
+			t.Fatalf("asset %d priority summary=%+v, want one scored entry", asset.ID, asset.Priority)
+		}
+	}
+	if got := *loaded[0].Priority.PriorityScore; got != 92 {
+		t.Fatalf("asset A summary score=%v, want 92", got)
+	}
 }

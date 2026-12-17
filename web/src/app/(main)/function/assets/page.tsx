@@ -135,11 +135,11 @@ import { AssetOverviewPanel } from "./_components/asset-overview";
 import { planeText } from "./_components/asset-plane-i18n";
 import { AssetPlanePanel } from "./_components/asset-plane-panel";
 import { AssetPlaneSwitch } from "./_components/asset-plane-switch";
-import { AssetPriorityPanel } from "./_components/asset-priority-panel";
+import { AssetPriorityCell, AssetPriorityDetail } from "./_components/asset-priority-detail";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
-type AssetTab = "overview" | "families" | "priority" | AssetTypeTab;
+type AssetTab = "overview" | "families" | AssetTypeTab;
 type CompanyFilterOption = {
   id: string;
   label: string;
@@ -163,7 +163,6 @@ const DATA_TABS: { key: AssetTypeTab; label: string; icon: LucideIcon; tone: str
 ];
 const TABS: { key: AssetTab; label: string; icon: LucideIcon; tone: string }[] = [
   { key: "overview", label: t("Overview"), icon: LayoutDashboardIcon, tone: "bg-cyan-500/12 text-cyan-600" },
-  { key: "priority", label: t("Asset priorities"), icon: SparklesIcon, tone: "bg-rose-500/12 text-rose-600" },
   { key: "families", label: t("Asset families"), icon: WaypointsIcon, tone: "bg-emerald-500/12 text-emerald-600" },
   ...DATA_TABS,
 ];
@@ -411,6 +410,7 @@ export default function AssetsPage() {
   const [overview, setOverview] = React.useState<AssetOverview | null>(null);
   const [health, setHealth] = React.useState<AssetHealth | null>(null);
   const [overviewLoading, setOverviewLoading] = React.useState(false);
+  const [priorityRefreshing, setPriorityRefreshing] = React.useState(false);
 
   const selectPlane = React.useCallback(
     (next: AssetPlane) => {
@@ -505,6 +505,26 @@ export default function AssetsPage() {
     if (qualityOpen) void loadQualityRows();
   }, [loadMeta, loadQuality, loadOverview, loadHealth, loadQualityRows, qualityOpen, plane]);
 
+  const refreshPriorities = React.useCallback(async () => {
+    if (priorityRefreshing) return;
+    setPriorityRefreshing(true);
+    try {
+      const refreshed = await api.refreshAssetPriorities(companyId, unassignedOnly);
+      toast.success(
+        t("Updated priorities for {count} assets", {
+          count: refreshed.result?.asset_count ?? 0,
+        }),
+      );
+      refresh();
+    } catch (error) {
+      toast.error(
+        t("Failed to update asset priorities: {error}", { error: String((error as Error)?.message ?? error) }),
+      );
+    } finally {
+      setPriorityRefreshing(false);
+    }
+  }, [companyId, unassignedOnly, priorityRefreshing, refresh]);
+
   React.useEffect(() => {
     loadMeta();
   }, [loadMeta]);
@@ -532,7 +552,7 @@ export default function AssetsPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is an explicit manual-reload trigger.
   React.useEffect(() => {
     if (plane !== "external") return;
-    if (tab === "overview" || tab === "families" || tab === "priority") return;
+    if (tab === "overview" || tab === "families") return;
     const request = ++assetsRequestRef.current;
     const dsl = effectiveQuery;
     dispatch({ type: "list/loadStarted" });
@@ -704,7 +724,7 @@ export default function AssetsPage() {
   const [exportScope, setExportScope] = React.useState<"current" | "company">("current");
   const [exporting, setExporting] = React.useState(false);
   const companyScopeAvailable = Boolean(companyId) && !unassignedOnly;
-  const exportTabForcesCompany = tab === "overview" || tab === "families" || tab === "priority";
+  const exportTabForcesCompany = tab === "overview" || tab === "families";
   const effectiveExportScope =
     (exportTabForcesCompany || exportScope === "company") && companyScopeAvailable ? "company" : "current";
   const exportCount = effectiveExportScope === "company" ? totalAssets : total;
@@ -1007,6 +1027,18 @@ export default function AssetsPage() {
                   <DownloadIcon className="size-4" />
                   {exporting ? t("Exporting…") : t("Export")}
                 </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={priorityRefreshing}
+                  title={t(
+                    "Recalculate asset priorities from stored evidence; no scans or network probes are started.",
+                  )}
+                  onClick={() => void refreshPriorities()}
+                >
+                  <SparklesIcon className={cn("size-4", priorityRefreshing && "animate-pulse")} />
+                  {priorityRefreshing ? t("Updating…") : t("Update asset priorities")}
+                </Button>
                 <RefreshButton busy={loading} onClick={refresh} />
               </>
             )}
@@ -1064,7 +1096,7 @@ export default function AssetsPage() {
                 >
                   <item.icon className={cn("size-3.5", active && "text-primary")} />
                   <span>{item.label}</span>
-                  {item.key !== "families" && item.key !== "priority" && (
+                  {item.key !== "families" && (
                     <span
                       className={cn(
                         "rounded px-1.5 py-0.5 text-[10px] tabular-nums",
@@ -1080,8 +1112,8 @@ export default function AssetsPage() {
           </div>
 
           <div className="flex flex-wrap items-start gap-2">
-            {tab !== "overview" && tab !== "families" && tab !== "priority" && searchBox}
-            {tab !== "overview" && tab !== "families" && tab !== "priority" && (
+            {tab !== "overview" && tab !== "families" && searchBox}
+            {tab !== "overview" && tab !== "families" && (
               <div className="mt-[5px] flex min-w-0 flex-wrap items-center gap-2">
                 <AssetFacetFilter
                   type={tab}
@@ -1092,7 +1124,7 @@ export default function AssetsPage() {
                 />
               </div>
             )}
-            {tab !== "overview" && tab !== "families" && tab !== "priority" && (
+            {tab !== "overview" && tab !== "families" && (
               <div className="ml-auto mt-[5px] shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
                 {t("{count} assets", { count: total })}
               </div>
@@ -1121,8 +1153,6 @@ export default function AssetsPage() {
               onRefresh={refresh}
               onBackfillCollection={() => void openBackfill()}
             />
-          ) : tab === "priority" ? (
-            <AssetPriorityPanel companyId={companyId} unassigned={unassignedOnly} />
           ) : tab === "families" ? (
             <AssetFamiliesPanel
               companyId={companyId}
@@ -1580,7 +1610,8 @@ export default function AssetsPage() {
           <AssetTable
             {...common}
             columns={[
-              { label: t("Domain"), className: "w-[38%]" },
+              { label: t("Domain"), className: "w-[30%]" },
+              { label: t("Priority"), className: "w-32" },
               { label: t("ICP filing"), className: "w-44" },
               { label: t("Company"), className: "w-44" },
               { label: t("Last seen"), className: "w-32" },
@@ -1595,6 +1626,9 @@ export default function AssetsPage() {
                     subtitle={firstNonEmpty(asset.icp)}
                     tone={TAB_META.get(asset.type)?.tone}
                   />
+                </TableCell>
+                <TableCell>
+                  <AssetPriorityCell asset={asset} />
                 </TableCell>
                 <TableCell>
                   <span className="block truncate text-xs">{textOrDash(asset.icp)}</span>
@@ -1613,6 +1647,7 @@ export default function AssetsPage() {
             {...common}
             columns={[
               { label: "IP", className: "w-40" },
+              { label: t("Priority"), className: "w-32" },
               { label: t("C-segment"), className: "w-40" },
               { label: t("Open ports"), className: "w-56" },
               { label: t("Bound domains"), className: "w-60" },
@@ -1629,6 +1664,9 @@ export default function AssetsPage() {
                     subtitle={asset.bound_domains?.length ? asset.bound_domains[0] : undefined}
                     tone={TAB_META.get(asset.type)?.tone}
                   />
+                </TableCell>
+                <TableCell>
+                  <AssetPriorityCell asset={asset} />
                 </TableCell>
                 <TableCell>
                   <span className="font-mono text-xs">{textOrDash(asset.c_segment)}</span>
@@ -1659,7 +1697,8 @@ export default function AssetsPage() {
           <AssetTable
             {...common}
             columns={[
-              { label: t("Domain"), className: "w-[32%]" },
+              { label: t("Domain"), className: "w-[30%]" },
+              { label: t("Priority"), className: "w-32" },
               { label: t("Root domain"), className: "w-48" },
               { label: t("Record type"), className: "w-28" },
               { label: t("Record value"), className: "w-64" },
@@ -1676,6 +1715,9 @@ export default function AssetsPage() {
                     subtitle={firstNonEmpty(asset.root_domain)}
                     tone={TAB_META.get(asset.type)?.tone}
                   />
+                </TableCell>
+                <TableCell>
+                  <AssetPriorityCell asset={asset} />
                 </TableCell>
                 <TableCell>
                   <span className="font-mono text-xs">{textOrDash(asset.root_domain)}</span>
@@ -1701,7 +1743,8 @@ export default function AssetsPage() {
           <AssetTable
             {...common}
             columns={[
-              { label: t("App"), className: "w-[36%]" },
+              { label: t("App"), className: "w-[32%]" },
+              { label: t("Priority"), className: "w-32" },
               { label: t("Category"), className: "w-36" },
               { label: t("ICP filing"), className: "w-40" },
               { label: t("Company"), className: "w-40" },
@@ -1717,6 +1760,9 @@ export default function AssetsPage() {
                     subtitle={firstNonEmpty(asset.bundle_id)}
                     tone={TAB_META.get(asset.type)?.tone}
                   />
+                </TableCell>
+                <TableCell>
+                  <AssetPriorityCell asset={asset} />
                 </TableCell>
                 <TableCell>
                   <span className="text-xs">{textOrDash(asset.category)}</span>
@@ -1738,7 +1784,8 @@ export default function AssetsPage() {
             {...common}
             columns={[
               { label: t("Preview"), className: "w-24" },
-              { label: t("Service"), className: "w-[34%]" },
+              { label: t("Service"), className: "w-[30%]" },
+              { label: t("Priority"), className: "w-32" },
               { label: t("Status"), className: "w-32" },
               { label: t("Fingerprint"), className: "w-56" },
               { label: t("Company"), className: "w-36" },
@@ -1777,6 +1824,9 @@ export default function AssetsPage() {
                     />
                   </TableCell>
                   <TableCell>
+                    <AssetPriorityCell asset={asset} />
+                  </TableCell>
+                  <TableCell>
                     <StatusCell status={asset.status_code} title={asset.page_title} />
                   </TableCell>
                   <TableCell>
@@ -1810,7 +1860,8 @@ export default function AssetsPage() {
             {...common}
             columns={[
               { label: t("Method"), className: "w-20" },
-              { label: t("URL"), className: "w-[50%]" },
+              { label: t("URL"), className: "w-[38%]" },
+              { label: t("Priority"), className: "w-32" },
               { label: t("Params"), className: "w-64" },
               { label: t("Company"), className: "w-40" },
               { label: t("Last seen"), className: "w-32" },
@@ -1829,6 +1880,9 @@ export default function AssetsPage() {
                     href={httpHref(asset.url)}
                     tone={TAB_META.get(asset.type)?.tone}
                   />
+                </TableCell>
+                <TableCell>
+                  <AssetPriorityCell asset={asset} />
                 </TableCell>
                 <TableCell>
                   <CappedBadges items={paramsLabel(asset)} max={2} mono />
@@ -1883,7 +1937,7 @@ function AssetTable({
   return (
     <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
       <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
-        <Table className="min-w-[1040px] table-fixed">
+        <Table className="min-w-[1200px] table-fixed">
           <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-20 [&_th]:bg-card">
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-9">
@@ -2646,6 +2700,12 @@ function AssetDetailSheet({
       setEnrichBusy(false);
     }
   };
+  const handlePriorityChanged = async () => {
+    if (!assetID) return;
+    const next = await api.asset(assetID).catch(() => null);
+    if (next) onAssetUpdated(next);
+    onRefresh();
+  };
   if (!asset) {
     return <Sheet open={false} onOpenChange={(open) => !open && onClose()} />;
   }
@@ -2845,6 +2905,7 @@ function AssetDetailSheet({
                   </div>
                 </section>
               )}
+              <AssetPriorityDetail asset={asset} onChanged={() => void handlePriorityChanged()} />
               {isReservedAssetIP(asset.ip) && (
                 <section className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-2.5">
                   <div className="flex items-center gap-1.5 font-medium text-[11px] text-amber-700 dark:text-amber-400">

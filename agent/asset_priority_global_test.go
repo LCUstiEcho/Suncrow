@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -61,5 +62,16 @@ func TestRecomputeGlobalAssetPrioritiesIsTaskIndependent(t *testing.T) {
 	}
 	if _, ok := reasons[0]["recommended_actions"]; ok {
 		t.Fatalf("task-specific recommended_actions leaked into global score: %s", string(*stored))
+	}
+
+	single, err := RecomputeGlobalAssetPriorityByID(context.Background(), d.Assets(), assetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if single.AssetCount != 1 || single.EntryCount < 1 {
+		t.Fatalf("single-asset refresh result=%+v, want one asset and at least one entry", single)
+	}
+	if _, err := RecomputeGlobalAssetPriorityByID(context.Background(), d.Assets(), 999999999999); !errors.Is(err, ErrAssetPriorityNotFound) {
+		t.Fatalf("missing asset error=%v, want ErrAssetPriorityNotFound", err)
 	}
 }

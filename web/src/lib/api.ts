@@ -912,6 +912,16 @@ export const api = {
       refreshed_at: string;
     }>(`/asset-priorities/refresh${suffix}`, {});
   },
+  assetPriorityEntries: (assetId: number) =>
+    get<{ entries: AssetPriorityEntry[]; count: number }>(`/asset-priorities?asset_id=${assetId}`).then((r) => ({
+      entries: arr(r.entries),
+      count: r.count ?? 0,
+    })),
+  refreshAssetPriority: (assetId: number) =>
+    post<{
+      result: { model_version: string; asset_count: number; entry_count: number; updated_at: string };
+      refreshed_at: string;
+    }>(`/asset-priorities/refresh?asset_id=${assetId}`, {}),
   assetPriorityHistory: (scoreId: number, limit = 20) =>
     get<{ entries: AssetPriorityHistoryEntry[]; count: number }>(
       `/asset-priorities/${scoreId}/history?limit=${limit}`,

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -80,6 +81,8 @@ type GlobalAssetPriorityRefreshResult struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+var ErrAssetPriorityNotFound = errors.New("asset priority not found")
+
 // RecomputeGlobalAssetPriorities refreshes the persisted entry-priority field
 // for external assets in the selected company inventory. It reads only stored
 // evidence and never requires or mutates a task.
@@ -127,6 +130,46 @@ func RecomputeGlobalAssetPriorities(
 	}
 	result.UpdatedAt = time.Now().UTC()
 	return result, nil
+}
+
+// RecomputeGlobalAssetPriorityByID refreshes the task-independent priority
+// field for a single external asset. It reads stored evidence only.
+func RecomputeGlobalAssetPriorityByID(
+	ctx context.Context,
+	assetStore *db.AssetStore,
+	assetID int64,
+) (*GlobalAssetPriorityRefreshResult, error) {
+	if assetStore == nil {
+		return nil, fmt.Errorf("asset store is required")
+	}
+	if assetID <= 0 {
+		return nil, ErrAssetPriorityNotFound
+	}
+	item, err := assetStore.GetGlobalAssetPriorityInventoryAsset(assetID)
+	if err != nil {
+		return nil, fmt.Errorf("load priority inventory asset: %w", err)
+	}
+	if item == nil {
+		return nil, ErrAssetPriorityNotFound
+	}
+	assets, err := assetStore.GetByIDs([]int64{assetID})
+	if err != nil {
+		return nil, fmt.Errorf("load asset details: %w", err)
+	}
+	if len(assets) == 0 {
+		return nil, ErrAssetPriorityNotFound
+	}
+	labels := map[int64]string{item.ID: item.Label}
+	candidates, err := evaluatePriorityAssets(ctx, assetStore, assets, labels, priorityEvaluationOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return &GlobalAssetPriorityRefreshResult{
+		ModelVersion: "asset-priority-v2-preview",
+		AssetCount:   len(assets),
+		EntryCount:   len(candidates),
+		UpdatedAt:    time.Now().UTC(),
+	}, nil
 }
 
 type priorityEvaluationOptions struct {
