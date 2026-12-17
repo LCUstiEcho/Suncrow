@@ -139,7 +139,7 @@ import { AssetPriorityPanel } from "./_components/asset-priority-panel";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
-type AssetTab = "overview" | "families" | AssetTypeTab;
+type AssetTab = "overview" | "families" | "priority" | AssetTypeTab;
 type CompanyFilterOption = {
   id: string;
   label: string;
@@ -163,6 +163,7 @@ const DATA_TABS: { key: AssetTypeTab; label: string; icon: LucideIcon; tone: str
 ];
 const TABS: { key: AssetTab; label: string; icon: LucideIcon; tone: string }[] = [
   { key: "overview", label: t("Overview"), icon: LayoutDashboardIcon, tone: "bg-cyan-500/12 text-cyan-600" },
+  { key: "priority", label: t("Priority queue"), icon: SparklesIcon, tone: "bg-rose-500/12 text-rose-600" },
   { key: "families", label: t("Asset families"), icon: WaypointsIcon, tone: "bg-emerald-500/12 text-emerald-600" },
   ...DATA_TABS,
 ];
@@ -531,7 +532,7 @@ export default function AssetsPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is an explicit manual-reload trigger.
   React.useEffect(() => {
     if (plane !== "external") return;
-    if (tab === "overview" || tab === "families") return;
+    if (tab === "overview" || tab === "families" || tab === "priority") return;
     const request = ++assetsRequestRef.current;
     const dsl = effectiveQuery;
     dispatch({ type: "list/loadStarted" });
@@ -703,7 +704,7 @@ export default function AssetsPage() {
   const [exportScope, setExportScope] = React.useState<"current" | "company">("current");
   const [exporting, setExporting] = React.useState(false);
   const companyScopeAvailable = Boolean(companyId) && !unassignedOnly;
-  const exportTabForcesCompany = tab === "overview" || tab === "families";
+  const exportTabForcesCompany = tab === "overview" || tab === "families" || tab === "priority";
   const effectiveExportScope =
     (exportTabForcesCompany || exportScope === "company") && companyScopeAvailable ? "company" : "current";
   const exportCount = effectiveExportScope === "company" ? totalAssets : total;
@@ -987,7 +988,6 @@ export default function AssetsPage() {
             </Button>
             {plane === "external" && (
               <>
-                <AssetPriorityPanel companyId={companyId} />
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/function/sync">
                     <FolderSync className="size-4" />
@@ -1064,7 +1064,7 @@ export default function AssetsPage() {
                 >
                   <item.icon className={cn("size-3.5", active && "text-primary")} />
                   <span>{item.label}</span>
-                  {item.key !== "families" && (
+                  {item.key !== "families" && item.key !== "priority" && (
                     <span
                       className={cn(
                         "rounded px-1.5 py-0.5 text-[10px] tabular-nums",
@@ -1080,8 +1080,8 @@ export default function AssetsPage() {
           </div>
 
           <div className="flex flex-wrap items-start gap-2">
-            {tab !== "overview" && tab !== "families" && searchBox}
-            {tab !== "overview" && tab !== "families" && (
+            {tab !== "overview" && tab !== "families" && tab !== "priority" && searchBox}
+            {tab !== "overview" && tab !== "families" && tab !== "priority" && (
               <div className="mt-[5px] flex min-w-0 flex-wrap items-center gap-2">
                 <AssetFacetFilter
                   type={tab}
@@ -1092,7 +1092,7 @@ export default function AssetsPage() {
                 />
               </div>
             )}
-            {tab !== "overview" && tab !== "families" && (
+            {tab !== "overview" && tab !== "families" && tab !== "priority" && (
               <div className="ml-auto mt-[5px] shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
                 {t("{count} assets", { count: total })}
               </div>
@@ -1121,6 +1121,8 @@ export default function AssetsPage() {
               onRefresh={refresh}
               onBackfillCollection={() => void openBackfill()}
             />
+          ) : tab === "priority" ? (
+            <AssetPriorityPanel companyId={companyId} unassigned={unassignedOnly} />
           ) : tab === "families" ? (
             <AssetFamiliesPanel
               companyId={companyId}

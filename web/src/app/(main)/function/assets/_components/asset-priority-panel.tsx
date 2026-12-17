@@ -2,19 +2,11 @@
 
 import * as React from "react";
 
-import { RefreshCwIcon, SparklesIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -269,9 +261,16 @@ function PriorityEntryCard({ entry, taskId, onImpactSaved }: { entry: AssetPrior
   );
 }
 
-export function AssetPriorityPanel({ companyId }: { companyId: number | null }) {
-  const [open, setOpen] = React.useState(false);
+export function AssetPriorityPanel({
+  companyId,
+  unassigned = false,
+}: {
+  companyId: number | null;
+  unassigned?: boolean;
+}) {
   const [tasks, setTasks] = React.useState<Task[]>([]);
+  const [tasksLoading, setTasksLoading] = React.useState(true);
+  const [tasksError, setTasksError] = React.useState("");
   const [taskId, setTaskId] = React.useState("");
   const [entries, setEntries] = React.useState<AssetPriorityEntry[]>([]);
   const [decisions, setDecisions] = React.useState<AssetPriorityDecision[] | null>(null);
@@ -279,42 +278,69 @@ export function AssetPriorityPanel({ companyId }: { companyId: number | null }) 
   const [total, setTotal] = React.useState(0);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
+  const entriesRequestRef = React.useRef(0);
+  const decisionsRequestRef = React.useRef(0);
 
   React.useEffect(() => {
-    if (!open) return;
     let alive = true;
+    entriesRequestRef.current++;
+    setTasks([]);
+    setTasksLoading(true);
+    setTasksError("");
+    setTaskId("");
+    setEntries([]);
+    setTotal(0);
+    setLoading(false);
+    setDecisions(null);
+    setDecisionsLoading(false);
+    setError("");
+    if (unassigned) {
+      setTasksLoading(false);
+      return () => {
+        alive = false;
+      };
+    }
     void api
       .tasks(companyId)
       .then(({ tasks: rows }) => {
         if (!alive) return;
         setTasks(rows);
-        setTaskId((current) => current || rows.find((task) => task.active)?.id || rows[0]?.id || "");
+        setTaskId(rows.find((task) => task.active)?.id || rows[0]?.id || "");
       })
       .catch((cause: unknown) => {
-        if (alive) setError(cause instanceof Error ? cause.message : t("Failed to load tasks."));
+        if (!alive) return;
+        setTasksError(cause instanceof Error ? cause.message : t("Failed to load tasks."));
+        setTaskId("");
+      })
+      .finally(() => {
+        if (alive) setTasksLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [companyId, open]);
+  }, [companyId, unassigned]);
 
   const loadEntries = React.useCallback(
     async (offset = 0) => {
+      const request = ++entriesRequestRef.current;
       if (!taskId) {
         setEntries([]);
         setTotal(0);
+        setLoading(false);
         return;
       }
       setLoading(true);
       setError("");
       try {
         const result = await api.taskPriorityEntries(taskId, 50, offset);
+        if (request !== entriesRequestRef.current) return;
         setEntries((current) => (offset === 0 ? result.entries : [...current, ...result.entries]));
         setTotal(result.total);
       } catch (cause) {
+        if (request !== entriesRequestRef.current) return;
         setError(cause instanceof Error ? cause.message : t("Failed to load priority entries."));
       } finally {
-        setLoading(false);
+        if (request === entriesRequestRef.current) setLoading(false);
       }
     },
     [taskId],
@@ -322,142 +348,203 @@ export function AssetPriorityPanel({ companyId }: { companyId: number | null }) 
 
   const refreshEntries = React.useCallback(async () => {
     if (!taskId) return;
+    const request = ++entriesRequestRef.current;
     setLoading(true);
     setError("");
     try {
       await api.refreshTaskPriorityEntries(taskId);
       const result = await api.taskPriorityEntries(taskId, 50, 0);
+      if (request !== entriesRequestRef.current) return;
       setEntries(result.entries);
       setTotal(result.total);
     } catch (cause) {
+      if (request !== entriesRequestRef.current) return;
       setError(cause instanceof Error ? cause.message : t("Failed to refresh priority entries."));
     } finally {
-      setLoading(false);
+      if (request === entriesRequestRef.current) setLoading(false);
     }
   }, [taskId]);
 
   const loadDecisions = React.useCallback(async () => {
     if (!taskId) return;
+    const request = ++decisionsRequestRef.current;
     setDecisionsLoading(true);
     setError("");
     try {
       const result = await api.taskPriorityDecisions(taskId);
+      if (request !== decisionsRequestRef.current) return;
       setDecisions(result.entries);
     } catch (cause) {
+      if (request !== decisionsRequestRef.current) return;
       setError(cause instanceof Error ? cause.message : t("Failed to load Planner decision history."));
     } finally {
-      setDecisionsLoading(false);
+      if (request === decisionsRequestRef.current) setDecisionsLoading(false);
     }
   }, [taskId]);
 
   React.useEffect(() => {
-    if (open && taskId) void loadEntries();
-  }, [loadEntries, open, taskId]);
-
-  React.useEffect(() => {
+    entriesRequestRef.current++;
+    decisionsRequestRef.current++;
+    setEntries([]);
+    setTotal(0);
     setDecisions(null);
-  }, [taskId]);
+    setDecisionsLoading(false);
+    setError("");
+    if (taskId) void loadEntries();
+  }, [loadEntries, taskId]);
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm">
-          <SparklesIcon className="size-4" />
-          {t("Priority queue")}
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="max-h-[85vh] max-w-3xl overflow-hidden">
-        <DialogHeader>
-          <DialogTitle>{t("Priority queue")}</DialogTitle>
-          <DialogDescription>
-            {t("Recalculate task scoped priorities from stored evidence; no scans or network probes are started.")}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex min-h-0 flex-col gap-3">
-          <div className="flex gap-2">
-            <NativeSelect value={taskId} onChange={(event) => setTaskId(event.target.value)} className="min-w-0 flex-1">
-              <NativeSelectOption value="">{t("Select a task")}</NativeSelectOption>
-              {tasks.map((task) => (
-                <NativeSelectOption key={task.id} value={task.id}>
-                  {task.name || task.description || `#${task.id}`}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={!taskId || loading}
-              onClick={() => void refreshEntries()}
-              aria-label={t("Recalculate scores")}
-              title={t("Recalculate scores from stored evidence")}
-            >
-              <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
-            </Button>
+    <Card className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-border/60 border-b px-4 py-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-semibold text-sm">{t("Priority queue")}</h2>
+            <Badge variant="secondary" className="font-normal text-[10px]">
+              {t("External assets only")}
+            </Badge>
           </div>
-          <details className="rounded-lg border border-border/60 px-3 py-2 text-xs">
-            <summary
-              className="cursor-pointer select-none text-muted-foreground"
-              onClick={(event) => {
-                if (decisions === null && !decisionsLoading) {
-                  event.preventDefault();
-                  void loadDecisions();
-                }
-              }}
-            >
-              {t("Planner decision history")}
-            </summary>
-            {decisionsLoading && <div className="mt-2 text-muted-foreground">{t("Loading…")}</div>}
-            {decisions !== null && decisions.length === 0 && (
-              <div className="mt-2 text-muted-foreground">{t("No Planner decisions have been recorded for this task.")}</div>
-            )}
-            {decisions?.map((decision) => (
-              <div key={decision.decision_id} className="mt-2 rounded-md bg-muted/40 p-2">
-                <div className="flex flex-wrap gap-x-3 gap-y-1 font-medium">
-                  <span>{decision.decision}</span>
-                  <span>#{decision.score_id}</span>
-                  <span className="font-normal text-muted-foreground">{formatShortDateTime(decision.created_at)}</span>
-                </div>
-                <div className="mt-1 whitespace-pre-wrap text-muted-foreground">{decision.reason}</div>
-                {decision.action_id && <div className="mt-1 text-muted-foreground">{t("Action")}: {decision.action_id}</div>}
-                <details className="mt-1 text-[10px] text-muted-foreground">
-                  <summary className="cursor-pointer select-none">{t("Score snapshot at decision time")}</summary>
-                  <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(decision.snapshot, null, 2)}</pre>
-                </details>
-              </div>
-            ))}
-          </details>
-          <div className="max-h-[58vh] min-h-32 space-y-2 overflow-y-auto pr-1">
-            {error && (
-              <div
-                role="alert"
-                className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-destructive text-sm"
-              >
-                {error}
-              </div>
-            )}
-            {!error && !loading && taskId && entries.length === 0 && (
-              <div className="rounded-lg border border-dashed p-6 text-center text-muted-foreground text-sm">
-                {t(
-                  "No priority snapshots are available for this task yet. Ask the Planner to generate the priority queue.",
-                )}
-              </div>
-            )}
-            {entries.map((entry) => (
-              <PriorityEntryCard key={entry.score_id} entry={entry} taskId={taskId} onImpactSaved={() => void refreshEntries()} />
-            ))}
-            {!error && !loading && entries.length > 0 && total > entries.length && (
-              <div className="flex flex-col items-center gap-2 py-2">
-                <div className="text-center text-muted-foreground text-xs">
-                  {t("Showing {shown} of {total}", { shown: entries.length, total })}
-                </div>
-                <Button variant="outline" size="sm" disabled={loading} onClick={() => void loadEntries(entries.length)}>
-                  {t("Load more")}
-                </Button>
-              </div>
-            )}
-          </div>
+          <p className="mt-1 max-w-3xl text-muted-foreground text-xs">
+            {t("Rank review candidates from stored evidence. Scores do not indicate compromise probability and do not start scans.")}
+          </p>
         </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+        <div className="flex flex-wrap gap-2">
+          <NativeSelect
+            value={taskId}
+            onChange={(event) => setTaskId(event.target.value)}
+            className="min-w-56 flex-1"
+            disabled={tasksLoading || tasks.length === 0}
+            aria-label={t("Select a task")}
+          >
+            <NativeSelectOption value="">
+              {tasksLoading ? t("Loading…") : t("Select a task")}
+            </NativeSelectOption>
+            {tasks.map((task) => (
+              <NativeSelectOption key={task.id} value={task.id}>
+                {task.name || task.description || `#${task.id}`}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!taskId || loading}
+            onClick={() => void refreshEntries()}
+            title={t("Recalculate task scoped priorities from stored evidence; no scans or network probes are started.")}
+          >
+            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
+            {loading ? t("Loading…") : entries.length === 0 ? t("Generate priority queue") : t("Recalculate priority")}
+          </Button>
+        </div>
+        {tasksError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-destructive text-sm"
+          >
+            {tasksError}
+          </div>
+        )}
+        {!tasksLoading && !tasksError && tasks.length === 0 && (
+          <div className="rounded-lg border border-dashed p-6 text-center text-muted-foreground text-sm">
+            {unassigned
+              ? t("Priority queues require a task with approved asset scope. Choose a company or All companies.")
+              : t("No tasks in this company scope. Select another company or create a task first.")}
+          </div>
+        )}
+        {!tasksLoading && tasks.length > 0 && (
+          <>
+            <details className="rounded-lg border border-border/60 px-3 py-2 text-xs">
+              <summary
+                className="cursor-pointer select-none text-muted-foreground"
+                onClick={(event) => {
+                  if (decisions === null && !decisionsLoading) {
+                    event.preventDefault();
+                    void loadDecisions();
+                  }
+                }}
+              >
+                {t("Planner decision history")}
+              </summary>
+              {decisionsLoading && <div className="mt-2 text-muted-foreground">{t("Loading…")}</div>}
+              {decisions !== null && decisions.length === 0 && (
+                <div className="mt-2 text-muted-foreground">
+                  {t("No Planner decisions have been recorded for this task.")}
+                </div>
+              )}
+              {decisions?.map((decision) => (
+                <div key={decision.decision_id} className="mt-2 rounded-md bg-muted/40 p-2">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 font-medium">
+                    <span>{decision.decision}</span>
+                    <span>#{decision.score_id}</span>
+                    <span className="font-normal text-muted-foreground">
+                      {formatShortDateTime(decision.created_at)}
+                    </span>
+                  </div>
+                  <div className="mt-1 whitespace-pre-wrap text-muted-foreground">{decision.reason}</div>
+                  {decision.action_id && (
+                    <div className="mt-1 text-muted-foreground">
+                      {t("Action")}: {decision.action_id}
+                    </div>
+                  )}
+                  <details className="mt-1 text-[10px] text-muted-foreground">
+                    <summary className="cursor-pointer select-none">{t("Score snapshot at decision time")}</summary>
+                    <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all">
+                      {JSON.stringify(decision.snapshot, null, 2)}
+                    </pre>
+                  </details>
+                </div>
+              ))}
+            </details>
+            <div className="min-h-32 flex-1 space-y-2 overflow-y-auto pr-1">
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-destructive text-sm"
+                >
+                  {error}
+                </div>
+              )}
+              {!error && loading && entries.length === 0 && (
+                <div className="flex items-center justify-center gap-2 p-6 text-muted-foreground text-sm">
+                  <RefreshCwIcon className="size-4 animate-spin" />
+                  {t("Loading…")}
+                </div>
+              )}
+              {!error && !loading && taskId && entries.length === 0 && (
+                <div className="rounded-lg border border-dashed p-6 text-center text-muted-foreground text-sm">
+                  <p>
+                    {t("No priority snapshots are available for this task yet. Generate the queue from stored evidence.")}
+                  </p>
+                  <p className="mt-1 text-xs">
+                    {t(
+                      "Generation uses the task's approved scope and stored evidence; it does not start scans or network probes.",
+                    )}
+                  </p>
+                </div>
+              )}
+              {entries.map((entry) => (
+                <PriorityEntryCard
+                  key={entry.score_id}
+                  entry={entry}
+                  taskId={taskId}
+                  onImpactSaved={() => void refreshEntries()}
+                />
+              ))}
+              {!error && !loading && entries.length > 0 && total > entries.length && (
+                <div className="flex flex-col items-center gap-2 py-2">
+                  <div className="text-center text-muted-foreground text-xs">
+                    {t("Showing {shown} of {total}", { shown: entries.length, total })}
+                  </div>
+                  <Button variant="outline" size="sm" disabled={loading} onClick={() => void loadEntries(entries.length)}>
+                    {t("Load more")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </Card>
   );
 }
