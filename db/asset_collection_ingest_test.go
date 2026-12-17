@@ -143,9 +143,15 @@ func TestClaimHTTPIncludesKnownStatusWithoutDetail(t *testing.T) {
 		_, _ = d.Exec(`DELETE FROM asset_completion WHERE asset_id=$1`, assetID)
 		_, _ = d.Exec(`DELETE FROM assets WHERE id=$1`, assetID)
 	})
+	task, err := d.CreateTask(fmt.Sprintf("claim-http-%d", suffix), "collection test", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	taskID := task.ID
 	status := 200
 	if _, err := d.Exec(`
-UPDATE assets SET status_code=$2, task_ids='{1}' WHERE id=$1`, assetID, status); err != nil {
+UPDATE assets SET status_code=$2, task_ids=ARRAY[$3::bigint] WHERE id=$1`, assetID, status, taskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(`DELETE FROM asset_completion WHERE asset_id=$1 AND kind='http'`, assetID); err != nil {

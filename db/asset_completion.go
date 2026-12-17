@@ -92,7 +92,11 @@ func (s *CompletionStore) ClaimHTTP(limit int, retryAfter time.Duration) ([]Comp
                 SELECT 1 FROM asset_http_details h WHERE h.asset_id=a.id
             )
         )
-        AND cardinality(COALESCE(a.task_ids,'{}')) > 0
+        AND EXISTS (
+            SELECT 1 FROM tasks t
+            WHERE t.id = ANY(a.task_ids)
+              AND t.deleted_at IS NULL
+        )
     `
 	return s.claim(CompletionKindHTTP, where, limit, retryAfter)
 }
