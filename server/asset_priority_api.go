@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -28,6 +29,18 @@ func parsePriorityCompanyQuery(r *http.Request) (*int64, bool, error) {
 	return &companyID, false, nil
 }
 
+func parsePriorityAssetQuery(r *http.Request) (int64, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get("asset_id"))
+	if raw == "" {
+		return 0, nil
+	}
+	assetID, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || assetID <= 0 {
+		return 0, fmt.Errorf("invalid asset id")
+	}
+	return assetID, nil
+}
+
 // globalAssetPriorities returns the persisted task-independent priority field
 // for external assets in the selected company inventory.
 func (s *Server) globalAssetPriorities(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +52,24 @@ func (s *Server) globalAssetPriorities(w http.ResponseWriter, r *http.Request) {
 	companyID, unassigned, err := parsePriorityCompanyQuery(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	assetID, err := parsePriorityAssetQuery(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if assetID > 0 {
+		entries, err := as.ListGlobalAssetPriorityExplanationsForAsset(assetID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"entries": entries,
+			"count":   len(entries),
+			"total":   len(entries),
+		})
 		return
 	}
 	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
@@ -66,6 +97,22 @@ func (s *Server) refreshGlobalAssetPriorities(w http.ResponseWriter, r *http.Req
 	companyID, unassigned, err := parsePriorityCompanyQuery(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if assetID, err := parsePriorityAssetQuery(r); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	} else if assetID > 0 {
+		result, err := agent.RecomputeGlobalAssetPriorityByID(r.Context(), as, assetID)
+		if err != nil {
+			if errors.Is(err, agent.ErrAssetPriorityNotFound) {
+				writeErr(w, http.StatusNotFound, "external asset not found")
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"result": result, "refreshed_at": result.UpdatedAt})
 		return
 	}
 	result, err := agent.RecomputeGlobalAssetPriorities(r.Context(), as, companyID, unassigned)

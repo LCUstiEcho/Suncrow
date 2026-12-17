@@ -5510,5 +5510,22 @@
   "No asset priority scores exist in this scope yet. Calculate them from stored evidence.": "当前范围内暂无资产优先级评分。请根据已存证据计算。",
   "Priority is stored per external asset entry and updated from stored evidence. No task is required and no scans are started.": "优先级按外网资产入口存储并根据已存证据更新，不需要绑定任务，也不会启动扫描。",
   "Evidence updated": "证据更新时间",
-  "Load score history": "加载评分历史"
+  "Load score history": "加载评分历史",
+  "Asset profile": "资产画像",
+  "Failed to update asset priorities: {error}": "更新资产优先级失败：{error}",
+  "Insufficient evidence": "证据不足",
+  "Needs update": "待更新",
+  "Not scored yet": "尚未评分",
+  "Priority critical": "紧急",
+  "Priority high": "高",
+  "Priority low": "低",
+  "Priority normal": "中",
+  "Priority score {score} / 100": "优先级 {score}/100",
+  "Priority updated": "优先级已更新",
+  "Review order score": "检查顺序分",
+  "Scored entries": "已评分入口",
+  "Update priority": "更新优先级",
+  "Update to calculate priority from stored evidence. No scans are started.": "点击更新将根据已存证据计算优先级，不会启动扫描。",
+  "Updated priorities for {count} assets": "已更新 {count} 个资产的优先级",
+  "Weakness": "弱点证据"
 }
