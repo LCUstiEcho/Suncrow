@@ -773,7 +773,7 @@ export default function UsersPage() {
       </Dialog>
 
       <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
-        <DialogContent className="flex max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:max-h-[min(90dvh,56rem)]">
+        <DialogContent className="flex max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:max-h-[min(90dvh,56rem)] sm:max-w-4xl">
           <DialogHeader className="shrink-0 border-b bg-gradient-to-br from-muted/60 via-muted/20 to-background px-5 py-5 sm:px-6">
             <div className="flex min-w-0 items-start gap-3.5 pr-9">
               <Avatar className="size-12 shrink-0 ring-1 ring-primary/15">
@@ -825,7 +825,7 @@ export default function UsersPage() {
           </DialogHeader>
 
           {selected && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
               <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-start">
                 <div className="flex min-w-0 flex-col gap-4">
                   <section className="rounded-xl border bg-card/90 p-4 shadow-xs">
