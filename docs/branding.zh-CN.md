@@ -60,16 +60,15 @@ Next.js 会给输出的图标 URL 附加内容哈希，因此新构建通常会�
 主题为了兼容旧 Cookie 保留内部值 `default`，显示名为 Suncrow Mono。改名前的主题 Cookie
 （`neon`、`tangerine`、`soft-pop`、`brutalist`）会由启动脚本映射到新值并自动改写。
 
-当前实现中，Cyan、Gold、Dawn、Jade、Dusk、Ember 6 套家族主题共用
-`web/src/styles/suncrow-family.css`，每个预设只负责颜色令牌。共享层的侧栏选中样式会对
-所有非默认主题生效，但卡片、按钮、标签页和额度条只对家族六套生效；Aurora、Citrus、Iris、
-Signal 4 套旧主题使用独立 preset，登录页也只对这 4 套旧主题设置了专属阴影。完整审查和
-统一方案见 [`theme-audit.zh-CN.md`](theme-audit.zh-CN.md)。
+11 套主题现在全部使用 `web/src/styles/suncrow-family.css` 的共享完成度，预设文件只负责
+颜色和表面令牌。共享层统一覆盖侧栏选中、卡片、按钮、标签页、额度条和选区；
+`SUNCROW_FAMILY_PRESETS` 直接跟随生成的主题值列表，新增预设无需再单独维护家族名单。
+完整审查与落地记录见 [`theme-audit.zh-CN.md`](theme-audit.zh-CN.md)。
 
 登录页使用 `web/src/styles/login.css` 里的 `--login-card-radius` 和
-`--login-card-shadow`。当前所有主题实际共用 `0.625rem` 圆角；专属登录页阴影目前只覆盖
-Signal、Aurora、Iris、Citrus，其余主题使用通用阴影，SSO 页也尚未复用这组变量。相关统一
-计划见 [`theme-audit.zh-CN.md`](theme-audit.zh-CN.md)。
+`--login-card-shadow`。主登录页与 SSO 页统一复用这组变量，所有主题共用 `0.625rem`
+圆角，阴影由当前主题的 `--primary` 推导；品牌区深色底也按当前主题主色着色，不再固定为
+暖黑色。
 
 ## 新增预设
 
@@ -84,8 +83,11 @@ Signal、Aurora、Iris、Citrus，其余主题使用通用阴影，SSO 页也尚
    ```
 
 3. 在 `:root[data-theme-preset="display-name"]` 下定义亮色配色，在
-   `.dark:root[data-theme-preset="display-name"]` 下定义深色配色。需要共享视觉层的新预设请
-   加入 `theme.ts` 的 `SUNCROW_FAMILY_PRESETS`。
+   `.dark:root[data-theme-preset="display-name"]` 下定义深色配色，并为
+   `--background`、`--card`、`--foreground`、`--primary`、`--sidebar`、
+   `--sidebar-accent`、`--border` 提供具体值（可引用同块内其他令牌）。所有已注册预设
+   自动使用共享完成度；同时要在生成器的 `GROUP_BY_VALUE` 中为它指定
+   `neutral` / `cool` / `warm` 分组。
 4. 沿用默认主题的语义令牌名称（`--background`、`--foreground`、`--card`、`--primary`、
    `--sidebar-*`、`--chart-*`、各类阴影等），不要在组件中写死颜色。
 5. 在 `web/src/app/globals.css` 中导入新的预设 CSS 文件。
@@ -93,6 +95,7 @@ Signal、Aurora、Iris、Citrus，其余主题使用通用阴影，SSO 页也尚
 7. 在亮色和深色模式下分别检查新预设，然后执行：
 
    ```bash
+   npm run test:themes
    npx tsc --noEmit -p tsconfig.json
    npm run build
    ```
