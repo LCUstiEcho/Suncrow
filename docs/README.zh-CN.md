@@ -94,6 +94,7 @@ English: [Documentation index](README.md)
 | [`llm-providers.md`](llm-providers.md) · [`llm-providers.zh-CN.md`](llm-providers.zh-CN.md) | 服务商配置档案、连接检查、凭据池与额度行为。 | 指南 |
 | [`mcp-server.zh-CN.md`](mcp-server.zh-CN.md) | 只读 MCP Streamable HTTP 端点、11 个工具、脱敏与审计语义。 | 指南 |
 | [`chat-bridge.md`](chat-bridge.md) | 入站聊天机器人桥架构与操作员工作流。 | 指南 |
+| [`chat-mentions-design.zh-CN.md`](chat-mentions-design.zh-CN.md) | 对话 `@` 通用资源引用的种类注册、身份生命周期、一致快照、幂等提交、搜索权限、共享编辑器与草稿、聊天桥边界及主题样式。 | 指南 |
 | [`../sidequestion/README.md`](../sidequestion/README.md) | 在运行中向人工提问，而不中止或破坏当前意图。 | 指南 |
 | [`../knowledge/README.md`](../knowledge/README.md) | 内置 ATT&CK、CWE 与 WSTG 知识来源及许可证。 | 参考 |
 | [`context-telemetry.md`](context-telemetry.md) | LLM 上下文大小遥测与预算阶段说明。 | 参考 |

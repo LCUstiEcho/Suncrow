@@ -7,6 +7,10 @@ All notable changes to Suncrow are documented in this file. The format is based 
 
 ### Added
 
+- **Unified resource mentions:** structured `@` references for assets, findings and companies
+  across chat, task chat, workers and side questions, with permission-filtered search, immutable
+  snapshots, lifecycle and failure recovery, idempotent submission, durable worker delivery,
+  legacy message migration and responsive editor styling.
 - **Unified asset ingest pipeline:** single `AssetIngestService` and `asset_ingest_*` migration for
   external, intranet and cloud observations; strict company/scope authorization, idempotent
   batches, snapshot manifest/stale handling, candidates/conflicts, field claims, task references

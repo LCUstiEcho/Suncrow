@@ -104,7 +104,7 @@ storage, execution paths, integrations and console are developed in this tree.
 
 | Area | Shipped in current `main` |
 | --- | --- |
-| **Product and UX** | Suncrow identity, logo and favicons; 11 theme presets with light/dark token sets; six locales; reorganized navigation, responsive tables, dialogs, filters and asset export workflows. |
+| **Product and UX** | Suncrow identity, logo and favicons; 11 theme presets with light/dark token sets; six locales; unified `@` resource mentions for assets, findings and companies across chat, task chat, workers and side questions; reorganized navigation, responsive tables, dialogs, filters and asset export workflows. |
 | **Asset intelligence** | External / intranet / cloud resource planes with unified references and ownership; external six-type inventory; AD, Entra ID and internal-scan source contracts; FOFA, Hunter, App Store, ICP, ScopeSentry, traffic and agent sources; DNS/HTTP/TLS/RDAP/ASN enrichment; favicon and company-logo handling; families, quality review, health reports, CSV/JSON/XLSX exports; CISA KEV / NVD / EPSS risk calendar. |
 | **Scan plane** | 13 digest-pinned engines and 25 built-in workflows; on-demand and scheduled jobs; local/remote nodes with heartbeats, drain/maintenance/revocation and upgrades; content library, signed content sources and release quality gates; web fingerprints, page monitors, field-level diffs, candidate dedup and reproducible benchmarks. |
 | **Access plane** | WebShell connections and workspace; Sliver server plus adapter as isolated containers; provider, listener, payload, session and task views; asynchronous post-exploitation action ledger, approval bridge, artifacts, secret redaction and audit; AI access tools constrained by task scope and initiator permissions. |
@@ -118,7 +118,7 @@ The console is organized around operator work, not backend packages.
 
 | Navigation group | What is inside |
 | --- | --- |
-| **Functions** | Overview, Chat, Tasks, and Findings with evidence and reports. |
+| **Functions** | Overview, Chat with unified `@` resource mentions, Tasks, and Findings with evidence and reports. |
 | **Assets** | Risk calendar, external/intranet/cloud assets, asset families, and companies with authorization scopes. |
 | **Scan** | On-demand jobs, scheduled jobs, scan nodes, config & monitoring (content library, page monitors, collector plugins, ingest hooks), and workflows. |
 | **Access** | Access plane overview, WebShell workspace and C2 server/session control. |

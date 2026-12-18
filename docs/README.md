@@ -96,6 +96,7 @@ in Chinese.
 | [`llm-providers.md`](llm-providers.md) · [`llm-providers.zh-CN.md`](llm-providers.zh-CN.md) | Provider profiles, connection checks, credential pools and quota behavior. | Guide |
 | [`mcp-server.zh-CN.md`](mcp-server.zh-CN.md) | Read-only MCP Streamable HTTP endpoint, 11 tools, redaction and audit semantics. | Guide |
 | [`chat-bridge.md`](chat-bridge.md) | Inbound chat-bot bridge architecture and operator workflow. | Guide |
+| [`chat-mentions-design.zh-CN.md`](chat-mentions-design.zh-CN.md) | Resource-kind registry, identity lifecycle, consistent snapshots, idempotent submission, scoped search, shared composer and drafts, chat-bridge boundaries, and theme styling for general chat `@` mentions. | Guide |
 | [`../sidequestion/README.md`](../sidequestion/README.md) | Asking a human mid-run without aborting or corrupting the active intent. | Guide |
 | [`../knowledge/README.md`](../knowledge/README.md) | Bundled ATT&CK, CWE and WSTG knowledge sources and licenses. | Reference |
 | [`context-telemetry.md`](context-telemetry.md) | LLM context-size telemetry and budgeting phase notes. | Reference |
