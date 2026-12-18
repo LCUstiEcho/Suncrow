@@ -66,18 +66,16 @@ The default neutral theme keeps the compatibility value `default` and is display
 Mono. Theme cookies written before the rename (`neon`, `tangerine`, `soft-pop`, `brutalist`)
 are mapped to the new values by the boot script and rewritten automatically.
 
-In the current implementation, Cyan, Gold, Dawn, Jade, Dusk and Ember share
-`web/src/styles/suncrow-family.css`; each preset supplies only its colour tokens. The active
-sidebar rules apply to all non-default presets, while card, button, tab and quota rules apply
-only to those six family presets. Aurora, Citrus, Iris and Signal keep independent presets, and
-the login page only special-cases those four legacy presets. See
-[`theme-audit.zh-CN.md`](theme-audit.zh-CN.md) for the full review and unification plan.
+All 11 presets now share the finish in `web/src/styles/suncrow-family.css`; each preset file
+only supplies colour and surface tokens. The shared layer covers sidebar selection, cards,
+buttons, tabs, quota bars and text selection. `SUNCROW_FAMILY_PRESETS` follows the generated
+theme value list, so adding a preset no longer requires maintaining a second family allowlist.
+See [`theme-audit.zh-CN.md`](theme-audit.zh-CN.md) for the review and implementation record.
 
 The login page uses `--login-card-radius` and `--login-card-shadow` from
-`web/src/styles/login.css`. Today all presets share the same `0.625rem` radius; dedicated
-login shadows cover only Signal, Aurora, Iris and Citrus, the other presets use the shared
-default, and the SSO page does not yet reuse these variables. See
-[`theme-audit.zh-CN.md`](theme-audit.zh-CN.md) for the planned unification.
+`web/src/styles/login.css`. The sign-in and SSO pages share the same variables, every preset
+uses the `0.625rem` radius, and the card shadow is derived from the active `--primary`. The
+brand stage backdrop is also tinted from the active primary instead of a fixed warm black.
 
 ## Adding a preset
 
@@ -92,8 +90,11 @@ default, and the SSO page does not yet reuse these variables. See
    ```
 
 3. Define the light palette under `:root[data-theme-preset="display-name"]` and the dark
-   palette under `.dark:root[data-theme-preset="display-name"]`. Add family palettes to
-   `SUNCROW_FAMILY_PRESETS` in `theme.ts` to inherit the shared family finish.
+   palette under `.dark:root[data-theme-preset="display-name"]`. Provide concrete values for
+   `--background`, `--card`, `--foreground`, `--primary`, `--sidebar`, `--sidebar-accent` and
+   `--border` (simple `var(...)` references within the same block are resolved). Every
+   registered preset inherits the shared finish; add its `neutral` / `cool` / `warm` group to
+   `GROUP_BY_VALUE` in the generator.
 4. Keep the semantic token names used by the default theme (`--background`, `--foreground`,
    `--card`, `--primary`, `--sidebar-*`, `--chart-*`, shadows and so on). Do not hard-code
    colours in components.
@@ -102,6 +103,7 @@ default, and the SSO page does not yet reuse these variables. See
 7. Check the new preset in both light and dark modes, then run:
 
    ```bash
+   npm run test:themes
    npx tsc --noEmit -p tsconfig.json
    npm run build
    ```
