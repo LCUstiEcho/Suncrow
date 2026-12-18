@@ -5659,5 +5659,11 @@
   "Failed to record review: {error}": "Không thể ghi nhận đánh giá: {error}",
   "Reviews": "Đánh giá",
   "No reviews yet.": "Chưa có đánh giá.",
-  "No events yet.": "Chưa có sự kiện."
+  "No events yet.": "Chưa có sự kiện.",
+  "Outbound proxy (optional)": "Proxy đầu ra (tùy chọn)",
+  "Install commands updated with the outbound proxy": "Đã cập nhật lệnh cài đặt với proxy đầu ra",
+  "Install commands reset to direct connection": "Đã đặt lại lệnh cài đặt về kết nối trực tiếp",
+  "Applying…": "Đang áp dụng…",
+  "Apply": "Áp dụng",
+  "Used for agent enrollment and link. Supports socks5://, socks5h://, http:// and https://. Service install commands save it in agent.json on the agent host; leave empty for a direct connection.": "Dùng cho đăng ký và liên kết agent. Hỗ trợ socks5://, socks5h://, http:// và https://. Lệnh cài đặt dịch vụ sẽ lưu vào agent.json trên máy chủ agent; để trống để kết nối trực tiếp."
 }

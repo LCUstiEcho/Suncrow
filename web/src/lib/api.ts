@@ -1374,7 +1374,8 @@ export const api = {
   proxyPatchNode: (id: string, input: { name?: string; labels?: Record<string, string>; capacity?: number }) =>
     patch<ProxyNode>(`/proxy/nodes/${id}`, input),
   proxyApproveNode: (id: string) => post<ProxyNode>(`/proxy/nodes/${id}/approve`),
-  proxyEnrollmentToken: (id: string) => post<ProxyEnrollmentCommand>(`/proxy/nodes/${id}/enrollment-token`, {}),
+  proxyEnrollmentToken: (id: string, input?: { proxy_url?: string }) =>
+    post<ProxyEnrollmentCommand>(`/proxy/nodes/${id}/enrollment-token`, input ?? {}),
   proxyRejectNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/reject`, { reason }),
   proxyDrainNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/drain`, { reason }),
   proxyRevokeNode: (id: string, reason: string) => post<ProxyNode>(`/proxy/nodes/${id}/revoke`, { reason }),
