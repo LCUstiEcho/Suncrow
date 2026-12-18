@@ -20,6 +20,7 @@ import { toast } from "sonner";
 
 import { ApprovalDetail } from "@/components/approval-records";
 import { Markdown } from "@/components/markdown";
+import { MentionParts } from "@/components/mention-status-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -630,6 +631,8 @@ function UserRow({
     };
   }, [inView, step.seq, getDetail, step.summary, inline]);
   const { text, attachments, targetDerivedHosts } = parseUserBody(full ?? step.summary);
+  const messageParts = step.parts?.length ? step.parts : undefined;
+  const hasMessage = !!messageParts?.length || !!text;
   return (
     <div ref={ref} className="mt-3 mb-2 flex min-w-0 justify-end gap-2">
       <div className="flex min-w-0 max-w-[85%] flex-col items-end gap-1.5">
@@ -656,9 +659,9 @@ function UserRow({
             ))}
           </div>
         )}
-        {text && (
+        {hasMessage && (
           <div className="min-w-0 max-w-full whitespace-pre-wrap rounded-lg rounded-tr-sm bg-primary px-3 py-1.5 text-sm text-primary-foreground [overflow-wrap:anywhere]">
-            {text}
+            <MentionParts parts={messageParts} fallbackText={text} messageUid={step.message_uid} tone="primary" />
           </div>
         )}
         <ActivityTime ts={step.ts} />

@@ -1,3 +1,5 @@
+import { draftFromPlainText, emptyMentionDraft, normalizeMentionDraft } from "@/lib/chat-mentions";
+
 import { emptyState, initSessionsTabState, sessionsTabReducer } from "./sessions-tab.reducer.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -120,10 +122,23 @@ test("SSE trims over the cap unless the active session is scrolled up", () => {
 });
 
 test("taskChanged resets per-task state but keeps composer and list layout", () => {
+  const draft = normalizeMentionDraft({
+    parts: [
+      { type: "text", text: "hi " },
+      { type: "mention", mention_id: "m1" },
+    ],
+    mentions: [
+      {
+        mention_id: "m1",
+        source_ref: { entity_kind: "company", resource_ref_id: 2 },
+        display: { kind_label_key: "mention.kind.company", label: "Acme" },
+      },
+    ],
+  });
   const dirty = reduce([
     { type: "sessionSelected", id: "42" },
     { type: "sessionListToggled" },
-    { type: "inputChanged", input: "hi" },
+    { type: "draftChanged", draft },
     { type: "firstIntentsLoaded", items: [{ id: "1" }], hasMore: true, displaced: [] },
     { type: "olderIntentsLoaded", items: [{ id: "0" }], hasMore: true, knownIntents: [] },
     { type: "workersChanged", patch: { assets: [{ intent_id: 1 }] } },
@@ -141,19 +156,27 @@ test("taskChanged resets per-task state but keeps composer and list layout", () 
   assert.deepEqual(s.workers.assets, []);
   assert.equal(s.workers.hasLoadedOlderPage, false);
   assert.equal(s.taskStatus.sseLive, false);
-  assert.equal(s.composer.input, "hi");
+  assert.deepEqual(s.composer.draft, draft);
   assert.equal(s.nav.listOpen, true);
 });
 
 test("creating a main session prepends it, seeds the cache and clears the input", () => {
-  const s = reduce([
-    { type: "sessionListToggled" },
-    { type: "inputChanged", input: "draft" },
-    { type: "mainChanged", patch: { confirmNew: true } },
-    { type: "request/started", key: "createMain" },
-    { type: "mainSessionCreated", segment: { seq: 1, created_at: "c" }, current: 1, key: "main:1", id: "s-main-1" },
-    { type: "mainSessionCreateFinished" },
-  ]);
+  const before = initSessionsTabState(MAIN_ID);
+  const typed = sessionsTabReducer(before, {
+    type: "draftChanged",
+    draft: draftFromPlainText("draft"),
+    clientMessageId: "main-retry",
+  });
+  const s = reduce(
+    [
+      { type: "sessionListToggled" },
+      { type: "mainChanged", patch: { confirmNew: true } },
+      { type: "request/started", key: "createMain" },
+      { type: "mainSessionCreated", segment: { seq: 1, created_at: "c" }, current: 1, key: "main:1", id: "s-main-1" },
+      { type: "mainSessionCreateFinished" },
+    ],
+    typed,
+  );
   assert.deepEqual(
     s.main.segs.map((m) => m.seq),
     [1, 0],
@@ -162,7 +185,8 @@ test("creating a main session prepends it, seeds the cache and clears the input"
   assert.deepEqual(s.store["main:1"], { ...emptyState(), loaded: true });
   assert.equal(s.nav.selectedSessionId, "s-main-1");
   assert.equal(s.nav.listOpen, false);
-  assert.equal(s.composer.input, "");
+  assert.deepEqual(s.composer.draft, emptyMentionDraft());
+  assert.notEqual(s.composer.clientMessageId, "main-retry");
   assert.equal(s.requests.createMain.pending, false);
   assert.equal(s.main.confirmNew, false);
 });
@@ -224,53 +248,107 @@ test("intent state patch updates both lists; no state removes the row", () => {
   assert.equal(removed.workers.intents.length, 1);
 });
 
-test("main message send clears eagerly and restores on failure", () => {
+test("main message send clears structured draft eagerly and restores on failure", () => {
   const att = { path: "uploads/a", name: "a", size: 1 };
+  const draft = normalizeMentionDraft({
+    parts: [
+      { type: "text", text: "hello " },
+      { type: "mention", mention_id: "m1" },
+    ],
+    mentions: [
+      {
+        mention_id: "m1",
+        source_ref: { entity_kind: "finding", resource_ref_id: 3 },
+        display: { kind_label_key: "mention.kind.finding", label: "SQLi" },
+      },
+    ],
+  });
   const started = reduce([
-    { type: "inputChanged", input: "hello" },
+    { type: "draftChanged", draft, clientMessageId: "main-retry" },
     { type: "attachmentsUploaded", attachments: [att] },
     { type: "messageSendStarted" },
   ]);
-  assert.equal(started.composer.input, "");
+  assert.deepEqual(started.composer.draft, emptyMentionDraft());
   assert.deepEqual(started.composer.attachments, []);
+  assert.notEqual(started.composer.clientMessageId, "main-retry");
   assert.equal(started.requests.send.pending, true);
   const failed = reduce(
     [
-      { type: "messageSendFailed", input: "hello", attachments: [att] },
+      {
+        type: "messageSendFailed",
+        draft,
+        clientMessageId: "main-retry",
+        attachments: [att],
+      },
       { type: "request/finished", key: "send" },
     ],
     started,
   );
-  assert.equal(failed.composer.input, "hello");
+  assert.deepEqual(failed.composer.draft, draft);
+  assert.equal(failed.composer.clientMessageId, "main-retry");
   assert.deepEqual(failed.composer.attachments, [att]);
   assert.equal(failed.requests.send.pending, false);
 });
 
-test("worker message: editing resets the request id, side question keeps it", () => {
-  const sending = reduce([
-    { type: "workerMessageChanged", message: "go" },
-    { type: "workerMessageSendStarted", requestId: "r1" },
-    { type: "request/finished", key: "workerSend" },
-  ]);
-  assert.equal(sending.workerChat.requestId, "r1");
-  assert.equal(sending.requests.workerSend.pending, false);
-  assert.equal(sessionsTabReducer(sending, { type: "workerSideQuestionSent" }).workerChat.requestId, "r1");
-  assert.equal(sessionsTabReducer(sending, { type: "workerMessageChanged", message: "go!" }).workerChat.requestId, "");
-  const sent = sessionsTabReducer(sending, { type: "workerMessageSent" });
-  assert.deepEqual(sent.workerChat, { message: "", requestId: "" });
+test("worker message: failure preserves structured draft and id, success clears them", () => {
+  const draft = normalizeMentionDraft({
+    parts: [
+      { type: "text", text: "go " },
+      { type: "mention", mention_id: "m1" },
+    ],
+    mentions: [{ mention_id: "m1", source_ref: { entity_kind: "asset", resource_ref_id: 4 } }],
+  });
+  const edited = sessionsTabReducer(initial, {
+    type: "workerDraftChanged",
+    draft,
+    clientMessageId: "r1",
+  });
+  assert.deepEqual(edited.workerChat.draft, draft);
+  assert.equal(edited.workerChat.clientMessageId, "r1");
+
+  const sending = sessionsTabReducer(edited, { type: "workerMessageSendStarted", clientMessageId: "r1" });
+  assert.deepEqual(sending.workerChat.draft, draft);
+  assert.equal(sending.workerChat.clientMessageId, "r1");
+  assert.equal(sending.requests.workerSend.pending, true);
+
+  const failed = sessionsTabReducer(sending, { type: "workerMessageSendFailed" });
+  assert.deepEqual(failed.workerChat.draft, draft);
+  assert.equal(failed.workerChat.clientMessageId, "r1");
+  assert.equal(failed.requests.workerSend.pending, false);
+
+  const retried = sessionsTabReducer(failed, { type: "workerMessageSendStarted", clientMessageId: "" });
+  assert.equal(retried.workerChat.clientMessageId, "r1");
+  const sent = reduce([{ type: "workerMessageSent" }, { type: "request/finished", key: "workerSend" }], retried);
+  assert.deepEqual(sent.workerChat.draft, emptyMentionDraft());
+  assert.notEqual(sent.workerChat.clientMessageId, "r1");
+  assert.equal(sent.requests.workerSend.pending, false);
+});
+
+test("worker side question clears the structured draft and legacy input still rotates the id", () => {
+  const edited = sessionsTabReducer(initial, {
+    type: "workerDraftChanged",
+    draft: draftFromPlainText("go"),
+    clientMessageId: "r1",
+  });
+  const side = sessionsTabReducer(edited, { type: "workerSideQuestionSent" });
+  assert.deepEqual(side.workerChat.draft, emptyMentionDraft());
+  assert.notEqual(side.workerChat.clientMessageId, "r1");
+  const legacy = sessionsTabReducer(side, { type: "workerMessageChanged", message: "go!" });
+  assert.deepEqual(legacy.workerChat.draft, draftFromPlainText("go!"));
+  assert.ok(legacy.workerChat.clientMessageId);
+  assert.notEqual(legacy.workerChat.clientMessageId, side.workerChat.clientMessageId);
 });
 
 test("selecting a session collapses the list and drops the worker draft", () => {
   const s = reduce([
     { type: "sessionListToggled" },
-    { type: "workerMessageChanged", message: "draft" },
-    { type: "workerMessageSendStarted", requestId: "r1" },
+    { type: "workerDraftChanged", draft: draftFromPlainText("draft"), clientMessageId: "r1" },
     { type: "sessionSelected", id: "7" },
   ]);
   assert.equal(s.nav.selectedSessionId, "7");
   assert.equal(s.nav.listOpen, false);
-  assert.equal(s.workerChat.message, "");
-  assert.equal(s.workerChat.requestId, "");
+  assert.deepEqual(s.workerChat.draft, emptyMentionDraft());
+  assert.equal(s.workerChat.clientMessageId, "");
   const focus = sessionsTabReducer(
     { ...s, nav: { ...s.nav, listOpen: true } },
     { type: "navChanged", patch: { selectedSessionId: "8" } },

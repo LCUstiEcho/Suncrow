@@ -8,13 +8,19 @@ import {
 } from "@/lib/reducers/request";
 import { isSelectionAction, type SelectionAction, selectionReducer } from "@/lib/reducers/selection";
 import { mergePatch, setSlice } from "@/lib/reducers/slice";
-import type { Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
+import type { Agent, ChatAttachment, Conversation, LLMProfile, MentionDraft } from "@/lib/types";
 
 export const CONVERSATION_LIST_PAGE = 100;
 
 export type ChatPageRequest = "bulkDelete";
 
-export type PendingHandoff = { input?: string; attachments?: ChatAttachment[] };
+export type PendingHandoff = {
+  draft?: MentionDraft;
+  input?: string;
+  attachments?: ChatAttachment[];
+  clientMessageId?: string;
+  draftId?: string | null;
+};
 
 export type ChatCatalog = {
   agents: Agent[];

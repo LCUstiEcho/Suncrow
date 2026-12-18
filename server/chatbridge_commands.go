@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -12,6 +13,7 @@ import (
 	"github.com/LCUstiEcho/suncrow/agent"
 	"github.com/LCUstiEcho/suncrow/chatbridge"
 	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/google/uuid"
 )
 
 // Task commands of the chat bridges (issue #5, part 2). Each command calls the
@@ -226,26 +228,88 @@ func (s *Server) bridgeText(ctx context.Context, req chatbridge.Request) string 
 	if t == nil {
 		return reply
 	}
-	agentMessage, err := composeChatMentionMessage(s.m.pg, req.Args)
-	if err != nil {
-		return "Could not send the message: " + err.Error()
+	if s.m == nil || s.m.pg == nil {
+		return "Could not send the message: the message service is unavailable."
 	}
-	mode, ruleReply, err := s.startTaskChat(t, taskChatTurn{
-		Message:      req.Args,
-		AgentMessage: agentMessage,
-		Done:         func(answer string, err error) { s.bridgeRelayAnswer(req, t.ID, answer, err) },
-	})
-	switch {
-	case errors.Is(err, errTaskChatBusy):
-		return "The main agent of task #" + t.ID + " is still answering the previous message. Send yours again when that answer arrives."
-	case err != nil:
-		return "Task #" + t.ID + " cannot take messages now: " + err.Error() + "."
+	// Chat bridges are untrusted text entry points. Never parse the legacy
+	// @[kind#id] syntax or invent a structured source_ref from plain text.
+	clientID := ""
+	if strings.TrimSpace(req.UpdateID) != "" {
+		clientID = "bridge-" + strings.TrimSpace(req.UpdateID)
+	} else {
+		clientID = "bridge-" + uuid.NewString()
+	}
+	normalized, err := normalizeMentionMessage(0, clientID, &req.Args, nil, nil, nil, false)
+	if err != nil {
+		return "Could not send the message: it is empty or too large."
+	}
+	actorID := int64(0)
+	if link, linkErr := s.m.pg.GetChatBridgeUserLink(ctx, req.Kind, req.UserID); linkErr == nil && link != nil && !link.UserDisabled {
+		actorID = link.UserID
+	}
+	mainSeg := 0
+	if seg, segErr := t.Store.CurrentMainSeg(); segErr == nil {
+		mainSeg = seg
+	}
+	outboxData := mentionTaskEntryData{
+		TaskID:  t.ID,
+		ActorID: actorID,
+		Seg:     &mainSeg,
+		Bridge: &mentionBridgeEntryData{
+			Kind: req.Kind, ChatID: req.ChatID, ChatType: req.ChatType,
+			UserID: req.UserID, UserName: req.UserName,
+		},
+	}
+	submitIn := db.SubmitMessageInput{
+		ActorID:         actorID,
+		EntryKind:       db.EntryKindBridge,
+		ScopeID:         "bridge:" + req.Kind + ":" + req.ChatID + ":" + t.ID,
+		ClientMessageID: normalized.ClientMessageID,
+		Content:         normalized.Content,
+		Outbox:          []db.OutboxSpec{{Pipeline: db.PipelineTaskAgent, EntryData: &outboxData}},
+	}
+	existing, err := s.m.pg.LookupCommittedMessage(ctx, submitIn)
+	if err != nil {
+		log.Printf("%s could not check message replay for task %s: %v", chatBridgeLogTag(req.Kind), t.ID, err)
+		return "Could not send the message. Try again."
+	}
+	if existing != nil {
+		// The update was already accepted. Its outbox row owns delivery and
+		// relay, so a redelivery is silent rather than answering twice.
+		return ""
+	}
+	hook := func(tx *sql.Tx, messageUID string, content db.MessageContent, result *db.CommittedMessage) error {
+		visible := visibleTextFromCommitted(content.Parts, result.Mentions)
+		outboxData.PlainText = visible
+		humanTurn := userActivityWithAttachments("mainagent", visible, nil)
+		humanTurn.MainSeg = &mainSeg
+		humanTurn.MessageUID = messageUID
+		humanTurn.ContentVersion = db.MentionContentVersion
+		humanTurn.Parts = mustMarshalParts(content.Parts)
+		_, err := t.Store.AppendActivityTx(tx, humanTurn)
+		return err
+	}
+	result, err := s.m.pg.SubmitMessage(ctx, submitIn, hook)
+	if err != nil {
+		if errors.Is(err, db.ErrIdempotencyConflict) {
+			return "Could not send the message: the update ID was reused with different content."
+		}
+		log.Printf("%s could not commit message for task %s: %v", chatBridgeLogTag(req.Kind), t.ID, err)
+		return "Could not send the message. Try again."
+	}
+	if !result.Created {
+		return ""
 	}
 	log.Printf("%s user %s in chat %s sent a message to the main agent of task %s", chatBridgeLogTag(req.Kind), req.UserID, req.ChatID, t.ID)
+	mode, reply, claimed := s.dispatchCommittedOutboxNow(ctx, result.MessageUID, db.PipelineTaskAgent)
+	if !claimed {
+		s.wakeMentionDispatcher()
+		return "Your message is queued for the main agent of task #" + t.ID + ". Its answer will follow here."
+	}
 	if mode == "rule" {
-		// The rule handler answers with counts it wrote itself; it is still
+		// The rule handler answers immediately with counts it wrote itself; it is
 		// filtered like any reply, with the task's credentials masked.
-		return chatbridge.SafeText(ruleReply, s.bridgeTaskSecrets(t.ID), chatBridgeAnswerRunes)
+		return chatbridge.SafeText(reply, s.bridgeTaskSecrets(t.ID), chatBridgeAnswerRunes)
 	}
 	return "Sent to the main agent of task #" + t.ID + ". Its answer will follow here."
 }

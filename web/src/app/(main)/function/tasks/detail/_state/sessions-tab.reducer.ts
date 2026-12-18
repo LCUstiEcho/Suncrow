@@ -1,4 +1,5 @@
 import { mergeActivities } from "@/lib/activity-merge";
+import { draftFromPlainText, emptyMentionDraft, newClientMessageId, normalizeMentionDraft } from "@/lib/chat-mentions";
 import {
   createRequests,
   isRequestAction,
@@ -11,6 +12,7 @@ import type {
   Activity,
   ChatAttachment,
   IntentAsset,
+  MentionDraft,
   Session,
   SessionTokenUsage,
   TaskLLMResolutions,
@@ -90,16 +92,17 @@ export type WorkersState = {
 
 /** Main-agent message composer. */
 export type ComposerState = {
-  input: string;
+  draft: MentionDraft;
+  clientMessageId: string;
   // Method 1, file upload: chosen attachments (already landed in the task work dir uploads/) are sent with the next message.
   attachments: ChatAttachment[];
 };
 
 /** Message composer for a paused worker. */
 export type WorkerChatState = {
-  message: string;
+  draft: MentionDraft;
   /** Idempotency key reused across retries of the same message. */
-  requestId: string;
+  clientMessageId: string;
 };
 
 /** Worker pause/resume/delete and the delete dialog. */
@@ -185,15 +188,24 @@ export type SessionsTabAction =
   | { type: "olderIntentsLoaded"; items: TaskNode[]; hasMore: boolean; knownIntents: TaskNode[] }
   | { type: "intentStatePatched"; intentId: string; state?: string }
   // composer
+  | { type: "draftChanged"; draft: MentionDraft; clientMessageId?: string }
   | { type: "inputChanged"; input: string }
   | { type: "attachmentsUploaded"; attachments: ChatAttachment[] }
   | { type: "attachmentRemoved"; path: string }
   | { type: "messageSendStarted" }
-  | { type: "messageSendFailed"; input: string; attachments: ChatAttachment[] }
+  | {
+      type: "messageSendFailed";
+      draft?: MentionDraft;
+      input?: string;
+      clientMessageId?: string;
+      attachments: ChatAttachment[];
+    }
   // worker chat
+  | { type: "workerDraftChanged"; draft: MentionDraft; clientMessageId?: string }
   | { type: "workerMessageChanged"; message: string }
   | { type: "workerSideQuestionSent" }
-  | { type: "workerMessageSendStarted"; requestId: string }
+  | { type: "workerMessageSendStarted"; requestId?: string; clientMessageId?: string }
+  | { type: "workerMessageSendFailed" }
   | { type: "workerMessageSent" }
   // worker control
   | { type: "workerControlChanged"; patch: Partial<WorkerControlState> }
@@ -220,8 +232,8 @@ export function initSessionsTabState(mainId: string): SessionsTabState {
       loadingOlder: false,
       assets: [],
     },
-    composer: { input: "", attachments: [] },
-    workerChat: { message: "", requestId: "" },
+    composer: { draft: emptyMentionDraft(), clientMessageId: newClientMessageId(), attachments: [] },
+    workerChat: { draft: emptyMentionDraft(), clientMessageId: "" },
     workerControl: { controllingIntent: null, cancelIntent: null, cancelReason: "", deleteMode: "soft" },
     taskStatus: { sseLive: false, taskTokens: null, sessionTokens: {}, llmResolutions: null },
     requests: createRequests(["createMain", "upload", "send", "stop", "workerSend"]),
@@ -280,6 +292,13 @@ function withRequest(state: SessionsTabState, action: RequestAction<SessionsRequ
   return setSlice(state, "requests", requestReducer(state.requests, action));
 }
 
+function firstNonEmptyMessageID(...values: Array<string | undefined>): string {
+  for (const value of values) {
+    if (value) return value;
+  }
+  return newClientMessageId();
+}
+
 export function sessionsTabReducer(state: SessionsTabState, action: SessionsTabAction): SessionsTabState {
   if (isRequestAction<SessionsRequest>(action)) return withRequest(state, action);
   switch (action.type) {
@@ -288,7 +307,7 @@ export function sessionsTabReducer(state: SessionsTabState, action: SessionsTabA
       return {
         ...state,
         nav: { ...state.nav, selectedSessionId: action.id, listOpen: false },
-        workerChat: { ...state.workerChat, message: "", requestId: "" },
+        workerChat: { draft: emptyMentionDraft(), clientMessageId: "" },
       };
     case "navChanged":
       return setSlice(state, "nav", mergePatch(state.nav, action.patch));
@@ -336,7 +355,7 @@ export function sessionsTabReducer(state: SessionsTabState, action: SessionsTabA
         },
         // Seed an empty, loaded state so the new (empty) session renders immediately.
         store: { ...state.store, [action.key]: { ...emptyState(), loaded: true } },
-        composer: { ...state.composer, input: "" },
+        composer: { ...state.composer, draft: emptyMentionDraft(), clientMessageId: newClientMessageId() },
       };
     }
     case "mainSessionCreateFinished":
@@ -472,8 +491,24 @@ export function sessionsTabReducer(state: SessionsTabState, action: SessionsTabA
         },
       };
 
+    case "draftChanged":
+      return {
+        ...state,
+        composer: {
+          ...state.composer,
+          draft: normalizeMentionDraft(action.draft),
+          clientMessageId: action.clientMessageId ?? newClientMessageId(),
+        },
+      };
     case "inputChanged":
-      return { ...state, composer: { ...state.composer, input: action.input } };
+      return {
+        ...state,
+        composer: {
+          ...state.composer,
+          draft: draftFromPlainText(action.input),
+          clientMessageId: newClientMessageId(),
+        },
+      };
     case "attachmentsUploaded":
       return {
         ...state,
@@ -491,23 +526,63 @@ export function sessionsTabReducer(state: SessionsTabState, action: SessionsTabA
       // The composer is cleared eagerly; a failed send restores it.
       return {
         ...withRequest(state, { type: "request/started", key: "send" }),
-        composer: { ...state.composer, input: "", attachments: [] },
+        composer: {
+          draft: emptyMentionDraft(),
+          clientMessageId: newClientMessageId(),
+          attachments: [],
+        },
       };
     case "messageSendFailed":
-      return { ...state, composer: { ...state.composer, input: action.input, attachments: action.attachments } };
+      return {
+        ...state,
+        composer: {
+          ...state.composer,
+          draft: action.draft ? normalizeMentionDraft(action.draft) : draftFromPlainText(action.input ?? ""),
+          clientMessageId: action.clientMessageId ?? state.composer.clientMessageId,
+          attachments: action.attachments,
+        },
+      };
 
+    case "workerDraftChanged":
+      return {
+        ...state,
+        workerChat: {
+          draft: normalizeMentionDraft(action.draft),
+          clientMessageId: action.clientMessageId ?? newClientMessageId(),
+        },
+      };
     case "workerMessageChanged":
       // Editing the message makes it a new request.
-      return { ...state, workerChat: { ...state.workerChat, message: action.message, requestId: "" } };
+      return {
+        ...state,
+        workerChat: { draft: draftFromPlainText(action.message), clientMessageId: newClientMessageId() },
+      };
     case "workerSideQuestionSent":
-      return { ...state, workerChat: { ...state.workerChat, message: "" } };
+      return {
+        ...state,
+        workerChat: { draft: emptyMentionDraft(), clientMessageId: newClientMessageId() },
+      };
     case "workerMessageSendStarted":
       return {
         ...withRequest(state, { type: "request/started", key: "workerSend" }),
-        workerChat: { ...state.workerChat, requestId: action.requestId },
+        workerChat: {
+          ...state.workerChat,
+          clientMessageId: firstNonEmptyMessageID(
+            action.clientMessageId,
+            action.requestId,
+            state.workerChat.clientMessageId,
+          ),
+        },
+      };
+    case "workerMessageSendFailed":
+      return {
+        ...withRequest(state, { type: "request/finished", key: "workerSend" }),
       };
     case "workerMessageSent":
-      return { ...state, workerChat: { ...state.workerChat, message: "", requestId: "" } };
+      return {
+        ...state,
+        workerChat: { draft: emptyMentionDraft(), clientMessageId: newClientMessageId() },
+      };
 
     case "workerControlChanged":
       return setSlice(state, "workerControl", mergePatch(state.workerControl, action.patch));

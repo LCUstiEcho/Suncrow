@@ -5,6 +5,8 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon, MessageCircleQuestionIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
 
 import { Markdown } from "@/components/markdown";
+import { MentionComposer } from "@/components/mention-composer";
+import { MentionParts } from "@/components/mention-status-provider";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -20,15 +22,18 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupButton } from "@/components/ui/input-group";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { SideQuestions } from "@/hooks/use-side-questions";
 import { intlLocale, t } from "@/i18n";
+import { mentionDraftHasContent, mentionDraftVisibleLength } from "@/lib/chat-mentions";
 import { cn } from "@/lib/utils";
 
 type ComposerLayout = "inline" | "stacked";
+
+const MAX_SIDE_QUESTION_CHARS = 4000;
 
 const preparationLabels = {
   preparing: t("Preparing context…"),
@@ -63,6 +68,8 @@ function SidePanel({
   const viewport = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const tail = side.items.at(-1);
+  const visibleLength = mentionDraftVisibleLength(side.draft);
+  const overLimit = visibleLength > MAX_SIDE_QUESTION_CHARS;
   // biome-ignore lint/correctness/useExhaustiveDependencies: New cumulative text scrolls only readers who remain at the bottom.
   useEffect(() => {
     if (pinned.current && viewport.current) {
@@ -146,7 +153,9 @@ function SidePanel({
           <div className="flex flex-col gap-5">
             {side.items.map((item) => (
               <article key={item.id} className="flex min-w-0 flex-col gap-2">
-                <div className="whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-sm">{item.question}</div>
+                <div className="min-w-0 whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-sm [overflow-wrap:anywhere]">
+                  <MentionParts parts={item.parts} fallbackText={item.question} messageUid={item.message_uid} />
+                </div>
                 <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
                   <Badge variant="secondary">{status[item.status]}</Badge>
                   <span className="truncate">{item.model.model}</span>
@@ -202,18 +211,20 @@ function SidePanel({
           </Alert>
         )}
         <InputGroup className={inlineComposer ? "min-h-10" : "min-h-9"}>
-          <InputGroupTextarea
-            rows={1}
-            className={cn("overflow-y-auto", inlineComposer ? "max-h-40 min-h-0" : "max-h-36 min-h-9")}
+          <MentionComposer
+            inputGroup
+            value={side.draft}
+            onChange={side.setDraft}
             aria-label={t("Side question")}
             placeholder={t("Ask about the current context…")}
-            value={side.draft}
-            maxLength={4000}
+            className={cn("overflow-y-auto", inlineComposer ? "max-h-40 min-h-9" : "max-h-36 min-h-9")}
             disabled={side.busy}
-            onChange={(event) => side.setDraft(event.target.value)}
+            invalidMentionIds={side.invalidMentionIds}
+            aria-invalid={overLimit || undefined}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
+                if (overLimit || side.busy || side.running || !side.snapshot?.available) return;
                 void side.ask(side.draft);
               }
             }}
@@ -221,6 +232,11 @@ function SidePanel({
           <InputGroupAddon align={inlineComposer ? "inline-end" : "block-end"}>
             {!inlineComposer && (
               <span className="text-muted-foreground text-xs">{t("Standalone Q&A · No tool execution")}</span>
+            )}
+            {overLimit && (
+              <span className="ml-auto pr-1 text-[10px] text-destructive tabular-nums">
+                {visibleLength}/{MAX_SIDE_QUESTION_CHARS}
+              </span>
             )}
             {side.running ? (
               <InputGroupButton
@@ -238,7 +254,7 @@ function SidePanel({
                 variant="default"
                 size="icon-xs"
                 onClick={() => void side.ask(side.draft)}
-                disabled={side.busy || !side.draft.trim() || !side.snapshot?.available}
+                disabled={side.busy || !mentionDraftHasContent(side.draft) || !side.snapshot?.available || overLimit}
                 aria-label={t("Send side question")}
               >
                 <ArrowUpIcon />

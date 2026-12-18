@@ -62,6 +62,14 @@ func NewMainAgent(prov llm.Provider, model, workDir string, tx *transcript.Store
 	return &MainAgent{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns}
 }
 
+// ContextWindowTokens returns the model context window used by this agent.
+func (m *MainAgent) ContextWindowTokens() int {
+	if m == nil {
+		return 0
+	}
+	return m.compactionWindow()
+}
+
 func (m *MainAgent) SetCompactionWindowResolver(fn func() int) { m.windowFn = fn }
 
 func (m *MainAgent) compactionWindow() int {

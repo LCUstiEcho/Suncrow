@@ -8,6 +8,7 @@ import {
   isCompanyScopeKind,
   normalizeCompanyScopeValue,
 } from "../company-scope";
+import type { SideExchange } from "../side-questions";
 import type {
   Activity,
   AdminUserSummary,
@@ -22,6 +23,7 @@ import type {
   AssetOverview,
   AssetProvenance,
   BatchControlItem,
+  CommittedMention,
   Company,
   CompanyScopeRule,
   Conversation,
@@ -30,6 +32,14 @@ import type {
   FindingTraffic,
   FindingTrafficBinding,
   IntentAsset,
+  MentionCatalog,
+  MentionCurrentStatus,
+  MentionMessageResponse,
+  MentionPreview,
+  MentionSearchResult,
+  MentionSelection,
+  MessageMentionStatus,
+  MessagePart,
   ScanNodeCommand,
   ScopeRow,
   Task,
@@ -46,6 +56,7 @@ import type {
   User,
   UserAuditEvent,
   UserSession,
+  WorkerMessageReceipt,
 } from "../types";
 import * as D from "./data";
 import { classifyMockTaskCategory, MOCK_TASK_CATEGORY_CLASSIFIER_VERSION } from "./task-category";
@@ -403,6 +414,369 @@ const mockIntents = structuredClone(D.intents);
 const mockCompanies = structuredClone(D.companies);
 const mockAssets = structuredClone(D.assets);
 const mockActivity = structuredClone(D.activity);
+
+// ── structured mentions (mirrors the versioned server contract) ──────────────
+const MOCK_MENTION_CONTEXTS = ["chat", "draft_chat", "task_chat", "worker", "side_question"];
+
+const mockMessageMentionStatuses = new Map<string, MessageMentionStatus>();
+const mockMentionReceipts = new Map<string, MentionMessageResponse>();
+const mockSideItems = new Map<string, SideExchange[]>();
+const mockDraftConversationIDs = new Map<string, number>();
+let nextMockMessageUID = 1;
+let nextMockSideID = 1;
+let nextMockSideOrdinal = 1;
+
+function mockMentionCatalog(): MentionCatalog {
+  return {
+    schema_version: 2,
+    kinds: [
+      {
+        entity_kind: "asset",
+        label_key: "mention.kind.asset",
+        icon_key: "layers",
+        allowed_contexts: MOCK_MENTION_CONTEXTS,
+        filters: [
+          {
+            key: "plane",
+            label_key: "mention.filter.asset.plane",
+            options: [
+              { value: "external", label_key: "mention.asset.plane.external" },
+              { value: "intranet", label_key: "mention.asset.plane.intranet" },
+              { value: "cloud", label_key: "mention.asset.plane.cloud" },
+            ],
+          },
+          {
+            key: "asset_kind",
+            label_key: "mention.filter.asset.kind",
+            options: [
+              { value: "endpoint", label_key: "mention.asset.kind.endpoint" },
+              { value: "ip", label_key: "mention.asset.kind.ip" },
+              { value: "app", label_key: "mention.asset.kind.app" },
+              { value: "root_domain", label_key: "mention.asset.kind.root_domain" },
+              { value: "subdomain", label_key: "mention.asset.kind.subdomain" },
+              { value: "service", label_key: "mention.asset.kind.service" },
+              { value: "host", label_key: "mention.asset.kind.host" },
+              { value: "identity", label_key: "mention.asset.kind.identity" },
+              { value: "ad_domain", label_key: "mention.asset.kind.ad_domain" },
+              { value: "ad_forest", label_key: "mention.asset.kind.ad_forest" },
+              { value: "aad_tenant", label_key: "mention.asset.kind.aad_tenant" },
+              { value: "identity_principal", label_key: "mention.asset.kind.identity_principal" },
+              { value: "app_sp", label_key: "mention.asset.kind.app_sp" },
+              { value: "device", label_key: "mention.asset.kind.device" },
+            ],
+          },
+        ],
+      },
+      {
+        entity_kind: "finding",
+        label_key: "mention.kind.finding",
+        icon_key: "shield-alert",
+        allowed_contexts: MOCK_MENTION_CONTEXTS,
+        filters: [
+          { key: "severity", label_key: "mention.filter.finding.severity" },
+          { key: "status", label_key: "mention.filter.finding.status" },
+        ],
+      },
+      {
+        entity_kind: "company",
+        label_key: "mention.kind.company",
+        icon_key: "building-2",
+        allowed_contexts: MOCK_MENTION_CONTEXTS,
+        filters: [],
+      },
+    ],
+  };
+}
+
+function mockMentionAssetLabel(asset: Asset): string {
+  if (asset.type === "endpoint") {
+    const endpoint = [asset.method, asset.url].filter(Boolean).join(" ");
+    if (endpoint) return endpoint;
+    return `Asset #${asset.id}`;
+  }
+  for (const candidate of [asset.app_name, asset.url, asset.domain, asset.ip, asset.service_name, asset.bundle_id]) {
+    if (candidate) return candidate;
+  }
+  return `Asset #${asset.id}`;
+}
+
+function mockMentionPreviews(): MentionPreview[] {
+  const findings: MentionPreview[] = mockFindings.map((finding, index) => {
+    const resourceID = index + 1;
+    return {
+      source_ref: { entity_kind: "finding", resource_ref_id: resourceID },
+      display: {
+        kind_label_key: "mention.kind.finding",
+        type_label_key: "mention.finding.kind",
+        label: finding.name || finding.vulnclass || `Finding #${resourceID}`,
+        description: finding.summary || `${finding.severity} · ${finding.vulnclass}`,
+      },
+      facets: {
+        finding_id: resourceID,
+        finding_key: finding.id,
+        severity: finding.severity,
+        status: finding.status,
+      },
+      lifecycle: "active",
+      freshness: "fresh",
+      badges: finding.severity ? [{ code: finding.severity }] : [],
+      preview_hash: `sha256:mock-finding-${resourceID}`,
+    };
+  });
+  const companies: MentionPreview[] = mockCompanies.map((company) => ({
+    source_ref: { entity_kind: "company", resource_ref_id: company.id },
+    display: {
+      kind_label_key: "mention.kind.company",
+      type_label_key: "mention.company.kind",
+      label: company.name,
+      description: `${company.asset_count} assets`,
+    },
+    facets: {
+      company_id: company.id,
+      asset_count: company.asset_count,
+    },
+    lifecycle: "active",
+    freshness: "fresh",
+    badges: [],
+    preview_hash: `sha256:mock-company-${company.id}`,
+  }));
+  const assets: MentionPreview[] = mockAssets.map((asset) => {
+    const owner = mockCompanies.find((company) => company.id === asset.company_id);
+    const description = [asset.type, asset.page_title, asset.service_name, asset.bundle_id, asset.ip]
+      .filter(Boolean)
+      .join(" · ");
+    return {
+      source_ref: { entity_kind: "asset", resource_ref_id: asset.id },
+      display: {
+        kind_label_key: "mention.kind.asset",
+        type_label_key: `mention.asset.kind.${asset.type}`,
+        label: mockMentionAssetLabel(asset),
+        description,
+      },
+      facets: {
+        asset_id: asset.id,
+        asset_kind: asset.type,
+        plane: "external",
+      },
+      owner_scope: owner
+        ? { kind: "company", label: owner.name, company_id: owner.id }
+        : { kind: "unassigned", label: "Unassigned" },
+      lifecycle: "active",
+      freshness: "fresh",
+      badges: [],
+      preview_hash: `sha256:mock-asset-${asset.id}`,
+    };
+  });
+  return [...findings, ...companies, ...assets];
+}
+
+function mockMentionSearch(q: URLSearchParams): MentionSearchResult {
+  const kinds = new Set(
+    [...q.getAll("kinds"), ...q.getAll("kind")]
+      .flatMap((value) => value.split(","))
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const assetKind = (q.get("asset_kind") ?? "").trim().toLowerCase();
+  const plane = (q.get("plane") ?? "").trim().toLowerCase();
+  const severity = (q.get("severity") ?? "").trim().toLowerCase();
+  const status = (q.get("status") ?? "").trim().toLowerCase();
+  const query = (q.get("q") ?? "").trim().toLowerCase().replace(/^#/, "");
+  const requestedLimit = Number(q.get("limit") ?? 20);
+  const limit = Number.isFinite(requestedLimit) ? Math.min(50, Math.max(1, Math.floor(requestedLimit))) : 20;
+  const matched = mockMentionPreviews()
+    .filter((preview) => {
+      const entityKind = preview.source_ref.entity_kind;
+      if (kinds.size && !kinds.has(entityKind)) {
+        // Legacy kind aliases (`kind=ip`, `kind=endpoint`, ...) filter assets.
+        const legacyAssetKind = [...kinds].some(
+          (value) => !["asset", "finding", "company"].includes(value) && value === preview.facets.asset_kind,
+        );
+        if (!legacyAssetKind) return false;
+      }
+      if (assetKind && preview.facets.asset_kind !== assetKind) return false;
+      if (plane && preview.facets.plane !== plane) return false;
+      if (severity && String(preview.facets.severity ?? "").toLowerCase() !== severity) return false;
+      if (status && String(preview.facets.status ?? "").toLowerCase() !== status) return false;
+      if (!query) return true;
+      const haystack = [
+        preview.source_ref.resource_ref_id,
+        preview.facets.finding_id,
+        preview.facets.company_id,
+        preview.facets.asset_id,
+        preview.display.label,
+        preview.display.description,
+      ]
+        .filter((value) => value != null)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    })
+    .sort((left, right) => {
+      const exact = Number(query) || 0;
+      const leftExact = Number(left.source_ref.resource_ref_id === exact);
+      const rightExact = Number(right.source_ref.resource_ref_id === exact);
+      return (
+        rightExact - leftExact ||
+        left.source_ref.entity_kind.localeCompare(right.source_ref.entity_kind) ||
+        Number(right.source_ref.resource_ref_id ?? 0) - Number(left.source_ref.resource_ref_id ?? 0)
+      );
+    });
+  return {
+    schema_version: 2,
+    limit,
+    has_more: matched.length > limit,
+    items: matched.slice(0, limit),
+    authorization_scope: "mock-authenticated",
+  };
+}
+
+function mockPreviewForSelection(selection: MentionSelection): MentionPreview | null {
+  const ref = selection.source_ref;
+  if (!ref || typeof ref.entity_kind !== "string" || typeof ref.resource_ref_id !== "number") return null;
+  return (
+    mockMentionPreviews().find(
+      (preview) =>
+        preview.source_ref.entity_kind === ref.entity_kind &&
+        preview.source_ref.resource_ref_id === ref.resource_ref_id,
+    ) ?? null
+  );
+}
+
+function mockCommittedMention(selection: MentionSelection, index: number): CommittedMention | null {
+  const preview = mockPreviewForSelection(selection);
+  if (!preview) return null;
+  return {
+    mention_id: selection.mention_id,
+    source_ref: { ...selection.source_ref },
+    canonical_ref: { ...preview.source_ref },
+    ...(selection.selected_hash ? { selected_hash: selection.selected_hash } : {}),
+    resolved_preview_hash: preview.preview_hash,
+    resolution_result: "resolved",
+    snapshot_id: index + 1,
+    snapshot_hash: `sha256:mock-snapshot-${preview.source_ref.entity_kind}-${preview.source_ref.resource_ref_id}`,
+    payload_sha256: `sha256:mock-payload-${index + 1}`,
+    lifecycle: preview.lifecycle,
+    freshness: preview.freshness,
+    display: { ...preview.display },
+    facets: { ...preview.facets },
+    ...(preview.owner_scope ? { owner_scope: { ...preview.owner_scope } } : {}),
+  };
+}
+
+function mockPartsFromBody(value: unknown, legacyText: string): MessagePart[] {
+  if (Array.isArray(value)) {
+    const parts: MessagePart[] = [];
+    for (const raw of value) {
+      if (!raw || typeof raw !== "object") continue;
+      const part = raw as Record<string, unknown>;
+      if (part.type === "text" && typeof part.text === "string" && part.text) {
+        parts.push({ type: "text", text: part.text });
+      } else if (part.type === "mention" && typeof part.mention_id === "string" && part.mention_id) {
+        parts.push({ type: "mention", mention_id: part.mention_id });
+      }
+    }
+    if (parts.length) return parts;
+  }
+  return legacyText ? [{ type: "text", text: legacyText }] : [];
+}
+
+function mockMentionsFromBody(value: unknown): MentionSelection[] {
+  if (!Array.isArray(value)) return [];
+  const mentions: MentionSelection[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const mentionID = typeof item.mention_id === "string" ? item.mention_id.trim() : "";
+    const refRaw =
+      item.source_ref && typeof item.source_ref === "object" ? (item.source_ref as Record<string, unknown>) : null;
+    const entityKind = refRaw && typeof refRaw.entity_kind === "string" ? refRaw.entity_kind : "";
+    const resourceID = refRaw && typeof refRaw.resource_ref_id === "number" ? refRaw.resource_ref_id : 0;
+    if (!mentionID || !entityKind || !Number.isSafeInteger(resourceID) || resourceID <= 0) continue;
+    mentions.push({
+      mention_id: mentionID,
+      source_ref: { entity_kind: entityKind, resource_ref_id: resourceID },
+      ...(typeof item.selected_hash === "string" && item.selected_hash ? { selected_hash: item.selected_hash } : {}),
+    });
+  }
+  return mentions;
+}
+
+function mockMessageText(parts: readonly MessagePart[], committed: readonly CommittedMention[]): string {
+  const labels = new Map(committed.map((item) => [item.mention_id, item.display.label]));
+  return parts
+    .map((part) => {
+      if (part.type === "text") return part.text ?? "";
+      if (part.type === "mention" && part.mention_id) {
+        return `@${labels.get(part.mention_id) ?? part.mention_id}`;
+      }
+      return "";
+    })
+    .join("");
+}
+
+function mockMentionMessageResponse(
+  scope: string,
+  body: Record<string, unknown>,
+  legacyText = "",
+  mode?: string,
+): MentionMessageResponse {
+  const explicitClientID =
+    typeof body.client_message_id === "string"
+      ? body.client_message_id.trim()
+      : typeof body.client_request_id === "string"
+        ? body.client_request_id.trim()
+        : "";
+  const clientID = explicitClientID || `mock-${Date.now()}-${nextMockMessageUID}`;
+  const receiptKey = `${scope}:${clientID}`;
+  const previous = mockMentionReceipts.get(receiptKey);
+  if (previous) return { ...structuredClone(previous), status: "replayed", created: false };
+
+  const selections = mockMentionsFromBody(body.mentions);
+  const committed = selections
+    .map((selection, index) => mockCommittedMention(selection, index))
+    .filter((item): item is CommittedMention => item !== null);
+  const committedIDs = new Set(committed.map((item) => item.mention_id));
+  const parts = mockPartsFromBody(body.parts, legacyText).filter(
+    (part) => part.type !== "mention" || committedIDs.has(part.mention_id ?? ""),
+  );
+  const messageUID = `mock-msg-${nextMockMessageUID++}`;
+  const statuses: MentionCurrentStatus[] = committed.map((item) => {
+    const preview = mockPreviewForSelection(item);
+    return {
+      mention_id: item.mention_id,
+      status: "active",
+      canonical_ref: { ...item.canonical_ref },
+      sent_display: { ...item.display },
+      ...(preview ? { current: preview } : {}),
+      updated: false,
+      resolved_preview_hash: item.resolved_preview_hash,
+      snapshot_hash: item.snapshot_hash,
+    };
+  });
+  mockMessageMentionStatuses.set(messageUID, { message_uid: messageUID, mentions: statuses });
+  const response: MentionMessageResponse = {
+    status: "accepted",
+    ...(mode ? { mode } : {}),
+    message_uid: messageUID,
+    content_version: 2,
+    parts,
+    mentions: committed,
+    created: true,
+  };
+  mockMentionReceipts.set(receiptKey, structuredClone(response));
+  return response;
+}
+
+function mockSideSnapshot() {
+  return {
+    captured_at: mockNow.toISOString(),
+    model: { model: "mock-model", name: "Mock model", format: "mock", profile_id: 0 },
+    available: true,
+    reason: "",
+  };
+}
+
 type MockTaskArchiveSnapshot = {
   task: Task;
   numericTaskID: number;
@@ -1405,9 +1779,10 @@ function bodyIDs(value: unknown): string[] {
 type MockIntentControlResult = { ok: boolean; state?: string; error?: string };
 type MockWorkerMessage = {
   intentId: string;
-  message: string;
-  state: "open" | "running";
+  signature: string;
+  requestId: string;
   activitySeq: number;
+  receipt: WorkerMessageReceipt;
 };
 
 const mockWorkerMessages = new Map<string, MockWorkerMessage>();
@@ -1424,63 +1799,87 @@ function controlMockIntent(id: string, action: "pause" | "resume"): MockIntentCo
   return { ok: true, state: intent.state };
 }
 
-function sendMockWorkerMessage(
-  id: string,
-  message: string,
-  requestId: string,
-): MockIntentControlResult & { activitySeq?: number; requestId?: string } {
-  const normalizedMessage = message.trim();
-  const normalizedRequestId = requestId.trim();
-  if (!normalizedRequestId) return { ok: false, error: "request_id cannot be empty" };
-  const previous = mockWorkerMessages.get(normalizedRequestId);
+function sendMockWorkerMessage(taskID: string, id: string, body: Record<string, unknown>): WorkerMessageReceipt {
+  const clientMessageID = typeof body.client_message_id === "string" ? body.client_message_id.trim() : "";
+  const legacyRequestID = typeof body.request_id === "string" ? body.request_id.trim() : "";
+  if (clientMessageID && legacyRequestID && clientMessageID !== legacyRequestID) {
+    throw new Error("client_message_id and request_id must match");
+  }
+  const requestID = clientMessageID || legacyRequestID;
+  if (!requestID) throw new Error("client_message_id cannot be empty");
+
+  const legacyMessage = typeof body.message === "string" ? body.message : "";
+  const selections = mockMentionsFromBody(body.mentions);
+  const rawParts = mockPartsFromBody(body.parts, legacyMessage);
+  const signature = JSON.stringify({
+    content_version: Number(body.content_version ?? 0),
+    message: legacyMessage.trim(),
+    parts: rawParts,
+    mentions: selections,
+  });
+  const messageKey = `${taskID}:${id}:${requestID}`;
+  const previous = mockWorkerMessages.get(messageKey);
   if (previous) {
-    if (previous.intentId !== id || previous.message !== normalizedMessage) {
-      return { ok: false, error: "request_id already used by another Worker message" };
+    if (previous.signature !== signature) {
+      throw new Error("client_message_id already used by another Worker message");
     }
-    return {
-      ok: true,
-      state: previous.state,
-      activitySeq: previous.activitySeq,
-      requestId: normalizedRequestId,
-    };
+    return { ...structuredClone(previous.receipt), status: "replayed" };
   }
+
   const intent = mockIntents.find((item) => item.id === id);
-  if (!intent) return { ok: false, error: "intent not found" };
+  if (!intent) throw new Error("intent not found");
   if (intent.inherited || intent.state !== "paused") {
-    return { ok: false, state: intent.state, error: "only a paused Worker can receive messages; pause it first" };
+    throw new Error("only a paused Worker can receive messages; pause it first");
   }
-  if (!normalizedMessage) return { ok: false, state: intent.state, error: "message cannot be empty" };
-  if (Array.from(normalizedMessage).length > 4000) {
-    return { ok: false, state: intent.state, error: "message cannot exceed 4000 characters" };
+
+  const committed = selections
+    .map((selection, index) => mockCommittedMention(selection, index))
+    .filter((item): item is CommittedMention => item !== null);
+  const committedIDs = new Set(committed.map((item) => item.mention_id));
+  const parts = rawParts.filter((part) => part.type !== "mention" || committedIDs.has(part.mention_id ?? ""));
+  const visible = mockMessageText(parts, committed).trim();
+  if (!visible) throw new Error("message cannot be empty");
+  if (Array.from(visible).length > 4000) {
+    throw new Error("message cannot exceed 4000 characters");
   }
 
   // The real endpoint transitions the intent paused->running, records the user turn,
   // and runs it in a dedicated goroutine outside the worker pool. Keep the mock in
   // sync: flip to running immediately and emit the visible user activity.
   intent.state = "running";
+  const response = mockMentionMessageResponse(`worker:${taskID}:${id}`, body, legacyMessage);
   const activitySeq = nextMockWorkerMessageActivitySeq++;
-  const workerMessage: MockWorkerMessage = {
-    intentId: id,
-    message: normalizedMessage,
-    state: "running",
-    activitySeq,
-  };
-  mockWorkerMessages.set(normalizedRequestId, workerMessage);
   mockActivity.push({
     seq: activitySeq,
     intent_id: id,
     worker: "user",
     ts: new Date().toISOString(),
     kind: "user",
-    summary: normalizedMessage,
-    detail: normalizedMessage,
+    summary: visible,
+    detail: visible,
+    message_uid: response.message_uid,
+    content_version: response.content_version,
+    parts: response.parts,
   } satisfies Activity);
-  return {
-    ok: true,
-    state: workerMessage.state,
-    activitySeq: workerMessage.activitySeq,
-    requestId: normalizedRequestId,
+  const receipt: WorkerMessageReceipt = {
+    id: Number(id.replace(/\D/g, "")) || 0,
+    state: "running",
+    accepted: true,
+    status: response.status === "replayed" ? "replayed" : "accepted",
+    request_id: requestID,
+    message_uid: response.message_uid,
+    content_version: response.content_version,
+    parts: response.parts,
+    mentions: response.mentions,
   };
+  mockWorkerMessages.set(messageKey, {
+    intentId: id,
+    signature,
+    requestId: requestID,
+    activitySeq,
+    receipt: structuredClone(receipt),
+  });
+  return receipt;
 }
 
 function controlMockTask(id: string, action: "pause" | "resume"): BatchControlItem {
@@ -1561,6 +1960,27 @@ export async function mockHandle<T>(method: string, rawPath: string, body?: Body
 
 function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Record<string, unknown>): unknown {
   const task = q.get("task") ?? undefined;
+
+  if (path === "/mentions/catalog" && m === "GET") return mockMentionCatalog();
+  if (path === "/mentions" && m === "GET") return mockMentionSearch(q);
+  if (path === "/mentions/current-status") {
+    let ids: string[] = [];
+    if (m === "POST") {
+      ids = Array.isArray(b.message_uids) ? b.message_uids.map((id) => String(id).trim()).filter(Boolean) : [];
+    } else {
+      ids = q
+        .getAll("message_uid")
+        .flatMap((raw) => raw.split(","))
+        .map((id) => id.trim())
+        .filter(Boolean);
+    }
+    return {
+      items: [...new Set(ids)]
+        .map((id) => mockMessageMentionStatuses.get(id))
+        .filter((item): item is MessageMentionStatus => item !== undefined)
+        .map((item) => structuredClone(item)),
+    };
+  }
 
   if (path === "/chat/mentions" && m === "GET") {
     const kind = q.get("kind") ?? "";
@@ -2291,15 +2711,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     return { id: Number(id.replace(/\D/g, "")) || 0, state: result.state };
   }
   if (seg[0] === "tasks" && seg[2] === "intents" && seg[4] === "messages" && m === "POST") {
-    const id = seg[3];
-    const result = sendMockWorkerMessage(id, String(b.message ?? ""), String(b.request_id ?? ""));
-    if (!result.ok) throw new Error(result.error ?? "Worker state has changed");
-    return {
-      id: Number(id.replace(/\D/g, "")) || 0,
-      state: result.state ?? "running",
-      accepted: true,
-      request_id: result.requestId ?? "",
-    };
+    return sendMockWorkerMessage(seg[1], seg[3], b);
   }
   if (seg[0] === "tasks" && seg.length === 3 && seg[2] === "control" && m === "POST") {
     const action = b.action === "resume" ? "resume" : "pause";
@@ -3816,12 +4228,27 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (path === "/settings" && m === "PUT") return { ...D.settings, ...b };
   if (path === "/settings/web-search/test") return { ok: true, count: 5, backend: D.settings.web_search_backend };
   if (path === "/settings/python/detect") return { python_interpreter: "/usr/bin/python3" };
-  if (path === "/chat")
-    return {
-      reply:
-        "(demo) I have injected this suggestion as a high-priority intent; the work agent will execute it as soon as possible.",
-      mode: "hint",
-    };
+  if (path === "/chat" && m === "POST") {
+    const response = mockMentionMessageResponse(`task-chat:${task ?? ""}`, b, String(b.message ?? ""), "hint");
+    if (response.created) {
+      const visible = mockMessageText(response.parts, response.mentions).trim();
+      const seq = nextMockWorkerMessageActivitySeq++;
+      const segValue = typeof b.seg === "number" && b.seg >= 0 ? Math.floor(b.seg) : 0;
+      mockActivity.push({
+        seq,
+        worker: "mainagent",
+        ts: new Date().toISOString(),
+        kind: "user",
+        summary: visible,
+        detail: visible,
+        main_seg: segValue,
+        message_uid: response.message_uid,
+        content_version: response.content_version,
+        parts: response.parts,
+      } satisfies Activity);
+    }
+    return response;
+  }
   if (path === "/gc") return { removed: 0 };
 
   // ── Tool execution history ──
@@ -3927,6 +4354,12 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     };
   }
   if (path === "/conversations" && m === "POST") {
+    const draftID = typeof b.draft_id === "string" ? b.draft_id.trim() : "";
+    if (draftID) {
+      const existingID = mockDraftConversationIDs.get(draftID);
+      const existing = mockConversations.find((item) => item.id === existingID);
+      if (existing) return structuredClone(existing);
+    }
     const now = new Date().toISOString();
     const title = String(b.title ?? "").trim() || "New conversation";
     const conversation: Conversation = {
@@ -3934,11 +4367,13 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       agent_key: String(b.agent_key ?? "mainagent"),
       title,
       llm_profile_id: typeof b.llm_profile_id === "number" ? b.llm_profile_id : undefined,
+      ...(draftID ? { draft_id: draftID } : {}),
       pinned: false,
       created_at: now,
       updated_at: now,
     };
     mockConversations.unshift(conversation);
+    if (draftID) mockDraftConversationIDs.set(draftID, conversation.id);
     return structuredClone(conversation);
   }
   if (seg[0] === "conversations" && seg.length === 2 && m === "PATCH") {
@@ -3958,6 +4393,9 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     stopMockRetest(id);
     const index = mockConversations.findIndex((item) => item.id === id);
     if (index >= 0) mockConversations.splice(index, 1);
+    for (const [draftID, conversationID] of mockDraftConversationIDs) {
+      if (conversationID === id) mockDraftConversationIDs.delete(draftID);
+    }
     for (const retest of mockRetests) if (retest.conversation_id === id) retest.conversation_id = null;
     return { deleted: id };
   }
@@ -3969,6 +4407,9 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       const index = mockConversations.findIndex((item) => item.id === id);
       if (index < 0) return { id, ok: false, error: "conversation not found" };
       mockConversations.splice(index, 1);
+      for (const [draftID, conversationID] of mockDraftConversationIDs) {
+        if (conversationID === id) mockDraftConversationIDs.delete(draftID);
+      }
       stopMockRetest(id);
       for (const retest of mockRetests) if (retest.conversation_id === id) retest.conversation_id = null;
       return { id, ok: true };
@@ -3987,7 +4428,36 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const a = msgs.find((x) => x.seq === Number(seg[3]));
     return { detail: a?.detail ?? a?.summary ?? "" };
   }
-  if (seg[0] === "conversations" && seg[2] === "messages" && m === "POST") return { status: "ok" };
+  if (seg[0] === "conversations" && seg[2] === "messages" && seg.length === 3 && m === "POST") {
+    const conversationID = Number(seg[1]);
+    const response = mockMentionMessageResponse(`conversation:${seg[1]}`, b, String(b.message ?? ""));
+    if (response.created) {
+      const items = mockRetestMessages[conversationID] ?? structuredClone(D.conversationMessages[conversationID] ?? []);
+      mockRetestMessages[conversationID] = items;
+      const visible = mockMessageText(response.parts, response.mentions).trim();
+      const seq = items.reduce((maximum, item) => Math.max(maximum, item.seq), 0) + 1;
+      const conversation = mockConversations.find((item) => item.id === conversationID);
+      items.push({
+        seq,
+        worker: conversation?.agent_key ?? "user",
+        ts: new Date().toISOString(),
+        kind: "user",
+        summary: visible,
+        detail: visible,
+        message_uid: response.message_uid,
+        content_version: response.content_version,
+        parts: response.parts,
+      } satisfies Activity);
+      if (conversation) {
+        if (!conversation.title || conversation.title === "New conversation") {
+          conversation.title = visible.slice(0, 40) || "New conversation";
+        }
+        conversation.updated_at = new Date().toISOString();
+        sortMockConversations();
+      }
+    }
+    return response;
+  }
   if (seg[0] === "conversations" && seg[2] === "stop") {
     stopMockRetest(Number(seg[1]));
     return { status: "stopped" };
@@ -4109,11 +4579,63 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       daily: [],
     };
 
-  // ── Side questions (/btw): no side-question sessions in the demo ──
-  // Must match explicitly: a path ending in s is treated as a collection by the read fallback below and returns [], leaving items undefined.
+  // ── Side questions (/btw) ──
   if (seg.at(-1) === "side-questions") {
-    if (m === "GET") return { items: [], current: null, next_cursor: 0, snapshot: null };
-    if (m === "POST") throw new Error("demo mode does not support side questions");
+    const parentKey = seg.slice(0, -1).join("/");
+    if (m === "GET") {
+      const items = [...(mockSideItems.get(parentKey) ?? [])].sort((left, right) => left.ordinal - right.ordinal);
+      return {
+        items,
+        current: items.find((item) => item.status === "running") ?? null,
+        next_cursor: 0,
+        snapshot: mockSideSnapshot(),
+      };
+    }
+    if (m === "DELETE") {
+      mockSideItems.delete(parentKey);
+      return { cleared: true };
+    }
+    if (m === "POST") {
+      const clientMessageID = typeof b.client_message_id === "string" ? b.client_message_id.trim() : "";
+      const legacyClientID = typeof b.client_request_id === "string" ? b.client_request_id.trim() : "";
+      if (clientMessageID && legacyClientID && clientMessageID !== legacyClientID) {
+        throw new Error("client_message_id and client_request_id must match");
+      }
+      const requestID = clientMessageID || legacyClientID;
+      if (!requestID) throw new Error("client_message_id cannot be empty");
+      const existing = (mockSideItems.get(parentKey) ?? []).find((item) => item.client_request_id === requestID);
+      if (existing) return structuredClone(existing);
+
+      const legacyQuestion = typeof b.question === "string" ? b.question.trim() : "";
+      const response = mockMentionMessageResponse(`side:${parentKey}`, b, legacyQuestion);
+      const question = mockMessageText(response.parts, response.mentions).trim();
+      if (!question) throw new Error("question cannot be empty");
+      if (Array.from(question).length > 4000) {
+        throw new Error("question cannot exceed 4000 characters");
+      }
+      const now = new Date().toISOString();
+      const snapshot = mockSideSnapshot();
+      const exchange: SideExchange = {
+        id: `mock-side-${nextMockSideID++}`,
+        ordinal: nextMockSideOrdinal++,
+        client_request_id: requestID,
+        question,
+        answer:
+          "(demo) This side question was answered locally from the current mock context; the main task was not interrupted.",
+        status: "completed",
+        model: snapshot.model,
+        snapshot_at: snapshot.captured_at,
+        created_at: now,
+        sequence: 1,
+        message_uid: response.message_uid,
+        content_version: response.content_version,
+        parts: response.parts,
+      };
+      const items = mockSideItems.get(parentKey) ?? [];
+      items.push(exchange);
+      mockSideItems.set(parentKey, items);
+      return structuredClone(exchange);
+    }
   }
 
   // ── Write fallback: succeed without persisting ──

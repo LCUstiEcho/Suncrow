@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -32,9 +33,10 @@ func validWorkerMessageRequestID(id string) bool {
 // so this reuses the existing pause/resume machinery rather than a bespoke protocol.
 // The run happens in a dedicated goroutine outside the worker pool (runDetachedIntent),
 // so the message is picked up immediately even when every pool slot is busy — the same
-// way the main-agent chat handler starts its run directly. In-memory only: a process
-// restart re-runs the intent from its transcript without the message, which is
-// acceptable for this rare interrupt-then-continue action.
+// way the main-agent chat handler starts its run directly. The message, structured
+// mention envelope and dispatch intent are committed atomically; a durable outbox
+// row drives delivery, and a process restart recovers the claim from the stored
+// intent state instead of dropping the message.
 func (s *Server) sendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.m.Task(r.PathValue("id"))
 	if !ok {
@@ -48,8 +50,12 @@ func (s *Server) sendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxWorkerMessageBytes)
 	var req struct {
-		Message   string `json:"message"`
-		RequestID string `json:"request_id"`
+		Message         *string               `json:"message"`
+		ContentVersion  int                   `json:"content_version,omitempty"`
+		ClientMessageID string                `json:"client_message_id,omitempty"`
+		RequestID       string                `json:"request_id,omitempty"`
+		Parts           []db.MessagePart      `json:"parts,omitempty"`
+		Mentions        []db.MentionSelection `json:"mentions,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -60,18 +66,48 @@ func (s *Server) sendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
 		return
 	}
-	message := strings.TrimSpace(req.Message)
+	clientID := strings.TrimSpace(req.ClientMessageID)
 	requestID := strings.TrimSpace(req.RequestID)
-	if message == "" {
-		writeErr(w, http.StatusBadRequest, "Message cannot be empty")
-		return
-	}
-	if len([]rune(message)) > 4000 {
-		writeErr(w, http.StatusBadRequest, "Message must not exceed 4000 characters")
-		return
-	}
-	if !validWorkerMessageRequestID(requestID) {
+	if req.ContentVersion != db.MentionContentVersion && requestID == "" {
 		writeErr(w, http.StatusBadRequest, "request_id must be 1-128 characters of letters, digits, -, _, . or :")
+		return
+	}
+	if clientID == "" {
+		clientID = requestID
+	} else if requestID != "" && requestID != clientID {
+		writeMentionError(w, r, &db.MentionInputError{Code: "invalid_content", MessageKey: "mention.error.client_message_id_mismatch"})
+		return
+	}
+	if !validWorkerMessageRequestID(clientID) {
+		writeMentionError(w, r, &db.MentionInputError{Code: "invalid_content", MessageKey: "mention.error.invalid_client_message_id"})
+		return
+	}
+	normalized, err := normalizeMentionMessage(req.ContentVersion, clientID, req.Message, req.Parts, req.Mentions, nil, true)
+	if err != nil {
+		writeMentionError(w, r, err)
+		return
+	}
+	requestID = normalized.ClientMessageID
+	actorID := s.requestActorID(r)
+	outboxData := mentionWorkerEntryData{TaskID: t.ID, IntentID: iid, ActorID: actorID}
+	submitIn := db.SubmitMessageInput{
+		ActorID:         actorID,
+		EntryKind:       db.EntryKindWorker,
+		ScopeID:         "task:" + t.ID + ":intent:" + strconv.FormatInt(iid, 10),
+		ClientMessageID: requestID,
+		Content:         normalized.Content,
+		AllowLegacyRefs: normalized.AllowLegacyRefs,
+		Outbox:          []db.OutboxSpec{{Pipeline: db.PipelineWorker, EntryData: &outboxData}},
+	}
+	// A committed request replays before task lifecycle, paused-state or
+	// resource checks. This is what makes retrying a timed-out send safe.
+	existing, err := s.m.pg.LookupCommittedMessage(r.Context(), submitIn)
+	if err != nil {
+		writeMentionError(w, r, err)
+		return
+	}
+	if existing != nil {
+		writeWorkerMessageReceipt(w, http.StatusOK, "replayed", iid, requestID, existing)
 		return
 	}
 
@@ -119,28 +155,57 @@ func (s *Server) sendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "Only a paused Worker accepts messages; pause it first")
 		return
 	}
-	agentMessage, ok := s.prepareChatMentionMessage(w, message)
-	if !ok {
-		return
-	}
 
-	// runDetachedIntent transitions paused->running, emits the user turn and starts a
-	// dedicated run. Root the run at s.ctx so a disconnected browser cannot strand it
-	// while task pause/delete/shutdown still stop it.
-	if err := s.engine.runDetachedIntent(s.ctx, t, iid, requestID, message, agentMessage); err != nil {
-		switch {
-		case errors.Is(err, db.ErrIntentStateConflict):
-			writeErr(w, http.StatusConflict, err.Error())
-		default:
-			writeErr(w, http.StatusInternalServerError, err.Error())
+	hook := func(tx *sql.Tx, messageUID string, content db.MessageContent, result *db.CommittedMessage) error {
+		token, err := t.Store.ClaimPausedIntentTx(r.Context(), tx, iid)
+		if err != nil {
+			return err
 		}
+		if token == "" {
+			return db.ErrIntentStateConflict
+		}
+		visible := visibleTextFromCommitted(content.Parts, result.Mentions)
+		outboxData.Token = token
+		outboxData.RequestID = requestID
+		outboxData.PlainText = visible
+		humanTurn := userActivityWithAttachments("user", visible, nil)
+		nodeID := iid
+		humanTurn.NodeID = &nodeID
+		humanTurn.MessageUID = messageUID
+		humanTurn.ContentVersion = db.MentionContentVersion
+		humanTurn.Parts = mustMarshalParts(content.Parts)
+		_, err = t.Store.AppendActivityTx(tx, humanTurn)
+		return err
+	}
+	result, err := s.m.pg.SubmitMessage(r.Context(), submitIn, hook)
+	if err != nil {
+		if errors.Is(err, db.ErrIntentStateConflict) {
+			writeErr(w, http.StatusConflict, "Only a paused Worker accepts messages; pause it first")
+			return
+		}
+		writeMentionError(w, r, err)
 		return
 	}
+	if !result.Created {
+		writeWorkerMessageReceipt(w, http.StatusOK, "replayed", iid, requestID, result)
+		return
+	}
+	s.wakeMentionDispatcher()
+	_, _, _ = s.dispatchCommittedOutboxNow(r.Context(), result.MessageUID, db.PipelineWorker)
+	writeWorkerMessageReceipt(w, http.StatusOK, "accepted", iid, requestID, result)
+}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id":         iid,
-		"state":      "running",
-		"accepted":   true,
-		"request_id": requestID,
-	})
+func writeWorkerMessageReceipt(w http.ResponseWriter, status int, state string, intentID int64, requestID string, result *db.CommittedMessage) {
+	body := map[string]any{
+		"id":              intentID,
+		"state":           "running",
+		"accepted":        true,
+		"status":          state,
+		"request_id":      requestID,
+		"message_uid":     result.MessageUID,
+		"content_version": result.ContentVersion,
+		"parts":           result.Parts,
+		"mentions":        result.Mentions,
+	}
+	writeJSON(w, status, body)
 }

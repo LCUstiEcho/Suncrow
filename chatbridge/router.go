@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,10 @@ type Request struct {
 	// MessageID is the message carrying the pressed button, for a button
 	// press only.
 	MessageID string
+	// UpdateID is the transport cursor of the inbound update. It is stable for
+	// retries of the same platform delivery and used as the idempotency key by
+	// downstream message submission.
+	UpdateID string
 }
 
 // CallbackFunc handles a press on one of the bot's buttons.
@@ -147,7 +152,11 @@ func (r *Router) Route(ctx context.Context, kind string, acc Access, u Update) (
 	if forOther {
 		return DecisionIgnored, ""
 	}
-	req := Request{Kind: kind, ChatID: u.ChatID, ChatType: u.ChatType, UserID: u.UserID, UserName: u.UserName, Command: name, Args: args}
+	updateID := ""
+	if u.ID > 0 {
+		updateID = strconv.FormatInt(u.ID, 10)
+	}
+	req := Request{Kind: kind, ChatID: u.ChatID, ChatType: u.ChatType, UserID: u.UserID, UserName: u.UserName, Command: name, Args: args, UpdateID: updateID}
 	if name == "" {
 		if r.Text == nil {
 			return DecisionHandled, "Send /help to see what this bot can do."
@@ -183,7 +192,11 @@ func (r *Router) RouteCallback(ctx context.Context, kind string, acc Access, u U
 	if r.Callback == nil {
 		return DecisionIgnored, CallbackReply{Toast: "This button no longer works."}
 	}
-	req := Request{Kind: kind, ChatID: u.ChatID, ChatType: u.ChatType, UserID: u.UserID, UserName: u.UserName, Args: u.CallbackData, MessageID: u.MessageID}
+	updateID := ""
+	if u.ID > 0 {
+		updateID = strconv.FormatInt(u.ID, 10)
+	}
+	req := Request{Kind: kind, ChatID: u.ChatID, ChatType: u.ChatType, UserID: u.UserID, UserName: u.UserName, Args: u.CallbackData, MessageID: u.MessageID, UpdateID: updateID}
 	return DecisionHandled, r.Callback(ctx, req)
 }
 

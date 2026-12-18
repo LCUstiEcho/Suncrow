@@ -1,4 +1,5 @@
 import { type AgentFilterOption, resolveDraftAgentKey } from "@/lib/chat-agent-filter";
+import { draftFromPlainText, emptyMentionDraft, newClientMessageId, normalizeMentionDraft } from "@/lib/chat-mentions";
 import {
   createRequests,
   isRequestAction,
@@ -7,6 +8,7 @@ import {
   requestReducer,
 } from "@/lib/reducers/request";
 import { setSlice } from "@/lib/reducers/slice";
+import type { MentionDraft } from "@/lib/types";
 
 export type DraftChatRequest = "send" | "upload";
 
@@ -14,7 +16,10 @@ export type DraftChatForm = {
   agentKey: string;
   /** null = the default LLM profile. */
   llmProfileId: number | null;
-  input: string;
+  draft: MentionDraft;
+  clientMessageId: string;
+  /** Stable across conversation creation and upload retries for this unsent chat. */
+  draftId: string;
 };
 
 export type DraftChatState = {
@@ -38,12 +43,32 @@ export type DraftChatAction =
       filterChanged: boolean;
     }
   | { type: "llmProfileChanged"; llmProfileId: number | null }
+  | { type: "draftChanged"; draft: MentionDraft; clientMessageId?: string }
   | { type: "inputChanged"; input: string };
 
 export const initialDraftChatState: DraftChatState = {
-  form: { agentKey: "", llmProfileId: null, input: "" },
+  form: {
+    agentKey: "",
+    llmProfileId: null,
+    draft: emptyMentionDraft(),
+    clientMessageId: newClientMessageId(),
+    draftId: newClientMessageId("draft"),
+  },
   requests: createRequests<DraftChatRequest>(["send", "upload"]),
 };
+
+export function initDraftChatState(): DraftChatState {
+  return {
+    form: {
+      agentKey: "",
+      llmProfileId: null,
+      draft: emptyMentionDraft(),
+      clientMessageId: newClientMessageId(),
+      draftId: newClientMessageId("draft"),
+    },
+    requests: createRequests<DraftChatRequest>(["send", "upload"]),
+  };
+}
 
 function patchForm(state: DraftChatState, patch: Partial<DraftChatForm>): DraftChatState {
   const form = { ...state.form, ...patch };
@@ -70,7 +95,15 @@ export function draftChatReducer(state: DraftChatState, action: DraftChatAction)
       });
     case "llmProfileChanged":
       return patchForm(state, { llmProfileId: action.llmProfileId });
+    case "draftChanged":
+      return patchForm(state, {
+        draft: normalizeMentionDraft(action.draft),
+        clientMessageId: action.clientMessageId ?? newClientMessageId(),
+      });
     case "inputChanged":
-      return patchForm(state, { input: action.input });
+      return patchForm(state, {
+        draft: draftFromPlainText(action.input),
+        clientMessageId: newClientMessageId(),
+      });
   }
 }

@@ -24,7 +24,7 @@ import {
 import { toast } from "sonner";
 
 import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/components/approval-execution-focus";
-import { MentionTextarea } from "@/components/mention-textarea";
+import { MentionComposer } from "@/components/mention-composer";
 import { PageHeader } from "@/components/page-header";
 import { SideQuestionButton, SideQuestionWorkspace } from "@/components/side-question-workspace";
 import { TodoPopover } from "@/components/todo-popover";
@@ -59,17 +59,28 @@ import { useSideQuestions } from "@/hooks/use-side-questions";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { nextSelectedIdForAgentFilter, resolveDraftAgentKey } from "@/lib/chat-agent-filter";
+import {
+  buildMentionPayload,
+  emptyMentionDraft,
+  invalidMentionIdsFromError,
+  mentionDraftBtwCommand,
+  mentionDraftHasContent,
+} from "@/lib/chat-mentions";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
 import { formatBytes, formatTokens } from "@/lib/format";
 import { getLocalStorageValue, removeLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { updateQuery } from "@/lib/navigation";
-import { isBtwCommand } from "@/lib/side-questions";
-import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
+import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile, MentionDraft } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-import { chatPageReducer, conversationIsPinned, initChatPageState } from "./_state/chat-page.reducer";
+import {
+  chatPageReducer,
+  conversationIsPinned,
+  initChatPageState,
+  type PendingHandoff,
+} from "./_state/chat-page.reducer";
 import { chatViewReducer, initChatViewState } from "./_state/chat-view.reducer";
-import { draftChatReducer, initialDraftChatState } from "./_state/draft-chat.reducer";
+import { draftChatReducer, initDraftChatState } from "./_state/draft-chat.reducer";
 
 // HISTORY_PAGE is how many steps one history page loads: the latest page on open,
 // then one more page each time the user scrolls to the top. Kept modest so a long
@@ -127,8 +138,8 @@ function LiveBadge() {
   );
 }
 
-// Composer is the shared bottom input (textarea grows to a cap, Enter sends,
-// Shift+Enter newlines) — the same affordance across DraftChat and ChatView.
+// Composer is the shared bottom input (structured mention editor grows to a cap,
+// Enter sends, Shift+Enter newlines) — the same affordance across DraftChat and ChatView.
 function Composer({
   value,
   onChange,
@@ -144,9 +155,10 @@ function Composer({
   onRemoveAttachment,
   uploading,
   allowBtw,
+  invalidMentionIds,
 }: {
-  value: string;
-  onChange: (v: string) => void;
+  value: MentionDraft;
+  onChange: (v: MentionDraft) => void;
   onSend: () => void;
   disabled: boolean;
   placeholder: string;
@@ -160,16 +172,18 @@ function Composer({
   onRemoveAttachment?: (path: string) => void;
   uploading?: boolean;
   allowBtw?: boolean;
+  invalidMentionIds?: string[];
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const atts = attachments ?? [];
   // The send key binding comes from system settings (localStorage); Enter sends by default.
   const sendMode = useChatSendMode();
-  function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+  function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (!shouldSubmitOnKey(e, sendMode)) return;
     e.preventDefault();
     onSend();
   }
+  const btwCommand = mentionDraftBtwCommand(value);
   return (
     <div className="border-t p-3">
       {atts.length > 0 && (
@@ -225,16 +239,16 @@ function Composer({
             </Button>
           </>
         )}
-        <MentionTextarea
-          className="max-h-40 min-h-10 min-w-0 flex-1 resize-none"
-          rows={1}
+        <MentionComposer
+          className="max-h-40 min-h-10 min-w-0 flex-1"
           placeholder={placeholder}
           value={value}
           disabled={disabled && !(running && allowBtw)}
-          onValueChange={onChange}
+          onChange={onChange}
+          invalidMentionIds={invalidMentionIds}
           onKeyDown={onKeyDown}
         />
-        {running && allowBtw && isBtwCommand(value) && (
+        {running && allowBtw && btwCommand !== null && (
           <Button size="icon" onClick={onSend} aria-label={t("Send side question")} title={t("Send side question")}>
             <ArrowUpIcon />
           </Button>
@@ -249,7 +263,7 @@ function Composer({
           <Button
             size="icon"
             onClick={onSend}
-            disabled={disabled || (!value.trim() && atts.length === 0)}
+            disabled={disabled || (!mentionDraftHasContent(value) && atts.length === 0)}
             title={t("Send message")}
             aria-label={t("Send message")}
           >
@@ -364,13 +378,17 @@ function DraftChat({
   agents: Agent[];
   profiles: LLMProfile[];
   defaultAgentKey?: string | null;
-  onStarted: (c: Conversation, pending?: { input?: string; attachments?: ChatAttachment[] }) => void;
+  onStarted: (c: Conversation, pending?: PendingHandoff) => void;
 }) {
-  const [state, dispatch] = React.useReducer(draftChatReducer, null, () => ({
-    ...initialDraftChatState,
-    form: { ...initialDraftChatState.form, agentKey: resolveDraftAgentKey("", agents, defaultAgentKey, true) },
-  }));
-  const { agentKey, llmProfileId, input } = state.form;
+  const [state, dispatch] = React.useReducer(draftChatReducer, null, () => {
+    const initial = initDraftChatState();
+    return {
+      ...initial,
+      form: { ...initial.form, agentKey: resolveDraftAgentKey("", agents, defaultAgentKey, true) },
+    };
+  });
+  const { agentKey, llmProfileId, draft, clientMessageId, draftId } = state.form;
+  const [invalidMentionIds, setInvalidMentionIds] = React.useState<string[]>([]);
   const sending = state.requests.send.pending;
   const uploading = state.requests.upload.pending;
   const prevDefaultAgentKey = React.useRef<string | null>(defaultAgentKey);
@@ -386,15 +404,17 @@ function DraftChat({
   const agent = agents.find((a) => a.key === agentKey);
 
   async function send() {
-    const msg = input.trim();
-    if (!msg || !agentKey || sending) return;
+    if (!mentionDraftHasContent(draft) || !agentKey || sending) return;
     dispatch({ type: "request/started", key: "send" });
     try {
-      const c = await api.createConversation(agentKey, "", llmProfileId);
-      await api.sendConversationMessage(c.id, msg);
+      const c = await api.createConversation(agentKey, "", llmProfileId, draftId);
+      const payload = buildMentionPayload(draft, clientMessageId);
+      await api.sendConversationMessage(c.id, payload);
+      setInvalidMentionIds([]);
       onStarted(c);
     } catch (e) {
       toast.error(t("Send failed: {error}", { error: (e as Error).message }));
+      setInvalidMentionIds(invalidMentionIdsFromError(e));
       dispatch({ type: "request/finished", key: "send" });
     }
   }
@@ -408,9 +428,9 @@ function DraftChat({
     if (files.length === 0 || !agentKey || uploading || sending) return;
     dispatch({ type: "request/started", key: "upload" });
     try {
-      const c = await api.createConversation(agentKey, "", llmProfileId);
+      const c = await api.createConversation(agentKey, "", llmProfileId, draftId);
       const r = await api.chatUpload("session", `conv-${c.id}`, files);
-      onStarted(c, { input, attachments: r.attachments });
+      onStarted(c, { draft, attachments: r.attachments, clientMessageId, draftId });
     } catch (e) {
       toast.error(t("Upload failed: {error}", { error: (e as Error).message }));
       dispatch({ type: "request/finished", key: "upload" });
@@ -456,10 +476,14 @@ function DraftChat({
       </div>
 
       <Composer
-        value={input}
-        onChange={(value) => dispatch({ type: "inputChanged", input: value })}
+        value={draft}
+        onChange={(value) => {
+          setInvalidMentionIds([]);
+          dispatch({ type: "draftChanged", draft: value });
+        }}
         onSend={send}
         disabled={sending || uploading || !agentKey}
+        invalidMentionIds={invalidMentionIds}
         placeholder={t("Type a message, @ to reference records, Enter to send")}
         leftSlot={agentPicker}
         onPickFiles={pickFiles}
@@ -491,7 +515,7 @@ function ChatView({
   profiles: LLMProfile[];
   // pending text + already-uploaded attachments handed off from a draft that
   // created this conversation via the paperclip (consumed once, on mount).
-  initial?: { input?: string; attachments?: ChatAttachment[] };
+  initial?: PendingHandoff;
   onTitleMaybeChanged: () => void;
   onConvUpdated: () => void;
 }) {
@@ -499,7 +523,8 @@ function ChatView({
   // Upload method 1: already-uploaded attachments (stored under sessions/conv-<id>/uploads/) are sent with the next message.
   const [state, dispatch] = React.useReducer(chatViewReducer, initial, initChatViewState);
   const { messages, running, historyLoaded, hasMore } = state.transcript;
-  const { input, attachments } = state.composer;
+  const { draft, clientMessageId, attachments } = state.composer;
+  const [invalidMentionIds, setInvalidMentionIds] = React.useState<string[]>([]);
   const sending = state.requests.send.pending;
   const stopping = state.requests.stop.pending;
   const uploading = state.requests.upload.pending;
@@ -729,21 +754,40 @@ function ChatView({
   }
 
   async function send() {
-    const msg = input.trim();
-    const atts = attachments;
-    if (side.handleCommand(msg, () => dispatch({ type: "composerChanged", patch: { input: "" } }))) return;
-    if ((!msg && atts.length === 0) || sending || running) return;
+    const snapshot = state.composer;
+    const atts = snapshot.attachments;
+    const btw = mentionDraftBtwCommand(snapshot.draft);
+    if (
+      btw !== null &&
+      side.handleCommand(btw, () => {
+        setInvalidMentionIds([]);
+        dispatch({ type: "composerChanged", patch: { draft: emptyMentionDraft() } });
+      })
+    )
+      return;
+    if ((!mentionDraftHasContent(snapshot.draft) && atts.length === 0) || sending || running) return;
     scrollToLatest();
     dispatch({ type: "messageSendStarted" });
     try {
-      await api.sendConversationMessage(conv.id, msg, atts.length ? atts : undefined);
+      const payload = {
+        ...buildMentionPayload(snapshot.draft, snapshot.clientMessageId),
+        ...(atts.length ? { attachments: atts } : {}),
+      };
+      await api.sendConversationMessage(conv.id, payload);
+      setInvalidMentionIds([]);
       // The live loop pulls the persisted human turn immediately. Sharing that
       // fetch avoids racing a separate post-send request against the poller.
       dispatch({ type: "transcriptChanged", patch: { running: true } });
     } catch (e) {
       toast.error(t("Send failed: {error}", { error: (e as Error).message }));
+      setInvalidMentionIds(invalidMentionIdsFromError(e));
       // restore so the user doesn't lose their text and attachments
-      dispatch({ type: "messageSendFailed", input: msg, attachments: atts });
+      dispatch({
+        type: "messageSendFailed",
+        draft: snapshot.draft,
+        clientMessageId: snapshot.clientMessageId,
+        attachments: atts,
+      });
     } finally {
       dispatch({ type: "request/finished", key: "send" });
     }
@@ -842,10 +886,14 @@ function ChatView({
       </div>
 
       <Composer
-        value={input}
-        onChange={(value) => dispatch({ type: "composerChanged", patch: { input: value } })}
+        value={draft}
+        onChange={(value) => {
+          setInvalidMentionIds([]);
+          dispatch({ type: "composerChanged", patch: { draft: value } });
+        }}
         onSend={send}
         disabled={running || sending}
+        invalidMentionIds={invalidMentionIds}
         allowBtw
         placeholder={
           running

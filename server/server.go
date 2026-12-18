@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/x509"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -180,6 +181,10 @@ type Server struct {
 	chatCancel map[string]context.CancelCauseFunc
 	// Includes retest sandbox cleanup before shutdown.
 	conversationWG sync.WaitGroup
+	// Durable mention message dispatcher. mentionWake nudges the loop after a
+	// commit; startup recovery requeues rows left claimed by a prior process.
+	mentionOnce sync.Once
+	mentionWake chan struct{}
 
 	// triggerQ buffers P3 trigger fires PER AGENT. A per-agent "pump" launches runs up
 	// to a concurrency limit derived from the agent's policy: serial → limit 1 (+ optional
@@ -477,6 +482,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// seeded browser MCP on first run). Async so it never blocks startup.
 	go s.discoverEmptyMCPsOnStartup()
 	s.restoreTaskRuntimes()
+	if s.m != nil && s.m.pg != nil {
+		s.ensureMentionDispatcher()
+	}
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
 	s.wireInterceptReviewer() // LLM fallback approval: commands that hit no interception rule go to the model for judgment
@@ -1392,6 +1400,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/settings/web-search/test", perm.SystemAdmin, s.testWebSearch)
 	s.handle(mux, "GET /api/report", perm.View, s.getReport)
 	s.handle(mux, "GET /api/chat/mentions", perm.Operate, s.searchChatMentions)
+	registerMentionRoutes(s, mux)
 	s.handle(mux, "POST /api/chat", perm.Operate, s.chat)
 	s.handle(mux, "POST /api/chat/upload", perm.Operate, s.chatUpload) // upload method 1: files land in uploads/ under the conversation/task work dir
 	s.handle(mux, "GET /api/tasks/{id}/chat/status", perm.Operate, s.taskChatStatus)
@@ -5369,35 +5378,109 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "no active task")
 		return
 	}
+	// Note: a paused task does not block main-agent conversations. The main-agent orchestration session is independent of the
+	// planner/worker pause; chat continues while paused (pausing only aborts the turn in flight — see control()).
+	var req struct {
+		Message         *string               `json:"message"`
+		ContentVersion  int                   `json:"content_version,omitempty"`
+		ClientMessageID string                `json:"client_message_id,omitempty"`
+		Parts           []db.MessagePart      `json:"parts,omitempty"`
+		Mentions        []db.MentionSelection `json:"mentions,omitempty"`
+		Attachments     []chatAttachment      `json:"attachments,omitempty"` // files uploaded via method 1 (paths relative to the task work dir)
+		Seg             *int                  `json:"seg,omitempty"`         // target main-session segment; omitted = newest segment
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "Request body too large")
+		} else {
+			writeErr(w, 400, err.Error())
+		}
+		return
+	}
+	normalized, err := normalizeMentionMessage(req.ContentVersion, req.ClientMessageID, req.Message, req.Parts, req.Mentions, req.Attachments, true)
+	if err != nil {
+		writeMentionError(w, r, err)
+		return
+	}
+	actorID := s.requestActorID(r)
+	mainSeg := 0
+	if req.Seg != nil && *req.Seg >= 0 {
+		mainSeg = *req.Seg
+	} else {
+		mainSeg, _ = t.Store.CurrentMainSeg()
+	}
+	outboxData := mentionTaskEntryData{
+		TaskID: t.ID, ActorID: actorID, Seg: &mainSeg, Attachments: normalized.Attachments,
+	}
+	submitIn := db.SubmitMessageInput{
+		ActorID:         actorID,
+		EntryKind:       db.EntryKindTaskChat,
+		ScopeID:         "task-chat:" + t.ID,
+		ClientMessageID: normalized.ClientMessageID,
+		Content:         normalized.Content,
+		AllowLegacyRefs: normalized.AllowLegacyRefs,
+		Outbox:          []db.OutboxSpec{{Pipeline: db.PipelineTaskAgent, EntryData: &outboxData}},
+	}
+	// Replay wins over task availability and busy checks: a committed message
+	// must be replayable even if the runtime changed after the first attempt.
+	existing, err := s.m.pg.LookupCommittedMessage(r.Context(), submitIn)
+	if err != nil {
+		writeMentionError(w, r, err)
+		return
+	}
+	if existing != nil {
+		writeJSON(w, 200, mentionMessageResponse{Status: "replayed", CommittedMessage: existing})
+		return
+	}
 	if s.engine.IsDeleting(t.ID) {
 		writeErr(w, 409, errTaskChatDeleting.Error())
 		return
 	}
-	// Note: a paused task does not block main-agent conversations. The main-agent orchestration session is independent of the
-	// planner/worker pause; chat continues while paused (pausing only aborts the turn in flight — see control()).
-	var req struct {
-		Message     string           `json:"message"`
-		Attachments []chatAttachment `json:"attachments,omitempty"` // files uploaded via method 1 (paths relative to the task work dir)
-		Seg         *int             `json:"seg,omitempty"`         // target main-session segment; omitted = newest segment
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, 400, err.Error())
+	s.chatMu.Lock()
+	busy := s.chatBusy[t.ID]
+	s.chatMu.Unlock()
+	if busy {
+		writeErr(w, 409, errTaskChatBusy.Error())
 		return
 	}
-	agentMessage, ok := s.prepareChatMentionMessage(w, req.Message)
-	if !ok {
-		return
+	hook := func(tx *sql.Tx, messageUID string, content db.MessageContent, result *db.CommittedMessage) error {
+		visible := visibleTextFromCommitted(content.Parts, result.Mentions)
+		outboxData.PlainText = visible
+		humanTurn := userActivityWithAttachments("mainagent", visible, normalized.Attachments)
+		humanTurn.Summary = firstLine(visible, 200)
+		if humanTurn.Summary == "" {
+			humanTurn.Summary = "Message with attachments"
+		}
+		humanTurn.MainSeg = &mainSeg
+		humanTurn.MessageUID = messageUID
+		humanTurn.ContentVersion = db.MentionContentVersion
+		humanTurn.Parts = mustMarshalParts(content.Parts)
+		_, err := t.Store.AppendActivityTx(tx, humanTurn)
+		return err
 	}
-	mode, reply, err := s.startTaskChat(t, taskChatTurn{Message: req.Message, AgentMessage: agentMessage, Attachments: req.Attachments, Seg: req.Seg})
+	result, err := s.m.pg.SubmitMessage(r.Context(), submitIn, hook)
 	if err != nil {
-		writeErr(w, 409, err.Error())
+		writeMentionError(w, r, err)
 		return
 	}
-	if mode == "llm" {
-		writeJSON(w, 202, map[string]any{"status": "accepted", "mode": "llm"})
+	if !result.Created {
+		writeJSON(w, 200, mentionMessageResponse{Status: "replayed", CommittedMessage: result})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"reply": reply, "mode": "rule"})
+	mode, reply, claimed := s.dispatchCommittedOutboxNow(r.Context(), result.MessageUID, db.PipelineTaskAgent)
+	if claimed && mode == "rule" {
+		writeJSON(w, 200, mentionMessageResponse{Status: "completed", Mode: "rule", Reply: reply, CommittedMessage: result})
+		return
+	}
+	if !claimed {
+		s.wakeMentionDispatcher()
+	}
+	if mode == "" {
+		mode = "llm"
+	}
+	writeJSON(w, 202, mentionMessageResponse{Status: "accepted", Mode: mode, CommittedMessage: result})
 }
 
 // taskChatTurn is one human message to a task's main agent, from the web chat
@@ -5407,6 +5490,16 @@ type taskChatTurn struct {
 	AgentMessage string           // the text the agent receives (with mention snapshots); "" = Message
 	Attachments  []chatAttachment // files uploaded via method 1
 	Seg          *int             // target main-session segment; nil = newest segment
+	// Versioned-message fields. Committed means the human activity row was
+	// written in the same transaction as the immutable snapshots and outbox.
+	MessageUID     string
+	ContentVersion int
+	Parts          json.RawMessage
+	Committed      bool
+	// TurnFinished runs after an asynchronous LLM turn settles and the per-task
+	// admission is released. The durable outbox marks the pipeline dispatched
+	// there; synchronous rule turns complete in dispatchTaskAgentMessage.
+	TurnFinished func(answer string, err error)
 	// Done, when set, is called once an LLM turn has ended and the task is
 	// free for the next message, with the agent's final answer or the reason
 	// the turn ended without one. Rule mode does not call it: startTaskChat
@@ -5464,9 +5557,14 @@ func (s *Server) startTaskChat(t *Task, turn taskChatTurn) (mode, reply string, 
 	// worker="mainagent" (the per-task activity table, replayed via SSE). With
 	// attachments, the activity's Detail carries {text, attachments} so the transcript
 	// renders attachment cards.
-	humanTurn := userActivityWithAttachments("mainagent", turn.Message, turn.Attachments)
-	humanTurn.MainSeg = segPtr
-	s.engine.emitActivity(t, humanTurn)
+	if !turn.Committed {
+		humanTurn := userActivityWithAttachments("mainagent", turn.Message, turn.Attachments)
+		humanTurn.MainSeg = segPtr
+		humanTurn.MessageUID = turn.MessageUID
+		humanTurn.ContentVersion = turn.ContentVersion
+		humanTurn.Parts = turn.Parts
+		s.engine.emitActivity(t, humanTurn)
+	}
 	var ma *agent.MainAgent
 	if s.taskRuntimeAvailable(t, "mainagent") {
 		ma = s.agentsForTask(t).main
@@ -5482,6 +5580,9 @@ func (s *Server) startTaskChat(t *Task, turn taskChatTurn) (mode, reply string, 
 			var turnErr error
 			defer func() {
 				s.finishTaskChat(t.ID, cancel)
+				if turn.TurnFinished != nil {
+					turn.TurnFinished(answer, turnErr)
+				}
 				if turn.Done != nil {
 					turn.Done(answer, turnErr)
 				}

@@ -213,6 +213,14 @@ func (w *Worker) compactionWindow() int {
 	return w.window
 }
 
+// ContextWindowTokens returns the worker's current effective model window.
+func (w *Worker) ContextWindowTokens() int {
+	if w == nil {
+		return 0
+	}
+	return w.compactionWindow()
+}
+
 // SetProxy configures the recording proxy address that workers route target
 // traffic through, plus the CA cert path WebFetch trusts to verify HTTPS through
 // that MITM proxy. Empty addr disables the hint.

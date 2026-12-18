@@ -30,24 +30,28 @@
     "test:openai-compatible": "node --test src/lib/openai-compatible.test.mjs",
     "test:reducers": "node --import ./scripts/register-alias.mjs --test \"src/lib/reducers/*.test.mjs\" \"src/**/_state/*.test.mjs\" src/lib/utils.test.mjs",
     "test:activity-merge": "node --test src/lib/activity-merge.test.mjs",
-    "test:chat-mentions": "node --test src/lib/chat-mentions.test.mjs",
+    "test:chat-mentions": "node --test src/lib/chat-mentions.test.mjs src/lib/mention-status.test.mjs src/lib/mention-navigation.test.mjs",
     "test:format": "node --test src/lib/format.test.mjs",
     "test:access-attribution": "node --test src/lib/access-attribution.test.mjs",
     "test:http-href": "node --test src/lib/http-href.test.mjs",
     "test:markdown": "node --import ./scripts/register-alias.mjs --test src/components/markdown.test.mjs"
   },
   "lint-staged": {
-    "*.{js,ts,jsx,tsx}": ["biome check --write --no-errors-on-unmatched"]
+    "*.{js,ts,jsx,tsx}": [
+      "biome check --write --no-errors-on-unmatched"
+    ]
   },
   "dependencies": {
     "@antv/g6": "^5.1.1",
     "@base-ui/react": "^1.6.0",
     "@dnd-kit/core": "^6.3.1",
+    "@lexical/react": "^0.54.0",
     "@xyflow/react": "^12.3.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "geist": "^1.7.2",
+    "lexical": "^0.54.0",
     "lucide-react": "^1.22.0",
     "next": "^16.4.6",
     "next-themes": "^0.4.6",

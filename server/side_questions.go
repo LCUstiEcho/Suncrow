@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -342,18 +343,88 @@ func (s *Server) handleSideQuestions(w http.ResponseWriter, r *http.Request, p s
 		writeJSON(w, 200, map[string]any{"items": items, "current": current, "next_cursor": next, "snapshot": meta})
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var in struct {
-		Question string `json:"question"`
-		ClientID string `json:"client_request_id"`
+		Question        *string               `json:"question"`
+		ContentVersion  int                   `json:"content_version,omitempty"`
+		ClientMessageID string                `json:"client_message_id,omitempty"`
+		ClientID        string                `json:"client_request_id,omitempty"`
+		Parts           []db.MessagePart      `json:"parts,omitempty"`
+		Mentions        []db.MentionSelection `json:"mentions,omitempty"`
 	}
 	if json.NewDecoder(r.Body).Decode(&in) != nil {
 		writeErr(w, 400, "bad json")
 		return
 	}
-	in.Question = strings.TrimSpace(in.Question)
-	if in.Question == "" || len([]rune(in.Question)) > 4000 || !validWorkerMessageRequestID(in.ClientID) {
+	clientMessageID := strings.TrimSpace(in.ClientMessageID)
+	clientRequestID := strings.TrimSpace(in.ClientID)
+	if clientMessageID != "" && clientRequestID != "" && clientMessageID != clientRequestID {
+		writeMentionError(w, r, &db.MentionInputError{Code: "invalid_content", MessageKey: "mention.error.client_message_id_mismatch"})
+		return
+	}
+	if clientMessageID == "" {
+		clientMessageID = clientRequestID
+	}
+	if in.ContentVersion != db.MentionContentVersion && clientRequestID == "" {
 		writeErr(w, 400, "question must be 1–4000 characters with a valid request ID")
+		return
+	}
+	if !validWorkerMessageRequestID(clientMessageID) {
+		writeErr(w, 400, "question must be 1–4000 characters with a valid request ID")
+		return
+	}
+	if in.ContentVersion != db.MentionContentVersion {
+		if in.Question == nil {
+			writeErr(w, 400, "question must be 1–4000 characters with a valid request ID")
+			return
+		}
+		trimmed := strings.TrimSpace(*in.Question)
+		in.Question = &trimmed
+		if trimmed == "" {
+			writeErr(w, 400, "question must be 1–4000 characters with a valid request ID")
+			return
+		}
+		if err := validateLegacyMessageLength(trimmed, 4000); err != nil {
+			writeErr(w, 400, "question must be 1–4000 characters with a valid request ID")
+			return
+		}
+	}
+	normalized, err := normalizeMentionMessage(in.ContentVersion, clientMessageID, in.Question, in.Parts, in.Mentions, nil, true)
+	if err != nil {
+		writeMentionError(w, r, err)
+		return
+	}
+	if normalized.Content.ContentVersion == db.MentionContentVersion && strings.TrimSpace(plainTextFromParts(normalized.Content.Parts)) == "" {
+		writeMentionError(w, r, &db.MentionInputError{Code: "invalid_content", MessageKey: "mention.error.empty"})
+		return
+	}
+	actorID := s.requestActorID(r)
+	outboxData := mentionSideEntryData{}
+	submitIn := db.SubmitMessageInput{
+		ActorID:         actorID,
+		EntryKind:       db.EntryKindSideQuestion,
+		ScopeID:         key,
+		ClientMessageID: normalized.ClientMessageID,
+		Content:         normalized.Content,
+		AllowLegacyRefs: normalized.AllowLegacyRefs,
+		Outbox:          []db.OutboxSpec{{Pipeline: db.PipelineSideQuestion, EntryData: &outboxData}},
+	}
+	existing, err := s.m.pg.LookupCommittedMessage(r.Context(), submitIn)
+	if err != nil {
+		writeMentionError(w, r, err)
+		return
+	}
+	if existing != nil {
+		replayed, err := s.m.pg.SideRequestByMessageUID(r.Context(), existing.MessageUID)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if replayed == nil {
+			writeErr(w, 500, "side-question receipt is incomplete")
+			return
+		}
+		writeJSON(w, 200, replayed)
 		return
 	}
 	s.side.commands.Lock()
@@ -362,23 +433,11 @@ func (s *Server) handleSideQuestions(w http.ResponseWriter, r *http.Request, p s
 		writeErr(w, 409, "task is being archived or deleted")
 		return
 	}
-	if existing, err := s.m.pg.ExistingSideRequest(r.Context(), key, in.ClientID); err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	} else if existing != nil {
-		if existing.Question != in.Question {
-			writeErr(w, 409, "the same request ID cannot be used for a different question")
-			return
-		}
-		writeJSON(w, 200, existing)
-		return
-	}
 	if snap == nil {
 		writeErr(w, 409, "no context snapshot yet; run the main Agent first")
 		return
 	}
-	provider, err := s.sideProvider(snap.Model)
-	if err != nil {
+	if _, err := s.sideProvider(snap.Model); err != nil {
 		writeErr(w, 409, err.Error())
 		return
 	}
@@ -399,25 +458,61 @@ func (s *Server) handleSideQuestions(w http.ResponseWriter, r *http.Request, p s
 		writeErr(w, 429, "side-question requests hit the concurrency limit, please retry later")
 		return
 	}
-	agentQuestion, ok := s.prepareChatMentionMessage(w, in.Question)
-	if !ok {
-		return
+	var e *sidequestion.Exchange
+	hook := func(tx *sql.Tx, messageUID string, content db.MessageContent, result *db.CommittedMessage) error {
+		visible := visibleTextFromCommitted(content.Parts, result.Mentions)
+		if strings.TrimSpace(visible) == "" {
+			return &db.MentionInputError{Code: "invalid_content", MessageKey: "mention.error.empty"}
+		}
+		if err := validateLegacyMessageLength(visible, 4000); err != nil {
+			return err
+		}
+		if err := s.m.pg.SaveSideSnapshotTx(r.Context(), tx, *snap); err != nil {
+			return err
+		}
+		agentPrompt, err := db.BuildMentionPromptTx(r.Context(), tx, messageUID, mentionPromptBudget(snap.Model.WindowTokens))
+		if err != nil {
+			return err
+		}
+		e, err = s.m.pg.InsertSideRequestTx(r.Context(), tx, *snap, normalized.ClientMessageID, visible, messageUID,
+			db.MentionContentVersion, mustMarshalParts(content.Parts), agentPrompt)
+		if err != nil {
+			return err
+		}
+		outboxData.RequestID = e.ID
+		return nil
 	}
-	if err = s.m.pg.SaveSideSnapshot(r.Context(), *snap); err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	e, created, err := s.m.pg.StartSideRequest(r.Context(), *snap, in.ClientID, in.Question)
+	result, err := s.m.pg.SubmitMessage(r.Context(), submitIn, hook)
 	if err != nil {
-		writeErr(w, 409, err.Error())
+		switch {
+		case errors.Is(err, db.ErrSideBusy):
+			writeErr(w, 409, err.Error())
+		case errors.Is(err, db.ErrSideParentGone):
+			writeErr(w, 409, err.Error())
+		default:
+			writeMentionError(w, r, err)
+		}
 		return
 	}
-	if created {
-		ctx, cancel := context.WithTimeout(s.ctx, 120*time.Second)
-		s.side.mu.Lock()
-		s.side.runs[e.ID] = sideRun{key: key, parent: p, cancel: cancel, done: make(chan struct{})}
-		s.side.mu.Unlock()
-		go s.runSide(ctx, cancel, *e, p, provider, *snap, agentQuestion)
+	if !result.Created {
+		replayed, err := s.m.pg.SideRequestByMessageUID(r.Context(), result.MessageUID)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if replayed == nil {
+			writeErr(w, 500, "side-question receipt is incomplete")
+			return
+		}
+		writeJSON(w, 200, replayed)
+		return
+	}
+	if e == nil {
+		writeErr(w, 500, "side-question receipt is incomplete")
+		return
+	}
+	if _, _, claimed := s.dispatchCommittedOutboxNow(r.Context(), result.MessageUID, db.PipelineSideQuestion); !claimed {
+		s.wakeMentionDispatcher()
 	}
 	writeJSON(w, 202, e)
 }

@@ -46,6 +46,14 @@ func NewChatAgent(prov llm.Provider, model, workDir string, tx *transcript.Store
 	return &ChatAgent{prov: prov, model: model, workDir: workDir, tx: tx, window: window}
 }
 
+// ContextWindowTokens returns the model context window used by this chat agent.
+func (c *ChatAgent) ContextWindowTokens() int {
+	if c == nil {
+		return 0
+	}
+	return c.window
+}
+
 // SetNonStreaming wires a resolver deciding whether chat runs use the
 // non-streaming model path (true = non-streaming). nil/unset = streaming.
 func (c *ChatAgent) SetNonStreaming(fn func() bool) { c.nonStreamingFn = fn }

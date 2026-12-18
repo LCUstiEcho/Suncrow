@@ -6,15 +6,21 @@ import { toast } from "sonner";
 
 import { t } from "@/i18n";
 import { openSSE } from "@/lib/api";
+import {
+  buildMentionPayload,
+  draftFromPlainText,
+  emptyMentionDraft,
+  invalidMentionIdsFromError,
+  mentionDraftHasContent,
+  newClientMessageId,
+  normalizeMentionDraft,
+  serializeMentionDraft,
+} from "@/lib/chat-mentions";
 import { setVisibleInterval } from "@/lib/polling";
 import { isBtwCommand, type SideExchange, type SideHistory, sideAPI } from "@/lib/side-questions";
+import type { MentionDraft } from "@/lib/types";
 
-// crypto.randomUUID is only available in secure contexts (https/localhost); it degrades when accessed via IP+http.
-function newSideRequestID(): string {
-  return (
-    globalThis.crypto?.randomUUID?.() ?? `btw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
-  );
-}
+const EMPTY_DRAFT = emptyMentionDraft();
 
 function merge(old: SideExchange[], incoming: SideExchange[]) {
   const byID = new Map(old.map((item) => [item.id, item]));
@@ -30,18 +36,21 @@ export function useSideQuestions(parent: string | null) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<SideExchange[]>([]);
   const [snapshot, setSnapshot] = useState<SideHistory["snapshot"]>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftState] = useState<MentionDraft>(EMPTY_DRAFT);
+  const draftRef = useRef<MentionDraft>(EMPTY_DRAFT);
+  const clientIdRef = useRef(newClientMessageId("side"));
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [nextCursor, setNextCursor] = useState(0);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [invalidMentionIds, setInvalidMentionIds] = useState<string[]>([]);
   const epoch = useRef(0);
   const [streamEpoch, setStreamEpoch] = useState(0);
   const cursor = useRef(0);
   const submitting = useRef(false);
-  const retry = useRef<{ question: string; id: string } | null>(null);
-  const accepted = useRef<{ id: string; question: string } | null>(null);
+  const retry = useRef<{ key: string; draft: MentionDraft; id: string } | null>(null);
+  const accepted = useRef<{ id: string; draft: MentionDraft; key: string } | null>(null);
   const running = current ? items.find((item) => item.status === "running") : undefined;
   const runningID = running?.id;
 
@@ -52,8 +61,22 @@ export function useSideQuestions(parent: string | null) {
     if (!item || item.status === "running") return;
     accepted.current = null;
     if (item.status === "failed" || item.status === "interrupted") {
-      setDraft((old) => old || pending.question);
+      if (!mentionDraftHasContent(draftRef.current)) {
+        draftRef.current = normalizeMentionDraft(pending.draft);
+        setDraftState(draftRef.current);
+        clientIdRef.current = newClientMessageId("side");
+      }
     }
+  }, []);
+
+  const setDraft = useCallback((next: MentionDraft) => {
+    const normalized = normalizeMentionDraft(next);
+    draftRef.current = normalized;
+    clientIdRef.current = newClientMessageId("side");
+    retry.current = null;
+    setInvalidMentionIds([]);
+    setError("");
+    setDraftState(normalized);
   }, []);
 
   const load = useCallback(
@@ -84,9 +107,12 @@ export function useSideQuestions(parent: string | null) {
     setItems([]);
     setSnapshot(null);
     setNextCursor(0);
-    setDraft("");
+    draftRef.current = EMPTY_DRAFT;
+    clientIdRef.current = newClientMessageId("side");
+    setDraftState(EMPTY_DRAFT);
     setError("");
     setLoadError("");
+    setInvalidMentionIds([]);
     setBusy(false);
     submitting.current = false;
     retry.current = null;
@@ -150,28 +176,40 @@ export function useSideQuestions(parent: string | null) {
     return () => stream.close();
   }, [runningID, streamEpoch, restoreFailedDraft]);
 
-  const ask = async (input: string) => {
-    const question = input.trim();
-    if (!parent || !question || submitting.current || running) return;
+  const ask = async (input?: MentionDraft, explicitClientId?: string) => {
+    const questionDraft = normalizeMentionDraft(input ?? draftRef.current);
+    if (!parent || !mentionDraftHasContent(questionDraft) || submitting.current || running) return;
+    const key = serializeMentionDraft(questionDraft);
+    if (explicitClientId) {
+      clientIdRef.current = explicitClientId;
+      retry.current = { key, draft: questionDraft, id: explicitClientId };
+    } else if (retry.current?.key !== key) {
+      retry.current = { key, draft: questionDraft, id: clientIdRef.current || newClientMessageId("side") };
+    }
+    const clientMessageId = retry.current.id;
     const version = epoch.current;
     submitting.current = true;
     setBusy(true);
     setError("");
-    setDraft(question);
+    setInvalidMentionIds([]);
+    draftRef.current = questionDraft;
+    setDraftState(questionDraft);
     setOpen(true);
-    if (retry.current?.question !== question) retry.current = { question, id: newSideRequestID() };
     try {
-      const item = await sideAPI.ask(parent, question, retry.current.id);
+      const item = await sideAPI.ask(parent, buildMentionPayload(questionDraft, clientMessageId));
       if (version !== epoch.current) return;
       setItems((old) => merge(old, [item]));
-      accepted.current = { id: item.id, question };
-      setDraft("");
+      accepted.current = { id: item.id, draft: questionDraft, key };
+      draftRef.current = EMPTY_DRAFT;
+      clientIdRef.current = newClientMessageId("side");
+      setDraftState(EMPTY_DRAFT);
       setError("");
       retry.current = null;
       void load();
     } catch (err) {
       if (version === epoch.current) {
         setError((err as Error).message);
+        setInvalidMentionIds(invalidMentionIdsFromError(err));
       }
     } finally {
       if (version === epoch.current) {
@@ -187,8 +225,13 @@ export function useSideQuestions(parent: string | null) {
     setOpen(true);
     clear();
     if (question) {
-      setDraft(question);
-      void ask(question);
+      const next = draftFromPlainText(question);
+      const id = newClientMessageId("side");
+      draftRef.current = next;
+      clientIdRef.current = id;
+      retry.current = { key: serializeMentionDraft(next), draft: next, id };
+      setDraftState(next);
+      void ask(next, id);
     }
     return true;
   };
@@ -233,8 +276,9 @@ export function useSideQuestions(parent: string | null) {
     setOpen,
     items: current ? items : [],
     snapshot: current ? snapshot : null,
-    draft: current ? draft : "",
+    draft: current ? draft : EMPTY_DRAFT,
     setDraft,
+    invalidMentionIds: current ? invalidMentionIds : [],
     busy: current && busy,
     loading: !current || loading,
     error: current ? error || loadError : "",

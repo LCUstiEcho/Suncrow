@@ -1638,6 +1638,186 @@ export interface ChatAttachment {
   path: string;
   size: number;
   abs?: string; // absolute path (returned for scope=staging uploads; write it into the description before creating the task)
+  upload_id?: string;
+}
+
+// ---- unified chat/resource mentions ----
+export type MentionEntityKind = "asset" | "finding" | "company";
+export type MentionLifecycle = "active" | "merged" | "deleted" | "redacted" | "unavailable";
+export type MentionFreshness = "fresh" | "stale" | "unknown";
+export type MentionMessageStatus = "active" | "stale" | "merged" | "deleted" | "redacted" | "unavailable";
+
+export interface SourceRef {
+  entity_kind: MentionEntityKind | string;
+  resource_ref_id?: number;
+  // Accepted only by compatibility endpoints; new messages always carry resource_ref_id.
+  legacy_kind?: string;
+  legacy_id?: number;
+}
+
+export interface MessagePart {
+  type: "text" | "mention" | string;
+  text?: string;
+  mention_id?: string;
+  label?: string;
+  legacy_untracked?: boolean;
+}
+
+export interface MentionSelection {
+  mention_id: string;
+  source_ref: SourceRef;
+  selected_hash?: string;
+}
+
+export interface MentionOwnerScope {
+  kind: string;
+  label?: string;
+  company_id?: number;
+}
+
+export interface MentionDisplay {
+  kind_label_key: string;
+  type_label_key?: string;
+  label: string;
+  description?: string;
+}
+
+export interface MentionBadge {
+  code: string;
+}
+
+export interface MentionPreview {
+  source_ref: SourceRef;
+  display: MentionDisplay;
+  facets: Record<string, unknown>;
+  owner_scope?: MentionOwnerScope;
+  lifecycle: string;
+  freshness: string;
+  badges: MentionBadge[];
+  preview_hash: string;
+}
+
+export interface MentionFilterOption {
+  value: string;
+  label_key: string;
+}
+
+export interface MentionFilterDescriptor {
+  key: string;
+  label_key: string;
+  options?: MentionFilterOption[];
+}
+
+export interface MentionKindDescriptor {
+  entity_kind: string;
+  label_key: string;
+  icon_key: string;
+  allowed_contexts: string[];
+  filters: MentionFilterDescriptor[];
+}
+
+export interface MentionCatalog {
+  schema_version: number;
+  kinds: MentionKindDescriptor[];
+}
+
+export interface MentionSearchParams {
+  q?: string;
+  kinds?: string[];
+  plane?: string;
+  asset_kind?: string;
+  severity?: string;
+  status?: string;
+  limit?: number;
+  context_scopes?: string[];
+}
+
+export interface MentionSearchResult {
+  schema_version: number;
+  limit: number;
+  has_more: boolean;
+  items: MentionPreview[];
+  authorization_scope: string;
+}
+
+export interface CommittedMention {
+  mention_id: string;
+  source_ref: SourceRef;
+  canonical_ref: SourceRef;
+  selected_hash?: string;
+  resolved_preview_hash: string;
+  resolution_result: string;
+  snapshot_id: number;
+  snapshot_hash: string;
+  payload_sha256: string;
+  lifecycle: string;
+  freshness: string;
+  display: MentionDisplay;
+  facets: Record<string, unknown>;
+  owner_scope?: MentionOwnerScope;
+}
+
+export interface MentionCurrentStatus {
+  mention_id: string;
+  status: MentionMessageStatus;
+  canonical_ref: SourceRef;
+  sent_display: MentionDisplay;
+  current?: MentionPreview;
+  updated: boolean;
+  resolved_preview_hash: string;
+  snapshot_hash: string;
+}
+
+export interface MessageMentionStatus {
+  message_uid: string;
+  mentions: MentionCurrentStatus[];
+}
+
+export interface MentionDraftDisplay extends MentionDisplay {
+  facets?: Record<string, unknown>;
+  owner_scope?: MentionOwnerScope;
+}
+
+export interface MentionDraftEntry extends MentionSelection {
+  display?: MentionDraftDisplay;
+}
+
+// Local editor state. `display` never leaves the browser; buildMentionPayload strips it.
+export interface MentionDraft {
+  schema_version: 1;
+  parts: MessagePart[];
+  mentions: MentionDraftEntry[];
+}
+
+export interface MentionSendPayload {
+  content_version: 2;
+  client_message_id: string;
+  parts: MessagePart[];
+  mentions: MentionSelection[];
+  attachments?: ChatAttachment[];
+}
+
+export interface MentionMessageResponse {
+  status: string;
+  mode?: string;
+  reply?: string;
+  message_uid: string;
+  content_version: number;
+  parts: MessagePart[];
+  mentions: CommittedMention[];
+  created?: boolean;
+}
+
+export interface WorkerMessageReceipt {
+  id: number;
+  state: "running";
+  accepted: true;
+  status: "accepted" | "replayed";
+  request_id: string;
+  message_uid: string;
+  content_version: number;
+  parts: MessagePart[];
+  mentions: CommittedMention[];
 }
 
 export interface Activity {
@@ -1657,6 +1837,9 @@ export interface Activity {
   source_task_id?: string;
   inherited?: boolean;
   main_seg?: number; // main-agent conversation segment (present only on worker="mainagent" rows)
+  message_uid?: string;
+  content_version?: number;
+  parts?: MessagePart[];
   // token usage (present only on kind='result')
   input_tokens?: number;
   output_tokens?: number;
@@ -1744,6 +1927,7 @@ export interface Conversation {
   agent_key: string;
   title: string;
   llm_profile_id?: number;
+  draft_id?: string | null;
   pinned?: boolean;
   pinned_at?: string | null;
   created_at: string;

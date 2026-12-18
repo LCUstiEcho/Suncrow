@@ -1,4 +1,5 @@
 import { http } from "@/lib/api";
+import type { MentionSendPayload, MessagePart } from "@/lib/types";
 
 export interface SideModel {
   model: string;
@@ -18,6 +19,9 @@ export interface SideExchange {
   snapshot_at: string;
   created_at: string;
   sequence: number;
+  message_uid?: string;
+  content_version?: number;
+  parts?: MessagePart[];
   context?: {
     phase?: "preparing" | "summarizing_history" | "compressing_snapshot" | "retrying" | "answering";
     recent_exchanges: number;
@@ -53,8 +57,12 @@ export const sideAPI = {
       snapshot: data?.snapshot ?? null,
     } satisfies SideHistory;
   },
-  ask: (parent: string, question: string, client_request_id: string) =>
-    request<SideExchange>(`${parent}/side-questions`, "POST", { question, client_request_id }),
+  ask: (parent: string, payload: MentionSendPayload | string, client_request_id?: string) =>
+    request<SideExchange>(
+      `${parent}/side-questions`,
+      "POST",
+      typeof payload === "string" ? { question: payload, client_request_id: client_request_id ?? "" } : payload,
+    ),
   clear: (parent: string) => request(`${parent}/side-questions`, "DELETE"),
   cancel: (id: string) => request(`/api/side-questions/${id}/cancel`, "POST"),
 };

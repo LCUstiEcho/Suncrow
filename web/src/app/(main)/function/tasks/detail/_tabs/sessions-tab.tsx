@@ -28,7 +28,7 @@ import {
 import { toast } from "sonner";
 
 import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/components/approval-execution-focus";
-import { MentionTextarea } from "@/components/mention-textarea";
+import { MentionComposer } from "@/components/mention-composer";
 import { SideQuestionButton, SideQuestionWorkspace } from "@/components/side-question-workspace";
 import { TodoPopover } from "@/components/todo-popover";
 import { Transcript } from "@/components/transcript";
@@ -52,11 +52,19 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useSideQuestions } from "@/hooks/use-side-questions";
 import { intlLocale, t } from "@/i18n";
 import { api, openSSE } from "@/lib/api";
+import {
+  buildMentionPayload,
+  emptyMentionDraft,
+  invalidMentionIdsFromError,
+  mentionDraftBtwCommand,
+  mentionDraftHasContent,
+  mentionDraftVisibleLength,
+  newClientMessageId,
+} from "@/lib/chat-mentions";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
 import { formatBytes, formatDurationMs, formatTokens } from "@/lib/format";
 import { MOCK } from "@/lib/mock/enabled";
 import { setVisibleInterval } from "@/lib/polling";
-import { isBtwCommand } from "@/lib/side-questions";
 import { taskAssetSourceLabel, taskAssetTypeLabel } from "@/lib/task-assets";
 import type {
   Activity,
@@ -102,13 +110,6 @@ const MAX_KEEP = 4000; // per-session in-memory cap; older pages re-fetched on s
 const STREAM_WINDOW_MS = 5000; // "live" = activity seen within this window
 const MAX_WORKER_MESSAGE_CHARS = 4000;
 
-function newWorkerMessageRequestID(): string {
-  return (
-    globalThis.crypto?.randomUUID?.() ??
-    `worker-message-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
-  );
-}
-
 // boldMarkup renders a translated sentence whose **marked** spans are bold, so the
 // emphasis can move with Turkish word order instead of splitting the sentence.
 function boldMarkup(text: string): React.ReactNode {
@@ -116,10 +117,6 @@ function boldMarkup(text: string): React.ReactNode {
     // biome-ignore lint/suspicious/noArrayIndexKey: static split of a fixed string
     index % 2 === 1 ? <strong key={index}>{part}</strong> : <React.Fragment key={index}>{part}</React.Fragment>,
   );
-}
-
-function workerMessageCharCount(value: string): number {
-  return Array.from(value).length;
 }
 
 // sessionKeyOf routes an activity to its stable session key. worker="planner" covers
@@ -454,8 +451,10 @@ export function SessionsTab({
     loadingOlder: loadingOlderIntents,
     assets: intentAssets,
   } = state.workers;
-  const { input, attachments } = state.composer;
-  const { message: workerMessage, requestId: workerMessageRequestId } = state.workerChat;
+  const { draft, attachments } = state.composer;
+  const { draft: workerDraft } = state.workerChat;
+  const [invalidMainMentionIds, setInvalidMainMentionIds] = React.useState<string[]>([]);
+  const [invalidWorkerMentionIds, setInvalidWorkerMentionIds] = React.useState<string[]>([]);
   const creatingMain = state.requests.createMain.pending;
   const uploading = state.requests.upload.pending;
   const sending = state.requests.send.pending;
@@ -492,6 +491,12 @@ export function SessionsTab({
   const retainedSession = locatedSession?.taskId === taskId ? locatedSession.session : undefined;
   const activeId = focusSession?.id ?? selectedSessionId;
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: taskId is the reset trigger for invalid mention ids.
+  React.useEffect(() => {
+    setInvalidMainMentionIds([]);
+    setInvalidWorkerMentionIds([]);
+  }, [taskId]);
 
   async function pickFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -1319,24 +1324,43 @@ export function SessionsTab({
   }
 
   function send() {
-    const text = input.trim();
-    const atts = attachments;
-    if (side.handleCommand(text, () => dispatch({ type: "inputChanged", input: "" }))) return;
-    if ((!text && atts.length === 0) || sending || mainBusy) return;
+    const snapshot = state.composer;
+    const atts = snapshot.attachments;
+    const btw = mentionDraftBtwCommand(snapshot.draft);
+    if (
+      btw !== null &&
+      side.handleCommand(btw, () => {
+        setInvalidMainMentionIds([]);
+        dispatch({ type: "draftChanged", draft: emptyMentionDraft() });
+      })
+    )
+      return;
+    if ((!mentionDraftHasContent(snapshot.draft) && atts.length === 0) || sending || mainBusy) return;
     // No optimistic echo: the backend persists+broadcasts the human turn before it
     // returns, so it streams back over SSE (worker="mainagent") with its real DB
     // seq — the transcript renders it from server data like every other step. Clear
     // the composer eagerly for responsiveness; restore it if the send fails.
     dispatch({ type: "messageSendStarted" });
     chatStatusRequestRef.current++;
+    const payload = {
+      ...buildMentionPayload(snapshot.draft, snapshot.clientMessageId),
+      ...(atts.length ? { attachments: atts } : {}),
+    };
     api
-      .chat(text, taskId, atts.length > 0 ? atts : undefined, active.seg ?? 0)
+      .chat(payload, taskId, active.seg ?? 0)
       .then(({ mode }) => {
         chatStatusRequestRef.current++;
         dispatch({ type: "mainChanged", patch: { chatRunning: mode === "llm" } });
+        setInvalidMainMentionIds([]);
       })
       .catch((e) => {
-        dispatch({ type: "messageSendFailed", input: text, attachments: atts }); // restore so the user doesn't lose their text / attachments
+        setInvalidMainMentionIds(invalidMentionIdsFromError(e));
+        dispatch({
+          type: "messageSendFailed",
+          draft: snapshot.draft,
+          clientMessageId: snapshot.clientMessageId,
+          attachments: atts,
+        }); // restore so the user doesn't lose their text / attachments
         toast.error(t("Send failed: {error}", { error: (e as Error).message || t("please retry later") }));
       })
       .finally(() => dispatch({ type: "request/finished", key: "send" }));
@@ -1344,25 +1368,43 @@ export function SessionsTab({
 
   function sendWorkerChat() {
     const intentId = active.intent_id;
-    const message = workerMessage.trim();
-    if (side.handleCommand(message, () => dispatch({ type: "workerSideQuestionSent" }))) return;
-    if (!intentId || active.inherited || active.status !== "paused" || workerMessageSending || !message) return;
-    if (workerMessageCharCount(message) > MAX_WORKER_MESSAGE_CHARS) {
+    const snapshot = state.workerChat;
+    const btw = mentionDraftBtwCommand(snapshot.draft);
+    if (
+      btw !== null &&
+      side.handleCommand(btw, () => {
+        setInvalidWorkerMentionIds([]);
+        dispatch({ type: "workerSideQuestionSent" });
+      })
+    )
+      return;
+    if (
+      !intentId ||
+      active.inherited ||
+      active.status !== "paused" ||
+      workerMessageSending ||
+      !mentionDraftHasContent(snapshot.draft)
+    )
+      return;
+    if (mentionDraftVisibleLength(snapshot.draft) > MAX_WORKER_MESSAGE_CHARS) {
       toast.error(t("Messages cannot exceed {count} characters", { count: MAX_WORKER_MESSAGE_CHARS }));
       return;
     }
-    const requestId = workerMessageRequestId || newWorkerMessageRequestID();
-    dispatch({ type: "workerMessageSendStarted", requestId });
+    const clientMessageId = snapshot.clientMessageId || newClientMessageId("worker");
+    dispatch({ type: "workerMessageSendStarted", clientMessageId });
     api
-      .sendWorkerMessage(taskId, intentId, message, requestId)
+      .sendWorkerMessage(taskId, intentId, buildMentionPayload(snapshot.draft, clientMessageId))
       .then((result) => {
         // The server records the user turn and streams the run over SSE, so there is
         // no optimistic insert: the message and the continuation arrive live.
         patchIntentState(intentId, result.state);
+        setInvalidWorkerMentionIds([]);
         dispatch({ type: "workerMessageSent" });
         toast.success(t("Message sent to Worker #{id}; execution resumed immediately", { id: intentId }));
       })
       .catch((error) => {
+        setInvalidWorkerMentionIds(invalidMentionIdsFromError(error));
+        dispatch({ type: "workerMessageSendFailed" });
         toast.error(t("Send failed: {error}", { error: (error as Error).message || t("please retry later") }));
       })
       .finally(() => dispatch({ type: "request/finished", key: "workerSend" }));
@@ -1782,18 +1824,22 @@ export function SessionsTab({
                   onChange={(e) => void pickFiles(e.target.files)}
                 />
                 <InputGroup className="min-h-9 has-disabled:opacity-100">
-                  <MentionTextarea
+                  <MentionComposer
                     inputGroup
-                    rows={1}
                     aria-label={t("Message the main agent")}
                     placeholder={
                       mainBusy
                         ? t("The main agent is running; type /btw to ask a side question…")
                         : t("Message the main agent; @ to reference findings, assets, and more…")
                     }
-                    value={input}
+                    value={draft}
                     disabled={sending}
-                    onValueChange={(value) => dispatch({ type: "inputChanged", input: value })}
+                    aria-invalid={invalidMainMentionIds.length > 0 || undefined}
+                    invalidMentionIds={invalidMainMentionIds}
+                    onChange={(value) => {
+                      setInvalidMainMentionIds([]);
+                      dispatch({ type: "draftChanged", draft: value });
+                    }}
                     onKeyDown={(e) => {
                       if (!shouldSubmitOnKey(e, sendMode)) return;
                       e.preventDefault();
@@ -1812,7 +1858,7 @@ export function SessionsTab({
                     >
                       {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />}
                     </InputGroupButton>
-                    {mainBusy && isBtwCommand(input) && (
+                    {mainBusy && mentionDraftBtwCommand(draft) !== null && (
                       <InputGroupButton size="icon-xs" onClick={send} aria-label={t("Send side question")}>
                         <ArrowUpIcon />
                       </InputGroupButton>
@@ -1835,7 +1881,7 @@ export function SessionsTab({
                         size="icon-xs"
                         variant="default"
                         onClick={send}
-                        disabled={(!input.trim() && attachments.length === 0) || sending}
+                        disabled={(!mentionDraftHasContent(draft) && attachments.length === 0) || sending}
                         title={t("Send message")}
                         aria-label={t("Send message")}
                       >
@@ -1850,34 +1896,37 @@ export function SessionsTab({
               (active.status === "running" || active.status === "paused") ? (
               <div className="border-t p-3">
                 <InputGroup className="min-h-9 has-disabled:opacity-100">
-                  <MentionTextarea
+                  <MentionComposer
                     inputGroup
-                    rows={1}
                     aria-label={t("Message Worker #{id}", { id: active.intent_id ?? "" })}
                     placeholder={t("Message Worker #{id}; @ to reference records and adjust execution direction…", {
                       id: active.intent_id ?? "",
                     })}
-                    value={workerMessage}
-                    onValueChange={(value) => dispatch({ type: "workerMessageChanged", message: value })}
+                    value={workerDraft}
+                    onChange={(value) => {
+                      setInvalidWorkerMentionIds([]);
+                      dispatch({ type: "workerDraftChanged", draft: value });
+                    }}
                     onKeyDown={(event) => {
                       if (!shouldSubmitOnKey(event, sendMode)) return;
                       event.preventDefault();
                       sendWorkerChat();
                     }}
                     disabled={workerMessageSending}
-                    aria-invalid={workerMessageCharCount(workerMessage) > MAX_WORKER_MESSAGE_CHARS}
+                    aria-invalid={mentionDraftVisibleLength(workerDraft) > MAX_WORKER_MESSAGE_CHARS || undefined}
+                    invalidMentionIds={invalidWorkerMentionIds}
                     className="max-h-36 min-h-9 overflow-y-auto"
                   />
                   <InputGroupAddon align="block-end">
                     <span
                       className={cn(
                         "px-1 text-[10px] tabular-nums text-muted-foreground",
-                        workerMessageCharCount(workerMessage) > MAX_WORKER_MESSAGE_CHARS && "text-destructive",
+                        mentionDraftVisibleLength(workerDraft) > MAX_WORKER_MESSAGE_CHARS && "text-destructive",
                       )}
                     >
-                      {workerMessageCharCount(workerMessage)}/{MAX_WORKER_MESSAGE_CHARS}
+                      {mentionDraftVisibleLength(workerDraft)}/{MAX_WORKER_MESSAGE_CHARS}
                     </span>
-                    {active.status === "running" && isBtwCommand(workerMessage) && (
+                    {active.status === "running" && mentionDraftBtwCommand(workerDraft) !== null && (
                       <InputGroupButton size="icon-xs" onClick={sendWorkerChat} aria-label={t("Send side question")}>
                         <ArrowUpIcon />
                       </InputGroupButton>
@@ -1921,8 +1970,8 @@ export function SessionsTab({
                           onClick={sendWorkerChat}
                           disabled={
                             workerMessageSending ||
-                            !workerMessage.trim() ||
-                            workerMessageCharCount(workerMessage) > MAX_WORKER_MESSAGE_CHARS
+                            !mentionDraftHasContent(workerDraft) ||
+                            mentionDraftVisibleLength(workerDraft) > MAX_WORKER_MESSAGE_CHARS
                           }
                           title={t("Send message")}
                           aria-label={t("Send message")}

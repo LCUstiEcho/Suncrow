@@ -1782,6 +1782,51 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	return nil
 }
 
+// RunClaimedIntent starts one already-committed Worker message whose intent was
+// transitioned paused->running in the same transaction as its message snapshot
+// and outbox row. No human activity is emitted here: that row is already part of
+// the committed message. done runs after the worker turn settles so the outbox
+// can mark the pipeline dispatched; a process crash leaves the row claimed for
+// startup recovery.
+func (e *Engine) RunClaimedIntent(ctx context.Context, t *Task, intentID int64, token, requestID, agentMessage string, done func()) error {
+	if token == "" {
+		return fmt.Errorf("%w: intent is no longer running under this claim", db.ErrIntentClaimLost)
+	}
+	if err := t.Store.HeartbeatIntentClaim(intentID, token); err != nil {
+		return err
+	}
+	if !e.beginTaskOperation(t.ID) {
+		return fmt.Errorf("task is not accepting work")
+	}
+	release := true
+	defer func() {
+		if release {
+			e.decInflight(t.ID)
+		}
+	}()
+	_, worker := e.snapshotFor(t)
+	if worker == nil {
+		return fmt.Errorf("worker not ready yet")
+	}
+	node, err := t.Store.GetNode(intentID)
+	if err != nil {
+		return err
+	}
+	if node == nil || node.Kind != db.KindIntent {
+		return fmt.Errorf("intent not found")
+	}
+	node.State, node.Owner = "running", "chat"
+	release = false
+	go func() {
+		defer e.decInflight(t.ID)
+		e.runIntent(ctx, t, "chat", worker, node, token, requestID, agentMessage)
+		if done != nil {
+			done()
+		}
+	}()
+	return nil
+}
+
 func taskExecutionPaused(cause error) bool {
 	var abort *agent.AbortCause
 	if !errors.As(cause, &abort) {

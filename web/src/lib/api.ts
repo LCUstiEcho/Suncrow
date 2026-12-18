@@ -4,10 +4,9 @@
 // are passed through and formatted at the call site.
 
 import { t } from "@/i18n";
-import { ApiError, apiFetch, errorMessage, getToken } from "@/lib/api-fetch";
+import { ApiError, apiFetch, errorMessage, getToken, readApiError } from "@/lib/api-fetch";
 import type { AssetSourceRuntimeResponse } from "@/lib/asset-source-runtime";
 import { clearSession } from "@/lib/auth";
-import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
 import { SSEStream } from "@/lib/sse";
@@ -134,6 +133,12 @@ import type {
   LLMTask,
   MCPServer,
   MCPTool,
+  MentionCatalog,
+  MentionMessageResponse,
+  MentionSearchParams,
+  MentionSearchResult,
+  MentionSendPayload,
+  MessageMentionStatus,
   MissingSkill,
   ModelTokenStat,
   NotificationChannel,
@@ -251,6 +256,7 @@ import type {
   WebFingerprintRule,
   WebShellConnection,
   WebShellConnectionInput,
+  WorkerMessageReceipt,
   WorkspaceFile,
   WorkspaceListing,
 } from "@/lib/types";
@@ -293,7 +299,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!r.ok) {
-    throw new ApiError(await errorMessage(r, `${init?.method ?? "GET"} ${path}: ${r.status}`), r.status);
+    throw await readApiError(r, `${init?.method ?? "GET"} ${path}: ${r.status}`);
   }
   // The global posture banner reads the committed state immediately after task
   // changes, including the target-gate switch supplied by the task UI.
@@ -307,7 +313,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
 async function httpMultipart<T>(path: string, body: FormData): Promise<T> {
   const r = await apiFetch(path, { method: "POST", body });
   if (!r.ok) {
-    throw new ApiError(await errorMessage(r, `POST ${path}: ${r.status}`), r.status);
+    throw await readApiError(r, `POST ${path}: ${r.status}`);
   }
   if (r.status === 204) return undefined as T;
   return r.json();
@@ -783,13 +789,8 @@ export const api = {
       state: "paused" | "open" | "deleted" | "";
       deleted?: { intents: number; facts: number; findings: number; activities: number };
     }>(`/tasks/${taskId}/intents/${intentId}/control`, { action, reason: reason ?? "", mode: mode ?? "soft" }),
-  sendWorkerMessage: (taskId: string, intentId: string, message: string, requestId: string) =>
-    post<{
-      id: number;
-      state: "running";
-      accepted: true;
-      request_id: string;
-    }>(`/tasks/${taskId}/intents/${intentId}/messages`, { message, request_id: requestId }),
+  sendWorkerMessage: (taskId: string, intentId: string, payload: MentionSendPayload) =>
+    post<WorkerMessageReceipt>(`/tasks/${taskId}/intents/${intentId}/messages`, payload),
   taskLLMResolution: (id: string) => get<TaskLLMResolutions>(`/tasks/${id}/llm/resolution`),
   // Rerun an intent that did not succeed (blocked/exhausted/stopped): set back to open, and a worker re-claims and reruns it from scratch.
   rerunIntent: (taskId: string, intentId: string) =>
@@ -1979,13 +1980,40 @@ export const api = {
     if (!r.ok) throw new Error(t("Report failed: {error}", { error: r.status }));
     return r.text();
   },
-  chatMentions: (kind: string, query: string, signal?: AbortSignal, cursor = "") =>
-    http<{ items: ChatMention[]; next_cursor?: string }>(
-      `/chat/mentions?${new URLSearchParams({ kind, q: query, cursor })}`,
-      { signal },
-    ),
-  chat: (message: string, task?: string, attachments?: ChatAttachment[], seg?: number) =>
-    post<{ reply: string; mode: string }>(`/chat${tq(task)}`, { message, attachments, seg }),
+  mentionCatalog: () => get<MentionCatalog>("/mentions/catalog"),
+  searchMentions: (params: MentionSearchParams, signal?: AbortSignal) => {
+    const query = new URLSearchParams();
+    if (params.q) query.set("q", params.q);
+    for (const kind of params.kinds ?? []) {
+      if (kind) query.append("kinds", kind);
+    }
+    if (params.plane) query.set("plane", params.plane);
+    if (params.asset_kind) query.set("asset_kind", params.asset_kind);
+    if (params.severity) query.set("severity", params.severity);
+    if (params.status) query.set("status", params.status);
+    query.set("limit", String(params.limit ?? 20));
+    for (const scope of params.context_scopes ?? []) {
+      if (scope) query.append("context_scopes", scope);
+    }
+    return http<MentionSearchResult>(`/mentions?${query.toString()}`, { signal });
+  },
+  mentionCurrentStatuses: async (messageUids: string[]): Promise<MessageMentionStatus[]> => {
+    const unique = [...new Set(messageUids.map((uid) => uid.trim()).filter(Boolean))];
+    if (!unique.length) return [];
+    const chunks: string[][] = [];
+    for (let index = 0; index < unique.length; index += 200) chunks.push(unique.slice(index, index + 200));
+    const pages = await Promise.all(
+      chunks.map((chunk) =>
+        post<{ items: MessageMentionStatus[] }>("/mentions/current-status", { message_uids: chunk }),
+      ),
+    );
+    return pages.flatMap((page) => arr(page.items));
+  },
+  chat: (payload: MentionSendPayload, task?: string, seg?: number) =>
+    post<MentionMessageResponse>(`/chat${tq(task)}`, {
+      ...payload,
+      ...(seg !== undefined ? { seg } : {}),
+    }),
   chatStatus: (taskId: string) => get<{ running: boolean }>(`/tasks/${taskId}/chat/status`),
   // Option 1, file upload: lands in the session/task working directory uploads/, returning a relative path the agent can Read.
   chatUpload: async (scope: "task" | "session" | "staging", id: string, files: File[]) => {
@@ -2008,7 +2036,7 @@ export const api = {
       method: "POST",
       body: fd,
     });
-    if (!r.ok) throw new Error(t("Upload failed: {error}", { error: `${r.status} ${await r.text()}` }));
+    if (!r.ok) throw await readApiError(r, `POST /chat/upload: ${r.status}`);
     return r.json() as Promise<{ attachments: ChatAttachment[] }>;
   },
   stopChat: (taskId: string) => post<{ status: string }>(`/tasks/${taskId}/chat/stop`, {}),
@@ -2158,8 +2186,13 @@ export const api = {
 
   // ---- conversations (chat page) ----
   conversations: () => get<{ conversations: Conversation[] }>("/conversations").then((r) => arr(r.conversations)),
-  createConversation: (agent_key: string, title = "", llm_profile_id?: number | null) =>
-    post<Conversation>("/conversations", { agent_key, title, llm_profile_id: llm_profile_id ?? null }),
+  createConversation: (agent_key: string, title = "", llm_profile_id?: number | null, draft_id?: string) =>
+    post<Conversation>("/conversations", {
+      agent_key,
+      title,
+      llm_profile_id: llm_profile_id ?? null,
+      ...(draft_id ? { draft_id } : {}),
+    }),
   updateConversation: (id: number, input: { title?: string; pinned?: boolean }) =>
     patch<Conversation>(`/conversations/${id}`, input),
   renameConversation: (id: number, title: string) => patch<Conversation>(`/conversations/${id}`, { title }),
@@ -2185,8 +2218,8 @@ export const api = {
   },
   conversationMsgDetail: (id: number, seq: number) =>
     get<{ detail: string }>(`/conversations/${id}/messages/${seq}`).then((r) => r.detail ?? ""),
-  sendConversationMessage: (id: number, message: string, attachments?: ChatAttachment[]) =>
-    post<{ status: string }>(`/conversations/${id}/messages`, { message, attachments }),
+  sendConversationMessage: (id: number, payload: MentionSendPayload) =>
+    post<MentionMessageResponse>(`/conversations/${id}/messages`, payload),
   stopConversation: (id: number) => post<{ status: string }>(`/conversations/${id}/stop`, {}),
   saveAgentPrompt: (key: string, template: string, note = "") =>
     put<{ version: number }>(`/agents/${key}/prompt`, { template, note }),

@@ -11,21 +11,25 @@ import (
 )
 
 type Exchange struct {
-	ID         string      `json:"id"`
-	SessionKey string      `json:"-"`
-	ClientID   string      `json:"client_request_id"`
-	Generation int64       `json:"-"`
-	Question   string      `json:"question"`
-	Answer     string      `json:"answer"`
-	Status     string      `json:"status"`
-	Error      string      `json:"error,omitempty"`
-	Model      Model       `json:"model"`
-	SnapshotAt time.Time   `json:"snapshot_at"`
-	CreatedAt  time.Time   `json:"created_at"`
-	Sequence   int64       `json:"sequence"`
-	Usage      llm.Usage   `json:"usage"`
-	Ordinal    int64       `json:"ordinal"`
-	Context    ContextInfo `json:"context"`
+	ID             string          `json:"id"`
+	SessionKey     string          `json:"-"`
+	ClientID       string          `json:"client_request_id"`
+	Generation     int64           `json:"-"`
+	Question       string          `json:"question"`
+	Answer         string          `json:"answer"`
+	Status         string          `json:"status"`
+	Error          string          `json:"error,omitempty"`
+	Model          Model           `json:"model"`
+	SnapshotAt     time.Time       `json:"snapshot_at"`
+	CreatedAt      time.Time       `json:"created_at"`
+	Sequence       int64           `json:"sequence"`
+	Usage          llm.Usage       `json:"usage"`
+	Ordinal        int64           `json:"ordinal"`
+	Context        ContextInfo     `json:"context"`
+	MessageUID     string          `json:"message_uid,omitempty"`
+	ContentVersion int             `json:"content_version,omitempty"`
+	Parts          json.RawMessage `json:"parts,omitempty"`
+	AgentPrompt    string          `json:"-"`
 }
 
 func (e Exchange) Running() bool { return e.Status == "running" }

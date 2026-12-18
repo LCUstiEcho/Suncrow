@@ -2,13 +2,13 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"math"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +83,7 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		Title        string `json:"title"`
 		LLMProfileID *int64 `json:"llm_profile_id"`
 		TargetGate   bool   `json:"target_gate"` // approval gate for asset targets, opt-in
+		DraftID      string `json:"draft_id,omitempty"`
 	}
 	if !decodeConversationRequest(w, r, &req) {
 		return
@@ -119,7 +120,17 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, fmt.Sprintf("Title must be at most %d characters", maxConversationTitleRunes))
 		return
 	}
-	c, err := pg.CreateConversationGated(req.AgentKey, title, req.LLMProfileID, req.TargetGate)
+	req.DraftID = strings.TrimSpace(req.DraftID)
+	var c *db.Conversation
+	if req.DraftID != "" {
+		if !validWorkerMessageRequestID(req.DraftID) {
+			writeErr(w, 400, "draft_id must be 1-128 characters of letters, digits, -, _, . or :")
+			return
+		}
+		c, err = pg.CreateConversationDraft(req.AgentKey, title, req.LLMProfileID, req.TargetGate, req.DraftID)
+	} else {
+		c, err = pg.CreateConversationGated(req.AgentKey, title, req.LLMProfileID, req.TargetGate)
+	}
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -420,22 +431,58 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var req struct {
-		Message     string           `json:"message"`
-		Attachments []chatAttachment `json:"attachments,omitempty"` // files uploaded via method 1 (paths relative to the conversation working dir)
+		Message         *string               `json:"message"`
+		ContentVersion  int                   `json:"content_version,omitempty"`
+		ClientMessageID string                `json:"client_message_id,omitempty"`
+		Parts           []db.MessagePart      `json:"parts,omitempty"`
+		Mentions        []db.MentionSelection `json:"mentions,omitempty"`
+		Attachments     []chatAttachment      `json:"attachments,omitempty"` // files uploaded via method 1 (paths relative to the conversation working dir)
 	}
 	if err := decode(w, r, &req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	msg := strings.TrimSpace(req.Message)
-	if msg == "" && len(req.Attachments) == 0 {
-		writeErr(w, 400, "Message cannot be empty")
+	normalized, err := normalizeMentionMessage(req.ContentVersion, req.ClientMessageID, req.Message, req.Parts, req.Mentions, req.Attachments, true)
+	if err != nil {
+		writeMentionError(w, r, err)
 		return
 	}
-	agentMessage, ok := s.prepareChatMentionMessage(w, msg)
-	if !ok {
+	actorID := int64(0)
+	if principal := s.requestPrincipal(r); principal != nil && principal.User != nil {
+		actorID = principal.User.ID
+	}
+	entryKind := db.EntryKindChat
+	scopeID := s.convBusyKey(c.ID)
+	if c.DraftID != nil && strings.TrimSpace(*c.DraftID) != "" {
+		entryKind = db.EntryKindDraftChat
+		scopeID = strings.TrimSpace(*c.DraftID)
+	}
+	var outboxData mentionAgentEntryData
+	outboxData.ConversationID = c.ID
+	outboxData.ActorID = actorID
+	outboxData.Attachments = normalized.Attachments
+	submitIn := db.SubmitMessageInput{
+		ActorID:         actorID,
+		EntryKind:       entryKind,
+		ScopeID:         scopeID,
+		ClientMessageID: normalized.ClientMessageID,
+		Content:         normalized.Content,
+		AllowLegacyRefs: normalized.AllowLegacyRefs,
+		Outbox:          []db.OutboxSpec{{Pipeline: db.PipelineAgent, EntryData: &outboxData}},
+	}
+
+	// Idempotent replay wins before model availability or busy checks. A retry
+	// must return the original receipt even if the runtime or resource changed.
+	existing, err := pg.LookupCommittedMessage(r.Context(), submitIn)
+	if err != nil {
+		writeMentionError(w, r, err)
 		return
 	}
+	if existing != nil {
+		writeJSON(w, 200, mentionMessageResponse{Status: "replayed", CommittedMessage: existing})
+		return
+	}
+
 	// Same resolution as the background runner: honour the agent binding / this
 	// conversation's chosen profile before falling back to the global config, so a
 	// conversation that picked a valid LLM is not rejected just because no global
@@ -452,39 +499,46 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 		writeErr(w, 409, "This conversation is still processing the previous message; please wait")
 		return
 	}
-	s.chatBusy[busyKey] = true
 	s.chatMu.Unlock()
 
-	// persist + float the human turn; auto-title the thread from the first message.
-	// Worker is the agent key (not "user") so the transcript stays a single lane
-	// (no worker chips) — the kind='user' already right-aligns it as a human bubble.
-	// With attachments, Detail carries {text, attachments} JSON so the transcript
-	// renders attachment cards; without, Detail is the full text (Summary is truncated,
-	// so the transcript lazy-loads Detail to show the message untruncated).
-	ua := userActivityWithAttachments(c.AgentKey, msg, req.Attachments)
-	ua.Summary = firstLine(msg, 200)
-	if ua.Detail == "" {
-		ua.Detail = msg
-	}
-	if _, err := pg.AppendConvActivity(c.ID, ua); err != nil {
-		log.Printf("[conv %d] append user msg failed: %v", c.ID, err)
-	}
-	if c.Title == "" || c.Title == "New conversation" {
-		title := firstLine(msg, 40)
+	hook := func(tx *sql.Tx, messageUID string, content db.MessageContent, result *db.CommittedMessage) error {
+		visible := visibleTextFromCommitted(content.Parts, result.Mentions)
+		outboxData.PlainText = visible
+		ua := userActivityWithAttachments(c.AgentKey, visible, normalized.Attachments)
+		ua.Summary = firstLine(visible, 200)
+		if ua.Summary == "" {
+			ua.Summary = "Message with attachments"
+		}
+		if ua.Detail == "" {
+			ua.Detail = visible
+		}
+		ua.MessageUID = messageUID
+		ua.ContentVersion = db.MentionContentVersion
+		ua.Parts = mustMarshalParts(content.Parts)
+		if _, err := pg.AppendConvActivityTx(tx, c.ID, ua); err != nil {
+			return err
+		}
+		title := firstLine(visible, 40)
 		if title == "" {
 			title = "Message with attachments"
 		}
-		_ = pg.RenameConversation(c.ID, title)
+		_, err := tx.ExecContext(r.Context(), `UPDATE conversations
+SET title = CASE WHEN title='' OR title='New conversation' THEN $2 ELSE title END,
+    updated_at = now()
+WHERE id=$1`, c.ID, title)
+		return err
 	}
-	_ = pg.TouchConversation(c.ID)
-
-	// Append the uploaded files' ABSOLUTE paths so the ChatAgent opens them with its
-	// Read/Bash tools. baseDir = the agent's per-session CWD (<workDir>/sessions/
-	// conv-<id>/), matching chatUpload's landing dir and agent/chat.go's sessionWorkDir
-	// — busyKey == convBusyKey(c.ID) == "conv-<id>" == that session id.
-	baseDir := filepath.Join(s.m.dir, "sessions", busyKey)
-	s.runConversation(c, composeAgentMessage(agentMessage, req.Attachments, baseDir), busyKey, s.operatorIngestCompanies(r), msg)
-	writeJSON(w, 202, map[string]any{"status": "accepted"})
+	result, err := pg.SubmitMessage(r.Context(), submitIn, hook)
+	if err != nil {
+		writeMentionError(w, r, err)
+		return
+	}
+	if !result.Created {
+		writeJSON(w, 200, mentionMessageResponse{Status: "replayed", CommittedMessage: result})
+		return
+	}
+	s.wakeMentionDispatcher()
+	writeJSON(w, 202, mentionMessageResponse{Status: "accepted", CommittedMessage: result})
 }
 
 // operatorIngestCompanies is the trusted company scope for an interactive
