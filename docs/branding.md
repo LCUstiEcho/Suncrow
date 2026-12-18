@@ -60,23 +60,24 @@ Light and dark comparison captures for all 11 presets live in `screenshots/v2/th
 section of the README embeds them as a collapsible gallery. Add a matching capture when you add
 a preset.
 
-Every preset uses a `Suncrow <semantic name>` display name and the matching `value` slug
-(`suncrow-aurora`, `suncrow-citrus`, `suncrow-iris`, `suncrow-signal` and so on). Theme cookies
-written before the rename (`neon`, `tangerine`, `soft-pop`, `brutalist`) are mapped to the new
-values by the boot script and rewritten automatically.
+The ten `suncrow-*` presets use a `Suncrow <semantic name>` display name and the matching
+`value` slug (`suncrow-aurora`, `suncrow-citrus`, `suncrow-iris`, `suncrow-signal` and so on).
+The default neutral theme keeps the compatibility value `default` and is displayed as Suncrow
+Mono. Theme cookies written before the rename (`neon`, `tangerine`, `soft-pop`, `brutalist`)
+are mapped to the new values by the boot script and rewritten automatically.
 
-The Suncrow presets share `web/src/styles/suncrow-family.css`. Each preset supplies only its
-colour tokens; the family layer adds the common sidebar finish, active navigation, card
-surfaces, primary controls, tabs and quota bars. This keeps Cyan, Gold, Dawn, Jade, Dusk and
-Ember visually related and makes future palettes a token-only change. Signal, Aurora, Iris and
-Citrus keep their hard-edged, neon, rounded and light identities, but still consume the same
-semantic tokens instead of forking components.
+In the current implementation, Cyan, Gold, Dawn, Jade, Dusk and Ember share
+`web/src/styles/suncrow-family.css`; each preset supplies only its colour tokens. The active
+sidebar rules apply to all non-default presets, while card, button, tab and quota rules apply
+only to those six family presets. Aurora, Citrus, Iris and Signal keep independent presets, and
+the login page only special-cases those four legacy presets. See
+[`theme-audit.zh-CN.md`](theme-audit.zh-CN.md) for the full review and unification plan.
 
-The login page adds `--login-card-radius` and `--login-card-shadow` from
-`web/src/styles/login.css`. Card radius, depth and control radii are derived from the active
-preset, so the zero-radius Suncrow Signal, the rounded Suncrow Iris and the copper Suncrow
-Gold each get a login surface that belongs to their palette instead of sharing one hard-coded
-style.
+The login page uses `--login-card-radius` and `--login-card-shadow` from
+`web/src/styles/login.css`. Today all presets share the same `0.625rem` radius; dedicated
+login shadows cover only Signal, Aurora, Iris and Citrus, the other presets use the shared
+default, and the SSO page does not yet reuse these variables. See
+[`theme-audit.zh-CN.md`](theme-audit.zh-CN.md) for the planned unification.
 
 ## Adding a preset
 
@@ -96,8 +97,9 @@ style.
 4. Keep the semantic token names used by the default theme (`--background`, `--foreground`,
    `--card`, `--primary`, `--sidebar-*`, `--chart-*`, shadows and so on). Do not hard-code
    colours in components.
-5. From `web/`, run `npm run generate:presets` to update the generated preset list.
-6. Check the new preset in both light and dark modes, then run:
+5. Import the new preset CSS file in `web/src/app/globals.css`.
+6. From `web/`, run `npm run generate:presets` to update the generated preset list.
+7. Check the new preset in both light and dark modes, then run:
 
    ```bash
    npx tsc --noEmit -p tsconfig.json
