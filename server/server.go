@@ -66,19 +66,20 @@ type Server struct {
 	dataDir  string // runtime data root; scan artifacts and the local node token live here
 	keyDir   string // private key root; agent-link CA lives under keyDir/agent-ca
 
-	agentCAMu        sync.Mutex
-	agentCA          *link.CA
-	agentListenAddr  string
-	agentPublicURL   string
-	agentBinaryDir   string
-	agentServerNames []string
-	agentServerIPs   []string
-	agentEnrollLimit *loginLimiter
-	agentReaperOnce  sync.Once
-	agentLinksMu     sync.Mutex
-	agentLinks       map[string]*agentLinkSession
-	agentAckMu       sync.Mutex
-	agentAcks        map[string]chan link.EgressAck
+	agentCAMu          sync.Mutex
+	agentCA            *link.CA
+	agentListenAddr    string
+	agentPublicURL     string
+	agentBinaryDir     string
+	agentServerNames   []string
+	agentServerIPs     []string
+	agentEnrollLimit   *loginLimiter
+	agentReaperOnce    sync.Once
+	agentLinksMu       sync.Mutex
+	agentLinks         map[string]*agentLinkSession
+	agentAckMu         sync.Mutex
+	agentAcks          map[string]chan link.EgressAck
+	agentEnrollProxies enrollProxyCache
 
 	// scanPublicURL is the public base URL written into remote scan-node
 	// install commands. It must be reachable by the node, not just by the

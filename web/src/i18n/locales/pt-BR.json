@@ -5659,5 +5659,11 @@
   "Failed to record review: {error}": "Falha ao registrar revisão: {error}",
   "Reviews": "Revisões",
   "No reviews yet.": "Ainda não há revisões.",
-  "No events yet.": "Ainda não há eventos."
+  "No events yet.": "Ainda não há eventos.",
+  "Outbound proxy (optional)": "Proxy de saída (opcional)",
+  "Install commands updated with the outbound proxy": "Comandos de instalação atualizados com o proxy de saída",
+  "Install commands reset to direct connection": "Comandos de instalação redefinidos para conexão direta",
+  "Applying…": "Aplicando…",
+  "Apply": "Aplicar",
+  "Used for agent enrollment and link. Supports socks5://, socks5h://, http:// and https://. Service install commands save it in agent.json on the agent host; leave empty for a direct connection.": "Usado para registro e link do agente. Suporta socks5://, socks5h://, http:// e https://. Os comandos de instalação do serviço o salvam em agent.json no host do agente; deixe vazio para uma conexão direta."
 }

@@ -5659,5 +5659,11 @@
   "Failed to record review: {error}": "İnceleme kaydedilemedi: {error}",
   "Reviews": "İncelemeler",
   "No reviews yet.": "Henüz inceleme yok.",
-  "No events yet.": "Henüz olay yok."
+  "No events yet.": "Henüz olay yok.",
+  "Outbound proxy (optional)": "Giden proxy (isteğe bağlı)",
+  "Install commands updated with the outbound proxy": "Kurulum komutları giden proxy ile güncellendi",
+  "Install commands reset to direct connection": "Kurulum komutları doğrudan bağlantıya sıfırlandı",
+  "Applying…": "Uygulanıyor…",
+  "Apply": "Uygula",
+  "Used for agent enrollment and link. Supports socks5://, socks5h://, http:// and https://. Service install commands save it in agent.json on the agent host; leave empty for a direct connection.": "Ajan kaydı ve bağlantısı için kullanılır. socks5://, socks5h://, http:// ve https:// desteklenir. Servis kurulum komutları bunu ajan ana bilgisayarındaki agent.json dosyasına kaydeder; doğrudan bağlantı için boş bırakın."
 }
