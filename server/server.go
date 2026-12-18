@@ -976,6 +976,11 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/logs", perm.SystemAdmin, s.getLogs)
 	s.handle(mux, "GET /api/logs/history", perm.SystemAdmin, s.getLogsHistory)
 	s.handle(mux, "GET /api/logs/stream", perm.SystemAdmin, s.streamLogs)
+	s.handle(mux, "GET /api/sandbox/status", perm.SystemAdmin, s.sandboxStatus)
+	s.handle(mux, "POST /api/sandbox/prune", perm.SystemAdmin, s.pruneSandboxes)
+	s.handle(mux, "GET /api/sandbox/tasks/{id}", perm.View, s.taskSandboxStatus)
+	s.handle(mux, "POST /api/sandbox/tasks/{id}/recreate", perm.Operate, s.recreateTaskSandbox)
+	s.handle(mux, "DELETE /api/sandbox/tasks/{id}", perm.Operate, s.deleteTaskSandbox)
 
 	s.handle(mux, "GET /api/tasks", perm.View, s.listTasks)
 	s.handle(mux, "POST /api/tasks", perm.Operate, s.createTask)

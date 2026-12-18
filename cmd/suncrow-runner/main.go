@@ -105,6 +105,7 @@ func buildBackend() (sandbox.Backend, error) {
 			TaskDNS:           parseDNSList(os.Getenv("SUNCROW_TASK_DNS")),
 			TaskSubnetPool:    taskPool,
 			TaskSubnetBits:    taskBits,
+			RunnerID:          strings.TrimSpace(os.Getenv(sandbox.EnvRunnerID)),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("docker task network config: %w", err)

@@ -3358,6 +3358,10 @@ POST   /v1/tasks/{id}/release
 POST   /v1/tasks/{id}/exec
 POST   /v1/tasks/{id}/kill
 DELETE /v1/tasks/{id}
+GET    /v1/sandbox
+POST   /v1/sandbox/prune
+GET    /v1/tasks/{id}/sandbox
+POST   /v1/tasks/{id}/sandbox/recreate
 GET    /v1/tasks/{id}/fs/stat
 GET    /v1/tasks/{id}/fs/list
 GET    /v1/tasks/{id}/fs/walk
