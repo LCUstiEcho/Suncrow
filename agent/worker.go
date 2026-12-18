@@ -621,6 +621,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	tsx.SetStatefulGuard(intercept.StatefulGuardFromContext(ctx))
 	coverageEnabled := coverageOn(as, taskID)
 	tsx.SetCoverageEnabled(coverageEnabled)
+	tsx.SetTaskMode(resolveTaskMode(as, taskID))
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
 	}
@@ -640,7 +641,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// low-value calls. The rest of the SDK default tools (Read/Write/Edit/LS/Bash/Sleep)
 	// are kept as usual.
 	base = append(base, defaultToolsExceptForTask(ctx, w.workDir, taskID, "MultiEdit", "Glob", "Grep")...)
-	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
+	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID, TaskMode: tsx.TaskMode()})
 	gateTraffic := w.gateTraffic
 	ctx = WithGateConstantHooks(ctx, GateConstantHooks{
 		Traffic: gateTraffic,
@@ -712,16 +713,18 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			}
 		}
 	}
-	dynamicTail += "\n\nStart executing the intent above: do only it, produce only facts, assets, findings, stop when done."
-	system, boundary := assembleWorkerSystem(staticPart, dynamicTail, def, cachePrefixEnabled())
 	// The task-level deadline (injected via ctx) clamps this run's wall-clock budget +
-	// decides the wrap-up prompt (see taskclock.go).
+	// decides the wrap-up prompt (see taskclock.go). Resolve the numeric budget
+	// before assembling the system prompt so the worker sees the actual seconds.
 	tc := taskClockFrom(ctx)
 	effBudget := w.runTimeout
 	if seedCap := seedBudgetCapFrom(ctx); seedCap > 0 && (effBudget <= 0 || seedCap < effBudget) {
 		effBudget = seedCap
 	}
 	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, effBudget)
+	dynamicTail += workerBudgetBlock(maxDur)
+	dynamicTail += "\n\nStart executing the intent above: do only it, produce only facts, assets, findings, stop when done."
+	system, boundary := assembleWorkerSystem(staticPart, dynamicTail, def, cachePrefixEnabled())
 	settle := wrapupSettlement("worker", []string{"Bash"})
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)

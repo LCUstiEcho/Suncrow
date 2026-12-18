@@ -28,6 +28,9 @@ func (t *ToolSet) recordCoverage() actool.CoreTool {
 			"discovery_artifact": map[string]any{"type": "object", "description": "required when declaring a route space exhausted: {wordlist_run:{wordlist,entries_tested,discovered}, nested_paths:[...], parameters_tested:[...], method_matrix:[...], static_docs_js_reviewed:[...]}"},
 		}, "surface", "risk_area", "outcome"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			if err := t.refuseInTriage("record_coverage"); err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
 			if t.coverageDisabled {
 				return actool.Errorf("record_coverage is disabled: the coverage feature is off for this task"), nil
 			}
@@ -79,6 +82,33 @@ func (t *ToolSet) recordCoverage() actool.CoreTool {
 			}
 			return actool.Text("recorded"), nil
 		})
+}
+
+// coverageCompletionBlock enforces task_mode=coverage: goal completion is
+// refused while any seeded frontier cell is still untested or running. A
+// goal-mode task (the default) is unaffected. Operator waivers move cells to
+// waived, which satisfies the gate without erasing their audit history.
+func (t *ToolSet) coverageCompletionBlock() error {
+	if t == nil || t.as == nil || t.taskID <= 0 || t.coverageDisabled {
+		return nil
+	}
+	uncovered, sample, blocked, err := t.as.CoverageGate(t.taskID)
+	if err != nil {
+		return fmt.Errorf("goal completion blocked (fail-closed): coverage frontier unavailable: %w", err)
+	}
+	if !blocked || uncovered == 0 {
+		return nil
+	}
+	parts := make([]string, 0, len(sample))
+	for _, c := range sample {
+		parts = append(parts, fmt.Sprintf("%s @ %s (%s)", c.RiskArea, c.Surface, c.Actor))
+	}
+	more := ""
+	if uncovered > len(sample) {
+		more = fmt.Sprintf(" (+%d more)", uncovered-len(sample))
+	}
+	return fmt.Errorf("goal completion blocked: coverage mode has %d uncovered frontier cell(s): %s%s. Record coverage with record_coverage for each surface and risk area, or ask the operator to waive specific cells with a reason via POST /api/tasks/%d/coverage/waiver",
+		uncovered, strings.Join(parts, "; "), more, t.taskID)
 }
 
 func coverageOutcomeClosesCell(outcome string) bool {

@@ -77,6 +77,7 @@ type Task struct {
 	PlanHeartbeatSeconds int                    `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
 	PlanQuietMode        bool                   `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
 	CoverageEnabled      bool                   `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
+	TaskMode             string                 `json:"task_mode"`              // goal (default), coverage, or triage (finding organization only)
 	BudgetTokens         int64                  `json:"budget_tokens"`          // per-task override: 0=inherit, -1=unlimited, >0=cap
 	BudgetTurns          int64                  `json:"budget_turns"`
 	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
@@ -1162,6 +1163,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
 		PlanQuietMode:   pt.PlanQuietMode,
 		CoverageEnabled: pt.CoverageEnabled,
+		TaskMode:        pt.TaskMode,
 		BudgetTokens:    pt.BudgetTokens,
 		BudgetTurns:     pt.BudgetTurns,
 		FirstRunAt:      unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
