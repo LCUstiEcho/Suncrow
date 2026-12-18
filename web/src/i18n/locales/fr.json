@@ -5663,5 +5663,11 @@
   "Failed to record review: {error}": "Échec de l’enregistrement du contrôle : {error}",
   "Reviews": "Contrôles",
   "No reviews yet.": "Aucun contrôle pour le moment.",
-  "No events yet.": "Aucun événement pour le moment."
+  "No events yet.": "Aucun événement pour le moment.",
+  "Outbound proxy (optional)": "Proxy sortant (facultatif)",
+  "Install commands updated with the outbound proxy": "Commandes d'installation mises à jour avec le proxy sortant",
+  "Install commands reset to direct connection": "Commandes d'installation réinitialisées sur la connexion directe",
+  "Applying…": "Application…",
+  "Apply": "Appliquer",
+  "Used for agent enrollment and link. Supports socks5://, socks5h://, http:// and https://. Service install commands save it in agent.json on the agent host; leave empty for a direct connection.": "Utilisé pour l'enregistrement et la liaison de l'agent. Prend en charge socks5://, socks5h://, http:// et https://. Les commandes d'installation du service l'enregistrent dans agent.json sur l'hôte de l'agent ; laissez vide pour une connexion directe."
 }

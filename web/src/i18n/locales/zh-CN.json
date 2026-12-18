@@ -5663,5 +5663,11 @@
   "Failed to record review: {error}": "记录复核失败：{error}",
   "Reviews": "复核记录",
   "No reviews yet.": "暂无复核记录。",
-  "No events yet.": "暂无事件。"
+  "No events yet.": "暂无事件。",
+  "Outbound proxy (optional)": "出站代理（可选）",
+  "Install commands updated with the outbound proxy": "安装命令已更新为使用出站代理",
+  "Install commands reset to direct connection": "安装命令已重置为直连",
+  "Applying…": "应用中…",
+  "Apply": "应用",
+  "Used for agent enrollment and link. Supports socks5://, socks5h://, http:// and https://. Service install commands save it in agent.json on the agent host; leave empty for a direct connection.": "用于 Agent 注册和链路连接。支持 socks5://、socks5h://、http:// 和 https://。服务安装命令会将其保存到 Agent 主机的 agent.json；留空则直连。"
 }
