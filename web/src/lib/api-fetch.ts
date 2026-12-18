@@ -106,7 +106,7 @@ export async function readApiError(r: Response, fallback: string): Promise<ApiEr
   } catch {
     // Non-JSON upstream/proxy errors use the caller's status fallback.
   }
-  const requestId = parsed.requestId ?? r.headers.get("X-Request-ID") ?? undefined;
+  const requestId = parsed.requestId ?? r.headers?.get("X-Request-ID") ?? undefined;
   const message = (parsed.messageKey ? t(parsed.messageKey) : undefined) ?? parsed.message ?? fallback;
   return new ApiError(message, r.status, {
     code: parsed.code,
