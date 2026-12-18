@@ -195,7 +195,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, 1700000000, "app.example.test", "GET", "/c
 	counts := func() (facts, ledger, history int) {
 		t.Helper()
 		if err := d.QueryRow(`SELECT
-  (SELECT COUNT(*) FROM exploration_nodes WHERE exploration_id=$1 AND kind='fact'),
+  (SELECT COUNT(*) FROM exploration_nodes WHERE exploration_id=$1 AND kind='fact' AND state<>'origin'),
   (SELECT COUNT(*) FROM coverage_ledger WHERE task_id=$2),
   (SELECT COUNT(*) FROM coverage_ledger_history WHERE task_id=$2)`, task.ExplorationID, task.ID).Scan(&facts, &ledger, &history); err != nil {
 			t.Fatal(err)

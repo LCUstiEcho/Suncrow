@@ -281,7 +281,7 @@ func ensureCoverageFrontierTx(tx *sql.Tx, taskID int64) (int, error) {
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM coverage_frontier WHERE task_id=$1`, taskID).Scan(&existing); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_coverage_frontier:' || $1::text, 0))`, taskID); err != nil {
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_coverage_frontier:' || ($1::bigint)::text, 0))`, taskID); err != nil {
 		return 0, err
 	}
 	// Re-check under the advisory lock: another writer may have seeded.
@@ -546,7 +546,7 @@ func (s *AssetStore) WaiveCoverageCell(taskID int64, surface, riskArea, actor, r
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_coverage_frontier:' || $1::text, 0))`, taskID); err != nil {
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_coverage_frontier:' || ($1::bigint)::text, 0))`, taskID); err != nil {
 		return 0, err
 	}
 	query := `SELECT id, surface, actor, state FROM coverage_frontier WHERE task_id=$1 AND risk_area=$2 AND actor=$3`
