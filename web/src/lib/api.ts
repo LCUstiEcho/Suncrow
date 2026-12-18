@@ -100,6 +100,9 @@ import type {
   ExplorationNodeQuery,
   Finding,
   FindingAssetTree,
+  FindingCase,
+  FindingCaseDecision,
+  FindingCaseReview,
   FindingDeepenResponse,
   FindingGroupsPage,
   FindingQuery,
@@ -210,6 +213,7 @@ import type {
   TaskExecutionBinding,
   TaskGoal,
   TaskLLMResolutions,
+  TaskMode,
   TaskNode,
   TaskPreflightResult,
   TaskScopeRow,
@@ -642,6 +646,7 @@ export const api = {
     name?: string;
     categoryId?: number;
     categoryMode?: TaskCategoryMode;
+    taskMode?: TaskMode;
     description: string;
     goal: string;
     llmProfileIds?: number[];
@@ -660,6 +665,7 @@ export const api = {
       name: input.name ?? "",
       category_id: (input.categoryMode ?? "auto") === "manual" ? (input.categoryId ?? null) : null,
       category_mode: input.categoryMode ?? "auto",
+      task_mode: input.taskMode ?? "goal",
       description: input.description,
       goal: input.goal,
       llm_profile_ids: input.llmProfileIds ?? [],
@@ -1493,6 +1499,44 @@ export const api = {
     get<Finding>(
       `/exploration/findings/${id}${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
     ),
+  listFindingCases: (taskId: string, limit = 50) =>
+    get<{ task_id: string; items: FindingCase[] }>(
+      `/tasks/${encodeURIComponent(taskId)}/finding-cases?limit=${Math.max(1, Math.min(200, limit))}`,
+    ).then((r) => ({ taskId: r.task_id, items: arr(r.items) })),
+  createFindingCase: (
+    taskId: string,
+    input: { finding_ids: number[]; title?: string; summary?: string; severity?: Severity },
+  ) => post<FindingCase>(`/tasks/${encodeURIComponent(taskId)}/finding-cases`, input),
+  getFindingCase: (caseId: string) =>
+    get<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}`),
+  mergeFindingCase: (caseId: string, findingIds: number[]) =>
+    post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/merge`, {
+      finding_ids: findingIds,
+    }),
+  detachFindingCaseMember: (caseId: string, findingId: number, reason: string) =>
+    post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/detach`, {
+      finding_id: findingId,
+      reason,
+    }),
+  reviewFindingCase: (
+    caseId: string,
+    input: {
+      finding_id: number;
+      decision: FindingCaseDecision;
+      reason?: string;
+      root_cause_evidence?: string;
+    },
+  ) => post<FindingCaseReview>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/review`, input),
+  updateFindingCaseReport: (
+    caseId: string,
+    input: {
+      expected_version: number;
+      title?: string;
+      summary?: string;
+      severity?: Severity;
+      report?: string;
+    },
+  ) => patch<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/report`, input),
   ensureFindingReportZH: (id: string) => post<{ report_zh: string }>(`/exploration/findings/${id}/report/zh`, {}),
   findingTraffic: (id: string, contextTask?: string) =>
     get<FindingTraffic>(

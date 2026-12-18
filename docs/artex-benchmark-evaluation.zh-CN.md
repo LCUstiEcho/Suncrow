@@ -9,6 +9,7 @@
 > 状态：Research / Reference
 > 补正记录（2026-12-17）：第一轮追加 Agent SDK（Norma）依赖线核对，详见 4.11；第二轮复核确认上一版仍只补了 SDK，遗漏了多项安全边界与可靠性问题，新增 4.12–4.17，覆盖 StatefulTargetGuard 绕过与 lease、sandbox egress/operator deny、shared browser/CDP、凭据 probe、Python 沙箱、scope attribution、workspace 访问控制、finding retest verification、依赖漂移与 Docker 清理/流隔离。
 > 范围：对三个仓库近几个月提交记录做主题归纳，并逐项对照 Suncrow 当前源码核实缺口。本文是静态代码评估，未运行三个上游项目或其测试，也不以 GitHub 热度作为工程结论依据。
+> 工作树落地状态（2026-12-18）：第 1–9 节保留为 2026-12-17 的评估快照，不回写为已完成项；finding case 去重/合并、restricted triage 任务模式与前端管理的实施范围、验证结果及环境限制见第 10 节。当前改动位于未提交工作树，不等同于已合入 `main`。
 
 ## 1. 执行摘要
 
@@ -1033,7 +1034,45 @@ Global 的 setup token、默认绑定 `127.0.0.1`、密码变更使旧会话失�
 | BaaRai `86b46173` | 2026-12-14 | 调整 guard 测试，期待 hook panic 被 `v0.4.14` fail-closed 阻断 |
 | BaaRai `8acde562` | 2026-12-16 | 新增 OpenAI-compatible content chunk 列表兼容；不是 Norma 版本本身，但属于 Suncrow 当前缺失的 SDK 适配缺口 |
 
-## 10. 结语
+## 10. 实施状态复核（2026-12-18）
+
+> 本节只记录当前未提交工作树相对于第 1–9 节评估快照的落地状态；未验证或受环境限制的项目会明确标注。
+
+### 10.1 任务模式与 restricted triage
+
+- `db/migrations/0127_task_mode_coverage_frontier.sql`、`0129_task_mode_triage.sql` 将 `tasks.task_mode` 扩展为 `goal | coverage | triage`，默认仍为 `goal`，旧任务保持 goal 语义。
+- `triage` 是独立的 finding 整理模式：`server/goals.go` 在 `launchTask` / `startTaskEngine` / `startAdmittedTask` 中跳过目标种子、target fingerprint、goal decomposition 与 seed intent；`server/engine.go` 不启动 planner/worker loops；`server/engine_timeout.go` 在超时结算时跳过最终 planner wrap-up。
+- `server/server.go` 的每任务就绪判断在 `triage` 下改为检查 `mainagent` provider，而非 planner/worker；`server/triage.go` 通过单次受限 run 执行 triage，并沿用既有并发准入、暂停/恢复、超时和删除等待生命周期。
+- 前端任务创建页提供 Standard task / Coverage task / Finding triage 选择；选择 triage 时要求至少一个 linked source task，强制关闭 seed intent、asset coverage 与 target gate，隐藏 linked company、intercept rules 和 test accounts，高级设置只保留 timeout。任务列表与任务概览展示任务模式 badge。
+
+### 10.2 Finding case 语义去重与合并
+
+- `db/migrations/0128_finding_cases.sql` 新增 `finding_cases`、`finding_case_members`、`finding_case_blocks`、`finding_case_events`、`finding_case_reviews`。
+- 原始 finding 记录不被修改、删除或扁平化；finding 的严重级别、状态、证据、traffic 绑定和报告保持原样。`finding_case_members.finding_id` 全局唯一，一条 finding 最多属于一个 case。
+- `report_version` 采用乐观锁：更新统一报告时客户端必须提交读取到的 `expected_version`，版本冲突返回 HTTP 409，前端提示冲突后重新加载最新版本。
+- 手工 detach 必须填写 reason；detach 会为被移出 finding 与其余每个成员写入永久 pair blocker，之后同一任务内不允许再次合并。成员少于两个时 case 自动 `dissolved`，释放剩余成员关系但保留事件和复核历史。
+- `review_finding_case` 记录逐成员语义结论。`decision=merged` 但缺少 `reason` 或 `root_cause_evidence` 时，服务端将其降级为 `independent` 并在事件中记录降级。
+- REST 路由提供 case 列表、创建、详情、merge、detach、review 与统一报告更新；finding 列表、详情、JSON 导出和 MCP DTO 均暴露 `finding_case_id`。
+
+### 10.3 Agent 工具隔离与权限面
+
+- `agent/finding_case_tools.go` 提供 6 个 case 工具：`list_finding_cases`、`get_finding_case`、`merge_findings_into_case`、`update_finding_case_report`、`review_finding_case`、`detach_finding_case_member`。
+- `TriageTools()` 仅包含只读 finding/graph/asset/knowledge 工具与上述 case 工具，不包含 shell、文件、网络扫描、intent、fact、finding 写入或 goal 工具。
+- `agent/assembly.go` 对 triage run 跳过 `ToolAugment`、`ToolResolve` 和 Tool RAG，随后执行 `TriageAllowedToolNames()` 的 fail-closed allowlist，并清空 deferred/skill 元数据；`agent/tools.go` 在 exploration/evidence 写工具 handler 内保留 `refuseInTriage` 二次拦截。
+
+### 10.4 前端与国际化
+
+- finding 详情页新增 `FindingCasePanel`：展示 case 状态、统一报告、成员、复核与事件历史；支持创建、添加、编辑统一报告、逐成员 review、reason 必填的 detach，以及 409 冲突重载。
+- inherited finding 和非 `operate` 角色不显示写操作；finding 详情右侧状态栏与 finding 列表展示 `Case #id`。
+- `tr.json`、`fr.json`、`pt-BR.json`、`vi.json`、`zh-CN.json` 已同步新增文案；`node web/scripts/check-i18n.mjs` 通过。
+
+### 10.5 验证范围与环境限制
+
+- 本轮相关 Go 编译与非 PostgreSQL 定向测试通过；PostgreSQL 相关的 finding-case API / DB 集成测试在当前环境因无 PostgreSQL 自动 SKIP，只确认了编译通过，未声称运行通过。
+- 当前 `web/node_modules` 不存在，未运行 Biome / Next.js 构建检查及依赖 npm 包的前端测试（例如 `i18n.test.mjs` 因缺少 `typescript` 无法启动）；不通过重新安装依赖来改动 `package-lock.json`。
+- 全包测试仍受既有环境用例影响：Windows symlink 权限（`TestOpenScanOutputConfinement`、`TestChatUploadRejectsSymlinkedUploadsDir`、`TestPrepareSharedBrowserProfileDirRefusesSymlink`、`TestWorkspaceWritePathTOCTOUSymlinkSwap`）、缺少 Python（`TestExecPython`）和 Windows 路径分隔符（`TestSkillRelPath`）；这些失败与本轮 finding-case / triage 改动无关。
+
+## 11. 结语
 
 对 Suncrow 而言，最划算的借鉴路线不是追随某个上游的全量功能，而是吸收它已经验证过的**工程约束**：
 

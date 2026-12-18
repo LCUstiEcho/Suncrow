@@ -5,6 +5,7 @@ export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | 
 export type EngineMode = "exploring" | "paused" | "stalled" | "idle";
 export type TaskCategoryMode = "auto" | "manual" | "none";
 export type TaskCategorySource = "auto" | "manual" | "agent" | "uncategorized";
+export type TaskMode = "goal" | "coverage" | "triage";
 
 export interface Task {
   id: string;
@@ -21,6 +22,7 @@ export interface Task {
   description: string;
   goal: string;
   status: TaskStatus;
+  task_mode?: TaskMode; // goal (default), coverage completion gate, or restricted finding triage
   created_at: string;
   created_unix?: number; // created_at as unix seconds (run-duration calc)
   completed_at?: string; // RFC3339 finish time (done/failed); "" if unfinished
@@ -1441,6 +1443,7 @@ export interface Finding {
   report?: string; // detailed report (Markdown); returned only by the detail endpoint, empty in lists
   report_zh?: string; // cached Chinese translation of report; detail endpoint only
   duplicate_of?: string; // canonical finding id when this row repeats an existing issue
+  finding_case_id?: string; // semantic finding case this finding currently belongs to
   intent_id?: string;
   param_id?: string;
   task_id?: string;
@@ -1450,6 +1453,58 @@ export interface Finding {
   assets?: FindingAsset[];
   asset_refs?: AssetRefSummary[]; // cross-plane references (intranet/cloud), external assets remain in assets
   ts: string;
+}
+
+export type FindingCaseState = "active" | "dissolved";
+export type FindingCaseDecision = "merged" | "independent";
+
+export interface FindingCaseMember {
+  finding_id: number;
+  vulnclass: string;
+  name: string;
+  severity: Severity;
+  summary: string;
+  status: FindingStatus;
+  verification_status?: VerificationStatus;
+  added_by: string;
+  added_at: string;
+}
+
+export interface FindingCaseEvent {
+  id: number;
+  case_id: number;
+  event_type: string;
+  actor: string;
+  detail?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface FindingCaseReview {
+  id: number;
+  case_id: number;
+  finding_id: number;
+  decision: FindingCaseDecision;
+  reason: string;
+  root_cause_evidence: string;
+  reviewer: string;
+  created_at: string;
+}
+
+export interface FindingCase {
+  id: number;
+  task_id: number;
+  title: string;
+  summary: string;
+  severity: Severity | "";
+  report: string;
+  report_version: number;
+  state: FindingCaseState;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  members?: FindingCaseMember[];
+  events?: FindingCaseEvent[];
+  reviews?: FindingCaseReview[];
 }
 
 // FindingsPage is the server-side paginated response of the findings list.

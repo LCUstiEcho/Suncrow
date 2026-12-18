@@ -34,6 +34,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -54,6 +55,7 @@ import type {
   NewAssetType,
   TaskConstraint,
   TaskGoal,
+  TaskMode,
   TaskScopeRow,
 } from "@/lib/types";
 
@@ -122,6 +124,24 @@ const SCOPE_SOURCE_LABELS: Record<TaskScopeRow["source"], string> = {
   agent: t("Agent"),
   manual: t("Manual"),
 };
+
+function taskModeLabel(mode?: TaskMode): string {
+  if (mode === "coverage") return t("Coverage task");
+  if (mode === "triage") return t("Finding triage");
+  return t("Standard task");
+}
+
+function taskModeDescription(mode?: TaskMode): string {
+  if (mode === "coverage") {
+    return t("Coverage mode adds a completion gate over operator-approved coverage frontier cells.");
+  }
+  if (mode === "triage") {
+    return t(
+      "Finding triage reviews existing findings from linked source tasks and maintains finding cases only; it does not explore or scan targets.",
+    );
+  }
+  return t("Standard penetration-test task with normal planning and worker execution.");
+}
 
 export function OverviewTab({ taskId }: { taskId: string }) {
   const [state, dispatch] = React.useReducer(overviewTabReducer, initialOverviewTabState);
@@ -522,6 +542,11 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <TargetIcon className="size-4 text-primary" /> {t("Task description & goal")}
+            {task && (
+              <Badge variant="outline" className="font-normal text-xs" title={taskModeDescription(task.task_mode)}>
+                {taskModeLabel(task.task_mode)}
+              </Badge>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
