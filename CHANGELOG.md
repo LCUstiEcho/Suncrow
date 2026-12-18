@@ -3,10 +3,20 @@
 All notable changes to Suncrow are documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-18
 
 ### Added
 
+- **Unified asset ingest pipeline:** single `AssetIngestService` and `asset_ingest_*` migration for
+  external, intranet and cloud observations; strict company/scope authorization, idempotent
+  batches, snapshot manifest/stale handling, candidates/conflicts, field claims, task references
+  and redacted audit; AI `ingest_asset_observations`; intranet `ingest_scan_output`; external
+  `insert_assets` compatibility adapter; batch/candidate/correction/finalize HTTP APIs and
+  `asset_plane`/`network_scope_id` scan import support.
+- **Scan plane contracts and read APIs:** digest-pinned scan engines, 25 versioned workflows,
+  scan-node lifecycle and remote deployment, `/api/scan/jobs` read-only contracts (list/detail,
+  steps, work items, observations, candidates, artifacts and diffs), scheduled jobs with timezone
+  handling, content library and signed sources, and engine package deduplication.
 - **Three-plane asset model:** external, intranet and cloud resource planes with unified asset
   references and `owner_scope`; six external asset types; AD, Entra ID and internal-scan source
   contracts; FOFA, Hunter, App Store, ICP, ScopeSentry, traffic and agent sources; structured

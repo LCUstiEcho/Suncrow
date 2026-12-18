@@ -35,6 +35,8 @@ func writeAssetPlaneSourceErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, "owner scope not found")
 	case errors.Is(err, db.ErrIntranetCompanyRequired):
 		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, db.ErrCloudCompanyRequired):
+		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, db.ErrAssetPlaneOwnerConflict):
 		writeErr(w, http.StatusConflict, sanitizeAssetPlaneError(err.Error(), nil))
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):

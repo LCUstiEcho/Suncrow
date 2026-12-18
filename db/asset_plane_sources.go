@@ -669,6 +669,14 @@ func (s *AssetPlaneStore) SaveSource(scope AssetOwnerScope, plane string, id int
 			return nil, err
 		}
 	}
+	if plane == AssetPlaneCloud {
+		if scope.Kind != "company" {
+			return nil, ErrCloudCompanyRequired
+		}
+		if err := requireCloudCompanyScope(s.db, scope.ID); err != nil {
+			return nil, err
+		}
+	}
 	if !validPlaneSourceKind(plane, in.SourceKind) {
 		return nil, fmt.Errorf("source_kind %q is not supported in plane %s", in.SourceKind, plane)
 	}

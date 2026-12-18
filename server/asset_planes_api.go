@@ -38,11 +38,41 @@ func authorizeAssetPlaneScope(principal *Principal, scope db.AssetOwnerScope) bo
 	return true
 }
 
-func (s *Server) ownerScopeForRequest(w http.ResponseWriter, r *http.Request) (db.AssetOwnerScope, bool) {
+func parseOwnerScopeQueryParam(raw string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "0", "false":
+		return false, true
+	case "1", "true":
+		return true, true
+	default:
+		return false, false
+	}
+}
+
+func parseOwnerScopeQuery(r *http.Request) (raw string, companyID int64, unassigned bool, err error) {
 	q := r.URL.Query()
-	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
-	unassigned := q.Get("unassigned") == "1"
-	scope, err := s.assetPlaneStore().ResolveOwnerScope(q.Get("owner_scope"), companyID, unassigned)
+	raw = strings.TrimSpace(q.Get("owner_scope"))
+	if rawCompany := strings.TrimSpace(q.Get("company_id")); rawCompany != "" {
+		companyID, err = strconv.ParseInt(rawCompany, 10, 64)
+		if err != nil || companyID <= 0 {
+			return "", 0, false, errors.New("company_id must be a positive integer")
+		}
+	}
+	var ok bool
+	unassigned, ok = parseOwnerScopeQueryParam(q.Get("unassigned"))
+	if !ok {
+		return "", 0, false, errors.New("unassigned must be 0, 1, true or false")
+	}
+	return raw, companyID, unassigned, nil
+}
+
+func (s *Server) ownerScopeForRequest(w http.ResponseWriter, r *http.Request) (db.AssetOwnerScope, bool) {
+	raw, companyID, unassigned, err := parseOwnerScopeQuery(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return db.AssetOwnerScope{}, false
+	}
+	scope, err := s.assetPlaneStore().ResolveOwnerScope(raw, companyID, unassigned)
 	if err != nil {
 		if errors.Is(err, db.ErrAssetOwnerScopeNotFound) {
 			writeErr(w, http.StatusNotFound, "owner scope not found")
@@ -215,6 +245,10 @@ func (s *Server) reassignAssetPlaneOwner(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, db.ErrIntranetCompanyRequired.Error())
 		return
 	}
+	if r.PathValue("plane") == db.AssetPlaneCloud && target.Kind != "company" {
+		writeErr(w, http.StatusBadRequest, db.ErrCloudCompanyRequired.Error())
+		return
+	}
 	detail, err := store.ReassignOwner(r.PathValue("plane"), current, refID, target, s.approver(r))
 	if err != nil {
 		switch {
@@ -224,6 +258,8 @@ func (s *Server) reassignAssetPlaneOwner(w http.ResponseWriter, r *http.Request)
 			writeErr(w, http.StatusNotFound, "owner scope not found")
 		case errors.Is(err, db.ErrAssetPlaneOwnerConflict):
 			writeErr(w, http.StatusConflict, sanitizeAssetPlaneError(err.Error(), nil))
+		case errors.Is(err, db.ErrIntranetCompanyRequired), errors.Is(err, db.ErrCloudCompanyRequired):
+			writeErr(w, http.StatusBadRequest, err.Error())
 		case strings.HasPrefix(err.Error(), "invalid asset plane"):
 			writeErr(w, http.StatusBadRequest, sanitizeAssetPlaneError(err.Error(), nil))
 		default:

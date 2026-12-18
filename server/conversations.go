@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/LCUstiEcho/suncrow/agent"
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/LCUstiEcho/suncrow/intercept"
+	"github.com/LCUstiEcho/suncrow/server/perm"
 	"github.com/LCUstiEcho/suncrow/sidequestion"
 )
 
@@ -481,16 +483,68 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	// conv-<id>/), matching chatUpload's landing dir and agent/chat.go's sessionWorkDir
 	// — busyKey == convBusyKey(c.ID) == "conv-<id>" == that session id.
 	baseDir := filepath.Join(s.m.dir, "sessions", busyKey)
-	s.runConversation(c, composeAgentMessage(agentMessage, req.Attachments, baseDir), busyKey, msg)
+	s.runConversation(c, composeAgentMessage(agentMessage, req.Attachments, baseDir), busyKey, s.operatorIngestCompanies(r), msg)
 	writeJSON(w, 202, map[string]any{"status": "accepted"})
+}
+
+// operatorIngestCompanies is the trusted company scope for an interactive
+// chat turn. The role model has no per-company ACL: an operator with Operate
+// may target any existing company explicitly, while read-only roles get none.
+func (s *Server) operatorIngestCompanies(r *http.Request) []int64 {
+	principal := s.requestPrincipal(r)
+	if principal == nil || !principal.Permissions().Has(perm.Operate) {
+		return nil
+	}
+	if s.m == nil || s.m.pg == nil {
+		return nil
+	}
+	companies, err := s.m.pg.Companies().ListCompanies()
+	if err != nil {
+		return nil
+	}
+	out := make([]int64, 0, len(companies))
+	for _, company := range companies {
+		if company != nil && company.ID > 0 {
+			out = append(out, company.ID)
+		}
+	}
+	return out
+}
+
+// ingestCompaniesForTaskIDs derives the ingest company scope of a triggered
+// conversation from the operator-approved grants of its source task(s).
+func (s *Server) ingestCompaniesForTaskIDs(ids []int64) []int64 {
+	if len(ids) == 0 || s.m == nil || s.m.Assets() == nil {
+		return nil
+	}
+	seen := map[int64]bool{}
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		approved, err := s.m.Assets().TaskApprovedCompanyIDs(id)
+		if err != nil {
+			return nil
+		}
+		for _, companyID := range approved {
+			if companyID > 0 && !seen[companyID] {
+				seen[companyID] = true
+				out = append(out, companyID)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 // runConversation runs ONE agent turn on a conversation in a background goroutine
 // (each conversation is independent → parallel). Steps stream to
 // conversation_activities. Shared by the chat HTTP handler and the P3 scheduler.
 // busyKey clears when the run ends (best-effort in-flight marker).
-func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMessage ...string) {
+func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, allowedCompanies []int64, userMessage ...string) {
 	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
+	ctx = agent.WithIngestAllowedCompanies(ctx, allowedCompanies)
 	// Only the human-message handler supplies this field, before adding the
 	// attachment manifest. Scheduler/retest prompts must not be labelled as users.
 	if len(userMessage) == 1 {
@@ -513,6 +567,7 @@ func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string, so
 	// them as a server-owned value (never from tool arguments) so finding tools
 	// can scope writes to the originating task; no source task = no task context.
 	ctx = agent.WithSourceTasks(ctx, sourceTaskIDs)
+	ctx = agent.WithIngestAllowedCompanies(ctx, s.ingestCompaniesForTaskIDs(sourceTaskIDs))
 	s.conversationWG.Add(1)
 	defer s.conversationWG.Done()
 	s.runConversationTurn(ctx, cancel, c, msg, busyKey)

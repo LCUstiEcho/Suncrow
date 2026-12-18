@@ -21,9 +21,10 @@ var (
 	ErrAssetOwnerScopeNotFound = errors.New("asset owner scope not found")
 	ErrAssetPlaneOwnerConflict = errors.New("asset owner scope conflict")
 	ErrIntranetCompanyRequired = errors.New("intranet assets must be assigned to a company")
+	ErrCloudCompanyRequired    = errors.New("cloud assets must be assigned to a company")
 )
 
-func requireIntranetCompanyScope(db *DB, scopeID int64) error {
+func requireCompanyScope(db *DB, scopeID int64, requiredErr error) error {
 	var kind string
 	err := db.QueryRow(`SELECT kind FROM asset_owner_scopes WHERE id=$1`, scopeID).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -33,9 +34,17 @@ func requireIntranetCompanyScope(db *DB, scopeID int64) error {
 		return err
 	}
 	if kind != "company" {
-		return ErrIntranetCompanyRequired
+		return requiredErr
 	}
 	return nil
+}
+
+func requireIntranetCompanyScope(db *DB, scopeID int64) error {
+	return requireCompanyScope(db, scopeID, ErrIntranetCompanyRequired)
+}
+
+func requireCloudCompanyScope(db *DB, scopeID int64) error {
+	return requireCompanyScope(db, scopeID, ErrCloudCompanyRequired)
 }
 
 // AssetPlaneStore operates on the intranet/cloud asset read models and their
@@ -237,12 +246,21 @@ func ownerScopeValue(kind string, companyID *int64) string {
 // ResolveOwnerScope resolves the new owner_scope parameter and the legacy
 // company_id/unassigned parameters. An empty scope means all real companies.
 func (s *AssetPlaneStore) ResolveOwnerScope(raw string, companyID int64, unassigned bool) (AssetOwnerScope, error) {
+	if companyID < 0 {
+		return AssetOwnerScope{}, fmt.Errorf("invalid company_id %d", companyID)
+	}
 	raw = strings.TrimSpace(raw)
 	if raw != "" {
 		switch raw {
 		case "all":
+			if companyID > 0 || unassigned {
+				return AssetOwnerScope{}, fmt.Errorf("owner_scope=all conflicts with company_id/unassigned")
+			}
 			return AssetOwnerScope{Kind: "all", Value: "all"}, nil
 		case "unassigned":
+			if companyID > 0 {
+				return AssetOwnerScope{}, fmt.Errorf("owner_scope=unassigned conflicts with company_id")
+			}
 			var scope AssetOwnerScope
 			scope.Kind = "unassigned"
 			scope.Value = "unassigned"
@@ -259,8 +277,13 @@ func (s *AssetPlaneStore) ResolveOwnerScope(raw string, companyID int64, unassig
 			if err != nil || id <= 0 {
 				return AssetOwnerScope{}, fmt.Errorf("invalid owner_scope %q", raw)
 			}
+			if companyID > 0 && companyID != id {
+				return AssetOwnerScope{}, fmt.Errorf("owner_scope %q conflicts with company_id", raw)
+			}
+			if unassigned {
+				return AssetOwnerScope{}, fmt.Errorf("owner_scope %q conflicts with unassigned", raw)
+			}
 			companyID = id
-			unassigned = false
 		}
 	}
 	if companyID > 0 && unassigned {
@@ -2165,11 +2188,19 @@ func (s *AssetPlaneStore) ReassignOwner(plane string, currentOwner AssetOwnerSco
 	if plane == AssetPlaneIntranet && target.Kind != "company" {
 		return nil, ErrIntranetCompanyRequired
 	}
+	if plane == AssetPlaneCloud && target.Kind != "company" {
+		return nil, ErrCloudCompanyRequired
+	}
 	if target.Kind != "company" && target.Kind != "unassigned" {
 		return nil, fmt.Errorf("target owner scope must be a company or unassigned")
 	}
 	if plane == AssetPlaneIntranet {
 		if err := requireIntranetCompanyScope(s.db, target.ID); err != nil {
+			return nil, err
+		}
+	}
+	if plane == AssetPlaneCloud {
+		if err := requireCloudCompanyScope(s.db, target.ID); err != nil {
 			return nil, err
 		}
 	}

@@ -51,8 +51,7 @@ func writeAssetPlaneImportResult(w http.ResponseWriter, status int, result *db.A
 // Credentials, hashes, tickets, and other secret-bearing fields are dropped by
 // the DB layer and never returned in the response.
 func (s *Server) importAssetPlaneLocalIdentities(w http.ResponseWriter, r *http.Request) {
-	store := s.assetPlaneStore()
-	if store == nil {
+	if s.assetPlaneStore() == nil {
 		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
@@ -74,7 +73,7 @@ func (s *Server) importAssetPlaneLocalIdentities(w http.ResponseWriter, r *http.
 		writeErr(w, http.StatusBadRequest, "identities accepts at most 5000 entries")
 		return
 	}
-	result, err := store.ApplyLocalIdentitySnapshot(scope.ID, refID, assetplane.SourceRuntime{
+	result, err := s.m.pg.AssetIngest().ApplyLocalIdentitySnapshot(scope.ID, refID, assetplane.SourceRuntime{
 		ID: 0, Plane: db.AssetPlaneIntranet, SourceKind: "local_identity", SourceKey: "manual",
 	}, &in)
 	writeAssetPlaneImportResult(w, http.StatusOK, result, err)
@@ -83,8 +82,7 @@ func (s *Server) importAssetPlaneLocalIdentities(w http.ResponseWriter, r *http.
 // importAssetPlaneNATViews ingests explicit NAT pre-translation evidence for
 // one intranet host.
 func (s *Server) importAssetPlaneNATViews(w http.ResponseWriter, r *http.Request) {
-	store := s.assetPlaneStore()
-	if store == nil {
+	if s.assetPlaneStore() == nil {
 		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
@@ -106,7 +104,7 @@ func (s *Server) importAssetPlaneNATViews(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, "views accepts at most 5000 entries")
 		return
 	}
-	result, err := store.ApplyNATViewSnapshot(scope.ID, refID, assetplane.SourceRuntime{
+	result, err := s.m.pg.AssetIngest().ApplyNATViewSnapshot(scope.ID, refID, assetplane.SourceRuntime{
 		ID: 0, Plane: db.AssetPlaneIntranet, SourceKind: "nat_view", SourceKey: "manual",
 	}, &in)
 	writeAssetPlaneImportResult(w, http.StatusOK, result, err)
@@ -115,8 +113,7 @@ func (s *Server) importAssetPlaneNATViews(w http.ResponseWriter, r *http.Request
 // importAssetPlaneDHCPLeases ingests DHCP address occupancy for one intranet
 // host, preserving lease history when addresses are reused.
 func (s *Server) importAssetPlaneDHCPLeases(w http.ResponseWriter, r *http.Request) {
-	store := s.assetPlaneStore()
-	if store == nil {
+	if s.assetPlaneStore() == nil {
 		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
@@ -138,7 +135,7 @@ func (s *Server) importAssetPlaneDHCPLeases(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, "leases accepts at most 5000 entries")
 		return
 	}
-	result, err := store.ApplyDHCPLeaseSnapshot(scope.ID, refID, assetplane.SourceRuntime{
+	result, err := s.m.pg.AssetIngest().ApplyDHCPLeaseSnapshot(scope.ID, refID, assetplane.SourceRuntime{
 		ID: 0, Plane: db.AssetPlaneIntranet, SourceKind: "dhcp_lease", SourceKey: "manual",
 	}, &in)
 	writeAssetPlaneImportResult(w, http.StatusOK, result, err)

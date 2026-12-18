@@ -191,6 +191,9 @@ type ToolSet struct {
 	strictGateConstant *bool
 	worker             string
 	taskID             int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	// ingestCompanies is the operator-authorized company scope for non-task
+	// sessions. Empty means new resource-plane writes are refused (fail closed).
+	ingestCompanies []int64
 	// operatorGoal / operatorDescription are the operator-supplied task texts.
 	// set_goals refuses an item that merely echoes either one back as a goal.
 	operatorGoal        string
@@ -318,6 +321,20 @@ func (t *ToolSet) SetFactTraffic(FactTrafficLookup) {}
 // SetTaskID sets the PG task id on this ToolSet so that report_finding can
 // dual-write to the standalone findings table (which survives task deletion).
 func (t *ToolSet) SetTaskID(id int64) { t.taskID = id }
+
+// SetIngestAllowedCompanies records the operator-authorized companies usable
+// by AI asset-ingest tools outside a task context.
+func (t *ToolSet) SetIngestAllowedCompanies(ids []int64) {
+	clean := make([]int64, 0, len(ids))
+	seen := map[int64]bool{}
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			clean = append(clean, id)
+		}
+	}
+	t.ingestCompanies = clean
+}
 
 // SetOperatorText records the operator's task goal/description so set_goals can
 // reject a verbatim echo of them as a goal.
@@ -3190,6 +3207,7 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.listAssets(), t.getAssetContext(),
 		// Resource-plane context (intranet hosts/AD, cloud identities/apps/devices)
 		// restricted to this task's operator-approved companies.
+		t.ingestAssetObservations(),
 		t.getAssetPlaneOverview(), t.searchAssetPlane(), t.getAssetPlaneItem(),
 		// add_company_scope: while planning, pull domains/IPs/CIDRs/ICP
 		// registrations/keywords into a company's asset scope (matching assets are

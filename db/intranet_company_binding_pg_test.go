@@ -111,15 +111,17 @@ VALUES ($1,$2,'internal_scan',$3,'port-scan')`, unassigned.ID, refA, fmt.Sprintf
 	if _, err := store.ReassignNetworkScopeOwner(scopeA, scope.ID, unassigned, "tester"); !errors.Is(err, ErrIntranetCompanyRequired) {
 		t.Fatalf("reassign network scope to unassigned error = %v, want ErrIntranetCompanyRequired", err)
 	}
-	cloudSource, err := store.SaveSource(unassigned, AssetPlaneCloud, 0, AssetPlaneSourceInput{
+	if _, err := store.SaveSource(unassigned, AssetPlaneCloud, 0, AssetPlaneSourceInput{
 		SourceKind: "entra_directory", SourceKey: fmt.Sprintf("cloud-unassigned-%d", stamp),
 		Name: "Unassigned cloud test", Config: map[string]any{
 			"tenant_id": "00000000-0000-0000-0000-000000000001", "client_id": "00000000-0000-0000-0000-000000000002",
 		},
 		Credentials: map[string]string{"client_secret": "test-secret"},
-	})
-	if err != nil || cloudSource == nil || cloudSource.OwnerScopeID != unassigned.ID {
-		t.Fatalf("unassigned cloud source should remain allowed: source=%+v err=%v", cloudSource, err)
+	}); !errors.Is(err, ErrCloudCompanyRequired) {
+		t.Fatalf("unassigned cloud source error = %v, want ErrCloudCompanyRequired", err)
+	}
+	if _, err := store.ReassignOwner(AssetPlaneCloud, scopeA, refA, unassigned, "tester"); !errors.Is(err, ErrCloudCompanyRequired) && !errors.Is(err, ErrAssetPlaneNotFound) {
+		t.Fatalf("reassign cloud owner to unassigned error = %v", err)
 	}
 	var ownerID int64
 	if err := d.QueryRow(`SELECT owner_scope_id FROM intranet_hosts WHERE ref_id=$1`, refB).Scan(&ownerID); err != nil {

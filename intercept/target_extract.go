@@ -30,7 +30,8 @@ var noTargetTools = toolSet(
 	"insert_assets", "add_company_scope", "add_task_scope", "list_assets",
 	"get_asset_context", "get_asset_plane_overview", "search_asset_plane", "get_asset_plane_item",
 	"list_untested_assets", "list_companies", "report_finding", "record_fact",
-	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output", "record_coverage",
+	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output",
+	"ingest_asset_observations", "record_coverage",
 	// scan-plane control tools read/write jobs and results; scan nodes enforce
 	// their own target scope, so a URL in a filter is not a connection here.
 	"create_scan_job", "get_scan_status", "list_scan_results",

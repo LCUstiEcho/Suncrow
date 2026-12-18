@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/LCUstiEcho/suncrow/assetplane"
 	"github.com/LCUstiEcho/suncrow/db"
 )
 
@@ -170,6 +171,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 			"auth/technologies/params are append-merged, not overwritten.\n"+
 			"Returns: {results:[{index,id,type}], errors:[{index,error}]}",
 		obj(map[string]any{
+			"company_id": intp("Optional approved company id for this batch; required when the task covers multiple approved companies and applied automatically when a single company is approved."),
 			// task_id is not exposed to the model: which task a worker belongs to is
 			// authoritatively assigned by the program via SetTaskID (see handler).
 			"assets": map[string]any{
@@ -252,7 +254,8 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				return actool.Errorf("insert_assets is not enabled: AssetStore is not initialized"), nil
 			}
 			var a struct {
-				Assets []assetInputItem `json:"assets"`
+				CompanyID int64            `json:"company_id"`
+				Assets    []assetInputItem `json:"assets"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return actool.Errorf("invalid input: " + err.Error()), nil
@@ -275,6 +278,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 
 			var results []result
 			var errs []errEntry
+			changed := false
 
 			// Interception rules = global ∪ task-level block; allow rules = task-level allow.
 			// Fail closed: a rule-load error must not evaluate as an empty set (allow all).
@@ -292,6 +296,41 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				allowRules = ta
 			}
 
+			type batchEntry struct {
+				origIndex int
+				input     assetInputItem
+				item      assetplane.IngestItem
+			}
+			var entries []batchEntry
+			allowedCompanies, scopeErr := t.ingestAuthorizedCompanies(ctx)
+			if scopeErr != nil {
+				return actool.Errorf("insert_assets is unavailable: " + ingestErrorText(scopeErr)), nil
+			}
+			if a.CompanyID < 0 {
+				return actool.Errorf("company_id must be a positive integer"), nil
+			}
+			batchCompanyID := a.CompanyID
+			switch {
+			case len(allowedCompanies) == 0:
+				if batchCompanyID > 0 {
+					return actool.Errorf("company_id is outside the authorized company scope"), nil
+				}
+			case batchCompanyID > 0:
+				found := false
+				for _, id := range allowedCompanies {
+					if id == batchCompanyID {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return actool.Errorf("company_id is outside the authorized company scope"), nil
+				}
+			case len(allowedCompanies) == 1:
+				batchCompanyID = allowedCompanies[0]
+			default:
+				return actool.Errorf("company_id is required when multiple companies are approved"), nil
+			}
 			for i, item := range a.Assets {
 				// Asset gate: intercept before allow; a rejected asset is forbidden from
 				// insertion (skip the Upsert and subsequent side effects).
@@ -304,136 +343,122 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					continue
 				}
 
-				typ := strings.TrimSpace(item.Type)
-				var id int64
-				var err error
-
-				switch typ {
-				case "root_domain":
-					id, err = t.as.UpsertRootDomain(db.UpsertRootDomainReq{
-						Domain: item.Domain,
-						ICP:    item.ICP,
-						TaskID: taskID,
-					})
-
-				case "ip":
-					id, err = t.as.UpsertIP(db.UpsertIPReq{
-						IP:           item.IP,
-						BoundDomains: item.BoundDomains,
-						OpenPorts:    item.OpenPorts,
-						TaskID:       taskID,
-					})
-
-				case "subdomain":
-					id, err = t.as.UpsertSubdomain(db.UpsertSubdomainReq{
-						Domain:      item.Domain,
-						RecordType:  item.RecordType,
-						RecordValue: item.RecordValue,
-						ICP:         item.ICP,
-						TaskID:      taskID,
-					})
-
-				case "app":
-					id, err = t.as.UpsertApp(db.UpsertAppReq{
-						Name:        item.AppName,
-						BundleID:    item.BundleID,
-						Category:    item.Category,
-						Description: item.Description,
-						ICP:         item.AppICP,
-						CompanyID:   item.CompanyID,
-						TaskID:      taskID,
-					})
-
-				case "service":
-					// distinguish HTTP vs other by presence of url
-					if item.URL != "" {
-						// agent may send "ip" or "service_ip" for the enrichment IP; accept both
-						svcIP := item.ServiceIP
-						if svcIP == "" {
-							svcIP = item.IP
-						}
-						id, err = t.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
-							URL:           item.URL,
-							Technologies:  item.Technologies,
-							StatusCode:    item.StatusCode,
-							ContentLength: item.ContentLength,
-							PageTitle:     item.PageTitle,
-							FaviconMMH3:   item.FaviconMMH3,
-							FaviconURL:    item.FaviconURL,
-							Auth:          item.Auth,
-							IP:            svcIP,
-							TaskID:        taskID,
-						})
-					} else {
-						id, err = t.as.UpsertOtherService(db.UpsertOtherServiceReq{
-							Domain:      item.Domain,
-							IP:          item.IP,
-							Port:        item.Port,
-							ServiceName: item.ServiceName,
-							Auth:        item.Auth,
-							TaskID:      taskID,
-						})
-					}
-
-				case "endpoint":
-					id, err = t.as.UpsertEndpoint(db.UpsertEndpointReq{
-						URL:    item.URL,
-						Method: item.Method,
-						Params: item.Params,
-						IP:     item.ServiceIP,
-						TaskID: taskID,
-					})
-
-				default:
-					errs = append(errs, errEntry{Index: i, Error: "unknown type: " + typ})
-					continue
-				}
-
+				spec, err := insertAssetToIngestItem(item)
 				if err != nil {
 					errs = append(errs, errEntry{Index: i, Error: err.Error()})
 					continue
 				}
-				results = append(results, result{Index: i, ID: id, Type: typ})
-				t.writes.Assets++
-				t.anchorOwner(id)
-				// Auto-completion is triggered only for an asset that was actually
-				// written: a gated or failed item must not be resolved or probed.
-				t.triggerEnrichment(ctx, typ, id, item)
-				if taskID > 0 {
-					var sourceNodeID *int64
-					if t.ownerNode > 0 {
-						nodeID := t.ownerNode
-						sourceNodeID = &nodeID
+				if strings.TrimSpace(item.Type) == "app" && item.CompanyID != nil && *item.CompanyID > 0 {
+					authorized := false
+					for _, id := range allowedCompanies {
+						if id == *item.CompanyID {
+							authorized = true
+							break
+						}
 					}
-					summary := "registered by the agent via insert_assets"
-					if t.ownerNode > 0 {
-						summary = fmt.Sprintf("registered via insert_assets by worker intent #%d", t.ownerNode)
+					if !authorized {
+						errs = append(errs, errEntry{Index: i, Error: "company_id is outside the authorized company scope"})
+						continue
 					}
-					_ = t.as.SetTaskAssetSource(taskID, id, "agent", summary, sourceNodeID)
 				}
-				// Auto-join the test scope (source='auto'): only for this item explicitly
-				// inserted by the worker at top level, adding a conservative scope per its
-				// type; side-effect-derived assets don't go through here, so the scope
-				// doesn't widen blindly. No-op when taskID=0.
-				// The item may come from target content, so this auto row counts toward
-				// coverage and list_untested_assets only under a declared domain or IP
-				// root (a non-auto root_domain/subdomain/ip/cidr row: goal target,
-				// add_task_scope or manual scope, see db.declaredScopeFilter). task_scope is
-				// coverage scope, not enforced: nothing blocks a call outside it.
-				// Independent of the coverage switch: task_scope is the task's range
-				// boundary (the filter basis for list/query); the coverage switch only
-				// decides whether to use it as the denominator for metrics, not whether
-				// to accumulate the scope itself.
-				{
-					svcIP := item.ServiceIP
-					if svcIP == "" {
-						svcIP = item.IP
+				entries = append(entries, batchEntry{origIndex: i, input: item, item: spec})
+			}
+
+			if len(entries) > 0 {
+				svc := t.as.AssetIngest()
+				if svc == nil {
+					return actool.Errorf("insert_assets is unavailable: database is not ready"), nil
+				}
+				items := make([]assetplane.IngestItem, len(entries))
+				legacyAuth := make([][]map[string]any, len(entries))
+				for i, entry := range entries {
+					items[i] = entry.item
+					legacyAuth[i] = entry.input.Auth
+				}
+				legacyKind, legacyRef := db.AssetSourceAgent, fmt.Sprintf("task:%d", taskID)
+				if taskID <= 0 {
+					legacyKind, legacyRef = db.AssetSourceLegacy, ""
+				}
+				res, err := svc.Ingest(ctx, assetplane.IngestContext{
+					SourceKind:          "agent",
+					SourceID:            t.ingestSourceID(),
+					ActorKind:           "agent",
+					ActorID:             t.ingestActorID(),
+					TaskID:              taskID,
+					Method:              "insert_assets",
+					AllowedCompanies:    allowedCompanies,
+					RestrictByCompanies: len(allowedCompanies) > 0,
+					LegacyProvenance: &assetplane.LegacyProvenance{
+						SourceKind: legacyKind, SourceRef: legacyRef, Engine: "",
+					},
+				}, assetplane.IngestBatch{
+					Plane:      assetplane.PlaneExternal,
+					CompanyID:  batchCompanyID,
+					Mode:       assetplane.ModeObservation,
+					OnError:    assetplane.OnErrorContinue,
+					Items:      items,
+					LegacyAuth: legacyAuth,
+				})
+				if err != nil {
+					message := ingestErrorText(err)
+					for _, entry := range entries {
+						errs = append(errs, errEntry{Index: entry.origIndex, Error: message})
 					}
-					_ = t.as.AddAutoScope(taskID, typ, item.Domain, item.URL, svcIP)
+				} else {
+					for _, ir := range res.Items {
+						if ir.Index < 0 || ir.Index >= len(entries) {
+							continue
+						}
+						entry := entries[ir.Index]
+						typ := strings.TrimSpace(entry.input.Type)
+						if ir.Status == assetplane.StatusRejected || ir.Status == assetplane.StatusCandidate ||
+							ir.Status == assetplane.StatusConflict || ir.RefID <= 0 {
+							message := strings.Join(ir.Warnings, "; ")
+							if message == "" {
+								message = ir.Status
+							}
+							errs = append(errs, errEntry{
+								Index: entry.origIndex,
+								Error: fmt.Sprintf("asset %s %s", assetInputLabel(entry.input), message),
+							})
+							continue
+						}
+						id, err := svc.ExternalAssetIDForRef(ctx, ir.RefID)
+						if err != nil || id <= 0 {
+							errs = append(errs, errEntry{Index: entry.origIndex, Error: "asset could not be resolved after write"})
+							continue
+						}
+						results = append(results, result{Index: entry.origIndex, ID: id, Type: typ})
+						if !res.Replayed && !ir.Replayed {
+							t.writes.Assets++
+							t.anchorOwner(id)
+							// Auto-completion is triggered only for an asset that was actually
+							// written: a gated or failed item must not be resolved or probed.
+							t.triggerEnrichment(ctx, typ, id, entry.input)
+							if taskID > 0 {
+								var sourceNodeID *int64
+								if t.ownerNode > 0 {
+									nodeID := t.ownerNode
+									sourceNodeID = &nodeID
+								}
+								summary := "registered by the agent via insert_assets"
+								if t.ownerNode > 0 {
+									summary = fmt.Sprintf("registered via insert_assets by worker intent #%d", t.ownerNode)
+								}
+								_ = t.as.SetTaskAssetSource(taskID, id, "agent", summary, sourceNodeID)
+							}
+							svcIP := entry.input.ServiceIP
+							if svcIP == "" {
+								svcIP = entry.input.IP
+							}
+							_ = t.as.AddAutoScope(taskID, typ, entry.input.Domain, entry.input.URL, svcIP)
+							changed = true
+						}
+					}
 				}
 			}
 
-			if len(results) > 0 && t.notify != nil {
+			if changed && t.notify != nil {
 				t.notify()
 			}
 			return jsonResult(map[string]any{
@@ -442,6 +467,105 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 			})
 		},
 	)
+}
+
+func insertAssetToIngestItem(item assetInputItem) (assetplane.IngestItem, error) {
+	typ := strings.TrimSpace(item.Type)
+	spec := assetplane.IngestItem{Kind: typ}
+	ids := map[string]any{}
+	fields := map[string]any{}
+	add := func(dst map[string]any, key, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			dst[key] = value
+		}
+	}
+	switch typ {
+	case "root_domain":
+		add(ids, "domain", item.Domain)
+		add(fields, "icp", item.ICP)
+	case "subdomain":
+		add(ids, "domain", item.Domain)
+		add(ids, "record_type", item.RecordType)
+		if len(item.RecordValue) > 0 {
+			ids["record_value"] = item.RecordValue
+		}
+		add(fields, "icp", item.ICP)
+	case "ip":
+		if err := db.ValidateAssetIP(strings.TrimSpace(item.IP)); err != nil {
+			return spec, err
+		}
+		add(ids, "ip", item.IP)
+		if len(item.BoundDomains) > 0 {
+			fields["bound_domains"] = item.BoundDomains
+		}
+		if len(item.OpenPorts) > 0 {
+			ports := make([]any, 0, len(item.OpenPorts))
+			for _, p := range item.OpenPorts {
+				entry := map[string]any{"port": p.Port}
+				if strings.TrimSpace(p.Protocol) != "" {
+					entry["protocol"] = p.Protocol
+				}
+				if strings.TrimSpace(p.Service) != "" {
+					entry["service"] = p.Service
+				}
+				ports = append(ports, entry)
+			}
+			fields["open_ports"] = ports
+		}
+	case "app":
+		add(ids, "app_name", item.AppName)
+		add(ids, "bundle_id", item.BundleID)
+		add(fields, "category", item.Category)
+		add(fields, "description", item.Description)
+		add(fields, "app_icp", item.AppICP)
+		if item.CompanyID != nil && *item.CompanyID > 0 {
+			fields["company_id"] = *item.CompanyID
+		}
+	case "service":
+		if strings.TrimSpace(item.URL) != "" {
+			add(ids, "url", item.URL)
+			svcIP := strings.TrimSpace(item.ServiceIP)
+			if svcIP == "" {
+				svcIP = strings.TrimSpace(item.IP)
+			}
+			add(ids, "ip", svcIP)
+			if len(item.Technologies) > 0 {
+				fields["technologies"] = item.Technologies
+			}
+			if item.StatusCode != nil {
+				fields["status_code"] = *item.StatusCode
+			}
+			if item.ContentLength != nil {
+				fields["content_length"] = *item.ContentLength
+			}
+			add(fields, "page_title", item.PageTitle)
+			add(fields, "favicon_mmh3", item.FaviconMMH3)
+			add(fields, "favicon_url", item.FaviconURL)
+		} else {
+			add(ids, "domain", item.Domain)
+			add(ids, "ip", item.IP)
+			if item.Port > 0 {
+				ids["port"] = item.Port
+			}
+			add(ids, "service_name", item.ServiceName)
+		}
+	case "endpoint":
+		add(ids, "url", item.URL)
+		add(ids, "method", item.Method)
+		add(ids, "ip", item.ServiceIP)
+		if len(item.Params) > 0 {
+			params := make([]any, 0, len(item.Params))
+			for _, p := range item.Params {
+				params = append(params, p)
+			}
+			fields["params"] = params
+		}
+	default:
+		return spec, fmt.Errorf("unknown type: %s", typ)
+	}
+	spec.Identifiers = ids
+	spec.Fields = fields
+	return spec, nil
 }
 
 // addCompanyScope writes to company_scope table and triggers asset attribution.
@@ -850,6 +974,7 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// add_company_scope is not given to workers: defining a company's asset scope is
 		// the duty of planning/main-control/Auto; a worker only executes exploration.
 		t.insertAssets(), t.listAssets(), t.getAssetContext(),
+		t.ingestAssetObservations(),
 		t.getAssetPlaneOverview(), t.searchAssetPlane(), t.getAssetPlaneItem(),
 		// bbot output by path: in-scope assets via insert_assets, the rest as
 		// third_party_intel facts (never auto-scoped).
@@ -907,6 +1032,7 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.setConstraints(),
 		// asset management (handlers guard nil store internally)
 		t.insertAssets(), t.addCompanyScope(), t.listAssets(), t.getAssetContext(),
+		t.ingestAssetObservations(),
 		t.getAssetPlaneOverview(), t.searchAssetPlane(), t.getAssetPlaneItem(),
 		// one-shot native scans from the human-facing chat; schedules remain
 		// operator-only tools in the web console/API.

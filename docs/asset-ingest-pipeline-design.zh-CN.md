@@ -1,10 +1,19 @@
 # 统一资产导入管线设计（外网 / 内网 / 云）
 
-> 状态：评审收敛版设计基线（尚未实现）。
+> 状态：设计已落地（v0.1.1，迁移 `0130_asset_ingest_pipeline.sql`）。
 > 日期：2026-12-18。基线：`main` / `46af2296`。
 > 关联文档：[`asset-resource-planes-design.zh-CN.md`](asset-resource-planes-design.zh-CN.md)、[`scan-plane-roadmap.zh-CN.md`](scan-plane-roadmap.zh-CN.md)、[`asset-ingest-hooks.zh-CN.md`](asset-ingest-hooks.zh-CN.md)。
 >
-> 本文定义资产写入与导入的目标架构、领域契约、归一规则、权限边界、幂等/快照语义与分阶段落地计划，不包含运行时代码。文中“建议新增”的表、接口和工具均尚未落地。
+> 本文定义资产写入与导入的目标架构、领域契约、归一规则、权限边界、幂等/快照语义与分阶段落地计划。Phase 0–3 已按本文落地；文中“建议新增”的表、接口和工具现已存在（迁移编号以 `0130` 为准，`0035` 仅是早期设计稿编号）。落地范围与已知边界见下方“落地状态”。
+
+## 落地状态（v0.1.1）
+
+- **领域契约**：`assetplane/ingest.go`、`assetplane/ingest_normalize.go` 与 `assetplane/ingest_test.go` 固定了 `IngestBatch`/`IngestResult`、三资源域 kind 白名单、标识规范化、集合合并、优先级封顶、证据脱敏与稳定哈希。
+- **统一写入服务**：`db/asset_ingest.go`、`db/asset_ingest_identity.go`、`db/asset_ingest_intranet.go`、`db/asset_ingest_cloud.go`、`db/asset_ingest_external.go`、`db/asset_ingest_snapshot.go`、`db/asset_ingest_admin.go`、`db/asset_ingest_connectors.go` 实现企业/作用域解析、幂等批次、快照清单与 stale、候选/冲突、字段 claim、关系与审计；AD/Entra 与本地身份/NAT/DHCP 连接器复用同一事务内元数据与快照语义。
+- **AI 工具与扫描导入**：新增 `ingest_asset_observations`（`agent/asset_ingest_tool.go`），`ingest_scan_output` 支持 `asset_plane=intranet`，`insert_assets` 经外网兼容适配器继续保留拦截、补全、任务来源与自动 scope 副作用；`db/scan_import_ingest.go` 将扫描文件与 AI 扫描输出统一到批次/条目审计。
+- **HTTP API**：`server/asset_ingest_api.go` 与 `server/scan_imports_api.go` 提供批次/条目/候选查询、候选 resolve、人工 corrections、快照 finalize/abort，以及 `/api/scan/import` 的 `asset_plane`/`network_scope_id` 扩展与幂等重试；`/api/asset-planes/*` 的 `all` 列表不包含 `unassigned`，单条写操作与写入口要求具体企业作用域。
+- **测试**：`db/asset_ingest_pg_test.go`、`db/asset_ingest_scope_pg_test.go`、`agent/asset_ingest_scope_pg_test.go`、`agent/scan_ingest_tool_pg_test.go`、`server/asset_ingest_scope_api_test.go` 覆盖跨企业拒绝、`unassigned` 边界、幂等重放不重复副作用、多企业授权、云候选、敏感字段拒绝、快照缺块/并发与扫描导入重试。
+- **已知边界（与 §14.1 一致）**：FOFA/Hunter/ScopeSentry 等外网资产源仍走既有资产源 API，不迁移为通用观测服务；大快照仍按分块事务提交，不跨块原子 staging；云 `unassigned` 历史数据不自动合并；候选 resolve/corrections 目前提供 API 与审计，不新增前端页面；Phase 4 的 CI 防回流静态检查与运维指标/告警作为后续增强项。
 
 ## 0. 结论速览
 

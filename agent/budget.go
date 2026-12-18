@@ -380,7 +380,8 @@ func (m *PlannerMeter) Finish() {
 // BudgetWrapupBlocks reports whether a worker tool is refused once its budget is
 // exhausted: all but the write-back tools, so the run records facts and stops.
 func BudgetWrapupBlocks(tool string) bool {
-	return tool != "record_fact" && tool != "insert_assets" && tool != "report_finding" && tool != "update_finding_report" && tool != "record_coverage"
+	return tool != "record_fact" && tool != "insert_assets" && tool != "ingest_asset_observations" &&
+		tool != "report_finding" && tool != "update_finding_report" && tool != "record_coverage"
 }
 
 // PlannerWrapupBlocks reports whether a tool is forbidden during a forced budget
@@ -403,11 +404,12 @@ func PlannerWrapupBlocks(tool string) bool {
 // the round's budget is exhausted: only final goal judgment and finding
 // write-back remain allowed.
 func PlannerBudgetExhaustedBlocks(tool string) bool {
-	return tool != "prove_goal" && tool != "goal_met" && tool != "report_finding" && tool != "update_finding_report"
+	return tool != "prove_goal" && tool != "goal_met" && tool != "ingest_asset_observations" &&
+		tool != "report_finding" && tool != "update_finding_report"
 }
 
 // WorkerBudgetWrapup is returned in place of a refused tool call.
-const WorkerBudgetWrapup = "[Budget reached] This intent's token/turn budget is used up; the tool call was not executed. Do not run any more commands or probes. Write back what you identified but have not persisted yet (insert_assets, record_fact, report_finding), then, in a single standalone sentence of plain text, summarize what you did and your key conclusions."
+const WorkerBudgetWrapup = "[Budget reached] This intent's token/turn budget is used up; the tool call was not executed. Do not run any more commands or probes. Write back what you identified but have not persisted yet (insert_assets, ingest_asset_observations, record_fact, report_finding), then, in a single standalone sentence of plain text, summarize what you did and your key conclusions."
 
 // PlannerBudgetWrapup is returned in place of a refused planner tool call when
 // the task budget is exhausted or the forced wrap-up round forbids the tool.

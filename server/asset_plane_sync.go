@@ -82,7 +82,7 @@ func (s *Server) executeAssetPlaneSync(ctx context.Context, store *db.AssetPlane
 		if err != nil {
 			return fail(fmt.Errorf("AD collection failed: %w", err))
 		}
-		result, err := store.ApplyADSnapshot(session.OwnerScopeID, session.Runtime, snap)
+		result, err := s.m.pg.AssetIngest().ApplyADSnapshot(session.OwnerScopeID, session.Runtime, snap)
 		if err != nil {
 			return fail(fmt.Errorf("apply AD snapshot: %w", err))
 		}
@@ -117,7 +117,7 @@ func (s *Server) executeAssetPlaneSync(ctx context.Context, store *db.AssetPlane
 		if err != nil {
 			return fail(fmt.Errorf("Entra collection failed: %w", err))
 		}
-		result, err := store.ApplyEntraSnapshot(session.OwnerScopeID, session.Runtime, snap)
+		result, err := s.m.pg.AssetIngest().ApplyEntraSnapshot(session.OwnerScopeID, session.Runtime, snap)
 		if err != nil {
 			return fail(fmt.Errorf("apply Entra snapshot: %w", err))
 		}

@@ -94,6 +94,11 @@ func (s *AssetPlaneStore) ApplyLocalIdentitySnapshot(scopeID, hostRefID int64, s
 		return nil, err
 	}
 	defer p.tx.Rollback() //nolint:errcheck
+	if snap.Full {
+		p.attachConnectorSnapshot(
+			fmt.Sprintf("local_identity:%d:%s", hostRefID, seenAt.UTC().Format(time.RFC3339Nano)),
+			seenAt, []string{"identity"})
+	}
 
 	var hostname string
 	err = p.tx.QueryRow(`
@@ -189,10 +194,7 @@ WHERE owner_scope_id=$1 AND host_ref_id=$2 AND identity_source='local'
 		affected, _ := res.RowsAffected()
 		p.addStaleCount(int(affected))
 	}
-	if err := p.tx.Commit(); err != nil {
-		return nil, err
-	}
-	return p.result, nil
+	return p.finish()
 }
 
 func natViewKey(hostRefID int64, view assetplane.NATView, transport string) string {
@@ -236,6 +238,11 @@ func (s *AssetPlaneStore) ApplyNATViewSnapshot(scopeID, hostRefID int64, src ass
 		return nil, err
 	}
 	defer p.tx.Rollback() //nolint:errcheck
+	if snap.Full {
+		p.attachConnectorSnapshot(
+			fmt.Sprintf("nat_view:%d:%s", hostRefID, seenAt.UTC().Format(time.RFC3339Nano)),
+			seenAt, nil)
+	}
 
 	var hostname string
 	err = p.tx.QueryRow(`
@@ -334,10 +341,7 @@ WHERE owner_scope_id=$1 AND host_ref_id=$2 AND status='active'
 		affected, _ := res.RowsAffected()
 		p.addStaleCount(int(affected))
 	}
-	if err := p.tx.Commit(); err != nil {
-		return nil, err
-	}
-	return p.result, nil
+	return p.finish()
 }
 
 func dhcpLeaseRefKey(lease assetplane.DHCPLease, ip string) string {
@@ -376,6 +380,11 @@ func (s *AssetPlaneStore) ApplyDHCPLeaseSnapshot(scopeID, hostRefID int64, src a
 		return nil, err
 	}
 	defer p.tx.Rollback() //nolint:errcheck
+	if snap.Full {
+		p.attachConnectorSnapshot(
+			fmt.Sprintf("%s:%d:%s", sourceKind, hostRefID, seenAt.UTC().Format(time.RFC3339Nano)),
+			seenAt, nil)
+	}
 
 	var hostname string
 	err = p.tx.QueryRow(`
@@ -513,10 +522,7 @@ WHERE owner_scope_id=$1 AND host_ref_id=$2 AND source_kind=$3
 		affected, _ := res.RowsAffected()
 		p.addStaleCount(int(affected))
 	}
-	if err := p.tx.Commit(); err != nil {
-		return nil, err
-	}
-	return p.result, nil
+	return p.finish()
 }
 
 func nullableIntArg(value int) any {

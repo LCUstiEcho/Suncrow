@@ -129,8 +129,11 @@ func TestImportScanOutputParseFailureIsRecorded(t *testing.T) {
 	if !errors.Is(err, ErrScanImportParse) {
 		t.Fatalf("error = %v", err)
 	}
-	if item == nil || item.Status != scanImportStatusFailed || !strings.Contains(item.Error, "scan import parse failed") {
+	if item == nil || item.Status != scanImportStatusFailed || item.Error != "scan_import_parse_failed" {
 		t.Fatalf("failed import not recorded: %+v", item)
+	}
+	if strings.Contains(err.Error(), "<not-nmap>") {
+		t.Fatalf("parse error leaked raw scanner output: %v", err)
 	}
 }
 

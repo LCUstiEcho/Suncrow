@@ -87,6 +87,10 @@ func TestIngestScanOutputPG(t *testing.T) {
 	if nFacts != 2 {
 		t.Fatalf("%d facts, want 2", nFacts)
 	}
+	firstWrites := tsx.Writes().Assets
+	if firstWrites == 0 {
+		t.Fatal("first ingestion did not record asset writes")
+	}
 
 	// Re-ingestion: same counters, no new asset row, no new fact.
 	again, res := call("scan.xml")
@@ -100,6 +104,9 @@ func TestIngestScanOutputPG(t *testing.T) {
 	}
 	if a, f := count(`SELECT count(*) FROM assets WHERE `+assetsWhere), facts(); a != assets || f != nFacts {
 		t.Fatalf("re-ingestion: %d assets and %d facts, first run %d and %d", a, f, assets, nFacts)
+	}
+	if tsx.Writes().Assets != firstWrites {
+		t.Fatalf("re-ingestion repeated asset side effects: writes=%d want %d", tsx.Writes().Assets, firstWrites)
 	}
 
 	// A symlink in the working directory leading outside it is refused.

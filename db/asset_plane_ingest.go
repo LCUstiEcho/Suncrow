@@ -30,14 +30,19 @@ func newEmptyApplyResult() *AssetPlaneApplyResult {
 }
 
 type planeIngestTx struct {
-	tx          *sql.Tx
-	scopeID     int64
-	plane       string
-	sourceKind  string
-	sourceID    string
-	seenAt      time.Time
-	result      *AssetPlaneApplyResult
-	evidenceSet map[int64]bool
+	tx             *sql.Tx
+	scopeID        int64
+	plane          string
+	sourceKind     string
+	sourceID       string
+	seenAt         time.Time
+	result         *AssetPlaneApplyResult
+	evidenceSet    map[int64]bool
+	touchedRefs    map[int64]bool
+	snapshotKey    string
+	snapshotAt     time.Time
+	snapshotTTL    []string
+	snapshotChunks int
 }
 
 func newPlaneIngestTx(d *DB, scopeID int64, plane, sourceKind string, sourceID int64, seenAt time.Time) (*planeIngestTx, error) {
@@ -46,9 +51,20 @@ func newPlaneIngestTx(d *DB, scopeID int64, plane, sourceKind string, sourceID i
 			return nil, err
 		}
 	}
+	if plane == AssetPlaneCloud {
+		if err := requireCloudCompanyScope(d, scopeID); err != nil {
+			return nil, err
+		}
+	}
 	tx, err := d.Begin()
 	if err != nil {
 		return nil, err
+	}
+	if plane != AssetPlaneExternal {
+		if err := lockIngestSnapshotSourceTx(tx, scopeID, plane, sourceKind, "source:"+strconv.FormatInt(sourceID, 10)); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
 	}
 	if seenAt.IsZero() {
 		seenAt = time.Now().UTC()
@@ -62,7 +78,31 @@ func newPlaneIngestTx(d *DB, scopeID int64, plane, sourceKind string, sourceID i
 		seenAt:      seenAt.UTC(),
 		result:      newEmptyApplyResult(),
 		evidenceSet: map[int64]bool{},
+		touchedRefs: map[int64]bool{},
 	}, nil
+}
+
+func (p *planeIngestTx) noteRef(refID int64) {
+	if refID > 0 && p.touchedRefs != nil {
+		p.touchedRefs[refID] = true
+	}
+}
+
+// attachConnectorSnapshot marks this transaction as the authoritative result
+// of a complete connector snapshot. The snapshot manifest is written in the
+// same transaction so a failed connector sync can never be recorded as
+// completed or leave stale settlement metadata behind.
+func (p *planeIngestTx) attachConnectorSnapshot(key string, startedAt time.Time, staleKinds []string) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	if startedAt.IsZero() {
+		startedAt = p.seenAt
+	}
+	p.snapshotKey = strings.TrimSpace(key)
+	p.snapshotAt = startedAt.UTC()
+	p.snapshotTTL = append([]string(nil), staleKinds...)
+	p.snapshotChunks = 1
 }
 
 func (p *planeIngestTx) upsertRef(kind, refKey, displayName string, firstSeen time.Time) (int64, error) {
@@ -86,6 +126,7 @@ RETURNING id`, p.scopeID, p.plane, kind, refKey, displayName, firstSeen, p.seenA
 		return 0, err
 	}
 	p.bumpRefCount(id)
+	p.noteRef(id)
 	return id, nil
 }
 
@@ -114,6 +155,7 @@ WHERE id = $1`, refID, strings.TrimSpace(displayName), seenAt); err != nil {
 		return err
 	}
 	p.bumpRefCount(refID)
+	p.noteRef(refID)
 	return nil
 }
 
@@ -139,6 +181,7 @@ ON CONFLICT (asset_ref_id, source_kind, source_id, method) DO UPDATE SET
 		p.scopeID, refID, p.sourceKind, p.sourceID, method, confidence, p.seenAt, string(raw))
 	if err == nil {
 		p.result.Observations++
+		p.noteRef(refID)
 	}
 	return err
 }
@@ -440,10 +483,11 @@ WHERE c.owner_scope_id = $1
         )
         AND NOT EXISTS (
             SELECT 1 FROM asset_observations recent
-            WHERE recent.asset_ref_id = r.id AND recent.last_seen >= $6
+            WHERE recent.asset_ref_id = r.id AND recent.source_kind = $4 AND recent.source_id = $5
+              AND recent.last_seen >= $6
         )
   )
-  AND c.sync_status <> 'stale'`, p.scopeID, plane, entry.kind, p.sourceKind, p.sourceID, startedAt)
+  AND c.sync_status NOT IN ('stale', 'deleted')`, p.scopeID, plane, entry.kind, p.sourceKind, p.sourceID, startedAt)
 		} else {
 			res, err = p.tx.Exec(`
 UPDATE `+entry.table+` t
@@ -459,7 +503,8 @@ WHERE t.owner_scope_id = $1 AND t.status = 'active'
         )
         AND NOT EXISTS (
             SELECT 1 FROM asset_observations recent
-            WHERE recent.asset_ref_id = r.id AND recent.last_seen >= $6
+            WHERE recent.asset_ref_id = r.id AND recent.source_kind = $4 AND recent.source_id = $5
+              AND recent.last_seen >= $6
         )
   )`, p.scopeID, plane, entry.kind, p.sourceKind, p.sourceID, startedAt)
 		}
@@ -929,6 +974,11 @@ func (s *AssetPlaneStore) ApplyADSnapshot(scopeID int64, src assetplane.SourceRu
 		return nil, err
 	}
 	defer p.tx.Rollback() //nolint:errcheck
+	if snap.Full && snap.Complete {
+		p.attachConnectorSnapshot(
+			fmt.Sprintf("ad:%d:%s", src.ID, seenAt.UTC().Format(time.RFC3339Nano)),
+			seenAt, []string{"host", "ad_domain", "ad_forest", "identity", "service", "app", "endpoint"})
+	}
 
 	forest := snap.Forest
 	rootDomain := ""
@@ -1592,10 +1642,7 @@ ON CONFLICT (ref_id) DO UPDATE SET
 	if err := p.syncEntraFederationRelations(); err != nil {
 		return nil, err
 	}
-	if err := p.tx.Commit(); err != nil {
-		return nil, err
-	}
-	return p.result, nil
+	return p.finish()
 }
 
 func dnFirstCNText(dn string) string {
@@ -1736,6 +1783,11 @@ func (s *AssetPlaneStore) ApplyEntraSnapshot(scopeID int64, src assetplane.Sourc
 	tenantID := strings.TrimSpace(snap.TenantID)
 	if tenantID == "" {
 		return nil, errors.New("Entra snapshot tenant_id is required")
+	}
+	if snap.Full && snap.Complete {
+		p.attachConnectorSnapshot(
+			fmt.Sprintf("entra:%d:%s:%s", src.ID, tenantID, seenAt.UTC().Format(time.RFC3339Nano)),
+			seenAt, entraStaleKinds(snap))
 	}
 	tenantRef, err := p.upsertRef("aad_tenant", "cloud:aad_tenant:"+tenantID, firstText(snap.DisplayName, tenantID), snap.StartedAt)
 	if err != nil {
@@ -2134,26 +2186,7 @@ WHERE ref_id = $1`, hostRef, bindingKind); err != nil {
 		p.result.Deleted++
 	}
 	if snap.Complete {
-		kinds := make([]string, 0, 4)
-		if len(snap.FullResources) == 0 {
-			if snap.Full {
-				kinds = append(kinds, "aad_tenant", "identity_principal", "app_sp", "device")
-			}
-		} else {
-			if snap.FullResources["devices"] {
-				kinds = append(kinds, "device")
-			}
-			if snap.FullResources["users"] && snap.FullResources["groups"] && snap.FullResources["servicePrincipals"] {
-				kinds = append(kinds, "identity_principal")
-			}
-			if snap.FullResources["applications"] && snap.FullResources["servicePrincipals"] {
-				kinds = append(kinds, "app_sp")
-			}
-			if snap.FullResources["users"] && snap.FullResources["groups"] && snap.FullResources["servicePrincipals"] &&
-				snap.FullResources["applications"] && snap.FullResources["devices"] {
-				kinds = append(kinds, "aad_tenant")
-			}
-		}
+		kinds := entraStaleKinds(snap)
 		if len(kinds) == 0 {
 			return p.finish()
 		}
@@ -2166,7 +2199,37 @@ WHERE ref_id = $1`, hostRef, bindingKind); err != nil {
 	return p.finish()
 }
 
+func entraStaleKinds(snap *assetplane.EntraSnapshot) []string {
+	kinds := make([]string, 0, 4)
+	if snap == nil {
+		return kinds
+	}
+	if len(snap.FullResources) == 0 {
+		if snap.Full {
+			kinds = append(kinds, "aad_tenant", "identity_principal", "app_sp", "device")
+		}
+		return kinds
+	}
+	if snap.FullResources["devices"] {
+		kinds = append(kinds, "device")
+	}
+	if snap.FullResources["users"] && snap.FullResources["groups"] && snap.FullResources["servicePrincipals"] {
+		kinds = append(kinds, "identity_principal")
+	}
+	if snap.FullResources["applications"] && snap.FullResources["servicePrincipals"] {
+		kinds = append(kinds, "app_sp")
+	}
+	if snap.FullResources["users"] && snap.FullResources["groups"] && snap.FullResources["servicePrincipals"] &&
+		snap.FullResources["applications"] && snap.FullResources["devices"] {
+		kinds = append(kinds, "aad_tenant")
+	}
+	return kinds
+}
+
 func (p *planeIngestTx) finish() (*AssetPlaneApplyResult, error) {
+	if err := p.finalizeConnectorTx(); err != nil {
+		return nil, err
+	}
 	if err := p.tx.Commit(); err != nil {
 		return nil, err
 	}

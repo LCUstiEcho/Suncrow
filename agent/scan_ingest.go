@@ -28,6 +28,7 @@ type scanIngest struct {
 	Truncated                                  bool
 	hosts, urls                                map[string]bool
 	Assets                                     []assetInputItem
+	IngestAssets                               []ingest.Asset
 	Facts                                      []factItem
 	Notable                                    map[string][]string
 }
@@ -56,6 +57,7 @@ func (s *scanIngest) merge(res *ingest.Result) {
 		s.urls[u] = true
 	}
 	for _, a := range res.Assets {
+		s.IngestAssets = append(s.IngestAssets, a)
 		item := assetInputItem{
 			Type:          a.Type,
 			Domain:        a.Domain,
