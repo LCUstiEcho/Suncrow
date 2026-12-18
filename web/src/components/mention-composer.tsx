@@ -33,11 +33,11 @@ import {
   AtSignIcon,
   Building2Icon,
   CheckIcon,
-  ChevronDownIcon,
   LayersIcon,
   Loader2Icon,
   SearchIcon,
   ShieldAlertIcon,
+  XIcon,
 } from "lucide-react";
 
 import { MentionEditorContext } from "@/components/mention-editor-context";
@@ -45,6 +45,7 @@ import { $createMentionNode, $isMentionNode, $removeMentionNodeByKey, MentionNod
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import {
@@ -97,6 +98,8 @@ const FALLBACK_CATALOG: MentionCatalog = {
     },
   ],
 };
+
+const ANY_FILTER_VALUE = "__any__";
 
 type TriggerContext = MentionTrigger & {
   nodeKey: string;
@@ -849,11 +852,18 @@ function ComposerEditor({
         <PopoverContent
           side="top"
           align="start"
-          className="w-[min(34rem,calc(100vw-2rem))] gap-1.5 p-2"
+          className="w-[min(34rem,calc(100vw-2rem))] gap-2 rounded-xl p-2 shadow-xl"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => {
-            if (anchorRef.current?.contains(event.target as Node)) event.preventDefault();
+            const target = event.target;
+            if (
+              target instanceof Node &&
+              (anchorRef.current?.contains(target) ||
+                (target instanceof Element && target.closest('[data-slot="select-content"]')))
+            ) {
+              event.preventDefault();
+            }
           }}
           aria-label={t("Choose a reference record")}
         >
@@ -867,10 +877,10 @@ function ComposerEditor({
                   type="button"
                   aria-pressed={selected}
                   className={cn(
-                    "inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                     selected
-                      ? "border-primary bg-[var(--muted)] text-[var(--foreground)]"
-                      : "border-border bg-background text-muted-foreground hover:bg-[var(--muted)] hover:text-[var(--foreground)]",
+                      ? "border-primary/50 bg-primary/10 text-foreground"
+                      : "border-border/80 bg-background/40 text-muted-foreground hover:border-foreground/20 hover:bg-muted/50 hover:text-foreground",
                   )}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
@@ -883,55 +893,75 @@ function ComposerEditor({
                     setActiveIndex(0);
                   }}
                 >
-                  <Icon className="size-3.5" aria-hidden="true" />
+                  <Icon className={cn("size-3.5", selected && "text-primary")} aria-hidden="true" />
                   {t(kind.label_key)}
-                  {selected && <CheckIcon className="size-3" aria-hidden="true" />}
+                  {selected && <CheckIcon className="size-3.5 text-primary" aria-hidden="true" />}
                 </button>
               );
             })}
             {selectedKinds.length > 0 && (
               <button
                 type="button"
-                className="px-1.5 text-muted-foreground text-xs hover:text-foreground"
+                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-muted-foreground text-xs transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   setSelectedKinds([]);
                   setFilterValues({});
                 }}
               >
+                <XIcon className="size-3" aria-hidden="true" />
                 {t("All kinds")}
               </button>
             )}
           </div>
           {activeFilters.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 px-1">
-              {activeFilters.map((filter) => (
-                <label key={filter.key} className="inline-flex items-center gap-1 text-muted-foreground text-xs">
-                  <span>{t(filter.label_key)}</span>
-                  <span className="relative inline-flex items-center">
-                    <select
-                      value={filterValues[filter.key] ?? ""}
-                      className="h-7 appearance-none rounded-md border border-input bg-background pr-6 pl-2 text-foreground text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      onChange={(event) => {
-                        const value = event.target.value;
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1">
+              {activeFilters.map((filter) => {
+                const options = filter.options ?? [];
+                const rawValue = filterValues[filter.key] ?? "";
+                const selectedValue = options.some((option) => option.value === rawValue) ? rawValue : "";
+                return (
+                  <div key={filter.key} className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
+                    <span className="whitespace-nowrap">{t(filter.label_key)}</span>
+                    <Select
+                      value={selectedValue || ANY_FILTER_VALUE}
+                      onValueChange={(next) => {
+                        const value = next === ANY_FILTER_VALUE ? "" : next;
                         setFilterValues((current) => ({ ...current, [filter.key]: value }));
                         setActiveIndex(0);
                       }}
                     >
-                      <option value="">{t("Any")}</option>
-                      {(filter.options ?? []).map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {t(option.label_key)}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDownIcon
-                      className="pointer-events-none absolute right-1.5 size-3 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  </span>
-                </label>
-              ))}
+                      <SelectTrigger
+                        size="sm"
+                        aria-label={t(filter.label_key)}
+                        className="min-w-[5rem] gap-1 border-input/80 bg-background/50 px-2 pr-1.5 text-xs dark:bg-input/20 dark:hover:bg-input/40"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent
+                        position="popper"
+                        align="start"
+                        sideOffset={4}
+                        collisionPadding={8}
+                        className="min-w-[max(7.5rem,var(--radix-select-trigger-width))] p-1"
+                        onCloseAutoFocus={(event) => {
+                          event.preventDefault();
+                          if (editor.isEditable()) editor.focus();
+                        }}
+                      >
+                        <SelectItem value={ANY_FILTER_VALUE} className="min-h-7 py-1 pl-2 text-xs">
+                          {t("Any")}
+                        </SelectItem>
+                        {options.map((option) => (
+                          <SelectItem key={option.value} value={option.value} className="min-h-7 py-1 pl-2 text-xs">
+                            {t(option.label_key)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                );
+              })}
             </div>
           )}
           {atLimit && (
