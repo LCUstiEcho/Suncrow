@@ -95,7 +95,7 @@ jobs:
           SUNCROW_BUILD_VERSION: ${{ github.ref_name }}
           SUNCROW_LEGACY_GO: go
           SUNCROW_LEGACY_TOOLCHAIN: go1.20.14
-        run: ./scripts/build-legacy-agent.sh
+        run: bash scripts/build-legacy-agent.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pkg-legacy
