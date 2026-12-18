@@ -67,8 +67,7 @@ function eventSummary(event: FindingCaseEvent): string {
 
 async function loadTaskFindingCandidates(taskId: string): Promise<Finding[]> {
   const task = await api.task(taskId).catch(() => null);
-  const sourceTaskIds =
-    task?.task_mode === "triage" ? (task.source_task_ids ?? []) : taskId ? [taskId] : [];
+  const sourceTaskIds = task?.task_mode === "triage" ? (task.source_task_ids ?? []) : taskId ? [taskId] : [];
   if (sourceTaskIds.length === 0) return [];
   const groups = await Promise.all(sourceTaskIds.map((id) => api.findings(id).catch(() => [] as Finding[])));
   const seen = new Set<string>();
@@ -116,11 +115,7 @@ function CandidatePicker({
         const checkboxId = `finding-case-candidate-${id}`;
         return (
           <div key={id} className="flex items-start gap-3 rounded-md p-2 hover:bg-muted/40">
-            <Checkbox
-              id={checkboxId}
-              checked={checked}
-              onCheckedChange={(value) => onToggle(id, value === true)}
-            />
+            <Checkbox id={checkboxId} checked={checked} onCheckedChange={(value) => onToggle(id, value === true)} />
             <div className="min-w-0 flex-1">
               <label htmlFor={checkboxId} className="flex cursor-pointer flex-wrap items-center gap-1.5">
                 <span className="truncate font-medium text-sm">
@@ -381,7 +376,9 @@ export function FindingCasePanel({
         root_cause_evidence: reviewEvidence.trim() || undefined,
       });
       if (reviewDecision === "merged" && review.decision === "independent") {
-        toast.warning(t("Merged decision was downgraded to independent because a reason and root-cause evidence are required."));
+        toast.warning(
+          t("Merged decision was downgraded to independent because a reason and root-cause evidence are required."),
+        );
       } else {
         toast.success(t("Review recorded"));
       }
@@ -527,7 +524,12 @@ export function FindingCasePanel({
                 />
               </div>
               <div className="flex items-center gap-2">
-                <Button type="button" size="sm" disabled={busy || selectedIds.length === 0} onClick={() => void createCase()}>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || selectedIds.length === 0}
+                  onClick={() => void createCase()}
+                >
                   {busy ? <Spinner data-icon="inline-start" /> : <CheckIcon className="size-3.5" />}
                   {t("Create finding case")}
                 </Button>
@@ -554,9 +556,7 @@ export function FindingCasePanel({
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
           <LayersIcon className="size-4 text-primary" /> {t("Finding case")}
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-            #{caseData.id}
-          </code>
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">#{caseData.id}</code>
           <Badge variant={caseData.state === "active" ? "secondary" : "outline"}>
             {caseData.state === "active" ? t("Active") : t("Dissolved")}
           </Badge>
@@ -595,11 +595,7 @@ export function FindingCasePanel({
                 <label htmlFor="finding-case-summary" className="text-xs font-medium text-muted-foreground">
                   {t("Summary")}
                 </label>
-                <Input
-                  id="finding-case-summary"
-                  value={summary}
-                  onChange={(event) => setSummary(event.target.value)}
-                />
+                <Input id="finding-case-summary" value={summary} onChange={(event) => setSummary(event.target.value)} />
               </div>
               <div className="grid gap-1.5">
                 <label htmlFor="finding-case-report" className="text-xs font-medium text-muted-foreground">
@@ -693,7 +689,12 @@ export function FindingCasePanel({
                 onToggle={toggleCandidate}
               />
               <div className="flex items-center gap-2">
-                <Button type="button" size="sm" disabled={busy || selectedIds.length === 0} onClick={() => void mergeFindings()}>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || selectedIds.length === 0}
+                  onClick={() => void mergeFindings()}
+                >
                   {busy ? <Spinner data-icon="inline-start" /> : <PlusIcon className="size-3.5" />}
                   {t("Add to case")}
                 </Button>
@@ -840,7 +841,13 @@ export function FindingCasePanel({
                         placeholder={t("Explain why this finding is not part of the same root cause")}
                       />
                       <div className="flex items-center gap-2">
-                        <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void submitDetach()}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={busy}
+                          onClick={() => void submitDetach()}
+                        >
                           {busy ? <Spinner data-icon="inline-start" /> : <UnlinkIcon className="size-3.5" />}
                           {t("Detach from case")}
                         </Button>

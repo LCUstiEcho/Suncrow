@@ -1507,8 +1507,7 @@ export const api = {
     taskId: string,
     input: { finding_ids: number[]; title?: string; summary?: string; severity?: Severity },
   ) => post<FindingCase>(`/tasks/${encodeURIComponent(taskId)}/finding-cases`, input),
-  getFindingCase: (caseId: string) =>
-    get<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}`),
+  getFindingCase: (caseId: string) => get<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}`),
   mergeFindingCase: (caseId: string, findingIds: number[]) =>
     post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/merge`, {
       finding_ids: findingIds,

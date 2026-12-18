@@ -3032,9 +3032,8 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       certificate_total: httpDetailRows.length,
       certificate_covered: Math.round(httpDetailRows.length * 0.6),
       service_total: serviceRows.length,
-      service_covered: serviceRows.filter(
-        (asset) => asset.type === "service" || (asset.open_ports?.length ?? 0) > 0,
-      ).length,
+      service_covered: serviceRows.filter((asset) => asset.type === "service" || (asset.open_ports?.length ?? 0) > 0)
+        .length,
       identity_total: identityRows.length,
       identity_covered: identityRows.filter((asset) => Boolean(asset.ip || asset.domain)).length,
       relationship_total: relationshipRows.length,
