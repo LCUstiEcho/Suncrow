@@ -3422,9 +3422,7 @@ function CreateTaskSheet({
         interceptRules:
           taskMode === "triage"
             ? []
-            : interceptRules
-                .map((r) => ({ ...r, pattern: r.pattern.trim() }))
-                .filter((r) => r.pattern !== ""),
+            : interceptRules.map((r) => ({ ...r, pattern: r.pattern.trim() })).filter((r) => r.pattern !== ""),
         credentials:
           taskMode === "triage"
             ? []
@@ -3722,7 +3720,9 @@ function CreateTaskSheet({
                         placeholder={t("email or username")}
                         value={c.username}
                         onChange={(e) =>
-                          setCredentials((prev) => prev.map((x, j) => (j === i ? { ...x, username: e.target.value } : x)))
+                          setCredentials((prev) =>
+                            prev.map((x, j) => (j === i ? { ...x, username: e.target.value } : x)),
+                          )
                         }
                       />
                       <Input
@@ -3731,7 +3731,9 @@ function CreateTaskSheet({
                         placeholder={t("password (empty = agent generates)")}
                         value={c.password}
                         onChange={(e) =>
-                          setCredentials((prev) => prev.map((x, j) => (j === i ? { ...x, password: e.target.value } : x)))
+                          setCredentials((prev) =>
+                            prev.map((x, j) => (j === i ? { ...x, password: e.target.value } : x)),
+                          )
                         }
                       />
                       <Button
