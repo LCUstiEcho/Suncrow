@@ -396,6 +396,9 @@ func probeHeadThenGet(ctx context.Context, client *http.Client, target string) i
 }
 
 func (s *Server) fingerprintTaskAsync(t *Task, seedText string) {
+	if t == nil || t.TaskMode == db.TaskModeTriage {
+		return
+	}
 	if s == nil || t == nil || s.ctx.Err() != nil {
 		return
 	}

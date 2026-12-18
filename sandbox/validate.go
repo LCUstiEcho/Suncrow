@@ -161,6 +161,28 @@ func ValidateExecRequest(req *ExecRequest) error {
 	if joinedLen(req.ScopeDomains) > MaxScopeBytes || joinedLen(req.ScopeCIDRs) > MaxScopeBytes {
 		return fmt.Errorf("%w: scope lists longer than %d bytes", ErrBadRequest, MaxScopeBytes)
 	}
+	// Operator deny rules are validated strictly: an entry that cannot be
+	// parsed is a 400, never a silent drop that widens egress.
+	if len(req.DenyDomains) > MaxScopeEntries || len(req.DenyCIDRs) > MaxScopeEntries {
+		return fmt.Errorf("%w: more than %d deny entries", ErrBadRequest, MaxScopeEntries)
+	}
+	for i, d := range req.DenyDomains {
+		c, ok := canonScopeDomain(strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d), "*.")))
+		if !ok || strings.TrimSpace(c) == "" {
+			return fmt.Errorf("%w: invalid deny domain %q", ErrBadRequest, d)
+		}
+		req.DenyDomains[i] = c
+	}
+	for i, c := range req.DenyCIDRs {
+		canon, ok := canonScopeCIDR(strings.TrimSpace(c))
+		if !ok || strings.TrimSpace(canon) == "" {
+			return fmt.Errorf("%w: invalid deny CIDR %q", ErrBadRequest, c)
+		}
+		req.DenyCIDRs[i] = canon
+	}
+	if joinedLen(req.DenyDomains) > MaxScopeBytes || joinedLen(req.DenyCIDRs) > MaxScopeBytes {
+		return fmt.Errorf("%w: deny lists longer than %d bytes", ErrBadRequest, MaxScopeBytes)
+	}
 	if err := validateEgressProxyURL(req.EgressProxyURL, "http"); err != nil {
 		return err
 	}

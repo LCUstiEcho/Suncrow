@@ -109,6 +109,10 @@ type ExecRequest struct {
 	Env          map[string]string `json:"env,omitempty"`
 	ScopeDomains []string          `json:"scope_domains,omitempty"`
 	ScopeCIDRs   []string          `json:"scope_cidrs,omitempty"`
+	// DenyDomains/DenyCIDRs carry operator deny/block rules. They always take
+	// precedence over the scope allowlists in the runner's egress policy.
+	DenyDomains []string `json:"deny_domains,omitempty"`
+	DenyCIDRs   []string `json:"deny_cidrs,omitempty"`
 
 	// EgressProxyURL/EgressSocks5URL are set by the panel when the task is
 	// bound to a tunnel. The worker container uses these instead of starting a

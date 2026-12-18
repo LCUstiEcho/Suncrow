@@ -559,7 +559,7 @@ func (b *KubernetesBackend) neverList() string {
 	return strings.Join(out, ",")
 }
 
-func (b *KubernetesBackend) proxyPodObj(name string, kt *kubeTask, scopeDomains, scopeCIDRs []string) map[string]any {
+func (b *KubernetesBackend) proxyPodObj(name string, kt *kubeTask, scopeDomains, scopeCIDRs, denyDomains, denyCIDRs []string) map[string]any {
 	_, ctrSec := b.podSecurity()
 	spec := b.basePodSpec()
 	// ndots 1: scope names are looked up as given, not first as *.svc.cluster.local.
@@ -572,6 +572,8 @@ func (b *KubernetesBackend) proxyPodObj(name string, kt *kubeTask, scopeDomains,
 			map[string]any{"name": "SUNCROW_TASK_ID", "value": kt.taskID},
 			map[string]any{"name": "SUNCROW_SCOPE_DOMAINS", "value": strings.Join(scopeDomains, ",")},
 			map[string]any{"name": "SUNCROW_SCOPE_CIDRS", "value": strings.Join(scopeCIDRs, ",")},
+			map[string]any{"name": "SUNCROW_DENY_DOMAINS", "value": strings.Join(denyDomains, ",")},
+			map[string]any{"name": "SUNCROW_DENY_CIDRS", "value": strings.Join(denyCIDRs, ",")},
 			map[string]any{"name": "SUNCROW_PROXY_PORT", "value": strconv.Itoa(DefaultProxyPort)},
 			map[string]any{"name": "SUNCROW_SOCKS_PORT", "value": strconv.Itoa(DefaultSocksPort)},
 			map[string]any{"name": "SUNCROW_EGRESS_LOG_PATH", "value": "/audit/egress.jsonl"},
@@ -1013,7 +1015,7 @@ func (b *KubernetesBackend) cleanupTask(ctx context.Context, hash string) (found
 	return found, nil
 }
 
-func (b *KubernetesBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string) (*kubeTask, error) {
+func (b *KubernetesBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs, denyDomains, denyCIDRs []string) (*kubeTask, error) {
 	unlock, deleted := b.lockTask(taskID)
 	defer unlock()
 	if deleted {
@@ -1025,7 +1027,7 @@ func (b *KubernetesBackend) ensureTask(ctx context.Context, taskID string, scope
 		cp := *cur
 		kt = &cp
 	}
-	sh := sha256Hex(scopeFingerprint(scopeDomains, scopeCIDRs))
+	sh := sha256Hex(scopeFingerprintWithDeny(scopeDomains, scopeCIDRs, denyDomains, denyCIDRs))
 	proxyOK, err := b.podAlive(ctx, kt.proxyPod, kt.proxyUID)
 	workerOK := false
 	if err == nil {
@@ -1041,7 +1043,7 @@ func (b *KubernetesBackend) ensureTask(ctx context.Context, taskID string, scope
 	// A scope change replaces both pods, so the probes run in a worker no command
 	// has touched (a hostile process in a used worker could fake them).
 	keep := kt.scopeHash == sh
-	if err := b.setupTask(ctx, kt, sh, keep && proxyOK, keep && workerOK, scopeDomains, scopeCIDRs); err != nil {
+	if err := b.setupTask(ctx, kt, sh, keep && proxyOK, keep && workerOK, scopeDomains, scopeCIDRs, denyDomains, denyCIDRs); err != nil {
 		// Leave nothing half-built behind, even when ctx was cancelled.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
@@ -1057,7 +1059,7 @@ func (b *KubernetesBackend) ensureTask(ctx context.Context, taskID string, scope
 	return kt, nil
 }
 
-func (b *KubernetesBackend) setupTask(ctx context.Context, kt *kubeTask, sh string, keepProxy, keepWorker bool, scopeDomains, scopeCIDRs []string) error {
+func (b *KubernetesBackend) setupTask(ctx context.Context, kt *kubeTask, sh string, keepProxy, keepWorker bool, scopeDomains, scopeCIDRs, denyDomains, denyCIDRs []string) error {
 	b.prepareDirs(kt.taskID)
 	name := func(prefix string) string { return prefix + kt.hash }
 
@@ -1113,7 +1115,7 @@ func (b *KubernetesBackend) setupTask(ctx context.Context, kt *kubeTask, sh stri
 	if !keepProxy {
 		kt.scopeHash = sh
 		n := kubePodName("suncrow-p-", kt.hash, kt.proxyPod)
-		if err := b.create(ctx, "pods", b.proxyPodObj(n, kt, scopeDomains, scopeCIDRs), &created); err != nil {
+		if err := b.create(ctx, "pods", b.proxyPodObj(n, kt, scopeDomains, scopeCIDRs, denyDomains, denyCIDRs), &created); err != nil {
 			return fmt.Errorf("create proxy pod: %w", err)
 		}
 		kt.proxyPod, kt.proxyUID = n, created.Metadata.UID
@@ -1232,7 +1234,7 @@ func (b *KubernetesBackend) Exec(ctx context.Context, taskID string, req ExecReq
 	}
 	req.ScopeCIDRs = b.scopeForCluster(req.ScopeCIDRs)
 	start := time.Now()
-	kt, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs)
+	kt, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs, req.DenyDomains, req.DenyCIDRs)
 	if err != nil {
 		return ExecResponse{}, err
 	}
