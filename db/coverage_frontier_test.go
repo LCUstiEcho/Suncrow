@@ -79,7 +79,7 @@ func TestCoverageFrontierSeedSyncWaiver(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := as.AddOperatorScope(task.ID, "root_domain", "app.example.com", "approved"); err != nil {
+	if _, err := as.AddOperatorScope(task.ID, "subdomain", "app.example.com", "approved"); err != nil {
 		t.Fatal(err)
 	}
 	// An unapproved auto scope row must never widen the frontier.

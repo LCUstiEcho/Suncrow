@@ -91,7 +91,7 @@ func normalizeCaseText(s string, max int) string {
 }
 
 func findingCaseLockTx(tx *sql.Tx, taskID int64) error {
-	_, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_finding_case:' || $1::text, 0))`, taskID)
+	_, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_finding_case:' || ($1::bigint)::text, 0))`, taskID)
 	return err
 }
 

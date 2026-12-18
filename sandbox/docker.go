@@ -224,19 +224,20 @@ func (b *DockerBackend) dockerStreamDo(ctx context.Context, method, path string,
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	sock := b.cfg.SocketPath
-	if sock == "" {
-		sock = "/var/run/docker.sock"
+	base, ok := b.http.Transport.(*http.Transport)
+	if !ok || base == nil {
+		resp, err := b.http.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
+		}
+		return resp, nil
 	}
-	tr := &http.Transport{
-		Proxy:             nil,
-		DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
-		},
-	}
-	client := &http.Client{Transport: tr}
+	tr := base.Clone()
+	tr.DisableKeepAlives = true
+	tr.MaxIdleConns = 0
+	tr.MaxIdleConnsPerHost = -1
+	client := *b.http
+	client.Transport = tr
 	resp, err := client.Do(req)
 	if err != nil {
 		tr.CloseIdleConnections()
