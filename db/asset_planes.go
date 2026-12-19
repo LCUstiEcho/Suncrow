@@ -22,6 +22,8 @@ var (
 	ErrAssetPlaneOwnerConflict = errors.New("asset owner scope conflict")
 	ErrIntranetCompanyRequired = errors.New("intranet assets must be assigned to a company")
 	ErrCloudCompanyRequired    = errors.New("cloud assets must be assigned to a company")
+	ErrAssetPlaneInvalidSort   = errors.New("invalid_sort")
+	ErrAssetPlaneInvalidOrder  = errors.New("invalid_order")
 )
 
 func requireCompanyScope(db *DB, scopeID int64, requiredErr error) error {
@@ -107,29 +109,39 @@ type AssetPlaneOverview struct {
 	NetworkScopes []AssetPlaneNetworkScope `json:"network_scopes,omitempty"`
 	Capabilities  []AssetPlaneCapability   `json:"capabilities"`
 	Sources       []AssetPlaneSource       `json:"sources"`
+	RelationStats []AssetPlaneRelationStat `json:"relation_stats,omitempty"`
 	GeneratedAt   time.Time                `json:"generated_at"`
 }
 
+// AssetPlaneRelationStat is one (relation_kind, state) bucket of the
+// enterprise-wide cross-plane relation summary.
+type AssetPlaneRelationStat struct {
+	RelationKind string `json:"relation_kind"`
+	State        string `json:"state"`
+	Count        int    `json:"count"`
+}
+
 type AssetPlaneItem struct {
-	RefID         int64          `json:"ref_id"`
-	Kind          string         `json:"kind"`
-	Subtype       string         `json:"subtype,omitempty"`
-	Name          string         `json:"name"`
-	Secondary     string         `json:"secondary,omitempty"`
-	Scope         string         `json:"scope,omitempty"`
-	Domain        string         `json:"domain,omitempty"`
-	JoinState     string         `json:"join_state,omitempty"`
-	Summary       string         `json:"summary,omitempty"`
-	Status        string         `json:"status"`
-	LastSeen      *time.Time     `json:"last_seen,omitempty"`
-	FacetA        string         `json:"facet_a,omitempty"`
-	FacetB        string         `json:"facet_b,omitempty"`
-	HasMissing    bool           `json:"has_missing"`
-	CriticalRoles []string       `json:"critical_roles,omitempty"`
-	Services      []string       `json:"services,omitempty"`
-	Sources       []string       `json:"sources,omitempty"`
-	MissingFields []string       `json:"missing_fields,omitempty"`
-	Attrs         map[string]any `json:"attrs,omitempty"`
+	RefID                int64          `json:"ref_id"`
+	Kind                 string         `json:"kind"`
+	Subtype              string         `json:"subtype,omitempty"`
+	Name                 string         `json:"name"`
+	Secondary            string         `json:"secondary,omitempty"`
+	Scope                string         `json:"scope,omitempty"`
+	Domain               string         `json:"domain,omitempty"`
+	JoinState            string         `json:"join_state,omitempty"`
+	Summary              string         `json:"summary,omitempty"`
+	Status               string         `json:"status"`
+	LastSeen             *time.Time     `json:"last_seen,omitempty"`
+	FacetA               string         `json:"facet_a,omitempty"`
+	FacetB               string         `json:"facet_b,omitempty"`
+	HasMissing           bool           `json:"has_missing"`
+	CriticalRoles        []string       `json:"critical_roles,omitempty"`
+	Services             []string       `json:"services,omitempty"`
+	Sources              []string       `json:"sources,omitempty"`
+	MissingFields        []string       `json:"missing_fields,omitempty"`
+	Attrs                map[string]any `json:"attrs,omitempty"`
+	ScreenshotArtifactID int64          `json:"screenshot_artifact_id,omitempty"`
 }
 
 type AssetPlaneFilter struct {
@@ -144,6 +156,8 @@ type AssetPlaneFilter struct {
 	Source    string
 	Missing   *bool
 	RefID     int64
+	Sort      string
+	Order     string
 	Limit     int
 	Offset    int
 }
@@ -190,6 +204,7 @@ type AssetPlaneRelation struct {
 	OtherRefID   int64      `json:"other_ref_id"`
 	OtherPlane   string     `json:"other_plane"`
 	OtherKind    string     `json:"other_kind"`
+	OtherLocalID *int64     `json:"other_local_id,omitempty"`
 	OtherName    string     `json:"other_name"`
 	LastSeen     time.Time  `json:"last_seen"`
 	ConfirmedAt  *time.Time `json:"confirmed_at,omitempty"`
@@ -684,6 +699,13 @@ func (s *AssetPlaneStore) Overview(plane string, scope AssetOwnerScope) (*AssetP
 		return nil, err
 	}
 	out.MissingCount = missing
+	relationStats, err := s.relationStats(scope)
+	if err != nil {
+		return nil, err
+	}
+	if len(relationStats) > 0 {
+		out.RelationStats = relationStats
+	}
 	sources, err := s.listSources(plane, scope)
 	if err != nil {
 		return nil, err
@@ -695,6 +717,32 @@ func (s *AssetPlaneStore) Overview(plane string, scope AssetOwnerScope) (*AssetP
 	out.Sources = sources
 	out.Capabilities = caps
 	return out, nil
+}
+
+// relationStats summarizes cross-plane asset_relations for the current owner
+// scope. All three planes receive the same enterprise-level summary.
+func (s *AssetPlaneStore) relationStats(scope AssetOwnerScope) ([]AssetPlaneRelationStat, error) {
+	args := []any{}
+	scopePred := appendOwnerScopePredicate("r.owner_scope_id", scope, &args)
+	rows, err := s.db.Query(`
+SELECT r.relation_kind, r.state, count(*)
+FROM asset_relations r
+WHERE `+scopePred+`
+GROUP BY r.relation_kind, r.state
+ORDER BY count(*) DESC, r.relation_kind ASC, r.state ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AssetPlaneRelationStat, 0)
+	for rows.Next() {
+		var stat AssetPlaneRelationStat
+		if err := rows.Scan(&stat.RelationKind, &stat.State, &stat.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, stat)
+	}
+	return out, rows.Err()
 }
 
 func (s *AssetPlaneStore) intranetItemSQL() string {
@@ -1114,6 +1162,88 @@ func normalizePlaneType(plane, kind string) string {
 	return ""
 }
 
+const assetPlaneSearchMaxRunes = 200
+
+func escapeAssetPlaneLike(raw string) string {
+	raw = strings.ReplaceAll(raw, `\`, `\\`)
+	raw = strings.ReplaceAll(raw, `%`, `\%`)
+	raw = strings.ReplaceAll(raw, `_`, `\_`)
+	return raw
+}
+
+func limitAssetPlaneQueryRunes(raw string, limit int) string {
+	if limit <= 0 {
+		return raw
+	}
+	runes := []rune(raw)
+	if len(runes) <= limit {
+		return raw
+	}
+	return string(runes[:limit])
+}
+
+// NormalizeAssetPlaneSort validates the intranet/cloud item sort parameters.
+// An empty sort defaults to last_seen; name defaults to ascending, the other
+// keys default to descending.
+func NormalizeAssetPlaneSort(sort, order string) (string, string, error) {
+	sort = strings.ToLower(strings.TrimSpace(sort))
+	if sort == "" {
+		sort = "last_seen"
+	}
+	switch sort {
+	case "last_seen", "name", "missing":
+	default:
+		return "", "", ErrAssetPlaneInvalidSort
+	}
+	order = strings.ToLower(strings.TrimSpace(order))
+	if order == "" {
+		if sort == "name" {
+			order = "asc"
+		} else {
+			order = "desc"
+		}
+	}
+	switch order {
+	case "asc", "desc":
+	default:
+		return "", "", ErrAssetPlaneInvalidOrder
+	}
+	return sort, order, nil
+}
+
+func assetPlaneOrderClause(sort, order string) string {
+	dir := "DESC"
+	if order == "asc" {
+		dir = "ASC"
+	}
+	switch sort {
+	case "name":
+		return "lower(q.name) " + dir + " NULLS LAST, q.ref_id DESC"
+	case "missing":
+		return "q.has_missing DESC, q.last_seen " + dir + " NULLS LAST, q.ref_id DESC"
+	default:
+		return "q.last_seen " + dir + " NULLS LAST, q.name ASC, q.ref_id DESC"
+	}
+}
+
+func jsonInt64Value(v any) int64 {
+	switch n := v.(type) {
+	case float64:
+		return int64(n)
+	case int64:
+		return n
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+	case string:
+		if i, err := strconv.ParseInt(n, 10, 64); err == nil {
+			return i
+		}
+	}
+	return 0
+}
+
 func buildItemFilterSQL(plane string, filter AssetPlaneFilter, baseArgs []any) (string, []any, string) {
 	args := append([]any{}, baseArgs...)
 	where := []string{"q.status <> 'deleted'"}
@@ -1125,9 +1255,12 @@ func buildItemFilterSQL(plane string, filter AssetPlaneFilter, baseArgs []any) (
 		where = append(where, fmt.Sprintf("q.kind = $%d", len(args)))
 	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
-		args = append(args, "%"+q+"%")
+		q = limitAssetPlaneQueryRunes(q, assetPlaneSearchMaxRunes)
+		args = append(args, "%"+escapeAssetPlaneLike(q)+"%")
 		n := len(args)
-		where = append(where, fmt.Sprintf("(q.name ILIKE $%d OR q.secondary ILIKE $%d OR q.scope ILIKE $%d OR q.domain ILIKE $%d OR q.summary ILIKE $%d)", n, n, n, n, n))
+		where = append(where, fmt.Sprintf(
+			"(q.name ILIKE $%d ESCAPE '\\' OR q.secondary ILIKE $%d ESCAPE '\\' OR q.scope ILIKE $%d ESCAPE '\\' OR q.domain ILIKE $%d ESCAPE '\\' OR q.summary ILIKE $%d ESCAPE '\\' OR q.subtype ILIKE $%d ESCAPE '\\' OR q.attrs_json ILIKE $%d ESCAPE '\\')",
+			n, n, n, n, n, n, n))
 	}
 	if filter.RefID > 0 {
 		args = append(args, filter.RefID)
@@ -1161,7 +1294,11 @@ func buildItemFilterSQL(plane string, filter AssetPlaneFilter, baseArgs []any) (
 		}
 	}
 	whereSQL := strings.Join(where, " AND ")
-	order := "q.last_seen DESC NULLS LAST, q.name ASC, q.ref_id DESC"
+	sortKey, orderDir, err := NormalizeAssetPlaneSort(filter.Sort, filter.Order)
+	if err != nil {
+		sortKey, orderDir = "last_seen", "desc"
+	}
+	order := assetPlaneOrderClause(sortKey, orderDir)
 	return whereSQL, args, order
 }
 
@@ -1192,6 +1329,11 @@ func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, e
 	if !validAssetPlane(filter.Plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", filter.Plane)
 	}
+	sortKey, orderDir, err := NormalizeAssetPlaneSort(filter.Sort, filter.Order)
+	if err != nil {
+		return nil, err
+	}
+	filter.Sort, filter.Order = sortKey, orderDir
 	union, err := s.itemUnion(filter.Plane)
 	if err != nil {
 		return nil, err
@@ -1258,6 +1400,9 @@ func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, e
 		item.Sources = decodeJSONStringArray(sourcesJSON)
 		item.MissingFields = decodeJSONStringArray(missingJSON)
 		item.Attrs = decodeJSONMap(attrsJSON)
+		if filter.Plane == AssetPlaneIntranet && item.Kind == "app" {
+			item.ScreenshotArtifactID = jsonInt64Value(item.Attrs["screenshot_artifact_id"])
+		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -1595,6 +1740,56 @@ func (s *AssetPlaneStore) Detail(plane string, owner AssetOwnerScope, refID int6
 	}, nil
 }
 
+// PlaneItemVisible checks item visibility using the same owner-scope rules as
+// Detail. Invisible items are reported as not visible instead of an error so
+// callers can return 404 without leaking existence.
+func (s *AssetPlaneStore) PlaneItemVisible(plane string, owner AssetOwnerScope, refID int64) (bool, error) {
+	if !validAssetPlane(plane) || refID <= 0 {
+		return false, nil
+	}
+	args := []any{refID, plane}
+	pred := appendOwnerScopePredicate("r.owner_scope_id", owner, &args)
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM asset_refs r WHERE r.id=$1 AND r.plane=$2 AND `+pred, args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// IntranetAppScreenshotArtifact returns the screenshot artifact id for a
+// visible, non-deleted intranet app. Non-app items, other planes, invisible
+// items and apps without a screenshot all return ErrAssetPlaneNotFound.
+func (s *AssetPlaneStore) IntranetAppScreenshotArtifact(plane string, owner AssetOwnerScope, refID int64) (int64, error) {
+	if plane != AssetPlaneIntranet || refID <= 0 {
+		return 0, ErrAssetPlaneNotFound
+	}
+	args := []any{refID}
+	pred := appendOwnerScopePredicate("r.owner_scope_id", owner, &args)
+	var (
+		kind       string
+		screenshot sql.NullInt64
+	)
+	err := s.db.QueryRow(`
+SELECT r.kind, a.screenshot_artifact_id
+FROM asset_refs r
+JOIN intranet_apps a ON a.ref_id = r.id AND a.owner_scope_id = r.owner_scope_id
+WHERE r.id=$1 AND r.plane='intranet' AND a.status <> 'deleted' AND `+pred, args...).Scan(&kind, &screenshot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrAssetPlaneNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	if kind != "app" || !screenshot.Valid || screenshot.Int64 <= 0 {
+		return 0, ErrAssetPlaneNotFound
+	}
+	return screenshot.Int64, nil
+}
+
 func (s *AssetPlaneStore) structuredDetail(plane, kind string, ownerScopeID, refID int64) (*AssetPlaneStructured, error) {
 	out := &AssetPlaneStructured{}
 	var err error
@@ -1860,7 +2055,7 @@ func (s *AssetPlaneStore) relations(refID int64, owner AssetOwnerScope) ([]Asset
 		       r.confidence,
 		       CASE WHEN r.from_ref_id=$1 THEN 'outgoing' ELSE 'incoming' END AS endpoint_role,
 		       other.id, other.plane, other.kind,
-		       COALESCE(NULLIF(other.display_name,''), other.ref_key),
+		       COALESCE(NULLIF(other.display_name,''), other.ref_key), other.local_id,
 		       r.last_seen, r.confirmed_at
 		FROM asset_relations r
 		JOIN asset_refs other
@@ -1878,14 +2073,19 @@ func (s *AssetPlaneStore) relations(refID int64, owner AssetOwnerScope) ([]Asset
 			rel       AssetPlaneRelation
 			lastSeen  time.Time
 			confirmed sql.NullTime
+			localID   sql.NullInt64
 		)
 		if err := rows.Scan(&rel.RelationKind, &rel.Direction, &rel.State, &rel.SourceKind, &rel.SourceID,
 			&rel.Confidence, &rel.EndpointRole, &rel.OtherRefID, &rel.OtherPlane, &rel.OtherKind,
-			&rel.OtherName, &lastSeen, &confirmed); err != nil {
+			&rel.OtherName, &localID, &lastSeen, &confirmed); err != nil {
 			return nil, err
 		}
 		rel.LastSeen = lastSeen
 		rel.ConfirmedAt = nullTimePtr(confirmed)
+		if localID.Valid {
+			value := localID.Int64
+			rel.OtherLocalID = &value
+		}
 		out = append(out, rel)
 	}
 	return out, rows.Err()

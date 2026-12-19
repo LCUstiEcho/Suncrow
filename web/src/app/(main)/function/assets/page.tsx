@@ -29,6 +29,7 @@ import {
   LoaderCircleIcon,
   type LucideIcon,
   NetworkIcon,
+  PencilIcon,
   RefreshCwIcon,
   ServerIcon,
   ShieldAlertIcon,
@@ -109,8 +110,10 @@ import type {
   AssetCompletionLane,
   AssetFamilyDetail,
   AssetHealth,
+  AssetLinks,
   AssetOverview,
   AssetPlane,
+  AssetPlaneRelation,
   AssetProvenance,
   AssetQualityReport,
   AssetScanHistoryItem,
@@ -120,10 +123,12 @@ import type {
   PostexSession,
 } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
 
 import { AppNetworkTargetsCard } from "./_components/app-network-targets-card";
 import { ArtifactImage } from "./_components/artifact-image";
+import { AssetCorrectionDialog } from "./_components/asset-correction-dialog";
 import {
   AssetFacetFilter,
   AssetFacetSidebar,
@@ -131,11 +136,14 @@ import {
   type FacetSelection,
 } from "./_components/asset-facet-filter";
 import { AssetFamiliesPanel, FamilyDetailBody, familyKey } from "./_components/asset-families";
+import { AssetGovernanceSheet } from "./_components/asset-governance-sheet";
+import { AssetLinksPanel } from "./_components/asset-links-panel";
 import { AssetOverviewPanel } from "./_components/asset-overview";
 import { planeText } from "./_components/asset-plane-i18n";
 import { AssetPlanePanel } from "./_components/asset-plane-panel";
 import { AssetPlaneSwitch } from "./_components/asset-plane-switch";
 import { AssetPriorityCell, AssetPriorityDetail } from "./_components/asset-priority-detail";
+import { ASSET_SORT_KEYS, type AssetSortKey, AssetSortSelect } from "./_components/asset-sort-select";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
@@ -284,6 +292,9 @@ export default function AssetsPage() {
   const plane = urlPlane as AssetPlane;
   const [urlPlaneType] = useQueryState("type", "");
   const [urlTab, setUrlTab] = useQueryState("tab", "overview", TAB_KEYS);
+  const [urlSort, setUrlSort] = useQueryState("sort", "last_seen", ASSET_SORT_KEYS);
+  const assetSort = (ASSET_SORT_KEYS.includes(urlSort as AssetSortKey) ? urlSort : "last_seen") as AssetSortKey;
+  const [urlRef, setUrlRef] = useQueryState("ref", "");
   React.useEffect(() => {
     if (readQuery(window.location.search, "tab", "") === "company") router.replace("/function/companies");
   }, [router]);
@@ -402,6 +413,7 @@ export default function AssetsPage() {
   const [detail, setDetail] = React.useState<Asset | null>(null);
   const [qualityReport, setQualityReport] = React.useState<AssetQualityReport | null>(null);
   const [qualityOpen, setQualityOpen] = React.useState(false);
+  const [governanceOpen, setGovernanceOpen] = React.useState(false);
   const [qualityRows, setQualityRows] = React.useState<Asset[]>([]);
   const [qualityTotal, setQualityTotal] = React.useState(0);
   const [qualityLoading, setQualityLoading] = React.useState(false);
@@ -419,6 +431,9 @@ export default function AssetsPage() {
         plane: next === "external" ? null : next,
         type: null,
         tab: null,
+        ref: null,
+        sort: null,
+        order: null,
       });
     },
     [plane],
@@ -541,8 +556,34 @@ export default function AssetsPage() {
     setDetail(null);
   }, [plane]);
 
+  // Deep links (`?plane=external&ref=<asset id>`) open the asset detail sheet.
+  React.useEffect(() => {
+    if (plane !== "external" || !urlRef) return;
+    const refID = Number(urlRef);
+    if (!Number.isFinite(refID) || refID <= 0) {
+      setUrlRef("");
+      return;
+    }
+    if (detail?.id === refID) return;
+    let cancelled = false;
+    api
+      .asset(refID)
+      .then((asset) => {
+        if (!cancelled) setDetail(asset);
+      })
+      .catch(() => {
+        if (!cancelled) setUrlRef("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [plane, urlRef, detail?.id, setUrlRef]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: a company or quick-filter change intentionally resets server pagination.
-  React.useEffect(() => dispatch({ type: "pagination/pageChanged", page: 0 }), [companyId, unassignedOnly, facets]);
+  React.useEffect(
+    () => dispatch({ type: "pagination/pageChanged", page: 0 }),
+    [companyId, unassignedOnly, facets, assetSort],
+  );
 
   // Quick-filter values belong to the active tab; carrying them across tabs
   // would silently turn most values into zero-result filters.
@@ -560,8 +601,8 @@ export default function AssetsPage() {
     const run = async () => {
       try {
         const result = dsl
-          ? await api.searchAssets(dsl, tab, size, offset, companyId, unassignedOnly)
-          : await api.assets(tab, size, offset, companyId, unassignedOnly);
+          ? await api.searchAssets(dsl, tab, size, offset, companyId, unassignedOnly, assetSort)
+          : await api.assets(tab, size, offset, companyId, unassignedOnly, assetSort);
         if (assetsRequestRef.current !== request) return;
         dispatch({ type: "listLoaded", tab, rows: result.assets, total: result.total });
       } catch (e) {
@@ -576,7 +617,7 @@ export default function AssetsPage() {
       clearTimeout(timer);
       if (assetsRequestRef.current === request) assetsRequestRef.current++;
     };
-  }, [plane, tab, page, size, effectiveQuery, manualQuery, refreshKey, companyId, unassignedOnly]);
+  }, [plane, tab, page, size, effectiveQuery, manualQuery, refreshKey, companyId, unassignedOnly, assetSort]);
 
   React.useEffect(() => {
     const lastPage = Math.max(0, Math.ceil(total / size) - 1);
@@ -995,6 +1036,10 @@ export default function AssetsPage() {
         }
         actions={
           <>
+            <Button variant="outline" size="sm" onClick={() => setGovernanceOpen(true)}>
+              <InboxIcon className="size-4" />
+              {t("Import & governance")}
+            </Button>
             {plane === "external" && (
               <Badge variant="secondary" className="h-7 px-2.5 font-normal text-xs tabular-nums">
                 {t("{count} assets in total", { count: totalAssets })}
@@ -1122,6 +1167,7 @@ export default function AssetsPage() {
                   selection={facets}
                   onChange={setFacets}
                 />
+                <AssetSortSelect value={assetSort} onChange={(next) => setUrlSort(next)} />
               </div>
             )}
             {tab !== "overview" && tab !== "families" && (
@@ -1469,7 +1515,10 @@ export default function AssetsPage() {
         companyId={companyId}
         unassigned={unassignedOnly}
         companyName={companyName}
-        onClose={() => setDetail(null)}
+        onClose={() => {
+          setDetail(null);
+          setUrlRef("");
+        }}
         onAssetUpdated={(next) => setDetail((current) => (current?.id === next.id ? next : current))}
         onRefresh={refresh}
         onOpenAsset={(next) => setDetail(next)}
@@ -1478,6 +1527,15 @@ export default function AssetsPage() {
           selectTab(type);
           if (nextQuery) setQuery(nextQuery);
         }}
+      />
+
+      <AssetGovernanceSheet
+        open={governanceOpen}
+        onOpenChange={setGovernanceOpen}
+        plane={plane}
+        ownerScope={ownerScope}
+        companies={companies}
+        onChanged={refresh}
       />
 
       <Sheet open={qualityOpen} onOpenChange={setQualityOpen}>
@@ -2514,8 +2572,11 @@ function AssetDetailSheet({
   const [tagDraft, setTagDraft] = React.useState("");
   const [savedTags, setSavedTags] = React.useState<string[] | null>(null);
   const [detailTab, setDetailTab] = React.useState<
-    "overview" | "details" | "collection" | "access" | "history" | "family"
+    "overview" | "details" | "collection" | "access" | "history" | "family" | "related"
   >("overview");
+  const [links, setLinks] = React.useState<AssetLinks | null>(null);
+  const [linksLoading, setLinksLoading] = React.useState(false);
+  const [linksError, setLinksError] = React.useState("");
   const [collection, setCollection] = React.useState<AssetCollection | null>(null);
   const [collectionLoading, setCollectionLoading] = React.useState(false);
   const [collectionError, setCollectionError] = React.useState("");
@@ -2529,6 +2590,11 @@ function AssetDetailSheet({
   const [screenshotBusy, setScreenshotBusy] = React.useState(false);
   const [enrichBusy, setEnrichBusy] = React.useState(false);
   const [completion, setCompletion] = React.useState<AssetCompletion | null>(null);
+  const [correctionOpen, setCorrectionOpen] = React.useState(false);
+  const [correctionRefId, setCorrectionRefId] = React.useState<number | null>(null);
+  const { can } = useAuth();
+  const correctionScope = companyId ? `company:${companyId}` : unassigned ? "unassigned" : "";
+  const canCorrect = can("operate") && correctionScope !== "";
   const onAssetUpdatedRef = React.useRef(onAssetUpdated);
   React.useEffect(() => {
     onAssetUpdatedRef.current = onAssetUpdated;
@@ -2612,7 +2678,83 @@ function AssetDetailSheet({
     setAccessError("");
     setFamilyDetail(null);
     setFamilyError("");
+    setLinks(null);
+    setLinksError("");
+    setCorrectionOpen(false);
+    setCorrectionRefId(null);
   }, [assetID]);
+
+  const correctionInitial = React.useMemo<Record<string, unknown>>(() => {
+    if (!asset) return {};
+    return {
+      icp: asset.icp,
+      bound_domains: asset.bound_domains,
+      record_type: asset.record_type,
+      record_value: asset.record_value,
+      app_name: asset.app_name,
+      bundle_id: asset.bundle_id,
+      category: asset.category,
+      description: asset.app_description,
+      app_icp: asset.app_icp,
+      page_title: asset.page_title,
+      status_code: asset.status_code,
+      content_length: asset.content_length,
+      technologies: asset.technologies,
+      product: asset.service_product,
+      version: asset.service_version,
+      cpe: asset.service_cpe,
+      favicon_mmh3: asset.favicon_mmh3,
+      favicon_url: asset.favicon_url,
+    };
+  }, [asset]);
+
+  const openCorrection = React.useCallback(async () => {
+    if (!asset) return;
+    let refID = links?.ref_id ?? null;
+    if (!refID) {
+      try {
+        const result = await api.assetLinks(asset.id);
+        setLinks(result);
+        refID = result.ref_id ?? null;
+      } catch (error) {
+        toast.error(
+          t("Failed to resolve asset reference: {error}", {
+            error: String((error as Error)?.message ?? error),
+          }),
+        );
+        return;
+      }
+    }
+    if (!refID) {
+      toast.error(t("This asset has no unified reference and cannot be corrected here."));
+      return;
+    }
+    setCorrectionRefId(refID);
+    setCorrectionOpen(true);
+  }, [asset, links?.ref_id]);
+  React.useEffect(() => {
+    if (!assetID || detailTab !== "related") return;
+    let cancelled = false;
+    setLinksLoading(true);
+    setLinksError("");
+    api
+      .assetLinks(assetID)
+      .then((result) => {
+        if (!cancelled) setLinks(result);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setLinks(null);
+          setLinksError(String((error as Error)?.message ?? error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLinksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [assetID, detailTab]);
   React.useEffect(() => {
     if (!hasFamily || detailTab !== "family") return;
     let cancelled = false;
@@ -2871,6 +3013,7 @@ function AssetDetailSheet({
     .filter((section) => section.fields.length > 0);
   const detailTabs: { key: typeof detailTab; label: string }[] = [
     { key: "overview", label: t("Overview") },
+    { key: "related", label: t("Related") },
     { key: "details", label: t("HTTP & TLS") },
     { key: "collection", label: t("Collection") },
     { key: "access", label: t("Access") },
@@ -2878,558 +3021,607 @@ function AssetDetailSheet({
   ];
   if (hasFamily) detailTabs.push({ key: "family", label: t("Family") });
   return (
-    <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full! max-w-none! gap-0 overflow-hidden p-0 sm:w-[600px]! sm:max-w-[600px]!">
-        <SheetHeader className="shrink-0 border-b bg-gradient-to-b from-muted/35 to-background px-5 pt-5 pb-4">
-          <div className="flex items-start gap-3 pr-10">
-            <span
-              className={cn(
-                "flex size-11 shrink-0 items-center justify-center rounded-xl ring-1 ring-border/50",
-                TAB_META.get(asset.type)?.tone ?? "bg-muted text-muted-foreground",
-              )}
-            >
-              {React.createElement(TAB_META.get(asset.type)?.icon ?? ServerIcon, { className: "size-5" })}
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-center gap-2">
-                <SheetTitle className="truncate font-mono text-[17px] leading-6">{assetPrimary(asset)}</SheetTitle>
-                {asset.status_code != null && (
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-md border px-1.5 py-0.5 font-mono font-semibold text-[11px] tabular-nums",
-                      statusPillClass(asset.status_code),
-                    )}
-                  >
-                    {asset.status_code}
-                  </span>
-                )}
-              </div>
-              <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-                <TypeBadge type={asset.type} />
-                <span className="inline-flex min-w-0 items-center gap-1">
-                  <BuildingIcon className="size-3 shrink-0" />
-                  <span className="truncate">{firstNonEmpty(companyName(asset.company_id)) ?? t("Unassigned")}</span>
-                </span>
-                <span className="text-muted-foreground/40">·</span>
-                <span className="font-mono">#{asset.id}</span>
-              </SheetDescription>
-            </div>
-          </div>
-          {(href || asset.url || asset.domain) && (
-            <div className="mt-3 flex items-center gap-1">
-              {href && (
-                <Button size="sm" asChild>
-                  <a href={href} target="_blank" rel="noreferrer">
-                    <ExternalLinkIcon className="size-3.5" />
-                    {t("Open URL")}
-                  </a>
-                </Button>
-              )}
-              {asset.url && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("Copy")}
-                      onClick={async () => {
-                        if (await copyText(asset.url ?? "")) toast.success(t("Copied"));
-                        else toast.error(t("Copy failed; select the content manually to copy"));
-                      }}
-                    >
-                      <CopyIcon className="size-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t("Copy")}</TooltipContent>
-                </Tooltip>
-              )}
-              {href && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}
-                      disabled={screenshotBusy}
-                      onClick={() => void captureScreenshot()}
-                    >
-                      {screenshotBusy ? (
-                        <RefreshCwIcon className="size-3.5 animate-spin" />
-                      ) : (
-                        <CameraIcon className="size-3.5" />
-                      )}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}</TooltipContent>
-                </Tooltip>
-              )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="inline-flex">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="gap-1.5"
-                      disabled={enrichDisabled}
-                      onClick={() => void enrichAsset()}
-                    >
-                      <SparklesIcon className={cn("size-3.5", enrichBusy && "animate-pulse")} />
-                      {enrichLabel}
-                    </Button>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>{enrichHint}</TooltipContent>
-              </Tooltip>
-            </div>
-          )}
-        </SheetHeader>
-        <div className="flex shrink-0 gap-1 border-b bg-muted/10 px-5 py-2">
-          <div className="flex flex-1 gap-1">
-            {detailTabs.map(({ key, label }) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setDetailTab(key)}
+    <>
+      <Sheet open onOpenChange={(open) => !open && onClose()}>
+        <SheetContent className="w-full! max-w-none! gap-0 overflow-hidden p-0 sm:w-[600px]! sm:max-w-[600px]!">
+          <SheetHeader className="shrink-0 border-b bg-gradient-to-b from-muted/35 to-background px-5 pt-5 pb-4">
+            <div className="flex items-start gap-3 pr-10">
+              <span
                 className={cn(
-                  "flex-1 rounded-md px-3 py-1.5 font-medium text-xs transition-colors",
-                  detailTab === key
-                    ? "bg-background text-foreground shadow-sm ring-1 ring-border"
-                    : "text-muted-foreground hover:text-foreground",
+                  "flex size-11 shrink-0 items-center justify-center rounded-xl ring-1 ring-border/50",
+                  TAB_META.get(asset.type)?.tone ?? "bg-muted text-muted-foreground",
                 )}
               >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4">
-          {detailTab === "overview" && (
-            <div className="space-y-5">
-              {completion && completionItems.length > 0 && (
-                <section className="rounded-xl border bg-muted/15 p-2.5">
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <h3 className="font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
-                      {t("Auto completion")}
-                    </h3>
-                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                      {completionItems.filter(({ lane }) => lane.state === "done").length}/{completionItems.length}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {completionItems.map(({ key, label, lane }) => (
-                      <CompletionLaneBadge
-                        key={key}
-                        className="h-6 w-full justify-start overflow-hidden whitespace-nowrap"
-                        label={label}
-                        lane={lane}
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
-              <AssetPriorityDetail asset={asset} onChanged={() => void handlePriorityChanged()} />
-              {isReservedAssetIP(asset.ip) && (
-                <section className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-2.5">
-                  <div className="flex items-center gap-1.5 font-medium text-[11px] text-amber-700 dark:text-amber-400">
-                    <ShieldAlertIcon className="size-3.5 shrink-0" />
-                    {t("Private or reserved IP")}
-                  </div>
-                  <p className="mt-1 text-[11px] text-muted-foreground leading-relaxed">
-                    {t(
-                      "This IP is private or reserved. Ignore this for internal assets; if a public domain resolves here, a proxy fake-IP or DNS interception is the usual cause, so GeoIP, CDN and some fingerprints cannot be completed. Use real DNS and direct egress on the scan node.",
-                    )}
-                  </p>
-                </section>
-              )}
-              <section>
-                <div className="grid grid-cols-2 gap-2">
-                  {metrics.map((metric) => (
-                    <MetricTile
-                      key={metric.label}
-                      label={metric.label}
-                      value={metric.value}
-                      hint={metric.hint}
-                      mono={metric.mono}
-                      valueClass={metric.valueClass}
-                    />
-                  ))}
-                </div>
-              </section>
-              {collection && <AssetCollectionSummary collection={collection} onOpen={(tab) => setDetailTab(tab)} />}
-              {asset.screenshot_artifact_id && (
-                <section>
-                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                    {t("Screenshot")}
-                  </h3>
-                  <div className="overflow-hidden rounded-lg border bg-muted/20">
-                    <ArtifactImage
-                      artifactId={asset.screenshot_artifact_id}
-                      alt={t("Screenshot")}
-                      expandable
-                      className="max-h-48 w-full object-contain"
-                    />
-                  </div>
-                </section>
-              )}
-              {(asset.favicon_url || asset.favicon_mmh3) && (
-                <section>
-                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                    {t("Icon")}
-                  </h3>
-                  <div className="flex items-center gap-3 rounded-lg border bg-muted/20 p-3">
-                    <AssetFavicon
-                      asset={asset}
-                      className="size-10 rounded-lg border bg-background object-contain p-1"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-mono text-[11px]">{asset.favicon_mmh3 || "—"}</p>
-                      {iconURL && (
-                        <a
-                          href={iconURL}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="mt-0.5 block truncate text-[10px] text-muted-foreground underline-offset-2 hover:underline"
-                        >
-                          {iconURL}
-                        </a>
+                {React.createElement(TAB_META.get(asset.type)?.icon ?? ServerIcon, { className: "size-5" })}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <SheetTitle className="truncate font-mono text-[17px] leading-6">{assetPrimary(asset)}</SheetTitle>
+                  {asset.status_code != null && (
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-md border px-1.5 py-0.5 font-mono font-semibold text-[11px] tabular-nums",
+                        statusPillClass(asset.status_code),
                       )}
-                    </div>
-                  </div>
-                </section>
-              )}
-              {detailGroups.map((section) => (
-                <section key={section.title}>
-                  <h3 className="mb-2 font-medium text-muted-foreground text-xs tracking-wide">{section.title}</h3>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {section.fields.map((field) => (
-                      <DetailField
-                        key={field.label}
-                        label={field.label}
-                        value={field.value}
-                        mono={field.mono}
-                        wide={field.wide || section.fields.length === 1}
-                        empty={field.empty}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ))}
-              {extraEntries.length > 0 && (
-                <section>
-                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                    {t("Source metadata")}
-                  </h3>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {extraEntries.map((entry) => (
-                      <DetailField
-                        key={entry.key}
-                        label={entry.label}
-                        value={entry.value}
-                        mono={entry.mono}
-                        wide={extraEntries.length === 1}
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
-              {asset.type === "app" && <AppNetworkTargetsCard appId={asset.id} />}
-
-              {asset.bound_domains && asset.bound_domains.length > 0 && (
-                <DetailList title={t("Bound domains")} items={asset.bound_domains} mono />
-              )}
-              {asset.open_ports && asset.open_ports.length > 0 && (
-                <DetailList
-                  title={t("Open ports")}
-                  items={asset.open_ports.map(
-                    (port) =>
-                      `${port.port}${port.protocol === "udp" ? "/udp" : ""}${port.service ? `/${port.service}` : ""}`,
+                    >
+                      {asset.status_code}
+                    </span>
                   )}
-                  mono
-                />
-              )}
-              {asset.technologies && asset.technologies.length > 0 && (
-                <DetailList title={t("Technologies")} items={asset.technologies} />
-              )}
-              <section>
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Tags")}</h3>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-xs"
-                    onClick={() => {
-                      setTagDraft((savedTags ?? asset.tags ?? []).join(", "));
-                      setEditingTags((v) => !v);
-                    }}
-                  >
-                    {editingTags ? t("Cancel") : t("Edit tags")}
-                  </Button>
                 </div>
-                {editingTags ? (
-                  <div className="space-y-2">
-                    <Input
-                      value={tagDraft}
-                      onChange={(event) => setTagDraft(event.target.value)}
-                      placeholder="exposed, admin, staging"
-                      className="text-xs"
-                    />
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[10px] text-muted-foreground">{t("Comma-separated tags.")}</p>
+                <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+                  <TypeBadge type={asset.type} />
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <BuildingIcon className="size-3 shrink-0" />
+                    <span className="truncate">{firstNonEmpty(companyName(asset.company_id)) ?? t("Unassigned")}</span>
+                  </span>
+                  <span className="text-muted-foreground/40">·</span>
+                  <span className="font-mono">#{asset.id}</span>
+                </SheetDescription>
+              </div>
+            </div>
+            {(href || asset.url || asset.domain || canCorrect) && (
+              <div className="mt-3 flex items-center gap-1">
+                {href && (
+                  <Button size="sm" asChild>
+                    <a href={href} target="_blank" rel="noreferrer">
+                      <ExternalLinkIcon className="size-3.5" />
+                      {t("Open URL")}
+                    </a>
+                  </Button>
+                )}
+                {asset.url && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
                       <Button
-                        size="sm"
-                        className="h-7 px-2 text-xs"
-                        onClick={() => {
-                          const tags = [
-                            ...new Set(
-                              tagDraft
-                                .split(",")
-                                .map((tag) => tag.trim())
-                                .filter(Boolean),
-                            ),
-                          ];
-                          api
-                            .updateAssetTags(asset.id, tags)
-                            .then((updated) => {
-                              setSavedTags(updated.tags ?? tags);
-                              setEditingTags(false);
-                              toast.success(t("Tags updated"));
-                            })
-                            .catch((err) =>
-                              toast.error(t("Failed to update tags: {error}", { error: (err as Error).message })),
-                            );
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("Copy")}
+                        onClick={async () => {
+                          if (await copyText(asset.url ?? "")) toast.success(t("Copied"));
+                          else toast.error(t("Copy failed; select the content manually to copy"));
                         }}
                       >
-                        {t("Save tags")}
+                        <CopyIcon className="size-3.5" />
                       </Button>
-                    </div>
-                  </div>
-                ) : (savedTags ?? asset.tags) && (savedTags ?? asset.tags)!.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {(savedTags ?? asset.tags)!.map((tag) => (
-                      <Badge key={tag} variant="outline" className="max-w-full text-[10px]">
-                        <span className="truncate" title={tag}>
-                          {tag}
-                        </span>
-                      </Badge>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="rounded-lg border border-dashed bg-muted/15 p-2 text-muted-foreground text-xs">
-                    {t("No tags yet.")}
-                  </p>
+                    </TooltipTrigger>
+                    <TooltipContent>{t("Copy")}</TooltipContent>
+                  </Tooltip>
                 )}
-              </section>
-            </div>
-          )}
-          {detailTab === "family" && (
-            <div>
-              {familyLoading ? (
-                <div className="flex h-48 items-center justify-center gap-2 text-muted-foreground text-sm">
-                  <RefreshCwIcon className="size-4 animate-spin" />
-                  {t("Loading…")}
-                </div>
-              ) : familyError ? (
-                <div className="rounded-xl border border-destructive/25 bg-destructive/[0.04] p-4 text-destructive text-sm">
-                  {familyError}
-                </div>
-              ) : familyDetail ? (
-                <FamilyDetailBody
-                  detail={familyDetail}
-                  onOpenAsset={onOpenAsset}
-                  onJump={(type) => {
-                    const root = familyDetail.root_domain;
-                    onClose();
-                    if (type === "root_domain") onOpenType("root_domain", `domain=="${root}"`);
-                    else onOpenType(type, `root_domain=="${root}"`);
-                  }}
-                />
-              ) : null}
-            </div>
-          )}
-          {detailTab === "details" && (
-            <div className="space-y-6">
-              <section>
-                <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                  {t("HTTP detail")}
-                </h3>
-                {collection?.http ? (
-                  <AssetHTTPDetailCard detail={collection.http} />
-                ) : (
-                  <HTTPCollectionNoticeCard
-                    asset={asset}
-                    completion={completion}
-                    loading={collectionLoading}
-                    error={collectionError}
-                    onRetry={() => void loadCollection()}
-                  />
-                )}
-              </section>
-              <section>
-                <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>
-                {certificates.length > 0 ? (
-                  <AssetCertificateCards certificates={certificates} />
-                ) : (
-                  <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
-                    {completionLaneHint(completion?.http, t("No certificate collected yet."))}
-                  </p>
-                )}
-                {tlsMetadata.length > 0 && (
-                  <details className="mt-2 rounded-lg border bg-muted/15 p-3" open={certificates.length === 0}>
-                    <summary className="cursor-pointer font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                      {t("TLS metadata")}
-                      <span className="ml-1.5 font-mono text-[10px] tabular-nums">({tlsMetadata.length})</span>
-                    </summary>
-                    <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                      {tlsMetadata.map((entry) => (
-                        <CollectionKV key={entry.key} label={entry.label} value={entry.value} mono />
-                      ))}
-                    </div>
-                  </details>
-                )}
-              </section>
-              <section>
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                    {t("Screenshot")}
-                  </h3>
-                  <span className="text-[11px] text-muted-foreground">
-                    {screenshotReasonHint || t("Missing screenshots are captured automatically.")}
-                  </span>
-                </div>
-                {asset.screenshot_artifact_id ? (
-                  <div className="overflow-hidden rounded-lg border bg-muted/20">
-                    <ArtifactImage
-                      artifactId={asset.screenshot_artifact_id}
-                      alt={t("Screenshot")}
-                      expandable
-                      className="max-h-80 w-full object-contain"
-                    />
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/15 px-4 py-8 text-center">
-                    <ImageOffIcon className="size-6 text-muted-foreground/60" />
-                    <p className="text-muted-foreground text-xs">
-                      {screenshotReasonHint ||
-                        (href
-                          ? t("The system will capture this screenshot automatically. You can also retry now.")
-                          : t("This asset has no HTTP URL to capture."))}
-                    </p>
-                    {href && (
+                {href && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
                       <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 px-2 text-xs"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}
                         disabled={screenshotBusy}
                         onClick={() => void captureScreenshot()}
                       >
                         {screenshotBusy ? (
-                          <RefreshCwIcon className="size-3 animate-spin" />
+                          <RefreshCwIcon className="size-3.5 animate-spin" />
                         ) : (
-                          <CameraIcon className="size-3" />
+                          <CameraIcon className="size-3.5" />
                         )}
-                        {screenshotBusy ? t("Capturing…") : t("Capture now")}
                       </Button>
-                    )}
-                  </div>
+                    </TooltipTrigger>
+                    <TooltipContent>{screenshotBusy ? t("Capturing…") : t("Refresh screenshot")}</TooltipContent>
+                  </Tooltip>
                 )}
-              </section>
-              {asset.auth && asset.auth.length > 0 && (
-                <DetailList
-                  title={t("Auth")}
-                  items={asset.auth.map((item) => {
-                    const record = item as Record<string, unknown>;
-                    return firstValue(record.type, record.username, record.name) ?? t("Auth");
-                  })}
-                />
-              )}
-              {asset.params && asset.params.length > 0 && (
-                <DetailList
-                  title={t("Params")}
-                  items={asset.params.map((item) => {
-                    const record = item as Record<string, unknown>;
-                    const name = firstValue(record.name) ?? "?";
-                    const location = firstValue(record.location, record.in) ?? "?";
-                    return `${name} (${location})`;
-                  })}
-                  mono
-                />
-              )}
-              {asset.app_description && (
-                <section>
-                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                    {t("Description")}
-                  </h3>
-                  <p className="whitespace-pre-wrap rounded-lg border bg-muted/20 p-3 text-sm">
-                    {asset.app_description}
-                  </p>
-                </section>
-              )}
-              {asset.task_ids.length > 0 && (
-                <DetailList title={t("Tasks")} items={asset.task_ids.map((id) => `#${id}`)} mono />
-              )}
-              {asset.task_source_summary && (
-                <section>
-                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                    {t("Source")}
-                  </h3>
-                  <p className="rounded-lg border bg-muted/20 p-3 text-xs">{asset.task_source_summary}</p>
-                </section>
-              )}
-              {asset.quality === "suspicious" && (
-                <section className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3">
-                  <div className="flex items-center gap-2 font-medium text-sm">
-                    <ShieldAlertIcon className="size-4 text-amber-600" />
-                    {t("Quality")}: {t("Suspicious")}
-                  </div>
-                  <p className="mt-1 text-muted-foreground text-xs">
-                    {QUALITY_REASON_LABEL[asset.quality_reason ?? ""] ?? t("Unspecified")}
-                  </p>
-                </section>
-              )}
-            </div>
-          )}
-          {detailTab === "history" && (
-            <div className="space-y-6">
-              <AssetProvenanceTimeline items={provenance} loading={provenanceLoading} />
-              <AssetServiceTimeline items={scanHistory} loading={scanHistoryLoading} />
-              <AssetScanHistoryTimeline items={scanHistory} loading={scanHistoryLoading} />
-            </div>
-          )}
-          {detailTab === "access" && (
-            <div className="space-y-3">
-              <div>
-                <h3 className="font-medium text-sm">{t("Access sessions")}</h3>
-                <p className="text-muted-foreground text-xs">
-                  {t("C2 and WebShell sessions attributed to this asset.")}
-                </p>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="inline-flex">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="gap-1.5"
+                        disabled={enrichDisabled}
+                        onClick={() => void enrichAsset()}
+                      >
+                        <SparklesIcon className={cn("size-3.5", enrichBusy && "animate-pulse")} />
+                        {enrichLabel}
+                      </Button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{enrichHint}</TooltipContent>
+                </Tooltip>
+                {canCorrect && (
+                  <Button variant="ghost" size="sm" className="ml-auto gap-1.5" onClick={() => void openCorrection()}>
+                    <PencilIcon className="size-3.5" />
+                    {t("Correct fields")}
+                  </Button>
+                )}
               </div>
-              {accessError ? (
-                <div className="rounded-lg border border-destructive/25 bg-destructive/[0.04] p-3 text-destructive text-xs">
-                  {accessError}
-                </div>
-              ) : (
-                <AccessSessionList
-                  sessions={accessSessions}
-                  loading={accessLoading}
-                  emptyTitle={t("No Access sessions for this asset")}
-                  emptyDescription={t("Probe a WebShell connection or sync a C2 session to attribute it here.")}
-                />
-              )}
+            )}
+          </SheetHeader>
+          <div className="flex shrink-0 gap-1 border-b bg-muted/10 px-5 py-2">
+            <div className="flex flex-1 gap-1">
+              {detailTabs.map(({ key, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setDetailTab(key)}
+                  className={cn(
+                    "flex-1 rounded-md px-3 py-1.5 font-medium text-xs transition-colors",
+                    detailTab === key
+                      ? "bg-background text-foreground shadow-sm ring-1 ring-border"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-          )}
-          {detailTab === "collection" && (
-            <AssetCollectionView
-              asset={asset}
-              collection={collection}
-              loading={collectionLoading}
-              error={collectionError}
-              completion={completion}
-              onRetry={() => void loadCollection()}
-            />
-          )}
-        </div>
-      </SheetContent>
-    </Sheet>
+          </div>
+          <div className="flex-1 overflow-y-auto px-5 py-4">
+            {detailTab === "overview" && (
+              <div className="space-y-5">
+                {completion && completionItems.length > 0 && (
+                  <section className="rounded-xl border bg-muted/15 p-2.5">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <h3 className="font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+                        {t("Auto completion")}
+                      </h3>
+                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                        {completionItems.filter(({ lane }) => lane.state === "done").length}/{completionItems.length}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {completionItems.map(({ key, label, lane }) => (
+                        <CompletionLaneBadge
+                          key={key}
+                          className="h-6 w-full justify-start overflow-hidden whitespace-nowrap"
+                          label={label}
+                          lane={lane}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+                <AssetPriorityDetail asset={asset} onChanged={() => void handlePriorityChanged()} />
+                {isReservedAssetIP(asset.ip) && (
+                  <section className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-2.5">
+                    <div className="flex items-center gap-1.5 font-medium text-[11px] text-amber-700 dark:text-amber-400">
+                      <ShieldAlertIcon className="size-3.5 shrink-0" />
+                      {t("Private or reserved IP")}
+                    </div>
+                    <p className="mt-1 text-[11px] text-muted-foreground leading-relaxed">
+                      {t(
+                        "This IP is private or reserved. Ignore this for internal assets; if a public domain resolves here, a proxy fake-IP or DNS interception is the usual cause, so GeoIP, CDN and some fingerprints cannot be completed. Use real DNS and direct egress on the scan node.",
+                      )}
+                    </p>
+                  </section>
+                )}
+                <section>
+                  <div className="grid grid-cols-2 gap-2">
+                    {metrics.map((metric) => (
+                      <MetricTile
+                        key={metric.label}
+                        label={metric.label}
+                        value={metric.value}
+                        hint={metric.hint}
+                        mono={metric.mono}
+                        valueClass={metric.valueClass}
+                      />
+                    ))}
+                  </div>
+                </section>
+                {collection && <AssetCollectionSummary collection={collection} onOpen={(tab) => setDetailTab(tab)} />}
+                {asset.screenshot_artifact_id && (
+                  <section>
+                    <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                      {t("Screenshot")}
+                    </h3>
+                    <div className="overflow-hidden rounded-lg border bg-muted/20">
+                      <ArtifactImage
+                        artifactId={asset.screenshot_artifact_id}
+                        alt={t("Screenshot")}
+                        expandable
+                        className="max-h-48 w-full object-contain"
+                      />
+                    </div>
+                  </section>
+                )}
+                {(asset.favicon_url || asset.favicon_mmh3) && (
+                  <section>
+                    <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                      {t("Icon")}
+                    </h3>
+                    <div className="flex items-center gap-3 rounded-lg border bg-muted/20 p-3">
+                      <AssetFavicon
+                        asset={asset}
+                        className="size-10 rounded-lg border bg-background object-contain p-1"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-mono text-[11px]">{asset.favicon_mmh3 || "—"}</p>
+                        {iconURL && (
+                          <a
+                            href={iconURL}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-0.5 block truncate text-[10px] text-muted-foreground underline-offset-2 hover:underline"
+                          >
+                            {iconURL}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+                )}
+                {detailGroups.map((section) => (
+                  <section key={section.title}>
+                    <h3 className="mb-2 font-medium text-muted-foreground text-xs tracking-wide">{section.title}</h3>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {section.fields.map((field) => (
+                        <DetailField
+                          key={field.label}
+                          label={field.label}
+                          value={field.value}
+                          mono={field.mono}
+                          wide={field.wide || section.fields.length === 1}
+                          empty={field.empty}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))}
+                {extraEntries.length > 0 && (
+                  <section>
+                    <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                      {t("Source metadata")}
+                    </h3>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {extraEntries.map((entry) => (
+                        <DetailField
+                          key={entry.key}
+                          label={entry.label}
+                          value={entry.value}
+                          mono={entry.mono}
+                          wide={extraEntries.length === 1}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+                {asset.type === "app" && <AppNetworkTargetsCard appId={asset.id} />}
+
+                {asset.bound_domains && asset.bound_domains.length > 0 && (
+                  <DetailList title={t("Bound domains")} items={asset.bound_domains} mono />
+                )}
+                {asset.open_ports && asset.open_ports.length > 0 && (
+                  <DetailList
+                    title={t("Open ports")}
+                    items={asset.open_ports.map(
+                      (port) =>
+                        `${port.port}${port.protocol === "udp" ? "/udp" : ""}${port.service ? `/${port.service}` : ""}`,
+                    )}
+                    mono
+                  />
+                )}
+                {asset.technologies && asset.technologies.length > 0 && (
+                  <DetailList title={t("Technologies")} items={asset.technologies} />
+                )}
+                <section>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Tags")}</h3>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      onClick={() => {
+                        setTagDraft((savedTags ?? asset.tags ?? []).join(", "));
+                        setEditingTags((v) => !v);
+                      }}
+                    >
+                      {editingTags ? t("Cancel") : t("Edit tags")}
+                    </Button>
+                  </div>
+                  {editingTags ? (
+                    <div className="space-y-2">
+                      <Input
+                        value={tagDraft}
+                        onChange={(event) => setTagDraft(event.target.value)}
+                        placeholder="exposed, admin, staging"
+                        className="text-xs"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] text-muted-foreground">{t("Comma-separated tags.")}</p>
+                        <Button
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => {
+                            const tags = [
+                              ...new Set(
+                                tagDraft
+                                  .split(",")
+                                  .map((tag) => tag.trim())
+                                  .filter(Boolean),
+                              ),
+                            ];
+                            api
+                              .updateAssetTags(asset.id, tags)
+                              .then((updated) => {
+                                setSavedTags(updated.tags ?? tags);
+                                setEditingTags(false);
+                                toast.success(t("Tags updated"));
+                              })
+                              .catch((err) =>
+                                toast.error(t("Failed to update tags: {error}", { error: (err as Error).message })),
+                              );
+                          }}
+                        >
+                          {t("Save tags")}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (savedTags ?? asset.tags) && (savedTags ?? asset.tags)!.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(savedTags ?? asset.tags)!.map((tag) => (
+                        <Badge key={tag} variant="outline" className="max-w-full text-[10px]">
+                          <span className="truncate" title={tag}>
+                            {tag}
+                          </span>
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-lg border border-dashed bg-muted/15 p-2 text-muted-foreground text-xs">
+                      {t("No tags yet.")}
+                    </p>
+                  )}
+                </section>
+              </div>
+            )}
+            {detailTab === "family" && (
+              <div>
+                {familyLoading ? (
+                  <div className="flex h-48 items-center justify-center gap-2 text-muted-foreground text-sm">
+                    <RefreshCwIcon className="size-4 animate-spin" />
+                    {t("Loading…")}
+                  </div>
+                ) : familyError ? (
+                  <div className="rounded-xl border border-destructive/25 bg-destructive/[0.04] p-4 text-destructive text-sm">
+                    {familyError}
+                  </div>
+                ) : familyDetail ? (
+                  <FamilyDetailBody
+                    detail={familyDetail}
+                    onOpenAsset={onOpenAsset}
+                    onJump={(type) => {
+                      const root = familyDetail.root_domain;
+                      onClose();
+                      if (type === "root_domain") onOpenType("root_domain", `domain=="${root}"`);
+                      else onOpenType(type, `root_domain=="${root}"`);
+                    }}
+                  />
+                ) : null}
+              </div>
+            )}
+            {detailTab === "details" && (
+              <div className="space-y-6">
+                <section>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                    {t("HTTP detail")}
+                  </h3>
+                  {collection?.http ? (
+                    <AssetHTTPDetailCard detail={collection.http} />
+                  ) : (
+                    <HTTPCollectionNoticeCard
+                      asset={asset}
+                      completion={completion}
+                      loading={collectionLoading}
+                      error={collectionError}
+                      onRetry={() => void loadCollection()}
+                    />
+                  )}
+                </section>
+                <section>
+                  <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("TLS")}</h3>
+                  {certificates.length > 0 ? (
+                    <AssetCertificateCards certificates={certificates} />
+                  ) : (
+                    <p className="rounded-lg border border-dashed bg-muted/15 p-3 text-muted-foreground text-xs">
+                      {completionLaneHint(completion?.http, t("No certificate collected yet."))}
+                    </p>
+                  )}
+                  {tlsMetadata.length > 0 && (
+                    <details className="mt-2 rounded-lg border bg-muted/15 p-3" open={certificates.length === 0}>
+                      <summary className="cursor-pointer font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                        {t("TLS metadata")}
+                        <span className="ml-1.5 font-mono text-[10px] tabular-nums">({tlsMetadata.length})</span>
+                      </summary>
+                      <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                        {tlsMetadata.map((entry) => (
+                          <CollectionKV key={entry.key} label={entry.label} value={entry.value} mono />
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </section>
+                <section>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                      {t("Screenshot")}
+                    </h3>
+                    <span className="text-[11px] text-muted-foreground">
+                      {screenshotReasonHint || t("Missing screenshots are captured automatically.")}
+                    </span>
+                  </div>
+                  {asset.screenshot_artifact_id ? (
+                    <div className="overflow-hidden rounded-lg border bg-muted/20">
+                      <ArtifactImage
+                        artifactId={asset.screenshot_artifact_id}
+                        alt={t("Screenshot")}
+                        expandable
+                        className="max-h-80 w-full object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/15 px-4 py-8 text-center">
+                      <ImageOffIcon className="size-6 text-muted-foreground/60" />
+                      <p className="text-muted-foreground text-xs">
+                        {screenshotReasonHint ||
+                          (href
+                            ? t("The system will capture this screenshot automatically. You can also retry now.")
+                            : t("This asset has no HTTP URL to capture."))}
+                      </p>
+                      {href && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          disabled={screenshotBusy}
+                          onClick={() => void captureScreenshot()}
+                        >
+                          {screenshotBusy ? (
+                            <RefreshCwIcon className="size-3 animate-spin" />
+                          ) : (
+                            <CameraIcon className="size-3" />
+                          )}
+                          {screenshotBusy ? t("Capturing…") : t("Capture now")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </section>
+                {asset.auth && asset.auth.length > 0 && (
+                  <DetailList
+                    title={t("Auth")}
+                    items={asset.auth.map((item) => {
+                      const record = item as Record<string, unknown>;
+                      return firstValue(record.type, record.username, record.name) ?? t("Auth");
+                    })}
+                  />
+                )}
+                {asset.params && asset.params.length > 0 && (
+                  <DetailList
+                    title={t("Params")}
+                    items={asset.params.map((item) => {
+                      const record = item as Record<string, unknown>;
+                      const name = firstValue(record.name) ?? "?";
+                      const location = firstValue(record.location, record.in) ?? "?";
+                      return `${name} (${location})`;
+                    })}
+                    mono
+                  />
+                )}
+                {asset.app_description && (
+                  <section>
+                    <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                      {t("Description")}
+                    </h3>
+                    <p className="whitespace-pre-wrap rounded-lg border bg-muted/20 p-3 text-sm">
+                      {asset.app_description}
+                    </p>
+                  </section>
+                )}
+                {asset.task_ids.length > 0 && (
+                  <DetailList title={t("Tasks")} items={asset.task_ids.map((id) => `#${id}`)} mono />
+                )}
+                {asset.task_source_summary && (
+                  <section>
+                    <h3 className="mb-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                      {t("Source")}
+                    </h3>
+                    <p className="rounded-lg border bg-muted/20 p-3 text-xs">{asset.task_source_summary}</p>
+                  </section>
+                )}
+                {asset.quality === "suspicious" && (
+                  <section className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3">
+                    <div className="flex items-center gap-2 font-medium text-sm">
+                      <ShieldAlertIcon className="size-4 text-amber-600" />
+                      {t("Quality")}: {t("Suspicious")}
+                    </div>
+                    <p className="mt-1 text-muted-foreground text-xs">
+                      {QUALITY_REASON_LABEL[asset.quality_reason ?? ""] ?? t("Unspecified")}
+                    </p>
+                  </section>
+                )}
+              </div>
+            )}
+            {detailTab === "related" && (
+              <AssetLinksPanel
+                links={links}
+                loading={linksLoading}
+                error={linksError}
+                onOpenFinding={(id) => {
+                  onClose();
+                  router.push(`/function/findings/detail?id=${id}`);
+                }}
+                onOpenTask={(id) => {
+                  onClose();
+                  router.push(`/function/tasks/detail?id=${id}`);
+                }}
+                onOpenRelation={(relation) => {
+                  onClose();
+                  if (relation.other_plane === "external") {
+                    if (relation.other_local_id) {
+                      router.push(`/function/assets?plane=external&ref=${relation.other_local_id}`);
+                    }
+                    return;
+                  }
+                  if (relation.other_plane === "intranet" || relation.other_plane === "cloud") {
+                    router.push(`/function/assets?plane=${relation.other_plane}&ref=${relation.other_ref_id}`);
+                  }
+                }}
+              />
+            )}
+            {detailTab === "history" && (
+              <div className="space-y-6">
+                <AssetProvenanceTimeline items={provenance} loading={provenanceLoading} />
+                <AssetServiceTimeline items={scanHistory} loading={scanHistoryLoading} />
+                <AssetScanHistoryTimeline items={scanHistory} loading={scanHistoryLoading} />
+              </div>
+            )}
+            {detailTab === "access" && (
+              <div className="space-y-3">
+                <div>
+                  <h3 className="font-medium text-sm">{t("Access sessions")}</h3>
+                  <p className="text-muted-foreground text-xs">
+                    {t("C2 and WebShell sessions attributed to this asset.")}
+                  </p>
+                </div>
+                {accessError ? (
+                  <div className="rounded-lg border border-destructive/25 bg-destructive/[0.04] p-3 text-destructive text-xs">
+                    {accessError}
+                  </div>
+                ) : (
+                  <AccessSessionList
+                    sessions={accessSessions}
+                    loading={accessLoading}
+                    emptyTitle={t("No Access sessions for this asset")}
+                    emptyDescription={t("Probe a WebShell connection or sync a C2 session to attribute it here.")}
+                  />
+                )}
+              </div>
+            )}
+            {detailTab === "collection" && (
+              <AssetCollectionView
+                asset={asset}
+                collection={collection}
+                loading={collectionLoading}
+                error={collectionError}
+                completion={completion}
+                onRetry={() => void loadCollection()}
+              />
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
+      <AssetCorrectionDialog
+        open={correctionOpen && correctionRefId != null}
+        onOpenChange={setCorrectionOpen}
+        plane="external"
+        ownerScope={correctionScope}
+        refId={correctionRefId}
+        kind={asset.type}
+        name={assetPrimary(asset)}
+        initial={correctionInitial}
+        onCorrected={() => {
+          setCorrectionOpen(false);
+          onRefresh();
+        }}
+      />
+    </>
   );
 }
 

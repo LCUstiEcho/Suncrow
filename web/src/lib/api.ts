@@ -27,6 +27,7 @@ import type {
   AppStoreRow,
   ArchiveBatchItem,
   Asset,
+  AssetCandidateBatchResult,
   AssetCollection,
   AssetCollectionBackfillResult,
   AssetCompletion,
@@ -34,9 +35,14 @@ import type {
   AssetFamilyDetail,
   AssetFamilySummary,
   AssetHealth,
+  AssetIngestBatch,
+  AssetIngestBatchItem,
+  AssetIngestCandidate,
   AssetInterceptRule,
   AssetInterceptRuleInput,
+  AssetLinks,
   AssetOverview,
+  AssetPlane,
   AssetPlaneApplyResult,
   AssetPlaneDetail,
   AssetPlaneDHCPLeaseSnapshot,
@@ -989,18 +995,35 @@ export const api = {
 
   // ---- assets ----
   // Server-side paginated: pass limit/offset, get back the page + full match total.
-  assets: (type = "", limit = 50, offset = 0, companyId: number | null = null, unassigned = false) =>
+  assets: (
+    type = "",
+    limit = 50,
+    offset = 0,
+    companyId: number | null = null,
+    unassigned = false,
+    sort = "",
+    order = "",
+  ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}`,
+      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   asset: (id: number) => get<{ asset: Asset }>(`/assets/${id}`).then((r) => r.asset),
   assetCompletion: (id: number) =>
     get<{ completion: AssetCompletion }>(`/assets/${id}/completion`).then((r) => r.completion),
   updateAssetTags: (id: number, tags: string[]) =>
     patch<{ asset: Asset }>(`/assets/${id}/tags`, { tags }).then((r) => r.asset),
-  searchAssets: (dsl: string, type = "", limit = 50, offset = 0, companyId: number | null = null, unassigned = false) =>
+  searchAssets: (
+    dsl: string,
+    type = "",
+    limit = 50,
+    offset = 0,
+    companyId: number | null = null,
+    unassigned = false,
+    sort = "",
+    order = "",
+  ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}`,
+      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   assetCounts: (taskId = "", companyId: number | null = null, unassigned = false) => {
     const p = new URLSearchParams();
@@ -1042,6 +1065,8 @@ export const api = {
       facetB?: string;
       source?: string;
       missing?: boolean;
+      sort?: string;
+      order?: string;
       limit?: number;
       offset?: number;
       facets?: boolean;
@@ -1057,6 +1082,8 @@ export const api = {
     if (params.facetB) p.set("facet_b", params.facetB);
     if (params.source) p.set("source", params.source);
     if (params.missing !== undefined) p.set("missing", params.missing ? "1" : "0");
+    if (params.sort) p.set("sort", params.sort);
+    if (params.order) p.set("order", params.order);
     if (params.limit) p.set("limit", String(params.limit));
     if (params.offset) p.set("offset", String(params.offset));
     if (params.facets === false) p.set("facets", "0");
@@ -1070,6 +1097,100 @@ export const api = {
     const p = new URLSearchParams();
     if (ownerScope) p.set("owner_scope", ownerScope);
     return get<AssetPlaneDetail>(`/asset-planes/${plane}/items/${refId}?${p.toString()}`);
+  },
+  assetPlaneLinks: (plane: AssetPlaneKind, refId: number, ownerScope: string) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return get<AssetLinks>(`/asset-planes/${plane}/items/${refId}/links?${p.toString()}`);
+  },
+  assetPlaneScreenshotBlob: async (
+    plane: AssetPlaneKind,
+    refId: number,
+    ownerScope: string,
+    inline = true,
+    thumb = false,
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    if (inline) p.set("inline", "1");
+    if (thumb) p.set("thumb", "1");
+    const r = await apiFetch(`/asset-planes/${plane}/items/${refId}/screenshot?${p.toString()}`);
+    if (!r.ok) throw new Error(await errorMessage(r, t("Failed to load screenshot")));
+    return r.blob();
+  },
+  assetPlaneCandidates: (
+    plane: AssetPlane,
+    params: { ownerScope: string; state?: string; kind?: string; sourceKind?: string; limit?: number; offset?: number },
+  ) => {
+    const p = new URLSearchParams();
+    if (params.ownerScope) p.set("owner_scope", params.ownerScope);
+    if (params.state) p.set("state", params.state);
+    if (params.kind) p.set("kind", params.kind);
+    if (params.sourceKind) p.set("source_kind", params.sourceKind);
+    if (params.limit) p.set("limit", String(params.limit));
+    if (params.offset) p.set("offset", String(params.offset));
+    return get<{ candidates: AssetIngestCandidate[]; count: number; total: number }>(
+      `/asset-planes/${plane}/candidates?${p.toString()}`,
+    ).then((r) => ({
+      candidates: arr(r?.candidates),
+      count: Number(r?.count ?? 0),
+      total: Number(r?.total ?? 0),
+    }));
+  },
+  resolveAssetCandidate: (
+    plane: AssetPlane,
+    ownerScope: string,
+    id: number,
+    input: { action: "promote" | "merge" | "reject"; target_ref_id?: number; reason?: string },
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<{ candidate: AssetIngestCandidate }>(
+      `/asset-planes/${plane}/candidates/${id}/resolve?${p.toString()}`,
+      input,
+    );
+  },
+  resolveAssetCandidatesBatch: (
+    plane: AssetPlane,
+    ownerScope: string,
+    input: { action: "promote" | "reject"; ids: number[]; reason?: string },
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetCandidateBatchResult>(`/asset-planes/${plane}/candidates/resolve-batch?${p.toString()}`, input);
+  },
+  assetPlaneIngestBatches: (
+    plane: AssetPlane,
+    params: { ownerScope: string; status?: string; sourceKind?: string; limit?: number; offset?: number },
+  ) => {
+    const p = new URLSearchParams();
+    if (params.ownerScope) p.set("owner_scope", params.ownerScope);
+    if (params.status) p.set("status", params.status);
+    if (params.sourceKind) p.set("source_kind", params.sourceKind);
+    if (params.limit) p.set("limit", String(params.limit));
+    if (params.offset) p.set("offset", String(params.offset));
+    return get<{ batches: AssetIngestBatch[]; count: number; total: number }>(
+      `/asset-planes/${plane}/ingest/batches?${p.toString()}`,
+    ).then((r) => ({ batches: arr(r?.batches), count: Number(r?.count ?? 0), total: Number(r?.total ?? 0) }));
+  },
+  assetPlaneIngestBatchItems: (plane: AssetPlane, ownerScope: string, batchId: number, limit = 100, offset = 0) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    p.set("limit", String(limit));
+    p.set("offset", String(offset));
+    return get<{ items: AssetIngestBatchItem[]; count: number; total: number }>(
+      `/asset-planes/${plane}/ingest/batches/${batchId}/items?${p.toString()}`,
+    ).then((r) => ({ items: arr(r?.items), count: Number(r?.count ?? 0), total: Number(r?.total ?? 0) }));
+  },
+  correctAssetPlaneItem: (
+    plane: AssetPlane,
+    ownerScope: string,
+    refId: number,
+    input: { fields: Record<string, unknown>; evidence?: Record<string, unknown>; reason: string },
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<{ result?: unknown }>(`/asset-planes/${plane}/items/${refId}/corrections?${p.toString()}`, input);
   },
   assetPlaneImportDHCPLeases: (
     plane: AssetPlaneKind,
@@ -1225,6 +1346,7 @@ export const api = {
     get<{ asset_id: number; observations: AssetScanHistoryItem[]; count: number; total: number }>(
       `/assets/${id}/scan-history?limit=${limit}&offset=${offset}`,
     ),
+  assetLinks: (id: number) => get<AssetLinks>(`/assets/${id}/links`),
   assetCollection: (id: number) => get<{ asset: Asset; collection: AssetCollection }>(`/assets/${id}/collection`),
   assetCollectionBackfill: (params: { companyId?: number | null; limit?: number; dryRun?: boolean }) =>
     post<AssetCollectionBackfillResult>("/assets/collection-backfill", {

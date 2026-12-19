@@ -1533,8 +1533,74 @@ RETURNING id, (xmax = 0)`,
 // Query helpers
 // =====================================================================
 
+// AssetSortField is a validated sort key for asset list queries.
+type AssetSortField string
+
+const (
+	AssetSortLastSeen  AssetSortField = "last_seen"
+	AssetSortCreatedAt AssetSortField = "created_at"
+	AssetSortUpdatedAt AssetSortField = "updated_at"
+)
+
+// AssetSort is a validated ORDER BY choice for asset list queries.
+type AssetSort struct {
+	Field AssetSortField
+	Desc  bool
+}
+
+// DefaultAssetSort is the historical newest-first ordering.
+func DefaultAssetSort() AssetSort {
+	return AssetSort{Field: AssetSortLastSeen, Desc: true}
+}
+
+// ParseAssetSort validates API sort/order parameters. Empty values fall back
+// to the default ordering; unknown values are rejected with a stable code.
+func ParseAssetSort(field, order string) (AssetSort, error) {
+	field = strings.ToLower(strings.TrimSpace(field))
+	order = strings.ToLower(strings.TrimSpace(order))
+	if field == "" {
+		field = string(AssetSortLastSeen)
+	}
+	switch AssetSortField(field) {
+	case AssetSortLastSeen, AssetSortCreatedAt, AssetSortUpdatedAt:
+	default:
+		return AssetSort{}, fmt.Errorf("invalid_sort")
+	}
+	desc := true
+	switch order {
+	case "", "desc":
+		desc = true
+	case "asc":
+		desc = false
+	default:
+		return AssetSort{}, fmt.Errorf("invalid_order")
+	}
+	return AssetSort{Field: AssetSortField(field), Desc: desc}, nil
+}
+
+// orderByClause returns a whitelisted ORDER BY fragment with a stable id
+// tiebreaker. The column name comes from the constants above, never from input.
+func (s AssetSort) orderByClause() string {
+	column := "last_seen"
+	switch s.Field {
+	case AssetSortCreatedAt:
+		column = "created_at"
+	case AssetSortUpdatedAt:
+		column = "updated_at"
+	}
+	if s.Desc {
+		return column + " DESC, id DESC"
+	}
+	return column + " ASC, id ASC"
+}
+
 // QueryByType returns assets rows of a given type, newest first.
 func (s *AssetStore) QueryByType(typ string, limit, offset int) ([]*Asset, error) {
+	return s.QueryByTypeSorted(typ, limit, offset, DefaultAssetSort())
+}
+
+// QueryByTypeSorted is QueryByType with a validated sort order.
+func (s *AssetStore) QueryByTypeSorted(typ string, limit, offset int, sort AssetSort) ([]*Asset, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -1543,7 +1609,7 @@ func (s *AssetStore) QueryByType(typ string, limit, offset int) ([]*Asset, error
 	}
 	rows, err := s.db.Query(assetSelectCols+`
 WHERE type = $1 AND COALESCE(quality,'ok') = 'ok'
-ORDER BY last_seen DESC, id DESC
+ORDER BY `+sort.orderByClause()+`
 LIMIT $2 OFFSET $3`, typ, limit, offset)
 	if err != nil {
 		return nil, err
@@ -1562,13 +1628,18 @@ func (s *AssetStore) CountByType(typ string) (int, error) {
 // QueryByCompany returns assets for a company, optionally filtered by type.
 // limit <= 0 means no limit.
 func (s *AssetStore) QueryByCompany(companyID int64, typ string, limit, offset int) ([]*Asset, error) {
+	return s.QueryByCompanySorted(companyID, typ, limit, offset, DefaultAssetSort())
+}
+
+// QueryByCompanySorted is QueryByCompany with a validated sort order.
+func (s *AssetStore) QueryByCompanySorted(companyID int64, typ string, limit, offset int, sort AssetSort) ([]*Asset, error) {
 	q := assetSelectCols + ` WHERE company_id = $1 AND COALESCE(quality,'ok') = 'ok'`
 	args := []any{companyID}
 	if typ != "" {
 		args = append(args, typ)
 		q += fmt.Sprintf(` AND type = $%d`, len(args))
 	}
-	q += pageClause(&args, limit, offset)
+	q += pageClauseSorted(&args, limit, offset, sort)
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -1591,13 +1662,18 @@ func (s *AssetStore) CountByCompany(companyID int64, typ string) (int, error) {
 
 // QueryUnassigned returns assets with no company, optionally filtered by type.
 func (s *AssetStore) QueryUnassigned(typ string, limit, offset int) ([]*Asset, error) {
+	return s.QueryUnassignedSorted(typ, limit, offset, DefaultAssetSort())
+}
+
+// QueryUnassignedSorted is QueryUnassigned with a validated sort order.
+func (s *AssetStore) QueryUnassignedSorted(typ string, limit, offset int, sort AssetSort) ([]*Asset, error) {
 	q := assetSelectCols + ` WHERE company_id IS NULL AND COALESCE(quality,'ok') = 'ok'`
 	args := []any{}
 	if typ != "" {
 		args = append(args, typ)
 		q += ` AND type = $1`
 	}
-	q += pageClause(&args, limit, offset)
+	q += pageClauseSorted(&args, limit, offset, sort)
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -1639,7 +1715,11 @@ func (s *AssetStore) UpdateAssetTags(assetID int64, tags []string) (*Asset, erro
 }
 
 func pageClause(args *[]any, limit, offset int) string {
-	q := ` ORDER BY last_seen DESC, id DESC`
+	return pageClauseSorted(args, limit, offset, DefaultAssetSort())
+}
+
+func pageClauseSorted(args *[]any, limit, offset int, sort AssetSort) string {
+	q := ` ORDER BY ` + sort.orderByClause()
 	if limit > 0 {
 		*args = append(*args, limit)
 		q += fmt.Sprintf(` LIMIT $%d`, len(*args))
@@ -1653,13 +1733,18 @@ func pageClause(args *[]any, limit, offset int) string {
 
 // QueryByTask returns assets rows that have a given task_id in task_ids.
 func (s *AssetStore) QueryByTask(taskID int64, typ string, limit, offset int) ([]*Asset, error) {
+	return s.QueryByTaskSorted(taskID, typ, limit, offset, DefaultAssetSort())
+}
+
+// QueryByTaskSorted is QueryByTask with a validated sort order.
+func (s *AssetStore) QueryByTaskSorted(taskID int64, typ string, limit, offset int, sort AssetSort) ([]*Asset, error) {
 	q := assetSelectCols + ` WHERE $1 = ANY(task_ids) AND COALESCE(quality,'ok') = 'ok'`
 	args := []any{taskID}
 	if typ != "" {
 		args = append(args, typ)
 		q += fmt.Sprintf(` AND type = $%d`, len(args))
 	}
-	q += pageClause(&args, limit, offset)
+	q += pageClauseSorted(&args, limit, offset, sort)
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err

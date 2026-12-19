@@ -318,7 +318,7 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID,
 	}
 	if payload.Asset != nil {
 		if assetPlane == scan.AssetPlaneIntranet && intranetCtx != nil {
-			refs, err := applyIntranetScanObservationTx(tx, *intranetCtx, jobNetworkScopeID, payload.Asset, obs)
+			refs, err := applyIntranetScanObservationTx(tx, *intranetCtx, jobNetworkScopeID, payload.Asset, obs, payload.ScreenshotArtifactID)
 			if err != nil {
 				return out, err
 			}

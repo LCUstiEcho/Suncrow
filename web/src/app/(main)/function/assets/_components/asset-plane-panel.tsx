@@ -2,6 +2,8 @@
 
 import * as React from "react";
 
+import { useRouter } from "next/navigation";
+
 import {
   ArrowRightIcon,
   BoxesIcon,
@@ -39,9 +41,11 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import type {
+  AssetLinks,
   AssetOwnerScope,
   AssetPlaneCapability,
   AssetPlaneDetail,
@@ -50,10 +54,15 @@ import type {
   AssetPlaneKind,
   AssetPlaneList,
   AssetPlaneOverview,
+  AssetPlaneRelation,
   Company,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
 
+import { ArtifactImage } from "./artifact-image";
+import { AssetCorrectionDialog } from "./asset-correction-dialog";
+import { AssetLinksPanel } from "./asset-links-panel";
 import { planeText } from "./asset-plane-i18n";
 import {
   buildPlaneSummaryCards,
@@ -71,6 +80,13 @@ import {
   statusTone,
 } from "./asset-plane-shared";
 import { AssetPlaneSourcesManager } from "./asset-plane-sources-manager";
+import {
+  ALL_ASSET_SORT_KEYS,
+  type AssetSortKey,
+  AssetSortSelect,
+  defaultSortOrder,
+  PLANE_SORT_KEYS,
+} from "./asset-sort-select";
 
 type FilterState = {
   joinState?: string;
@@ -472,18 +488,67 @@ export function AssetPlanePanel({
   const [reassignOpen, setReassignOpen] = React.useState(false);
   const [reassignTarget, setReassignTarget] = React.useState(ownerScope);
   const [reassigning, setReassigning] = React.useState(false);
+  const [links, setLinks] = React.useState<AssetLinks | null>(null);
+  const [linksLoading, setLinksLoading] = React.useState(false);
+  const [linksError, setLinksError] = React.useState("");
+  const [correctionOpen, setCorrectionOpen] = React.useState(false);
   const requestSeq = React.useRef(0);
+  const router = useRouter();
+  const { can } = useAuth();
+  const canOperate = can("operate");
+  const canCorrect = canOperate && ownerScope.startsWith("company:");
+  const [urlSort, setUrlSort] = useQueryState("sort", "last_seen", ALL_ASSET_SORT_KEYS);
+  const [urlOrder, setUrlOrder] = useQueryState("order", "", ["asc", "desc"]);
+  const [urlRef, setUrlRef] = useQueryState("ref", "");
+  const sort = (PLANE_SORT_KEYS.includes(urlSort as AssetSortKey) ? urlSort : "last_seen") as AssetSortKey;
+  const order: "asc" | "desc" = urlOrder === "asc" || urlOrder === "desc" ? urlOrder : defaultSortOrder(sort);
 
+  const scopeKeyRef = React.useRef(`${plane}:${ownerScope}`);
   // biome-ignore lint/correctness/useExhaustiveDependencies: plane or owner scope changes reset local view state.
   React.useEffect(() => {
+    const key = `${plane}:${ownerScope}`;
+    if (scopeKeyRef.current === key) return;
+    scopeKeyRef.current = key;
     setQueryInput("");
     setQuery("");
     setFilters({});
     setPage(0);
     setSelectedRefId(null);
     setDetail(null);
+    setLinks(null);
+    setLinksError("");
     setExpandedFacets(new Set());
-  }, [plane, ownerScope]);
+    setUrlRef("");
+  }, [plane, ownerScope, setUrlRef]);
+
+  // Deep links (`?plane=intranet&ref=<ref id>`) open the asset detail sheet.
+  React.useEffect(() => {
+    if (!urlRef) return;
+    const refID = Number(urlRef);
+    if (!Number.isFinite(refID) || refID <= 0) return;
+    setSelectedRefId((current) => (current === refID ? current : refID));
+  }, [urlRef]);
+
+  const openItem = React.useCallback(
+    (refID: number) => {
+      setSelectedRefId(refID);
+      setUrlRef(String(refID));
+    },
+    [setUrlRef],
+  );
+
+  const closeItem = React.useCallback(() => {
+    setSelectedRefId(null);
+    setDetail(null);
+    setLinks(null);
+    setLinksError("");
+    setUrlRef("");
+  }, [setUrlRef]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sort changes restart pagination.
+  React.useEffect(() => {
+    setPage(0);
+  }, [sort, order]);
 
   const previousType = React.useRef(effectiveType);
   React.useEffect(() => {
@@ -551,6 +616,8 @@ export function AssetPlanePanel({
         facetB: filters.facetB,
         source: filters.source,
         missing: filters.missing,
+        sort,
+        order,
         limit: pageSize,
         offset: page * pageSize,
         facets: true,
@@ -575,7 +642,7 @@ export function AssetPlanePanel({
     return () => {
       cancelled = true;
     };
-  }, [plane, ownerScope, effectiveType, query, filters, page, pageSize, refreshTick]);
+  }, [plane, ownerScope, effectiveType, query, filters, sort, order, page, pageSize, refreshTick]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshTick is an explicit manual reload trigger.
   React.useEffect(() => {
@@ -594,6 +661,7 @@ export function AssetPlanePanel({
         if (cancelled) return;
         setSelectedRefId(null);
         setDetail(null);
+        setUrlRef("");
         toast.error(
           planeText("加载资产详情失败：", "Failed to load asset details: ") +
             String((error as Error)?.message ?? error),
@@ -605,7 +673,64 @@ export function AssetPlanePanel({
     return () => {
       cancelled = true;
     };
+  }, [plane, ownerScope, selectedRefId, refreshTick, setUrlRef]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshTick is an explicit manual reload trigger.
+  React.useEffect(() => {
+    if (selectedRefId == null) {
+      setLinks(null);
+      setLinksError("");
+      return;
+    }
+    let cancelled = false;
+    setLinksLoading(true);
+    setLinksError("");
+    api
+      .assetPlaneLinks(plane, selectedRefId, ownerScope)
+      .then((data) => {
+        if (!cancelled) setLinks(data);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setLinks(null);
+        setLinksError(String((error as Error)?.message ?? error));
+      })
+      .finally(() => {
+        if (!cancelled) setLinksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [plane, ownerScope, selectedRefId, refreshTick]);
+
+  const openRelation = React.useCallback(
+    (relation: AssetPlaneRelation) => {
+      if (relation.other_plane === plane) {
+        openItem(relation.other_ref_id);
+        return;
+      }
+      if (relation.other_plane === "external") {
+        if (relation.other_local_id == null) {
+          toast.error(
+            planeText("目标资产不存在或不在可见范围内。", "The target asset is unavailable or outside your scope."),
+          );
+          return;
+        }
+        closeItem();
+        router.push(`/function/assets?plane=external&ref=${relation.other_local_id}`);
+        return;
+      }
+      if (relation.other_plane === "intranet" || relation.other_plane === "cloud") {
+        closeItem();
+        router.push(`/function/assets?plane=${relation.other_plane}&ref=${relation.other_ref_id}`);
+        return;
+      }
+      toast.error(
+        planeText("目标资产不存在或不在可见范围内。", "The target asset is unavailable or outside your scope."),
+      );
+    },
+    [plane, openItem, closeItem, router],
+  );
 
   const counts = overview?.counts ?? {};
   const capabilities = overview?.capabilities ?? [];
@@ -813,7 +938,7 @@ export function AssetPlanePanel({
                   {planeText(`清除筛选 (${activeFilterCount})`, `Clear filters (${activeFilterCount})`)}
                 </Button>
               )}
-              <div className="ml-auto flex min-w-[220px] flex-1 items-center justify-end gap-2 sm:max-w-xl">
+              <div className="ml-auto flex min-w-[220px] flex-1 items-center justify-end gap-2 sm:max-w-2xl">
                 <div className="relative w-full max-w-md">
                   <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -834,6 +959,13 @@ export function AssetPlanePanel({
                     </button>
                   )}
                 </div>
+                <AssetSortSelect
+                  value={sort}
+                  keys={PLANE_SORT_KEYS}
+                  onChange={(next) => setUrlSort(next)}
+                  order={order}
+                  onOrderChange={(next) => setUrlOrder(next)}
+                />
                 <Button variant="outline" size="sm" className="h-9 shrink-0" onClick={refresh}>
                   <RefreshCwIcon className={cn("size-3.5", (listLoading || overviewLoading) && "animate-spin")} />
                 </Button>
@@ -1014,18 +1146,23 @@ export function AssetPlanePanel({
                             <TableRow
                               key={item.ref_id}
                               tabIndex={0}
-                              onClick={() => setSelectedRefId(item.ref_id)}
+                              onClick={() => openItem(item.ref_id)}
                               onKeyDown={(event) => {
                                 if (event.key === "Enter" || event.key === " ") {
                                   event.preventDefault();
-                                  setSelectedRefId(item.ref_id);
+                                  openItem(item.ref_id);
                                 }
                               }}
                               className="group h-14 cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
                             >
                               {columns.map((column) => (
                                 <TableCell key={column.key} className={column.className}>
-                                  <PlaneTableCell plane={plane} column={column.key} item={item} />
+                                  <PlaneTableCell
+                                    plane={plane}
+                                    column={column.key}
+                                    item={item}
+                                    ownerScope={ownerScope}
+                                  />
                                 </TableCell>
                               ))}
                             </TableRow>
@@ -1099,8 +1236,7 @@ export function AssetPlanePanel({
         open={selectedRefId != null}
         onOpenChange={(open) => {
           if (!open) {
-            setSelectedRefId(null);
-            setDetail(null);
+            closeItem();
           }
         }}
       >
@@ -1132,11 +1268,41 @@ export function AssetPlanePanel({
                 canReassign={
                   plane === "intranet" ? companies.length > 0 : Boolean(companies.length) || ownerScope !== "unassigned"
                 }
+                ownerScope={ownerScope}
+                links={links}
+                linksLoading={linksLoading}
+                linksError={linksError}
+                onOpenFinding={(id) => {
+                  closeItem();
+                  router.push(`/function/findings/detail?id=${id}`);
+                }}
+                onOpenTask={(id) => {
+                  closeItem();
+                  router.push(`/function/tasks/detail?id=${id}`);
+                }}
+                onOpenRelation={openRelation}
+                canCorrect={canCorrect}
+                onCorrect={() => setCorrectionOpen(true)}
               />
             ) : null}
           </div>
         </SheetContent>
       </Sheet>
+
+      <AssetCorrectionDialog
+        open={correctionOpen && detail != null}
+        onOpenChange={setCorrectionOpen}
+        plane={plane}
+        ownerScope={ownerScope}
+        refId={detail?.item.ref_id ?? null}
+        kind={detail?.item.kind ?? ""}
+        name={detail?.item.name ?? ""}
+        initial={(detail?.fields ?? {}) as Record<string, unknown>}
+        onCorrected={() => {
+          setCorrectionOpen(false);
+          refresh();
+        }}
+      />
 
       <Dialog open={reassignOpen} onOpenChange={(open) => !reassigning && setReassignOpen(open)}>
         <DialogContent className="sm:max-w-md">
@@ -1616,11 +1782,29 @@ function DetailBody({
   ownerLabel,
   onReassign,
   canReassign,
+  ownerScope,
+  links,
+  linksLoading,
+  linksError,
+  onOpenFinding,
+  onOpenTask,
+  onOpenRelation,
+  canCorrect,
+  onCorrect,
 }: {
   detail: AssetPlaneDetail;
   ownerLabel: string;
   onReassign: () => void;
   canReassign: boolean;
+  ownerScope: string;
+  links: AssetLinks | null;
+  linksLoading: boolean;
+  linksError: string;
+  onOpenFinding: (id: number) => void;
+  onOpenTask: (id: number) => void;
+  onOpenRelation: (relation: AssetPlaneRelation) => void;
+  canCorrect: boolean;
+  onCorrect: () => void;
 }) {
   const item = detail.item;
   const fields = Object.entries(detail.fields).flatMap(([key, value]) => {
@@ -1747,6 +1931,11 @@ function DetailBody({
               ? planeText("归入企业", "Assign to company")
               : planeText("调整归属", "Change owner")}
           </Button>
+          {canCorrect && (
+            <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={onCorrect}>
+              {planeText("人工修正", "Correct fields")}
+            </Button>
+          )}
         </div>
         {item.critical_roles && item.critical_roles.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -1758,6 +1947,20 @@ function DetailBody({
           </div>
         )}
       </div>
+
+      {detail.plane === "intranet" && item.kind === "app" && item.screenshot_artifact_id ? (
+        <section>
+          <h3 className="mb-2 font-medium text-muted-foreground text-xs">{planeText("页面截图", "Screenshot")}</h3>
+          <ArtifactImage
+            artifactId={item.screenshot_artifact_id}
+            alt={item.name}
+            expandable
+            loader={(thumb) => api.assetPlaneScreenshotBlob("intranet", item.ref_id, ownerScope, true, thumb)}
+            loaderKey={`intranet:${item.ref_id}:${ownerScope}`}
+            className="h-56 w-full rounded-lg border bg-muted/20 object-contain"
+          />
+        </section>
+      ) : null}
 
       {missingFields.length > 0 && (
         <section className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2.5">
@@ -2023,59 +2226,21 @@ function DetailBody({
 
       <section>
         <h3 className="mb-2 font-medium text-muted-foreground text-xs">
-          {planeText("关系", "Relations")}
-          <span className="ml-1.5 font-mono text-[10px] opacity-70">{detail.relations.length}</span>
+          {planeText("关联", "Related")}
+          <span className="ml-1.5 font-mono text-[10px] opacity-70">
+            {(links?.counts.findings ?? 0) +
+              (links?.counts.tasks ?? 0) +
+              (links?.counts.relations ?? detail.relations.length)}
+          </span>
         </h3>
-        {detail.relations.length === 0 ? (
-          <p className="rounded-lg border border-dashed bg-muted/10 px-3 py-3 text-muted-foreground text-xs">
-            {planeText("暂未建立跨对象关系。", "No relations recorded yet.")}
-          </p>
-        ) : (
-          <div className="space-y-1.5">
-            {detail.relations.map((relation, index) => (
-              <div
-                key={`${relation.other_ref_id}:${relation.relation_kind}:${index}`}
-                className="rounded-lg border border-border/70 bg-muted/10 px-3 py-2 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <WaypointsIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium">{relation.relation_kind}</span>
-                  </span>
-                  <Badge variant="outline" className="text-[10px] font-normal">
-                    {relation.state}
-                  </Badge>
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-muted-foreground text-[11px]">
-                  <span>{relation.endpoint_role === "outgoing" ? "→" : "←"}</span>
-                  <span>
-                    {planeTypeLabel(relation.other_plane === "cloud" ? "cloud" : "intranet", relation.other_kind)}
-                  </span>
-                  <span className="truncate text-foreground">{relation.other_name}</span>
-                  <span>· {relation.other_plane}</span>
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground">
-                  {relation.source_kind && <span>{sourceLabel(relation.source_kind)}</span>}
-                  {relation.confidence > 0 && (
-                    <span>
-                      {planeText(
-                        `置信度 ${Math.round(relation.confidence * 100)}%`,
-                        `Confidence ${Math.round(relation.confidence * 100)}%`,
-                      )}
-                    </span>
-                  )}
-                  <span>
-                    {planeText("最近确认", "Last confirmed")}{" "}
-                    {formatShortDateTime(relation.confirmed_at ?? relation.last_seen, {
-                      seconds: false,
-                      empty: planeText("未确认", "Unconfirmed"),
-                    })}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <AssetLinksPanel
+          links={links}
+          loading={linksLoading}
+          error={linksError}
+          onOpenFinding={onOpenFinding}
+          onOpenTask={onOpenTask}
+          onOpenRelation={onOpenRelation}
+        />
       </section>
     </>
   );
@@ -2153,6 +2318,7 @@ function TextCell({ text, mono, title }: { text: string; mono?: boolean; title?:
 function columnsFor(plane: AssetPlaneKind, type: string): ColumnDef[] {
   const col = {
     asset: { key: "asset", label: planeText("资产", "Asset"), className: "min-w-[200px] max-w-[320px]" },
+    thumbnail: { key: "thumbnail", label: planeText("截图", "Screenshot"), className: "w-[104px]" },
     kind: { key: "kind", label: planeText("类型", "Type") },
     roles: { key: "roles", label: planeText("关键角色", "Critical roles") },
     join: { key: "join", label: planeText("加域状态", "Join state") },
@@ -2254,7 +2420,7 @@ function columnsFor(plane: AssetPlaneKind, type: string): ColumnDef[] {
           col.lastSeen,
         ];
       case "app":
-        return [col.asset, col.url, col.hostService, col.techStack, col.authMethod, col.lastSeen];
+        return [col.thumbnail, col.asset, col.url, col.hostService, col.techStack, col.authMethod, col.lastSeen];
       case "endpoint":
         return [col.asset, col.path, col.method, col.app, col.authMethod, col.lastSeen];
       default:
@@ -2292,8 +2458,34 @@ function PlaneTableHeader({ columns }: { columns: ColumnDef[] }) {
   );
 }
 
-function PlaneTableCell({ plane, column, item }: { plane: AssetPlaneKind; column: string; item: AssetPlaneItem }) {
+function PlaneTableCell({
+  plane,
+  column,
+  item,
+  ownerScope,
+}: {
+  plane: AssetPlaneKind;
+  column: string;
+  item: AssetPlaneItem;
+  ownerScope: string;
+}) {
   switch (column) {
+    case "thumbnail": {
+      if (!item.screenshot_artifact_id) {
+        return <span className="text-muted-foreground text-xs">—</span>;
+      }
+      return (
+        <ArtifactImage
+          artifactId={item.screenshot_artifact_id}
+          alt={item.name}
+          thumbnail
+          deferLoad
+          loader={(thumb) => api.assetPlaneScreenshotBlob("intranet", item.ref_id, ownerScope, true, thumb)}
+          loaderKey={`intranet:${item.ref_id}:${ownerScope}`}
+          className="h-9 w-16 rounded-md border bg-muted/30 object-cover"
+        />
+      );
+    }
     case "asset": {
       const Icon = planeTypeIcon(plane, item.kind);
       return (

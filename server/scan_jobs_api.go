@@ -409,6 +409,13 @@ func (s *Server) downloadScanArtifact(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.serveScanArtifactResponse(w, r, a)
+}
+
+// serveScanArtifactResponse streams a stored artifact with the shared
+// thumbnail, inline and content-disposition semantics. Callers must have
+// authorized access to the artifact before calling.
+func (s *Server) serveScanArtifactResponse(w http.ResponseWriter, r *http.Request, a *scan.Artifact) {
 	path, err := s.confineScanArtifactPath(a.StoragePath)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

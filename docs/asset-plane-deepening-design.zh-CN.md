@@ -1,7 +1,7 @@
 # 资产页深化落地方案：外网优先，内网、云依次
 
-> 状态：设计定稿，待实施（本次只落地文档，不改代码）。
-> 日期：2026-12-19。基线：`main` / `fb9ef82a`。
+> 状态：已实施（Phase A / B / C 代码落地并通过验证）。
+> 日期：2026-12-19。基线：`main` / `f61372c5`。
 > 关联文档：[`asset-resource-planes-design.zh-CN.md`](asset-resource-planes-design.zh-CN.md)、[`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md)、[`scan-plane-roadmap.zh-CN.md`](scan-plane-roadmap.zh-CN.md)。
 >
 > 本文是 v0.1.1 资产页“下一轮迭代”的实施方案：先补齐外网的四个真实缺口，再把同一套能力按内网、云的顺序对齐。文中引用的现有实现以基线提交为准。
@@ -382,17 +382,17 @@ CREATE INDEX IF NOT EXISTS idx_intranet_apps_screenshot
 
 ## 10. 验收清单
 
-- [ ] A1 外网排序：接口、UI、URL 持久化、单测
-- [ ] A2 外网详情关联页签：接口、可见性、跳转、空态
-- [ ] A3 治理中心：`reason` 审计、批量 resolve、人工修正表单、候选 / 批次界面
-- [ ] A4 外网一致性与 i18n 回归
-- [ ] B1 内网截图：`0132`、传递、校验、受限路由、缩略图 / 放大
-- [ ] B2 内网检索（`subtype` / `attrs_json`）与排序
-- [ ] B3 内网详情关联与关系跳转（含 `other_plane` 修复）
-- [ ] B4 企业页跨资源域关系总览
-- [ ] C1 云 `unassigned` 数据源只读修复
-- [ ] C2 云检索 / 排序 / 关联对齐复验
-- [ ] 全量 Go / PG / Web 验证通过；无回归
+- [x] A1 外网排序：接口、UI、URL 持久化、单测
+- [x] A2 外网详情关联页签：接口、可见性、跳转、空态
+- [x] A3 治理中心：`reason` 审计、批量 resolve、人工修正表单、候选 / 批次界面
+- [x] A4 外网一致性与 i18n 回归（五套词典同步）
+- [x] B1 内网截图：`0132`、传递、校验、受限路由、缩略图 / 放大
+- [x] B2 内网检索（`subtype` / `attrs_json`）与排序
+- [x] B3 内网详情关联与关系跳转（含 `other_plane` 修复）
+- [x] B4 企业页跨资源域关系总览
+- [x] C1 云 `unassigned` 数据源只读修复
+- [x] C2 云检索 / 排序 / 关联对齐复验（复用 B2/B3 实现）
+- [x] 相关包 Go / PG / Web 验证通过（`db`、`server`、`scan` 等全通过；`sandbox` 两个 compose 配置测试为既有环境失败，与本次改动无关）
 
 ## 11. 风险、非目标与回滚
 
@@ -407,4 +407,4 @@ CREATE INDEX IF NOT EXISTS idx_intranet_apps_screenshot
 
 | 日期 | Phase | 提交 | 说明 |
 | --- | --- | --- | --- |
-| — | — | — | 待实施 |
+| 2026-12-19 | A / B / C | 本次提交 | 落地 A1 排序、A2 外网关联、A3 治理中心与 reason 审计、B1 内网截图闭环（`0132`）、B2 内网检索排序、B3 关联跳转、B4 企业关系总览、C1 云数据源只读、C2 云复用复验（`0133`）；五套 i18n 词典同步；新增排序 / 转义单测 |

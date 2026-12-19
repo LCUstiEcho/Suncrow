@@ -683,15 +683,25 @@ func (s *AssetStore) QueryDSL(dsl, typ string, taskID int64, limit, offset int) 
 // QueryDSLForCompany is QueryDSL narrowed to one company's assets (companyID > 0).
 // The company clause is ANDed outside the compiled DSL, so no DSL text can escape it.
 func (s *AssetStore) QueryDSLForCompany(dsl, typ string, taskID, companyID int64, limit, offset int) ([]*Asset, error) {
-	return s.queryDSLScoped(dsl, typ, taskID, companyID, false, limit, offset)
+	return s.queryDSLScoped(dsl, typ, taskID, companyID, false, limit, offset, DefaultAssetSort())
+}
+
+// QueryDSLForCompanySorted is QueryDSLForCompany with a validated sort order.
+func (s *AssetStore) QueryDSLForCompanySorted(dsl, typ string, taskID, companyID int64, limit, offset int, sort AssetSort) ([]*Asset, error) {
+	return s.queryDSLScoped(dsl, typ, taskID, companyID, false, limit, offset, sort)
 }
 
 // QueryDSLUnassigned is QueryDSL restricted to assets with no company.
 func (s *AssetStore) QueryDSLUnassigned(dsl, typ string, limit, offset int) ([]*Asset, error) {
-	return s.queryDSLScoped(dsl, typ, 0, 0, true, limit, offset)
+	return s.queryDSLScoped(dsl, typ, 0, 0, true, limit, offset, DefaultAssetSort())
 }
 
-func (s *AssetStore) queryDSLScoped(dsl, typ string, taskID, companyID int64, unassigned bool, limit, offset int) ([]*Asset, error) {
+// QueryDSLUnassignedSorted is QueryDSLUnassigned with a validated sort order.
+func (s *AssetStore) QueryDSLUnassignedSorted(dsl, typ string, limit, offset int, sort AssetSort) ([]*Asset, error) {
+	return s.queryDSLScoped(dsl, typ, 0, 0, true, limit, offset, sort)
+}
+
+func (s *AssetStore) queryDSLScoped(dsl, typ string, taskID, companyID int64, unassigned bool, limit, offset int, sort AssetSort) ([]*Asset, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -724,7 +734,7 @@ func (s *AssetStore) queryDSLScoped(dsl, typ string, taskID, companyID int64, un
 	where += " AND COALESCE(quality,'ok') = 'ok'"
 	args = append(args, limit, offset)
 	q := assetSelectCols + " WHERE " + where +
-		fmt.Sprintf(" ORDER BY last_seen DESC, id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+		fmt.Sprintf(" ORDER BY %s LIMIT $%d OFFSET $%d", sort.orderByClause(), len(args)-1, len(args))
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err

@@ -74,20 +74,23 @@ type AssetCandidateFilter struct {
 }
 
 type AssetCandidate struct {
-	ID            int64           `json:"id"`
-	OwnerScopeID  int64           `json:"owner_scope_id"`
-	Plane         string          `json:"plane"`
-	Kind          string          `json:"kind"`
-	CandidateKey  string          `json:"candidate_key"`
-	Payload       json.RawMessage `json:"payload"`
-	Evidence      json.RawMessage `json:"evidence"`
-	Confidence    float64         `json:"confidence"`
-	SourceKind    string          `json:"source_kind"`
-	SourceID      string          `json:"source_id"`
-	State         string          `json:"state"`
-	ResolvedRefID *int64          `json:"resolved_ref_id,omitempty"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
+	ID               int64           `json:"id"`
+	OwnerScopeID     int64           `json:"owner_scope_id"`
+	Plane            string          `json:"plane"`
+	Kind             string          `json:"kind"`
+	CandidateKey     string          `json:"candidate_key"`
+	Payload          json.RawMessage `json:"payload"`
+	Evidence         json.RawMessage `json:"evidence"`
+	Confidence       float64         `json:"confidence"`
+	SourceKind       string          `json:"source_kind"`
+	SourceID         string          `json:"source_id"`
+	State            string          `json:"state"`
+	ResolvedRefID    *int64          `json:"resolved_ref_id,omitempty"`
+	ResolutionReason string          `json:"resolution_reason,omitempty"`
+	ResolvedBy       string          `json:"resolved_by,omitempty"`
+	ResolvedAt       *time.Time      `json:"resolved_at,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UpdatedAt        time.Time       `json:"updated_at"`
 }
 
 func normalizePage(limit, offset int) (int, int) {
@@ -316,7 +319,8 @@ func (svc *AssetIngestService) ListCandidates(ctx context.Context, filter AssetC
 	queryArgs := append(append([]any{}, args...), limit, offset)
 	rows, err := svc.db.QueryContext(ctx, `
 SELECT id, owner_scope_id, plane, kind, candidate_key, payload, evidence, confidence,
-       source_kind, source_id, state, resolved_ref_id, created_at, updated_at
+       source_kind, source_id, state, resolved_ref_id, resolution_reason, resolved_by, resolved_at,
+       created_at, updated_at
 FROM asset_candidates
 WHERE `+clause+`
 ORDER BY updated_at DESC, id DESC
@@ -330,8 +334,10 @@ LIMIT $`+ingestItoa(len(args)+1)+` OFFSET $`+ingestItoa(len(args)+2), queryArgs.
 		var c AssetCandidate
 		var payload, evidence []byte
 		var resolved sql.NullInt64
+		var resolvedAt sql.NullTime
 		if err := rows.Scan(&c.ID, &c.OwnerScopeID, &c.Plane, &c.Kind, &c.CandidateKey, &payload, &evidence,
-			&c.Confidence, &c.SourceKind, &c.SourceID, &c.State, &resolved, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			&c.Confidence, &c.SourceKind, &c.SourceID, &c.State, &resolved, &c.ResolutionReason, &c.ResolvedBy, &resolvedAt,
+			&c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, 0, err
 		}
 		c.Payload = append(json.RawMessage(nil), payload...)
@@ -339,6 +345,7 @@ LIMIT $`+ingestItoa(len(args)+1)+` OFFSET $`+ingestItoa(len(args)+2), queryArgs.
 		if resolved.Valid {
 			c.ResolvedRefID = &resolved.Int64
 		}
+		c.ResolvedAt = nullTimePtr(resolvedAt)
 		out = append(out, c)
 	}
 	return out, total, rows.Err()
@@ -346,9 +353,14 @@ LIMIT $`+ingestItoa(len(args)+1)+` OFFSET $`+ingestItoa(len(args)+2), queryArgs.
 
 // ResolveCandidate applies an explicit operator decision to a pending
 // candidate: promote, merge into an existing object, or reject.
-func (svc *AssetIngestService) ResolveCandidate(ctx context.Context, ownerScopeID int64, plane string, candidateID int64, action string, targetRefID int64, actor string) (*AssetCandidate, *assetplane.IngestItemResult, error) {
+// reason is trimmed and stored on the candidate row and in the audit detail.
+func (svc *AssetIngestService) ResolveCandidate(ctx context.Context, ownerScopeID int64, plane string, candidateID int64, action string, targetRefID int64, actor, reason string) (*AssetCandidate, *assetplane.IngestItemResult, error) {
 	if ownerScopeID <= 0 {
 		return nil, nil, assetplane.IngestErrorf("owner_company_required", "owner scope is required")
+	}
+	reason = strings.TrimSpace(reason)
+	if len([]rune(reason)) > 500 {
+		return nil, nil, assetplane.IngestErrorf("reason_too_long", "reason must be at most 500 characters")
 	}
 	action = strings.ToLower(strings.TrimSpace(action))
 	plane = strings.ToLower(strings.TrimSpace(plane))
@@ -368,16 +380,18 @@ func (svc *AssetIngestService) ResolveCandidate(ctx context.Context, ownerScopeI
 	defer tx.Rollback() //nolint:errcheck
 	row := tx.QueryRowContext(ctx, `
 SELECT id, owner_scope_id, plane, kind, candidate_key, payload, evidence, confidence,
-       source_kind, source_id, state, resolved_ref_id, created_at, updated_at
+       source_kind, source_id, state, resolved_ref_id, resolution_reason, resolved_by, resolved_at,
+       created_at, updated_at
 FROM asset_candidates
 WHERE id=$1 AND owner_scope_id=$2 AND plane=$3
 FOR UPDATE`, candidateID, ownerScopeID, plane)
 	var cand AssetCandidate
 	var payload, evidence []byte
 	var resolved sql.NullInt64
+	var resolvedAt sql.NullTime
 	err = row.Scan(&cand.ID, &cand.OwnerScopeID, &cand.Plane, &cand.Kind, &cand.CandidateKey,
 		&payload, &evidence, &cand.Confidence, &cand.SourceKind, &cand.SourceID, &cand.State,
-		&resolved, &cand.CreatedAt, &cand.UpdatedAt)
+		&resolved, &cand.ResolutionReason, &cand.ResolvedBy, &resolvedAt, &cand.CreatedAt, &cand.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, assetplane.IngestErrorf("candidate_not_found", "candidate was not found")
 	}
@@ -386,6 +400,7 @@ FOR UPDATE`, candidateID, ownerScopeID, plane)
 	}
 	cand.Payload = payload
 	cand.Evidence = evidence
+	cand.ResolvedAt = nullTimePtr(resolvedAt)
 	now := svc.nowUTC()
 	actor = strings.TrimSpace(actor)
 	if actor == "" {
@@ -409,12 +424,15 @@ FOR UPDATE`, candidateID, ownerScopeID, plane)
 	var detail map[string]any
 	switch action {
 	case "reject":
-		if _, err := tx.ExecContext(ctx, `UPDATE asset_candidates SET state='rejected', updated_at=$2 WHERE id=$1`, candidateID, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE asset_candidates SET state='rejected', updated_at=$2, resolution_reason=$3, resolved_by=$4, resolved_at=$2 WHERE id=$1`, candidateID, now, reason, actor); err != nil {
 			return nil, nil, err
 		}
 		cand.State = "rejected"
 		cand.UpdatedAt = now
-		detail = map[string]any{"candidate_id": candidateID, "kind": cand.Kind, "action": "reject"}
+		cand.ResolutionReason = reason
+		cand.ResolvedBy = actor
+		cand.ResolvedAt = &now
+		detail = map[string]any{"candidate_id": candidateID, "kind": cand.Kind, "action": "reject", "reason": reason}
 		if err := insertIngestAuditTx(tx, 0, ownerScopeID, ownerScopeID, actor, "candidate_reject", detail); err != nil {
 			return nil, nil, err
 		}
@@ -465,13 +483,16 @@ FOR UPDATE`, candidateID, ownerScopeID, plane)
 				return nil, nil, assetplane.IngestErrorf("candidate_not_mergable", "candidate evidence conflicts with the target object")
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE asset_candidates SET state='merged', resolved_ref_id=$2, updated_at=$3 WHERE id=$1`, candidateID, targetRefID, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE asset_candidates SET state='merged', resolved_ref_id=$2, updated_at=$3, resolution_reason=$4, resolved_by=$5, resolved_at=$3 WHERE id=$1`, candidateID, targetRefID, now, reason, actor); err != nil {
 			return nil, nil, err
 		}
 		cand.State = "merged"
 		cand.ResolvedRefID = &targetRefID
 		cand.UpdatedAt = now
-		detail = map[string]any{"candidate_id": candidateID, "target_ref_id": targetRefID, "kind": cand.Kind, "action": "merge"}
+		cand.ResolutionReason = reason
+		cand.ResolvedBy = actor
+		cand.ResolvedAt = &now
+		detail = map[string]any{"candidate_id": candidateID, "target_ref_id": targetRefID, "kind": cand.Kind, "action": "merge", "reason": reason}
 		if err := insertIngestAuditTx(tx, targetRefID, ownerScopeID, ownerScopeID, actor, "candidate_merge", detail); err != nil {
 			return nil, nil, err
 		}
@@ -514,13 +535,16 @@ FOR UPDATE`, candidateID, ownerScopeID, plane)
 				return nil, nil, assetplane.IngestErrorf("candidate_not_promotable", "candidate did not resolve to a canonical object")
 			}
 			result := res.Items[0]
-			if _, err := tx.ExecContext(ctx, `UPDATE asset_candidates SET state='promoted', resolved_ref_id=$2, updated_at=$3 WHERE id=$1`, candidateID, result.RefID, now); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE asset_candidates SET state='promoted', resolved_ref_id=$2, updated_at=$3, resolution_reason=$4, resolved_by=$5, resolved_at=$3 WHERE id=$1`, candidateID, result.RefID, now, reason, actor); err != nil {
 				return nil, nil, err
 			}
 			cand.State = "promoted"
 			cand.ResolvedRefID = &result.RefID
 			cand.UpdatedAt = now
-			detail = map[string]any{"candidate_id": candidateID, "ref_id": result.RefID, "kind": cand.Kind, "action": "promote"}
+			cand.ResolutionReason = reason
+			cand.ResolvedBy = actor
+			cand.ResolvedAt = &now
+			detail = map[string]any{"candidate_id": candidateID, "ref_id": result.RefID, "kind": cand.Kind, "action": "promote", "reason": reason}
 			if err := insertIngestAuditTx(tx, result.RefID, ownerScopeID, ownerScopeID, actor, "candidate_promote", detail); err != nil {
 				return nil, nil, err
 			}
@@ -560,13 +584,16 @@ FOR UPDATE`, candidateID, ownerScopeID, plane)
 		if result.Status == assetplane.StatusCandidate || result.Status == assetplane.StatusConflict || result.RefID <= 0 {
 			return nil, nil, assetplane.IngestErrorf("candidate_not_promotable", "candidate did not resolve to a canonical object")
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE asset_candidates SET state='promoted', resolved_ref_id=$2, updated_at=$3 WHERE id=$1`, candidateID, result.RefID, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE asset_candidates SET state='promoted', resolved_ref_id=$2, updated_at=$3, resolution_reason=$4, resolved_by=$5, resolved_at=$3 WHERE id=$1`, candidateID, result.RefID, now, reason, actor); err != nil {
 			return nil, nil, err
 		}
 		cand.State = "promoted"
 		cand.ResolvedRefID = &result.RefID
 		cand.UpdatedAt = now
-		detail = map[string]any{"candidate_id": candidateID, "ref_id": result.RefID, "kind": cand.Kind, "action": "promote"}
+		cand.ResolutionReason = reason
+		cand.ResolvedBy = actor
+		cand.ResolvedAt = &now
+		detail = map[string]any{"candidate_id": candidateID, "ref_id": result.RefID, "kind": cand.Kind, "action": "promote", "reason": reason}
 		if err := insertIngestAuditTx(tx, result.RefID, ownerScopeID, ownerScopeID, actor, "candidate_promote", detail); err != nil {
 			return nil, nil, err
 		}

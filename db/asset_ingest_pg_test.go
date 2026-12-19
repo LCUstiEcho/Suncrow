@@ -230,12 +230,15 @@ func TestAssetIngestCloudTenantIsolationAndCandidates(t *testing.T) {
 		t.Fatalf("candidates total=%d len=%d", total, len(candidates))
 	}
 	rejected, _, err := svc.ResolveCandidate(context.Background(), scope.ID, assetplane.PlaneCloud,
-		candidates[0].ID, "reject", 0, "tester")
+		candidates[0].ID, "reject", 0, "tester", "duplicate of an existing host")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rejected.State != "rejected" {
 		t.Fatalf("candidate state = %q", rejected.State)
+	}
+	if rejected.ResolutionReason != "duplicate of an existing host" || rejected.ResolvedBy != "tester" || rejected.ResolvedAt == nil {
+		t.Fatalf("candidate resolution metadata = %+v", rejected)
 	}
 }
 

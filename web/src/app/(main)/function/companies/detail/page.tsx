@@ -18,6 +18,7 @@ import {
   Settings2Icon,
   SmartphoneIcon,
   TriangleAlertIcon,
+  WaypointsIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -40,6 +41,7 @@ import type {
   AssetPlaneKind,
   AssetPlaneNetworkScope,
   AssetPlaneOverview,
+  AssetPlaneRelationStat,
   Company,
   ScanJob,
   ScopeRow,
@@ -61,6 +63,11 @@ import {
 } from "../../assets/_components/asset-plane-shared";
 import { AssetPlaneSourcesManager } from "../../assets/_components/asset-plane-sources-manager";
 import { AssetPlaneSwitch } from "../../assets/_components/asset-plane-switch";
+import {
+  RELATION_STATE_TONE,
+  relationKindLabel,
+  relationStateLabel,
+} from "../../assets/_components/asset-relation-labels";
 
 const PLANE_VALUES = ["external", "intranet", "cloud"] as const;
 const ASSET_TYPES = ["root_domain", "ip", "subdomain", "app", "service", "endpoint"] as const;
@@ -397,6 +404,10 @@ export default function CompanyDetailPage() {
           onManage={() => setSourcesManagerOpen(true)}
         />
       )}
+      <RelationOverviewCard
+        stats={intranet?.relation_stats ?? cloud?.relation_stats ?? []}
+        loading={loading && !intranet && !cloud}
+      />
       {plane !== "external" && (
         <AssetPlaneSourcesManager
           open={sourcesManagerOpen}
@@ -694,6 +705,69 @@ function DirectoryPlaneContent({
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+function RelationOverviewCard({ stats, loading }: { stats: AssetPlaneRelationStat[]; loading: boolean }) {
+  const grouped = React.useMemo(() => {
+    const map = new Map<string, AssetPlaneRelationStat[]>();
+    for (const stat of stats) {
+      const list = map.get(stat.relation_kind) ?? [];
+      list.push(stat);
+      map.set(stat.relation_kind, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => {
+      const sumA = a[1].reduce((sum, item) => sum + item.count, 0);
+      const sumB = b[1].reduce((sum, item) => sum + item.count, 0);
+      return sumB - sumA || a[0].localeCompare(b[0]);
+    });
+  }, [stats]);
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <WaypointsIcon className="size-4 text-muted-foreground" />
+          {planeText("跨资源域关系", "Cross-plane relationships")}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <Skeleton className="h-12 w-full rounded-lg" />
+        ) : grouped.length === 0 ? (
+          <p className="text-muted-foreground text-sm">
+            {planeText("尚未采集到跨资源域关系。", "No cross-plane relationships collected yet.")}
+          </p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {grouped.map(([kind, items]) => (
+              <div key={kind} className="rounded-lg border border-border/70 bg-muted/10 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium text-sm" title={kind}>
+                    {relationKindLabel(kind)}
+                  </span>
+                  <span className="font-semibold text-sm tabular-nums">
+                    {items.reduce((sum, item) => sum + item.count, 0)}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {items.map((item) => (
+                    <Badge
+                      key={`${item.relation_kind}:${item.state}`}
+                      variant="outline"
+                      className={cn("h-5 px-1.5 font-normal text-[10px]", RELATION_STATE_TONE[item.state])}
+                      title={item.state}
+                    >
+                      {relationStateLabel(item.state)} · {item.count}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

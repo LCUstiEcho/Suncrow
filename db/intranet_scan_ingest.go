@@ -25,6 +25,22 @@ type intranetScanContext struct {
 	engine       string
 }
 
+// scanScreenshotArtifactMatchesTx reports whether artifactID is a screenshot
+// produced by the same scan job and run. It prevents an observation from
+// attaching another job's artifact to an intranet app.
+func scanScreenshotArtifactMatchesTx(tx *sql.Tx, jobID, runID, artifactID int64) bool {
+	if artifactID <= 0 || jobID <= 0 || runID <= 0 {
+		return false
+	}
+	var artifactJobID, artifactRunID int64
+	err := tx.QueryRow(`SELECT job_id, run_id FROM scan_artifacts WHERE id=$1 AND kind='screenshot'`, artifactID).
+		Scan(&artifactJobID, &artifactRunID)
+	if err != nil {
+		return false
+	}
+	return artifactJobID == jobID && artifactRunID == runID
+}
+
 type scannedHostRecord struct {
 	refID     int64
 	hostKey   string
@@ -51,7 +67,7 @@ type scanServiceDescriptor struct {
 	cpe       []string
 }
 
-func applyIntranetScanObservationTx(tx *sql.Tx, ctx intranetScanContext, jobNetworkScopeID *int64, asset *ingest.Asset, obs scan.ScanObservation) ([]int64, error) {
+func applyIntranetScanObservationTx(tx *sql.Tx, ctx intranetScanContext, jobNetworkScopeID *int64, asset *ingest.Asset, obs scan.ScanObservation, screenshotArtifactID int64) ([]int64, error) {
 	if asset == nil {
 		return nil, nil
 	}
@@ -83,6 +99,15 @@ func applyIntranetScanObservationTx(tx *sql.Tx, ctx intranetScanContext, jobNetw
 		"run_id": ctx.runID,
 		"engine": ctx.engine,
 		"type":   asset.Type,
+	}
+	screenshotID := int64(0)
+	if screenshotArtifactID > 0 {
+		if scanScreenshotArtifactMatchesTx(tx, ctx.jobID, ctx.runID, screenshotArtifactID) {
+			screenshotID = screenshotArtifactID
+		} else {
+			// Never persist an artifact that belongs to another job or run.
+			evidence["screenshot_skipped"] = "artifact_not_in_run"
+		}
 	}
 	if ip != "" {
 		evidence["ip"] = ip
@@ -151,7 +176,7 @@ func applyIntranetScanObservationTx(tx *sql.Tx, ctx intranetScanContext, jobNetw
 	if hasURL && parsedURL != nil && hostRef > 0 && hostKey != "" {
 		_, port := scanURLPort(parsedURL)
 		serviceRef := serviceRefs[port]
-		appRef, appKey, err := p.upsertScannedApp(ctx, hostRef, hostKey, serviceRef, parsedURL, cleanURL, asset, evidence)
+		appRef, appKey, err := p.upsertScannedApp(ctx, hostRef, hostKey, serviceRef, parsedURL, cleanURL, asset, evidence, screenshotID)
 		if err != nil {
 			return nil, err
 		}
@@ -909,7 +934,7 @@ func extractScanAuthMethod(values []map[string]any) string {
 	return ""
 }
 
-func (p *planeIngestTx) upsertScannedApp(ctx intranetScanContext, hostRef int64, hostKey string, serviceRef int64, parsedURL *url.URL, cleanURL string, asset *ingest.Asset, evidence map[string]any) (int64, string, error) {
+func (p *planeIngestTx) upsertScannedApp(ctx intranetScanContext, hostRef int64, hostKey string, serviceRef int64, parsedURL *url.URL, cleanURL string, asset *ingest.Asset, evidence map[string]any, screenshotArtifactID int64) (int64, string, error) {
 	origin := scanAppOrigin(parsedURL)
 	appKey := "intranet:app:" + strings.ToLower(origin)
 	name := firstText(asset.PageTitle, asset.AppName, origin)
@@ -970,6 +995,10 @@ FROM intranet_apps WHERE ref_id=$1`, refID).Scan(&existingTechRaw, &existingAuth
 	if serviceRef > 0 {
 		serviceArg = serviceRef
 	}
+	var screenshotArg any
+	if screenshotArtifactID > 0 {
+		screenshotArg = screenshotArtifactID
+	}
 	appURL := origin + "/"
 	if cleanURL != "" {
 		// Keep the app entry point as the origin; endpoints retain per-path
@@ -978,8 +1007,9 @@ FROM intranet_apps WHERE ref_id=$1`, refID).Scan(&existingTechRaw, &existingAuth
 	}
 	if _, err := p.tx.Exec(`
 INSERT INTO intranet_apps(ref_id, owner_scope_id, app_key, name, url, host_ref_id, service_ref_id,
-                          sub_type, tech_stack, auth_method, status, missing_fields, extra, first_seen, last_seen)
-VALUES ($1,$2,$3,$4,$5,$6,$7,'internal_web',$8::text[],$9,'active',$10::text[],$11::jsonb,$12,$12)
+                          sub_type, tech_stack, auth_method, status, missing_fields, extra,
+                          screenshot_artifact_id, first_seen, last_seen)
+VALUES ($1,$2,$3,$4,$5,$6,$7,'internal_web',$8::text[],$9,'active',$10::text[],$11::jsonb,$12,$13,$13)
 ON CONFLICT (ref_id) DO UPDATE SET
     name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE intranet_apps.name END,
     url = EXCLUDED.url,
@@ -990,10 +1020,11 @@ ON CONFLICT (ref_id) DO UPDATE SET
     status = 'active',
     missing_fields = EXCLUDED.missing_fields,
     extra = intranet_apps.extra || EXCLUDED.extra,
+    screenshot_artifact_id = COALESCE(EXCLUDED.screenshot_artifact_id, intranet_apps.screenshot_artifact_id),
     last_seen = GREATEST(intranet_apps.last_seen, EXCLUDED.last_seen),
     updated_at = now()`,
 		refID, p.scopeID, appKey, name, appURL, hostRef, serviceArg,
-		marshalStringArray(tech), auth, marshalStringArray(missing), extraRaw, p.seenAt); err != nil {
+		marshalStringArray(tech), auth, marshalStringArray(missing), extraRaw, screenshotArg, p.seenAt); err != nil {
 		return 0, "", err
 	}
 	if err := p.observe(refID, "scan:"+ctx.engine, 0.92, evidence); err != nil {

@@ -220,6 +220,10 @@ WHERE created_at < $1
       SELECT 1 FROM assets a
       WHERE a.screenshot_artifact_id = sa.id
   )
+  AND NOT EXISTS (
+      SELECT 1 FROM intranet_apps ia
+      WHERE ia.screenshot_artifact_id = sa.id
+  )
 ORDER BY created_at, id
 FOR UPDATE SKIP LOCKED
 LIMIT $2`, cutoff, limit)

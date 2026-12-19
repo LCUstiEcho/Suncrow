@@ -15,8 +15,10 @@ export function ArtifactImage({
   expandable = false,
   deferLoad = false,
   thumbnail = false,
+  loader,
+  loaderKey = "",
 }: {
-  artifactId: number;
+  artifactId?: number;
   alt: string;
   className?: string;
   expandable?: boolean;
@@ -29,6 +31,14 @@ export function ArtifactImage({
   deferLoad?: boolean;
   /** Fetch the small list thumbnail instead of the full screenshot. */
   thumbnail?: boolean;
+  /**
+   * Optional custom loader for scoped endpoints (for example the restricted
+   * intranet app screenshot route). When present it replaces the generic
+   * scan-artifact download. loaderKey must change whenever the request target
+   * changes so the effect re-fetches; the function identity itself is ignored.
+   */
+  loader?: (thumbnail: boolean) => Promise<Blob>;
+  loaderKey?: string;
 }) {
   const [src, setSrc] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
@@ -36,6 +46,8 @@ export function ArtifactImage({
   const [failure, setFailure] = React.useState("");
   const [visible, setVisible] = React.useState(!deferLoad);
   const hostRef = React.useRef<HTMLSpanElement | null>(null);
+  const loaderRef = React.useRef(loader);
+  loaderRef.current = loader;
 
   React.useEffect(() => {
     if (!deferLoad || visible) return;
@@ -57,6 +69,7 @@ export function ArtifactImage({
     return () => observer.disconnect();
   }, [deferLoad, visible]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loaderKey is the explicit retry token; loader is read through a ref.
   React.useEffect(() => {
     if (!visible) return;
     let active = true;
@@ -65,8 +78,14 @@ export function ArtifactImage({
     setFailed(false);
     setDecodeFailed(false);
     setFailure("");
-    api
-      .scanArtifactBlob(artifactId, true, thumbnail)
+    const load = loaderRef.current;
+    const request =
+      load != null
+        ? load(thumbnail)
+        : artifactId != null && artifactId > 0
+          ? api.scanArtifactBlob(artifactId, true, thumbnail)
+          : Promise.reject(new Error("missing screenshot reference"));
+    request
       .then((blob) => {
         if (!active) return;
         objectURL = URL.createObjectURL(blob);
@@ -82,7 +101,7 @@ export function ArtifactImage({
       active = false;
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [artifactId, visible, thumbnail]);
+  }, [artifactId, loaderKey, visible, thumbnail]);
 
   if (!visible) {
     return <span ref={hostRef} className={cn("block bg-muted/30", className)} aria-hidden />;

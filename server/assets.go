@@ -359,6 +359,7 @@ type assetListQuery struct {
 	taskID     int64
 	companyID  int64
 	unassigned bool
+	sort       db.AssetSort
 }
 
 func parseAssetListQuery(q url.Values) (assetListQuery, error) {
@@ -367,6 +368,7 @@ func parseAssetListQuery(q url.Values) (assetListQuery, error) {
 		quality:    q.Get("quality"),
 		dsl:        q.Get("dsl"),
 		unassigned: q.Get("unassigned") == "1",
+		sort:       db.DefaultAssetSort(),
 	}
 	aq.taskID, _ = strconv.ParseInt(q.Get("task_id"), 10, 64)
 	aq.companyID, _ = strconv.ParseInt(q.Get("company_id"), 10, 64)
@@ -376,6 +378,11 @@ func parseAssetListQuery(q url.Values) (assetListQuery, error) {
 	if aq.quality != "" && aq.quality != db.AssetQualityOK && aq.quality != db.AssetQualitySuspicious {
 		return aq, errors.New("quality must be ok or suspicious")
 	}
+	sort, err := db.ParseAssetSort(q.Get("sort"), q.Get("order"))
+	if err != nil {
+		return aq, err
+	}
+	aq.sort = sort
 	if aq.dsl != "" {
 		if err := db.ValidateDSL(aq.dsl); err != nil {
 			return aq, err
@@ -392,34 +399,34 @@ func queryAssetList(as *db.AssetStore, aq assetListQuery, limit, offset int) ([]
 	case aq.quality != "":
 		total, err = as.CountByQuality(aq.quality, aq.typ, aq.companyID, aq.taskID)
 		if err == nil && offset < total {
-			assets, err = as.QueryByQuality(aq.quality, aq.typ, limit, offset, aq.companyID, aq.taskID)
+			assets, err = as.QueryByQualitySorted(aq.quality, aq.typ, limit, offset, aq.companyID, aq.taskID, aq.sort)
 		}
 	case aq.dsl != "":
 		if aq.unassigned {
 			total, err = as.CountDSLUnassigned(aq.dsl, aq.typ)
 			if err == nil && offset < total {
-				assets, err = as.QueryDSLUnassigned(aq.dsl, aq.typ, limit, offset)
+				assets, err = as.QueryDSLUnassignedSorted(aq.dsl, aq.typ, limit, offset, aq.sort)
 			}
 		} else {
 			total, err = as.CountDSLForCompany(aq.dsl, aq.typ, aq.taskID, aq.companyID)
 			if err == nil && offset < total {
-				assets, err = as.QueryDSLForCompany(aq.dsl, aq.typ, aq.taskID, aq.companyID, limit, offset)
+				assets, err = as.QueryDSLForCompanySorted(aq.dsl, aq.typ, aq.taskID, aq.companyID, limit, offset, aq.sort)
 			}
 		}
 	case aq.unassigned:
 		total, err = as.CountUnassigned(aq.typ)
 		if err == nil && offset < total {
-			assets, err = as.QueryUnassigned(aq.typ, limit, offset)
+			assets, err = as.QueryUnassignedSorted(aq.typ, limit, offset, aq.sort)
 		}
 	case aq.companyID > 0:
 		total, err = as.CountByCompany(aq.companyID, aq.typ)
 		if err == nil && offset < total {
-			assets, err = as.QueryByCompany(aq.companyID, aq.typ, limit, offset)
+			assets, err = as.QueryByCompanySorted(aq.companyID, aq.typ, limit, offset, aq.sort)
 		}
 	case aq.taskID > 0:
 		total, err = as.CountByTask(aq.taskID, aq.typ)
 		if err == nil && offset < total {
-			assets, err = as.QueryByTask(aq.taskID, aq.typ, limit, offset)
+			assets, err = as.QueryByTaskSorted(aq.taskID, aq.typ, limit, offset, aq.sort)
 		}
 	default:
 		if aq.typ == "" {
@@ -427,7 +434,7 @@ func queryAssetList(as *db.AssetStore, aq assetListQuery, limit, offset int) ([]
 		}
 		total, err = as.CountByType(aq.typ)
 		if err == nil && offset < total {
-			assets, err = as.QueryByType(aq.typ, limit, offset)
+			assets, err = as.QueryByTypeSorted(aq.typ, limit, offset, aq.sort)
 		}
 	}
 	if err == nil && len(assets) > 0 {
@@ -630,6 +637,35 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"asset": assets[0]})
+}
+
+// GET /api/assets/{id}/links
+func (s *Server) assetLinks(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "invalid asset id")
+		return
+	}
+	assets, err := as.GetByIDs([]int64{id})
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if len(assets) == 0 {
+		writeErr(w, http.StatusNotFound, "asset not found")
+		return
+	}
+	links, err := as.AssetLinksForExternal(id, assets[0].TaskIDs)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, links)
 }
 
 // PATCH /api/assets/{id}/tags

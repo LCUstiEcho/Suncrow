@@ -138,6 +138,11 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	sortKey, orderDir, sortErr := db.NormalizeAssetPlaneSort(q.Get("sort"), q.Get("order"))
+	if sortErr != nil {
+		writeErr(w, http.StatusBadRequest, sortErr.Error())
+		return
+	}
 	limit := atoiDefault(q.Get("limit"), 50)
 	offset := atoiDefault(q.Get("offset"), 0)
 	filter := db.AssetPlaneFilter{
@@ -151,6 +156,8 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		FacetB:    q.Get("facet_b"),
 		Source:    q.Get("source"),
 		Missing:   parseOptionalBool(q.Get("missing")),
+		Sort:      sortKey,
+		Order:     orderDir,
 		Limit:     limit,
 		Offset:    offset,
 	}
@@ -201,6 +208,93 @@ func (s *Server) getAssetPlaneItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, redactAssetPlaneDetail(detail))
+}
+
+// GET /api/asset-planes/{plane}/items/{refId}/links
+func (s *Server) assetPlaneItemLinks(w http.ResponseWriter, r *http.Request) {
+	store := s.assetPlaneStore()
+	assets := s.assetStore()
+	if store == nil || assets == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	plane := r.PathValue("plane")
+	if plane != db.AssetPlaneIntranet && plane != db.AssetPlaneCloud {
+		writeErr(w, http.StatusBadRequest, "invalid asset plane")
+		return
+	}
+	refID, err := strconv.ParseInt(r.PathValue("refId"), 10, 64)
+	if err != nil || refID <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid ref id")
+		return
+	}
+	scope, ok := s.ownerScopeForRequest(w, r)
+	if !ok {
+		return
+	}
+	visible, err := store.PlaneItemVisible(plane, scope, refID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
+		return
+	}
+	if !visible {
+		writeErr(w, http.StatusNotFound, "asset not found")
+		return
+	}
+	links, err := assets.AssetLinksForRef(refID, nil)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
+		return
+	}
+	writeJSON(w, http.StatusOK, assetplane.RedactJSONValue(links))
+}
+
+// GET /api/asset-planes/{plane}/items/{refId}/screenshot
+//
+// Viewer-accessible screenshot for an intranet app. The item is resolved
+// through the owner-scope visibility rules first, so the route never exposes
+// artifacts from other companies or other item types. The generic
+// /api/scan/artifacts/{id}/download route keeps its stricter Operate policy.
+func (s *Server) assetPlaneItemScreenshot(w http.ResponseWriter, r *http.Request) {
+	store := s.assetPlaneStore()
+	scanStore := s.scanStore()
+	if store == nil || scanStore == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	plane := r.PathValue("plane")
+	refID, err := strconv.ParseInt(r.PathValue("refId"), 10, 64)
+	if err != nil || refID <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid ref id")
+		return
+	}
+	scope, ok := s.ownerScopeForRequest(w, r)
+	if !ok {
+		return
+	}
+	artifactID, err := store.IntranetAppScreenshotArtifact(plane, scope, refID)
+	if err != nil {
+		if errors.Is(err, db.ErrAssetPlaneNotFound) {
+			writeErr(w, http.StatusNotFound, "screenshot not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
+		return
+	}
+	artifact, err := scanStore.GetScanArtifact(artifactID)
+	if errors.Is(err, db.ErrScanArtifactNotFound) {
+		writeErr(w, http.StatusNotFound, "screenshot not found")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
+		return
+	}
+	if artifact.Kind != "screenshot" {
+		writeErr(w, http.StatusNotFound, "screenshot not found")
+		return
+	}
+	s.serveScanArtifactResponse(w, r, artifact)
 }
 
 func (s *Server) reassignAssetPlaneOwner(w http.ResponseWriter, r *http.Request) {

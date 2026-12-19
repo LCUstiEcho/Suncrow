@@ -96,6 +96,8 @@ func writeIngestError(w http.ResponseWriter, err error) {
 			status = http.StatusConflict
 		case "batch_too_large", "too_many_relations", "field_too_long", "value_too_long", "client_id_too_long":
 			status = http.StatusRequestEntityTooLarge
+		case "reason_required", "reason_too_long", "batch_merge_unsupported", "ids_required":
+			status = http.StatusBadRequest
 		case "snapshot_incomplete", "snapshot_requires_abort", "snapshot_requires_full_mode", "snapshot_required",
 			"invalid_snapshot", "invalid_chunk_count", "invalid_chunk_index", "invalid_final_chunk",
 			"invalid_stale_kind", "duplicate_client_id", "invalid_batch", "invalid_item", "unsupported_kind",
@@ -122,6 +124,19 @@ func writeIngestError(w http.ResponseWriter, err error) {
 		slog.Error("[asset-ingest] unexpected error", "error_code_only", true)
 	}
 	writeJSON(w, status, map[string]any{"error": code, "message": message})
+}
+
+func ingestErrorParts(err error) (string, string) {
+	var ie *assetplane.IngestError
+	if errors.As(err, &ie) {
+		code := ie.Code
+		message := ie.Message
+		if message == "" {
+			message = code
+		}
+		return code, message
+	}
+	return "internal_error", "asset ingest request failed"
 }
 
 func randomIdempotencyKey() string {
@@ -506,7 +521,11 @@ func (s *Server) resolveAssetCandidate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	cand, result, err := svc.ResolveCandidate(r.Context(), scope.ID, plane, id, req.Action, req.TargetRefID, s.approver(r))
+	if strings.EqualFold(strings.TrimSpace(req.Action), "reject") && strings.TrimSpace(req.Reason) == "" {
+		writeErr(w, http.StatusBadRequest, "reason_required")
+		return
+	}
+	cand, result, err := svc.ResolveCandidate(r.Context(), scope.ID, plane, id, req.Action, req.TargetRefID, s.approver(r), req.Reason)
 	if err != nil {
 		writeIngestError(w, err)
 		return
@@ -516,6 +535,106 @@ func (s *Server) resolveAssetCandidate(w http.ResponseWriter, r *http.Request) {
 		out["result"] = result
 	}
 	writeJSON(w, http.StatusOK, assetplane.RedactJSONValue(out))
+}
+
+// POST /api/asset-planes/{plane}/candidates/resolve-batch
+func (s *Server) resolveAssetCandidatesBatch(w http.ResponseWriter, r *http.Request) {
+	svc := s.assetIngestService()
+	if svc == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	plane := strings.ToLower(strings.TrimSpace(r.PathValue("plane")))
+	if !assetplane.ValidPlane(plane) {
+		writeErr(w, http.StatusBadRequest, "invalid asset plane")
+		return
+	}
+	scope, ok := s.concreteIngestScope(w, r, plane)
+	if !ok {
+		return
+	}
+	var req struct {
+		Action string  `json:"action"`
+		IDs    []int64 `json:"ids"`
+		Reason string  `json:"reason"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	reason := strings.TrimSpace(req.Reason)
+	switch action {
+	case "reject", "promote":
+	case "merge":
+		writeErr(w, http.StatusBadRequest, "batch_merge_unsupported")
+		return
+	default:
+		writeErr(w, http.StatusBadRequest, "invalid_action")
+		return
+	}
+	if action == "reject" && reason == "" {
+		writeErr(w, http.StatusBadRequest, "reason_required")
+		return
+	}
+	if len([]rune(reason)) > 500 {
+		writeErr(w, http.StatusBadRequest, "reason_too_long")
+		return
+	}
+	seen := make(map[int64]bool, len(req.IDs))
+	ids := make([]int64, 0, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 {
+			writeErr(w, http.StatusBadRequest, "invalid candidate id")
+			return
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		writeErr(w, http.StatusBadRequest, "ids_required")
+		return
+	}
+	if len(ids) > 100 {
+		writeErr(w, http.StatusRequestEntityTooLarge, "batch_too_large")
+		return
+	}
+	type batchItemResult struct {
+		ID            int64  `json:"id"`
+		OK            bool   `json:"ok"`
+		State         string `json:"state,omitempty"`
+		ResolvedRefID *int64 `json:"resolved_ref_id,omitempty"`
+		ErrorCode     string `json:"error_code,omitempty"`
+		Error         string `json:"error,omitempty"`
+	}
+	actor := s.approver(r)
+	results := make([]batchItemResult, 0, len(ids))
+	succeeded, failed := 0, 0
+	for _, id := range ids {
+		cand, _, err := svc.ResolveCandidate(r.Context(), scope.ID, plane, id, action, 0, actor, reason)
+		if err != nil {
+			code, message := ingestErrorParts(err)
+			results = append(results, batchItemResult{ID: id, OK: false, ErrorCode: code, Error: message})
+			failed++
+			continue
+		}
+		item := batchItemResult{ID: id, OK: true}
+		if cand != nil {
+			item.State = cand.State
+			item.ResolvedRefID = cand.ResolvedRefID
+		}
+		results = append(results, item)
+		succeeded++
+	}
+	writeJSON(w, http.StatusOK, assetplane.RedactJSONValue(map[string]any{
+		"results": results, "succeeded": succeeded, "failed": failed,
+	}))
 }
 
 // POST /api/asset-planes/{plane}/items/{refId}/corrections

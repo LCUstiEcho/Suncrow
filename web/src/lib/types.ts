@@ -707,7 +707,14 @@ export interface AssetPlaneOverview {
   network_scopes?: AssetPlaneNetworkScope[];
   capabilities: AssetPlaneCapability[];
   sources: AssetPlaneSource[];
+  relation_stats?: AssetPlaneRelationStat[];
   generated_at: string;
+}
+
+export interface AssetPlaneRelationStat {
+  relation_kind: string;
+  state: string;
+  count: number;
 }
 
 export interface AssetPlaneItem {
@@ -730,6 +737,7 @@ export interface AssetPlaneItem {
   sources?: string[];
   missing_fields?: string[];
   attrs?: Record<string, unknown>;
+  screenshot_artifact_id?: number;
 }
 
 export interface AssetPlaneFacetValue {
@@ -774,9 +782,95 @@ export interface AssetPlaneRelation {
   other_ref_id: number;
   other_plane: string;
   other_kind: string;
+  other_local_id?: number;
   other_name: string;
   last_seen: string;
   confirmed_at?: string;
+}
+
+export interface AssetLinkFinding {
+  id: number;
+  name: string;
+  severity: string;
+  status: string;
+  verification_status?: string;
+  created_at: string;
+}
+
+export interface AssetLinkTask {
+  id: number;
+  name: string;
+  status: string;
+  role?: string;
+}
+
+export interface AssetLinks {
+  ref_id?: number;
+  findings: AssetLinkFinding[];
+  tasks: AssetLinkTask[];
+  relations: AssetPlaneRelation[];
+  counts: { findings: number; tasks: number; relations: number };
+}
+
+export interface AssetIngestCandidate {
+  id: number;
+  owner_scope_id: number;
+  plane: string;
+  kind: string;
+  candidate_key: string;
+  payload: Record<string, unknown>;
+  evidence: Record<string, unknown>;
+  confidence: number;
+  source_kind: string;
+  source_id: string;
+  state: string;
+  resolved_ref_id?: number;
+  resolution_reason?: string;
+  resolved_by?: string;
+  resolved_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssetIngestBatch {
+  id: number;
+  owner_scope_id: number;
+  plane: string;
+  source_kind: string;
+  source_id: string;
+  mode: string;
+  item_count: number;
+  status: string;
+  error?: string;
+  started_at: string;
+  finished_at?: string;
+}
+
+export interface AssetIngestBatchItem {
+  id: number;
+  batch_id: number;
+  ordinal: number;
+  kind: string;
+  outcome: string;
+  asset_ref_id?: number;
+  candidate_id?: number;
+  warnings?: unknown[];
+  created_at: string;
+}
+
+export interface AssetCandidateBatchItemResult {
+  id: number;
+  ok: boolean;
+  state?: string;
+  resolved_ref_id?: number;
+  error_code?: string;
+  error?: string;
+}
+
+export interface AssetCandidateBatchResult {
+  results: AssetCandidateBatchItemResult[];
+  succeeded: number;
+  failed: number;
 }
 
 export interface AssetPlaneStructured {

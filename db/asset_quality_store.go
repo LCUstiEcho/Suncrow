@@ -12,6 +12,11 @@ type AssetQualityReport struct {
 // QueryByQuality returns rows in one quality bucket for the review drawer. The
 // caller supplies a validated bucket; only the two constants are recognised.
 func (s *AssetStore) QueryByQuality(quality, typ string, limit, offset int, companyID, taskID int64) ([]*Asset, error) {
+	return s.QueryByQualitySorted(quality, typ, limit, offset, companyID, taskID, DefaultAssetSort())
+}
+
+// QueryByQualitySorted is QueryByQuality with a validated sort order.
+func (s *AssetStore) QueryByQualitySorted(quality, typ string, limit, offset int, companyID, taskID int64, sort AssetSort) ([]*Asset, error) {
 	if quality != AssetQualityOK && quality != AssetQualitySuspicious {
 		return nil, fmt.Errorf("invalid asset quality %q", quality)
 	}
@@ -35,7 +40,7 @@ func (s *AssetStore) QueryByQuality(quality, typ string, limit, offset int, comp
 		args = append(args, taskID)
 		q += fmt.Sprintf(" AND $%d = ANY(task_ids)", len(args))
 	}
-	q += pageClause(&args, limit, offset)
+	q += pageClauseSorted(&args, limit, offset, sort)
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
