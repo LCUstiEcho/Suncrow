@@ -44,6 +44,34 @@ export function priorityBandLabel(band: string): string {
   }
 }
 
+// A score that is stale, waiting for a recompute or failed must not look like
+// a current score. It keeps its numeric value (no silent demotion or zeroing)
+// and is flagged with an explicit status note instead.
+function priorityStatusNote(status: string | undefined): { label: string; className: string; dot: string } | null {
+  switch (status) {
+    case "stale":
+      return {
+        label: t("Needs update"),
+        className: "border-amber-500/30 text-amber-700 dark:text-amber-400",
+        dot: "bg-amber-500",
+      };
+    case "recompute_pending":
+      return {
+        label: t("Recalculation pending"),
+        className: "border-sky-500/30 text-sky-700 dark:text-sky-400",
+        dot: "bg-sky-500",
+      };
+    case "error":
+      return {
+        label: t("Scoring failed"),
+        className: "border-destructive/30 text-destructive",
+        dot: "bg-destructive",
+      };
+    default:
+      return null;
+  }
+}
+
 function priorityScoreClass(band: string): string {
   switch (band) {
     case "critical":
@@ -99,7 +127,7 @@ export function AssetPriorityCell({ asset }: { asset: Asset }) {
       </span>
     );
   }
-  const stale = summary.score_status === "stale";
+  const statusNote = priorityStatusNote(summary.score_status);
   if (summary.priority_score == null) {
     return (
       <span
@@ -107,7 +135,7 @@ export function AssetPriorityCell({ asset }: { asset: Asset }) {
         title={t("Evidence coverage is insufficient for a numeric priority score.")}
       >
         <span>—</span>
-        {stale && <span className="size-1.5 rounded-full bg-amber-500" title={t("Needs update")} />}
+        {statusNote && <span className={cn("size-1.5 rounded-full", statusNote.dot)} title={statusNote.label} />}
       </span>
     );
   }
@@ -125,7 +153,7 @@ export function AssetPriorityCell({ asset }: { asset: Asset }) {
         {Math.round(summary.priority_score)}
       </span>
       <span className="truncate text-[11px] text-muted-foreground">{priorityBandLabel(summary.priority_band)}</span>
-      {stale && <span className="size-1.5 shrink-0 rounded-full bg-amber-500" title={t("Needs update")} />}
+      {statusNote && <span className={cn("size-1.5 shrink-0 rounded-full", statusNote.dot)} title={statusNote.label} />}
     </span>
   );
 }
@@ -220,6 +248,7 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
   };
 
   const reasons = selected ? reasonText(selected.reasons) : [];
+  const selectedStatus = selected ? priorityStatusNote(selected.score_status) : null;
   const components = selected
     ? [
         { key: "weakness", label: t("Weakness"), ...componentInfo(selected.components, "weakness") },
@@ -260,9 +289,9 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("Priority")}</h3>
-            {selected?.score_status === "stale" && (
-              <Badge variant="outline" className="border-amber-500/30 font-normal text-[10px] text-amber-700">
-                {t("Needs update")}
+            {selectedStatus && (
+              <Badge variant="outline" className={cn("font-normal text-[10px]", selectedStatus.className)}>
+                {selectedStatus.label}
               </Badge>
             )}
           </div>

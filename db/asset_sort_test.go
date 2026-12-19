@@ -14,6 +14,9 @@ func TestParseAssetSort(t *testing.T) {
 		{"last_seen", "desc", AssetSortLastSeen, true, ""},
 		{"created_at", "", AssetSortCreatedAt, true, ""},
 		{"updated_at", "asc", AssetSortUpdatedAt, false, ""},
+		{"priority", "", AssetSortPriority, true, ""},
+		{"priority", "desc", AssetSortPriority, true, ""},
+		{"priority", "asc", "", true, "invalid_order"},
 		{"name", "", "", true, "invalid_sort"},
 		{"last_seen", "sideways", "", true, "invalid_order"},
 	}
@@ -42,6 +45,7 @@ func TestAssetSortOrderByClause(t *testing.T) {
 		{AssetSort{Field: AssetSortLastSeen, Desc: true}, "last_seen DESC, id DESC"},
 		{AssetSort{Field: AssetSortCreatedAt, Desc: true}, "created_at DESC, id DESC"},
 		{AssetSort{Field: AssetSortUpdatedAt, Desc: false}, "updated_at ASC, id ASC"},
+		{AssetSort{Field: AssetSortPriority, Desc: true}, `(pri.priority_score IS NULL) ASC, pri.priority_score DESC NULLS LAST, (CASE WHEN pri.evidence_updated_at IS NULL OR pri.evidence_updated_at < now() - interval '30 days' THEN 'stale' ELSE pri.score_status END = 'stale') ASC, pri.scored_at DESC, pri.score_id DESC, assets.id DESC`},
 	}
 	for _, tc := range cases {
 		if got := tc.sort.orderByClause(); got != tc.want {

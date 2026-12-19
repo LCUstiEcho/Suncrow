@@ -19,6 +19,7 @@ import {
   NetworkIcon,
   SearchIcon,
   ServerIcon,
+  ShieldAlertIcon,
   SlidersHorizontalIcon,
   TagIcon,
   XIcon,
@@ -32,10 +33,31 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { useAssetFavicon } from "@/lib/asset-icons";
 import { countryLabel } from "@/lib/region";
-import type { AssetFacetGroup, NewAssetType } from "@/lib/types";
+import type { AssetFacetGroup, AssetPriorityBandCounts, NewAssetType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export type FacetSelection = Record<string, string[]>;
+
+/** The five stored rating bands of an external asset's highest entry score. */
+export const RISK_BAND_VALUES = ["critical", "high", "normal", "low", "insufficient_data"] as const;
+export type RiskBand = (typeof RISK_BAND_VALUES)[number];
+/** "unscored" means the asset has no stored score row at all (scored=false). */
+export type RiskFilter = "" | RiskBand | "unscored";
+
+const RISK_GROUP_KEY = "__risk_rating";
+
+const RISK_OPTIONS: { value: Exclude<RiskFilter, "">; label: string; dot: string }[] = [
+  { value: "critical", label: t("Priority critical"), dot: "bg-red-500" },
+  { value: "high", label: t("Priority high"), dot: "bg-orange-500" },
+  { value: "normal", label: t("Priority normal"), dot: "bg-blue-500" },
+  { value: "low", label: t("Priority low"), dot: "bg-emerald-500" },
+  { value: "insufficient_data", label: t("Insufficient evidence"), dot: "bg-muted-foreground/50" },
+  { value: "unscored", label: t("Not scored yet"), dot: "bg-muted-foreground/25" },
+];
+
+function riskFilterLabel(value: RiskFilter): string {
+  return RISK_OPTIONS.find((option) => option.value === value)?.label ?? "";
+}
 
 type GroupMeta = { label: string; icon: LucideIcon; mono?: boolean };
 
@@ -142,6 +164,7 @@ function selectionCount(selection: FacetSelection): number {
 function useAssetFacets(type: NewAssetType, companyId: number | null, unassigned = false) {
   const [groups, setGroups] = React.useState<AssetFacetGroup[]>([]);
   const [geoipConfigured, setGeoipConfigured] = React.useState(false);
+  const [priorityBands, setPriorityBands] = React.useState<AssetPriorityBandCounts | null>(null);
   const [loading, setLoading] = React.useState(true);
 
   React.useEffect(() => {
@@ -153,12 +176,14 @@ function useAssetFacets(type: NewAssetType, companyId: number | null, unassigned
         if (!cancelled) {
           setGroups(result?.groups ?? []);
           setGeoipConfigured(Boolean(result?.geoip_configured));
+          setPriorityBands(result?.priority_bands ?? null);
         }
       })
       .catch(() => {
         if (!cancelled) {
           setGroups([]);
           setGeoipConfigured(false);
+          setPriorityBands(null);
         }
       })
       .finally(() => {
@@ -169,7 +194,7 @@ function useAssetFacets(type: NewAssetType, companyId: number | null, unassigned
     };
   }, [type, companyId, unassigned]);
 
-  return { groups, loading, geoipConfigured };
+  return { groups, loading, geoipConfigured, priorityBands };
 }
 
 type RankedValue = { value: string; count: number; icon?: string };
@@ -223,17 +248,66 @@ type FacetPanelProps = {
   unassigned?: boolean;
   selection: FacetSelection;
   onChange: (next: FacetSelection) => void;
+  risk?: RiskFilter;
+  onRiskChange?: (next: RiskFilter) => void;
   onCollapse?: () => void;
   onClose?: () => void;
 };
 
-function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollapse, onClose }: FacetPanelProps) {
-  const { groups, loading, geoipConfigured } = useAssetFacets(type, companyId, unassigned);
+function FacetPanel({
+  type,
+  companyId,
+  unassigned,
+  selection,
+  onChange,
+  risk,
+  onRiskChange,
+  onCollapse,
+  onClose,
+}: FacetPanelProps) {
+  const { groups, loading, geoipConfigured, priorityBands } = useAssetFacets(type, companyId, unassigned);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [term, setTerm] = React.useState("");
-  const activeCount = selectionCount(selection);
+  const activeCount = selectionCount(selection) + (risk ? 1 : 0);
   const normalizedTerm = term.trim().toLowerCase();
   const hasCountryRanking = groups.some((group) => group.key === "country" && group.values.length > 0);
+  const clearAll = () => {
+    onChange({});
+    onRiskChange?.("");
+  };
+  const riskSection =
+    !loading && risk !== undefined && onRiskChange && priorityBands ? (
+      <section key={RISK_GROUP_KEY}>
+        <h3 className="flex items-center gap-1.5 px-1 pb-1 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+          <ShieldAlertIcon className="size-3" />
+          {t("Risk rating")}
+        </h3>
+        <div className="space-y-px">
+          {RISK_OPTIONS.map((option) => {
+            const selected = risk === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={selected}
+                title={option.label}
+                onClick={() => onRiskChange(selected ? "" : option.value)}
+                className={cn(
+                  "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors",
+                  selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
+                )}
+              >
+                <span className={cn("size-2 shrink-0 rounded-full", option.dot)} />
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                <span className={cn("shrink-0 tabular-nums", selected ? "text-primary/70" : "text-muted-foreground")}>
+                  {(priorityBands.bands[option.value] ?? 0).toLocaleString()}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    ) : null;
 
   const ordered = React.useMemo(() => {
     const byKey = new Map(groups.map((group) => [group.key, group]));
@@ -423,6 +497,7 @@ function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollap
       )}
 
       <div className="scrollbar-soft min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-2">
+        {!normalizedTerm && riskSection}
         {body}
 
         {!normalizedTerm && !hasCountryRanking && (
@@ -444,7 +519,7 @@ function FacetPanel({ type, companyId, unassigned, selection, onChange, onCollap
 
       {activeCount > 0 && (
         <div className="shrink-0 border-t px-2 py-1.5">
-          <Button variant="ghost" size="sm" className="h-7 w-full text-xs" onClick={() => onChange({})}>
+          <Button variant="ghost" size="sm" className="h-7 w-full text-xs" onClick={clearAll}>
             {t("Clear filters")}
           </Button>
         </div>
@@ -459,11 +534,14 @@ type AssetFacetProps = {
   unassigned?: boolean;
   selection: FacetSelection;
   onChange: (next: FacetSelection) => void;
+  /** Active external risk-rating filter (`""` = all). */
+  risk?: RiskFilter;
+  onRiskChange?: (next: RiskFilter) => void;
 };
 
 export function AssetFacetSidebar(props: AssetFacetProps) {
   const [collapsed, setCollapsed] = React.useState(false);
-  const activeCount = selectionCount(props.selection);
+  const activeCount = selectionCount(props.selection) + (props.risk ? 1 : 0);
 
   if (collapsed) {
     return (
@@ -577,27 +655,45 @@ function ActiveFacetChip({
   );
 }
 
-export function AssetFacetFilter({ type, companyId, unassigned, selection, onChange }: AssetFacetProps) {
+export function AssetFacetFilter({
+  type,
+  companyId,
+  unassigned,
+  selection,
+  onChange,
+  risk,
+  onRiskChange,
+}: AssetFacetProps) {
   const [open, setOpen] = React.useState(false);
-  const activeGroups = React.useMemo(
-    () =>
-      GROUP_ORDER.flatMap((key) => {
-        const values = selection[key] ?? [];
-        if (!values.length) return [];
-        return [
-          {
-            key,
-            label: GROUP_SHORT_LABELS[key] ?? key,
-            icon: GROUP_META[key]?.icon ?? TagIcon,
-            values: values.map((value) => ({ value, label: facetDisplayLabel(key, value) })),
-          },
-        ];
-      }),
-    [selection],
-  );
-  const activeCount = selectionCount(selection);
+  const activeGroups = React.useMemo(() => {
+    const groups: ActiveFacetGroup[] = [];
+    if (risk) {
+      groups.push({
+        key: RISK_GROUP_KEY,
+        label: t("Risk rating"),
+        icon: ShieldAlertIcon,
+        values: [{ value: risk, label: riskFilterLabel(risk) }],
+      });
+    }
+    for (const key of GROUP_ORDER) {
+      const values = selection[key] ?? [];
+      if (!values.length) continue;
+      groups.push({
+        key,
+        label: GROUP_SHORT_LABELS[key] ?? key,
+        icon: GROUP_META[key]?.icon ?? TagIcon,
+        values: values.map((value) => ({ value, label: facetDisplayLabel(key, value) })),
+      });
+    }
+    return groups;
+  }, [selection, risk]);
+  const activeCount = selectionCount(selection) + (risk ? 1 : 0);
 
   const toggle = (key: string, value: string) => {
+    if (key === RISK_GROUP_KEY) {
+      onRiskChange?.(risk === value ? "" : (value as RiskFilter));
+      return;
+    }
     const current = selection[key] ?? [];
     const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
     const updated = { ...selection };
@@ -607,9 +703,18 @@ export function AssetFacetFilter({ type, companyId, unassigned, selection, onCha
   };
 
   const clearGroup = (key: string) => {
+    if (key === RISK_GROUP_KEY) {
+      onRiskChange?.("");
+      return;
+    }
     const updated = { ...selection };
     delete updated[key];
     onChange(updated);
+  };
+
+  const clearAll = () => {
+    onChange({});
+    onRiskChange?.("");
   };
 
   return (
@@ -639,6 +744,8 @@ export function AssetFacetFilter({ type, companyId, unassigned, selection, onCha
             unassigned={unassigned}
             selection={selection}
             onChange={onChange}
+            risk={risk}
+            onRiskChange={onRiskChange}
             onClose={() => setOpen(false)}
           />
         </SheetContent>
@@ -658,7 +765,7 @@ export function AssetFacetFilter({ type, companyId, unassigned, selection, onCha
             variant="ghost"
             size="sm"
             className="h-7 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-            onClick={() => onChange({})}
+            onClick={clearAll}
           >
             <XIcon className="size-3" />
             {t("Clear filters")}

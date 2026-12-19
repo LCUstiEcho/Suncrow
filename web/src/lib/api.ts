@@ -1003,9 +1003,11 @@ export const api = {
     unassigned = false,
     sort = "",
     order = "",
+    priorityBand = "",
+    scored = "",
   ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}`,
+      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   asset: (id: number) => get<{ asset: Asset }>(`/assets/${id}`).then((r) => r.asset),
   assetCompletion: (id: number) =>
@@ -1021,9 +1023,11 @@ export const api = {
     unassigned = false,
     sort = "",
     order = "",
+    priorityBand = "",
+    scored = "",
   ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}`,
+      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   assetCounts: (taskId = "", companyId: number | null = null, unassigned = false) => {
     const p = new URLSearchParams();
@@ -1316,6 +1320,8 @@ export const api = {
     quality?: string;
     companyId?: number | null;
     unassigned?: boolean;
+    priorityBand?: string;
+    scored?: string;
   }) => {
     const q = new URLSearchParams({ format: params.format });
     if (params.type) q.set("type", params.type);
@@ -1324,6 +1330,8 @@ export const api = {
     if (params.quality) q.set("quality", params.quality);
     if (params.companyId) q.set("company_id", String(params.companyId));
     if (params.unassigned) q.set("unassigned", "1");
+    if (params.priorityBand) q.set("priority_band", params.priorityBand);
+    if (params.scored) q.set("scored", params.scored);
     const r = await apiFetch(`/assets/export?${q.toString()}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
     const disposition = r.headers.get("Content-Disposition") ?? "";

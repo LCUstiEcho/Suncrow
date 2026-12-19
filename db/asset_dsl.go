@@ -627,22 +627,23 @@ func ValidateDSL(dsl string) error {
 // CountDSL returns the total number of assets matching a DSL expression (and optional
 // type), for server-side pagination — same WHERE as QueryDSL, without LIMIT/OFFSET.
 // taskID > 0 scopes the count to assets attached to that task.
-func (s *AssetStore) CountDSL(dsl, typ string, taskID int64) (int, error) {
-	return s.CountDSLForCompany(dsl, typ, taskID, 0)
+func (s *AssetStore) CountDSL(dsl, typ string, taskID int64, filters ...AssetListFilter) (int, error) {
+	return s.CountDSLForCompany(dsl, typ, taskID, 0, filters...)
 }
 
 // CountDSLForCompany is CountDSL narrowed to one company's assets (companyID > 0).
 // The company clause is ANDed outside the compiled DSL, so no DSL text can escape it.
-func (s *AssetStore) CountDSLForCompany(dsl, typ string, taskID, companyID int64) (int, error) {
-	return s.countDSLScoped(dsl, typ, taskID, companyID, false)
+func (s *AssetStore) CountDSLForCompany(dsl, typ string, taskID, companyID int64, filters ...AssetListFilter) (int, error) {
+	return s.countDSLScoped(dsl, typ, taskID, companyID, false, filters...)
 }
 
 // CountDSLUnassigned is CountDSL restricted to assets with no company.
-func (s *AssetStore) CountDSLUnassigned(dsl, typ string) (int, error) {
-	return s.countDSLScoped(dsl, typ, 0, 0, true)
+func (s *AssetStore) CountDSLUnassigned(dsl, typ string, filters ...AssetListFilter) (int, error) {
+	return s.countDSLScoped(dsl, typ, 0, 0, true, filters...)
 }
 
-func (s *AssetStore) countDSLScoped(dsl, typ string, taskID, companyID int64, unassigned bool) (int, error) {
+func (s *AssetStore) countDSLScoped(dsl, typ string, taskID, companyID int64, unassigned bool, filters ...AssetListFilter) (int, error) {
+	filter := firstAssetListFilter(filters)
 	node, err := ParseDSL(dsl)
 	if err != nil {
 		return 0, err
@@ -667,8 +668,9 @@ func (s *AssetStore) countDSLScoped(dsl, typ string, taskID, companyID int64, un
 		where += " AND company_id IS NULL"
 	}
 	where += " AND COALESCE(quality,'ok') = 'ok'"
+	where = filter.appendWhere(where, &args)
 	var n int
-	err = s.db.QueryRow("SELECT count(*) FROM assets WHERE "+where, args...).Scan(&n)
+	err = s.db.QueryRow("SELECT count(*) FROM assets"+assetPriorityJoin(AssetSort{}, filter)+" WHERE "+where, args...).Scan(&n)
 	return n, err
 }
 
@@ -676,32 +678,33 @@ func (s *AssetStore) countDSLScoped(dsl, typ string, taskID, companyID int64, un
 // typ is an optional asset type filter applied independently of the DSL expression.
 // taskID > 0 scopes results to assets attached to that task and hydrates each
 // row's per-task source metadata (as QueryByTask does).
-func (s *AssetStore) QueryDSL(dsl, typ string, taskID int64, limit, offset int) ([]*Asset, error) {
-	return s.QueryDSLForCompany(dsl, typ, taskID, 0, limit, offset)
+func (s *AssetStore) QueryDSL(dsl, typ string, taskID int64, limit, offset int, filters ...AssetListFilter) ([]*Asset, error) {
+	return s.QueryDSLForCompany(dsl, typ, taskID, 0, limit, offset, filters...)
 }
 
 // QueryDSLForCompany is QueryDSL narrowed to one company's assets (companyID > 0).
 // The company clause is ANDed outside the compiled DSL, so no DSL text can escape it.
-func (s *AssetStore) QueryDSLForCompany(dsl, typ string, taskID, companyID int64, limit, offset int) ([]*Asset, error) {
-	return s.queryDSLScoped(dsl, typ, taskID, companyID, false, limit, offset, DefaultAssetSort())
+func (s *AssetStore) QueryDSLForCompany(dsl, typ string, taskID, companyID int64, limit, offset int, filters ...AssetListFilter) ([]*Asset, error) {
+	return s.queryDSLScoped(dsl, typ, taskID, companyID, false, limit, offset, DefaultAssetSort(), filters...)
 }
 
 // QueryDSLForCompanySorted is QueryDSLForCompany with a validated sort order.
-func (s *AssetStore) QueryDSLForCompanySorted(dsl, typ string, taskID, companyID int64, limit, offset int, sort AssetSort) ([]*Asset, error) {
-	return s.queryDSLScoped(dsl, typ, taskID, companyID, false, limit, offset, sort)
+func (s *AssetStore) QueryDSLForCompanySorted(dsl, typ string, taskID, companyID int64, limit, offset int, sort AssetSort, filters ...AssetListFilter) ([]*Asset, error) {
+	return s.queryDSLScoped(dsl, typ, taskID, companyID, false, limit, offset, sort, filters...)
 }
 
 // QueryDSLUnassigned is QueryDSL restricted to assets with no company.
-func (s *AssetStore) QueryDSLUnassigned(dsl, typ string, limit, offset int) ([]*Asset, error) {
-	return s.queryDSLScoped(dsl, typ, 0, 0, true, limit, offset, DefaultAssetSort())
+func (s *AssetStore) QueryDSLUnassigned(dsl, typ string, limit, offset int, filters ...AssetListFilter) ([]*Asset, error) {
+	return s.queryDSLScoped(dsl, typ, 0, 0, true, limit, offset, DefaultAssetSort(), filters...)
 }
 
 // QueryDSLUnassignedSorted is QueryDSLUnassigned with a validated sort order.
-func (s *AssetStore) QueryDSLUnassignedSorted(dsl, typ string, limit, offset int, sort AssetSort) ([]*Asset, error) {
-	return s.queryDSLScoped(dsl, typ, 0, 0, true, limit, offset, sort)
+func (s *AssetStore) QueryDSLUnassignedSorted(dsl, typ string, limit, offset int, sort AssetSort, filters ...AssetListFilter) ([]*Asset, error) {
+	return s.queryDSLScoped(dsl, typ, 0, 0, true, limit, offset, sort, filters...)
 }
 
-func (s *AssetStore) queryDSLScoped(dsl, typ string, taskID, companyID int64, unassigned bool, limit, offset int, sort AssetSort) ([]*Asset, error) {
+func (s *AssetStore) queryDSLScoped(dsl, typ string, taskID, companyID int64, unassigned bool, limit, offset int, sort AssetSort, filters ...AssetListFilter) ([]*Asset, error) {
+	filter := firstAssetListFilter(filters)
 	if limit <= 0 {
 		limit = 50
 	}
@@ -732,8 +735,9 @@ func (s *AssetStore) queryDSLScoped(dsl, typ string, taskID, companyID int64, un
 		where += " AND company_id IS NULL"
 	}
 	where += " AND COALESCE(quality,'ok') = 'ok'"
+	where = filter.appendWhere(where, &args)
 	args = append(args, limit, offset)
-	q := assetSelectCols + " WHERE " + where +
+	q := assetSelectCols + assetPriorityJoin(sort, filter) + " WHERE " + where +
 		fmt.Sprintf(" ORDER BY %s LIMIT $%d OFFSET $%d", sort.orderByClause(), len(args)-1, len(args))
 	rows, err := s.db.Query(q, args...)
 	if err != nil {

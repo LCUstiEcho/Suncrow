@@ -360,6 +360,9 @@ type assetListQuery struct {
 	companyID  int64
 	unassigned bool
 	sort       db.AssetSort
+	// Orthogonal filters (apply to every branch of queryAssetList).
+	priorityBand string
+	scored       *bool
 }
 
 func parseAssetListQuery(q url.Values) (assetListQuery, error) {
@@ -378,6 +381,22 @@ func parseAssetListQuery(q url.Values) (assetListQuery, error) {
 	if aq.quality != "" && aq.quality != db.AssetQualityOK && aq.quality != db.AssetQualitySuspicious {
 		return aq, errors.New("quality must be ok or suspicious")
 	}
+	aq.priorityBand = strings.ToLower(strings.TrimSpace(q.Get("priority_band")))
+	if aq.priorityBand != "" && !db.ValidAssetPriorityBand(aq.priorityBand) {
+		return aq, errors.New("invalid_priority_band")
+	}
+	if raw := strings.ToLower(strings.TrimSpace(q.Get("scored"))); raw != "" {
+		switch raw {
+		case "true":
+			value := true
+			aq.scored = &value
+		case "false":
+			value := false
+			aq.scored = &value
+		default:
+			return aq, errors.New("invalid_scored")
+		}
+	}
 	sort, err := db.ParseAssetSort(q.Get("sort"), q.Get("order"))
 	if err != nil {
 		return aq, err
@@ -395,46 +414,47 @@ func queryAssetList(as *db.AssetStore, aq assetListQuery, limit, offset int) ([]
 	assets := []*db.Asset{}
 	total := 0
 	var err error
+	filter := db.AssetListFilter{PriorityBand: aq.priorityBand, Scored: aq.scored}
 	switch {
 	case aq.quality != "":
-		total, err = as.CountByQuality(aq.quality, aq.typ, aq.companyID, aq.taskID)
+		total, err = as.CountByQuality(aq.quality, aq.typ, aq.companyID, aq.taskID, filter)
 		if err == nil && offset < total {
-			assets, err = as.QueryByQualitySorted(aq.quality, aq.typ, limit, offset, aq.companyID, aq.taskID, aq.sort)
+			assets, err = as.QueryByQualitySorted(aq.quality, aq.typ, limit, offset, aq.companyID, aq.taskID, aq.sort, filter)
 		}
 	case aq.dsl != "":
 		if aq.unassigned {
-			total, err = as.CountDSLUnassigned(aq.dsl, aq.typ)
+			total, err = as.CountDSLUnassigned(aq.dsl, aq.typ, filter)
 			if err == nil && offset < total {
-				assets, err = as.QueryDSLUnassignedSorted(aq.dsl, aq.typ, limit, offset, aq.sort)
+				assets, err = as.QueryDSLUnassignedSorted(aq.dsl, aq.typ, limit, offset, aq.sort, filter)
 			}
 		} else {
-			total, err = as.CountDSLForCompany(aq.dsl, aq.typ, aq.taskID, aq.companyID)
+			total, err = as.CountDSLForCompany(aq.dsl, aq.typ, aq.taskID, aq.companyID, filter)
 			if err == nil && offset < total {
-				assets, err = as.QueryDSLForCompanySorted(aq.dsl, aq.typ, aq.taskID, aq.companyID, limit, offset, aq.sort)
+				assets, err = as.QueryDSLForCompanySorted(aq.dsl, aq.typ, aq.taskID, aq.companyID, limit, offset, aq.sort, filter)
 			}
 		}
 	case aq.unassigned:
-		total, err = as.CountUnassigned(aq.typ)
+		total, err = as.CountUnassigned(aq.typ, filter)
 		if err == nil && offset < total {
-			assets, err = as.QueryUnassignedSorted(aq.typ, limit, offset, aq.sort)
+			assets, err = as.QueryUnassignedSorted(aq.typ, limit, offset, aq.sort, filter)
 		}
 	case aq.companyID > 0:
-		total, err = as.CountByCompany(aq.companyID, aq.typ)
+		total, err = as.CountByCompany(aq.companyID, aq.typ, filter)
 		if err == nil && offset < total {
-			assets, err = as.QueryByCompanySorted(aq.companyID, aq.typ, limit, offset, aq.sort)
+			assets, err = as.QueryByCompanySorted(aq.companyID, aq.typ, limit, offset, aq.sort, filter)
 		}
 	case aq.taskID > 0:
-		total, err = as.CountByTask(aq.taskID, aq.typ)
+		total, err = as.CountByTask(aq.taskID, aq.typ, filter)
 		if err == nil && offset < total {
-			assets, err = as.QueryByTaskSorted(aq.taskID, aq.typ, limit, offset, aq.sort)
+			assets, err = as.QueryByTaskSorted(aq.taskID, aq.typ, limit, offset, aq.sort, filter)
 		}
 	default:
 		if aq.typ == "" {
 			aq.typ = "root_domain"
 		}
-		total, err = as.CountByType(aq.typ)
+		total, err = as.CountByType(aq.typ, filter)
 		if err == nil && offset < total {
-			assets, err = as.QueryByTypeSorted(aq.typ, limit, offset, aq.sort)
+			assets, err = as.QueryByTypeSorted(aq.typ, limit, offset, aq.sort, filter)
 		}
 	}
 	if err == nil && len(assets) > 0 {
@@ -906,6 +926,12 @@ func (s *Server) assetFacets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	bands, err := as.PriorityBandCounts(q.Get("type"), companyID, unassigned)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	facets.PriorityBands = bands
 	writeJSON(w, 200, facets)
 }
 

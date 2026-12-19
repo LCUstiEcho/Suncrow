@@ -1,0 +1,83 @@
+package db
+
+import "fmt"
+
+// AssetPriorityBands are the priority bands stored in asset_entry_scores.
+func ValidAssetPriorityBand(band string) bool {
+	switch band {
+	case "critical", "high", "normal", "low", "insufficient_data":
+		return true
+	default:
+		return false
+	}
+}
+
+// AssetListFilter carries the orthogonal filters added on top of the
+// historical external list branches (type / company / task / unassigned /
+// quality / dsl). The zero value means "no extra filtering".
+type AssetListFilter struct {
+	PriorityBand string
+	Scored       *bool
+}
+
+func (f AssetListFilter) Validate() error {
+	if f.PriorityBand != "" && !ValidAssetPriorityBand(f.PriorityBand) {
+		return fmt.Errorf("invalid_priority_band")
+	}
+	return nil
+}
+
+func (f AssetListFilter) needsPriority() bool {
+	return f.PriorityBand != "" || f.Scored != nil
+}
+
+func firstAssetListFilter(filters []AssetListFilter) AssetListFilter {
+	if len(filters) > 0 {
+		return filters[0]
+	}
+	return AssetListFilter{}
+}
+
+// assetPriorityLateralSQL selects the asset's best entry score with exactly
+// the ordering used by AssetStore.AttachAssetPriorities (db/asset_priority.go):
+// score first, NULL scores last, stale only demotes ties, newest scored_at and
+// highest score_id break the rest. The stale status is computed at query time
+// (evidence older than 30 days) rather than read from score_status.
+const assetPriorityLateralSQL = ` LEFT JOIN LATERAL (
+    SELECT es.score_id, es.priority_score, es.priority_band, es.score_status,
+           es.evidence_updated_at, es.scored_at
+    FROM asset_entry_scores es
+    JOIN asset_refs ar ON ar.id = es.asset_ref_id AND ar.plane = 'external'
+    WHERE ar.local_id = assets.id
+    ORDER BY (es.priority_score IS NULL) ASC, es.priority_score DESC NULLS LAST,
+             (CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days' THEN 'stale' ELSE es.score_status END = 'stale') ASC,
+             es.scored_at DESC, es.score_id DESC
+    LIMIT 1
+) pri ON TRUE`
+
+// assetPriorityJoin returns the LATERAL fragment only when the query needs the
+// `pri` alias (priority sort or a priority filter), so ordinary lists keep
+// their original query plan.
+func assetPriorityJoin(sort AssetSort, f AssetListFilter) string {
+	if f.needsPriority() || sort.Field == AssetSortPriority {
+		return assetPriorityLateralSQL
+	}
+	return ""
+}
+
+// appendWhere appends the filter predicates to a WHERE fragment (or to a
+// query that ends with its WHERE clause) and records the bind values.
+func (f AssetListFilter) appendWhere(where string, args *[]any) string {
+	if f.PriorityBand != "" {
+		*args = append(*args, f.PriorityBand)
+		where += fmt.Sprintf(" AND pri.priority_band = $%d", len(*args))
+	}
+	if f.Scored != nil {
+		if *f.Scored {
+			where += " AND pri.score_id IS NOT NULL"
+		} else {
+			where += " AND pri.score_id IS NULL"
+		}
+	}
+	return where
+}

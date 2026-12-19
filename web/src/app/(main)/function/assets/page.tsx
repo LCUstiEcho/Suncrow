@@ -134,6 +134,9 @@ import {
   AssetFacetSidebar,
   buildFacetDSL,
   type FacetSelection,
+  RISK_BAND_VALUES,
+  type RiskBand,
+  type RiskFilter,
 } from "./_components/asset-facet-filter";
 import { AssetFamiliesPanel, FamilyDetailBody, familyKey } from "./_components/asset-families";
 import { AssetGovernanceSheet } from "./_components/asset-governance-sheet";
@@ -143,7 +146,7 @@ import { planeText } from "./_components/asset-plane-i18n";
 import { AssetPlanePanel } from "./_components/asset-plane-panel";
 import { AssetPlaneSwitch } from "./_components/asset-plane-switch";
 import { AssetPriorityCell, AssetPriorityDetail } from "./_components/asset-priority-detail";
-import { ASSET_SORT_KEYS, type AssetSortKey, AssetSortSelect } from "./_components/asset-sort-select";
+import { ASSET_SORT_KEYS, type AssetSortKey, AssetSortSelect, defaultSortOrder } from "./_components/asset-sort-select";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
@@ -292,8 +295,24 @@ export default function AssetsPage() {
   const plane = urlPlane as AssetPlane;
   const [urlPlaneType] = useQueryState("type", "");
   const [urlTab, setUrlTab] = useQueryState("tab", "overview", TAB_KEYS);
-  const [urlSort, setUrlSort] = useQueryState("sort", "last_seen", ASSET_SORT_KEYS);
+  const [urlSort] = useQueryState("sort", "last_seen", ASSET_SORT_KEYS);
   const assetSort = (ASSET_SORT_KEYS.includes(urlSort as AssetSortKey) ? urlSort : "last_seen") as AssetSortKey;
+  const [urlOrder, setUrlOrder] = useQueryState("order", "", ["asc", "desc"]);
+  // `priority` is only defined high-to-low; the API rejects order=asc.
+  const assetOrder: "asc" | "desc" =
+    assetSort === "priority"
+      ? "desc"
+      : urlOrder === "asc" || urlOrder === "desc"
+        ? urlOrder
+        : defaultSortOrder(assetSort);
+  const [urlPriorityBand] = useQueryState("priority_band", "", RISK_BAND_VALUES);
+  const [urlScored] = useQueryState("scored", "", ["true", "false"]);
+  const priorityBandParam = RISK_BAND_VALUES.includes(urlPriorityBand as RiskBand) ? urlPriorityBand : "";
+  const scoredParam = urlScored === "true" || urlScored === "false" ? urlScored : "";
+  // One sidebar control drives the two orthogonal API filters: the five rating
+  // bands map to priority_band, "unscored" maps to scored=false.
+  const riskFilter: RiskFilter =
+    priorityBandParam !== "" ? (priorityBandParam as RiskBand) : scoredParam === "false" ? "unscored" : "";
   const [urlRef, setUrlRef] = useQueryState("ref", "");
   React.useEffect(() => {
     if (readQuery(window.location.search, "tab", "") === "company") router.replace("/function/companies");
@@ -434,12 +453,23 @@ export default function AssetsPage() {
         ref: null,
         sort: null,
         order: null,
+        priority_band: null,
+        scored: null,
       });
     },
     [plane],
   );
   const selectPlaneType = React.useCallback((next: string) => {
     updateQuery({ type: next && next !== "all" && next !== "overview" ? next : null });
+  }, []);
+  const setAssetSort = React.useCallback((next: AssetSortKey) => {
+    updateQuery({ sort: next, order: next === "priority" ? null : defaultSortOrder(next) });
+  }, []);
+  const setRiskFilter = React.useCallback((next: RiskFilter) => {
+    updateQuery({
+      priority_band: next && next !== "unscored" ? next : null,
+      scored: next === "unscored" ? "false" : null,
+    });
   }, []);
 
   const setQuery = React.useCallback((value: string) => dispatch({ type: "queryChanged", query: value }), []);
@@ -582,7 +612,7 @@ export default function AssetsPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: a company or quick-filter change intentionally resets server pagination.
   React.useEffect(
     () => dispatch({ type: "pagination/pageChanged", page: 0 }),
-    [companyId, unassignedOnly, facets, assetSort],
+    [companyId, unassignedOnly, facets, assetSort, assetOrder, priorityBandParam, scoredParam],
   );
 
   // Quick-filter values belong to the active tab; carrying them across tabs
@@ -601,8 +631,29 @@ export default function AssetsPage() {
     const run = async () => {
       try {
         const result = dsl
-          ? await api.searchAssets(dsl, tab, size, offset, companyId, unassignedOnly, assetSort)
-          : await api.assets(tab, size, offset, companyId, unassignedOnly, assetSort);
+          ? await api.searchAssets(
+              dsl,
+              tab,
+              size,
+              offset,
+              companyId,
+              unassignedOnly,
+              assetSort,
+              assetOrder,
+              priorityBandParam,
+              scoredParam,
+            )
+          : await api.assets(
+              tab,
+              size,
+              offset,
+              companyId,
+              unassignedOnly,
+              assetSort,
+              assetOrder,
+              priorityBandParam,
+              scoredParam,
+            );
         if (assetsRequestRef.current !== request) return;
         dispatch({ type: "listLoaded", tab, rows: result.assets, total: result.total });
       } catch (e) {
@@ -617,7 +668,21 @@ export default function AssetsPage() {
       clearTimeout(timer);
       if (assetsRequestRef.current === request) assetsRequestRef.current++;
     };
-  }, [plane, tab, page, size, effectiveQuery, manualQuery, refreshKey, companyId, unassignedOnly, assetSort]);
+  }, [
+    plane,
+    tab,
+    page,
+    size,
+    effectiveQuery,
+    manualQuery,
+    refreshKey,
+    companyId,
+    unassignedOnly,
+    assetSort,
+    assetOrder,
+    priorityBandParam,
+    scoredParam,
+  ]);
 
   React.useEffect(() => {
     const lastPage = Math.max(0, Math.ceil(total / size) - 1);
@@ -785,6 +850,8 @@ export default function AssetsPage() {
               dsl: effectiveQuery || undefined,
               companyId,
               unassigned: unassignedOnly,
+              priorityBand: priorityBandParam || undefined,
+              scored: scoredParam || undefined,
             });
       const { blob, filename, truncated } = result;
       const href = URL.createObjectURL(blob);
@@ -1166,8 +1233,15 @@ export default function AssetsPage() {
                   unassigned={unassignedOnly}
                   selection={facets}
                   onChange={setFacets}
+                  risk={riskFilter}
+                  onRiskChange={setRiskFilter}
                 />
-                <AssetSortSelect value={assetSort} onChange={(next) => setUrlSort(next)} />
+                <AssetSortSelect
+                  value={assetSort}
+                  onChange={setAssetSort}
+                  order={assetOrder}
+                  onOrderChange={(next) => setUrlOrder(next)}
+                />
               </div>
             )}
             {tab !== "overview" && tab !== "families" && (
@@ -1217,6 +1291,8 @@ export default function AssetsPage() {
                 unassigned={unassignedOnly}
                 selection={facets}
                 onChange={setFacets}
+                risk={riskFilter}
+                onRiskChange={setRiskFilter}
               />
               <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
                 {selected.size > 0 && (

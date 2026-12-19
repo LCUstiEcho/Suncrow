@@ -24,6 +24,9 @@ type AssetFacets struct {
 	// GeoIPConfigured is false when no MMDB is installed, so the UI can explain
 	// why the country group is empty instead of implying the assets have no IP.
 	GeoIPConfigured bool `json:"geoip_configured"`
+	// PriorityBands is the rating distribution of the same scope, used by the
+	// risk-rating filter group. Nil when the caller did not ask for it.
+	PriorityBands *AssetPriorityBandCounts `json:"priority_bands,omitempty"`
 }
 
 // assetFacetSQL collects every dimension in one pass over the filtered asset

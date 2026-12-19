@@ -978,6 +978,21 @@ export interface AssetFacetGroup {
 export interface AssetFacets {
   groups: AssetFacetGroup[];
   geoip_configured?: boolean;
+  /** Per-asset rating distribution for the same scope (highest entry score). */
+  priority_bands?: AssetPriorityBandCounts;
+}
+
+export interface AssetPriorityBandCounts {
+  total: number;
+  scored: number;
+  bands: {
+    critical: number;
+    high: number;
+    normal: number;
+    low: number;
+    insufficient_data: number;
+    unscored: number;
+  };
 }
 
 export interface AssetFamilySummary {

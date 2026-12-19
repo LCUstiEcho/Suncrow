@@ -1,7 +1,7 @@
 # 资产与企业下一轮优化方案：风险优先 · 三域一致 · 企业视角
 
-> 状态：已四轮复审 / 未实施（提案）。
-> 日期：2026-12-19。基线：`main` / `679062b0`（`fix(scope): enforce live authorization and coverage lifecycle`；第三轮复审基线为 `f4e3e5e2`，第二轮为 `787ecd27`）。
+> 状态：已四轮复审 + 开工前终审 / 实施中（提案定稿）。
+> 日期：2026-12-19。基线：`main` / `fc455610`（`feat(risk-calendar): add trustworthy external matching v1`；第四轮复审基线为 `679062b0`，第三轮 `f4e3e5e2`，第二轮 `787ecd27`）。
 > 关联文档：[`asset-plane-deepening-design.zh-CN.md`](asset-plane-deepening-design.zh-CN.md)、[`asset-resource-planes-design.zh-CN.md`](asset-resource-planes-design.zh-CN.md)、[`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md)、[`asset-entry-prioritization-design.zh-CN.md`](asset-entry-prioritization-design.zh-CN.md)。
 >
 > 本文是资产页深化（Phase A/B/C）落地之后的增量提案，不重复已实施内容；文中引用的现状以基线提交为准。目标是把已统一的三域资产底座从“能用、可查”推进到“风险优先、三域一致、企业可读、规模可用”，最终让资产足够全、足够细、足以交给 Agent 分析。
@@ -74,7 +74,7 @@
 
 ## 2. 设计原则与硬约束
 
-1. **追加式迁移。** 已应用的 `0109` ～ `0136` 一律不改；新迁移在落地时按仓库最新已合入编号顺延（基线 `main` 下最新为 `0136_scope_runtime_apply_state.sql`，本方案计划为 `0137` ～ `0144`；若并行任务先合入则整体后移，不跳号、不复用）。新增列带默认值或可空，索引用 `IF NOT EXISTS`，不做破坏性回填。
+1. **追加式迁移。** 已应用的 `0109` ～ `0137` 一律不改；新迁移在落地时按仓库最新已合入编号顺延（基线 `main` 下最新为 `0137_risk_intel_matches.sql`，本方案计划为 `0138` ～ `0144`；若并行任务先合入则整体后移，不跳号、不复用）。新增列带默认值或可空，索引用 `IF NOT EXISTS`，不做破坏性回填。
 2. **单一写入口与审计、路由分域。** 外网能力走 `AssetStore` / `AssetIngestService` 与 `/api/assets/...`；内网 / 云走 `AssetPlaneStore` 与 `/api/asset-planes/{plane}/...`（`validAssetPlane` 只接受 `intranet` / `cloud`，`db/asset_planes.go:245`）。归属、标签、合并、归档在各自域的服务层内完成单事务写入并写 `asset_scope_audit`，不新增绕过服务层直写业务表的接口。
 3. **三域同一语义。** 共用一套参数规范化（排序键、方向、评级、新鲜度）与前端组件；三域共享的排序键 `last_seen` 含义完全一致，`name / missing` 与 `priority` 按域能力裁剪（不造同名不同义的选项），界面标注必须诚实（内网 / 云没有评分就不出现“风险分”）。
 4. **不伪造数据。** 没有评分就显示“未评分 / 证据不足”；没有数据就显示空态；统计口径必须能由接口返回的字段复算。
@@ -100,7 +100,7 @@
 - 核实备注：`AttachAssetPriorities` 只把证据超过 30 天映射为 `stale`，`recompute_pending` / `error` 会原样出参。评分徽标必须按 `score_status` 展示状态，不能把待重算 / 出错的分数当成当前分；已定案（见第 10 节）：不对 `recompute_pending` / `error` 降权，保持与摘要一致并在 UI 明示。
 - 新增 `priority_band` 过滤，匹配的是该资产**最高入口分**的评级：`critical | high | normal | low | insufficient_data`（单个值，白名单校验，非法返回 `400 invalid_priority_band`）；`insufficient_data` 只匹配“最高入口分存在但证据不足”的资产，**从未评分的资产**用 `scored=false`（`scored=true|false`，白名单）单独表达，二者不混用。
 - **既有列表不是正交组合，新增过滤必须是正交的**：`parseAssetListQuery` / `queryAssetList`（`server/assets.go:355`、`:394`）是一个优先级 `switch` 分支：`quality` 非空 → `quality` 分支（**此时 `dsl` 被静默忽略**）；否则 `dsl` 非空 → `dsl`（`unassigned` 时走 `QueryDSLUnassignedSorted`，否则走 `QueryDSLForCompanySorted`，`taskID / companyID` 为 0 时不过滤）；否则 `unassigned` → `unassigned` 分支（**`task_id` 被忽略**）；否则 `companyID>0` → `company` 分支（`task_id` 被忽略）；否则 `taskID>0` → `task` 分支；否则默认按 `type`，**`type` 为空时强制 `root_domain`**。`unassigned` 与 `company_id` 同时出现已返回 400。本轮**不改变**这些既有分支优先级与互斥行为（避免回归现有前端调用），但新参数 `priority_band / scored / tag / freshness / archived` 必须对**所有分支**生效：抽成共享 `assetListFilter`（生成 `WHERE` 谓词 + 参数）注入 7 个读取分支（`QueryByTypeSorted / QueryByCompanySorted / QueryByTaskSorted / QueryUnassignedSorted / QueryByQualitySorted / QueryDSLForCompanySorted / QueryDSLUnassignedSorted`）与对应 `Count*`；禁止只在 handler 外层过滤或只改默认分支。`count / total` 与列表共用同一过滤谓词，不受排序影响。
-- 实现方式：`AssetSort.orderByClause()`（`db/assets.go:1583`）是当前唯一排序生成器（`<column> DESC, id DESC`），`pageClauseSorted` 在每条 `Query*Sorted` 自己的 SQL 末尾追加 `ORDER BY ... LIMIT ... OFFSET ...`（**不是**先取页再在外层排序）；`assetSelectCols`（`:1929`）已以 `FROM assets` 结尾，所以优先级排序 / 过滤需要共享的 `LEFT JOIN LATERAL (SELECT es.* FROM asset_entry_scores es JOIN asset_refs ar ON ar.id=es.asset_ref_id AND ar.plane='external' WHERE ar.local_id=assets.id ORDER BY es.priority_score IS NULL, es.priority_score DESC NULLS LAST, (CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days' THEN 'stale' ELSE es.score_status END = 'stale'), es.scored_at DESC, es.score_id DESC LIMIT 1) pri ON TRUE` 片段追加在 `assetSelectCols` 与 `WHERE` 之间，并把 `pri.priority_score / pri.priority_band / 上述 stale 表达式 / pri.scored_at / pri.score_id` 用于 `ORDER BY` 与 `priority_band / scored` 谓词；`scored=true` 即 `pri.asset_ref_id IS NOT NULL`（`EXISTS`），`scored=false` 即 `pri.asset_ref_id IS NULL`（`NOT EXISTS`）。`stale` 是**查询时表达式**（`evidence_updated_at IS NULL OR < now()-30d`），不是 `score_status` 列值，SQL 必须逐字复用 `AttachAssetPriorities`（`db/asset_priority.go:858`）的同一 CASE，不能读列直接判 `stale`。`ar.plane='external'` 与 `ar.local_id` 的对应由 `trg_assets_external_ref` 保证（`uq_asset_refs_local` 为 `(plane, kind, local_id) WHERE local_id IS NOT NULL`，只按 `(plane, local_id)` 查不能直接用该唯一索引）；2.3 落地后在同一 `assetListFilter` 内追加 `archived_at IS NULL`（外网经同一条 `ar` join；2.1 的 `merged_into_ref_id` 只用于内网 / 云），禁止各处各写一份。新增迁移 `0137_asset_entry_score_ref_index.sql`（候选索引 `asset_entry_scores(asset_ref_id, priority_score DESC NULLS LAST, scored_at DESC, score_id DESC)`）**只在 `EXPLAIN` 证明有益时落地**：现有 `UNIQUE(asset_ref_id, entry_kind, entry_key)` 已以 `asset_ref_id` 为前缀，单个资产入口分数量很少，很可能无需新索引；`idx_asset_entry_scores_rank` / `idx_asset_entry_scores_band` 是全局排序索引，不能直接服务“每个资产取最高入口分”的 LATERAL。若 `EXPLAIN` 显示 1 万级以上资产耗时不可接受，再评估写时维护的汇总列（本轮不做）。
+- 实现方式：`AssetSort.orderByClause()`（`db/assets.go:1583`）是当前唯一排序生成器（`<column> DESC, id DESC`），`pageClauseSorted` 在每条 `Query*Sorted` 自己的 SQL 末尾追加 `ORDER BY ... LIMIT ... OFFSET ...`（**不是**先取页再在外层排序）；`assetSelectCols`（`:1929`）已以 `FROM assets` 结尾，所以优先级排序 / 过滤需要共享的 `LEFT JOIN LATERAL (SELECT es.* FROM asset_entry_scores es JOIN asset_refs ar ON ar.id=es.asset_ref_id AND ar.plane='external' WHERE ar.local_id=assets.id ORDER BY es.priority_score IS NULL, es.priority_score DESC NULLS LAST, (CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days' THEN 'stale' ELSE es.score_status END = 'stale'), es.scored_at DESC, es.score_id DESC LIMIT 1) pri ON TRUE` 片段追加在 `assetSelectCols` 与 `WHERE` 之间，并把 `pri.priority_score / pri.priority_band / 上述 stale 表达式 / pri.scored_at / pri.score_id` 用于 `ORDER BY` 与 `priority_band / scored` 谓词；`scored=true` 即 `pri.asset_ref_id IS NOT NULL`（`EXISTS`），`scored=false` 即 `pri.asset_ref_id IS NULL`（`NOT EXISTS`）。`stale` 是**查询时表达式**（`evidence_updated_at IS NULL OR < now()-30d`），不是 `score_status` 列值，SQL 必须逐字复用 `AttachAssetPriorities`（`db/asset_priority.go:858`）的同一 CASE，不能读列直接判 `stale`。`ar.plane='external'` 与 `ar.local_id` 的对应由 `trg_assets_external_ref` 保证（`uq_asset_refs_local` 为 `(plane, kind, local_id) WHERE local_id IS NOT NULL`，只按 `(plane, local_id)` 查不能直接用该唯一索引）；2.3 落地后在同一 `assetListFilter` 内追加 `archived_at IS NULL`（外网经同一条 `ar` join；2.1 的 `merged_into_ref_id` 只用于内网 / 云），禁止各处各写一份。**1.1 实施时已用 `EXPLAIN` 核实不需要新增索引**：部署库上 LATERAL 走既有 `uq_asset_refs_local`（`(plane, kind, local_id)`）与 `asset_entry_scores(asset_ref_id, entry_kind, entry_key)` 唯一索引，每个资产候选约 2 行、内层只做小排序；`idx_asset_entry_scores_rank` / `idx_asset_entry_scores_band` 是全局排序索引，服务不了“每个资产取最高入口分”的 LATERAL，而再加一个同前缀的复合索引没有收益。因此**不创建候选迁移 `0138_asset_entry_score_ref_index.sql`**，后续迁移号按 6.2 规则整体前移一位（`0138` ～ `0144`）。若后续上万级资产 `EXPLAIN (ANALYZE, BUFFERS)` 显示耗时不可接受，再评估写时维护的汇总列（本轮不做）。
 
 **前端**
 
@@ -480,11 +480,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 
 ### 6.2 迁移（编号实施时按顺序落，不跳号、不改已应用迁移）
 
-> 编号说明：基线 `main`（`679062b0`）最新已提交迁移是 `0136_scope_runtime_apply_state.sql`（`0134_company_scoped_egress_snapshots.sql`、`0135_coverage_frontier_lifecycle.sql` 已由 `679062b0` 合入）；下表 `0137` ～ `0144` 是按当前主干编号顺延后的规划号，只表示先后顺序；实施时若主干又合入新迁移，整体继续后移，不得跳号、复用或抢占编号（第三轮曾按当时主干规划为 `0134` ～ `0141`，见附录 C）。
+> 编号说明：基线 `main`（`fc455610`）最新已提交迁移是 `0137_risk_intel_matches.sql`（`0134_company_scoped_egress_snapshots.sql`、`0135_coverage_frontier_lifecycle.sql`、`0136_scope_runtime_apply_state.sql` 由 `679062b0` 合入，`0137_risk_intel_matches.sql` 由 `fc455610` 合入）；下表 `0138` ～ `0144` 是按当前主干编号顺延后的规划号，只表示先后顺序；实施时若主干又合入新迁移，整体继续后移，不得跳号、复用或抢占编号（第三轮曾按当时主干规划为 `0134` ～ `0141`，见附录 C）。**1.1 实施决定**：候选索引迁移未创建（见 1.1 与第 11 节），按“不留空号”规则后续迁移已整体前移一位为 `0138` ～ `0144`；附录中出现的 `0139` ～ `0145` 是前移前的历史记录编号。
 
 | 迁移 | 内容 | 条目 |
 | --- | --- | --- |
-| `0137_asset_entry_score_ref_index.sql` | `asset_entry_scores(asset_ref_id, priority_score DESC NULLS LAST, scored_at DESC, score_id DESC)`（**仅 `EXPLAIN` 证明现有唯一索引不够用时才创建**；若不创建，后续迁移编号整体前移一位，不留空号） | 1.1 |
 | `0138_asset_ref_tags.sql` | `asset_refs.tags TEXT[]` + GIN（只服务内网 / 云；外网沿用 `assets.tags`） | 1.3 |
 | `0139_asset_saved_views.sql` | `asset_saved_views`（个人视图，`user_id REFERENCES users(id) ON DELETE CASCADE`，无 `shared`） | 1.4 |
 | `0140_asset_plane_filter_indexes.sql` | 内网 / 云结构化筛选索引（只在 `EXPLAIN` 证明有收益时落地） | 1.4 |
@@ -537,7 +536,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 
 ## 9. 验收清单
 
-- [ ] 1.1 外网 `sort=priority`、`priority_band` / `scored` 过滤（7 个 `Query*Sorted` 分支共用谓词）、URL 持久化、单测
+- [x] 1.1 外网 `sort=priority`、`priority_band` / `scored` 过滤（7 个 `Query*Sorted` 分支共用谓词）、URL 持久化、单测
 - [ ] 1.2 企业页「重点资产」与「风险构成」，跳转详情，空态
 - [ ] 1.3 三域排序与方向对齐（外网不加 `name / missing`；`priority` 仅降序）、导出（CSV / JSON 200000、XLSX 100000 + 截断头）、多选批量归属与标签、外网批量接口与 explicit 归属（含三域共用 `syncRefOwnerScopeTx` 子表同步；内网 / 云 `ReassignOwner` 的 `asset_identifiers / asset_field_claims` 同步修复）、标签筛选
 - [ ] 1.4 保存视图、列配置、结构化筛选（真实列）、深分页保护、`EXPLAIN` 留档
@@ -562,7 +561,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 - **归档风险**：归档只影响默认可见性，不删除数据；过滤点覆盖三域列表 / 统计 / 导出 / 企业页 / 建议 / Agent，详见 2.3 矩阵；重新观测不自动恢复，恢复必须能回到原归属。
 - **导出风险**：XLSX 因 excelize 需整本工作簿，上限保持 100000，不宣称流式；外网 offset 分页导出在并发写下可能漏 / 重（既有实现，本轮不改），内网 / 云用 `REPEATABLE READ` 避免。
 - **回滚**：所有迁移均为追加列 / 表 / 索引，回滚只需下线对应 UI 与路由，列可保留；无破坏性数据变更。
-- **非目标**：不重做既有 DSL / 截图 / 补全链路；不做自动合并、自动归属、自动归档、自动物理删除；不做企业级 ACL 与共享视图；不做字段历史表；不新增扫描能力；不新增报告模板；不修改 `0109` ～ `0136` 已应用迁移；不自行打 tag 或发布 Release。
+- **非目标**：不重做既有 DSL / 截图 / 补全链路；不做自动合并、自动归属、自动归档、自动物理删除；不做企业级 ACL 与共享视图；不做字段历史表；不新增扫描能力；不新增报告模板；不修改 `0109` ～ `0137` 已应用迁移；不自行打 tag 或发布 Release。
 
 ### 关键决策（已定案，实施按此执行）
 
@@ -587,6 +586,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 
 | 日期 | 里程碑 | 提交 | 说明 |
 | --- | --- | --- | --- |
+| 2026-12-19 | M1 / 1.1 | 本次提交 | 落地外网风险优先级排序与评级筛选。后端：`db.AssetListFilter{PriorityBand, Scored}` + 共享最高入口分 LATERAL（与 `AttachAssetPriorities` 同序，`stale` 为查询时 CASE）注入 7 个 `Query*Sorted` 与对应 `Count*`；`ParseAssetSort` 新增 `priority`（仅降序，`asc` → `400 invalid_order`）；`priority_band` / `scored` 白名单校验；`/api/assets/facets` 新增 `priority_bands` 六档计数（`PriorityBandCounts` 复用同一 LATERAL）。前端：排序新增“风险优先级”（方向按钮对 priority 隐藏）、`sort / order / priority_band / scored` 持久化到 URL 且切域清理、侧栏“风险评级”分组（紧急/高/中/低/证据不足/尚未评分，带计数，单选可清除）并同步到导出。未创建候选索引迁移 `0138_asset_entry_score_ref_index.sql`：部署库 `EXPLAIN` 显示 LATERAL 走既有 `uq_asset_refs_local` + `asset_entry_scores(asset_ref_id, …)` 唯一索引，每个资产候选约 2 行；后续迁移编号按 6.2 前移为 `0138` ～ `0144`。验证：Kali `go build ./...` / `go vet` / `db` 全量 + 新增 server 用例通过；Web `tsc --noEmit` / `biome check` / `NEXT_EXPORT=1 next build` / `npm run test:i18n` 通过。 |
 
 ## 附录 A：第二轮复审记录（基线 `787ecd27`）
 
@@ -595,15 +595,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 1. **优先级排序语义写错**：原稿写成“`stale` 状态排在新鲜分之后”，与 `AttachAssetPriorities` 实际顺序（分数优先，`stale` 仅同分降权）不符；已改为与其逐项一致，并补充 `recompute_pending / error` 原样出参的核实备注。
 2. **导出常量不一致**：原稿自造 50,000 行上限与 `X-Suncrow-Truncated: true`；改为与既有 `exportAssets` 一致的 `assetExportMaxRows = 200000`、`X-Suncrow-Truncated: 1`，并支持 `xlsx`。第三轮进一步核对出 XLSX 独立上限为 100000，见附录 B。
 3. **“同企业共享视图”无法执行**：架构没有企业级 ACL（`server/asset_planes_api.go:24`），共享视图与多处“跨企业不可见”表述已删除；保存视图改为个人视图。
-4. **误以为字段来源需要新表**：`asset_field_claims`（`0130`）已保存逐字段主张与 `fieldClaimOutranks` 规则；2.2 改为直接出参，删除原 `0139_asset_field_provenance` 迁移；同来源历史本就没有保存，明确本轮不做历史时间线。
-5. **关系出参现状写错**：`links` 已返回 `confidence / source_kind / source_id / confirmed_at`（`AssetPlaneRelation`），缺的是 `relation_id` 与 `evidence`；审核改为仅在 `asset_relations` 追加 `review_state` 等列（`0140`），不动 `state` 约束。
+4. **误以为字段来源需要新表**：`asset_field_claims`（`0130`）已保存逐字段主张与 `fieldClaimOutranks` 规则；2.2 改为直接出参，删除原 `0140_asset_field_provenance` 迁移；同来源历史本就没有保存，明确本轮不做历史时间线。
+5. **关系出参现状写错**：`links` 已返回 `confidence / source_kind / source_id / confirmed_at`（`AssetPlaneRelation`），缺的是 `relation_id` 与 `evidence`；审核改为仅在 `asset_relations` 追加 `review_state` 等列（`0141`），不动 `state` 约束。
 6. **`unassigned` 写语义写错**：未归属的**数据源配置**只读（C1），但未归属资产可由具备 `View` + `Operate / ApprovePolicy / SystemAdmin` 的主体改归属（既有 `PATCH .../owner` 即如此）；批量归属、归档、建议归属已按此口径改写。
 7. **外网不能简单“对齐 name / missing / 标签存储”**：`assets` 没有统一 `name` 列与 `missing_fields`；外网标签沿用 `assets.tags`，仅内网 / 云新增 `asset_refs.tags`。外网批量归属写明要置 `company_source='explicit'`，并标注子表 `owner_scope_id` 未必同步的风险。
 8. **Agent 工具名与契约写错**：补上 `search_asset_plane`，并说明 `list_assets` 因 DSL 必填不加 `plane` 参数；`list_assets` 走独立的 `QueryDSLInScope`，需单独补排序与 `AttachAssetPriorities`。
 9. **新增关系可见性风险**：`AssetLinksForRef` 的 other 端点未做 owner scope 过滤，可能泄漏不可见企业的 `display_name`，列为 3.2 的前置修正。
 10. **新鲜度排序冗余**：删除 `sort=freshness`，最久未见复用 `last_seen asc`；指出 `last_seen` 升序 `NULLS LAST` 与空值归 `stale` 的口径冲突，要求统一为 `NULLS FIRST`。
 11. **合并范围被低估**：实查有 24+ 张表外键引用 `asset_refs(id)`，且多处唯一键冲突与关系自环需处理；2.1 已列出表清单、冲突处理、自环删除与目标已合并链的处理要求。
-12. **迁移编号冲突**：修正了 `0137` 同时被“筛选索引”和“归档”占用的问题，迁移表重排为 `0134` ～ `0141`。
+12. **迁移编号冲突**：修正了 `0138` 同时被“筛选索引”和“归档”占用的问题，迁移表重排为 `0134` ～ `0142`。
 
 ## 附录 B：第三轮复审记录（基线 `f4e3e5e2`）
 
@@ -631,8 +631,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 
 本轮在第三轮成稿基础上再次逐项核对代码，修正如下：
 
-1. **基线前进 + 迁移编号整体后移**：`main` 从 `f4e3e5e2` 前进到 `679062b0`，`0134_company_scoped_egress_snapshots.sql`、`0135_coverage_frontier_lifecycle.sql`、`0136_scope_runtime_apply_state.sql` 已合入；6.2 的规划编号由 `0134` ～ `0141` 整体后移为 `0137` ～ `0144`，约束 / 非目标的“已应用迁移截至 `0133`”改为 `0136`。附录 B 的编号是当时的历史记录，以本节与 6.2 为准。
-2. **1.1 列表查询现状写错（重要）**：`queryAssetList`（`server/assets.go:394`）是优先级 `switch` 分支而非正交组合（`quality` 非空时 `dsl` 被忽略、`unassigned` 时 `task_id` 被忽略、默认分支 `type` 为空强制 `root_domain`），`ORDER BY` 由每个 `Query*Sorted` 的 `pageClauseSorted` 在自己的 SQL 内生成，`assetSelectCols` 已含 `FROM assets`。已改为：既有分支优先级本轮不动，新增 `priority_band / scored / tag / freshness / archived` 通过共享 `assetListFilter` 注入 7 个读取分支与对应 `Count*`；priority LATERAL 以共享 join 片段追加在 `assetSelectCols` 之后；`stale` 必须复用 `AttachAssetPriorities`（`db/asset_priority.go:858`）的查询时 CASE 表达式，不能读 `score_status` 列；新索引 `0137` 只在 `EXPLAIN` 证明现有 `UNIQUE(asset_ref_id, entry_kind, entry_key)` 不够用时创建。
+1. **基线前进 + 迁移编号整体后移**：`main` 从 `f4e3e5e2` 前进到 `679062b0`（第四轮），开工前终审时又前进到 `fc455610`；`0134_company_scoped_egress_snapshots.sql`、`0135_coverage_frontier_lifecycle.sql`、`0136_scope_runtime_apply_state.sql`、`0137_risk_intel_matches.sql` 已合入；6.2 的规划编号由 `0134` ～ `0141` 两次后移为 `0138` ～ `0145`，约束 / 非目标的“已应用迁移截至 `0133`”改为 `0137`。附录 B 的编号是当时的历史记录，以本节与 6.2 为准。
+2. **1.1 列表查询现状写错（重要）**：`queryAssetList`（`server/assets.go:394`）是优先级 `switch` 分支而非正交组合（`quality` 非空时 `dsl` 被忽略、`unassigned` 时 `task_id` 被忽略、默认分支 `type` 为空强制 `root_domain`），`ORDER BY` 由每个 `Query*Sorted` 的 `pageClauseSorted` 在自己的 SQL 内生成，`assetSelectCols` 已含 `FROM assets`。已改为：既有分支优先级本轮不动，新增 `priority_band / scored / tag / freshness / archived` 通过共享 `assetListFilter` 注入 7 个读取分支与对应 `Count*`；priority LATERAL 以共享 join 片段追加在 `assetSelectCols` 之后；`stale` 必须复用 `AttachAssetPriorities`（`db/asset_priority.go:858`）的查询时 CASE 表达式，不能读 `score_status` 列；新索引 `0138` 只在 `EXPLAIN` 证明现有 `UNIQUE(asset_ref_id, entry_kind, entry_key)` 不够用时创建。
 3. **归属同步子表清单写错**：`asset_entry_scores`（`0119`）没有 `owner_scope_id` 列，不在 `syncRefOwnerScopeTx` 范围；并确认既有缺陷——内网 / 云 `ReassignOwner` 的 `applyPlaneOwnerMoveTx`（`db/asset_planes.go:2288`）只同步 `asset_refs`、对象表、`intranet_host_addresses`、`host_directory_bindings`、`asset_observations`、`asset_relations`，**未同步 `asset_identifiers.owner_scope_id` 与 `asset_field_claims.owner_scope_id`**（全仓无其它写路径或触发器补这两张表）。已把同步函数定为三域共用 `syncRefOwnerScopeTx`，要求先修 `applyPlaneOwnerMoveTx`；并明确外网批量归属目标只允许真实 company（不接受 `unassigned`）。
 4. **保存视图**：`user_id` 补 `REFERENCES users(id) ON DELETE CASCADE`（与 `0029` 会话 / `0048` 个人绑定同口径）；`plane` 必填，PATCH 不可改 `plane / user_id`，他人视图 404；`visible_columns` 与筛选键分开校验。
 5. **合并表清单修正**：`chat_mentions` 表不存在（`0131` 实际是 `resource_ref_assets.asset_ref_id UNIQUE REFERENCES asset_refs(id) ON DELETE SET NULL`），3 处已改；直接 FK 指向 `asset_refs(id)` 的表实为 25 张（补 `scan_import_items.asset_ref_id`）；`task_asset_refs` 主键是 `(task_id, asset_ref_id, role)` 而非 `(task_id, asset_ref_id)`；`asset_relations` 合并补 `first_seen` 取更早、`confirmed_at` 取较早非空、`review_state` 合并优先级；`merged_into_ref_id` 使用 `ON DELETE SET NULL`。
@@ -640,7 +640,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 7. **2.3 建议归属**：`status='active'` 明确指 `network_scopes.status`；`cidrs` 是 `TEXT[]`，用 `unnest + ip_address <<= c::inet` 匹配并防护非法 CIDR；删除外网“或列表行返回 `owner_suggestion`”的二选一，定案为独立只读接口。
 8. **2.4 新鲜度**：`assets.last_seen` 为 `NOT NULL DEFAULT now()`，删除“实施时核对可空性”的含糊表述；外网 `AssetSort.orderByClause()` 的 `ASC` 默认 `NULLS LAST`，一并统一为 `NULLS FIRST`。
 9. **3.1 来源构成**：`asset_provenance` 无 `owner_scope_id`，外网按 `asset_id → assets.company_id` 关联并排除已归档。
-10. **3.2 关系可见性读取点补齐**：新增列出 `relationStats`（`:724`）、`intranetItemSQL` 的 `trust_count`（`:848`）/ `relation_kinds`（`:897`，无对端 scope 校验）、`trust_partners` / `linked_ad_domains` / `linked_hosts`（JOIN 已有一致）、`structuredTrusts`（`:1930`，补 `other_d.status <> 'deleted'`）、`relations`（`:2050`，已有）；`assetPlaneItemLinks` 先 `Visible` 再调 `AssetLinksForRef(refID, nil)`，谓词须下沉到 `AssetLinksForRef`。`0143` 迁移补 `confirmed_at IS NOT NULL → confirmed` 回填；`reviewed_by` 为 `TEXT`；`confirm` 用 `COALESCE(confirmed_at, now())`；跨 scope / 不存在一律 404。
+10. **3.2 关系可见性读取点补齐**：新增列出 `relationStats`（`:724`）、`intranetItemSQL` 的 `trust_count`（`:848`）/ `relation_kinds`（`:897`，无对端 scope 校验）、`trust_partners` / `linked_ad_domains` / `linked_hosts`（JOIN 已有一致）、`structuredTrusts`（`:1930`，补 `other_d.status <> 'deleted'`）、`relations`（`:2050`，已有）；`assetPlaneItemLinks` 先 `Visible` 再调 `AssetLinksForRef(refID, nil)`，谓词须下沉到 `AssetLinksForRef`。`0144` 迁移补 `confirmed_at IS NOT NULL → confirmed` 回填；`reviewed_by` 为 `TEXT`；`confirm` 用 `COALESCE(confirmed_at, now())`；跨 scope / 不存在一律 404。
 11. **3.3 快照与导出**：`company_asset_snapshots` 列类型定为 `company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE`、`created_by TEXT NOT NULL DEFAULT ''`、`note TEXT NOT NULL DEFAULT ''`、`summary_json JSONB NOT NULL DEFAULT '{}'` 并加 `(company_id, created_at DESC)` 索引；跨域导出补 `format` 白名单（缺省 `xlsx`、非法 `400 invalid_format`）、Content-Type 与文件名规范。
 12. **3.4 Agent**：核实 `search_asset_plane`（`agent/asset_plane_tools.go:99`）当前入参无 `sort / order`，`AssetPlaneFilter` 也无排序字段，需同时扩展两者；`QueryDSLInScope(dsl, typ string, taskID int64, limit, offset int)`（`db/asset_dsl.go:762`）被 `agent/tools_insert.go:781`、`:833` 调用，改为新增 `QueryDSLInScopeSorted` 保留旧签名。
 13. **1.3 / 1.4 小修**：内网 / 云导出按 `type`（值即 kind）分 sheet，不新增 `kind` 别名；云筛选字段 `tenant_id / service_provider / cloud_environment / sync_status` 是 `cloud_tenants` 的列，其它云对象经 `cloud_tenant_ref_id` join 取，`sync_status` 取值以 `0130` 的 CHECK 为准。

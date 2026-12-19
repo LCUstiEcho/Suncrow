@@ -15,8 +15,10 @@ func (s *AssetStore) QueryByQuality(quality, typ string, limit, offset int, comp
 	return s.QueryByQualitySorted(quality, typ, limit, offset, companyID, taskID, DefaultAssetSort())
 }
 
-// QueryByQualitySorted is QueryByQuality with a validated sort order.
-func (s *AssetStore) QueryByQualitySorted(quality, typ string, limit, offset int, companyID, taskID int64, sort AssetSort) ([]*Asset, error) {
+// QueryByQualitySorted is QueryByQuality with a validated sort order and
+// optional orthogonal filter.
+func (s *AssetStore) QueryByQualitySorted(quality, typ string, limit, offset int, companyID, taskID int64, sort AssetSort, filters ...AssetListFilter) ([]*Asset, error) {
+	filter := firstAssetListFilter(filters)
 	if quality != AssetQualityOK && quality != AssetQualitySuspicious {
 		return nil, fmt.Errorf("invalid asset quality %q", quality)
 	}
@@ -27,20 +29,21 @@ func (s *AssetStore) QueryByQualitySorted(quality, typ string, limit, offset int
 		offset = 0
 	}
 	args := []any{quality}
-	q := assetSelectCols + " WHERE COALESCE(quality,'ok') = $1"
+	where := "COALESCE(quality,'ok') = $1"
 	if typ != "" {
 		args = append(args, typ)
-		q += fmt.Sprintf(" AND type = $%d", len(args))
+		where += fmt.Sprintf(" AND type = $%d", len(args))
 	}
 	if companyID > 0 {
 		args = append(args, companyID)
-		q += fmt.Sprintf(" AND company_id = $%d", len(args))
+		where += fmt.Sprintf(" AND company_id = $%d", len(args))
 	}
 	if taskID > 0 {
 		args = append(args, taskID)
-		q += fmt.Sprintf(" AND $%d = ANY(task_ids)", len(args))
+		where += fmt.Sprintf(" AND $%d = ANY(task_ids)", len(args))
 	}
-	q += pageClauseSorted(&args, limit, offset, sort)
+	where = filter.appendWhere(where, &args)
+	q := assetSelectCols + assetPriorityJoin(sort, filter) + " WHERE " + where + pageClauseSorted(&args, limit, offset, sort)
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -50,26 +53,28 @@ func (s *AssetStore) QueryByQualitySorted(quality, typ string, limit, offset int
 }
 
 // CountByQuality counts one quality bucket for pagination.
-func (s *AssetStore) CountByQuality(quality, typ string, companyID, taskID int64) (int, error) {
+func (s *AssetStore) CountByQuality(quality, typ string, companyID, taskID int64, filters ...AssetListFilter) (int, error) {
+	filter := firstAssetListFilter(filters)
 	if quality != AssetQualityOK && quality != AssetQualitySuspicious {
 		return 0, fmt.Errorf("invalid asset quality %q", quality)
 	}
 	args := []any{quality}
-	q := `SELECT count(*) FROM assets WHERE COALESCE(quality,'ok') = $1`
+	where := "COALESCE(quality,'ok') = $1"
 	if typ != "" {
 		args = append(args, typ)
-		q += fmt.Sprintf(" AND type = $%d", len(args))
+		where += fmt.Sprintf(" AND type = $%d", len(args))
 	}
 	if companyID > 0 {
 		args = append(args, companyID)
-		q += fmt.Sprintf(" AND company_id = $%d", len(args))
+		where += fmt.Sprintf(" AND company_id = $%d", len(args))
 	}
 	if taskID > 0 {
 		args = append(args, taskID)
-		q += fmt.Sprintf(" AND $%d = ANY(task_ids)", len(args))
+		where += fmt.Sprintf(" AND $%d = ANY(task_ids)", len(args))
 	}
+	where = filter.appendWhere(where, &args)
 	var n int
-	err := s.db.QueryRow(q, args...).Scan(&n)
+	err := s.db.QueryRow("SELECT count(*) FROM assets"+assetPriorityJoin(AssetSort{}, filter)+" WHERE "+where, args...).Scan(&n)
 	return n, err
 }
 

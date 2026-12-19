@@ -6,16 +6,24 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { t } from "@/i18n";
 
-export type AssetSortKey = "last_seen" | "created_at" | "updated_at" | "name" | "missing";
+export type AssetSortKey = "priority" | "last_seen" | "created_at" | "updated_at" | "name" | "missing";
 
 /** External asset list whitelist (`GET /api/assets`). */
-export const ASSET_SORT_KEYS: AssetSortKey[] = ["last_seen", "created_at", "updated_at"];
+export const ASSET_SORT_KEYS: AssetSortKey[] = ["priority", "last_seen", "created_at", "updated_at"];
 /** Intranet / cloud plane list whitelist (`GET /api/asset-planes/{plane}/items`). */
 export const PLANE_SORT_KEYS: AssetSortKey[] = ["last_seen", "name", "missing"];
 /** Union used for URL persistence so switching between planes keeps a valid key. */
-export const ALL_ASSET_SORT_KEYS: AssetSortKey[] = ["last_seen", "created_at", "updated_at", "name", "missing"];
+export const ALL_ASSET_SORT_KEYS: AssetSortKey[] = [
+  "priority",
+  "last_seen",
+  "created_at",
+  "updated_at",
+  "name",
+  "missing",
+];
 
 const SORT_LABELS: Record<AssetSortKey, string> = {
+  priority: "Risk priority",
   last_seen: "Recently seen",
   created_at: "Newest added",
   updated_at: "Recently updated",
@@ -24,6 +32,7 @@ const SORT_LABELS: Record<AssetSortKey, string> = {
 };
 
 const SORT_OPTIONS: { value: AssetSortKey; label: string }[] = [
+  { value: "priority", label: "Risk priority" },
   { value: "last_seen", label: "Recently seen" },
   { value: "created_at", label: "Newest added" },
   { value: "updated_at", label: "Recently updated" },
@@ -68,7 +77,8 @@ export function AssetSortSelect({
           ))}
         </SelectContent>
       </Select>
-      {onOrderChange && order && (
+      {/* Priority is only defined high-to-low; the API rejects `order=asc`. */}
+      {onOrderChange && order && value !== "priority" && (
         <Button
           type="button"
           variant="outline"
