@@ -350,6 +350,10 @@ services:
       dockerfile: Dockerfile.sliver-server
       args:
         <<: *default-build-args
+        # Optional mirror (scheme + host) for networks where the GitHub
+        # release asset is slow or blocked. The binary is still verified
+        # against the pinned SHA-256 in the Dockerfile.
+        SLIVER_DOWNLOAD_BASE: ${SUNCROW_SLIVER_DOWNLOAD_BASE:-https://github.com/BishopFox/sliver/releases/download}
     image: suncrow-sliver-server:local
     security_opt:
       - "no-new-privileges:true"
