@@ -24,7 +24,8 @@ type AssetListFilter struct {
 	Tag          string
 	// Archived selects only archived (true) or only live (false / nil) external
 	// assets. Archive state lives on asset_refs (0142).
-	Archived *bool
+	Archived  *bool
+	Freshness string
 }
 
 func (f AssetListFilter) Validate() error {
@@ -32,6 +33,9 @@ func (f AssetListFilter) Validate() error {
 		return fmt.Errorf("invalid_priority_band")
 	}
 	if _, err := ValidateAssetTagFilter(f.Tag); err != nil {
+		return err
+	}
+	if _, err := ParseAssetFreshness(f.Freshness); err != nil {
 		return err
 	}
 	return nil
@@ -97,6 +101,10 @@ func (f AssetListFilter) appendWhere(where string, args *[]any) string {
 		where += " AND " + assetArchivedPredicateSQL("assets")
 	} else {
 		where += " AND NOT " + assetArchivedPredicateSQL("assets")
+	}
+	if f.Freshness != "" {
+		*args = append(*args, f.Freshness)
+		where += fmt.Sprintf(" AND %s = $%d", assetFreshnessCaseSQL("assets.last_seen"), len(*args))
 	}
 	return where
 }

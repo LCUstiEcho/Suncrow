@@ -764,8 +764,18 @@ func (s *AssetStore) queryDSLScoped(dsl, typ string, taskID, companyID int64, un
 // chat) has no scope to honor and falls back to the plain global QueryDSL. Rows carry
 // the same per-task source metadata as QueryByTask.
 func (s *AssetStore) QueryDSLInScope(dsl, typ string, taskID int64, limit, offset int) ([]*Asset, error) {
+	return s.QueryDSLInScopeSorted(dsl, typ, taskID, limit, offset, DefaultAssetSort(), AssetListFilter{})
+}
+
+// QueryDSLInScopeSorted is the Agent-facing scoped DSL query with the same
+// validated sort and orthogonal filters as the HTTP asset list. Archived rows
+// are excluded by AssetListFilter's default branch.
+func (s *AssetStore) QueryDSLInScopeSorted(dsl, typ string, taskID int64, limit, offset int, sort AssetSort, filter AssetListFilter) ([]*Asset, error) {
+	if err := filter.Validate(); err != nil {
+		return nil, err
+	}
 	if taskID <= 0 {
-		return s.QueryDSL(dsl, typ, 0, limit, offset)
+		return s.queryDSLScoped(dsl, typ, 0, 0, false, limit, offset, sort, filter)
 	}
 	if limit <= 0 {
 		limit = 50
@@ -789,10 +799,10 @@ func (s *AssetStore) QueryDSLInScope(dsl, typ string, taskID int64, limit, offse
 		where += fmt.Sprintf(" AND type = $%d", len(args))
 	}
 	where += " AND COALESCE(quality,'ok') = 'ok' AND id IN (SELECT id FROM target)"
-	where += " AND NOT " + assetArchivedPredicateSQL("assets")
+	where = filter.appendWhere(where, &args)
 	args = append(args, limit, offset)
-	q := `WITH ` + scopeTargetCTE + ` ` + assetSelectCols + " WHERE " + where +
-		fmt.Sprintf(" ORDER BY last_seen DESC, id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	q := `WITH ` + scopeTargetCTE + ` ` + assetSelectCols + assetPriorityJoin(sort, filter) + " WHERE " + where +
+		fmt.Sprintf(" ORDER BY %s LIMIT $%d OFFSET $%d", sort.orderByClause(), len(args)-1, len(args))
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -829,6 +839,7 @@ func (s *AssetStore) GetByIDsInScope(taskID int64, ids []int64) ([]*Asset, error
 	q := `WITH ` + scopeTargetCTE + ` ` + assetSelectCols +
 		" WHERE id IN (" + strings.Join(placeholders, ",") + ")" +
 		" AND COALESCE(quality,'ok') = 'ok'" +
+		" AND NOT " + assetArchivedPredicateSQL("assets") +
 		" AND id IN (SELECT id FROM target) ORDER BY last_seen DESC, id DESC"
 	rows, err := s.db.Query(q, args...)
 	if err != nil {

@@ -125,6 +125,7 @@ type FilterState = {
   serviceProvider?: string;
   cloudEnvironment?: string;
   syncStatus?: string;
+  freshness?: string;
 };
 
 function queryText(value: string | undefined): string | null {
@@ -345,6 +346,7 @@ const SKIP_DETAIL_FIELDS = new Set([
 ]);
 
 function facetTitle(group: AssetPlaneFacetGroup): string {
+  if (group.key === "freshness") return planeText("新鲜度", "Freshness");
   if (group.key === "completeness") return planeText("补全状态", "Completeness");
   if (group.key === "join_state") return planeText("加域状态", "Join state");
   if (group.key === "tag") return planeText("标签", "Tags");
@@ -353,6 +355,11 @@ function facetTitle(group: AssetPlaneFacetGroup): string {
 }
 
 function facetValueLabel(group: AssetPlaneFacetGroup, value: string): string {
+  if (group.key === "freshness") {
+    if (value === "active") return planeText("活跃", "Active");
+    if (value === "aging") return planeText("变旧", "Aging");
+    if (value === "stale") return planeText("陈旧", "Stale");
+  }
   if (group.key === "join_state") return joinStateLabel(value);
   if (group.key === "completeness") {
     return value === "true" ? planeText("待补全", "Pending fields") : planeText("完整", "Complete");
@@ -654,6 +661,7 @@ export function AssetPlanePanel({
       serviceProvider: params.get("service_provider") || undefined,
       cloudEnvironment: params.get("cloud_environment") || undefined,
       syncStatus: params.get("sync_status") || undefined,
+      freshness: params.get("freshness") || undefined,
     });
     setPage(0);
     setUrlReadyKey(scopeKey);
@@ -682,6 +690,7 @@ export function AssetPlanePanel({
         service_provider: queryText(filters.serviceProvider),
         cloud_environment: queryText(filters.cloudEnvironment),
         sync_status: queryText(filters.syncStatus),
+        freshness: queryText(filters.freshness),
       },
       "replace",
     );
@@ -815,6 +824,7 @@ export function AssetPlanePanel({
         serviceProvider: filters.serviceProvider,
         cloudEnvironment: filters.cloudEnvironment,
         syncStatus: filters.syncStatus,
+        freshness: filters.freshness,
         archived: archivedOnly,
         sort,
         order,
@@ -1248,6 +1258,7 @@ export function AssetPlanePanel({
     if (filters.serviceProvider?.trim()) out.service_provider = filters.serviceProvider.trim();
     if (filters.cloudEnvironment?.trim()) out.cloud_environment = filters.cloudEnvironment.trim();
     if (filters.syncStatus) out.sync_status = filters.syncStatus;
+    if (filters.freshness) out.freshness = filters.freshness;
     return out;
   }, [effectiveType, filters, order, query, sort, visibleColumnKeys]);
   const applySavedView = React.useCallback(
@@ -1277,6 +1288,7 @@ export function AssetPlanePanel({
         serviceProvider: text("service_provider") || undefined,
         cloudEnvironment: text("cloud_environment") || undefined,
         syncStatus: text("sync_status") || undefined,
+        freshness: text("freshness") || undefined,
       };
       const nextQuery = text("q");
       setQueryInput(nextQuery);
@@ -1320,6 +1332,7 @@ export function AssetPlanePanel({
           service_provider: queryText(nextFilters.serviceProvider),
           cloud_environment: queryText(nextFilters.cloudEnvironment),
           sync_status: queryText(nextFilters.syncStatus),
+          freshness: queryText(nextFilters.freshness),
         },
         "replace",
       );
@@ -1381,6 +1394,7 @@ export function AssetPlanePanel({
         serviceProvider: filters.serviceProvider,
         cloudEnvironment: filters.cloudEnvironment,
         syncStatus: filters.syncStatus,
+        freshness: filters.freshness,
         archived: archivedOnly,
         sort,
         order,
@@ -3060,6 +3074,7 @@ function DetailBody({
               {formatShortDateTime(item.last_seen, { seconds: false })}
             </span>
           )}
+          <PlaneFreshnessBadge value={item.freshness} />
         </div>
         {item.summary && <p className="text-muted-foreground text-xs leading-relaxed">{item.summary}</p>}
         {metricItems.length > 0 && (
@@ -3647,6 +3662,32 @@ function PlaneTableHeader({
   );
 }
 
+function PlaneFreshnessBadge({ value }: { value?: string }) {
+  const meta =
+    value === "active"
+      ? {
+          label: planeText("活跃", "Active"),
+          className: "border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-400",
+        }
+      : value === "aging"
+        ? {
+            label: planeText("变旧", "Aging"),
+            className: "border-amber-500/25 bg-amber-500/8 text-amber-700 dark:text-amber-400",
+          }
+        : value === "stale"
+          ? {
+              label: planeText("陈旧", "Stale"),
+              className: "border-slate-500/25 bg-slate-500/8 text-slate-600 dark:text-slate-300",
+            }
+          : null;
+  if (!meta) return null;
+  return (
+    <Badge variant="outline" className={cn("h-4 shrink-0 px-1.5 font-normal text-[10px]", meta.className)}>
+      {meta.label}
+    </Badge>
+  );
+}
+
 function PlaneTableCell({
   plane,
   column,
@@ -3764,8 +3805,9 @@ function PlaneTableCell({
       return item.summary ? <TextCell text={item.summary} /> : <EmptyCell />;
     case "lastSeen":
       return (
-        <span className="text-muted-foreground text-xs tabular-nums">
+        <span className="flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
           {formatShortDateTime(item.last_seen, { seconds: false, empty: planeText("未记录", "Not recorded") })}
+          <PlaneFreshnessBadge value={item.freshness} />
         </span>
       );
     case "lastSync": {
@@ -4169,6 +4211,8 @@ function facetFilterKey(key: string): keyof FilterState {
       return "missing";
     case "tag":
       return "tag";
+    case "freshness":
+      return "freshness";
     default:
       return "domain";
   }

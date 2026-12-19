@@ -1308,6 +1308,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/companies", perm.SystemAdmin, s.createCompany)
 	s.handle(mux, "GET /api/companies/{id}", perm.View, s.getCompany)
 	s.handle(mux, "GET /api/companies/{id}/risk-assets", perm.View, s.companyRiskAssets)
+	s.handle(mux, "GET /api/companies/{id}/asset-analytics", perm.View, s.companyAssetAnalytics)
 	s.handle(mux, "GET /api/companies/{id}/logo", perm.View, s.companyLogo)
 	s.handle(mux, "PUT /api/companies/{id}/logo", perm.SystemAdmin, s.setCompanyLogo)
 	s.handle(mux, "POST /api/companies/{id}/logo", perm.SystemAdmin, s.uploadCompanyLogo)

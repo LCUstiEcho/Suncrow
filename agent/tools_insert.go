@@ -747,38 +747,62 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 			"Available fields: domain (root/sub/service domain), root_domain, ip, url, page_title, icp, service_name, app_name, method (e.g. GET/POST), service_type (http|other), record_type (e.g. A/CNAME), technology (array, =fuzzy ==exact), port/status_code/company_id (integer).\n"+
 			"Examples: status_code>=400 AND technology=shiro ; (port==80 OR port==443) AND technology=nginx",
 		obj(map[string]any{
-			"dsl":    str(`DSL query expression (syntax/fields in the tool description). Must be non-empty when id/ids are not passed.`),
-			"type":   str("asset type filter: root_domain|ip|subdomain|app|service|endpoint (a separate field, stackable with dsl; type alone is not enough for a query — dsl is still required)"),
-			"id":     intp("fetch directly by a single asset id (optional, mutually exclusive with dsl/type)"),
-			"ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "fetch directly by multiple asset ids (optional, mutually exclusive with dsl/type)"},
-			"limit":  intp("return cap, default 10, max 100 (optional)"),
-			"offset": intp("pagination offset, default 0 (optional)"),
+			"dsl":           str(`DSL query expression (syntax/fields in the tool description). Must be non-empty when id/ids are not passed.`),
+			"type":          str("asset type filter: root_domain|ip|subdomain|app|service|endpoint (a separate field, stackable with dsl; type alone is not enough for a query — dsl is still required)"),
+			"id":            intp("fetch directly by a single asset id (optional, mutually exclusive with dsl/type)"),
+			"ids":           map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "fetch directly by multiple asset ids (optional, mutually exclusive with dsl/type)"},
+			"limit":         intp("return cap, default 10, max 100 (optional)"),
+			"offset":        intp("pagination offset, default 0 (optional)"),
+			"sort":          str("Optional DSL-query sort: last_seen, created_at, updated_at or priority."),
+			"order":         str("Optional sort direction: asc or desc. priority only supports desc."),
+			"priority_band": str("Optional DSL-query priority filter: critical, high, normal, low or insufficient_data."),
+			"scored":        map[string]any{"type": "boolean", "description": "Optional DSL-query filter for scored or unscored assets."},
+			"freshness":     str("Optional DSL-query freshness filter: active, aging or stale."),
+			"tag":           str("Optional DSL-query tag filter."),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.as == nil {
 				return actool.Errorf("list_assets is not enabled: AssetStore is not initialized"), nil
 			}
 			var a struct {
-				DSL    string  `json:"dsl"`
-				Type   string  `json:"type"`
-				ID     int64   `json:"id"`
-				IDs    []int64 `json:"ids"`
-				Limit  int     `json:"limit"`
-				Offset int     `json:"offset"`
+				DSL          string  `json:"dsl"`
+				Type         string  `json:"type"`
+				ID           int64   `json:"id"`
+				IDs          []int64 `json:"ids"`
+				Limit        int     `json:"limit"`
+				Offset       int     `json:"offset"`
+				Sort         string  `json:"sort"`
+				Order        string  `json:"order"`
+				PriorityBand string  `json:"priority_band"`
+				Scored       *bool   `json:"scored"`
+				Freshness    string  `json:"freshness"`
+				Tag          string  `json:"tag"`
 			}
 			_ = json.Unmarshal(in, &a)
 			a.Limit = clampToolLimit(a.Limit, 10)
 			a.Offset = clampToolOffset(a.Offset)
+			sort, err := db.ParseAssetSort(a.Sort, a.Order)
+			if err != nil {
+				return actool.Errorf("sort error: " + err.Error()), nil
+			}
+			filter := db.AssetListFilter{
+				PriorityBand: strings.ToLower(strings.TrimSpace(a.PriorityBand)),
+				Scored:       a.Scored,
+				Freshness:    a.Freshness,
+				Tag:          a.Tag,
+			}
+			if err := filter.Validate(); err != nil {
+				return actool.Errorf("filter error: " + err.Error()), nil
+			}
 
 			var assets []*db.Asset
-			var err error
 			switch {
 			case a.ID > 0:
 				assets, err = t.as.GetByIDsInScope(t.taskID, []int64{a.ID})
 			case len(a.IDs) > 0:
 				assets, err = t.as.GetByIDsInScope(t.taskID, a.IDs)
 			case a.DSL != "":
-				assets, err = t.as.QueryDSLInScope(a.DSL, a.Type, t.taskID, a.Limit, a.Offset)
+				assets, err = t.as.QueryDSLInScopeSorted(a.DSL, a.Type, t.taskID, a.Limit, a.Offset, sort, filter)
 			default:
 				return actool.Errorf("dsl must not be empty when id/ids are not passed: unconditional queries over all assets are not allowed; please provide query conditions"), nil
 			}

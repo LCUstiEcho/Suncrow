@@ -135,6 +135,7 @@ type AssetPlaneItem struct {
 	Summary              string         `json:"summary,omitempty"`
 	Status               string         `json:"status"`
 	LastSeen             *time.Time     `json:"last_seen,omitempty"`
+	Freshness            string         `json:"freshness,omitempty"`
 	FacetA               string         `json:"facet_a,omitempty"`
 	FacetB               string         `json:"facet_b,omitempty"`
 	HasMissing           bool           `json:"has_missing"`
@@ -175,6 +176,7 @@ type AssetPlaneFilter struct {
 	RefID            int64
 	Archived         *bool
 	IncludeArchived  bool
+	Freshness        string
 	Sort             string
 	Order            string
 	Limit            int
@@ -835,7 +837,7 @@ SELECT h.owner_scope_id, h.ref_id, 'host' AS kind, 'host' AS subtype,
        COALESCE(NULLIF(ad_bind.fqdn,''), NULLIF(h.workgroup_name,''), '') AS domain,
        h.join_state,
        COALESCE(NULLIF(CONCAT_WS(' · ', NULLIF(h.operating_system,''), NULLIF(array_to_string(h.critical_roles,' / '),'')),''), h.host_key) AS summary,
-       h.status, h.last_seen, h.join_state AS facet_a, '' AS facet_b,
+       h.status, r.last_seen, h.join_state AS facet_a, '' AS facet_b,
        (cardinality(COALESCE(h.missing_fields,'{}')) > 0) AS has_missing,
        COALESCE(array_to_json(h.critical_roles)::text,'[]') AS critical_roles_json,
        COALESCE((
@@ -903,7 +905,7 @@ SELECT d.owner_scope_id, d.ref_id, 'ad_domain', 'ad_domain',
        COALESCE(NULLIF(d.domain_sid,''), NULLIF(d.netbios,''), ''),
        COALESCE(f.root_domain,''), d.fqdn, '',
        CASE WHEN f.root_domain IS NOT NULL AND f.root_domain <> '' THEN 'Forest: ' || f.root_domain ELSE 'Standalone domain' END,
-       d.status, d.last_seen, '', '',
+       d.status, r.last_seen, '', '',
        (cardinality(COALESCE(d.missing_fields,'{}')) > 0),
        '[]'::text,
        '[]'::text,
@@ -974,7 +976,7 @@ SELECT i.owner_scope_id, i.ref_id, 'identity', i.identity_source,
        COALESCE(d.fqdn, h.fqdn, h.workgroup_name, ''),
        '',
        COALESCE(NULLIF(i.subtype,''), i.identity_source) || CASE WHEN i.is_admin THEN ' · Admin' ELSE '' END,
-       i.status, i.last_seen, i.identity_source, COALESCE(NULLIF(i.subtype,''), i.identity_source),
+       i.status, r.last_seen, i.identity_source, COALESCE(NULLIF(i.subtype,''), i.identity_source),
        (cardinality(COALESCE(i.missing_fields,'{}')) > 0),
        COALESCE(array_to_json(COALESCE(i.roles,'{}'))::text,'[]'),
        '[]'::text,
@@ -1009,7 +1011,7 @@ SELECT s.owner_scope_id, s.ref_id, 'service', s.sub_type,
        COALESCE(NULLIF(ad_bind.fqdn,''), NULLIF(h.workgroup_name,''), ''),
        '',
        CONCAT_WS(' · ', NULLIF(s.service_name,''), NULLIF(s.protocol,''), NULLIF(s.port::text,''), NULLIF(s.product,'')),
-       s.status, s.last_seen, s.sub_type, s.protocol,
+       s.status, r.last_seen, s.sub_type, s.protocol,
        (cardinality(COALESCE(s.missing_fields,'{}')) > 0),
        '[]'::text,
        CASE WHEN s.protocol <> '' OR s.port IS NOT NULL
@@ -1045,7 +1047,7 @@ SELECT a.owner_scope_id, a.ref_id, 'app', a.sub_type,
        COALESCE(NULLIF(a.name,''), NULLIF(a.url,''), r.ref_key),
        a.url, COALESCE(ns.name,''), COALESCE(NULLIF(ad_bind.fqdn,''), NULLIF(h.workgroup_name,''), ''), '',
        COALESCE(NULLIF(array_to_string(a.tech_stack,' / '),''), NULLIF(a.auth_method,''), ''),
-       a.status, a.last_seen, a.sub_type, a.auth_method,
+       a.status, r.last_seen, a.sub_type, a.auth_method,
        (cardinality(COALESCE(a.missing_fields,'{}')) > 0),
        '[]'::text,
        '[]'::text,
@@ -1084,7 +1086,7 @@ SELECT e.owner_scope_id, e.ref_id, 'endpoint', COALESCE(NULLIF(e.method,''), 'AN
        COALESCE(NULLIF(e.path,''), NULLIF(e.url,''), r.ref_key),
        e.url, COALESCE(ns.name,''), COALESCE(NULLIF(ad_bind.fqdn,''), NULLIF(h.workgroup_name,''), ''), '',
        COALESCE(NULLIF(a.name,''), '') || COALESCE(' · ' || NULLIF(e.method,''), ''),
-       e.status, e.last_seen, COALESCE(NULLIF(e.method,''), 'ANY'), e.auth_method,
+       e.status, r.last_seen, COALESCE(NULLIF(e.method,''), 'ANY'), e.auth_method,
        (cardinality(COALESCE(e.missing_fields,'{}')) > 0),
        '[]'::text,
        '[]'::text,
@@ -1128,7 +1130,7 @@ SELECT t.owner_scope_id, t.ref_id, 'aad_tenant' AS kind, t.cloud_environment AS 
        COALESCE(t.verified_domains[1],'') AS domain,
        '' AS join_state,
        COALESCE(NULLIF(array_to_string(t.verified_domains,', '),''), t.sync_status) AS summary,
-       t.sync_status AS status, t.last_seen, t.sync_status AS facet_a, t.cloud_environment AS facet_b,
+       t.sync_status AS status, r.last_seen, t.sync_status AS facet_a, t.cloud_environment AS facet_b,
        FALSE AS has_missing,
        '[]'::text AS critical_roles_json, '[]'::text AS services_json,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=t.ref_id),'[]')::text AS sources_json,
@@ -1169,7 +1171,7 @@ SELECT i.owner_scope_id, i.ref_id, 'identity_principal', i.identity_kind,
        COALESCE(NULLIF(t.display_name,''), t.tenant_id, ''),
        COALESCE(t.verified_domains[1],''), '',
        CONCAT_WS(' · ', NULLIF(i.origin,''), NULLIF(array_to_string(i.roles,' / '),''), NULLIF(i.pim_state,'')),
-       i.status, i.last_seen, i.origin AS facet_a, i.identity_kind AS facet_b,
+       i.status, r.last_seen, i.origin AS facet_a, i.identity_kind AS facet_b,
        (cardinality(COALESCE(i.missing_fields,'{}')) > 0),
        COALESCE(array_to_json(COALESCE(i.roles,'{}'))::text,'[]'),
        '[]'::text,
@@ -1197,7 +1199,7 @@ SELECT a.owner_scope_id, a.ref_id, 'app_sp', a.app_sub_type,
        COALESCE(NULLIF(t.display_name,''), t.tenant_id, ''),
        COALESCE(t.verified_domains[1],''), '',
        CONCAT_WS(' · ', NULLIF(a.consent_state,''), NULLIF(a.credential_status,'')),
-       a.status, a.last_seen, a.app_sub_type AS facet_a, a.consent_state AS facet_b,
+       a.status, r.last_seen, a.app_sub_type AS facet_a, a.consent_state AS facet_b,
        (cardinality(COALESCE(a.missing_fields,'{}')) > 0),
        '[]'::text, '[]'::text,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=a.ref_id),'[]')::text,
@@ -1226,7 +1228,7 @@ SELECT d.owner_scope_id, d.ref_id, 'device', d.join_type,
        COALESCE(NULLIF(t.display_name,''), t.tenant_id, ''),
        COALESCE(NULLIF(d.hostname,''), d.ip_addresses[1], ''), '',
        CONCAT_WS(' · ', NULLIF(d.join_type,''), NULLIF(d.management_state,''), NULLIF(d.compliance_state,'')),
-       d.status, d.last_seen, d.join_type AS facet_a, d.management_state AS facet_b,
+       d.status, r.last_seen, d.join_type AS facet_a, d.management_state AS facet_b,
        (cardinality(COALESCE(d.missing_fields,'{}')) > 0),
        '[]'::text, '[]'::text,
        COALESCE((SELECT json_agg(DISTINCT o.source_kind) FROM asset_observations o WHERE o.asset_ref_id=d.ref_id),'[]')::text,
@@ -1347,9 +1349,15 @@ func assetPlaneOrderClause(sort, order string) string {
 	case "name":
 		return "lower(q.name) " + dir + " NULLS LAST, q.ref_id DESC"
 	case "missing":
-		return "q.has_missing DESC, q.last_seen " + dir + " NULLS LAST, q.ref_id DESC"
+		if order == "asc" {
+			return "q.has_missing DESC, q.last_seen ASC NULLS FIRST, q.ref_id DESC"
+		}
+		return "q.has_missing DESC, q.last_seen DESC NULLS LAST, q.ref_id DESC"
 	default:
-		return "q.last_seen " + dir + " NULLS LAST, q.name ASC, q.ref_id DESC"
+		if order == "asc" {
+			return "q.last_seen ASC NULLS FIRST, q.name ASC, q.ref_id DESC"
+		}
+		return "q.last_seen DESC NULLS LAST, q.name ASC, q.ref_id DESC"
 	}
 }
 
@@ -1477,6 +1485,10 @@ func buildItemFilterSQL(plane string, filter AssetPlaneFilter, baseArgs []any) (
 		args = append(args, tag)
 		where = append(where, fmt.Sprintf("EXISTS (SELECT 1 FROM asset_refs tr WHERE tr.id=q.ref_id AND tr.tags @> ARRAY[$%d]::text[])", len(args)))
 	}
+	if freshness := strings.TrimSpace(filter.Freshness); freshness != "" {
+		args = append(args, freshness)
+		where = append(where, fmt.Sprintf("%s = $%d", assetFreshnessCaseSQL("q.last_seen"), len(args)))
+	}
 	whereSQL := strings.Join(where, " AND ")
 	sortKey, orderDir, err := NormalizeAssetPlaneSort(filter.Sort, filter.Order)
 	if err != nil {
@@ -1512,6 +1524,9 @@ func decodeJSONMap(raw string) map[string]any {
 func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, error) {
 	if !validAssetPlane(filter.Plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", filter.Plane)
+	}
+	if _, err := ParseAssetFreshness(filter.Freshness); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrAssetPlaneInvalidFilter, err)
 	}
 	if err := validateAssetPlaneStructuredFilter(filter.Plane, filter); err != nil {
 		return nil, err
@@ -1573,12 +1588,13 @@ func queryPlaneItems(qr planeQueryer, plane, union, whereSQL, order string, args
 		       q.join_state, q.summary, q.status, q.last_seen, q.facet_a, q.facet_b,
 		       q.has_missing, q.critical_roles_json, q.services_json, q.sources_json,
 		       q.missing_json, q.attrs_json, COALESCE(to_json(r.tags)::text, '[]') AS tags_json,
-		       r.archived_at, r.archived_by, r.archive_reason
+		       r.archived_at, r.archived_by, r.archive_reason,
+		       %s AS freshness
 		FROM (%s) q
 		JOIN asset_refs r ON r.id = q.ref_id
 		WHERE %s
 		ORDER BY %s
-		LIMIT $%d OFFSET $%d`, union, whereSQL, order, len(args)+1, len(args)+2), pageArgs...)
+		LIMIT $%d OFFSET $%d`, assetFreshnessCaseSQL("q.last_seen"), union, whereSQL, order, len(args)+1, len(args)+2), pageArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1598,7 +1614,7 @@ func queryPlaneItems(qr planeQueryer, plane, union, whereSQL, order string, args
 		if err := rows.Scan(&item.RefID, &item.Kind, &subtype, &item.Name, &secondary, &scope, &domain,
 			&joinState, &summary, &item.Status, &lastSeen, &facetA, &facetB, &hasMissing,
 			&criticalJSON, &servicesJSON, &sourcesJSON, &missingJSON, &attrsJSON, &tagsJSON,
-			&archivedAt, &item.ArchivedBy, &item.ArchiveReason); err != nil {
+			&archivedAt, &item.ArchivedBy, &item.ArchiveReason, &item.Freshness); err != nil {
 			return nil, err
 		}
 		item.Subtype = subtype.String
@@ -1804,6 +1820,7 @@ func (s *AssetPlaneStore) Facets(filter AssetPlaneFilter) ([]AssetPlaneFacetGrou
 	f.JoinState, f.Domain, f.FacetA, f.FacetB, f.Source, f.Missing, f.Tag = "", "", "", "", "", nil, ""
 	f.OperatingSystem, f.WorkgroupName, f.Hostname, f.FQDN, f.MissingField, f.IP = "", "", "", "", "", ""
 	f.TenantID, f.ServiceProvider, f.CloudEnvironment, f.SyncStatus = "", "", "", ""
+	f.Freshness = ""
 	whereSQL, args, _ := buildItemFilterSQL(filter.Plane, f, nil)
 	kind := normalizePlaneType(filter.Plane, filter.Type)
 	groups := make([]AssetPlaneFacetGroup, 0, 5)
@@ -1891,6 +1908,36 @@ func (s *AssetPlaneStore) Facets(filter AssetPlaneFilter) ([]AssetPlaneFacetGrou
 	}
 	if len(completeness) > 0 {
 		groups = append(groups, AssetPlaneFacetGroup{Key: "completeness", Label: facetLabel(filter.Plane, kind, "completeness"), Values: completeness})
+	}
+	freshRows, err := s.db.Query(fmt.Sprintf(`
+		SELECT %s AS value, count(*) FROM (%s) q WHERE %s GROUP BY 1`,
+		assetFreshnessCaseSQL("q.last_seen"), union, whereSQL), args...)
+	if err != nil {
+		return nil, err
+	}
+	freshByValue := map[string]int{}
+	for freshRows.Next() {
+		var value string
+		var count int
+		if err := freshRows.Scan(&value, &count); err != nil {
+			freshRows.Close()
+			return nil, err
+		}
+		freshByValue[value] = count
+	}
+	if err := freshRows.Err(); err != nil {
+		freshRows.Close()
+		return nil, err
+	}
+	freshRows.Close()
+	freshValues := make([]AssetPlaneFacetValue, 0, 3)
+	for _, value := range []string{string(AssetFreshnessActive), string(AssetFreshnessAging), string(AssetFreshnessStale)} {
+		if count := freshByValue[value]; count > 0 {
+			freshValues = append(freshValues, AssetPlaneFacetValue{Value: value, Label: value, Count: count})
+		}
+	}
+	if len(freshValues) > 0 {
+		groups = append(groups, AssetPlaneFacetGroup{Key: "freshness", Label: "Freshness", Values: freshValues})
 	}
 	return groups, nil
 }

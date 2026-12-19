@@ -35,7 +35,7 @@ type AssetFacets struct {
 var assetFacetSQL = `
 WITH base AS (
     SELECT technologies, tags, web_server, cdn_name, country_code, jarm, port, status_code, service_name, service_type,
-           record_type, method, category, icp, app_icp, c_segment, primary_source_kind, favicon_mmh3
+           record_type, method, category, icp, app_icp, c_segment, primary_source_kind, favicon_mmh3, last_seen
     FROM assets
     WHERE COALESCE(quality, 'ok') = 'ok'
       AND NOT ` + assetArchivedPredicateSQL("assets") + `
@@ -62,6 +62,7 @@ WITH base AS (
     UNION ALL SELECT 'app_icp', app_icp FROM base WHERE app_icp IS NOT NULL
     UNION ALL SELECT 'source_kind', primary_source_kind FROM base WHERE primary_source_kind IS NOT NULL
     UNION ALL SELECT 'favicon', favicon_mmh3 FROM base WHERE favicon_mmh3 IS NOT NULL
+    UNION ALL SELECT 'freshness', ` + assetFreshnessCaseSQL("last_seen") + ` FROM base
 ), grouped AS (
     SELECT dim, facet_value, count(*) AS n
     FROM dims

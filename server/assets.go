@@ -366,6 +366,7 @@ type assetListQuery struct {
 	scored       *bool
 	tag          string
 	archived     *bool
+	freshness    string
 }
 
 func parseAssetListQuery(q url.Values) (assetListQuery, error) {
@@ -410,6 +411,11 @@ func parseAssetListQuery(q url.Values) (assetListQuery, error) {
 		return aq, err
 	}
 	aq.archived = archived
+	freshness, err := db.ParseAssetFreshness(q.Get("freshness"))
+	if err != nil {
+		return aq, err
+	}
+	aq.freshness = freshness
 	sort, err := db.ParseAssetSort(q.Get("sort"), q.Get("order"))
 	if err != nil {
 		return aq, err
@@ -427,7 +433,13 @@ func queryAssetList(as *db.AssetStore, aq assetListQuery, limit, offset int) ([]
 	assets := []*db.Asset{}
 	total := 0
 	var err error
-	filter := db.AssetListFilter{PriorityBand: aq.priorityBand, Scored: aq.scored, Tag: aq.tag, Archived: aq.archived}
+	filter := db.AssetListFilter{
+		PriorityBand: aq.priorityBand,
+		Scored:       aq.scored,
+		Tag:          aq.tag,
+		Archived:     aq.archived,
+		Freshness:    aq.freshness,
+	}
 	switch {
 	case aq.quality != "":
 		total, err = as.CountByQuality(aq.quality, aq.typ, aq.companyID, aq.taskID, filter)
@@ -523,7 +535,7 @@ var assetExportColumns = []string{
 	"id", "type", "company_id", "domain", "root_domain", "ip", "port", "url",
 	"service_type", "service_name", "status_code", "page_title", "technologies",
 	"web_server", "cdn_name", "jarm", "country_code", "source_kind", "source_ref",
-	"screenshot_artifact_id", "last_seen", "first_seen",
+	"screenshot_artifact_id", "last_seen", "freshness", "first_seen",
 }
 
 // GET /api/assets/export?format=csv|json
@@ -644,7 +656,7 @@ func assetCSVRow(a *db.Asset) []string {
 		optInt(a.StatusCode), val(a.PageTitle), strings.Join(a.Technologies, ";"),
 		val(a.WebServer), val(a.CDNName), val(a.JARM), val(a.CountryCode),
 		val(a.SourceKind), val(a.SourceRef), optInt64(a.ScreenshotArtifactID),
-		val(a.LastSeen), val(a.FirstSeen),
+		val(a.LastSeen), val(a.Freshness), val(a.FirstSeen),
 	}
 }
 

@@ -43,6 +43,7 @@ func TestAssetSortOrderByClause(t *testing.T) {
 		want string
 	}{
 		{AssetSort{Field: AssetSortLastSeen, Desc: true}, "last_seen DESC, id DESC"},
+		{AssetSort{Field: AssetSortLastSeen, Desc: false}, "last_seen ASC NULLS FIRST, id ASC"},
 		{AssetSort{Field: AssetSortCreatedAt, Desc: true}, "created_at DESC, id DESC"},
 		{AssetSort{Field: AssetSortUpdatedAt, Desc: false}, "updated_at ASC, id ASC"},
 		{AssetSort{Field: AssetSortPriority, Desc: true}, `(pri.priority_score IS NULL) ASC, pri.priority_score DESC NULLS LAST, (CASE WHEN pri.evidence_updated_at IS NULL OR pri.evidence_updated_at < now() - interval '30 days' THEN 'stale' ELSE pri.score_status END = 'stale') ASC, pri.scored_at DESC, pri.score_id DESC, assets.id DESC`},
@@ -92,11 +93,11 @@ func TestAssetPlaneOrderClause(t *testing.T) {
 		want        string
 	}{
 		{"last_seen", "desc", "q.last_seen DESC NULLS LAST, q.name ASC, q.ref_id DESC"},
-		{"last_seen", "asc", "q.last_seen ASC NULLS LAST, q.name ASC, q.ref_id DESC"},
+		{"last_seen", "asc", "q.last_seen ASC NULLS FIRST, q.name ASC, q.ref_id DESC"},
 		{"name", "asc", "lower(q.name) ASC NULLS LAST, q.ref_id DESC"},
 		{"name", "desc", "lower(q.name) DESC NULLS LAST, q.ref_id DESC"},
 		{"missing", "desc", "q.has_missing DESC, q.last_seen DESC NULLS LAST, q.ref_id DESC"},
-		{"missing", "asc", "q.has_missing DESC, q.last_seen ASC NULLS LAST, q.ref_id DESC"},
+		{"missing", "asc", "q.has_missing DESC, q.last_seen ASC NULLS FIRST, q.ref_id DESC"},
 	}
 	for _, tc := range cases {
 		if got := assetPlaneOrderClause(tc.sort, tc.order); got != tc.want {

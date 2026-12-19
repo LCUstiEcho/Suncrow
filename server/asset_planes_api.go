@@ -153,6 +153,11 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_archived")
 		return
 	}
+	freshness, freshnessErr := db.ParseAssetFreshness(q.Get("freshness"))
+	if freshnessErr != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_freshness")
+		return
+	}
 	limit := atoiDefault(q.Get("limit"), 50)
 	offset := atoiDefault(q.Get("offset"), 0)
 	if offset < 0 {
@@ -174,6 +179,7 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		Source:           q.Get("source"),
 		Tag:              tag,
 		Archived:         archived,
+		Freshness:        freshness,
 		Missing:          parseOptionalBool(q.Get("missing")),
 		OperatingSystem:  q.Get("operating_system"),
 		WorkgroupName:    q.Get("workgroup_name"),

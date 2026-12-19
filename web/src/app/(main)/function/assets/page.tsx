@@ -114,6 +114,7 @@ import type {
   AssetCompletion,
   AssetCompletionLane,
   AssetFamilyDetail,
+  AssetFreshness,
   AssetHealth,
   AssetLinks,
   AssetOverview,
@@ -434,6 +435,9 @@ export default function AssetsPage() {
   const [urlRef, setUrlRef] = useQueryState("ref", "");
   const [urlArchived, setUrlArchived] = useQueryState("archived", "");
   const archivedOnly = urlArchived === "1";
+  const [urlFreshness, setUrlFreshness] = useQueryState("freshness", "", ["active", "aging", "stale"]);
+  const freshnessParam =
+    urlFreshness === "active" || urlFreshness === "aging" || urlFreshness === "stale" ? urlFreshness : "";
   React.useEffect(() => {
     if (readQuery(window.location.search, "tab", "") === "company") router.replace("/function/companies");
   }, [router]);
@@ -534,6 +538,20 @@ export default function AssetsPage() {
   const tab = (TAB_KEYS.includes(urlTab as AssetTab) ? urlTab : "overview") as AssetTab;
   const { query } = state.filters;
   const [facets, setFacets] = React.useState<FacetSelection>({});
+  const facetSelection = React.useMemo<FacetSelection>(
+    () => (freshnessParam ? { ...facets, freshness: [freshnessParam] } : facets),
+    [facets, freshnessParam],
+  );
+  const setFacetSelection = React.useCallback(
+    (next: FacetSelection) => {
+      const nextFreshness = next.freshness?.[0] ?? "";
+      if (nextFreshness !== freshnessParam) setUrlFreshness(nextFreshness);
+      const rest = { ...next };
+      delete rest.freshness;
+      setFacets(rest);
+    },
+    [freshnessParam, setUrlFreshness],
+  );
   const [visibleColumnsByType, setVisibleColumnsByType] = React.useState<Record<string, string[]>>(() =>
     readExternalColumnPrefs(),
   );
@@ -559,8 +577,19 @@ export default function AssetsPage() {
     };
     if (priorityBandParam) output.priority_band = priorityBandParam;
     if (scoredParam) output.scored = scoredParam;
+    if (freshnessParam) output.freshness = freshnessParam;
     return output;
-  }, [assetOrder, assetSort, effectiveQuery, isDataTab, priorityBandParam, scoredParam, tab, visibleColumnKeys]);
+  }, [
+    assetOrder,
+    assetSort,
+    effectiveQuery,
+    freshnessParam,
+    isDataTab,
+    priorityBandParam,
+    scoredParam,
+    tab,
+    visibleColumnKeys,
+  ]);
   const { page, size } = state.pagination;
   const { items: rows, total, loading, loaded } = state.list;
   const { rowsTab, dslError, refreshKey } = state.listInfo;
@@ -786,7 +815,7 @@ export default function AssetsPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: a company or quick-filter change intentionally resets server pagination.
   React.useEffect(
     () => dispatch({ type: "pagination/pageChanged", page: 0 }),
-    [companyId, unassignedOnly, facets, assetSort, assetOrder, priorityBandParam, scoredParam],
+    [companyId, unassignedOnly, facets, assetSort, assetOrder, priorityBandParam, scoredParam, freshnessParam],
   );
 
   // Quick-filter values belong to the active tab; carrying them across tabs
@@ -817,6 +846,7 @@ export default function AssetsPage() {
               priorityBandParam,
               scoredParam,
               archivedOnly,
+              freshnessParam,
             )
           : await api.assets(
               tab,
@@ -829,6 +859,7 @@ export default function AssetsPage() {
               priorityBandParam,
               scoredParam,
               archivedOnly,
+              freshnessParam,
             );
         if (assetsRequestRef.current !== request) return;
         dispatch({ type: "listLoaded", tab, rows: result.assets, total: result.total });
@@ -859,6 +890,7 @@ export default function AssetsPage() {
     priorityBandParam,
     scoredParam,
     archivedOnly,
+    freshnessParam,
   ]);
 
   React.useEffect(() => {
@@ -938,9 +970,12 @@ export default function AssetsPage() {
     const dsl = text("dsl");
     const priorityBand = text("priority_band");
     const scored = text("scored");
+    const freshness = text("freshness");
+    const nextFreshness = freshness === "active" || freshness === "aging" || freshness === "stale" ? freshness : "";
     pendingDslHydrationRef.current = null;
     dslSyncRef.current = dsl;
     setFacets({});
+    setUrlFreshness(nextFreshness);
     dispatch({ type: "selection/cleared" });
     if (nextTab === tab) {
       setQuery(dsl);
@@ -965,6 +1000,7 @@ export default function AssetsPage() {
         order: sort === "priority" ? null : order,
         priority_band: priorityBand && RISK_BAND_VALUES.includes(priorityBand as RiskBand) ? priorityBand : null,
         scored: scored === "true" || scored === "false" ? scored : null,
+        freshness: nextFreshness || null,
       },
       "replace",
     );
@@ -1232,6 +1268,7 @@ export default function AssetsPage() {
               priorityBand: priorityBandParam || undefined,
               scored: scoredParam || undefined,
               archived: archivedOnly,
+              freshness: freshnessParam || undefined,
             });
       const { blob, filename, truncated } = result;
       const href = URL.createObjectURL(blob);
@@ -1611,8 +1648,8 @@ export default function AssetsPage() {
                   type={tab}
                   companyId={companyId}
                   unassigned={unassignedOnly}
-                  selection={facets}
-                  onChange={setFacets}
+                  selection={facetSelection}
+                  onChange={setFacetSelection}
                   risk={riskFilter}
                   onRiskChange={setRiskFilter}
                 />
@@ -1627,7 +1664,7 @@ export default function AssetsPage() {
                   canOperate={canOperate}
                   currentQuery={externalViewQuery}
                   onApply={applyExternalSavedView}
-                  autoApplyDefault={!manualQuery && !facetDSL && !priorityBandParam && !scoredParam}
+                  autoApplyDefault={!manualQuery && !facetDSL && !priorityBandParam && !scoredParam && !freshnessParam}
                 />
                 <AssetColumnConfigMenu
                   options={externalColumns}
@@ -1693,8 +1730,8 @@ export default function AssetsPage() {
                 type={tab}
                 companyId={companyId}
                 unassigned={unassignedOnly}
-                selection={facets}
-                onChange={setFacets}
+                selection={facetSelection}
+                onChange={setFacetSelection}
                 risk={riskFilter}
                 onRiskChange={setRiskFilter}
               />
@@ -2344,7 +2381,7 @@ export default function AssetsPage() {
                 <TableCell>
                   <CompanyCell name={companyName(asset.company_id)} />
                 </TableCell>
-                <LastSeenCell value={asset.last_seen} />
+                <LastSeenCell value={asset.last_seen} freshness={asset.freshness} />
               </AssetRow>
             ))}
           </AssetTable>
@@ -2384,7 +2421,7 @@ export default function AssetsPage() {
                 <TableCell>
                   <CompanyCell name={companyName(asset.company_id)} />
                 </TableCell>
-                <LastSeenCell value={asset.last_seen} />
+                <LastSeenCell value={asset.last_seen} freshness={asset.freshness} />
               </AssetRow>
             ))}
           </AssetTable>
@@ -2419,7 +2456,7 @@ export default function AssetsPage() {
                 <TableCell>
                   <CompanyCell name={companyName(asset.company_id)} />
                 </TableCell>
-                <LastSeenCell value={asset.last_seen} />
+                <LastSeenCell value={asset.last_seen} freshness={asset.freshness} />
               </AssetRow>
             ))}
           </AssetTable>
@@ -2449,7 +2486,7 @@ export default function AssetsPage() {
                 <TableCell>
                   <CompanyCell name={companyName(asset.company_id)} />
                 </TableCell>
-                <LastSeenCell value={asset.last_seen} />
+                <LastSeenCell value={asset.last_seen} freshness={asset.freshness} />
               </AssetRow>
             ))}
           </AssetTable>
@@ -2513,7 +2550,7 @@ export default function AssetsPage() {
                   <TableCell>
                     <CompanyCell name={companyName(asset.company_id)} />
                   </TableCell>
-                  <LastSeenCell value={asset.last_seen} />
+                  <LastSeenCell value={asset.last_seen} freshness={asset.freshness} />
                 </AssetRow>
               );
             })}
@@ -2545,7 +2582,7 @@ export default function AssetsPage() {
                 <TableCell>
                   <CompanyCell name={companyName(asset.company_id)} />
                 </TableCell>
-                <LastSeenCell value={asset.last_seen} />
+                <LastSeenCell value={asset.last_seen} freshness={asset.freshness} />
               </AssetRow>
             ))}
           </AssetTable>
@@ -2886,12 +2923,38 @@ function CompanyCell({ name }: { name: string }) {
   );
 }
 
-function LastSeenCell({ value }: { value: string }) {
+const FRESHNESS_META: Record<AssetFreshness, { label: string; className: string }> = {
+  active: {
+    label: t("Freshness active"),
+    className: "border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-400",
+  },
+  aging: {
+    label: t("Freshness aging"),
+    className: "border-amber-500/25 bg-amber-500/8 text-amber-700 dark:text-amber-400",
+  },
+  stale: {
+    label: t("Freshness stale"),
+    className: "border-slate-500/25 bg-slate-500/8 text-slate-600 dark:text-slate-300",
+  },
+};
+
+function FreshnessBadge({ value }: { value?: AssetFreshness }) {
+  if (!value || !(value in FRESHNESS_META)) return null;
+  const meta = FRESHNESS_META[value];
+  return (
+    <Badge variant="outline" className={cn("h-4 shrink-0 px-1.5 font-normal text-[10px]", meta.className)}>
+      {meta.label}
+    </Badge>
+  );
+}
+
+function LastSeenCell({ value, freshness }: { value: string; freshness?: AssetFreshness }) {
   return (
     <TableCell>
       <span className="flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
         <ClockIcon className="size-3.5 shrink-0" />
         {formatShortDateTime(value, { seconds: false, empty: "—" })}
+        <FreshnessBadge value={freshness} />
       </span>
     </TableCell>
   );

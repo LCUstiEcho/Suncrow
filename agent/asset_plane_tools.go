@@ -111,6 +111,10 @@ func (t *ToolSet) searchAssetPlane() actool.CoreTool {
 			"facet_b":    str("Optional secondary facet value."),
 			"source":     str("Optional observation source filter."),
 			"missing":    map[string]any{"type": "boolean", "description": "Filter to items with or without missing fields."},
+			"freshness":  str("Optional freshness bucket: active, aging or stale."),
+			"tag":        str("Optional tag filter."),
+			"sort":       str("Optional sort: last_seen, name or missing (default last_seen)."),
+			"order":      str("Optional sort direction: asc or desc."),
 			"limit":      intp("Page size, default 20, max 50."),
 			"offset":     intp("Pagination offset, default 0."),
 		}, "plane"),
@@ -126,6 +130,10 @@ func (t *ToolSet) searchAssetPlane() actool.CoreTool {
 				FacetB    string `json:"facet_b"`
 				Source    string `json:"source"`
 				Missing   *bool  `json:"missing"`
+				Freshness string `json:"freshness"`
+				Tag       string `json:"tag"`
+				Sort      string `json:"sort"`
+				Order     string `json:"order"`
 				Limit     int    `json:"limit"`
 				Offset    int    `json:"offset"`
 			}
@@ -149,6 +157,14 @@ func (t *ToolSet) searchAssetPlane() actool.CoreTool {
 			if offset < 0 {
 				offset = 0
 			}
+			sortKey, orderDir, err := db.NormalizeAssetPlaneSort(a.Sort, a.Order)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			tag, err := db.ValidateAssetTagFilter(a.Tag)
+			if err != nil {
+				return actool.Errorf("invalid_tag"), nil
+			}
 			list, err := store.ListItems(db.AssetPlaneFilter{
 				Plane:     strings.TrimSpace(a.Plane),
 				Owner:     scope,
@@ -160,6 +176,10 @@ func (t *ToolSet) searchAssetPlane() actool.CoreTool {
 				FacetB:    strings.TrimSpace(a.FacetB),
 				Source:    strings.TrimSpace(a.Source),
 				Missing:   a.Missing,
+				Freshness: strings.TrimSpace(a.Freshness),
+				Tag:       tag,
+				Sort:      sortKey,
+				Order:     orderDir,
 				Limit:     limit,
 				Offset:    offset,
 			})

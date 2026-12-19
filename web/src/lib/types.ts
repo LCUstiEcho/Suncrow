@@ -261,6 +261,7 @@ export interface TaskAssetView {
 
 // ---- New unified asset model (new backend) ----
 export type NewAssetType = "root_domain" | "ip" | "subdomain" | "app" | "service" | "endpoint";
+export type AssetFreshness = "active" | "aging" | "stale";
 export type AssetSourceKind =
   | "manual"
   | "scan"
@@ -310,6 +311,7 @@ export interface Asset {
   params?: Record<string, unknown>[];
   extra?: Record<string, unknown>;
   last_seen: string;
+  freshness?: AssetFreshness;
   first_seen?: string;
   web_server?: string;
   cdn_name?: string;
@@ -744,6 +746,7 @@ export interface AssetPlaneItem {
   summary?: string;
   status: string;
   last_seen?: string;
+  freshness?: AssetFreshness;
   facet_a?: string;
   facet_b?: string;
   has_missing: boolean;
@@ -1176,6 +1179,65 @@ export interface CompanyRiskAssets {
   external: CompanyRiskExternal;
   intranet: CompanyRiskPlaneGaps;
   cloud: CompanyRiskPlaneGaps;
+}
+
+export type CompanyAssetAnalyticsDays = 7 | 30 | 90;
+
+export interface CompanyAssetPlaneCounts {
+  external: number;
+  intranet: number;
+  cloud: number;
+  total: number;
+}
+
+export interface CompanyAssetGrowthDay extends CompanyAssetPlaneCounts {
+  date: string;
+}
+
+export interface CompanyAssetSourceItem {
+  source_kind: string;
+  count: number;
+}
+
+export interface CompanyAssetPlaneSourceMix {
+  source_table: string;
+  items: CompanyAssetSourceItem[];
+}
+
+export interface CompanyAssetCoverage {
+  total: number;
+  gap_count: number;
+  gap_ratio: number | null;
+  gap_basis: "quality_suspicious" | "has_missing" | string;
+  screenshot_covered?: number;
+  screenshot_total?: number;
+  screenshot_ratio?: number | null;
+  http_covered?: number;
+  http_ratio?: number | null;
+  tls_covered?: number;
+  tls_ratio?: number | null;
+  last_observed_at?: string;
+  observation_time_source: string;
+}
+
+export interface CompanyAssetAnalytics {
+  company_id: number;
+  days: CompanyAssetAnalyticsDays;
+  timezone: "UTC" | string;
+  growth: {
+    by_day: CompanyAssetGrowthDay[];
+    totals: CompanyAssetPlaneCounts;
+  };
+  source_mix: {
+    external: CompanyAssetPlaneSourceMix;
+    intranet: CompanyAssetPlaneSourceMix;
+    cloud: CompanyAssetPlaneSourceMix;
+  };
+  coverage: {
+    external: CompanyAssetCoverage;
+    intranet: CompanyAssetCoverage;
+    cloud: CompanyAssetCoverage;
+  };
 }
 
 export interface AssetFamilySummary {

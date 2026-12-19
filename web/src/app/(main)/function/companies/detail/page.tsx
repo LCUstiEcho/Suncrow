@@ -69,6 +69,7 @@ import {
   relationKindLabel,
   relationStateLabel,
 } from "../../assets/_components/asset-relation-labels";
+import { CompanyAssetAnalyticsSection } from "./_components/company-asset-analytics";
 import { CompanyRiskAssetsSection } from "./_components/company-risk-assets";
 
 const PLANE_VALUES = ["external", "intranet", "cloud"] as const;
@@ -400,6 +401,7 @@ export default function CompanyDetailPage() {
       </Card>
 
       <CompanyRiskAssetsSection risk={riskAssets} loading={loading} assetHref={assetHref} />
+      <CompanyAssetAnalyticsSection companyId={company.id} assetHref={assetHref} />
 
       {plane === "external" ? (
         <ExternalPlaneContent counts={counts} scope={scope} jobs={jobs} typeLabel={typeLabel} assetHref={assetHref} />

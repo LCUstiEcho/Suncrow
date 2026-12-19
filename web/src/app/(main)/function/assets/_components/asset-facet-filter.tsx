@@ -6,6 +6,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ClockIcon,
   CpuIcon,
   EyeIcon,
   EyeOffIcon,
@@ -67,6 +68,7 @@ type GroupMeta = { label: string; icon: LucideIcon; mono?: boolean };
 const GROUP_META: Record<string, GroupMeta> = {
   favicon: { label: t("Icon"), icon: FingerprintIcon, mono: true },
   country: { label: t("Country / region ranking"), icon: Globe2Icon },
+  freshness: { label: t("Freshness"), icon: ClockIcon },
   port: { label: t("Port ranking"), icon: NetworkIcon, mono: true },
   service_type: { label: t("Protocol ranking"), icon: LayersIcon },
   technology: { label: t("Technology ranking"), icon: CpuIcon },
@@ -97,6 +99,7 @@ const GROUP_SHORT_LABELS: Record<string, string> = {
   web_server: t("Web server"),
   cdn_name: t("CDN"),
   country: t("Country / region"),
+  freshness: t("Freshness"),
   jarm: t("JARM"),
   favicon: t("Icon"),
   tag: t("Tag"),
@@ -123,6 +126,11 @@ const SOURCE_VALUE_LABELS: Record<string, string> = {
 };
 
 function facetValueLabel(key: string, value: string): string {
+  if (key === "freshness") {
+    if (value === "active") return t("Freshness active");
+    if (value === "aging") return t("Freshness aging");
+    if (value === "stale") return t("Freshness stale");
+  }
   if (key === "source_kind") return SOURCE_VALUE_LABELS[value] ?? value;
   if (key === "country") return countryLabel(value) ?? value;
   return value;
@@ -149,6 +157,7 @@ function usableValue(key: string, value: string): boolean {
 export function buildFacetDSL(selection: FacetSelection): string {
   const clauses: string[] = [];
   for (const key of GROUP_ORDER) {
+    if (key === "freshness") continue;
     const values = (selection[key] ?? []).filter((value) => usableValue(key, value));
     if (!values.length) continue;
     const parts = values.map((value) => (NUMERIC_GROUPS.has(key) ? `${key}==${value}` : `${key}=="${value}"`));
@@ -334,7 +343,14 @@ function FacetPanel({
 
   const toggle = (key: string, value: string) => {
     const current = selection[key] ?? [];
-    const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
+    const next =
+      key === "freshness"
+        ? current.includes(value)
+          ? []
+          : [value]
+        : current.includes(value)
+          ? current.filter((item) => item !== value)
+          : [...current, value];
     const updated = { ...selection };
     if (next.length) updated[key] = next;
     else delete updated[key];
@@ -695,7 +711,14 @@ export function AssetFacetFilter({
       return;
     }
     const current = selection[key] ?? [];
-    const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
+    const next =
+      key === "freshness"
+        ? current.includes(value)
+          ? []
+          : [value]
+        : current.includes(value)
+          ? current.filter((item) => item !== value)
+          : [...current, value];
     const updated = { ...selection };
     if (next.length) updated[key] = next;
     else delete updated[key];

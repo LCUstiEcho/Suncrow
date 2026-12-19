@@ -17,7 +17,7 @@ import (
 
 var assetPlaneExportBaseColumns = []string{
 	"ref_id", "kind", "name", "secondary", "scope", "domain", "join_state", "summary",
-	"status", "last_seen", "has_missing", "critical_roles", "services", "sources",
+	"status", "last_seen", "freshness", "has_missing", "critical_roles", "services", "sources",
 	"missing_fields", "tags", "facet_a", "facet_b",
 }
 
@@ -76,6 +76,7 @@ func assetPlaneBaseExportValues(item db.AssetPlaneItem) []string {
 	return []string{
 		strconv.FormatInt(item.RefID, 10), item.Kind, item.Name, item.Secondary,
 		item.Scope, item.Domain, item.JoinState, item.Summary, item.Status, lastSeen,
+		item.Freshness,
 		strconv.FormatBool(item.HasMissing), strings.Join(item.CriticalRoles, ";"),
 		strings.Join(item.Services, ";"), strings.Join(item.Sources, ";"),
 		strings.Join(item.MissingFields, ";"), strings.Join(item.Tags, ";"),
@@ -96,6 +97,7 @@ func assetPlaneExportJSONRecord(item db.AssetPlaneItem) map[string]any {
 		"ref_id": item.RefID, "kind": item.Kind, "name": item.Name, "secondary": item.Secondary,
 		"scope": item.Scope, "domain": item.Domain, "join_state": item.JoinState,
 		"summary": item.Summary, "status": item.Status, "last_seen": item.LastSeen,
+		"freshness":   item.Freshness,
 		"has_missing": item.HasMissing, "critical_roles": item.CriticalRoles,
 		"services": item.Services, "sources": item.Sources, "missing_fields": item.MissingFields,
 		"tags": item.Tags, "facet_a": item.FacetA, "facet_b": item.FacetB,
@@ -146,6 +148,11 @@ func (s *Server) exportAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_archived")
 		return
 	}
+	freshness, freshnessErr := db.ParseAssetFreshness(q.Get("freshness"))
+	if freshnessErr != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_freshness")
+		return
+	}
 	filter := db.AssetPlaneFilter{
 		Plane:            plane,
 		Owner:            scope,
@@ -158,6 +165,7 @@ func (s *Server) exportAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		Source:           q.Get("source"),
 		Tag:              tag,
 		Archived:         archived,
+		Freshness:        freshness,
 		Missing:          parseOptionalBool(q.Get("missing")),
 		OperatingSystem:  q.Get("operating_system"),
 		WorkgroupName:    q.Get("workgroup_name"),

@@ -36,6 +36,13 @@ type mergeTestHost struct {
 func insertMergeTestHost(t *testing.T, d *DB, scopeID int64, h mergeTestHost) int64 {
 	t.Helper()
 	ref := assetPlaneTestRef(t, d, scopeID, AssetPlaneIntranet, "host", h.Key, h.Hostname)
+	if !h.Seen.IsZero() {
+		// Production ingest keeps the registry timestamps in lockstep with the
+		// object row; freshness and archive suggestions read asset_refs.last_seen.
+		if _, err := d.Exec(`UPDATE asset_refs SET first_seen=$2, last_seen=$2 WHERE id=$1`, ref, h.Seen); err != nil {
+			t.Fatalf("sync ref timestamps for %s: %v", h.Key, err)
+		}
+	}
 	if _, err := d.Exec(`
 INSERT INTO intranet_hosts(ref_id, owner_scope_id, host_key, hostname, fqdn, operating_system, workgroup_name,
                            join_state, ip_addresses, mac_addresses, critical_roles, missing_fields, first_seen, last_seen)

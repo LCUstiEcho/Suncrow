@@ -60,6 +60,7 @@ type Asset struct {
 	// meta
 	Extra                map[string]any  `json:"extra,omitempty"`
 	LastSeen             string          `json:"last_seen"`
+	Freshness            string          `json:"freshness,omitempty"`
 	FirstSeen            string          `json:"first_seen,omitempty"`
 	WebServer            string          `json:"web_server,omitempty"`
 	CDNName              string          `json:"cdn_name,omitempty"`
@@ -1610,6 +1611,11 @@ func (s AssetSort) orderByClause() string {
 	if s.Desc {
 		return column + " DESC, id DESC"
 	}
+	if column == "last_seen" {
+		// NULL last_seen is the stalest value and must lead the ascending
+		// "least recently seen" view, matching the freshness stale bucket.
+		return column + " ASC NULLS FIRST, id ASC"
+	}
 	return column + " ASC, id ASC"
 }
 
@@ -1946,7 +1952,7 @@ FROM assets a JOIN other_assets o ON o.id=a.id`, taskID, explorationID)
 	return out, nil
 }
 
-const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::text,
+const assetSelectBaseCols = `SELECT id, type, company_id, array_to_json(task_ids)::text,
        COALESCE(domain,''), COALESCE(root_domain,''), COALESCE(ip,''),
        COALESCE(c_segment::text,''), port,
        COALESCE(icp,''), array_to_json(bound_domains)::text, array_to_json(open_ports)::text, COALESCE(record_type,''),
@@ -1972,8 +1978,11 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
        END,
        COALESCE(country_code,''),
        screenshot_attempts, COALESCE(screenshot_skip_reason,''),
-       probe_attempted_at, probe_attempts
-FROM assets`
+       probe_attempted_at, probe_attempts`
+
+// assetSelectCols appends the shared freshness bucket so every external read
+// path (lists, export, Agent, detail) classifies last_seen with database now().
+var assetSelectCols = assetSelectBaseCols + ", " + assetFreshnessCaseSQL("assets.last_seen") + " AS freshness\nFROM assets"
 
 // GetByIDs returns assets with the given ids (order preserved by id array order).
 func (s *AssetStore) GetByIDs(ids []int64) ([]*Asset, error) {
@@ -2284,7 +2293,7 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 			&a.SourceKind, &a.SourceRef, &a.SourceCount, &a.LastSeen,
 			&a.FirstSeen, &a.WebServer, &a.CDNName, &a.JARM, &tlsRaw, &tagsRaw, &a.ResponseBodyHash, &screenshotArtifactID,
 			&a.CountryCode, &screenshotAttempts, &a.ScreenshotSkipReason,
-			&probeAttemptedAt, &probeAttempts,
+			&probeAttemptedAt, &probeAttempts, &a.Freshness,
 		); err != nil {
 			return nil, err
 		}

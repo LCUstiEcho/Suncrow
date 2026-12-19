@@ -94,6 +94,8 @@ import type {
   ChatBridgeUserLink,
   CommandRecord,
   Company,
+  CompanyAssetAnalytics,
+  CompanyAssetAnalyticsDays,
   CompanyAuthorization,
   CompanyAuthorizationCreate,
   CompanyRiskAssets,
@@ -1013,9 +1015,10 @@ export const api = {
     priorityBand = "",
     scored = "",
     archived = false,
+    freshness = "",
   ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}`,
+      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}${freshness ? `&freshness=${encodeURIComponent(freshness)}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   asset: (id: number) => get<{ asset: Asset }>(`/assets/${id}`).then((r) => r.asset),
   assetCompletion: (id: number) =>
@@ -1034,9 +1037,10 @@ export const api = {
     priorityBand = "",
     scored = "",
     archived = false,
+    freshness = "",
   ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}`,
+      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}${freshness ? `&freshness=${encodeURIComponent(freshness)}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   assetCounts: (taskId = "", companyId: number | null = null, unassigned = false) => {
     const p = new URLSearchParams();
@@ -1102,6 +1106,7 @@ export const api = {
       serviceProvider?: string;
       cloudEnvironment?: string;
       syncStatus?: string;
+      freshness?: string;
       sort?: string;
       order?: string;
       archived?: boolean;
@@ -1131,6 +1136,7 @@ export const api = {
     if (params.serviceProvider?.trim()) p.set("service_provider", params.serviceProvider.trim());
     if (params.cloudEnvironment?.trim()) p.set("cloud_environment", params.cloudEnvironment.trim());
     if (params.syncStatus?.trim()) p.set("sync_status", params.syncStatus.trim());
+    if (params.freshness) p.set("freshness", params.freshness);
     if (params.sort) p.set("sort", params.sort);
     if (params.order) p.set("order", params.order);
     if (params.archived) p.set("archived", "true");
@@ -1200,6 +1206,7 @@ export const api = {
       serviceProvider?: string;
       cloudEnvironment?: string;
       syncStatus?: string;
+      freshness?: string;
       sort?: string;
       order?: string;
       archived?: boolean;
@@ -1226,6 +1233,7 @@ export const api = {
     if (params.serviceProvider?.trim()) q.set("service_provider", params.serviceProvider.trim());
     if (params.cloudEnvironment?.trim()) q.set("cloud_environment", params.cloudEnvironment.trim());
     if (params.syncStatus?.trim()) q.set("sync_status", params.syncStatus.trim());
+    if (params.freshness) q.set("freshness", params.freshness);
     if (params.sort) q.set("sort", params.sort);
     if (params.order) q.set("order", params.order);
     if (params.archived) q.set("archived", "true");
@@ -1550,6 +1558,7 @@ export const api = {
     priorityBand?: string;
     scored?: string;
     tag?: string;
+    freshness?: string;
     archived?: boolean;
   }) => {
     const q = new URLSearchParams({ format: params.format });
@@ -1562,6 +1571,7 @@ export const api = {
     if (params.priorityBand) q.set("priority_band", params.priorityBand);
     if (params.scored) q.set("scored", params.scored);
     if (params.tag) q.set("tag", params.tag);
+    if (params.freshness) q.set("freshness", params.freshness);
     if (params.archived) q.set("archived", "true");
     const r = await apiFetch(`/assets/export?${q.toString()}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
@@ -1666,6 +1676,8 @@ export const api = {
   companies: () => get<Company[]>("/companies").then(arr),
   company: (id: number) => get<{ company: Company; scope: ScopeRow[] }>(`/companies/${id}`),
   companyRiskAssets: (id: number, limit = 10) => get<CompanyRiskAssets>(`/companies/${id}/risk-assets?limit=${limit}`),
+  companyAssetAnalytics: (id: number, days: CompanyAssetAnalyticsDays = 30) =>
+    get<CompanyAssetAnalytics>(`/companies/${id}/asset-analytics?days=${days}`),
   createCompany: (name: string, scope: CompanyScopeRule[]) =>
     post<{ id: number; created: boolean; scope_added?: number; scope_invalid?: number; scope_errors?: string[] }>(
       "/companies",
