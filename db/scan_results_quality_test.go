@@ -12,7 +12,7 @@ func TestScreenshotIsGenericErrorPage(t *testing.T) {
 	if !screenshotIsGenericErrorPage(&ingest.Asset{StatusCode: &status, PageTitle: "404 Not Found", ContentLength: &short}) {
 		t.Fatal("generic 404 should be rejected")
 	}
-	if screenshotIsGenericErrorPage(&ingest.Asset{StatusCode: &status, PageTitle: "ExampleCorp", ContentLength: &short}) {
+	if screenshotIsGenericErrorPage(&ingest.Asset{StatusCode: &status, PageTitle: "Example Corp", ContentLength: &short}) {
 		t.Fatal("branded page should be kept")
 	}
 	ok := 200
