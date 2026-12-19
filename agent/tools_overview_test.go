@@ -57,13 +57,15 @@ func TestGraphOverviewFindingListCarriesStatus(t *testing.T) {
 	s := guardTaskStore(t)
 	addGuardNode(t, s, db.KindFinding, map[string]any{"summary": "noise", "status": "false_positive"}, "confirmed")
 	addGuardNode(t, s, db.KindFinding, map[string]any{"summary": "real", "status": "confirmed"}, "confirmed")
+	addGuardNode(t, s, db.KindFinding, map[string]any{"summary": "fixed", "status": "fixed"}, "confirmed")
+	addGuardNode(t, s, db.KindFinding, map[string]any{"summary": "accepted", "status": "risk_accepted"}, "confirmed")
 	ov := NewToolSet(s, "planner").graphOverviewData()
 	if ov["findings_total"] != 1 {
 		t.Fatalf("findings_total=%v, want 1 actionable finding", ov["findings_total"])
 	}
 	list, _ := ov["finding_list"].([]map[string]any)
-	if len(list) != 2 {
-		t.Fatalf("finding_list=%v, want both rows", list)
+	if len(list) != 4 {
+		t.Fatalf("finding_list=%v, want all rows", list)
 	}
 	sawFP, sawReal := false, false
 	for _, item := range list {

@@ -119,14 +119,6 @@ func chainSafeLabel(s string, maxRunes int) string {
 	return redactPassiveText(s)
 }
 
-func isActionableFindingStatus(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "false_positive", "duplicate", "ignored":
-		return false
-	}
-	return true
-}
-
 func isAlreadyOpenKeyword(openTexts []string, host string, keywords ...string) bool {
 	for _, txt := range openTexts {
 		if host != "" && !strings.Contains(txt, host) {
@@ -156,6 +148,10 @@ func isAlreadyOpenKeyword(openTexts []string, host string, keywords ...string) b
 // reads or emits credential values, never turns similarity into a merge, and
 // suppresses chains already covered by an open intent.
 func perceiveUnlockedChains(facts, findings, openIntents []*db.Node) []UnlockedChain {
+	return perceiveUnlockedChainsWithAssessments(facts, findings, openIntents, nil)
+}
+
+func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.Node, assessments map[int64]db.FindingAssessment) []UnlockedChain {
 	openTexts := make([]string, 0, len(openIntents))
 	for _, in := range openIntents {
 		summ, _, _ := chainText(in)
@@ -207,8 +203,7 @@ func perceiveUnlockedChains(facts, findings, openIntents []*db.Node) []UnlockedC
 		if json.Unmarshal(fd.Payload, &p) != nil {
 			continue
 		}
-		status, _ := p["status"].(string)
-		if !isActionableFindingStatus(status) {
+		if !findingOpenForAction(fd, assessments) {
 			continue
 		}
 		vc, _ := p["vulnclass"].(string)

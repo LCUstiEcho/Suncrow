@@ -185,6 +185,146 @@ func TestPerceiveUnlockedChainsRules(t *testing.T) {
 	}
 }
 
+func findingAssessment(status string, effectiveDuplicate bool, hosts ...string) db.FindingAssessment {
+	return db.FindingAssessment{
+		Status:             status,
+		EffectiveDuplicate: effectiveDuplicate,
+		Hosts:              hosts,
+		Semantics:          db.ClassifyFinding(status, effectiveDuplicate),
+	}
+}
+
+func TestFindingLifecycleControlsOpenCountsAndChains(t *testing.T) {
+	statuses := []string{
+		db.FindingPending, db.FindingInProgress, db.FindingConfirmed,
+		db.FindingResolved, db.FindingFixed, db.FindingRiskAccepted,
+		db.FindingFalsePositive, db.FindingIgnored, db.FindingDuplicate,
+	}
+	nodes := make([]*db.Node, 0, len(statuses)+1)
+	for index, status := range statuses {
+		nodes = append(nodes, infoFindingNode(t, int64(index+1), map[string]any{
+			"summary": "SSRF on api.example.com", "vulnclass": "SSRF", "status": status,
+		}))
+	}
+	nodes = append(nodes, infoFindingNode(t, 100, map[string]any{
+		"summary": "IDOR on api.example.com", "vulnclass": "IDOR", "status": db.FindingPending,
+	}))
+	assessments := map[int64]db.FindingAssessment{
+		100: findingAssessment(db.FindingPending, true, "api.example.com"),
+	}
+	if got := countOpenFindings(nodes, assessments); got != 3 {
+		t.Fatalf("open findings=%d, want pending/in_progress/confirmed only", got)
+	}
+
+	closed := make([]*db.Node, 0, len(nodes)-3)
+	closedAssessments := map[int64]db.FindingAssessment{}
+	for _, node := range nodes {
+		assessment := findingAssessmentFor(node, assessments)
+		if !assessment.Semantics.OpenForAction {
+			closed = append(closed, node)
+			closedAssessments[node.ID] = assessment
+		}
+	}
+	for _, chain := range perceiveUnlockedChainsWithAssessments(nil, closed, nil, closedAssessments) {
+		if chain.RuleID == "ssrf_pivot" || chain.RuleID == "object_access_matrix" {
+			t.Fatalf("closed or duplicate finding generated a lead: %+v", chain)
+		}
+	}
+
+	openNode := infoFindingNode(t, 200, map[string]any{
+		"summary": "SSRF in url parameter on api.example.com", "vulnclass": "SSRF", "status": db.FindingPending,
+	})
+	openAssessments := map[int64]db.FindingAssessment{
+		200: findingAssessment(db.FindingPending, false, "api.example.com"),
+	}
+	sawSSRF := false
+	for _, chain := range perceiveUnlockedChainsWithAssessments(nil, []*db.Node{openNode}, nil, openAssessments) {
+		if chain.RuleID == "ssrf_pivot" {
+			sawSSRF = true
+		}
+	}
+	if !sawSSRF {
+		t.Fatal("open finding did not generate the SSRF lead")
+	}
+}
+
+func TestStagnationFindingHostAttribution(t *testing.T) {
+	var done []*db.Node
+	for index := 0; index < stagnationHostStreakMin; index++ {
+		done = append(done, infoIntent(int64(100+index*10), "probe https://a.example.com/api/items?id=1"))
+	}
+	finding := infoFindingNode(t, 145, map[string]any{
+		"summary": "finding observed on b.example.com", "status": db.FindingPending,
+	})
+	hostA := "a.example.com"
+	hostB := "b.example.com"
+
+	for _, test := range []struct {
+		name       string
+		assessment db.FindingAssessment
+		wantStreak bool
+	}{
+		{
+			name:       "different host cannot reset",
+			assessment: findingAssessment(db.FindingPending, false, hostB),
+			wantStreak: true,
+		},
+		{
+			name:       "hostless finding cannot reset concrete host",
+			assessment: findingAssessment(db.FindingPending, false),
+			wantStreak: true,
+		},
+		{
+			name:       "same host resets",
+			assessment: findingAssessment(db.FindingPending, false, hostA),
+			wantStreak: false,
+		},
+		{
+			name:       "resolved same-host finding is not current progress",
+			assessment: findingAssessment(db.FindingResolved, false, hostA),
+			wantStreak: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := detectInfoGainStagnation(stagnationInput{
+				Done: done, Findings: []*db.Node{finding}, OverviewOK: true,
+				FindingAssessments: map[int64]db.FindingAssessment{145: test.assessment},
+			})
+			hasHost := func() bool {
+				if got == nil {
+					return false
+				}
+				hosts, _ := got["hosts"].([]map[string]any)
+				for _, entry := range hosts {
+					if entry["host"] == hostA {
+						return true
+					}
+				}
+				return false
+			}()
+			if hasHost != test.wantStreak {
+				t.Fatalf("host streak present=%v want %v: %+v", hasHost, test.wantStreak, got)
+			}
+		})
+	}
+
+	repeated := []*db.Node{
+		infoIntent(10, "Enumerate endpoints on https://a.example.com/api/v1"),
+		infoIntent(20, "Enumerate endpoints on https://a.example.com/api/v2"),
+		infoIntent(30, "Enumerate endpoints on https://a.example.com/api/v3"),
+	}
+	directionFinding := infoFindingNode(t, 25, map[string]any{"summary": "finding on b.example.com", "status": db.FindingPending})
+	got := detectInfoGainStagnation(stagnationInput{
+		Done: repeated, Findings: []*db.Node{directionFinding}, OverviewOK: true,
+		FindingAssessments: map[int64]db.FindingAssessment{
+			25: findingAssessment(db.FindingPending, false, hostB),
+		},
+	})
+	if got == nil {
+		t.Fatal("different-host finding must not disarm repeated direction")
+	}
+}
+
 func nodeWithSummaryWithKind(id int64, kind, summary string) *db.Node {
 	payload, _ := json.Marshal(map[string]any{"summary": summary})
 	return &db.Node{ID: id, Kind: kind, State: "open", Payload: payload}

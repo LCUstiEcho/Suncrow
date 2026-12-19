@@ -230,22 +230,39 @@ WHERE t.id=$1 AND n.kind='goal' AND COALESCE(btrim(n.payload->>'vulnclass'),'')<
 		return nil, err
 	}
 	byClass := map[string]int{}
-	frows, err := s.db.Query(`SELECT lower(btrim(vulnclass)), COUNT(*) FROM findings
-WHERE task_id=$1 AND duplicate_of IS NULL AND btrim(vulnclass)<>'' GROUP BY 1`, taskID)
+	frows, err := s.db.Query(`SELECT id, lower(btrim(vulnclass)), COALESCE(status,'pending'), COALESCE(duplicate_of,0)
+FROM findings WHERE task_id=$1`, taskID)
 	if err != nil {
 		return nil, err
 	}
-	defer frows.Close()
+	records := map[int64]findingStatusRecord{}
+	findingClasses := map[int64]string{}
 	for frows.Next() {
-		var c string
-		var n int
-		if err := frows.Scan(&c, &n); err != nil {
+		var record findingStatusRecord
+		var vulnclass string
+		if err := frows.Scan(&record.ID, &vulnclass, &record.Status, &record.DuplicateOf); err != nil {
+			frows.Close()
 			return nil, err
 		}
-		byClass[c] = n
+		records[record.ID] = record
+		findingClasses[record.ID] = vulnclass
 	}
 	if err := frows.Err(); err != nil {
+		frows.Close()
 		return nil, err
+	}
+	frows.Close()
+	if err := expandFindingStatusRecords(s.db, records); err != nil {
+		return nil, err
+	}
+	for id, record := range records {
+		class, belongsToTask := findingClasses[id]
+		if !belongsToTask || class == "" {
+			continue
+		}
+		if ClassifyFinding(record.Status, effectiveFindingDuplicate(record, records)).OpenForAction {
+			byClass[class]++
+		}
 	}
 	var status string
 	var paused, budget, pastDeadline bool

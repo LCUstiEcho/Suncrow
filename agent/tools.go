@@ -756,11 +756,15 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 	if err := t.ts.PopulateFindingTrafficIDs(vulnNodes); err != nil {
 		slog.Warn("[findings] failed to load duplicate relationships for task summary", "err", err)
 	}
+	findingAssessments, findingAssessmentErr := t.ts.AssessFindings(vulnNodes)
+	if findingAssessmentErr != nil {
+		slog.Warn("[findings] failed to assess finding lifecycle for task summary", "err", findingAssessmentErr)
+	}
 	factNodes, factErr := t.ts.ListByKind(db.KindFact, 1000) // newest first
-	// findings_total is what goal judgment reads. A false_positive, duplicate,
-	// or ignored triage label is not an open finding, so it does not count.
-	// finding_list still shows those rows, with status, so the planner can see them.
-	out["findings_total"] = countActionableFindings(vulnNodes)
+	// findings_total counts findings that are currently open for action. It
+	// excludes dismissed statuses, closed/risk-accepted rows and observations
+	// linked to a proof-valid canonical finding.
+	out["findings_total"] = countOpenFindings(vulnNodes, findingAssessments)
 	out["facts"] = len(factNodes) // number of exploration facts/conclusions (including negative conclusions)
 	// Typed unlocked chains + gain-aware stagnation: derived leads only, never
 	// findings or proofs, and every field is framed as data by renderOverviewSections.
@@ -768,7 +772,7 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 	openForChains = append(openForChains, fr...)
 	openForChains = append(openForChains, running...)
 	openForChains = append(openForChains, paused...)
-	chains := perceiveUnlockedChains(factNodes, vulnNodes, openForChains)
+	chains := perceiveUnlockedChainsWithAssessments(factNodes, vulnNodes, openForChains, findingAssessments)
 	if len(chains) > 0 {
 		out["unlocked_chains"] = chains
 	}
@@ -804,7 +808,7 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 			}
 		}
 	}
-	overviewOK := allErr == nil && vulnErr == nil && factErr == nil &&
+	overviewOK := allErr == nil && vulnErr == nil && factErr == nil && findingAssessmentErr == nil &&
 		len(all) < 300 && len(vulnNodes) < 1000 && len(factNodes) < 1000
 	activeIntents := len(running) + len(paused)
 	if n, ok := out["frontier_open"].(int); ok {
@@ -812,7 +816,8 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 	}
 	if stagnation := detectInfoGainStagnation(stagnationInput{
 		Done: recentDone, Findings: vulnNodes, Facts: factNodes,
-		ActiveIntents: activeIntents, HasUnlockedChains: len(chains) > 0,
+		FindingAssessments: findingAssessments,
+		ActiveIntents:      activeIntents, HasUnlockedChains: len(chains) > 0,
 		HasOpenBlindspots: hasOpenBlindspots, OverviewOK: overviewOK,
 	}); stagnation != nil {
 		out["stagnation_warning"] = stagnation
@@ -1372,19 +1377,13 @@ func findingTriageBlocksGoal(status string) bool {
 	return db.FindingStatusInvalidatesGoal(status)
 }
 
-func countActionableFindings(nodes []*db.Node) int {
+func countOpenFindings(nodes []*db.Node, assessments map[int64]db.FindingAssessment) int {
 	n := 0
 	for _, node := range nodes {
-		if node == nil {
+		if !findingOpenForAction(node, assessments) {
 			continue
 		}
-		var payload map[string]any
-		if json.Unmarshal(node.Payload, &payload) == nil && payload["duplicate_of"] != nil {
-			continue
-		}
-		if !findingTriageBlocksGoal(findingPayloadStatus(node)) {
-			n++
-		}
+		n++
 	}
 	return n
 }

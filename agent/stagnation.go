@@ -19,13 +19,14 @@ const (
 // same-host verified facts count as gains; active intents, unlocked chains and
 // open observation blindspots block a verify_or_close recommendation.
 type stagnationInput struct {
-	Done              []*db.Node
-	Findings          []*db.Node
-	Facts             []*db.Node
-	ActiveIntents     int
-	HasUnlockedChains bool
-	HasOpenBlindspots bool
-	OverviewOK        bool
+	Done               []*db.Node
+	Findings           []*db.Node
+	Facts              []*db.Node
+	FindingAssessments map[int64]db.FindingAssessment
+	ActiveIntents      int
+	HasUnlockedChains  bool
+	HasOpenBlindspots  bool
+	OverviewOK         bool
 }
 
 // factNodeIsGain reports whether a fact represents verified progress: a held
@@ -59,13 +60,6 @@ func factNodeIsGain(n *db.Node) bool {
 	default:
 		return false
 	}
-}
-
-func findingNodeIsActionable(n *db.Node) bool {
-	if n == nil || n.Kind != db.KindFinding {
-		return false
-	}
-	return isActionableFindingStatus(findingPayloadStatus(n))
 }
 
 func extractHostsFromText(texts ...string) []string {
@@ -118,9 +112,15 @@ type stagnationGain struct {
 func collectStagnationGains(in stagnationInput) []stagnationGain {
 	var gains []stagnationGain
 	for _, f := range in.Findings {
-		if findingNodeIsActionable(f) {
-			gains = append(gains, stagnationGain{ID: f.ID, Hosts: nodeHostSet(f)})
+		assessment := findingAssessmentFor(f, in.FindingAssessments)
+		if !assessment.Semantics.CurrentProgress {
+			continue
 		}
+		hosts := map[string]bool{}
+		for _, host := range assessment.Hosts {
+			hosts[normalizeChainHost(host)] = true
+		}
+		gains = append(gains, stagnationGain{ID: f.ID, Hosts: hosts})
 	}
 	for _, f := range in.Facts {
 		if factNodeIsGain(f) {
@@ -130,15 +130,21 @@ func collectStagnationGains(in stagnationInput) []stagnationGain {
 	return gains
 }
 
-// hasGain resolves whether any gain was recorded after id. host restricts
-// fact/capability gains to the same host; findings always count (a finding is
-// progress in the direction regardless of which extracted host it names).
-func hasGain(gains []stagnationGain, id int64, host string, findingIDs map[int64]bool) bool {
+// hasGain resolves whether any gain was recorded after id on the same
+// structured host. A hostless finding is task-level progress and never clears a
+// concrete host's streak.
+func hasGain(gains []stagnationGain, id int64, host string) bool {
 	for _, g := range gains {
 		if g.ID <= id {
 			continue
 		}
-		if findingIDs[g.ID] || host == "" || g.Hosts[host] {
+		if host == "" {
+			if len(g.Hosts) == 0 {
+				return true
+			}
+			continue
+		}
+		if g.Hosts[host] {
 			return true
 		}
 	}
@@ -155,12 +161,6 @@ func hasGain(gains []stagnationGain, id int64, host string, findingIDs map[int64
 //     the overview query succeeded without truncation.
 func detectInfoGainStagnation(in stagnationInput) map[string]any {
 	gains := collectStagnationGains(in)
-	findingIDs := map[int64]bool{}
-	for _, f := range in.Findings {
-		if findingNodeIsActionable(f) {
-			findingIDs[f.ID] = true
-		}
-	}
 
 	type dir struct {
 		firstID int64
@@ -210,10 +210,10 @@ func detectInfoGainStagnation(in stagnationInput) map[string]any {
 		slices.Sort(hosts)
 		gained := false
 		if len(hosts) == 0 {
-			gained = hasGain(gains, d.firstID, "", findingIDs)
+			gained = hasGain(gains, d.firstID, "")
 		} else {
 			for _, h := range hosts {
-				if hasGain(gains, d.firstID, h, findingIDs) {
+				if hasGain(gains, d.firstID, h) {
 					gained = true
 					break
 				}
@@ -278,7 +278,7 @@ func detectInfoGainStagnation(in stagnationInput) map[string]any {
 				if g.ID <= cur || g.ID >= next {
 					continue
 				}
-				if findingIDs[g.ID] || g.Hosts[host] {
+				if g.Hosts[host] {
 					gained = true
 					break
 				}
