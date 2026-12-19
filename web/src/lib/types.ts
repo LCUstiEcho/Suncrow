@@ -959,6 +959,55 @@ export interface AssetPlaneDetail {
   structured?: AssetPlaneStructured;
   observations: AssetPlaneObservation[];
   relations: AssetPlaneRelation[];
+  merged_from_ref_id?: number;
+}
+
+export interface AssetMergeRefSummary {
+  ref_id: number;
+  kind: string;
+  name: string;
+}
+
+export interface AssetMergeFieldConflict {
+  table: string;
+  field: string;
+  source_value: unknown;
+  target_value: unknown;
+  suggested: string;
+}
+
+export interface AssetMergeTableReport {
+  table: string;
+  category: string;
+  rebound: number;
+  merged: number;
+  superseded: number;
+  deleted: number;
+  preserved: number;
+  conflicts?: AssetMergeFieldConflict[];
+}
+
+export interface AssetMergeTotals {
+  rebound: number;
+  merged: number;
+  superseded: number;
+  deleted: number;
+  preserved: number;
+}
+
+export interface AssetMergeReport {
+  plane: string;
+  source: AssetMergeRefSummary;
+  target: AssetMergeRefSummary;
+  requested_target_ref_id: number;
+  raw_target_ref_id: number;
+  chain_resolved: boolean;
+  merged_refs: number[];
+  tables: AssetMergeTableReport[];
+  totals: AssetMergeTotals;
+  dry_run: boolean;
+  reason?: string;
+  actor?: string;
 }
 
 export interface AssetPlaneDHCPLease {

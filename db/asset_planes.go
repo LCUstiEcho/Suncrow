@@ -286,6 +286,9 @@ type AssetPlaneDetail struct {
 	Structured   *AssetPlaneStructured   `json:"structured,omitempty"`
 	Observations []AssetPlaneObservation `json:"observations"`
 	Relations    []AssetPlaneRelation    `json:"relations"`
+	// MergedFromRefID is set when the requested ref had already been merged
+	// into another ref; the detail then describes the final target.
+	MergedFromRefID int64 `json:"merged_from_ref_id,omitempty"`
 }
 
 type AssetPlaneStructured struct {
@@ -597,6 +600,7 @@ func (s *AssetPlaneStore) countScoped(table, predicate string, scope AssetOwnerS
 	scopePred := appendOwnerScopePredicate("owner_scope_id", scope, &args)
 	var count int
 	where := scopePred
+	where += " AND NOT EXISTS (SELECT 1 FROM asset_refs merged_ref WHERE merged_ref.id = " + table + ".ref_id AND merged_ref.merged_into_ref_id IS NOT NULL)"
 	if predicate != "" {
 		where += " AND " + predicate
 	}
@@ -606,8 +610,8 @@ func (s *AssetPlaneStore) countScoped(table, predicate string, scope AssetOwnerS
 
 func (s *AssetPlaneStore) joinStates(scope AssetOwnerScope) (map[string]int, error) {
 	args := []any{}
-	pred := appendOwnerScopePredicate("owner_scope_id", scope, &args)
-	rows, err := s.db.Query(`SELECT join_state, count(*) FROM intranet_hosts WHERE `+pred+` AND status <> 'deleted' GROUP BY join_state`, args...)
+	pred := appendOwnerScopePredicate("h.owner_scope_id", scope, &args)
+	rows, err := s.db.Query(`SELECT h.join_state, count(*) FROM intranet_hosts h WHERE `+pred+` AND h.status <> 'deleted' AND NOT EXISTS (SELECT 1 FROM asset_refs merged_ref WHERE merged_ref.id = h.ref_id AND merged_ref.merged_into_ref_id IS NOT NULL) GROUP BY h.join_state`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -796,6 +800,8 @@ func (s *AssetPlaneStore) relationStats(scope AssetOwnerScope) ([]AssetPlaneRela
 SELECT r.relation_kind, r.state, count(*)
 FROM asset_relations r
 WHERE `+scopePred+`
+  AND NOT EXISTS (SELECT 1 FROM asset_refs merged_from WHERE merged_from.id = r.from_ref_id AND merged_from.merged_into_ref_id IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM asset_refs merged_to WHERE merged_to.id = r.to_ref_id AND merged_to.merged_into_ref_id IS NOT NULL)
 GROUP BY r.relation_kind, r.state
 ORDER BY count(*) DESC, r.relation_kind ASC, r.state ASC`, args...)
 	if err != nil {
@@ -1360,7 +1366,10 @@ func jsonInt64Value(v any) int64 {
 
 func buildItemFilterSQL(plane string, filter AssetPlaneFilter, baseArgs []any) (string, []any, string) {
 	args := append([]any{}, baseArgs...)
-	where := []string{"q.status <> 'deleted'"}
+	where := []string{
+		"q.status <> 'deleted'",
+		"NOT EXISTS (SELECT 1 FROM asset_refs merged_ref WHERE merged_ref.id = q.ref_id AND merged_ref.merged_into_ref_id IS NOT NULL)",
+	}
 	scopePred := appendOwnerScopePredicate("q.owner_scope_id", filter.Owner, &args)
 	where = append(where, scopePred)
 	kind := normalizePlaneType(plane, filter.Type)
@@ -1895,9 +1904,15 @@ func (s *AssetPlaneStore) Detail(plane string, owner AssetOwnerScope, refID int6
 	if !validAssetPlane(plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", plane)
 	}
+	requestedRefID := refID
+	resolvedRefID, err := s.resolveMergedRefID(plane, refID)
+	if err != nil {
+		return nil, err
+	}
+	refID = resolvedRefID
 	var rowOwner int64
 	var kind string
-	err := s.db.QueryRow(`SELECT owner_scope_id, kind FROM asset_refs WHERE id=$1 AND plane=$2`, refID, plane).Scan(&rowOwner, &kind)
+	err = s.db.QueryRow(`SELECT owner_scope_id, kind FROM asset_refs WHERE id=$1 AND plane=$2`, refID, plane).Scan(&rowOwner, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrAssetPlaneNotFound
 	}
@@ -1951,7 +1966,7 @@ func (s *AssetPlaneStore) Detail(plane string, owner AssetOwnerScope, refID int6
 	if err != nil {
 		return nil, err
 	}
-	return &AssetPlaneDetail{
+	detail := &AssetPlaneDetail{
 		Plane:        plane,
 		OwnerScope:   itemOwner,
 		Item:         list.Items[0],
@@ -1959,7 +1974,11 @@ func (s *AssetPlaneStore) Detail(plane string, owner AssetOwnerScope, refID int6
 		Structured:   structured,
 		Observations: obs,
 		Relations:    rels,
-	}, nil
+	}
+	if requestedRefID != refID {
+		detail.MergedFromRefID = requestedRefID
+	}
+	return detail, nil
 }
 
 // PlaneItemVisible checks item visibility using the same owner-scope rules as
@@ -1969,10 +1988,15 @@ func (s *AssetPlaneStore) PlaneItemVisible(plane string, owner AssetOwnerScope, 
 	if !validAssetPlane(plane) || refID <= 0 {
 		return false, nil
 	}
+	resolved, err := s.resolveMergedRefID(plane, refID)
+	if err != nil {
+		return false, err
+	}
+	refID = resolved
 	args := []any{refID, plane}
 	pred := appendOwnerScopePredicate("r.owner_scope_id", owner, &args)
 	var one int
-	err := s.db.QueryRow(`SELECT 1 FROM asset_refs r WHERE r.id=$1 AND r.plane=$2 AND `+pred, args...).Scan(&one)
+	err = s.db.QueryRow(`SELECT 1 FROM asset_refs r WHERE r.id=$1 AND r.plane=$2 AND `+pred, args...).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1989,13 +2013,18 @@ func (s *AssetPlaneStore) IntranetAppScreenshotArtifact(plane string, owner Asse
 	if plane != AssetPlaneIntranet || refID <= 0 {
 		return 0, ErrAssetPlaneNotFound
 	}
+	resolved, err := s.resolveMergedRefID(plane, refID)
+	if err != nil {
+		return 0, err
+	}
+	refID = resolved
 	args := []any{refID}
 	pred := appendOwnerScopePredicate("r.owner_scope_id", owner, &args)
 	var (
 		kind       string
 		screenshot sql.NullInt64
 	)
-	err := s.db.QueryRow(`
+	err = s.db.QueryRow(`
 SELECT r.kind, a.screenshot_artifact_id
 FROM asset_refs r
 JOIN intranet_apps a ON a.ref_id = r.id AND a.owner_scope_id = r.owner_scope_id

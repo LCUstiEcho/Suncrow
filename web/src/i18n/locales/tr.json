@@ -5837,6 +5837,7 @@
   "Review pending candidates, apply operator corrections, and inspect ingest batches.": "Bekleyen adayları inceleyin, operatör düzeltmelerini uygulayın ve içe aktarma partilerini görüntüleyin.",
   "Pending candidates": "Bekleyen adaylar",
   "Ingest batches": "İçe aktarma partileri",
+  "Suspected duplicates": "Şüpheli kopyalar",
   "Promoted": "Yükseltildi",
   "All states": "Tüm durumlar",
   "{count} candidates": "{count} aday",

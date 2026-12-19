@@ -43,6 +43,7 @@ import type {
   AssetInterceptRule,
   AssetInterceptRuleInput,
   AssetLinks,
+  AssetMergeReport,
   AssetOverview,
   AssetPlane,
   AssetPlaneApplyResult,
@@ -1145,6 +1146,29 @@ export const api = {
     const p = new URLSearchParams();
     if (ownerScope) p.set("owner_scope", ownerScope);
     return get<AssetFieldProvenance>(`/asset-planes/${plane}/items/${refId}/field-provenance?${p.toString()}`);
+  },
+  assetPlaneMergePreview: (
+    plane: AssetPlaneKind,
+    ownerScope: string,
+    input: { source_ref_id: number; target_ref_id: number },
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetMergeReport>(`/asset-planes/${plane}/merge-preview?${p.toString()}`, input);
+  },
+  assetPlaneMerge: (
+    plane: AssetPlaneKind,
+    ownerScope: string,
+    input: {
+      source_ref_id: number;
+      target_ref_id: number;
+      field_choices?: Record<string, string>;
+      reason: string;
+    },
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetMergeReport>(`/asset-planes/${plane}/merge?${p.toString()}`, input);
   },
   assetPlaneExport: async (
     plane: AssetPlaneKind,

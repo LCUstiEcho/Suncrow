@@ -5837,6 +5837,7 @@
   "Review pending candidates, apply operator corrections, and inspect ingest batches.": "Duyệt ứng viên đang chờ, áp dụng chỉnh sửa thủ công và xem các lô nhập.",
   "Pending candidates": "Ứng viên đang chờ",
   "Ingest batches": "Lô nhập",
+  "Suspected duplicates": "Nghi trùng lặp",
   "Promoted": "Đã nâng cấp",
   "All states": "Tất cả trạng thái",
   "{count} candidates": "{count} ứng viên",

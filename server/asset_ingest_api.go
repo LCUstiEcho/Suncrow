@@ -473,10 +473,22 @@ func (s *Server) listAssetCandidates(w http.ResponseWriter, r *http.Request) {
 	if scope.Kind == "all" {
 		ownerScopeID = 0
 	}
+	// Duplicate-suspect candidates are derived from the current asset state;
+	// refresh them for concrete intranet / cloud scopes before listing.
+	stateFilter := strings.TrimSpace(q.Get("state"))
+	if ownerScopeID > 0 && (plane == db.AssetPlaneIntranet || plane == db.AssetPlaneCloud) &&
+		(stateFilter == "" || stateFilter == "pending") {
+		if store := s.assetPlaneStore(); store != nil {
+			if _, err := store.DetectDuplicateSuspects(r.Context(), plane, ownerScopeID); err != nil {
+				writeIngestError(w, err)
+				return
+			}
+		}
+	}
 	items, total, err := svc.ListCandidates(r.Context(), db.AssetCandidateFilter{
 		OwnerScopeID: ownerScopeID, AllCompanies: scope.Kind == "all",
 		Plane: plane, Kind: strings.TrimSpace(q.Get("kind")),
-		State: strings.TrimSpace(q.Get("state")), SourceKind: strings.TrimSpace(q.Get("source_kind")),
+		State: stateFilter, SourceKind: strings.TrimSpace(q.Get("source_kind")),
 		Limit: limit, Offset: offset,
 	})
 	if err != nil {

@@ -5837,6 +5837,7 @@
   "Review pending candidates, apply operator corrections, and inspect ingest batches.": "审核待确认候选、执行人工修正并查看接入批次。",
   "Pending candidates": "待确认候选",
   "Ingest batches": "接入批次",
+  "Suspected duplicates": "疑似重复",
   "Promoted": "已提升",
   "All states": "全部状态",
   "{count} candidates": "{count} 个候选",

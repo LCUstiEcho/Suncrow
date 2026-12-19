@@ -297,7 +297,13 @@ func (s *Server) assetPlaneItemLinks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "asset not found")
 		return
 	}
-	links, err := assets.AssetLinksForRef(refID, nil)
+	// Relations of a merged ref were rewritten onto its final target.
+	linkRefID, err := store.ResolveMergedRef(plane, refID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
+		return
+	}
+	links, err := assets.AssetLinksForRef(linkRefID, nil)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 		return

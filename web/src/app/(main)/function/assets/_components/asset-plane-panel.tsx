@@ -17,6 +17,7 @@ import {
   DownloadIcon,
   FileJsonIcon,
   FileSpreadsheetIcon,
+  GitMergeIcon,
   LoaderCircleIcon,
   NetworkIcon,
   PlugZapIcon,
@@ -563,6 +564,7 @@ export function AssetPlanePanel({
   const [expandedFacets, setExpandedFacets] = React.useState<Set<string>>(() => new Set());
   const [selectedRefId, setSelectedRefId] = React.useState<number | null>(null);
   const [detail, setDetail] = React.useState<AssetPlaneDetail | null>(null);
+  const [mergedFromRefId, setMergedFromRefId] = React.useState<number | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [fieldProvenance, setFieldProvenance] = React.useState<AssetFieldProvenance | null>(null);
   const [fieldProvenanceLoading, setFieldProvenanceLoading] = React.useState(false);
@@ -610,6 +612,7 @@ export function AssetPlanePanel({
     setSelectedRefId(null);
     setSelectedRefs(new Set());
     setDetail(null);
+    setMergedFromRefId(null);
     setFieldProvenance(null);
     setFieldProvenanceError("");
     setLinks(null);
@@ -696,6 +699,7 @@ export function AssetPlanePanel({
 
   const openItem = React.useCallback(
     (refID: number) => {
+      setMergedFromRefId(null);
       setSelectedRefId(refID);
       setUrlRef(String(refID));
     },
@@ -705,6 +709,7 @@ export function AssetPlanePanel({
   const closeItem = React.useCallback(() => {
     setSelectedRefId(null);
     setDetail(null);
+    setMergedFromRefId(null);
     setFieldProvenance(null);
     setFieldProvenanceError("");
     setLinks(null);
@@ -843,12 +848,15 @@ export function AssetPlanePanel({
     api
       .assetPlaneItem(plane, selectedRefId, ownerScope)
       .then((data) => {
-        if (!cancelled) setDetail(data);
+        if (cancelled) return;
+        setDetail(data);
+        setMergedFromRefId(data.merged_from_ref_id ?? null);
       })
       .catch((error) => {
         if (cancelled) return;
         setSelectedRefId(null);
         setDetail(null);
+        setMergedFromRefId(null);
         setUrlRef("");
         toast.error(
           planeText("加载资产详情失败：", "Failed to load asset details: ") +
@@ -2049,6 +2057,25 @@ export function AssetPlanePanel({
             </SheetDescription>
           </SheetHeader>
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-5">
+            {mergedFromRefId != null && detail && mergedFromRefId !== detail.item.ref_id && (
+              <div className="mt-4 flex items-start gap-2 rounded-lg border border-sky-500/25 bg-sky-500/[0.06] px-3 py-2 text-[11px] text-sky-700 dark:text-sky-400">
+                <GitMergeIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0 flex-1">
+                  {planeText(
+                    `资产 #${mergedFromRefId} 已合并到 #${detail.item.ref_id}，当前展示最终资产。`,
+                    `Asset #${mergedFromRefId} was merged into #${detail.item.ref_id}; showing the final asset.`,
+                  )}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 shrink-0 px-2 text-[11px]"
+                  onClick={() => openItem(detail.item.ref_id)}
+                >
+                  {planeText("打开最终资产", "Open final asset")}
+                </Button>
+              </div>
+            )}
             {detailLoading && !detail ? (
               <div className="space-y-3 pt-4">
                 <Skeleton className="h-16 w-full rounded-lg" />

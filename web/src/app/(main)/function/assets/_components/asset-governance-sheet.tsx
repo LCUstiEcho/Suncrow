@@ -19,6 +19,8 @@ import { formatShortDateTime } from "@/lib/format";
 import type { AssetIngestBatch, AssetIngestBatchItem, AssetIngestCandidate, AssetPlane, Company } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { AssetMergeDuplicatesPanel } from "./asset-merge-duplicates-panel";
+
 const CANDIDATE_PAGE_SIZE = 50;
 const BATCH_PAGE_SIZE = 30;
 
@@ -338,6 +340,7 @@ export function AssetGovernanceSheet({
                   </span>
                 )}
               </TabsTrigger>
+              {plane !== "external" && <TabsTrigger value="duplicates">{t("Suspected duplicates")}</TabsTrigger>}
               <TabsTrigger value="batches">{t("Ingest batches")}</TabsTrigger>
             </TabsList>
           </div>
@@ -700,6 +703,18 @@ export function AssetGovernanceSheet({
               )}
             </div>
           </TabsContent>
+
+          {plane !== "external" && (
+            <TabsContent value="duplicates" className="mt-0 flex min-h-0 flex-1 flex-col">
+              <AssetMergeDuplicatesPanel
+                plane={plane}
+                ownerScope={ownerScope}
+                canManage={canManage}
+                active={open && tab === "duplicates"}
+                onChanged={onChanged}
+              />
+            </TabsContent>
+          )}
         </Tabs>
       </SheetContent>
     </Sheet>

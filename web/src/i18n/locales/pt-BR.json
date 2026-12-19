@@ -5837,6 +5837,7 @@
   "Review pending candidates, apply operator corrections, and inspect ingest batches.": "Revise candidatos pendentes, aplique correções manuais e inspecione lotes de ingestão.",
   "Pending candidates": "Candidatos pendentes",
   "Ingest batches": "Lotes de ingestão",
+  "Suspected duplicates": "Duplicatas suspeitas",
   "Promoted": "Promovido",
   "All states": "Todos os estados",
   "{count} candidates": "{count} candidatos",
