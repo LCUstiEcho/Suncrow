@@ -32,12 +32,13 @@ type AssetFacets struct {
 // assetFacetSQL collects every dimension in one pass over the filtered asset
 // set, then keeps the top N values per dimension. Values containing a double
 // quote are dropped because the DSL tokenizer has no escape sequence for it.
-const assetFacetSQL = `
+var assetFacetSQL = `
 WITH base AS (
     SELECT technologies, tags, web_server, cdn_name, country_code, jarm, port, status_code, service_name, service_type,
            record_type, method, category, icp, app_icp, c_segment, primary_source_kind, favicon_mmh3
     FROM assets
     WHERE COALESCE(quality, 'ok') = 'ok'
+      AND NOT ` + assetArchivedPredicateSQL("assets") + `
       AND ($1 = '' OR type = $1)
       AND ($2 = 0 OR company_id = $2)
       AND (NOT $4::boolean OR company_id IS NULL)
@@ -124,12 +125,13 @@ func (s *AssetStore) FacetCountsScoped(typ string, companyID int64, unassigned b
 	return out, nil
 }
 
-const faviconIconSQL = `
+var faviconIconSQL = `
 SELECT DISTINCT ON (favicon_mmh3) favicon_mmh3,
        COALESCE(NULLIF(favicon_url,''), substring(url from '^(https?://[^/]+)') || '/favicon.ico') AS icon_url,
        last_seen
 FROM assets
 WHERE favicon_mmh3 <> ''
+  AND NOT ` + assetArchivedPredicateSQL("assets") + `
   AND (favicon_url <> '' OR url ~ '^https?://')
   AND COALESCE(quality,'ok') = 'ok'
   AND ($1 = '' OR type = $1)

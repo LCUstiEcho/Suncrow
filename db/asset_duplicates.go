@@ -22,6 +22,7 @@ func (s *AssetStore) DuplicateAssetGroups(ctx context.Context, limit int) ([]Dup
 SELECT canonical_key, min(type), array_agg(id ORDER BY id), count(*)
 FROM assets
 WHERE COALESCE(canonical_key,'') <> ''
+  AND NOT `+assetArchivedPredicateSQL("assets")+`
 GROUP BY canonical_key
 HAVING count(*) > 1
 ORDER BY count(*) DESC, canonical_key

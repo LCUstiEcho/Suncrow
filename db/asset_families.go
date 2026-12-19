@@ -49,17 +49,20 @@ func assetFamilyScope(companyID int64, unassigned bool, args []any) (string, []a
 
 func assetScopePredicate(alias string, companyID int64, unassigned bool, args []any) (string, []any) {
 	prefix := ""
+	tableAlias := "assets"
 	if alias != "" {
 		prefix = alias
+		tableAlias = strings.TrimSuffix(alias, ".")
 	}
+	archived := " AND NOT " + assetArchivedPredicateSQL(tableAlias)
 	if companyID > 0 {
 		args = append(args, companyID)
-		return fmt.Sprintf(" AND %scompany_id = $%d", prefix, len(args)), args
+		return fmt.Sprintf(" AND %scompany_id = $%d", prefix, len(args)) + archived, args
 	}
 	if unassigned {
-		return " AND " + prefix + "company_id IS NULL", args
+		return " AND " + prefix + "company_id IS NULL" + archived, args
 	}
-	return "", args
+	return archived, args
 }
 
 // ListAssetFamilies returns root-domain families ordered by most recent
@@ -216,9 +219,14 @@ func (s *AssetStore) GetAssetFamily(ctx context.Context, companyID int64, unassi
 		perType = 50
 	}
 	familyPredicate := func(alias string, queryArgs []any) (string, []any) {
+		tableAlias := "assets"
+		if alias != "" {
+			tableAlias = strings.TrimSuffix(alias, ".")
+		}
 		where := `COALESCE(` + alias + `quality,'ok') = 'ok'
 AND ` + alias + `type IN ('root_domain','subdomain','service','endpoint')
-AND (` + alias + `root_domain = $1 OR ` + alias + `domain = $1)`
+AND (` + alias + `root_domain = $1 OR ` + alias + `domain = $1)
+AND NOT ` + assetArchivedPredicateSQL(tableAlias)
 		if companyID > 0 {
 			queryArgs = append(queryArgs, companyID)
 			where += fmt.Sprintf(" AND %scompany_id = $%d", alias, len(queryArgs))

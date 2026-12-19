@@ -36,6 +36,7 @@ func (s *AssetStore) PriorityBandCounts(typ string, companyID int64, unassigned 
        count(*) FILTER (WHERE pri.score_id IS NULL)
 FROM assets` + assetPriorityLateralSQL + `
 WHERE COALESCE(quality, 'ok') = 'ok'
+  AND NOT ` + assetArchivedPredicateSQL("assets") + `
   AND ($1 = '' OR type = $1)
   AND ($2 = 0 OR company_id = $2)
   AND (NOT $3::boolean OR company_id IS NULL)`

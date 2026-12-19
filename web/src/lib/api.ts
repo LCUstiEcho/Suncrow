@@ -27,6 +27,7 @@ import type {
   AppStoreRow,
   ArchiveBatchItem,
   Asset,
+  AssetArchiveSuggestionList,
   AssetBatchResult,
   AssetCandidateBatchResult,
   AssetCollection,
@@ -45,6 +46,7 @@ import type {
   AssetLinks,
   AssetMergeReport,
   AssetOverview,
+  AssetOwnerSuggestionList,
   AssetPlane,
   AssetPlaneApplyResult,
   AssetPlaneDetail,
@@ -1010,9 +1012,10 @@ export const api = {
     order = "",
     priorityBand = "",
     scored = "",
+    archived = false,
   ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}`,
+      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   asset: (id: number) => get<{ asset: Asset }>(`/assets/${id}`).then((r) => r.asset),
   assetCompletion: (id: number) =>
@@ -1030,9 +1033,10 @@ export const api = {
     order = "",
     priorityBand = "",
     scored = "",
+    archived = false,
   ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}`,
+      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   assetCounts: (taskId = "", companyId: number | null = null, unassigned = false) => {
     const p = new URLSearchParams();
@@ -1100,6 +1104,7 @@ export const api = {
       syncStatus?: string;
       sort?: string;
       order?: string;
+      archived?: boolean;
       limit?: number;
       offset?: number;
       facets?: boolean;
@@ -1128,6 +1133,7 @@ export const api = {
     if (params.syncStatus?.trim()) p.set("sync_status", params.syncStatus.trim());
     if (params.sort) p.set("sort", params.sort);
     if (params.order) p.set("order", params.order);
+    if (params.archived) p.set("archived", "true");
     if (params.limit) p.set("limit", String(params.limit));
     if (params.offset) p.set("offset", String(params.offset));
     if (params.facets === false) p.set("facets", "0");
@@ -1196,6 +1202,7 @@ export const api = {
       syncStatus?: string;
       sort?: string;
       order?: string;
+      archived?: boolean;
     },
   ) => {
     const q = new URLSearchParams({ format: params.format });
@@ -1221,6 +1228,7 @@ export const api = {
     if (params.syncStatus?.trim()) q.set("sync_status", params.syncStatus.trim());
     if (params.sort) q.set("sort", params.sort);
     if (params.order) q.set("order", params.order);
+    if (params.archived) q.set("archived", "true");
     const r = await apiFetch(`/asset-planes/${plane}/items/export?${q.toString()}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
     const disposition = r.headers.get("Content-Disposition") ?? "";
@@ -1265,6 +1273,61 @@ export const api = {
       asset_ids: assetIds,
       add,
       remove,
+    }),
+  assetPlaneOwnerSuggestions: (plane: AssetPlaneKind, limit = 50) =>
+    get<AssetOwnerSuggestionList>(`/asset-planes/${plane}/owner-suggestions?limit=${limit}`),
+  assetOwnerSuggestions: (limit = 50) => get<AssetOwnerSuggestionList>(`/assets/owner-suggestions?limit=${limit}`),
+  assetPlaneArchiveSuggestions: (plane: AssetPlaneKind, ownerScope: string, limit = 50) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    p.set("limit", String(limit));
+    return get<AssetArchiveSuggestionList>(`/asset-planes/${plane}/archive-suggestions?${p.toString()}`);
+  },
+  assetArchiveSuggestions: (ownerScope: string, limit = 50) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    p.set("limit", String(limit));
+    return get<AssetArchiveSuggestionList>(`/assets/archive-suggestions?${p.toString()}`);
+  },
+  archiveAssetPlaneItem: (
+    plane: AssetPlaneKind,
+    refId: number,
+    ownerScope: string,
+    archived: boolean,
+    reason: string,
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return patch<AssetPlaneDetail>(`/asset-planes/${plane}/items/${refId}/archive?${p.toString()}`, {
+      archived,
+      reason,
+    });
+  },
+  archiveAsset: (assetId: number, archived: boolean, reason: string) =>
+    patch<{ ok: boolean; asset_id: number; archived: boolean }>(`/assets/${assetId}/archive`, {
+      archived,
+      reason,
+    }),
+  batchArchiveAssetPlaneItems: (
+    plane: AssetPlaneKind,
+    refIds: number[],
+    archived: boolean,
+    reason: string,
+    ownerScope: string,
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetBatchResult>(`/asset-planes/${plane}/items/batch/archive?${p.toString()}`, {
+      ref_ids: refIds,
+      archived,
+      reason,
+    });
+  },
+  batchArchiveAssets: (assetIds: number[], archived: boolean, reason: string) =>
+    post<AssetBatchResult>("/assets/batch/archive", {
+      asset_ids: assetIds,
+      archived,
+      reason,
     }),
   assetPlaneLinks: (plane: AssetPlaneKind, refId: number, ownerScope: string) => {
     const p = new URLSearchParams();
@@ -1487,6 +1550,7 @@ export const api = {
     priorityBand?: string;
     scored?: string;
     tag?: string;
+    archived?: boolean;
   }) => {
     const q = new URLSearchParams({ format: params.format });
     if (params.type) q.set("type", params.type);
@@ -1498,6 +1562,7 @@ export const api = {
     if (params.priorityBand) q.set("priority_band", params.priorityBand);
     if (params.scored) q.set("scored", params.scored);
     if (params.tag) q.set("tag", params.tag);
+    if (params.archived) q.set("archived", "true");
     const r = await apiFetch(`/assets/export?${q.toString()}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
     const disposition = r.headers.get("Content-Disposition") ?? "";

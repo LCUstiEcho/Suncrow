@@ -5,6 +5,8 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 
 import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   ArrowRightIcon,
   BoxesIcon,
   Building2Icon,
@@ -75,6 +77,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
 
 import { ArtifactImage } from "./artifact-image";
+import { AssetArchiveDialog, type AssetArchiveDialogTarget } from "./asset-archive-dialog";
 import { AssetColumnConfigMenu, resolveVisibleColumnKeys } from "./asset-column-config-menu";
 import { AssetCorrectionDialog } from "./asset-correction-dialog";
 import { AssetLinksPanel } from "./asset-links-panel";
@@ -596,6 +599,8 @@ export function AssetPlanePanel({
   const [urlSort, setUrlSort] = useQueryState("sort", "last_seen", ALL_ASSET_SORT_KEYS);
   const [urlOrder, setUrlOrder] = useQueryState("order", "", ["asc", "desc"]);
   const [urlRef, setUrlRef] = useQueryState("ref", "");
+  const [urlArchived, setUrlArchived] = useQueryState("archived", "");
+  const archivedOnly = urlArchived === "1";
   const sort = (PLANE_SORT_KEYS.includes(urlSort as AssetSortKey) ? urlSort : "last_seen") as AssetSortKey;
   const order: "asc" | "desc" = urlOrder === "asc" || urlOrder === "desc" ? urlOrder : defaultSortOrder(sort);
 
@@ -619,6 +624,7 @@ export function AssetPlanePanel({
     setLinksError("");
     setExpandedFacets(new Set());
     setVisibleColumnsByType(readPlaneColumnPrefs(plane));
+    setUrlArchived("");
     setUrlRef("");
   }, [plane, ownerScope, setUrlRef]);
 
@@ -809,6 +815,7 @@ export function AssetPlanePanel({
         serviceProvider: filters.serviceProvider,
         cloudEnvironment: filters.cloudEnvironment,
         syncStatus: filters.syncStatus,
+        archived: archivedOnly,
         sort,
         order,
         limit: pageSize,
@@ -835,7 +842,7 @@ export function AssetPlanePanel({
     return () => {
       cancelled = true;
     };
-  }, [plane, ownerScope, effectiveType, query, filters, sort, order, page, pageSize, refreshTick]);
+  }, [plane, ownerScope, effectiveType, query, filters, sort, order, page, pageSize, refreshTick, archivedOnly]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshTick is an explicit manual reload trigger.
   React.useEffect(() => {
@@ -1115,6 +1122,39 @@ export function AssetPlanePanel({
     }
   };
 
+  const [archiveTarget, setArchiveTarget] = React.useState<AssetArchiveDialogTarget | null>(null);
+  const [archiveReason, setArchiveReason] = React.useState("");
+  const [archiveBusy, setArchiveBusy] = React.useState(false);
+
+  const openArchive = (ids: number[], archived: boolean) => {
+    if (ids.length === 0) return;
+    setArchiveReason("");
+    setArchiveTarget({ ids, archived });
+  };
+
+  const submitArchive = async () => {
+    if (!archiveTarget || archiveBusy) return;
+    const { ids, archived } = archiveTarget;
+    const reason = archiveReason.trim();
+    if (archived && !reason) {
+      toast.error(planeText("归档必须填写原因。", "A reason is required to archive."));
+      return;
+    }
+    setArchiveBusy(true);
+    try {
+      const result = await api.batchArchiveAssetPlaneItems(plane, ids, archived, reason, ownerScope);
+      applyBatchResult(result, ids);
+      if (result.failed === 0) setArchiveTarget(null);
+    } catch (error) {
+      toast.error(
+        (archived ? planeText("归档失败：", "Archive failed: ") : planeText("恢复失败：", "Restore failed: ")) +
+          String((error as Error)?.message ?? error),
+      );
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
+
   const currentOwnerLabel = React.useMemo(() => {
     if (overview?.owner_scope?.kind === "unassigned") return planeText("未归属", "Unassigned");
     if (overview?.owner_scope?.kind === "all") return planeText("全部企业", "All companies");
@@ -1341,6 +1381,7 @@ export function AssetPlanePanel({
         serviceProvider: filters.serviceProvider,
         cloudEnvironment: filters.cloudEnvironment,
         syncStatus: filters.syncStatus,
+        archived: archivedOnly,
         sort,
         order,
       });
@@ -1480,6 +1521,19 @@ export function AssetPlanePanel({
                   onChange={(keys) => setVisibleColumnsByType((current) => ({ ...current, [effectiveType]: keys }))}
                 />
                 <Button
+                  variant={archivedOnly ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-9 shrink-0"
+                  onClick={() => {
+                    setUrlArchived(archivedOnly ? "" : "1");
+                    setSelectedRefs(new Set());
+                    setPage(0);
+                  }}
+                >
+                  <ArchiveIcon className="size-3.5" />
+                  {archivedOnly ? planeText("返回在用", "Back to active") : planeText("已归档", "Archived only")}
+                </Button>
+                <Button
                   variant="outline"
                   size="sm"
                   className="h-9 shrink-0"
@@ -1514,32 +1568,47 @@ export function AssetPlanePanel({
                   {planeText("取消选择", "Clear selection")}
                 </Button>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {!archivedOnly && (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!canOperate || bulkMutating || companies.length === 0}
+                        onClick={openBulkOwner}
+                      >
+                        <UserRoundPlusIcon className="size-3.5" />
+                        {planeText("调整归属", "Change owner")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!canOperate || bulkMutating}
+                        onClick={() => openBulkTags("add")}
+                      >
+                        <TagIcon className="size-3.5" />
+                        {planeText("添加标签", "Add tags")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!canOperate || bulkMutating}
+                        onClick={() => openBulkTags("remove")}
+                      >
+                        <TagIcon className="size-3.5" />
+                        {planeText("移除标签", "Remove tags")}
+                      </Button>
+                    </>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={!canOperate || bulkMutating || companies.length === 0}
-                    onClick={openBulkOwner}
+                    disabled={!canOperate || archiveBusy}
+                    onClick={() => openArchive(Array.from(selectedRefs), !archivedOnly)}
                   >
-                    <UserRoundPlusIcon className="size-3.5" />
-                    {planeText("调整归属", "Change owner")}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!canOperate || bulkMutating}
-                    onClick={() => openBulkTags("add")}
-                  >
-                    <TagIcon className="size-3.5" />
-                    {planeText("添加标签", "Add tags")}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!canOperate || bulkMutating}
-                    onClick={() => openBulkTags("remove")}
-                  >
-                    <TagIcon className="size-3.5" />
-                    {planeText("移除标签", "Remove tags")}
+                    {archivedOnly ? <ArchiveRestoreIcon className="size-3.5" /> : <ArchiveIcon className="size-3.5" />}
+                    {archivedOnly
+                      ? planeText("恢复所选", "Restore selected")
+                      : planeText("归档所选", "Archive selected")}
                   </Button>
                 </div>
               </div>
@@ -2051,6 +2120,26 @@ export function AssetPlanePanel({
               <SheetTitle className="truncate text-base">
                 {detail?.item.name ?? (detailLoading ? planeText("加载中…", "Loading…") : "")}
               </SheetTitle>
+              {detail?.item.archived_at ? (
+                <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-normal text-[10px] text-muted-foreground">
+                  {planeText("已归档", "Archived")}
+                </Badge>
+              ) : null}
+              {detail && canOperate ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-auto h-7 shrink-0 px-2 text-[11px]"
+                  onClick={() => openArchive([detail.item.ref_id], !detail.item.archived_at)}
+                >
+                  {detail.item.archived_at ? (
+                    <ArchiveRestoreIcon className="size-3.5" />
+                  ) : (
+                    <ArchiveIcon className="size-3.5" />
+                  )}
+                  {detail.item.archived_at ? planeText("恢复", "Restore") : planeText("归档", "Archive")}
+                </Button>
+              ) : null}
             </div>
             <SheetDescription className="truncate">
               {detail?.item.secondary || detail?.item.summary || planeMeta.description}
@@ -2127,6 +2216,17 @@ export function AssetPlanePanel({
           setCorrectionOpen(false);
           refresh();
         }}
+      />
+
+      <AssetArchiveDialog
+        target={archiveTarget}
+        reason={archiveReason}
+        busy={archiveBusy}
+        onReasonChange={setArchiveReason}
+        onOpenChange={(open) => {
+          if (!open && !archiveBusy) setArchiveTarget(null);
+        }}
+        onConfirm={() => void submitArchive()}
       />
 
       <Dialog open={reassignOpen} onOpenChange={(open) => !reassigning && setReassignOpen(open)}>
@@ -3592,6 +3692,11 @@ function PlaneTableCell({
                   className="size-3 shrink-0 text-amber-500"
                   aria-label={planeText("待补全", "Pending fields")}
                 />
+              )}
+              {item.archived_at && (
+                <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-normal text-[10px] text-muted-foreground">
+                  {planeText("已归档", "Archived")}
+                </Badge>
               )}
             </div>
             {item.secondary && item.secondary !== item.name && (

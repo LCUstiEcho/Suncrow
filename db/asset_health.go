@@ -49,6 +49,7 @@ WITH scoped AS (
            ) AS has_live_task
     FROM assets a
     WHERE COALESCE(a.quality,'ok')='ok'
+      AND NOT `+assetArchivedPredicateSQL("a")+`
       AND ($1::bigint = 0 OR a.company_id = $1)
       AND (NOT $2::boolean OR a.company_id IS NULL)
 )

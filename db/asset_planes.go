@@ -145,6 +145,9 @@ type AssetPlaneItem struct {
 	Tags                 []string       `json:"tags,omitempty"`
 	Attrs                map[string]any `json:"attrs,omitempty"`
 	ScreenshotArtifactID int64          `json:"screenshot_artifact_id,omitempty"`
+	ArchivedAt           *time.Time     `json:"archived_at,omitempty"`
+	ArchivedBy           string         `json:"archived_by,omitempty"`
+	ArchiveReason        string         `json:"archive_reason,omitempty"`
 }
 
 type AssetPlaneFilter struct {
@@ -170,6 +173,8 @@ type AssetPlaneFilter struct {
 	CloudEnvironment string
 	SyncStatus       string
 	RefID            int64
+	Archived         *bool
+	IncludeArchived  bool
 	Sort             string
 	Order            string
 	Limit            int
@@ -262,20 +267,21 @@ type AssetPlaneObservation struct {
 }
 
 type AssetPlaneRelation struct {
-	RelationKind string     `json:"relation_kind"`
-	Direction    string     `json:"direction"`
-	State        string     `json:"state"`
-	SourceKind   string     `json:"source_kind,omitempty"`
-	SourceID     string     `json:"source_id,omitempty"`
-	Confidence   float64    `json:"confidence"`
-	EndpointRole string     `json:"endpoint_role"`
-	OtherRefID   int64      `json:"other_ref_id"`
-	OtherPlane   string     `json:"other_plane"`
-	OtherKind    string     `json:"other_kind"`
-	OtherLocalID *int64     `json:"other_local_id,omitempty"`
-	OtherName    string     `json:"other_name"`
-	LastSeen     time.Time  `json:"last_seen"`
-	ConfirmedAt  *time.Time `json:"confirmed_at,omitempty"`
+	RelationKind  string     `json:"relation_kind"`
+	Direction     string     `json:"direction"`
+	State         string     `json:"state"`
+	SourceKind    string     `json:"source_kind,omitempty"`
+	SourceID      string     `json:"source_id,omitempty"`
+	Confidence    float64    `json:"confidence"`
+	EndpointRole  string     `json:"endpoint_role"`
+	OtherRefID    int64      `json:"other_ref_id"`
+	OtherPlane    string     `json:"other_plane"`
+	OtherKind     string     `json:"other_kind"`
+	OtherLocalID  *int64     `json:"other_local_id,omitempty"`
+	OtherName     string     `json:"other_name"`
+	LastSeen      time.Time  `json:"last_seen"`
+	ConfirmedAt   *time.Time `json:"confirmed_at,omitempty"`
+	OtherArchived bool       `json:"other_archived,omitempty"`
 }
 
 type AssetPlaneDetail struct {
@@ -601,6 +607,7 @@ func (s *AssetPlaneStore) countScoped(table, predicate string, scope AssetOwnerS
 	var count int
 	where := scopePred
 	where += " AND NOT EXISTS (SELECT 1 FROM asset_refs merged_ref WHERE merged_ref.id = " + table + ".ref_id AND merged_ref.merged_into_ref_id IS NOT NULL)"
+	where += " AND NOT EXISTS (SELECT 1 FROM asset_refs arch_ref WHERE arch_ref.id = " + table + ".ref_id AND arch_ref.archived_at IS NOT NULL)"
 	if predicate != "" {
 		where += " AND " + predicate
 	}
@@ -611,7 +618,7 @@ func (s *AssetPlaneStore) countScoped(table, predicate string, scope AssetOwnerS
 func (s *AssetPlaneStore) joinStates(scope AssetOwnerScope) (map[string]int, error) {
 	args := []any{}
 	pred := appendOwnerScopePredicate("h.owner_scope_id", scope, &args)
-	rows, err := s.db.Query(`SELECT h.join_state, count(*) FROM intranet_hosts h WHERE `+pred+` AND h.status <> 'deleted' AND NOT EXISTS (SELECT 1 FROM asset_refs merged_ref WHERE merged_ref.id = h.ref_id AND merged_ref.merged_into_ref_id IS NOT NULL) GROUP BY h.join_state`, args...)
+	rows, err := s.db.Query(`SELECT h.join_state, count(*) FROM intranet_hosts h WHERE `+pred+` AND h.status <> 'deleted' AND NOT EXISTS (SELECT 1 FROM asset_refs merged_ref WHERE merged_ref.id = h.ref_id AND merged_ref.merged_into_ref_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM asset_refs arch_ref WHERE arch_ref.id = h.ref_id AND arch_ref.archived_at IS NOT NULL) GROUP BY h.join_state`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1372,6 +1379,13 @@ func buildItemFilterSQL(plane string, filter AssetPlaneFilter, baseArgs []any) (
 	}
 	scopePred := appendOwnerScopePredicate("q.owner_scope_id", filter.Owner, &args)
 	where = append(where, scopePred)
+	if !filter.IncludeArchived {
+		if filter.Archived != nil && *filter.Archived {
+			where = append(where, "EXISTS (SELECT 1 FROM asset_refs arch_ref WHERE arch_ref.id = q.ref_id AND arch_ref.archived_at IS NOT NULL)")
+		} else {
+			where = append(where, "NOT EXISTS (SELECT 1 FROM asset_refs arch_ref WHERE arch_ref.id = q.ref_id AND arch_ref.archived_at IS NOT NULL)")
+		}
+	}
 	kind := normalizePlaneType(plane, filter.Type)
 	if kind != "" {
 		args = append(args, kind)
@@ -1558,7 +1572,8 @@ func queryPlaneItems(qr planeQueryer, plane, union, whereSQL, order string, args
 		SELECT q.ref_id, q.kind, q.subtype, q.name, q.secondary, q.scope, q.domain,
 		       q.join_state, q.summary, q.status, q.last_seen, q.facet_a, q.facet_b,
 		       q.has_missing, q.critical_roles_json, q.services_json, q.sources_json,
-		       q.missing_json, q.attrs_json, COALESCE(to_json(r.tags)::text, '[]') AS tags_json
+		       q.missing_json, q.attrs_json, COALESCE(to_json(r.tags)::text, '[]') AS tags_json,
+		       r.archived_at, r.archived_by, r.archive_reason
 		FROM (%s) q
 		JOIN asset_refs r ON r.id = q.ref_id
 		WHERE %s
@@ -1575,13 +1590,15 @@ func queryPlaneItems(qr planeQueryer, plane, union, whereSQL, order string, args
 			subtype, secondary, scope, domain, joinState sql.NullString
 			summary, facetA, facetB                      string
 			lastSeen                                     sql.NullTime
+			archivedAt                                   sql.NullTime
 			hasMissing                                   bool
 			criticalJSON, servicesJSON, sourcesJSON      string
 			missingJSON, attrsJSON, tagsJSON             string
 		)
 		if err := rows.Scan(&item.RefID, &item.Kind, &subtype, &item.Name, &secondary, &scope, &domain,
 			&joinState, &summary, &item.Status, &lastSeen, &facetA, &facetB, &hasMissing,
-			&criticalJSON, &servicesJSON, &sourcesJSON, &missingJSON, &attrsJSON, &tagsJSON); err != nil {
+			&criticalJSON, &servicesJSON, &sourcesJSON, &missingJSON, &attrsJSON, &tagsJSON,
+			&archivedAt, &item.ArchivedBy, &item.ArchiveReason); err != nil {
 			return nil, err
 		}
 		item.Subtype = subtype.String
@@ -1600,6 +1617,7 @@ func queryPlaneItems(qr planeQueryer, plane, union, whereSQL, order string, args
 		item.MissingFields = decodeJSONStringArray(missingJSON)
 		item.Tags = decodeJSONStringArray(tagsJSON)
 		item.Attrs = decodeJSONMap(attrsJSON)
+		item.ArchivedAt = nullTimePtr(archivedAt)
 		if plane == AssetPlaneIntranet && item.Kind == "app" {
 			item.ScreenshotArtifactID = jsonInt64Value(item.Attrs["screenshot_artifact_id"])
 		}
@@ -1934,7 +1952,7 @@ func (s *AssetPlaneStore) Detail(plane string, owner AssetOwnerScope, refID int6
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.ListItems(AssetPlaneFilter{Plane: plane, Owner: owner, RefID: refID, Limit: 1})
+	list, err := s.ListItems(AssetPlaneFilter{Plane: plane, Owner: owner, RefID: refID, Limit: 1, IncludeArchived: true})
 	if err != nil {
 		return nil, err
 	}
@@ -2307,7 +2325,7 @@ func (s *AssetPlaneStore) relations(refID int64, owner AssetOwnerScope) ([]Asset
 		       CASE WHEN r.from_ref_id=$1 THEN 'outgoing' ELSE 'incoming' END AS endpoint_role,
 		       other.id, other.plane, other.kind,
 		       COALESCE(NULLIF(other.display_name,''), other.ref_key), other.local_id,
-		       r.last_seen, r.confirmed_at
+		       r.last_seen, r.confirmed_at, (other.archived_at IS NOT NULL) AS other_archived
 		FROM asset_relations r
 		JOIN asset_refs other
 		  ON other.id = CASE WHEN r.from_ref_id=$1 THEN r.to_ref_id ELSE r.from_ref_id END
@@ -2328,7 +2346,7 @@ func (s *AssetPlaneStore) relations(refID int64, owner AssetOwnerScope) ([]Asset
 		)
 		if err := rows.Scan(&rel.RelationKind, &rel.Direction, &rel.State, &rel.SourceKind, &rel.SourceID,
 			&rel.Confidence, &rel.EndpointRole, &rel.OtherRefID, &rel.OtherPlane, &rel.OtherKind,
-			&rel.OtherName, &localID, &lastSeen, &confirmed); err != nil {
+			&rel.OtherName, &localID, &lastSeen, &confirmed, &rel.OtherArchived); err != nil {
 			return nil, err
 		}
 		rel.LastSeen = lastSeen

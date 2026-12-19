@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 const MaxFindingAssetRefs = 100
@@ -12,13 +13,14 @@ const MaxFindingAssetRefs = 100
 // AI-facing read models. It deliberately contains no evidence bodies or
 // secrets.
 type AssetRefSummary struct {
-	RefID        int64  `json:"ref_id"`
-	OwnerScopeID int64  `json:"owner_scope_id,omitempty"`
-	OwnerScope   string `json:"owner_scope,omitempty"`
-	Plane        string `json:"plane"`
-	Kind         string `json:"kind"`
-	RefKey       string `json:"ref_key,omitempty"`
-	Name         string `json:"name"`
+	RefID        int64      `json:"ref_id"`
+	OwnerScopeID int64      `json:"owner_scope_id,omitempty"`
+	OwnerScope   string     `json:"owner_scope,omitempty"`
+	Plane        string     `json:"plane"`
+	Kind         string     `json:"kind"`
+	RefKey       string     `json:"ref_key,omitempty"`
+	Name         string     `json:"name"`
+	ArchivedAt   *time.Time `json:"archived_at,omitempty"`
 }
 
 type TaskAssetRef struct {
@@ -126,7 +128,7 @@ func (d *DB) AssetRefSummaries(ids []int64) ([]AssetRefSummary, error) {
 	rows, err := d.Query(`
 SELECT r.id, r.owner_scope_id,
        CASE WHEN s.kind='company' THEN 'company:' || s.company_id::text ELSE 'unassigned' END,
-       r.plane, r.kind, r.ref_key, COALESCE(NULLIF(r.display_name, ''), r.ref_key)
+       r.plane, r.kind, r.ref_key, COALESCE(NULLIF(r.display_name, ''), r.ref_key), r.archived_at
 FROM asset_refs r
 JOIN asset_owner_scopes s ON s.id=r.owner_scope_id
 WHERE r.id = ANY($1::bigint[])
@@ -138,10 +140,12 @@ ORDER BY CASE WHEN r.plane='external' THEN 0 ELSE 1 END, r.id`, normalized)
 	out := make([]AssetRefSummary, 0, len(normalized))
 	for rows.Next() {
 		var ref AssetRefSummary
+		var archivedAt sql.NullTime
 		if err := rows.Scan(&ref.RefID, &ref.OwnerScopeID, &ref.OwnerScope,
-			&ref.Plane, &ref.Kind, &ref.RefKey, &ref.Name); err != nil {
+			&ref.Plane, &ref.Kind, &ref.RefKey, &ref.Name, &archivedAt); err != nil {
 			return nil, err
 		}
+		ref.ArchivedAt = nullTimePtr(archivedAt)
 		out = append(out, ref)
 	}
 	return out, rows.Err()
@@ -173,7 +177,7 @@ ON CONFLICT (finding_id, asset_ref_id) DO NOTHING`, findingID, refID, sourceKind
 const findingRefSelect = `
 SELECT far.finding_id, r.id, r.owner_scope_id,
        CASE WHEN s.kind='company' THEN 'company:' || s.company_id::text ELSE 'unassigned' END,
-       r.plane, r.kind, r.ref_key, COALESCE(NULLIF(r.display_name, ''), r.ref_key)
+       r.plane, r.kind, r.ref_key, COALESCE(NULLIF(r.display_name, ''), r.ref_key), r.archived_at
 FROM finding_asset_refs far
 JOIN asset_refs r ON r.id=far.asset_ref_id
 JOIN asset_owner_scopes s ON s.id=r.owner_scope_id
@@ -193,10 +197,12 @@ func (d *DB) findingRefsByIDs(ids []int64) (map[int64][]AssetRefSummary, error) 
 	for rows.Next() {
 		var findingID int64
 		var ref AssetRefSummary
+		var archivedAt sql.NullTime
 		if err := rows.Scan(&findingID, &ref.RefID, &ref.OwnerScopeID, &ref.OwnerScope,
-			&ref.Plane, &ref.Kind, &ref.RefKey, &ref.Name); err != nil {
+			&ref.Plane, &ref.Kind, &ref.RefKey, &ref.Name, &archivedAt); err != nil {
 			return nil, err
 		}
+		ref.ArchivedAt = nullTimePtr(archivedAt)
 		out[findingID] = append(out[findingID], ref)
 	}
 	return out, rows.Err()
@@ -232,7 +238,7 @@ func (d *DB) ListTaskAssetRefs(taskID int64) ([]TaskAssetRef, error) {
 SELECT tr.task_id, r.id, r.owner_scope_id,
        CASE WHEN s.kind='company' THEN 'company:' || s.company_id::text ELSE 'unassigned' END,
        r.plane, r.kind, r.ref_key, COALESCE(NULLIF(r.display_name, ''), r.ref_key),
-       tr.role, COALESCE(NULLIF(tr.source_kind, ''), 'system')
+       r.archived_at, tr.role, COALESCE(NULLIF(tr.source_kind, ''), 'system')
 FROM task_asset_refs tr
 JOIN asset_refs r ON r.id=tr.asset_ref_id
 JOIN asset_owner_scopes s ON s.id=r.owner_scope_id
@@ -245,10 +251,12 @@ ORDER BY tr.created_at, r.id`, taskID)
 	out := make([]TaskAssetRef, 0)
 	for rows.Next() {
 		var item TaskAssetRef
+		var archivedAt sql.NullTime
 		if err := rows.Scan(&item.TaskID, &item.RefID, &item.OwnerScopeID, &item.OwnerScope,
-			&item.Plane, &item.Kind, &item.RefKey, &item.Name, &item.Role, &item.SourceKind); err != nil {
+			&item.Plane, &item.Kind, &item.RefKey, &item.Name, &archivedAt, &item.Role, &item.SourceKind); err != nil {
 			return nil, err
 		}
+		item.ArchivedAt = nullTimePtr(archivedAt)
 		out = append(out, item)
 	}
 	return out, rows.Err()

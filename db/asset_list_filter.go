@@ -22,6 +22,9 @@ type AssetListFilter struct {
 	PriorityBand string
 	Scored       *bool
 	Tag          string
+	// Archived selects only archived (true) or only live (false / nil) external
+	// assets. Archive state lives on asset_refs (0142).
+	Archived *bool
 }
 
 func (f AssetListFilter) Validate() error {
@@ -90,5 +93,19 @@ func (f AssetListFilter) appendWhere(where string, args *[]any) string {
 		*args = append(*args, tag)
 		where += fmt.Sprintf(" AND assets.tags @> ARRAY[$%d]::text[]", len(*args))
 	}
+	if f.Archived != nil && *f.Archived {
+		where += " AND " + assetArchivedPredicateSQL("assets")
+	} else {
+		where += " AND NOT " + assetArchivedPredicateSQL("assets")
+	}
 	return where
+}
+
+// assetArchivedPredicateSQL matches external assets whose mirrored ref is
+// archived (0142). Archive state is stored once on asset_refs so external and
+// resource planes share it.
+func assetArchivedPredicateSQL(alias string) string {
+	return fmt.Sprintf(
+		"EXISTS (SELECT 1 FROM asset_refs ar_arch WHERE ar_arch.plane = 'external' AND ar_arch.local_id = %s.id AND ar_arch.archived_at IS NOT NULL)",
+		alias)
 }

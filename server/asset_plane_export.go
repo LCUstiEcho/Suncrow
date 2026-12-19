@@ -141,6 +141,11 @@ func (s *Server) exportAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_tag")
 		return
 	}
+	archived, archivedErr := parseArchivedParam(q.Get("archived"))
+	if archivedErr != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_archived")
+		return
+	}
 	filter := db.AssetPlaneFilter{
 		Plane:            plane,
 		Owner:            scope,
@@ -152,6 +157,7 @@ func (s *Server) exportAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		FacetB:           q.Get("facet_b"),
 		Source:           q.Get("source"),
 		Tag:              tag,
+		Archived:         archived,
 		Missing:          parseOptionalBool(q.Get("missing")),
 		OperatingSystem:  q.Get("operating_system"),
 		WorkgroupName:    q.Get("workgroup_name"),

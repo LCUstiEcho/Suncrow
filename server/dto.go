@@ -449,9 +449,10 @@ func taskModeOrDefault(mode string) string {
 
 // FindingAssetDTO is one asset a finding is anchored to, pre-labelled for display.
 type FindingAssetDTO struct {
-	ID    string `json:"id"`
-	Type  string `json:"type"`
-	Label string `json:"label"`
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	Label      string `json:"label"`
+	ArchivedAt string `json:"archived_at,omitempty"`
 }
 
 // AssetRefDTO is a cross-plane reference summary attached to findings, tasks
@@ -465,6 +466,7 @@ type AssetRefDTO struct {
 	RefKey       string `json:"ref_key,omitempty"`
 	OwnerScope   string `json:"owner_scope,omitempty"`
 	OwnerScopeID string `json:"owner_scope_id,omitempty"`
+	ArchivedAt   string `json:"archived_at,omitempty"`
 }
 
 func findingAssetRefDTOs(refs []db.AssetRefSummary) []AssetRefDTO {
@@ -483,6 +485,9 @@ func findingAssetRefDTOs(refs []db.AssetRefSummary) []AssetRefDTO {
 		}
 		if ref.OwnerScopeID > 0 {
 			item.OwnerScopeID = i64s(ref.OwnerScopeID)
+		}
+		if ref.ArchivedAt != nil {
+			item.ArchivedAt = rfc3339(*ref.ArchivedAt)
 		}
 		out = append(out, item)
 	}
@@ -587,7 +592,11 @@ func findingAssetDTOs(ids []int64, assets map[int64]*db.Asset) []FindingAssetDTO
 	var out []FindingAssetDTO
 	for _, aid := range ids {
 		if a := assets[aid]; a != nil {
-			out = append(out, FindingAssetDTO{ID: i64s(a.ID), Type: a.Type, Label: assetLabel(a)})
+			item := FindingAssetDTO{ID: i64s(a.ID), Type: a.Type, Label: assetLabel(a)}
+			if a.ArchivedAt != nil {
+				item.ArchivedAt = rfc3339(*a.ArchivedAt)
+			}
+			out = append(out, item)
 		}
 	}
 	return out

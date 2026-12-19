@@ -164,6 +164,11 @@ export function AssetLinksPanel({
                   {" · "}
                   <span className="font-medium">{relation.other_name || relation.other_kind}</span>
                 </span>
+                {relation.other_archived ? (
+                  <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[10px] text-muted-foreground">
+                    {t("Archived")}
+                  </Badge>
+                ) : null}
                 <Badge
                   variant="outline"
                   className={cn("h-5 shrink-0 px-1.5 text-[10px]", RELATION_STATE_TONE[relation.state])}

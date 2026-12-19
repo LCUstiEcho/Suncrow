@@ -61,6 +61,7 @@ export function AssetRefBadges({
     kind: string;
     name: string;
     ref_key?: string;
+    archived_at?: string;
   }>;
   max?: number;
   includeExternal?: boolean;
@@ -73,16 +74,21 @@ export function AssetRefBadges({
     <div className={cn("flex min-w-0 flex-wrap items-center gap-1", className)}>
       {shown.map((ref) => {
         const meta = PLANE_META[ref.plane] ?? PLANE_META.external;
+        const archived = Boolean(ref.archived_at);
         return (
           <Badge
             key={`${ref.plane}:${ref.kind}:${ref.ref_id}`}
             variant="outline"
-            className={cn("max-w-full gap-1.5 font-normal text-[10px]", meta.className)}
-            title={`${assetRefPlaneLabel(ref.plane)} · ${assetRefKindLabel(ref.kind)} · ${ref.ref_key || ref.name}`}
+            className={cn(
+              "max-w-full gap-1.5 font-normal text-[10px]",
+              archived ? "border-muted-foreground/25 bg-muted/40 text-muted-foreground line-through" : meta.className,
+            )}
+            title={`${assetRefPlaneLabel(ref.plane)} · ${assetRefKindLabel(ref.kind)} · ${ref.ref_key || ref.name}${archived ? ` · ${t("Archived")}` : ""}`}
           >
             <span className={cn("size-1.5 shrink-0 rounded-full", meta.dot)} />
             <span className="max-w-[11rem] truncate">{ref.name || ref.ref_key || `#${ref.ref_id}`}</span>
             <span className="shrink-0 opacity-65">{assetRefKindLabel(ref.kind)}</span>
+            {archived ? <span className="shrink-0">{t("Archived")}</span> : null}
           </Badge>
         );
       })}

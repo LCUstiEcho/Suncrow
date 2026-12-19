@@ -85,6 +85,11 @@ type Asset struct {
 	// asset is loaded for the asset inventory UI. It is derived from
 	// asset_entry_scores and is not stored on the assets row itself.
 	Priority *AssetPrioritySummary `json:"priority,omitempty"`
+	// Archive state lives on the mirrored asset_refs row (0142). Only the
+	// detail handler attaches it, and only for archived rows.
+	ArchivedAt    *time.Time `json:"archived_at,omitempty"`
+	ArchivedBy    string     `json:"archived_by,omitempty"`
+	ArchiveReason string     `json:"archive_reason,omitempty"`
 }
 
 // AssetPrioritySummary is the compact asset-facing view of the highest
@@ -1987,7 +1992,14 @@ func (s *AssetStore) GetByIDs(ids []int64) ([]*Asset, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanAssets(rows)
+	out, err := scanAssets(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.AttachArchiveInfo(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // DeleteByCompanyID hard-deletes all assets belonging to a company. Returns rows deleted.
@@ -2051,7 +2063,7 @@ func (s *AssetStore) DeleteByIDs(ids []int64) (int64, error) {
 
 // CountsByType returns asset counts per type.
 func (s *AssetStore) CountsByType() (map[string]int, error) {
-	rows, err := s.db.Query(`SELECT type, COUNT(*) FROM assets WHERE COALESCE(quality,'ok') = 'ok' GROUP BY type`)
+	rows, err := s.db.Query(`SELECT type, COUNT(*) FROM assets WHERE COALESCE(quality,'ok') = 'ok' AND NOT ` + assetArchivedPredicateSQL("assets") + ` GROUP BY type`)
 	if err != nil {
 		return nil, err
 	}
@@ -2062,7 +2074,7 @@ func (s *AssetStore) CountsByType() (map[string]int, error) {
 // CountsByTypeForCompany returns asset counts per type for one company.
 func (s *AssetStore) CountsByTypeForCompany(companyID int64) (map[string]int, error) {
 	rows, err := s.db.Query(
-		`SELECT type, COUNT(*) FROM assets WHERE company_id = $1 AND COALESCE(quality,'ok') = 'ok' GROUP BY type`,
+		`SELECT type, COUNT(*) FROM assets WHERE company_id = $1 AND COALESCE(quality,'ok') = 'ok' AND NOT `+assetArchivedPredicateSQL("assets")+` GROUP BY type`,
 		companyID,
 	)
 	if err != nil {
@@ -2075,7 +2087,7 @@ func (s *AssetStore) CountsByTypeForCompany(companyID int64) (map[string]int, er
 // CountsByTypeUnassigned returns per-type counts for assets with no company.
 func (s *AssetStore) CountsByTypeUnassigned() (map[string]int, error) {
 	rows, err := s.db.Query(
-		`SELECT type, COUNT(*) FROM assets WHERE company_id IS NULL AND COALESCE(quality,'ok') = 'ok' GROUP BY type`,
+		`SELECT type, COUNT(*) FROM assets WHERE company_id IS NULL AND COALESCE(quality,'ok') = 'ok' AND NOT ` + assetArchivedPredicateSQL("assets") + ` GROUP BY type`,
 	)
 	if err != nil {
 		return nil, err
@@ -2198,11 +2210,11 @@ GROUP BY primary_source_kind`, args...)
 	rows.Close()
 
 	rows, err = s.db.Query(`
-SELECT a.company_id, c.name, count(*)
-FROM assets a
-JOIN companies c ON c.id = a.company_id
-WHERE `+where+` AND a.company_id IS NOT NULL
-GROUP BY a.company_id, c.name
+SELECT assets.company_id, c.name, count(*)
+FROM assets
+JOIN companies c ON c.id = assets.company_id
+WHERE `+where+` AND assets.company_id IS NOT NULL
+GROUP BY assets.company_id, c.name
 ORDER BY count(*) DESC, c.name
 LIMIT 8`, args...)
 	if err != nil {
@@ -2223,7 +2235,7 @@ LIMIT 8`, args...)
 }
 
 func assetOverviewScope(companyID int64, unassigned bool) (string, []any) {
-	where := "COALESCE(quality,'ok') = 'ok'"
+	where := "COALESCE(quality,'ok') = 'ok' AND NOT " + assetArchivedPredicateSQL("assets")
 	var args []any
 	switch {
 	case companyID > 0:

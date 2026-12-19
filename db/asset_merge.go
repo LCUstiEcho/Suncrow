@@ -29,6 +29,7 @@ var (
 	ErrAssetMergeReasonRequired   = errors.New("asset_merge_reason_required")
 	ErrAssetMergeInvalidChoice    = errors.New("asset_merge_invalid_choice")
 	ErrAssetMergeObjectConflict   = errors.New("asset_merge_object_key_conflict")
+	ErrAssetMergeArchived         = errors.New("asset_merge_archived")
 )
 
 const assetMergeReasonMaxRunes = 500
@@ -382,6 +383,7 @@ type assetMergeRefRow struct {
 	Kind       string
 	Name       string
 	MergedInto *int64
+	ArchivedAt *time.Time
 }
 
 type assetMergeColumn struct {
@@ -448,11 +450,12 @@ func (m *assetMergeRun) loadVisibleRefForUpdate(refID int64) (*assetMergeRefRow,
 	pred := appendOwnerScopePredicate("owner_scope_id", m.owner, &args)
 	row := &assetMergeRefRow{}
 	var merged sql.NullInt64
+	var archived sql.NullTime
 	err := m.tx.QueryRow(`
-SELECT id, owner_scope_id, plane, kind, COALESCE(NULLIF(display_name,''), ref_key), merged_into_ref_id
+SELECT id, owner_scope_id, plane, kind, COALESCE(NULLIF(display_name,''), ref_key), merged_into_ref_id, archived_at
 FROM asset_refs
 WHERE id=$1 AND plane=$2 AND `+pred+`
-FOR UPDATE`, args...).Scan(&row.ID, &row.OwnerScope, &row.Plane, &row.Kind, &row.Name, &merged)
+FOR UPDATE`, args...).Scan(&row.ID, &row.OwnerScope, &row.Plane, &row.Kind, &row.Name, &merged, &archived)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrAssetPlaneNotFound
 	}
@@ -463,15 +466,17 @@ FOR UPDATE`, args...).Scan(&row.ID, &row.OwnerScope, &row.Plane, &row.Kind, &row
 		v := merged.Int64
 		row.MergedInto = &v
 	}
+	row.ArchivedAt = nullTimePtr(archived)
 	return row, nil
 }
 
 func (m *assetMergeRun) loadRefForUpdate(refID int64) (*assetMergeRefRow, error) {
 	row := &assetMergeRefRow{}
 	var merged sql.NullInt64
+	var archived sql.NullTime
 	err := m.tx.QueryRow(`
-SELECT id, owner_scope_id, plane, kind, COALESCE(NULLIF(display_name,''), ref_key), merged_into_ref_id
-FROM asset_refs WHERE id=$1 FOR UPDATE`, refID).Scan(&row.ID, &row.OwnerScope, &row.Plane, &row.Kind, &row.Name, &merged)
+SELECT id, owner_scope_id, plane, kind, COALESCE(NULLIF(display_name,''), ref_key), merged_into_ref_id, archived_at
+FROM asset_refs WHERE id=$1 FOR UPDATE`, refID).Scan(&row.ID, &row.OwnerScope, &row.Plane, &row.Kind, &row.Name, &merged, &archived)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrAssetPlaneNotFound
 	}
@@ -482,6 +487,7 @@ FROM asset_refs WHERE id=$1 FOR UPDATE`, refID).Scan(&row.ID, &row.OwnerScope, &
 		v := merged.Int64
 		row.MergedInto = &v
 	}
+	row.ArchivedAt = nullTimePtr(archived)
 	return row, nil
 }
 
@@ -604,6 +610,9 @@ func runAssetMerge(ctx context.Context, tx *sql.Tx, plane string, owner AssetOwn
 	if src.OwnerScope != tgt.OwnerScope {
 		return nil, ErrAssetMergeScopeMismatch
 	}
+	if src.ArchivedAt != nil || tgt.ArchivedAt != nil {
+		return nil, ErrAssetMergeArchived
+	}
 	// Resolve the target chain to its final root.
 	root := tgt
 	seen := map[int64]bool{src.ID: true, tgt.ID: true}
@@ -629,6 +638,9 @@ func runAssetMerge(ctx context.Context, tx *sql.Tx, plane string, owner AssetOwn
 		}
 		if nextRow.Plane != plane || nextRow.OwnerScope != tgt.OwnerScope {
 			return nil, ErrAssetMergeCycle
+		}
+		if nextRow.ArchivedAt != nil {
+			return nil, ErrAssetMergeArchived
 		}
 		root = nextRow
 	}
@@ -688,8 +700,9 @@ func (m *assetMergeRun) mergeRef(srcID, tgtID int64, cascade bool) error {
 	var srcPlane, srcKind string
 	var srcOwner int64
 	var srcMerged sql.NullInt64
-	if err := m.tx.QueryRow(`SELECT plane, kind, owner_scope_id, merged_into_ref_id FROM asset_refs WHERE id=$1 FOR UPDATE`, srcID).
-		Scan(&srcPlane, &srcKind, &srcOwner, &srcMerged); err != nil {
+	var srcArchived sql.NullTime
+	if err := m.tx.QueryRow(`SELECT plane, kind, owner_scope_id, merged_into_ref_id, archived_at FROM asset_refs WHERE id=$1 FOR UPDATE`, srcID).
+		Scan(&srcPlane, &srcKind, &srcOwner, &srcMerged, &srcArchived); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrAssetPlaneNotFound
 		}
@@ -700,8 +713,9 @@ func (m *assetMergeRun) mergeRef(srcID, tgtID int64, cascade bool) error {
 	}
 	var tgtPlane, tgtKind string
 	var tgtOwner int64
-	if err := m.tx.QueryRow(`SELECT plane, kind, owner_scope_id FROM asset_refs WHERE id=$1 FOR UPDATE`, tgtID).
-		Scan(&tgtPlane, &tgtKind, &tgtOwner); err != nil {
+	var tgtArchived sql.NullTime
+	if err := m.tx.QueryRow(`SELECT plane, kind, owner_scope_id, archived_at FROM asset_refs WHERE id=$1 FOR UPDATE`, tgtID).
+		Scan(&tgtPlane, &tgtKind, &tgtOwner, &tgtArchived); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrAssetMergeCycle
 		}
@@ -712,6 +726,12 @@ func (m *assetMergeRun) mergeRef(srcID, tgtID int64, cascade bool) error {
 			return fmt.Errorf("%w: cascaded ref %d -> %d is not mergeable", ErrAssetMergeKindMismatch, srcID, tgtID)
 		}
 		return ErrAssetMergeKindMismatch
+	}
+	if srcArchived.Valid || tgtArchived.Valid {
+		if cascade {
+			return fmt.Errorf("%w: cascaded ref %d -> %d is archived", ErrAssetMergeArchived, srcID, tgtID)
+		}
+		return ErrAssetMergeArchived
 	}
 	objectTable := assetMergeObjectTable(m.plane, srcKind)
 	// 1. Tables whose columns reference asset_refs directly.

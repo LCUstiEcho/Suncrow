@@ -412,8 +412,11 @@ export function FindingsTable({
                           {f.assets.slice(0, 3).map((a) => (
                             <code
                               key={a.id}
-                              className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
-                              title={`${a.type} · ${a.label}`}
+                              className={cn(
+                                "max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs",
+                                a.archived_at && "text-muted-foreground line-through",
+                              )}
+                              title={`${a.type} · ${a.label}${a.archived_at ? ` · ${t("Archived")}` : ""}`}
                             >
                               {a.label}
                             </code>

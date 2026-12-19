@@ -558,8 +558,11 @@ function FindingDetailInner() {
                           {finding.assets.map((a) => (
                             <code
                               key={a.id}
-                              className="max-w-[16rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
-                              title={`${a.type} · ${a.label}`}
+                              className={
+                                "max-w-[16rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs" +
+                                (a.archived_at ? " text-muted-foreground line-through" : "")
+                              }
+                              title={`${a.type} · ${a.label}${a.archived_at ? ` · ${t("Archived")}` : ""}`}
                             >
                               {a.label}
                             </code>

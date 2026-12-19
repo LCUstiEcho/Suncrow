@@ -64,6 +64,7 @@ export interface AssetRefSummary {
   ref_key?: string;
   owner_scope?: string;
   owner_scope_id?: string;
+  archived_at?: string;
 }
 
 export interface TaskAssetRefItem extends AssetRefSummary {
@@ -328,6 +329,10 @@ export interface Asset {
   quality_reason?: string;
   /** Task-independent entry priority summary attached by the asset list API. */
   priority?: AssetPrioritySummary | null;
+  /** Archive state on the mirrored asset_refs row; only attached to archived details. */
+  archived_at?: string;
+  archived_by?: string;
+  archive_reason?: string;
 }
 
 export interface AssetPrioritySummary {
@@ -749,6 +754,9 @@ export interface AssetPlaneItem {
   tags?: string[];
   attrs?: Record<string, unknown>;
   screenshot_artifact_id?: number;
+  archived_at?: string;
+  archived_by?: string;
+  archive_reason?: string;
 }
 
 export interface AssetFieldProvenanceClaim {
@@ -842,6 +850,37 @@ export interface AssetPlaneRelation {
   other_name: string;
   last_seen: string;
   confirmed_at?: string;
+  other_archived?: boolean;
+}
+
+export interface AssetOwnerSuggestion {
+  ref_id?: number;
+  asset_id?: number;
+  kind?: string;
+  name?: string;
+  company_id: number;
+  company_name: string;
+  basis: string;
+  evidence: string;
+  confirmed: boolean;
+}
+
+export interface AssetOwnerSuggestionList {
+  items: AssetOwnerSuggestion[];
+  count: number;
+}
+
+export interface AssetArchiveSuggestion {
+  ref_id?: number;
+  asset_id?: number;
+  kind?: string;
+  name?: string;
+  last_seen?: string;
+}
+
+export interface AssetArchiveSuggestionList {
+  threshold_days: number;
+  items: AssetArchiveSuggestion[];
 }
 
 export interface AssetLinkFinding {
@@ -1672,6 +1711,7 @@ export interface FindingAsset {
   id: string;
   type: string;
   label: string;
+  archived_at?: string;
 }
 
 export interface Finding {

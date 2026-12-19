@@ -365,6 +365,7 @@ type assetListQuery struct {
 	priorityBand string
 	scored       *bool
 	tag          string
+	archived     *bool
 }
 
 func parseAssetListQuery(q url.Values) (assetListQuery, error) {
@@ -404,6 +405,11 @@ func parseAssetListQuery(q url.Values) (assetListQuery, error) {
 		return aq, err
 	}
 	aq.tag = tag
+	archived, err := parseArchivedParam(q.Get("archived"))
+	if err != nil {
+		return aq, err
+	}
+	aq.archived = archived
 	sort, err := db.ParseAssetSort(q.Get("sort"), q.Get("order"))
 	if err != nil {
 		return aq, err
@@ -421,7 +427,7 @@ func queryAssetList(as *db.AssetStore, aq assetListQuery, limit, offset int) ([]
 	assets := []*db.Asset{}
 	total := 0
 	var err error
-	filter := db.AssetListFilter{PriorityBand: aq.priorityBand, Scored: aq.scored, Tag: aq.tag}
+	filter := db.AssetListFilter{PriorityBand: aq.priorityBand, Scored: aq.scored, Tag: aq.tag, Archived: aq.archived}
 	switch {
 	case aq.quality != "":
 		total, err = as.CountByQuality(aq.quality, aq.typ, aq.companyID, aq.taskID, filter)
@@ -664,6 +670,10 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := as.AttachAssetPriorities(assets); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := as.AttachArchiveInfo(assets); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

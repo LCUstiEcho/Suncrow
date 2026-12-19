@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   ArrowUpRightIcon,
   BuildingIcon,
   CameraIcon,
@@ -132,6 +134,7 @@ import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-st
 
 import { AppNetworkTargetsCard } from "./_components/app-network-targets-card";
 import { ArtifactImage } from "./_components/artifact-image";
+import { AssetArchiveDialog, type AssetArchiveDialogTarget } from "./_components/asset-archive-dialog";
 import { AssetColumnConfigMenu, resolveVisibleColumnKeys } from "./_components/asset-column-config-menu";
 import { AssetCorrectionDialog } from "./_components/asset-correction-dialog";
 import {
@@ -429,6 +432,8 @@ export default function AssetsPage() {
   const riskFilter: RiskFilter =
     priorityBandParam !== "" ? (priorityBandParam as RiskBand) : scoredParam === "false" ? "unscored" : "";
   const [urlRef, setUrlRef] = useQueryState("ref", "");
+  const [urlArchived, setUrlArchived] = useQueryState("archived", "");
+  const archivedOnly = urlArchived === "1";
   React.useEffect(() => {
     if (readQuery(window.location.search, "tab", "") === "company") router.replace("/function/companies");
   }, [router]);
@@ -811,6 +816,7 @@ export default function AssetsPage() {
               assetOrder,
               priorityBandParam,
               scoredParam,
+              archivedOnly,
             )
           : await api.assets(
               tab,
@@ -822,6 +828,7 @@ export default function AssetsPage() {
               assetOrder,
               priorityBandParam,
               scoredParam,
+              archivedOnly,
             );
         if (assetsRequestRef.current !== request) return;
         dispatch({ type: "listLoaded", tab, rows: result.assets, total: result.total });
@@ -851,6 +858,7 @@ export default function AssetsPage() {
     assetOrder,
     priorityBandParam,
     scoredParam,
+    archivedOnly,
   ]);
 
   React.useEffect(() => {
@@ -1129,6 +1137,58 @@ export default function AssetsPage() {
     }
   };
 
+  const [archiveTarget, setArchiveTarget] = React.useState<AssetArchiveDialogTarget | null>(null);
+  const [archiveReason, setArchiveReason] = React.useState("");
+  const [archiveBusy, setArchiveBusy] = React.useState(false);
+
+  const openArchive = (ids: number[], archived: boolean) => {
+    if (ids.length === 0) return;
+    setArchiveReason("");
+    setArchiveTarget({ ids, archived });
+  };
+
+  const submitArchive = async () => {
+    if (!archiveTarget || archiveBusy) return;
+    const { ids, archived } = archiveTarget;
+    const reason = archiveReason.trim();
+    if (archived && !reason) {
+      toast.error(t("Reason is required to archive."));
+      return;
+    }
+    setArchiveBusy(true);
+    try {
+      const result = await api.batchArchiveAssets(ids, archived, reason);
+      if (result.failed === 0) {
+        toast.success(
+          archived
+            ? t("Archived {count} assets", { count: result.succeeded })
+            : t("Restored {count} assets", { count: result.succeeded }),
+        );
+      } else {
+        const failure = batchFailureDetail(result);
+        const description = `${t("Failed {count}", { count: result.failed })}${failure ? `: ${failure}` : ""}`;
+        if (result.succeeded === 0) toast.error(t("Failed"), { description });
+        else toast.warning(t("Completed {count}", { count: result.succeeded }), { description });
+      }
+      if (result.succeeded > 0) {
+        if (detail && ids.includes(detail.id)) {
+          setDetail(null);
+          setUrlRef("");
+        }
+        refresh();
+      }
+      dispatch({ type: "selection/cleared" });
+      if (result.failed === 0) setArchiveTarget(null);
+    } catch (error) {
+      const message = String((error as Error)?.message ?? error);
+      toast.error(
+        archived ? t("Archive failed: {error}", { error: message }) : t("Restore failed: {error}", { error: message }),
+      );
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
+
   const openQuality = () => {
     setQualityOpen(true);
     setQualitySelected(new Set());
@@ -1162,7 +1222,7 @@ export default function AssetsPage() {
     try {
       const result =
         effectiveExportScope === "company"
-          ? await api.exportAssets({ format: exportFormat, companyId })
+          ? await api.exportAssets({ format: exportFormat, companyId, archived: archivedOnly })
           : await api.exportAssets({
               format: exportFormat,
               type: tab,
@@ -1171,6 +1231,7 @@ export default function AssetsPage() {
               unassigned: unassignedOnly,
               priorityBand: priorityBandParam || undefined,
               scored: scoredParam || undefined,
+              archived: archivedOnly,
             });
       const { blob, filename, truncated } = result;
       const href = URL.createObjectURL(blob);
@@ -1573,6 +1634,18 @@ export default function AssetsPage() {
                   visibleKeys={visibleColumnKeys}
                   onChange={(keys) => setVisibleColumnsByType((current) => ({ ...current, [tab]: keys }))}
                 />
+                <Button
+                  variant={archivedOnly ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-8 shrink-0"
+                  onClick={() => {
+                    setUrlArchived(archivedOnly ? "" : "1");
+                    dispatch({ type: "selection/cleared" });
+                  }}
+                >
+                  <ArchiveIcon className="size-3.5" />
+                  {archivedOnly ? t("Back to active assets") : t("Archived only")}
+                </Button>
               </div>
             )}
             {tab !== "overview" && tab !== "families" && (
@@ -1645,41 +1718,60 @@ export default function AssetsPage() {
                       {t("Clear selection")}
                     </Button>
                     <div className="ml-auto flex items-center gap-2">
+                      {!archivedOnly && (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={!canOperate || bulkMutating}
+                            onClick={openBulkOwner}
+                          >
+                            <UserRoundPlusIcon className="size-3.5" />
+                            {t("Change owner")}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={!canOperate || bulkMutating}
+                            onClick={() => openBulkTags("add")}
+                          >
+                            <TagIcon className="size-3.5" />
+                            {t("Add tags")}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={!canOperate || bulkMutating}
+                            onClick={() => openBulkTags("remove")}
+                          >
+                            <TagIcon className="size-3.5" />
+                            {t("Remove tags")}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={bulkEnriching}
+                            onClick={() => void enrichSelected()}
+                          >
+                            <SparklesIcon className="size-3.5" />
+                            {bulkEnriching ? t("Enriching…") : t("Enrich")}
+                          </Button>
+                        </>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={!canOperate || bulkMutating}
-                        onClick={openBulkOwner}
+                        disabled={!canOperate || archiveBusy}
+                        onClick={() => openArchive(Array.from(selected), !archivedOnly)}
                       >
-                        <UserRoundPlusIcon className="size-3.5" />
-                        {t("Change owner")}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={!canOperate || bulkMutating}
-                        onClick={() => openBulkTags("add")}
-                      >
-                        <TagIcon className="size-3.5" />
-                        {t("Add tags")}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={!canOperate || bulkMutating}
-                        onClick={() => openBulkTags("remove")}
-                      >
-                        <TagIcon className="size-3.5" />
-                        {t("Remove tags")}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={bulkEnriching}
-                        onClick={() => void enrichSelected()}
-                      >
-                        <SparklesIcon className="size-3.5" />
-                        {bulkEnriching ? t("Enriching…") : t("Enrich")}
+                        {archivedOnly ? (
+                          <ArchiveRestoreIcon className="size-3.5" />
+                        ) : (
+                          <ArchiveIcon className="size-3.5" />
+                        )}
+                        {archivedOnly
+                          ? t("Restore selected ({count})", { count: selected.size })
+                          : t("Archive selected ({count})", { count: selected.size })}
                       </Button>
                       <Button
                         variant="outline"
@@ -2091,6 +2183,17 @@ export default function AssetsPage() {
         ownerScope={ownerScope}
         companies={companies}
         onChanged={refresh}
+      />
+
+      <AssetArchiveDialog
+        target={archiveTarget}
+        reason={archiveReason}
+        busy={archiveBusy}
+        onReasonChange={setArchiveReason}
+        onOpenChange={(open) => {
+          if (!open && !archiveBusy) setArchiveTarget(null);
+        }}
+        onConfirm={() => void submitArchive()}
       />
 
       <Sheet open={qualityOpen} onOpenChange={setQualityOpen}>
@@ -2632,7 +2735,12 @@ function AssetRow({
         />
       </TableCell>
       {visibleColumns ? cells.map((cell, index) => (visibleColumns.has(index) ? cell : null)) : children}
-      <TableCell>
+      <TableCell className="whitespace-nowrap">
+        {asset.archived_at ? (
+          <Badge variant="outline" className="mr-1 h-5 px-1.5 font-normal text-[10px] text-muted-foreground">
+            {t("Archived")}
+          </Badge>
+        ) : null}
         <Button
           variant="ghost"
           size="icon"
@@ -3101,6 +3209,36 @@ function AssetDetailSheet({
   const { can } = useAuth();
   const correctionScope = companyId ? `company:${companyId}` : unassigned ? "unassigned" : "";
   const canCorrect = can("operate") && correctionScope !== "";
+  const canOperate = can("operate");
+  const [archiveOpen, setArchiveOpen] = React.useState(false);
+  const [archiveReason, setArchiveReason] = React.useState("");
+  const [archiveBusy, setArchiveBusy] = React.useState(false);
+  const submitAssetArchive = async () => {
+    if (!asset || archiveBusy) return;
+    const archived = !asset.archived_at;
+    const reason = archiveReason.trim();
+    if (archived && !reason) {
+      toast.error(t("Reason is required to archive."));
+      return;
+    }
+    setArchiveBusy(true);
+    try {
+      await api.archiveAsset(asset.id, archived, reason);
+      toast.success(archived ? t("Archived {count} assets", { count: 1 }) : t("Restored {count} assets", { count: 1 }));
+      setArchiveOpen(false);
+      setArchiveReason("");
+      const next = await api.asset(asset.id).catch(() => null);
+      if (next) onAssetUpdated(next);
+      onRefresh();
+    } catch (error) {
+      const message = String((error as Error)?.message ?? error);
+      toast.error(
+        archived ? t("Archive failed: {error}", { error: message }) : t("Restore failed: {error}", { error: message }),
+      );
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
   const onAssetUpdatedRef = React.useRef(onAssetUpdated);
   React.useEffect(() => {
     onAssetUpdatedRef.current = onAssetUpdated;
@@ -3553,6 +3691,14 @@ function AssetDetailSheet({
                       {asset.status_code}
                     </span>
                   )}
+                  {asset.archived_at ? (
+                    <Badge
+                      variant="outline"
+                      className="h-5 shrink-0 px-1.5 font-normal text-[10px] text-muted-foreground"
+                    >
+                      {t("Archived")}
+                    </Badge>
+                  ) : null}
                 </div>
                 <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
                   <TypeBadge type={asset.type} />
@@ -3565,7 +3711,7 @@ function AssetDetailSheet({
                 </SheetDescription>
               </div>
             </div>
-            {(href || asset.url || asset.domain || canCorrect) && (
+            {(href || asset.url || asset.domain || canCorrect || canOperate) && (
               <div className="mt-3 flex items-center gap-1">
                 {href && (
                   <Button size="sm" asChild>
@@ -3634,6 +3780,24 @@ function AssetDetailSheet({
                   <Button variant="ghost" size="sm" className="ml-auto gap-1.5" onClick={() => void openCorrection()}>
                     <PencilIcon className="size-3.5" />
                     {t("Correct fields")}
+                  </Button>
+                )}
+                {canOperate && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={cn("gap-1.5", !canCorrect && "ml-auto")}
+                    onClick={() => {
+                      setArchiveReason("");
+                      setArchiveOpen(true);
+                    }}
+                  >
+                    {asset.archived_at ? (
+                      <ArchiveRestoreIcon className="size-3.5" />
+                    ) : (
+                      <ArchiveIcon className="size-3.5" />
+                    )}
+                    {asset.archived_at ? t("Restore") : t("Archive")}
                   </Button>
                 )}
               </div>
@@ -4126,6 +4290,16 @@ function AssetDetailSheet({
           setCorrectionOpen(false);
           onRefresh();
         }}
+      />
+      <AssetArchiveDialog
+        target={archiveOpen ? { ids: [asset.id], archived: !asset.archived_at } : null}
+        reason={archiveReason}
+        busy={archiveBusy}
+        onReasonChange={setArchiveReason}
+        onOpenChange={(open) => {
+          if (!open && !archiveBusy) setArchiveOpen(false);
+        }}
+        onConfirm={() => void submitAssetArchive()}
       />
     </>
   );

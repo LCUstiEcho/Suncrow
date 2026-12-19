@@ -171,7 +171,7 @@ SELECT r.relation_kind, r.direction, r.state, r.source_kind, r.source_id,
        CASE WHEN r.from_ref_id=$1 THEN 'outgoing' ELSE 'incoming' END AS endpoint_role,
        other.id, other.plane, other.kind,
        COALESCE(NULLIF(other.display_name,''), other.ref_key), other.local_id,
-       r.last_seen, r.confirmed_at
+       r.last_seen, r.confirmed_at, (other.archived_at IS NOT NULL) AS other_archived
 FROM asset_relations r
 JOIN asset_refs other
   ON other.id = CASE WHEN r.from_ref_id=$1 THEN r.to_ref_id ELSE r.from_ref_id END
@@ -190,7 +190,7 @@ LIMIT $2`, refID, assetLinkPreviewLimit)
 		)
 		if err := relRows.Scan(&rel.RelationKind, &rel.Direction, &rel.State, &rel.SourceKind, &rel.SourceID,
 			&rel.Confidence, &rel.EndpointRole, &rel.OtherRefID, &rel.OtherPlane, &rel.OtherKind,
-			&rel.OtherName, &localID, &lastSeen, &confirmed); err != nil {
+			&rel.OtherName, &localID, &lastSeen, &confirmed, &rel.OtherArchived); err != nil {
 			relRows.Close()
 			return nil, err
 		}

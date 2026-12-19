@@ -34,8 +34,8 @@ JOIN intranet_host_addresses b
   ON b.owner_scope_id = a.owner_scope_id AND b.ip_address = a.ip_address AND b.host_ref_id > a.host_ref_id
 JOIN intranet_hosts ha ON ha.ref_id = a.host_ref_id AND ha.status <> 'deleted'
 JOIN intranet_hosts hb ON hb.ref_id = b.host_ref_id AND hb.status <> 'deleted'
-JOIN asset_refs r1 ON r1.id = a.host_ref_id AND r1.plane = 'intranet' AND r1.kind = 'host' AND r1.merged_into_ref_id IS NULL
-JOIN asset_refs r2 ON r2.id = b.host_ref_id AND r2.plane = 'intranet' AND r2.kind = 'host' AND r2.merged_into_ref_id IS NULL
+JOIN asset_refs r1 ON r1.id = a.host_ref_id AND r1.plane = 'intranet' AND r1.kind = 'host' AND r1.merged_into_ref_id IS NULL AND r1.archived_at IS NULL
+JOIN asset_refs r2 ON r2.id = b.host_ref_id AND r2.plane = 'intranet' AND r2.kind = 'host' AND r2.merged_into_ref_id IS NULL AND r2.archived_at IS NULL
 WHERE a.owner_scope_id = $1`,
 			},
 			{
@@ -49,8 +49,8 @@ JOIN intranet_host_addresses b
   ON b.owner_scope_id = a.owner_scope_id AND lower(b.mac_address) = lower(a.mac_address) AND b.host_ref_id > a.host_ref_id
 JOIN intranet_hosts ha ON ha.ref_id = a.host_ref_id AND ha.status <> 'deleted'
 JOIN intranet_hosts hb ON hb.ref_id = b.host_ref_id AND hb.status <> 'deleted'
-JOIN asset_refs r1 ON r1.id = a.host_ref_id AND r1.plane = 'intranet' AND r1.kind = 'host' AND r1.merged_into_ref_id IS NULL
-JOIN asset_refs r2 ON r2.id = b.host_ref_id AND r2.plane = 'intranet' AND r2.kind = 'host' AND r2.merged_into_ref_id IS NULL
+JOIN asset_refs r1 ON r1.id = a.host_ref_id AND r1.plane = 'intranet' AND r1.kind = 'host' AND r1.merged_into_ref_id IS NULL AND r1.archived_at IS NULL
+JOIN asset_refs r2 ON r2.id = b.host_ref_id AND r2.plane = 'intranet' AND r2.kind = 'host' AND r2.merged_into_ref_id IS NULL AND r2.archived_at IS NULL
 WHERE a.owner_scope_id = $1 AND btrim(a.mac_address) <> ''`,
 			},
 			{
@@ -63,8 +63,8 @@ FROM intranet_identities a
 JOIN intranet_identities b
   ON b.owner_scope_id = a.owner_scope_id AND b.ref_id > a.ref_id
  AND a.object_guid <> '' AND lower(a.object_guid) = lower(b.object_guid)
-JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'intranet' AND r1.kind = 'identity' AND r1.merged_into_ref_id IS NULL
-JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'intranet' AND r2.kind = 'identity' AND r2.merged_into_ref_id IS NULL
+JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'intranet' AND r1.kind = 'identity' AND r1.merged_into_ref_id IS NULL AND r1.archived_at IS NULL
+JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'intranet' AND r2.kind = 'identity' AND r2.merged_into_ref_id IS NULL AND r2.archived_at IS NULL
 WHERE a.owner_scope_id = $1 AND a.status <> 'deleted' AND b.status <> 'deleted'
 UNION ALL
 SELECT a.ref_id, b.ref_id, 'sid', lower(a.sid),
@@ -74,8 +74,8 @@ FROM intranet_identities a
 JOIN intranet_identities b
   ON b.owner_scope_id = a.owner_scope_id AND b.ref_id > a.ref_id
  AND a.sid <> '' AND lower(a.sid) = lower(b.sid)
-JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'intranet' AND r1.kind = 'identity' AND r1.merged_into_ref_id IS NULL
-JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'intranet' AND r2.kind = 'identity' AND r2.merged_into_ref_id IS NULL
+JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'intranet' AND r1.kind = 'identity' AND r1.merged_into_ref_id IS NULL AND r1.archived_at IS NULL
+JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'intranet' AND r2.kind = 'identity' AND r2.merged_into_ref_id IS NULL AND r2.archived_at IS NULL
 WHERE a.owner_scope_id = $1 AND a.status <> 'deleted' AND b.status <> 'deleted'
 UNION ALL
 SELECT a.ref_id, b.ref_id, 'upn', lower(a.upn),
@@ -85,8 +85,8 @@ FROM intranet_identities a
 JOIN intranet_identities b
   ON b.owner_scope_id = a.owner_scope_id AND b.ref_id > a.ref_id
  AND a.upn <> '' AND lower(a.upn) = lower(b.upn)
-JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'intranet' AND r1.kind = 'identity' AND r1.merged_into_ref_id IS NULL
-JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'intranet' AND r2.kind = 'identity' AND r2.merged_into_ref_id IS NULL
+JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'intranet' AND r1.kind = 'identity' AND r1.merged_into_ref_id IS NULL AND r1.archived_at IS NULL
+JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'intranet' AND r2.kind = 'identity' AND r2.merged_into_ref_id IS NULL AND r2.archived_at IS NULL
 WHERE a.owner_scope_id = $1 AND a.status <> 'deleted' AND b.status <> 'deleted'`,
 			},
 		}
@@ -104,8 +104,8 @@ JOIN cloud_applications b
   ON b.owner_scope_id = a.owner_scope_id AND b.ref_id > a.ref_id
  AND b.cloud_tenant_ref_id <> a.cloud_tenant_ref_id
  AND btrim(a.app_id) <> '' AND lower(btrim(a.app_id)) = lower(btrim(b.app_id))
-JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'cloud' AND r1.kind = 'app_sp' AND r1.merged_into_ref_id IS NULL
-JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'cloud' AND r2.kind = 'app_sp' AND r2.merged_into_ref_id IS NULL
+JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'cloud' AND r1.kind = 'app_sp' AND r1.merged_into_ref_id IS NULL AND r1.archived_at IS NULL
+JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'cloud' AND r2.kind = 'app_sp' AND r2.merged_into_ref_id IS NULL AND r2.archived_at IS NULL
 WHERE a.owner_scope_id = $1 AND a.status <> 'deleted' AND b.status <> 'deleted'
 UNION ALL
 SELECT a.ref_id, b.ref_id, 'device_id', lower(btrim(a.device_id)),
@@ -116,8 +116,8 @@ JOIN cloud_devices b
   ON b.owner_scope_id = a.owner_scope_id AND b.ref_id > a.ref_id
  AND b.cloud_tenant_ref_id <> a.cloud_tenant_ref_id
  AND btrim(a.device_id) <> '' AND lower(btrim(a.device_id)) = lower(btrim(b.device_id))
-JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'cloud' AND r1.kind = 'device' AND r1.merged_into_ref_id IS NULL
-JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'cloud' AND r2.kind = 'device' AND r2.merged_into_ref_id IS NULL
+JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'cloud' AND r1.kind = 'device' AND r1.merged_into_ref_id IS NULL AND r1.archived_at IS NULL
+JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'cloud' AND r2.kind = 'device' AND r2.merged_into_ref_id IS NULL AND r2.archived_at IS NULL
 WHERE a.owner_scope_id = $1 AND a.status <> 'deleted' AND b.status <> 'deleted'
 UNION ALL
 SELECT a.ref_id, b.ref_id, 'object_id', lower(btrim(a.object_id)),
@@ -128,8 +128,8 @@ JOIN cloud_identities b
   ON b.owner_scope_id = a.owner_scope_id AND b.ref_id > a.ref_id
  AND b.cloud_tenant_ref_id <> a.cloud_tenant_ref_id
  AND btrim(a.object_id) <> '' AND lower(btrim(a.object_id)) = lower(btrim(b.object_id))
-JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'cloud' AND r1.kind = 'identity_principal' AND r1.merged_into_ref_id IS NULL
-JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'cloud' AND r2.kind = 'identity_principal' AND r2.merged_into_ref_id IS NULL
+JOIN asset_refs r1 ON r1.id = a.ref_id AND r1.plane = 'cloud' AND r1.kind = 'identity_principal' AND r1.merged_into_ref_id IS NULL AND r1.archived_at IS NULL
+JOIN asset_refs r2 ON r2.id = b.ref_id AND r2.plane = 'cloud' AND r2.kind = 'identity_principal' AND r2.merged_into_ref_id IS NULL AND r2.archived_at IS NULL
 WHERE a.owner_scope_id = $1 AND a.status <> 'deleted' AND b.status <> 'deleted'`,
 			},
 		}
