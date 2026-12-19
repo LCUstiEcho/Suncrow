@@ -751,6 +751,36 @@ export interface AssetPlaneItem {
   screenshot_artifact_id?: number;
 }
 
+export interface AssetFieldProvenanceClaim {
+  value: unknown;
+  source_kind: string;
+  source_id?: string;
+  method?: string;
+  observed_at: string;
+  confidence: number;
+  policy: string;
+  priority: number;
+  reason?: string;
+}
+
+export interface AssetFieldProvenanceField {
+  field: string;
+  policy: string;
+  current: AssetFieldProvenanceClaim;
+  members?: AssetFieldProvenanceClaim[];
+  rejected?: AssetFieldProvenanceClaim[];
+}
+
+export interface AssetFieldProvenanceMissing {
+  field: string;
+  reason?: string;
+}
+
+export interface AssetFieldProvenance {
+  fields: AssetFieldProvenanceField[];
+  missing: AssetFieldProvenanceMissing[];
+}
+
 export interface AssetPlaneFacetValue {
   value: string;
   label: string;

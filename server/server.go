@@ -1243,6 +1243,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/asset-planes/{plane}/items/{refId}", perm.View, s.getAssetPlaneItem)
 	s.handle(mux, "GET /api/asset-planes/{plane}/items/export", perm.View, s.exportAssetPlaneItems)
 	s.handle(mux, "GET /api/asset-planes/{plane}/items/{refId}/links", perm.View, s.assetPlaneItemLinks)
+	s.handle(mux, "GET /api/asset-planes/{plane}/items/{refId}/field-provenance", perm.View, s.assetPlaneItemFieldProvenance)
 	s.handle(mux, "GET /api/asset-planes/{plane}/items/{refId}/screenshot", perm.View, s.assetPlaneItemScreenshot)
 	s.handle(mux, "PATCH /api/asset-planes/{plane}/items/{refId}/owner", perm.Operate, s.reassignAssetPlaneOwner)
 	s.handle(mux, "POST /api/asset-planes/{plane}/items/batch/owner", perm.Operate, s.batchReassignAssetPlaneOwner)

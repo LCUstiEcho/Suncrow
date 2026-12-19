@@ -307,13 +307,7 @@ func claimFieldName(raw string) string {
 }
 
 func isSkippedClaimField(field string) bool {
-	switch field {
-	case "", "extra", "network_scope_id", "host_ref_id", "service_ref_id", "app_ref_id", "ad_domain_ref_id",
-		"company_id", "operating_system_missing", "status":
-		return true
-	default:
-		return false
-	}
+	return assetplane.ClaimFieldSkipped(field)
 }
 
 func normalizeClaimValue(value any) any {

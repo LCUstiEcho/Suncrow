@@ -208,3 +208,27 @@ func TestSourcePriorityAndPolicies(t *testing.T) {
 		t.Fatal("agent confidence cap must not exceed scan worker")
 	}
 }
+
+func TestClaimFieldAllowedIncludesNormalizedIdentifierAliases(t *testing.T) {
+	for _, tc := range []struct {
+		plane string
+		kind  string
+		field string
+		want  bool
+	}{
+		{PlaneIntranet, "host", "operating_system", true},
+		{PlaneIntranet, "host", "object_guid", true},
+		{PlaneIntranet, "host", "sid", true},
+		{PlaneIntranet, "identity", "object_guid", true},
+		{PlaneCloud, "aad_tenant", "tenant_id", true},
+		{PlaneCloud, "app_sp", "app_id", true},
+		{PlaneIntranet, "host", "extra", false},
+		{PlaneIntranet, "host", "password", false},
+		{PlaneExternal, "subdomain", "domain", true},
+	} {
+		if got := ClaimFieldAllowed(tc.plane, tc.kind, tc.field); got != tc.want {
+			t.Errorf("ClaimFieldAllowed(%q, %q, %q) = %v, want %v",
+				tc.plane, tc.kind, tc.field, got, tc.want)
+		}
+	}
+}

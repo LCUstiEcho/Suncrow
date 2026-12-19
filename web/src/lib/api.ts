@@ -35,6 +35,7 @@ import type {
   AssetFacets,
   AssetFamilyDetail,
   AssetFamilySummary,
+  AssetFieldProvenance,
   AssetHealth,
   AssetIngestBatch,
   AssetIngestBatchItem,
@@ -1139,6 +1140,11 @@ export const api = {
     const p = new URLSearchParams();
     if (ownerScope) p.set("owner_scope", ownerScope);
     return get<AssetPlaneDetail>(`/asset-planes/${plane}/items/${refId}?${p.toString()}`);
+  },
+  assetPlaneFieldProvenance: (plane: AssetPlaneKind, refId: number, ownerScope: string) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return get<AssetFieldProvenance>(`/asset-planes/${plane}/items/${refId}/field-provenance?${p.toString()}`);
   },
   assetPlaneExport: async (
     plane: AssetPlaneKind,

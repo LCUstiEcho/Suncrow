@@ -55,6 +55,8 @@ import { formatShortDateTime } from "@/lib/format";
 import { updateQuery } from "@/lib/navigation";
 import type {
   AssetBatchResult,
+  AssetFieldProvenance,
+  AssetFieldProvenanceClaim,
   AssetLinks,
   AssetOwnerScope,
   AssetPlaneCapability,
@@ -562,6 +564,9 @@ export function AssetPlanePanel({
   const [selectedRefId, setSelectedRefId] = React.useState<number | null>(null);
   const [detail, setDetail] = React.useState<AssetPlaneDetail | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
+  const [fieldProvenance, setFieldProvenance] = React.useState<AssetFieldProvenance | null>(null);
+  const [fieldProvenanceLoading, setFieldProvenanceLoading] = React.useState(false);
+  const [fieldProvenanceError, setFieldProvenanceError] = React.useState("");
   const [capabilityDialog, setCapabilityDialog] = React.useState<AssetPlaneCapability | null>(null);
   const [sourcesManagerOpen, setSourcesManagerOpen] = React.useState(false);
   const [reassignOpen, setReassignOpen] = React.useState(false);
@@ -605,6 +610,8 @@ export function AssetPlanePanel({
     setSelectedRefId(null);
     setSelectedRefs(new Set());
     setDetail(null);
+    setFieldProvenance(null);
+    setFieldProvenanceError("");
     setLinks(null);
     setLinksError("");
     setExpandedFacets(new Set());
@@ -698,6 +705,8 @@ export function AssetPlanePanel({
   const closeItem = React.useCallback(() => {
     setSelectedRefId(null);
     setDetail(null);
+    setFieldProvenance(null);
+    setFieldProvenanceError("");
     setLinks(null);
     setLinksError("");
     setUrlRef("");
@@ -857,6 +866,35 @@ export function AssetPlanePanel({
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshTick is an explicit manual reload trigger.
   React.useEffect(() => {
     if (selectedRefId == null) {
+      setFieldProvenance(null);
+      setFieldProvenanceError("");
+      setFieldProvenanceLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setFieldProvenanceLoading(true);
+    setFieldProvenanceError("");
+    api
+      .assetPlaneFieldProvenance(plane, selectedRefId, ownerScope)
+      .then((data) => {
+        if (!cancelled) setFieldProvenance(data);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setFieldProvenance(null);
+        setFieldProvenanceError(String((error as Error)?.message ?? error));
+      })
+      .finally(() => {
+        if (!cancelled) setFieldProvenanceLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [plane, ownerScope, selectedRefId, refreshTick]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshTick is an explicit manual reload trigger.
+  React.useEffect(() => {
+    if (selectedRefId == null) {
       setLinks(null);
       setLinksError("");
       return;
@@ -973,6 +1011,8 @@ export function AssetPlanePanel({
       setReassignOpen(false);
       setSelectedRefId(null);
       setDetail(null);
+      setFieldProvenance(null);
+      setFieldProvenanceError("");
       refresh();
     } catch (error) {
       toast.error(
@@ -2026,6 +2066,10 @@ export function AssetPlanePanel({
                 links={links}
                 linksLoading={linksLoading}
                 linksError={linksError}
+                fieldProvenance={fieldProvenance}
+                fieldProvenanceLoading={fieldProvenanceLoading}
+                fieldProvenanceError={fieldProvenanceError}
+                onReloadFieldProvenance={refresh}
                 onOpenFinding={(id) => {
                   closeItem();
                   router.push(`/function/findings/detail?id=${id}`);
@@ -2531,6 +2575,227 @@ function EmptyPlaneState({
   );
 }
 
+function provenancePolicyLabel(policy: string): string {
+  switch (policy) {
+    case "scalar":
+      return planeText("单值优先", "Highest-ranked value");
+    case "immutable":
+      return planeText("不可变", "Immutable");
+    case "set_union":
+      return planeText("并集", "Set union");
+    case "snapshot_set":
+      return planeText("快照集合", "Snapshot set");
+    default:
+      return policy;
+  }
+}
+
+function provenanceReasonLabel(reason?: string): string {
+  switch (reason) {
+    case "lower_priority":
+      return planeText("来源优先级较低", "Lower source priority");
+    case "lower_confidence":
+      return planeText("置信度较低", "Lower confidence");
+    case "older_observed_at":
+      return planeText("观测时间较早", "Older observation");
+    case "tie_break_source":
+      return planeText("来源排序靠后", "Source tie-break");
+    default:
+      return reason ?? "";
+  }
+}
+
+function ProvenanceClaimDetail({
+  claim,
+  showReason = false,
+}: {
+  claim: AssetFieldProvenanceClaim;
+  showReason?: boolean;
+}) {
+  const value = formatFieldValue(claim.value) || "—";
+  const confidence = Number.isFinite(claim.confidence) ? `${Math.round(claim.confidence * 100)}%` : "—";
+  return (
+    <div className="rounded-lg border border-border/70 bg-background/70 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+        <Badge variant="outline" className="font-normal">
+          {sourceLabel(claim.source_kind)}
+        </Badge>
+        {claim.source_id && (
+          <code className="max-w-44 truncate font-mono text-muted-foreground" title={claim.source_id}>
+            {claim.source_id}
+          </code>
+        )}
+        {claim.method && <span className="text-muted-foreground">{claim.method}</span>}
+        <span className="text-muted-foreground tabular-nums">
+          {formatShortDateTime(claim.observed_at, { seconds: false })}
+        </span>
+        <span className="text-muted-foreground tabular-nums">{confidence}</span>
+        <span className="text-muted-foreground tabular-nums">P{claim.priority}</span>
+        {showReason && claim.reason && (
+          <Badge
+            variant="outline"
+            className="border-amber-500/30 bg-amber-500/[0.06] font-normal text-amber-700 dark:text-amber-400"
+          >
+            {provenanceReasonLabel(claim.reason)}
+          </Badge>
+        )}
+      </div>
+      <div className="mt-1.5 break-words text-xs leading-relaxed">{value}</div>
+    </div>
+  );
+}
+
+function FieldProvenanceSection({
+  provenance,
+  loading,
+  error,
+  onReload,
+}: {
+  provenance: AssetFieldProvenance | null;
+  loading: boolean;
+  error: string;
+  onReload: () => void;
+}) {
+  const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set());
+  const fields = provenance?.fields ?? [];
+  const toggle = (field: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(field)) next.delete(field);
+      else next.add(field);
+      return next;
+    });
+  };
+  return (
+    <section>
+      <h3 className="mb-1 flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
+        {planeText("字段来源", "Field provenance")}
+        {!loading && !error && <span className="font-mono text-[10px] opacity-70">{fields.length}</span>}
+      </h3>
+      <p className="mb-2 text-muted-foreground text-[11px] leading-relaxed">
+        {planeText(
+          "展示每个字段当前生效的来源，以及被覆盖的主张；同一来源的历史旧值不会在此返回。",
+          "Shows the effective source for each field and superseded claims. Previous values from the same source are not kept as history.",
+        )}
+      </p>
+      {loading ? (
+        <div className="space-y-2">
+          <Skeleton className="h-16 w-full rounded-lg" />
+          <Skeleton className="h-16 w-full rounded-lg" />
+        </div>
+      ) : error ? (
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+          <span className="min-w-0 break-words">
+            {planeText("字段来源加载失败：", "Failed to load field provenance: ")}
+            {error}
+          </span>
+          <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-[11px]" onClick={onReload}>
+            {planeText("重试", "Retry")}
+          </Button>
+        </div>
+      ) : fields.length === 0 ? (
+        <p className="rounded-lg border border-dashed bg-muted/10 px-3 py-3 text-muted-foreground text-xs">
+          {planeText("暂无可追溯的字段主张。", "No field claims are available for provenance yet.")}
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {fields.map((field) => {
+            const isExpanded = expanded.has(field.field);
+            const rejected = field.rejected ?? [];
+            const members = field.members ?? [];
+            return (
+              <div key={field.field} className="overflow-hidden rounded-lg border border-border/70 bg-muted/10">
+                <button
+                  type="button"
+                  className="flex w-full items-start gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted/20"
+                  aria-expanded={isExpanded}
+                  onClick={() => toggle(field.field)}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-xs">{fieldLabel(field.field)}</span>
+                      <Badge variant="secondary" className="font-normal text-[10px]">
+                        {provenancePolicyLabel(field.policy)}
+                      </Badge>
+                      {rejected.length > 0 && (
+                        <span className="text-[10px] text-muted-foreground">
+                          {planeText(`${rejected.length} 条落选`, `${rejected.length} rejected`)}
+                        </span>
+                      )}
+                    </span>
+                    <span className="mt-1 block break-words text-xs leading-relaxed">
+                      {formatFieldValue(field.current.value) || "—"}
+                    </span>
+                    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                      <Badge variant="outline" className="font-normal">
+                        {sourceLabel(field.current.source_kind)}
+                      </Badge>
+                      <span className="tabular-nums">
+                        {formatShortDateTime(field.current.observed_at, { seconds: false })}
+                      </span>
+                      {Number.isFinite(field.current.confidence) && (
+                        <span className="tabular-nums">{Math.round(field.current.confidence * 100)}%</span>
+                      )}
+                      <span className="tabular-nums">P{field.current.priority}</span>
+                    </span>
+                  </span>
+                  <ChevronRightIcon
+                    className={cn(
+                      "mt-1 size-3.5 shrink-0 text-muted-foreground transition-transform",
+                      isExpanded && "rotate-90",
+                    )}
+                  />
+                </button>
+                {isExpanded && (
+                  <div className="space-y-2.5 border-t border-border/70 px-3 py-2.5">
+                    <div>
+                      <div className="mb-1.5 font-medium text-[10px] text-muted-foreground">
+                        {planeText("当前生效主张", "Effective claim")}
+                      </div>
+                      <ProvenanceClaimDetail claim={field.current} />
+                    </div>
+                    {members.length > 0 && (
+                      <div>
+                        <div className="mb-1.5 font-medium text-[10px] text-muted-foreground">
+                          {planeText("生效来源", "Effective sources")} · {members.length}
+                        </div>
+                        <div className="space-y-1.5">
+                          {members.map((claim, index) => (
+                            <ProvenanceClaimDetail
+                              key={`${claim.source_kind}:${claim.source_id ?? ""}:${claim.observed_at}:${index}`}
+                              claim={claim}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {rejected.length > 0 && (
+                      <div>
+                        <div className="mb-1.5 font-medium text-[10px] text-muted-foreground">
+                          {planeText("落选主张", "Rejected claims")} · {rejected.length}
+                        </div>
+                        <div className="space-y-1.5">
+                          {rejected.map((claim, index) => (
+                            <ProvenanceClaimDetail
+                              key={`${claim.source_kind}:${claim.source_id ?? ""}:${claim.observed_at}:${index}`}
+                              claim={claim}
+                              showReason
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function DetailBody({
   detail,
   ownerLabel,
@@ -2540,6 +2805,10 @@ function DetailBody({
   links,
   linksLoading,
   linksError,
+  fieldProvenance,
+  fieldProvenanceLoading,
+  fieldProvenanceError,
+  onReloadFieldProvenance,
   onOpenFinding,
   onOpenTask,
   onOpenRelation,
@@ -2554,6 +2823,10 @@ function DetailBody({
   links: AssetLinks | null;
   linksLoading: boolean;
   linksError: string;
+  fieldProvenance: AssetFieldProvenance | null;
+  fieldProvenanceLoading: boolean;
+  fieldProvenanceError: string;
+  onReloadFieldProvenance: () => void;
   onOpenFinding: (id: number) => void;
   onOpenTask: (id: number) => void;
   onOpenRelation: (relation: AssetPlaneRelation) => void;
@@ -2567,6 +2840,9 @@ function DetailBody({
     return text ? ([[key, text]] as const) : [];
   });
   const missingFields = item.missing_fields ?? [];
+  const missingReasons = new Map(
+    (fieldProvenance?.missing ?? []).flatMap((entry) => (entry.reason ? [[entry.field, entry.reason] as const] : [])),
+  );
   const rawExtra = detail.fields.extra;
   const extraEntries =
     rawExtra && typeof rawExtra === "object" && !Array.isArray(rawExtra)
@@ -2723,15 +2999,19 @@ function DetailBody({
             {planeText("待补全字段", "Fields pending completion")}
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {missingFields.map((field) => (
-              <Badge
-                key={field}
-                variant="outline"
-                className="border-amber-500/25 bg-background/50 text-[10px] font-normal"
-              >
-                {fieldLabel(field)}
-              </Badge>
-            ))}
+            {missingFields.map((field) => {
+              const reason = missingReasons.get(field);
+              return (
+                <Badge
+                  key={field}
+                  variant="outline"
+                  className="border-amber-500/25 bg-background/50 text-[10px] font-normal"
+                >
+                  {fieldLabel(field)}
+                  {reason ? ` · ${provenanceReasonLabel(reason)}` : ""}
+                </Badge>
+              );
+            })}
           </div>
         </section>
       )}
@@ -2757,6 +3037,13 @@ function DetailBody({
           </dl>
         </section>
       )}
+
+      <FieldProvenanceSection
+        provenance={fieldProvenance}
+        loading={fieldProvenanceLoading}
+        error={fieldProvenanceError}
+        onReload={onReloadFieldProvenance}
+      />
 
       {extraEntries.length > 0 && (
         <section>

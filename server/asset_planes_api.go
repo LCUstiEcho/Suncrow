@@ -237,6 +237,35 @@ func (s *Server) getAssetPlaneItem(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, redactAssetPlaneDetail(detail))
 }
 
+func (s *Server) assetPlaneItemFieldProvenance(w http.ResponseWriter, r *http.Request) {
+	store := s.assetPlaneStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	refID, err := strconv.ParseInt(r.PathValue("refId"), 10, 64)
+	if err != nil || refID <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid ref id")
+		return
+	}
+	scope, ok := s.ownerScopeForRequest(w, r)
+	if !ok {
+		return
+	}
+	provenance, err := store.FieldProvenance(r.PathValue("plane"), scope, refID)
+	if err != nil {
+		if errors.Is(err, db.ErrAssetPlaneNotFound) {
+			writeErr(w, http.StatusNotFound, "asset not found")
+		} else if strings.HasPrefix(err.Error(), "invalid asset plane") {
+			writeErr(w, http.StatusBadRequest, sanitizeAssetPlaneError(err.Error(), nil))
+		} else {
+			writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, assetplane.RedactJSONValue(provenance))
+}
+
 // GET /api/asset-planes/{plane}/items/{refId}/links
 func (s *Server) assetPlaneItemLinks(w http.ResponseWriter, r *http.Request) {
 	store := s.assetPlaneStore()

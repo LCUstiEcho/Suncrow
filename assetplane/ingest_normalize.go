@@ -123,6 +123,41 @@ var allowedFields = map[string]map[string]bool{
 	},
 }
 
+// ClaimFieldAllowed reports whether a field can participate in the
+// field-level provenance projection for a plane and kind. It covers both
+// observed fields and stable identifiers stored by the ingest pipeline.
+func ClaimFieldAllowed(plane, kind, field string) bool {
+	key := plane + ":" + kind
+	field = strings.TrimSpace(field)
+	if field == "" || ClaimFieldSkipped(field) {
+		return false
+	}
+	if allowedFields[key][field] || allowedIdentifiers[key][field] {
+		return true
+	}
+	// Ingest normalizes several identifier aliases before storing field claims.
+	switch field {
+	case "object_guid":
+		return allowedIdentifiers[key]["ad_object_guid"] || allowedIdentifiers[key]["object_guid"]
+	case "sid":
+		return allowedIdentifiers[key]["ad_sid"] || allowedIdentifiers[key]["sid"]
+	default:
+		return false
+	}
+}
+
+// ClaimFieldSkipped reports fields that are transport or relationship
+// plumbing rather than user-visible asset observations.
+func ClaimFieldSkipped(field string) bool {
+	switch field {
+	case "", "extra", "network_scope_id", "host_ref_id", "service_ref_id", "app_ref_id", "ad_domain_ref_id",
+		"company_id", "operating_system_missing", "status":
+		return true
+	default:
+		return false
+	}
+}
+
 // ValidKindsForPlane lists the ingest kinds supported by a resource plane.
 func ValidKindsForPlane(plane string) []string {
 	kinds := allowedIngestKinds[plane]
