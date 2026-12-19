@@ -50,7 +50,8 @@ in Chinese.
 | --- | --- | --- |
 | [`asset-resource-planes-design.zh-CN.md`](asset-resource-planes-design.zh-CN.md) | External / intranet / cloud resource planes, object model, ownership and page design. | Design / Implementation notes |
 | [`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md) | Unified external / intranet / cloud ingest contract, identity normalization, idempotency, snapshots and phased rollout. | Design / Roadmap |
-| [`asset-plane-deepening-design.zh-CN.md`](asset-plane-deepening-design.zh-CN.md) | Next asset-page iteration: external sorting, related links and governance center; intranet screenshots and search parity; cloud source fix. | Design / Planned |
+| [`asset-plane-deepening-design.zh-CN.md`](asset-plane-deepening-design.zh-CN.md) | Next asset-page iteration: external sorting, related links and governance center; intranet screenshots and search parity; cloud source fix. | Design / Implemented |
+| [`asset-company-optimization-design.zh-CN.md`](asset-company-optimization-design.zh-CN.md) | Next asset and company iteration: risk-priority sorting, company top-risk assets, three-plane tool parity, saved views, duplicate-merge preview, field provenance, ownership and archive, company analytics and agent query parity. | Design / Proposed |
 | [`collection-plugins.zh-CN.md`](collection-plugins.zh-CN.md) | Declarative HTTP JSON collector manifests, Ed25519 signatures, registries, quarantine and revocation. | Guide |
 | [`asset-ingest-hooks.zh-CN.md`](asset-ingest-hooks.zh-CN.md) | Durable outbox delivery, HMAC signing, filters, SSRF guards and retry semantics. | Guide |
 | [`scan-content-sources.zh-CN.md`](scan-content-sources.zh-CN.md) | Signed scan-content sources, update flow and verification rules. | Guide |

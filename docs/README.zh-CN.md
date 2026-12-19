@@ -48,7 +48,8 @@ English: [Documentation index](README.md)
 | --- | --- | --- |
 | [`asset-resource-planes-design.zh-CN.md`](asset-resource-planes-design.zh-CN.md) | 外网/内网/云资源域、对象模型、归属与页面设计。 | 设计 / 实现说明 |
 | [`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md) | 外网/内网/云统一导入契约、身份归一、幂等、快照与分阶段落地。 | 设计 / 路线图 |
-| [`asset-plane-deepening-design.zh-CN.md`](asset-plane-deepening-design.zh-CN.md) | 资产页下一轮深化：外网排序/详情关联/治理中心，内网截图与检索对齐，云数据源修复。 | 设计 / 待实施 |
+| [`asset-plane-deepening-design.zh-CN.md`](asset-plane-deepening-design.zh-CN.md) | 资产页下一轮深化：外网排序/详情关联/治理中心，内网截图与检索对齐，云数据源修复。 | 设计 / 已实施 |
+| [`asset-company-optimization-design.zh-CN.md`](asset-company-optimization-design.zh-CN.md) | 资产与企业下一轮优化：风险优先级排序、企业重点资产、三域工具对齐、保存视图、重复合并预演、字段来源、归属与归档、企业分析与 Agent 口径。 | 设计 / 待评审 |
 | [`collection-plugins.zh-CN.md`](collection-plugins.zh-CN.md) | 声明式 HTTP JSON 采集清单、Ed25519 签名、注册源、隔离与撤销。 | 指南 |
 | [`asset-ingest-hooks.zh-CN.md`](asset-ingest-hooks.zh-CN.md) | 持久化 outbox 投递、HMAC 签名、过滤、SSRF 防护与重试语义。 | 指南 |
 | [`scan-content-sources.zh-CN.md`](scan-content-sources.zh-CN.md) | 签名扫描内容源、更新流程与校验规则。 | 指南 |
