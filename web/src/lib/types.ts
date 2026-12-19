@@ -1258,6 +1258,37 @@ export interface CompanyAssetAnalytics {
   };
 }
 
+export interface CompanyAssetSnapshotGapItem {
+  ref_id: number;
+  kind: string;
+  name: string;
+  missing_fields: string[];
+}
+
+export interface CompanyAssetSnapshotSummary {
+  planes: CompanyAssetPlaneCounts;
+  priority: AssetPriorityBandCounts;
+  relations: AssetPlaneRelationStat[];
+  coverage: {
+    external: CompanyAssetCoverage;
+    intranet: CompanyAssetCoverage;
+    cloud: CompanyAssetCoverage;
+  };
+  missing_top: {
+    intranet: CompanyAssetSnapshotGapItem[];
+    cloud: CompanyAssetSnapshotGapItem[];
+  };
+}
+
+export interface CompanyAssetSnapshot {
+  id: number;
+  company_id: number;
+  created_by: string;
+  created_at: string;
+  note: string;
+  summary: CompanyAssetSnapshotSummary;
+}
+
 export interface AssetFamilySummary {
   root_domain: string;
   root_domain_count: number;

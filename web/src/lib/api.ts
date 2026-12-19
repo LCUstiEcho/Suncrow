@@ -97,6 +97,7 @@ import type {
   Company,
   CompanyAssetAnalytics,
   CompanyAssetAnalyticsDays,
+  CompanyAssetSnapshot,
   CompanyAuthorization,
   CompanyAuthorizationCreate,
   CompanyRiskAssets,
@@ -1699,6 +1700,23 @@ export const api = {
   companyRiskAssets: (id: number, limit = 10) => get<CompanyRiskAssets>(`/companies/${id}/risk-assets?limit=${limit}`),
   companyAssetAnalytics: (id: number, days: CompanyAssetAnalyticsDays = 30) =>
     get<CompanyAssetAnalytics>(`/companies/${id}/asset-analytics?days=${days}`),
+  companyAssetSnapshots: (id: number) =>
+    get<{ company_id: number; snapshots: CompanyAssetSnapshot[] }>(`/companies/${id}/asset-snapshots`),
+  companyAssetSnapshot: (id: number, snapshotId: number) =>
+    get<CompanyAssetSnapshot>(`/companies/${id}/asset-snapshots/${snapshotId}`),
+  createCompanyAssetSnapshot: (id: number, note: string) =>
+    post<CompanyAssetSnapshot>(`/companies/${id}/asset-snapshots`, { note }),
+  exportCompanyAssets: async (id: number, format: "xlsx" | "csv") => {
+    const r = await apiFetch(`/companies/${id}/assets/export?format=${format}`);
+    if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
+    const disposition = r.headers.get("Content-Disposition") ?? "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    return {
+      blob: await r.blob(),
+      filename: match?.[1] ?? `company-${id}-assets.${format === "csv" ? "zip" : "xlsx"}`,
+      truncated: r.headers.get("X-Suncrow-Truncated") === "1",
+    };
+  },
   createCompany: (name: string, scope: CompanyScopeRule[]) =>
     post<{ id: number; created: boolean; scope_added?: number; scope_invalid?: number; scope_errors?: string[] }>(
       "/companies",
