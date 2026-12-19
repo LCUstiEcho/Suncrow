@@ -995,6 +995,45 @@ export interface AssetPriorityBandCounts {
   };
 }
 
+/** One external asset in the company "key assets" card (GET /api/companies/{id}/risk-assets). */
+export interface CompanyRiskTopAsset {
+  asset_id: number;
+  name: string;
+  type: string;
+  priority_score: number | null;
+  priority_band: string;
+  entry_kind: string;
+  score_status: string;
+  scored_at?: string | null;
+}
+
+export interface CompanyRiskExternal {
+  scored: boolean;
+  total: number;
+  total_scored: number;
+  bands: AssetPriorityBandCounts["bands"];
+  top: CompanyRiskTopAsset[];
+}
+
+export interface CompanyRiskGapItem {
+  ref_id: number;
+  kind: string;
+  name: string;
+  missing_fields: string[];
+}
+
+export interface CompanyRiskPlaneGaps {
+  scored: boolean;
+  top_gaps: CompanyRiskGapItem[];
+}
+
+export interface CompanyRiskAssets {
+  company_id: number;
+  external: CompanyRiskExternal;
+  intranet: CompanyRiskPlaneGaps;
+  cloud: CompanyRiskPlaneGaps;
+}
+
 export interface AssetFamilySummary {
   root_domain: string;
   root_domain_count: number;

@@ -47,7 +47,9 @@ export function priorityBandLabel(band: string): string {
 // A score that is stale, waiting for a recompute or failed must not look like
 // a current score. It keeps its numeric value (no silent demotion or zeroing)
 // and is flagged with an explicit status note instead.
-function priorityStatusNote(status: string | undefined): { label: string; className: string; dot: string } | null {
+export function priorityStatusNote(
+  status: string | undefined,
+): { label: string; className: string; dot: string } | null {
   switch (status) {
     case "stale":
       return {

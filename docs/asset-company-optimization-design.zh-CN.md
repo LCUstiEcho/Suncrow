@@ -142,6 +142,7 @@
 ```
 
 - 统计口径：`bands / unscored / total` 均以**每个资产的最高入口分**为单位（与列表 `priority` 字段一致），不是入口级计数；另返回 `total` 便于对账。外网 Top 按 1.1 的同一全序取前 N（分数优先，`stale` 仅同分降权），每条附带 `score_status`，`stale / recompute_pending / error` 必须显式标注；`scored: true` 只表示该域存在评分数据，不代表全部资产都已评分。内网 / 云没有评分，只返回“信息缺口最大”的条目并标注 `scored: false`，字段名不叫 score。2.3 归档落地后，本接口的全部计数与 Top 默认排除 `archived_at IS NOT NULL`；P1 落地前无归档列，按全量统计。
+- Top 范围：`top` 只包含**已生成评分记录**的外网资产（含 `insufficient_data`），从未评分的资产不会出现在重点资产中；`unscored` 仅在风险构成里单列数量。`total_scored` 等于有评分记录的资产数，`total` 为企业外网资产总数，`bands` 六档之和等于 `total`。内网 / 云按缺失字段数量降序、`last_seen` 倒序、`ref_id` 倒序取前 N；企业尚未建立内网 / 云归属范围时返回空数组而不是报错。
 
 **前端（企业详情页）**
 
@@ -537,7 +538,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 ## 9. 验收清单
 
 - [x] 1.1 外网 `sort=priority`、`priority_band` / `scored` 过滤（7 个 `Query*Sorted` 分支共用谓词）、URL 持久化、单测
-- [ ] 1.2 企业页「重点资产」与「风险构成」，跳转详情，空态
+- [x] 1.2 企业页「重点资产」与「风险构成」，跳转详情，空态
 - [ ] 1.3 三域排序与方向对齐（外网不加 `name / missing`；`priority` 仅降序）、导出（CSV / JSON 200000、XLSX 100000 + 截断头）、多选批量归属与标签、外网批量接口与 explicit 归属（含三域共用 `syncRefOwnerScopeTx` 子表同步；内网 / 云 `ReassignOwner` 的 `asset_identifiers / asset_field_claims` 同步修复）、标签筛选
 - [ ] 1.4 保存视图、列配置、结构化筛选（真实列）、深分页保护、`EXPLAIN` 留档
 - [ ] 2.1 内网 / 云疑似重复候选、递归引用盘点、合并预演、单条可审计合并、`merged_into` 跳转；外网既有 canonical 合并不变
@@ -587,6 +588,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 | 日期 | 里程碑 | 提交 | 说明 |
 | --- | --- | --- | --- |
 | 2026-12-19 | M1 / 1.1 | 本次提交 | 落地外网风险优先级排序与评级筛选。后端：`db.AssetListFilter{PriorityBand, Scored}` + 共享最高入口分 LATERAL（与 `AttachAssetPriorities` 同序，`stale` 为查询时 CASE）注入 7 个 `Query*Sorted` 与对应 `Count*`；`ParseAssetSort` 新增 `priority`（仅降序，`asc` → `400 invalid_order`）；`priority_band` / `scored` 白名单校验；`/api/assets/facets` 新增 `priority_bands` 六档计数（`PriorityBandCounts` 复用同一 LATERAL）。前端：排序新增“风险优先级”（方向按钮对 priority 隐藏）、`sort / order / priority_band / scored` 持久化到 URL 且切域清理、侧栏“风险评级”分组（紧急/高/中/低/证据不足/尚未评分，带计数，单选可清除）并同步到导出。未创建候选索引迁移 `0138_asset_entry_score_ref_index.sql`：部署库 `EXPLAIN` 显示 LATERAL 走既有 `uq_asset_refs_local` + `asset_entry_scores(asset_ref_id, …)` 唯一索引，每个资产候选约 2 行；后续迁移编号按 6.2 前移为 `0138` ～ `0144`。验证：Kali `go build ./...` / `go vet` / `db` 全量 + 新增 server 用例通过；Web `tsc --noEmit` / `biome check` / `NEXT_EXPORT=1 next build` / `npm run test:i18n` 通过。 |
+| 2026-12-19 | M1 / 1.2 | 本次提交 | 落地企业页「重点资产」与「风险构成」。后端：新增 `GET /api/companies/{id}/risk-assets?limit=10`（`perm.View`，`limit` 上限 50，企业不存在 404，与 `GET /api/companies/{id}` 同口径不发明企业级 ACL）；`db.TopPriorityAssets` 复用 1.1 的最高入口分 LATERAL 与 `priority` 全序，只返回有存储评分记录的外网资产（含 `insufficient_data`，每条带 `score_status`，`stale` 查询时判定）；评级六档计数复用 `PriorityBandCounts`，`total_scored` 为有评分记录资产数、`total` 为外网资产总数；内网 / 云新增 `db.TopGapItems` 按缺失字段数量降序、`last_seen` 倒序、`ref_id` 倒序取前 N，`scored:false` 且不使用 score 字段，企业尚无内网 / 云归属范围时返回 `[]` 而非报错。前端：企业详情页公司卡片下新增两张卡片（`companies/detail/_components/company-risk-assets.tsx`）——「重点资产」带三域分段切换，外网显示评级徽标 + 分数 + 入口类型 + 评分状态说明，内网 / 云显示 `kind` 与缺失字段 chips，点击跳 `/function/assets?...&ref=…` 复用三域既有 `ref` 深链；「风险构成」为已评分资产横向堆叠条 + 五档计数 / 占比 + 未评分单列，无评分数据时显示空态文案而不显示 0 分；复用导出的 `priorityStatusNote`。五套 i18n 各新增 8 个 key。无新迁移（`0138` 起的迁移属 1.3 及以后）。验证：Kali `go build ./...` / `go vet` / `gofmt` 通过，新增 `TestTopGapItemsOrdersByMissingFieldCount`、`TestAssetPrioritySortAndFilters` 扩展断言、`TestCompanyRiskAssetsHTTP` 通过，`./db` 全量（282.9s）与 `./server` 全量（165.4s）通过；Web `tsc --noEmit` / `biome check`（0 error）/ `NEXT_EXPORT=1 next build` / `npm run test:i18n` 通过。 |
 
 ## 附录 A：第二轮复审记录（基线 `787ecd27`）
 

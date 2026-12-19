@@ -43,6 +43,7 @@ import type {
   AssetPlaneOverview,
   AssetPlaneRelationStat,
   Company,
+  CompanyRiskAssets,
   ScanJob,
   ScopeRow,
 } from "@/lib/types";
@@ -68,6 +69,7 @@ import {
   relationKindLabel,
   relationStateLabel,
 } from "../../assets/_components/asset-relation-labels";
+import { CompanyRiskAssetsSection } from "./_components/company-risk-assets";
 
 const PLANE_VALUES = ["external", "intranet", "cloud"] as const;
 const ASSET_TYPES = ["root_domain", "ip", "subdomain", "app", "service", "endpoint"] as const;
@@ -148,6 +150,7 @@ export default function CompanyDetailPage() {
   const [cloud, setCloud] = React.useState<AssetPlaneOverview | null>(null);
   const [tenants, setTenants] = React.useState<AssetPlaneItem[]>([]);
   const [tenantError, setTenantError] = React.useState<string | null>(null);
+  const [riskAssets, setRiskAssets] = React.useState<CompanyRiskAssets | null>(null);
   const [planeErrors, setPlaneErrors] = React.useState<PlaneErrors>({ intranet: null, cloud: null });
   const [sourcesManagerOpen, setSourcesManagerOpen] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
@@ -173,10 +176,11 @@ export default function CompanyDetailPage() {
         limit: 6,
         facets: false,
       }),
+      api.companyRiskAssets(id),
     ]);
     if (seq !== requestSeq.current) return;
 
-    const [companyRes, countsRes, jobsRes, intranetRes, cloudRes, tenantsRes] = results;
+    const [companyRes, countsRes, jobsRes, intranetRes, cloudRes, tenantsRes, riskRes] = results;
     if (companyRes.status === "fulfilled") {
       setCompany(companyRes.value.company);
       setScope(companyRes.value.scope ?? []);
@@ -214,6 +218,11 @@ export default function CompanyDetailPage() {
       setTenants([]);
       setTenantError(String((tenantsRes.reason as Error)?.message ?? tenantsRes.reason));
     }
+    if (riskRes.status === "fulfilled") {
+      setRiskAssets(riskRes.value);
+    } else {
+      setRiskAssets(null);
+    }
     setPlaneErrors(nextErrors);
     setLoading(false);
   }, [id]);
@@ -227,6 +236,7 @@ export default function CompanyDetailPage() {
     setCloud(null);
     setTenants([]);
     setTenantError(null);
+    setRiskAssets(null);
     setPlaneErrors({ intranet: null, cloud: null });
     void load();
     return () => {
@@ -388,6 +398,8 @@ export default function CompanyDetailPage() {
           </div>
         </CardContent>
       </Card>
+
+      <CompanyRiskAssetsSection risk={riskAssets} loading={loading} assetHref={assetHref} />
 
       {plane === "external" ? (
         <ExternalPlaneContent counts={counts} scope={scope} jobs={jobs} typeLabel={typeLabel} assetHref={assetHref} />

@@ -90,6 +90,7 @@ import type {
   Company,
   CompanyAuthorization,
   CompanyAuthorizationCreate,
+  CompanyRiskAssets,
   CompanyScopeMutation,
   CompanyScopeRule,
   Conversation,
@@ -1434,6 +1435,7 @@ export const api = {
   // ---- companies (company + asset scope; the single source of ownership) ----
   companies: () => get<Company[]>("/companies").then(arr),
   company: (id: number) => get<{ company: Company; scope: ScopeRow[] }>(`/companies/${id}`),
+  companyRiskAssets: (id: number, limit = 10) => get<CompanyRiskAssets>(`/companies/${id}/risk-assets?limit=${limit}`),
   createCompany: (name: string, scope: CompanyScopeRule[]) =>
     post<{ id: number; created: boolean; scope_added?: number; scope_invalid?: number; scope_errors?: string[] }>(
       "/companies",

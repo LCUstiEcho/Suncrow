@@ -175,6 +175,29 @@ func TestAssetPrioritySortAndFilters(t *testing.T) {
 	if otherType.Total != 0 || otherType.Scored != 0 || otherType.Bands != (AssetPriorityBandBreakdown{}) {
 		t.Fatalf("other type band counts = %+v, want zero", otherType)
 	}
+
+	// Company page top list: the same order as the list sort, restricted to
+	// assets that actually have a stored entry score row.
+	topAssets, err := store.TopPriorityAssets(companyID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalIDs(ids(topAssets), assetF, assetA, assetB, assetC, assetE) {
+		t.Fatalf("TopPriorityAssets = %v, want %v", ids(topAssets), []int64{assetF, assetA, assetB, assetC, assetE})
+	}
+	if topAssets[0].Priority == nil || topAssets[0].Priority.PriorityBand != "critical" || topAssets[0].Priority.EntryKind != "asset" {
+		t.Fatalf("top asset summary = %+v", topAssets[0].Priority)
+	}
+	if last := topAssets[len(topAssets)-1]; last.Priority == nil || last.Priority.PriorityScore != nil || last.Priority.PriorityBand != "insufficient_data" {
+		t.Fatalf("last top asset summary = %+v", last.Priority)
+	}
+	limited, err := store.TopPriorityAssets(companyID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalIDs(ids(limited), assetF, assetA) {
+		t.Fatalf("TopPriorityAssets(limit=2) = %v, want %v", ids(limited), []int64{assetF, assetA})
+	}
 }
 
 func boolPtr(v bool) *bool { return &v }
