@@ -781,19 +781,22 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			a.Limit = clampToolLimit(a.Limit, 10)
 			a.Offset = clampToolOffset(a.Offset)
-			sort, err := db.ParseAssetSort(a.Sort, a.Order)
-			if err != nil {
-				return actool.Errorf("sort error: " + err.Error()), nil
-			}
-			filter := db.AssetListFilter{
-				PriorityBand: strings.ToLower(strings.TrimSpace(a.PriorityBand)),
+			normalized, err := db.NormalizeAssetListQuery(db.AssetListQueryParams{
+				Sort:         a.Sort,
+				Order:        a.Order,
+				PriorityBand: a.PriorityBand,
 				Scored:       a.Scored,
 				Freshness:    a.Freshness,
 				Tag:          a.Tag,
+			})
+			if err != nil {
+				prefix := "filter error: "
+				if msg := err.Error(); msg == "invalid_sort" || msg == "invalid_order" {
+					prefix = "sort error: "
+				}
+				return actool.Errorf(prefix + err.Error()), nil
 			}
-			if err := filter.Validate(); err != nil {
-				return actool.Errorf("filter error: " + err.Error()), nil
-			}
+			sort, filter := normalized.Sort, normalized.Filter
 
 			var assets []*db.Asset
 			switch {

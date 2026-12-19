@@ -178,29 +178,26 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	sortKey, orderDir, sortErr := db.NormalizeAssetPlaneSort(q.Get("sort"), q.Get("order"))
-	if sortErr != nil {
-		writeErr(w, http.StatusBadRequest, sortErr.Error())
-		return
-	}
-	tag, tagErr := db.ValidateAssetTagFilter(q.Get("tag"))
-	if tagErr != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_tag")
-		return
-	}
 	archived, archivedErr := parseArchivedParam(q.Get("archived"))
 	if archivedErr != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_archived")
 		return
 	}
-	freshness, freshnessErr := db.ParseAssetFreshness(q.Get("freshness"))
-	if freshnessErr != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_freshness")
-		return
-	}
 	relationKind, hasRelation, relationErr := parseAssetRelationFilterQuery(r)
 	if relationErr != nil {
 		writeErr(w, http.StatusBadRequest, relationErr.Error())
+		return
+	}
+	normalized, normErr := db.NormalizeAssetPlaneQuery(db.AssetPlaneQueryParams{
+		Sort:         q.Get("sort"),
+		Order:        q.Get("order"),
+		Freshness:    q.Get("freshness"),
+		Tag:          q.Get("tag"),
+		RelationKind: relationKind,
+		HasRelation:  hasRelation,
+	})
+	if normErr != nil {
+		writeErr(w, http.StatusBadRequest, normErr.Error())
 		return
 	}
 	limit := atoiDefault(q.Get("limit"), 50)
@@ -222,11 +219,11 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		FacetA:           q.Get("facet_a"),
 		FacetB:           q.Get("facet_b"),
 		Source:           q.Get("source"),
-		Tag:              tag,
+		Tag:              normalized.Tag,
 		Archived:         archived,
-		Freshness:        freshness,
-		RelationKind:     relationKind,
-		HasRelation:      hasRelation,
+		Freshness:        normalized.Freshness,
+		RelationKind:     normalized.RelationKind,
+		HasRelation:      normalized.HasRelation,
 		Missing:          parseOptionalBool(q.Get("missing")),
 		OperatingSystem:  q.Get("operating_system"),
 		WorkgroupName:    q.Get("workgroup_name"),
@@ -238,8 +235,8 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		ServiceProvider:  q.Get("service_provider"),
 		CloudEnvironment: q.Get("cloud_environment"),
 		SyncStatus:       q.Get("sync_status"),
-		Sort:             sortKey,
-		Order:            orderDir,
+		Sort:             normalized.Sort,
+		Order:            normalized.Order,
 		Limit:            limit,
 		Offset:           offset,
 	}

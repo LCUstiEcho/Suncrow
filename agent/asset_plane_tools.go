@@ -101,41 +101,45 @@ func (t *ToolSet) searchAssetPlane() actool.CoreTool {
 		"search_asset_plane",
 		"Search intranet hosts/AD domains/identities/services/apps/endpoints or cloud tenants/identities/apps/devices in one resource plane. Read-only. Returns stable ref_id values usable with get_asset_plane_item and report_finding.asset_ref_ids. Scoped strictly to the current task's operator-approved company.",
 		obj(map[string]any{
-			"plane":      str("Resource plane: intranet or cloud."),
-			"company_id": intp("Optional company id; required when this task covers multiple approved companies."),
-			"type":       str("Optional item kind filter, e.g. host|service|ad_domain|identity|app|endpoint|aad_tenant|identity_principal|app_sp|device."),
-			"q":          str("Fuzzy search text."),
-			"join_state": str("Optional intranet join-state filter."),
-			"domain":     str("Optional AD domain / workgroup filter."),
-			"facet_a":    str("Optional primary facet value."),
-			"facet_b":    str("Optional secondary facet value."),
-			"source":     str("Optional observation source filter."),
-			"missing":    map[string]any{"type": "boolean", "description": "Filter to items with or without missing fields."},
-			"freshness":  str("Optional freshness bucket: active, aging or stale."),
-			"tag":        str("Optional tag filter."),
-			"sort":       str("Optional sort: last_seen, name or missing (default last_seen)."),
-			"order":      str("Optional sort direction: asc or desc."),
-			"limit":      intp("Page size, default 20, max 50."),
-			"offset":     intp("Pagination offset, default 0."),
+			"plane":         str("Resource plane: intranet or cloud."),
+			"company_id":    intp("Optional company id; required when this task covers multiple approved companies."),
+			"type":          str("Optional item kind filter, e.g. host|service|ad_domain|identity|app|endpoint|aad_tenant|identity_principal|app_sp|device."),
+			"q":             str("Fuzzy search text."),
+			"join_state":    str("Optional intranet join-state filter."),
+			"domain":        str("Optional AD domain / workgroup filter."),
+			"facet_a":       str("Optional primary facet value."),
+			"facet_b":       str("Optional secondary facet value."),
+			"source":        str("Optional observation source filter."),
+			"missing":       map[string]any{"type": "boolean", "description": "Filter to items with or without missing fields."},
+			"freshness":     str("Optional freshness bucket: active, aging or stale."),
+			"tag":           str("Optional tag filter."),
+			"relation_kind": str("Optional relation kind filter: only items that have at least one visible relation of this kind (e.g. trusts, contains, member_of, synced_from)."),
+			"has_relation":  map[string]any{"type": "boolean", "description": "Filter to items with (true) or without (false) any visible cross-plane relation."},
+			"sort":          str("Optional sort: last_seen, name or missing (default last_seen)."),
+			"order":         str("Optional sort direction: asc or desc."),
+			"limit":         intp("Page size, default 20, max 50."),
+			"offset":        intp("Pagination offset, default 0."),
 		}, "plane"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
-				Plane     string `json:"plane"`
-				CompanyID int64  `json:"company_id"`
-				Type      string `json:"type"`
-				Query     string `json:"q"`
-				JoinState string `json:"join_state"`
-				Domain    string `json:"domain"`
-				FacetA    string `json:"facet_a"`
-				FacetB    string `json:"facet_b"`
-				Source    string `json:"source"`
-				Missing   *bool  `json:"missing"`
-				Freshness string `json:"freshness"`
-				Tag       string `json:"tag"`
-				Sort      string `json:"sort"`
-				Order     string `json:"order"`
-				Limit     int    `json:"limit"`
-				Offset    int    `json:"offset"`
+				Plane        string `json:"plane"`
+				CompanyID    int64  `json:"company_id"`
+				Type         string `json:"type"`
+				Query        string `json:"q"`
+				JoinState    string `json:"join_state"`
+				Domain       string `json:"domain"`
+				FacetA       string `json:"facet_a"`
+				FacetB       string `json:"facet_b"`
+				Source       string `json:"source"`
+				Missing      *bool  `json:"missing"`
+				Freshness    string `json:"freshness"`
+				Tag          string `json:"tag"`
+				RelationKind string `json:"relation_kind"`
+				HasRelation  *bool  `json:"has_relation"`
+				Sort         string `json:"sort"`
+				Order        string `json:"order"`
+				Limit        int    `json:"limit"`
+				Offset       int    `json:"offset"`
 			}
 			_ = json.Unmarshal(in, &a)
 			store, err := t.assetPlaneStoreForTask()
@@ -157,31 +161,36 @@ func (t *ToolSet) searchAssetPlane() actool.CoreTool {
 			if offset < 0 {
 				offset = 0
 			}
-			sortKey, orderDir, err := db.NormalizeAssetPlaneSort(a.Sort, a.Order)
+			normalized, err := db.NormalizeAssetPlaneQuery(db.AssetPlaneQueryParams{
+				Sort:         a.Sort,
+				Order:        a.Order,
+				Freshness:    a.Freshness,
+				Tag:          a.Tag,
+				RelationKind: a.RelationKind,
+				HasRelation:  a.HasRelation,
+			})
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			tag, err := db.ValidateAssetTagFilter(a.Tag)
-			if err != nil {
-				return actool.Errorf("invalid_tag"), nil
-			}
 			list, err := store.ListItems(db.AssetPlaneFilter{
-				Plane:     strings.TrimSpace(a.Plane),
-				Owner:     scope,
-				Type:      strings.TrimSpace(a.Type),
-				Query:     strings.TrimSpace(a.Query),
-				JoinState: strings.TrimSpace(a.JoinState),
-				Domain:    strings.TrimSpace(a.Domain),
-				FacetA:    strings.TrimSpace(a.FacetA),
-				FacetB:    strings.TrimSpace(a.FacetB),
-				Source:    strings.TrimSpace(a.Source),
-				Missing:   a.Missing,
-				Freshness: strings.TrimSpace(a.Freshness),
-				Tag:       tag,
-				Sort:      sortKey,
-				Order:     orderDir,
-				Limit:     limit,
-				Offset:    offset,
+				Plane:        strings.TrimSpace(a.Plane),
+				Owner:        scope,
+				Type:         strings.TrimSpace(a.Type),
+				Query:        strings.TrimSpace(a.Query),
+				JoinState:    strings.TrimSpace(a.JoinState),
+				Domain:       strings.TrimSpace(a.Domain),
+				FacetA:       strings.TrimSpace(a.FacetA),
+				FacetB:       strings.TrimSpace(a.FacetB),
+				Source:       strings.TrimSpace(a.Source),
+				Missing:      a.Missing,
+				Freshness:    normalized.Freshness,
+				Tag:          normalized.Tag,
+				RelationKind: normalized.RelationKind,
+				HasRelation:  normalized.HasRelation,
+				Sort:         normalized.Sort,
+				Order:        normalized.Order,
+				Limit:        limit,
+				Offset:       offset,
 			})
 			if err != nil {
 				return assetPlaneToolError(err), nil

@@ -387,10 +387,6 @@ func parseAssetListQuery(q url.Values) (assetListQuery, error) {
 	if aq.quality != "" && aq.quality != db.AssetQualityOK && aq.quality != db.AssetQualitySuspicious {
 		return aq, errors.New("quality must be ok or suspicious")
 	}
-	aq.priorityBand = strings.ToLower(strings.TrimSpace(q.Get("priority_band")))
-	if aq.priorityBand != "" && !db.ValidAssetPriorityBand(aq.priorityBand) {
-		return aq, errors.New("invalid_priority_band")
-	}
 	if raw := strings.ToLower(strings.TrimSpace(q.Get("scored"))); raw != "" {
 		switch raw {
 		case "true":
@@ -403,32 +399,34 @@ func parseAssetListQuery(q url.Values) (assetListQuery, error) {
 			return aq, errors.New("invalid_scored")
 		}
 	}
-	tag, err := db.ValidateAssetTagFilter(q.Get("tag"))
-	if err != nil {
-		return aq, err
-	}
-	aq.tag = tag
 	archived, err := parseArchivedParam(q.Get("archived"))
 	if err != nil {
 		return aq, err
 	}
 	aq.archived = archived
-	freshness, err := db.ParseAssetFreshness(q.Get("freshness"))
-	if err != nil {
-		return aq, err
-	}
-	aq.freshness = freshness
 	relationKind, hasRelation, err := parseAssetRelationFilterValues(q)
 	if err != nil {
 		return aq, err
 	}
-	aq.relationKind = relationKind
-	aq.hasRelation = hasRelation
-	sort, err := db.ParseAssetSort(q.Get("sort"), q.Get("order"))
+	normalized, err := db.NormalizeAssetListQuery(db.AssetListQueryParams{
+		Sort:         q.Get("sort"),
+		Order:        q.Get("order"),
+		PriorityBand: q.Get("priority_band"),
+		Scored:       aq.scored,
+		Freshness:    q.Get("freshness"),
+		Tag:          q.Get("tag"),
+		RelationKind: relationKind,
+		HasRelation:  hasRelation,
+	})
 	if err != nil {
 		return aq, err
 	}
-	aq.sort = sort
+	aq.sort = normalized.Sort
+	aq.priorityBand = normalized.Filter.PriorityBand
+	aq.tag = normalized.Filter.Tag
+	aq.freshness = normalized.Filter.Freshness
+	aq.relationKind = normalized.Filter.RelationKind
+	aq.hasRelation = normalized.Filter.HasRelation
 	if aq.dsl != "" {
 		if err := db.ValidateDSL(aq.dsl); err != nil {
 			return aq, err
