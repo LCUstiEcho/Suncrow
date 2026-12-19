@@ -363,6 +363,7 @@ type assetListQuery struct {
 	// Orthogonal filters (apply to every branch of queryAssetList).
 	priorityBand string
 	scored       *bool
+	tag          string
 }
 
 func parseAssetListQuery(q url.Values) (assetListQuery, error) {
@@ -397,6 +398,11 @@ func parseAssetListQuery(q url.Values) (assetListQuery, error) {
 			return aq, errors.New("invalid_scored")
 		}
 	}
+	tag, err := db.ValidateAssetTagFilter(q.Get("tag"))
+	if err != nil {
+		return aq, err
+	}
+	aq.tag = tag
 	sort, err := db.ParseAssetSort(q.Get("sort"), q.Get("order"))
 	if err != nil {
 		return aq, err
@@ -414,7 +420,7 @@ func queryAssetList(as *db.AssetStore, aq assetListQuery, limit, offset int) ([]
 	assets := []*db.Asset{}
 	total := 0
 	var err error
-	filter := db.AssetListFilter{PriorityBand: aq.priorityBand, Scored: aq.scored}
+	filter := db.AssetListFilter{PriorityBand: aq.priorityBand, Scored: aq.scored, Tag: aq.tag}
 	switch {
 	case aq.quality != "":
 		total, err = as.CountByQuality(aq.quality, aq.typ, aq.companyID, aq.taskID, filter)
@@ -707,31 +713,13 @@ func (s *Server) updateAssetTags(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	if len(req.Tags) > 50 {
-		writeErr(w, http.StatusBadRequest, "at most 50 tags are allowed")
-		return
-	}
-	seen := make(map[string]bool, len(req.Tags))
-	tags := make([]string, 0, len(req.Tags))
-	for _, tag := range req.Tags {
-		tag = strings.TrimSpace(tag)
-		if tag == "" {
-			continue
-		}
-		if len(tag) > 64 {
-			writeErr(w, http.StatusBadRequest, "each tag must be at most 64 bytes")
-			return
-		}
-		key := strings.ToLower(tag)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		tags = append(tags, tag)
-	}
-	asset, err := as.UpdateAssetTags(id, tags)
+	asset, err := as.UpdateAssetTags(id, req.Tags, s.approver(r))
 	if errors.Is(err, db.ErrAssetNotFound) {
 		writeErr(w, http.StatusNotFound, "asset not found")
+		return
+	}
+	if errors.Is(err, db.ErrInvalidAssetTags) {
+		writeErr(w, http.StatusBadRequest, "invalid_tags")
 		return
 	}
 	if err != nil {

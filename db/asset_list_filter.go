@@ -1,6 +1,9 @@
 package db
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // AssetPriorityBands are the priority bands stored in asset_entry_scores.
 func ValidAssetPriorityBand(band string) bool {
@@ -18,11 +21,15 @@ func ValidAssetPriorityBand(band string) bool {
 type AssetListFilter struct {
 	PriorityBand string
 	Scored       *bool
+	Tag          string
 }
 
 func (f AssetListFilter) Validate() error {
 	if f.PriorityBand != "" && !ValidAssetPriorityBand(f.PriorityBand) {
 		return fmt.Errorf("invalid_priority_band")
+	}
+	if _, err := ValidateAssetTagFilter(f.Tag); err != nil {
+		return err
 	}
 	return nil
 }
@@ -78,6 +85,10 @@ func (f AssetListFilter) appendWhere(where string, args *[]any) string {
 		} else {
 			where += " AND pri.score_id IS NULL"
 		}
+	}
+	if tag := strings.TrimSpace(f.Tag); tag != "" {
+		*args = append(*args, tag)
+		where += fmt.Sprintf(" AND assets.tags @> ARRAY[$%d]::text[]", len(*args))
 	}
 	return where
 }

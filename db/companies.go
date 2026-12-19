@@ -617,6 +617,9 @@ FROM matched
 WHERE a.id = matched.asset_id`); err != nil {
 		return "", err
 	}
+	if err := reconcileRefScopesAfterAttributionTx(tx); err != nil {
+		return "", err
+	}
 	return malformedIPAssetWarning(tx)
 }
 

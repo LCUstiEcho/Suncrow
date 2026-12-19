@@ -446,6 +446,16 @@ func TestAssetPlaneReassignOwnerMovesDependents(t *testing.T) {
 		VALUES ($1,$2,'internal_scan','scan-a','port-scan')`, fromScope.ID, hostRef); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := d.Exec(`
+		INSERT INTO asset_identifiers(owner_scope_id, asset_ref_id, plane, kind, namespace, scope_key, value_key, strength)
+		VALUES ($1,$2,'intranet','hostname','dns','',$3,'stable')`, fromScope.ID, hostRef, hostKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`
+		INSERT INTO asset_field_claims(owner_scope_id, asset_ref_id, field_key, source_kind, source_id, value)
+		VALUES ($1,$2,'hostname','internal_scan','scan-a','"stub"'::jsonb)`, fromScope.ID, hostRef); err != nil {
+		t.Fatal(err)
+	}
 
 	detail, err := store.ReassignOwner(AssetPlaneIntranet, fromScope, hostRef, companyScope, "tester")
 	if err != nil {
@@ -463,6 +473,8 @@ func TestAssetPlaneReassignOwnerMovesDependents(t *testing.T) {
 		{"identity", `SELECT owner_scope_id FROM intranet_identities WHERE ref_id=$1`},
 		{"address", `SELECT owner_scope_id FROM intranet_host_addresses WHERE host_ref_id=$1 LIMIT 1`},
 		{"observation", `SELECT owner_scope_id FROM asset_observations WHERE asset_ref_id=$1 LIMIT 1`},
+		{"identifier", `SELECT owner_scope_id FROM asset_identifiers WHERE asset_ref_id=$1 LIMIT 1`},
+		{"field claim", `SELECT owner_scope_id FROM asset_field_claims WHERE asset_ref_id=$1 LIMIT 1`},
 	}
 	for _, check := range checks {
 		var owner int64

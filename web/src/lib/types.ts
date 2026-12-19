@@ -736,6 +736,7 @@ export interface AssetPlaneItem {
   services?: string[];
   sources?: string[];
   missing_fields?: string[];
+  tags?: string[];
   attrs?: Record<string, unknown>;
   screenshot_artifact_id?: number;
 }
@@ -759,6 +760,21 @@ export interface AssetPlaneList {
   total: number;
   count: number;
   facets?: AssetPlaneFacetGroup[];
+}
+
+export interface AssetBatchItemResult {
+  ref_id?: number;
+  asset_id?: number;
+  ok: boolean;
+  dropped_relations?: number;
+  error_code?: string;
+  error?: string;
+}
+
+export interface AssetBatchResult {
+  results: AssetBatchItemResult[];
+  succeeded: number;
+  failed: number;
 }
 
 export interface AssetPlaneObservation {

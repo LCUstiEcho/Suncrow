@@ -631,7 +631,7 @@ SELECT EXISTS(
 		if err := s.checkPlaneReassignConflictsTx(tx, AssetPlaneIntranet, plan.refs, target.ID); err != nil {
 			return nil, err
 		}
-		if _, err := applyPlaneOwnerMoveTx(tx, AssetPlaneIntranet, plan, target.ID); err != nil {
+		if _, err := applyPlaneOwnerMoveTx(tx, plan, target.ID); err != nil {
 			return nil, err
 		}
 	}

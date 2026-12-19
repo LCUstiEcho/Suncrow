@@ -140,6 +140,7 @@ type AssetPlaneItem struct {
 	Services             []string       `json:"services,omitempty"`
 	Sources              []string       `json:"sources,omitempty"`
 	MissingFields        []string       `json:"missing_fields,omitempty"`
+	Tags                 []string       `json:"tags,omitempty"`
 	Attrs                map[string]any `json:"attrs,omitempty"`
 	ScreenshotArtifactID int64          `json:"screenshot_artifact_id,omitempty"`
 }
@@ -154,6 +155,7 @@ type AssetPlaneFilter struct {
 	FacetA    string
 	FacetB    string
 	Source    string
+	Tag       string
 	Missing   *bool
 	RefID     int64
 	Sort      string
@@ -1293,6 +1295,10 @@ func buildItemFilterSQL(plane string, filter AssetPlaneFilter, baseArgs []any) (
 			where = append(where, "NOT q.has_missing")
 		}
 	}
+	if tag := strings.TrimSpace(filter.Tag); tag != "" {
+		args = append(args, tag)
+		where = append(where, fmt.Sprintf("EXISTS (SELECT 1 FROM asset_refs tr WHERE tr.id=q.ref_id AND tr.tags @> ARRAY[$%d]::text[])", len(args)))
+	}
 	whereSQL := strings.Join(where, " AND ")
 	sortKey, orderDir, err := NormalizeAssetPlaneSort(filter.Sort, filter.Order)
 	if err != nil {
@@ -1329,6 +1335,11 @@ func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, e
 	if !validAssetPlane(filter.Plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", filter.Plane)
 	}
+	tag, err := ValidateAssetTagFilter(filter.Tag)
+	if err != nil {
+		return nil, err
+	}
+	filter.Tag = tag
 	sortKey, orderDir, err := NormalizeAssetPlaneSort(filter.Sort, filter.Order)
 	if err != nil {
 		return nil, err
@@ -1354,14 +1365,35 @@ func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, e
 	if offset < 0 {
 		offset = 0
 	}
+	items, err := queryPlaneItems(s.db, filter.Plane, union, whereSQL, order, args, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return &AssetPlaneList{
+		Plane:      filter.Plane,
+		OwnerScope: filter.Owner,
+		Items:      items,
+		Total:      total,
+		Count:      len(items),
+	}, nil
+}
+
+type planeQueryer interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+// queryPlaneItems scans one page of plane items. Tags come from asset_refs
+// (0138) and are joined by ref id so the union branches stay unchanged.
+func queryPlaneItems(qr planeQueryer, plane, union, whereSQL, order string, args []any, limit, offset int) ([]AssetPlaneItem, error) {
 	pageArgs := append([]any{}, args...)
 	pageArgs = append(pageArgs, limit, offset)
-	rows, err := s.db.Query(fmt.Sprintf(`
+	rows, err := qr.Query(fmt.Sprintf(`
 		SELECT q.ref_id, q.kind, q.subtype, q.name, q.secondary, q.scope, q.domain,
 		       q.join_state, q.summary, q.status, q.last_seen, q.facet_a, q.facet_b,
 		       q.has_missing, q.critical_roles_json, q.services_json, q.sources_json,
-		       q.missing_json, q.attrs_json
+		       q.missing_json, q.attrs_json, COALESCE(to_json(r.tags)::text, '[]') AS tags_json
 		FROM (%s) q
+		JOIN asset_refs r ON r.id = q.ref_id
 		WHERE %s
 		ORDER BY %s
 		LIMIT $%d OFFSET $%d`, union, whereSQL, order, len(args)+1, len(args)+2), pageArgs...)
@@ -1378,11 +1410,11 @@ func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, e
 			lastSeen                                     sql.NullTime
 			hasMissing                                   bool
 			criticalJSON, servicesJSON, sourcesJSON      string
-			missingJSON, attrsJSON                       string
+			missingJSON, attrsJSON, tagsJSON             string
 		)
 		if err := rows.Scan(&item.RefID, &item.Kind, &subtype, &item.Name, &secondary, &scope, &domain,
 			&joinState, &summary, &item.Status, &lastSeen, &facetA, &facetB, &hasMissing,
-			&criticalJSON, &servicesJSON, &sourcesJSON, &missingJSON, &attrsJSON); err != nil {
+			&criticalJSON, &servicesJSON, &sourcesJSON, &missingJSON, &attrsJSON, &tagsJSON); err != nil {
 			return nil, err
 		}
 		item.Subtype = subtype.String
@@ -1399,8 +1431,9 @@ func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, e
 		item.Services = decodeJSONStringArray(servicesJSON)
 		item.Sources = decodeJSONStringArray(sourcesJSON)
 		item.MissingFields = decodeJSONStringArray(missingJSON)
+		item.Tags = decodeJSONStringArray(tagsJSON)
 		item.Attrs = decodeJSONMap(attrsJSON)
-		if filter.Plane == AssetPlaneIntranet && item.Kind == "app" {
+		if plane == AssetPlaneIntranet && item.Kind == "app" {
 			item.ScreenshotArtifactID = jsonInt64Value(item.Attrs["screenshot_artifact_id"])
 		}
 		items = append(items, item)
@@ -1408,13 +1441,7 @@ func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, e
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return &AssetPlaneList{
-		Plane:      filter.Plane,
-		OwnerScope: filter.Owner,
-		Items:      items,
-		Total:      total,
-		Count:      len(items),
-	}, nil
+	return items, nil
 }
 
 func facetLabel(plane, kind, key string) string {
@@ -1551,6 +1578,31 @@ func (s *AssetPlaneStore) facetSourceValues(union, whereSQL string, args []any) 
 }
 
 // Facets computes the filter groups for the current plane/type and owner scope.
+// facetTagValues counts distinct tags across the refs matched by the current
+// plane/type/owner/query filter.
+func (s *AssetPlaneStore) facetTagValues(union, whereSQL string, args []any) ([]AssetPlaneFacetValue, error) {
+	rows, err := s.db.Query(fmt.Sprintf(`
+		SELECT tag, count(*) FROM (%s) q
+		JOIN asset_refs r ON r.id = q.ref_id
+		CROSS JOIN LATERAL unnest(r.tags) AS tag
+		WHERE %s AND tag <> ''
+		GROUP BY tag ORDER BY count(*) DESC, tag ASC LIMIT 50`, union, whereSQL), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := make([]AssetPlaneFacetValue, 0)
+	for rows.Next() {
+		var value AssetPlaneFacetValue
+		if err := rows.Scan(&value.Value, &value.Count); err != nil {
+			return nil, err
+		}
+		value.Label = value.Value
+		values = append(values, value)
+	}
+	return values, rows.Err()
+}
+
 func (s *AssetPlaneStore) Facets(filter AssetPlaneFilter) ([]AssetPlaneFacetGroup, error) {
 	if !validAssetPlane(filter.Plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", filter.Plane)
@@ -1561,7 +1613,7 @@ func (s *AssetPlaneStore) Facets(filter AssetPlaneFilter) ([]AssetPlaneFacetGrou
 	}
 	// Facets ignore the active field filters but keep plane/type/owner/q.
 	f := filter
-	f.JoinState, f.Domain, f.FacetA, f.FacetB, f.Source, f.Missing = "", "", "", "", "", nil
+	f.JoinState, f.Domain, f.FacetA, f.FacetB, f.Source, f.Missing, f.Tag = "", "", "", "", "", nil, ""
 	whereSQL, args, _ := buildItemFilterSQL(filter.Plane, f, nil)
 	kind := normalizePlaneType(filter.Plane, filter.Type)
 	groups := make([]AssetPlaneFacetGroup, 0, 5)
@@ -1621,6 +1673,13 @@ func (s *AssetPlaneStore) Facets(filter AssetPlaneFilter) ([]AssetPlaneFacetGrou
 	}
 	if err := addGroup("domain", "domain"); err != nil {
 		return nil, err
+	}
+	tagValues, err := s.facetTagValues(union, whereSQL, args)
+	if err != nil {
+		return nil, err
+	}
+	if len(tagValues) > 0 {
+		groups = append(groups, AssetPlaneFacetGroup{Key: "tag", Label: "Tags", Values: tagValues})
 	}
 	sourceValues, err := s.facetSourceValues(union, whereSQL, args)
 	if err != nil {
@@ -2285,45 +2344,11 @@ func (s *AssetPlaneStore) checkPlaneReassignConflictsTx(tx *sql.Tx, plane string
 	return nil
 }
 
-func applyPlaneOwnerMoveTx(tx *sql.Tx, plane string, plan *planeReassignPlan, targetScopeID int64) (int64, error) {
-	for _, ref := range plan.refs {
-		if _, err := tx.Exec(`UPDATE asset_refs SET owner_scope_id=$1, updated_at=now() WHERE id=$2`, targetScopeID, ref.ID); err != nil {
-			return 0, err
-		}
-		table := planeObjectTable(plane, ref.Kind)
-		if table == "" {
-			continue
-		}
-		if _, err := tx.Exec(`UPDATE `+table+` SET owner_scope_id=$1, updated_at=now() WHERE ref_id=$2`, targetScopeID, ref.ID); err != nil {
-			return 0, err
-		}
-	}
-	if len(plan.hostIDs) > 0 {
-		if _, err := tx.Exec(`UPDATE intranet_host_addresses SET owner_scope_id=$1, updated_at=now() WHERE host_ref_id = ANY($2::bigint[])`, targetScopeID, plan.hostArray); err != nil {
-			return 0, err
-		}
-		if _, err := tx.Exec(`UPDATE host_directory_bindings SET owner_scope_id=$1, updated_at=now() WHERE host_ref_id = ANY($2::bigint[])`, targetScopeID, plan.hostArray); err != nil {
-			return 0, err
-		}
-	}
-	if _, err := tx.Exec(`UPDATE asset_observations SET owner_scope_id=$1 WHERE asset_ref_id = ANY($2::bigint[])`, targetScopeID, plan.movedArray); err != nil {
-		return 0, err
-	}
-	relRes, err := tx.Exec(`
-		DELETE FROM asset_relations
-		WHERE (from_ref_id = ANY($1::bigint[]) OR to_ref_id = ANY($1::bigint[]))
-		  AND NOT (from_ref_id = ANY($1::bigint[]) AND to_ref_id = ANY($1::bigint[]))`, plan.movedArray)
-	if err != nil {
-		return 0, err
-	}
-	droppedRelations, _ := relRes.RowsAffected()
-	if _, err := tx.Exec(`
-		UPDATE asset_relations
-		SET owner_scope_id=$1, updated_at=now()
-		WHERE from_ref_id = ANY($2::bigint[]) AND to_ref_id = ANY($2::bigint[])`, targetScopeID, plan.movedArray); err != nil {
-		return 0, err
-	}
-	return droppedRelations, nil
+// applyPlaneOwnerMoveTx moves a collected intranet/cloud reassign plan to
+// targetScopeID through the shared ref scope sync (the same registry used by
+// external ownership and attribution recompute).
+func applyPlaneOwnerMoveTx(tx *sql.Tx, plan *planeReassignPlan, targetScopeID int64) (int64, error) {
+	return syncRefOwnerScopeTx(tx, plan.movedIDs, targetScopeID)
 }
 
 func (s *AssetPlaneStore) refConflictTarget(tx *sql.Tx, plane string, ref planeRefRow, targetScopeID int64) (int64, error) {
@@ -2457,7 +2482,7 @@ func (s *AssetPlaneStore) ReassignOwner(plane string, currentOwner AssetOwnerSco
 	if err := s.checkPlaneReassignConflictsTx(tx, plane, plan.refs, target.ID); err != nil {
 		return nil, err
 	}
-	droppedRelations, err := applyPlaneOwnerMoveTx(tx, plane, plan, target.ID)
+	droppedRelations, err := applyPlaneOwnerMoveTx(tx, plan, target.ID)
 	if err != nil {
 		return nil, err
 	}

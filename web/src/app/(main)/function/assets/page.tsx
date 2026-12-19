@@ -36,7 +36,9 @@ import {
   SmartphoneIcon,
   SparklesIcon,
   TablePropertiesIcon,
+  TagIcon,
   Trash2Icon,
+  UserRoundPlusIcon,
   WaypointsIcon,
   XIcon,
 } from "lucide-react";
@@ -104,6 +106,7 @@ import { countryLabel } from "@/lib/region";
 import { httpStatusTone } from "@/lib/status";
 import type {
   Asset,
+  AssetBatchResult,
   AssetCollection,
   AssetCollectionBackfillResult,
   AssetCompletion,
@@ -189,6 +192,31 @@ const EXPORT_FORMATS = [
 
 const TAB_META = new Map(TABS.map((item) => [item.key, item]));
 
+function parseBatchTagInput(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,\n，]+/)) {
+    const tag = part.trim();
+    if (!tag) continue;
+    const key = tag.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
+
+function batchFailureDetail(result: AssetBatchResult): string {
+  return result.results
+    .filter((item) => !item.ok)
+    .slice(0, 4)
+    .map((item) => {
+      const id = item.asset_id ?? item.ref_id;
+      return `${id != null ? `#${id} ` : ""}${item.error_code ?? item.error ?? "failed"}`;
+    })
+    .join(", ");
+}
+
 const QUALITY_REASON_LABEL: Record<string, string> = {
   invalid_hostname: t("Invalid hostname"),
   invalid_ip: t("Invalid IP"),
@@ -273,6 +301,8 @@ type AssetColumn = { label: string; className?: string };
 
 export default function AssetsPage() {
   const router = useRouter();
+  const { can } = useAuth();
+  const canOperate = can("operate");
   const storeCompanyId = useActiveCompanyID();
   const setCompany = useCompanyStore((store) => store.setCompany);
   const [urlOwnerScope] = useQueryState("owner_scope", "");
@@ -810,6 +840,93 @@ export default function AssetsPage() {
     }
   };
 
+  const [bulkMutating, setBulkMutating] = React.useState(false);
+  const [bulkOwnerOpen, setBulkOwnerOpen] = React.useState(false);
+  const [bulkOwnerCompanyId, setBulkOwnerCompanyId] = React.useState("");
+  const [bulkOwnerReason, setBulkOwnerReason] = React.useState("");
+  const [bulkTagOpen, setBulkTagOpen] = React.useState(false);
+  const [bulkTagMode, setBulkTagMode] = React.useState<"add" | "remove">("add");
+  const [bulkTagDraft, setBulkTagDraft] = React.useState("");
+  const bulkTags = React.useMemo(() => parseBatchTagInput(bulkTagDraft), [bulkTagDraft]);
+  const bulkTagTooLong = bulkTags.some((tag) => Array.from(tag).length > 32);
+
+  const applyBatchResult = (result: AssetBatchResult, ids: number[], successMessage: string) => {
+    const failedIDs = result.results
+      .filter((item) => !item.ok)
+      .map((item) => item.asset_id ?? item.ref_id)
+      .filter((id): id is number => id != null);
+    if (result.failed === 0) {
+      toast.success(successMessage, { description: t("Completed {count}", { count: result.succeeded }) });
+    } else {
+      const detail = batchFailureDetail(result);
+      const description = `${t("Failed {count}", { count: result.failed })}${detail ? `: ${detail}` : ""}`;
+      if (result.succeeded === 0) {
+        toast.error(t("Failed"), { description });
+      } else {
+        toast.warning(t("Completed {count}", { count: result.succeeded }), { description });
+      }
+    }
+    if (result.succeeded > 0) refresh();
+    dispatch({ type: "selection/cleared" });
+    if (result.failed > 0) {
+      dispatch({
+        type: "selection/changed",
+        ids: failedIDs.length > 0 ? failedIDs : ids,
+        selected: true,
+      });
+    }
+  };
+
+  const openBulkOwner = () => {
+    setBulkOwnerCompanyId("");
+    setBulkOwnerReason("");
+    setBulkOwnerOpen(true);
+  };
+
+  const submitBulkOwner = async () => {
+    const ids = Array.from(selected);
+    const companyID = Number(bulkOwnerCompanyId);
+    const reason = bulkOwnerReason.trim();
+    if (ids.length === 0 || !Number.isFinite(companyID) || companyID <= 0 || !reason || bulkMutating) return;
+    setBulkMutating(true);
+    try {
+      const result = await api.batchAssetOwner(ids, companyID, reason);
+      if (detail && ids.includes(detail.id) && result.succeeded > 0) {
+        setDetail(null);
+        setUrlRef("");
+      }
+      applyBatchResult(result, ids, t("Owner updated"));
+      setBulkOwnerOpen(false);
+    } catch (error) {
+      toast.error(t("Bulk update failed: {error}", { error: String((error as Error)?.message ?? error) }));
+    } finally {
+      setBulkMutating(false);
+    }
+  };
+
+  const openBulkTags = (mode: "add" | "remove") => {
+    setBulkTagMode(mode);
+    setBulkTagDraft("");
+    setBulkTagOpen(true);
+  };
+
+  const submitBulkTags = async () => {
+    const ids = Array.from(selected);
+    if (ids.length === 0 || bulkTags.length === 0 || bulkTagTooLong || bulkMutating) return;
+    setBulkMutating(true);
+    try {
+      const add = bulkTagMode === "add" ? bulkTags : [];
+      const remove = bulkTagMode === "remove" ? bulkTags : [];
+      const result = await api.batchAssetTags(ids, add, remove);
+      applyBatchResult(result, ids, t("Tags updated"));
+      setBulkTagOpen(false);
+    } catch (error) {
+      toast.error(t("Bulk update failed: {error}", { error: String((error as Error)?.message ?? error) }));
+    } finally {
+      setBulkMutating(false);
+    }
+  };
+
   const openQuality = () => {
     setQualityOpen(true);
     setQualitySelected(new Set());
@@ -1317,6 +1434,33 @@ export default function AssetsPage() {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={!canOperate || bulkMutating}
+                        onClick={openBulkOwner}
+                      >
+                        <UserRoundPlusIcon className="size-3.5" />
+                        {t("Change owner")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!canOperate || bulkMutating}
+                        onClick={() => openBulkTags("add")}
+                      >
+                        <TagIcon className="size-3.5" />
+                        {t("Add tags")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!canOperate || bulkMutating}
+                        onClick={() => openBulkTags("remove")}
+                      >
+                        <TagIcon className="size-3.5" />
+                        {t("Remove tags")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
                         disabled={bulkEnriching}
                         onClick={() => void enrichSelected()}
                       >
@@ -1444,6 +1588,127 @@ export default function AssetsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <Dialog
+        open={bulkOwnerOpen}
+        onOpenChange={(open) => {
+          if (!bulkMutating) setBulkOwnerOpen(open);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <UserRoundPlusIcon className="size-4" />
+              </span>
+              {t("Change owner")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("Change the owner of {count} selected assets", { count: selected.size })}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-4 py-1">
+            <div className="grid gap-2">
+              <span className="text-muted-foreground text-xs">{t("Target company")}</span>
+              {companies.length === 0 ? (
+                <p className="rounded-lg border border-dashed px-3 py-2.5 text-muted-foreground text-xs">
+                  {t("No companies yet")}
+                </p>
+              ) : (
+                <NativeSelect
+                  value={bulkOwnerCompanyId}
+                  onChange={(event) => setBulkOwnerCompanyId(event.target.value)}
+                  disabled={bulkMutating}
+                >
+                  <NativeSelectOption value="">{t("Select a company")}</NativeSelectOption>
+                  {companies.map((company) => (
+                    <NativeSelectOption key={company.id} value={String(company.id)}>
+                      {company.name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
+            </div>
+            <label className="grid gap-2">
+              <span className="flex items-center gap-2 text-muted-foreground text-xs">
+                {t("Reason")}
+                <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                  {t("Required")}
+                </Badge>
+              </span>
+              <Input
+                value={bulkOwnerReason}
+                onChange={(event) => setBulkOwnerReason(event.target.value)}
+                placeholder={t("Reason")}
+                maxLength={500}
+                disabled={bulkMutating}
+              />
+            </label>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBulkOwnerOpen(false)} disabled={bulkMutating}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              onClick={() => void submitBulkOwner()}
+              disabled={bulkMutating || selected.size === 0 || !bulkOwnerCompanyId || bulkOwnerReason.trim() === ""}
+            >
+              {bulkMutating ? <LoaderCircleIcon className="size-4 animate-spin" /> : null}
+              {bulkMutating ? t("Applying…") : t("Apply")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={bulkTagOpen}
+        onOpenChange={(open) => {
+          if (!bulkMutating) setBulkTagOpen(open);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <TagIcon className="size-4" />
+              </span>
+              {bulkTagMode === "add" ? t("Add tags") : t("Remove tags")}
+            </DialogTitle>
+            <DialogDescription>{t("Comma-separated tags.")}</DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-2 py-1">
+            <Input
+              autoFocus
+              value={bulkTagDraft}
+              onChange={(event) => setBulkTagDraft(event.target.value)}
+              placeholder={t("Comma-separated tags.")}
+              disabled={bulkMutating}
+            />
+            <p className="text-muted-foreground text-xs">
+              {t("Up to 20 tags per asset; each tag can be up to 32 characters.")}
+            </p>
+            {bulkTagTooLong ? (
+              <p className="text-destructive text-xs">{t("At most {count} characters", { count: 32 })}</p>
+            ) : null}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBulkTagOpen(false)} disabled={bulkMutating}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              onClick={() => void submitBulkTags()}
+              disabled={bulkMutating || selected.size === 0 || bulkTags.length === 0 || bulkTagTooLong}
+            >
+              {bulkMutating ? <LoaderCircleIcon className="size-4 animate-spin" /> : null}
+              {bulkMutating ? t("Applying…") : t("Apply")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={exportOpen}

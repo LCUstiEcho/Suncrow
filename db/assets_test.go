@@ -1454,7 +1454,7 @@ VALUES ('root_domain',$1,'{nginx}','{}') RETURNING id`, domain).Scan(&id); err !
 		t.Fatalf("QueryDSLUnassigned returned %d rows", len(dslRows))
 	}
 
-	updated, err := assets.UpdateAssetTags(id, []string{"staging", "admin"})
+	updated, err := assets.UpdateAssetTags(id, []string{"staging", "admin"}, "tester")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1483,7 +1483,7 @@ RETURNING id`, jobID, runID, workItemID, fmt.Sprintf("asset-ref-%d", suffix)).Sc
 	if enriched[0].ScreenshotArtifactID == nil || *enriched[0].ScreenshotArtifactID != screenshotID {
 		t.Fatalf("screenshot artifact id = %v", enriched[0].ScreenshotArtifactID)
 	}
-	if _, err := assets.UpdateAssetTags(id+999999, []string{"x"}); !errors.Is(err, ErrAssetNotFound) {
+	if _, err := assets.UpdateAssetTags(id+999999, []string{"x"}, "tester"); !errors.Is(err, ErrAssetNotFound) {
 		t.Fatalf("missing asset err = %v", err)
 	}
 }

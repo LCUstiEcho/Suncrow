@@ -143,6 +143,11 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, sortErr.Error())
 		return
 	}
+	tag, tagErr := db.ValidateAssetTagFilter(q.Get("tag"))
+	if tagErr != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_tag")
+		return
+	}
 	limit := atoiDefault(q.Get("limit"), 50)
 	offset := atoiDefault(q.Get("offset"), 0)
 	filter := db.AssetPlaneFilter{
@@ -155,6 +160,7 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		FacetA:    q.Get("facet_a"),
 		FacetB:    q.Get("facet_b"),
 		Source:    q.Get("source"),
+		Tag:       tag,
 		Missing:   parseOptionalBool(q.Get("missing")),
 		Sort:      sortKey,
 		Order:     orderDir,
@@ -165,6 +171,8 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "invalid asset plane") {
 			writeErr(w, http.StatusBadRequest, sanitizeAssetPlaneError(err.Error(), nil))
+		} else if errors.Is(err, db.ErrInvalidAssetTag) {
+			writeErr(w, http.StatusBadRequest, "invalid_tag")
 		} else {
 			writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 		}

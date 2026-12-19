@@ -5912,5 +5912,11 @@
   "Upcoming CISA due references": "即将到来的 CISA 截止参考",
   "CISA due reference: {date}": "CISA 截止参考：{date}",
   "No CISA due references in the next 14 days": "未来 14 天没有 CISA 截止参考",
-  "CISA KEV data has not synced yet": "CISA KEV 数据尚未同步"
+  "CISA KEV data has not synced yet": "CISA KEV 数据尚未同步",
+  "Change owner": "调整归属",
+  "Owner updated": "归属已更新",
+  "Add tags": "添加标签",
+  "Remove tags": "移除标签",
+  "Change the owner of {count} selected assets": "调整所选的 {count} 个资产的归属",
+  "Up to 20 tags per asset; each tag can be up to 32 characters.": "每个资产最多 20 个标签，每个标签最长 32 个字符。"
 }

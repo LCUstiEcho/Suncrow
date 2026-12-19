@@ -27,6 +27,7 @@ import type {
   AppStoreRow,
   ArchiveBatchItem,
   Asset,
+  AssetBatchResult,
   AssetCandidateBatchResult,
   AssetCollection,
   AssetCollectionBackfillResult,
@@ -1069,6 +1070,7 @@ export const api = {
       facetA?: string;
       facetB?: string;
       source?: string;
+      tag?: string;
       missing?: boolean;
       sort?: string;
       order?: string;
@@ -1086,6 +1088,7 @@ export const api = {
     if (params.facetA) p.set("facet_a", params.facetA);
     if (params.facetB) p.set("facet_b", params.facetB);
     if (params.source) p.set("source", params.source);
+    if (params.tag?.trim()) p.set("tag", params.tag.trim());
     if (params.missing !== undefined) p.set("missing", params.missing ? "1" : "0");
     if (params.sort) p.set("sort", params.sort);
     if (params.order) p.set("order", params.order);
@@ -1103,6 +1106,82 @@ export const api = {
     if (ownerScope) p.set("owner_scope", ownerScope);
     return get<AssetPlaneDetail>(`/asset-planes/${plane}/items/${refId}?${p.toString()}`);
   },
+  assetPlaneExport: async (
+    plane: AssetPlaneKind,
+    params: {
+      format: "csv" | "json" | "xlsx";
+      ownerScope: string;
+      type?: string;
+      query?: string;
+      joinState?: string;
+      domain?: string;
+      facetA?: string;
+      facetB?: string;
+      source?: string;
+      tag?: string;
+      missing?: boolean;
+      sort?: string;
+      order?: string;
+    },
+  ) => {
+    const q = new URLSearchParams({ format: params.format });
+    if (params.ownerScope) q.set("owner_scope", params.ownerScope);
+    if (params.type && params.type !== "all" && params.type !== "overview") q.set("type", params.type);
+    if (params.query?.trim()) q.set("q", params.query.trim());
+    if (params.joinState) q.set("join_state", params.joinState);
+    if (params.domain) q.set("domain", params.domain);
+    if (params.facetA) q.set("facet_a", params.facetA);
+    if (params.facetB) q.set("facet_b", params.facetB);
+    if (params.source) q.set("source", params.source);
+    if (params.tag?.trim()) q.set("tag", params.tag.trim());
+    if (params.missing !== undefined) q.set("missing", params.missing ? "1" : "0");
+    if (params.sort) q.set("sort", params.sort);
+    if (params.order) q.set("order", params.order);
+    const r = await apiFetch(`/asset-planes/${plane}/items/export?${q.toString()}`);
+    if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
+    const disposition = r.headers.get("Content-Disposition") ?? "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    return {
+      blob: await r.blob(),
+      filename: match?.[1] ?? `suncrow-${plane}-assets.${params.format}`,
+      truncated: r.headers.get("X-Suncrow-Truncated") === "1",
+    };
+  },
+  batchAssetPlaneOwner: (plane: AssetPlaneKind, refIds: number[], companyId: number, ownerScope: string) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetBatchResult>(`/asset-planes/${plane}/items/batch/owner?${p.toString()}`, {
+      ref_ids: refIds,
+      company_id: companyId,
+    });
+  },
+  batchAssetPlaneTags: (
+    plane: AssetPlaneKind,
+    refIds: number[],
+    add: string[],
+    remove: string[],
+    ownerScope: string,
+  ) => {
+    const p = new URLSearchParams();
+    if (ownerScope) p.set("owner_scope", ownerScope);
+    return post<AssetBatchResult>(`/asset-planes/${plane}/items/batch/tags?${p.toString()}`, {
+      ref_ids: refIds,
+      add,
+      remove,
+    });
+  },
+  batchAssetOwner: (assetIds: number[], companyId: number, reason: string) =>
+    post<AssetBatchResult>("/assets/batch/owner", {
+      asset_ids: assetIds,
+      company_id: companyId,
+      reason,
+    }),
+  batchAssetTags: (assetIds: number[], add: string[], remove: string[]) =>
+    post<AssetBatchResult>("/assets/batch/tags", {
+      asset_ids: assetIds,
+      add,
+      remove,
+    }),
   assetPlaneLinks: (plane: AssetPlaneKind, refId: number, ownerScope: string) => {
     const p = new URLSearchParams();
     if (ownerScope) p.set("owner_scope", ownerScope);
@@ -1323,6 +1402,7 @@ export const api = {
     unassigned?: boolean;
     priorityBand?: string;
     scored?: string;
+    tag?: string;
   }) => {
     const q = new URLSearchParams({ format: params.format });
     if (params.type) q.set("type", params.type);
@@ -1333,6 +1413,7 @@ export const api = {
     if (params.unassigned) q.set("unassigned", "1");
     if (params.priorityBand) q.set("priority_band", params.priorityBand);
     if (params.scored) q.set("scored", params.scored);
+    if (params.tag) q.set("tag", params.tag);
     const r = await apiFetch(`/assets/export?${q.toString()}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
     const disposition = r.headers.get("Content-Disposition") ?? "";

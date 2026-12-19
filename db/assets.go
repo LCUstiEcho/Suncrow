@@ -1724,25 +1724,6 @@ func (s *AssetStore) CountUnassigned(typ string, filters ...AssetListFilter) (in
 	return n, err
 }
 
-// UpdateAssetTags replaces the operator-managed tags of one asset.
-func (s *AssetStore) UpdateAssetTags(assetID int64, tags []string) (*Asset, error) {
-	res, err := s.db.Exec(`UPDATE assets SET tags=$1, updated_at=now() WHERE id=$2`, tags, assetID)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, ErrAssetNotFound
-	}
-	items, err := s.GetByIDs([]int64{assetID})
-	if err != nil {
-		return nil, err
-	}
-	if len(items) == 0 {
-		return nil, ErrAssetNotFound
-	}
-	return items[0], nil
-}
-
 func pageClause(args *[]any, limit, offset int) string {
 	return pageClauseSorted(args, limit, offset, DefaultAssetSort())
 }

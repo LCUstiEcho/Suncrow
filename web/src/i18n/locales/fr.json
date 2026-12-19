@@ -5912,5 +5912,11 @@
   "Upcoming CISA due references": "Upcoming CISA due references",
   "CISA due reference: {date}": "CISA due reference: {date}",
   "No CISA due references in the next 14 days": "No CISA due references in the next 14 days",
-  "CISA KEV data has not synced yet": "CISA KEV data has not synced yet"
+  "CISA KEV data has not synced yet": "CISA KEV data has not synced yet",
+  "Change owner": "Changer le propriétaire",
+  "Owner updated": "Propriétaire mis à jour",
+  "Add tags": "Ajouter des tags",
+  "Remove tags": "Retirer des tags",
+  "Change the owner of {count} selected assets": "Changer le propriétaire des {count} actifs sélectionnés",
+  "Up to 20 tags per asset; each tag can be up to 32 characters.": "Jusqu'à 20 tags par actif ; chaque tag peut contenir jusqu'à 32 caractères."
 }

@@ -5912,5 +5912,11 @@
   "Upcoming CISA due references": "Upcoming CISA due references",
   "CISA due reference: {date}": "CISA due reference: {date}",
   "No CISA due references in the next 14 days": "No CISA due references in the next 14 days",
-  "CISA KEV data has not synced yet": "CISA KEV data has not synced yet"
+  "CISA KEV data has not synced yet": "CISA KEV data has not synced yet",
+  "Change owner": "Đổi chủ sở hữu",
+  "Owner updated": "Đã cập nhật chủ sở hữu",
+  "Add tags": "Thêm thẻ",
+  "Remove tags": "Xóa thẻ",
+  "Change the owner of {count} selected assets": "Đổi chủ sở hữu của {count} tài sản đã chọn",
+  "Up to 20 tags per asset; each tag can be up to 32 characters.": "Tối đa 20 thẻ cho mỗi tài sản; mỗi thẻ có thể dài tối đa 32 ký tự."
 }

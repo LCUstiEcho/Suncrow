@@ -14,12 +14,19 @@ import {
   Clock3Icon,
   CloudIcon,
   DatabaseIcon,
+  DownloadIcon,
+  FileJsonIcon,
+  FileSpreadsheetIcon,
+  LoaderCircleIcon,
   NetworkIcon,
   PlugZapIcon,
   RefreshCwIcon,
   SearchIcon,
   SlidersHorizontalIcon,
+  TablePropertiesIcon,
+  TagIcon,
   TriangleAlertIcon,
+  UserRoundPlusIcon,
   WaypointsIcon,
   XIcon,
 } from "lucide-react";
@@ -28,6 +35,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -45,6 +53,7 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import type {
+  AssetBatchResult,
   AssetLinks,
   AssetOwnerScope,
   AssetPlaneCapability,
@@ -94,10 +103,18 @@ type FilterState = {
   facetA?: string;
   facetB?: string;
   source?: string;
+  tag?: string;
   missing?: boolean;
 };
 
 const PAGE_SIZES = [25, 50, 100];
+const PLANE_EXPORT_MAX_ROWS = 200000;
+const PLANE_XLSX_MAX_ROWS = 100000;
+const PLANE_EXPORT_FORMATS = [
+  { value: "xlsx", label: "Excel", icon: TablePropertiesIcon, tone: "text-blue-600", meta: ".xlsx" },
+  { value: "csv", label: "CSV", icon: FileSpreadsheetIcon, tone: "text-emerald-600", meta: ".csv" },
+  { value: "json", label: "JSON", icon: FileJsonIcon, tone: "text-sky-600", meta: ".json" },
+] as const;
 
 const FACET_LABEL_ZH: Record<string, string> = {
   "Join state": "加域状态",
@@ -118,6 +135,7 @@ const FACET_LABEL_ZH: Record<string, string> = {
   "Management state": "管理状态",
   Protocol: "协议",
   "Auth method": "认证方式",
+  Tags: "标签",
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -246,6 +264,31 @@ const FIELD_LABELS: Record<string, string> = {
   linked_ad_domain_count: "关联 AD 域数量",
 };
 
+function parsePlaneTagInput(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,\n，]+/)) {
+    const tag = part.trim();
+    if (!tag) continue;
+    const key = tag.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
+
+function planeBatchFailureDetail(result: AssetBatchResult): string {
+  return result.results
+    .filter((item) => !item.ok)
+    .slice(0, 4)
+    .map((item) => {
+      const id = item.ref_id ?? item.asset_id;
+      return `${id != null ? `#${id} ` : ""}${item.error_code ?? item.error ?? "failed"}`;
+    })
+    .join(", ");
+}
+
 const SKIP_DETAIL_FIELDS = new Set([
   "ref_id",
   "owner_scope_id",
@@ -268,6 +311,7 @@ const SKIP_DETAIL_FIELDS = new Set([
 function facetTitle(group: AssetPlaneFacetGroup): string {
   if (group.key === "completeness") return planeText("补全状态", "Completeness");
   if (group.key === "join_state") return planeText("加域状态", "Join state");
+  if (group.key === "tag") return planeText("标签", "Tags");
   const zh = FACET_LABEL_ZH[group.label];
   return zh ? planeText(zh, group.label) : group.label;
 }
@@ -488,6 +532,16 @@ export function AssetPlanePanel({
   const [reassignOpen, setReassignOpen] = React.useState(false);
   const [reassignTarget, setReassignTarget] = React.useState(ownerScope);
   const [reassigning, setReassigning] = React.useState(false);
+  const [selectedRefs, setSelectedRefs] = React.useState<Set<number>>(() => new Set());
+  const [bulkMutating, setBulkMutating] = React.useState(false);
+  const [bulkOwnerOpen, setBulkOwnerOpen] = React.useState(false);
+  const [bulkOwnerCompanyId, setBulkOwnerCompanyId] = React.useState("");
+  const [bulkTagOpen, setBulkTagOpen] = React.useState(false);
+  const [bulkTagMode, setBulkTagMode] = React.useState<"add" | "remove">("add");
+  const [bulkTagDraft, setBulkTagDraft] = React.useState("");
+  const [exportOpen, setExportOpen] = React.useState(false);
+  const [exportFormat, setExportFormat] = React.useState<"csv" | "json" | "xlsx">("xlsx");
+  const [exporting, setExporting] = React.useState(false);
   const [links, setLinks] = React.useState<AssetLinks | null>(null);
   const [linksLoading, setLinksLoading] = React.useState(false);
   const [linksError, setLinksError] = React.useState("");
@@ -514,6 +568,7 @@ export function AssetPlanePanel({
     setFilters({});
     setPage(0);
     setSelectedRefId(null);
+    setSelectedRefs(new Set());
     setDetail(null);
     setLinks(null);
     setLinksError("");
@@ -556,8 +611,14 @@ export function AssetPlanePanel({
       previousType.current = effectiveType;
       setFilters({});
       setPage(0);
+      setSelectedRefs(new Set());
     }
   }, [effectiveType]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a changed result set invalidates row selection.
+  React.useEffect(() => {
+    setSelectedRefs(new Set());
+  }, [plane, ownerScope, effectiveType, query, filters, sort, order, page, pageSize]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -615,6 +676,7 @@ export function AssetPlanePanel({
         facetA: filters.facetA,
         facetB: filters.facetB,
         source: filters.source,
+        tag: filters.tag,
         missing: filters.missing,
         sort,
         order,
@@ -804,6 +866,90 @@ export function AssetPlanePanel({
     }
   };
 
+  const bulkTags = parsePlaneTagInput(bulkTagDraft);
+  const bulkTagTooLong = bulkTags.some((tag) => Array.from(tag).length > 32);
+
+  const applyBatchResult = (result: AssetBatchResult, ids: number[]) => {
+    const failedIDs = result.results
+      .filter((item) => !item.ok)
+      .map((item) => item.ref_id ?? item.asset_id)
+      .filter((id): id is number => id != null);
+    let nextSelection: number[] = [];
+    if (result.failed > 0) nextSelection = failedIDs.length > 0 ? failedIDs : ids;
+    setSelectedRefs(new Set(nextSelection));
+    if (result.failed === 0) {
+      toast.success(planeText(`已完成 ${result.succeeded} 项`, `Completed ${result.succeeded} items`));
+    } else if (result.succeeded === 0) {
+      toast.error(planeText("批量更新失败", "Bulk update failed"), {
+        description: planeBatchFailureDetail(result),
+      });
+    } else {
+      toast.warning(
+        planeText(
+          `已完成 ${result.succeeded} 项，失败 ${result.failed} 项`,
+          `Completed ${result.succeeded}, failed ${result.failed}`,
+        ),
+        { description: planeBatchFailureDetail(result) },
+      );
+    }
+    const dropped = result.results.reduce((sum, item) => sum + (item.dropped_relations ?? 0), 0);
+    if (dropped > 0) {
+      toast.message(planeText(`已清理 ${dropped} 条跨归属关系`, `Removed ${dropped} cross-scope relations`));
+    }
+    if (result.succeeded > 0) refresh();
+  };
+
+  const openBulkOwner = () => {
+    setBulkOwnerCompanyId("");
+    setBulkOwnerOpen(true);
+  };
+
+  const submitBulkOwner = async () => {
+    const ids = Array.from(selectedRefs);
+    const companyID = Number(bulkOwnerCompanyId);
+    if (ids.length === 0 || !Number.isFinite(companyID) || companyID <= 0 || bulkMutating) return;
+    setBulkMutating(true);
+    try {
+      const result = await api.batchAssetPlaneOwner(plane, ids, companyID, ownerScope);
+      if (result.succeeded > 0 && selectedRefId != null && ids.includes(selectedRefId)) {
+        closeItem();
+      }
+      applyBatchResult(result, ids);
+      setBulkOwnerOpen(false);
+    } catch (error) {
+      toast.error(
+        planeText("批量调整归属失败：", "Failed to update ownership: ") + String((error as Error)?.message ?? error),
+      );
+    } finally {
+      setBulkMutating(false);
+    }
+  };
+
+  const openBulkTags = (mode: "add" | "remove") => {
+    setBulkTagMode(mode);
+    setBulkTagDraft("");
+    setBulkTagOpen(true);
+  };
+
+  const submitBulkTags = async () => {
+    const ids = Array.from(selectedRefs);
+    if (ids.length === 0 || bulkTags.length === 0 || bulkTagTooLong || bulkMutating) return;
+    setBulkMutating(true);
+    try {
+      const add = bulkTagMode === "add" ? bulkTags : [];
+      const remove = bulkTagMode === "remove" ? bulkTags : [];
+      const result = await api.batchAssetPlaneTags(plane, ids, add, remove, ownerScope);
+      applyBatchResult(result, ids);
+      setBulkTagOpen(false);
+    } catch (error) {
+      toast.error(
+        planeText("批量更新标签失败：", "Failed to update tags: ") + String((error as Error)?.message ?? error),
+      );
+    } finally {
+      setBulkMutating(false);
+    }
+  };
+
   const currentOwnerLabel = React.useMemo(() => {
     if (overview?.owner_scope?.kind === "unassigned") return planeText("未归属", "Unassigned");
     if (overview?.owner_scope?.kind === "all") return planeText("全部企业", "All companies");
@@ -868,6 +1014,74 @@ export function AssetPlanePanel({
   const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);
   const firstItem = total === 0 ? 0 : page * pageSize + 1;
   const lastItem = total === 0 ? 0 : Math.min(total, page * pageSize + items.length);
+  const pageIds = items.map((item) => item.ref_id);
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedRefs.has(id));
+  const somePageSelected = pageIds.some((id) => selectedRefs.has(id));
+  const togglePageSelection = () => {
+    setSelectedRefs((current) => {
+      const next = new Set(current);
+      const remove = pageIds.length > 0 && pageIds.every((id) => current.has(id));
+      for (const id of pageIds) {
+        if (remove) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  };
+  const toggleRefSelection = (refID: number, checked: boolean) => {
+    setSelectedRefs((current) => {
+      const next = new Set(current);
+      if (checked) next.add(refID);
+      else next.delete(refID);
+      return next;
+    });
+  };
+  const exportLimit = exportFormat === "xlsx" ? PLANE_XLSX_MAX_ROWS : PLANE_EXPORT_MAX_ROWS;
+  const exportTruncated = total > exportLimit;
+  const exportItems = async () => {
+    if (exporting || total === 0) return;
+    setExporting(true);
+    try {
+      const result = await api.assetPlaneExport(plane, {
+        format: exportFormat,
+        ownerScope,
+        type: effectiveType,
+        query,
+        joinState: filters.joinState,
+        domain: filters.domain,
+        facetA: filters.facetA,
+        facetB: filters.facetB,
+        source: filters.source,
+        tag: filters.tag,
+        missing: filters.missing,
+        sort,
+        order,
+      });
+      const href = URL.createObjectURL(result.blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = result.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(href);
+      setExportOpen(false);
+      if (result.truncated) {
+        toast.warning(planeText("导出已截断", "Export truncated"), {
+          description: planeText(
+            `仅导出前 ${exportLimit} 条匹配记录`,
+            `Only the first ${exportLimit} matching records were exported`,
+          ),
+        });
+      } else {
+        toast.success(planeText(`已导出 ${total} 条资产`, `Exported ${total} assets`));
+      }
+    } catch (error) {
+      toast.error(planeText("导出失败：", "Export failed: ") + String((error as Error)?.message ?? error));
+    } finally {
+      setExporting(false);
+    }
+  };
   const handleTypeChange = (next: string) => {
     onTypeChange(next === "overview" ? "" : next);
   };
@@ -966,11 +1180,71 @@ export function AssetPlanePanel({
                   order={order}
                   onOrderChange={(next) => setUrlOrder(next)}
                 />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 shrink-0"
+                  onClick={() => setExportOpen(true)}
+                  disabled={total === 0}
+                >
+                  <DownloadIcon className="size-3.5" />
+                  {planeText("导出", "Export")}
+                </Button>
                 <Button variant="outline" size="sm" className="h-9 shrink-0" onClick={refresh}>
                   <RefreshCwIcon className={cn("size-3.5", (listLoading || overviewLoading) && "animate-spin")} />
                 </Button>
               </div>
             </div>
+
+            {selectedRefs.size > 0 && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/20 bg-primary/[0.045] px-3 py-1.5"
+              >
+                <Badge variant="secondary" className="h-6 px-2 font-medium tabular-nums">
+                  {planeText(`已选择 ${selectedRefs.size} 项`, `${selectedRefs.size} selected`)}
+                </Badge>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-muted-foreground text-xs"
+                  onClick={() => setSelectedRefs(new Set())}
+                >
+                  <XIcon className="size-3.5" />
+                  {planeText("取消选择", "Clear selection")}
+                </Button>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!canOperate || bulkMutating || companies.length === 0}
+                    onClick={openBulkOwner}
+                  >
+                    <UserRoundPlusIcon className="size-3.5" />
+                    {planeText("调整归属", "Change owner")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!canOperate || bulkMutating}
+                    onClick={() => openBulkTags("add")}
+                  >
+                    <TagIcon className="size-3.5" />
+                    {planeText("添加标签", "Add tags")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!canOperate || bulkMutating}
+                    onClick={() => openBulkTags("remove")}
+                  >
+                    <TagIcon className="size-3.5" />
+                    {planeText("移除标签", "Remove tags")}
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/70 bg-muted/15 px-3 py-2">
               <span className="mr-1 flex items-center gap-1.5 text-muted-foreground text-xs">
@@ -1140,7 +1414,12 @@ export function AssetPlanePanel({
                   ) : (
                     <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
                       <Table className="min-w-[1040px]">
-                        <PlaneTableHeader columns={columns} />
+                        <PlaneTableHeader
+                          columns={columns}
+                          allSelected={allPageSelected}
+                          someSelected={somePageSelected}
+                          onToggleAll={togglePageSelection}
+                        />
                         <TableBody>
                           {items.map((item) => (
                             <TableRow
@@ -1153,8 +1432,22 @@ export function AssetPlanePanel({
                                   openItem(item.ref_id);
                                 }
                               }}
-                              className="group h-14 cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
+                              className={cn(
+                                "group h-14 cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none",
+                                selectedRefs.has(item.ref_id) && "bg-primary/[0.045]",
+                              )}
                             >
+                              <TableCell
+                                className="w-9 pr-0"
+                                onClick={(event) => event.stopPropagation()}
+                                onKeyDown={(event) => event.stopPropagation()}
+                              >
+                                <Checkbox
+                                  checked={selectedRefs.has(item.ref_id)}
+                                  onCheckedChange={(checked) => toggleRefSelection(item.ref_id, checked === true)}
+                                  aria-label={planeText(`选择 ${item.name}`, `Select ${item.name}`)}
+                                />
+                              </TableCell>
                               {columns.map((column) => (
                                 <TableCell key={column.key} className={column.className}>
                                   <PlaneTableCell
@@ -1231,6 +1524,208 @@ export function AssetPlanePanel({
           </>
         )}
       </div>
+
+      <Dialog
+        open={bulkOwnerOpen}
+        onOpenChange={(open) => {
+          if (!bulkMutating) setBulkOwnerOpen(open);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <UserRoundPlusIcon className="size-4" />
+              </span>
+              {planeText("调整归属", "Change owner")}
+            </DialogTitle>
+            <DialogDescription>
+              {planeText(
+                `调整所选的 ${selectedRefs.size} 个资产的归属`,
+                `Change the owner of ${selectedRefs.size} selected assets`,
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-1">
+            <div className="grid gap-2">
+              <span className="text-muted-foreground text-xs">{planeText("目标企业", "Target company")}</span>
+              {companies.length === 0 ? (
+                <p className="rounded-lg border border-dashed px-3 py-2.5 text-muted-foreground text-xs">
+                  {planeText("还没有可归属的企业。", "No companies exist yet.")}
+                </p>
+              ) : (
+                <NativeSelect
+                  value={bulkOwnerCompanyId}
+                  onChange={(event) => setBulkOwnerCompanyId(event.target.value)}
+                  disabled={bulkMutating}
+                >
+                  <NativeSelectOption value="">{planeText("选择企业", "Select a company")}</NativeSelectOption>
+                  {companies.map((company) => (
+                    <NativeSelectOption key={company.id} value={String(company.id)}>
+                      {company.name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
+            </div>
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {planeText(
+                "资产移动到新归属时，跨归属的关联关系会被自动清理并记录到审计日志。",
+                "Cross-scope relations are removed and recorded in the audit log when assets move.",
+              )}
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBulkOwnerOpen(false)} disabled={bulkMutating}>
+              {planeText("取消", "Cancel")}
+            </Button>
+            <Button
+              onClick={() => void submitBulkOwner()}
+              disabled={bulkMutating || selectedRefs.size === 0 || !bulkOwnerCompanyId}
+            >
+              {bulkMutating ? <LoaderCircleIcon className="size-4 animate-spin" /> : null}
+              {bulkMutating ? planeText("处理中…", "Updating…") : planeText("应用", "Apply")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={bulkTagOpen}
+        onOpenChange={(open) => {
+          if (!bulkMutating) setBulkTagOpen(open);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <TagIcon className="size-4" />
+              </span>
+              {bulkTagMode === "add" ? planeText("添加标签", "Add tags") : planeText("移除标签", "Remove tags")}
+            </DialogTitle>
+            <DialogDescription>
+              {planeText("多个标签用逗号或换行分隔。", "Separate multiple tags with commas or new lines.")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2 py-1">
+            <Input
+              autoFocus
+              value={bulkTagDraft}
+              onChange={(event) => setBulkTagDraft(event.target.value)}
+              placeholder={planeText("输入标签，多个用逗号分隔", "Enter tags, separated by commas")}
+              disabled={bulkMutating}
+            />
+            <p className="text-muted-foreground text-xs">
+              {planeText(
+                "每个资产最多 20 个标签，每个标签最长 32 个字符；已有标签保持不变。",
+                "Up to 20 tags per asset, each up to 32 characters; existing tags are kept.",
+              )}
+            </p>
+            {bulkTagTooLong ? (
+              <p className="text-destructive text-xs">
+                {planeText("每个标签最长 32 个字符", "Each tag can be up to 32 characters")}
+              </p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBulkTagOpen(false)} disabled={bulkMutating}>
+              {planeText("取消", "Cancel")}
+            </Button>
+            <Button
+              onClick={() => void submitBulkTags()}
+              disabled={bulkMutating || selectedRefs.size === 0 || bulkTags.length === 0 || bulkTagTooLong}
+            >
+              {bulkMutating ? <LoaderCircleIcon className="size-4 animate-spin" /> : null}
+              {bulkMutating ? planeText("处理中…", "Updating…") : planeText("应用", "Apply")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={exportOpen}
+        onOpenChange={(open) => {
+          if (!exporting) setExportOpen(open);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <DownloadIcon className="size-4" />
+              </span>
+              {planeText("导出资产", "Export assets")}
+            </DialogTitle>
+            <DialogDescription>
+              {planeText(
+                "导出当前类型、搜索和筛选条件下的全部匹配资产，而不是仅导出当前页。",
+                "Export every matching asset for the current type, search, and filters, not just this page.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-5 py-1">
+            <div className="grid gap-2">
+              <span className="text-muted-foreground text-xs">{planeText("导出格式", "Export format")}</span>
+              <div className="grid grid-cols-3 gap-2">
+                {PLANE_EXPORT_FORMATS.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => setExportFormat(item.value)}
+                    className={cn(
+                      "rounded-xl border p-3 text-left transition-colors",
+                      exportFormat === item.value
+                        ? "border-primary/45 bg-primary/[0.06] shadow-sm"
+                        : "border-border/70 bg-background/40 hover:border-border hover:bg-muted/30",
+                    )}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
+                        <item.icon className={cn("size-4 shrink-0", item.tone)} />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <span
+                        className={cn(
+                          "size-3.5 shrink-0 rounded-full border",
+                          exportFormat === item.value ? "border-primary bg-primary" : "border-border",
+                        )}
+                      />
+                    </span>
+                    <span className="mt-1.5 block font-mono text-[10px] text-muted-foreground">{item.meta}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="text-muted-foreground text-xs leading-relaxed">
+              {planeText(
+                `当前视图共 ${total} 条记录。CSV / JSON 最多导出 ${PLANE_EXPORT_MAX_ROWS} 条，Excel 最多导出 ${PLANE_XLSX_MAX_ROWS} 条。`,
+                `The current view has ${total} records. CSV / JSON export up to ${PLANE_EXPORT_MAX_ROWS}; Excel exports up to ${PLANE_XLSX_MAX_ROWS}.`,
+              )}
+            </div>
+            {exportTruncated ? (
+              <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2.5 text-amber-800 text-xs dark:text-amber-300">
+                <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
+                <p className="leading-relaxed">
+                  {planeText(
+                    `结果超过上限，只会导出前 ${exportLimit} 条匹配记录。`,
+                    `The result exceeds the limit; only the first ${exportLimit} matching records will be exported.`,
+                  )}
+                </p>
+              </div>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExportOpen(false)} disabled={exporting}>
+              {planeText("取消", "Cancel")}
+            </Button>
+            <Button onClick={() => void exportItems()} disabled={exporting || total === 0}>
+              {exporting ? <LoaderCircleIcon className="size-4 animate-spin" /> : <DownloadIcon className="size-4" />}
+              {exporting ? planeText("导出中…", "Exporting…") : planeText(`导出 ${total} 条`, `Export ${total}`)}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Sheet
         open={selectedRefId != null}
@@ -2441,10 +2936,31 @@ function columnsFor(plane: AssetPlaneKind, type: string): ColumnDef[] {
   }
 }
 
-function PlaneTableHeader({ columns }: { columns: ColumnDef[] }) {
+function PlaneTableHeader({
+  columns,
+  allSelected = false,
+  someSelected = false,
+  onToggleAll,
+}: {
+  columns: ColumnDef[];
+  allSelected?: boolean;
+  someSelected?: boolean;
+  onToggleAll?: () => void;
+}) {
+  let checked: boolean | "indeterminate" = false;
+  if (allSelected) checked = true;
+  else if (someSelected) checked = "indeterminate";
   return (
     <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-20 [&_th]:bg-card">
       <TableRow className="hover:bg-transparent">
+        <TableHead className="w-9 pr-0">
+          <Checkbox
+            checked={checked}
+            onCheckedChange={() => onToggleAll?.()}
+            disabled={!onToggleAll}
+            aria-label={planeText("选择当前页", "Select page")}
+          />
+        </TableHead>
         {columns.map((column) => (
           <TableHead
             key={column.key}
@@ -2869,6 +3385,8 @@ function facetFilterKey(key: string): keyof FilterState {
       return "source";
     case "completeness":
       return "missing";
+    case "tag":
+      return "tag";
     default:
       return "domain";
   }
