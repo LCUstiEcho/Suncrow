@@ -348,6 +348,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.sliver-server
+      args:
+        <<: *default-build-args
     image: suncrow-sliver-server:local
     security_opt:
       - "no-new-privileges:true"
