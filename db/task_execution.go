@@ -43,21 +43,22 @@ type ExecutionRunner struct {
 // EgressReservation is the operator-visible reservation record. The plaintext
 // token is never part of this struct.
 type EgressReservation struct {
-	ReservationID   string             `json:"reservation_id"`
-	TaskID          int64              `json:"task_id"`
-	CompanyID       int64              `json:"company_id"`
-	WorkerID        string             `json:"worker_runner_id"`
-	TunnelID        string             `json:"tunnel_runner_id"`
-	ScopeRevision   int64              `json:"scope_revision"`
-	Scope           AuthorizationScope `json:"scope"`
-	Status          string             `json:"status"`
-	MaxStreams      int                `json:"max_streams"`
-	ActiveStreams   int                `json:"active_streams"`
-	WorkerProxyURL  string             `json:"worker_proxy_url,omitempty"`
-	WorkerSocks5URL string             `json:"worker_socks5_url,omitempty"`
-	ExpiresAt       time.Time          `json:"expires_at"`
-	LastUsedAt      *time.Time         `json:"last_used_at,omitempty"`
-	CreatedAt       time.Time          `json:"created_at"`
+	ReservationID     string             `json:"reservation_id"`
+	TaskID            int64              `json:"task_id"`
+	CompanyID         int64              `json:"company_id"`
+	WorkerID          string             `json:"worker_runner_id"`
+	TunnelID          string             `json:"tunnel_runner_id"`
+	ScopeRevision     int64              `json:"scope_revision"`
+	Scope             AuthorizationScope `json:"scope"`
+	Status            string             `json:"status"`
+	ScopeRuntimeState string             `json:"scope_runtime_state"`
+	MaxStreams        int                `json:"max_streams"`
+	ActiveStreams     int                `json:"active_streams"`
+	WorkerProxyURL    string             `json:"worker_proxy_url,omitempty"`
+	WorkerSocks5URL   string             `json:"worker_socks5_url,omitempty"`
+	ExpiresAt         time.Time          `json:"expires_at"`
+	LastUsedAt        *time.Time         `json:"last_used_at,omitempty"`
+	CreatedAt         time.Time          `json:"created_at"`
 }
 
 // TaskExecutionBinding is the durable task <-> worker <-> tunnel binding.
@@ -111,13 +112,15 @@ type TaskPreflightResult struct {
 // TaskScopeUpdate describes one live scope revision sent to a bound task. The
 // panel must wait for both agent acks before treating it as applied.
 type TaskScopeUpdate struct {
-	TaskID        int64              `json:"task_id"`
-	CompanyID     int64              `json:"company_id"`
-	WorkerID      string             `json:"worker_runner_id,omitempty"`
-	TunnelID      string             `json:"egress_runner_id"`
-	ReservationID string             `json:"reservation_id"`
-	Revision      int64              `json:"scope_revision"`
-	Scope         AuthorizationScope `json:"scope"`
+	TaskID          int64              `json:"task_id"`
+	CompanyID       int64              `json:"company_id"`
+	WorkerID        string             `json:"worker_runner_id,omitempty"`
+	TunnelID        string             `json:"egress_runner_id"`
+	WorkerRequestID string             `json:"worker_request_id,omitempty"`
+	TunnelRequestID string             `json:"tunnel_request_id"`
+	ReservationID   string             `json:"reservation_id"`
+	Revision        int64              `json:"scope_revision"`
+	Scope           AuthorizationScope `json:"scope"`
 }
 
 type TaskExecutionStore struct{ db *DB }
@@ -676,10 +679,20 @@ WHERE id=$1
 RETURNING scope_revision`, taskID).Scan(&revision); err != nil {
 		return nil, err
 	}
+	workerRequestID := ""
+	workerRequestArg := any(nil)
+	if worker.Valid {
+		workerRequestID = uuid.NewString()
+		workerRequestArg = workerRequestID
+	}
+	tunnelRequestID := uuid.NewString()
 	if _, err := tx.ExecContext(ctx, `
 UPDATE runner_egress_reservations
-SET scope_revision=$2, scope_snapshot=$3::jsonb
-WHERE reservation_id=$1 AND status='active'`, reservationID, revision, string(scopeRaw)); err != nil {
+SET scope_revision=$2, scope_snapshot=$3::jsonb,
+    scope_runtime_state='pending', scope_worker_ack_revision=0, scope_tunnel_ack_revision=0,
+    scope_worker_request_id=$4, scope_tunnel_request_id=$5
+WHERE reservation_id=$1 AND status='active'`,
+		reservationID, revision, string(scopeRaw), workerRequestArg, tunnelRequestID); err != nil {
 		return nil, err
 	}
 	oldScope, _ := authorizationScopeFromRaw(oldRaw)
@@ -707,8 +720,67 @@ WHERE reservation_id=$1 AND status='active'`, reservationID, revision, string(sc
 	return &TaskScopeUpdate{
 		TaskID: taskID, CompanyID: egressCompanyID,
 		WorkerID: worker.String, TunnelID: tunnel,
+		WorkerRequestID: workerRequestID, TunnelRequestID: tunnelRequestID,
 		ReservationID: reservationID, Revision: revision, Scope: scope,
 	}, nil
+}
+
+// ConfirmScopeUpdateAck records that one execution endpoint reached the scope
+// revision identified by requestID. It returns true only when every required
+// endpoint has reached the reservation's current revision and the reservation
+// is now applied.
+func (s *TaskExecutionStore) ConfirmScopeUpdateAck(
+	ctx context.Context, requestID string, appliedRevision int64,
+) (bool, error) {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" || appliedRevision <= 0 {
+		return false, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var reservationID int64
+	err = tx.QueryRowContext(ctx, `
+UPDATE runner_egress_reservations
+SET scope_worker_ack_revision = CASE
+        WHEN scope_worker_request_id=$1 THEN GREATEST(scope_worker_ack_revision, $2)
+        ELSE scope_worker_ack_revision
+    END,
+    scope_tunnel_ack_revision = CASE
+        WHEN scope_tunnel_request_id=$1 THEN GREATEST(scope_tunnel_ack_revision, $2)
+        ELSE scope_tunnel_ack_revision
+    END
+WHERE status='active'
+  AND (scope_worker_request_id=$1 OR scope_tunnel_request_id=$1)
+  AND scope_revision <= $2
+RETURNING id`, requestID, appliedRevision).Scan(&reservationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE runner_egress_reservations
+SET scope_runtime_state='applied'
+WHERE id=$1
+  AND (worker_runner_id IS NULL OR scope_worker_ack_revision >= scope_revision)
+  AND scope_tunnel_ack_revision >= scope_revision`, reservationID); err != nil {
+		return false, err
+	}
+	var state string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT scope_runtime_state FROM runner_egress_reservations WHERE id=$1`,
+		reservationID,
+	).Scan(&state); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return state == "applied", nil
 }
 
 // FailClosedScopeUpdate revokes the active reservation and moves the task to a
@@ -847,14 +919,14 @@ func (s *TaskExecutionStore) ValidateLocalEgressToken(
 	row := s.db.QueryRowContext(ctx, `
 SELECT r.reservation_id::text, r.task_id, r.company_id,
        r.worker_runner_id::text, r.tunnel_runner_id::text,
-       r.scope_revision, r.scope_snapshot, r.status, r.max_streams,
+       r.scope_revision, r.scope_snapshot, r.status, r.scope_runtime_state, r.max_streams,
        r.active_streams, r.worker_proxy_url, r.worker_socks5_url,
        r.expires_at, r.last_used_at, r.created_at
 FROM runner_egress_reservations r
 JOIN runners t ON t.id=r.tunnel_runner_id
 JOIN tasks task ON task.id=r.task_id
 WHERE r.token_hash=$1 AND r.worker_runner_id IS NULL
-  AND r.status='active' AND r.expires_at > now()
+  AND r.status='active' AND r.scope_runtime_state='applied' AND r.expires_at > now()
   AND task.runner_id IS NULL AND task.deleted_at IS NULL
   AND t.status='online' AND t.desired_state='active'
   AND t.execution_mode='tunnel'`, hex.EncodeToString(sum[:]))
@@ -879,13 +951,13 @@ func (s *TaskExecutionStore) validateEgressToken(
 	row := s.db.QueryRowContext(ctx, `
 SELECT r.reservation_id::text, r.task_id, r.company_id,
        r.worker_runner_id::text, r.tunnel_runner_id::text,
-       r.scope_revision, r.scope_snapshot, r.status, r.max_streams,
+       r.scope_revision, r.scope_snapshot, r.status, r.scope_runtime_state, r.max_streams,
        r.active_streams, r.worker_proxy_url, r.worker_socks5_url,
        r.expires_at, r.last_used_at, r.created_at
 FROM runner_egress_reservations r
 JOIN runners t ON t.id=r.tunnel_runner_id
 WHERE r.token_hash=$1 AND r.worker_runner_id::text = $2
-  AND r.status='active' AND r.expires_at > now()
+  AND r.status='active' AND r.scope_runtime_state='applied' AND r.expires_at > now()
   AND t.status='online' AND t.desired_state='active'
   AND t.execution_mode='tunnel'`, hex.EncodeToString(sum[:]), workerID)
 	item, err := scanEgressReservation(row)
@@ -908,7 +980,7 @@ func (s *TaskExecutionStore) AcquireEgressStream(ctx context.Context, reservatio
 	res, err := s.db.ExecContext(ctx, `
 UPDATE runner_egress_reservations
 SET active_streams=active_streams+1, last_used_at=now()
-WHERE reservation_id=$1 AND status='active' AND expires_at > now()
+WHERE reservation_id=$1 AND status='active' AND scope_runtime_state='applied' AND expires_at > now()
   AND active_streams < max_streams`, reservationID)
 	if err != nil {
 		return err
@@ -1042,7 +1114,9 @@ FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(&worker, &tunnel, &
 		if err != nil {
 			return nil, err
 		}
-		route.Reservation = reservation
+		if reservation != nil && reservation.ScopeRuntimeState == "applied" {
+			route.Reservation = reservation
+		}
 	}
 	return &route, nil
 }
@@ -1374,7 +1448,7 @@ func (s *TaskExecutionStore) activeReservationForTask(
 	row := s.db.QueryRowContext(ctx, `
 SELECT reservation_id::text, task_id, company_id,
        worker_runner_id::text, tunnel_runner_id::text,
-       scope_revision, scope_snapshot, status, max_streams,
+       scope_revision, scope_snapshot, status, scope_runtime_state, max_streams,
        active_streams, worker_proxy_url, worker_socks5_url,
        expires_at, last_used_at, created_at
 FROM runner_egress_reservations
@@ -1399,7 +1473,7 @@ func scanEgressReservation(row authorizationScanner) (EgressReservation, error) 
 	)
 	if err := row.Scan(
 		&item.ReservationID, &item.TaskID, &item.CompanyID, &worker,
-		&item.TunnelID, &item.ScopeRevision, &raw, &item.Status,
+		&item.TunnelID, &item.ScopeRevision, &raw, &item.Status, &item.ScopeRuntimeState,
 		&item.MaxStreams, &item.ActiveStreams,
 		&item.WorkerProxyURL, &item.WorkerSocks5URL,
 		&item.ExpiresAt, &lastUsed,

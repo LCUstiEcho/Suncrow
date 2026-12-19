@@ -10,7 +10,7 @@ import (
 )
 
 func TestTaskExecutionScopeRevisionAndFailClosed(t *testing.T) {
-	d, err := Open(testDSN(t))
+	d, err := Open(scratchDSN(t, "task_execution_scope_apply"))
 	if err != nil {
 		SkipPGUnavailable(t, err)
 	}
@@ -96,15 +96,44 @@ VALUES ($1, $2, $3, $4, $5, 1, '{"domains":[],"cidrs":["10.20.0.0/16"]}'::jsonb,
 		t.Fatal(err)
 	}
 	if update.Revision != 2 || update.ReservationID != reservationID ||
-		update.WorkerID != workerID || update.TunnelID != tunnelID {
+		update.WorkerID != workerID || update.TunnelID != tunnelID ||
+		update.WorkerRequestID == "" || update.TunnelRequestID == "" {
 		t.Fatalf("update = %+v", update)
 	}
 	active, err := store.ActiveReservationForTask(ctx, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if active.ScopeRevision != 2 || len(active.Scope.CIDRs) != 2 {
+	if active.ScopeRevision != 2 || len(active.Scope.CIDRs) != 2 ||
+		active.ScopeRuntimeState != "pending" {
 		t.Fatalf("reservation = %+v", active)
+	}
+	route, err := store.ExecutionRoute(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route.Reservation != nil {
+		t.Fatalf("pending scope revision is routable: %+v", route.Reservation)
+	}
+	if applied, err := store.ConfirmScopeUpdateAck(ctx, update.WorkerRequestID, update.Revision); err != nil || applied {
+		t.Fatalf("worker-only acknowledgment applied=%v err=%v; want pending", applied, err)
+	}
+	if applied, err := store.ConfirmScopeUpdateAck(ctx, update.TunnelRequestID, update.Revision); err != nil || !applied {
+		t.Fatalf("both acknowledgments applied=%v err=%v; want applied", applied, err)
+	}
+	active, err = store.ActiveReservationForTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.ScopeRuntimeState != "applied" {
+		t.Fatalf("confirmed reservation state = %q, want applied", active.ScopeRuntimeState)
+	}
+	route, err = store.ExecutionRoute(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route.Reservation == nil || route.Reservation.ScopeRevision != update.Revision {
+		t.Fatalf("applied revision is not routable: %+v", route)
 	}
 
 	if err := store.FailClosedScopeUpdate(ctx, task.ID, "agent rejected revision"); err != nil {

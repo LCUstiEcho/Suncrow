@@ -506,7 +506,7 @@ SET source=EXCLUDED.source,
 		// sandbox proxy reads the snapshot, not live company_scope/assets. For
 		// an agent spawn that is only the inherited companies; the snapshot
 		// itself copies 0025-approved rows only.
-		if err := snapshotCompanyEgress(tx, taskID, grantIDs); err != nil {
+		if err := snapshotCompanyEgressTx(tx, taskID, grantIDs); err != nil {
 			return err
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"sort"
@@ -57,14 +58,14 @@ var riskAreaAliases = map[string]string{
 	"cross-site scripting":              "xss",
 	"cross site scripting":              "xss",
 	"rce":                               "rce",
-	"command injection":                 "rce",
-	"command_injection":                 "rce",
-	"cmdi":                              "rce",
 	"remote code execution":             "rce",
+	"command injection":                 "command_injection",
+	"command_injection":                 "command_injection",
+	"cmdi":                              "command_injection",
 	"lfi":                               "lfi",
-	"path traversal":                    "lfi",
-	"path_traversal":                    "lfi",
-	"directory traversal":               "lfi",
+	"path traversal":                    "path_traversal",
+	"path_traversal":                    "path_traversal",
+	"directory traversal":               "path_traversal",
 	"local file inclusion":              "lfi",
 	"broken access control":             "access_control",
 	"access control":                    "access_control",
@@ -131,65 +132,159 @@ func (s *AssetStore) SetTaskMode(taskID int64, mode string) error {
 	if !ValidTaskMode(mode) {
 		return fmt.Errorf("task_mode must be goal, coverage or triage")
 	}
-	res, err := s.db.Exec(`UPDATE tasks SET task_mode=$2 WHERE id=$1`, taskID, mode)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	res, err := tx.Exec(`UPDATE tasks SET task_mode=$2 WHERE id=$1`, taskID, mode)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	return nil
+	if _, err := reconcileCoverageFrontierTx(tx, taskID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func normalizeFrontierSurface(raw string) string {
+func frontierHost(raw string) string {
 	s := strings.TrimSpace(strings.ToLower(raw))
 	if s == "" {
 		return ""
 	}
-	if i := strings.Index(s, "://"); i >= 0 {
-		s = s[i+3:]
-	}
-	if cut := strings.IndexAny(s, "/?# \t\r\n"); cut >= 0 {
-		s = s[:cut]
-	}
-	if at := strings.LastIndexByte(s, '@'); at >= 0 {
-		s = s[at+1:]
-	}
 	s = strings.TrimPrefix(s, "*.")
 	s = strings.Trim(s, "[]")
 	s = strings.TrimRight(s, ".")
-	if s == "" || strings.ContainsAny(s, ",;'\"\\") {
+	if s == "" {
+		return ""
+	}
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String()
+	}
+	if !frontierHostRe.MatchString(s) {
 		return ""
 	}
 	return s
 }
 
-func coverageSurfaceHost(surface string) string {
-	s := strings.TrimSpace(surface)
+func canonicalFrontierCIDR(raw string) string {
+	_, network, err := net.ParseCIDR(strings.TrimSpace(raw))
+	if err != nil || network == nil {
+		return ""
+	}
+	return network.String()
+}
+
+func canonicalFrontierURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	fields := strings.Fields(s)
+	if len(fields) == 2 && fields[0] == strings.ToUpper(fields[0]) {
+		if candidate, err := url.Parse(fields[1]); err == nil &&
+			(candidate.Scheme == "http" || candidate.Scheme == "https") {
+			s = fields[1]
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return ""
+	}
+	host := frontierHost(u.Hostname())
+	if host == "" {
+		return ""
+	}
+	if port := u.Port(); port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.User = nil
+	u.Host = host
+	u.Fragment = ""
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	return u.String()
+}
+
+// normalizeFrontierSurface is the operator/API surface form. Typed collection
+// surfaces keep their prefix; CIDRs and URLs retain their full meaning.
+func normalizeFrontierSurface(raw string) string {
+	s := strings.TrimSpace(strings.ToLower(raw))
 	if s == "" {
 		return ""
 	}
-	if strings.Contains(s, "://") {
-		if u, err := url.Parse(s); err == nil && u.Hostname() != "" {
-			return normalizeFrontierSurface(u.Hostname())
+	if strings.HasPrefix(s, "domain:") {
+		host := frontierHost(strings.TrimPrefix(s, "domain:"))
+		if host == "" {
+			return ""
 		}
+		return "domain:" + host
 	}
-	if !strings.ContainsAny(s, " /") {
-		// A bare host/IP/CIDR is its own surface.
-		return normalizeFrontierSurface(s)
+	if cidr := canonicalFrontierCIDR(s); cidr != "" {
+		return cidr
 	}
-	if m := frontierHostRe.FindString(s); m != "" {
-		return normalizeFrontierSurface(m)
+	if canonical := canonicalFrontierURL(raw); canonical != "" {
+		return canonical
 	}
-	if m := frontierIPRe.FindString(s); m != "" {
-		return normalizeFrontierSurface(m)
+	host := frontierHost(s)
+	if host == "" || strings.ContainsAny(s, " /?#,;'\"\\") {
+		return ""
+	}
+	return host
+}
+
+// coverageEvidenceSurface maps an agent's coverage declaration to the only
+// frontier surface it can address. It never maps a URL to its host: proving one
+// endpoint does not cover every endpoint on that host. Collection surfaces
+// (domain:) are intentionally unreachable from a single agent declaration.
+func coverageEvidenceSurface(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.HasPrefix(strings.ToLower(s), "domain:") {
+		return ""
+	}
+	if cidr := canonicalFrontierCIDR(s); cidr != "" {
+		return cidr
+	}
+	if canonical := canonicalFrontierURL(s); canonical != "" {
+		return canonical
+	}
+	if strings.ContainsAny(s, " /?#,;'\"\\") {
+		return ""
+	}
+	return frontierHost(s)
+}
+
+func scopeFrontierSurface(kind, domain, netText string) string {
+	switch kind {
+	case "root_domain", "egress_domain":
+		if host := frontierHost(domain); host != "" {
+			return "domain:" + host
+		}
+	case "subdomain", "domain", "egress_host":
+		return frontierHost(domain)
+	case "ip":
+		ip, _, err := net.ParseCIDR(netText)
+		if err != nil {
+			ip = net.ParseIP(strings.TrimSpace(netText))
+		}
+		if ip != nil {
+			return ip.String()
+		}
+	case "cidr", "egress_cidr":
+		if netText == "" {
+			netText = domain
+		}
+		return canonicalFrontierCIDR(netText)
 	}
 	return ""
 }
 
 var (
-	frontierHostRe = regexp.MustCompile(`(?i)\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\b`)
-	frontierIPRe   = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	frontierHostRe = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 )
 
 func frontierRiskAreasTx(tx *sql.Tx, taskID int64) ([]string, error) {
@@ -233,26 +328,32 @@ WHERE t.id = $1 AND n.kind = 'goal'`, taskID)
 
 func frontierSurfacesTx(tx *sql.Tx, taskID int64) ([]string, error) {
 	rows, err := tx.Query(`
-SELECT COALESCE(domain,''), COALESCE(net::text,'')
+SELECT kind, COALESCE(domain,''), COALESCE(net::text,'')
 FROM task_scope
 WHERE task_id=$1 AND approved_by_operator=true AND COALESCE(expanded,false)=false
   AND kind IN ('root_domain','subdomain','domain','ip','cidr')
 UNION ALL
-SELECT value, '' FROM task_scope_egress WHERE task_id=$1`, taskID)
+SELECT 'egress_' || e.kind, e.value, ''
+FROM task_scope_egress e
+WHERE e.task_id=$1
+  AND EXISTS (
+      SELECT 1 FROM task_scope ts
+      WHERE ts.task_id=e.task_id AND ts.kind='company'
+        AND ts.company_id=e.company_id
+        AND ts.approved_by_operator=true AND COALESCE(ts.expanded,false)=false
+  )`, taskID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	seen := map[string]bool{}
 	for rows.Next() {
-		var dom, netStr string
-		if err := rows.Scan(&dom, &netStr); err != nil {
+		var kind, value, netStr string
+		if err := rows.Scan(&kind, &value, &netStr); err != nil {
 			return nil, err
 		}
-		for _, raw := range []string{dom, netStr} {
-			if s := normalizeFrontierSurface(raw); s != "" {
-				seen[s] = true
-			}
+		if s := scopeFrontierSurface(kind, value, netStr); s != "" {
+			seen[s] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -266,7 +367,21 @@ SELECT value, '' FROM task_scope_egress WHERE task_id=$1`, taskID)
 	return out, nil
 }
 
-func ensureCoverageFrontierTx(tx *sql.Tx, taskID int64) (int, error) {
+// reconcileCoverageFrontierTx makes active cells exactly match the task's
+// current coverage mode, operator-approved surfaces and goal risk areas.
+//
+// Cells are soft-retired rather than deleted: coverage_frontier_history has an
+// ON DELETE CASCADE foreign key to the cell, so deletion would erase audit
+// history. Re-entering the same mode/scope/goal reactivates the existing row at
+// untested, never at an old verified_clean or waived state. Inactive rows are
+// excluded from quotas and all current-state readers.
+func reconcileCoverageFrontierTx(tx *sql.Tx, taskID int64) (int, error) {
+	if _, err := tx.Exec(
+		`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_coverage_frontier:' || ($1::bigint)::text, 0))`,
+		taskID,
+	); err != nil {
+		return 0, err
+	}
 	var mode string
 	if err := tx.QueryRow(`SELECT COALESCE(task_mode,'goal') FROM tasks WHERE id=$1`, taskID).Scan(&mode); err != nil {
 		if err == sql.ErrNoRows {
@@ -274,58 +389,130 @@ func ensureCoverageFrontierTx(tx *sql.Tx, taskID int64) (int, error) {
 		}
 		return 0, err
 	}
-	if mode != TaskModeCoverage {
-		return 0, nil
-	}
-	var existing int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM coverage_frontier WHERE task_id=$1`, taskID).Scan(&existing); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_coverage_frontier:' || ($1::bigint)::text, 0))`, taskID); err != nil {
-		return 0, err
-	}
-	// Re-check under the advisory lock: another writer may have seeded.
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM coverage_frontier WHERE task_id=$1`, taskID).Scan(&existing); err != nil {
-		return 0, err
-	}
-	if existing >= MaxFrontierCells {
-		return 0, nil
-	}
-	risks, err := frontierRiskAreasTx(tx, taskID)
-	if err != nil {
-		return 0, err
-	}
-	if len(risks) == 0 {
-		return 0, nil
-	}
-	surfaces, err := frontierSurfacesTx(tx, taskID)
-	if err != nil {
-		return 0, err
-	}
-	if len(surfaces) == 0 {
-		return 0, nil
-	}
-	inserted := 0
-	for _, surface := range surfaces {
-		for _, risk := range risks {
-			if existing+inserted >= MaxFrontierCells {
-				return inserted, nil
+	enabled := mode == TaskModeCoverage
+	var risks, surfaces []string
+	desiredSurfaces := make([]string, 0)
+	desiredRisks := make([]string, 0)
+	if enabled {
+		var err error
+		risks, err = frontierRiskAreasTx(tx, taskID)
+		if err != nil {
+			return 0, err
+		}
+		surfaces, err = frontierSurfacesTx(tx, taskID)
+		if err != nil {
+			return 0, err
+		}
+		for _, surface := range surfaces {
+			for _, risk := range risks {
+				if len(desiredSurfaces) >= MaxFrontierCells {
+					break
+				}
+				desiredSurfaces = append(desiredSurfaces, surface)
+				desiredRisks = append(desiredRisks, risk)
 			}
-			res, err := tx.Exec(`INSERT INTO coverage_frontier(task_id, surface, risk_area, actor, state, updated_by)
-VALUES ($1,$2,$3,'*','untested','scope_seed') ON CONFLICT (task_id, surface, risk_area, actor) DO NOTHING`, taskID, surface, risk)
-			if err != nil {
-				return inserted, err
-			}
-			if n, _ := res.RowsAffected(); n > 0 {
-				inserted++
+			if len(desiredSurfaces) >= MaxFrontierCells {
+				break
 			}
 		}
 	}
-	return inserted, nil
+	if _, err := tx.Exec(`
+WITH withdrawn AS (
+    UPDATE coverage_frontier cf
+    SET active=false, reason='not in current coverage frontier', updated_by='frontier_reconcile', updated_at=now()
+    WHERE cf.task_id=$1 AND cf.active=true
+      AND (
+          $4::boolean = FALSE OR cf.actor <> '*'
+          OR NOT EXISTS (
+              SELECT 1
+              FROM unnest($2::text[], $3::text[]) AS desired(surface, risk_area)
+              WHERE desired.surface=cf.surface AND desired.risk_area=cf.risk_area
+          )
+      )
+    RETURNING cf.id, cf.surface, cf.risk_area, cf.actor, cf.state
+)
+INSERT INTO coverage_frontier_history(
+    task_id, cell_id, surface, risk_area, actor, old_state, new_state, reason, changed_by
+)
+SELECT $1, id, surface, risk_area, actor, state, 'withdrawn',
+       'not in current coverage frontier', 'frontier_reconcile'
+FROM withdrawn`, taskID, desiredSurfaces, desiredRisks, enabled); err != nil {
+		return 0, err
+	}
+
+	reactivated := int64(0)
+	if len(desiredSurfaces) > 0 {
+		res, err := tx.Exec(`
+WITH restored AS (
+    UPDATE coverage_frontier cf
+    SET active=true, state='untested', reason='', updated_by='scope_seed', updated_at=now()
+    WHERE cf.task_id=$1 AND cf.active=false AND cf.actor='*'
+      AND EXISTS (
+          SELECT 1
+          FROM unnest($2::text[], $3::text[]) AS desired(surface, risk_area)
+          WHERE desired.surface=cf.surface AND desired.risk_area=cf.risk_area
+      )
+    RETURNING cf.id, cf.surface, cf.risk_area, cf.actor
+)
+INSERT INTO coverage_frontier_history(
+    task_id, cell_id, surface, risk_area, actor, old_state, new_state, reason, changed_by
+)
+SELECT $1, id, surface, risk_area, actor, 'withdrawn', 'untested',
+       're-entered current coverage frontier', 'scope_seed'
+FROM restored`, taskID, desiredSurfaces, desiredRisks)
+		if err != nil {
+			return 0, err
+		}
+		reactivated, _ = res.RowsAffected()
+
+		res, err = tx.Exec(`
+INSERT INTO coverage_frontier(task_id, surface, risk_area, actor, state, updated_by, active)
+SELECT $1, desired.surface, desired.risk_area, '*', 'untested', 'scope_seed', true
+FROM unnest($2::text[], $3::text[]) AS desired(surface, risk_area)
+ON CONFLICT (task_id, surface, risk_area, actor) DO NOTHING`, taskID, desiredSurfaces, desiredRisks)
+		if err != nil {
+			return 0, err
+		}
+		inserted, _ := res.RowsAffected()
+		return int(reactivated + inserted), nil
+	}
+	return 0, nil
+}
+
+func ensureCoverageFrontierTx(tx *sql.Tx, taskID int64) (int, error) {
+	return reconcileCoverageFrontierTx(tx, taskID)
+}
+
+func reconcileExplorationFrontiersTx(tx *sql.Tx, explorationID int64) error {
+	rows, err := tx.Query(`SELECT id FROM tasks WHERE exploration_id=$1 ORDER BY id`, explorationID)
+	if err != nil {
+		return err
+	}
+	var taskIDs []int64
+	for rows.Next() {
+		var taskID int64
+		if err := rows.Scan(&taskID); err != nil {
+			rows.Close()
+			return err
+		}
+		taskIDs = append(taskIDs, taskID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, taskID := range taskIDs {
+		if _, err := reconcileCoverageFrontierTx(tx, taskID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SeedCoverageFrontier materializes frontier cells for a coverage-mode task
-// from operator-approved scope only. It is idempotent and a no-op for goal mode.
+// from operator-approved scope only. It also withdraws cells that no longer
+// match the current mode, scope and goals.
 func (s *AssetStore) SeedCoverageFrontier(taskID int64) (int, error) {
 	if taskID <= 0 {
 		return 0, nil
@@ -370,10 +557,14 @@ func syncCoverageFrontierTx(tx *sql.Tx, taskID int64, e CoverageEntry) error {
 	if newState == "" {
 		return nil
 	}
-	host := coverageSurfaceHost(e.Surface)
+	surface := coverageEvidenceSurface(e.Surface)
+	if surface == "" {
+		return nil
+	}
 	rows, err := tx.Query(`
 SELECT id, surface, actor, state FROM coverage_frontier
-WHERE task_id=$1 AND risk_area=$2 AND (surface=$3 OR ($4 <> '' AND surface=$4))`, taskID, NormalizeRiskArea(e.RiskArea), e.Surface, host)
+WHERE task_id=$1 AND active=true AND risk_area=$2 AND surface=$3`,
+		taskID, NormalizeRiskArea(e.RiskArea), surface)
 	if err != nil {
 		return err
 	}
@@ -430,7 +621,7 @@ func (s *AssetStore) CoverageFrontierState(taskID int64, limit int) (*CoverageFr
 		limit = 200
 	}
 	out := &CoverageFrontier{TaskID: taskID, Mode: mode, ByState: map[string]int{}}
-	rows, err := s.db.Query(`SELECT state, COUNT(*) FROM coverage_frontier WHERE task_id=$1 GROUP BY state`, taskID)
+	rows, err := s.db.Query(`SELECT state, COUNT(*) FROM coverage_frontier WHERE task_id=$1 AND active=true GROUP BY state`, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +643,7 @@ func (s *AssetStore) CoverageFrontierState(taskID int64, limit int) (*CoverageFr
 	out.Uncovered = out.ByState[FrontierUntested] + out.ByState[FrontierRunning]
 	cellRows, err := s.db.Query(`
 SELECT surface, risk_area, actor, state, reason, updated_by, updated_at
-FROM coverage_frontier WHERE task_id=$1
+FROM coverage_frontier WHERE task_id=$1 AND active=true
 ORDER BY CASE state WHEN 'untested' THEN 0 WHEN 'running' THEN 1 WHEN 'vulnerable' THEN 2 ELSE 3 END,
          risk_area, surface, actor
 LIMIT $2`, taskID, limit)
@@ -483,7 +674,7 @@ func (s *AssetStore) CoverageGate(taskID int64) (uncovered int, sample []Coverag
 	if _, err := s.SeedCoverageFrontier(taskID); err != nil {
 		return 0, nil, false, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM coverage_frontier WHERE task_id=$1 AND state IN ('untested','running')`, taskID).Scan(&uncovered); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM coverage_frontier WHERE task_id=$1 AND active=true AND state IN ('untested','running')`, taskID).Scan(&uncovered); err != nil {
 		return 0, nil, false, err
 	}
 	if uncovered == 0 {
@@ -491,7 +682,7 @@ func (s *AssetStore) CoverageGate(taskID int64) (uncovered int, sample []Coverag
 	}
 	rows, err := s.db.Query(`
 SELECT surface, risk_area, actor, state, reason, updated_by, updated_at
-FROM coverage_frontier WHERE task_id=$1 AND state IN ('untested','running')
+FROM coverage_frontier WHERE task_id=$1 AND active=true AND state IN ('untested','running')
 ORDER BY risk_area, surface, actor LIMIT 8`, taskID)
 	if err != nil {
 		return uncovered, nil, true, err
@@ -549,7 +740,8 @@ func (s *AssetStore) WaiveCoverageCell(taskID int64, surface, riskArea, actor, r
 	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_coverage_frontier:' || ($1::bigint)::text, 0))`, taskID); err != nil {
 		return 0, err
 	}
-	query := `SELECT id, surface, actor, state FROM coverage_frontier WHERE task_id=$1 AND risk_area=$2 AND actor=$3`
+	query := `SELECT id, surface, actor, state FROM coverage_frontier
+WHERE task_id=$1 AND active=true AND risk_area=$2 AND actor=$3`
 	args := []any{taskID, riskArea, actor}
 	if surface != "" {
 		query += ` AND surface=$4`

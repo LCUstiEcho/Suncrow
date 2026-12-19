@@ -343,12 +343,16 @@ func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source 
 		// Freeze the inventory this approval covers. The sandbox proxy reads the
 		// snapshot, so a later agent write to company_scope cannot widen it.
 		// Re-approving the same company refreshes the snapshot.
-		var ex egressExecer = s.db
-		if s.tx != nil {
-			ex = s.tx
+		if s.tx == nil {
+			return ts, fmt.Errorf("record company egress snapshot: operator scope write requires a transaction")
 		}
-		if err := snapshotCompanyEgress(ex, taskID, []int64{*ts.CompanyID}); err != nil {
+		if err := snapshotCompanyEgressTx(s.tx, taskID, []int64{*ts.CompanyID}); err != nil {
 			return ts, fmt.Errorf("record company egress snapshot: %w", err)
+		}
+	}
+	if approvedByOperator && s.tx != nil {
+		if _, err := reconcileCoverageFrontierTx(s.tx, taskID); err != nil {
+			return ts, fmt.Errorf("reconcile task coverage frontier: %w", err)
 		}
 	}
 	return ts, nil
@@ -451,6 +455,9 @@ func (s *AssetStore) DeleteTaskScope(taskID, scopeID int64) (bool, error) {
 		if _, err := tx.Exec(`DELETE FROM task_scope_egress WHERE task_id=$1 AND company_id=$2`, taskID, companyID.Int64); err != nil {
 			return false, err
 		}
+	}
+	if _, err := reconcileCoverageFrontierTx(tx, taskID); err != nil {
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err

@@ -2984,6 +2984,8 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 		r.Context(), taskID, s.approver(r), "task scope added: "+body.Reason,
 	); err != nil {
 		log.Printf("[egress] task=%s scope add refresh: %v", t.ID, err)
+		writeScopeRuntimeUpdateError(w, err)
+		return
 	}
 	writeJSON(w, 200, ts)
 }
@@ -3046,6 +3048,8 @@ func (s *Server) taskScopeAddBatch(w http.ResponseWriter, r *http.Request) {
 			r.Context(), taskID, s.approver(r), "task scope batch added: "+body.Reason,
 		); err != nil {
 			log.Printf("[egress] task=%s scope batch refresh: %v", t.ID, err)
+			writeScopeRuntimeUpdateError(w, fmt.Errorf("%d scope row(s) saved; %w", len(rows), err))
+			return
 		}
 	}
 	writeJSON(w, 200, map[string]any{
@@ -3086,8 +3090,18 @@ func (s *Server) taskScopeDelete(w http.ResponseWriter, r *http.Request) {
 		r.Context(), taskID, s.approver(r), "task scope deleted",
 	); err != nil {
 		log.Printf("[egress] task=%s scope delete refresh: %v", t.ID, err)
+		writeScopeRuntimeUpdateError(w, err)
+		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func writeScopeRuntimeUpdateError(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":           "scope changes are saved, but live execution did not confirm them: " + err.Error(),
+		"scope_saved":     true,
+		"runtime_applied": false,
+	})
 }
 
 func (s *Server) frontier(w http.ResponseWriter, r *http.Request) {

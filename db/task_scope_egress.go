@@ -5,11 +5,6 @@ import (
 	"strings"
 )
 
-// egressExecer is satisfied by *DB, *sql.DB and *sql.Tx.
-type egressExecer interface {
-	Exec(query string, args ...any) (sql.Result, error)
-}
-
 // ScopeEgress is one materialized egress entry an operator approval granted.
 type ScopeEgress struct {
 	Kind  string // domain|cidr
@@ -38,16 +33,35 @@ FROM (
     WHERE cs.kind IN ('ip', 'cidr') AND cs.net IS NOT NULL
       AND cs.approved_by_operator = TRUE
 ) e
-WHERE e.value <> ''
-ON CONFLICT DO NOTHING`
+WHERE e.value <> ''`
 
-// snapshotCompanyEgress records the current inventory of every given company as
-// task egress. Call it only from an operator-approval path.
-func snapshotCompanyEgress(ex egressExecer, taskID int64, companyIDs []int64) error {
+// snapshotCompanyEgressTx replaces the current inventory of every given company
+// as task egress. Deleting first is required: a later operator decision may
+// withdraw an old rule or approve an empty inventory, and INSERT-only refreshes
+// would keep granting what that decision removed. The caller owns the
+// transaction so the task_scope approval and its snapshot commit atomically.
+func snapshotCompanyEgressTx(tx *sql.Tx, taskID int64, companyIDs []int64) error {
 	if taskID <= 0 || len(companyIDs) == 0 {
 		return nil
 	}
-	_, err := ex.Exec(snapshotCompanyEgressSQL, taskID, companyIDs)
+	seen := make(map[int64]bool, len(companyIDs))
+	ids := make([]int64, 0, len(companyIDs))
+	for _, companyID := range companyIDs {
+		if companyID > 0 && !seen[companyID] {
+			seen[companyID] = true
+			ids = append(ids, companyID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(
+		`DELETE FROM task_scope_egress WHERE task_id=$1 AND company_id = ANY($2::bigint[])`,
+		taskID, ids,
+	); err != nil {
+		return err
+	}
+	_, err := tx.Exec(snapshotCompanyEgressSQL, taskID, ids)
 	return err
 }
 

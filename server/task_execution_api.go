@@ -281,8 +281,13 @@ func (s *Server) pushTaskScopeUpdate(ctx context.Context, update *db.TaskScopeUp
 		return fmt.Errorf("%w: scope update is missing", db.ErrEgressReservation)
 	}
 	taskID := strconv.FormatInt(update.TaskID, 10)
-	send := func(nodeID, role string) (link.EgressAck, error) {
-		requestID := uuid.NewString()
+	send := func(nodeID, requestID, role string) (bool, error) {
+		if nodeID == "" {
+			return true, nil
+		}
+		if requestID == "" {
+			return false, fmt.Errorf("%s scope update has no request id", role)
+		}
 		msg := link.ScopeUpdate{
 			Type: link.ControlScopeUpdate, RequestID: requestID,
 			TaskID: taskID, CompanyID: update.CompanyID,
@@ -293,20 +298,34 @@ func (s *Server) pushTaskScopeUpdate(ctx context.Context, update *db.TaskScopeUp
 		ack, err := s.sendAgentControlWait(waitCtx, nodeID, requestID, msg)
 		cancel()
 		if err != nil {
-			return ack, fmt.Errorf("%s scope update: %w", role, err)
+			return false, fmt.Errorf("%s scope update: %w", role, err)
 		}
-		if ack.Status != "applied" {
-			return ack, fmt.Errorf("%s scope update status %q", role, ack.Status)
+		applied := ack.Status == "applied" ||
+			(ack.Status == "stale" && ack.AppliedRevision >= update.Revision)
+		if !applied {
+			return false, fmt.Errorf("%s scope update status %q at revision %d", role, ack.Status, ack.AppliedRevision)
 		}
-		return ack, nil
+		applied, err = s.taskExecutionStore().ConfirmScopeUpdateAck(
+			ctx, requestID, ack.AppliedRevision,
+		)
+		if err != nil {
+			return false, fmt.Errorf("record %s scope acknowledgment: %w", role, err)
+		}
+		return applied, nil
 	}
 	if update.WorkerID != "" {
-		if _, err := send(update.WorkerID, "worker"); err != nil {
+		if _, err := send(update.WorkerID, update.WorkerRequestID, "worker"); err != nil {
 			return err
 		}
 	}
-	_, err := send(update.TunnelID, "tunnel")
-	return err
+	applied, err := send(update.TunnelID, update.TunnelRequestID, "tunnel")
+	if err != nil {
+		return err
+	}
+	if !applied {
+		return fmt.Errorf("scope revision %d is still pending after acknowledgments", update.Revision)
+	}
+	return nil
 }
 
 func (s *Server) pauseTaskExecutionAfterScopeFailure(taskID int64, reason string) {
@@ -317,25 +336,37 @@ func (s *Server) pauseTaskExecutionAfterScopeFailure(taskID int64, reason string
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	log.Printf("[egress] task=%d scope update failed, releasing reservation: %s", taskID, reason)
-	if binding, err := store.GetBinding(ctx, taskID); err == nil && binding.Reservation != nil {
-		taskIDStr := strconv.FormatInt(taskID, 10)
-		release := link.EgressRelease{
-			Type: link.ControlEgressRelease, RequestID: uuid.NewString(),
-			ReservationID: binding.Reservation.ReservationID, TaskID: taskIDStr,
-			Reason: truncateProbeReason(reason),
-		}
-		if binding.WorkerID != "" {
-			_ = s.sendAgentControl(binding.WorkerID, "", release)
-		}
-		if binding.TunnelID != "" {
-			_ = s.sendAgentControl(binding.TunnelID, "", release)
-		}
+	var binding *db.TaskExecutionBinding
+	if current, err := store.GetBinding(ctx, taskID); err == nil {
+		binding = current
 	}
 	if err := store.FailClosedScopeUpdate(ctx, taskID, reason); err != nil {
 		log.Printf("[egress] task=%d pause after scope failure: %v", taskID, err)
-		return
 	}
 	s.localEgress.unregister(taskID, "")
+	if binding != nil && binding.Reservation != nil {
+		taskIDStr := strconv.FormatInt(taskID, 10)
+		for _, endpoint := range []struct {
+			id, role string
+		}{{binding.WorkerID, "worker"}, {binding.TunnelID, "tunnel"}} {
+			if endpoint.id == "" {
+				continue
+			}
+			requestID := uuid.NewString()
+			release := link.EgressRelease{
+				Type: link.ControlEgressRelease, RequestID: requestID,
+				ReservationID: binding.Reservation.ReservationID, TaskID: taskIDStr,
+				Reason: truncateProbeReason(reason),
+			}
+			waitCtx, waitCancel := context.WithTimeout(ctx, 3*time.Second)
+			_, err := s.sendAgentControlWait(waitCtx, endpoint.id, requestID, release)
+			waitCancel()
+			if err != nil {
+				log.Printf("[egress] task=%d %s release was not acknowledged (outbox will retry): %v",
+					taskID, endpoint.role, err)
+			}
+		}
+	}
 }
 
 func (s *Server) taskExecutionRelease(w http.ResponseWriter, r *http.Request) {

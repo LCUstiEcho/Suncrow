@@ -862,6 +862,19 @@ func (s *Server) recordAgentControlAck(
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err := store.AckControlThrough(ctx, nodeID, ack.Seq)
+	if ack.RequestID != "" && (ack.Status == "applied" || ack.Status == "stale") {
+		if execution := s.taskExecutionStore(); execution != nil {
+			confirmCtx, confirmCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, confirmErr := execution.ConfirmScopeUpdateAck(
+				confirmCtx, ack.RequestID, ack.AppliedRevision,
+			)
+			confirmCancel()
+			if confirmErr != nil {
+				log.Printf("[egress] node=%s confirm scope request=%s: %v",
+					nodeID, ack.RequestID, confirmErr)
+			}
+		}
+	}
 	cancel()
 	if err != nil {
 		log.Printf("[agent-link] node=%s ack control through seq=%d: %v", nodeID, ack.Seq, err)

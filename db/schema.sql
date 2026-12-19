@@ -839,11 +839,11 @@ CREATE INDEX IF NOT EXISTS idx_ts_company ON task_scope(company_id) WHERE kind =
 -- make later (add_company_scope, attributed assets) cannot widen an approval.
 CREATE TABLE IF NOT EXISTS task_scope_egress (
     task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     kind       TEXT NOT NULL CHECK (kind IN ('domain','cidr')),
     value      TEXT NOT NULL,
-    company_id BIGINT REFERENCES companies(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (task_id, kind, value)
+    PRIMARY KEY (task_id, company_id, kind, value)
 );
 CREATE INDEX IF NOT EXISTS idx_task_scope_egress_company ON task_scope_egress(company_id);
 

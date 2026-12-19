@@ -355,6 +355,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       if (localErrors.length) dispatch({ type: "request/failed", key: "scope", error: localErrors.join("; ") });
       await loadScope();
     } catch (e) {
+      await loadScope();
       dispatch({ type: "request/failed", key: "scope", error: e instanceof Error ? e.message : t("Failed to add") });
     } finally {
       dispatch({ type: "request/finished", key: "scope" });
