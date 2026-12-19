@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -405,9 +406,11 @@ func (s *RiskCalendarStore) fillEventAssetsV1(
 	}
 	raw, _ := json.Marshal(ids)
 	rows, err := s.db.QueryContext(ctx, `
-SELECT m.cve_id, r.id, COALESCE(r.local_id, 0),
+SELECT m.cve_id, r.id, COALESCE(r.local_id, 0), r.kind,
        COALESCE(NULLIF(r.display_name, ''), NULLIF(a.domain, ''), NULLIF(a.ip, ''),
                 NULLIF(a.app_name, ''), NULLIF(a.service_name, ''), r.ref_key),
+       COALESCE(a.url, ''), COALESCE(a.ip, ''), a.port, COALESCE(a.service_name, ''),
+       a.status_code, COALESCE(a.page_title, ''),
        CASE WHEN s.kind = 'company' THEN s.company_id ELSE 0 END,
        COALESCE(company.name, ''),
        array_to_json(m.match_reasons)::text
@@ -431,11 +434,14 @@ ORDER BY m.cve_id, r.id`, string(raw), companyID)
 		var cveID, reasonsJSON string
 		var asset RiskCalendarAsset
 		if err := rows.Scan(
-			&cveID, &asset.RefID, &asset.ID, &asset.Name,
+			&cveID, &asset.RefID, &asset.ID, &asset.Kind, &asset.Name,
+			&asset.URL, &asset.IP, &asset.Port, &asset.ServiceName,
+			&asset.StatusCode, &asset.PageTitle,
 			&asset.CompanyID, &asset.CompanyName, &reasonsJSON,
 		); err != nil {
 			return err
 		}
+		asset.URL = riskCalendarDisplayURL(asset.URL)
 		_ = json.Unmarshal([]byte(reasonsJSON), &asset.MatchReasons)
 		sort.Strings(asset.MatchReasons)
 		byCVE[cveID] = append(byCVE[cveID], asset)
@@ -462,6 +468,23 @@ ORDER BY m.cve_id, r.id`, string(raw), companyID)
 		sort.Strings(event.MatchReasons)
 	}
 	return nil
+}
+
+func riskCalendarDisplayURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	parsed.User = nil
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	parsed.Fragment = ""
+	parsed.RawFragment = ""
+	return parsed.String()
 }
 
 func (s *RiskCalendarStore) fillDayFindingsV1(

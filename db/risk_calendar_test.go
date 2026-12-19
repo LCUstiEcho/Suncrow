@@ -15,6 +15,20 @@ func TestCleanRiskTextKeepsValidUTF8(t *testing.T) {
 	}
 }
 
+func TestRiskCalendarDisplayURLRemovesSensitiveURLParts(t *testing.T) {
+	tests := map[string]string{
+		"https://user:pass@Portal.Example.com:443/a/b?token=secret&utm_source=x#frag": "https://Portal.Example.com:443/a/b",
+		"https://example.com/?session=secret":                                         "https://example.com/",
+		"javascript:alert(1)":                                                         "",
+		"/relative/path":                                                              "",
+	}
+	for raw, want := range tests {
+		if got := riskCalendarDisplayURL(raw); got != want {
+			t.Errorf("riskCalendarDisplayURL(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
 func TestRiskCalendarAggregatesMonthAndFiltersCompany(t *testing.T) {
 	d, err := Open(scratchDSN(t, "risk_calendar"))
 	if err != nil {
@@ -153,6 +167,12 @@ func TestReplaceRiskCVEMatchesIsCompleteIdempotentAndClearsToEmpty(t *testing.T)
 	assetID := seedTreeAsset(t, d, "service", map[string]any{
 		"company_id": companyID, "domain": "risk-match.example",
 		"root_domain": "risk-match.example", "service_type": "http",
+		"url":          "https://risk-match.example/portal?token=secret&utm_source=test#frag",
+		"ip":           "203.0.113.10",
+		"port":         443,
+		"service_name": "HTTPS",
+		"status_code":  200,
+		"page_title":   "Risk match portal",
 	})
 	defer d.Exec(`DELETE FROM assets WHERE id = $1`, assetID) //nolint:errcheck
 	var refID int64
@@ -224,6 +244,16 @@ FROM risk_intel_cves WHERE cve_id = $1`, cveID).
 	}
 	if resp.Events[0].EPSS == nil || *resp.Events[0].EPSS != 0 {
 		t.Fatalf("a returned 0.0 EPSS must remain scored: %+v", resp.Events[0].EPSS)
+	}
+	asset := resp.Events[0].Assets[0]
+	if asset.Kind != "service" ||
+		asset.URL != "https://risk-match.example/portal" ||
+		asset.IP != "203.0.113.10" ||
+		asset.Port == nil || *asset.Port != 443 ||
+		asset.ServiceName != "HTTPS" ||
+		asset.StatusCode == nil || *asset.StatusCode != 200 ||
+		asset.PageTitle != "Risk match portal" {
+		t.Fatalf("CalendarV1 asset metadata = %+v", asset)
 	}
 	if resp.CISADueSoon.Count != 1 || resp.CISADueSoon.AffectedAssets != 1 {
 		t.Fatalf("due summary = %+v", resp.CISADueSoon)

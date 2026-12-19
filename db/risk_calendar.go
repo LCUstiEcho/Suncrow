@@ -61,7 +61,14 @@ type RiskCalendarDay struct {
 type RiskCalendarAsset struct {
 	ID           int64    `json:"id"`
 	RefID        int64    `json:"ref_id,omitempty"`
+	Kind         string   `json:"kind,omitempty"`
 	Name         string   `json:"name"`
+	URL          string   `json:"url,omitempty"`
+	IP           string   `json:"ip,omitempty"`
+	Port         *int     `json:"port,omitempty"`
+	ServiceName  string   `json:"service_name,omitempty"`
+	StatusCode   *int     `json:"status_code,omitempty"`
+	PageTitle    string   `json:"page_title,omitempty"`
 	CompanyID    int64    `json:"company_id"`
 	CompanyName  string   `json:"company_name"`
 	MatchReasons []string `json:"match_reasons,omitempty"`

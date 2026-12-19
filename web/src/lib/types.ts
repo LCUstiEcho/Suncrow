@@ -4138,7 +4138,14 @@ export interface RiskCalendarDay {
 export interface RiskCalendarAsset {
   id: number;
   ref_id?: number;
+  kind?: string;
   name: string;
+  url?: string;
+  ip?: string;
+  port?: number;
+  service_name?: string;
+  status_code?: number;
+  page_title?: string;
   company_id: number;
   company_name: string;
   match_reasons?: string[];

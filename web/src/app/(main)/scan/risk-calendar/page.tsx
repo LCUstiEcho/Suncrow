@@ -7,8 +7,10 @@ import Link from "next/link";
 import {
   BugIcon,
   CalendarDaysIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   ExternalLinkIcon,
   RadarIcon,
   ServerIcon,
@@ -28,7 +30,7 @@ import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
-import type { RiskCalendarEvent, RiskCalendarFinding, RiskCalendarResponse } from "@/lib/types";
+import type { RiskCalendarAsset, RiskCalendarEvent, RiskCalendarFinding, RiskCalendarResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
 
@@ -113,6 +115,37 @@ function dateRoleLabel(role: RiskCalendarEvent["date_roles"][number]): string {
   }
 }
 
+function assetTarget(asset: RiskCalendarAsset): string {
+  const raw = asset.url?.trim();
+  if (!raw) return asset.name;
+  try {
+    const parsed = new URL(raw);
+    const path = parsed.pathname === "/" ? "" : parsed.pathname;
+    return `${parsed.host}${path}` || asset.name;
+  } catch {
+    return asset.name || raw;
+  }
+}
+
+function assetLocation(asset: RiskCalendarAsset): string {
+  const parts: string[] = [];
+  if (asset.service_name) parts.push(asset.service_name);
+  if (asset.ip) {
+    const host = asset.ip.includes(":") && asset.port ? `[${asset.ip}]` : asset.ip;
+    parts.push(asset.port ? `${host}:${asset.port}` : host);
+  } else if (asset.port) {
+    parts.push(`:${asset.port}`);
+  }
+  return parts.join(" · ");
+}
+
+function assetStatusTone(status: number | undefined): string {
+  if (!status) return "border-border bg-muted/30 text-muted-foreground";
+  if (status >= 500) return "border-rose-500/40 bg-rose-500/10 text-rose-500";
+  if (status >= 400) return "border-amber-500/40 bg-amber-500/10 text-amber-500";
+  return "border-border bg-muted/30 text-muted-foreground";
+}
+
 // Monday-first weekday labels, taken from the runtime locale.
 function weekdayLabels(): string[] {
   const base = new Date(2024, 0, 1); // Monday
@@ -153,6 +186,109 @@ function DayMetric({ label, value, tone }: { label: string; value: React.ReactNo
     <div className="min-w-0 rounded-lg border bg-muted/20 px-2.5 py-2">
       <div className="truncate text-[10px] text-muted-foreground">{label}</div>
       <div className={cn("mt-0.5 text-lg font-semibold tabular-nums", tone)}>{value}</div>
+    </div>
+  );
+}
+
+function MatchedAssetLink({ asset }: { asset: RiskCalendarAsset }) {
+  const target = assetTarget(asset);
+  const location = assetLocation(asset);
+  return (
+    <Link
+      href={`/function/assets?plane=external&ref=${asset.ref_id ?? asset.id}`}
+      className="group flex min-w-0 items-start gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted/50"
+    >
+      {asset.status_code ? (
+        <span
+          className={cn(
+            "mt-0.5 w-12 shrink-0 rounded border px-1 py-0.5 text-center font-mono text-[9px] tabular-nums",
+            assetStatusTone(asset.status_code),
+          )}
+        >
+          HTTP {asset.status_code}
+        </span>
+      ) : null}
+      <div className="min-w-0 flex-1">
+        <div className="break-all font-mono text-[10px] leading-snug text-foreground/90">{target}</div>
+        {asset.page_title ? (
+          <div
+            className="mt-0.5 line-clamp-2 break-words text-[10px] leading-snug text-muted-foreground"
+            title={asset.page_title}
+          >
+            {asset.page_title}
+          </div>
+        ) : null}
+        {location ? (
+          <div className="mt-0.5 break-all text-[9px] leading-snug text-muted-foreground/80">{location}</div>
+        ) : null}
+      </div>
+      <ExternalLinkIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100" />
+    </Link>
+  );
+}
+
+function MatchedEventAssets({ event }: { event: RiskCalendarEvent }) {
+  const [assetsExpanded, setAssetsExpanded] = React.useState(false);
+  const sortedAssets = [...event.assets].sort((left, right) => assetTarget(left).localeCompare(assetTarget(right)));
+  if (!sortedAssets.length) return null;
+
+  const previewAssets = sortedAssets.slice(0, 4);
+  if (assetsExpanded) {
+    return (
+      <div className="mt-1 rounded-md border bg-muted/15">
+        <div className="flex items-center justify-between gap-2 border-b px-2 py-1.5">
+          <span className="inline-flex min-w-0 items-center gap-1 text-[10px] font-medium">
+            <ServerIcon className="size-3 shrink-0" />
+            <span className="truncate">{t("Affected assets")}</span>
+            <span className="rounded bg-muted px-1 text-[9px] tabular-nums text-muted-foreground">
+              {sortedAssets.length}
+            </span>
+          </span>
+          <button
+            type="button"
+            aria-expanded="true"
+            onClick={() => setAssetsExpanded(false)}
+            className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[9px] text-primary hover:bg-primary/10"
+          >
+            <ChevronUpIcon className="size-2.5" />
+            {t("Show fewer assets")}
+          </button>
+        </div>
+        <div className="max-h-72 overflow-y-auto overscroll-contain p-1">
+          {sortedAssets.map((asset) => (
+            <MatchedAssetLink key={asset.ref_id ?? `${event.cve_id}-${asset.id}`} asset={asset} />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {previewAssets.map((asset) => {
+        const target = assetTarget(asset);
+        return (
+          <Link
+            key={asset.ref_id ?? `${event.cve_id}-${asset.id}`}
+            href={`/function/assets?plane=external&ref=${asset.ref_id ?? asset.id}`}
+            title={target}
+            className="max-w-56 truncate rounded border px-1.5 py-0.5 text-[9px] text-muted-foreground hover:text-primary"
+          >
+            {target}
+          </Link>
+        );
+      })}
+      {sortedAssets.length > previewAssets.length ? (
+        <button
+          type="button"
+          aria-expanded="false"
+          onClick={() => setAssetsExpanded(true)}
+          className="inline-flex items-center gap-0.5 rounded border border-dashed px-1.5 py-0.5 text-[9px] text-primary hover:bg-primary/10"
+        >
+          <ChevronDownIcon className="size-2.5" />
+          {t("View all {count} assets", { count: sortedAssets.length })}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -217,20 +353,7 @@ function EventRow({ event }: { event: RiskCalendarEvent }) {
           ) : null}
           <span className={cn("rounded border px-1", priorityTone)}>{priorityLabel(event.priority)}</span>
         </div>
-        {event.assets.length ? (
-          <div className="mt-1 flex flex-wrap gap-1">
-            {event.assets.slice(0, 4).map((asset) => (
-              <Link
-                key={asset.ref_id ?? `${event.cve_id}-${asset.id}`}
-                href={`/function/assets?plane=external&ref=${asset.ref_id ?? asset.id}`}
-                className="max-w-52 truncate rounded border px-1.5 py-0.5 text-[9px] text-muted-foreground hover:text-primary"
-              >
-                {asset.name}
-              </Link>
-            ))}
-            {event.assets.length > 4 ? <span>+{event.assets.length - 4}</span> : null}
-          </div>
-        ) : null}
+        <MatchedEventAssets event={event} />
       </div>
     </div>
   );
