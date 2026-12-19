@@ -62,6 +62,11 @@ func emptyCompanyAssetSnapshotSummary() CompanyAssetSnapshotSummary {
 	return CompanyAssetSnapshotSummary{
 		Priority:  &AssetPriorityBandCounts{},
 		Relations: []AssetPlaneRelationStat{},
+		Coverage: CompanyAssetCoverageSet{
+			External: CompanyAssetCoverage{GapBasis: "quality_suspicious", ObservationTimeSource: "asset_provenance.retrieved_at"},
+			Intranet: CompanyAssetCoverage{GapBasis: "has_missing", ObservationTimeSource: "asset_observations.last_seen"},
+			Cloud:    CompanyAssetCoverage{GapBasis: "has_missing", ObservationTimeSource: "asset_observations.last_seen"},
+		},
 		MissingTop: CompanyAssetSnapshotMissingTop{
 			Intranet: []AssetPlaneGapItem{},
 			Cloud:    []AssetPlaneGapItem{},
