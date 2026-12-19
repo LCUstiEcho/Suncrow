@@ -367,6 +367,8 @@ type assetListQuery struct {
 	tag          string
 	archived     *bool
 	freshness    string
+	relationKind string
+	hasRelation  *bool
 }
 
 func parseAssetListQuery(q url.Values) (assetListQuery, error) {
@@ -416,6 +418,12 @@ func parseAssetListQuery(q url.Values) (assetListQuery, error) {
 		return aq, err
 	}
 	aq.freshness = freshness
+	relationKind, hasRelation, err := parseAssetRelationFilterValues(q)
+	if err != nil {
+		return aq, err
+	}
+	aq.relationKind = relationKind
+	aq.hasRelation = hasRelation
 	sort, err := db.ParseAssetSort(q.Get("sort"), q.Get("order"))
 	if err != nil {
 		return aq, err
@@ -439,6 +447,8 @@ func queryAssetList(as *db.AssetStore, aq assetListQuery, limit, offset int) ([]
 		Tag:          aq.tag,
 		Archived:     aq.archived,
 		Freshness:    aq.freshness,
+		RelationKind: aq.relationKind,
+		HasRelation:  aq.hasRelation,
 	}
 	switch {
 	case aq.quality != "":
@@ -713,7 +723,30 @@ func (s *Server) assetLinks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "asset not found")
 		return
 	}
-	links, err := as.AssetLinksForExternal(id, assets[0].TaskIDs)
+	includeRejected, err := parseIncludeRejectedQuery(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	scope, err := as.ExternalAssetRefScope(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if scope == nil {
+		links, linkErr := as.AssetLinksForExternal(id, assets[0].TaskIDs)
+		if linkErr != nil {
+			writeErr(w, http.StatusInternalServerError, linkErr.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, links)
+		return
+	}
+	if !authorizeAssetPlaneScope(s.requestPrincipal(r), *scope) {
+		writeErr(w, http.StatusForbidden, "Forbidden")
+		return
+	}
+	links, err := as.AssetLinksForExternalScoped(id, assets[0].TaskIDs, *scope, includeRejected)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

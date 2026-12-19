@@ -1001,20 +1001,25 @@ WHERE s.asset_ref_id = $1 AND EXISTS (
 func (m *assetMergeRun) mergeRelations(src, tgt int64) error {
 	rep := m.rep("asset_relations")
 	type relRow struct {
-		id         int64
-		from, to   int64
-		kind       string
-		sourceKind string
-		sourceID   string
-		evidence   string
-		confidence float64
-		firstSeen  time.Time
-		lastSeen   time.Time
-		confirmed  sql.NullTime
+		id           int64
+		from, to     int64
+		kind         string
+		sourceKind   string
+		sourceID     string
+		evidence     string
+		confidence   float64
+		firstSeen    time.Time
+		lastSeen     time.Time
+		confirmed    sql.NullTime
+		reviewState  string
+		reviewedBy   string
+		reviewedAt   sql.NullTime
+		reviewReason string
 	}
 	rows, err := m.tx.Query(`
 SELECT id, from_ref_id, to_ref_id, relation_kind, source_kind, source_id,
-       COALESCE(evidence, '{}'::jsonb)::text, confidence, first_seen, last_seen, confirmed_at
+       COALESCE(evidence, '{}'::jsonb)::text, confidence, first_seen, last_seen, confirmed_at,
+       review_state, reviewed_by, reviewed_at, review_reason
 FROM asset_relations
 WHERE from_ref_id = $1 OR to_ref_id = $1
 ORDER BY id
@@ -1025,7 +1030,8 @@ FOR UPDATE`, src)
 	var list []relRow
 	for rows.Next() {
 		var r relRow
-		if err := rows.Scan(&r.id, &r.from, &r.to, &r.kind, &r.sourceKind, &r.sourceID, &r.evidence, &r.confidence, &r.firstSeen, &r.lastSeen, &r.confirmed); err != nil {
+		if err := rows.Scan(&r.id, &r.from, &r.to, &r.kind, &r.sourceKind, &r.sourceID, &r.evidence, &r.confidence, &r.firstSeen, &r.lastSeen, &r.confirmed,
+			&r.reviewState, &r.reviewedBy, &r.reviewedAt, &r.reviewReason); err != nil {
 			rows.Close()
 			return err
 		}
@@ -1058,6 +1064,14 @@ WHERE from_ref_id = $1 AND to_ref_id = $2 AND relation_kind = $3
   AND source_kind = $4 AND source_id = $5 AND id <> $6
 ORDER BY id LIMIT 1`, nf, nt, r.kind, r.sourceKind, r.sourceID, r.id).Scan(&existingID)
 		if err == nil {
+			var existing assetRelationReviewVerdict
+			if err := m.tx.QueryRow(`SELECT review_state, reviewed_by, reviewed_at, review_reason FROM asset_relations WHERE id = $1`, existingID).
+				Scan(&existing.state, &existing.by, &existing.at, &existing.reason); err != nil {
+				return err
+			}
+			mergedReview := mergeAssetRelationReview(existing, assetRelationReviewVerdict{
+				state: r.reviewState, by: r.reviewedBy, at: r.reviewedAt, reason: r.reviewReason,
+			})
 			if _, err := m.tx.Exec(`
 UPDATE asset_relations SET
 	evidence = $2::jsonb || evidence,
@@ -1065,8 +1079,13 @@ UPDATE asset_relations SET
 	first_seen = LEAST(first_seen, $4),
 	last_seen = GREATEST(last_seen, $5),
 	confirmed_at = LEAST(confirmed_at, $6),
+	review_state = $7,
+	reviewed_by = $8,
+	reviewed_at = $9,
+	review_reason = $10,
 	updated_at = now()
-WHERE id = $1`, existingID, r.evidence, r.confidence, r.firstSeen, r.lastSeen, r.confirmed); err != nil {
+WHERE id = $1`, existingID, r.evidence, r.confidence, r.firstSeen, r.lastSeen, r.confirmed,
+				mergedReview.state, mergedReview.by, mergedReview.at, mergedReview.reason); err != nil {
 				return err
 			}
 			if _, err := m.tx.Exec(`DELETE FROM asset_relations WHERE id = $1`, r.id); err != nil {
@@ -1084,6 +1103,45 @@ WHERE id = $1`, existingID, r.evidence, r.confidence, r.firstSeen, r.lastSeen, r
 		rep.Rebound++
 	}
 	return nil
+}
+
+type assetRelationReviewVerdict struct {
+	state  string
+	by     string
+	at     sql.NullTime
+	reason string
+}
+
+func assetRelationReviewRank(state string) int {
+	switch state {
+	case "rejected":
+		return 3
+	case "confirmed":
+		return 2
+	default:
+		return 1
+	}
+}
+
+// mergeAssetRelationReview applies the merge contract for relation review
+// verdicts: rejected > confirmed > unreviewed. When both sides carry the same
+// verdict the newer reviewed_at wins and reviewed_by / review_reason travel
+// with the winning verdict.
+func mergeAssetRelationReview(a, b assetRelationReviewVerdict) assetRelationReviewVerdict {
+	rankA, rankB := assetRelationReviewRank(a.state), assetRelationReviewRank(b.state)
+	switch {
+	case rankA > rankB:
+		return a
+	case rankB > rankA:
+		return b
+	case rankA == 1:
+		return assetRelationReviewVerdict{state: "unreviewed"}
+	default:
+		if b.at.Valid && (!a.at.Valid || b.at.Time.After(a.at.Time)) {
+			return b
+		}
+		return a
+	}
 }
 
 func (m *assetMergeRun) mergeIdentifiers(src, tgt int64) error {

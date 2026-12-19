@@ -30,21 +30,28 @@ func TestAssetSavedViewValidation(t *testing.T) {
 		"priority_band":   "high",
 		"scored":          "true",
 		"tag":             "Crown",
+		"freshness":       "active",
+		"relation_kind":   "trusts",
+		"has_relation":    true,
 		"visible_columns": []string{"domain", "priority", "company"},
 	}
 	if _, err := ValidateAssetViewQuery(AssetPlaneExternal, valid); err != nil {
 		t.Fatalf("valid external query rejected: %v", err)
 	}
 	for name, query := range map[string]map[string]any{
-		"unknown key":          {"site": "all"},
-		"nested object":        {"dsl": map[string]any{"eq": "x"}},
-		"bad priority":         {"priority_band": "urgent"},
-		"scored number":        {"scored": 1},
-		"priority ascending":   {"sort": "priority", "order": "asc"},
-		"empty columns":        {"visible_columns": []string{}},
-		"foreign column":       {"visible_columns": []string{"domain", "operating_system"}},
-		"duplicate column":     {"visible_columns": []string{"domain", "domain"}},
-		"wrong type for plane": {"operating_system": "Windows Server 2022"},
+		"unknown key":           {"site": "all"},
+		"nested object":         {"dsl": map[string]any{"eq": "x"}},
+		"bad priority":          {"priority_band": "urgent"},
+		"scored number":         {"scored": 1},
+		"has_relation number":   {"has_relation": 1},
+		"bad relation kind":     {"relation_kind": "not-a-relation"},
+		"unknown relation kind": {"relation_kind": "owns"},
+		"bad has relation":      {"has_relation": "maybe"},
+		"priority ascending":    {"sort": "priority", "order": "asc"},
+		"empty columns":         {"visible_columns": []string{}},
+		"foreign column":        {"visible_columns": []string{"domain", "operating_system"}},
+		"duplicate column":      {"visible_columns": []string{"domain", "domain"}},
+		"wrong type for plane":  {"operating_system": "Windows Server 2022"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := ValidateAssetViewQuery(AssetPlaneExternal, query); !errors.Is(err, ErrAssetViewInvalidQuery) {
@@ -60,6 +67,9 @@ func TestAssetSavedViewValidation(t *testing.T) {
 		"join_state":       "ad_domain",
 		"missing_fields":   "owner",
 		"ip":               "10.0.0.8",
+		"freshness":        "stale",
+		"relation_kind":    "member_of",
+		"has_relation":     "false",
 		"visible_columns":  []string{"asset", "roles"},
 	}); err != nil {
 		t.Fatalf("valid intranet query rejected: %v", err)
@@ -67,6 +77,7 @@ func TestAssetSavedViewValidation(t *testing.T) {
 	if _, err := ValidateAssetViewQuery(AssetPlaneCloud, map[string]any{
 		"tenant_id": "tenant-1", "service_provider": "microsoft",
 		"cloud_environment": "global", "sync_status": "ready",
+		"freshness": "aging", "relation_kind": "synced_from", "has_relation": false,
 		"visible_columns": []string{"asset", "tenant"},
 	}); err != nil {
 		t.Fatalf("valid cloud query rejected: %v", err)

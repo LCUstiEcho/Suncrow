@@ -30,6 +30,7 @@ var assetViewQueryKeys = map[string]map[string]bool{
 	AssetPlaneExternal: {
 		"dsl": true, "type": true, "sort": true, "order": true,
 		"priority_band": true, "scored": true, "tag": true, "quality": true,
+		"freshness": true, "relation_kind": true, "has_relation": true,
 		"visible_columns": true,
 	},
 	AssetPlaneIntranet: {
@@ -38,12 +39,14 @@ var assetViewQueryKeys = map[string]map[string]bool{
 		"source": true, "missing": true, "operating_system": true,
 		"workgroup_name": true, "hostname": true, "fqdn": true,
 		"missing_fields": true, "ip": true, "visible_columns": true,
+		"freshness": true, "relation_kind": true, "has_relation": true,
 	},
 	AssetPlaneCloud: {
 		"type": true, "sort": true, "order": true, "tag": true, "q": true,
 		"join_state": true, "domain": true, "facet_a": true, "facet_b": true,
 		"source": true, "missing": true, "tenant_id": true,
 		"service_provider": true, "cloud_environment": true, "sync_status": true,
+		"freshness": true, "relation_kind": true, "has_relation": true,
 		"visible_columns": true,
 	},
 }
@@ -186,6 +189,19 @@ func validateAssetViewString(plane, key, value string) error {
 		if value != "" && value != "true" && value != "false" {
 			return ErrAssetViewInvalidQuery
 		}
+	case "has_relation":
+		if value != "" && value != "true" && value != "false" {
+			return ErrAssetViewInvalidQuery
+		}
+	case "freshness":
+		if value != "" && value != string(AssetFreshnessActive) &&
+			value != string(AssetFreshnessAging) && value != string(AssetFreshnessStale) {
+			return ErrAssetViewInvalidQuery
+		}
+	case "relation_kind":
+		if value != "" && !ValidAssetRelationKind(value) {
+			return ErrAssetViewInvalidQuery
+		}
 	case "quality":
 		if value != "" && value != AssetQualityOK && value != AssetQualitySuspicious {
 			return ErrAssetViewInvalidQuery
@@ -272,7 +288,7 @@ func ValidateAssetViewQuery(plane string, raw map[string]any) (map[string]any, e
 			}
 			out[key] = typed
 		case bool:
-			if key != "scored" && key != "missing" {
+			if key != "scored" && key != "missing" && key != "has_relation" {
 				return nil, ErrAssetViewInvalidQuery
 			}
 			out[key] = typed

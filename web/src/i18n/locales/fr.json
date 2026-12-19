@@ -5956,5 +5956,14 @@
   "Intranet and cloud gaps count assets with missing fields.": "Les lacunes intranet et cloud comptent les actifs avec des champs manquants.",
   "Source sync time": "Heure de synchro de la source",
   "Observation time": "Heure d'observation",
-  "No data yet.": "Aucune donnée pour l'instant."
+  "No data yet.": "Aucune donnée pour l'instant.",
+  "Unreviewed": "Non révisé",
+  "Reviewer": "Réviseur",
+  "Reviewed at": "Révisé le",
+  "Relation confirmed": "Relation confirmée",
+  "Relation rejected": "Relation rejetée",
+  "Show rejected": "Afficher les éléments rejetés",
+  "Hide rejected": "Masquer les éléments rejetés",
+  "Only with relations": "Uniquement avec relations",
+  "Only without relations": "Uniquement sans relation"
 }

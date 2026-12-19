@@ -236,7 +236,7 @@ ON CONFLICT (from_ref_id, to_ref_id, relation_kind, source_kind, source_id) DO U
     state = EXCLUDED.state,
     evidence = asset_relations.evidence || EXCLUDED.evidence,
     last_seen = GREATEST(asset_relations.last_seen, EXCLUDED.last_seen),
-    confirmed_at = CASE WHEN EXCLUDED.state = 'observed' THEN EXCLUDED.last_seen ELSE asset_relations.confirmed_at END,
+    confirmed_at = CASE WHEN asset_relations.review_state = 'rejected' THEN NULL WHEN EXCLUDED.state = 'observed' THEN EXCLUDED.last_seen ELSE asset_relations.confirmed_at END,
     updated_at = now()`,
 		p.scopeID, fromRef, toRef, kind, direction, confidence, state, sourceKind, sourceID, string(raw), p.seenAt)
 	if err == nil {

@@ -5956,5 +5956,14 @@
   "Intranet and cloud gaps count assets with missing fields.": "内网 / 云缺口按缺失字段（has_missing）口径统计。",
   "Source sync time": "来源同步时间",
   "Observation time": "观测时间",
-  "No data yet.": "暂无数据。"
+  "No data yet.": "暂无数据。",
+  "Unreviewed": "未审核",
+  "Reviewer": "审核人",
+  "Reviewed at": "审核时间",
+  "Relation confirmed": "关系已确认",
+  "Relation rejected": "关系已否定",
+  "Show rejected": "显示已否定",
+  "Hide rejected": "隐藏已否定",
+  "Only with relations": "仅有关联",
+  "Only without relations": "仅无关联"
 }

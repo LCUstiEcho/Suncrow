@@ -5956,5 +5956,14 @@
   "Intranet and cloud gaps count assets with missing fields.": "Khoảng trống nội bộ và đám mây đếm tài sản thiếu trường.",
   "Source sync time": "Thời gian đồng bộ nguồn",
   "Observation time": "Thời gian quan sát",
-  "No data yet.": "Chưa có dữ liệu."
+  "No data yet.": "Chưa có dữ liệu.",
+  "Unreviewed": "Chưa xem xét",
+  "Reviewer": "Người xem xét",
+  "Reviewed at": "Thời gian xem xét",
+  "Relation confirmed": "Đã xác nhận quan hệ",
+  "Relation rejected": "Đã từ chối quan hệ",
+  "Show rejected": "Hiển thị mục đã từ chối",
+  "Hide rejected": "Ẩn mục đã từ chối",
+  "Only with relations": "Chỉ có quan hệ",
+  "Only without relations": "Chỉ không có quan hệ"
 }

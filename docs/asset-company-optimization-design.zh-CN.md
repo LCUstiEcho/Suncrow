@@ -1,7 +1,7 @@
 # 资产与企业下一轮优化方案：风险优先 · 三域一致 · 企业视角
 
-> 状态：已四轮复审 + 开工前终审 / 实施中（提案定稿）。
-> 日期：2026-12-19。基线：`main` / `fc455610`（`feat(risk-calendar): add trustworthy external matching v1`；第四轮复审基线为 `679062b0`，第三轮 `f4e3e5e2`，第二轮 `787ecd27`）。
+> 状态：已四轮复审 + 开工前终审 / 分阶段实施中。截至 2026-12-20：1.1–3.2 已提交；3.3、3.4 待实施。
+> 日期：2026-12-19（2026-12-20 实施状态复核）。基线：初稿与四轮复审基于 `main` / `fc455610`（第四轮复审基线为 `679062b0`，第三轮 `f4e3e5e2`，第二轮 `787ecd27`）；3.2 落地基于 `main` / `6ec3ea2f`。
 > 关联文档：[`asset-plane-deepening-design.zh-CN.md`](asset-plane-deepening-design.zh-CN.md)、[`asset-resource-planes-design.zh-CN.md`](asset-resource-planes-design.zh-CN.md)、[`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md)、[`asset-entry-prioritization-design.zh-CN.md`](asset-entry-prioritization-design.zh-CN.md)。
 >
 > 本文是资产页深化（Phase A/B/C）落地之后的增量提案，不重复已实施内容；文中引用的现状以基线提交为准。目标是把已统一的三域资产底座从“能用、可查”推进到“风险优先、三域一致、企业可读、规模可用”，最终让资产足够全、足够细、足以交给 Agent 分析。
@@ -74,7 +74,7 @@
 
 ## 2. 设计原则与硬约束
 
-1. **追加式迁移。** 已应用的 `0109` ～ `0137` 一律不改；新迁移在落地时按仓库最新已合入编号顺延（基线 `main` 下最新为 `0137_risk_intel_matches.sql`，本方案计划为 `0138` ～ `0144`；若并行任务先合入则整体后移，不跳号、不复用）。新增列带默认值或可空，索引用 `IF NOT EXISTS`，不做破坏性回填。
+1. **追加式迁移。** 已合入的 `0109` ～ `0142` 一律不改；当前工作区新增的 `0143_asset_relation_review.sql` 也不再改写。后续迁移从 `0144` 起按仓库最新编号顺延，不跳号、不复用。新增列带默认值或可空，索引用 `IF NOT EXISTS`，不做破坏性回填。
 2. **单一写入口与审计、路由分域。** 外网能力走 `AssetStore` / `AssetIngestService` 与 `/api/assets/...`；内网 / 云走 `AssetPlaneStore` 与 `/api/asset-planes/{plane}/...`（`validAssetPlane` 只接受 `intranet` / `cloud`，`db/asset_planes.go:245`）。归属、标签、合并、归档在各自域的服务层内完成单事务写入并写 `asset_scope_audit`，不新增绕过服务层直写业务表的接口。
 3. **三域同一语义。** 共用一套参数规范化（排序键、方向、评级、新鲜度）与前端组件；三域共享的排序键 `last_seen` 含义完全一致，`name / missing` 与 `priority` 按域能力裁剪（不造同名不同义的选项），界面标注必须诚实（内网 / 云没有评分就不出现“风险分”）。
 4. **不伪造数据。** 没有评分就显示“未评分 / 证据不足”；没有数据就显示空态；统计口径必须能由接口返回的字段复算。
@@ -479,19 +479,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 
 > 所有新增外网写接口都必须先从 `asset_refs(plane='external', local_id=assets.id)` 解析 `owner_scope_id` 构造 currentOwner，再过 `authorizeAssetPlaneScope`；`unassigned` 按该函数的高权限要求。`/api/assets` 既有路由没有 `owner_scope` 参数不构成跳过作用域校验的理由。Agent 工具参数变化见 3.4，不是 HTTP 路由。
 
-### 6.2 迁移（编号实施时按顺序落，不跳号、不改已应用迁移）
+### 6.2 迁移（2026-12-20 核对）
 
-> 编号说明：基线 `main`（`fc455610`）最新已提交迁移是 `0137_risk_intel_matches.sql`（`0134_company_scoped_egress_snapshots.sql`、`0135_coverage_frontier_lifecycle.sql`、`0136_scope_runtime_apply_state.sql` 由 `679062b0` 合入，`0137_risk_intel_matches.sql` 由 `fc455610` 合入）；下表 `0138` ～ `0144` 是按当前主干编号顺延后的规划号，只表示先后顺序；实施时若主干又合入新迁移，整体继续后移，不得跳号、复用或抢占编号（第三轮曾按当时主干规划为 `0134` ～ `0141`，见附录 C）。**1.1 实施决定**：候选索引迁移未创建（见 1.1 与第 11 节），按“不留空号”规则后续迁移已整体前移一位为 `0138` ～ `0144`；附录中出现的 `0139` ～ `0145` 是前移前的历史记录编号。
+> 编号说明：初稿与四轮复审基于 `main` / `fc455610` 时最新已提交迁移是 `0137_risk_intel_matches.sql`；本方案当时按顺序规划为 `0138` ～ `0144`。本次复核时 `main` / `6ec3ea2f` 已合入 `0138` ～ `0142`，当前工作区已新增 `0143`（未提交），`0144` 尚未创建。第三轮曾规划为 `0134` ～ `0141`、附录中曾出现 `0139` ～ `0145`，均属于历史记录，以本表当前状态为准。
 
-| 迁移 | 内容 | 条目 |
-| --- | --- | --- |
-| `0138_asset_ref_tags.sql` | `asset_refs.tags TEXT[]` + GIN（只服务内网 / 云；外网沿用 `assets.tags`） | 1.3 |
-| `0139_asset_saved_views.sql` | `asset_saved_views`（个人视图，`user_id REFERENCES users(id) ON DELETE CASCADE`，无 `shared`） | 1.4 |
-| `0140_asset_plane_filter_indexes.sql` | 内网 / 云结构化筛选索引（只在 `EXPLAIN` 证明有收益时落地） | 1.4 |
-| `0141_asset_ref_merge.sql` | `asset_refs.merged_into_ref_id`（`REFERENCES asset_refs(id) ON DELETE SET NULL`）`/ merged_at / merged_by` + 局部索引 | 2.1 |
-| `0142_asset_ref_archive.sql` | `asset_refs.archived_at / archived_by / archive_reason` + 局部索引 + `(plane, local_id) WHERE local_id IS NOT NULL` 索引 | 2.3 |
-| `0143_asset_relation_review.sql` | `asset_relations.review_state / reviewed_by / reviewed_at / review_reason` + 索引 + 按 `confirmed_at IS NOT NULL` 回填 `review_state='confirmed'` | 3.2 |
-| `0144_company_asset_snapshots.sql` | `company_asset_snapshots`（`company_id REFERENCES companies(id) ON DELETE CASCADE`、`created_by TEXT`、`summary_json`） | 3.3 |
+| 迁移 | 内容 | 条目 | 当前状态 |
+| --- | --- | --- | --- |
+| `0138_asset_ref_tags.sql` | `asset_refs.tags TEXT[]` + GIN（只服务内网 / 云；外网沿用 `assets.tags`） | 1.3 | 已合入 |
+| `0139_asset_saved_views.sql` | `asset_saved_views`（个人视图，`user_id REFERENCES users(id) ON DELETE CASCADE`，无 `shared`） | 1.4 | 已合入 |
+| `0140_asset_plane_filter_indexes.sql` | 内网 / 云结构化筛选索引（只在 `EXPLAIN` 证明有收益时落地） | 1.4 | 已合入 |
+| `0141_asset_ref_merge.sql` | `asset_refs.merged_into_ref_id`（`REFERENCES asset_refs(id) ON DELETE SET NULL`）`/ merged_at / merged_by` + 局部索引 | 2.1 | 已合入 |
+| `0142_asset_ref_archive.sql` | `asset_refs.archived_at / archived_by / archive_reason` + 局部索引 + `(plane, local_id) WHERE local_id IS NOT NULL` 索引 | 2.3 | 已合入 |
+| `0143_asset_relation_review.sql` | `asset_relations.review_state / reviewed_by / reviewed_at / review_reason` + 索引 + 按 `confirmed_at IS NOT NULL` 回填 `review_state='confirmed'` | 3.2 | 已合入 |
+| `0144_company_asset_snapshots.sql` | `company_asset_snapshots`（`company_id REFERENCES companies(id) ON DELETE CASCADE`、`created_by TEXT`、`summary_json`） | 3.3 | 未创建 |
 
 > 2.2 复用既有 `asset_field_claims`，不新增迁移；`0139` 里的 `is_default` 唯一索引等表内索引随所属迁移文件一起创建。`0141` 的 `merged_into_ref_id` 语义只用于内网 / 云；`0142` 的归档列覆盖三域（外网经 `(plane='external', local_id)` join）；`0143` 的关系审核覆盖三域。Agent 工具的参数变化（`search_asset_plane` / `list_assets`）见 3.4，不是 HTTP 路由。**不新增迁移的既有缺陷修复**：1.3 的 `syncRefOwnerScopeTx`（三域归属同步）与 3.2 的关系可见性谓词都是纯代码改动，不改表结构。
 
@@ -544,12 +544,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 - [x] 2.1 内网 / 云疑似重复候选、递归引用盘点、合并预演、单条可审计合并、`merged_into` 跳转；外网既有 canonical 合并不变
 - [x] 2.2 内网 / 云字段级来源接口（复用 `asset_field_claims`）与详情展示；外网继续 `asset_provenance`
 - [x] 2.3 批量归属、内 / 外网建议归属、归档 / 恢复与归档过滤矩阵
-- [ ] 2.4 `freshness` 字段、筛选、badge、`last_seen asc` 与 `missing` 次级排序口径统一（不新增排序键）
-- [ ] 3.1 企业资产分析接口与三张卡片
-- [ ] 3.2 关系可见性安全前置修复、`relation_id / evidence` 出参、确认 / 否定、按关系筛选
+- [x] 2.4 `freshness` 字段、筛选、badge、`last_seen asc` 与 `missing` 次级排序口径统一（不新增排序键）
+- [x] 3.1 企业资产分析接口与三张卡片
+- [x] 3.2 关系可见性安全前置修复、`relation_id / evidence` 出参、确认 / 否定、按关系筛选（与 3.2 新功能同一提交合入，未单独拆分安全提交，见第 11 节）
 - [ ] 3.3 企业快照与对比、跨域导出（xlsx 分 sheet / csv zip）
-- [ ] 3.4 Agent 与页面共用查询规范化（`search_asset_plane` / `list_assets`），scope 不扩权
-- [ ] 五套 i18n 词典同步；Go / PG / Web 验证通过
+- [ ] 3.4 Agent 与页面共用查询规范化（`search_asset_plane` / `list_assets`），scope 不扩权（部分完成：`search_asset_plane` 已支持 `sort / order / freshness / tag`，`list_assets` 已支持 `sort / priority_band / scored / freshness / tag`；`relation_kind` 尚未接入，统一规范化层未完成）
+- [ ] 全部条目的五套 i18n 词典同步；Go / PG / Web 验证通过（1.1–3.2 已完成并通过；剩余项见上）
 
 ## 10. 风险、非目标与回滚
 
@@ -596,6 +596,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_saved_views_default
 | 2026-12-20 | M3 / 2.3 | 本次提交 | 落地未归属治理与归档 / 恢复。迁移 `0142_asset_ref_archive.sql` 为 `asset_refs` 增加 `archived_at / archived_by / archive_reason` 与局部索引（三域共用）；`db/asset_archive.go` 实现单条 / 批量归档与恢复（归档必填原因、写 `asset_archive / asset_restore` 审计、幂等、跨 scope 404 语义）、外网归档信息附加、只读归属建议（外网已批准域名规则；内网 / 云受数据库层“必须归属企业”约束，未归属队列恒空）与按 30 天阈值的建议归档列表。接口：`PATCH /api/asset-planes/{plane}/items/{refId}/archive`、`POST .../items/batch/archive`、`GET .../owner-suggestions`、`GET .../archive-suggestions` 及外网 `/api/assets/{id}/archive`、`/api/assets/batch/archive`、`/api/assets/owner-suggestions`、`/api/assets/archive-suggestions`，全部按域做 owner scope 授权。归档过滤矩阵：三域列表 / count / facets / overview / missing / 质量 / health / 企业统计 / 导出 / 建议队列 / Agent 读取默认排除已归档，列表支持 `archived=true` 仅看已归档；详情与 finding / task 引用保留并返回 `archived_at`；relations 返回 `other_archived`；合并拒绝已归档端点；重新观测不清除归档，恢复回原归属。前端：三域列表新增「仅看已归档 / 返回在用」切换、行内已归档徽标、批量归档 / 恢复（必填原因弹窗）、详情抽屉归档 / 恢复按钮；外网资产详情与关系面板、finding 资产引用展示已归档标记；治理面板新增「归属与归档」分组（归属建议、确认后批量归属、长期未见资产建议归档）。验证：Kali `gofmt` / `go build ./db ./server ./cmd/...`、`TestAssetArchive*` / `TestAssetOwnerSuggestions` 与 `./db ./server` 全量回归通过；Web `tsc --noEmit` / `biome check --diagnostic-level=error` / `NEXT_EXPORT=1 next build` / `npm run test:i18n` 通过。 |
 | 2026-12-20 | M3 / 2.4 | 本次提交 | 落地三域新鲜度标识与筛选。后端：统一使用数据库 `now()` 的分类 SQL（active ≤ 7 天、aging 7～30 天、stale > 30 天或空值），外网按 `assets.last_seen`，内网 / 云按设计口径改为 `asset_refs.last_seen`（空值归 stale）；`Asset` 与 `AssetPlaneItem` 返回 `freshness`，三域列表 / facets / `AssetListFilter` 支持 `freshness=active|aging|stale` 并以 `400 invalid_freshness` 拒绝非法值；`last_seen` 升序及 `missing` 次级 `last_seen` 升序统一 `NULLS FIRST`，CSV / JSON / XLSX 导出列加入 freshness；Agent `list_assets` / `search_asset_plane` 接入 freshness 且与页面共用校验、过滤、排序，默认排除归档。前端：三域侧栏增加新鲜度分组与计数，外网 URL 持久化并写入保存视图，外网与内网 / 云列表行显示活跃 / 变旧 / 陈旧 badge，详情同步展示；五套 i18n 同步。验证：Kali `gofmt` / `go build ./db ./server ./cmd/... ./agent`；带 PostgreSQL 的 `Freshness|AssetSort|AssetPlaneOrderClause` 定向测试（边界 7/8/30/31 天空值、三域筛选 / facets / 排序 / 空值优先、导出列、API 400）通过；Web `tsc --noEmit` / `biome check --diagnostic-level=error` / `npm run test:i18n` 通过。 |
 | 2026-12-20 | M3 / 3.1 | 本次提交 | 落地企业资产分析（趋势 / 来源构成 / 覆盖度）。后端：新增 `GET /api/companies/{id}/asset-analytics?days=7|30|90`（`perm.View`，企业不存在 404，非法 days 返回 `400 invalid_days`，缺省 30）；`db.CompanyAssetAnalytics` 按 `asset_refs.first_seen` 以 UTC 自然日聚合三域首次进入资产面的数量（排除已归档与已合并 ref，响应标明 `timezone=UTC`）；`source_mix` 外网按 `asset_provenance.source_kind` 经 `assets.company_id` 去重计数、内网 / 云按 `asset_observations.source_kind` 走企业 scope（响应按域返回 `source_table`）；`coverage` 外网以 `quality=suspicious` 为缺口口径（`gap_basis=quality_suspicious`）并统计 screenshot / HTTP / TLS 覆盖率与 `MAX(asset_provenance.retrieved_at)`，内网 / 云复用 `Overview` 的 total / missing_count（`gap_basis=has_missing`）与内网 app 截图覆盖率、`MAX(asset_observations.last_seen)`；空数据返回 `[]` 而非 `null`。前端：企业详情页新增三列卡片（`company-asset-analytics.tsx`）——资产增长迷你堆叠柱状图与 7/30/90 天切换、三域来源构成占比条与 source_kind 列表、覆盖度进度条与最近观测时间及口径说明，空数据展示空态，各域可下钻到带 `owner_scope` / `plane` 预置筛选的资产页；五套 i18n 同步新增 16 个 key。验证：Kali `gofmt` / `go build ./db ./server ./cmd/... ./agent`；新增 `TestCompanyAssetAnalyticsGrowthUTCWindowAndExclusions`、`TestCompanyAssetAnalyticsSourceMix`、`TestCompanyAssetAnalyticsCoverage`、`TestCompanyAssetAnalyticsHTTP` 通过；`TestAssetPlaneArchiveSuggestions` 夹具补 `asset_refs.first_seen/last_seen` 同步（与生产 ingest 一致）后复测通过；Web `tsc --noEmit` / `biome check --diagnostic-level=error` / `npm run test:i18n` / `NEXT_EXPORT=1 next build` 通过。 |
+| 2026-12-20 | M4 / 3.2 | 本次提交 | 落地关系证据、人工确认 / 否定与按关系筛选。迁移 `0143_asset_relation_review.sql` 增加 `review_state / reviewed_by / reviewed_at / review_reason`、`(owner_scope_id, review_state)` 索引，并按 `confirmed_at IS NOT NULL` 一次性回填 `confirmed`。安全修复：`db/asset_relation_visibility.go` 抽出关系可见性谓词（`owner_scope_id` 在请求作用域内、对端 `asset_refs.owner_scope_id = r.owner_scope_id`、`rejected` 默认隐藏），统一接入 `AssetLinksForRef` 的计数与列表、`AssetPlaneStore.relations`、`structuredTrusts`（另补 `other_d.status <> 'deleted'`）、`relationStats`、`intranetItemSQL` 的 `trust_count / trust_partners / relation_kinds`、`cloudItemSQL` 的 `linked_ad_domains / linked_hosts`、按关系筛选与 facet；`/api/assets/{id}/links` 由 external `asset_refs.owner_scope_id` 构造 currentOwner 后走 `authorizeAssetPlaneScope`，内网 / 云 links 沿用请求 scope。审核：`db.ReviewRelation` 与 `POST /api/asset-relations/{id}/review`（confirm / reject、reject 必填原因 ≤500、`decision` 白名单 `400 invalid_decision`、跨 scope 与脏关系一律 404、`perm.Operate`、写 `asset_scope_audit` action=`asset_relation_review`、confirm 不覆盖已有 `confirmed_at`、reject 清空 `confirmed_at`）。出参：关系补 `relation_id / evidence / review_state / reviewed_by / reviewed_at / review_reason`，`evidence` 经 `db/asset_relation_evidence.go` 白名单键过滤并截断到 200 字符。筛选：三域列表 / facets / 导出 / 保存视图支持 `relation_kind`（实际写入值白名单，拒绝非法值）与 `has_relation=true|false`，links 支持 `include_rejected=true`。合并：`asset_merge.go` 按 `rejected > confirmed > unreviewed` 合并审核结论（`reviewed_at` 取较新，`reviewed_by / review_reason` 随胜出结论），被拒绝关系重新观测不复活。前端：`asset-links-panel.tsx` 展示审核状态 / 审核人 / 时间 / 原因、确认按钮、内联否定理由表单（必填）、evidence 折叠、显示 / 隐藏已否定关系，仅 `canOperate` 可审核；外网资产页与内网 / 云面板侧栏增加「关联」分组（关系类型分组、仅有关联 / 仅无关联），URL 持久化、导出与保存视图接线；`asset-relation-labels.ts` 补齐实际 relation kinds 的中英文名并保留 `owns / has_permission` 旧数据兼容。五套 i18n（`zh-CN / fr / pt-BR / tr / vi`）同步新增 11 个 key。验证：Kali `gofmt`、`go build ./db ./server ./cmd/... ./agent` 通过；`./server` 全量测试通过（约 166.8s）；`./db` 全量测试仅既有无关用例 `TestResolveScanScopeExpandsCompanyAssets` 因随机 IP 与已有资产碰撞 `uq_av2_ip` 失败，单独复跑通过，其余全部通过。Web `npx tsc --noEmit`、`npm run test:i18n`（11 tests）、`biome check --write`（无 error）与 `NEXT_EXPORT=1 next build` 通过。注：设计原要求安全修复先于新功能单独提交，实际因两者在同一批文件内交织，本次合并为一个提交，提交说明已显式标注包含可见性安全修复。 |
 
 ## 附录 A：第二轮复审记录（基线 `787ecd27`）
 

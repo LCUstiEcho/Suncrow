@@ -143,6 +143,7 @@ import {
   AssetFacetSidebar,
   buildFacetDSL,
   type FacetSelection,
+  type RelationPresenceFilter,
   RISK_BAND_VALUES,
   type RiskBand,
   type RiskFilter,
@@ -438,6 +439,11 @@ export default function AssetsPage() {
   const [urlFreshness, setUrlFreshness] = useQueryState("freshness", "", ["active", "aging", "stale"]);
   const freshnessParam =
     urlFreshness === "active" || urlFreshness === "aging" || urlFreshness === "stale" ? urlFreshness : "";
+  const [urlRelationKind, setUrlRelationKind] = useQueryState("relation_kind", "");
+  const [urlHasRelation, setUrlHasRelation] = useQueryState("has_relation", "", ["true", "false"]);
+  const relationKindParam = urlRelationKind.trim();
+  const hasRelationParam: RelationPresenceFilter =
+    urlHasRelation === "true" || urlHasRelation === "false" ? urlHasRelation : "";
   React.useEffect(() => {
     if (readQuery(window.location.search, "tab", "") === "company") router.replace("/function/companies");
   }, [router]);
@@ -539,18 +545,29 @@ export default function AssetsPage() {
   const { query } = state.filters;
   const [facets, setFacets] = React.useState<FacetSelection>({});
   const facetSelection = React.useMemo<FacetSelection>(
-    () => (freshnessParam ? { ...facets, freshness: [freshnessParam] } : facets),
-    [facets, freshnessParam],
+    () => ({
+      ...facets,
+      ...(freshnessParam ? { freshness: [freshnessParam] } : {}),
+      ...(relationKindParam ? { relation_kind: [relationKindParam] } : {}),
+    }),
+    [facets, freshnessParam, relationKindParam],
   );
   const setFacetSelection = React.useCallback(
     (next: FacetSelection) => {
       const nextFreshness = next.freshness?.[0] ?? "";
       if (nextFreshness !== freshnessParam) setUrlFreshness(nextFreshness);
+      const nextRelationKind = next.relation_kind?.[0] ?? "";
+      if (nextRelationKind !== relationKindParam) setUrlRelationKind(nextRelationKind);
       const rest = { ...next };
       delete rest.freshness;
+      delete rest.relation_kind;
       setFacets(rest);
     },
-    [freshnessParam, setUrlFreshness],
+    [freshnessParam, relationKindParam, setUrlFreshness, setUrlRelationKind],
+  );
+  const setHasRelationFilter = React.useCallback(
+    (next: RelationPresenceFilter) => setUrlHasRelation(next),
+    [setUrlHasRelation],
   );
   const [visibleColumnsByType, setVisibleColumnsByType] = React.useState<Record<string, string[]>>(() =>
     readExternalColumnPrefs(),
@@ -578,14 +595,18 @@ export default function AssetsPage() {
     if (priorityBandParam) output.priority_band = priorityBandParam;
     if (scoredParam) output.scored = scoredParam;
     if (freshnessParam) output.freshness = freshnessParam;
+    if (relationKindParam) output.relation_kind = relationKindParam;
+    if (hasRelationParam) output.has_relation = hasRelationParam;
     return output;
   }, [
     assetOrder,
     assetSort,
     effectiveQuery,
     freshnessParam,
+    hasRelationParam,
     isDataTab,
     priorityBandParam,
+    relationKindParam,
     scoredParam,
     tab,
     visibleColumnKeys,
@@ -627,6 +648,8 @@ export default function AssetsPage() {
         order: null,
         priority_band: null,
         scored: null,
+        relation_kind: null,
+        has_relation: null,
         dsl: null,
       });
     },
@@ -815,7 +838,18 @@ export default function AssetsPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: a company or quick-filter change intentionally resets server pagination.
   React.useEffect(
     () => dispatch({ type: "pagination/pageChanged", page: 0 }),
-    [companyId, unassignedOnly, facets, assetSort, assetOrder, priorityBandParam, scoredParam, freshnessParam],
+    [
+      companyId,
+      unassignedOnly,
+      facets,
+      assetSort,
+      assetOrder,
+      priorityBandParam,
+      scoredParam,
+      freshnessParam,
+      relationKindParam,
+      hasRelationParam,
+    ],
   );
 
   // Quick-filter values belong to the active tab; carrying them across tabs
@@ -847,6 +881,8 @@ export default function AssetsPage() {
               scoredParam,
               archivedOnly,
               freshnessParam,
+              relationKindParam,
+              hasRelationParam,
             )
           : await api.assets(
               tab,
@@ -860,6 +896,8 @@ export default function AssetsPage() {
               scoredParam,
               archivedOnly,
               freshnessParam,
+              relationKindParam,
+              hasRelationParam,
             );
         if (assetsRequestRef.current !== request) return;
         dispatch({ type: "listLoaded", tab, rows: result.assets, total: result.total });
@@ -891,6 +929,8 @@ export default function AssetsPage() {
     scoredParam,
     archivedOnly,
     freshnessParam,
+    relationKindParam,
+    hasRelationParam,
   ]);
 
   React.useEffect(() => {
@@ -972,10 +1012,20 @@ export default function AssetsPage() {
     const scored = text("scored");
     const freshness = text("freshness");
     const nextFreshness = freshness === "active" || freshness === "aging" || freshness === "stale" ? freshness : "";
+    const relationKind = text("relation_kind");
+    const relationPresence = payload.has_relation;
+    const nextHasRelation: RelationPresenceFilter =
+      relationPresence === true || relationPresence === "true"
+        ? "true"
+        : relationPresence === false || relationPresence === "false"
+          ? "false"
+          : "";
     pendingDslHydrationRef.current = null;
     dslSyncRef.current = dsl;
     setFacets({});
     setUrlFreshness(nextFreshness);
+    setUrlRelationKind(relationKind);
+    setUrlHasRelation(nextHasRelation);
     dispatch({ type: "selection/cleared" });
     if (nextTab === tab) {
       setQuery(dsl);
@@ -1001,6 +1051,8 @@ export default function AssetsPage() {
         priority_band: priorityBand && RISK_BAND_VALUES.includes(priorityBand as RiskBand) ? priorityBand : null,
         scored: scored === "true" || scored === "false" ? scored : null,
         freshness: nextFreshness || null,
+        relation_kind: relationKind || null,
+        has_relation: nextHasRelation || null,
       },
       "replace",
     );
@@ -1269,6 +1321,8 @@ export default function AssetsPage() {
               scored: scoredParam || undefined,
               archived: archivedOnly,
               freshness: freshnessParam || undefined,
+              relationKind: relationKindParam || undefined,
+              hasRelation: hasRelationParam || undefined,
             });
       const { blob, filename, truncated } = result;
       const href = URL.createObjectURL(blob);
@@ -1652,6 +1706,8 @@ export default function AssetsPage() {
                   onChange={setFacetSelection}
                   risk={riskFilter}
                   onRiskChange={setRiskFilter}
+                  hasRelation={hasRelationParam}
+                  onHasRelationChange={setHasRelationFilter}
                 />
                 <AssetSortSelect
                   value={assetSort}
@@ -1664,7 +1720,15 @@ export default function AssetsPage() {
                   canOperate={canOperate}
                   currentQuery={externalViewQuery}
                   onApply={applyExternalSavedView}
-                  autoApplyDefault={!manualQuery && !facetDSL && !priorityBandParam && !scoredParam && !freshnessParam}
+                  autoApplyDefault={
+                    !manualQuery &&
+                    !facetDSL &&
+                    !priorityBandParam &&
+                    !scoredParam &&
+                    !freshnessParam &&
+                    !relationKindParam &&
+                    !hasRelationParam
+                  }
                 />
                 <AssetColumnConfigMenu
                   options={externalColumns}
@@ -1734,6 +1798,8 @@ export default function AssetsPage() {
                 onChange={setFacetSelection}
                 risk={riskFilter}
                 onRiskChange={setRiskFilter}
+                hasRelation={hasRelationParam}
+                onHasRelationChange={setHasRelationFilter}
               />
               <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
                 {selected.size > 0 && (
@@ -3254,6 +3320,8 @@ function AssetDetailSheet({
   const [links, setLinks] = React.useState<AssetLinks | null>(null);
   const [linksLoading, setLinksLoading] = React.useState(false);
   const [linksError, setLinksError] = React.useState("");
+  const [linksIncludeRejected, setLinksIncludeRejected] = React.useState(false);
+  const [linksRefreshTick, setLinksRefreshTick] = React.useState(0);
   const [collection, setCollection] = React.useState<AssetCollection | null>(null);
   const [collectionLoading, setCollectionLoading] = React.useState(false);
   const [collectionError, setCollectionError] = React.useState("");
@@ -3387,6 +3455,7 @@ function AssetDetailSheet({
     setFamilyError("");
     setLinks(null);
     setLinksError("");
+    setLinksIncludeRejected(false);
     setCorrectionOpen(false);
     setCorrectionRefId(null);
   }, [assetID]);
@@ -3439,13 +3508,14 @@ function AssetDetailSheet({
     setCorrectionRefId(refID);
     setCorrectionOpen(true);
   }, [asset, links?.ref_id]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: linksRefreshTick is an explicit review reload trigger.
   React.useEffect(() => {
     if (!assetID || detailTab !== "related") return;
     let cancelled = false;
     setLinksLoading(true);
     setLinksError("");
     api
-      .assetLinks(assetID)
+      .assetLinks(assetID, linksIncludeRejected)
       .then((result) => {
         if (!cancelled) setLinks(result);
       })
@@ -3461,7 +3531,7 @@ function AssetDetailSheet({
     return () => {
       cancelled = true;
     };
-  }, [assetID, detailTab]);
+  }, [assetID, detailTab, linksIncludeRejected, linksRefreshTick]);
   React.useEffect(() => {
     if (!hasFamily || detailTab !== "family") return;
     let cancelled = false;
@@ -4273,9 +4343,20 @@ function AssetDetailSheet({
             )}
             {detailTab === "related" && (
               <AssetLinksPanel
+                key={assetID}
                 links={links}
                 loading={linksLoading}
                 error={linksError}
+                canReview={canOperate}
+                includeRejected={linksIncludeRejected}
+                onIncludeRejectedChange={setLinksIncludeRejected}
+                onChanged={() => {
+                  setLinksRefreshTick((value) => value + 1);
+                  void api
+                    .asset(assetID)
+                    .then(onAssetUpdated)
+                    .catch(() => undefined);
+                }}
                 onOpenFinding={(id) => {
                   onClose();
                   router.push(`/function/findings/detail?id=${id}`);

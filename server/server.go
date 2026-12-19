@@ -1280,6 +1280,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/asset-planes/{plane}/items/{refId}/corrections", perm.Operate, s.correctAssetItem)
 	s.handle(mux, "POST /api/asset-planes/{plane}/merge-preview", perm.View, s.previewAssetPlaneMerge)
 	s.handle(mux, "POST /api/asset-planes/{plane}/merge", perm.Operate, s.mergeAssetPlaneRefs)
+	s.handle(mux, "POST /api/asset-relations/{id}/review", perm.Operate, s.reviewAssetRelation)
 	s.handle(mux, "GET /api/assets/families", perm.View, s.listAssetFamilies)
 	s.handle(mux, "GET /api/assets/family", perm.View, s.getAssetFamily)
 	s.handle(mux, "GET /api/assets/duplicates", perm.View, s.listAssetDuplicates)

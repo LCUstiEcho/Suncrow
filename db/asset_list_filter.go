@@ -26,6 +26,11 @@ type AssetListFilter struct {
 	// assets. Archive state lives on asset_refs (0142).
 	Archived  *bool
 	Freshness string
+	// RelationKind restricts to external assets that have at least one visible
+	// cross-plane relation of the given kind. HasRelation selects items with
+	// (true) or without (false) any visible relation.
+	RelationKind string
+	HasRelation  *bool
 }
 
 func (f AssetListFilter) Validate() error {
@@ -37,6 +42,9 @@ func (f AssetListFilter) Validate() error {
 	}
 	if _, err := ParseAssetFreshness(f.Freshness); err != nil {
 		return err
+	}
+	if kind := strings.TrimSpace(f.RelationKind); kind != "" && !ValidAssetRelationKind(kind) {
+		return fmt.Errorf("invalid_relation_kind")
 	}
 	return nil
 }
@@ -106,7 +114,27 @@ func (f AssetListFilter) appendWhere(where string, args *[]any) string {
 		*args = append(*args, f.Freshness)
 		where += fmt.Sprintf(" AND %s = $%d", assetFreshnessCaseSQL("assets.last_seen"), len(*args))
 	}
+	if strings.TrimSpace(f.RelationKind) != "" || f.HasRelation != nil {
+		pred := f.externalRelationPredicateSQL(args)
+		if f.HasRelation != nil && !*f.HasRelation {
+			where += " AND NOT " + pred
+		} else {
+			where += " AND " + pred
+		}
+	}
 	return where
+}
+
+// externalRelationPredicateSQL selects external assets whose mirrored ref has
+// at least one visible relation (optionally of one kind). It reuses the shared
+// relation visibility predicate so cross-scope or rejected relations never
+// surface here.
+func (f AssetListFilter) externalRelationPredicateSQL(args *[]any) string {
+	kind := strings.TrimSpace(f.RelationKind)
+	exists := assetRelationExistsForRefSQL("er.id", "er.owner_scope_id", kind, args)
+	return fmt.Sprintf(
+		"EXISTS (SELECT 1 FROM asset_refs er WHERE er.plane = 'external' AND er.local_id = assets.id AND %s)",
+		exists)
 }
 
 // assetArchivedPredicateSQL matches external assets whose mirrored ref is

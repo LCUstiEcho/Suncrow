@@ -1,6 +1,7 @@
 import { planeText } from "./asset-plane-i18n";
 
 const RELATION_KIND_LABELS: Record<string, { zh: string; en: string }> = {
+  acl_grant: { zh: "ACL 授权", en: "ACL grant" },
   member_of: { zh: "属于成员", en: "Member of" },
   synced_from: { zh: "同步自", en: "Synced from" },
   candidate_synced_from: { zh: "候选同步自", en: "Candidate synced from" },
@@ -9,6 +10,14 @@ const RELATION_KIND_LABELS: Record<string, { zh: string; en: string }> = {
   federates_with: { zh: "联合配置", en: "Federates with" },
   domain_config: { zh: "域配置", en: "Domain config" },
   contains: { zh: "包含", en: "Contains" },
+  contains_host: { zh: "包含主机", en: "Contains host" },
+  contains_identity: { zh: "包含身份", en: "Contains identity" },
+  contains_endpoint: { zh: "包含接口", en: "Contains endpoint" },
+  exposes_service: { zh: "暴露服务", en: "Exposes service" },
+  hosts_app: { zh: "承载应用", en: "Hosts app" },
+  serves_app: { zh: "为应用提供服务", en: "Serves app" },
+  has_domain_controller: { zh: "域控制器", en: "Domain controller" },
+  has_local_identity: { zh: "本机身份", en: "Local identity" },
   owns: { zh: "拥有", en: "Owns" },
   has_permission: { zh: "权限授予", en: "Has permission" },
 };

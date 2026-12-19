@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -126,6 +127,45 @@ func parseOptionalBool(raw string) *bool {
 	return nil
 }
 
+// parseAssetRelationFilterQuery validates the shared relation filters used by
+// every plane list and export handler.
+func parseAssetRelationFilterQuery(r *http.Request) (string, *bool, error) {
+	return parseAssetRelationFilterValues(r.URL.Query())
+}
+
+func parseAssetRelationFilterValues(q url.Values) (string, *bool, error) {
+	kind := strings.TrimSpace(q.Get("relation_kind"))
+	if kind != "" && !db.ValidAssetRelationKind(kind) {
+		return "", nil, errors.New("invalid_relation_kind")
+	}
+	raw := strings.ToLower(strings.TrimSpace(q.Get("has_relation")))
+	var hasRelation *bool
+	switch raw {
+	case "":
+	case "1", "true":
+		value := true
+		hasRelation = &value
+	case "0", "false":
+		value := false
+		hasRelation = &value
+	default:
+		return "", nil, errors.New("invalid_has_relation")
+	}
+	return kind, hasRelation, nil
+}
+
+func parseIncludeRejectedQuery(r *http.Request) (bool, error) {
+	raw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("include_rejected")))
+	switch raw {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, errors.New("invalid_include_rejected")
+	}
+}
+
 func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 	store := s.assetPlaneStore()
 	if store == nil {
@@ -158,6 +198,11 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_freshness")
 		return
 	}
+	relationKind, hasRelation, relationErr := parseAssetRelationFilterQuery(r)
+	if relationErr != nil {
+		writeErr(w, http.StatusBadRequest, relationErr.Error())
+		return
+	}
 	limit := atoiDefault(q.Get("limit"), 50)
 	offset := atoiDefault(q.Get("offset"), 0)
 	if offset < 0 {
@@ -180,6 +225,8 @@ func (s *Server) listAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		Tag:              tag,
 		Archived:         archived,
 		Freshness:        freshness,
+		RelationKind:     relationKind,
+		HasRelation:      hasRelation,
 		Missing:          parseOptionalBool(q.Get("missing")),
 		OperatingSystem:  q.Get("operating_system"),
 		WorkgroupName:    q.Get("workgroup_name"),
@@ -235,7 +282,14 @@ func (s *Server) getAssetPlaneItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	detail, err := store.Detail(r.PathValue("plane"), scope, refID)
+	includeRejected, includeErr := parseIncludeRejectedQuery(r)
+	if includeErr != nil {
+		writeErr(w, http.StatusBadRequest, includeErr.Error())
+		return
+	}
+	detail, err := store.DetailWithOptions(r.PathValue("plane"), scope, refID, db.AssetPlaneDetailOptions{
+		IncludeRejectedRelations: includeRejected,
+	})
 	if err != nil {
 		if errors.Is(err, db.ErrAssetPlaneNotFound) {
 			writeErr(w, http.StatusNotFound, "asset not found")
@@ -315,7 +369,12 @@ func (s *Server) assetPlaneItemLinks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 		return
 	}
-	links, err := assets.AssetLinksForRef(linkRefID, nil)
+	includeRejected, includeErr := parseIncludeRejectedQuery(r)
+	if includeErr != nil {
+		writeErr(w, http.StatusBadRequest, includeErr.Error())
+		return
+	}
+	links, err := assets.AssetLinksForRefScoped(linkRefID, nil, scope, includeRejected)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 		return

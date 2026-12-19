@@ -98,6 +98,7 @@ import {
   statusTone,
 } from "./asset-plane-shared";
 import { AssetPlaneSourcesManager } from "./asset-plane-sources-manager";
+import { relationKindLabel } from "./asset-relation-labels";
 import {
   ALL_ASSET_SORT_KEYS,
   type AssetSortKey,
@@ -126,6 +127,8 @@ type FilterState = {
   cloudEnvironment?: string;
   syncStatus?: string;
   freshness?: string;
+  relationKind?: string;
+  hasRelation?: boolean;
 };
 
 function queryText(value: string | undefined): string | null {
@@ -142,6 +145,17 @@ function parseMissingQuery(value: string | null): boolean | undefined {
   if (value === "1") return true;
   if (value === "0") return false;
   return undefined;
+}
+
+function parseBooleanQuery(value: string | null): boolean | undefined {
+  if (value === "true" || value === "1") return true;
+  if (value === "false" || value === "0") return false;
+  return undefined;
+}
+
+function queryBoolean(value: boolean | undefined): "true" | "false" | null {
+  if (value === undefined) return null;
+  return value ? "true" : "false";
 }
 
 const PAGE_SIZES = [25, 50, 100];
@@ -347,6 +361,7 @@ const SKIP_DETAIL_FIELDS = new Set([
 
 function facetTitle(group: AssetPlaneFacetGroup): string {
   if (group.key === "freshness") return planeText("新鲜度", "Freshness");
+  if (group.key === "relation_kind") return planeText("关联类型", "Relation type");
   if (group.key === "completeness") return planeText("补全状态", "Completeness");
   if (group.key === "join_state") return planeText("加域状态", "Join state");
   if (group.key === "tag") return planeText("标签", "Tags");
@@ -355,6 +370,7 @@ function facetTitle(group: AssetPlaneFacetGroup): string {
 }
 
 function facetValueLabel(group: AssetPlaneFacetGroup, value: string): string {
+  if (group.key === "relation_kind") return relationKindLabel(value);
   if (group.key === "freshness") {
     if (value === "active") return planeText("活跃", "Active");
     if (value === "aging") return planeText("变旧", "Aging");
@@ -597,6 +613,7 @@ export function AssetPlanePanel({
   const [links, setLinks] = React.useState<AssetLinks | null>(null);
   const [linksLoading, setLinksLoading] = React.useState(false);
   const [linksError, setLinksError] = React.useState("");
+  const [linksIncludeRejected, setLinksIncludeRejected] = React.useState(false);
   const [correctionOpen, setCorrectionOpen] = React.useState(false);
   const requestSeq = React.useRef(0);
   const router = useRouter();
@@ -662,6 +679,8 @@ export function AssetPlanePanel({
       cloudEnvironment: params.get("cloud_environment") || undefined,
       syncStatus: params.get("sync_status") || undefined,
       freshness: params.get("freshness") || undefined,
+      relationKind: params.get("relation_kind") || undefined,
+      hasRelation: parseBooleanQuery(params.get("has_relation")),
     });
     setPage(0);
     setUrlReadyKey(scopeKey);
@@ -691,6 +710,8 @@ export function AssetPlanePanel({
         cloud_environment: queryText(filters.cloudEnvironment),
         sync_status: queryText(filters.syncStatus),
         freshness: queryText(filters.freshness),
+        relation_kind: queryText(filters.relationKind),
+        has_relation: queryBoolean(filters.hasRelation),
       },
       "replace",
     );
@@ -715,6 +736,7 @@ export function AssetPlanePanel({
   const openItem = React.useCallback(
     (refID: number) => {
       setMergedFromRefId(null);
+      setLinksIncludeRejected(false);
       setSelectedRefId(refID);
       setUrlRef(String(refID));
     },
@@ -729,6 +751,7 @@ export function AssetPlanePanel({
     setFieldProvenanceError("");
     setLinks(null);
     setLinksError("");
+    setLinksIncludeRejected(false);
     setUrlRef("");
   }, [setUrlRef]);
 
@@ -825,6 +848,8 @@ export function AssetPlanePanel({
         cloudEnvironment: filters.cloudEnvironment,
         syncStatus: filters.syncStatus,
         freshness: filters.freshness,
+        relationKind: filters.relationKind,
+        hasRelation: filters.hasRelation,
         archived: archivedOnly,
         sort,
         order,
@@ -922,13 +947,14 @@ export function AssetPlanePanel({
     if (selectedRefId == null) {
       setLinks(null);
       setLinksError("");
+      setLinksIncludeRejected(false);
       return;
     }
     let cancelled = false;
     setLinksLoading(true);
     setLinksError("");
     api
-      .assetPlaneLinks(plane, selectedRefId, ownerScope)
+      .assetPlaneLinks(plane, selectedRefId, ownerScope, linksIncludeRejected)
       .then((data) => {
         if (!cancelled) setLinks(data);
       })
@@ -943,7 +969,7 @@ export function AssetPlanePanel({
     return () => {
       cancelled = true;
     };
-  }, [plane, ownerScope, selectedRefId, refreshTick]);
+  }, [plane, ownerScope, selectedRefId, refreshTick, linksIncludeRejected]);
 
   const openRelation = React.useCallback(
     (relation: AssetPlaneRelation) => {
@@ -978,7 +1004,7 @@ export function AssetPlanePanel({
   const capabilities = overview?.capabilities ?? [];
 
   const activeFilterCount = React.useMemo(
-    () => Object.values(filters).filter((value) => value !== undefined && value !== "" && value !== false).length,
+    () => Object.values(filters).filter((value) => value !== undefined && value !== "").length,
     [filters],
   );
 
@@ -990,6 +1016,10 @@ export function AssetPlanePanel({
       if (key === "missing") {
         const next = value === "true";
         return { ...current, missing: current.missing === next ? undefined : next };
+      }
+      if (key === "hasRelation") {
+        const next = value === "true";
+        return { ...current, hasRelation: current.hasRelation === next ? undefined : next };
       }
       const currentValue = current[key];
       return { ...current, [key]: currentValue === value ? undefined : value };
@@ -1259,6 +1289,8 @@ export function AssetPlanePanel({
     if (filters.cloudEnvironment?.trim()) out.cloud_environment = filters.cloudEnvironment.trim();
     if (filters.syncStatus) out.sync_status = filters.syncStatus;
     if (filters.freshness) out.freshness = filters.freshness;
+    if (filters.relationKind) out.relation_kind = filters.relationKind;
+    if (filters.hasRelation !== undefined) out.has_relation = filters.hasRelation;
     return out;
   }, [effectiveType, filters, order, query, sort, visibleColumnKeys]);
   const applySavedView = React.useCallback(
@@ -1270,6 +1302,9 @@ export function AssetPlanePanel({
       let missingValue: boolean | undefined;
       if (payload.missing === true || payload.missing === "true") missingValue = true;
       else if (payload.missing === false || payload.missing === "false") missingValue = false;
+      let hasRelationValue: boolean | undefined;
+      if (payload.has_relation === true || payload.has_relation === "true") hasRelationValue = true;
+      else if (payload.has_relation === false || payload.has_relation === "false") hasRelationValue = false;
       const nextFilters: FilterState = {
         joinState: text("join_state") || undefined,
         domain: text("domain") || undefined,
@@ -1289,6 +1324,8 @@ export function AssetPlanePanel({
         cloudEnvironment: text("cloud_environment") || undefined,
         syncStatus: text("sync_status") || undefined,
         freshness: text("freshness") || undefined,
+        relationKind: text("relation_kind") || undefined,
+        hasRelation: hasRelationValue,
       };
       const nextQuery = text("q");
       setQueryInput(nextQuery);
@@ -1333,6 +1370,8 @@ export function AssetPlanePanel({
           cloud_environment: queryText(nextFilters.cloudEnvironment),
           sync_status: queryText(nextFilters.syncStatus),
           freshness: queryText(nextFilters.freshness),
+          relation_kind: queryText(nextFilters.relationKind),
+          has_relation: queryBoolean(nextFilters.hasRelation),
         },
         "replace",
       );
@@ -1395,6 +1434,8 @@ export function AssetPlanePanel({
         cloudEnvironment: filters.cloudEnvironment,
         syncStatus: filters.syncStatus,
         freshness: filters.freshness,
+        relationKind: filters.relationKind,
+        hasRelation: filters.hasRelation,
         archived: archivedOnly,
         sort,
         order,
@@ -2196,6 +2237,10 @@ export function AssetPlanePanel({
                 links={links}
                 linksLoading={linksLoading}
                 linksError={linksError}
+                canReviewRelations={canOperate}
+                linksIncludeRejected={linksIncludeRejected}
+                onLinksIncludeRejectedChange={setLinksIncludeRejected}
+                onRelationsChanged={refresh}
                 fieldProvenance={fieldProvenance}
                 fieldProvenanceLoading={fieldProvenanceLoading}
                 fieldProvenanceError={fieldProvenanceError}
@@ -2946,6 +2991,10 @@ function DetailBody({
   links,
   linksLoading,
   linksError,
+  canReviewRelations,
+  linksIncludeRejected,
+  onLinksIncludeRejectedChange,
+  onRelationsChanged,
   fieldProvenance,
   fieldProvenanceLoading,
   fieldProvenanceError,
@@ -2964,6 +3013,10 @@ function DetailBody({
   links: AssetLinks | null;
   linksLoading: boolean;
   linksError: string;
+  canReviewRelations: boolean;
+  linksIncludeRejected: boolean;
+  onLinksIncludeRejectedChange: (value: boolean) => void;
+  onRelationsChanged: () => void;
   fieldProvenance: AssetFieldProvenance | null;
   fieldProvenanceLoading: boolean;
   fieldProvenanceError: string;
@@ -3417,9 +3470,14 @@ function DetailBody({
           </span>
         </h3>
         <AssetLinksPanel
+          key={detail.item.ref_id}
           links={links}
           loading={linksLoading}
           error={linksError}
+          canReview={canReviewRelations}
+          includeRejected={linksIncludeRejected}
+          onIncludeRejectedChange={onLinksIncludeRejectedChange}
+          onChanged={onRelationsChanged}
           onOpenFinding={onOpenFinding}
           onOpenTask={onOpenTask}
           onOpenRelation={onOpenRelation}
@@ -4191,6 +4249,36 @@ function StructuredPlaneFilters({
           </>
         )}
       </div>
+      <div className="space-y-1 border-border/60 border-t pt-2">
+        <div className="flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground">
+          <WaypointsIcon className="size-3" />
+          {planeText("关联", "Relations")}
+        </div>
+        {(
+          [
+            { value: "true", label: planeText("仅有关联", "Only with relations") },
+            { value: "false", label: planeText("仅无关联", "Only without relations") },
+          ] as const
+        ).map((option) => {
+          const selected = filters.hasRelation === (option.value === "true");
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => onChange({ ...filters, hasRelation: selected ? undefined : option.value === "true" })}
+              className={cn(
+                "flex w-full items-center rounded-md px-2 py-1 text-left text-xs transition-colors",
+                selected
+                  ? "bg-primary/10 text-foreground"
+                  : "text-muted-foreground hover:bg-background/70 hover:text-foreground",
+              )}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -4213,6 +4301,8 @@ function facetFilterKey(key: string): keyof FilterState {
       return "tag";
     case "freshness":
       return "freshness";
+    case "relation_kind":
+      return "relationKind";
     default:
       return "domain";
   }
@@ -4221,5 +4311,6 @@ function facetFilterKey(key: string): keyof FilterState {
 function isFacetSelected(filters: FilterState, key: string, value: string): boolean {
   const filterKey = facetFilterKey(key);
   if (filterKey === "missing") return filters.missing === (value === "true");
+  if (filterKey === "hasRelation") return filters.hasRelation === (value === "true");
   return filters[filterKey] === value;
 }

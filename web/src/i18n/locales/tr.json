@@ -5956,5 +5956,14 @@
   "Intranet and cloud gaps count assets with missing fields.": "İç ağ ve bulut boşlukları eksik alanlı varlıkları sayar.",
   "Source sync time": "Kaynak eşitleme zamanı",
   "Observation time": "Gözlem zamanı",
-  "No data yet.": "Henüz veri yok."
+  "No data yet.": "Henüz veri yok.",
+  "Unreviewed": "İncelenmedi",
+  "Reviewer": "İnceleyen",
+  "Reviewed at": "İnceleme zamanı",
+  "Relation confirmed": "İlişki onaylandı",
+  "Relation rejected": "İlişki reddedildi",
+  "Show rejected": "Reddedilenleri göster",
+  "Hide rejected": "Reddedilenleri gizle",
+  "Only with relations": "Yalnızca ilişkili",
+  "Only without relations": "Yalnızca ilişkisiz"
 }

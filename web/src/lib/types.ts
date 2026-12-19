@@ -839,6 +839,7 @@ export interface AssetPlaneObservation {
 }
 
 export interface AssetPlaneRelation {
+  relation_id: number;
   relation_kind: string;
   direction: string;
   state: string;
@@ -854,6 +855,23 @@ export interface AssetPlaneRelation {
   last_seen: string;
   confirmed_at?: string;
   other_archived?: boolean;
+  evidence?: Record<string, unknown>;
+  review_state?: "unreviewed" | "confirmed" | "rejected" | string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  review_reason?: string;
+}
+
+export interface AssetRelationReview {
+  relation_id: number;
+  relation_kind: string;
+  from_ref_id: number;
+  to_ref_id: number;
+  review_state: "unreviewed" | "confirmed" | "rejected" | string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  review_reason?: string;
+  confirmed_at?: string;
 }
 
 export interface AssetOwnerSuggestion {

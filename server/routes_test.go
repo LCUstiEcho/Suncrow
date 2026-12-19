@@ -294,6 +294,7 @@ func TestRepresentativeRouteCapabilities(t *testing.T) {
 		"POST /api/tasks/{id}/intercept-rules":                 perm.ApproveTask,
 		"POST /api/companies/{id}/scope":                       perm.ApprovePolicy,
 		"GET /api/companies/{id}/asset-analytics":              perm.View,
+		"POST /api/asset-relations/{id}/review":                perm.Operate,
 		"POST /api/intercept/rules":                            perm.ApprovePolicy,
 		"POST /api/intercept/pending/{id}/decide":              perm.ApproveTask,
 		"GET /api/workspace/read":                              perm.Workspace,

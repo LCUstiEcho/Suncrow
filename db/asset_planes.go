@@ -177,6 +177,8 @@ type AssetPlaneFilter struct {
 	Archived         *bool
 	IncludeArchived  bool
 	Freshness        string
+	RelationKind     string
+	HasRelation      *bool
 	Sort             string
 	Order            string
 	Limit            int
@@ -269,21 +271,27 @@ type AssetPlaneObservation struct {
 }
 
 type AssetPlaneRelation struct {
-	RelationKind  string     `json:"relation_kind"`
-	Direction     string     `json:"direction"`
-	State         string     `json:"state"`
-	SourceKind    string     `json:"source_kind,omitempty"`
-	SourceID      string     `json:"source_id,omitempty"`
-	Confidence    float64    `json:"confidence"`
-	EndpointRole  string     `json:"endpoint_role"`
-	OtherRefID    int64      `json:"other_ref_id"`
-	OtherPlane    string     `json:"other_plane"`
-	OtherKind     string     `json:"other_kind"`
-	OtherLocalID  *int64     `json:"other_local_id,omitempty"`
-	OtherName     string     `json:"other_name"`
-	LastSeen      time.Time  `json:"last_seen"`
-	ConfirmedAt   *time.Time `json:"confirmed_at,omitempty"`
-	OtherArchived bool       `json:"other_archived,omitempty"`
+	RelationID    int64          `json:"relation_id"`
+	RelationKind  string         `json:"relation_kind"`
+	Direction     string         `json:"direction"`
+	State         string         `json:"state"`
+	SourceKind    string         `json:"source_kind,omitempty"`
+	SourceID      string         `json:"source_id,omitempty"`
+	Confidence    float64        `json:"confidence"`
+	EndpointRole  string         `json:"endpoint_role"`
+	OtherRefID    int64          `json:"other_ref_id"`
+	OtherPlane    string         `json:"other_plane"`
+	OtherKind     string         `json:"other_kind"`
+	OtherLocalID  *int64         `json:"other_local_id,omitempty"`
+	OtherName     string         `json:"other_name"`
+	LastSeen      time.Time      `json:"last_seen"`
+	ConfirmedAt   *time.Time     `json:"confirmed_at,omitempty"`
+	OtherArchived bool           `json:"other_archived,omitempty"`
+	Evidence      map[string]any `json:"evidence,omitempty"`
+	ReviewState   string         `json:"review_state,omitempty"`
+	ReviewedBy    string         `json:"reviewed_by,omitempty"`
+	ReviewedAt    *time.Time     `json:"reviewed_at,omitempty"`
+	ReviewReason  string         `json:"review_reason,omitempty"`
 }
 
 type AssetPlaneDetail struct {
@@ -811,6 +819,8 @@ FROM asset_relations r
 WHERE `+scopePred+`
   AND NOT EXISTS (SELECT 1 FROM asset_refs merged_from WHERE merged_from.id = r.from_ref_id AND merged_from.merged_into_ref_id IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM asset_refs merged_to WHERE merged_to.id = r.to_ref_id AND merged_to.merged_into_ref_id IS NOT NULL)
+  AND `+assetRelationPairInScopeSQL("r")+`
+  AND `+assetRelationReviewVisibleSQL("r", false)+`
 GROUP BY r.relation_kind, r.state
 ORDER BY count(*) DESC, r.relation_kind ASC, r.state ASC`, args...)
 	if err != nil {
@@ -937,6 +947,8 @@ SELECT d.owner_scope_id, d.ref_id, 'ad_domain', 'ad_domain',
                SELECT count(*) FROM asset_relations ar
                WHERE ar.owner_scope_id=d.owner_scope_id AND ar.relation_kind='trusts'
                  AND (ar.from_ref_id=d.ref_id OR ar.to_ref_id=d.ref_id)
+                 AND ` + assetRelationReviewVisibleSQL("ar", false) + `
+                 AND ` + assetRelationEndpointInScopeSQL("ar", "CASE WHEN ar.from_ref_id=d.ref_id THEN ar.to_ref_id ELSE ar.from_ref_id END") + `
            ),
            'trust_partners', COALESCE((
                SELECT json_agg(DISTINCT COALESCE(NULLIF(od.fqdn,''), NULLIF(od.netbios,''), oref.ref_key))
@@ -947,6 +959,7 @@ SELECT d.owner_scope_id, d.ref_id, 'ad_domain', 'ad_domain',
                JOIN asset_refs oref ON oref.id = od.ref_id
                WHERE ar.owner_scope_id=d.owner_scope_id AND ar.relation_kind='trusts'
                  AND (ar.from_ref_id=d.ref_id OR ar.to_ref_id=d.ref_id)
+                 AND ` + assetRelationReviewVisibleSQL("ar", false) + `
            ),'[]'::json),
            'federation_config_count', (
                SELECT count(*) FROM cloud_federation_configs fc
@@ -992,6 +1005,8 @@ SELECT i.owner_scope_id, i.ref_id, 'identity', i.identity_source,
                FROM asset_relations ar
                WHERE ar.owner_scope_id=i.owner_scope_id
                  AND (ar.from_ref_id=i.ref_id OR ar.to_ref_id=i.ref_id)
+                 AND ` + assetRelationReviewVisibleSQL("ar", false) + `
+                 AND ` + assetRelationEndpointInScopeSQL("ar", "CASE WHEN ar.from_ref_id=i.ref_id THEN ar.to_ref_id ELSE ar.from_ref_id END") + `
            ),'[]'::json)
        ))::text,
        ''::text AS filter_operating_system,
@@ -1147,6 +1162,7 @@ SELECT t.owner_scope_id, t.ref_id, 'aad_tenant' AS kind, t.cloud_environment AS 
                 AND ad.status <> 'deleted'
                WHERE ar.owner_scope_id=t.owner_scope_id AND ar.from_ref_id=t.ref_id
                  AND ar.relation_kind IN ('federates_with', 'domain_config')
+                 AND ` + assetRelationReviewVisibleSQL("ar", false) + `
            ),'[]'::json),
            'linked_ad_domain_count', (
                SELECT count(DISTINCT ad.ref_id)
@@ -1156,6 +1172,7 @@ SELECT t.owner_scope_id, t.ref_id, 'aad_tenant' AS kind, t.cloud_environment AS 
                 AND ad.status <> 'deleted'
                WHERE ar.owner_scope_id=t.owner_scope_id AND ar.from_ref_id=t.ref_id
                  AND ar.relation_kind IN ('federates_with', 'domain_config')
+                 AND ` + assetRelationReviewVisibleSQL("ar", false) + `
            )
        ))::text AS attrs_json,
        t.tenant_id AS filter_tenant_id,
@@ -1245,6 +1262,7 @@ SELECT d.owner_scope_id, d.ref_id, 'device', d.join_type,
                 AND h.owner_scope_id = ar.owner_scope_id
                WHERE ar.owner_scope_id=d.owner_scope_id AND ar.relation_kind='corresponds_to'
                  AND (ar.from_ref_id=d.ref_id OR ar.to_ref_id=d.ref_id)
+                 AND ` + assetRelationReviewVisibleSQL("ar", false) + `
            ),'[]'::json),
            'linked_host_count', (
                SELECT count(DISTINCT h.ref_id)
@@ -1254,6 +1272,7 @@ SELECT d.owner_scope_id, d.ref_id, 'device', d.join_type,
                 AND h.owner_scope_id = ar.owner_scope_id
                WHERE ar.owner_scope_id=d.owner_scope_id AND ar.relation_kind='corresponds_to'
                  AND (ar.from_ref_id=d.ref_id OR ar.to_ref_id=d.ref_id)
+                 AND ` + assetRelationReviewVisibleSQL("ar", false) + `
            )
        ))::text,
        t.tenant_id AS filter_tenant_id,
@@ -1489,6 +1508,17 @@ func buildItemFilterSQL(plane string, filter AssetPlaneFilter, baseArgs []any) (
 		args = append(args, freshness)
 		where = append(where, fmt.Sprintf("%s = $%d", assetFreshnessCaseSQL("q.last_seen"), len(args)))
 	}
+	if kind := strings.TrimSpace(filter.RelationKind); kind != "" {
+		where = append(where, assetRelationExistsForRefSQL("q.ref_id", "q.owner_scope_id", kind, &args))
+	}
+	if filter.HasRelation != nil {
+		exists := assetRelationExistsForRefSQL("q.ref_id", "q.owner_scope_id", "", &args)
+		if *filter.HasRelation {
+			where = append(where, exists)
+		} else {
+			where = append(where, "NOT "+exists)
+		}
+	}
 	whereSQL := strings.Join(where, " AND ")
 	sortKey, orderDir, err := NormalizeAssetPlaneSort(filter.Sort, filter.Order)
 	if err != nil {
@@ -1527,6 +1557,9 @@ func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, e
 	}
 	if _, err := ParseAssetFreshness(filter.Freshness); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAssetPlaneInvalidFilter, err)
+	}
+	if kind := strings.TrimSpace(filter.RelationKind); kind != "" && !ValidAssetRelationKind(kind) {
+		return nil, fmt.Errorf("%w: invalid relation kind", ErrAssetPlaneInvalidFilter)
 	}
 	if err := validateAssetPlaneStructuredFilter(filter.Plane, filter); err != nil {
 		return nil, err
@@ -1821,6 +1854,7 @@ func (s *AssetPlaneStore) Facets(filter AssetPlaneFilter) ([]AssetPlaneFacetGrou
 	f.OperatingSystem, f.WorkgroupName, f.Hostname, f.FQDN, f.MissingField, f.IP = "", "", "", "", "", ""
 	f.TenantID, f.ServiceProvider, f.CloudEnvironment, f.SyncStatus = "", "", "", ""
 	f.Freshness = ""
+	f.RelationKind, f.HasRelation = "", nil
 	whereSQL, args, _ := buildItemFilterSQL(filter.Plane, f, nil)
 	kind := normalizePlaneType(filter.Plane, filter.Type)
 	groups := make([]AssetPlaneFacetGroup, 0, 5)
@@ -1939,6 +1973,42 @@ func (s *AssetPlaneStore) Facets(filter AssetPlaneFilter) ([]AssetPlaneFacetGrou
 	if len(freshValues) > 0 {
 		groups = append(groups, AssetPlaneFacetGroup{Key: "freshness", Label: "Freshness", Values: freshValues})
 	}
+	relFacetRows, err := s.db.Query(fmt.Sprintf(`
+		SELECT rel.relation_kind, count(DISTINCT q.ref_id)
+		FROM (%s) q
+		JOIN asset_relations rel
+		  ON rel.owner_scope_id = q.owner_scope_id
+		 AND (rel.from_ref_id = q.ref_id OR rel.to_ref_id = q.ref_id)
+		 AND rel.review_state <> 'rejected'
+		 AND EXISTS (
+		     SELECT 1 FROM asset_refs rel_other
+		     WHERE rel_other.id = CASE WHEN rel.from_ref_id = q.ref_id THEN rel.to_ref_id ELSE rel.from_ref_id END
+		       AND rel_other.owner_scope_id = rel.owner_scope_id
+		 )
+		WHERE %s
+		GROUP BY rel.relation_kind
+		ORDER BY count(DISTINCT q.ref_id) DESC, rel.relation_kind ASC`, union, whereSQL), args...)
+	if err != nil {
+		return nil, err
+	}
+	relValues := make([]AssetPlaneFacetValue, 0)
+	for relFacetRows.Next() {
+		var v AssetPlaneFacetValue
+		if err := relFacetRows.Scan(&v.Value, &v.Count); err != nil {
+			relFacetRows.Close()
+			return nil, err
+		}
+		v.Label = v.Value
+		relValues = append(relValues, v)
+	}
+	if err := relFacetRows.Err(); err != nil {
+		relFacetRows.Close()
+		return nil, err
+	}
+	relFacetRows.Close()
+	if len(relValues) > 0 {
+		groups = append(groups, AssetPlaneFacetGroup{Key: "relation_kind", Label: "Relations", Values: relValues})
+	}
 	return groups, nil
 }
 
@@ -1963,9 +2033,21 @@ func detailTable(plane, kind string) (string, bool) {
 	return table, ok
 }
 
+// AssetPlaneDetailOptions carries optional read flags for DetailWithOptions.
+type AssetPlaneDetailOptions struct {
+	IncludeRejectedRelations bool
+}
+
 // Detail returns one plane item, its full structured fields, observations and
-// relation summary. Caller must pass the item's ref_id.
+// relation summary. Caller must pass the item's ref_id. Rejected relations are
+// hidden by default; use DetailWithOptions with IncludeRejectedRelations to
+// include them.
 func (s *AssetPlaneStore) Detail(plane string, owner AssetOwnerScope, refID int64) (*AssetPlaneDetail, error) {
+	return s.DetailWithOptions(plane, owner, refID, AssetPlaneDetailOptions{})
+}
+
+// DetailWithOptions is Detail with explicit read flags.
+func (s *AssetPlaneStore) DetailWithOptions(plane string, owner AssetOwnerScope, refID int64, opts AssetPlaneDetailOptions) (*AssetPlaneDetail, error) {
 	if !validAssetPlane(plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", plane)
 	}
@@ -2023,7 +2105,7 @@ func (s *AssetPlaneStore) Detail(plane string, owner AssetOwnerScope, refID int6
 	if err != nil {
 		return nil, err
 	}
-	rels, err := s.relations(refID, owner)
+	rels, err := s.relations(refID, owner, opts.IncludeRejectedRelations)
 	if err != nil {
 		return nil, err
 	}
@@ -2272,6 +2354,8 @@ CROSS JOIN LATERAL (
 WHERE r.owner_scope_id=$1
   AND (r.from_ref_id=$2 OR r.to_ref_id=$2)
   AND r.relation_kind='trusts'
+  AND other_d.status <> 'deleted'
+  AND `+assetRelationReviewVisibleSQL("r", false)+`
 ORDER BY r.last_seen DESC, r.id DESC
 LIMIT 200`, ownerScopeID, domainRefID)
 	if err != nil {
@@ -2363,21 +2447,24 @@ func (s *AssetPlaneStore) observations(refID int64) ([]AssetPlaneObservation, er
 	return out, rows.Err()
 }
 
-func (s *AssetPlaneStore) relations(refID int64, owner AssetOwnerScope) ([]AssetPlaneRelation, error) {
+func (s *AssetPlaneStore) relations(refID int64, owner AssetOwnerScope, includeRejected bool) ([]AssetPlaneRelation, error) {
 	args := []any{refID}
 	scopePredicate := appendOwnerScopePredicate("r.owner_scope_id", owner, &args)
+	counterpartExpr := "CASE WHEN r.from_ref_id=$1 THEN r.to_ref_id ELSE r.from_ref_id END"
+	visiblePredicate := assetRelationVisibleSQL("r", counterpartExpr, scopePredicate, includeRejected)
 	rows, err := s.db.Query(`
-		SELECT r.relation_kind, r.direction, r.state, r.source_kind, r.source_id,
+		SELECT r.id, r.relation_kind, r.direction, r.state, r.source_kind, r.source_id,
 		       r.confidence,
 		       CASE WHEN r.from_ref_id=$1 THEN 'outgoing' ELSE 'incoming' END AS endpoint_role,
 		       other.id, other.plane, other.kind,
 		       COALESCE(NULLIF(other.display_name,''), other.ref_key), other.local_id,
-		       r.last_seen, r.confirmed_at, (other.archived_at IS NOT NULL) AS other_archived
+		       r.last_seen, r.confirmed_at, (other.archived_at IS NOT NULL) AS other_archived,
+		       r.evidence, r.review_state, r.reviewed_by, r.reviewed_at, r.review_reason
 		FROM asset_relations r
 		JOIN asset_refs other
-		  ON other.id = CASE WHEN r.from_ref_id=$1 THEN r.to_ref_id ELSE r.from_ref_id END
+		  ON other.id = `+counterpartExpr+`
 		 AND other.owner_scope_id = r.owner_scope_id
-		WHERE (r.from_ref_id=$1 OR r.to_ref_id=$1) AND `+scopePredicate+`
+		WHERE (r.from_ref_id=$1 OR r.to_ref_id=$1) AND `+visiblePredicate+`
 		ORDER BY r.last_seen DESC, r.id DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -2386,18 +2473,23 @@ func (s *AssetPlaneStore) relations(refID int64, owner AssetOwnerScope) ([]Asset
 	out := make([]AssetPlaneRelation, 0)
 	for rows.Next() {
 		var (
-			rel       AssetPlaneRelation
-			lastSeen  time.Time
-			confirmed sql.NullTime
-			localID   sql.NullInt64
+			rel         AssetPlaneRelation
+			lastSeen    time.Time
+			confirmed   sql.NullTime
+			localID     sql.NullInt64
+			evidenceRaw []byte
+			reviewedAt  sql.NullTime
 		)
-		if err := rows.Scan(&rel.RelationKind, &rel.Direction, &rel.State, &rel.SourceKind, &rel.SourceID,
+		if err := rows.Scan(&rel.RelationID, &rel.RelationKind, &rel.Direction, &rel.State, &rel.SourceKind, &rel.SourceID,
 			&rel.Confidence, &rel.EndpointRole, &rel.OtherRefID, &rel.OtherPlane, &rel.OtherKind,
-			&rel.OtherName, &localID, &lastSeen, &confirmed, &rel.OtherArchived); err != nil {
+			&rel.OtherName, &localID, &lastSeen, &confirmed, &rel.OtherArchived,
+			&evidenceRaw, &rel.ReviewState, &rel.ReviewedBy, &reviewedAt, &rel.ReviewReason); err != nil {
 			return nil, err
 		}
 		rel.LastSeen = lastSeen
 		rel.ConfirmedAt = nullTimePtr(confirmed)
+		rel.ReviewedAt = nullTimePtr(reviewedAt)
+		rel.Evidence = sanitizeAssetRelationEvidence(evidenceRaw)
 		if localID.Valid {
 			value := localID.Int64
 			rel.OtherLocalID = &value

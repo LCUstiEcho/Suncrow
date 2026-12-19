@@ -153,6 +153,11 @@ func (s *Server) exportAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_freshness")
 		return
 	}
+	relationKind, hasRelation, relationErr := parseAssetRelationFilterQuery(r)
+	if relationErr != nil {
+		writeErr(w, http.StatusBadRequest, relationErr.Error())
+		return
+	}
 	filter := db.AssetPlaneFilter{
 		Plane:            plane,
 		Owner:            scope,
@@ -166,6 +171,8 @@ func (s *Server) exportAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		Tag:              tag,
 		Archived:         archived,
 		Freshness:        freshness,
+		RelationKind:     relationKind,
+		HasRelation:      hasRelation,
 		Missing:          parseOptionalBool(q.Get("missing")),
 		OperatingSystem:  q.Get("operating_system"),
 		WorkgroupName:    q.Get("workgroup_name"),

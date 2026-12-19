@@ -65,6 +65,7 @@ import type {
   AssetPriorityHistoryEntry,
   AssetProvenance,
   AssetQualityReport,
+  AssetRelationReview,
   AssetSavedView,
   AssetScanHistoryItem,
   AssetSourceAccount,
@@ -1016,9 +1017,11 @@ export const api = {
     scored = "",
     archived = false,
     freshness = "",
+    relationKind = "",
+    hasRelation = "",
   ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}${freshness ? `&freshness=${encodeURIComponent(freshness)}` : ""}`,
+      `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}${freshness ? `&freshness=${encodeURIComponent(freshness)}` : ""}${relationKind ? `&relation_kind=${encodeURIComponent(relationKind)}` : ""}${hasRelation ? `&has_relation=${encodeURIComponent(hasRelation)}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   asset: (id: number) => get<{ asset: Asset }>(`/assets/${id}`).then((r) => r.asset),
   assetCompletion: (id: number) =>
@@ -1038,9 +1041,11 @@ export const api = {
     scored = "",
     archived = false,
     freshness = "",
+    relationKind = "",
+    hasRelation = "",
   ) =>
     get<{ count: number; total: number; assets: Asset[] }>(
-      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}${freshness ? `&freshness=${encodeURIComponent(freshness)}` : ""}`,
+      `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}${unassigned ? "&unassigned=1" : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${order ? `&order=${encodeURIComponent(order)}` : ""}${priorityBand ? `&priority_band=${encodeURIComponent(priorityBand)}` : ""}${scored ? `&scored=${encodeURIComponent(scored)}` : ""}${archived ? "&archived=true" : ""}${freshness ? `&freshness=${encodeURIComponent(freshness)}` : ""}${relationKind ? `&relation_kind=${encodeURIComponent(relationKind)}` : ""}${hasRelation ? `&has_relation=${encodeURIComponent(hasRelation)}` : ""}`,
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   assetCounts: (taskId = "", companyId: number | null = null, unassigned = false) => {
     const p = new URLSearchParams();
@@ -1107,6 +1112,8 @@ export const api = {
       cloudEnvironment?: string;
       syncStatus?: string;
       freshness?: string;
+      relationKind?: string;
+      hasRelation?: boolean;
       sort?: string;
       order?: string;
       archived?: boolean;
@@ -1137,6 +1144,8 @@ export const api = {
     if (params.cloudEnvironment?.trim()) p.set("cloud_environment", params.cloudEnvironment.trim());
     if (params.syncStatus?.trim()) p.set("sync_status", params.syncStatus.trim());
     if (params.freshness) p.set("freshness", params.freshness);
+    if (params.relationKind) p.set("relation_kind", params.relationKind);
+    if (params.hasRelation !== undefined) p.set("has_relation", params.hasRelation ? "true" : "false");
     if (params.sort) p.set("sort", params.sort);
     if (params.order) p.set("order", params.order);
     if (params.archived) p.set("archived", "true");
@@ -1207,6 +1216,8 @@ export const api = {
       cloudEnvironment?: string;
       syncStatus?: string;
       freshness?: string;
+      relationKind?: string;
+      hasRelation?: boolean;
       sort?: string;
       order?: string;
       archived?: boolean;
@@ -1234,6 +1245,8 @@ export const api = {
     if (params.cloudEnvironment?.trim()) q.set("cloud_environment", params.cloudEnvironment.trim());
     if (params.syncStatus?.trim()) q.set("sync_status", params.syncStatus.trim());
     if (params.freshness) q.set("freshness", params.freshness);
+    if (params.relationKind) q.set("relation_kind", params.relationKind);
+    if (params.hasRelation !== undefined) q.set("has_relation", params.hasRelation ? "true" : "false");
     if (params.sort) q.set("sort", params.sort);
     if (params.order) q.set("order", params.order);
     if (params.archived) q.set("archived", "true");
@@ -1337,9 +1350,10 @@ export const api = {
       archived,
       reason,
     }),
-  assetPlaneLinks: (plane: AssetPlaneKind, refId: number, ownerScope: string) => {
+  assetPlaneLinks: (plane: AssetPlaneKind, refId: number, ownerScope: string, includeRejected = false) => {
     const p = new URLSearchParams();
     if (ownerScope) p.set("owner_scope", ownerScope);
+    if (includeRejected) p.set("include_rejected", "true");
     return get<AssetLinks>(`/asset-planes/${plane}/items/${refId}/links?${p.toString()}`);
   },
   assetPlaneScreenshotBlob: async (
@@ -1559,6 +1573,8 @@ export const api = {
     scored?: string;
     tag?: string;
     freshness?: string;
+    relationKind?: string;
+    hasRelation?: string;
     archived?: boolean;
   }) => {
     const q = new URLSearchParams({ format: params.format });
@@ -1572,6 +1588,8 @@ export const api = {
     if (params.scored) q.set("scored", params.scored);
     if (params.tag) q.set("tag", params.tag);
     if (params.freshness) q.set("freshness", params.freshness);
+    if (params.relationKind) q.set("relation_kind", params.relationKind);
+    if (params.hasRelation) q.set("has_relation", params.hasRelation);
     if (params.archived) q.set("archived", "true");
     const r = await apiFetch(`/assets/export?${q.toString()}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
@@ -1595,7 +1613,10 @@ export const api = {
     get<{ asset_id: number; observations: AssetScanHistoryItem[]; count: number; total: number }>(
       `/assets/${id}/scan-history?limit=${limit}&offset=${offset}`,
     ),
-  assetLinks: (id: number) => get<AssetLinks>(`/assets/${id}/links`),
+  assetLinks: (id: number, includeRejected = false) =>
+    get<AssetLinks>(`/assets/${id}/links${includeRejected ? "?include_rejected=true" : ""}`),
+  reviewAssetRelation: (relationId: number, decision: "confirm" | "reject", reason = "") =>
+    post<AssetRelationReview>(`/asset-relations/${relationId}/review`, { decision, reason }),
   assetCollection: (id: number) => get<{ asset: Asset; collection: AssetCollection }>(`/assets/${id}/collection`),
   assetCollectionBackfill: (params: { companyId?: number | null; limit?: number; dryRun?: boolean }) =>
     post<AssetCollectionBackfillResult>("/assets/collection-backfill", {

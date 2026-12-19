@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"time"
 )
 
@@ -42,8 +43,31 @@ type AssetLinks struct {
 
 const assetLinkPreviewLimit = 50
 
+// ExternalAssetRefScope returns the owner scope of an external asset's
+// registry ref. It returns nil when the asset has no ref row yet.
+func (s *AssetStore) ExternalAssetRefScope(assetID int64) (*AssetOwnerScope, error) {
+	if assetID <= 0 {
+		return nil, nil
+	}
+	var scopeID int64
+	err := s.db.QueryRow(`SELECT owner_scope_id FROM asset_refs WHERE plane='external' AND local_id=$1 ORDER BY id LIMIT 1`, assetID).Scan(&scopeID)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	scope, err := s.db.AssetPlanes().ownerScopeByID(scopeID)
+	if err != nil {
+		return nil, err
+	}
+	return &scope, nil
+}
+
 // AssetLinksForExternal resolves an external assets.id to its asset_refs row
-// and returns the linked findings, tasks and cross-plane relations.
+// and returns the linked findings, tasks and cross-plane relations. It derives
+// the owner scope from the ref itself; HTTP handlers that must authorize the
+// caller pass an explicit scope to AssetLinksForExternalScoped.
 func (s *AssetStore) AssetLinksForExternal(assetID int64, legacyTaskIDs []int64) (*AssetLinks, error) {
 	if assetID <= 0 {
 		return newEmptyAssetLinks(), nil
@@ -59,10 +83,53 @@ func (s *AssetStore) AssetLinksForExternal(assetID int64, legacyTaskIDs []int64)
 	return s.AssetLinksForRef(refID, legacyTaskIDs)
 }
 
+// AssetLinksForExternalScoped is AssetLinksForExternal with an explicit owner
+// scope and the include-rejected switch for relations.
+func (s *AssetStore) AssetLinksForExternalScoped(assetID int64, legacyTaskIDs []int64, owner AssetOwnerScope, includeRejected bool) (*AssetLinks, error) {
+	if assetID <= 0 {
+		return newEmptyAssetLinks(), nil
+	}
+	var refID int64
+	err := s.db.QueryRow(`SELECT id FROM asset_refs WHERE plane='external' AND local_id=$1 ORDER BY id LIMIT 1`, assetID).Scan(&refID)
+	if err == sql.ErrNoRows {
+		return newEmptyAssetLinks(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.AssetLinksForRefScoped(refID, legacyTaskIDs, owner, includeRejected)
+}
+
 // AssetLinksForRef returns the related findings, tasks and relations for one
 // asset_refs row. legacyTaskIDs keeps legacy assets.task_ids links visible
-// alongside task_asset_refs.
+// alongside task_asset_refs. The owner scope is taken from the ref itself and
+// rejected relations are hidden; callers that already hold a request scope use
+// AssetLinksForRefScoped.
 func (s *AssetStore) AssetLinksForRef(refID int64, legacyTaskIDs []int64) (*AssetLinks, error) {
+	if refID <= 0 {
+		return newEmptyAssetLinks(), nil
+	}
+	var scopeID int64
+	err := s.db.QueryRow(`SELECT owner_scope_id FROM asset_refs WHERE id=$1`, refID).Scan(&scopeID)
+	if err == sql.ErrNoRows {
+		return newEmptyAssetLinks(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	owner, err := s.db.AssetPlanes().ownerScopeByID(scopeID)
+	if err != nil {
+		return nil, err
+	}
+	return s.AssetLinksForRefScoped(refID, legacyTaskIDs, owner, false)
+}
+
+// AssetLinksForRefScoped returns the related findings, tasks and relations for
+// one asset_refs row inside the given owner scope. Relation visibility uses the
+// shared predicate: the relation's owner scope must be in scope, the
+// counterpart endpoint must live in the same owner scope, and rejected review
+// verdicts are hidden unless includeRejected is set.
+func (s *AssetStore) AssetLinksForRefScoped(refID int64, legacyTaskIDs []int64, owner AssetOwnerScope, includeRejected bool) (*AssetLinks, error) {
 	out := newEmptyAssetLinks()
 	if refID <= 0 {
 		return out, nil
@@ -162,40 +229,52 @@ LIMIT $2`, legacyTaskIDs, assetLinkPreviewLimit)
 			return nil, err
 		}
 	}
-	if err := s.db.QueryRow(`SELECT count(*) FROM asset_relations WHERE from_ref_id=$1 OR to_ref_id=$1`, refID).Scan(&out.Counts.Relations); err != nil {
+	counterpartExpr := "CASE WHEN r.from_ref_id=$1 THEN r.to_ref_id ELSE r.from_ref_id END"
+	relArgs := []any{refID}
+	scopePred := appendOwnerScopePredicate("r.owner_scope_id", owner, &relArgs)
+	visiblePred := assetRelationVisibleSQL("r", counterpartExpr, scopePred, includeRejected)
+	if err := s.db.QueryRow(`SELECT count(*) FROM asset_relations r WHERE (r.from_ref_id=$1 OR r.to_ref_id=$1) AND `+visiblePred, relArgs...).Scan(&out.Counts.Relations); err != nil {
 		return nil, err
 	}
-	relRows, err := s.db.Query(`
-SELECT r.relation_kind, r.direction, r.state, r.source_kind, r.source_id,
+	relArgs = append(relArgs, assetLinkPreviewLimit)
+	relRows, err := s.db.Query(fmt.Sprintf(`
+SELECT r.id, r.relation_kind, r.direction, r.state, r.source_kind, r.source_id,
        r.confidence,
        CASE WHEN r.from_ref_id=$1 THEN 'outgoing' ELSE 'incoming' END AS endpoint_role,
        other.id, other.plane, other.kind,
        COALESCE(NULLIF(other.display_name,''), other.ref_key), other.local_id,
-       r.last_seen, r.confirmed_at, (other.archived_at IS NOT NULL) AS other_archived
+       r.last_seen, r.confirmed_at, (other.archived_at IS NOT NULL) AS other_archived,
+       r.evidence, r.review_state, r.reviewed_by, r.reviewed_at, r.review_reason
 FROM asset_relations r
 JOIN asset_refs other
-  ON other.id = CASE WHEN r.from_ref_id=$1 THEN r.to_ref_id ELSE r.from_ref_id END
-WHERE r.from_ref_id=$1 OR r.to_ref_id=$1
+  ON other.id = %s
+ AND other.owner_scope_id = r.owner_scope_id
+WHERE (r.from_ref_id=$1 OR r.to_ref_id=$1) AND %s
 ORDER BY r.last_seen DESC, r.id DESC
-LIMIT $2`, refID, assetLinkPreviewLimit)
+LIMIT $%d`, counterpartExpr, visiblePred, len(relArgs)), relArgs...)
 	if err != nil {
 		return nil, err
 	}
 	for relRows.Next() {
 		var (
-			rel       AssetPlaneRelation
-			lastSeen  time.Time
-			confirmed sql.NullTime
-			localID   sql.NullInt64
+			rel         AssetPlaneRelation
+			lastSeen    time.Time
+			confirmed   sql.NullTime
+			localID     sql.NullInt64
+			evidenceRaw []byte
+			reviewedAt  sql.NullTime
 		)
-		if err := relRows.Scan(&rel.RelationKind, &rel.Direction, &rel.State, &rel.SourceKind, &rel.SourceID,
+		if err := relRows.Scan(&rel.RelationID, &rel.RelationKind, &rel.Direction, &rel.State, &rel.SourceKind, &rel.SourceID,
 			&rel.Confidence, &rel.EndpointRole, &rel.OtherRefID, &rel.OtherPlane, &rel.OtherKind,
-			&rel.OtherName, &localID, &lastSeen, &confirmed, &rel.OtherArchived); err != nil {
+			&rel.OtherName, &localID, &lastSeen, &confirmed, &rel.OtherArchived,
+			&evidenceRaw, &rel.ReviewState, &rel.ReviewedBy, &reviewedAt, &rel.ReviewReason); err != nil {
 			relRows.Close()
 			return nil, err
 		}
 		rel.LastSeen = lastSeen
 		rel.ConfirmedAt = nullTimePtr(confirmed)
+		rel.ReviewedAt = nullTimePtr(reviewedAt)
+		rel.Evidence = sanitizeAssetRelationEvidence(evidenceRaw)
 		if localID.Valid {
 			value := localID.Int64
 			rel.OtherLocalID = &value

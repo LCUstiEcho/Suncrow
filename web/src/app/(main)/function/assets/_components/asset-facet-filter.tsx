@@ -23,6 +23,7 @@ import {
   ShieldAlertIcon,
   SlidersHorizontalIcon,
   TagIcon,
+  WaypointsIcon,
   XIcon,
 } from "lucide-react";
 
@@ -37,6 +38,8 @@ import { countryLabel } from "@/lib/region";
 import type { AssetFacetGroup, AssetPriorityBandCounts, NewAssetType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { relationKindLabel } from "./asset-relation-labels";
+
 export type FacetSelection = Record<string, string[]>;
 
 /** The five stored rating bands of an external asset's highest entry score. */
@@ -46,6 +49,8 @@ export type RiskBand = (typeof RISK_BAND_VALUES)[number];
 export type RiskFilter = "" | RiskBand | "unscored";
 
 const RISK_GROUP_KEY = "__risk_rating";
+const RELATION_PRESENCE_KEY = "__relation_presence";
+export type RelationPresenceFilter = "" | "true" | "false";
 
 const RISK_OPTIONS: { value: Exclude<RiskFilter, "">; label: string; dot: string }[] = [
   { value: "critical", label: t("Priority critical"), dot: "bg-red-500" },
@@ -69,6 +74,7 @@ const GROUP_META: Record<string, GroupMeta> = {
   favicon: { label: t("Icon"), icon: FingerprintIcon, mono: true },
   country: { label: t("Country / region ranking"), icon: Globe2Icon },
   freshness: { label: t("Freshness"), icon: ClockIcon },
+  relation_kind: { label: t("Relations"), icon: WaypointsIcon },
   port: { label: t("Port ranking"), icon: NetworkIcon, mono: true },
   service_type: { label: t("Protocol ranking"), icon: LayersIcon },
   technology: { label: t("Technology ranking"), icon: CpuIcon },
@@ -100,6 +106,7 @@ const GROUP_SHORT_LABELS: Record<string, string> = {
   cdn_name: t("CDN"),
   country: t("Country / region"),
   freshness: t("Freshness"),
+  relation_kind: t("Relations"),
   jarm: t("JARM"),
   favicon: t("Icon"),
   tag: t("Tag"),
@@ -126,6 +133,7 @@ const SOURCE_VALUE_LABELS: Record<string, string> = {
 };
 
 function facetValueLabel(key: string, value: string): string {
+  if (key === "relation_kind") return relationKindLabel(value);
   if (key === "freshness") {
     if (value === "active") return t("Freshness active");
     if (value === "aging") return t("Freshness aging");
@@ -157,7 +165,7 @@ function usableValue(key: string, value: string): boolean {
 export function buildFacetDSL(selection: FacetSelection): string {
   const clauses: string[] = [];
   for (const key of GROUP_ORDER) {
-    if (key === "freshness") continue;
+    if (key === "freshness" || key === "relation_kind") continue;
     const values = (selection[key] ?? []).filter((value) => usableValue(key, value));
     if (!values.length) continue;
     const parts = values.map((value) => (NUMERIC_GROUPS.has(key) ? `${key}==${value}` : `${key}=="${value}"`));
@@ -259,6 +267,8 @@ type FacetPanelProps = {
   onChange: (next: FacetSelection) => void;
   risk?: RiskFilter;
   onRiskChange?: (next: RiskFilter) => void;
+  hasRelation?: RelationPresenceFilter;
+  onHasRelationChange?: (next: RelationPresenceFilter) => void;
   onCollapse?: () => void;
   onClose?: () => void;
 };
@@ -271,18 +281,21 @@ function FacetPanel({
   onChange,
   risk,
   onRiskChange,
+  hasRelation = "",
+  onHasRelationChange,
   onCollapse,
   onClose,
 }: FacetPanelProps) {
   const { groups, loading, geoipConfigured, priorityBands } = useAssetFacets(type, companyId, unassigned);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [term, setTerm] = React.useState("");
-  const activeCount = selectionCount(selection) + (risk ? 1 : 0);
+  const activeCount = selectionCount(selection) + (risk ? 1 : 0) + (hasRelation ? 1 : 0);
   const normalizedTerm = term.trim().toLowerCase();
   const hasCountryRanking = groups.some((group) => group.key === "country" && group.values.length > 0);
   const clearAll = () => {
     onChange({});
     onRiskChange?.("");
+    onHasRelationChange?.("");
   };
   const riskSection =
     !loading && risk !== undefined && onRiskChange && priorityBands ? (
@@ -317,6 +330,42 @@ function FacetPanel({
         </div>
       </section>
     ) : null;
+
+  const relationPresenceSection = onHasRelationChange ? (
+    <section>
+      <h3 className="flex items-center gap-1.5 px-1 pb-1 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+        <WaypointsIcon className="size-3" />
+        {t("Relations")}
+      </h3>
+      <div className="space-y-px">
+        {(
+          [
+            { value: "true", label: t("Only with relations") },
+            { value: "false", label: t("Only without relations") },
+          ] as const
+        ).map((option) => {
+          const selected = hasRelation === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => onHasRelationChange(selected ? "" : option.value)}
+              className={cn(
+                "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors",
+                selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
+              )}
+            >
+              <ChevronRightIcon
+                className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
+              />
+              <span className="min-w-0 flex-1 truncate">{option.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  ) : null;
 
   const ordered = React.useMemo(() => {
     const byKey = new Map(groups.map((group) => [group.key, group]));
@@ -513,6 +562,7 @@ function FacetPanel({
       )}
 
       <div className="scrollbar-soft min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-2">
+        {!normalizedTerm && relationPresenceSection}
         {!normalizedTerm && riskSection}
         {body}
 
@@ -553,11 +603,13 @@ type AssetFacetProps = {
   /** Active external risk-rating filter (`""` = all). */
   risk?: RiskFilter;
   onRiskChange?: (next: RiskFilter) => void;
+  hasRelation?: RelationPresenceFilter;
+  onHasRelationChange?: (next: RelationPresenceFilter) => void;
 };
 
 export function AssetFacetSidebar(props: AssetFacetProps) {
   const [collapsed, setCollapsed] = React.useState(false);
-  const activeCount = selectionCount(props.selection) + (props.risk ? 1 : 0);
+  const activeCount = selectionCount(props.selection) + (props.risk ? 1 : 0) + (props.hasRelation ? 1 : 0);
 
   if (collapsed) {
     return (
@@ -679,6 +731,8 @@ export function AssetFacetFilter({
   onChange,
   risk,
   onRiskChange,
+  hasRelation = "",
+  onHasRelationChange,
 }: AssetFacetProps) {
   const [open, setOpen] = React.useState(false);
   const activeGroups = React.useMemo(() => {
@@ -689,6 +743,19 @@ export function AssetFacetFilter({
         label: t("Risk rating"),
         icon: ShieldAlertIcon,
         values: [{ value: risk, label: riskFilterLabel(risk) }],
+      });
+    }
+    if (hasRelation) {
+      groups.push({
+        key: RELATION_PRESENCE_KEY,
+        label: t("Relations"),
+        icon: WaypointsIcon,
+        values: [
+          {
+            value: hasRelation,
+            label: hasRelation === "true" ? t("Only with relations") : t("Only without relations"),
+          },
+        ],
       });
     }
     for (const key of GROUP_ORDER) {
@@ -702,12 +769,16 @@ export function AssetFacetFilter({
       });
     }
     return groups;
-  }, [selection, risk]);
-  const activeCount = selectionCount(selection) + (risk ? 1 : 0);
+  }, [selection, risk, hasRelation]);
+  const activeCount = selectionCount(selection) + (risk ? 1 : 0) + (hasRelation ? 1 : 0);
 
   const toggle = (key: string, value: string) => {
     if (key === RISK_GROUP_KEY) {
       onRiskChange?.(risk === value ? "" : (value as RiskFilter));
+      return;
+    }
+    if (key === RELATION_PRESENCE_KEY) {
+      onHasRelationChange?.(hasRelation === value ? "" : (value as RelationPresenceFilter));
       return;
     }
     const current = selection[key] ?? [];
@@ -730,6 +801,10 @@ export function AssetFacetFilter({
       onRiskChange?.("");
       return;
     }
+    if (key === RELATION_PRESENCE_KEY) {
+      onHasRelationChange?.("");
+      return;
+    }
     const updated = { ...selection };
     delete updated[key];
     onChange(updated);
@@ -738,6 +813,7 @@ export function AssetFacetFilter({
   const clearAll = () => {
     onChange({});
     onRiskChange?.("");
+    onHasRelationChange?.("");
   };
 
   return (
@@ -769,6 +845,8 @@ export function AssetFacetFilter({
             onChange={onChange}
             risk={risk}
             onRiskChange={onRiskChange}
+            hasRelation={hasRelation}
+            onHasRelationChange={onHasRelationChange}
             onClose={() => setOpen(false)}
           />
         </SheetContent>

@@ -123,7 +123,55 @@ func (s *AssetStore) FacetCountsScoped(typ string, companyID int64, unassigned b
 	if err := s.attachFaviconIcons(out, typ, companyID, unassigned); err != nil {
 		return nil, err
 	}
+	if err := s.attachRelationKindsFacet(out, typ, companyID, unassigned); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// attachRelationKindsFacet adds the cross-plane relation dimension to the
+// external facet sidebar. It keeps the same scope rules as the main facet
+// query and the shared relation visibility predicate.
+func (s *AssetStore) attachRelationKindsFacet(out *AssetFacets, typ string, companyID int64, unassigned bool) error {
+	rows, err := s.db.Query(`
+SELECT rel.relation_kind, count(DISTINCT a.id)
+FROM assets a
+JOIN asset_refs r ON r.plane = 'external' AND r.local_id = a.id
+JOIN asset_relations rel
+  ON rel.owner_scope_id = r.owner_scope_id
+ AND (rel.from_ref_id = r.id OR rel.to_ref_id = r.id)
+ AND rel.review_state <> 'rejected'
+ AND EXISTS (
+     SELECT 1 FROM asset_refs rel_other
+     WHERE rel_other.id = CASE WHEN rel.from_ref_id = r.id THEN rel.to_ref_id ELSE rel.from_ref_id END
+       AND rel_other.owner_scope_id = rel.owner_scope_id
+ )
+WHERE COALESCE(a.quality, 'ok') = 'ok'
+  AND NOT `+assetArchivedPredicateSQL("a")+`
+  AND ($1 = '' OR a.type = $1)
+  AND ($2 = 0 OR a.company_id = $2)
+  AND (NOT $3::boolean OR a.company_id IS NULL)
+GROUP BY rel.relation_kind
+ORDER BY count(DISTINCT a.id) DESC, rel.relation_kind ASC`, typ, companyID, unassigned)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	values := make([]AssetFacetValue, 0)
+	for rows.Next() {
+		var value AssetFacetValue
+		if err := rows.Scan(&value.Value, &value.Count); err != nil {
+			return err
+		}
+		values = append(values, value)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(values) > 0 {
+		out.Groups = append(out.Groups, AssetFacetGroup{Key: "relation_kind", Values: values})
+	}
+	return nil
 }
 
 var faviconIconSQL = `
