@@ -590,6 +590,16 @@ export interface AssetOverview {
 export type AssetPlane = "external" | "intranet" | "cloud";
 export type AssetPlaneKind = "intranet" | "cloud";
 
+export interface AssetSavedView {
+  id: number;
+  plane: AssetPlane;
+  name: string;
+  query_json: Record<string, unknown>;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AssetOwnerScope {
   id?: number;
   kind: "company" | "unassigned" | "all";

@@ -61,6 +61,7 @@ import type {
   AssetPriorityHistoryEntry,
   AssetProvenance,
   AssetQualityReport,
+  AssetSavedView,
   AssetScanHistoryItem,
   AssetSourceAccount,
   AssetSourceConfig,
@@ -1053,6 +1054,19 @@ export const api = {
     const qs = p.toString();
     return get<AssetHealth>(`/assets/health${qs ? `?${qs}` : ""}`);
   },
+  assetViews: (plane: AssetPlane) =>
+    get<{ items: AssetSavedView[] }>(`/asset-views?plane=${encodeURIComponent(plane)}`).then((r) => ({
+      items: arr(r?.items),
+    })),
+  createAssetView: (input: {
+    plane: AssetPlane;
+    name: string;
+    query_json: Record<string, unknown>;
+    is_default?: boolean;
+  }) => post<{ view: AssetSavedView }>("/asset-views", input).then((r) => r.view),
+  updateAssetView: (id: number, input: Partial<Pick<AssetSavedView, "name" | "query_json" | "is_default">>) =>
+    patch<{ view: AssetSavedView }>(`/asset-views/${id}`, input).then((r) => r.view),
+  deleteAssetView: (id: number) => del<{ deleted: number; id: number }>(`/asset-views/${id}`),
   assetPlaneOverview: (plane: AssetPlaneKind, ownerScope: string) => {
     const q = new URLSearchParams();
     if (ownerScope) q.set("owner_scope", ownerScope);
@@ -1072,6 +1086,16 @@ export const api = {
       source?: string;
       tag?: string;
       missing?: boolean;
+      operatingSystem?: string;
+      workgroupName?: string;
+      hostname?: string;
+      fqdn?: string;
+      missingFields?: string;
+      ip?: string;
+      tenantId?: string;
+      serviceProvider?: string;
+      cloudEnvironment?: string;
+      syncStatus?: string;
       sort?: string;
       order?: string;
       limit?: number;
@@ -1090,6 +1114,16 @@ export const api = {
     if (params.source) p.set("source", params.source);
     if (params.tag?.trim()) p.set("tag", params.tag.trim());
     if (params.missing !== undefined) p.set("missing", params.missing ? "1" : "0");
+    if (params.operatingSystem?.trim()) p.set("operating_system", params.operatingSystem.trim());
+    if (params.workgroupName?.trim()) p.set("workgroup_name", params.workgroupName.trim());
+    if (params.hostname?.trim()) p.set("hostname", params.hostname.trim());
+    if (params.fqdn?.trim()) p.set("fqdn", params.fqdn.trim());
+    if (params.missingFields?.trim()) p.set("missing_fields", params.missingFields.trim());
+    if (params.ip?.trim()) p.set("ip", params.ip.trim());
+    if (params.tenantId?.trim()) p.set("tenant_id", params.tenantId.trim());
+    if (params.serviceProvider?.trim()) p.set("service_provider", params.serviceProvider.trim());
+    if (params.cloudEnvironment?.trim()) p.set("cloud_environment", params.cloudEnvironment.trim());
+    if (params.syncStatus?.trim()) p.set("sync_status", params.syncStatus.trim());
     if (params.sort) p.set("sort", params.sort);
     if (params.order) p.set("order", params.order);
     if (params.limit) p.set("limit", String(params.limit));
@@ -1120,6 +1154,16 @@ export const api = {
       source?: string;
       tag?: string;
       missing?: boolean;
+      operatingSystem?: string;
+      workgroupName?: string;
+      hostname?: string;
+      fqdn?: string;
+      missingFields?: string;
+      ip?: string;
+      tenantId?: string;
+      serviceProvider?: string;
+      cloudEnvironment?: string;
+      syncStatus?: string;
       sort?: string;
       order?: string;
     },
@@ -1135,6 +1179,16 @@ export const api = {
     if (params.source) q.set("source", params.source);
     if (params.tag?.trim()) q.set("tag", params.tag.trim());
     if (params.missing !== undefined) q.set("missing", params.missing ? "1" : "0");
+    if (params.operatingSystem?.trim()) q.set("operating_system", params.operatingSystem.trim());
+    if (params.workgroupName?.trim()) q.set("workgroup_name", params.workgroupName.trim());
+    if (params.hostname?.trim()) q.set("hostname", params.hostname.trim());
+    if (params.fqdn?.trim()) q.set("fqdn", params.fqdn.trim());
+    if (params.missingFields?.trim()) q.set("missing_fields", params.missingFields.trim());
+    if (params.ip?.trim()) q.set("ip", params.ip.trim());
+    if (params.tenantId?.trim()) q.set("tenant_id", params.tenantId.trim());
+    if (params.serviceProvider?.trim()) q.set("service_provider", params.serviceProvider.trim());
+    if (params.cloudEnvironment?.trim()) q.set("cloud_environment", params.cloudEnvironment.trim());
+    if (params.syncStatus?.trim()) q.set("sync_status", params.syncStatus.trim());
     if (params.sort) q.set("sort", params.sort);
     if (params.order) q.set("order", params.order);
     const r = await apiFetch(`/asset-planes/${plane}/items/export?${q.toString()}`);

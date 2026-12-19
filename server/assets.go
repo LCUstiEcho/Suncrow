@@ -350,6 +350,7 @@ func (s *Server) reattribute(w http.ResponseWriter, r *http.Request) {
 const (
 	defaultAssetPageSize = 50
 	maxAssetPageSize     = 200
+	maxAssetListOffset   = 10000
 )
 
 type assetListQuery struct {
@@ -490,6 +491,10 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 	}
 	if offset < 0 {
 		offset = 0
+	}
+	if offset > maxAssetListOffset {
+		writeErr(w, http.StatusBadRequest, "offset_limit_exceeded")
+		return
 	}
 	assets, total, err := queryAssetList(as, aq, limit, offset)
 	if err != nil {

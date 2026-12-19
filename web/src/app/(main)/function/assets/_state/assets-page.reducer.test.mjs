@@ -29,6 +29,18 @@ test("switching tabs resets query, page, selection and the list", () => {
   );
 });
 
+test("applying a saved view carries its query into the target tab", () => {
+  const s = assetsPageReducer(loadedIpTab(), {
+    type: "tabChanged",
+    tab: "service",
+    query: 'status="200"',
+  });
+  assert.deepEqual(s.filters, { tab: "service", query: 'status="200"' });
+  assert.equal(s.pagination.page, 0);
+  assert.equal(s.selection.size, 0);
+  assert.deepEqual(s.list.items, []);
+});
+
 test("page and size accept values and updater functions", () => {
   const s = reduce([
     { type: "pageChanged", page: 3 },

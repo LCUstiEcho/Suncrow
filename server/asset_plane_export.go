@@ -142,19 +142,29 @@ func (s *Server) exportAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filter := db.AssetPlaneFilter{
-		Plane:     plane,
-		Owner:     scope,
-		Type:      q.Get("type"),
-		Query:     q.Get("q"),
-		JoinState: q.Get("join_state"),
-		Domain:    q.Get("domain"),
-		FacetA:    q.Get("facet_a"),
-		FacetB:    q.Get("facet_b"),
-		Source:    q.Get("source"),
-		Tag:       tag,
-		Missing:   parseOptionalBool(q.Get("missing")),
-		Sort:      sortKey,
-		Order:     orderDir,
+		Plane:            plane,
+		Owner:            scope,
+		Type:             q.Get("type"),
+		Query:            q.Get("q"),
+		JoinState:        q.Get("join_state"),
+		Domain:           q.Get("domain"),
+		FacetA:           q.Get("facet_a"),
+		FacetB:           q.Get("facet_b"),
+		Source:           q.Get("source"),
+		Tag:              tag,
+		Missing:          parseOptionalBool(q.Get("missing")),
+		OperatingSystem:  q.Get("operating_system"),
+		WorkgroupName:    q.Get("workgroup_name"),
+		Hostname:         q.Get("hostname"),
+		FQDN:             q.Get("fqdn"),
+		MissingField:     q.Get("missing_fields"),
+		IP:               q.Get("ip"),
+		TenantID:         q.Get("tenant_id"),
+		ServiceProvider:  q.Get("service_provider"),
+		CloudEnvironment: q.Get("cloud_environment"),
+		SyncStatus:       q.Get("sync_status"),
+		Sort:             sortKey,
+		Order:            orderDir,
 	}
 	if format == "xlsx" {
 		s.exportAssetPlaneXLSX(w, store, filter)
@@ -164,6 +174,10 @@ func (s *Server) exportAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, db.ErrInvalidAssetTag) {
 			writeErr(w, http.StatusBadRequest, "invalid_tag")
+			return
+		}
+		if errors.Is(err, db.ErrAssetPlaneInvalidFilter) {
+			writeErr(w, http.StatusBadRequest, "invalid_filter")
 			return
 		}
 		writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
@@ -251,6 +265,8 @@ func (s *Server) exportAssetPlaneXLSX(w http.ResponseWriter, store *db.AssetPlan
 		if err != nil {
 			if errors.Is(err, db.ErrInvalidAssetTag) {
 				writeErr(w, http.StatusBadRequest, "invalid_tag")
+			} else if errors.Is(err, db.ErrAssetPlaneInvalidFilter) {
+				writeErr(w, http.StatusBadRequest, "invalid_filter")
 			} else {
 				writeErr(w, http.StatusInternalServerError, sanitizeAssetPlaneError(err.Error(), nil))
 			}

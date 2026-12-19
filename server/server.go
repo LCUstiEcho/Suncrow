@@ -1227,6 +1227,10 @@ func (s *Server) apiRoutes() *apiMux {
 
 	// asset system
 	s.handle(mux, "GET /api/assets", perm.View, s.listAssets)
+	s.handle(mux, "GET /api/asset-views", perm.View, s.listAssetViews)
+	s.handle(mux, "POST /api/asset-views", perm.Operate, s.createAssetView)
+	s.handle(mux, "PATCH /api/asset-views/{id}", perm.Operate, s.updateAssetView)
+	s.handle(mux, "DELETE /api/asset-views/{id}", perm.Operate, s.deleteAssetView)
 	s.handle(mux, "GET /api/assets/export", perm.View, s.exportAssets)
 	s.handle(mux, "GET /api/assets/counts", perm.View, s.assetCounts)
 	s.handle(mux, "GET /api/assets/overview", perm.View, s.assetOverview)

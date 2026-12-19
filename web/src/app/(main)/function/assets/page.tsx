@@ -119,6 +119,7 @@ import type {
   AssetPlaneRelation,
   AssetProvenance,
   AssetQualityReport,
+  AssetSavedView,
   AssetScanHistoryItem,
   AssetSourceKind,
   Company,
@@ -131,6 +132,7 @@ import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-st
 
 import { AppNetworkTargetsCard } from "./_components/app-network-targets-card";
 import { ArtifactImage } from "./_components/artifact-image";
+import { AssetColumnConfigMenu, resolveVisibleColumnKeys } from "./_components/asset-column-config-menu";
 import { AssetCorrectionDialog } from "./_components/asset-correction-dialog";
 import {
   AssetFacetFilter,
@@ -150,6 +152,7 @@ import { AssetPlanePanel } from "./_components/asset-plane-panel";
 import { AssetPlaneSwitch } from "./_components/asset-plane-switch";
 import { AssetPriorityCell, AssetPriorityDetail } from "./_components/asset-priority-detail";
 import { ASSET_SORT_KEYS, type AssetSortKey, AssetSortSelect, defaultSortOrder } from "./_components/asset-sort-select";
+import { type AssetViewQuery, AssetViewsMenu } from "./_components/asset-views-menu";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 type AssetTypeTab = Asset["type"];
@@ -297,7 +300,88 @@ const UNKNOWN_SOURCE_META: { label: string; dot: string; badge: string } = {
   badge: "border-border bg-muted/40 text-muted-foreground",
 };
 
-type AssetColumn = { label: string; className?: string };
+type AssetColumn = { key: string; label: string; className?: string };
+const AssetVisibleColumnsContext = React.createContext<Set<number> | null>(null);
+
+const EXTERNAL_COLUMN_STORAGE_KEY = "suncrow.asset-columns.external";
+
+function readExternalColumnPrefs(): Record<string, string[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(EXTERNAL_COLUMN_STORAGE_KEY) ?? "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const output: Record<string, string[]> = {};
+    for (const [type, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(value)) continue;
+      const columns = value.filter((entry): entry is string => typeof entry === "string");
+      if (columns.length > 0) output[type] = columns;
+    }
+    return output;
+  } catch {
+    return {};
+  }
+}
+
+function assetColumnsFor(type: AssetTypeTab): AssetColumn[] {
+  switch (type) {
+    case "root_domain":
+      return [
+        { key: "domain", label: t("Domain"), className: "w-[30%]" },
+        { key: "priority", label: t("Priority"), className: "w-32" },
+        { key: "icp", label: t("ICP filing"), className: "w-44" },
+        { key: "company", label: t("Company"), className: "w-44" },
+        { key: "last_seen", label: t("Last seen"), className: "w-32" },
+      ];
+    case "ip":
+      return [
+        { key: "ip", label: "IP", className: "w-40" },
+        { key: "priority", label: t("Priority"), className: "w-32" },
+        { key: "c_segment", label: t("C-segment"), className: "w-40" },
+        { key: "ports", label: t("Open ports"), className: "w-56" },
+        { key: "bound_domains", label: t("Bound domains"), className: "w-60" },
+        { key: "company", label: t("Company"), className: "w-40" },
+        { key: "last_seen", label: t("Last seen"), className: "w-32" },
+      ];
+    case "subdomain":
+      return [
+        { key: "domain", label: t("Domain"), className: "w-[30%]" },
+        { key: "priority", label: t("Priority"), className: "w-32" },
+        { key: "root_domain", label: t("Root domain"), className: "w-48" },
+        { key: "record_type", label: t("Record type"), className: "w-28" },
+        { key: "record_value", label: t("Record value"), className: "w-64" },
+        { key: "company", label: t("Company"), className: "w-40" },
+        { key: "last_seen", label: t("Last seen"), className: "w-32" },
+      ];
+    case "app":
+      return [
+        { key: "app", label: t("App"), className: "w-[32%]" },
+        { key: "priority", label: t("Priority"), className: "w-32" },
+        { key: "category", label: t("Category"), className: "w-36" },
+        { key: "icp", label: t("ICP filing"), className: "w-40" },
+        { key: "company", label: t("Company"), className: "w-40" },
+        { key: "last_seen", label: t("Last seen"), className: "w-32" },
+      ];
+    case "service":
+      return [
+        { key: "preview", label: t("Preview"), className: "w-24" },
+        { key: "service", label: t("Service"), className: "w-[30%]" },
+        { key: "priority", label: t("Priority"), className: "w-32" },
+        { key: "status", label: t("Status"), className: "w-32" },
+        { key: "fingerprint", label: t("Fingerprint"), className: "w-56" },
+        { key: "company", label: t("Company"), className: "w-36" },
+        { key: "last_seen", label: t("Last seen"), className: "w-28" },
+      ];
+    case "endpoint":
+      return [
+        { key: "method", label: t("Method"), className: "w-20" },
+        { key: "url", label: t("URL"), className: "w-[38%]" },
+        { key: "priority", label: t("Priority"), className: "w-32" },
+        { key: "params", label: t("Params"), className: "w-64" },
+        { key: "company", label: t("Company"), className: "w-40" },
+        { key: "last_seen", label: t("Last seen"), className: "w-32" },
+      ];
+  }
+}
 
 export default function AssetsPage() {
   const router = useRouter();
@@ -337,6 +421,7 @@ export default function AssetsPage() {
         : defaultSortOrder(assetSort);
   const [urlPriorityBand] = useQueryState("priority_band", "", RISK_BAND_VALUES);
   const [urlScored] = useQueryState("scored", "", ["true", "false"]);
+  const [urlDsl] = useQueryState("dsl", "");
   const priorityBandParam = RISK_BAND_VALUES.includes(urlPriorityBand as RiskBand) ? urlPriorityBand : "";
   const scoredParam = urlScored === "true" || urlScored === "false" ? urlScored : "";
   // One sidebar control drives the two orthogonal API filters: the five rating
@@ -437,25 +522,48 @@ export default function AssetsPage() {
       updateQuery(ownerScopeURLParams(next), "replace");
     }
   }, [storeCompanyId, storeKey, ownerScope]);
-  const [state, dispatch] = React.useReducer(assetsPageReducer, urlTab, (initialTab) => ({
+  const [state, dispatch] = React.useReducer(assetsPageReducer, { tab: urlTab, dsl: urlDsl }, (initial) => ({
     ...initialAssetsPageState,
-    filters: { ...initialAssetsPageState.filters, tab: initialTab },
+    filters: { ...initialAssetsPageState.filters, tab: initial.tab, query: initial.dsl },
   }));
-  React.useEffect(() => {
-    dispatch({ type: "tabChanged", tab: urlTab });
-  }, [urlTab]);
-
   const tab = (TAB_KEYS.includes(urlTab as AssetTab) ? urlTab : "overview") as AssetTab;
   const { query } = state.filters;
   const [facets, setFacets] = React.useState<FacetSelection>({});
+  const [visibleColumnsByType, setVisibleColumnsByType] = React.useState<Record<string, string[]>>(() =>
+    readExternalColumnPrefs(),
+  );
   const manualQuery = query.trim();
   const facetDSL = buildFacetDSL(facets);
   const effectiveQuery = manualQuery ? (facetDSL ? `(${manualQuery}) AND ${facetDSL}` : manualQuery) : facetDSL;
+  const isDataTab = tab !== "overview" && tab !== "families";
+  const externalColumns = React.useMemo(
+    () => (isDataTab ? assetColumnsFor(tab as AssetTypeTab) : []),
+    [isDataTab, tab],
+  );
+  const visibleColumnKeys = React.useMemo(
+    () => resolveVisibleColumnKeys(externalColumns, visibleColumnsByType[tab]),
+    [externalColumns, tab, visibleColumnsByType],
+  );
+  const externalViewQuery = React.useMemo<AssetViewQuery>(() => {
+    const output: AssetViewQuery = {
+      dsl: effectiveQuery,
+      type: isDataTab ? tab : "",
+      sort: assetSort,
+      order: assetOrder,
+      visible_columns: visibleColumnKeys,
+    };
+    if (priorityBandParam) output.priority_band = priorityBandParam;
+    if (scoredParam) output.scored = scoredParam;
+    return output;
+  }, [assetOrder, assetSort, effectiveQuery, isDataTab, priorityBandParam, scoredParam, tab, visibleColumnKeys]);
   const { page, size } = state.pagination;
   const { items: rows, total, loading, loaded } = state.list;
   const { rowsTab, dslError, refreshKey } = state.listInfo;
   const { companies, counts } = state.meta;
   const assetsRequestRef = React.useRef(0);
+  const dslSyncRef = React.useRef<string | null>(urlDsl);
+  const pendingDslHydrationRef = React.useRef<string | null>(null);
+  const pendingSavedTabQueryRef = React.useRef<{ tab: AssetTab; query: string } | null>(null);
   const selected = state.selection;
   const { ids: deleteIds, open: deleteOpen, deleting } = state.assetDelete;
 
@@ -485,6 +593,7 @@ export default function AssetsPage() {
         order: null,
         priority_band: null,
         scored: null,
+        dsl: null,
       });
     },
     [plane],
@@ -503,6 +612,36 @@ export default function AssetsPage() {
   }, []);
 
   const setQuery = React.useCallback((value: string) => dispatch({ type: "queryChanged", query: value }), []);
+  React.useEffect(() => {
+    try {
+      window.localStorage.setItem(EXTERNAL_COLUMN_STORAGE_KEY, JSON.stringify(visibleColumnsByType));
+    } catch {
+      /* storage unavailable: keep the in-memory preference */
+    }
+  }, [visibleColumnsByType]);
+
+  React.useEffect(() => {
+    if (plane !== "external" || urlDsl === dslSyncRef.current) return;
+    pendingDslHydrationRef.current = urlDsl;
+    dslSyncRef.current = urlDsl;
+    setFacets({});
+    setQuery(urlDsl);
+  }, [plane, setQuery, urlDsl]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: query is used to release URL hydration.
+  React.useEffect(() => {
+    if (plane !== "external" || !isDataTab) return;
+    const pending = pendingDslHydrationRef.current;
+    if (pending !== null) {
+      if (query === pending) pendingDslHydrationRef.current = null;
+      return;
+    }
+    const next = effectiveQuery;
+    if (dslSyncRef.current === next) return;
+    dslSyncRef.current = next;
+    updateQuery({ dsl: next || null }, "replace");
+  }, [effectiveQuery, isDataTab, plane, query]);
+
   const setPage = React.useCallback(
     (value: React.SetStateAction<number>) => dispatch({ type: "pageChanged", page: value }),
     [],
@@ -758,6 +897,69 @@ export default function AssetsPage() {
   const selectTab = (value: string) => {
     setUrlTab(value);
     dispatch({ type: "tabChanged", tab: value });
+  };
+
+  React.useEffect(() => {
+    const pending = pendingSavedTabQueryRef.current;
+    if (pending && pending.tab === tab) {
+      pendingSavedTabQueryRef.current = null;
+      dispatch({ type: "tabChanged", tab, query: pending.query });
+      return;
+    }
+    dispatch({ type: "tabChanged", tab });
+  }, [tab]);
+
+  const applyExternalSavedView = (view: AssetSavedView) => {
+    const payload = view.query_json;
+    const text = (key: string) => (typeof payload[key] === "string" ? String(payload[key]) : "");
+    const requestedTab = text("type");
+    const nextTab = DATA_TABS.some((item) => item.key === requestedTab)
+      ? (requestedTab as AssetTypeTab)
+      : isDataTab
+        ? (tab as AssetTypeTab)
+        : "root_domain";
+    const nextSort = text("sort");
+    const sort = ASSET_SORT_KEYS.includes(nextSort as AssetSortKey) ? (nextSort as AssetSortKey) : "last_seen";
+    const requestedOrder = text("order");
+    const order =
+      sort === "priority"
+        ? "desc"
+        : requestedOrder === "asc" || requestedOrder === "desc"
+          ? requestedOrder
+          : defaultSortOrder(sort);
+    const dsl = text("dsl");
+    const priorityBand = text("priority_band");
+    const scored = text("scored");
+    pendingDslHydrationRef.current = null;
+    dslSyncRef.current = dsl;
+    setFacets({});
+    dispatch({ type: "selection/cleared" });
+    if (nextTab === tab) {
+      setQuery(dsl);
+    } else {
+      pendingSavedTabQueryRef.current = { tab: nextTab, query: dsl };
+    }
+    setPage(0);
+    if (Array.isArray(payload.visible_columns)) {
+      const requested = payload.visible_columns.filter((value): value is string => typeof value === "string");
+      setVisibleColumnsByType((current) => ({
+        ...current,
+        [nextTab]: resolveVisibleColumnKeys(assetColumnsFor(nextTab), requested),
+      }));
+    }
+    updateQuery(
+      {
+        tab: nextTab,
+        type: null,
+        dsl: dsl || null,
+        ref: null,
+        sort,
+        order: sort === "priority" ? null : order,
+        priority_band: priorityBand && RISK_BAND_VALUES.includes(priorityBand as RiskBand) ? priorityBand : null,
+        scored: scored === "true" || scored === "false" ? scored : null,
+      },
+      "replace",
+    );
   };
 
   const openDelete = (ids: number[]) => {
@@ -1358,6 +1560,18 @@ export default function AssetsPage() {
                   onChange={setAssetSort}
                   order={assetOrder}
                   onOrderChange={(next) => setUrlOrder(next)}
+                />
+                <AssetViewsMenu
+                  plane="external"
+                  canOperate={canOperate}
+                  currentQuery={externalViewQuery}
+                  onApply={applyExternalSavedView}
+                  autoApplyDefault={!manualQuery && !facetDSL && !priorityBandParam && !scoredParam}
+                />
+                <AssetColumnConfigMenu
+                  options={externalColumns}
+                  visibleKeys={visibleColumnKeys}
+                  onChange={(keys) => setVisibleColumnsByType((current) => ({ ...current, [tab]: keys }))}
                 />
               </div>
             )}
@@ -1987,6 +2201,7 @@ export default function AssetsPage() {
 
   function renderAssetTable(type: AssetTypeTab) {
     const data = rowsTab === type ? rows : [];
+    const columns = assetColumnsFor(type);
     const common = {
       loaded,
       loading,
@@ -2006,16 +2221,7 @@ export default function AssetsPage() {
     switch (type) {
       case "root_domain":
         return (
-          <AssetTable
-            {...common}
-            columns={[
-              { label: t("Domain"), className: "w-[30%]" },
-              { label: t("Priority"), className: "w-32" },
-              { label: t("ICP filing"), className: "w-44" },
-              { label: t("Company"), className: "w-44" },
-              { label: t("Last seen"), className: "w-32" },
-            ]}
-          >
+          <AssetTable {...common} columns={columns} visibleColumns={visibleColumnKeys}>
             {data.map((asset) => (
               <AssetRow key={asset.id} asset={asset} {...common}>
                 <TableCell className="min-w-0">
@@ -2042,18 +2248,7 @@ export default function AssetsPage() {
         );
       case "ip":
         return (
-          <AssetTable
-            {...common}
-            columns={[
-              { label: "IP", className: "w-40" },
-              { label: t("Priority"), className: "w-32" },
-              { label: t("C-segment"), className: "w-40" },
-              { label: t("Open ports"), className: "w-56" },
-              { label: t("Bound domains"), className: "w-60" },
-              { label: t("Company"), className: "w-40" },
-              { label: t("Last seen"), className: "w-32" },
-            ]}
-          >
+          <AssetTable {...common} columns={columns} visibleColumns={visibleColumnKeys}>
             {data.map((asset) => (
               <AssetRow key={asset.id} asset={asset} {...common}>
                 <TableCell className="min-w-0">
@@ -2093,18 +2288,7 @@ export default function AssetsPage() {
         );
       case "subdomain":
         return (
-          <AssetTable
-            {...common}
-            columns={[
-              { label: t("Domain"), className: "w-[30%]" },
-              { label: t("Priority"), className: "w-32" },
-              { label: t("Root domain"), className: "w-48" },
-              { label: t("Record type"), className: "w-28" },
-              { label: t("Record value"), className: "w-64" },
-              { label: t("Company"), className: "w-40" },
-              { label: t("Last seen"), className: "w-32" },
-            ]}
-          >
+          <AssetTable {...common} columns={columns} visibleColumns={visibleColumnKeys}>
             {data.map((asset) => (
               <AssetRow key={asset.id} asset={asset} {...common}>
                 <TableCell className="min-w-0">
@@ -2139,17 +2323,7 @@ export default function AssetsPage() {
         );
       case "app":
         return (
-          <AssetTable
-            {...common}
-            columns={[
-              { label: t("App"), className: "w-[32%]" },
-              { label: t("Priority"), className: "w-32" },
-              { label: t("Category"), className: "w-36" },
-              { label: t("ICP filing"), className: "w-40" },
-              { label: t("Company"), className: "w-40" },
-              { label: t("Last seen"), className: "w-32" },
-            ]}
-          >
+          <AssetTable {...common} columns={columns} visibleColumns={visibleColumnKeys}>
             {data.map((asset) => (
               <AssetRow key={asset.id} asset={asset} {...common}>
                 <TableCell className="min-w-0">
@@ -2179,18 +2353,7 @@ export default function AssetsPage() {
         );
       case "service":
         return (
-          <AssetTable
-            {...common}
-            columns={[
-              { label: t("Preview"), className: "w-24" },
-              { label: t("Service"), className: "w-[30%]" },
-              { label: t("Priority"), className: "w-32" },
-              { label: t("Status"), className: "w-32" },
-              { label: t("Fingerprint"), className: "w-56" },
-              { label: t("Company"), className: "w-36" },
-              { label: t("Last seen"), className: "w-28" },
-            ]}
-          >
+          <AssetTable {...common} columns={columns} visibleColumns={visibleColumnKeys}>
             {data.map((asset) => {
               const href = httpHref(asset.url);
               const serviceParts = serviceRowParts(asset);
@@ -2255,17 +2418,7 @@ export default function AssetsPage() {
         );
       case "endpoint":
         return (
-          <AssetTable
-            {...common}
-            columns={[
-              { label: t("Method"), className: "w-20" },
-              { label: t("URL"), className: "w-[38%]" },
-              { label: t("Priority"), className: "w-32" },
-              { label: t("Params"), className: "w-64" },
-              { label: t("Company"), className: "w-40" },
-              { label: t("Last seen"), className: "w-32" },
-            ]}
-          >
+          <AssetTable {...common} columns={columns} visibleColumns={visibleColumnKeys}>
             {data.map((asset) => (
               <AssetRow key={asset.id} asset={asset} {...common}>
                 <TableCell>
@@ -2300,6 +2453,7 @@ export default function AssetsPage() {
 
 function AssetTable({
   columns,
+  visibleColumns,
   loaded,
   loading,
   total,
@@ -2313,6 +2467,7 @@ function AssetTable({
   children,
 }: {
   columns: AssetColumn[];
+  visibleColumns?: readonly string[];
   loaded: boolean;
   loading: boolean;
   total: number;
@@ -2332,103 +2487,111 @@ function AssetTable({
   const pageIds = rows.map((row) => row.id);
   const allSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
   const someSelected = pageIds.some((id) => selected.has(id));
+  const visibleSet = new Set(visibleColumns ?? columns.map((column) => column.key));
+  const shownColumns = columns.filter((column) => visibleSet.has(column.key));
+  const visibleIndexes = new Set<number>();
+  columns.forEach((column, index) => {
+    if (visibleSet.has(column.key)) visibleIndexes.add(index);
+  });
 
   return (
-    <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-      <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
-        <Table className="min-w-[1200px] table-fixed">
-          <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-20 [&_th]:bg-card">
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="w-9">
-                <Checkbox
-                  checked={allSelected ? true : someSelected ? "indeterminate" : false}
-                  onCheckedChange={() => onToggleAll(pageIds)}
-                />
-              </TableHead>
-              {columns.map((column) => (
-                <TableHead
-                  key={column.label}
-                  className={cn(
-                    "font-medium text-[11px] text-muted-foreground uppercase tracking-wide",
-                    column.className,
-                  )}
-                >
-                  {column.label}
-                </TableHead>
-              ))}
-              <TableHead className="w-10" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {childRows.length > 0 ? (
-              childRows
-            ) : (
+    <AssetVisibleColumnsContext.Provider value={visibleIndexes}>
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+        <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+          <Table className="min-w-[1200px] table-fixed">
+            <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-20 [&_th]:bg-card">
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={columns.length + 2} className="py-16 text-center">
-                  <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                    {loading ? (
-                      <RefreshCwIcon className="size-5 animate-spin" />
-                    ) : (
-                      <span className="flex size-9 items-center justify-center rounded-full bg-muted">
-                        <ServerIcon className="size-4" />
-                      </span>
+                <TableHead className="w-9">
+                  <Checkbox
+                    checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                    onCheckedChange={() => onToggleAll(pageIds)}
+                  />
+                </TableHead>
+                {shownColumns.map((column) => (
+                  <TableHead
+                    key={column.label}
+                    className={cn(
+                      "font-medium text-[11px] text-muted-foreground uppercase tracking-wide",
+                      column.className,
                     )}
-                    <span className="text-sm">{loaded ? t("No data.") : t("Loading…")}</span>
-                  </div>
-                </TableCell>
+                  >
+                    {column.label}
+                  </TableHead>
+                ))}
+                <TableHead className="w-10" />
               </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-      {total > 0 && (
-        <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-muted-foreground text-xs">
-          <span className="tabular-nums">
-            {start}–{end} / {total}
-          </span>
-          <div className="ml-auto flex items-center gap-2">
-            <NativeSelect
-              size="sm"
-              className="w-fit"
-              selectClassName="text-xs"
-              value={size}
-              onChange={(event) => onSize(Number(event.target.value))}
-            >
-              {PAGE_SIZES.map((value) => (
-                <NativeSelectOption key={value} value={value}>
-                  {t("{count} / page", { count: value })}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            {pageCount > 1 && (
-              <>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="size-7"
-                  disabled={page <= 0}
-                  onClick={() => onPage((current) => Math.max(0, current - 1))}
-                >
-                  <ChevronLeftIcon />
-                </Button>
-                <span className="tabular-nums">
-                  {page + 1} / {pageCount}
-                </span>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="size-7"
-                  disabled={page + 1 >= pageCount}
-                  onClick={() => onPage((current) => Math.min(pageCount - 1, current + 1))}
-                >
-                  <ChevronRightIcon />
-                </Button>
-              </>
-            )}
-          </div>
+            </TableHeader>
+            <TableBody>
+              {childRows.length > 0 ? (
+                childRows
+              ) : (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={shownColumns.length + 2} className="py-16 text-center">
+                    <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                      {loading ? (
+                        <RefreshCwIcon className="size-5 animate-spin" />
+                      ) : (
+                        <span className="flex size-9 items-center justify-center rounded-full bg-muted">
+                          <ServerIcon className="size-4" />
+                        </span>
+                      )}
+                      <span className="text-sm">{loaded ? t("No data.") : t("Loading…")}</span>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
         </div>
-      )}
-    </Card>
+        {total > 0 && (
+          <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-muted-foreground text-xs">
+            <span className="tabular-nums">
+              {start}–{end} / {total}
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              <NativeSelect
+                size="sm"
+                className="w-fit"
+                selectClassName="text-xs"
+                value={size}
+                onChange={(event) => onSize(Number(event.target.value))}
+              >
+                {PAGE_SIZES.map((value) => (
+                  <NativeSelectOption key={value} value={value}>
+                    {t("{count} / page", { count: value })}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+              {pageCount > 1 && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="size-7"
+                    disabled={page <= 0}
+                    onClick={() => onPage((current) => Math.max(0, current - 1))}
+                  >
+                    <ChevronLeftIcon />
+                  </Button>
+                  <span className="tabular-nums">
+                    {page + 1} / {pageCount}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="size-7"
+                    disabled={page + 1 >= pageCount}
+                    onClick={() => onPage((current) => Math.min(pageCount - 1, current + 1))}
+                  >
+                    <ChevronRightIcon />
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </Card>
+    </AssetVisibleColumnsContext.Provider>
   );
 }
 
@@ -2447,6 +2610,8 @@ function AssetRow({
   onDelete: (ids: number[]) => void;
   children: React.ReactNode;
 }) {
+  const visibleColumns = React.useContext(AssetVisibleColumnsContext);
+  const cells = React.Children.toArray(children);
   return (
     <TableRow
       tabIndex={0}
@@ -2466,7 +2631,7 @@ function AssetRow({
           onCheckedChange={() => onToggle(asset.id)}
         />
       </TableCell>
-      {children}
+      {visibleColumns ? cells.map((cell, index) => (visibleColumns.has(index) ? cell : null)) : children}
       <TableCell>
         <Button
           variant="ghost"

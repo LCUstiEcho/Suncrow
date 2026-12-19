@@ -52,6 +52,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
+import { updateQuery } from "@/lib/navigation";
 import type {
   AssetBatchResult,
   AssetLinks,
@@ -64,12 +65,14 @@ import type {
   AssetPlaneList,
   AssetPlaneOverview,
   AssetPlaneRelation,
+  AssetSavedView,
   Company,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
 
 import { ArtifactImage } from "./artifact-image";
+import { AssetColumnConfigMenu, resolveVisibleColumnKeys } from "./asset-column-config-menu";
 import { AssetCorrectionDialog } from "./asset-correction-dialog";
 import { AssetLinksPanel } from "./asset-links-panel";
 import { planeText } from "./asset-plane-i18n";
@@ -96,6 +99,7 @@ import {
   defaultSortOrder,
   PLANE_SORT_KEYS,
 } from "./asset-sort-select";
+import { type AssetViewQuery, AssetViewsMenu } from "./asset-views-menu";
 
 type FilterState = {
   joinState?: string;
@@ -105,7 +109,33 @@ type FilterState = {
   source?: string;
   tag?: string;
   missing?: boolean;
+  operatingSystem?: string;
+  workgroupName?: string;
+  hostname?: string;
+  fqdn?: string;
+  missingFields?: string;
+  ip?: string;
+  tenantId?: string;
+  serviceProvider?: string;
+  cloudEnvironment?: string;
+  syncStatus?: string;
 };
+
+function queryText(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+function queryMissing(value: boolean | undefined): "1" | "0" | null {
+  if (value === undefined) return null;
+  return value ? "1" : "0";
+}
+
+function parseMissingQuery(value: string | null): boolean | undefined {
+  if (value === "1") return true;
+  if (value === "0") return false;
+  return undefined;
+}
 
 const PAGE_SIZES = [25, 50, 100];
 const PLANE_EXPORT_MAX_ROWS = 200000;
@@ -520,6 +550,11 @@ export function AssetPlanePanel({
   const [queryInput, setQueryInput] = React.useState("");
   const [query, setQuery] = React.useState("");
   const [filters, setFilters] = React.useState<FilterState>({});
+  const [visibleColumnsByType, setVisibleColumnsByType] = React.useState<Record<string, string[]>>(() =>
+    readPlaneColumnPrefs(plane),
+  );
+  const [urlReadyKey, setUrlReadyKey] = React.useState("");
+  const preserveFiltersOnTypeChangeRef = React.useRef<string | null>(null);
   const [page, setPage] = React.useState(0);
   const [pageSize, setPageSize] = React.useState(25);
   const [refreshTick, setRefreshTick] = React.useState(0);
@@ -573,8 +608,76 @@ export function AssetPlanePanel({
     setLinks(null);
     setLinksError("");
     setExpandedFacets(new Set());
+    setVisibleColumnsByType(readPlaneColumnPrefs(plane));
     setUrlRef("");
   }, [plane, ownerScope, setUrlRef]);
+
+  const scopeKey = `${plane}:${ownerScope}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the scope key is the hydration trigger.
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const missingRaw = params.get("missing");
+    const nextQuery = params.get("q") ?? "";
+    setQueryInput(nextQuery);
+    setQuery(nextQuery);
+    setFilters({
+      joinState: params.get("join_state") || undefined,
+      domain: params.get("domain") || undefined,
+      facetA: params.get("facet_a") || undefined,
+      facetB: params.get("facet_b") || undefined,
+      source: params.get("source") || undefined,
+      tag: params.get("tag") || undefined,
+      missing: parseMissingQuery(missingRaw),
+      operatingSystem: params.get("operating_system") || undefined,
+      workgroupName: params.get("workgroup_name") || undefined,
+      hostname: params.get("hostname") || undefined,
+      fqdn: params.get("fqdn") || undefined,
+      missingFields: params.get("missing_fields") || undefined,
+      ip: params.get("ip") || undefined,
+      tenantId: params.get("tenant_id") || undefined,
+      serviceProvider: params.get("service_provider") || undefined,
+      cloudEnvironment: params.get("cloud_environment") || undefined,
+      syncStatus: params.get("sync_status") || undefined,
+    });
+    setPage(0);
+    setUrlReadyKey(scopeKey);
+  }, [scopeKey]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: URL updates follow committed filter state.
+  React.useEffect(() => {
+    if (urlReadyKey !== scopeKey || effectiveType === "overview") return;
+    updateQuery(
+      {
+        q: queryText(query),
+        join_state: queryText(filters.joinState),
+        domain: queryText(filters.domain),
+        facet_a: queryText(filters.facetA),
+        facet_b: queryText(filters.facetB),
+        source: queryText(filters.source),
+        tag: queryText(filters.tag),
+        missing: queryMissing(filters.missing),
+        operating_system: queryText(filters.operatingSystem),
+        workgroup_name: queryText(filters.workgroupName),
+        hostname: queryText(filters.hostname),
+        fqdn: queryText(filters.fqdn),
+        missing_fields: queryText(filters.missingFields),
+        ip: queryText(filters.ip),
+        tenant_id: queryText(filters.tenantId),
+        service_provider: queryText(filters.serviceProvider),
+        cloud_environment: queryText(filters.cloudEnvironment),
+        sync_status: queryText(filters.syncStatus),
+      },
+      "replace",
+    );
+  }, [effectiveType, filters, query, scopeKey, urlReadyKey]);
+
+  React.useEffect(() => {
+    try {
+      window.localStorage.setItem(PLANE_COLUMN_STORAGE_PREFIX + plane, JSON.stringify(visibleColumnsByType));
+    } catch {
+      /* storage unavailable: keep the in-memory preference */
+    }
+  }, [plane, visibleColumnsByType]);
 
   // Deep links (`?plane=intranet&ref=<ref id>`) open the asset detail sheet.
   React.useEffect(() => {
@@ -609,9 +712,13 @@ export function AssetPlanePanel({
   React.useEffect(() => {
     if (previousType.current !== effectiveType) {
       previousType.current = effectiveType;
-      setFilters({});
       setPage(0);
       setSelectedRefs(new Set());
+      if (preserveFiltersOnTypeChangeRef.current === effectiveType) {
+        preserveFiltersOnTypeChangeRef.current = null;
+      } else {
+        setFilters({});
+      }
     }
   }, [effectiveType]);
 
@@ -678,6 +785,16 @@ export function AssetPlanePanel({
         source: filters.source,
         tag: filters.tag,
         missing: filters.missing,
+        operatingSystem: filters.operatingSystem,
+        workgroupName: filters.workgroupName,
+        hostname: filters.hostname,
+        fqdn: filters.fqdn,
+        missingFields: filters.missingFields,
+        ip: filters.ip,
+        tenantId: filters.tenantId,
+        serviceProvider: filters.serviceProvider,
+        cloudEnvironment: filters.cloudEnvironment,
+        syncStatus: filters.syncStatus,
         sort,
         order,
         limit: pageSize,
@@ -1009,6 +1126,118 @@ export function AssetPlanePanel({
   );
 
   const columns = React.useMemo(() => columnsFor(plane, effectiveType), [plane, effectiveType]);
+  const visibleColumnKeys = React.useMemo(
+    () => resolveVisibleColumnKeys(columns, visibleColumnsByType[effectiveType]),
+    [columns, effectiveType, visibleColumnsByType],
+  );
+  const visibleColumnSet = React.useMemo(() => new Set(visibleColumnKeys), [visibleColumnKeys]);
+  const visibleColumns = React.useMemo(
+    () => columns.filter((column) => visibleColumnSet.has(column.key)),
+    [columns, visibleColumnSet],
+  );
+  const currentViewQuery = React.useMemo<AssetViewQuery>(() => {
+    const out: AssetViewQuery = {
+      type: effectiveType,
+      sort,
+      order,
+      visible_columns: visibleColumnKeys,
+    };
+    if (query.trim()) out.q = query.trim();
+    if (filters.joinState) out.join_state = filters.joinState;
+    if (filters.domain) out.domain = filters.domain;
+    if (filters.facetA) out.facet_a = filters.facetA;
+    if (filters.facetB) out.facet_b = filters.facetB;
+    if (filters.source) out.source = filters.source;
+    if (filters.tag) out.tag = filters.tag;
+    if (filters.missing !== undefined) out.missing = filters.missing;
+    if (filters.operatingSystem?.trim()) out.operating_system = filters.operatingSystem.trim();
+    if (filters.workgroupName?.trim()) out.workgroup_name = filters.workgroupName.trim();
+    if (filters.hostname?.trim()) out.hostname = filters.hostname.trim();
+    if (filters.fqdn?.trim()) out.fqdn = filters.fqdn.trim();
+    if (filters.missingFields?.trim()) out.missing_fields = filters.missingFields.trim();
+    if (filters.ip?.trim()) out.ip = filters.ip.trim();
+    if (filters.tenantId?.trim()) out.tenant_id = filters.tenantId.trim();
+    if (filters.serviceProvider?.trim()) out.service_provider = filters.serviceProvider.trim();
+    if (filters.cloudEnvironment?.trim()) out.cloud_environment = filters.cloudEnvironment.trim();
+    if (filters.syncStatus) out.sync_status = filters.syncStatus;
+    return out;
+  }, [effectiveType, filters, order, query, sort, visibleColumnKeys]);
+  const applySavedView = React.useCallback(
+    (view: AssetSavedView) => {
+      const payload = view.query_json;
+      const text = (key: string) => (typeof payload[key] === "string" ? String(payload[key]) : "");
+      const requestedType = text("type");
+      const nextType = types.some((item) => item.key === requestedType) ? requestedType : effectiveType;
+      let missingValue: boolean | undefined;
+      if (payload.missing === true || payload.missing === "true") missingValue = true;
+      else if (payload.missing === false || payload.missing === "false") missingValue = false;
+      const nextFilters: FilterState = {
+        joinState: text("join_state") || undefined,
+        domain: text("domain") || undefined,
+        facetA: text("facet_a") || undefined,
+        facetB: text("facet_b") || undefined,
+        source: text("source") || undefined,
+        tag: text("tag") || undefined,
+        missing: missingValue,
+        operatingSystem: text("operating_system") || undefined,
+        workgroupName: text("workgroup_name") || undefined,
+        hostname: text("hostname") || undefined,
+        fqdn: text("fqdn") || undefined,
+        missingFields: text("missing_fields") || undefined,
+        ip: text("ip") || undefined,
+        tenantId: text("tenant_id") || undefined,
+        serviceProvider: text("service_provider") || undefined,
+        cloudEnvironment: text("cloud_environment") || undefined,
+        syncStatus: text("sync_status") || undefined,
+      };
+      const nextQuery = text("q");
+      setQueryInput(nextQuery);
+      setQuery(nextQuery);
+      setFilters(nextFilters);
+      setPage(0);
+      setSelectedRefs(new Set());
+      if (nextType !== effectiveType) {
+        preserveFiltersOnTypeChangeRef.current = nextType;
+        onTypeChange(nextType === "overview" ? "" : nextType);
+      }
+      const nextSort = text("sort");
+      if (PLANE_SORT_KEYS.includes(nextSort as AssetSortKey)) setUrlSort(nextSort);
+      const nextOrder = text("order");
+      if (nextOrder === "asc" || nextOrder === "desc") setUrlOrder(nextOrder);
+      if (Array.isArray(payload.visible_columns)) {
+        const requested = payload.visible_columns.filter((value): value is string => typeof value === "string");
+        const options = columnsFor(plane, nextType);
+        setVisibleColumnsByType((current) => ({
+          ...current,
+          [nextType]: resolveVisibleColumnKeys(options, requested),
+        }));
+      }
+      updateQuery(
+        {
+          q: queryText(nextQuery),
+          join_state: queryText(nextFilters.joinState),
+          domain: queryText(nextFilters.domain),
+          facet_a: queryText(nextFilters.facetA),
+          facet_b: queryText(nextFilters.facetB),
+          source: queryText(nextFilters.source),
+          tag: queryText(nextFilters.tag),
+          missing: queryMissing(nextFilters.missing),
+          operating_system: queryText(nextFilters.operatingSystem),
+          workgroup_name: queryText(nextFilters.workgroupName),
+          hostname: queryText(nextFilters.hostname),
+          fqdn: queryText(nextFilters.fqdn),
+          missing_fields: queryText(nextFilters.missingFields),
+          ip: queryText(nextFilters.ip),
+          tenant_id: queryText(nextFilters.tenantId),
+          service_provider: queryText(nextFilters.serviceProvider),
+          cloud_environment: queryText(nextFilters.cloudEnvironment),
+          sync_status: queryText(nextFilters.syncStatus),
+        },
+        "replace",
+      );
+    },
+    [effectiveType, onTypeChange, plane, setUrlOrder, setUrlSort, types],
+  );
   const items = list?.items ?? [];
   const total = list?.total ?? 0;
   const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);
@@ -1054,6 +1283,16 @@ export function AssetPlanePanel({
         source: filters.source,
         tag: filters.tag,
         missing: filters.missing,
+        operatingSystem: filters.operatingSystem,
+        workgroupName: filters.workgroupName,
+        hostname: filters.hostname,
+        fqdn: filters.fqdn,
+        missingFields: filters.missingFields,
+        ip: filters.ip,
+        tenantId: filters.tenantId,
+        serviceProvider: filters.serviceProvider,
+        cloudEnvironment: filters.cloudEnvironment,
+        syncStatus: filters.syncStatus,
         sort,
         order,
       });
@@ -1152,8 +1391,8 @@ export function AssetPlanePanel({
                   {planeText(`清除筛选 (${activeFilterCount})`, `Clear filters (${activeFilterCount})`)}
                 </Button>
               )}
-              <div className="ml-auto flex min-w-[220px] flex-1 items-center justify-end gap-2 sm:max-w-2xl">
-                <div className="relative w-full max-w-md">
+              <div className="ml-auto flex min-w-[260px] flex-1 flex-wrap items-center justify-end gap-2 lg:max-w-5xl">
+                <div className="relative w-full max-w-sm">
                   <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={queryInput}
@@ -1179,6 +1418,18 @@ export function AssetPlanePanel({
                   onChange={(next) => setUrlSort(next)}
                   order={order}
                   onOrderChange={(next) => setUrlOrder(next)}
+                />
+                <AssetViewsMenu
+                  plane={plane}
+                  canOperate={canOperate}
+                  currentQuery={currentViewQuery}
+                  onApply={applySavedView}
+                  autoApplyDefault={effectiveType !== "overview" && !query.trim() && activeFilterCount === 0}
+                />
+                <AssetColumnConfigMenu
+                  options={columns}
+                  visibleKeys={visibleColumnKeys}
+                  onChange={(keys) => setVisibleColumnsByType((current) => ({ ...current, [effectiveType]: keys }))}
                 />
                 <Button
                   variant="outline"
@@ -1316,6 +1567,14 @@ export function AssetPlanePanel({
                   )}
                 </div>
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
+                  <StructuredPlaneFilters
+                    plane={plane}
+                    filters={filters}
+                    onChange={(next) => {
+                      setFilters(next);
+                      setPage(0);
+                    }}
+                  />
                   {facetGroups.length === 0 ? (
                     <p className="px-1 py-6 text-center text-muted-foreground text-xs">
                       {listLoading
@@ -1388,7 +1647,7 @@ export function AssetPlanePanel({
                   {items.length === 0 ? (
                     <>
                       <Table className="min-w-[1040px]" containerClassName="scrollbar-soft shrink-0 overflow-x-auto">
-                        <PlaneTableHeader columns={columns} />
+                        <PlaneTableHeader columns={visibleColumns} />
                       </Table>
                       <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
                         {listLoading && !list ? (
@@ -1415,7 +1674,7 @@ export function AssetPlanePanel({
                     <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
                       <Table className="min-w-[1040px]">
                         <PlaneTableHeader
-                          columns={columns}
+                          columns={visibleColumns}
                           allSelected={allPageSelected}
                           someSelected={somePageSelected}
                           onToggleAll={togglePageSelection}
@@ -1448,7 +1707,7 @@ export function AssetPlanePanel({
                                   aria-label={planeText(`选择 ${item.name}`, `Select ${item.name}`)}
                                 />
                               </TableCell>
-                              {columns.map((column) => (
+                              {visibleColumns.map((column) => (
                                 <TableCell key={column.key} className={column.className}>
                                   <PlaneTableCell
                                     plane={plane}
@@ -3369,6 +3628,110 @@ function PlaneTableCell({
     default:
       return null;
   }
+}
+
+const PLANE_COLUMN_STORAGE_PREFIX = "suncrow.asset-columns.";
+
+function readPlaneColumnPrefs(plane: AssetPlaneKind): Record<string, string[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(PLANE_COLUMN_STORAGE_PREFIX + plane) ?? "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const output: Record<string, string[]> = {};
+    for (const [type, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(value)) continue;
+      const columns = value.filter((entry): entry is string => typeof entry === "string");
+      if (columns.length > 0) output[type] = columns;
+    }
+    return output;
+  } catch {
+    return {};
+  }
+}
+
+type StructuredFilterKey =
+  | "operatingSystem"
+  | "workgroupName"
+  | "hostname"
+  | "fqdn"
+  | "missingFields"
+  | "ip"
+  | "tenantId"
+  | "serviceProvider"
+  | "cloudEnvironment"
+  | "syncStatus";
+
+function StructuredPlaneFilters({
+  plane,
+  filters,
+  onChange,
+}: {
+  plane: AssetPlaneKind;
+  filters: FilterState;
+  onChange: (next: FilterState) => void;
+}) {
+  const setText = (key: StructuredFilterKey, value: string) => {
+    const trimmed = value.trim();
+    onChange({ ...filters, [key]: trimmed || undefined });
+  };
+  const textField = (key: StructuredFilterKey, label: string, placeholder: string) => (
+    <label key={key} className="flex items-center gap-2 text-[11px] text-muted-foreground">
+      <span className="w-14 shrink-0 truncate" title={label}>
+        {label}
+      </span>
+      <Input
+        value={typeof filters[key] === "string" ? filters[key] : ""}
+        onChange={(event) => setText(key, event.target.value)}
+        placeholder={placeholder}
+        className="h-7 min-w-0 flex-1 bg-background px-2 text-[11px]"
+      />
+    </label>
+  );
+
+  return (
+    <div className="space-y-2 border-b border-border/60 pb-3">
+      <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
+        <span>{planeText("精确筛选", "Exact filters")}</span>
+        <span>{plane === "intranet" ? "Intranet" : "Cloud"}</span>
+      </div>
+      <div className="space-y-1.5">
+        {plane === "intranet" ? (
+          <>
+            {textField("operatingSystem", planeText("操作系统", "OS"), "Windows Server 2022")}
+            {textField("hostname", planeText("主机名", "Hostname"), "DC01")}
+            {textField("fqdn", "FQDN", "dc01.corp.test")}
+            {textField("workgroupName", planeText("工作组", "Workgroup"), "WORKGROUP")}
+            {textField("missingFields", planeText("缺失字段", "Missing field"), "owner")}
+            {textField("ip", "IP", "10.0.0.10")}
+          </>
+        ) : (
+          <>
+            {textField("tenantId", planeText("租户 ID", "Tenant ID"), "00000000-…")}
+            {textField("serviceProvider", planeText("服务商", "Provider"), "microsoft")}
+            {textField("cloudEnvironment", planeText("云环境", "Environment"), "global")}
+            <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+              <span className="w-14 shrink-0">{planeText("同步状态", "Sync")}</span>
+              <NativeSelect
+                size="sm"
+                className="h-7 min-w-0 flex-1"
+                selectClassName="text-[11px]"
+                value={filters.syncStatus ?? ""}
+                onChange={(event) => setText("syncStatus", event.target.value)}
+              >
+                <NativeSelectOption value="">{planeText("全部", "Any")}</NativeSelectOption>
+                <NativeSelectOption value="ready">ready</NativeSelectOption>
+                <NativeSelectOption value="syncing">syncing</NativeSelectOption>
+                <NativeSelectOption value="stale">stale</NativeSelectOption>
+                <NativeSelectOption value="error">error</NativeSelectOption>
+                <NativeSelectOption value="configured_not_synced">configured_not_synced</NativeSelectOption>
+                <NativeSelectOption value="deleted">deleted</NativeSelectOption>
+              </NativeSelect>
+            </label>
+          </>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function facetFilterKey(key: string): keyof FilterState {

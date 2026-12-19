@@ -61,7 +61,7 @@ export type AssetsPageAction =
   | PaginationAction
   | ListAction<Asset>
   | SelectionAction<number>
-  | { type: "tabChanged"; tab: string }
+  | { type: "tabChanged"; tab: string; query?: string }
   | { type: "queryChanged"; query: string }
   | { type: "pageSizeChanged"; size: NumberUpdate }
   | { type: "pageChanged"; page: NumberUpdate }
@@ -107,11 +107,13 @@ export function assetsPageReducer(state: AssetsPageState, action: AssetsPageActi
   if (isSelectionAction<number>(action)) return withSelection(state, action);
   switch (action.type) {
     case "tabChanged":
-      if (action.tab === state.filters.tab) return state;
+      if (action.tab === state.filters.tab && (action.query === undefined || action.query === state.filters.query)) {
+        return state;
+      }
       // Switching tabs resets the query, page, selection and the tab-local list.
       return {
         ...state,
-        filters: { tab: action.tab, query: "" },
+        filters: { tab: action.tab, query: action.query ?? "" },
         pagination: toFirstPage(state.pagination),
         list: listReducer(state.list, { type: "list/cleared" }),
         listInfo: { ...state.listInfo, rowsTab: "", dslError: "" },

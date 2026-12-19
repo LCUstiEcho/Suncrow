@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ var (
 	ErrCloudCompanyRequired    = errors.New("cloud assets must be assigned to a company")
 	ErrAssetPlaneInvalidSort   = errors.New("invalid_sort")
 	ErrAssetPlaneInvalidOrder  = errors.New("invalid_order")
+	ErrAssetPlaneInvalidFilter = errors.New("invalid_filter")
 )
 
 func requireCompanyScope(db *DB, scopeID int64, requiredErr error) error {
@@ -146,22 +148,86 @@ type AssetPlaneItem struct {
 }
 
 type AssetPlaneFilter struct {
-	Plane     string
-	Owner     AssetOwnerScope
-	Type      string
-	Query     string
-	JoinState string
-	Domain    string
-	FacetA    string
-	FacetB    string
-	Source    string
-	Tag       string
-	Missing   *bool
-	RefID     int64
-	Sort      string
-	Order     string
-	Limit     int
-	Offset    int
+	Plane            string
+	Owner            AssetOwnerScope
+	Type             string
+	Query            string
+	JoinState        string
+	Domain           string
+	FacetA           string
+	FacetB           string
+	Source           string
+	Tag              string
+	Missing          *bool
+	OperatingSystem  string
+	WorkgroupName    string
+	Hostname         string
+	FQDN             string
+	MissingField     string
+	IP               string
+	TenantID         string
+	ServiceProvider  string
+	CloudEnvironment string
+	SyncStatus       string
+	RefID            int64
+	Sort             string
+	Order            string
+	Limit            int
+	Offset           int
+}
+
+func validateAssetPlaneStructuredFilter(plane string, filter AssetPlaneFilter) error {
+	if plane != AssetPlaneIntranet && plane != AssetPlaneCloud {
+		return fmt.Errorf("%w: invalid asset plane", ErrAssetPlaneInvalidFilter)
+	}
+	if plane == AssetPlaneCloud &&
+		(strings.TrimSpace(filter.OperatingSystem) != "" ||
+			strings.TrimSpace(filter.WorkgroupName) != "" ||
+			strings.TrimSpace(filter.Hostname) != "" ||
+			strings.TrimSpace(filter.FQDN) != "" ||
+			strings.TrimSpace(filter.MissingField) != "" ||
+			strings.TrimSpace(filter.IP) != "") {
+		return ErrAssetPlaneInvalidFilter
+	}
+	if plane == AssetPlaneIntranet &&
+		(strings.TrimSpace(filter.TenantID) != "" ||
+			strings.TrimSpace(filter.ServiceProvider) != "" ||
+			strings.TrimSpace(filter.CloudEnvironment) != "" ||
+			strings.TrimSpace(filter.SyncStatus) != "") {
+		return ErrAssetPlaneInvalidFilter
+	}
+	if plane == AssetPlaneIntranet {
+		if value := strings.TrimSpace(filter.JoinState); value != "" {
+			switch value {
+			case "ad_domain", "entra_hybrid", "entra_joined", "entra_registered", "workgroup", "standalone", "unknown":
+			default:
+				return ErrAssetPlaneInvalidFilter
+			}
+		}
+		if value := strings.TrimSpace(filter.IP); value != "" && net.ParseIP(value) == nil {
+			return ErrAssetPlaneInvalidFilter
+		}
+		for _, value := range []string{filter.OperatingSystem, filter.WorkgroupName, filter.Hostname, filter.FQDN, filter.MissingField} {
+			if len(value) > 512 {
+				return ErrAssetPlaneInvalidFilter
+			}
+		}
+	}
+	if plane == AssetPlaneCloud {
+		if value := strings.TrimSpace(filter.SyncStatus); value != "" {
+			switch value {
+			case "ready", "syncing", "stale", "error", "configured_not_synced", "deleted":
+			default:
+				return ErrAssetPlaneInvalidFilter
+			}
+		}
+		for _, value := range []string{filter.TenantID, filter.ServiceProvider, filter.CloudEnvironment} {
+			if len(value) > 512 {
+				return ErrAssetPlaneInvalidFilter
+			}
+		}
+	}
+	return nil
 }
 
 type AssetPlaneFacetValue struct {
@@ -793,7 +859,12 @@ SELECT h.owner_scope_id, h.ref_id, 'host' AS kind, 'host' AS subtype,
                FROM host_directory_bindings b
                WHERE b.owner_scope_id=h.owner_scope_id AND b.host_ref_id=h.ref_id
            ),'[]'::json)
-       ))::text AS attrs_json
+       ))::text AS attrs_json,
+       h.operating_system AS filter_operating_system,
+       h.workgroup_name AS filter_workgroup_name,
+       h.hostname AS filter_hostname,
+       h.fqdn AS filter_fqdn,
+       COALESCE(h.missing_fields,'{}') AS filter_missing_fields
 FROM intranet_hosts h
 JOIN asset_refs r ON r.id = h.ref_id
 LEFT JOIN network_scopes ns ON ns.id = h.network_scope_id
@@ -872,7 +943,12 @@ SELECT d.owner_scope_id, d.ref_id, 'ad_domain', 'ad_domain',
                WHERE i.owner_scope_id=d.owner_scope_id AND i.ad_domain_ref_id=d.ref_id
                  AND i.identity_source='ad' AND i.status <> 'deleted'
            )
-       ))::text
+       ))::text,
+       ''::text AS filter_operating_system,
+       ''::text AS filter_workgroup_name,
+       ''::text AS filter_hostname,
+       ''::text AS filter_fqdn,
+       '{}'::text[] AS filter_missing_fields
 FROM ad_domains d
 JOIN asset_refs r ON r.id = d.ref_id
 LEFT JOIN ad_forests f ON f.ref_id = d.forest_ref_id
@@ -902,7 +978,12 @@ SELECT i.owner_scope_id, i.ref_id, 'identity', i.identity_source,
                WHERE ar.owner_scope_id=i.owner_scope_id
                  AND (ar.from_ref_id=i.ref_id OR ar.to_ref_id=i.ref_id)
            ),'[]'::json)
-       ))::text
+       ))::text,
+       ''::text AS filter_operating_system,
+       ''::text AS filter_workgroup_name,
+       ''::text AS filter_hostname,
+       ''::text AS filter_fqdn,
+       '{}'::text[] AS filter_missing_fields
 FROM intranet_identities i
 JOIN asset_refs r ON r.id = i.ref_id
 LEFT JOIN intranet_hosts h ON h.ref_id = i.host_ref_id
@@ -928,7 +1009,12 @@ SELECT s.owner_scope_id, s.ref_id, 'service', s.sub_type,
            'host_fqdn', COALESCE(h.fqdn,''),
            'network_scope', COALESCE(ns.name,''),
            'ad_domain_fqdn', COALESCE(ad_bind.fqdn,'')
-       ))::text
+       ))::text,
+       ''::text AS filter_operating_system,
+       ''::text AS filter_workgroup_name,
+       ''::text AS filter_hostname,
+       ''::text AS filter_fqdn,
+       '{}'::text[] AS filter_missing_fields
 FROM intranet_services s
 JOIN asset_refs r ON r.id = s.ref_id
 JOIN intranet_hosts h ON h.ref_id = s.host_ref_id
@@ -960,7 +1046,12 @@ SELECT a.owner_scope_id, a.ref_id, 'app', a.sub_type,
            'service_name', COALESCE(NULLIF(svc.service_name,''), NULLIF(svc.product,''), ''),
            'service_port', svc.port,
            'service_protocol', COALESCE(NULLIF(svc.protocol,''), NULLIF(svc.transport,''), '')
-       ))::text
+       ))::text,
+       ''::text AS filter_operating_system,
+       ''::text AS filter_workgroup_name,
+       ''::text AS filter_hostname,
+       ''::text AS filter_fqdn,
+       '{}'::text[] AS filter_missing_fields
 FROM intranet_apps a
 JOIN asset_refs r ON r.id = a.ref_id
 LEFT JOIN intranet_hosts h ON h.ref_id = a.host_ref_id
@@ -993,7 +1084,12 @@ SELECT e.owner_scope_id, e.ref_id, 'endpoint', COALESCE(NULLIF(e.method,''), 'AN
            'host_fqdn', COALESCE(h.fqdn,''),
            'network_scope', COALESCE(ns.name,''),
            'ad_domain_fqdn', COALESCE(ad_bind.fqdn,'')
-       ))::text
+       ))::text,
+       ''::text AS filter_operating_system,
+       ''::text AS filter_workgroup_name,
+       ''::text AS filter_hostname,
+       ''::text AS filter_fqdn,
+       '{}'::text[] AS filter_missing_fields
 FROM intranet_endpoints e
 JOIN asset_refs r ON r.id = e.ref_id
 JOIN intranet_apps a ON a.ref_id = e.app_ref_id
@@ -1046,7 +1142,11 @@ SELECT t.owner_scope_id, t.ref_id, 'aad_tenant' AS kind, t.cloud_environment AS 
                WHERE ar.owner_scope_id=t.owner_scope_id AND ar.from_ref_id=t.ref_id
                  AND ar.relation_kind IN ('federates_with', 'domain_config')
            )
-       ))::text AS attrs_json
+       ))::text AS attrs_json,
+       t.tenant_id AS filter_tenant_id,
+       t.service_provider AS filter_service_provider,
+       t.cloud_environment AS filter_cloud_environment,
+       t.sync_status AS filter_sync_status
 FROM cloud_tenants t
 JOIN asset_refs r ON r.id = t.ref_id
 UNION ALL
@@ -1069,7 +1169,11 @@ SELECT i.owner_scope_id, i.ref_id, 'identity_principal', i.identity_kind,
            'tenant_last_sync_at', t.last_sync_at,
            'on_prem_synced', (i.on_prem_immutable_id <> '' OR i.on_prem_sid <> ''),
            'external_or_guest', (i.origin IN ('guest', 'external'))
-       ))::text
+       ))::text,
+       t.tenant_id AS filter_tenant_id,
+       t.service_provider AS filter_service_provider,
+       t.cloud_environment AS filter_cloud_environment,
+       t.sync_status AS filter_sync_status
 FROM cloud_identities i
 JOIN asset_refs r ON r.id = i.ref_id
 JOIN cloud_tenants t ON t.ref_id = i.cloud_tenant_ref_id
@@ -1094,7 +1198,11 @@ SELECT a.owner_scope_id, a.ref_id, 'app_sp', a.app_sub_type,
                WHERE g.owner_scope_id=a.owner_scope_id AND g.app_ref_id=a.ref_id
                  AND g.status <> 'deleted'
            )
-       ))::text
+       ))::text,
+       t.tenant_id AS filter_tenant_id,
+       t.service_provider AS filter_service_provider,
+       t.cloud_environment AS filter_cloud_environment,
+       t.sync_status AS filter_sync_status
 FROM cloud_applications a
 JOIN asset_refs r ON r.id = a.ref_id
 JOIN cloud_tenants t ON t.ref_id = a.cloud_tenant_ref_id
@@ -1132,7 +1240,11 @@ SELECT d.owner_scope_id, d.ref_id, 'device', d.join_type,
                WHERE ar.owner_scope_id=d.owner_scope_id AND ar.relation_kind='corresponds_to'
                  AND (ar.from_ref_id=d.ref_id OR ar.to_ref_id=d.ref_id)
            )
-       ))::text
+       ))::text,
+       t.tenant_id AS filter_tenant_id,
+       t.service_provider AS filter_service_provider,
+       t.cloud_environment AS filter_cloud_environment,
+       t.sync_status AS filter_sync_status
 FROM cloud_devices d
 JOIN asset_refs r ON r.id = d.ref_id
 JOIN cloud_tenants t ON t.ref_id = d.cloud_tenant_ref_id`
@@ -1272,6 +1384,49 @@ func buildItemFilterSQL(plane string, filter AssetPlaneFilter, baseArgs []any) (
 		args = append(args, v)
 		where = append(where, fmt.Sprintf("q.join_state = $%d", len(args)))
 	}
+	if v := strings.TrimSpace(filter.OperatingSystem); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("(q.kind = 'host' AND q.filter_operating_system = $%d)", len(args)))
+	}
+	if v := strings.TrimSpace(filter.WorkgroupName); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("(q.kind = 'host' AND lower(q.filter_workgroup_name) = lower($%d))", len(args)))
+	}
+	if v := strings.TrimSpace(filter.Hostname); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("(q.kind = 'host' AND lower(q.filter_hostname) = lower($%d))", len(args)))
+	}
+	if v := strings.TrimSpace(filter.FQDN); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("(q.kind = 'host' AND lower(q.filter_fqdn) = lower($%d))", len(args)))
+	}
+	if v := strings.TrimSpace(filter.MissingField); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("(q.kind = 'host' AND q.filter_missing_fields @> ARRAY[$%d]::text[])", len(args)))
+	}
+	if v := strings.TrimSpace(filter.IP); v != "" {
+		args = append(args, v)
+		n := len(args)
+		where = append(where, fmt.Sprintf(
+			"(q.kind = 'host' AND EXISTS (SELECT 1 FROM intranet_host_addresses ha WHERE ha.host_ref_id=q.ref_id AND ha.owner_scope_id=q.owner_scope_id AND ha.ip_address = $%d::inet))",
+			n))
+	}
+	if v := strings.TrimSpace(filter.TenantID); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("q.filter_tenant_id = $%d", len(args)))
+	}
+	if v := strings.TrimSpace(filter.ServiceProvider); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("q.filter_service_provider = $%d", len(args)))
+	}
+	if v := strings.TrimSpace(filter.CloudEnvironment); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("q.filter_cloud_environment = $%d", len(args)))
+	}
+	if v := strings.TrimSpace(filter.SyncStatus); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("q.filter_sync_status = $%d", len(args)))
+	}
 	if v := strings.TrimSpace(filter.Domain); v != "" {
 		args = append(args, v)
 		where = append(where, fmt.Sprintf("lower(q.domain) = lower($%d)", len(args)))
@@ -1334,6 +1489,9 @@ func decodeJSONMap(raw string) map[string]any {
 func (s *AssetPlaneStore) ListItems(filter AssetPlaneFilter) (*AssetPlaneList, error) {
 	if !validAssetPlane(filter.Plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", filter.Plane)
+	}
+	if err := validateAssetPlaneStructuredFilter(filter.Plane, filter); err != nil {
+		return nil, err
 	}
 	tag, err := ValidateAssetTagFilter(filter.Tag)
 	if err != nil {
@@ -1607,6 +1765,9 @@ func (s *AssetPlaneStore) Facets(filter AssetPlaneFilter) ([]AssetPlaneFacetGrou
 	if !validAssetPlane(filter.Plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", filter.Plane)
 	}
+	if err := validateAssetPlaneStructuredFilter(filter.Plane, filter); err != nil {
+		return nil, err
+	}
 	union, err := s.itemUnion(filter.Plane)
 	if err != nil {
 		return nil, err
@@ -1614,6 +1775,8 @@ func (s *AssetPlaneStore) Facets(filter AssetPlaneFilter) ([]AssetPlaneFacetGrou
 	// Facets ignore the active field filters but keep plane/type/owner/q.
 	f := filter
 	f.JoinState, f.Domain, f.FacetA, f.FacetB, f.Source, f.Missing, f.Tag = "", "", "", "", "", nil, ""
+	f.OperatingSystem, f.WorkgroupName, f.Hostname, f.FQDN, f.MissingField, f.IP = "", "", "", "", "", ""
+	f.TenantID, f.ServiceProvider, f.CloudEnvironment, f.SyncStatus = "", "", "", ""
 	whereSQL, args, _ := buildItemFilterSQL(filter.Plane, f, nil)
 	kind := normalizePlaneType(filter.Plane, filter.Type)
 	groups := make([]AssetPlaneFacetGroup, 0, 5)

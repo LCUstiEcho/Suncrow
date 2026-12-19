@@ -57,6 +57,9 @@ func (s *AssetPlaneStore) BeginAssetPlaneExport(filter AssetPlaneFilter, pageSiz
 	if !validAssetPlane(filter.Plane) {
 		return nil, fmt.Errorf("invalid asset plane %q", filter.Plane)
 	}
+	if err := validateAssetPlaneStructuredFilter(filter.Plane, filter); err != nil {
+		return nil, err
+	}
 	tag, err := ValidateAssetTagFilter(filter.Tag)
 	if err != nil {
 		return nil, err
