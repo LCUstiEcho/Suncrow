@@ -94,7 +94,7 @@ curl -sS http://127.0.0.1:8787/api/mcp/server \
 curl -sS http://127.0.0.1:8787/api/mcp/server \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"suncrow_list_companies","arguments":{"search":"ExampleCorp"}}}'
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"suncrow_list_companies","arguments":{"search":"示例企业"}}}'
 ```
 
 ## 与控制台 MCP 页面的区别

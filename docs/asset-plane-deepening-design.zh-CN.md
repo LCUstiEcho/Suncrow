@@ -374,7 +374,7 @@ CREATE INDEX IF NOT EXISTS idx_intranet_apps_screenshot
 - `npx tsc --noEmit`、`npx biome check <changed files>`、`$env:NEXT_EXPORT="1"; npx next build`。
 - 现有 `assets-page.reducer.test.mjs` 回归。
 
-### 9.3 手工验收（使用测试企业，如 ExampleCorp）
+### 9.3 手工验收（使用专用测试企业）
 
 - Phase A：外网列表切换 3 种排序；打开有关联的资产详情验证三个分组与跳转；治理中心完成一次拒绝 + 一次批量拒绝 + 一次人工修正；审计可查原因。
 - Phase B：跑一次内网作业确认应用缩略图；`attrs` 搜索、排序；关系跳转；企业页关系总览。

@@ -316,7 +316,7 @@ API：
 
 **集成**
 
-- 在测试企业（ExampleCorp）跑 `web-full`，断言：
+- 在测试企业跑 `web-full`，断言：
   - `urls` 阶段产出 > 0 且无越界域名；
   - `takeover` 候选存在或为零噪声；
   - `secrets` 候选 `redacted=true`；
