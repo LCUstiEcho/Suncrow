@@ -59,14 +59,14 @@ func TestRiskMatchIndexMatchesCPEAndProduct(t *testing.T) {
 	}
 	idx := newRiskMatchIndex(assets)
 
-	assetIDs, companyIDs := idx.match("apache", "http server", idx.cpesForVendorProduct("Apache", "HTTP Server"))
-	if !reflect.DeepEqual(assetIDs, []int64{1}) || !reflect.DeepEqual(companyIDs, []int64{10}) {
-		t.Fatalf("KEV vendor/product match = %v/%v, want [1]/[10]", assetIDs, companyIDs)
+	matches := idx.match("apache", "http server", idx.cpesForVendorProduct("Apache", "HTTP Server"))
+	if got := matchedAssetIDs(matches); !reflect.DeepEqual(got, []int64{1}) {
+		t.Fatalf("KEV vendor/product match = %v, want [1]", got)
 	}
 
-	assetIDs, companyIDs = idx.match("", "nginx", nil)
-	if !reflect.DeepEqual(assetIDs, []int64{2}) || !reflect.DeepEqual(companyIDs, []int64{20}) {
-		t.Fatalf("product token match = %v/%v, want [2]/[20]", assetIDs, companyIDs)
+	matches = idx.match("", "nginx", nil)
+	if got := matchedAssetIDs(matches); !reflect.DeepEqual(got, []int64{2}) {
+		t.Fatalf("product token match = %v, want [2]", got)
 	}
 }
 
@@ -79,11 +79,60 @@ func TestRiskMatchIndexRejectsIncompatibleVersion(t *testing.T) {
 		},
 	}
 	idx := newRiskMatchIndex(assets)
-	assetIDs, _ := idx.match("apache", "http_server", []string{
+	matches := idx.match("apache", "http_server", []string{
 		"cpe:2.3:a:apache:http_server:2.4.50:*:*:*:*:*:*:*",
 	})
-	if len(assetIDs) != 0 {
-		t.Fatalf("incompatible version matched assets: %v", assetIDs)
+	if len(matches) != 0 {
+		t.Fatalf("incompatible version matched assets: %v", matchedAssetIDs(matches))
+	}
+}
+
+func matchedAssetIDs(matches []db.RiskIntelMatch) []int64 {
+	ids := make([]int64, 0, len(matches))
+	for _, match := range matches {
+		ids = append(ids, match.AssetID)
+	}
+	return ids
+}
+
+func TestRiskMatchIndexReturnsEveryMatchInStableOrder(t *testing.T) {
+	assets := make([]db.RiskIntelAsset, 0, 650)
+	for index := int64(1); index <= 650; index++ {
+		assets = append(assets, db.RiskIntelAsset{
+			ID: index, RefID: index + 1000, CompanyID: index,
+			Product: "nginx", Version: "1.24.0",
+		})
+	}
+	idx := newRiskMatchIndex(assets)
+
+	first := idx.match("", "nginx", nil)
+	second := idx.match("", "nginx", nil)
+	if len(first) != 650 {
+		t.Fatalf("complete match count = %d, want 650", len(first))
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Fatal("identical matcher input produced a different order")
+	}
+	if first[0].AssetID != 1 || first[len(first)-1].AssetID != 650 {
+		t.Fatalf("matches are not asset-id ordered: first=%d last=%d", first[0].AssetID, first[len(first)-1].AssetID)
+	}
+	if first[0].CompanyID != 1 || first[len(first)-1].CompanyID != 650 {
+		t.Fatalf("company ids were dropped: first=%d last=%d", first[0].CompanyID, first[len(first)-1].CompanyID)
+	}
+	if !reflect.DeepEqual(first[0].Reasons, []string{"product_token_fallback"}) {
+		t.Fatalf("match reasons = %v", first[0].Reasons)
+	}
+}
+
+func TestRiskMatchIndexReturnsEmptySetInsteadOfKeepingOldMatches(t *testing.T) {
+	idx := newRiskMatchIndex([]db.RiskIntelAsset{{
+		ID: 9, RefID: 90, Product: "nginx", Version: "1.24.0",
+	}})
+	matches := idx.match("apache", "http server", []string{
+		"cpe:2.3:a:apache:http_server:2.4.58:*:*:*:*:*:*:*",
+	})
+	if matches == nil || len(matches) != 0 {
+		t.Fatalf("non-matching input should return a non-nil empty set, got %#v", matches)
 	}
 }
 

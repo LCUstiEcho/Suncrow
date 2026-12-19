@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -12,6 +13,7 @@ import (
 // RiskIntelAsset is the fingerprint slice used to match CVEs to assets.
 type RiskIntelAsset struct {
 	ID          int64
+	RefID       int64
 	CompanyID   int64
 	Product     string
 	Version     string
@@ -20,6 +22,15 @@ type RiskIntelAsset struct {
 	AppName     string
 	WebServer   string
 	ServiceName string
+}
+
+// RiskIntelMatch is one computed advisory match between a CVE and an external
+// asset reference. Reasons are stable codes, not display text.
+type RiskIntelMatch struct {
+	AssetRefID int64
+	AssetID    int64
+	CompanyID  int64
+	Reasons    []string
 }
 
 // RiskCVEWrite is the upsert payload for one CVE.
@@ -48,10 +59,12 @@ type RiskCalendarDay struct {
 }
 
 type RiskCalendarAsset struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	CompanyID   int64  `json:"company_id"`
-	CompanyName string `json:"company_name"`
+	ID           int64    `json:"id"`
+	RefID        int64    `json:"ref_id,omitempty"`
+	Name         string   `json:"name"`
+	CompanyID    int64    `json:"company_id"`
+	CompanyName  string   `json:"company_name"`
+	MatchReasons []string `json:"match_reasons,omitempty"`
 }
 
 type RiskCalendarAssetRef struct {
@@ -70,8 +83,13 @@ type RiskCalendarEvent struct {
 	Product        string              `json:"product"`
 	Severity       string              `json:"severity"`
 	CVSS           float64             `json:"cvss"`
-	EPSS           float64             `json:"epss"`
-	EPSSPercentile float64             `json:"epss_percentile"`
+	EPSS           *float64            `json:"epss"`
+	EPSSPercentile *float64            `json:"epss_percentile"`
+	EPSCheckedAt   string              `json:"epss_checked_at"`
+	Matched        bool                `json:"matched"`
+	MatchReasons   []string            `json:"match_reasons"`
+	Priority       string              `json:"priority"`
+	DateRoles      []string            `json:"date_roles"`
 	DisclosedAt    string              `json:"disclosed_at"`
 	KEVAddedAt     string              `json:"kev_added_at"`
 	KEVDueAt       string              `json:"kev_due_at"`
@@ -105,8 +123,20 @@ type RiskCalendarTotals struct {
 }
 
 type RiskCalendarSync struct {
+	LastSyncAt string                            `json:"last_sync_at"`
+	LastError  string                            `json:"last_error"`
+	Sources    map[string]RiskCalendarSyncSource `json:"sources"`
+}
+
+type RiskCalendarSyncSource struct {
 	LastSyncAt string `json:"last_sync_at"`
 	LastError  string `json:"last_error"`
+	Status     string `json:"status"`
+}
+
+type RiskCalendarDueSummary struct {
+	Count          int `json:"count"`
+	AffectedAssets int `json:"affected_assets"`
 }
 
 // RiskCVEFingerprint is the minimal payload needed to rematch a stored CVE
@@ -119,15 +149,29 @@ type RiskCVEFingerprint struct {
 }
 
 type RiskCalendarResponse struct {
-	Month        string                 `json:"month"`
-	Day          string                 `json:"day"`
-	Days         []RiskCalendarDay      `json:"days"`
-	Distribution map[string]int         `json:"distribution"`
-	Events       []RiskCalendarEvent    `json:"events"`
-	Findings     []RiskCalendarFinding  `json:"findings"`
-	Upcoming     []RiskCalendarUpcoming `json:"upcoming"`
-	Totals       RiskCalendarTotals     `json:"totals"`
-	Sync         RiskCalendarSync       `json:"sync"`
+	Month          string                 `json:"month"`
+	Day            string                 `json:"day"`
+	Today          string                 `json:"today"`
+	AsOf           string                 `json:"as_of"`
+	Timezone       string                 `json:"timezone"`
+	DueSoonDays    int                    `json:"due_soon_days"`
+	CISADuePassed  RiskCalendarDueSummary `json:"cisa_due_passed"`
+	CISADueSoon    RiskCalendarDueSummary `json:"cisa_due_in_7d"`
+	Days           []RiskCalendarDay      `json:"days"`
+	Distribution   map[string]int         `json:"distribution"`
+	Events         []RiskCalendarEvent    `json:"events"`
+	Findings       []RiskCalendarFinding  `json:"findings"`
+	Upcoming       []RiskCalendarUpcoming `json:"upcoming"`
+	Totals         RiskCalendarTotals     `json:"totals"`
+	Sync           RiskCalendarSync       `json:"sync"`
+	EventTotal     int                    `json:"event_total"`
+	EventOffset    int                    `json:"event_offset"`
+	EventLimit     int                    `json:"event_limit"`
+	EventHasMore   bool                   `json:"event_has_more"`
+	FindingTotal   int                    `json:"finding_total"`
+	FindingOffset  int                    `json:"finding_offset"`
+	FindingLimit   int                    `json:"finding_limit"`
+	FindingHasMore bool                   `json:"finding_has_more"`
 }
 
 // RiskCalendarStore reads the risk-intel tables and aggregates by day.
@@ -216,18 +260,168 @@ WHERE cve_id = $1`, cveID, string(ab), string(cb))
 	return err
 }
 
+// ReplaceRiskCVEMatches atomically replaces the complete active match set for
+// one CVE, including the empty set. Previously active rows are retained as
+// inactive history so a later triage workflow can distinguish a cleared match
+// from one that never existed. The legacy arrays are dual-written for
+// compatibility and all reads in V1 use risk_intel_matches.
+func (s *RiskCalendarStore) ReplaceRiskCVEMatches(
+	ctx context.Context,
+	cveID, matcherVersion string,
+	matches []RiskIntelMatch,
+) error {
+	cveID = strings.TrimSpace(cveID)
+	matcherVersion = strings.TrimSpace(matcherVersion)
+	if cveID == "" || matcherVersion == "" {
+		return fmt.Errorf("cve id and matcher version are required")
+	}
+
+	type payload struct {
+		AssetRefID   int64    `json:"asset_ref_id"`
+		AssetID      int64    `json:"asset_id"`
+		CompanyID    int64    `json:"company_id"`
+		MatchReasons []string `json:"match_reasons"`
+	}
+	byRef := make(map[int64]payload, len(matches))
+	for _, match := range matches {
+		if match.AssetRefID <= 0 || match.AssetID <= 0 {
+			return fmt.Errorf("invalid asset match for %s", cveID)
+		}
+		reasons := uniqueSortedStrings(match.Reasons)
+		if len(reasons) == 0 {
+			return fmt.Errorf("empty match reason for %s asset %d", cveID, match.AssetID)
+		}
+		if existing, ok := byRef[match.AssetRefID]; ok {
+			existing.MatchReasons = uniqueSortedStrings(append(existing.MatchReasons, reasons...))
+			byRef[match.AssetRefID] = existing
+			continue
+		}
+		byRef[match.AssetRefID] = payload{
+			AssetRefID: match.AssetRefID, AssetID: match.AssetID,
+			CompanyID: match.CompanyID, MatchReasons: reasons,
+		}
+	}
+	normalized := make([]payload, 0, len(byRef))
+	for _, match := range byRef {
+		normalized = append(normalized, match)
+	}
+	sort.Slice(normalized, func(i, j int) bool {
+		return normalized[i].AssetRefID < normalized[j].AssetRefID
+	})
+	raw, err := json.Marshal(normalized)
+	if err != nil {
+		return err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	var locked string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT cve_id FROM risk_intel_cves WHERE cve_id = $1 FOR UPDATE`, cveID).
+		Scan(&locked); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE risk_intel_matches m
+SET active = FALSE,
+    cleared_at = now(),
+    revision = revision + 1
+WHERE m.cve_id = $1
+  AND m.active
+  AND NOT EXISTS (
+      SELECT 1
+      FROM jsonb_array_elements($2::jsonb) expected
+      WHERE (expected->>'asset_ref_id')::bigint = m.asset_ref_id
+  )`, cveID, string(raw)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO risk_intel_matches
+  (cve_id, asset_ref_id, active, match_reasons, matcher_version,
+   first_matched_at, last_matched_at, cleared_at)
+SELECT $1,
+       (expected->>'asset_ref_id')::bigint,
+       TRUE,
+       ARRAY(
+           SELECT reason
+           FROM jsonb_array_elements_text(expected->'match_reasons') reason
+           ORDER BY reason
+       ),
+       $3,
+       now(),
+       now(),
+       NULL
+FROM jsonb_array_elements($2::jsonb) expected
+ON CONFLICT (cve_id, asset_ref_id) DO UPDATE SET
+  active = TRUE,
+  cleared_at = NULL,
+  last_matched_at = now(),
+  revision = risk_intel_matches.revision + CASE
+    WHEN NOT risk_intel_matches.active
+      OR risk_intel_matches.match_reasons IS DISTINCT FROM EXCLUDED.match_reasons
+      OR risk_intel_matches.matcher_version IS DISTINCT FROM EXCLUDED.matcher_version
+    THEN 1 ELSE 0
+  END,
+  match_reasons = EXCLUDED.match_reasons,
+  matcher_version = EXCLUDED.matcher_version`, cveID, string(raw), matcherVersion); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE risk_intel_cves
+SET matched_assets = COALESCE((
+      SELECT array_agg(DISTINCT (expected->>'asset_id')::bigint ORDER BY (expected->>'asset_id')::bigint)
+      FROM jsonb_array_elements($2::jsonb) expected
+    ), '{}'::bigint[]),
+    matched_companies = COALESCE((
+      SELECT array_agg(DISTINCT (expected->>'company_id')::bigint ORDER BY (expected->>'company_id')::bigint)
+      FROM jsonb_array_elements($2::jsonb) expected
+      WHERE (expected->>'company_id')::bigint > 0
+    ), '{}'::bigint[]),
+    updated_at = now()
+WHERE cve_id = $1`, cveID, string(raw)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func uniqueSortedStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // RiskIntelAssets returns the fingerprint columns used for CVE matching.
 func (s *RiskCalendarStore) RiskIntelAssets(ctx context.Context) ([]RiskIntelAsset, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, COALESCE(company_id, 0), COALESCE(service_product, ''), COALESCE(service_version, ''),
+SELECT a.id, r.id, COALESCE(a.company_id, 0), COALESCE(a.service_product, ''), COALESCE(a.service_version, ''),
        COALESCE(array_to_json(service_cpe)::text, '[]'),
        COALESCE(array_to_json(technologies)::text, '[]'),
        COALESCE(app_name, ''), COALESCE(web_server, ''), COALESCE(service_name, '')
-FROM assets
-WHERE quality = 'ok'
-  AND (COALESCE(array_length(service_cpe, 1), 0) > 0
-       OR COALESCE(service_product, '') <> ''
-       OR COALESCE(array_length(technologies, 1), 0) > 0)`)
+FROM assets a
+JOIN asset_refs r
+  ON r.plane = 'external'
+ AND r.local_id = a.id
+WHERE a.quality = 'ok'
+  AND (COALESCE(array_length(a.service_cpe, 1), 0) > 0
+       OR COALESCE(a.service_product, '') <> ''
+       OR COALESCE(array_length(a.technologies, 1), 0) > 0)
+ORDER BY a.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +430,7 @@ WHERE quality = 'ok'
 	for rows.Next() {
 		var a RiskIntelAsset
 		var cpes, tech string
-		if err := rows.Scan(&a.ID, &a.CompanyID, &a.Product, &a.Version, &cpes, &tech,
+		if err := rows.Scan(&a.ID, &a.RefID, &a.CompanyID, &a.Product, &a.Version, &cpes, &tech,
 			&a.AppName, &a.WebServer, &a.ServiceName); err != nil {
 			return nil, err
 		}
@@ -298,10 +492,36 @@ LIMIT $2`, since.Format("2006-01-02"), limit)
 	return out, rows.Err()
 }
 
+// RiskIntelForMatch returns the complete fingerprint set. Daily full rematches
+// use this deliberately unbounded query to repair earlier partial matcher
+// output; callers page only the resulting CVE list, never this input.
+func (s *RiskCalendarStore) RiskIntelForMatch(ctx context.Context) ([]RiskCVEFingerprint, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT cve_id, vendor, product, COALESCE(array_to_json(cpes)::text, '[]')
+FROM risk_intel_cves
+ORDER BY cve_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RiskCVEFingerprint
+	for rows.Next() {
+		var f RiskCVEFingerprint
+		var cpes string
+		if err := rows.Scan(&f.CVEID, &f.Vendor, &f.Product, &cpes); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(cpes), &f.CPEs)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
 func (s *RiskCalendarStore) SetRiskCVEEPSS(ctx context.Context, cveID string, epss, percentile float64) error {
 	_, err := s.db.ExecContext(ctx, `
 UPDATE risk_intel_cves
-SET epss = $2, epss_percentile = $3, epss_checked_at = now(), updated_at = now()
+SET epss = $2, epss_percentile = $3, epss_checked_at = now(),
+    epss_scored = TRUE, updated_at = now()
 WHERE cve_id = $1`, cveID, epss, percentile)
 	return err
 }
@@ -340,13 +560,17 @@ func (s *RiskCalendarStore) SyncState(ctx context.Context, source string) (time.
 }
 
 func (s *RiskCalendarStore) SetSyncState(ctx context.Context, source string, at time.Time, errMsg string) error {
+	var atArg any
+	if !at.IsZero() {
+		atArg = at
+	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO risk_intel_sync_state (source, last_sync_at, last_error, updated_at)
 VALUES ($1, $2, $3, now())
 ON CONFLICT (source) DO UPDATE SET
   last_sync_at = COALESCE(EXCLUDED.last_sync_at, risk_intel_sync_state.last_sync_at),
   last_error = EXCLUDED.last_error,
-  updated_at = now()`, source, at, errMsg)
+  updated_at = now()`, source, atArg, errMsg)
 	return err
 }
 
@@ -546,10 +770,19 @@ LIMIT 40`, dayKey, companyID)
 	for rows.Next() {
 		var e RiskCalendarEvent
 		var assets string
+		var epss, epssPercentile sql.NullFloat64
 		if err := rows.Scan(&e.CVEID, &e.Title, &e.Vendor, &e.Product, &e.Severity, &e.CVSS,
-			&e.EPSS, &e.EPSSPercentile, &e.DisclosedAt, &e.KEVAddedAt, &e.KEVDueAt, &assets); err != nil {
+			&epss, &epssPercentile, &e.DisclosedAt, &e.KEVAddedAt, &e.KEVDueAt, &assets); err != nil {
 			rows.Close()
 			return err
+		}
+		if epss.Valid {
+			value := epss.Float64
+			e.EPSS = &value
+		}
+		if epssPercentile.Valid {
+			value := epssPercentile.Float64
+			e.EPSSPercentile = &value
 		}
 		e.Kind = "intel"
 		if e.KEVAddedAt == dayKey {

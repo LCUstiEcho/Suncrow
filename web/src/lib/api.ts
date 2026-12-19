@@ -2944,21 +2944,53 @@ export const api = {
   },
   scanArtifactUrl: (id: number) => `/api/scan/artifacts/${id}/download`,
   scanTemplates: () => get<{ templates: ScanProfile[]; count: number }>("/scan/templates"),
-  riskCalendar: (params: { month?: string; day?: string; companyId?: number | null } = {}) => {
+  riskCalendar: (
+    params: {
+      month?: string;
+      day?: string;
+      companyId?: number | null;
+      eventOffset?: number;
+      eventLimit?: number;
+      findingOffset?: number;
+      findingLimit?: number;
+    } = {},
+  ) => {
     const q = new URLSearchParams();
     if (params.month) q.set("month", params.month);
     if (params.day) q.set("day", params.day);
     if (params.companyId) q.set("company_id", String(params.companyId));
+    if (params.eventOffset) q.set("event_offset", String(params.eventOffset));
+    if (params.eventLimit) q.set("event_limit", String(params.eventLimit));
+    if (params.findingOffset) q.set("finding_offset", String(params.findingOffset));
+    if (params.findingLimit) q.set("finding_limit", String(params.findingLimit));
     const suffix = q.size > 0 ? `?${q.toString()}` : "";
     return get<RiskCalendarResponse>(`/scan/risk-calendar${suffix}`).then((r) => ({
       ...r,
+      today: r.today ?? r.day,
+      as_of: r.as_of ?? "",
+      timezone: r.timezone ?? "UTC",
       days: arr(r.days),
       events: arr(r.events),
       findings: arr(r.findings),
       upcoming: arr(r.upcoming),
       distribution: r.distribution ?? {},
       totals: r.totals ?? { intel: 0, kev: 0, affected: 0, findings: 0 },
-      sync: r.sync ?? { last_sync_at: "", last_error: "" },
+      sync: {
+        last_sync_at: r.sync?.last_sync_at ?? "",
+        last_error: r.sync?.last_error ?? "",
+        sources: r.sync?.sources ?? {},
+      },
+      cisa_due_passed: r.cisa_due_passed ?? { count: 0, affected_assets: 0 },
+      cisa_due_in_7d: r.cisa_due_in_7d ?? { count: 0, affected_assets: 0 },
+      due_soon_days: r.due_soon_days ?? 7,
+      event_total: r.event_total ?? r.events?.length ?? 0,
+      event_offset: r.event_offset ?? 0,
+      event_limit: r.event_limit ?? 40,
+      event_has_more: r.event_has_more ?? false,
+      finding_total: r.finding_total ?? r.findings?.length ?? 0,
+      finding_offset: r.finding_offset ?? 0,
+      finding_limit: r.finding_limit ?? 20,
+      finding_has_more: r.finding_has_more ?? false,
     }));
   },
   syncRiskCalendar: () =>

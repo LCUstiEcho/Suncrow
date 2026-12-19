@@ -4122,9 +4122,11 @@ export interface RiskCalendarDay {
 
 export interface RiskCalendarAsset {
   id: number;
+  ref_id?: number;
   name: string;
   company_id: number;
   company_name: string;
+  match_reasons?: string[];
 }
 
 export interface RiskCalendarEvent {
@@ -4135,8 +4137,13 @@ export interface RiskCalendarEvent {
   product: string;
   severity: string;
   cvss: number;
-  epss: number;
-  epss_percentile: number;
+  epss: number | null;
+  epss_percentile: number | null;
+  epss_checked_at: string;
+  matched: boolean;
+  match_reasons: string[];
+  priority: "cisa_due_passed" | "cisa_due_within_7d" | "matched_kev" | "matched_intel" | "unmatched_activity";
+  date_roles: ("disclosed" | "kev_added" | "cisa_due")[];
   disclosed_at: string;
   kev_added_at: string;
   kev_due_at: string;
@@ -4171,13 +4178,31 @@ export interface RiskCalendarUpcoming {
 export interface RiskCalendarResponse {
   month: string;
   day: string;
+  today: string;
+  as_of: string;
+  timezone: string;
+  due_soon_days: number;
+  cisa_due_passed: { count: number; affected_assets: number };
+  cisa_due_in_7d: { count: number; affected_assets: number };
   days: RiskCalendarDay[];
   distribution: Record<string, number>;
   events: RiskCalendarEvent[];
   findings: RiskCalendarFinding[];
   upcoming: RiskCalendarUpcoming[];
   totals: { intel: number; kev: number; affected: number; findings: number };
-  sync: { last_sync_at: string; last_error: string };
+  sync: {
+    last_sync_at: string;
+    last_error: string;
+    sources: Record<string, { last_sync_at: string; last_error: string; status: string }>;
+  };
+  event_total: number;
+  event_offset: number;
+  event_limit: number;
+  event_has_more: boolean;
+  finding_total: number;
+  finding_offset: number;
+  finding_limit: number;
+  finding_has_more: boolean;
 }
 
 export interface ScanNode {

@@ -22,11 +22,12 @@ import (
 )
 
 const (
-	riskIntelTick     = 6 * time.Hour
-	riskIntelStartup  = 25 * time.Second
-	riskIntelHTTPTime = 60 * time.Second
-	nvdPageSize       = 2000
-	epssChunk         = 100
+	riskIntelTick      = 6 * time.Hour
+	riskIntelStartup   = 25 * time.Second
+	riskIntelHTTPTime  = 60 * time.Second
+	nvdPageSize        = 2000
+	epssChunk          = 100
+	riskMatcherVersion = "risk-matcher-v1"
 )
 
 var riskIntelSyncMu sync.Mutex
@@ -101,11 +102,18 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 	idx := newRiskMatchIndex(assets)
 
 	var problems []string
+	var kevProblem, nvdProblem, matchProblem, epssProblem string
+	record := func(target *string, message string) {
+		problems = append(problems, message)
+		if *target == "" {
+			*target = message
+		}
+	}
 	touched := map[string]riskCVEMatch{}
 
 	kev, err := fetchKEV(ctx)
 	if err != nil {
-		problems = append(problems, "KEV: "+err.Error())
+		record(&kevProblem, "KEV: "+err.Error())
 	} else {
 		for _, v := range kev {
 			cpes := idx.cpesForVendorProduct(v.Vendor, v.Product)
@@ -116,7 +124,7 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 				RansomwareUse: v.Ransomware, CPEs: cpes, Source: "kev",
 			})
 			if err != nil {
-				problems = append(problems, "KEV upsert: "+err.Error())
+				record(&kevProblem, "KEV upsert: "+err.Error())
 				continue
 			}
 			touched[v.CVEID] = riskCVEMatch{Vendor: v.Vendor, Product: v.Product, CPEs: cpes}
@@ -125,7 +133,7 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 
 	nvd, err := fetchNVD(ctx, store)
 	if err != nil {
-		problems = append(problems, "NVD: "+err.Error())
+		record(&nvdProblem, "NVD: "+err.Error())
 	} else {
 		for _, v := range nvd {
 			err := store.UpsertRiskCVE(ctx, db.RiskCVEWrite{
@@ -134,32 +142,31 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 				CVSS: v.CVSS, DisclosedAt: v.Published, CPEs: v.CPEs, Source: "nvd",
 			})
 			if err != nil {
-				problems = append(problems, "NVD upsert: "+err.Error())
+				record(&nvdProblem, "NVD upsert: "+err.Error())
 				continue
 			}
 			touched[v.CVEID] = riskCVEMatch{Vendor: v.Vendor, Product: v.Product, CPEs: v.CPEs}
 		}
 	}
 
-	// Once a day, rematch recent disclosures and the full KEV catalog against
-	// the current inventory so new assets pick up intelligence collected
-	// before they existed.
+	// Once a day, rematch every stored CVE against the current inventory. A
+	// partial window would leave matches produced by an older matcher stale
+	// forever. CVEs that no longer match are replaced with an empty set.
 	rematched := false
 	if matchAt, _, err := store.SyncState(ctx, "risk-match"); err != nil {
-		problems = append(problems, "match state: "+err.Error())
+		record(&matchProblem, "match state: "+err.Error())
 	} else if matchAt.IsZero() || time.Since(matchAt) >= 24*time.Hour {
-		recent, err := store.RiskIntelRecentForMatch(ctx, now.AddDate(0, 0, -30), 50000)
+		all, err := store.RiskIntelForMatch(ctx)
 		if err != nil {
-			problems = append(problems, "rematch load: "+err.Error())
+			record(&matchProblem, "rematch load: "+err.Error())
 		} else {
-			for _, f := range recent {
+			for _, f := range all {
 				touched[f.CVEID] = riskCVEMatch{Vendor: f.Vendor, Product: f.Product, CPEs: f.CPEs}
 			}
 			rematched = true
 		}
 	}
 
-	// Matching is cheap with the index; skip CVEs with no fingerprint keys.
 	var ids []string
 	for id := range touched {
 		ids = append(ids, id)
@@ -168,24 +175,35 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 	matchFailed := false
 	for _, id := range ids {
 		m := touched[id]
-		assetIDs, companies := idx.match(m.Vendor, m.Product, m.CPEs)
-		if len(assetIDs) == 0 {
-			continue
-		}
-		if err := store.SetRiskCVEAssets(ctx, id, assetIDs, companies); err != nil {
-			problems = append(problems, "match: "+err.Error())
+		matches := idx.match(m.Vendor, m.Product, m.CPEs)
+		if err := store.ReplaceRiskCVEMatches(ctx, id, riskMatcherVersion, matches); err != nil {
+			record(&matchProblem, "match: "+err.Error())
 			matchFailed = true
 			break
 		}
 	}
-	if rematched && !matchFailed {
-		if err := store.SetSyncState(ctx, "risk-match", now, ""); err != nil {
-			problems = append(problems, "match state: "+err.Error())
-		}
+	if err := syncEPSS(ctx, store); err != nil {
+		record(&epssProblem, "EPSS: "+err.Error())
 	}
 
-	if err := syncEPSS(ctx, store); err != nil {
-		problems = append(problems, "EPSS: "+err.Error())
+	setSourceState := func(source, problem string) {
+		at := now
+		if problem != "" {
+			at = time.Time{}
+		}
+		if err := store.SetSyncState(ctx, source, at, problem); err != nil {
+			problems = append(problems, source+" state: "+err.Error())
+		}
+	}
+	setSourceState("risk-intel-kev", kevProblem)
+	setSourceState("risk-intel-nvd", nvdProblem)
+	setSourceState("risk-intel-epss", epssProblem)
+	if !rematched || matchFailed {
+		if matchProblem != "" {
+			setSourceState("risk-match", matchProblem)
+		}
+	} else {
+		setSourceState("risk-match", "")
 	}
 
 	msg := strings.Join(problems, "; ")
@@ -399,9 +417,6 @@ func fetchNVD(ctx context.Context, store *db.RiskCalendarStore) ([]nvdEntry, err
 		case <-time.After(sleep):
 		}
 	}
-	if err := store.SetSyncState(ctx, "risk-intel-nvd", time.Now().UTC(), ""); err != nil {
-		return nil, err
-	}
 	return out, nil
 }
 
@@ -462,6 +477,7 @@ func syncEPSS(ctx context.Context, store *db.RiskCalendarStore) error {
 
 type riskAssetRef struct {
 	id        int64
+	refID     int64
 	companyID int64
 	version   string
 }
@@ -480,7 +496,11 @@ type riskCVEMatch struct {
 func newRiskMatchIndex(assets []db.RiskIntelAsset) *riskMatchIndex {
 	idx := &riskMatchIndex{byProduct: map[string][]riskAssetRef{}, byVendorProduct: map[string][]riskAssetRef{}}
 	for _, a := range assets {
-		ref := riskAssetRef{id: a.ID, companyID: a.CompanyID, version: normVersion(a.Version)}
+		refID := a.RefID
+		if refID <= 0 {
+			refID = a.ID
+		}
+		ref := riskAssetRef{id: a.ID, refID: refID, companyID: a.CompanyID, version: normVersion(a.Version)}
 		seenCPE := map[string]bool{}
 		for _, cpe := range a.CPEs {
 			vendor, product := cpeVendorProduct(cpe)
@@ -513,8 +533,16 @@ func newRiskMatchIndex(assets []db.RiskIntelAsset) *riskMatchIndex {
 	return idx
 }
 
-func (idx *riskMatchIndex) match(vendor, product string, cpes []string) ([]int64, []int64) {
-	found := map[int64]int64{}
+func (idx *riskMatchIndex) match(vendor, product string, cpes []string) []db.RiskIntelMatch {
+	found := map[int64]*riskMatchHit{}
+	add := func(ref riskAssetRef, reason string) {
+		hit := found[ref.refID]
+		if hit == nil {
+			hit = &riskMatchHit{ref: ref, reasons: map[string]bool{}}
+			found[ref.refID] = hit
+		}
+		hit.reasons[reason] = true
+	}
 	for _, cpe := range cpes {
 		v, p := cpeVendorProduct(cpe)
 		if p == "" {
@@ -529,7 +557,13 @@ func (idx *riskMatchIndex) match(vendor, product string, cpes []string) ([]int64
 			if version != "" && ref.version != "" && !versionsCompatible(ref.version, version) {
 				continue
 			}
-			found[ref.id] = ref.companyID
+			reason := "cpe_vendor_product_wildcard"
+			if version != "" && version != "*" && version != "-" {
+				reason = "cpe_exact_version"
+			} else if v == "" {
+				reason = "cpe_product_wildcard"
+			}
+			add(ref, reason)
 		}
 	}
 	if len(found) == 0 {
@@ -556,28 +590,36 @@ func (idx *riskMatchIndex) match(vendor, product string, cpes []string) ([]int64
 				if len(cveVersions) > 0 && ref.version != "" && !versionMatchesAny(ref.version, cveVersions) {
 					continue
 				}
-				found[ref.id] = ref.companyID
+				add(ref, "product_token_fallback")
 			}
 		}
 	}
-	assetIDs := make([]int64, 0, len(found))
-	companies := map[int64]bool{}
-	for id, company := range found {
-		if len(assetIDs) >= 500 {
-			break
+	matches := make([]db.RiskIntelMatch, 0, len(found))
+	for _, hit := range found {
+		reasons := make([]string, 0, len(hit.reasons))
+		for reason := range hit.reasons {
+			reasons = append(reasons, reason)
 		}
-		assetIDs = append(assetIDs, id)
-		if company > 0 {
-			companies[company] = true
+		sort.Strings(reasons)
+		matches = append(matches, db.RiskIntelMatch{
+			AssetRefID: hit.ref.refID,
+			AssetID:    hit.ref.id,
+			CompanyID:  hit.ref.companyID,
+			Reasons:    reasons,
+		})
+	}
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].AssetID == matches[j].AssetID {
+			return matches[i].AssetRefID < matches[j].AssetRefID
 		}
-	}
-	sort.Slice(assetIDs, func(i, j int) bool { return assetIDs[i] < assetIDs[j] })
-	companyIDs := make([]int64, 0, len(companies))
-	for id := range companies {
-		companyIDs = append(companyIDs, id)
-	}
-	sort.Slice(companyIDs, func(i, j int) bool { return companyIDs[i] < companyIDs[j] })
-	return assetIDs, companyIDs
+		return matches[i].AssetID < matches[j].AssetID
+	})
+	return matches
+}
+
+type riskMatchHit struct {
+	ref     riskAssetRef
+	reasons map[string]bool
 }
 
 func versionMatchesAny(assetVersion string, cveVersions []string) bool {
