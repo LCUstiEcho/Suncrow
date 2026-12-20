@@ -111,6 +111,46 @@ func TestRiskTriageQueueKeepsHumanStateAcrossRematchAndAuditsTransitions(t *test
 	}
 }
 
+func TestRiskQueueCountsInactiveIndependentlyOfSelectedState(t *testing.T) {
+	d, err := Open(scratchDSN(t, "risk_inactive_counts"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	f := newRiskTriageFixture(t, d, "inactive-counts")
+	store := d.RiskCalendar()
+	ctx := context.Background()
+
+	if err := store.ReplaceRiskCVEMatches(ctx, f.cveID, "test-v2", []RiskIntelMatch{}); err != nil {
+		t.Fatal(err)
+	}
+
+	pending, err := store.ListQueue(ctx, RiskIntelQueueFilter{
+		CompanyID: f.companyID,
+		State:     "pending_review",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.Total != 0 || pending.Counts["pending_review"] != 0 || pending.Counts["inactive"] != 1 {
+		t.Fatalf("pending counts = total:%d counts:%v, want pending=0 inactive=1", pending.Total, pending.Counts)
+	}
+
+	inactive, err := store.ListQueue(ctx, RiskIntelQueueFilter{
+		CompanyID: f.companyID,
+		State:     "inactive",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inactive.Total != 1 || len(inactive.Items) != 1 || inactive.Items[0].Active {
+		t.Fatalf("inactive page = %+v", inactive)
+	}
+	if inactive.Counts["inactive"] != 1 || inactive.Counts["pending_review"] != 0 {
+		t.Fatalf("inactive counts = %v, want inactive=1 pending_review=0", inactive.Counts)
+	}
+}
+
 func TestRiskEvidenceAndFindingLinksAreExplicitAndIdempotent(t *testing.T) {
 	d, err := Open(scratchDSN(t, "risk_links"))
 	if err != nil {

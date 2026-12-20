@@ -78,8 +78,9 @@ type RiskIntelQueueItem struct {
 	RuleReview          *RiskReviewBrief `json:"rule_review,omitempty"`
 }
 
-// RiskIntelQueuePage is the queue response. Counts are for all active rows in
-// the same company/asset/evidence/search scope, before the state filter.
+// RiskIntelQueuePage is the queue response. Counts contains the four active
+// triage states plus inactive history for the same company/asset/evidence/
+// search scope, before the state filter.
 type RiskIntelQueuePage struct {
 	Items  []RiskIntelQueueItem `json:"items"`
 	Total  int                  `json:"total"`
@@ -339,7 +340,11 @@ JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+where, args...).Scan(&page.T
 		return nil, err
 	}
 
-	countWhere, countArgs := riskQueueWhere(filter, false)
+	// Active triage counts always describe active rows, even while the
+	// operator is viewing inactive history.
+	countFilter := filter
+	countFilter.State = ""
+	countWhere, countArgs := riskQueueWhere(countFilter, false)
 	countRows, err := s.db.QueryContext(ctx, `SELECT m.triage_state, COUNT(*) FROM risk_intel_matches m
 JOIN risk_intel_cves c ON c.cve_id=m.cve_id
 JOIN asset_refs r ON r.id=m.asset_ref_id
@@ -356,10 +361,25 @@ JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+countWhere+` GROUP BY m.tria
 		}
 		page.Counts[state] = count
 	}
-	if filter.State == "inactive" {
-		page.Counts["inactive"] = page.Total
+	if err := countRows.Err(); err != nil {
+		return nil, err
 	}
-	return page, countRows.Err()
+
+	// Inactive history is a separate tab, not a triage state. Count it with
+	// the same non-state filters so the tab stays accurate regardless of
+	// which state is currently selected.
+	inactiveFilter := filter
+	inactiveFilter.State = "inactive"
+	inactiveWhere, inactiveArgs := riskQueueWhere(inactiveFilter, false)
+	var inactiveCount int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM risk_intel_matches m
+JOIN risk_intel_cves c ON c.cve_id=m.cve_id
+JOIN asset_refs r ON r.id=m.asset_ref_id
+JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+inactiveWhere, inactiveArgs...).Scan(&inactiveCount); err != nil {
+		return nil, err
+	}
+	page.Counts["inactive"] = inactiveCount
+	return page, nil
 }
 
 func (s *RiskCalendarStore) GetMatch(ctx context.Context, id int64) (*RiskIntelMatchDetail, error) {
