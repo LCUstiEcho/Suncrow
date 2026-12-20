@@ -51,6 +51,7 @@ English: [Documentation index](README.md)
 | [`asset-plane-deepening-design.zh-CN.md`](asset-plane-deepening-design.zh-CN.md) | 资产页下一轮深化：外网排序/详情关联/治理中心，内网截图与检索对齐，云数据源修复。 | 设计 / 已实施 |
 | [`asset-company-optimization-design.zh-CN.md`](asset-company-optimization-design.zh-CN.md) | 资产与企业下一轮优化：风险优先级排序、企业重点资产、三域工具对齐、保存视图、重复合并预演、字段来源、归属与归档、企业分析与 Agent 口径。 | 设计 / 已实施 |
 | [`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md) | 发现页评审：计数与资产口径一致、查询与刷新成本、交互收敛。 | 设计 / 待评审 |
+| [`risk-asset-company-review-and-optimization.zh-CN.md`](risk-asset-company-review-and-optimization.zh-CN.md) | 风险 / 资产 / 企业下一轮总方案：统一发现事实口径、风险情报处置队列、企业决策驾驶舱、资产缺口与规模治理。 | 设计 / 待评审 |
 | [`collection-plugins.zh-CN.md`](collection-plugins.zh-CN.md) | 声明式 HTTP JSON 采集清单、Ed25519 签名、注册源、隔离与撤销。 | 指南 |
 | [`asset-ingest-hooks.zh-CN.md`](asset-ingest-hooks.zh-CN.md) | 持久化 outbox 投递、HMAC 签名、过滤、SSRF 防护与重试语义。 | 指南 |
 | [`scan-content-sources.zh-CN.md`](scan-content-sources.zh-CN.md) | 签名扫描内容源、更新流程与校验规则。 | 指南 |
