@@ -7,12 +7,14 @@ import {
   ChevronDown,
   Download,
   KeyRound,
+  Link2,
   LogOut,
   Pencil,
   Power,
   RefreshCw,
   Search,
   ShieldCheck,
+  Unlink,
   UserCog,
   UserPlus,
 } from "lucide-react";
@@ -45,6 +47,8 @@ const ACTION_FILTERS = [
   { value: "user.session_revoke", label: "Session revoked" },
   { value: "user.sessions_revoke_all", label: "All sessions revoked" },
   { value: "user.sessions_revoke_others", label: "Other sessions revoked" },
+  { value: "user.identity_link", label: "Identity linked" },
+  { value: "user.identity_unlink", label: "Identity unlinked" },
 ] as const;
 
 function eventMeta(action: string) {
@@ -109,6 +113,18 @@ function eventMeta(action: string) {
         icon: LogOut,
         className: "border-border bg-muted/40 text-muted-foreground",
       };
+    case "user.identity_link":
+      return {
+        label: t("Identity linked"),
+        icon: Link2,
+        className: "border-sky-500/30 bg-sky-500/5 text-sky-700 dark:text-sky-400",
+      };
+    case "user.identity_unlink":
+      return {
+        label: t("Identity unlinked"),
+        icon: Unlink,
+        className: "border-border bg-muted/40 text-muted-foreground",
+      };
     default:
       return {
         label: action.replace(/^user\./, "").replaceAll("_", " "),
@@ -126,11 +142,13 @@ export function AccountChangesPanel() {
   const [loading, setLoading] = React.useState(true);
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
+  const seqRef = React.useRef(0);
 
   const hasFilters = query.trim() !== "" || action !== "all";
 
   const fetchPage = React.useCallback(
     async (cursor?: { cursor: number; before: string }) => {
+      const seq = ++seqRef.current;
       const out = await api.adminAudit({
         scope: "user",
         query: query.trim(),
@@ -139,6 +157,7 @@ export function AccountChangesPanel() {
         cursor: cursor?.cursor,
         limit: 50,
       });
+      if (seq !== seqRef.current) return;
       setEvents((current) => (cursor ? [...current, ...out.events] : out.events));
       const last = out.events[out.events.length - 1];
       setNext(out.nextCursor && last ? { cursor: out.nextCursor, before: last.occurred_at } : null);
@@ -213,7 +232,7 @@ export function AccountChangesPanel() {
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
         <span>
           {t(
-            "Shows account creation, role, status, password and session changes. Sign-ins are listed under Login audit.",
+            "Shows account creation, role, status, password, identity and session changes. Sign-ins are listed under Login audit.",
           )}
         </span>
       </div>
@@ -245,7 +264,7 @@ export function AccountChangesPanel() {
               </Select>
               <span className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
                 <UserCog className="size-3.5" />
-                {t("{count} changes", { count: events.length })}
+                {t("{count} loaded", { count: events.length })}
               </span>
               <Button size="sm" variant="outline" onClick={() => void exportCSV()} disabled={exporting}>
                 {exporting ? <RefreshCw className="size-4 animate-spin" /> : <Download className="size-4" />}

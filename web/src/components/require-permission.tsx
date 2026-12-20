@@ -1,6 +1,6 @@
 "use client";
 
-import type * as React from "react";
+import * as React from "react";
 
 import Link from "next/link";
 
@@ -18,8 +18,36 @@ export function RequirePermission({
   readonly permission: string;
   readonly children: React.ReactNode;
 }) {
-  const { role, loading, can } = useAuth();
+  const { role, loading, error, refreshMe, can } = useAuth();
+  const [retrying, setRetrying] = React.useState(false);
   if (loading) return null;
+  if (error) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center p-6">
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <ShieldAlert className="size-5 text-destructive" />
+              {t("Unable to load your account")}
+            </CardTitle>
+            <CardDescription>{error}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button
+              type="button"
+              disabled={retrying}
+              onClick={() => {
+                setRetrying(true);
+                void refreshMe().finally(() => setRetrying(false));
+              }}
+            >
+              {retrying ? t("Loading…") : t("Retry")}
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
   if (can(permission)) return <>{children}</>;
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-6">
@@ -30,7 +58,7 @@ export function RequirePermission({
             {t("You do not have permission to perform this action.")}
           </CardTitle>
           <CardDescription>
-            {t("Your role: {role}. Required permission: {permission}.", { role, permission })}
+            {t("Your role: {role}. Required permission: {permission}.", { role: role ?? t("Unknown"), permission })}
           </CardDescription>
         </CardHeader>
         <CardContent>

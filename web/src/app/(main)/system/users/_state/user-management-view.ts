@@ -98,6 +98,21 @@ export function accountAuditDetailText(event: UserAuditEvent) {
         return t("Revoked {count} sessions.", { count: after.revoked });
       }
       return t("Sessions were revoked.");
+    case "user.identity_link":
+    case "user.identity_unlink": {
+      const linked = event.action === "user.identity_link";
+      const payload = linked ? after : (after ?? before);
+      if (payload && (typeof payload.provider_id === "string" || typeof payload.subject === "string")) {
+        const values = {
+          provider: typeof payload.provider_id === "string" ? payload.provider_id : "—",
+          subject: typeof payload.subject === "string" ? payload.subject : "—",
+        };
+        return linked
+          ? t("Microsoft identity linked: {provider} · {subject}", values)
+          : t("Microsoft identity unlinked: {provider} · {subject}", values);
+      }
+      return linked ? t("Microsoft identity linked.") : t("Microsoft identity unlinked.");
+    }
     default:
       return t("Account settings were updated.");
   }

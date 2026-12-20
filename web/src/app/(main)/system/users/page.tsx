@@ -103,16 +103,23 @@ export default function UsersPage() {
   const [detailRole, setDetailRole] = React.useState<UserRole>("operator");
   const [sessions, setSessions] = React.useState<UserSession[]>([]);
   const [revokingAllSessions, setRevokingAllSessions] = React.useState(false);
+  const [revokingSessionID, setRevokingSessionID] = React.useState<string | null>(null);
   const [identities, setIdentities] = React.useState<UserIdentity[]>([]);
   const [microsoftProviderID, setMicrosoftProviderID] = React.useState("");
   const [identitySubject, setIdentitySubject] = React.useState("");
   const [linkingIdentity, setLinkingIdentity] = React.useState(false);
+  const [unlinkingIdentityID, setUnlinkingIdentityID] = React.useState<number | null>(null);
+  const [savingDetail, setSavingDetail] = React.useState(false);
+  const [resettingPassword, setResettingPassword] = React.useState(false);
+  const [togglingDisabled, setTogglingDisabled] = React.useState(false);
   const [audit, setAudit] = React.useState<UserAuditEvent[]>([]);
+  const listSeq = React.useRef(0);
+  const detailSeq = React.useRef(0);
 
   const hasFilters = query.trim() !== "" || role !== "all" || status !== "all";
   const summary = summarizeUsers(users);
   const breakGlass = users.find((u) => u.is_break_glass) ?? breakGlassUser;
-  const editingSelf = Boolean(selected && String(selected.id) === currentUser.id);
+  const editingSelf = Boolean(selected && currentUser && String(selected.id) === currentUser.id);
 
   function clearFilters() {
     setQuery("");
@@ -121,7 +128,9 @@ export default function UsersPage() {
   }
 
   const load = React.useCallback(async () => {
+    const seq = ++listSeq.current;
     setLoading(true);
+    setLoadingMore(false);
     try {
       const out = await api.adminUsers({
         query: query.trim(),
@@ -129,19 +138,21 @@ export default function UsersPage() {
         status: status === "all" ? "" : status,
         limit: 50,
       });
+      if (seq !== listSeq.current) return;
       setUsers(out.users);
       setNextCursor(out.nextCursor);
       const nextBreakGlass = out.users.find((u) => u.is_break_glass);
       if (nextBreakGlass) setBreakGlassUser(nextBreakGlass);
     } catch (err) {
-      toast.error((err as Error).message);
+      if (seq === listSeq.current) toast.error((err as Error).message);
     } finally {
-      setLoading(false);
+      if (seq === listSeq.current) setLoading(false);
     }
   }, [query, role, status]);
 
   async function loadMore() {
     if (!nextCursor || loadingMore) return;
+    const seq = listSeq.current;
     setLoadingMore(true);
     try {
       const out = await api.adminUsers({
@@ -151,6 +162,7 @@ export default function UsersPage() {
         cursor: nextCursor,
         limit: 50,
       });
+      if (seq !== listSeq.current) return;
       setUsers((current) => {
         const seen = new Set(current.map((user) => user.id));
         return [...current, ...out.users.filter((user) => !seen.has(user.id))];
@@ -159,9 +171,9 @@ export default function UsersPage() {
       const nextBreakGlass = out.users.find((u) => u.is_break_glass);
       if (nextBreakGlass) setBreakGlassUser(nextBreakGlass);
     } catch (err) {
-      toast.error((err as Error).message);
+      if (seq === listSeq.current) toast.error((err as Error).message);
     } finally {
-      setLoadingMore(false);
+      if (seq === listSeq.current) setLoadingMore(false);
     }
   }
 
@@ -172,21 +184,23 @@ export default function UsersPage() {
   }, [activeTab, load]);
 
   async function openUser(id: number) {
+    const seq = ++detailSeq.current;
     try {
       const [detail, list] = await Promise.all([api.adminUser(id), api.adminUserSessions(id)]);
-      setSelected(detail.user);
-      setDetailName(detail.user.display_name);
-      setDetailEmail(detail.user.email ?? "");
-      setDetailRole(detail.user.role);
+      const auditPage = await api.adminAudit({ target: detail.user.username, limit: 20 });
+      if (seq !== detailSeq.current) return;
+      setAudit(auditPage.events);
       setSessions(list);
       setIdentities(detail.identities);
       setMicrosoftProviderID(detail.microsoft_provider_id ?? "");
       setIdentitySubject("");
+      setSelected(detail.user);
+      setDetailName(detail.user.display_name);
+      setDetailEmail(detail.user.email ?? "");
+      setDetailRole(detail.user.role);
       setDetailOpen(true);
-      const auditPage = await api.adminAudit({ target: detail.user.username, limit: 20 });
-      setAudit(auditPage.events);
     } catch (err) {
-      toast.error((err as Error).message);
+      if (seq === detailSeq.current) toast.error((err as Error).message);
     }
   }
 
@@ -215,7 +229,8 @@ export default function UsersPage() {
   }
 
   async function saveDetail() {
-    if (!selected) return;
+    if (!selected || savingDetail) return;
+    setSavingDetail(true);
     try {
       const out = await api.adminUpdateUser(selected.id, {
         display_name: detailName.trim(),
@@ -227,11 +242,15 @@ export default function UsersPage() {
       void load();
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setSavingDetail(false);
     }
   }
 
   async function resetPassword() {
-    if (!selected) return;
+    if (!selected || resettingPassword) return;
+    if (!window.confirm(t("Reset this user's password and sign out all sessions?"))) return;
+    setResettingPassword(true);
     try {
       const out = await api.adminResetUserPassword(selected.id);
       setTempPassword(out.temporary_password);
@@ -240,13 +259,16 @@ export default function UsersPage() {
       void load();
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setResettingPassword(false);
     }
   }
 
   async function toggleDisabled() {
-    if (!selected) return;
+    if (!selected || togglingDisabled) return;
     const disable = !selected.disabled_at;
     if (!window.confirm(disable ? t("Disable this user and sign out all sessions?") : t("Enable this user?"))) return;
+    setTogglingDisabled(true);
     try {
       if (disable) await api.adminDisableUser(selected.id);
       else await api.adminEnableUser(selected.id);
@@ -257,16 +279,23 @@ export default function UsersPage() {
       void load();
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setTogglingDisabled(false);
     }
   }
 
   async function revokeSession(sid: string) {
-    if (!selected) return;
+    if (!selected || revokingSessionID) return;
+    if (!window.confirm(t("Revoke this session?"))) return;
+    setRevokingSessionID(sid);
     try {
       await api.adminRevokeUserSession(selected.id, sid);
       setSessions((prev) => prev.filter((s) => s.id !== sid));
+      toast.success(t("Session revoked"));
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setRevokingSessionID(null);
     }
   }
 
@@ -306,15 +335,23 @@ export default function UsersPage() {
   }
 
   async function unlinkIdentity(identity: UserIdentity) {
-    if (!selected) return;
+    if (!selected || unlinkingIdentityID !== null) return;
     if (!window.confirm(t("Remove this Microsoft identity from the account?"))) return;
+    setUnlinkingIdentityID(identity.id);
     try {
       await api.adminUnlinkUserIdentity(selected.id, identity.id);
       setIdentities((current) => current.filter((item) => item.id !== identity.id));
       toast.success(t("Microsoft identity removed"));
     } catch (err) {
       toast.error((err as Error).message);
+    } finally {
+      setUnlinkingIdentityID(null);
     }
+  }
+
+  function disabledToggleLabel() {
+    if (togglingDisabled) return t("Working…");
+    return selected?.disabled_at ? t("Enable") : t("Disable");
   }
 
   return (
@@ -874,8 +911,8 @@ export default function UsersPage() {
                     )}
                     <div className="mt-4 flex flex-1 flex-col justify-end">
                       <div className="flex justify-end border-t pt-4">
-                        <Button className="w-full sm:w-auto sm:min-w-28" onClick={saveDetail}>
-                          {t("Save changes")}
+                        <Button className="w-full sm:w-auto sm:min-w-28" disabled={savingDetail} onClick={saveDetail}>
+                          {savingDetail ? t("Saving…") : t("Save changes")}
                         </Button>
                       </div>
                     </div>
@@ -903,12 +940,24 @@ export default function UsersPage() {
                       </div>
                     </dl>
                     <div className="mt-auto grid gap-2 pt-4">
-                      <Button size="sm" variant="outline" className="w-full" onClick={resetPassword}>
-                        <KeyRound className="size-4" /> {t("Reset password")}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="w-full"
+                        disabled={resettingPassword || togglingDisabled}
+                        onClick={resetPassword}
+                      >
+                        {resettingPassword ? (
+                          <RefreshCw className="size-4 animate-spin" />
+                        ) : (
+                          <KeyRound className="size-4" />
+                        )}
+                        {resettingPassword ? t("Resetting…") : t("Reset password")}
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={resettingPassword || togglingDisabled}
                         className={cn(
                           "w-full",
                           selected.disabled_at
@@ -917,7 +966,12 @@ export default function UsersPage() {
                         )}
                         onClick={toggleDisabled}
                       >
-                        <UserRoundX className="size-4" /> {selected.disabled_at ? t("Enable") : t("Disable")}
+                        {togglingDisabled ? (
+                          <RefreshCw className="size-4 animate-spin" />
+                        ) : (
+                          <UserRoundX className="size-4" />
+                        )}
+                        {disabledToggleLabel()}
                       </Button>
                     </div>
                   </section>
@@ -964,10 +1018,15 @@ export default function UsersPage() {
                               type="button"
                               size="sm"
                               variant="ghost"
+                              disabled={unlinkingIdentityID !== null}
                               className="h-7 shrink-0 px-2 text-muted-foreground hover:text-destructive"
                               onClick={() => void unlinkIdentity(identity)}
                             >
-                              <Trash2 className="size-3.5" />
+                              {unlinkingIdentityID === identity.id ? (
+                                <RefreshCw className="size-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="size-3.5" />
+                              )}
                               {t("Remove")}
                             </Button>
                           </div>
@@ -1060,9 +1119,11 @@ export default function UsersPage() {
                             <Button
                               size="sm"
                               variant="ghost"
+                              disabled={revokingSessionID !== null}
                               className="h-7 shrink-0 px-2"
                               onClick={() => revokeSession(session.id)}
                             >
+                              {revokingSessionID === session.id && <RefreshCw className="size-3.5 animate-spin" />}
                               {t("Revoke")}
                             </Button>
                           </div>

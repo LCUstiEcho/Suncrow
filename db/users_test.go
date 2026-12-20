@@ -751,3 +751,212 @@ func TestUserCreateAndLifecycle(t *testing.T) {
 		t.Fatalf("EnableUser(missing) = %v, %v", ok, err)
 	}
 }
+
+func TestUserProfileValidation(t *testing.T) {
+	_, d := openScratch(t, "users_validation")
+
+	validEmail := "alice@example.com"
+	longName := strings.Repeat("a", DisplayNameMaxChars+1)
+	longEmail := strings.Repeat("a", EmailMaxChars-11) + "@example.com"
+	badEmail := "not-an-email"
+	namedEmail := "Alice <alice@example.com>"
+	controlName := "Ali\x00ce"
+
+	for _, tc := range []struct {
+		name   string
+		new    NewUser
+		wantOK bool
+	}{
+		{name: "valid", new: NewUser{Username: "alice", DisplayName: "Alice", Email: &validEmail}, wantOK: true},
+		{name: "empty display name and email", new: NewUser{Username: "bob"}, wantOK: true},
+		{name: "long display name", new: NewUser{Username: "long-name", DisplayName: longName}},
+		{name: "control character in display name", new: NewUser{Username: "control-name", DisplayName: controlName}},
+		{name: "long email", new: NewUser{Username: "long-email", Email: &longEmail}},
+		{name: "malformed email", new: NewUser{Username: "bad-email", Email: &badEmail}},
+		{name: "email with display name", new: NewUser{Username: "named-email", Email: &namedEmail}},
+	} {
+		created, err := d.CreateUser(tc.new)
+		if tc.wantOK {
+			if err != nil || created == nil {
+				t.Fatalf("%s: CreateUser = %+v, %v", tc.name, created, err)
+			}
+			continue
+		}
+		if created != nil || !errors.Is(err, ErrUserInvalid) {
+			t.Fatalf("%s: CreateUser = %+v, %v; want ErrUserInvalid", tc.name, created, err)
+		}
+	}
+
+	alice, err := d.GetUserByUsername("alice")
+	if err != nil || alice == nil {
+		t.Fatalf("lookup alice = %+v, %v", alice, err)
+	}
+	for _, tc := range []struct {
+		name        string
+		display     string
+		email       *string
+		wantInvalid bool
+	}{
+		{name: "valid update", display: "Alice Renamed", email: &validEmail},
+		{name: "empty email", display: "Alice", email: nil},
+		{name: "long display name", display: longName, email: &validEmail, wantInvalid: true},
+		{name: "malformed email", display: "Alice", email: &badEmail, wantInvalid: true},
+	} {
+		ok, err := d.UpdateUserProfile(alice.ID, tc.display, tc.email)
+		if tc.wantInvalid {
+			if ok || !errors.Is(err, ErrUserInvalid) {
+				t.Fatalf("%s: UpdateUserProfile = %v, %v; want ErrUserInvalid", tc.name, ok, err)
+			}
+			continue
+		}
+		if !ok || err != nil {
+			t.Fatalf("%s: UpdateUserProfile = %v, %v", tc.name, ok, err)
+		}
+	}
+}
+
+func TestAdminUpdateUserTransactional(t *testing.T) {
+	_, d := openScratch(t, "users_admin_update")
+	suncrow := mustBreakGlass(t, d)
+
+	email := "target@example.com"
+	target, err := d.CreateUser(NewUser{
+		Username: "target", DisplayName: "Target", Email: &email,
+		Role: UserRoleAdmin, PasswordHash: "h",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := suncrow.ID
+
+	if _, _, err := d.AdminUpdateUser(AdminUserUpdate{
+		ID: suncrow.ID, DisplayName: suncrow.DisplayName, Role: UserRoleOperator,
+		ActorUserID: &target.ID, ActorID: target.Username,
+	}); !errors.Is(err, ErrBreakGlassAdmin) {
+		t.Fatalf("demote break-glass = %v, want ErrBreakGlassAdmin", err)
+	}
+	if _, _, err := d.AdminUpdateUser(AdminUserUpdate{
+		ID: suncrow.ID, DisplayName: suncrow.DisplayName, Role: UserRoleOperator,
+		ActorUserID: &actor, ActorID: suncrow.Username,
+	}); !errors.Is(err, ErrSelfRoleChange) {
+		t.Fatalf("self demote of break-glass = %v, want ErrSelfRoleChange first", err)
+	}
+
+	updated, changed, err := d.AdminUpdateUser(AdminUserUpdate{
+		ID: target.ID, DisplayName: "Target Renamed", Email: nil, Role: UserRoleOperator,
+		ActorUserID: &actor, ActorID: suncrow.Username, RemoteAddr: "203.0.113.9",
+	})
+	if err != nil || !changed || updated == nil {
+		t.Fatalf("AdminUpdateUser = %+v, %v, %v", updated, changed, err)
+	}
+	if updated.Role != UserRoleOperator || updated.DisplayName != "Target Renamed" || updated.Email != nil {
+		t.Fatalf("updated user = %+v", updated)
+	}
+	var updates, roleChanges int
+	if err := d.QueryRow(`SELECT count(*) FROM audit_events WHERE action='user.update' AND target=$1`, target.Username).Scan(&updates); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT count(*) FROM audit_events WHERE action='user.role_change' AND target=$1`, target.Username).Scan(&roleChanges); err != nil {
+		t.Fatal(err)
+	}
+	if updates != 1 || roleChanges != 1 {
+		t.Fatalf("audit user.update=%d user.role_change=%d, want 1 and 1", updates, roleChanges)
+	}
+	var auditActor, auditRemote string
+	if err := d.QueryRow(`SELECT actor_id, remote_addr FROM audit_events WHERE action='user.role_change' AND target=$1`, target.Username).Scan(&auditActor, &auditRemote); err != nil {
+		t.Fatal(err)
+	}
+	if auditActor != suncrow.Username || auditRemote != "203.0.113.9" {
+		t.Fatalf("role_change audit actor=%q remote=%q", auditActor, auditRemote)
+	}
+
+	targetID := target.ID
+	if _, _, err := d.AdminUpdateUser(AdminUserUpdate{
+		ID: target.ID, DisplayName: "Self", Role: UserRoleAdmin,
+		ActorUserID: &targetID, ActorID: target.Username,
+	}); !errors.Is(err, ErrSelfRoleChange) {
+		t.Fatalf("self role change = %v, want ErrSelfRoleChange", err)
+	}
+	selfUpdated, selfChanged, err := d.AdminUpdateUser(AdminUserUpdate{
+		ID: target.ID, DisplayName: "Self Edited", Role: UserRoleOperator,
+		ActorUserID: &targetID, ActorID: target.Username,
+	})
+	if err != nil || selfChanged || selfUpdated == nil || selfUpdated.DisplayName != "Self Edited" || selfUpdated.Role != UserRoleOperator {
+		t.Fatalf("self profile update = %+v, %v, %v", selfUpdated, selfChanged, err)
+	}
+
+	badEmail := "not-an-email"
+	if _, _, err := d.AdminUpdateUser(AdminUserUpdate{
+		ID: target.ID, DisplayName: "Target", Email: &badEmail, Role: UserRoleOperator,
+		ActorUserID: &actor, ActorID: suncrow.Username,
+	}); !errors.Is(err, ErrUserInvalid) {
+		t.Fatalf("bad email = %v, want ErrUserInvalid", err)
+	}
+	if _, _, err := d.AdminUpdateUser(AdminUserUpdate{
+		ID: target.ID, DisplayName: "Target", Role: "root",
+		ActorUserID: &actor, ActorID: suncrow.Username,
+	}); !errors.Is(err, ErrUserInvalid) {
+		t.Fatalf("bad role = %v, want ErrUserInvalid", err)
+	}
+	if missing, _, err := d.AdminUpdateUser(AdminUserUpdate{ID: -1, DisplayName: "x", Role: UserRoleOperator}); missing != nil || err != nil {
+		t.Fatalf("missing user = %+v, %v", missing, err)
+	}
+
+	if _, err := d.Exec(`UPDATE users SET is_break_glass=FALSE WHERE id=$1`, suncrow.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.AdminUpdateUser(AdminUserUpdate{
+		ID: suncrow.ID, DisplayName: suncrow.DisplayName, Role: UserRoleOperator,
+		ActorUserID: &targetID, ActorID: target.Username,
+	}); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("demote last admin = %v, want ErrLastAdmin", err)
+	}
+	if err := d.QueryRow(`SELECT count(*) FROM audit_events WHERE action='user.update' AND target=$1`, target.Username).Scan(&updates); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT count(*) FROM audit_events WHERE action='user.role_change' AND target=$1`, target.Username).Scan(&roleChanges); err != nil {
+		t.Fatal(err)
+	}
+	if updates != 2 || roleChanges != 1 {
+		t.Fatalf("failed updates wrote audit: user.update=%d user.role_change=%d, want 2 and 1", updates, roleChanges)
+	}
+	if got, err := d.GetUserByID(suncrow.ID); err != nil || got == nil || got.Role != UserRoleAdmin {
+		t.Fatalf("last admin role changed: %+v, %v", got, err)
+	}
+}
+
+func TestCreateSessionCheckedRejectsChangedPassword(t *testing.T) {
+	_, d := openScratch(t, "users_session_checked")
+	user, err := d.CreateUser(NewUser{Username: "race", PasswordHash: "hash-old", Role: UserRoleOperator})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := d.CreateSessionChecked("race-wrong", user.ID, time.Now().Add(time.Hour), "", "", "hash-other"); !errors.Is(err, ErrUserCredentialsChanged) {
+		t.Fatalf("mismatched hash = %v, want ErrUserCredentialsChanged", err)
+	}
+	if session, err := d.GetSession("race-wrong"); err != nil || session != nil {
+		t.Fatalf("session after mismatched hash = %+v, %v; want none", session, err)
+	}
+	if _, err := d.CreateSessionChecked("race-ok", user.ID, time.Now().Add(time.Hour), "", "", "hash-old"); err != nil {
+		t.Fatalf("matching hash: %v", err)
+	}
+	if ok, err := d.SetUserPassword(user.ID, "hash-new"); !ok || err != nil {
+		t.Fatalf("SetUserPassword = %v, %v", ok, err)
+	}
+	if _, err := d.CreateSessionChecked("race-stale", user.ID, time.Now().Add(time.Hour), "", "", "hash-old"); !errors.Is(err, ErrUserCredentialsChanged) {
+		t.Fatalf("stale hash after reset = %v, want ErrUserCredentialsChanged", err)
+	}
+	if ok, err := d.DisableUser(user.ID); !ok || err != nil {
+		t.Fatalf("DisableUser = %v, %v", ok, err)
+	}
+	if _, err := d.CreateSessionChecked("race-disabled", user.ID, time.Now().Add(time.Hour), "", "", "hash-new"); !errors.Is(err, ErrUserDisabled) {
+		t.Fatalf("disabled user = %v, want ErrUserDisabled", err)
+	}
+	if _, err := d.CreateSessionChecked("race-empty", user.ID, time.Now().Add(time.Hour), "", "", ""); !errors.Is(err, ErrUserInvalid) {
+		t.Fatalf("empty expected hash = %v, want ErrUserInvalid", err)
+	}
+	if _, err := d.CreateSessionChecked("", user.ID, time.Now().Add(time.Hour), "", "", "hash-new"); !errors.Is(err, ErrSessionIDNeeded) {
+		t.Fatalf("empty session id = %v, want ErrSessionIDNeeded", err)
+	}
+}

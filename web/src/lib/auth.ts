@@ -47,24 +47,4 @@ export const auth = {
     localStorage.removeItem(TOKEN_KEY);
     clearTokenCookie();
   },
-
-  // Parse the current user from the JWT payload's sub field; display only, no signature verification.
-  getCurrentUser(): CurrentUser | null {
-    const token = this.getToken();
-    if (!token) return null;
-    try {
-      const parts = token.split(".");
-      if (parts.length !== 3) return null;
-      // base64url → base64
-      const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
-      // New tokens carry the numeric user id in sub. Until the profile endpoint
-      // supplies the display identity, the single-account UI still shows Suncrow.
-      const subject = String(payload.sub ?? "");
-      const username = /^\d+$/.test(subject) ? "Suncrow" : subject || "Suncrow";
-      const name = username === "Suncrow" ? "Suncrow" : username;
-      return { id: "1", name, username, email: "", avatar: "", role: "operator" };
-    } catch {
-      return null;
-    }
-  },
 };

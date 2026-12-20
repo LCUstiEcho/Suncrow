@@ -267,3 +267,96 @@ func doAPI(t *testing.T, h http.Handler, method, path, token, body string) *http
 	h.ServeHTTP(rec, r)
 	return rec
 }
+
+func TestAdminUsersAPIValidatesInputAndWritesAudit(t *testing.T) {
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		db.SkipPGUnavailable(t, err)
+	}
+	defer m.Close()
+	if m.pg == nil {
+		db.SkipNoPG(t)
+	}
+	td := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	prevOut := setupTokenOut
+	setupTokenOut = io.Discard
+	defer func() { setupTokenOut = prevOut }()
+	s := New(ctx, m, td, td, td)
+	defer stopTestServer(t, s, cancel)
+	h := s.Handler()
+
+	suffix := time.Now().UnixNano()
+	adminName := fmt.Sprintf("audit-admin-%d", suffix)
+	hash, err := bcrypt.GenerateFromPassword([]byte("admin-pass-1"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := m.pg.CreateUser(db.NewUser{
+		Username: adminName, DisplayName: adminName, PasswordHash: string(hash), Role: db.UserRoleAdmin,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM users WHERE id=$1`, admin.ID) })
+	loginRec := doAPI(t, h, http.MethodPost, "/api/auth/login", "",
+		fmt.Sprintf(`{"username":%q,"password":"admin-pass-1"}`, adminName))
+	var loginOut struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(loginRec.Body.Bytes(), &loginOut); err != nil || loginOut.Token == "" {
+		t.Fatalf("login = %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	adminToken := loginOut.Token
+
+	createdName := fmt.Sprintf("audit-target-%d", suffix)
+	rec := doAPI(t, h, http.MethodPost, "/api/admin/users", adminToken,
+		fmt.Sprintf(`{"username":%q,"display_name":"Target","role":"operator"}`, createdName))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create user = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("create user Cache-Control = %q, want no-store", got)
+	}
+	var created struct {
+		User db.User `json:"user"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.User.ID == 0 {
+		t.Fatalf("create payload = %s, %v", rec.Body.String(), err)
+	}
+	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM users WHERE id=$1`, created.User.ID) })
+	userPath := fmt.Sprintf("/api/admin/users/%d", created.User.ID)
+
+	for _, body := range []string{
+		`{"email":"not-an-email"}`,
+		fmt.Sprintf(`{"display_name":%q}`, strings.Repeat("x", 129)),
+		`{"role":"root"}`,
+	} {
+		bad := doAPI(t, h, http.MethodPatch, userPath, adminToken, body)
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("PATCH %s = %d %s, want 400", body, bad.Code, bad.Body.String())
+		}
+	}
+
+	patched := doAPI(t, h, http.MethodPatch, userPath, adminToken,
+		`{"display_name":"Target Renamed","email":"target@example.com","role":"viewer"}`)
+	if patched.Code != http.StatusOK || !strings.Contains(patched.Body.String(), `"role":"viewer"`) ||
+		!strings.Contains(patched.Body.String(), `"display_name":"Target Renamed"`) {
+		t.Fatalf("PATCH user = %d %s", patched.Code, patched.Body.String())
+	}
+	for _, action := range []string{"user.update", "user.role_change"} {
+		auditRec := doAPI(t, h, http.MethodGet,
+			"/api/admin/audit?scope=user&action="+action+"&target="+createdName+"&limit=10", adminToken, "")
+		if auditRec.Code != http.StatusOK || !strings.Contains(auditRec.Body.String(), `"action":"`+action+`"`) {
+			t.Fatalf("audit %s = %d %s", action, auditRec.Code, auditRec.Body.String())
+		}
+	}
+
+	resetRec := doAPI(t, h, http.MethodPost, userPath+"/reset-password", adminToken, "")
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("reset password = %d %s", resetRec.Code, resetRec.Body.String())
+	}
+	if got := resetRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("reset password Cache-Control = %q, want no-store", got)
+	}
+}

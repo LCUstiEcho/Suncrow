@@ -64,6 +64,12 @@ function eventMeta(action: string) {
         icon: KeyRound,
         className: "border-amber-500/30 bg-amber-500/5 text-amber-700 dark:text-amber-400",
       };
+    case "auth.setup":
+      return {
+        label: t("Initial password set"),
+        icon: KeyRound,
+        className: "border-sky-500/30 bg-sky-500/5 text-sky-700 dark:text-sky-400",
+      };
     default:
       return {
         label: action,
@@ -84,11 +90,13 @@ export function LoginAuditPanel({ defaultQuery = "" }: { defaultQuery?: string }
   const [loading, setLoading] = React.useState(true);
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
+  const seqRef = React.useRef(0);
 
   const hasFilters = query.trim() !== "" || ip.trim() !== "" || result !== "all" || range !== "all";
 
   const fetchPage = React.useCallback(
     async (cursor?: { cursor: number; before: string }) => {
+      const seq = ++seqRef.current;
       const out = await api.adminAuthAudit({
         query: query.trim(),
         ip: ip.trim(),
@@ -98,6 +106,7 @@ export function LoginAuditPanel({ defaultQuery = "" }: { defaultQuery?: string }
         cursor: cursor?.cursor,
         limit: 50,
       });
+      if (seq !== seqRef.current) return;
       setSummary(out.summary);
       setEvents((prev) => (cursor ? [...prev, ...out.events] : out.events));
       const last = out.events[out.events.length - 1];
@@ -200,6 +209,9 @@ export function LoginAuditPanel({ defaultQuery = "" }: { defaultQuery?: string }
           tone="primary"
         />
       </div>
+      <p className="text-muted-foreground text-xs leading-relaxed">
+        {t("Summary counts follow the account, IP and time filters, but ignore the event type filter.")}
+      </p>
 
       <Card className="overflow-hidden">
         <CardHeader className="gap-0 border-b bg-muted/20 px-4 py-3">
@@ -249,7 +261,7 @@ export function LoginAuditPanel({ defaultQuery = "" }: { defaultQuery?: string }
               </Select>
               <span className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
                 <ShieldAlert className="size-3.5" />
-                {t("{count} events", { count: events.length })}
+                {t("{count} loaded", { count: events.length })}
               </span>
               <Button size="sm" variant="outline" onClick={() => void exportCSV()} disabled={exporting}>
                 {exporting ? <RefreshCw className="size-4 animate-spin" /> : <Download className="size-4" />}

@@ -47,8 +47,19 @@ export function AccountMenu() {
     window.location.href = "/login";
   }
 
-  const currentRoleLabel = roleLabel(user.role);
+  if (!user) {
+    return (
+      <Button variant="ghost" size="icon" className="rounded-full" disabled aria-label={t("Loading…")}>
+        <Avatar className="size-7 rounded-full ring-1 ring-border/50">
+          <AvatarFallback className="rounded-full bg-muted text-muted-foreground">
+            <UserRound className="size-3.5" />
+          </AvatarFallback>
+        </Avatar>
+      </Button>
+    );
+  }
 
+  const currentRoleLabel = roleLabel(user.role);
   return (
     <>
       <DropdownMenu>

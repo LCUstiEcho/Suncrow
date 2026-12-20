@@ -3,18 +3,12 @@
 import type { CurrentUser } from "@/lib/auth";
 import { useAuth } from "@/providers/auth-provider";
 
-const FALLBACK: CurrentUser = {
-  id: "1",
-  name: "Suncrow",
-  username: "Suncrow",
-  email: "",
-  avatar: "",
-  role: "operator",
-};
-
-export function useCurrentUser(): CurrentUser {
+// Returns null until /api/auth/me has resolved. Callers render a neutral
+// placeholder instead of inventing an identity: a failed /me must never look
+// like a signed-in operator.
+export function useCurrentUser(): CurrentUser | null {
   const { user } = useAuth();
-  if (!user) return FALLBACK;
+  if (!user) return null;
   return {
     id: String(user.id),
     name: user.display_name || user.username,

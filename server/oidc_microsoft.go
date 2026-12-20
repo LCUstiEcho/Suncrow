@@ -573,7 +573,7 @@ func (s *Server) microsoftSSOCallback(w http.ResponseWriter, r *http.Request) {
 		fail("account_disabled", user)
 		return
 	}
-	token, session, err := s.newUserSession(r, user, microsoftOIDCSessionTTL)
+	token, session, err := s.newUserSession(r, user, microsoftOIDCSessionTTL, "")
 	if err != nil {
 		if errors.Is(err, db.ErrUserDisabled) {
 			fail("account_disabled", user)

@@ -201,6 +201,7 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditUserChange(r, "user.create", user.Username, nil, map[string]any{"role": user.Role})
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 201, map[string]any{
 		"user": user, "temporary_password": pw, "must_change_password": true,
 	})
@@ -235,24 +236,9 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "user not found")
 		return
 	}
-	before := map[string]any{"display_name": user.DisplayName, "email": user.Email, "role": user.Role}
+	role := user.Role
 	if req.Role != nil {
-		role := strings.TrimSpace(*req.Role)
-		if p := s.requestPrincipal(r); p != nil && p.User != nil && p.User.ID == id && role != user.Role {
-			writeErr(w, 409, "you cannot change your own role")
-			return
-		}
-		if _, err := pg.SetUserRole(id, role); err != nil {
-			switch {
-			case errors.Is(err, db.ErrUserInvalid):
-				writeErr(w, 400, err.Error())
-			case errors.Is(err, db.ErrLastAdmin), errors.Is(err, db.ErrBreakGlassAdmin):
-				writeErr(w, 409, err.Error())
-			default:
-				writeErr(w, 503, errDataSourceUnavailable)
-			}
-			return
-		}
+		role = strings.TrimSpace(*req.Role)
 	}
 	displayName := user.DisplayName
 	if req.DisplayName != nil {
@@ -262,19 +248,40 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if req.Email != nil {
 		email = optionalEmail(req.Email)
 	}
-	if _, err := pg.UpdateUserProfile(id, displayName, email); err != nil {
-		writeErr(w, 503, errDataSourceUnavailable)
+	p := s.requestPrincipal(r)
+	if p != nil && p.User != nil && p.User.ID == id && role != user.Role {
+		writeErr(w, 409, "you cannot change your own role")
 		return
 	}
-	updated, err := pg.GetUserByID(id)
-	if err != nil || updated == nil {
-		writeErr(w, 503, errDataSourceUnavailable)
+	var actorUserID *int64
+	actorID := ""
+	if p != nil && p.User != nil {
+		actorUserID = &p.User.ID
+		actorID = p.User.Username
+	}
+	updated, _, err := pg.AdminUpdateUser(db.AdminUserUpdate{
+		ID:          id,
+		DisplayName: displayName,
+		Email:       email,
+		Role:        role,
+		ActorUserID: actorUserID,
+		ActorID:     actorID,
+		RemoteAddr:  clientIP(r, s.trustedProxies),
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrUserInvalid):
+			writeErr(w, 400, err.Error())
+		case errors.Is(err, db.ErrSelfRoleChange), errors.Is(err, db.ErrLastAdmin), errors.Is(err, db.ErrBreakGlassAdmin):
+			writeErr(w, 409, err.Error())
+		default:
+			writeErr(w, 503, errDataSourceUnavailable)
+		}
 		return
 	}
-	after := map[string]any{"display_name": updated.DisplayName, "email": updated.Email, "role": updated.Role}
-	s.auditUserChange(r, "user.update", updated.Username, before, after)
-	if before["role"] != after["role"] {
-		s.auditUserChange(r, "user.role_change", updated.Username, before["role"], after["role"])
+	if updated == nil {
+		writeErr(w, 404, "user not found")
+		return
 	}
 	writeJSON(w, 200, map[string]any{"user": updated})
 }
@@ -397,6 +404,7 @@ func (s *Server) adminResetUserPassword(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.auditUserChange(r, "user.reset_password", user.Username, nil, nil)
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"temporary_password": pw, "must_change_password": true})
 }
 
@@ -708,6 +716,10 @@ func (s *Server) authUpdateMe(w http.ResponseWriter, r *http.Request) {
 		"email":        p.User.Email,
 	}
 	if _, err := pg.UpdateUserProfile(p.User.ID, displayName, email); err != nil {
+		if errors.Is(err, db.ErrUserInvalid) {
+			writeErr(w, 400, err.Error())
+			return
+		}
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}

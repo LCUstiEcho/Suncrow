@@ -678,11 +678,17 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 	s.setupMu.Lock()
 	s.setupToken = ""
 	s.setupMu.Unlock()
-	token, session, err := s.newUserSession(r, user, sessionTTL)
+	token, session, err := s.newUserSession(r, user, sessionTTL, user.PasswordHash)
 	if err != nil {
 		writeErr(w, 500, "session creation failed")
 		return
 	}
+	s.recordAuthAudit(r, &user.ID, user.Username, authActionSetup, user.Username, map[string]any{
+		"result":     "success",
+		"method":     "password",
+		"user_agent": r.UserAgent(),
+	})
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{
 		"token": token, "expires_at": session.ExpiresAt, "must_change_password": false,
 	})
@@ -745,6 +751,7 @@ func (s *Server) authInitSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "token generation failed")
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"token": tok})
 }
 
@@ -905,6 +912,7 @@ const (
 	authActionLoginFailed    = "auth.login_failed"
 	authActionLogout         = "auth.logout"
 	authActionPasswordChange = "auth.password_change"
+	authActionSetup          = "auth.setup"
 )
 
 // recordAuthAudit writes one authentication event without ever blocking the
@@ -1043,12 +1051,18 @@ func (s *Server) loginUsers(w http.ResponseWriter, r *http.Request, pg *db.DB) {
 	if req.Remember {
 		ttl = rememberTTL
 	}
-	token, session, err := s.newUserSession(r, user, ttl)
+	token, session, err := s.newUserSession(r, user, ttl, user.PasswordHash)
 	if errors.Is(err, db.ErrUserDisabled) {
 		s.accountLimit.fail(req.Username)
 		s.recordAuthAudit(r, nil, "anonymous", authActionLoginFailed, user.Username,
 			authFailureDetail("account_disabled", r))
 		writeErr(w, 403, "Account disabled")
+		return
+	}
+	if errors.Is(err, db.ErrUserCredentialsChanged) {
+		s.recordAuthAudit(r, nil, "anonymous", authActionLoginFailed, user.Username,
+			authFailureDetail("credentials_changed", r))
+		writeErr(w, 401, "Incorrect username or password")
 		return
 	}
 	if err != nil {
@@ -1072,14 +1086,25 @@ func (s *Server) loginUsers(w http.ResponseWriter, r *http.Request, pg *db.DB) {
 	})
 }
 
-func (s *Server) newUserSession(r *http.Request, user *db.User, ttl time.Duration) (string, *db.UserSession, error) {
+// newUserSession creates the server-side session and signs the JWT. When
+// expectPasswordHash is non-empty the insert only succeeds while the account
+// still has that password hash, so a password reset racing a password sign-in
+// cannot leave the old password with a fresh session (db.ErrUserCredentialsChanged).
+// SSO sign-ins pass "" because no password was checked.
+func (s *Server) newUserSession(r *http.Request, user *db.User, ttl time.Duration, expectPasswordHash string) (string, *db.UserSession, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", nil, err
 	}
 	sessionID := hex.EncodeToString(buf)
 	expiresAt := time.Now().Add(ttl)
-	session, err := s.m.pg.CreateSession(sessionID, user.ID, expiresAt, r.UserAgent(), clientIP(r, s.trustedProxies))
+	var session *db.UserSession
+	var err error
+	if expectPasswordHash != "" {
+		session, err = s.m.pg.CreateSessionChecked(sessionID, user.ID, expiresAt, r.UserAgent(), clientIP(r, s.trustedProxies), expectPasswordHash)
+	} else {
+		session, err = s.m.pg.CreateSession(sessionID, user.ID, expiresAt, r.UserAgent(), clientIP(r, s.trustedProxies))
+	}
 	if err != nil {
 		return "", nil, err
 	}

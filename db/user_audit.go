@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"encoding/json"
 	"time"
 )
@@ -19,10 +20,22 @@ type UserAuditEvent struct {
 	RemoteAddr  string          `json:"remote_addr,omitempty"`
 }
 
+// userAuditExecer is the part of *sql.DB and *sql.Tx that RecordUserAudit
+// needs, so an audit row can be written inside the caller's transaction.
+type userAuditExecer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
 // RecordUserAudit appends one authentication/user lifecycle event. A nil
 // before or after is stored as SQL NULL. It never replaces an error from the
 // caller's main operation.
 func (d *DB) RecordUserAudit(actorUserID *int64, actorID, action, target string, before, after any, remoteAddr string) error {
+	return recordUserAudit(d, actorUserID, actorID, action, target, before, after, remoteAddr)
+}
+
+// recordUserAudit is RecordUserAudit against any execer: *DB for a standalone
+// best-effort write, or *sql.Tx when the audit row must commit with the change.
+func recordUserAudit(exec userAuditExecer, actorUserID *int64, actorID, action, target string, before, after any, remoteAddr string) error {
 	if actorID == "" {
 		actorID = "system"
 	}
@@ -44,7 +57,7 @@ func (d *DB) RecordUserAudit(actorUserID *int64, actorID, action, target string,
 	if err != nil {
 		return err
 	}
-	_, err = d.Exec(`INSERT INTO audit_events
+	_, err = exec.Exec(`INSERT INTO audit_events
 (actor_type, actor_id, actor_user_id, action, target, before, after, remote_addr)
 VALUES ('user', $1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)`,
 		actorID, actorUserID, action, target, b, a, remoteAddr)

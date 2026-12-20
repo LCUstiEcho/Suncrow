@@ -75,3 +75,22 @@ test("accountAuditDetailText renders lifecycle changes with role names and count
   );
   assert.equal(accountAuditDetailText({ action: "user.unknown" }), "Account settings were updated.");
 });
+
+test("accountAuditDetailText summarizes Microsoft identity link and unlink events", () => {
+  assert.equal(
+    accountAuditDetailText({
+      action: "user.identity_link",
+      after: { provider_id: "ms-entra", subject: "00000000-1111-2222-3333-444444444444" },
+    }),
+    "Microsoft identity linked: ms-entra · 00000000-1111-2222-3333-444444444444",
+  );
+  assert.equal(
+    accountAuditDetailText({
+      action: "user.identity_unlink",
+      before: { provider_id: "ms-entra", subject: "00000000-1111-2222-3333-444444444444" },
+    }),
+    "Microsoft identity unlinked: ms-entra · 00000000-1111-2222-3333-444444444444",
+  );
+  assert.equal(accountAuditDetailText({ action: "user.identity_link" }), "Microsoft identity linked.");
+  assert.equal(accountAuditDetailText({ action: "user.identity_unlink" }), "Microsoft identity unlinked.");
+});

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/mail"
 	"strings"
 	"time"
 	"unicode"
@@ -46,6 +47,12 @@ var (
 	// ErrBreakGlassAdmin: the break-glass account must stay an administrator
 	// even when another administrator exists.
 	ErrBreakGlassAdmin = errors.New("the break-glass user must remain an admin")
+	// ErrSelfRoleChange: an admin cannot change their own role, even when
+	// another enabled admin exists.
+	ErrSelfRoleChange = errors.New("you cannot change your own role")
+	// ErrUserCredentialsChanged: the password hash changed between the
+	// password check and the session insert, so no session was created.
+	ErrUserCredentialsChanged = errors.New("user credentials changed during sign-in")
 )
 
 // userAdminMutationLock serializes role and disable changes. The checks below
@@ -58,6 +65,8 @@ const userAdminMutationLock int64 = 7337741005
 // instead of a constraint error.
 const (
 	UsernameMaxChars    = 128 // users_username_limits
+	DisplayNameMaxChars = 128 // enforced in the store; the column is unrestricted TEXT
+	EmailMaxChars       = 254 // enforced in the store; the column is unrestricted TEXT
 	SessionUserAgentMax = 512 // bytes, user_sessions_user_agent_len
 	SessionClientIPMax  = 64  // bytes, user_sessions_client_ip_len
 )
@@ -86,6 +95,43 @@ func validUsername(username string) error {
 
 func validUserRole(role string) bool {
 	return role == UserRoleOperator || role == UserRoleViewer || role == UserRoleAdmin
+}
+
+// validDisplayName checks a display name. Empty is allowed (the UI falls back
+// to the username); the value must be valid UTF-8 without control characters
+// and no longer than DisplayNameMaxChars characters.
+func validDisplayName(name string) error {
+	if !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return fmt.Errorf("%w: display name contains a control character", ErrUserInvalid)
+	}
+	if utf8.RuneCountInString(name) > DisplayNameMaxChars {
+		return fmt.Errorf("%w: display name is longer than %d characters", ErrUserInvalid, DisplayNameMaxChars)
+	}
+	return nil
+}
+
+// validEmail checks an optional email address: at most EmailMaxChars bytes,
+// valid UTF-8, no control characters, and a bare addr-spec (no display name
+// or angle brackets). nil and an empty string mean "no email".
+func validEmail(email *string) error {
+	if email == nil {
+		return nil
+	}
+	v := *email
+	if v == "" {
+		return nil
+	}
+	if !utf8.ValidString(v) || strings.IndexFunc(v, unicode.IsControl) >= 0 {
+		return fmt.Errorf("%w: email contains a control character", ErrUserInvalid)
+	}
+	if len(v) > EmailMaxChars {
+		return fmt.Errorf("%w: email is longer than %d bytes", ErrUserInvalid, EmailMaxChars)
+	}
+	addr, err := mail.ParseAddress(v)
+	if err != nil || addr.Name != "" || addr.Address != v {
+		return fmt.Errorf("%w: email is not a valid address", ErrUserInvalid)
+	}
+	return nil
 }
 
 // cutUTF8 returns s cut to at most max bytes, on a character boundary, as
@@ -176,6 +222,12 @@ func userCheckViolation(err error, constraint string) bool {
 func (d *DB) CreateUser(n NewUser) (*User, error) {
 	username := normalizeUsername(n.Username)
 	if err := validUsername(username); err != nil {
+		return nil, err
+	}
+	if err := validDisplayName(n.DisplayName); err != nil {
+		return nil, err
+	}
+	if err := validEmail(n.Email); err != nil {
 		return nil, err
 	}
 	source := n.Source
@@ -290,6 +342,12 @@ LIMIT $5`, query, role, status, f.Cursor, limit)
 // source and password are not touched. ok is false when the user does not
 // exist.
 func (d *DB) UpdateUserProfile(id int64, displayName string, email *string) (ok bool, err error) {
+	if err := validDisplayName(displayName); err != nil {
+		return false, err
+	}
+	if err := validEmail(email); err != nil {
+		return false, err
+	}
 	res, err := d.Exec(`UPDATE users SET display_name=$2, email=$3, updated_at=now() WHERE id=$1`, id, displayName, email)
 	if err != nil {
 		return false, err
@@ -417,6 +475,91 @@ WHERE role='admin' AND disabled_at IS NULL AND id <> $1`, id).Scan(&otherAdmins)
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+// AdminUserUpdate is one admin-side edit of a user's profile and role.
+// ActorUserID is the acting admin; when it equals ID the role must stay
+// unchanged (ErrSelfRoleChange).
+type AdminUserUpdate struct {
+	ID          int64
+	DisplayName string
+	Email       *string
+	Role        string
+	ActorUserID *int64
+	ActorID     string
+	RemoteAddr  string
+}
+
+// AdminUpdateUser applies the profile and role change and writes the
+// user.update / user.role_change audit rows in one transaction. It returns the
+// updated user, or nil when the user does not exist. The role guards match
+// SetUserRole (last enabled admin, break-glass must stay admin); changing
+// one's own role is refused with ErrSelfRoleChange.
+func (d *DB) AdminUpdateUser(upd AdminUserUpdate) (*User, bool, error) {
+	if err := validDisplayName(upd.DisplayName); err != nil {
+		return nil, false, err
+	}
+	if err := validEmail(upd.Email); err != nil {
+		return nil, false, err
+	}
+	if !validUserRole(upd.Role) {
+		return nil, false, fmt.Errorf("%w: role must be viewer, operator or admin", ErrUserInvalid)
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, userAdminMutationLock); err != nil {
+		return nil, false, err
+	}
+	current, err := scanUser(tx.QueryRow(`SELECT `+userCols+` FROM users WHERE id=$1 FOR UPDATE`, upd.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	roleChanged := current.Role != upd.Role
+	if roleChanged {
+		if upd.ActorUserID != nil && *upd.ActorUserID == upd.ID {
+			return nil, false, ErrSelfRoleChange
+		}
+		if current.IsBreakGlass && upd.Role != UserRoleAdmin {
+			return nil, false, ErrBreakGlassAdmin
+		}
+		if current.Role == UserRoleAdmin && upd.Role != UserRoleAdmin && current.DisabledAt == nil {
+			var otherAdmins int
+			if err := tx.QueryRow(`SELECT count(*) FROM users
+WHERE role='admin' AND disabled_at IS NULL AND id <> $1`, upd.ID).Scan(&otherAdmins); err != nil {
+				return nil, false, err
+			}
+			if otherAdmins == 0 {
+				return nil, false, ErrLastAdmin
+			}
+		}
+	}
+	updated, err := scanUser(tx.QueryRow(`UPDATE users
+SET role=$2, display_name=$3, email=$4, updated_at=now()
+WHERE id=$1
+RETURNING `+userCols, upd.ID, upd.Role, upd.DisplayName, upd.Email))
+	if err != nil {
+		return nil, false, err
+	}
+	before := map[string]any{"display_name": current.DisplayName, "email": current.Email, "role": current.Role}
+	after := map[string]any{"display_name": updated.DisplayName, "email": updated.Email, "role": updated.Role}
+	if err := recordUserAudit(tx, upd.ActorUserID, upd.ActorID, "user.update", current.Username, before, after, upd.RemoteAddr); err != nil {
+		return nil, false, err
+	}
+	if roleChanged {
+		if err := recordUserAudit(tx, upd.ActorUserID, upd.ActorID, "user.role_change", current.Username, current.Role, updated.Role, upd.RemoteAddr); err != nil {
+			return nil, false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, err
+	}
+	return updated, roleChanged, nil
 }
 
 // DisableUser marks the user disabled and revokes all of its sessions in the
@@ -657,6 +800,47 @@ SELECT $1, id, $3, $4, $5 FROM users WHERE id=$2 AND disabled_at IS NULL
 RETURNING created_at, expires_at, last_seen_at`, s.ID, s.UserID, s.ExpiresAt, s.UserAgent, s.ClientIP).Scan(
 		&s.CreatedAt, &s.ExpiresAt, &s.LastSeenAt)
 	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrUserDisabled
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// CreateSessionChecked behaves like CreateSession but only inserts the
+// session when the user's password_hash still equals expectedPasswordHash.
+// It closes the gap between a successful bcrypt check and the insert: if the
+// password was changed in between, the old password cannot mint a session
+// (ErrUserCredentialsChanged); a disabled or missing user stays
+// ErrUserDisabled.
+func (d *DB) CreateSessionChecked(id string, userID int64, expiresAt time.Time, userAgent, clientIP, expectedPasswordHash string) (*UserSession, error) {
+	if id == "" {
+		return nil, ErrSessionIDNeeded
+	}
+	if expectedPasswordHash == "" {
+		return nil, fmt.Errorf("%w: expected password hash is required", ErrUserInvalid)
+	}
+	s := UserSession{ID: id, UserID: userID, ExpiresAt: expiresAt,
+		UserAgent: cutUTF8(userAgent, SessionUserAgentMax), ClientIP: cutUTF8(clientIP, SessionClientIPMax)}
+	err := d.QueryRow(`INSERT INTO user_sessions (id, user_id, expires_at, user_agent, client_ip)
+SELECT $1, id, $3, $4, $5 FROM users
+WHERE id=$2 AND disabled_at IS NULL AND password_hash=$6
+RETURNING created_at, expires_at, last_seen_at`, s.ID, s.UserID, s.ExpiresAt, s.UserAgent, s.ClientIP, expectedPasswordHash).Scan(
+		&s.CreatedAt, &s.ExpiresAt, &s.LastSeenAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		var disabled bool
+		var hash string
+		lookupErr := d.QueryRow(`SELECT disabled_at IS NOT NULL, COALESCE(password_hash, '') FROM users WHERE id=$1`, userID).Scan(&disabled, &hash)
+		if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+			return nil, lookupErr
+		}
+		if errors.Is(lookupErr, sql.ErrNoRows) || disabled {
+			return nil, ErrUserDisabled
+		}
+		if hash != expectedPasswordHash {
+			return nil, ErrUserCredentialsChanged
+		}
 		return nil, ErrUserDisabled
 	}
 	if err != nil {
