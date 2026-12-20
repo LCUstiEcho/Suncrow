@@ -3,8 +3,11 @@
 import * as React from "react";
 
 import {
+  AlertTriangle,
   ArrowUpRight,
+  CheckCircle2,
   ChevronDown,
+  ExternalLink,
   History,
   KeyRound,
   Link2,
@@ -46,12 +49,26 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { updateQuery } from "@/lib/navigation";
-import type { AdminUserSummary, User, UserAuditEvent, UserIdentity, UserRole, UserSession } from "@/lib/types";
+import type {
+  AdminUserSummary,
+  MicrosoftSSOStatus,
+  User,
+  UserAuditEvent,
+  UserIdentity,
+  UserRole,
+  UserSession,
+} from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 
 import { AccountChangesPanel } from "./_components/account-changes-panel";
 import { LoginAuditPanel } from "./_components/login-audit-panel";
-import { summarizeUsers } from "./_state/user-management-view";
+import {
+  capabilityLabel,
+  createLatestGuard,
+  loadUserDetailBundle,
+  roleChangeDiff,
+  summarizeUsers,
+} from "./_state/user-management-view";
 
 const TABS = ["users", "changes", "audit"] as const;
 type UsersTab = (typeof TABS)[number];
@@ -112,14 +129,19 @@ export default function UsersPage() {
   const [savingDetail, setSavingDetail] = React.useState(false);
   const [resettingPassword, setResettingPassword] = React.useState(false);
   const [togglingDisabled, setTogglingDisabled] = React.useState(false);
+  const [ssoChecking, setSsoChecking] = React.useState(false);
+  const [ssoStatus, setSsoStatus] = React.useState<MicrosoftSSOStatus | null>(null);
   const [audit, setAudit] = React.useState<UserAuditEvent[]>([]);
   const listSeq = React.useRef(0);
-  const detailSeq = React.useRef(0);
+  const [detailGuard] = React.useState(createLatestGuard);
 
   const hasFilters = query.trim() !== "" || role !== "all" || status !== "all";
   const summary = summarizeUsers(users);
   const breakGlass = users.find((u) => u.is_break_glass) ?? breakGlassUser;
   const editingSelf = Boolean(selected && currentUser && String(selected.id) === currentUser.id);
+  const roleDiff =
+    selected && !editingSelf && detailRole !== selected.role ? roleChangeDiff(selected.role, detailRole) : null;
+  const ssoHealthy = Boolean(ssoStatus?.configured && ssoStatus.discovery_ok && ssoStatus.signing_keys_ok);
 
   function clearFilters() {
     setQuery("");
@@ -184,23 +206,46 @@ export default function UsersPage() {
   }, [activeTab, load]);
 
   async function openUser(id: number) {
-    const seq = ++detailSeq.current;
+    const result = await loadUserDetailBundle({
+      guard: detailGuard,
+      id,
+      loadUser: api.adminUser,
+      loadSessions: api.adminUserSessions,
+      loadAudit: async (username) => (await api.adminAudit({ target: username, limit: 20 })).events,
+    });
+    if (result.status === "stale") return;
+    if (result.status === "error") {
+      toast.error(result.message);
+      return;
+    }
+    setAudit(result.audit);
+    setSessions(result.sessions);
+    setIdentities(result.detail.identities);
+    setMicrosoftProviderID(result.detail.microsoft_provider_id ?? "");
+    setIdentitySubject("");
+    setSsoStatus(null);
+    setSelected(result.detail.user);
+    setDetailName(result.detail.user.display_name);
+    setDetailEmail(result.detail.user.email ?? "");
+    setDetailRole(result.detail.user.role);
+    setDetailOpen(true);
+  }
+
+  async function checkMicrosoftSSO() {
+    if (ssoChecking) return;
+    setSsoChecking(true);
     try {
-      const [detail, list] = await Promise.all([api.adminUser(id), api.adminUserSessions(id)]);
-      const auditPage = await api.adminAudit({ target: detail.user.username, limit: 20 });
-      if (seq !== detailSeq.current) return;
-      setAudit(auditPage.events);
-      setSessions(list);
-      setIdentities(detail.identities);
-      setMicrosoftProviderID(detail.microsoft_provider_id ?? "");
-      setIdentitySubject("");
-      setSelected(detail.user);
-      setDetailName(detail.user.display_name);
-      setDetailEmail(detail.user.email ?? "");
-      setDetailRole(detail.user.role);
-      setDetailOpen(true);
+      const out = await api.adminMicrosoftSSOStatus();
+      setSsoStatus(out);
+      if (out.configured && out.discovery_ok && out.signing_keys_ok) {
+        toast.success(t("SSO configuration check passed"));
+      } else {
+        toast.error(out.error || t("SSO configuration check failed"));
+      }
     } catch (err) {
-      if (seq === detailSeq.current) toast.error((err as Error).message);
+      toast.error((err as Error).message);
+    } finally {
+      setSsoChecking(false);
     }
   }
 
@@ -909,6 +954,30 @@ export default function UsersPage() {
                     {editingSelf && (
                       <p className="mt-2 text-muted-foreground text-xs">{t("You cannot change your own role.")}</p>
                     )}
+                    {roleDiff && (
+                      <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-xs leading-relaxed">
+                        <p className="font-medium">{t("Permission changes")}</p>
+                        <div className="mt-1.5 grid gap-1">
+                          {roleDiff.gained.length > 0 && (
+                            <p className="text-emerald-700 dark:text-emerald-400">
+                              <span className="font-medium">{t("Gained")}:</span>{" "}
+                              {roleDiff.gained.map(capabilityLabel).join(" · ")}
+                            </p>
+                          )}
+                          {roleDiff.lost.length > 0 && (
+                            <p className="text-destructive">
+                              <span className="font-medium">{t("Lost")}:</span>{" "}
+                              {roleDiff.lost.map(capabilityLabel).join(" · ")}
+                            </p>
+                          )}
+                          <p className="text-muted-foreground">
+                            {t(
+                              "This change takes effect on the user's next request and does not sign out existing sessions.",
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                    )}
                     <div className="mt-4 flex flex-1 flex-col justify-end">
                       <div className="flex justify-end border-t pt-4">
                         <Button className="w-full sm:w-auto sm:min-w-28" disabled={savingDetail} onClick={saveDetail}>
@@ -1006,7 +1075,11 @@ export default function UsersPage() {
                             className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 overflow-hidden rounded-lg border bg-muted/25 px-3 py-2"
                           >
                             <div className="min-w-0">
-                              <p className="truncate font-medium text-xs">{identity.provider_id}</p>
+                              <p className="truncate font-medium text-xs">{t("Microsoft Entra ID")}</p>
+                              <p className="mt-0.5 truncate text-muted-foreground text-[11px]">
+                                <code className="font-mono">{identity.provider_id}</code> ·{" "}
+                                {t("Linked at {time}", { time: time(identity.created_at) })}
+                              </p>
                               <code
                                 className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground"
                                 title={identity.subject}
@@ -1031,6 +1104,59 @@ export default function UsersPage() {
                             </Button>
                           </div>
                         ))}
+                      </div>
+                    )}
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={ssoChecking}
+                        onClick={() => void checkMicrosoftSSO()}
+                      >
+                        {ssoChecking ? (
+                          <RefreshCw className="size-3.5 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="size-3.5" />
+                        )}
+                        {ssoChecking ? t("Checking…") : t("Check SSO configuration")}
+                      </Button>
+                      {microsoftProviderID && (
+                        <Button asChild size="sm" variant="outline">
+                          <a href="/api/auth/oidc/microsoft/start" target="_blank" rel="noreferrer">
+                            <ExternalLink className="size-3.5" />
+                            {t("Test SSO sign-in")}
+                          </a>
+                        </Button>
+                      )}
+                    </div>
+                    {ssoStatus && (
+                      <div
+                        className={cn(
+                          "mt-2 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed",
+                          ssoHealthy
+                            ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400"
+                            : "border-destructive/30 bg-destructive/5 text-destructive",
+                        )}
+                      >
+                        {ssoHealthy ? (
+                          <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-medium">
+                            {ssoHealthy ? t("SSO configuration check passed") : t("SSO configuration check failed")}
+                          </p>
+                          {ssoHealthy ? (
+                            <p className="mt-0.5">{t("Discovery and signing keys are reachable.")}</p>
+                          ) : (
+                            ssoStatus.error && (
+                              <p className="mt-0.5 break-words font-mono text-[11px]">{ssoStatus.error}</p>
+                            )
+                          )}
+                        </div>
                       </div>
                     )}
 

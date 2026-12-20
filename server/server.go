@@ -133,6 +133,7 @@ type Server struct {
 	mcpAllowed         []netip.Prefix   // SUNCROW_MCP_ALLOWED_CIDRS
 	mcpAllowConfigured bool
 	microsoftOIDC      *microsoftOIDC // nil unless Microsoft Entra ID SSO is configured
+	microsoftOIDCErr   string         // startup config error when SSO is enabled but invalid
 	ssoCodesMu         sync.Mutex
 	ssoCodes           map[string]ssoExchange
 
@@ -287,6 +288,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		agentAcks: map[string]chan link.EgressAck{}, ssoCodes: map[string]ssoExchange{}}
 	if oidc, err := microsoftOIDCFromEnv(); err != nil {
 		log.Printf("[auth] Microsoft SSO disabled: %v", err)
+		s.microsoftOIDCErr = err.Error()
 	} else {
 		s.microsoftOIDC = oidc
 	}
@@ -973,6 +975,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/admin/users/{id}/sessions/revoke-all", perm.UserAdmin, s.adminRevokeUserSessions)
 	s.handle(mux, "POST /api/admin/users/{id}/identities", perm.UserAdmin, s.adminLinkUserIdentity)
 	s.handle(mux, "DELETE /api/admin/users/{id}/identities/{iid}", perm.UserAdmin, s.adminUnlinkUserIdentity)
+	s.handle(mux, "GET /api/admin/sso/microsoft/status", perm.UserAdmin, s.adminMicrosoftSSOStatus)
 	s.handle(mux, "GET /api/admin/audit", perm.UserAdmin, s.adminUserAudit)
 	s.handle(mux, "GET /api/admin/audit/export", perm.UserAdmin, s.adminUserAuditExport)
 	s.handle(mux, "GET /api/admin/auth-audit", perm.UserAdmin, s.adminAuthAudit)

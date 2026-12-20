@@ -23,7 +23,7 @@
 - 登录除按 IP 限流外，还按规范化用户名做有界渐进退避；连续失败达到阈值后返回 `429` 与 `Retry-After`，成功登录会清除该账号的失败状态。
 - 角色模型的现行口径是三角色，见 4.2、5.1、5.2；本文第 1、13、14 节等标注日期的原始决策记录仍保留当时“两角色”“v1 不提供 viewer”的表述，SSO 章节（第 15 节）也保留了尚未实施阶段的记录，均以本节及第 17–19 节校订结果为准。
 - 2026-12-20 对当前实现再次复核，未发现阻断性 P0；剩余完善项、代码依据和验收标准见第 16 节。
-- 2026-12-20 已实施第 16 节清单：P1-1～P1-6、P2-1～P2-4、P2-5 的二次确认与忙碌态、P2-7 的 `auth.setup` 审计与测试、P2-8 全部落地；P1-7 已决策为「双登录」并落地（本地密码始终是备用入口，SSO 会话同样受强制改密约束，见 21.5）；P2-5 的角色能力变化预览与 P2-6 的 SSO 配置检测/绑定体验保留为后续项。实施明细见第 21 节。
+- 2026-12-20 第 16 节清单已全部实施完毕：P1-1～P1-6、P2-1～P2-4、P2-8 已落地；P1-7 已决策为「双登录」并落地（见 21.5）；P2-5 的角色能力变化预览、P2-6 的 SSO 配置检测/绑定时间/测试登录入口、P2-7 的 `auth.setup` 审计与前端异步测试均已补齐（见 21.6）。实施明细见第 21 节。
 
 ## 方案摘要
 
@@ -651,6 +651,7 @@ END $$;
 | `POST` | `/api/admin/users/{id}/sessions/revoke-all` | 撤销该用户全部会话 |
 | `POST` | `/api/admin/users/{id}/identities` | 绑定外部身份，请求体 `{provider_id, subject}`，均 ≤256 字符；身份已被绑定时 409；成功返回 201 和最新 `identities` |
 | `DELETE` | `/api/admin/users/{id}/identities/{iid}` | 解绑该用户的指定身份，返回 204 |
+| `GET` | `/api/admin/sso/microsoft/status` | Microsoft SSO 配置诊断（仅 `UserAdmin`）：返回 `configured`、`provider_id`、`tenant_id`、`client_id`、`redirect_url`、`allowed_tenants`、`discovery_ok`、`signing_keys_ok`、`error`、`checked_at`；实时探测 discovery 与 JWKS（10 秒超时），不返回 client secret，响应带 `Cache-Control: no-store` |
 | `GET` | `/api/admin/audit?scope=&query=&action=&actor=&target=&before=&cursor=&limit=` | 用户生命周期/认证审计（默认 100、最大 200）；`scope` 可空、`all`、`user`（仅账户变更）、`auth`（仅认证）；空 `scope` 保留混合流供用户详情“最近活动”使用 |
 | `GET` | `/api/admin/audit/export?scope=&action=&actor=&target=&query=&before=&cursor=` | 按与列表相同的筛选导出账户/认证审计 CSV，最多 10,000 条；响应头 `X-SUNCROW-Audit-Exported` 为导出条数，截断时带 `X-SUNCROW-Audit-Truncated: true`，且 `Cache-Control: no-store` |
 | `GET` | `/api/admin/auth-audit?query=&ip=&result=&since=&before=&cursor=&limit=` | 登录审计列表（默认 50、最大 200）及 `summary`；`result` 为 `success`/`failure`/`logout`/`password`/`all`。`summary` 忽略事件类型过滤，保持头部数字稳定 |
@@ -771,9 +772,9 @@ Content-Type: application/json
 - 右侧 aside 三张卡片：应急账号（展示 break-glass 用户、启用状态、活动会话数、最后登录，可点击打开详情）、角色模型（Administrator / Operator / Viewer 三段说明）、账户安全提示（禁用立即撤销全部会话；重置密码会登出并要求下次登录改密）。
 - 点击行打开的是**详情 Dialog 弹窗**（`DialogContent` 宽 `max-w-4xl`、高约 `min(90dvh, 56rem)`），不是右侧 Sheet。打开时并行取 `GET /api/admin/users/{id}`、`GET /api/admin/users/{id}/sessions` 与最近 20 条账户/认证审计，全部返回且请求序号仍是最新一次时才统一写入状态并打开弹窗；快速连续打开不同用户时旧响应被丢弃，不会串数据（16.3 P1-2 已实现）。弹窗分区：
   - 头部：头像、显示名、用户名，以及角色/状态/Break-glass 徽标；
-  - 账户信息（Account info）：显示名、角色单选 `Viewer` / `Operator` / `Administrator`（自己不可改角色并显示“You cannot change your own role.”）、邮箱、创建时间、最后登录、“保存更改”；
+  - 账户信息（Account info）：显示名、角色单选 `Viewer` / `Operator` / `Administrator`（自己不可改角色并显示“You cannot change your own role.”）、邮箱、创建时间、最后登录、“保存更改”；角色选择与原角色不同时，表单内显示“权限差异预览”（新增/移除的能力项，映射与服务端 `perm.ForRole` 同步）并注明变更在下一次请求生效、不会登出已有会话；
   - 账户操作（Account actions）：重置密码、启用/禁用；
-  - Microsoft Entra ID：显示 SSO 配置状态；已绑定身份列表（`provider_id`、`subject` 摘要）与“移除”；配置了 SSO 时显示手动绑定表单——Provider 为只读文本（形如 `microsoft:<tenant>`），只有一个“Microsoft object ID (oid)”输入框和“绑定身份”按钮；未配置环境变量时提示先配置；
+  - Microsoft Entra ID：显示 SSO 配置状态；已绑定身份列表（provider 标签、`provider_id`、`subject` 摘要与绑定时间 `Linked at {time}`）与“移除”；“检测 SSO 配置”按钮调用 `GET /api/admin/sso/microsoft/status`，在卡片内展示通过（discovery 与签名密钥可达）或失败原因；配置了 SSO 时提供“测试 SSO 登录”入口（新窗口打开 `/api/auth/oidc/microsoft/start`）以及手动绑定表单——Provider 为只读文本（形如 `microsoft:<tenant>`），只有一个“Microsoft object ID (oid)”输入框和“绑定身份”按钮；未配置环境变量时提示先配置；
   - 活动会话（Active sessions）：设备、IP、最后活跃时间、单个“撤销”和“撤销全部”；
   - 最近活动（Recent activity）：该用户最近 20 条认证/管理审计，“查看全部登录记录”会切到登录审计 Tab 并带上该用户名查询。
 - “新建用户”Dialog：用户名、显示名、邮箱、角色单选 `Operator` / `Viewer` / `Administrator`（默认 `Operator`）；说明会生成一次性临时密码；成功后关闭并弹出临时密码 Dialog，提供复制按钮与“完成”。
@@ -962,7 +963,7 @@ PR1 可以单独部署和回滚。PR2 升级期间必须停机或确保旧二进
 - 聊天桥接页：绑定/解绑状态、未绑定提示、operator 不显示策略审批入口。
 - `npm run test:i18n`、`npm run test:auth`、`npx tsc --noEmit`、`npx biome check`、`NEXT_EXPORT=1 npx next build`。
 
-仍未补齐：`AuthProvider` 的 401/503 状态、用户页异步竞态、个人页会话撤销的独立前端异步测试（见 16.4 P2-7 与第 21.4 节）。
+2026-12-20 补充：`web/src/providers/_state/auth-state.test.mjs` 覆盖 AuthProvider 的 `/me` 成功、401 清身份、503 保留旧身份并暴露错误、非 Error 回退与无 token 跳过；`user-management-view.test.mjs` 新增 `loadUserDetailBundle` 的用户切换竞态/错误归属测试与 `roleChangeDiff` 能力差异测试；`web/src/app/(main)/profile/_state/profile-view.test.mjs` 覆盖当前会话直接本地退出、其他会话需确认并刷新列表。
 
 ### 11.4 手工验收
 
@@ -1186,7 +1187,7 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 
 ### 16.4 P2：体验与收尾项
 
-实施状态（2026-12-20）：P2-1、P2-2、P2-3、P2-4、P2-8 已实现；P2-5 已实现“重置密码/单会话撤销二次确认”与忙碌态，角色能力变化预览未做；P2-6 未实施，保留为后续项；P2-7 已补 `auth.setup` 审计与启动测试，AuthProvider/用户页竞态/profile 会话操作的前端异步测试未补。实现明细与验证见第 21 节。
+实施状态（2026-12-20）：P2-1～P2-8 已全部实现：P2-5 的二次确认、忙碌态与角色能力变化预览，P2-6 的 SSO 配置检测/测试登录入口/绑定时间展示，P2-7 的 `auth.setup` 审计与 AuthProvider/用户页竞态/profile 会话撤销前端异步测试均已补齐。实现明细与验证见第 21 节与 21.6。
 
 | 编号 | 问题 | 代码依据 | 建议与验收 |
 | --- | --- | --- | --- |
@@ -1236,7 +1237,7 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 
 - 第 1、13、14 节是带日期的原始记录，保留当时“两角色”“旧单账号现状”等表述，仅增加提示，不改写历史。
 - 第 13 节末尾“v2/PR6 仍需在开工前确认两点”以及第 15 节“v2 范围”“除非显式开启 JIT”等措辞属于实现前或实现初期的记录；SSO 的实际已实施边界（单租户、预绑定、JIT 配置为 true 会拒绝启动）以顶部“当前实现状态”和 16.2 为准。
-- 第 16.3 / 16.4 的 P1/P2 项是当时仍待处理的实现问题，与角色数量无关；2026-12-20 实施后除 P2-5 的角色能力预览、P2-6 与 P2-7 的前端异步测试外均已关闭，见第 21 节。P1-7 的 SSO/本地密码边界已决策为「双登录」并落地，见 21.5。
+- 第 16.3 / 16.4 的 P1/P2 项是当时仍待处理的实现问题，与角色数量无关；2026-12-20 实施后已全部关闭，见第 21 节；其中 P1-7 的 SSO/本地密码边界已决策为「双登录」并落地，见 21.5。
 
 ### 17.4 后续维护约定
 
@@ -1361,29 +1362,28 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 | P2-2 | 已实现 | `/profile` 已登录设备：加载骨架、错误与重试、单个会话与全部设备/其他设备的忙碌态、非当前会话撤销确认、退出全部设备确认与错误处理、toast 反馈，并显示会话创建时间与到期时间。 |
 | P2-3 | 已实现 | 账户变更与登录审计列表角标改为“已加载 {count} 条”；登录审计摘要卡下方注明顶部数字按账户、IP、时间范围聚合且忽略事件类型筛选；用户列表 4 张统计卡保持“当前视图”口径。 |
 | P2-4 | 已实现 | 用户列表与详情、两个审计面板均加请求序号防竞态；`saveDetail`、`resetPassword`、`toggleDisabled`、`revokeSession`、`unlinkIdentity` 增加独立忙碌态、按钮禁用、重复提交拦截与 `finally` 复位。 |
-| P2-5 | 部分实现 | 重置密码与单会话撤销新增 `window.confirm`（提示影响范围），撤销单会话新增成功 toast；保存/重置/启用禁用/撤销/解绑均加忙碌态。**未实现**：编辑角色时展示权限能力变化预览。 |
-| P2-6 | 未实施 | 手工粘贴 `oid` 的绑定方式不变；SSO 配置检测/测试登录入口、provider 标签与绑定时间展示留待后续。 |
-| P2-7 | 部分实现 | `POST /api/auth/init` 成功后写 `auth.setup` 审计（actor 为该 break-glass 用户，`after` 含 `result`、`method=password`、`user_agent`），新增 `server/auth_init_users_test.go`；登录审计面板为 `auth.setup` 增加“已设置初始密码”徽标；`user-management-view.test.mjs` 补充身份事件的详情断言。**未补充**：AuthProvider 401/503、用户页切换竞态、profile 会话撤销的独立前端异步测试。 |
+| P2-5 | 已实现 | 重置密码与单会话撤销新增 `window.confirm`（提示影响范围），撤销单会话新增成功 toast；保存/重置/启用禁用/撤销/解绑均加忙碌态。编辑角色时在表单内显示权限差异预览：`roleChangeDiff` 基于与 `server/perm/perm.go` 同步的 `ROLE_CAPABILITIES` 计算新增/移除的能力，`capabilityLabel` 负责 i18n，并提示“下一次请求生效、不会登出现有会话”；`user-management-view.test.mjs` 的 `roleCapabilities and roleChangeDiff mirror the server permission sets` 覆盖。 |
+| P2-6 | 已实现 | 新增 `GET /api/admin/sso/microsoft/status`（`perm.UserAdmin`，`server/sso_status.go`）：返回配置摘要（不含 client secret）、启动期配置错误、`discovery_ok`/`signing_keys_ok`，由 `microsoftOIDC.probe` 绕过缓存实时探测 discovery 与 JWKS（10 秒超时，`no-store`）；用户详情 Microsoft 卡片显示 provider 标签与绑定时间（`Linked at {time}`），新增“检测 SSO 配置”按钮（卡片内展示通过/失败原因并 toast）和“测试 SSO 登录”入口（新窗口打开 `/api/auth/oidc/microsoft/start`）；`server/sso_status_test.go` 覆盖未配置/启动配置错误、健康探测、密钥端点失败与不泄露 secret。 |
+| P2-7 | 已实现 | `POST /api/auth/init` 成功后写 `auth.setup` 审计（actor 为该 break-glass 用户，`after` 含 `result`、`method=password`、`user_agent`），新增 `server/auth_init_users_test.go`；登录审计面板为 `auth.setup` 增加“已设置初始密码”徽标；`user-management-view.test.mjs` 补充身份事件详情断言。前端异步测试：新增 `web/src/providers/_state/auth-state.ts` 与 `auth-state.test.mjs`（401 清身份、503 保留旧身份并暴露可重试错误、无 token 跳过 `/me`），`user-management-view.test.mjs` 新增 `loadUserDetailBundle` 用户切换竞态/错误归属测试，新增 `web/src/app/(main)/profile/_state/profile-view.ts` 与 `profile-view.test.mjs`（当前会话直接本地退出，其他会话需确认并刷新列表）；`AuthProvider` 与 `/profile` 改为调用这些模块。 |
 | P2-8 | 已实现 | `db.CreateSessionChecked` 在 `INSERT ... SELECT ... FROM users WHERE id=$2 AND disabled_at IS NULL AND password_hash=$6` 中原子校验密码哈希未变；`newUserSession` 在本地密码登录传入刚校验的哈希（SSO 传空串走原 `CreateSession`）；插入 0 行区分 `ErrUserDisabled` / `ErrUserCredentialsChanged`，后者记 `auth.login_failed`（`reason=credentials_changed`）并返回 401；`db/users_test.go` 的 `TestCreateSessionCheckedRejectsChangedPassword` 覆盖。 |
 
 ### 21.2 主要改动文件
 
-- 后端：`db/user_audit.go`（`userAuditExecer` + `recordUserAudit` 支持事务内写审计）、`db/users.go`、`server/users_api.go`、`server/auth.go`、`server/oidc_microsoft.go`。
-- 后端测试：`db/users_test.go`、`server/users_api_test.go`、`server/auth_init_users_test.go`。
-- 前端：`web/src/lib/auth.ts`、`web/src/providers/auth-provider.tsx`、`web/src/hooks/use-current-user.ts`、`web/src/app/(main)/_components/account-menu.tsx`、`web/src/components/require-permission.tsx`、`web/src/app/(main)/profile/page.tsx`、`web/src/app/(main)/system/users/page.tsx`、`web/src/app/(main)/system/users/_components/account-changes-panel.tsx`、`web/src/app/(main)/system/users/_components/login-audit-panel.tsx`、`web/src/app/(main)/system/users/_state/user-management-view.ts` 及其测试。
-- 文案：`web/src/i18n/locales/{fr,pt-BR,tr,vi,zh-CN}.json` 各新增 18 个键（确认/忙碌态、会话时间、身份事件、统计口径说明等）。
+- 后端：`db/user_audit.go`（`userAuditExecer` + `recordUserAudit` 支持事务内写审计）、`db/users.go`、`server/users_api.go`、`server/auth.go`、`server/oidc_microsoft.go`（含 `probe` 与缓存拆分）、`server/sso_status.go`（SSO 诊断接口）、`server/server.go`（诊断路由与启动配置错误记录）。
+- 后端测试：`db/users_test.go`、`server/users_api_test.go`、`server/auth_init_users_test.go`、`server/oidc_microsoft_test.go`、`server/sso_status_test.go`。
+- 前端：`web/src/lib/auth.ts`、`web/src/lib/api.ts`、`web/src/lib/types.ts`、`web/src/providers/auth-provider.tsx`、`web/src/providers/_state/auth-state.ts` 及其测试、`web/src/hooks/use-current-user.ts`、`web/src/app/(main)/_components/account-menu.tsx`、`web/src/components/require-permission.tsx`、`web/src/app/(main)/profile/page.tsx`、`web/src/app/(main)/profile/_state/profile-view.ts` 及其测试、`web/src/app/(main)/system/users/page.tsx`、`web/src/app/(main)/system/users/_components/account-changes-panel.tsx`、`web/src/app/(main)/system/users/_components/login-audit-panel.tsx`、`web/src/app/(main)/system/users/_state/user-management-view.ts` 及其测试、`web/src/app/(auth)/login/sso/page.tsx`。
+- 文案：`web/src/i18n/locales/{fr,pt-BR,tr,vi,zh-CN}.json` 累计新增键（无障碍/确认/忙碌态、会话时间、身份事件、统计口径说明、角色能力标签、SSO 诊断文案等），当前每个词典 6034 条。
 
 ### 21.3 验证记录
 
-- Go（Kali，Go 1.26.12）：`gofmt -l` 无输出；`go build ./db ./server ./cmd/...` 通过；`go test ./db` 与 `./server` 相关用例（`TestUserProfileValidation`、`TestAdminUpdateUserTransactional`、`TestCreateSessionCheckedRejectsChangedPassword`、`TestAdminUsersAPIValidatesInputAndWritesAudit`、`TestAuthInitUsersWritesSetupAuditAndNoStore` 等）在临时数据库 `suncrow_tmp_usertests` 上通过，测试后已删除临时库。
-- 前端（`web/`）：`node scripts/check-i18n.mjs` 通过（5519 个字面量 + 127 个动态键，五个词典各 6016 条）；`scripts/i18n.test.mjs` 11 项通过；`scripts/auth.test.mjs` 43 项通过；`src/**/_state/*.test.mjs`、`src/lib/reducers/*.test.mjs`、`src/lib/utils.test.mjs` 共 144 项通过（含 `user-management-view.test.mjs` 6 项）；`tsc --noEmit` 通过；对改动文件运行 `biome check` 无格式错误，仅剩既有的 `auth.ts` `noDocumentCookie` 警告与 `useSortedClasses` 提示；`NEXT_EXPORT=1 next build` 静态导出成功。
+- Go（Kali，Go 1.26.12）：`gofmt -l` 无输出；`go build ./db ./server ./cmd/...` 通过；`go test ./db` 与 `./server` 相关用例（`TestUserProfileValidation`、`TestAdminUpdateUserTransactional`、`TestCreateSessionCheckedRejectsChangedPassword`、`TestAdminUsersAPIValidatesInputAndWritesAudit`、`TestAuthInitUsersWritesSetupAuditAndNoStore`、`TestAdminMicrosoftSSOStatusUnconfigured`、`TestAdminMicrosoftSSOStatusProbesDiscoveryAndKeys`、`TestMicrosoftOIDC*`、`TestSSOExchangeCodeIsOneTime`、`TestAuthSSOExchangeReturnsMustChangePassword`、`TestRoleCapabilityMatrix`、`TestRequirePermRoleMatrix` 等）通过。
+- 前端（`web/`）：`node scripts/check-i18n.mjs` 通过（5536 个字面量 + 127 个动态键，五个词典各 6034 条）；`scripts/i18n.test.mjs` 11 项 + `scripts/auth.test.mjs` 43 项通过；`src/**/_state/*.test.mjs`、`src/lib/reducers/*.test.mjs`、`src/lib/utils.test.mjs` 共 155 项通过（含 `user-management-view.test.mjs` 9 项、`auth-state.test.mjs` 6 项、`profile-view.test.mjs` 2 项）；`tsc --noEmit` 通过；对改动文件运行 `biome check` 无格式错误，仅剩既有 `types.ts` 的 `noExplicitAny` 警告与 `useSortedClasses` 提示；`NEXT_EXPORT=1 next build` 静态导出成功。
 
-### 21.4 仍待处理
+### 21.4 后续维护
 
-- P2-5：角色变更保存前的能力差异预览。
-- P2-6：SSO 配置检测/测试登录入口、provider 标签与绑定时间展示。
-- P2-7：AuthProvider 401/503、用户页切换竞态、profile 会话撤销的前端异步测试。
+- 第 16 节 P1/P2 清单已全部关闭（P1-7 双登录见 21.5，P2-5/P2-6/P2-7 收尾见 21.6）。
 - 第 18～20 节是带日期的历史核对记录，其中“仍待处理”的表述以本节实施结果为准；第 16.3/16.4 表本身保留原始问题描述与验收标准，状态以两节开头的实施状态说明为准。
+- 后续变更用户模块 UI、审计动作、角色能力或 SSO 配置时，同步更新 4.x、7.2、8.x、9.3、15.x 与本节。
 
 ### 21.5 P1-7 决策落地：双登录（2026-12-20）
 
@@ -1397,3 +1397,11 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 - SSO 换票：`ssoExchange` 增加 `MustChangePassword` 字段，回调生成换票 code 时记录目标用户当时的 `must_change_password`；`POST /api/auth/sso/exchange` 返回 `{token, expires_at, must_change_password}`（继续保持 `Cache-Control: no-store`）；`/login/sso` 前端页据此在待改密时直接跳转 `/profile?required=1`，不再先进入 `/function/tasks` 再由 403 弹回。
 - 测试：`server/oidc_microsoft_test.go` 的 `TestSSOExchangeCodeIsOneTime` 更新签名，新增 `TestAuthSSOExchangeReturnsMustChangePassword` 覆盖换票响应与 `no-store`；`db/users_test.go` 的 `TestUsersStore/identity_is_linked_to_one_user_only` 断言绑定身份后本地 `PasswordHash` 不变。
 - 文档：15.3 范围表、15.4 登录流程、15.5 安全规则、16.3/16.5、17.3 与本记录同步为双登录口径。
+
+### 21.6 P2-5 / P2-6 / P2-7 收尾（2026-12-20）
+
+- P2-5 角色能力预览：`web/src/app/(main)/system/users/_state/user-management-view.ts` 新增 `roleCapabilities`（与 `server/perm/perm.go` 的 `ForRole` 一致的固定角色能力表）、`roleChangeDiff`、`capabilityLabel`；用户详情弹窗中角色选择与原角色不同时，实时显示“权限差异预览：新增 / 移除”和“下一次请求生效、不会登出现有会话”的说明，保存仍走原 `PATCH /api/admin/users/{id}`（服务端事务更新与审计不变）。
+- P2-6 SSO 诊断与绑定体验：服务端新增 `server/sso_status.go` 的 `adminMicrosoftSSOStatus`（`GET /api/admin/sso/microsoft/status`，`perm.UserAdmin`），从 `microsoftOIDC` 读取不含密钥的配置摘要，并在 10 秒超时内用 `probe` 绕过缓存实时请求 discovery 与 JWKS；`microsoftOIDCFromEnv` 在启动期返回的配置错误保存在 `Server.microsoftOIDCErr`，未配置或配置错误时接口返回 `configured=false` 与明确原因。前端 `api.adminMicrosoftSSOStatus()` 驱动详情弹窗的“检测 SSO 配置”按钮，绑定列表显示 `Microsoft Entra ID`、`provider_id`、`subject` 与 `Linked at {time}`，配置了 provider 时显示“测试 SSO 登录”入口（新窗口打开 `/api/auth/oidc/microsoft/start`）。`oidc_microsoft.go` 将 discovery / JWKS 的网络获取从缓存逻辑中拆为 `fetchDiscovery` / `fetchSigningKeys`，原 `discoveryDocument` / `refreshKeys` 行为与缓存 TTL 不变。
+- P2-7 前端异步测试：`AuthProvider` 的状态迁移抽到 `web/src/providers/_state/auth-state.ts`（`initialAuthSnapshot`、`signedOutAuthSnapshot`、`refreshAuthSnapshot`），`auth-state.test.mjs` 覆盖成功、401（`apiFetch` 清 token 后丢弃身份）、503（保留上次身份并暴露可重试错误）、非 Error 回退与无 token 场景；`openUser` 改用 `createLatestGuard` + `loadUserDetailBundle`，`user-management-view.test.mjs` 用可控 Promise 验证前一个用户的迟到成功/失败响应都被判为 `stale`，当前请求的错误才会返回 `error`；`/profile` 的 `revoke` 改用 `shouldConfirmSessionRevoke` / `sessionRevokeEffect`，`profile-view.test.mjs` 验证当前会话直接清 token 跳 `/login`、其他会话需确认并 toast + 刷新列表。
+- i18n：五个 locale 新增 18 个键（能力标签、权限预览、SSO 检测/测试登录、绑定时间等），`scripts/check-i18n.mjs` 与 `scripts/i18n.test.mjs` 通过。
+- 同时将 `web/src/app/(auth)/login/sso/page.tsx` 的 `must_change_password` 跳转、`web/src/lib/api.ts` 的 SSO 状态接口类型纳入本节验证范围。

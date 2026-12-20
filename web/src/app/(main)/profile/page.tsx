@@ -19,6 +19,8 @@ import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
 import { useAuth } from "@/providers/auth-provider";
 
+import { sessionRevokeEffect, shouldConfirmSessionRevoke } from "./_state/profile-view";
+
 function deviceLabel(ua: string): string {
   if (!ua) return t("Unknown device");
   if (/Edg\//.test(ua)) return "Microsoft Edge";
@@ -117,13 +119,14 @@ export default function ProfilePage() {
   }
 
   async function revoke(sid: string, current: boolean | undefined) {
-    if (!current && !window.confirm(t("Revoke this session?"))) return;
+    if (shouldConfirmSessionRevoke(current) && !window.confirm(t("Revoke this session?"))) return;
     setRevokingSessionID(sid);
     try {
       await api.revokeSession(sid);
-      if (current) {
+      const effect = sessionRevokeEffect(current);
+      if (effect.kind === "sign-out") {
         auth.clearToken();
-        window.location.href = "/login";
+        window.location.href = effect.redirectTo;
         return;
       }
       toast.success(t("Session revoked"));

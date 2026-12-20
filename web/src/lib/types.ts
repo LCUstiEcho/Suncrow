@@ -4670,6 +4670,19 @@ export interface UserIdentity {
   created_at: string;
 }
 
+export interface MicrosoftSSOStatus {
+  configured: boolean;
+  provider_id?: string;
+  tenant_id?: string;
+  client_id?: string;
+  redirect_url?: string;
+  allowed_tenants?: string[];
+  discovery_ok: boolean;
+  signing_keys_ok: boolean;
+  error?: string;
+  checked_at: string;
+}
+
 export interface AuthMe {
   user: User;
   permissions: string[];

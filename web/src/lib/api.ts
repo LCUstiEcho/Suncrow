@@ -156,6 +156,7 @@ import type {
   MentionSearchResult,
   MentionSendPayload,
   MessageMentionStatus,
+  MicrosoftSSOStatus,
   MissingSkill,
   ModelTokenStat,
   NotificationChannel,
@@ -645,6 +646,7 @@ export const api = {
   adminLinkUserIdentity: (id: number, input: { provider_id: string; subject: string }) =>
     post<{ identities: UserIdentity[] }>(`/admin/users/${id}/identities`, input).then((r) => arr(r.identities)),
   adminUnlinkUserIdentity: (id: number, identityId: number) => del<void>(`/admin/users/${id}/identities/${identityId}`),
+  adminMicrosoftSSOStatus: () => get<MicrosoftSSOStatus>("/admin/sso/microsoft/status"),
   adminAudit: (filter: AdminAuditFilter = {}) =>
     get<{ events: UserAuditEvent[]; next_cursor: number }>(`/admin/audit${auditFilterQuery(filter)}`).then((r) => ({
       events: arr(r.events),

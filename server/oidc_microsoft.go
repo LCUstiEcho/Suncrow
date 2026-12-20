@@ -188,6 +188,19 @@ func (o *microsoftOIDC) discoveryDocument(ctx context.Context) (*microsoftOIDCDi
 		copy := *o.discovery
 		return &copy, nil
 	}
+	discovery, err := o.fetchDiscovery(ctx)
+	if err != nil {
+		return nil, err
+	}
+	o.discovery = discovery
+	o.discoveryExp = time.Now().Add(time.Hour)
+	copy := *discovery
+	return &copy, nil
+}
+
+// fetchDiscovery performs the network call and validation without reading or
+// writing the cache, so the admin diagnostics probe hits Microsoft for real.
+func (o *microsoftOIDC) fetchDiscovery(ctx context.Context) (*microsoftOIDCDiscovery, error) {
 	discoveryURL := strings.TrimRight(o.cfg.Issuer, "/") + "/.well-known/openid-configuration"
 	if !o.endpointAllowed(discoveryURL) {
 		return nil, errors.New("invalid Microsoft OIDC discovery URL")
@@ -214,10 +227,7 @@ func (o *microsoftOIDC) discoveryDocument(ctx context.Context) (*microsoftOIDCDi
 		!o.endpointAllowed(discovery.JWKSURI) {
 		return nil, errors.New("Microsoft OIDC discovery returned an unexpected issuer or endpoint")
 	}
-	o.discovery = &discovery
-	o.discoveryExp = time.Now().Add(time.Hour)
-	copy := discovery
-	return &copy, nil
+	return &discovery, nil
 }
 
 func (o *microsoftOIDC) publicKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
@@ -257,17 +267,32 @@ func (o *microsoftOIDC) refreshKeys(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discovery.JWKSURI, nil)
+	keys, err := o.fetchSigningKeys(ctx, discovery.JWKSURI)
 	if err != nil {
 		return err
 	}
+	o.mu.Lock()
+	o.keys = keys
+	o.keysExp = time.Now().Add(time.Hour)
+	o.mu.Unlock()
+	return nil
+}
+
+func (o *microsoftOIDC) fetchSigningKeys(ctx context.Context, jwksURI string) (map[string]*rsa.PublicKey, error) {
+	if !o.endpointAllowed(jwksURI) {
+		return nil, errors.New("invalid Microsoft OIDC signing key URL")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURI, nil)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := o.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("fetch Microsoft OIDC signing keys: %w", err)
+		return nil, fmt.Errorf("fetch Microsoft OIDC signing keys: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Microsoft OIDC signing keys returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("Microsoft OIDC signing keys returned %d", resp.StatusCode)
 	}
 	var set struct {
 		Keys []struct {
@@ -280,7 +305,7 @@ func (o *microsoftOIDC) refreshKeys(ctx context.Context, force bool) error {
 		} `json:"keys"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&set); err != nil {
-		return fmt.Errorf("decode Microsoft OIDC signing keys: %w", err)
+		return nil, fmt.Errorf("decode Microsoft OIDC signing keys: %w", err)
 	}
 	keys := map[string]*rsa.PublicKey{}
 	for _, item := range set.Keys {
@@ -300,13 +325,22 @@ func (o *microsoftOIDC) refreshKeys(ctx context.Context, force bool) error {
 		keys[item.Kid] = key
 	}
 	if len(keys) == 0 {
-		return errors.New("Microsoft OIDC signing key set was empty")
+		return nil, errors.New("Microsoft OIDC signing key set was empty")
 	}
-	o.mu.Lock()
-	o.keys = keys
-	o.keysExp = time.Now().Add(time.Hour)
-	o.mu.Unlock()
-	return nil
+	return keys, nil
+}
+
+// probe performs a live discovery and signing-key fetch for the admin SSO
+// diagnostics endpoint. It deliberately bypasses the caches.
+func (o *microsoftOIDC) probe(ctx context.Context) (discoveryOK, keysOK bool, err error) {
+	discovery, err := o.fetchDiscovery(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	if _, err := o.fetchSigningKeys(ctx, discovery.JWKSURI); err != nil {
+		return true, false, err
+	}
+	return true, true, nil
 }
 
 func (o *microsoftOIDC) exchangeIdentity(ctx context.Context, code, verifier, nonce string) (*microsoftIdentity, error) {
