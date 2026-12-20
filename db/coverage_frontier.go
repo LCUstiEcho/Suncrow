@@ -16,6 +16,9 @@ const (
 	TaskModeGoal     = "goal"
 	TaskModeCoverage = "coverage"
 	TaskModeTriage   = "triage"
+	// TaskModeRiskVerify runs a restricted, server-side, read-only verification
+	// of one risk match. It never starts planner/worker LLM loops.
+	TaskModeRiskVerify = "risk_verify"
 
 	FrontierUntested      = "untested"
 	FrontierRunning       = "running"
@@ -31,7 +34,7 @@ const (
 
 // ValidTaskMode reports whether mode is one of the supported task modes.
 func ValidTaskMode(mode string) bool {
-	return mode == TaskModeGoal || mode == TaskModeCoverage || mode == TaskModeTriage
+	return mode == TaskModeGoal || mode == TaskModeCoverage || mode == TaskModeTriage || mode == TaskModeRiskVerify
 }
 
 // NormalizeRiskArea folds a risk class to one canonical key so "SQL injection",

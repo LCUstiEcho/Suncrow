@@ -275,7 +275,7 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, budget bool) {
 	// burns extra LLM calls while settling.
 	var met bool
 	switch {
-	case t.TaskMode == db.TaskModeTriage:
+	case t.TaskMode == db.TaskModeTriage || t.TaskMode == db.TaskModeRiskVerify:
 		// Triage is a restricted main-agent run with no planner/worker loops;
 		// it must never fall into a full-tool planner wrap-up round.
 		log.Printf("[deadline] task %s is a finding-triage task, skipping final planner round", t.ID)

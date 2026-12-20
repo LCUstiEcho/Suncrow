@@ -19,56 +19,63 @@ var (
 
 // RiskIntelQueueFilter narrows the triage queue. Zero values mean no filter.
 type RiskIntelQueueFilter struct {
-	CompanyID  int64
-	AssetRefID int64
-	State      string
-	Evidence   string
-	Exploit    string
-	Query      string
-	Linked     *bool
-	Limit      int
-	Offset     int
+	CompanyID     int64
+	AssetRefID    int64
+	State         string
+	Evidence      string
+	Exploit       string
+	Query         string
+	ReviewVerdict string
+	ReviewStatus  string
+	Linked        *bool
+	Limit         int
+	Offset        int
 }
 
 // RiskIntelQueueItem is one actionable CVE-to-asset match. Evidence and
 // exploitability are deliberately separate from the human triage state.
 type RiskIntelQueueItem struct {
-	ID                  int64    `json:"id"`
-	CVEID               string   `json:"cve_id"`
-	Title               string   `json:"title"`
-	Description         string   `json:"description"`
-	Vendor              string   `json:"vendor"`
-	Product             string   `json:"product"`
-	Severity            string   `json:"severity"`
-	CVSS                float64  `json:"cvss"`
-	EPSS                float64  `json:"epss"`
-	EPSSPercentile      float64  `json:"epss_percentile"`
-	KEV                 bool     `json:"kev"`
-	KEVDueAt            string   `json:"kev_due_at,omitempty"`
-	EvidenceLevel       string   `json:"evidence_level"`
-	ExploitabilityState string   `json:"exploitability_state"`
-	TriageState         string   `json:"triage_state"`
-	Revision            int64    `json:"revision"`
-	MatchReasons        []string `json:"match_reasons"`
-	MatcherVersion      string   `json:"matcher_version"`
-	Active              bool     `json:"active"`
-	FirstMatchedAt      string   `json:"first_matched_at"`
-	LastMatchedAt       string   `json:"last_matched_at"`
-	ClearedAt           string   `json:"cleared_at,omitempty"`
-	TriageUpdatedAt     string   `json:"triage_updated_at,omitempty"`
-	TriageUpdatedBy     int64    `json:"triage_updated_by,omitempty"`
-	TriageReason        string   `json:"triage_reason"`
-	AssetRefID          int64    `json:"asset_ref_id"`
-	Plane               string   `json:"plane"`
-	AssetKind           string   `json:"asset_kind"`
-	AssetName           string   `json:"asset_name"`
-	AssetURL            string   `json:"asset_url,omitempty"`
-	AssetIP             string   `json:"asset_ip,omitempty"`
-	AssetPort           int      `json:"asset_port,omitempty"`
-	CompanyID           int64    `json:"company_id"`
-	CompanyName         string   `json:"company_name"`
-	LinkedFindingCount  int      `json:"linked_finding_count"`
-	Archived            bool     `json:"archived"`
+	ID                  int64            `json:"id"`
+	CVEID               string           `json:"cve_id"`
+	Title               string           `json:"title"`
+	Description         string           `json:"description"`
+	Vendor              string           `json:"vendor"`
+	Product             string           `json:"product"`
+	Severity            string           `json:"severity"`
+	CVSS                float64          `json:"cvss"`
+	EPSS                float64          `json:"epss"`
+	EPSSPercentile      float64          `json:"epss_percentile"`
+	KEV                 bool             `json:"kev"`
+	KEVDueAt            string           `json:"kev_due_at,omitempty"`
+	EvidenceLevel       string           `json:"evidence_level"`
+	ExploitabilityState string           `json:"exploitability_state"`
+	TriageState         string           `json:"triage_state"`
+	Revision            int64            `json:"revision"`
+	MatchReasons        []string         `json:"match_reasons"`
+	MatcherVersion      string           `json:"matcher_version"`
+	Active              bool             `json:"active"`
+	FirstMatchedAt      string           `json:"first_matched_at"`
+	LastMatchedAt       string           `json:"last_matched_at"`
+	ClearedAt           string           `json:"cleared_at,omitempty"`
+	TriageUpdatedAt     string           `json:"triage_updated_at,omitempty"`
+	TriageUpdatedBy     int64            `json:"triage_updated_by,omitempty"`
+	TriageReason        string           `json:"triage_reason"`
+	TriageSource        string           `json:"triage_source,omitempty"`
+	TriageRuleID        string           `json:"triage_rule_id,omitempty"`
+	AssetRefID          int64            `json:"asset_ref_id"`
+	Plane               string           `json:"plane"`
+	AssetKind           string           `json:"asset_kind"`
+	AssetName           string           `json:"asset_name"`
+	AssetURL            string           `json:"asset_url,omitempty"`
+	AssetIP             string           `json:"asset_ip,omitempty"`
+	AssetPort           int              `json:"asset_port,omitempty"`
+	CompanyID           int64            `json:"company_id"`
+	CompanyName         string           `json:"company_name"`
+	LinkedFindingCount  int              `json:"linked_finding_count"`
+	Archived            bool             `json:"archived"`
+	ReviewDigest        string           `json:"-"`
+	Review              *RiskReviewBrief `json:"review"`
+	RuleReview          *RiskReviewBrief `json:"rule_review,omitempty"`
 }
 
 // RiskIntelQueuePage is the queue response. Counts are for all active rows in
@@ -108,13 +115,18 @@ type RiskIntelMatchEvent struct {
 	ReferenceID        *int64 `json:"reference_id,omitempty"`
 	Reason             string `json:"reason"`
 	ActorUserID        *int64 `json:"actor_user_id,omitempty"`
+	ActorKind          string `json:"actor_kind,omitempty"`
+	SuggestionID       *int64 `json:"suggestion_id,omitempty"`
+	TaskID             *int64 `json:"task_id,omitempty"`
 	CreatedAt          string `json:"created_at"`
 }
 
 type RiskIntelMatchDetail struct {
-	Match   RiskIntelQueueItem     `json:"match"`
-	Links   []RiskIntelFindingLink `json:"links"`
-	History []RiskIntelMatchEvent  `json:"history"`
+	Match         RiskIntelQueueItem        `json:"match"`
+	Links         []RiskIntelFindingLink    `json:"links"`
+	History       []RiskIntelMatchEvent     `json:"history"`
+	Suggestions   []RiskReviewSuggestion    `json:"review_suggestions"`
+	Verifications []RiskVerificationRequest `json:"verifications"`
 }
 
 type RiskIntelEvidenceInput struct {
@@ -179,7 +191,8 @@ SELECT m.id, m.cve_id, c.title, c.description, c.vendor, c.product,
        COALESCE(a.url, ''), COALESCE(a.ip, ''), COALESCE(a.port, 0),
        COALESCE(s.company_id, 0), COALESCE(co.name, ''),
        (SELECT COUNT(*) FROM risk_intel_finding_links l WHERE l.match_id=m.id),
-       r.archived_at IS NOT NULL
+	r.archived_at IS NOT NULL, COALESCE(m.review_facts_digest, ''),
+	COALESCE(m.triage_source, ''), COALESCE(m.triage_rule_id, '')
 FROM risk_intel_matches m
 JOIN risk_intel_cves c ON c.cve_id=m.cve_id
 JOIN asset_refs r ON r.id=m.asset_ref_id
@@ -202,7 +215,8 @@ func scanRiskQueueRows(rows *sql.Rows) ([]RiskIntelQueueItem, error) {
 			&item.TriageUpdatedAt, &item.TriageUpdatedBy, &item.TriageReason,
 			&item.AssetRefID, &item.Plane, &item.AssetKind, &item.AssetName,
 			&item.AssetURL, &item.AssetIP, &item.AssetPort, &item.CompanyID,
-			&item.CompanyName, &item.LinkedFindingCount, &item.Archived,
+			&item.CompanyName, &item.LinkedFindingCount, &item.Archived, &item.ReviewDigest,
+			&item.TriageSource, &item.TriageRuleID,
 		); err != nil {
 			return nil, err
 		}
@@ -260,6 +274,36 @@ func riskQueueWhere(filter RiskIntelQueueFilter, includeState bool) (string, []a
 			conds = append(conds, "NOT EXISTS (SELECT 1 FROM risk_intel_finding_links l WHERE l.match_id=m.id)")
 		}
 	}
+	// effectiveRiskReviewSQL matches a suggestion that is active, fresh against
+	// the snapshot, and preferred by source (fresh AI beats fresh rule).
+	effectiveRiskReviewSQL := `(
+		SELECT s.id FROM risk_review_suggestions s
+		WHERE s.match_id = m.id AND s.status = 'active'
+		  AND m.review_facts_digest <> '' AND s.facts_digest = m.review_facts_digest
+		ORDER BY CASE s.source WHEN 'ai' THEN 0 ELSE 1 END, s.created_at DESC, s.id DESC
+		LIMIT 1)`
+	if v := strings.TrimSpace(filter.ReviewVerdict); v != "" {
+		if v == "none" {
+			conds = append(conds, "NOT EXISTS "+effectiveRiskReviewSQL)
+		} else {
+			add(v, "EXISTS (SELECT 1 FROM risk_review_suggestions rs WHERE rs.id = "+effectiveRiskReviewSQL+" AND rs.verdict = $%d)")
+		}
+	}
+	switch strings.TrimSpace(filter.ReviewStatus) {
+	case "":
+	case "any":
+		conds = append(conds, "EXISTS "+effectiveRiskReviewSQL)
+	case "none":
+		conds = append(conds, "NOT EXISTS "+effectiveRiskReviewSQL)
+	case "stale":
+		conds = append(conds, "NOT EXISTS "+effectiveRiskReviewSQL+` AND EXISTS (
+			SELECT 1 FROM risk_review_suggestions s WHERE s.match_id = m.id AND s.status = 'active')`)
+	case "outdated":
+		add(RiskReviewRulesetVersion, "EXISTS (SELECT 1 FROM risk_review_suggestions rs WHERE rs.id = "+effectiveRiskReviewSQL+
+			" AND ((rs.source = 'rule' AND rs.ruleset_version <> $%d) OR (rs.source = 'ai' AND rs.prompt_version <> '"+RiskReviewPromptVersion+"')))")
+	default:
+		conds = append(conds, "FALSE")
+	}
 	return " WHERE " + strings.Join(conds, " AND "), args
 }
 
@@ -289,6 +333,9 @@ JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+where, args...).Scan(&page.T
 	}
 	page.Items, err = scanRiskQueueRows(rows)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.attachRiskReviewBriefs(ctx, page.Items); err != nil {
 		return nil, err
 	}
 
@@ -327,7 +374,19 @@ func (s *RiskCalendarStore) GetMatch(ctx context.Context, id int64) (*RiskIntelM
 	if len(items) == 0 {
 		return nil, ErrRiskMatchNotFound
 	}
-	detail := &RiskIntelMatchDetail{Match: items[0], Links: []RiskIntelFindingLink{}, History: []RiskIntelMatchEvent{}}
+	detail := &RiskIntelMatchDetail{Match: items[0], Links: []RiskIntelFindingLink{}, History: []RiskIntelMatchEvent{},
+		Suggestions: []RiskReviewSuggestion{}, Verifications: []RiskVerificationRequest{}}
+	one := []RiskIntelQueueItem{detail.Match}
+	if err := s.attachRiskReviewBriefs(ctx, one); err != nil {
+		return nil, err
+	}
+	detail.Match = one[0]
+	if detail.Suggestions, err = s.ListRiskReviewSuggestions(ctx, id, detail.Match.ReviewDigest); err != nil {
+		return nil, err
+	}
+	if detail.Verifications, err = s.ListRiskVerificationRequestsByMatch(ctx, id, 10); err != nil {
+		return nil, err
+	}
 	linkRows, err := s.db.QueryContext(ctx, `
 SELECT l.id,l.match_id,l.cve_id,l.asset_ref_id,l.finding_id,l.source,l.note,
        to_char(l.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
@@ -352,7 +411,8 @@ WHERE l.match_id=$1 ORDER BY l.created_at DESC,l.id DESC`, id)
 	eventRows, err := s.db.QueryContext(ctx, `
 SELECT id,event_kind,from_triage_state,to_triage_state,from_evidence_level,to_evidence_level,
        from_exploitability_state,to_exploitability_state,reference_kind,reference_id,reason,
-       actor_user_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')
+       actor_user_id, COALESCE(actor_kind,'user'), suggestion_id, task_id,
+       to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')
 FROM risk_intel_match_events WHERE match_id=$1 ORDER BY created_at DESC,id DESC`, id)
 	if err != nil {
 		return nil, err
@@ -360,11 +420,11 @@ FROM risk_intel_match_events WHERE match_id=$1 ORDER BY created_at DESC,id DESC`
 	defer eventRows.Close()
 	for eventRows.Next() {
 		var event RiskIntelMatchEvent
-		var refID, actorID sql.NullInt64
+		var refID, actorID, suggestionID, taskID sql.NullInt64
 		if err := eventRows.Scan(&event.ID, &event.EventKind, &event.FromTriageState, &event.ToTriageState,
 			&event.FromEvidenceLevel, &event.ToEvidenceLevel, &event.FromExploitability,
 			&event.ToExploitability, &event.ReferenceKind, &refID, &event.Reason, &actorID,
-			&event.CreatedAt); err != nil {
+			&event.ActorKind, &suggestionID, &taskID, &event.CreatedAt); err != nil {
 			return nil, err
 		}
 		if refID.Valid {
@@ -374,6 +434,14 @@ FROM risk_intel_match_events WHERE match_id=$1 ORDER BY created_at DESC,id DESC`
 		if actorID.Valid {
 			v := actorID.Int64
 			event.ActorUserID = &v
+		}
+		if suggestionID.Valid {
+			v := suggestionID.Int64
+			event.SuggestionID = &v
+		}
+		if taskID.Valid {
+			v := taskID.Int64
+			event.TaskID = &v
 		}
 		detail.History = append(detail.History, event)
 	}
@@ -426,7 +494,8 @@ func (s *RiskCalendarStore) TransitionTriage(ctx context.Context, id, revision i
 		actor = *actorUserID
 	}
 	if _, err := tx.Exec(`UPDATE risk_intel_matches
-SET triage_state=$1,revision=revision+1,triage_updated_at=now(),triage_updated_by=$2,triage_reason=$3
+SET triage_state=$1,revision=revision+1,triage_updated_at=now(),triage_updated_by=$2,triage_reason=$3,
+    triage_source='human',triage_rule_id='',triage_rule_digest=''
 WHERE id=$4 AND revision=$5`, state, actor, reason, id, revision); err != nil {
 		return nil, err
 	}

@@ -185,6 +185,7 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 	if err := syncEPSS(ctx, store); err != nil {
 		record(&epssProblem, "EPSS: "+err.Error())
 	}
+	wakeRiskReviewSweep()
 
 	setSourceState := func(source, problem string) {
 		at := now

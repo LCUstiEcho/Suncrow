@@ -184,6 +184,7 @@ func (s *Server) findingRetestTools() []actool.CoreTool {
 				if err := s.m.pg.RecordFindingRetestResult(ctx, intercept.ConvIDFromContext(ctx), a.Verdict, a.Summary, a.Evidence); err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
+				wakeRiskReviewSweep()
 				return jsonResult(map[string]any{"saved": true, "verdict": a.Verdict})
 			}),
 	}

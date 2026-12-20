@@ -26,11 +26,23 @@ func riskPathID(r *http.Request) (int64, bool) {
 
 func riskWriteDBError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, db.ErrRiskMatchNotFound):
+	case errors.Is(err, db.ErrRiskMatchNotFound),
+		errors.Is(err, db.ErrRiskReviewSuggestionNotFound),
+		errors.Is(err, db.ErrRiskReviewRunNotFound),
+		errors.Is(err, db.ErrRiskVerificationNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, db.ErrRiskRevisionConflict):
+	case errors.Is(err, db.ErrRiskRevisionConflict),
+		errors.Is(err, db.ErrRiskReviewSuggestionMismatch),
+		errors.Is(err, db.ErrRiskReviewSuggestionState),
+		errors.Is(err, db.ErrRiskReviewSuggestionStale),
+		errors.Is(err, db.ErrRiskReviewRunState),
+		errors.Is(err, db.ErrRiskVerificationState),
+		errors.Is(err, db.ErrRiskVerificationLimit):
 		writeErr(w, http.StatusConflict, err.Error())
-	case errors.Is(err, db.ErrRiskInvalidTransition), errors.Is(err, db.ErrRiskEvidenceReference), errors.Is(err, db.ErrRiskFindingAssetMismatch):
+	case errors.Is(err, db.ErrRiskReviewInvalidInput):
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, db.ErrRiskInvalidTransition), errors.Is(err, db.ErrRiskEvidenceReference),
+		errors.Is(err, db.ErrRiskFindingAssetMismatch):
 		writeErr(w, http.StatusBadRequest, err.Error())
 	default:
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -45,10 +57,12 @@ func (s *Server) listRiskMatches(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	filter := db.RiskIntelQueueFilter{
-		State:    strings.TrimSpace(q.Get("state")),
-		Evidence: strings.TrimSpace(q.Get("evidence")),
-		Exploit:  strings.TrimSpace(q.Get("exploitability")),
-		Query:    strings.TrimSpace(q.Get("q")),
+		State:         strings.TrimSpace(q.Get("state")),
+		Evidence:      strings.TrimSpace(q.Get("evidence")),
+		Exploit:       strings.TrimSpace(q.Get("exploitability")),
+		Query:         strings.TrimSpace(q.Get("q")),
+		ReviewVerdict: strings.TrimSpace(q.Get("review_verdict")),
+		ReviewStatus:  strings.TrimSpace(q.Get("review_status")),
 	}
 	if raw := strings.TrimSpace(q.Get("company_id")); raw != "" {
 		value, err := strconv.ParseInt(raw, 10, 64)
@@ -143,7 +157,15 @@ func (s *Server) getRiskMatch(w http.ResponseWriter, r *http.Request) {
 		riskWriteDBError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, detail)
+	writeJSON(w, http.StatusOK, struct {
+		*db.RiskIntelMatchDetail
+		AvailableChecks []string `json:"available_checks"`
+		VerifyEnabled   bool     `json:"verify_enabled"`
+	}{
+		RiskIntelMatchDetail: detail,
+		AvailableChecks:      riskReviewAllowedChecks,
+		VerifyEnabled:        loadRiskReviewConfig().verifyEnabled,
+	})
 }
 
 func (s *Server) transitionRiskMatchTriage(w http.ResponseWriter, r *http.Request) {
@@ -171,6 +193,7 @@ func (s *Server) transitionRiskMatchTriage(w http.ResponseWriter, r *http.Reques
 		riskWriteDBError(w, err)
 		return
 	}
+	wakeRiskReviewSweep()
 	writeJSON(w, http.StatusOK, match)
 }
 
@@ -205,6 +228,7 @@ func (s *Server) updateRiskMatchEvidence(w http.ResponseWriter, r *http.Request)
 		riskWriteDBError(w, err)
 		return
 	}
+	wakeRiskReviewSweep()
 	writeJSON(w, http.StatusOK, match)
 }
 

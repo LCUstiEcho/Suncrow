@@ -32,7 +32,7 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 	}
 	// Triage tasks only organize existing findings: never seed target assets,
 	// fingerprint a target or issue a seed intent.
-	if t.TaskMode != db.TaskModeTriage {
+	if t.TaskMode != db.TaskModeTriage && t.TaskMode != db.TaskModeRiskVerify {
 		s.seed(t, seedText)
 		s.fingerprintTaskAsync(t, seedText)
 		if seedFirstIntent {
@@ -46,6 +46,10 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 }
 
 func (s *Server) startTaskEngine(t *Task) {
+	if t.TaskMode == db.TaskModeRiskVerify {
+		s.startRiskVerifyTask(t)
+		return
+	}
 	if t.TaskMode == db.TaskModeTriage {
 		s.startTriageTask(t)
 		return
@@ -274,6 +278,17 @@ func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 }
 
 func (s *Server) startAdmittedTask(t *Task, mode string) {
+	if t.TaskMode == db.TaskModeRiskVerify {
+		if mode == "bootstrap" {
+			if s.engine.IsPaused(t.ID) {
+				s.engine.Resume(t)
+			}
+		} else {
+			s.engine.Resume(t)
+		}
+		s.startRiskVerifyTask(t)
+		return
+	}
 	if t.TaskMode == db.TaskModeTriage {
 		if mode == "bootstrap" {
 			if s.engine.IsPaused(t.ID) {

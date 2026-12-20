@@ -237,6 +237,9 @@ type Server struct {
 	// tasks run a single restricted main-agent run, not planner/worker loops).
 	triageMu      sync.Mutex
 	triageRunning map[string]bool
+	// riskVerifyRunning guards one in-flight restricted verification run per task.
+	riskVerifyMu      sync.Mutex
+	riskVerifyRunning map[string]bool
 
 	// Cold task archives run through one persistent FIFO worker. The buffered wake
 	// channel coalesces enqueue bursts; the database remains the source of truth.
@@ -348,6 +351,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if t == nil {
 			return false
 		}
+		if t.TaskMode == db.TaskModeRiskVerify {
+			return true
+		}
 		if t.TaskMode == db.TaskModeTriage {
 			return s.taskRuntimeAvailable(t, "mainagent")
 		}
@@ -442,6 +448,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.addSingletonRole("fofa-refresh-scheduler", func(ctx context.Context) { newFofaRefreshScheduler(s).Run(ctx) })
 		s.addSingletonRole("page-monitor-scheduler", func(ctx context.Context) { newPageMonitorScheduler(s).Run(ctx) })
 		s.addSingletonRole("risk-intel-scheduler", func(ctx context.Context) { newRiskIntelScheduler(s).Run(ctx) })
+		s.addSingletonRole("risk-review-sweeper", func(ctx context.Context) { newRiskReviewSweeper(s).Run(ctx) })
+		s.addSingletonRole("risk-review-worker", func(ctx context.Context) { newRiskReviewWorker(s).Run(ctx) })
+		s.addSingletonRole("risk-verify-reaper", func(ctx context.Context) { newRiskVerificationReaper(s).Run(ctx) })
 		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
 		s.addSingletonRole("notifier", func(ctx context.Context) { newNotifier(s).Run(ctx) })
@@ -532,6 +541,12 @@ func (s *Server) restoreTaskRuntimes() {
 	for _, t := range m.List() {
 		lifecycle := t.lifecycleSnapshot()
 		if !lifecycle.Queued && !isTerminalStatus(lifecycle.Status) {
+			if t.TaskMode == db.TaskModeRiskVerify {
+				if !lifecycle.Paused && !s.engine.IsPaused(t.ID) {
+					s.startRiskVerifyTask(t)
+				}
+				continue
+			}
 			if t.TaskMode == db.TaskModeTriage {
 				// Triage runs a single restricted main-agent session, not the
 				// planner/worker loops; paused tasks stay parked until resume.
@@ -1127,6 +1142,16 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "PATCH /api/scan/risk/matches/{id}/evidence", perm.Operate, s.updateRiskMatchEvidence)
 	s.handle(mux, "POST /api/scan/risk/matches/{id}/links", perm.Operate, s.linkRiskMatchFinding)
 	s.handle(mux, "POST /api/scan/risk/matches/{id}/finding", perm.Operate, s.createFindingFromRiskMatch)
+	s.handle(mux, "GET /api/scan/risk/review/summary", perm.View, s.riskReviewSummary)
+	s.handle(mux, "POST /api/scan/risk/review/runs", perm.Operate, s.createRiskReviewRun)
+	s.handle(mux, "GET /api/scan/risk/review/runs/{id}", perm.View, s.getRiskReviewRun)
+	s.handle(mux, "POST /api/scan/risk/review/runs/{id}/cancel", perm.Operate, s.cancelRiskReviewRun)
+	s.handle(mux, "POST /api/scan/risk/matches/{id}/review/rerun", perm.Operate, s.rerunRiskMatchReview)
+	s.handle(mux, "POST /api/scan/risk/matches/{id}/review/accept", perm.Operate, s.acceptRiskMatchReview)
+	s.handle(mux, "POST /api/scan/risk/matches/{id}/review/dismiss", perm.Operate, s.dismissRiskMatchReview)
+	s.handle(mux, "POST /api/scan/risk/matches/{id}/verification", perm.Operate, s.createRiskVerification)
+	s.handle(mux, "GET /api/scan/risk/verifications/{id}", perm.View, s.getRiskVerification)
+	s.handle(mux, "POST /api/scan/risk/verifications/{id}/cancel", perm.Operate, s.cancelRiskVerification)
 	s.handle(mux, "GET /api/scan/fingerprints", perm.View, s.listWebFingerprintRules)
 	s.handle(mux, "GET /api/scan/fingerprints/expressions", perm.View, s.listWebFingerprintExpressions)
 	s.handle(mux, "POST /api/scan/fingerprints", perm.Operate, s.createWebFingerprintRule)
@@ -1912,7 +1937,11 @@ func (s *Server) setActive(w http.ResponseWriter, r *http.Request) {
 	// resume the engine for the opened task (idempotent — no-op if already running).
 	// Queued tasks: only set active for viewing; the engine is not started (the concurrency cap holds, reconcile fills freed slots).
 	if t, ok := s.m.Task(req.ID); ok && !t.lifecycleSnapshot().Queued {
-		if t.TaskMode == db.TaskModeTriage {
+		if t.TaskMode == db.TaskModeRiskVerify {
+			if lc := t.lifecycleSnapshot(); !lc.Paused && !isTerminalStatus(lc.Status) && !s.engine.IsPaused(t.ID) {
+				s.startRiskVerifyTask(t)
+			}
+		} else if t.TaskMode == db.TaskModeTriage {
 			if lc := t.lifecycleSnapshot(); !lc.Paused && !isTerminalStatus(lc.Status) && !s.engine.IsPaused(t.ID) {
 				s.startTriageTask(t)
 			}
@@ -2504,6 +2533,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "task_mode must be goal, coverage or triage")
 		return
 	}
+	if req.TaskMode == db.TaskModeRiskVerify {
+		writeErr(w, 400, "task_mode risk_verify is reserved for risk verification requests")
+		return
+	}
 	if req.TimeoutSeconds < 0 {
 		req.TimeoutSeconds = 0
 	}
@@ -2791,7 +2824,7 @@ func (s *Server) llmHost() string {
 }
 
 func (s *Server) seed(t *Task, text string) {
-	if t.TaskMode == db.TaskModeTriage {
+	if t.TaskMode == db.TaskModeTriage || t.TaskMode == db.TaskModeRiskVerify {
 		return
 	}
 	scheme, host, port, ok := parseTarget(text)
@@ -2842,7 +2875,7 @@ func (s *Server) seed(t *Task, text string) {
 // origin fact (RelDerivedFrom) so it still traces back to a fact node. Best-effort —
 // a failure just falls back to the normal planner-driven flow.
 func (s *Server) seedFirstIntent(t *Task) {
-	if t.TaskMode == db.TaskModeTriage {
+	if t.TaskMode == db.TaskModeTriage || t.TaskMode == db.TaskModeRiskVerify {
 		return
 	}
 	summary := fmt.Sprintf("Start by inventorying the task's attack surface: identify the target hosts, live services/ports and reachable entry points, then record the observed assets and facts (reference goal: %s; task: %s)", t.Goal, t.Description)
@@ -3569,6 +3602,9 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		if !notified && from != *body.Status {
 			log.Printf("[notify] status-change event not registered finding=%d %s→%s (status was updated)", id, from, *body.Status)
 		}
+		if from != *body.Status {
+			wakeRiskReviewSweep()
+		}
 	}
 	if body.ReportState != nil {
 		if !db.ValidFindingReportState(*body.ReportState) {
@@ -3684,6 +3720,9 @@ func (s *Server) bulkPatchFindingStatus(w http.ResponseWriter, r *http.Request) 
 		if res.Changed {
 			s.recomputeGoalProofsForFinding(r.Context(), res.ID)
 		}
+	}
+	if updated > 0 {
+		wakeRiskReviewSweep()
 	}
 	writeJSON(w, 200, map[string]any{"updated": updated, "missing": missing, "results": results})
 }

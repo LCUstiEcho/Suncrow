@@ -394,6 +394,35 @@ failed automatic upgrade.
 
 Plan a short maintenance window for either rotation.
 
+## 4.1 Risk AI review and controlled verification
+
+Risk review and verification are independently gated and default off. Existing
+manual triage, evidence and finding links continue to work without an LLM.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SUNCROW_RISK_AI_REVIEW` | `0` | Enable advisory AI review runs. Suggestions never change triage state or evidence. |
+| `SUNCROW_RISK_AI_PROFILE_ID` | empty | Optional dedicated LLM profile; empty uses the active global provider pool. |
+| `SUNCROW_RISK_AI_BATCH_SIZE` | `8` | Matches per model call (1-20). |
+| `SUNCROW_RISK_AI_DAILY_CALL_LIMIT` | `200` | UTC-day global model call budget, enforced atomically in PostgreSQL. |
+| `SUNCROW_RISK_AI_LANGUAGE` | `zh-CN` | Output language for automatic review runs. |
+| `SUNCROW_RISK_AI_SEND_ASSET_IDENTIFIERS` | `0` | Opt in to sending the asset host to the model. URLs, IPs, names and raw evidence remain excluded. |
+| `SUNCROW_RISK_AI_COMPANIES` | empty | Comma-separated company ID allowlist for gradual rollout; empty means all companies. |
+| `SUNCROW_RISK_AI_REFRESH_OUTDATED` | `0` | Allow the sweeper to refresh active suggestions produced by an older prompt version within budget. |
+| `SUNCROW_RISK_REVIEW_SWEEP_INTERVAL` | `10m` | Rule/digest sweep interval. |
+| `SUNCROW_RISK_RULE_AUTO_APPLY` | `0` | Allow the single whitelisted rule (`linked_finding_resolved`) to close untouched pending matches and reopen them when it no longer applies. |
+| `SUNCROW_RISK_VERIFY` | `0` | Enable operator-confirmed, read-only verification requests. |
+| `SUNCROW_RISK_VERIFY_AUTO` | `0` | Reserved for the optional P3 automatic-verification policy; no automatic requests are created in this release. |
+| `SUNCROW_RISK_VERIFY_MAX_CONCURRENT` | `1` | Global limit for queued/running verification requests. |
+| `SUNCROW_RISK_VERIFY_DEADLINE` | `30m` | Maximum lifetime of one verification request; the reaper cancels expired requests and tasks. |
+
+The P2 verification runner is a restricted control-plane executor: it resolves
+the target only from the matched `asset_ref`, performs read-only
+`http_fingerprint`, `version_probe` and `tls_cert` checks, writes one aggregated
+observation per request and applies deterministic, monotonic evidence mapping.
+It does not expose bash, file-write or general agent tools. `nuclei_tech` and
+`template_scan` are not enabled in this release.
+
 ## 5. Diagnostics and local verification
 
 - `GET /api/health` — liveness, build version and provider health.

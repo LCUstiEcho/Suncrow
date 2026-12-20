@@ -982,7 +982,7 @@ func (e *Engine) ReadyFor(t *Task) bool {
 // but no-op until an LLM is configured (so a task created while idle picks up
 // automatically once LLM is set from the UI).
 func (e *Engine) Run(ctx context.Context, t *Task) {
-	if t != nil && t.TaskMode == db.TaskModeTriage {
+	if t != nil && (t.TaskMode == db.TaskModeTriage || t.TaskMode == db.TaskModeRiskVerify) {
 		return // triage tasks run the restricted host-side triage runner, never planner/worker loops
 	}
 	if e.sandboxMode == sandbox.ModeRequired {
@@ -1113,7 +1113,7 @@ func (e *Engine) plannerGateContext(ctx context.Context, t *Task, wait time.Dura
 }
 
 func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
-	if t.TaskMode == db.TaskModeTriage {
+	if t.TaskMode == db.TaskModeTriage || t.TaskMode == db.TaskModeRiskVerify {
 		return
 	}
 	interval := plannerHeartbeatInterval(t)
@@ -1384,7 +1384,7 @@ func startClaimHeartbeat(store *db.ExplorationStore, interval time.Duration, lab
 }
 
 func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
-	if t.TaskMode == db.TaskModeTriage {
+	if t.TaskMode == db.TaskModeTriage || t.TaskMode == db.TaskModeRiskVerify {
 		return
 	}
 	for {

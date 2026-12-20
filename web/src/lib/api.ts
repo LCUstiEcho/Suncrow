@@ -189,7 +189,10 @@ import type {
   RiskIntelFindingLink,
   RiskIntelMatchDetail,
   RiskIntelQueuePage,
+  RiskReviewRun,
+  RiskReviewSummary,
   RiskTriageState,
+  RiskVerificationRequest,
   SandboxPruneResult,
   SandboxStatusResponse,
   SandboxTaskRecreateResponse,
@@ -3620,6 +3623,8 @@ export const api = {
       exploitability?: string;
       query?: string;
       linked?: boolean;
+      reviewVerdict?: string;
+      reviewStatus?: string;
       limit?: number;
       offset?: number;
     } = {},
@@ -3632,6 +3637,8 @@ export const api = {
     if (params.exploitability) q.set("exploitability", params.exploitability);
     if (params.query) q.set("q", params.query);
     if (params.linked !== undefined) q.set("linked", params.linked ? "true" : "false");
+    if (params.reviewVerdict) q.set("review_verdict", params.reviewVerdict);
+    if (params.reviewStatus) q.set("review_status", params.reviewStatus);
     q.set("limit", String(params.limit ?? 50));
     q.set("offset", String(params.offset ?? 0));
     return get<RiskIntelQueuePage>(`/scan/risk/matches?${q.toString()}`);
@@ -3654,6 +3661,56 @@ export const api = {
     post<RiskIntelFindingLink>(`/scan/risk/matches/${id}/links`, input),
   riskMatchCreateFinding: (id: number, input: { task_id: number; note?: string; idempotency_key?: string }) =>
     post<RiskIntelFindingLink>(`/scan/risk/matches/${id}/finding`, input),
+  riskReviewSummary: (companyId?: number | null) => {
+    const q = new URLSearchParams();
+    if (companyId) q.set("company_id", String(companyId));
+    const suffix = q.toString() ? `?${q.toString()}` : "";
+    return get<RiskReviewSummary>(`/scan/risk/review/summary${suffix}`);
+  },
+  riskReviewStartRun: (
+    input: {
+      company_id?: number;
+      match_ids?: number[];
+      mode: "pending" | "ids";
+      limit?: number;
+      language?: string;
+      retry_of_run_id?: number;
+    },
+    idempotencyKey?: string,
+  ) =>
+    postDetailed<RiskReviewRun>(
+      "/scan/risk/review/runs",
+      input,
+      idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+    ),
+  riskReviewRun: (id: number) => get<RiskReviewRun>(`/scan/risk/review/runs/${id}`),
+  riskReviewCancelRun: (id: number) => post<RiskReviewRun>(`/scan/risk/review/runs/${id}/cancel`, {}),
+  riskMatchReviewRerun: (id: number, input: { language?: string } = {}) =>
+    post<{
+      match: import("@/lib/types").RiskIntelQueueItem;
+      review_suggestions: import("@/lib/types").RiskReviewSuggestion[];
+      run_id: number;
+    }>(`/scan/risk/matches/${id}/review/rerun`, input),
+  riskMatchReviewAccept: (
+    id: number,
+    input: { suggestion_id: number; expected_revision: number; state: RiskTriageState; reason: string },
+  ) =>
+    post<{ match: import("@/lib/types").RiskIntelQueueItem; transitioned: boolean }>(
+      `/scan/risk/matches/${id}/review/accept`,
+      input,
+    ),
+  riskMatchReviewDismiss: (id: number, input: { suggestion_id: number; reason?: string }) =>
+    post<{ ok: boolean }>(`/scan/risk/matches/${id}/review/dismiss`, input),
+  riskMatchVerification: (
+    id: number,
+    input: { suggestion_id?: number; mode: "detect_only" | "template_scan"; checks: string[]; confirm_scope: boolean },
+    idempotencyKey: string,
+  ) =>
+    postDetailed<RiskVerificationRequest>(`/scan/risk/matches/${id}/verification`, input, {
+      "Idempotency-Key": idempotencyKey,
+    }),
+  riskVerification: (id: number) => get<RiskVerificationRequest>(`/scan/risk/verifications/${id}`),
+  riskVerificationCancel: (id: number) => post<RiskVerificationRequest>(`/scan/risk/verifications/${id}/cancel`, {}),
   cancelAccessAction: (id: number) => postDetailed<PostexAction>(`/access/actions/${id}/cancel`, {}),
   resolveAccessActionUnknown: (id: number, resolution: "success" | "failed", note: string) =>
     postDetailed<PostexAction>(`/access/actions/${id}/resolve-unknown`, { resolution, note }),

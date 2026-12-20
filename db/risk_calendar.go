@@ -347,6 +347,15 @@ WHERE m.cve_id = $1
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
+UPDATE risk_review_suggestions s
+SET status = 'superseded'
+WHERE s.status = 'active'
+  AND s.match_id IN (
+      SELECT id FROM risk_intel_matches WHERE cve_id = $1 AND NOT active
+  )`, cveID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 INSERT INTO risk_intel_matches
   (cve_id, asset_ref_id, active, match_reasons, matcher_version,
    first_matched_at, last_matched_at, cleared_at)

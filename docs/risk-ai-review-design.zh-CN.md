@@ -1,6 +1,6 @@
 # 风险 AI 复核设计：规则降噪、AI 复核建议与受限自动验证
 
-> 状态：设计 / 路线图（尚未实施）。
+> 状态：已实施（P0–P2；P3 按设计保持默认关闭/未启用）。落地差异见第 15 节。
 > 日期：2026-12-20。
 > 基线：`main` / `053234b4`（设计基线；文档修订记录见 `git log -- docs/risk-ai-review-design.zh-CN.md`）。
 > 范围：`/scan/risk-calendar` 处置队列、风险匹配与证据模型、风险情报后台任务、AI 运行时与任务执行。
@@ -823,3 +823,19 @@ RETURNING calls_used;
 3. `template_scan` 模式是否在 P2 提供，还是首版仅 `detect_only`（当前文档按两者都在白名单内设计，实施可先只启用 `detect_only`）。
 4. `outdated=true` 的旧版本建议是否允许直接采纳：当前设计允许（事实未变，仅提示可重新分析）；若希望“必须用新版本重跑后才能采纳”，只需把 `outdated` 纳入 accept 的拒绝条件（需产品确认）。
 5. 巡检在每日预算内刷新 `outdated` 存量的批次上限与优先级（按企业、CVE 严重度或最早生成时间）尚未定值，实施前确认默认策略。
+
+## 15. 落地实现说明
+
+### 15.1 已落地范围
+
+- **P0 规则与建议底座**：迁移 `0155_risk_ai_review.sql`、`db/risk_review*.go`、`server/risk_review_rules.go`、`server/risk_review.go`、队列 API 与 UI 徽标/筛选/详情全部落地；规则自动处置默认关闭，且数据库层与规则引擎双重限定唯一白名单 `linked_finding_resolved`。
+- **P1 AI 建议**：`server/risk_review_ai.go` 批处理 Worker、严格协议级/条目级校验、引用校验、脱敏证据包、原子每日预算、run 取消/租约/幂等、仅对 failed/rejected 条目的可解释重试（`risk_review_runs.item_outcomes` 内部列记录逐条结果）、版本 `outdated` 与预算内刷新、采纳/忽略与六语言文案均已落地。
+- **P2 受控验证**：`risk_verification_requests` 状态机、reaper、单请求单聚合 observation、确定性结果聚合与单调幂等证据回写、并发上限原子校验、取消/超时竞态保护、详情卡片与验证弹窗已落地。
+
+### 15.2 与设计文本的实现校准
+
+- **验证执行器**：P2 初版使用服务端受限控制面执行器（`risk_verify` 内部任务模式），不进入通用 planner/worker、不给模型任何工具，也不向扫描节点分发；目标始终由服务端从匹配资产解析，验证任务仍受全局并发、截止时间、取消与任务审计约束。后续如需在远端扫描节点执行，可在保持同一请求/证据契约的前提下替换执行器。
+- **检查项**：本版本启用 `detect_only` 下的 `http_fingerprint`、`version_probe`、`tls_cert`，以及 AI 建议草案中的同名白名单过滤。`nuclei_tech` 与 `template_scan` 尚未在本版本启用（API 会返回 422，不保存为可执行请求），待接入固定 nuclei 模板执行器后再开放。
+- **P3**：`SUNCROW_RISK_VERIFY_AUTO` 仅作为保留配置展示，本版本不会自动发起验证；更多规则白名单、评估集校准和系统设置页开关按后续迭代替换。
+- **后台轻量回写**：规则/摘要巡检在情报同步、发现状态变化、复测结论和风险证据写入后唤醒；其余事实变化由默认 10 分钟巡检兜底。`mode='pending'` 明确限定 `triage_state='pending_review'` 的活动匹配。
+- **数据最小化**：证据包默认只发送 observation/retest 的 `kind`、`id` 与移除 URL/IP/域名后的短摘要；不会发送响应正文、Finding 标题或资产 URL/IP/端口（显式打开资产标识开关时仅额外发送 host）。

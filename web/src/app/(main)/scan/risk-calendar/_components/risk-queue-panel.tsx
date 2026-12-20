@@ -12,18 +12,23 @@ import {
   Clock3Icon,
   EyeIcon,
   FilePlus2Icon,
+  HistoryIcon,
   LinkIcon,
   Loader2Icon,
   RefreshCwIcon,
   RotateCcwIcon,
   SearchIcon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
+  SparklesIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -32,7 +37,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -48,7 +62,14 @@ import type {
   RiskIntelMatchDetail,
   RiskIntelQueueItem,
   RiskIntelQueuePage,
+  RiskReviewAction,
+  RiskReviewConfidence,
+  RiskReviewRun,
+  RiskReviewSuggestion,
+  RiskReviewSummary,
+  RiskReviewVerdict,
   RiskTriageState,
+  RiskVerificationRequest,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -80,6 +101,140 @@ const STATE_TABS: Array<{ value: RiskTriageState | "all" | "inactive"; label: st
   { value: "inactive", label: t("No longer matched") },
   { value: "all", label: t("All") },
 ];
+
+const REVIEW_VERDICT_LABEL: Record<RiskReviewVerdict, string> = {
+  likely_affected: t("Likely affected"),
+  needs_verification: t("Needs verification"),
+  likely_not_applicable: t("Likely not applicable"),
+  already_covered: t("Already covered"),
+};
+
+const REVIEW_CONFIDENCE_LABEL: Record<RiskReviewConfidence, string> = {
+  low: t("Low confidence"),
+  medium: t("Medium confidence"),
+  high: t("High confidence"),
+};
+
+const RULE_REASON_LABEL: Record<string, string> = {
+  exact_version_cpe: t("Version-level fingerprint hit: verify the deployed build and patch level"),
+  wildcard_cpe_without_version: t("Wildcard CPE hit without a recorded version: verify the product version"),
+  weak_product_match: t("Product-name fallback match only: verify the version and CPE"),
+  linked_finding_open: t("An open finding already tracks this asset, so it is already covered"),
+  linked_finding_resolved: t("All linked findings are resolved or risk accepted"),
+};
+
+const VERIFY_STATUS_LABEL: Record<RiskVerificationRequest["status"], string> = {
+  queued: t("Queued"),
+  running: t("Running"),
+  completed: t("Completed"),
+  failed: t("Failed"),
+  cancelled: t("Cancelled"),
+};
+
+const VERIFY_RESULT_LABEL: Record<string, string> = {
+  confirmed: t("Confirmed"),
+  not_reproduced: t("Not reproduced"),
+  inconclusive: t("Inconclusive"),
+};
+
+const VERIFY_CONFIRMATION_LABEL: Record<string, string> = {
+  present: t("Confirmed present"),
+  exploited: t("Confirmed exploitable"),
+};
+
+const VERIFY_CHECK_LABEL: Record<string, string> = {
+  http_fingerprint: t("HTTP fingerprint"),
+  version_probe: t("Version probe"),
+  tls_cert: t("TLS certificate"),
+};
+
+const SUGGESTION_STATUS_LABEL: Record<string, string> = {
+  active: t("Active"),
+  accepted: t("Accepted"),
+  dismissed: t("Dismissed"),
+  superseded: t("Superseded"),
+};
+
+const REVIEW_ERROR_LABEL: Record<string, string> = {
+  cancelled_by_user: t("Cancelled by user"),
+  deadline_exceeded: t("Deadline exceeded"),
+  task_failed: t("Task failed"),
+  task_timeout: t("Task timeout"),
+  task_cancelled: t("Task cancelled"),
+  no_valid_observation: t("No valid observation"),
+  tool_error: t("Tool error"),
+  task_create_failed: t("Task creation failed"),
+  request_lookup_failed: t("Request lookup failed"),
+  target_lookup_failed: t("Target lookup failed"),
+  target_unresolved: t("Target unresolved"),
+  observation_write_failed: t("Observation write failed"),
+  run_input_failed: t("Run input failed"),
+  run_interrupted: t("Run interrupted"),
+  run_state_lost: t("Run state lost"),
+  llm_unavailable: t("LLM unavailable"),
+  budget_failed: t("Budget update failed"),
+  budget_exhausted: t("Daily budget exhausted"),
+  partial_failures: t("Partial failures"),
+  run_lease_expired: t("Run lease expired"),
+};
+
+function reviewErrorText(code: string): string {
+  if (!code) return "";
+  return REVIEW_ERROR_LABEL[code] ?? code;
+}
+
+function reviewVerdictTone(verdict: RiskReviewVerdict): string {
+  switch (verdict) {
+    case "likely_affected":
+      return "border-rose-500/40 bg-rose-500/10 text-rose-500";
+    case "needs_verification":
+      return "border-amber-500/40 bg-amber-500/10 text-amber-500";
+    case "likely_not_applicable":
+      return "border-border bg-muted/40 text-muted-foreground";
+    case "already_covered":
+      return "border-emerald-500/40 bg-emerald-500/10 text-emerald-500";
+  }
+}
+
+function suggestionTargetState(suggestion: RiskReviewSuggestion): RiskTriageState | null {
+  const action: RiskReviewAction = suggestion.recommended_action;
+  if (
+    (suggestion.verdict === "likely_affected" || suggestion.verdict === "needs_verification") &&
+    (action === "verify" || action === "link_finding")
+  ) {
+    return "in_review";
+  }
+  if (suggestion.verdict === "likely_not_applicable" && action === "ignore") return "ignored";
+  if (suggestion.verdict === "already_covered" && action === "close") return "closed";
+  return null;
+}
+
+function suggestionReasonText(suggestion: RiskReviewSuggestion): string {
+  if (suggestion.source === "rule") {
+    const label = suggestion.reason_code ? RULE_REASON_LABEL[suggestion.reason_code] : "";
+    if (suggestion.reason) return suggestion.reason;
+    if (label) return label;
+    return suggestion.reason_code ?? "";
+  }
+  return suggestion.reason;
+}
+
+function verificationSummary(req: RiskVerificationRequest): string {
+  if (req.status === "completed") {
+    const base = VERIFY_RESULT_LABEL[req.result] ?? req.result;
+    const level = req.confirmation_level ? VERIFY_CONFIRMATION_LABEL[req.confirmation_level] : "";
+    return level ? `${base} · ${level}` : base;
+  }
+  if (req.status === "failed" && req.error_code)
+    return `${VERIFY_STATUS_LABEL.failed} · ${reviewErrorText(req.error_code)}`;
+  if (req.status === "cancelled" && req.error_code)
+    return `${VERIFY_STATUS_LABEL.cancelled} · ${reviewErrorText(req.error_code)}`;
+  return VERIFY_STATUS_LABEL[req.status];
+}
+
+function runProcessedCount(run: RiskReviewRun): number {
+  return run.suggested + run.skipped + run.rejected + run.failed;
+}
 
 function stateTone(state: RiskTriageState): string {
   switch (state) {
@@ -125,8 +280,30 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   ]);
   const [evidence, setEvidence] = React.useState("all");
   const [linked, setLinked] = React.useState("all");
+  const [reviewVerdict, setReviewVerdict] = useQueryState("review", "all", [
+    "all",
+    "none",
+    "likely_affected",
+    "needs_verification",
+    "likely_not_applicable",
+    "already_covered",
+  ]);
+  const [reviewStatus, setReviewStatus] = React.useState("all");
   const [query, setQuery] = React.useState("");
   const [page, setPage] = React.useState<RiskIntelQueuePage | null>(null);
+  const [summary, setSummary] = React.useState<RiskReviewSummary | null>(null);
+  const [reviewBusy, setReviewBusy] = React.useState(false);
+  const [rerunning, setRerunning] = React.useState(false);
+  const [acceptTarget, setAcceptTarget] = React.useState<{
+    suggestion: RiskReviewSuggestion;
+    state: RiskTriageState;
+    reason: string;
+    transitioned: boolean;
+  } | null>(null);
+  const [verifyTarget, setVerifyTarget] = React.useState<RiskReviewSuggestion | null>(null);
+  const verifyMode = "detect_only" as const;
+  const [verifyChecks, setVerifyChecks] = React.useState<string[]>(["http_fingerprint", "version_probe"]);
+  const [verifyConfirm, setVerifyConfirm] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [reloadTick, setReloadTick] = React.useState(0);
   const [detail, setDetail] = React.useState<RiskIntelMatchDetail | null>(null);
@@ -154,10 +331,17 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
         state: state === "all" ? "" : state,
         evidence: evidence === "all" ? "" : evidence,
         linked: linked === "all" ? undefined : linked === "linked",
+        reviewVerdict: reviewVerdict === "all" ? "" : reviewVerdict,
+        reviewStatus: reviewStatus === "all" ? "" : reviewStatus,
         query: query.trim(),
         limit: 100,
       });
       setPage(next);
+      try {
+        setSummary(await api.riskReviewSummary(companyId));
+      } catch {
+        // The review summary is optional when the feature is disabled.
+      }
     } catch (error) {
       toast.error(t("Failed to load the risk queue"), {
         description: error instanceof Error ? error.message : undefined,
@@ -165,7 +349,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     } finally {
       setLoading(false);
     }
-  }, [companyId, evidence, linked, query, state]);
+  }, [companyId, evidence, linked, query, reviewStatus, reviewVerdict, state]);
 
   React.useEffect(() => {
     void reloadTick;
@@ -302,7 +486,212 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   };
 
   const counts = page?.counts ?? {};
+  const activeRun = summary?.recent_runs.find((run) => run.status === "queued" || run.status === "running") ?? null;
+  const latestRun = summary?.recent_runs[0] ?? null;
+
+  const startReviewRun = async (mode: "pending" | "ids") => {
+    if (reviewBusy) return;
+    const matchIds =
+      mode === "ids" ? (page?.items ?? []).filter((item) => item.active).map((item) => item.id) : undefined;
+    if (mode === "ids" && (!matchIds || matchIds.length === 0)) {
+      toast.error(t("No active matches in the current filter"));
+      return;
+    }
+    setReviewBusy(true);
+    try {
+      const run = await api.riskReviewStartRun(
+        {
+          company_id: companyId ?? undefined,
+          mode,
+          match_ids: matchIds,
+          language: typeof document !== "undefined" ? document.documentElement.lang || undefined : undefined,
+        },
+        `risk-review-${mode}-${Date.now()}`,
+      );
+      toast.success(t("AI review run #{id} queued", { id: run.id }));
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to start AI review"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const cancelReviewRun = async (run: RiskReviewRun) => {
+    setReviewBusy(true);
+    try {
+      await api.riskReviewCancelRun(run.id);
+      toast.success(t("Cancellation requested"));
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to cancel the run"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const retryReviewRun = async (run: RiskReviewRun) => {
+    if (reviewBusy) return;
+    setReviewBusy(true);
+    try {
+      const next = await api.riskReviewStartRun(
+        {
+          company_id: run.company_id ?? companyId ?? undefined,
+          mode: run.mode,
+          match_ids: run.mode === "ids" ? (run.match_ids ?? []) : undefined,
+          retry_of_run_id: run.id,
+          language: run.language,
+        },
+        `risk-review-retry-${run.id}-${Date.now()}`,
+      );
+      toast.success(t("Retry run #{id} queued", { id: next.id }));
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to retry the run"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const rerunReview = async () => {
+    if (!detail || rerunning) return;
+    setRerunning(true);
+    try {
+      await api.riskMatchReviewRerun(detail.match.id);
+      toast.success(t("Re-analysis requested"));
+      await openDetail(detail.match.id);
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to re-analyze"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setRerunning(false);
+    }
+  };
+
+  const dismissSuggestion = async (suggestion: RiskReviewSuggestion) => {
+    if (!detail || saving) return;
+    setSaving(true);
+    try {
+      await api.riskMatchReviewDismiss(detail.match.id, { suggestion_id: suggestion.id });
+      toast.success(t("Suggestion dismissed"));
+      await openDetail(detail.match.id);
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to dismiss the suggestion"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitAccept = async () => {
+    if (!detail || !acceptTarget || saving) return;
+    if (
+      acceptTarget.transitioned &&
+      (acceptTarget.state === "ignored" || acceptTarget.state === "closed") &&
+      !acceptTarget.reason.trim()
+    ) {
+      toast.error(t("A reason is required"));
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await api.riskMatchReviewAccept(detail.match.id, {
+        suggestion_id: acceptTarget.suggestion.id,
+        expected_revision: detail.match.revision,
+        state: acceptTarget.state,
+        reason: acceptTarget.reason.trim(),
+      });
+      toast.success(result.transitioned ? t("Suggestion accepted") : t("Suggestion marked as accepted"));
+      setAcceptTarget(null);
+      await openDetail(detail.match.id);
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to accept the suggestion"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openVerifyDialog = (suggestion: RiskReviewSuggestion) => {
+    setVerifyTarget(suggestion);
+    const planChecks = suggestion.verification_plan?.checks ?? [];
+    const allowed = detail?.available_checks ?? ["http_fingerprint", "version_probe", "tls_cert"];
+    const initial = planChecks.filter((check) => allowed.includes(check));
+    setVerifyChecks(initial.length ? initial : ["http_fingerprint", "version_probe"]);
+    setVerifyConfirm(false);
+  };
+
+  const toggleVerifyCheck = (check: string, checked: boolean) => {
+    setVerifyChecks((current) => {
+      if (checked) return current.includes(check) ? current : [...current, check];
+      return current.filter((item) => item !== check);
+    });
+  };
+
+  const submitVerification = async () => {
+    if (!detail || !verifyTarget || saving) return;
+    if (!verifyConfirm) {
+      toast.error(t("Confirm the verification scope first"));
+      return;
+    }
+    if (verifyChecks.length === 0) {
+      toast.error(t("Select at least one check"));
+      return;
+    }
+    setSaving(true);
+    try {
+      const request = await api.riskMatchVerification(
+        detail.match.id,
+        { suggestion_id: verifyTarget.id, mode: verifyMode, checks: verifyChecks, confirm_scope: true },
+        `risk-verify-${detail.match.id}-${Date.now()}`,
+      );
+      toast.success(t("Verification request #{id} created", { id: request.id }));
+      setVerifyTarget(null);
+      await openDetail(detail.match.id);
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to start verification"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const cancelVerification = async (request: RiskVerificationRequest) => {
+    if (!detail) return;
+    try {
+      await api.riskVerificationCancel(request.id);
+      toast.success(t("Verification cancelled"));
+      await openDetail(detail.match.id);
+    } catch (error) {
+      toast.error(t("Failed to cancel verification"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  };
+
   const totalOpen = (counts.pending_review ?? 0) + (counts.in_review ?? 0);
+  const activeSuggestions = detail ? detail.review_suggestions.filter((item) => item.status === "active") : [];
+  const effectiveSuggestion =
+    activeSuggestions.find((item) => item.source === "ai" && !item.stale) ??
+    activeSuggestions.find((item) => !item.stale) ??
+    null;
+  const olderSuggestions = detail
+    ? detail.review_suggestions.filter((item) => item.id !== effectiveSuggestion?.id)
+    : [];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -371,11 +760,122 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
               <SelectItem value="unlinked">{t("Not linked")}</SelectItem>
             </SelectContent>
           </Select>
+          <Select value={reviewVerdict} onValueChange={setReviewVerdict}>
+            <SelectTrigger className="h-8 w-40 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("Any suggestion")}</SelectItem>
+              <SelectItem value="none">{t("No suggestion")}</SelectItem>
+              <SelectItem value="likely_affected">{t("Likely affected")}</SelectItem>
+              <SelectItem value="needs_verification">{t("Needs verification")}</SelectItem>
+              <SelectItem value="likely_not_applicable">{t("Likely not applicable")}</SelectItem>
+              <SelectItem value="already_covered">{t("Already covered")}</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={reviewStatus} onValueChange={setReviewStatus}>
+            <SelectTrigger className="h-8 w-36 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("Any suggestion state")}</SelectItem>
+              <SelectItem value="stale">{t("Stale suggestion")}</SelectItem>
+              <SelectItem value="outdated">{t("Newer version available")}</SelectItem>
+            </SelectContent>
+          </Select>
           <Button variant="outline" size="sm" onClick={reload} disabled={loading}>
             <RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
             {t("Refresh")}
           </Button>
+          {summary?.ai_enabled ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" disabled={reviewBusy}>
+                  {reviewBusy ? (
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                  ) : (
+                    <SparklesIcon className="size-3.5" />
+                  )}
+                  {t("AI review")}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel className="text-[11px] text-muted-foreground">{t("Review scope")}</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => void startReviewRun("pending")}>
+                  {t("Pending review matches")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void startReviewRun("ids")}>
+                  {t("Matches in the current filter")}
+                </DropdownMenuItem>
+                {latestRun && latestRun.status === "completed" && latestRun.failed + latestRun.rejected > 0 ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => void retryReviewRun(latestRun)}>
+                      {t("Retry failed items")}
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
         </div>
+
+        {summary && (summary.stale > 0 || summary.outdated > 0 || activeRun) ? (
+          <div className="flex flex-wrap items-center gap-2 border-b bg-muted/10 px-3 py-2 text-[11px] text-muted-foreground">
+            {activeRun ? (
+              <>
+                <span className="font-medium text-foreground">
+                  {t("AI review #{id} · {status}", {
+                    id: activeRun.id,
+                    status: activeRun.status === "queued" ? t("Queued") : t("Running"),
+                  })}
+                </span>
+                <div className="min-w-32 flex-1">
+                  <Progress
+                    value={
+                      activeRun.total > 0 ? Math.min(100, (runProcessedCount(activeRun) / activeRun.total) * 100) : 0
+                    }
+                  />
+                </div>
+                <span className="tabular-nums">
+                  {t("{done}/{total} processed", { done: runProcessedCount(activeRun), total: activeRun.total })}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => void cancelReviewRun(activeRun)}
+                >
+                  <XIcon className="size-3" />
+                  {t("Cancel run")}
+                </Button>
+              </>
+            ) : null}
+            {summary.stale > 0 ? (
+              <Badge variant="outline" className="h-5 border-amber-500/40 px-1.5 text-[10px] text-amber-500">
+                {t("{count} stale suggestions", { count: summary.stale })}
+              </Badge>
+            ) : null}
+            {summary.outdated > 0 ? (
+              <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                {t("{count} outdated suggestions", { count: summary.outdated })}
+              </Badge>
+            ) : null}
+            {latestRun && latestRun.status === "cancelled" ? (
+              <span>
+                {t("Cancelled run #{id} · {remaining} not processed", {
+                  id: latestRun.id,
+                  remaining: Math.max(0, latestRun.total - runProcessedCount(latestRun)),
+                })}
+              </span>
+            ) : null}
+            {latestRun && latestRun.status === "failed" ? (
+              <span className="text-rose-500">
+                {reviewErrorText(latestRun.error_code ?? "") || latestRun.error || t("Failed")}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="grid grid-cols-[minmax(220px,1.2fr)_minmax(180px,1fr)_140px_130px_90px] gap-2 border-b bg-muted/20 px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
           <span>{t("CVE / intelligence")}</span>
@@ -411,6 +911,24 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                         KEV
                       </Badge>
                     ) : null}
+                    {item.review ? (
+                      <Badge
+                        variant="outline"
+                        className={cn("h-4 px-1 text-[9px]", reviewVerdictTone(item.review.verdict))}
+                      >
+                        {REVIEW_VERDICT_LABEL[item.review.verdict]}
+                      </Badge>
+                    ) : null}
+                    {item.review?.outdated ? (
+                      <Badge variant="outline" className="h-4 px-1 text-[9px] text-muted-foreground">
+                        {t("Newer version available")}
+                      </Badge>
+                    ) : null}
+                    {!item.review && item.rule_review?.stale ? (
+                      <Badge variant="outline" className="h-4 border-amber-500/40 px-1 text-[9px] text-amber-500">
+                        {t("Stale suggestion")}
+                      </Badge>
+                    ) : null}
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{item.title}</div>
                 </button>
@@ -432,10 +950,27 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                     {EXPLOIT_LABEL[item.exploitability_state]}
                   </div>
                 </div>
-                <Badge variant="outline" className={cn("h-5 w-fit px-1.5 text-[9px]", stateTone(item.triage_state))}>
-                  {TRIAGE_LABEL[item.triage_state]}
-                </Badge>
+                <div className="flex flex-col items-start gap-1">
+                  <Badge variant="outline" className={cn("h-5 w-fit px-1.5 text-[9px]", stateTone(item.triage_state))}>
+                    {TRIAGE_LABEL[item.triage_state]}
+                  </Badge>
+                  {item.triage_source === "rule" ? (
+                    <Badge variant="outline" className="h-4 w-fit border-sky-500/40 px-1 text-[9px] text-sky-500">
+                      {t("Rule auto-closed")}
+                    </Badge>
+                  ) : null}
+                </div>
                 <div className="flex justify-end gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    title={t("View suggestion")}
+                    aria-label={t("View suggestion")}
+                    onClick={() => void openDetail(item.id)}
+                  >
+                    <SparklesIcon className="size-3.5" />
+                  </Button>
                   {!item.active ? (
                     <span className="px-1 text-[10px] text-muted-foreground">{t("History only")}</span>
                   ) : item.triage_state === "pending_review" ? (
@@ -525,6 +1060,117 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
         </DialogContent>
       </Dialog>
 
+      <Dialog
+        open={Boolean(acceptTarget)}
+        onOpenChange={(open) => {
+          if (!open) setAcceptTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{acceptTarget?.transitioned ? t("Accept suggestion") : t("Mark as accepted")}</DialogTitle>
+            <DialogDescription>
+              {acceptTarget?.suggestion.cve_id} · {acceptTarget ? TRIAGE_LABEL[acceptTarget.state] : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {acceptTarget ? (
+            <div className="space-y-2 text-xs">
+              <div className="rounded bg-muted/35 p-2 text-[11px] text-muted-foreground">
+                {suggestionReasonText(acceptTarget.suggestion)}
+              </div>
+              <Textarea
+                value={acceptTarget.reason}
+                onChange={(event) => setAcceptTarget({ ...acceptTarget, reason: event.target.value })}
+                placeholder={t("Reason, scope decision, or verification note")}
+                maxLength={2000}
+              />
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAcceptTarget(null)}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void submitAccept()} disabled={saving}>
+              {saving ? <Loader2Icon className="size-4 animate-spin" /> : null}
+              {acceptTarget?.transitioned ? t("Accept suggestion") : t("Mark as accepted")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(verifyTarget)}
+        onOpenChange={(open) => {
+          if (!open) setVerifyTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t("Start verification")}</DialogTitle>
+            <DialogDescription>
+              {verifyTarget?.cve_id}
+              {detail ? ` · ${assetLabel(detail.match)}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="space-y-1">
+                <div className="text-[11px] text-muted-foreground">{t("Verification mode")}</div>
+                <Select value={verifyMode} disabled>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="detect_only">{t("Detect only")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <div className="text-[11px] text-muted-foreground">{t("Target")}</div>
+                <div className="truncate rounded-md border px-2.5 py-2 font-mono text-[11px]">
+                  {detail?.match.asset_url || detail?.match.asset_ip || "—"}
+                </div>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-muted-foreground">{t("Read-only checks")}</div>
+              {(detail?.available_checks ?? ["http_fingerprint", "version_probe", "tls_cert"]).map((check) => (
+                <label key={check} className="flex items-center gap-2 rounded-md border px-2.5 py-2">
+                  <Checkbox
+                    checked={verifyChecks.includes(check)}
+                    onCheckedChange={(checked) => toggleVerifyCheck(check, checked === true)}
+                  />
+                  <span className="flex-1">{VERIFY_CHECK_LABEL[check] ?? check}</span>
+                  <span className="font-mono text-[10px] text-muted-foreground">{check}</span>
+                </label>
+              ))}
+            </div>
+            <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
+              <Checkbox checked={verifyConfirm} onCheckedChange={(checked) => setVerifyConfirm(checked === true)} />
+              <span className="text-[11px]">
+                {t(
+                  "I confirm this verification only targets the single matched asset and runs allowlisted read-only checks.",
+                )}
+              </span>
+            </label>
+            <div className="text-[10px] text-muted-foreground">
+              {t(
+                "Verification tasks never receive the general agent toolset and all targets are resolved by the server.",
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setVerifyTarget(null)}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void submitVerification()} disabled={saving || !verifyConfirm}>
+              {saving ? <Loader2Icon className="size-4 animate-spin" /> : <ShieldCheckIcon className="size-4" />}
+              {t("Create verification task")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={Boolean(detail) || detailLoading} onOpenChange={(open) => !open && setDetail(null)}>
         <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-3xl">
           {detailLoading && !detail ? (
@@ -597,6 +1243,248 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   ) : null}
                 </Card>
               </div>
+
+              <Card className="space-y-3 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <SparklesIcon className="size-3.5 text-violet-500" />
+                    {t("AI review suggestion")}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {effectiveSuggestion && !effectiveSuggestion.stale && suggestionTargetState(effectiveSuggestion) ? (
+                      <Button
+                        size="sm"
+                        className="h-7 px-2 text-[11px]"
+                        onClick={() => {
+                          const state = suggestionTargetState(effectiveSuggestion);
+                          if (!state) return;
+                          setAcceptTarget({
+                            suggestion: effectiveSuggestion,
+                            state,
+                            reason: suggestionReasonText(effectiveSuggestion),
+                            transitioned: state !== detail.match.triage_state,
+                          });
+                        }}
+                      >
+                        {suggestionTargetState(effectiveSuggestion) === detail.match.triage_state
+                          ? t("Mark as accepted")
+                          : t("Accept suggestion")}
+                      </Button>
+                    ) : null}
+                    {effectiveSuggestion &&
+                    !effectiveSuggestion.stale &&
+                    effectiveSuggestion.recommended_action === "verify" &&
+                    detail.verify_enabled ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[11px]"
+                        onClick={() => openVerifyDialog(effectiveSuggestion)}
+                      >
+                        <ShieldCheckIcon className="size-3.5" />
+                        {t("Start verification")}
+                      </Button>
+                    ) : null}
+                    {effectiveSuggestion && !effectiveSuggestion.stale ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-[11px]"
+                        onClick={() => void dismissSuggestion(effectiveSuggestion)}
+                        disabled={saving}
+                      >
+                        {t("Dismiss suggestion")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-[11px]"
+                      onClick={() => void rerunReview()}
+                      disabled={rerunning}
+                    >
+                      <RefreshCwIcon className={cn("size-3.5", rerunning && "animate-spin")} />
+                      {t("Re-analyze")}
+                    </Button>
+                  </div>
+                </div>
+
+                {effectiveSuggestion ? (
+                  <div className="space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant="outline"
+                        className={cn("h-5 px-1.5 text-[10px]", reviewVerdictTone(effectiveSuggestion.verdict))}
+                      >
+                        {REVIEW_VERDICT_LABEL[effectiveSuggestion.verdict]}
+                      </Badge>
+                      <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                        {effectiveSuggestion.source === "ai" ? t("AI suggestion") : t("Rule suggestion")}
+                      </Badge>
+                      {effectiveSuggestion.rule_id ? (
+                        <span className="font-mono text-[10px] text-muted-foreground">
+                          {effectiveSuggestion.rule_id}
+                        </span>
+                      ) : null}
+                      <span className="text-[10px] text-muted-foreground">
+                        {REVIEW_CONFIDENCE_LABEL[effectiveSuggestion.confidence]}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        {formatShortDateTime(effectiveSuggestion.created_at)}
+                      </span>
+                      {effectiveSuggestion.outdated ? (
+                        <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                          {t("Newer version available")}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <div className="rounded bg-muted/35 p-2 text-[11px]">
+                      {suggestionReasonText(effectiveSuggestion)}
+                    </div>
+                    {effectiveSuggestion.missing_evidence.length ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="text-muted-foreground">{t("Missing evidence")}:</span>
+                        {effectiveSuggestion.missing_evidence.map((value) => (
+                          <Badge key={value} variant="outline" className="text-[9px]">
+                            {value}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : null}
+                    {effectiveSuggestion.citations.length ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="text-muted-foreground">{t("Citations")}:</span>
+                        {effectiveSuggestion.citations.map((citation, index) =>
+                          citation.kind === "finding" ? (
+                            <Link
+                              key={`${citation.kind}-${citation.ref}-${index}`}
+                              href={`/function/findings/detail?id=${citation.ref}`}
+                              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] hover:bg-muted/40"
+                            >
+                              {t("Finding")} #{citation.ref}
+                              <ArrowUpRightIcon className="size-3" />
+                            </Link>
+                          ) : (
+                            <Badge
+                              key={`${citation.kind}-${citation.ref}-${index}`}
+                              variant="secondary"
+                              className="font-mono text-[9px]"
+                            >
+                              {citation.kind}:{citation.ref}
+                            </Badge>
+                          ),
+                        )}
+                      </div>
+                    ) : null}
+                    {effectiveSuggestion.verification_plan ? (
+                      <div className="rounded border border-dashed p-2 text-[11px] text-muted-foreground">
+                        <div>
+                          {t("Suggested verification")}:{" "}
+                          {effectiveSuggestion.verification_plan.goal || t("Confirm the matched version and exposure")}
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {effectiveSuggestion.verification_plan.checks.map((check) => (
+                            <Badge key={check} variant="outline" className="text-[9px]">
+                              {VERIFY_CHECK_LABEL[check] ?? check}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-muted-foreground">
+                    {detail.review_suggestions.length
+                      ? t("The previous suggestion is stale. Re-analyze to refresh it.")
+                      : t("No review suggestion yet")}
+                  </div>
+                )}
+
+                {detail.verifications.length ? (
+                  <div className="space-y-1.5 border-t pt-2">
+                    <div className="text-[11px] font-semibold">{t("Verification requests")}</div>
+                    {detail.verifications.map((request) => (
+                      <div
+                        key={request.id}
+                        className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-[11px]"
+                      >
+                        <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                          {verificationSummary(request)}
+                        </Badge>
+                        <span className="text-muted-foreground">
+                          {request.mode === "detect_only" ? t("Detect only") : t("Template scan")}
+                        </span>
+                        {request.task_id ? (
+                          <Link
+                            href={`/function/tasks/detail?id=${request.task_id}`}
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            {t("Task #{id}", { id: request.task_id })}
+                            <ArrowUpRightIcon className="size-3" />
+                          </Link>
+                        ) : null}
+                        {request.observation_id ? (
+                          <span className="text-muted-foreground">
+                            {t("Observation #{id}", { id: request.observation_id })}
+                          </span>
+                        ) : null}
+                        {request.retest_id ? (
+                          <span className="text-muted-foreground">{t("Retest #{id}", { id: request.retest_id })}</span>
+                        ) : null}
+                        {request.conclusion_note ? (
+                          <span className="w-full truncate text-muted-foreground">{request.conclusion_note}</span>
+                        ) : null}
+                        {request.status === "queued" || request.status === "running" ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="ml-auto h-6 px-2 text-[11px]"
+                            onClick={() => void cancelVerification(request)}
+                          >
+                            {t("Cancel")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {olderSuggestions.length ? (
+                  <details className="border-t pt-2 text-[11px]">
+                    <summary className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+                      <HistoryIcon className="size-3.5" />
+                      {t("Suggestion history ({count})", { count: olderSuggestions.length })}
+                    </summary>
+                    <div className="mt-2 space-y-1.5">
+                      {olderSuggestions.map((item) => (
+                        <div key={item.id} className="rounded-md border px-2.5 py-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                              {REVIEW_VERDICT_LABEL[item.verdict]}
+                            </Badge>
+                            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                              {item.source === "ai" ? t("AI suggestion") : t("Rule suggestion")}
+                            </Badge>
+                            <span className="text-muted-foreground">
+                              {SUGGESTION_STATUS_LABEL[item.status] ?? item.status}
+                            </span>
+                            {item.stale ? (
+                              <Badge
+                                variant="outline"
+                                className="h-4 border-amber-500/40 px-1 text-[9px] text-amber-500"
+                              >
+                                {t("Stale suggestion")}
+                              </Badge>
+                            ) : null}
+                            <span className="text-muted-foreground">{formatShortDateTime(item.created_at)}</span>
+                          </div>
+                          <div className="mt-1 text-muted-foreground">{suggestionReasonText(item)}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
+              </Card>
 
               <Card className="space-y-3 p-3">
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
@@ -731,6 +1619,11 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                         <Badge variant="secondary" className="text-[9px]">
                           {event.event_kind}
                         </Badge>
+                        {event.actor_kind && event.actor_kind !== "user" ? (
+                          <Badge variant="outline" className="text-[9px]">
+                            {event.actor_kind}
+                          </Badge>
+                        ) : null}
                         <span className="text-muted-foreground">{formatShortDateTime(event.created_at)}</span>
                         {event.to_triage_state ? (
                           <span>

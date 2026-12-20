@@ -4791,6 +4791,8 @@ export interface RiskIntelQueueItem {
   triage_updated_at?: string;
   triage_updated_by?: number;
   triage_reason: string;
+  triage_source?: "" | "human" | "rule";
+  triage_rule_id?: string;
   asset_ref_id: number;
   plane: "external" | "intranet" | "cloud";
   asset_kind: string;
@@ -4802,6 +4804,120 @@ export interface RiskIntelQueueItem {
   company_name: string;
   linked_finding_count: number;
   archived: boolean;
+  review?: RiskReviewBrief | null;
+  rule_review?: RiskReviewBrief | null;
+}
+
+export type RiskReviewVerdict = "likely_affected" | "needs_verification" | "likely_not_applicable" | "already_covered";
+export type RiskReviewConfidence = "low" | "medium" | "high";
+export type RiskReviewAction = "verify" | "close" | "ignore" | "link_finding" | "none";
+
+export interface RiskReviewBrief {
+  suggestion_id: number;
+  source: "rule" | "ai";
+  verdict: RiskReviewVerdict;
+  confidence: RiskReviewConfidence;
+  recommended_action?: RiskReviewAction;
+  status: string;
+  stale: boolean;
+  outdated: boolean;
+}
+
+export interface RiskReviewCitation {
+  kind: "match_reason" | "cve_field" | "asset_field" | "finding" | "observation" | "retest";
+  ref: string;
+}
+
+export interface RiskReviewSuggestion {
+  id: number;
+  match_id: number;
+  cve_id: string;
+  asset_ref_id: number;
+  match_revision: number;
+  source: "rule" | "ai";
+  rule_id?: string;
+  ruleset_version?: string;
+  prompt_version?: string;
+  model_profile_id?: number;
+  verdict: RiskReviewVerdict;
+  confidence: RiskReviewConfidence;
+  recommended_action: RiskReviewAction;
+  reason_code?: string;
+  reason: string;
+  missing_evidence: string[];
+  citations: RiskReviewCitation[];
+  verification_plan?: { goal: string; checks: string[] } | null;
+  status: "active" | "accepted" | "dismissed" | "superseded";
+  decided_by?: number;
+  decided_at?: string;
+  created_at: string;
+  stale: boolean;
+  outdated: boolean;
+}
+
+export interface RiskReviewRun {
+  id: number;
+  company_id?: number;
+  trigger: "auto" | "manual" | "retry";
+  mode: "pending" | "ids";
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  match_ids?: number[];
+  language?: string;
+  retry_of?: number;
+  total: number;
+  suggested: number;
+  skipped: number;
+  rejected: number;
+  reject_counts?: Record<string, number>;
+  failed: number;
+  token_usage?: Record<string, unknown>;
+  error_code?: string;
+  error?: string;
+  cancel_requested_at?: string;
+  cancelled_at?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface RiskReviewSummary {
+  verdict_counts: Record<string, number>;
+  stale: number;
+  outdated: number;
+  active: number;
+  recent_runs: RiskReviewRun[];
+  budget_used: number;
+  budget_limit: number;
+  ai_enabled: boolean;
+  rule_auto_apply: boolean;
+  verify_enabled: boolean;
+  verify_auto: boolean;
+}
+
+export interface RiskVerificationRequest {
+  id: number;
+  match_id: number;
+  cve_id?: string;
+  asset_ref_id: number;
+  company_id?: number;
+  suggestion_id?: number;
+  requested_by?: number;
+  mode: "detect_only" | "template_scan";
+  checks: string[];
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  task_id?: number;
+  observation_id?: number;
+  retest_id?: number;
+  result: "" | "confirmed" | "not_reproduced" | "inconclusive";
+  confirmation_level: "" | "present" | "exploited";
+  conclusion_note: string;
+  error_code?: string;
+  error?: string;
+  deadline_at?: string;
+  cancel_requested_at?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
 }
 
 export interface RiskIntelQueuePage {
@@ -4839,6 +4955,9 @@ export interface RiskIntelMatchEvent {
   reference_id?: number;
   reason: string;
   actor_user_id?: number;
+  actor_kind?: string;
+  suggestion_id?: number;
+  task_id?: number;
   created_at: string;
 }
 
@@ -4846,6 +4965,10 @@ export interface RiskIntelMatchDetail {
   match: RiskIntelQueueItem;
   links: RiskIntelFindingLink[];
   history: RiskIntelMatchEvent[];
+  review_suggestions: RiskReviewSuggestion[];
+  verifications: RiskVerificationRequest[];
+  available_checks?: string[];
+  verify_enabled?: boolean;
 }
 
 export interface ScanNode {
