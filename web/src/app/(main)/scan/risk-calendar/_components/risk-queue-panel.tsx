@@ -868,10 +868,10 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           <Tabs value={state} onValueChange={(value) => setState(value as RiskTriageState | "all" | "inactive")}>
             <TabsList>
               {STATE_TABS.map((item) => (
-                <TabsTrigger key={item.value} value={item.value}>
+                <TabsTrigger key={item.value} value={item.value} className="group/tab gap-1.5 px-2">
                   {item.label}
                   {item.value !== "all" ? (
-                    <span className="ml-1 tabular-nums text-muted-foreground">
+                    <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-muted-foreground/10 px-1 text-[10px] font-medium leading-none text-muted-foreground tabular-nums transition-colors group-data-[state=active]/tab:bg-foreground/10 group-data-[state=active]/tab:text-foreground">
                       {counts[item.value] ?? (item.value === "inactive" ? (page?.total ?? 0) : 0)}
                     </span>
                   ) : null}
