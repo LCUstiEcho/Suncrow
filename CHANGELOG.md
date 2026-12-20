@@ -3,6 +3,63 @@
 All notable changes to Suncrow are documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.2] - 2026-12-20
+
+### Added
+
+- **Company decision and risk operations:** company decision summaries, risk composition,
+  collection-gap queues with snooze/reopen actions, risk triage with independent evidence and
+  human disposition, finding conversion, priority-ranking feedback, audit history and change
+  event notifications.
+- **Asset snapshots and change review:** frozen company asset snapshots, aggregate and
+  entity-level snapshot diffs, relation context and evidence review, cross-plane relationships,
+  freshness filters, ownership suggestions, archive lifecycle and background export jobs.
+- **Asset governance at plane scale:** saved views, scalable facet filtering, batch ownership
+  changes and tagging, CSV/JSON/XLSX export, field provenance and correction, duplicate preview
+  and audited merge, company asset growth/source-mix analytics, coverage metrics and unified
+  asset query normalization across HTTP and agent tools.
+- **Agent goal integrity:** goal acceptance proof gating, atomic goal completion, proof
+  recomputation, effective capability verification, structured binding for goals, execution
+  chains and stagnation, and fail-closed handling for empty or truncated coverage frontiers.
+- **Account and SSO controls:** dual sign-in with local password backup for Entra ID SSO,
+  role preview, SSO diagnostics, stricter account update and session handling, and expanded
+  account audit views.
+- **Risk calendar and interface refinements:** adaptive wide risk layout, identifiable risk
+  asset details, unified asset-plane toolbars and filter sidebars, and refreshed company and
+  asset overview presentation.
+
+### Changed
+
+- Unified external, intranet and cloud asset-plane interactions around consistent toolbars,
+  filters, pagination and export controls, and tightened the cloud-sync and intranet filter
+  presentation.
+- Scoped traffic-analysis tools and passive signals to the task's approved reading domain, and
+  enforced live authorization and coverage lifecycle transitions for collection scope.
+- Expanded deployment configuration controls, including shared build proxy/mirror arguments
+  and configurable Sliver server download sources.
+- Refreshed the README and documentation index to distinguish shipped capabilities from
+  design proposals, and added review documents for risk, asset-plane and company workflows.
+
+### Fixed
+
+- Updated all five non-English dictionaries with 192 missing keys per locale, covering the
+  company detail decision summary, snapshots, risk assets, collection gaps and related
+  asset-governance screens. Each shipped dictionary now validates at 6,226 entries.
+- Restored finding lifecycle and host attribution consistency between related views.
+- Hardened interception rules against destructive primitives, quoted or escaped SQL/JSON
+  keywords and alternate HTTP `DELETE` spellings.
+- Fixed repeated asset appearance and inconsistent filtering across external, intranet and
+  cloud views, and closed an asset-relation visibility leak during evidence review.
+- Formatted Go and Web sources for CI, organized imports, and raised the Go test timeout to
+  30 minutes for serialized PostgreSQL suites so CI no longer times out at the default limit.
+
+### Security
+
+- Coverage and goal completion now require server-confirmed evidence claims and fail closed on
+  empty or truncated frontiers.
+- Traffic analysis is restricted to approved task host scope, authorization is enforced against
+  live scope state, and access to relation evidence respects visibility constraints.
+
 ## [0.1.1] - 2026-12-18
 
 ### Added
