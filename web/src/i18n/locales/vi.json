@@ -6345,5 +6345,15 @@
   "Daily AI call limit must be between 1 and 100000": "Giới hạn gọi AI hàng ngày phải từ 1 đến 100000",
   "Daily AI call limit saved": "Đã lưu giới hạn gọi AI hàng ngày",
   "Nuclei technology detection": "Phát hiện công nghệ Nuclei",
-  "Auto verified {auto} · {completed} completed · {confirmed} confirmed": "Tự động xác minh {auto} · {completed} hoàn tất · {confirmed} đã xác nhận"
+  "Auto verified {auto} · {completed} completed · {confirmed} confirmed": "Tự động xác minh {auto} · {completed} hoàn tất · {confirmed} đã xác nhận",
+  "Review layers": "Các lớp đánh giá",
+  "Rule layer": "Lớp quy tắc",
+  "AI layer": "Lớp AI",
+  "Runs automatically": "Tự động chạy",
+  "Run rule review": "Chạy đánh giá bằng quy tắc",
+  "Rule review updated": "Đã cập nhật đánh giá bằng quy tắc",
+  "Failed to run rule review": "Không thể chạy đánh giá bằng quy tắc",
+  "No deterministic rule matched this match.": "Không có quy tắc xác định nào khớp với mục này.",
+  "No AI suggestion yet. Re-analyze to queue an AI review.": "Chưa có đề xuất AI. Phân tích lại để xếp hàng đánh giá AI.",
+  "AI review is disabled in system settings.": "Đánh giá AI đang bị tắt trong cài đặt hệ thống."
 }

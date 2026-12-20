@@ -6345,5 +6345,15 @@
   "Daily AI call limit must be between 1 and 100000": "Günlük yapay zeka çağrı sınırı 1 ile 100000 arasında olmalıdır",
   "Daily AI call limit saved": "Günlük yapay zeka çağrı sınırı kaydedildi",
   "Nuclei technology detection": "Nuclei teknoloji tespiti",
-  "Auto verified {auto} · {completed} completed · {confirmed} confirmed": "Otomatik doğrulanan {auto} · {completed} tamamlandı · {confirmed} onaylandı"
+  "Auto verified {auto} · {completed} completed · {confirmed} confirmed": "Otomatik doğrulanan {auto} · {completed} tamamlandı · {confirmed} onaylandı",
+  "Review layers": "İnceleme katmanları",
+  "Rule layer": "Kural katmanı",
+  "AI layer": "Yapay zekâ katmanı",
+  "Runs automatically": "Otomatik çalışır",
+  "Run rule review": "Kural incelemesini çalıştır",
+  "Rule review updated": "Kural incelemesi güncellendi",
+  "Failed to run rule review": "Kural incelemesi çalıştırılamadı",
+  "No deterministic rule matched this match.": "Bu eşleşmeyle hiçbir deterministik kural eşleşmedi.",
+  "No AI suggestion yet. Re-analyze to queue an AI review.": "Henüz yapay zekâ önerisi yok. Yapay zekâ incelemesini kuyruğa almak için yeniden analiz edin.",
+  "AI review is disabled in system settings.": "Yapay zekâ incelemesi sistem ayarlarında devre dışı."
 }

@@ -6345,5 +6345,15 @@
   "Daily AI call limit must be between 1 and 100000": "La limite quotidienne d'appels IA doit être comprise entre 1 et 100000",
   "Daily AI call limit saved": "Limite quotidienne d'appels IA enregistrée",
   "Nuclei technology detection": "Détection technologique Nuclei",
-  "Auto verified {auto} · {completed} completed · {confirmed} confirmed": "Vérifiées automatiquement {auto} · {completed} terminées · {confirmed} confirmées"
+  "Auto verified {auto} · {completed} completed · {confirmed} confirmed": "Vérifiées automatiquement {auto} · {completed} terminées · {confirmed} confirmées",
+  "Review layers": "Couches de revue",
+  "Rule layer": "Couche règles",
+  "AI layer": "Couche IA",
+  "Runs automatically": "Automatique",
+  "Run rule review": "Lancer la revue par règles",
+  "Rule review updated": "Revue par règles mise à jour",
+  "Failed to run rule review": "Échec de la revue par règles",
+  "No deterministic rule matched this match.": "Aucune règle déterministe ne correspond à ce résultat.",
+  "No AI suggestion yet. Re-analyze to queue an AI review.": "Aucune suggestion IA pour le moment. Relancez l'analyse pour mettre une revue IA en file d'attente.",
+  "AI review is disabled in system settings.": "La revue IA est désactivée dans les paramètres système."
 }

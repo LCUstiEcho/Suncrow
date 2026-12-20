@@ -831,7 +831,7 @@ RETURNING calls_used;
 
 ### 15.1 已落地范围
 
-- **P0 规则与建议底座**：迁移 `0155_risk_ai_review.sql`、`db/risk_review*.go`、`server/risk_review_rules.go`、`server/risk_review.go`、队列 API 与 UI 徽标/筛选/详情全部落地；规则自动处置默认关闭，且数据库层与规则引擎双重限定白名单 `linked_finding_resolved` / `linked_finding_open`。
+- **P0 规则与建议底座**：迁移 `0155_risk_ai_review.sql`、`db/risk_review*.go`、`server/risk_review_rules.go`、`server/risk_review.go`、队列 API 与 UI 徽标/筛选/详情全部落地；规则自动处置默认关闭，且数据库层与规则引擎双重限定白名单 `linked_finding_resolved` / `linked_finding_open`。队列详情将规则层与 AI 层分区展示；规则层随巡检自动运行，也可用“运行规则复核”对当前条目立即重算（`POST /api/scan/risk/matches/{id}/review/rerun` 的 `rules_only=true`，不会创建 AI run）。
 - **P1 AI 建议**：`server/risk_review_ai.go` 批处理 Worker、严格协议级/条目级校验、引用校验、脱敏证据包、原子每日预算、run 取消/租约/幂等、仅对 failed/rejected 条目的可解释重试（`risk_review_runs.item_outcomes` 内部列记录逐条结果）、版本 `outdated` 与预算内刷新、采纳/忽略与六语言文案均已落地。
 - **P2 受控验证**：`risk_verification_requests` 状态机、reaper、单请求单聚合 observation、确定性结果聚合与单调幂等证据回写、并发上限原子校验、取消/超时竞态保护、详情卡片与验证弹窗已落地。
 - **P3 增强**：系统设置页新增风险自动复核卡片（AI、规则自动处置、受控验证、自动验证、刷新过期建议、每日调用上限，写入数据库并覆盖环境变量默认值）；自动验证在 `verify + verify_auto` 开启时按并发上限挑选新鲜 `verify` 建议，要求企业活动授权窗口且有效授权范围（授权快照与已批准 `company_scope` 的交集）覆盖目标主机，同一建议不重复自动验证；`linked_finding_open` 加入确定性自动关闭白名单；`nuclei_tech` 通过固定模板白名单执行，`template_scan` 仅允许在勾选 `nuclei_tech` 时使用；摘要返回复核指标；巡检每日执行 90/180/180/400 天保留期清理。

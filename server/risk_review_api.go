@@ -227,7 +227,8 @@ func (s *Server) rerunRiskMatchReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Language string `json:"language"`
+		Language  string `json:"language"`
+		RulesOnly bool   `json:"rules_only"`
 	}
 	if !riskReviewJSONBody(w, r, &body) {
 		return
@@ -257,7 +258,7 @@ func (s *Server) rerunRiskMatchReview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var runID int64
-	if cfg.aiEnabled {
+	if cfg.aiEnabled && !body.RulesOnly {
 		language := strings.TrimSpace(body.Language)
 		if language == "" {
 			language = cfg.language

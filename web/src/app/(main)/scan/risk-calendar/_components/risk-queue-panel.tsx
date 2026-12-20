@@ -13,6 +13,7 @@ import {
   EyeIcon,
   FilePlus2Icon,
   HistoryIcon,
+  LayersIcon,
   LinkIcon,
   Loader2Icon,
   RefreshCwIcon,
@@ -295,6 +296,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   const [summary, setSummary] = React.useState<RiskReviewSummary | null>(null);
   const [reviewBusy, setReviewBusy] = React.useState(false);
   const [rerunning, setRerunning] = React.useState(false);
+  const [rerunningRule, setRerunningRule] = React.useState(false);
   const [acceptTarget, setAcceptTarget] = React.useState<{
     suggestion: RiskReviewSuggestion;
     state: RiskTriageState;
@@ -577,6 +579,23 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     }
   };
 
+  const rerunRuleReview = async () => {
+    if (!detail || rerunningRule) return;
+    setRerunningRule(true);
+    try {
+      await api.riskMatchReviewRerun(detail.match.id, { rules_only: true });
+      toast.success(t("Rule review updated"));
+      await openDetail(detail.match.id);
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to run rule review"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setRerunningRule(false);
+    }
+  };
+
   const dismissSuggestion = async (suggestion: RiskReviewSuggestion) => {
     if (!detail || saving) return;
     setSaving(true);
@@ -695,13 +714,133 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
 
   const totalOpen = (counts.pending_review ?? 0) + (counts.in_review ?? 0);
   const activeSuggestions = detail ? detail.review_suggestions.filter((item) => item.status === "active") : [];
-  const effectiveSuggestion =
-    activeSuggestions.find((item) => item.source === "ai" && !item.stale) ??
-    activeSuggestions.find((item) => !item.stale) ??
-    null;
-  const olderSuggestions = detail
-    ? detail.review_suggestions.filter((item) => item.id !== effectiveSuggestion?.id)
-    : [];
+  const ruleSuggestion = activeSuggestions.find((item) => item.source === "rule") ?? null;
+  const aiSuggestion = activeSuggestions.find((item) => item.source === "ai") ?? null;
+  const currentLayerIds = new Set(
+    [ruleSuggestion?.id, aiSuggestion?.id].filter((id): id is number => typeof id === "number"),
+  );
+  const olderSuggestions = detail ? detail.review_suggestions.filter((item) => !currentLayerIds.has(item.id)) : [];
+
+  const renderSuggestionActions = (suggestion: RiskReviewSuggestion) => {
+    if (!detail || suggestion.stale) return null;
+    const targetState = suggestionTargetState(suggestion);
+    return (
+      <>
+        {targetState ? (
+          <Button
+            size="sm"
+            className="h-7 px-2 text-[11px]"
+            onClick={() =>
+              setAcceptTarget({
+                suggestion,
+                state: targetState,
+                reason: suggestionReasonText(suggestion),
+                transitioned: targetState !== detail.match.triage_state,
+              })
+            }
+          >
+            {targetState === detail.match.triage_state ? t("Mark as accepted") : t("Accept suggestion")}
+          </Button>
+        ) : null}
+        {suggestion.recommended_action === "verify" && detail.verify_enabled ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 px-2 text-[11px]"
+            onClick={() => openVerifyDialog(suggestion)}
+          >
+            <ShieldCheckIcon className="size-3.5" />
+            {t("Start verification")}
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 px-2 text-[11px]"
+          onClick={() => void dismissSuggestion(suggestion)}
+          disabled={saving}
+        >
+          {t("Dismiss suggestion")}
+        </Button>
+      </>
+    );
+  };
+
+  const renderSuggestionBody = (suggestion: RiskReviewSuggestion) => (
+    <div className="space-y-2 text-xs">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant="outline" className={cn("h-5 px-1.5 text-[10px]", reviewVerdictTone(suggestion.verdict))}>
+          {REVIEW_VERDICT_LABEL[suggestion.verdict]}
+        </Badge>
+        {suggestion.rule_id ? (
+          <span className="font-mono text-[10px] text-muted-foreground">{suggestion.rule_id}</span>
+        ) : null}
+        <span className="text-[10px] text-muted-foreground">{REVIEW_CONFIDENCE_LABEL[suggestion.confidence]}</span>
+        <span className="text-[10px] text-muted-foreground">{formatShortDateTime(suggestion.created_at)}</span>
+        {suggestion.stale ? (
+          <Badge variant="outline" className="h-4 border-amber-500/40 px-1 text-[9px] text-amber-500">
+            {t("Stale suggestion")}
+          </Badge>
+        ) : null}
+        {suggestion.outdated ? (
+          <Badge variant="outline" className="h-4 px-1 text-[9px]">
+            {t("Newer version available")}
+          </Badge>
+        ) : null}
+      </div>
+      <div className="rounded bg-muted/35 p-2 text-[11px]">{suggestionReasonText(suggestion)}</div>
+      {suggestion.missing_evidence.length ? (
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="text-muted-foreground">{t("Missing evidence")}:</span>
+          {suggestion.missing_evidence.map((value) => (
+            <Badge key={value} variant="outline" className="text-[9px]">
+              {value}
+            </Badge>
+          ))}
+        </div>
+      ) : null}
+      {suggestion.citations.length ? (
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="text-muted-foreground">{t("Citations")}:</span>
+          {suggestion.citations.map((citation, index) =>
+            citation.kind === "finding" ? (
+              <Link
+                key={`${citation.kind}-${citation.ref}-${index}`}
+                href={`/function/findings/detail?id=${citation.ref}`}
+                className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] hover:bg-muted/40"
+              >
+                {t("Finding")} #{citation.ref}
+                <ArrowUpRightIcon className="size-3" />
+              </Link>
+            ) : (
+              <Badge
+                key={`${citation.kind}-${citation.ref}-${index}`}
+                variant="secondary"
+                className="font-mono text-[9px]"
+              >
+                {citation.kind}:{citation.ref}
+              </Badge>
+            ),
+          )}
+        </div>
+      ) : null}
+      {suggestion.verification_plan ? (
+        <div className="rounded border border-dashed p-2 text-[11px] text-muted-foreground">
+          <div>
+            {t("Suggested verification")}:{" "}
+            {suggestion.verification_plan.goal || t("Confirm the matched version and exposure")}
+          </div>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {suggestion.verification_plan.checks.map((check) => (
+              <Badge key={check} variant="outline" className="text-[9px]">
+                {VERIFY_CHECK_LABEL[check] ?? check}
+              </Badge>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -942,6 +1081,14 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                         className={cn("h-4 px-1 text-[9px]", reviewVerdictTone(item.review.verdict))}
                       >
                         {REVIEW_VERDICT_LABEL[item.review.verdict]}
+                      </Badge>
+                    ) : null}
+                    {item.rule_review && item.review?.source === "ai" && !item.rule_review.stale ? (
+                      <Badge
+                        variant="outline"
+                        className={cn("h-4 px-1 text-[9px]", reviewVerdictTone(item.rule_review.verdict))}
+                      >
+                        {t("Rule")} · {REVIEW_VERDICT_LABEL[item.rule_review.verdict]}
                       </Badge>
                     ) : null}
                     {item.review?.outdated ? (
@@ -1279,55 +1426,20 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
               <Card className="space-y-3 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
-                    <SparklesIcon className="size-3.5 text-violet-500" />
-                    {t("AI review suggestion")}
+                    <LayersIcon className="size-3.5 text-primary" />
+                    {t("Review layers")}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {effectiveSuggestion && !effectiveSuggestion.stale && suggestionTargetState(effectiveSuggestion) ? (
-                      <Button
-                        size="sm"
-                        className="h-7 px-2 text-[11px]"
-                        onClick={() => {
-                          const state = suggestionTargetState(effectiveSuggestion);
-                          if (!state) return;
-                          setAcceptTarget({
-                            suggestion: effectiveSuggestion,
-                            state,
-                            reason: suggestionReasonText(effectiveSuggestion),
-                            transitioned: state !== detail.match.triage_state,
-                          });
-                        }}
-                      >
-                        {suggestionTargetState(effectiveSuggestion) === detail.match.triage_state
-                          ? t("Mark as accepted")
-                          : t("Accept suggestion")}
-                      </Button>
-                    ) : null}
-                    {effectiveSuggestion &&
-                    !effectiveSuggestion.stale &&
-                    effectiveSuggestion.recommended_action === "verify" &&
-                    detail.verify_enabled ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-[11px]"
-                        onClick={() => openVerifyDialog(effectiveSuggestion)}
-                      >
-                        <ShieldCheckIcon className="size-3.5" />
-                        {t("Start verification")}
-                      </Button>
-                    ) : null}
-                    {effectiveSuggestion && !effectiveSuggestion.stale ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-[11px]"
-                        onClick={() => void dismissSuggestion(effectiveSuggestion)}
-                        disabled={saving}
-                      >
-                        {t("Dismiss suggestion")}
-                      </Button>
-                    ) : null}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-[11px]"
+                      onClick={() => void rerunRuleReview()}
+                      disabled={rerunningRule}
+                    >
+                      <ShieldCheckIcon className={cn("size-3.5", rerunningRule && "animate-spin")} />
+                      {t("Run rule review")}
+                    </Button>
                     <Button
                       size="sm"
                       variant="outline"
@@ -1341,96 +1453,50 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   </div>
                 </div>
 
-                {effectiveSuggestion ? (
-                  <div className="space-y-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge
-                        variant="outline"
-                        className={cn("h-5 px-1.5 text-[10px]", reviewVerdictTone(effectiveSuggestion.verdict))}
-                      >
-                        {REVIEW_VERDICT_LABEL[effectiveSuggestion.verdict]}
+                <div className="space-y-2 rounded-md border p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                      <ShieldCheckIcon className="size-3.5 text-sky-500" />
+                      {t("Rule layer")}
+                      <Badge variant="outline" className="h-4 px-1 text-[9px] text-muted-foreground">
+                        {t("Runs automatically")}
                       </Badge>
-                      <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                        {effectiveSuggestion.source === "ai" ? t("AI suggestion") : t("Rule suggestion")}
-                      </Badge>
-                      {effectiveSuggestion.rule_id ? (
-                        <span className="font-mono text-[10px] text-muted-foreground">
-                          {effectiveSuggestion.rule_id}
-                        </span>
-                      ) : null}
-                      <span className="text-[10px] text-muted-foreground">
-                        {REVIEW_CONFIDENCE_LABEL[effectiveSuggestion.confidence]}
-                      </span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {formatShortDateTime(effectiveSuggestion.created_at)}
-                      </span>
-                      {effectiveSuggestion.outdated ? (
-                        <Badge variant="outline" className="h-4 px-1 text-[9px]">
-                          {t("Newer version available")}
-                        </Badge>
-                      ) : null}
                     </div>
-                    <div className="rounded bg-muted/35 p-2 text-[11px]">
-                      {suggestionReasonText(effectiveSuggestion)}
-                    </div>
-                    {effectiveSuggestion.missing_evidence.length ? (
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="text-muted-foreground">{t("Missing evidence")}:</span>
-                        {effectiveSuggestion.missing_evidence.map((value) => (
-                          <Badge key={value} variant="outline" className="text-[9px]">
-                            {value}
-                          </Badge>
-                        ))}
-                      </div>
-                    ) : null}
-                    {effectiveSuggestion.citations.length ? (
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="text-muted-foreground">{t("Citations")}:</span>
-                        {effectiveSuggestion.citations.map((citation, index) =>
-                          citation.kind === "finding" ? (
-                            <Link
-                              key={`${citation.kind}-${citation.ref}-${index}`}
-                              href={`/function/findings/detail?id=${citation.ref}`}
-                              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] hover:bg-muted/40"
-                            >
-                              {t("Finding")} #{citation.ref}
-                              <ArrowUpRightIcon className="size-3" />
-                            </Link>
-                          ) : (
-                            <Badge
-                              key={`${citation.kind}-${citation.ref}-${index}`}
-                              variant="secondary"
-                              className="font-mono text-[9px]"
-                            >
-                              {citation.kind}:{citation.ref}
-                            </Badge>
-                          ),
-                        )}
-                      </div>
-                    ) : null}
-                    {effectiveSuggestion.verification_plan ? (
-                      <div className="rounded border border-dashed p-2 text-[11px] text-muted-foreground">
-                        <div>
-                          {t("Suggested verification")}:{" "}
-                          {effectiveSuggestion.verification_plan.goal || t("Confirm the matched version and exposure")}
-                        </div>
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {effectiveSuggestion.verification_plan.checks.map((check) => (
-                            <Badge key={check} variant="outline" className="text-[9px]">
-                              {VERIFY_CHECK_LABEL[check] ?? check}
-                            </Badge>
-                          ))}
-                        </div>
+                    {ruleSuggestion ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {renderSuggestionActions(ruleSuggestion)}
                       </div>
                     ) : null}
                   </div>
-                ) : (
-                  <div className="text-[11px] text-muted-foreground">
-                    {detail.review_suggestions.length
-                      ? t("The previous suggestion is stale. Re-analyze to refresh it.")
-                      : t("No review suggestion yet")}
+                  {ruleSuggestion ? (
+                    renderSuggestionBody(ruleSuggestion)
+                  ) : (
+                    <div className="text-[11px] text-muted-foreground">
+                      {t("No deterministic rule matched this match.")}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2 rounded-md border p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                      <SparklesIcon className="size-3.5 text-violet-500" />
+                      {t("AI layer")}
+                    </div>
+                    {aiSuggestion ? (
+                      <div className="flex flex-wrap items-center gap-1.5">{renderSuggestionActions(aiSuggestion)}</div>
+                    ) : null}
                   </div>
-                )}
+                  {aiSuggestion ? (
+                    renderSuggestionBody(aiSuggestion)
+                  ) : (
+                    <div className="text-[11px] text-muted-foreground">
+                      {summary?.ai_enabled
+                        ? t("No AI suggestion yet. Re-analyze to queue an AI review.")
+                        : t("AI review is disabled in system settings.")}
+                    </div>
+                  )}
+                </div>
 
                 {detail.verifications.length ? (
                   <div className="space-y-1.5 border-t pt-2">

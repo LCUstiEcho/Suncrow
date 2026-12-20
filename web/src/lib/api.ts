@@ -3685,7 +3685,7 @@ export const api = {
     ),
   riskReviewRun: (id: number) => get<RiskReviewRun>(`/scan/risk/review/runs/${id}`),
   riskReviewCancelRun: (id: number) => post<RiskReviewRun>(`/scan/risk/review/runs/${id}/cancel`, {}),
-  riskMatchReviewRerun: (id: number, input: { language?: string } = {}) =>
+  riskMatchReviewRerun: (id: number, input: { language?: string; rules_only?: boolean } = {}) =>
     post<{
       match: import("@/lib/types").RiskIntelQueueItem;
       review_suggestions: import("@/lib/types").RiskReviewSuggestion[];

@@ -6345,5 +6345,15 @@
   "Daily AI call limit must be between 1 and 100000": "每日 AI 调用上限必须在 1 到 100000 之间",
   "Daily AI call limit saved": "每日 AI 调用上限已保存",
   "Nuclei technology detection": "Nuclei 技术识别",
-  "Auto verified {auto} · {completed} completed · {confirmed} confirmed": "自动验证 {auto} · 已完成 {completed} · 已确认 {confirmed}"
+  "Auto verified {auto} · {completed} completed · {confirmed} confirmed": "自动验证 {auto} · 已完成 {completed} · 已确认 {confirmed}",
+  "Review layers": "复核层",
+  "Rule layer": "规则层",
+  "AI layer": "AI 层",
+  "Runs automatically": "自动运行",
+  "Run rule review": "运行规则复核",
+  "Rule review updated": "规则复核已更新",
+  "Failed to run rule review": "规则复核失败",
+  "No deterministic rule matched this match.": "当前没有确定性规则命中该条目。",
+  "No AI suggestion yet. Re-analyze to queue an AI review.": "尚无 AI 建议，点击“重新分析”排队 AI 复核。",
+  "AI review is disabled in system settings.": "AI 复核已在系统设置中关闭。"
 }
