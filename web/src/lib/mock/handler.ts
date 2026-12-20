@@ -2,7 +2,6 @@
 // Unmatched routes always return safe defaults ([] / {} / {ok:true}) so no page ever crashes.
 // Only entered via the http() short-circuit in api.ts when NEXT_PUBLIC_MOCK=1.
 
-import pkg from "../../../package.json";
 import {
   classifyCompanyScopeLine,
   companyScopeRuleError,
@@ -1963,11 +1962,12 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   const task = q.get("task") ?? undefined;
 
   if (path === "/health" && m === "GET") {
+    const version = `v${process.env.NEXT_PUBLIC_APP_VERSION ?? "dev"}`;
     return {
       ok: true,
       service: "suncrow-demo",
-      version: `v${pkg.version}`,
-      build: { version: `v${pkg.version}`, commit: "" },
+      version,
+      build: { version, commit: "" },
       isolation: { mode: "isolated" },
     };
   }

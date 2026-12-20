@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 
 // Static export: `NEXT_EXPORT=1 next build` produces a pure static directory at web/out,
 // ready to drop into an nginx web root. Dev (next dev) leaves the variable unset, keeping the /api reverse proxy and hot reload.
@@ -8,6 +11,9 @@ const isMock = process.env.NEXT_PUBLIC_MOCK === "1";
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // The mock demo has no backend /api/health, so the build carries the package
+  // version into the client bundle for the top-bar version label.
+  env: { NEXT_PUBLIC_APP_VERSION: pkg.version },
   // Prevent a parent directory's lockfile from affecting root inference and asset path generation.
   turbopack: { root: fileURLToPath(new URL(".", import.meta.url)) },
   reactCompiler: true,
