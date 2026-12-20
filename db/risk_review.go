@@ -1006,12 +1006,12 @@ WHERE id = $2`, actor, suggestionID); err != nil {
 	return &RiskReviewSuggestion{ID: suggestionID, MatchID: matchID, Status: "dismissed"}, nil
 }
 
-// ApplyRiskReviewRuleAutoClose applies the single whitelisted rule auto-close.
-// It only closes pending_review rows that no human has touched.
+// ApplyRiskReviewRuleAutoClose applies a whitelisted deterministic rule
+// auto-close. It only closes pending_review rows that no human has touched.
 func (s *RiskCalendarStore) ApplyRiskReviewRuleAutoClose(ctx context.Context, matchID, suggestionID int64, ruleID, digest string) (bool, error) {
 	ruleID = strings.TrimSpace(ruleID)
 	digest = strings.TrimSpace(digest)
-	if ruleID != "linked_finding_resolved" || digest == "" || suggestionID <= 0 {
+	if (ruleID != "linked_finding_resolved" && ruleID != "linked_finding_open") || digest == "" || suggestionID <= 0 {
 		return false, ErrRiskReviewInvalidInput
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1130,13 +1130,14 @@ VALUES ($1,$2,$3,'triage','closed','pending_review','rule_auto_reopen',NULL,'rul
 
 // RiskReviewSummary is the aggregate payload for GET /review/summary.
 type RiskReviewSummary struct {
-	VerdictCounts map[string]int  `json:"verdict_counts"`
-	Stale         int             `json:"stale"`
-	Outdated      int             `json:"outdated"`
-	Active        int             `json:"active"`
-	Runs          []RiskReviewRun `json:"recent_runs"`
-	BudgetUsed    int             `json:"budget_used"`
-	RecentErrors  []string        `json:"recent_errors"`
+	VerdictCounts map[string]int    `json:"verdict_counts"`
+	Stale         int               `json:"stale"`
+	Outdated      int               `json:"outdated"`
+	Active        int               `json:"active"`
+	Runs          []RiskReviewRun   `json:"recent_runs"`
+	BudgetUsed    int               `json:"budget_used"`
+	RecentErrors  []string          `json:"recent_errors"`
+	Metrics       RiskReviewMetrics `json:"metrics"`
 }
 
 // RiskReviewSummary computes counts from the snapshot without N+1 queries.
@@ -1213,5 +1214,10 @@ SELECT COALESCE(SUM(calls_used), 0) FROM risk_review_daily_usage
 WHERE day = (now() AT TIME ZONE 'UTC')::date AND company_id = 0`).Scan(&out.BudgetUsed); err != nil {
 		return nil, err
 	}
+	metrics, err := s.riskReviewMetrics(ctx, companyID)
+	if err != nil {
+		return nil, err
+	}
+	out.Metrics = metrics
 	return out, nil
 }

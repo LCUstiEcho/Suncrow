@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -11,6 +12,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -32,7 +36,17 @@ const (
 var riskVerifyCheckOrder = []string{
 	riskVerifyCheckHTTPFingerprint,
 	riskVerifyCheckVersionProbe,
+	riskVerifyCheckNucleiTech,
 	riskVerifyCheckTLSCert,
+}
+
+func riskVerifyCheckAllowed(check string) bool {
+	for _, allowed := range riskVerifyCheckOrder {
+		if check == allowed {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeRiskVerifyChecks(raw []string) ([]string, error) {
@@ -42,14 +56,7 @@ func normalizeRiskVerifyChecks(raw []string) ([]string, error) {
 		if check == "" {
 			continue
 		}
-		found := false
-		for _, allowed := range riskVerifyCheckOrder {
-			if check == allowed {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !riskVerifyCheckAllowed(check) {
 			return nil, fmt.Errorf("%w: check %q is not in the verification allowlist", db.ErrRiskReviewInvalidInput, check)
 		}
 		requested[check] = true
@@ -77,7 +84,7 @@ func (s *Server) createRiskVerification(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusServiceUnavailable, "postgres is not configured")
 		return
 	}
-	cfg := loadRiskReviewConfig()
+	cfg := s.loadRiskReviewConfig()
 	if !cfg.verifyEnabled {
 		writeErr(w, http.StatusConflict, "risk verification is disabled")
 		return
@@ -104,13 +111,17 @@ func (s *Server) createRiskVerification(w http.ResponseWriter, r *http.Request) 
 	if mode == "" {
 		mode = "detect_only"
 	}
-	if mode != "detect_only" {
-		writeErr(w, http.StatusUnprocessableEntity, "mode must be detect_only; template_scan is not enabled in this release")
+	if mode != "detect_only" && mode != "template_scan" {
+		writeErr(w, http.StatusUnprocessableEntity, "mode must be detect_only or template_scan")
 		return
 	}
 	checks, err := normalizeRiskVerifyChecks(body.Checks)
 	if err != nil {
 		riskWriteDBError(w, err)
+		return
+	}
+	if mode == "template_scan" && !containsRiskVerifyCheck(checks, riskVerifyCheckNucleiTech) {
+		writeErr(w, http.StatusUnprocessableEntity, "template_scan requires the nuclei_tech check")
 		return
 	}
 	store := pg.RiskCalendar()
@@ -132,50 +143,193 @@ func (s *Server) createRiskVerification(w http.ResponseWriter, r *http.Request) 
 		v := body.SuggestionID
 		suggestionID = &v
 	}
-	// Reuse an existing queued/running request for the same match before
-	// enforcing the global concurrency ceiling, so retries stay idempotent.
-	if existing, err := store.GetActiveRiskVerificationRequestByMatch(r.Context(), matchID); err != nil {
-		riskWriteDBError(w, err)
-		return
-	} else if existing != nil {
-		writeJSON(w, http.StatusOK, existing)
-		return
-	}
-	activeCount, err := store.CountActiveRiskVerificationRequests(r.Context())
+	req, created, err := s.createRiskVerificationInternal(
+		r.Context(), cfg, facts[0], suggestionID, riskPrincipalID(s, r), mode, checks,
+		strings.TrimSpace(r.Header.Get("Idempotency-Key")),
+	)
 	if err != nil {
 		riskWriteDBError(w, err)
 		return
 	}
-	if activeCount >= cfg.verifyMaxRunning {
-		writeErr(w, http.StatusConflict, "verification concurrency limit reached")
-		return
-	}
-	req, err := store.CreateRiskVerificationRequest(r.Context(), db.RiskVerificationRequestInput{
-		MatchID: matchID, SuggestionID: suggestionID, RequestedBy: riskPrincipalID(s, r),
-		Mode: mode, Checks: checks, IdempotencyKey: strings.TrimSpace(r.Header.Get("Idempotency-Key")),
-		Deadline: time.Now().UTC().Add(cfg.verifyDeadline), MaxActive: cfg.verifyMaxRunning,
-	})
-	if err != nil {
-		riskWriteDBError(w, err)
-		return
-	}
-	if req.TaskID != nil {
+	if !created {
 		writeJSON(w, http.StatusOK, req)
 		return
 	}
-	taskID, err := s.spawnRiskVerificationTask(r.Context(), req, facts[0], cfg)
-	if err != nil {
-		_ = store.FailRiskVerificationRequest(r.Context(), req.ID, "task_create_failed", err.Error())
-		writeErr(w, http.StatusInternalServerError, "failed to create verification task: "+err.Error())
-		return
-	}
-	req, err = store.GetRiskVerificationRequest(r.Context(), req.ID)
-	if err != nil {
-		riskWriteDBError(w, err)
-		return
-	}
 	writeJSON(w, http.StatusCreated, req)
-	_ = taskID
+}
+
+func containsRiskVerifyCheck(checks []string, target string) bool {
+	for _, check := range checks {
+		if check == target {
+			return true
+		}
+	}
+	return false
+}
+
+// createRiskVerificationInternal is shared by the manual API and the P3
+// automatic verification policy. Callers must have already validated the
+// target and scope confirmation semantics.
+func (s *Server) createRiskVerificationInternal(
+	ctx context.Context, cfg riskReviewConfig, facts db.RiskReviewFacts,
+	suggestionID, requestedBy *int64, mode string, checks []string, idempotencyKey string,
+) (*db.RiskVerificationRequest, bool, error) {
+	store := s.m.PG().RiskCalendar()
+	// Reuse an existing queued/running request for the same match before
+	// enforcing the global concurrency ceiling, so retries stay idempotent.
+	existing, err := store.GetActiveRiskVerificationRequestByMatch(ctx, facts.MatchID)
+	if err != nil {
+		return nil, false, err
+	}
+	if existing != nil {
+		return existing, false, nil
+	}
+	activeCount, err := store.CountActiveRiskVerificationRequests(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if activeCount >= cfg.verifyMaxRunning {
+		return nil, false, db.ErrRiskVerificationLimit
+	}
+	req, err := store.CreateRiskVerificationRequest(ctx, db.RiskVerificationRequestInput{
+		MatchID: facts.MatchID, SuggestionID: suggestionID, RequestedBy: requestedBy,
+		Mode: mode, Checks: checks, IdempotencyKey: idempotencyKey,
+		Deadline: time.Now().UTC().Add(cfg.verifyDeadline), MaxActive: cfg.verifyMaxRunning,
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if req.TaskID != nil {
+		return req, false, nil
+	}
+	if _, err := s.spawnRiskVerificationTask(ctx, req, facts, cfg); err != nil {
+		_ = store.FailRiskVerificationRequest(ctx, req.ID, "task_create_failed", err.Error())
+		return nil, false, fmt.Errorf("failed to create verification task: %w", err)
+	}
+	req, err = store.GetRiskVerificationRequest(ctx, req.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	return req, true, nil
+}
+
+// runRiskAutoVerifications creates bounded, read-only verification requests for
+// fresh high-signal suggestions. It requires an active company authorization
+// window whose scope allows the matched host, and never re-verifies the same
+// suggestion.
+func (s *Server) runRiskAutoVerifications(ctx context.Context, cfg riskReviewConfig) error {
+	if !cfg.verifyEnabled || !cfg.verifyAuto {
+		return nil
+	}
+	store := s.m.PG().RiskCalendar()
+	activeCount, err := store.CountActiveRiskVerificationRequests(ctx)
+	if err != nil {
+		return err
+	}
+	if activeCount >= cfg.verifyMaxRunning {
+		return nil
+	}
+	candidates, err := store.ListRiskAutoVerificationCandidates(ctx, 100)
+	if err != nil {
+		return err
+	}
+	for _, candidate := range candidates {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if activeCount >= cfg.verifyMaxRunning {
+			break
+		}
+		existing, err := store.GetActiveRiskVerificationRequestByMatch(ctx, candidate.MatchID)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			continue
+		}
+		factsList, err := store.RiskReviewFacts(ctx, []int64{candidate.MatchID})
+		if err != nil {
+			return err
+		}
+		if len(factsList) == 0 || !factsList[0].Active {
+			continue
+		}
+		allowed, err := s.riskVerificationAuthorizationAllows(ctx, candidate.CompanyID, factsList[0])
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			continue
+		}
+		suggestionID := candidate.SuggestionID
+		req, created, err := s.createRiskVerificationInternal(
+			ctx, cfg, factsList[0], &suggestionID, nil, "detect_only",
+			riskAutoVerificationChecks(candidate.VerificationPlan), "",
+		)
+		if errors.Is(err, db.ErrRiskVerificationLimit) {
+			break
+		}
+		if err != nil {
+			log.Printf("[risk-review] auto verification for match %d: %v", candidate.MatchID, err)
+			continue
+		}
+		if created {
+			activeCount++
+			log.Printf("[risk-review] auto verification request %d created for match %d (suggestion %d, source %s)",
+				req.ID, candidate.MatchID, candidate.SuggestionID, candidate.Source)
+		}
+	}
+	return nil
+}
+
+func riskAutoVerificationChecks(planRaw string) []string {
+	requested := map[string]bool{}
+	if strings.TrimSpace(planRaw) != "" {
+		var plan db.RiskReviewVerificationPlan
+		if err := json.Unmarshal([]byte(planRaw), &plan); err == nil {
+			for _, check := range plan.Checks {
+				if riskVerifyCheckAllowed(check) {
+					requested[check] = true
+				}
+			}
+		}
+	}
+	if len(requested) == 0 {
+		requested[riskVerifyCheckHTTPFingerprint] = true
+		requested[riskVerifyCheckVersionProbe] = true
+	}
+	if len(requested) == 1 && requested[riskVerifyCheckTLSCert] {
+		requested[riskVerifyCheckHTTPFingerprint] = true
+	}
+	out := make([]string, 0, len(requested))
+	for _, check := range riskVerifyCheckOrder {
+		if requested[check] {
+			out = append(out, check)
+		}
+	}
+	return out
+}
+
+func (s *Server) riskVerificationAuthorizationAllows(ctx context.Context, companyID int64, facts db.RiskReviewFacts) (bool, error) {
+	if companyID <= 0 {
+		return false, nil
+	}
+	host := riskReviewHost(facts)
+	if host == "" {
+		return false, nil
+	}
+	// The effective probe scope is the intersection of the active authorization
+	// snapshot (upper bound) and the operator-approved company_scope, matching
+	// the same rule used by proxy reachability. An empty authorization snapshot
+	// falls back to the approved company_scope, never to "any host".
+	scopes, err := s.m.PG().ProxyNodes().ProbeScope(ctx, companyID)
+	if errors.Is(err, db.ErrProxyAuthorizationMissing) || errors.Is(err, db.ErrProxyScopeEmpty) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return db.ProxyScopeAllowsTarget(scopes, host), nil
 }
 
 func (s *Server) spawnRiskVerificationTask(ctx context.Context, req *db.RiskVerificationRequest, facts db.RiskReviewFacts, cfg riskReviewConfig) (int64, error) {
@@ -347,6 +501,10 @@ func (s *Server) runRiskVerifyTask(parent context.Context, t *Task) {
 				checks = append(checks, riskVerifyTLSCertCheck(ctx, targetURL))
 				continue
 			}
+			if check == riskVerifyCheckNucleiTech {
+				checks = append(checks, riskVerifyNucleiOutcome(ctx, check, target, targetURL))
+				continue
+			}
 			if !fetched {
 				probe = runRiskVerifyHTTPProbe(ctx, targetURL)
 				fetched = true
@@ -463,9 +621,37 @@ func riskVerifyDialControl(_, address string, _ syscall.RawConn) error {
 	if ip == nil {
 		return fmt.Errorf("verification target resolved to an invalid address")
 	}
+	if !riskVerifyIPAllowed(ip) {
+		return fmt.Errorf("verification target address %s is not allowed", ip.String())
+	}
+	return nil
+}
+
+func riskVerifyIPAllowed(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
 	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
 		ip.IsUnspecified() || ip.IsMulticast() {
-		return fmt.Errorf("verification target address %s is not allowed", ip.String())
+		return false
+	}
+	return true
+}
+
+// riskVerifyHostAllowed applies the same address policy before spawning an
+// external read-only tool, which cannot use our dialer control hook.
+func riskVerifyHostAllowed(ctx context.Context, host string) error {
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return err
+	}
+	if len(addrs) == 0 {
+		return fmt.Errorf("verification target did not resolve")
+	}
+	for _, addr := range addrs {
+		if !riskVerifyIPAllowed(addr.IP) {
+			return fmt.Errorf("verification target address %s is not allowed", addr.IP.String())
+		}
 	}
 	return nil
 }
@@ -673,6 +859,212 @@ func tlsVersionName(v uint16) string {
 		return "TLS1.3"
 	}
 	return fmt.Sprintf("0x%x", v)
+}
+
+// ---------------------------------------------------------------------------
+// nuclei technology detection: a fixed, server-owned allowlist of read-only
+// technology/version templates. User or model supplied template paths are
+// never accepted.
+// ---------------------------------------------------------------------------
+
+type riskVerifyNucleiTemplate struct {
+	Path     string
+	Keywords []string
+}
+
+var riskVerifyNucleiTemplateRoot = "/opt/nuclei-templates"
+
+var riskVerifyNucleiTemplates = []riskVerifyNucleiTemplate{
+	{"http/technologies/nginx/nginx-version.yaml", []string{"nginx"}},
+	{"http/technologies/apache/apache-detect.yaml", []string{"apache"}},
+	{"http/technologies/apache/tomcat-detect.yaml", []string{"tomcat"}},
+	{"http/technologies/microsoft/microsoft-iis-version.yaml", []string{"iis", "internet information"}},
+	{"http/technologies/microsoft/ms-exchange-server.yaml", []string{"exchange"}},
+	{"http/technologies/microsoft/microsoft-sharepoint-detect.yaml", []string{"sharepoint"}},
+	{"http/technologies/wordpress-detect.yaml", []string{"wordpress"}},
+	{"http/technologies/drupal-detect.yaml", []string{"drupal"}},
+	{"http/technologies/joomla-detect.yaml", []string{"joomla"}},
+	{"http/technologies/jenkins-detect.yaml", []string{"jenkins"}},
+	{"http/technologies/jira-detect.yaml", []string{"jira"}},
+	{"http/technologies/confluence-detect.yaml", []string{"confluence"}},
+	{"http/technologies/spring-detect.yaml", []string{"spring"}},
+	{"http/technologies/springboot-actuator.yaml", []string{"spring", "actuator"}},
+	{"http/technologies/php-detect.yaml", []string{"php"}},
+	{"http/technologies/django-detect.yaml", []string{"django"}},
+	{"http/technologies/flask-detect.yaml", []string{"flask"}},
+	{"http/technologies/weblogic-detect.yaml", []string{"weblogic"}},
+	{"http/technologies/jboss-detect.yaml", []string{"jboss"}},
+	{"http/technologies/harbor-detect.yaml", []string{"harbor"}},
+	{"http/technologies/gitea-detect.yaml", []string{"gitea"}},
+	{"http/technologies/nextcloud-detect.yaml", []string{"nextcloud"}},
+	{"http/technologies/adfs-detect.yaml", []string{"adfs", "active directory federation"}},
+	{"http/technologies/citrix-hypervisor-page.yaml", []string{"citrix"}},
+	{"http/technologies/vmware/vmware-detect.yaml", []string{"vmware"}},
+	{"http/technologies/proxmox-backup-server-detect.yaml", []string{"proxmox"}},
+	{"http/technologies/kubernetes/kubernetes-version.yaml", []string{"kubernetes", "k8s"}},
+	{"http/technologies/nexus-detect.yaml", []string{"nexus"}},
+}
+
+var riskVerifyNucleiFallbackTemplates = []string{
+	"http/technologies/nginx/nginx-version.yaml",
+	"http/technologies/apache/apache-detect.yaml",
+	"http/technologies/microsoft/microsoft-iis-version.yaml",
+	"http/technologies/php-detect.yaml",
+}
+
+func riskVerifyNucleiTemplateFile(relative string) (string, bool) {
+	relative = filepath.Clean(strings.TrimSpace(relative))
+	if relative == "" || relative == "." || filepath.IsAbs(relative) || strings.HasPrefix(relative, "..") {
+		return "", false
+	}
+	root := filepath.Clean(riskVerifyNucleiTemplateRoot)
+	full := filepath.Join(root, relative)
+	rel, err := filepath.Rel(root, full)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", false
+	}
+	info, err := os.Stat(full)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return "", false
+	}
+	return full, true
+}
+
+func riskVerifyNucleiTemplateFiles(target *db.RiskVerificationTarget) []string {
+	hay := strings.ToLower(strings.Join([]string{
+		target.CVEProduct, target.ServiceProduct, target.WebServer, target.AppName,
+		target.ServiceName, strings.Join(target.Technologies, " "),
+	}, " "))
+	out := make([]string, 0, 6)
+	seen := map[string]bool{}
+	add := func(relative string) {
+		if len(out) >= 6 || seen[relative] {
+			return
+		}
+		if full, ok := riskVerifyNucleiTemplateFile(relative); ok {
+			seen[relative] = true
+			out = append(out, full)
+		}
+	}
+	for _, tpl := range riskVerifyNucleiTemplates {
+		if len(out) >= 6 {
+			break
+		}
+		for _, keyword := range tpl.Keywords {
+			if keyword != "" && strings.Contains(hay, keyword) {
+				add(tpl.Path)
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		for _, relative := range riskVerifyNucleiFallbackTemplates {
+			add(relative)
+		}
+	}
+	return out
+}
+
+func riskVerifyNucleiEnv() []string {
+	path := os.Getenv("PATH")
+	if path == "" {
+		path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	}
+	home := os.TempDir()
+	env := []string{
+		"PATH=" + path,
+		"HOME=" + home,
+		"TMPDIR=" + home,
+		"XDG_CONFIG_HOME=" + home,
+		"XDG_CACHE_HOME=" + home,
+		"LANG=C",
+		"LC_ALL=C",
+	}
+	for _, key := range []string{
+		"SSL_CERT_FILE", "SSL_CERT_DIR",
+		"NUCLEI_TEMPLATES_DIR", "DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
+	} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
+
+func riskVerifyNucleiOutcome(ctx context.Context, check string, target *db.RiskVerificationTarget, targetURL string) db.RiskVerificationCheck {
+	parsed, err := url.Parse(targetURL)
+	if err != nil || parsed.Hostname() == "" {
+		return riskVerifyCheckOutcome(check, "error", map[string]any{"reason": "target_unresolved"})
+	}
+	if err := riskVerifyHostAllowed(ctx, parsed.Hostname()); err != nil {
+		return riskVerifyCheckOutcome(check, "error", map[string]any{
+			"reason": "target_address_not_allowed", "error": riskVerifyErrCategory(&riskVerifyProbe{Err: err}),
+		})
+	}
+	templates := riskVerifyNucleiTemplateFiles(target)
+	if len(templates) == 0 {
+		return riskVerifyCheckOutcome(check, "error", map[string]any{"reason": "no_allowlisted_template"})
+	}
+	binary, err := exec.LookPath("nuclei")
+	if err != nil {
+		return riskVerifyCheckOutcome(check, "error", map[string]any{"reason": "nuclei_unavailable"})
+	}
+	runCtx, cancel := context.WithTimeout(ctx, riskVerifyPerCheckTimeout)
+	defer cancel()
+	args := []string{
+		"-u", targetURL, "-jsonl", "-silent", "-no-color",
+		"-no-interactsh", "-disable-update-check", "-disable-redirects",
+		"-timeout", "10", "-retries", "1", "-rate-limit", "5", "-concurrency", "1",
+	}
+	for _, template := range templates {
+		args = append(args, "-t", template)
+	}
+	cmd := exec.CommandContext(runCtx, binary, args...)
+	cmd.Env = riskVerifyNucleiEnv()
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = io.Discard
+	runErr := cmd.Run()
+	matchedTemplates := []string{}
+	matchCount := 0
+	seenTemplate := map[string]bool{}
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var event struct {
+			TemplateID string `json:"template-id"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			continue
+		}
+		matchCount++
+		id := strings.TrimSpace(event.TemplateID)
+		if id != "" && !seenTemplate[id] && len(matchedTemplates) < 20 {
+			seenTemplate[id] = true
+			matchedTemplates = append(matchedTemplates, id)
+		}
+	}
+	if matchCount > 0 {
+		return riskVerifyCheckOutcome(check, "matched_present", map[string]any{
+			"templates_checked": len(templates),
+			"match_count":       matchCount,
+			"template_ids":      matchedTemplates,
+		})
+	}
+	if runCtx.Err() == context.DeadlineExceeded {
+		return riskVerifyCheckOutcome(check, "error", map[string]any{"reason": "timeout"})
+	}
+	if runErr != nil {
+		return riskVerifyCheckOutcome(check, "error", map[string]any{"reason": "nuclei_failed"})
+	}
+	return riskVerifyCheckOutcome(check, "no_match", map[string]any{
+		"templates_checked": len(templates),
+		"match_count":       0,
+	})
 }
 
 func buildRiskVerifySummary(checks []db.RiskVerificationCheck) string {

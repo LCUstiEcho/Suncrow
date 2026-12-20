@@ -55,7 +55,7 @@ func (s *Server) riskReviewSummary(w http.ResponseWriter, r *http.Request) {
 		riskWriteDBError(w, err)
 		return
 	}
-	cfg := loadRiskReviewConfig()
+	cfg := s.loadRiskReviewConfig()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"verdict_counts":  summary.VerdictCounts,
 		"stale":           summary.Stale,
@@ -68,6 +68,7 @@ func (s *Server) riskReviewSummary(w http.ResponseWriter, r *http.Request) {
 		"rule_auto_apply": cfg.ruleAutoApply,
 		"verify_enabled":  cfg.verifyEnabled,
 		"verify_auto":     cfg.verifyAuto,
+		"metrics":         summary.Metrics,
 	})
 }
 
@@ -77,7 +78,7 @@ func (s *Server) createRiskReviewRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "postgres is not configured")
 		return
 	}
-	cfg := loadRiskReviewConfig()
+	cfg := s.loadRiskReviewConfig()
 	if !cfg.aiEnabled {
 		writeErr(w, http.StatusConflict, "risk AI review is disabled")
 		return
@@ -246,7 +247,7 @@ func (s *Server) rerunRiskMatchReview(w http.ResponseWriter, r *http.Request) {
 		riskWriteDBError(w, err)
 		return
 	}
-	cfg := loadRiskReviewConfig()
+	cfg := s.loadRiskReviewConfig()
 	var saved *db.RiskReviewSuggestion
 	if rule := evaluateRiskReviewRules(facts[0]); rule != nil {
 		saved, err = store.SaveRiskReviewSuggestion(r.Context(), riskRuleSuggestionInput(facts[0], digest, rule))

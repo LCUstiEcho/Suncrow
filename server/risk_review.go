@@ -23,6 +23,15 @@ const (
 	riskReviewRunLease            = 3 * time.Minute
 )
 
+const (
+	settingRiskAIReviewEnabled   = "risk_ai_review_enabled"
+	settingRiskAIRefreshOutdated = "risk_ai_refresh_outdated"
+	settingRiskRuleAutoApply     = "risk_rule_auto_apply"
+	settingRiskVerifyEnabled     = "risk_verify_enabled"
+	settingRiskVerifyAuto        = "risk_verify_auto"
+	settingRiskAIDailyLimit      = "risk_ai_daily_limit"
+)
+
 // riskReviewSweepWake nudges the leader's sweep loop. It is best-effort: the
 // periodic tick still covers a missed wake-up or a leader hand-off.
 var riskReviewSweepWake = make(chan struct{}, 1)
@@ -121,6 +130,34 @@ func loadRiskReviewConfig() riskReviewConfig {
 	return cfg
 }
 
+// loadRiskReviewConfig overlays operator-visible database settings on top of
+// the environment defaults. Unset keys keep the environment value, so existing
+// deployments and tests continue to work unchanged.
+func (s *Server) loadRiskReviewConfig() riskReviewConfig {
+	cfg := loadRiskReviewConfig()
+	if s == nil || s.m == nil {
+		return cfg
+	}
+	pg := s.m.PG()
+	if pg == nil {
+		return cfg
+	}
+	cfg.aiEnabled = pg.GetBool(settingRiskAIReviewEnabled, cfg.aiEnabled)
+	cfg.refreshOutdated = pg.GetBool(settingRiskAIRefreshOutdated, cfg.refreshOutdated)
+	cfg.ruleAutoApply = pg.GetBool(settingRiskRuleAutoApply, cfg.ruleAutoApply)
+	cfg.verifyEnabled = pg.GetBool(settingRiskVerifyEnabled, cfg.verifyEnabled)
+	cfg.verifyAuto = pg.GetBool(settingRiskVerifyAuto, cfg.verifyAuto)
+	if raw, ok, err := pg.GetSetting(settingRiskAIDailyLimit); err == nil && ok {
+		if value, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && value > 0 && value <= 100000 {
+			cfg.dailyLimit = value
+		}
+	}
+	if !cfg.verifyEnabled {
+		cfg.verifyAuto = false
+	}
+	return cfg
+}
+
 func (c riskReviewConfig) companyAllowed(companyID int64) bool {
 	if !c.aiEnabled {
 		return false
@@ -140,7 +177,7 @@ type riskReviewSweeper struct {
 }
 
 func newRiskReviewSweeper(s *Server) *riskReviewSweeper {
-	return &riskReviewSweeper{s: s, interval: loadRiskReviewConfig().sweepInterval}
+	return &riskReviewSweeper{s: s, interval: s.loadRiskReviewConfig().sweepInterval}
 }
 
 func (r *riskReviewSweeper) Run(ctx context.Context) {
@@ -149,6 +186,7 @@ func (r *riskReviewSweeper) Run(ctx context.Context) {
 	}
 	timer := time.NewTimer(riskReviewSweepStartupDelay)
 	defer timer.Stop()
+	var lastRetention time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -165,8 +203,24 @@ func (r *riskReviewSweeper) Run(ctx context.Context) {
 		if err := r.s.runRiskReviewSweep(ctx); err != nil {
 			log.Printf("[risk-review] sweep: %v", err)
 		}
+		if lastRetention.IsZero() || time.Since(lastRetention) >= 24*time.Hour {
+			lastRetention = time.Now()
+			if result, err := r.s.m.PG().RiskCalendar().CleanupRiskReviewRetention(ctx, time.Now().UTC()); err != nil {
+				log.Printf("[risk-review] retention cleanup: %v", err)
+			} else if result.SupersededSuggestions+result.Runs+result.Verifications+result.DailyUsage > 0 {
+				log.Printf("[risk-review] retention cleanup removed superseded=%d runs=%d verifications=%d usage=%d",
+					result.SupersededSuggestions, result.Runs, result.Verifications, result.DailyUsage)
+			}
+		}
 		timer.Reset(r.interval)
 	}
+}
+
+func riskRuleAutoCloseEligible(rule *riskRuleSuggestion) bool {
+	if rule == nil || rule.Verdict != "already_covered" {
+		return false
+	}
+	return rule.RuleID == "linked_finding_resolved" || rule.RuleID == "linked_finding_open"
 }
 
 func (s *Server) runRiskReviewSweep(ctx context.Context) error {
@@ -174,7 +228,7 @@ func (s *Server) runRiskReviewSweep(ctx context.Context) error {
 	if pg == nil {
 		return nil
 	}
-	cfg := loadRiskReviewConfig()
+	cfg := s.loadRiskReviewConfig()
 	store := pg.RiskCalendar()
 	afterID := int64(0)
 	aiCandidates := map[int64][]int64{}
@@ -222,7 +276,7 @@ func (s *Server) runRiskReviewSweep(ctx context.Context) error {
 			}
 			rule := evaluateRiskReviewRules(facts)
 			if cfg.ruleAutoApply && facts.TriageSource == "rule" && facts.TriageState == "closed" {
-				stillApplies := rule != nil && rule.RuleID == "linked_finding_resolved" && rule.RecommendedAction == "close"
+				stillApplies := riskRuleAutoCloseEligible(rule)
 				if _, err := store.ReopenRiskReviewRuleAutoClose(ctx, facts.MatchID, stillApplies, digest); err != nil {
 					return err
 				}
@@ -241,7 +295,7 @@ func (s *Server) runRiskReviewSweep(ctx context.Context) error {
 					value := existing
 					saved = &value
 				}
-				if cfg.ruleAutoApply && rule.RuleID == "linked_finding_resolved" && rule.RecommendedAction == "close" && saved != nil {
+				if cfg.ruleAutoApply && riskRuleAutoCloseEligible(rule) && saved != nil {
 					if _, err := store.ApplyRiskReviewRuleAutoClose(ctx, facts.MatchID, saved.ID, rule.RuleID, digest); err != nil {
 						return err
 					}
@@ -288,6 +342,11 @@ func (s *Server) runRiskReviewSweep(ctx context.Context) error {
 					}
 				}
 			}
+		}
+	}
+	if cfg.verifyEnabled && cfg.verifyAuto {
+		if err := s.runRiskAutoVerifications(ctx, cfg); err != nil {
+			return err
 		}
 	}
 	return nil

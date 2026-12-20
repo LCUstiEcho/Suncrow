@@ -63,6 +63,18 @@ type RiskVerificationTaskState struct {
 	TaskStatus string
 }
 
+// RiskAutoVerificationCandidate is an active, fresh verify recommendation from
+// an active match of a company with an authorization window. The server still
+// validates the concrete target against the authorization scope before it
+// creates anything.
+type RiskAutoVerificationCandidate struct {
+	MatchID          int64
+	CompanyID        int64
+	SuggestionID     int64
+	Source           string
+	VerificationPlan string
+}
+
 const riskVerificationSelect = `
 SELECT r.id, r.match_id, COALESCE(m.cve_id, ''), r.asset_ref_id, COALESCE(r.company_id, 0),
        COALESCE(r.suggestion_id, 0), COALESCE(r.requested_by, 0), r.mode, r.checks::text, r.status,
@@ -676,15 +688,21 @@ type RiskVerificationTarget struct {
 	CVEProduct     string
 	ServiceProduct string
 	ServiceVersion string
+	Technologies   []string
+	WebServer      string
+	AppName        string
+	ServiceName    string
 }
 
 func (s *RiskCalendarStore) GetRiskVerificationTarget(ctx context.Context, requestID int64) (*RiskVerificationTarget, error) {
 	var out RiskVerificationTarget
-	var checks string
+	var checks, technologies string
 	err := s.db.QueryRowContext(ctx, `
 SELECT r.id, r.match_id, r.asset_ref_id, COALESCE(r.company_id, 0), r.status, r.mode, r.checks::text,
        COALESCE(a.url, ''), COALESCE(a.ip, ''), COALESCE(a.port, 0),
-       COALESCE(c.product, ''), COALESCE(a.service_product, ''), COALESCE(a.service_version, '')
+       COALESCE(c.product, ''), COALESCE(a.service_product, ''), COALESCE(a.service_version, ''),
+       COALESCE(array_to_json(a.technologies)::text, '[]'),
+       COALESCE(a.web_server, ''), COALESCE(a.app_name, ''), COALESCE(a.service_name, '')
 FROM risk_verification_requests r
 JOIN risk_intel_matches m ON m.id = r.match_id
 JOIN asset_refs ref ON ref.id = r.asset_ref_id
@@ -692,7 +710,8 @@ LEFT JOIN assets a ON ref.plane = 'external' AND a.id = ref.local_id
 LEFT JOIN risk_intel_cves c ON c.cve_id = m.cve_id
 WHERE r.id = $1`, requestID).Scan(&out.RequestID, &out.MatchID, &out.AssetRefID, &out.CompanyID,
 		&out.Status, &out.Mode, &checks, &out.URL, &out.IP, &out.Port,
-		&out.CVEProduct, &out.ServiceProduct, &out.ServiceVersion)
+		&out.CVEProduct, &out.ServiceProduct, &out.ServiceVersion, &technologies,
+		&out.WebServer, &out.AppName, &out.ServiceName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrRiskVerificationNotFound
 	}
@@ -701,6 +720,8 @@ WHERE r.id = $1`, requestID).Scan(&out.RequestID, &out.MatchID, &out.AssetRefID,
 	}
 	out.Checks = []string{}
 	_ = json.Unmarshal([]byte(checks), &out.Checks)
+	out.Technologies = []string{}
+	_ = json.Unmarshal([]byte(technologies), &out.Technologies)
 	return &out, nil
 }
 
@@ -736,4 +757,66 @@ WHERE r.match_id = $1 AND r.status IN ('queued', 'running') ORDER BY r.id DESC L
 		return nil, nil
 	}
 	return req, err
+}
+
+// ListRiskAutoVerificationCandidates returns fresh "verify" recommendations
+// that have not already had a verification request created for the same
+// suggestion. AI suggestions win over rule suggestions for the same match.
+func (s *RiskCalendarStore) ListRiskAutoVerificationCandidates(ctx context.Context, limit int) ([]RiskAutoVerificationCandidate, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx, `
+WITH fresh AS (
+    SELECT DISTINCT ON (s.match_id)
+           s.match_id, s.id, s.source, s.verification_plan
+    FROM risk_review_suggestions s
+    JOIN risk_intel_matches m ON m.id = s.match_id
+    WHERE s.status = 'active'
+      AND m.active
+      AND m.review_facts_digest <> ''
+      AND s.facts_digest = m.review_facts_digest
+      AND s.verdict IN ('likely_affected', 'needs_verification')
+      AND s.recommended_action = 'verify'
+      AND NOT EXISTS (
+          SELECT 1 FROM risk_verification_requests v
+          WHERE v.match_id = s.match_id AND v.created_at >= s.created_at
+      )
+    ORDER BY s.match_id, CASE s.source WHEN 'ai' THEN 0 ELSE 1 END, s.created_at DESC, s.id DESC
+)
+SELECT f.match_id, COALESCE(sc.company_id, 0), f.id, f.source, COALESCE(f.verification_plan::text, '')
+FROM fresh f
+JOIN risk_intel_matches m ON m.id = f.match_id
+JOIN asset_refs r ON r.id = m.asset_ref_id
+JOIN asset_owner_scopes sc ON sc.id = r.owner_scope_id
+WHERE r.plane = 'external'
+  AND sc.kind = 'company' AND COALESCE(sc.company_id, 0) > 0
+  AND EXISTS (
+      SELECT 1 FROM company_authorizations a
+      WHERE a.company_id = sc.company_id
+        AND a.status = 'active'
+        AND a.starts_at <= now()
+        AND a.ends_at > now()
+  )
+  AND EXISTS (
+      SELECT 1 FROM company_scope cs
+      WHERE cs.company_id = sc.company_id
+        AND cs.approved_by_operator
+        AND cs.kind IN ('domain', 'ip', 'cidr')
+  )
+ORDER BY CASE f.source WHEN 'ai' THEN 0 ELSE 1 END, f.match_id
+LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RiskAutoVerificationCandidate{}
+	for rows.Next() {
+		var item RiskAutoVerificationCandidate
+		if err := rows.Scan(&item.MatchID, &item.CompanyID, &item.SuggestionID, &item.Source, &item.VerificationPlan); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }

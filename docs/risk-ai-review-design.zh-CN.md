@@ -1,6 +1,6 @@
 # 风险 AI 复核设计：规则降噪、AI 复核建议与受限自动验证
 
-> 状态：已实施（P0–P2；P3 按设计保持默认关闭/未启用）。落地差异见第 15 节。
+> 状态：已实施（P0–P3；自动类开关默认关闭，可在系统设置页开启）。落地差异见第 15 节。
 > 日期：2026-12-20。
 > 基线：`main` / `053234b4`（设计基线；文档修订记录见 `git log -- docs/risk-ai-review-design.zh-CN.md`）。
 > 范围：`/scan/risk-calendar` 处置队列、风险匹配与证据模型、风险情报后台任务、AI 运行时与任务执行。
@@ -17,8 +17,8 @@
 
 1. **规则层（确定性，无 LLM）**：用版本化规则把匹配事实转成可解释的初审意见，例如“仅产品名模糊命中 → 需要验证”“已有未关闭的关联发现 → 已被发现覆盖”。
 2. **AI 建议层（只读推理，不落锤）**：批量读取 CVE、匹配原因、资产指纹、关联发现与观测，输出结构化复核建议、缺失证据与可选验证计划；**不修改** `triage_state`、`evidence_level`、`exploitability_state`。
-3. **受控验证层（Agent 执行）**：由操作员确认后，针对单个资产创建正常范围受限的验证任务，产出真实观测/复测证据，再由服务端确定性回写证据等级与可利用性；仍然不改人工处置状态。
-4. **人工层保持最终裁量**：采纳建议、关闭、忽略、重开、关联或创建发现，全部以登录用户身份执行并留审计。AI 没有自动关闭或自动忽略的权限；规则自动处置为可选的、默认关闭的、可逆的白名单能力。
+3. **受控验证层（Agent 执行）**：默认由操作员确认，也可在 P3 自动验证开关开启后由服务端按策略自动发起；针对单个资产创建正常范围受限的验证任务，产出真实观测/复测证据，再由服务端确定性回写证据等级与可利用性；仍然不改人工处置状态。
+4. **人工层保持最终裁量**：采纳建议、关闭、忽略、重开、关联或创建发现，全部以登录用户身份执行并留审计。AI 没有自动关闭或自动忽略的权限；规则自动处置为可选的、默认关闭的、可逆的白名单能力。理想分工是引擎/AI 自动处理大部分条目，人工只处理仍无法确定的条目，并审阅前两层结果。
 
 核心不变量：
 
@@ -435,7 +435,7 @@ RETURNING calls_used;
 ### 6.1 规则自动处置（可选、默认关闭）
 
 - 开关 `SUNCROW_RISK_RULE_AUTO_APPLY=1`，默认 `0`。
-- 白名单仅一条：`linked_finding_resolved` → 将 `pending_review` 自动置为 `closed`，`triage_source='rule'`，写 `triage_rule_id='linked_finding_resolved'`、`triage_rule_digest=<当时 facts_digest>`，`actor_kind='rule'`，`reason` 记录规则 ID、规则集版本与引用 finding，事件 `suggestion_id` 指向该规则建议。
+- 白名单两条：`linked_finding_resolved` 与 `linked_finding_open`（二者均为确定性 `already_covered` 规则）→ 将 `pending_review` 自动置为 `closed`，`triage_source='rule'`，写对应 `triage_rule_id`、`triage_rule_digest=<当时 facts_digest>`，`actor_kind='rule'`，`reason` 记录规则 ID、规则集版本与引用 finding，事件 `suggestion_id` 指向该规则建议。`linked_finding_open` 语义是由既有开放发现跟踪，因此不会关闭发现本身，只把重复风险项归入已覆盖。
 - 只对 `triage_state='pending_review'` 且 `triage_source=''` 的行生效；人工已处置的行不覆盖。
 - **重开判定**：每次规则运行对 `triage_source='rule'` 且 `triage_state='closed'` 的行重算自动处置规则（输入为当前事实，不比较整份摘要）：
   - 若当前事实**不再满足**自动关闭条件（例如关联发现从 `resolved/fixed/risk_accepted` 变为开放状态、出现新的开放发现关联、匹配已失效），把它恢复为 `pending_review`，写 `triage` 事件（`actor_kind='rule'`，`reason='rule_auto_reopen'`），清空 `triage_source` / `triage_rule_id` / `triage_rule_digest`；人工可再次判断。
@@ -617,7 +617,7 @@ RETURNING calls_used;
 
 ### 8.4 自动验证（P3，默认关闭）
 
-仅在满足全部条件时可配置“自动发起验证”：`SUNCROW_RISK_VERIFY_AUTO=1`、规则/AI 建议为 `likely_affected` 且 `recommended_action='verify'`、资产属于企业授权范围、现有目标门禁允许、检查项全部在白名单。自动验证同样创建正常任务并进入任务列表可见，可由操作员取消；默认关闭，不改变“AI 不直接处置”的边界。
+仅在满足全部条件时可配置“自动发起验证”：`SUNCROW_RISK_VERIFY_AUTO=1`（且 `SUNCROW_RISK_VERIFY=1`）、规则/AI 建议为 `likely_affected` 或 `needs_verification` 且 `recommended_action='verify'`、建议事实摘要仍然新鲜、企业存在活动授权窗口且有效授权范围（活动授权快照与操作员批准的 `company_scope` 的交集）覆盖目标主机、检查项全部在白名单、未超过全局并发上限。同一建议已创建过验证请求后不会重复自动发起；自动验证同样创建正常任务并进入任务列表可见，可由操作员取消；默认关闭，不改变“AI 不直接处置”的边界。
 
 ## 9. API 设计
 
@@ -715,13 +715,13 @@ RETURNING calls_used;
 | `SUNCROW_RISK_AI_COMPANIES` | 空 | 允许 AI 复核的企业 ID 白名单（逗号分隔，空 = 全部），用于灰度 |
 | `SUNCROW_RISK_AI_REFRESH_OUTDATED` | `0` | 版本升级后是否由巡检在每日预算富余时按企业分批刷新 `outdated=true` 的存量建议；默认只由操作员手动重跑 |
 | `SUNCROW_RISK_REVIEW_SWEEP_INTERVAL` | `10m` | 规则/摘要巡检间隔 |
-| `SUNCROW_RISK_RULE_AUTO_APPLY` | `0` | 允许白名单规则自动关闭（仅 `linked_finding_resolved`） |
+| `SUNCROW_RISK_RULE_AUTO_APPLY` | `0` | 允许白名单规则自动关闭（`linked_finding_resolved` / `linked_finding_open`） |
 | `SUNCROW_RISK_VERIFY` | `0` | 允许从风险项发起受控验证 |
-| `SUNCROW_RISK_VERIFY_AUTO` | `0` | 自动发起验证（P3，需同时满足开关与条件） |
+| `SUNCROW_RISK_VERIFY_AUTO` | `0` | 自动发起验证（P3，需同时满足开关、授权窗口与并发/建议条件；系统设置页可覆盖） |
 | `SUNCROW_RISK_VERIFY_MAX_CONCURRENT` | `1` | 全实例并发验证任务上限 |
 | `SUNCROW_RISK_VERIFY_DEADLINE` | `30m` | 单个验证请求的最长存活时间，超时由 reaper 取消并记失败 |
 
-保留与清理：
+保留与清理（由巡检每日执行，已落地）：
 
 - `superseded` 建议保留 90 天用于排障与回看，由现有清理任务定期删除；`accepted` / `dismissed` 随匹配行保留。
 - `risk_review_runs` 与 `risk_verification_requests` 保留 180 天；验证证据挂在 `asset_observations` / `finding_retests` 上，按证据保留策略保存。
@@ -736,7 +736,7 @@ RETURNING calls_used;
 | **P0 规则与建议底座** | 迁移 `0155_risk_ai_review.sql`；`db/risk_review.go`；`server/risk_review_rules.go`（`risk-review-rules-v1`）；规则建议写入、`facts_digest` 计算与 `review_facts_digest` 快照、巡检单例角色、存量 `triage_source` 回填与规则 provenance、API `summary`/`matches` 扩展/`rerun`；队列徽标与详情卡片只读展示；规则自动处置开关（默认关） | 是（不依赖任何 LLM） |
 | **P1 AI 建议** | `server/risk_review_ai.go` 批处理 Worker（leader 单例）、提示词 `risk-review-prompt-v1`、协议级/条目级两层严格 JSON 校验、`risk_review_daily_usage` 原子预算与开关、`review/runs` API（范围/语言/重试/取消可追溯）与进度 UI、采纳/忽略流程（含同状态采纳）、审计事件扩展、六语言文案 | 是 |
 | **P2 受控验证** | `risk_verification_requests` 状态机与 reaper、验证编排、单资产任务创建与完成钩子（行锁防竞态）、allowlist 检查项与固定验证提示/工作流、聚合 observation 与 `confirmation_level`、证据幂等回写、验证弹窗与进度卡片 | 是 |
-| **P3 增强** | 规则自动处置可选的更多白名单、自动验证策略、按评估集校准置信档、系统设置页可视化开关 | 否（依赖前序） |
+| **P3 增强（已落地）** | 规则自动处置扩展 `linked_finding_open` 白名单、自动验证策略、100 条合成规则评估集与摘要指标、系统设置页可视化开关、保留期清理、`nuclei_tech` 固定模板执行器 | 否（依赖前序） |
 
 ### 12.2 验收清单
 
@@ -749,7 +749,7 @@ RETURNING calls_used;
 - 规则建议的 `reason_code` 非空且六语言本地化展示；`reason` 与 `reason_code` 同时为空的写入被拒绝。
 - 规则建议写入不触碰 `risk_intel_matches.revision` 与三轴字段（测试断言）。
 - 存量回填：迁移后凡 `triage_updated_by IS NOT NULL` 或 `triage_state <> 'pending_review'` 的匹配行 `triage_source='human'`，不会被规则自动处置覆盖。
-- `SUNCROW_RISK_RULE_AUTO_APPLY=0`（默认）时规则绝不改 `triage_state`；开启后仅 `linked_finding_resolved` 生效、只作用于 `pending_review` 且 `triage_source=''` 的行，写 `triage_source='rule'`、`triage_rule_id`、`triage_rule_digest` 与 `actor_kind='rule'` 事件；关联发现变回开放后自动恢复 `pending_review` 并清空 provenance；仅无关事实变化（规则仍满足自动关闭条件）时只刷新 `triage_rule_digest`、不重开；人工重开/处置后 `triage_source='human'` 且不再被自动覆盖。
+- `SUNCROW_RISK_RULE_AUTO_APPLY=0`（默认）时规则绝不改 `triage_state`；开启后仅 `linked_finding_resolved` / `linked_finding_open` 生效、只作用于 `pending_review` 且 `triage_source=''` 的行，写 `triage_source='rule'`、`triage_rule_id`、`triage_rule_digest` 与 `actor_kind='rule'` 事件；规则不再满足自动关闭条件（例如关联发现变为 `false_positive` / `ignored` / `duplicate` 或匹配失效）时自动恢复 `pending_review` 并清空 provenance；仅无关事实变化（规则仍满足自动关闭条件）时只刷新 `triage_rule_digest`、不重开；人工重开/处置后 `triage_source='human'` 且不再被自动覆盖。
 - 建议替换并发测试：并发生成同一 `(match_id, source)` 只保留一条 `active`，旧建议为 `superseded`；API 对摘要变化的建议返回 `stale=true` 且拒绝直接采纳。
 
 **AI 建议（P1）**
@@ -797,6 +797,8 @@ RETURNING calls_used;
 - 指标：`likely_not_applicable` 的引用合法率 100%；人工/标注一致率 ≥ 70% 才开放给全部企业（先按企业开关灰度）；人工“采纳建议”率、每百条复核节省时间、每批 token 成本作为持续观测项。
 - 任何 AI 建议都不具备自动处置权，因此指标不达标时仅影响展示与优先级，不影响处置安全。
 
+落地补充：规则引擎已内置 100 条合成规则评估集（`server/risk_review_eval_test.go`），锁定高置信只用于关联发现覆盖、精确版本命中为 `likely_affected/medium`、通配/弱匹配为 `needs_verification/low` 的校准带；`GET /api/scan/risk/review/summary` 额外返回 `metrics`（采纳/忽略、活动建议来源、验证各状态与结果、自动验证数、token 用量）。LLM 离线标注集需配置真实 provider 后运行，未纳入默认测试。
+
 ## 13. 风险与对策
 
 | 风险 | 对策 |
@@ -805,7 +807,7 @@ RETURNING calls_used;
 | 提示注入（CVE 描述 / Banner / 标题） | 数据块隔离与系统约束、无工具权限、输出协议服务端校验（未知键/`target` 整批拒绝）、验证目标与 checks 服务端重建 |
 | 成本与延迟 | 批量聚合、`facts_digest` 缓存跳过、`risk_review_daily_usage` 原子每日上限（跨实例）、按企业灰度、使用现有 LLM 池健康策略 |
 | 建议过期造成误导 | `facts_digest` 判定 `stale`（与版本 `outdated` 分离），事实变化即替代；界面明确标注过期；列表用快照、采纳时实时重算并二次校验 `expected_revision` |
-| 规则自动关闭掩盖风险 | 默认关闭、唯一白名单 `linked_finding_resolved`、只关 `pending_review` 且 `triage_source=''`、记录规则 provenance（`triage_rule_id` / `triage_rule_digest`）；规则不再满足条件才自动重开，人工处置后不再自动覆盖 |
+| 规则自动关闭掩盖风险 | 默认关闭、白名单限定 `linked_finding_resolved` / `linked_finding_open`、只关 `pending_review` 且 `triage_source=''`、记录规则 provenance（`triage_rule_id` / `triage_rule_digest`）；规则不再满足条件才自动重开，人工处置后不再自动覆盖 |
 | 验证越权或破坏性 | 只允许单资产目标、服务端 checks 模板白名单、默认 `detect_only`、正常任务门禁与审计、并发上限与取消 |
 | 模型/翻译混排 | 枚举由前端本地化，理由按请求语言生成，六语言字典同步校验 |
 | 把建议误当结论 | UI 徽标与文案统一“建议”措辞；三轴字段不被建议直接修改；详情明确展示来源与依据 |
@@ -820,22 +822,24 @@ RETURNING calls_used;
 
 1. AI 复核默认使用全局 active LLM profile（可再指定专用 profile）是否符合当前部署习惯；若要多企业共用预算，需要按企业配额而非全局上限。
 2. 验证任务对 Finding 的处理：P2 先只写 `asset_observations` 并在确认可利用时由操作员“转发现/关联复测”；是否允许 Agent 自动创建 Finding 需另行评审（本方案默认不允许）。
-3. `template_scan` 模式是否在 P2 提供，还是首版仅 `detect_only`（当前文档按两者都在白名单内设计，实施可先只启用 `detect_only`）。
+3. ~~`template_scan` 模式是否在 P2 提供~~：P3 已提供，但只允许服务端固定 `nuclei_tech` 白名单模板；仍不接受用户/模型传入模板路径。
 4. `outdated=true` 的旧版本建议是否允许直接采纳：当前设计允许（事实未变，仅提示可重新分析）；若希望“必须用新版本重跑后才能采纳”，只需把 `outdated` 纳入 accept 的拒绝条件（需产品确认）。
 5. 巡检在每日预算内刷新 `outdated` 存量的批次上限与优先级（按企业、CVE 严重度或最早生成时间）尚未定值，实施前确认默认策略。
+6. 企业级 AI 预算配额仍未实现；当前保留全局 UTC 日预算与可选企业 allowlist。
 
 ## 15. 落地实现说明
 
 ### 15.1 已落地范围
 
-- **P0 规则与建议底座**：迁移 `0155_risk_ai_review.sql`、`db/risk_review*.go`、`server/risk_review_rules.go`、`server/risk_review.go`、队列 API 与 UI 徽标/筛选/详情全部落地；规则自动处置默认关闭，且数据库层与规则引擎双重限定唯一白名单 `linked_finding_resolved`。
+- **P0 规则与建议底座**：迁移 `0155_risk_ai_review.sql`、`db/risk_review*.go`、`server/risk_review_rules.go`、`server/risk_review.go`、队列 API 与 UI 徽标/筛选/详情全部落地；规则自动处置默认关闭，且数据库层与规则引擎双重限定白名单 `linked_finding_resolved` / `linked_finding_open`。
 - **P1 AI 建议**：`server/risk_review_ai.go` 批处理 Worker、严格协议级/条目级校验、引用校验、脱敏证据包、原子每日预算、run 取消/租约/幂等、仅对 failed/rejected 条目的可解释重试（`risk_review_runs.item_outcomes` 内部列记录逐条结果）、版本 `outdated` 与预算内刷新、采纳/忽略与六语言文案均已落地。
 - **P2 受控验证**：`risk_verification_requests` 状态机、reaper、单请求单聚合 observation、确定性结果聚合与单调幂等证据回写、并发上限原子校验、取消/超时竞态保护、详情卡片与验证弹窗已落地。
+- **P3 增强**：系统设置页新增风险自动复核卡片（AI、规则自动处置、受控验证、自动验证、刷新过期建议、每日调用上限，写入数据库并覆盖环境变量默认值）；自动验证在 `verify + verify_auto` 开启时按并发上限挑选新鲜 `verify` 建议，要求企业活动授权窗口且有效授权范围（授权快照与已批准 `company_scope` 的交集）覆盖目标主机，同一建议不重复自动验证；`linked_finding_open` 加入确定性自动关闭白名单；`nuclei_tech` 通过固定模板白名单执行，`template_scan` 仅允许在勾选 `nuclei_tech` 时使用；摘要返回复核指标；巡检每日执行 90/180/180/400 天保留期清理。
 
 ### 15.2 与设计文本的实现校准
 
 - **验证执行器**：P2 初版使用服务端受限控制面执行器（`risk_verify` 内部任务模式），不进入通用 planner/worker、不给模型任何工具，也不向扫描节点分发；目标始终由服务端从匹配资产解析，验证任务仍受全局并发、截止时间、取消与任务审计约束。后续如需在远端扫描节点执行，可在保持同一请求/证据契约的前提下替换执行器。
-- **检查项**：本版本启用 `detect_only` 下的 `http_fingerprint`、`version_probe`、`tls_cert`，以及 AI 建议草案中的同名白名单过滤。`nuclei_tech` 与 `template_scan` 尚未在本版本启用（API 会返回 422，不保存为可执行请求），待接入固定 nuclei 模板执行器后再开放。
-- **P3**：`SUNCROW_RISK_VERIFY_AUTO` 仅作为保留配置展示，本版本不会自动发起验证；更多规则白名单、评估集校准和系统设置页开关按后续迭代替换。
+- **检查项**：启用 `http_fingerprint`、`version_probe`、`nuclei_tech`、`tls_cert`；`nuclei_tech` 只接受服务端固定路径白名单（`/opt/nuclei-templates/http/technologies/...` 中的技术/版本只读模板），禁止用户或模型传入模板路径，执行前拒绝解析到回环/链路本地/多播地址的目标，nuclei 以 `-no-interactsh -disable-update-check -disable-redirects -rate-limit 5 -concurrency 1` 受限方式运行、单次 15 秒超时；`template_scan` 也复用同一白名单，只是请求的聚合 observation method 记为 `template_scan`，且必须包含 `nuclei_tech` 检查。
+- **P3 自动验证边界**：自动请求以 `requested_by=NULL` 标识为系统发起；仅从已保存且事实摘要一致的 `likely_affected` / `needs_verification` 且 `recommended_action='verify'` 建议中选取，AI 建议优先于规则建议；只创建 `detect_only` 单资产请求，每个建议最多自动验证一次，遵守全局并发上限与截止时间。AI 仍不会自动改变处置状态；人工只处理无法确定项并审阅自动复核结果。
 - **后台轻量回写**：规则/摘要巡检在情报同步、发现状态变化、复测结论和风险证据写入后唤醒；其余事实变化由默认 10 分钟巡检兜底。`mode='pending'` 明确限定 `triage_state='pending_review'` 的活动匹配。
 - **数据最小化**：证据包默认只发送 observation/retest 的 `kind`、`id` 与移除 URL/IP/域名后的短摘要；不会发送响应正文、Finding 标题或资产 URL/IP/端口（显式打开资产标识开关时仅额外发送 host）。

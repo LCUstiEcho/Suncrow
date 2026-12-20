@@ -295,7 +295,7 @@ func (w *riskReviewWorker) Run(ctx context.Context) {
 }
 
 func (w *riskReviewWorker) drain(ctx context.Context) {
-	cfg := loadRiskReviewConfig()
+	cfg := w.s.loadRiskReviewConfig()
 	if !cfg.aiEnabled {
 		return
 	}
@@ -341,6 +341,8 @@ func (w *riskReviewWorker) processRun(ctx context.Context, run *db.RiskReviewRun
 		counts.TokenUsage = tokens.toMap()
 		if err := store.FinishRiskReviewRun(ctx, run.ID, status, counts, code, msg); err != nil {
 			log.Printf("[risk-review] finish run %d: %v", run.ID, err)
+		} else {
+			wakeRiskReviewSweep()
 		}
 	}
 	progress := func() {

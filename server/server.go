@@ -4929,6 +4929,7 @@ func (s *Server) settingsPayload() map[string]any {
 	}
 	limits := notifyLimits(s.m.pg)
 	budgetTokens, budgetTurns := s.m.pg.GlobalTaskBudget()
+	riskCfg := s.loadRiskReviewConfig()
 	return map[string]any{
 		"traffic_capture":          s.m.TrafficEnabled(),
 		"agent_traffic_binding":    s.m.pg.GetBool(settingAgentTrafficBinding, false),
@@ -4976,6 +4977,13 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_assets_max_shown":  limits.AssetsShown,
 		// Effective target noise profile (off by default): the stored setting, else SUNCROW_NOISE_PROFILE.
 		"noise_profile": egress.CurrentProfile().Name,
+		// Risk review automation switches. Stored values override the SUNCROW_RISK_* defaults.
+		"risk_ai_review_enabled":   riskCfg.aiEnabled,
+		"risk_ai_refresh_outdated": riskCfg.refreshOutdated,
+		"risk_rule_auto_apply":     riskCfg.ruleAutoApply,
+		"risk_verify_enabled":      riskCfg.verifyEnabled,
+		"risk_verify_auto":         riskCfg.verifyAuto,
+		"risk_ai_daily_limit":      riskCfg.dailyLimit,
 	}
 }
 
@@ -5069,6 +5077,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NotifyAssetsMaxShown  *int `json:"notify_assets_max_shown"`
 		// Target noise profile: off|quiet|balanced|aggressive; null = unchanged. Applies to the next request, no agent rebuild.
 		NoiseProfile *string `json:"noise_profile"`
+		// Risk review automation switches; stored in settings and read on every sweep/worker tick.
+		RiskAIReviewEnabled   *bool `json:"risk_ai_review_enabled"`
+		RiskAIRefreshOutdated *bool `json:"risk_ai_refresh_outdated"`
+		RiskRuleAutoApply     *bool `json:"risk_rule_auto_apply"`
+		RiskVerifyEnabled     *bool `json:"risk_verify_enabled"`
+		RiskVerifyAuto        *bool `json:"risk_verify_auto"`
+		RiskAIDailyLimit      *int  `json:"risk_ai_daily_limit"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -5087,6 +5102,37 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		egress.SetProfile(noise)
+	}
+	riskSettingsChanged := false
+	for key, value := range map[string]*bool{
+		settingRiskAIReviewEnabled:   req.RiskAIReviewEnabled,
+		settingRiskAIRefreshOutdated: req.RiskAIRefreshOutdated,
+		settingRiskRuleAutoApply:     req.RiskRuleAutoApply,
+		settingRiskVerifyEnabled:     req.RiskVerifyEnabled,
+		settingRiskVerifyAuto:        req.RiskVerifyAuto,
+	} {
+		if value == nil {
+			continue
+		}
+		if err := s.m.pg.SetBool(key, *value); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		riskSettingsChanged = true
+	}
+	if req.RiskAIDailyLimit != nil {
+		if *req.RiskAIDailyLimit < 1 || *req.RiskAIDailyLimit > 100000 {
+			writeErr(w, 400, "risk_ai_daily_limit must be between 1 and 100000")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingRiskAIDailyLimit, strconv.Itoa(*req.RiskAIDailyLimit)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		riskSettingsChanged = true
+	}
+	if riskSettingsChanged {
+		wakeRiskReviewSweep()
 	}
 	// Triage settings are checked before either is stored. A profile id that does
 	// not exist resolves to "off" at run time, which reads as a broken dedup rather

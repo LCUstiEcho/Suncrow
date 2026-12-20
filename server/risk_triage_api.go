@@ -164,7 +164,7 @@ func (s *Server) getRiskMatch(w http.ResponseWriter, r *http.Request) {
 	}{
 		RiskIntelMatchDetail: detail,
 		AvailableChecks:      riskReviewAllowedChecks,
-		VerifyEnabled:        loadRiskReviewConfig().verifyEnabled,
+		VerifyEnabled:        s.loadRiskReviewConfig().verifyEnabled,
 	})
 }
 

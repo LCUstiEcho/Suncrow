@@ -410,18 +410,34 @@ manual triage, evidence and finding links continue to work without an LLM.
 | `SUNCROW_RISK_AI_COMPANIES` | empty | Comma-separated company ID allowlist for gradual rollout; empty means all companies. |
 | `SUNCROW_RISK_AI_REFRESH_OUTDATED` | `0` | Allow the sweeper to refresh active suggestions produced by an older prompt version within budget. |
 | `SUNCROW_RISK_REVIEW_SWEEP_INTERVAL` | `10m` | Rule/digest sweep interval. |
-| `SUNCROW_RISK_RULE_AUTO_APPLY` | `0` | Allow the single whitelisted rule (`linked_finding_resolved`) to close untouched pending matches and reopen them when it no longer applies. |
+| `SUNCROW_RISK_RULE_AUTO_APPLY` | `0` | Allow whitelisted deterministic rules (`linked_finding_resolved`, `linked_finding_open`) to close untouched pending matches and reopen them when they no longer apply. |
 | `SUNCROW_RISK_VERIFY` | `0` | Enable operator-confirmed, read-only verification requests. |
-| `SUNCROW_RISK_VERIFY_AUTO` | `0` | Reserved for the optional P3 automatic-verification policy; no automatic requests are created in this release. |
+| `SUNCROW_RISK_VERIFY_AUTO` | `0` | Enable automatic read-only verification for fresh verify recommendations within the concurrency limit, only when an active company authorization window and the effective approved scope (authorization snapshot intersected with approved `company_scope`) cover the target host. Requires `SUNCROW_RISK_VERIFY=1`. |
 | `SUNCROW_RISK_VERIFY_MAX_CONCURRENT` | `1` | Global limit for queued/running verification requests. |
 | `SUNCROW_RISK_VERIFY_DEADLINE` | `30m` | Maximum lifetime of one verification request; the reaper cancels expired requests and tasks. |
 
-The P2 verification runner is a restricted control-plane executor: it resolves
+The following keys are overridden by values saved from **System settings → Risk
+review automation**, so operators can toggle them without a restart:
+`risk_ai_review_enabled`, `risk_ai_refresh_outdated`, `risk_rule_auto_apply`,
+`risk_verify_enabled`, `risk_verify_auto` and `risk_ai_daily_limit`.
+Environment values remain the defaults when the database key is unset.
+
+The verification runner is a restricted control-plane executor: it resolves
 the target only from the matched `asset_ref`, performs read-only
-`http_fingerprint`, `version_probe` and `tls_cert` checks, writes one aggregated
-observation per request and applies deterministic, monotonic evidence mapping.
-It does not expose bash, file-write or general agent tools. `nuclei_tech` and
-`template_scan` are not enabled in this release.
+`http_fingerprint`, `version_probe`, `nuclei_tech` and `tls_cert` checks, writes
+one aggregated observation per request and applies deterministic, monotonic
+evidence mapping. `nuclei_tech` and `template_scan` use only a fixed
+server-owned allowlist of read-only technology/version templates under
+`/opt/nuclei-templates/http/technologies`; user or model supplied template
+paths are never accepted, interactsh is disabled, redirects are disabled and
+loopback/link-local targets are rejected before the subprocess starts. The
+runner does not expose bash, file-write or general agent tools.
+
+The singleton risk-review sweeper also removes terminal audit rows after their
+retention windows every 24 hours: superseded suggestions after 90 days,
+finished review runs and verification requests after 180 days, and daily usage
+counters after 400 days. Verification evidence itself stays on
+`asset_observations`/`finding_retests` under the evidence retention policy.
 
 ## 5. Diagnostics and local verification
 

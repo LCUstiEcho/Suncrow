@@ -2916,6 +2916,13 @@ export interface Settings {
   notify_assets_max_shown?: number; // asset names listed per finding, 0-50, default 3
   // Target noise profile; the stored setting wins over SUNCROW_NOISE_PROFILE. Applies to the next request.
   noise_profile?: NoiseProfileName;
+  // Risk review automation switches; stored values override the SUNCROW_RISK_* defaults.
+  risk_ai_review_enabled?: boolean;
+  risk_ai_refresh_outdated?: boolean;
+  risk_rule_auto_apply?: boolean;
+  risk_verify_enabled?: boolean;
+  risk_verify_auto?: boolean;
+  risk_ai_daily_limit?: number;
 }
 
 export type NoiseProfileName = "off" | "quiet" | "balanced" | "aggressive";
@@ -4892,6 +4899,24 @@ export interface RiskReviewSummary {
   rule_auto_apply: boolean;
   verify_enabled: boolean;
   verify_auto: boolean;
+  metrics: RiskReviewMetrics;
+}
+
+export interface RiskReviewMetrics {
+  accepted: number;
+  dismissed: number;
+  active_rule_suggestions: number;
+  active_ai_suggestions: number;
+  verifications_queued: number;
+  verifications_running: number;
+  verifications_completed: number;
+  verifications_failed: number;
+  verifications_cancelled: number;
+  auto_verifications: number;
+  confirmed: number;
+  not_reproduced: number;
+  inconclusive: number;
+  tokens_used: number;
 }
 
 export interface RiskVerificationRequest {

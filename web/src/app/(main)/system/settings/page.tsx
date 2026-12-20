@@ -32,6 +32,7 @@ import {
 import { AccessPlaneCard } from "./access-plane-card";
 import { GeoIPCard } from "./geoip-card";
 import { NoiseProfileCard } from "./noise-profile-card";
+import { RiskReviewCard } from "./risk-review-card";
 import { SettingsCardDescription } from "./settings-card-description";
 import { SettingsLayout } from "./settings-layout";
 
@@ -503,6 +504,12 @@ export default function SystemSettingsPage() {
               title: t("GeoIP country data"),
               keywords: "geoip country region db-ip maxmind database 国家 地区 数据库",
               content: <GeoIPCard />,
+            },
+            {
+              id: "risk-review",
+              title: t("Risk review automation"),
+              keywords: "risk review ai automation rule auto apply verification budget 风险 复核 自动化 规则 验证 预算",
+              content: <RiskReviewCard />,
             },
           ],
         },

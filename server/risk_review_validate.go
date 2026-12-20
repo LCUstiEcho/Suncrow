@@ -33,7 +33,7 @@ func riskProtocolErrorf(format string, args ...any) error {
 	return &riskReviewProtocolError{Message: fmt.Sprintf(format, args...)}
 }
 
-var riskReviewAllowedChecks = []string{"http_fingerprint", "version_probe", "tls_cert"}
+var riskReviewAllowedChecks = []string{"http_fingerprint", "version_probe", "nuclei_tech", "tls_cert"}
 
 var riskReviewCVEFields = map[string]bool{
 	"title": true, "description": true, "vendor": true, "product": true, "severity": true,

@@ -145,6 +145,7 @@ const VERIFY_CONFIRMATION_LABEL: Record<string, string> = {
 const VERIFY_CHECK_LABEL: Record<string, string> = {
   http_fingerprint: t("HTTP fingerprint"),
   version_probe: t("Version probe"),
+  nuclei_tech: t("Nuclei technology detection"),
   tls_cert: t("TLS certificate"),
 };
 
@@ -301,7 +302,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     transitioned: boolean;
   } | null>(null);
   const [verifyTarget, setVerifyTarget] = React.useState<RiskReviewSuggestion | null>(null);
-  const verifyMode = "detect_only" as const;
+  const [verifyMode, setVerifyMode] = React.useState<"detect_only" | "template_scan">("detect_only");
   const [verifyChecks, setVerifyChecks] = React.useState<string[]>(["http_fingerprint", "version_probe"]);
   const [verifyConfirm, setVerifyConfirm] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
@@ -626,14 +627,23 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
 
   const openVerifyDialog = (suggestion: RiskReviewSuggestion) => {
     setVerifyTarget(suggestion);
+    setVerifyMode("detect_only");
     const planChecks = suggestion.verification_plan?.checks ?? [];
-    const allowed = detail?.available_checks ?? ["http_fingerprint", "version_probe", "tls_cert"];
+    const allowed = detail?.available_checks ?? ["http_fingerprint", "version_probe", "nuclei_tech", "tls_cert"];
     const initial = planChecks.filter((check) => allowed.includes(check));
     setVerifyChecks(initial.length ? initial : ["http_fingerprint", "version_probe"]);
     setVerifyConfirm(false);
   };
 
+  const changeVerifyMode = (mode: "detect_only" | "template_scan") => {
+    setVerifyMode(mode);
+    if (mode === "template_scan") {
+      setVerifyChecks((current) => (current.includes("nuclei_tech") ? current : [...current, "nuclei_tech"]));
+    }
+  };
+
   const toggleVerifyCheck = (check: string, checked: boolean) => {
+    if (!checked && verifyMode === "template_scan" && check === "nuclei_tech") return;
     setVerifyChecks((current) => {
       if (checked) return current.includes(check) ? current : [...current, check];
       return current.filter((item) => item !== check);
@@ -820,7 +830,12 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           ) : null}
         </div>
 
-        {summary && (summary.stale > 0 || summary.outdated > 0 || activeRun) ? (
+        {summary &&
+        (summary.stale > 0 ||
+          summary.outdated > 0 ||
+          activeRun ||
+          (summary.metrics?.auto_verifications ?? 0) > 0 ||
+          (summary.metrics?.verifications_completed ?? 0) > 0) ? (
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/10 px-3 py-2 text-[11px] text-muted-foreground">
             {activeRun ? (
               <>
@@ -860,6 +875,16 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
               <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
                 {t("{count} outdated suggestions", { count: summary.outdated })}
               </Badge>
+            ) : null}
+            {summary.metrics &&
+            (summary.metrics.auto_verifications > 0 || summary.metrics.verifications_completed > 0) ? (
+              <span className="tabular-nums">
+                {t("Auto verified {auto} · {completed} completed · {confirmed} confirmed", {
+                  auto: summary.metrics.auto_verifications,
+                  completed: summary.metrics.verifications_completed,
+                  confirmed: summary.metrics.confirmed,
+                })}
+              </span>
             ) : null}
             {latestRun && latestRun.status === "cancelled" ? (
               <span>
@@ -1116,12 +1141,16 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             <div className="grid gap-2 sm:grid-cols-2">
               <div className="space-y-1">
                 <div className="text-[11px] text-muted-foreground">{t("Verification mode")}</div>
-                <Select value={verifyMode} disabled>
+                <Select
+                  value={verifyMode}
+                  onValueChange={(value) => changeVerifyMode(value as "detect_only" | "template_scan")}
+                >
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="detect_only">{t("Detect only")}</SelectItem>
+                    <SelectItem value="template_scan">{t("Template scan")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1134,16 +1163,19 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             </div>
             <div className="space-y-1.5">
               <div className="text-[11px] text-muted-foreground">{t("Read-only checks")}</div>
-              {(detail?.available_checks ?? ["http_fingerprint", "version_probe", "tls_cert"]).map((check) => (
-                <label key={check} className="flex items-center gap-2 rounded-md border px-2.5 py-2">
-                  <Checkbox
-                    checked={verifyChecks.includes(check)}
-                    onCheckedChange={(checked) => toggleVerifyCheck(check, checked === true)}
-                  />
-                  <span className="flex-1">{VERIFY_CHECK_LABEL[check] ?? check}</span>
-                  <span className="font-mono text-[10px] text-muted-foreground">{check}</span>
-                </label>
-              ))}
+              {(detail?.available_checks ?? ["http_fingerprint", "version_probe", "nuclei_tech", "tls_cert"]).map(
+                (check) => (
+                  <label key={check} className="flex items-center gap-2 rounded-md border px-2.5 py-2">
+                    <Checkbox
+                      checked={verifyChecks.includes(check)}
+                      disabled={verifyMode === "template_scan" && check === "nuclei_tech"}
+                      onCheckedChange={(checked) => toggleVerifyCheck(check, checked === true)}
+                    />
+                    <span className="flex-1">{VERIFY_CHECK_LABEL[check] ?? check}</span>
+                    <span className="font-mono text-[10px] text-muted-foreground">{check}</span>
+                  </label>
+                ),
+              )}
             </div>
             <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
               <Checkbox checked={verifyConfirm} onCheckedChange={(checked) => setVerifyConfirm(checked === true)} />
@@ -1411,6 +1443,11 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                         <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
                           {verificationSummary(request)}
                         </Badge>
+                        {request.requested_by == null ? (
+                          <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                            {t("Automatic")}
+                          </Badge>
+                        ) : null}
                         <span className="text-muted-foreground">
                           {request.mode === "detect_only" ? t("Detect only") : t("Template scan")}
                         </span>
