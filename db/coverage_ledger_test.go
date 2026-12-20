@@ -25,7 +25,9 @@ func TestBuildCoverageLedgerGaps(t *testing.T) {
 			[]string{"needs_follow_up /login idor"}, nil},
 		{"no_issue_found without evidence is a gap", []CoverageEntry{e("/q", "sqli", OutcomeNoIssueFound, " ", "")}, []string{"sqli"},
 			[]string{"missing_evidence /q sqli"}, nil},
-		{"no_issue_found with evidence closes the class", []CoverageEntry{e("/q", "sqli", OutcomeNoIssueFound, "fact 12", "")}, []string{"SQLi "},
+		{"unconfirmed no_issue_found with evidence is an unverified claim", []CoverageEntry{e("/q", "sqli", OutcomeNoIssueFound, "fact 12", "")}, []string{"SQLi "},
+			[]string{"unverified_claim /q sqli"}, nil},
+		{"confirmed no_issue_found with evidence is not a gap", []CoverageEntry{{Surface: "/q", RiskArea: "sqli", Outcome: OutcomeNoIssueFound, Evidence: "fact 12", ConfirmedState: FrontierVerifiedClean}}, []string{"SQLi "},
 			nil, nil},
 		{"ruled_out without reason is a gap", []CoverageEntry{e("/a", "xss", OutcomeRuledOut, "", "")}, nil,
 			[]string{"missing_reason /a xss"}, nil},
@@ -34,7 +36,9 @@ func TestBuildCoverageLedgerGaps(t *testing.T) {
 		{"all three sources, unrecorded first", []CoverageEntry{e("/b", "xss", OutcomeNeedsFollowUp, "", ""), e("/c", "rce", OutcomeNoIssueFound, "", "")}, []string{"xss", "idor"},
 			[]string{"unrecorded_risk_class idor", "needs_follow_up /b xss", "missing_evidence /c rce"}, []string{"idor"}},
 		{"no goals and no entries: no obligation, no gap", nil, nil, nil, nil},
-		{"reported closes the class", []CoverageEntry{e("/r", "sqli", OutcomeReported, "", "")}, []string{"sqli"}, nil, nil},
+		{"unconfirmed reported is an unverified claim", []CoverageEntry{e("/r", "sqli", OutcomeReported, "", "")}, []string{"sqli"},
+			[]string{"unverified_claim /r sqli"}, nil},
+		{"confirmed reported is not a gap", []CoverageEntry{{Surface: "/r", RiskArea: "sqli", Outcome: OutcomeReported, ConfirmedState: FrontierVulnerable}}, []string{"sqli"}, nil, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -137,7 +141,9 @@ func TestRecordCoverageUpsertHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Entries) != 1 || l.Entries[0].Outcome != OutcomeNoIssueFound || len(l.Gaps) != 1 || l.Gaps[0].String() != "unrecorded_risk_class xss" {
+	if len(l.Entries) != 1 || l.Entries[0].Outcome != OutcomeNoIssueFound || len(l.Gaps) != 2 ||
+		l.Gaps[0].String() != "unrecorded_risk_class xss" ||
+		l.Gaps[1].Kind != GapUnverifiedClaim || l.Gaps[1].Surface != "/q" || l.Gaps[1].RiskArea != "sqli" {
 		t.Fatalf("ledger=%+v", l)
 	}
 	if l.Completeness.State != "in_progress" {

@@ -262,6 +262,13 @@ func coverageEvidenceSurface(raw string) string {
 	return frontierHost(s)
 }
 
+// CoverageEvidenceSurface returns the exact canonical frontier surface an
+// evidence claim can address. It never broadens a URL or endpoint to its host
+// and never maps a single host to a root-domain collection.
+func CoverageEvidenceSurface(raw string) string {
+	return coverageEvidenceSurface(raw)
+}
+
 func scopeFrontierSurface(kind, domain, netText string) string {
 	switch kind {
 	case "root_domain", "egress_domain":
@@ -592,29 +599,15 @@ func (s *AssetStore) SeedCoverageFrontier(taskID int64) (int, error) {
 	return n, nil
 }
 
-func frontierStateForOutcome(outcome string) string {
-	switch outcome {
-	case OutcomeReported:
-		return FrontierVulnerable
-	case OutcomeNoIssueFound, OutcomeRuledOut:
-		return FrontierVerifiedClean
-	case OutcomeNotApplicable:
-		return FrontierOutOfScope
-	case OutcomeNeedsFollowUp:
-		return FrontierUntested
-	default:
-		return ""
-	}
-}
-
-// syncCoverageFrontierTx mirrors one record_coverage write onto any matching
-// seeded frontier cell, in the same transaction as the ledger write.
+// syncCoverageFrontierTx applies only a server-confirmed frontier state onto a
+// matching seeded cell, in the same transaction as the ledger write. The
+// worker's declared outcome alone never advances the frontier.
 func syncCoverageFrontierTx(tx *sql.Tx, taskID int64, e CoverageEntry) error {
 	if _, err := ensureCoverageFrontierTx(tx, taskID); err != nil {
 		return err
 	}
-	newState := frontierStateForOutcome(e.Outcome)
-	if newState == "" {
+	newState := strings.TrimSpace(e.ConfirmedState)
+	if newState != FrontierUntested && newState != FrontierVerifiedClean && newState != FrontierVulnerable {
 		return nil
 	}
 	surface := coverageEvidenceSurface(e.Surface)

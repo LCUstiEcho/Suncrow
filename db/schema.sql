@@ -1685,7 +1685,10 @@ CREATE TABLE IF NOT EXISTS coverage_ledger (
     evidence    TEXT NOT NULL DEFAULT '',
     reason      TEXT NOT NULL DEFAULT '',
     worker      TEXT NOT NULL DEFAULT '',
-    intent_id   BIGINT,
+    intent_id       BIGINT,
+    test_fact_id    BIGINT,
+    finding_id      BIGINT,
+    confirmed_state TEXT NOT NULL DEFAULT '',
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (task_id, surface, risk_area)
 );
@@ -1698,7 +1701,10 @@ CREATE TABLE IF NOT EXISTS coverage_ledger_history (
     evidence    TEXT NOT NULL DEFAULT '',
     reason      TEXT NOT NULL DEFAULT '',
     worker      TEXT NOT NULL DEFAULT '',
-    intent_id   BIGINT,
+    intent_id       BIGINT,
+    test_fact_id    BIGINT,
+    finding_id      BIGINT,
+    confirmed_state TEXT NOT NULL DEFAULT '',
     recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_coverage_ledger_history_task ON coverage_ledger_history(task_id, id);

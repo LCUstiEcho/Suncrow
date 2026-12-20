@@ -18,13 +18,15 @@ import (
 func (t *ToolSet) recordCoverage() actool.CoreTool {
 	return writeTool(
 		"record_coverage",
-		"Record what you examined on a surface for one risk class (use the goal's vulnclass as risk_area when it applies), including negative results, so an absent finding is never read as a clean target.",
+		"Record what you examined on a surface for one risk class (use the goal's vulnclass as risk_area when it applies). A declaration alone is audit history and never advances the frontier. To confirm verified_clean after a negative test, first record_fact with outcome=negative, test_dimension equal to this risk area, and an observation_scope whose host exactly matches the surface with no path/method/actor/status/untested dimensions, then cite that server-provenanced tool_output fact as test_fact_id. To mark a reported vulnerability, cite the proof-valid finding_id. not_applicable cannot be assigned by a worker; ask the operator for a waiver.",
 		obj(map[string]any{
 			"surface":            str("what was examined: a URL, endpoint, parameter, host or feature"),
 			"risk_area":          str("risk class, e.g. sqli, xss, idor"),
 			"outcome":            map[string]any{"type": "string", "enum": []string{db.OutcomeReported, db.OutcomeNoIssueFound, db.OutcomeRuledOut, db.OutcomeNotApplicable, db.OutcomeNeedsFollowUp}, "description": "result for this surface and risk class"},
-			"evidence":           str("required for no_issue_found: a fact id, intent id or traffic id that shows the test"),
+			"evidence":           str("optional audit text; use test_fact_id or finding_id for the server-verified reference that can advance the frontier"),
 			"reason":             str("required for ruled_out and not_applicable: why"),
+			"test_fact_id":       idp("optional task-local fact id that proves this specified negative test; required before no_issue_found or ruled_out can mark the frontier verified_clean"),
+			"finding_id":         idp("optional proof-valid finding id of this task; required before reported can mark the frontier vulnerable"),
 			"discovery_artifact": map[string]any{"type": "object", "description": "required when declaring a route space exhausted: {wordlist_run:{wordlist,entries_tested,discovered}, nested_paths:[...], parameters_tested:[...], method_matrix:[...], static_docs_js_reviewed:[...]}"},
 		}, "surface", "risk_area", "outcome"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
@@ -46,6 +48,10 @@ func (t *ToolSet) recordCoverage() actool.CoreTool {
 			}
 			e := raw.CoverageEntry
 			e.Outcome = strings.ToLower(strings.TrimSpace(e.Outcome))
+			e.Surface = db.NormalizeCoverageField(e.Surface)
+			e.RiskArea = db.NormalizeRiskArea(e.RiskArea)
+			e.Evidence = db.NormalizeCoverageField(e.Evidence)
+			e.Reason = db.NormalizeCoverageField(e.Reason)
 			e.Worker, e.IntentID = t.worker, t.ownerNode
 			exhaustClaim := isRouteDiscoveryRiskArea(e.RiskArea) && (e.Outcome == db.OutcomeNoIssueFound || e.Outcome == db.OutcomeRuledOut)
 			needDiscoveryFact := raw.DiscoveryArtifact != nil || exhaustClaim
@@ -68,6 +74,19 @@ func (t *ToolSet) recordCoverage() actool.CoreTool {
 					return actool.Errorf(err.Error()), nil
 				}
 			}
+			confirmedState, unverifiedNote, err := t.confirmCoverageFrontierState(ctx, e)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			e.ConfirmedState = confirmedState
+			if confirmedState != "" && strings.TrimSpace(e.Evidence) == "" {
+				switch {
+				case e.TestFactID > 0:
+					e.Evidence = fmt.Sprintf("fact %d", e.TestFactID)
+				case e.FindingID > 0:
+					e.Evidence = fmt.Sprintf("finding %d", e.FindingID)
+				}
+			}
 			if needDiscoveryFact {
 				if _, ferr := recordDiscoveryCoverageFact(t.ts, t.ownerNode, e.Surface, *raw.DiscoveryArtifact); ferr != nil {
 					return actool.Errorf(ferr.Error()), nil
@@ -77,10 +96,16 @@ func (t *ToolSet) recordCoverage() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			gaps := db.BuildCoverageLedger([]db.CoverageEntry{e}, nil, db.CoverageCompleteness{}).Gaps
-			if len(gaps) > 0 {
-				return actool.Text("recorded, but counted as a gap: " + gaps[0].Kind), nil
+			message := "recorded"
+			if confirmedState != "" {
+				message += "; coverage frontier set to " + confirmedState
+			} else if unverifiedNote != "" {
+				message += "; recorded only as an unverified claim and the frontier stays unchanged: " + unverifiedNote
 			}
-			return actool.Text("recorded"), nil
+			if len(gaps) > 0 {
+				message += "; counted as a ledger gap: " + gaps[0].Kind
+			}
+			return actool.Text(message), nil
 		})
 }
 
@@ -142,6 +167,135 @@ func coverageOutcomeClosesCell(outcome string) bool {
 	default:
 		return false
 	}
+}
+
+// confirmCoverageFrontierState derives the only frontier state the server may
+// apply for this declaration. A worker outcome by itself never advances a cell.
+func (t *ToolSet) confirmCoverageFrontierState(ctx context.Context, e db.CoverageEntry) (state, unverifiedNote string, err error) {
+	switch e.Outcome {
+	case db.OutcomeNoIssueFound, db.OutcomeRuledOut:
+		if e.TestFactID <= 0 {
+			return "", "no test_fact_id was supplied; a free-text or traffic-only declaration does not prove this specified negative test", nil
+		}
+		if err := t.verifyCoverageTestFact(e); err != nil {
+			return "", "", err
+		}
+		return db.FrontierVerifiedClean, "", nil
+	case db.OutcomeReported:
+		if e.FindingID <= 0 {
+			return "", "no finding_id was supplied; reported alone does not prove a vulnerability", nil
+		}
+		if err := t.verifyCoverageFinding(ctx, e); err != nil {
+			return "", "", err
+		}
+		return db.FrontierVulnerable, "", nil
+	case db.OutcomeNeedsFollowUp:
+		return db.FrontierUntested, "", nil
+	case db.OutcomeNotApplicable:
+		return "", "a worker cannot assign the authoritative out_of_scope state; ask the operator to waive the cell with a reason", nil
+	default:
+		return "", "", nil
+	}
+}
+
+// verifyCoverageTestFact requires a task-local fact whose declared negative test
+// is actually tied to a recorded tool_result. Its structured scope must exactly
+// cover the addressed frontier cell, so an endpoint result cannot close a host.
+func (t *ToolSet) verifyCoverageTestFact(e db.CoverageEntry) error {
+	if t.ts == nil {
+		return fmt.Errorf("cannot verify test fact %d: exploration store is unavailable", e.TestFactID)
+	}
+	node, err := t.ts.GetNode(e.TestFactID)
+	if err != nil {
+		return fmt.Errorf("cannot verify test fact %d: %w", e.TestFactID, err)
+	}
+	if node == nil || node.Kind != db.KindFact {
+		return fmt.Errorf("test_fact_id %d is not a fact in this task", e.TestFactID)
+	}
+	if node.State != "confirmed" {
+		return fmt.Errorf("test_fact_id %d is not a confirmed fact (state=%q)", e.TestFactID, node.State)
+	}
+	var payload struct {
+		Source               string `json:"source"`
+		Provenance           string `json:"provenance"`
+		Confidence           string `json:"confidence"`
+		TestDimension        string `json:"test_dimension"`
+		Evidence             string `json:"evidence"`
+		ProvenanceActivityID int64  `json:"provenance_activity_id"`
+	}
+	if err := json.Unmarshal(node.Payload, &payload); err != nil {
+		return fmt.Errorf("test fact %d has an unreadable payload: %w", e.TestFactID, err)
+	}
+	outcome, scope := decodePayloadScope(node.Payload)
+	provenance := strings.ToLower(strings.TrimSpace(payload.Provenance))
+	source := strings.ToLower(strings.TrimSpace(payload.Source))
+	confidence := strings.ToLower(strings.TrimSpace(payload.Confidence))
+	outcome = strings.ToLower(strings.TrimSpace(outcome))
+	if provenance != factProvenanceRecorded ||
+		source != factSourceToolOutput ||
+		confidence != "observed" ||
+		outcome != "negative" {
+		return fmt.Errorf("test fact %d is not a server-provenanced observed tool_output negative result (provenance=%q source=%q confidence=%q outcome=%q)", e.TestFactID, payload.Provenance, payload.Source, payload.Confidence, outcome)
+	}
+	if db.NormalizeRiskArea(payload.TestDimension) != db.NormalizeRiskArea(e.RiskArea) {
+		return fmt.Errorf("test fact %d test_dimension %q does not match risk_area %q", e.TestFactID, db.NormalizeRiskArea(payload.TestDimension), db.NormalizeRiskArea(e.RiskArea))
+	}
+	expectedSurface := db.CoverageEvidenceSurface(e.Surface)
+	if expectedSurface == "" {
+		return fmt.Errorf("surface %q cannot address an exact coverage frontier cell", e.Surface)
+	}
+	if scope == nil || db.CoverageEvidenceSurface(scope.Host) != expectedSurface {
+		return fmt.Errorf("test fact %d observation_scope.host does not exactly match coverage surface %q", e.TestFactID, expectedSurface)
+	}
+	if scope.Path != "" || scope.Method != "" || scope.Actor != "" || scope.StatusCode != nil || len(scope.UntestedDimensions) > 0 {
+		return fmt.Errorf("test fact %d is scoped to one path/method/actor/status or still lists untested dimensions, so it cannot close the whole %q cell", e.TestFactID, expectedSurface)
+	}
+	if payload.ProvenanceActivityID <= 0 {
+		return fmt.Errorf("test fact %d has no recorded tool_result activity", e.TestFactID)
+	}
+	ok, err := t.ts.ActivityMatchesProvenance(payload.ProvenanceActivityID, false)
+	if err != nil {
+		return fmt.Errorf("cannot verify test fact %d activity (fail-closed): %w", e.TestFactID, err)
+	}
+	if !ok {
+		return fmt.Errorf("test fact %d is not backed by a matching recorded tool_result in this task", e.TestFactID)
+	}
+	quoted, fits := factQuotedLines(payload.Evidence)
+	if !fits || len(quoted) == 0 {
+		return fmt.Errorf("test fact %d has no bounded verbatim evidence lines to verify", e.TestFactID)
+	}
+	holds, err := t.ts.ToolResultContainsQuotedLines(payload.ProvenanceActivityID, quoted)
+	if err != nil {
+		return fmt.Errorf("cannot verify test fact %d evidence (fail-closed): %w", e.TestFactID, err)
+	}
+	if !holds {
+		return fmt.Errorf("test fact %d evidence does not quote its recorded tool_result", e.TestFactID)
+	}
+	return nil
+}
+
+func (t *ToolSet) verifyCoverageFinding(ctx context.Context, e db.CoverageEntry) error {
+	if t.ts == nil {
+		return fmt.Errorf("cannot verify finding %d: exploration store is unavailable", e.FindingID)
+	}
+	check := t.taskTrafficChecker
+	if check == nil {
+		if c, ok := t.findingRecorder.(TaskTrafficCaptureChecker); ok {
+			check = c.TrafficExistsForTask
+		}
+	}
+	proof, err := t.ts.VerifyFindingProofForCoverage(ctx, t.taskID, e.FindingID, e.Surface, e.RiskArea, check)
+	if err != nil {
+		return fmt.Errorf("cannot verify finding %d for coverage (fail-closed): %w", e.FindingID, err)
+	}
+	if proof == nil || !proof.Proven {
+		reason := "finding proof is unavailable"
+		if proof != nil && proof.Reason != "" {
+			reason = proof.Reason
+		}
+		return fmt.Errorf("finding %d cannot mark this coverage cell vulnerable: %s; bind verified task traffic matching its asset and ensure the finding risk class matches %q", e.FindingID, reason, e.RiskArea)
+	}
+	return nil
 }
 
 // checkCitedTraffic refuses a coverage-closing outcome whose evidence or reason

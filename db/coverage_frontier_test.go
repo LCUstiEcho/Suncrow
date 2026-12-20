@@ -112,7 +112,7 @@ func TestCoverageFrontierSeedSyncWaiver(t *testing.T) {
 	// An endpoint result cannot close a wider host cell.
 	if err := as.RecordCoverage(task.ID, CoverageEntry{
 		Surface: "https://app.example.com/api/orders", RiskArea: "SQL injection",
-		Outcome: OutcomeNoIssueFound, Evidence: "fact 1",
+		Outcome: OutcomeNoIssueFound, Evidence: "fact 1", ConfirmedState: FrontierVerifiedClean,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestCoverageFrontierSeedSyncWaiver(t *testing.T) {
 	}
 	if err := as.RecordCoverage(task.ID, CoverageEntry{
 		Surface: "app.example.com", RiskArea: "SQL injection",
-		Outcome: OutcomeNoIssueFound, Evidence: "host-level test",
+		Outcome: OutcomeNoIssueFound, Evidence: "host-level test", ConfirmedState: FrontierVerifiedClean,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestCoverageFrontierSeedSyncWaiver(t *testing.T) {
 	}
 	if err := as.RecordCoverage(task.ID, CoverageEntry{
 		Surface: "app.example.com", RiskArea: "xss",
-		Outcome: OutcomeNoIssueFound, Evidence: "fact 2",
+		Outcome: OutcomeNoIssueFound, Evidence: "fact 2", ConfirmedState: FrontierVerifiedClean,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestCoverageFrontierSeedSyncWaiver(t *testing.T) {
 
 	// A later record_coverage must not downgrade an operator waiver.
 	if err := as.RecordCoverage(task.ID, CoverageEntry{
-		Surface: "admin.example.com", RiskArea: "sqli", Outcome: OutcomeNoIssueFound, Evidence: "fact 3",
+		Surface: "admin.example.com", RiskArea: "sqli", Outcome: OutcomeNoIssueFound, Evidence: "fact 3", ConfirmedState: FrontierVerifiedClean,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestCoverageFrontierLifecycleWithdrawsAndResets(t *testing.T) {
 		t.Fatalf("initial frontier = %+v, %v; want one uncovered cell", frontier, err)
 	}
 	if err := as.RecordCoverage(task.ID, CoverageEntry{
-		Surface: "app.example.com", RiskArea: "sqli", Outcome: OutcomeNoIssueFound, Evidence: "clean",
+		Surface: "app.example.com", RiskArea: "sqli", Outcome: OutcomeNoIssueFound, Evidence: "clean", ConfirmedState: FrontierVerifiedClean,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestCoverageFrontierGoalChangesReconcileImmediately(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := as.RecordCoverage(task.ID, CoverageEntry{
-		Surface: "api.example.com", RiskArea: "xss", Outcome: OutcomeNoIssueFound, Evidence: "clean",
+		Surface: "api.example.com", RiskArea: "xss", Outcome: OutcomeNoIssueFound, Evidence: "clean", ConfirmedState: FrontierVerifiedClean,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestCoverageFrontierPreservesCidrAndCollectionScope(t *testing.T) {
 
 	if err := as.RecordCoverage(task.ID, CoverageEntry{
 		Surface: "https://app.example.com/orders", RiskArea: "sqli",
-		Outcome: OutcomeNoIssueFound, Evidence: "one endpoint only",
+		Outcome: OutcomeNoIssueFound, Evidence: "one endpoint only", ConfirmedState: FrontierVerifiedClean,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +476,7 @@ func TestCoverageFrontierPreservesCidrAndCollectionScope(t *testing.T) {
 
 	if err := as.RecordCoverage(task.ID, CoverageEntry{
 		Surface: "10.0.0.9/24", RiskArea: "sqli",
-		Outcome: OutcomeNoIssueFound, Evidence: "host bits normalize to the same network",
+		Outcome: OutcomeNoIssueFound, Evidence: "host bits normalize to the same network", ConfirmedState: FrontierVerifiedClean,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +496,7 @@ WHERE task_id=$1 AND surface='domain:example.com' AND risk_area='sqli'`, task.ID
 	}
 	if err := as.RecordCoverage(task.ID, CoverageEntry{
 		Surface: "example.com", RiskArea: "sqli",
-		Outcome: OutcomeNoIssueFound, Evidence: "literal host does not prove the domain collection",
+		Outcome: OutcomeNoIssueFound, Evidence: "literal host does not prove the domain collection", ConfirmedState: FrontierVerifiedClean,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -634,4 +634,55 @@ func TestCoverageGateFailsClosedOnIncompleteOrTruncatedFrontier(t *testing.T) {
 			t.Fatalf("cell-capped gate = %+v, err=%v", gate, err)
 		}
 	})
+}
+
+func TestCoverageDeclaredOutcomeAloneDoesNotAdvanceFrontier(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { d.Close() })
+	as := d.Assets()
+	task, err := d.CreateTaskWithOptions("coverage claim boundary", "g", TaskCreateOptions{TaskMode: TaskModeCoverage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupErr(t, "task", d.DeleteTask(task.ID)) })
+	store := d.Exploration(task.ExplorationID)
+	if _, err := store.AddGoal(map[string]any{"text": "test sqli", "vulnclass": "sqli"}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := as.AddOperatorScope(task.ID, "subdomain", "claim.example.com", "approved"); err != nil {
+		t.Fatal(err)
+	}
+	for _, outcome := range []string{
+		OutcomeReported, OutcomeNoIssueFound, OutcomeRuledOut,
+		OutcomeNotApplicable, OutcomeNeedsFollowUp,
+	} {
+		if err := as.RecordCoverage(task.ID, CoverageEntry{
+			Surface: "claim.example.com", RiskArea: "sqli", Outcome: outcome,
+			Evidence: "worker supplied free text", Reason: "worker supplied reason",
+		}); err != nil {
+			t.Fatalf("record %s claim: %v", outcome, err)
+		}
+		var state string
+		if err := d.QueryRow(`SELECT state FROM coverage_frontier
+WHERE task_id=$1 AND surface='claim.example.com' AND risk_area='sqli' AND active=true`, task.ID).Scan(&state); err != nil {
+			t.Fatalf("read frontier after %s: %v", outcome, err)
+		}
+		if state != FrontierUntested {
+			t.Fatalf("claim-only outcome %s advanced frontier to %q", outcome, state)
+		}
+	}
+	var changed int
+	if err := d.QueryRow(`SELECT COUNT(*) FROM coverage_frontier_history
+WHERE task_id=$1 AND new_state IN ('verified_clean','vulnerable','out_of_scope')`, task.ID).Scan(&changed); err != nil {
+		t.Fatal(err)
+	}
+	if changed != 0 {
+		t.Fatalf("claim-only writes created %d authoritative frontier transitions", changed)
+	}
+	if uncovered, _, blocked, err := as.CoverageGate(task.ID); err != nil || !blocked || uncovered != 1 {
+		t.Fatalf("claim-only gate = uncovered %d blocked %v err %v, want 1/true", uncovered, blocked, err)
+	}
 }

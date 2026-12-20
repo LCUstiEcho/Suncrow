@@ -608,6 +608,20 @@ func (s *ExplorationStore) VerifyFindingProofForNode(
 	nodeID int64,
 	exchangeExists func(ctx context.Context, trafficID string) (bool, error),
 ) (*FindingProofCheck, error) {
+	return s.verifyFindingProofForNode(ctx, nodeID, findingProofFilter{}, exchangeExists)
+}
+
+type findingProofFilter struct {
+	roleAllowed func(role string) bool
+	urlAllowed  func(snapHost, rawURL string) bool
+}
+
+func (s *ExplorationStore) verifyFindingProofForNode(
+	ctx context.Context,
+	nodeID int64,
+	filter findingProofFilter,
+	exchangeExists func(ctx context.Context, trafficID string) (bool, error),
+) (*FindingProofCheck, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("exploration store is unavailable")
 	}
@@ -629,7 +643,7 @@ func (s *ExplorationStore) VerifyFindingProofForNode(
 	_ = json.Unmarshal(assetRaw, &assetIDs)
 
 	rows, err := s.db.QueryContext(ctx, `
-SELECT COALESCE(s.source_traffic_id,''), COALESCE(s.url,'')
+SELECT COALESCE(s.source_traffic_id,''), COALESCE(s.url,''), COALESCE(b.role,'')
 FROM finding_traffic_bindings b
 JOIN traffic_evidence_snapshots s ON s.id = b.snapshot_id
 WHERE b.finding_id = $1
@@ -641,11 +655,12 @@ ORDER BY b.position, b.id`, findingID)
 	type boundSnap struct {
 		trafficID string
 		rawURL    string
+		role      string
 	}
 	var snaps []boundSnap
 	for rows.Next() {
 		var bs boundSnap
-		if err := rows.Scan(&bs.trafficID, &bs.rawURL); err != nil {
+		if err := rows.Scan(&bs.trafficID, &bs.rawURL, &bs.role); err != nil {
 			return nil, err
 		}
 		snaps = append(snaps, bs)
@@ -659,6 +674,22 @@ ORDER BY b.position, b.id`, findingID)
 			FindingID: findingID,
 			Reason:    "finding has no bound traffic_ref",
 		}, nil
+	}
+	if filter.roleAllowed != nil {
+		eligible := make([]boundSnap, 0, len(snaps))
+		for _, sn := range snaps {
+			if filter.roleAllowed(strings.ToLower(strings.TrimSpace(sn.role))) {
+				eligible = append(eligible, sn)
+			}
+		}
+		snaps = eligible
+		if len(snaps) == 0 {
+			return &FindingProofCheck{
+				Proven:    false,
+				FindingID: findingID,
+				Reason:    "finding has no bound proof or verification traffic_ref",
+			}, nil
+		}
 	}
 	// Without a linked asset there is no target to match the bound traffic
 	// against, so any traffic would prove the finding. Fail closed: the finding
@@ -723,6 +754,7 @@ ORDER BY b.position, b.id`, findingID)
 	var matched []string
 	missingInCapture := false
 	hostMismatch := false
+	surfaceMismatch := false
 	for _, sn := range snaps {
 		tid := strings.TrimSpace(sn.trafficID)
 		if tid == "" {
@@ -751,6 +783,10 @@ ORDER BY b.position, b.id`, findingID)
 			hostMismatch = true
 			continue
 		}
+		if filter.urlAllowed != nil && !filter.urlAllowed(snapHost, sn.rawURL) {
+			surfaceMismatch = true
+			continue
+		}
 		matched = append(matched, tid)
 	}
 	if len(matched) > 0 {
@@ -761,7 +797,9 @@ ORDER BY b.position, b.id`, findingID)
 		}, nil
 	}
 	reason := "finding has no verified bound traffic_ref"
-	if hostMismatch && !missingInCapture {
+	if surfaceMismatch && !missingInCapture && !hostMismatch {
+		reason = "bound traffic does not belong to the exact coverage surface"
+	} else if hostMismatch && !missingInCapture {
 		reason = "bound traffic host does not match any asset of the finding"
 	} else if missingInCapture {
 		reason = "bound traffic_ref does not exist in this task's capture"
@@ -771,6 +809,101 @@ ORDER BY b.position, b.id`, findingID)
 		FindingID: findingID,
 		Reason:    reason,
 	}, nil
+}
+
+// VerifyFindingProofForCoverage validates that findingID is a proof-valid
+// finding of taskID, that its vulnerability class matches riskArea, that a
+// server-verified bound traffic_ref belongs to the finding's structured asset,
+// and that this asset maps exactly to surface. It deliberately does not broaden
+// an endpoint result to a host or a host result to a CIDR/root collection.
+func (s *ExplorationStore) VerifyFindingProofForCoverage(
+	ctx context.Context,
+	taskID, findingID int64,
+	surface, riskArea string,
+	exchangeExists func(ctx context.Context, taskID int64, trafficID string) (bool, error),
+) (*FindingProofCheck, error) {
+	fail := func(reason string) *FindingProofCheck {
+		return &FindingProofCheck{FindingID: findingID, Reason: reason}
+	}
+	if s == nil || s.db == nil {
+		return nil, errors.New("exploration store is unavailable")
+	}
+	surface = coverageEvidenceSurface(surface)
+	if taskID <= 0 || findingID <= 0 || surface == "" {
+		return fail("task, finding and an exact coverage surface are required"), nil
+	}
+	var (
+		nodeID    int64
+		vulnClass string
+		status    string
+		assetRaw  []byte
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT COALESCE(f.node_id,0), COALESCE(f.vulnclass,''), COALESCE(f.status,'pending'),
+       COALESCE(f.asset_ids,'[]'::jsonb)
+FROM findings f
+JOIN tasks t ON t.id=f.task_id
+WHERE f.id=$1 AND f.task_id=$2 AND t.exploration_id=$3`,
+		findingID, taskID, s.expID).Scan(&nodeID, &vulnClass, &status, &assetRaw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fail("finding does not belong to this task and exploration"), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if nodeID <= 0 {
+		return fail("finding has no exploration node in this task"), nil
+	}
+	node, err := s.GetNodeContext(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if node == nil || node.Kind != KindFinding {
+		return fail("finding node is not present in this task exploration"), nil
+	}
+	if normRiskArea(vulnClass) != normRiskArea(riskArea) {
+		return fail(fmt.Sprintf("finding risk class %q does not match coverage risk area %q", normRiskArea(vulnClass), normRiskArea(riskArea))), nil
+	}
+	if !FindingStatusProofValid(status) {
+		return fail(fmt.Sprintf("finding status %q is not proof-valid", status)), nil
+	}
+	if exchangeExists == nil {
+		return nil, errors.New("task traffic capture verification is unavailable")
+	}
+	filter := findingProofFilter{
+		roleAllowed: func(role string) bool {
+			return role == "proof" || role == "verification"
+		},
+		urlAllowed: func(snapHost, rawURL string) bool {
+			if canonicalFrontierURL(surface) != "" {
+				return coverageEvidenceSurface(rawURL) == surface
+			}
+			return frontierHost(snapHost) == surface
+		},
+	}
+	check, err := s.verifyFindingProofForNode(ctx, nodeID, filter, func(ctx context.Context, trafficID string) (bool, error) {
+		return exchangeExists(ctx, taskID, trafficID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !check.Proven {
+		return check, nil
+	}
+	var assetIDs []int64
+	_ = json.Unmarshal(assetRaw, &assetIDs)
+	assets, err := s.db.Assets().GetByIDs(assetIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load finding assets: %w", err)
+	}
+	for _, a := range assets {
+		for _, raw := range append([]string{a.Domain, a.IP, a.URL}, a.BoundDomains...) {
+			if coverageEvidenceSurface(raw) == surface {
+				return check, nil
+			}
+		}
+	}
+	return fail("finding's structured assets do not exactly match the coverage surface"), nil
 }
 
 func (d *DB) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, report string, version *int64) (n int64, err error) {
