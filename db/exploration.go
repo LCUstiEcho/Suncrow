@@ -1158,6 +1158,16 @@ WHERE exploration_id=$1 AND kind='intent' AND state='open'`, s.expID).Scan(&n)
 	return n, err
 }
 
+// GoalCompletionCounts returns the complete number of goal nodes and how many
+// are not met. Completion checks must use this server-side count instead of a
+// bounded ListByKind window that can hide older open goals.
+func (s *ExplorationStore) GoalCompletionCounts() (total, open int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (WHERE state <> 'met')
+FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='goal'`, s.expID).Scan(&total, &open)
+	return total, open, err
+}
+
 // GetNode returns one node of this exploration by id (nil, nil if not found).
 func (s *ExplorationStore) GetNode(id int64) (*Node, error) {
 	return s.GetNodeContext(context.Background(), id)

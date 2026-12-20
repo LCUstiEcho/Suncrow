@@ -41,6 +41,13 @@ func TestDiscoveryQualityGateTableDriven(t *testing.T) {
 
 	store := d.Exploration(task.ExplorationID)
 	as := d.Assets()
+	doneGoal, err := store.AddGoal(map[string]any{"text": "capture the flag", "vulnclass": "flag"}, "goals")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetNodeState(doneGoal, "met"); err != nil {
+		t.Fatal(err)
+	}
 
 	workerTS := NewToolSet(store, "worker#1")
 	workerTS.SetTaskID(task.ID)

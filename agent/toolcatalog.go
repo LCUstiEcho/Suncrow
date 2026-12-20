@@ -76,10 +76,11 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 // so that after the user manually binds them back, ToolResolve can keep them at
 // runtime because the base set has them.
 //
-// goal_met: bypasses per-goal prove_goal and directly declares [the whole task
-// complete] from the global level — heavyweight with misjudgment risk, and
-// redundant with "prove_goal marks the last goal → automatic completion", so it is
-// given to no agent by default; bind it manually when needed.
+// goal_met: declares [the whole task complete] from the global level. It no
+// longer bypasses per-goal proof: it refuses when the task has no goal nodes or
+// any goal is still open, so it is redundant with "prove_goal marks the last
+// goal → automatic completion" and keeps misjudgment risk; given to no agent by
+// default, bind it manually when needed.
 var defaultUnbound = map[string]bool{"goal_met": true}
 
 // BuiltinToolSeeds dedupes and merges each agent's built-in tool set into the seed

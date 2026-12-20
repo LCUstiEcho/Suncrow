@@ -101,12 +101,33 @@ func TestGoalMetRefusesWhileGoalsOpen(t *testing.T) {
 	}
 }
 
-// A task without goal nodes keeps the old goal_met behavior.
+// goal_met cannot bypass per-goal proof by treating an empty goal set as done.
 func TestGoalMetWithoutGoalNodes(t *testing.T) {
 	tsx := NewToolSet(guardTaskStore(t), "planner")
 	res := callGuardTool(t, tsx.goalMet(), `{"reason":"task goal reached"}`)
-	if res.IsError || !tsx.GoalMet {
-		t.Fatalf("no goal node: IsError=%v GoalMet=%v %q", res.IsError, tsx.GoalMet, res.Flatten())
+	if !res.IsError || tsx.GoalMet || !strings.Contains(res.Flatten(), "no goal nodes") {
+		t.Fatalf("no goal node must fail closed: IsError=%v GoalMet=%v %q", res.IsError, tsx.GoalMet, res.Flatten())
+	}
+}
+
+// goal_met must inspect every goal, not only a bounded newest-first window.
+func TestGoalMetCountsGoalsBeyondListWindow(t *testing.T) {
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	task, err := d.CreateTaskWithOptions("goal count window", "count every goal", db.TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	if _, err := d.Exec(`INSERT INTO exploration_nodes(exploration_id, kind, state, payload, origin)
+SELECT $1, 'goal', CASE WHEN g = 1 THEN 'open' ELSE 'met' END, '{}'::jsonb, 'goals'
+FROM generate_series(1, 1005) AS g`, task.ExplorationID); err != nil {
+		t.Fatalf("seed goals: %v", err)
+	}
+	tsx := NewToolSet(d.Exploration(task.ExplorationID), "planner")
+	res := callGuardTool(t, tsx.goalMet(), `{"reason":"all goals are done"}`)
+	if !res.IsError || tsx.GoalMet || !strings.Contains(res.Flatten(), "1 of 1005 goals") {
+		t.Fatalf("truncated goal window must not complete the task: IsError=%v GoalMet=%v %q", res.IsError, tsx.GoalMet, res.Flatten())
 	}
 }
 
