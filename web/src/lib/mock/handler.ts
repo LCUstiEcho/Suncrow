@@ -2,6 +2,7 @@
 // Unmatched routes always return safe defaults ([] / {} / {ok:true}) so no page ever crashes.
 // Only entered via the http() short-circuit in api.ts when NEXT_PUBLIC_MOCK=1.
 
+import pkg from "../../../package.json";
 import {
   classifyCompanyScopeLine,
   companyScopeRuleError,
@@ -1960,6 +1961,16 @@ export async function mockHandle<T>(method: string, rawPath: string, body?: Body
 
 function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Record<string, unknown>): unknown {
   const task = q.get("task") ?? undefined;
+
+  if (path === "/health" && m === "GET") {
+    return {
+      ok: true,
+      service: "suncrow-demo",
+      version: `v${pkg.version}`,
+      build: { version: `v${pkg.version}`, commit: "" },
+      isolation: { mode: "isolated" },
+    };
+  }
 
   if (path === "/mentions/catalog" && m === "GET") return mockMentionCatalog();
   if (path === "/mentions" && m === "GET") return mockMentionSearch(q);
