@@ -37,6 +37,9 @@ func TestDetectInfoGainStagnationDirections(t *testing.T) {
 			infoIntent(20, "Enumerate endpoints on https://a.example.com/api/v2"),
 			infoIntent(30, "Enumerate endpoints on https://a.example.com/api/v3"),
 		},
+		NodeHosts: map[int64][]string{
+			10: {"a.example.com"}, 20: {"a.example.com"}, 30: {"a.example.com"},
+		},
 	}
 	got := detectInfoGainStagnation(in)
 	if got == nil {
@@ -51,6 +54,7 @@ func TestDetectInfoGainStagnationDirections(t *testing.T) {
 	otherHost := infoFactNode(t, 25, map[string]any{
 		"summary": "user profile visible on b.example.com", "outcome": "verified",
 		"confidence": "observed", "provenance": factProvenanceRecorded,
+		"observation_scope": map[string]any{"host": "b.example.com"},
 	})
 	in.Facts = []*db.Node{otherHost}
 	if got := detectInfoGainStagnation(in); got == nil {
@@ -77,14 +81,27 @@ func TestDetectInfoGainStagnationDirections(t *testing.T) {
 	if got := detectInfoGainStagnation(in); got == nil {
 		t.Fatal("inferred fact must not disarm stagnation")
 	}
+
+	// A summary that merely mentions the host, with no structured binding, must
+	// not attribute progress to it.
+	in.Facts = []*db.Node{infoFactNode(t, 28, map[string]any{
+		"summary": "verified something on a.example.com", "outcome": "verified",
+		"confidence": "observed", "provenance": factProvenanceRecorded,
+	})}
+	if got := detectInfoGainStagnation(in); got == nil {
+		t.Fatal("free-text host mention must not disarm stagnation")
+	}
 }
 
 func TestDetectInfoGainStagnationHostStreak(t *testing.T) {
 	var done []*db.Node
+	anchors := map[int64][]string{}
 	for i := 0; i < stagnationHostStreakMin; i++ {
-		done = append(done, infoIntent(int64(100+i), "probe https://a.example.com/api/items?id=1"))
+		id := int64(100 + i)
+		done = append(done, infoIntent(id, "probe https://a.example.com/api/items?id=1"))
+		anchors[id] = []string{"a.example.com"}
 	}
-	base := stagnationInput{Done: done, OverviewOK: true}
+	base := stagnationInput{Done: done, OverviewOK: true, NodeHosts: anchors}
 
 	got := detectInfoGainStagnation(base)
 	if got == nil {
@@ -155,7 +172,15 @@ func TestPerceiveUnlockedChainsRules(t *testing.T) {
 			"status": "confirmed",
 		}),
 	}
-	chains := perceiveUnlockedChains(facts, findings, nil)
+	assessments := map[int64]db.FindingAssessment{
+		21: findingAssessment(db.FindingConfirmed, false, "api.example.com"),
+		22: findingAssessment(db.FindingConfirmed, false, "api.example.com"),
+	}
+	nodeHosts := map[int64][]string{
+		11: {"api.example.com"},
+		12: {"api.example.com"},
+	}
+	chains := perceiveUnlockedChains(facts, findings, nil, assessments, nodeHosts)
 	if len(chains) == 0 || len(chains) > maxUnlockedChains {
 		t.Fatalf("unexpected chain count: %d", len(chains))
 	}
@@ -177,7 +202,7 @@ func TestPerceiveUnlockedChainsRules(t *testing.T) {
 
 	// An open intent already covering SSRF on that host suppresses the chain.
 	open := []*db.Node{nodeWithSummaryWithKind(99, db.KindIntent, "test SSRF pivot on api.example.com")}
-	suppressed := perceiveUnlockedChains(facts, findings[:1], open)
+	suppressed := perceiveUnlockedChains(facts, findings[:1], open, assessments, nodeHosts)
 	for _, c := range suppressed {
 		if c.RuleID == "ssrf_pivot" {
 			t.Fatalf("open intent should suppress ssrf_pivot: %+v", suppressed)
@@ -225,7 +250,7 @@ func TestFindingLifecycleControlsOpenCountsAndChains(t *testing.T) {
 			closedAssessments[node.ID] = assessment
 		}
 	}
-	for _, chain := range perceiveUnlockedChainsWithAssessments(nil, closed, nil, closedAssessments) {
+	for _, chain := range perceiveUnlockedChains(nil, closed, nil, closedAssessments, nil) {
 		if chain.RuleID == "ssrf_pivot" || chain.RuleID == "object_access_matrix" {
 			t.Fatalf("closed or duplicate finding generated a lead: %+v", chain)
 		}
@@ -238,7 +263,7 @@ func TestFindingLifecycleControlsOpenCountsAndChains(t *testing.T) {
 		200: findingAssessment(db.FindingPending, false, "api.example.com"),
 	}
 	sawSSRF := false
-	for _, chain := range perceiveUnlockedChainsWithAssessments(nil, []*db.Node{openNode}, nil, openAssessments) {
+	for _, chain := range perceiveUnlockedChains(nil, []*db.Node{openNode}, nil, openAssessments, nil) {
 		if chain.RuleID == "ssrf_pivot" {
 			sawSSRF = true
 		}
@@ -250,8 +275,11 @@ func TestFindingLifecycleControlsOpenCountsAndChains(t *testing.T) {
 
 func TestStagnationFindingHostAttribution(t *testing.T) {
 	var done []*db.Node
+	anchors := map[int64][]string{}
 	for index := 0; index < stagnationHostStreakMin; index++ {
-		done = append(done, infoIntent(int64(100+index*10), "probe https://a.example.com/api/items?id=1"))
+		id := int64(100 + index*10)
+		done = append(done, infoIntent(id, "probe https://a.example.com/api/items?id=1"))
+		anchors[id] = []string{"a.example.com"}
 	}
 	finding := infoFindingNode(t, 145, map[string]any{
 		"summary": "finding observed on b.example.com", "status": db.FindingPending,
@@ -289,6 +317,7 @@ func TestStagnationFindingHostAttribution(t *testing.T) {
 			got := detectInfoGainStagnation(stagnationInput{
 				Done: done, Findings: []*db.Node{finding}, OverviewOK: true,
 				FindingAssessments: map[int64]db.FindingAssessment{145: test.assessment},
+				NodeHosts:          anchors,
 			})
 			hasHost := func() bool {
 				if got == nil {
@@ -318,6 +347,9 @@ func TestStagnationFindingHostAttribution(t *testing.T) {
 		Done: repeated, Findings: []*db.Node{directionFinding}, OverviewOK: true,
 		FindingAssessments: map[int64]db.FindingAssessment{
 			25: findingAssessment(db.FindingPending, false, hostB),
+		},
+		NodeHosts: map[int64][]string{
+			10: {hostA}, 20: {hostA}, 30: {hostA},
 		},
 	})
 	if got == nil {

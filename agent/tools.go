@@ -761,6 +761,17 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 		slog.Warn("[findings] failed to assess finding lifecycle for task summary", "err", findingAssessmentErr)
 	}
 	factNodes, factErr := t.ts.ListByKind(db.KindFact, 1000) // newest first
+	// Strict entity binding: resolve the structured host set of facts and the
+	// finished intents stagnation attributes progress to. A lookup failure
+	// leaves the map empty and marks the overview incomplete so host-scoped
+	// rules fail closed instead of guessing from payload text.
+	hostNodes := make([]*db.Node, 0, len(factNodes)+len(recentDone))
+	hostNodes = append(hostNodes, factNodes...)
+	hostNodes = append(hostNodes, recentDone...)
+	nodeHosts, nodeHostErr := t.ts.AssessNodeHosts(hostNodes)
+	if nodeHostErr != nil {
+		slog.Warn("[hosts] failed to resolve structured node hosts for task summary", "err", nodeHostErr)
+	}
 	// findings_total counts findings that are currently open for action. It
 	// excludes dismissed statuses, closed/risk-accepted rows and observations
 	// linked to a proof-valid canonical finding.
@@ -772,7 +783,7 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 	openForChains = append(openForChains, fr...)
 	openForChains = append(openForChains, running...)
 	openForChains = append(openForChains, paused...)
-	chains := perceiveUnlockedChainsWithAssessments(factNodes, vulnNodes, openForChains, findingAssessments)
+	chains := perceiveUnlockedChains(factNodes, vulnNodes, openForChains, findingAssessments, nodeHosts)
 	if len(chains) > 0 {
 		out["unlocked_chains"] = chains
 	}
@@ -817,7 +828,7 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 			}
 		}
 	}
-	overviewOK := allErr == nil && vulnErr == nil && factErr == nil && findingAssessmentErr == nil &&
+	overviewOK := allErr == nil && vulnErr == nil && factErr == nil && findingAssessmentErr == nil && nodeHostErr == nil &&
 		len(all) < 300 && len(vulnNodes) < 1000 && len(factNodes) < 1000
 	activeIntents := len(running) + len(paused)
 	if n, ok := out["frontier_open"].(int); ok {
@@ -826,6 +837,7 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 	if stagnation := detectInfoGainStagnation(stagnationInput{
 		Done: recentDone, Findings: vulnNodes, Facts: factNodes,
 		FindingAssessments: findingAssessments,
+		NodeHosts:          nodeHosts,
 		ActiveIntents:      activeIntents, HasUnlockedChains: len(chains) > 0,
 		HasOpenBlindspots: hasOpenBlindspots, OverviewOK: overviewOK,
 	}); stagnation != nil {

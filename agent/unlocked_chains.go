@@ -3,7 +3,6 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -26,11 +25,6 @@ type UnlockedChain struct {
 	Provenance    string   `json:"provenance"`
 }
 
-var (
-	chainHostRe = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b`)
-	chainIPRe   = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-)
-
 func chainText(n *db.Node) (summary, detail, evidence string) {
 	if n == nil {
 		return "", "", ""
@@ -45,61 +39,12 @@ func chainText(n *db.Node) (summary, detail, evidence string) {
 	return summary, detail, evidence
 }
 
-func normalizeChainHost(raw string) string {
-	raw = strings.TrimSpace(strings.ToLower(raw))
-	if raw == "" {
-		return ""
-	}
-	if i := strings.Index(raw, "://"); i >= 0 {
-		raw = raw[i+3:]
-	}
-	if cut := strings.IndexAny(raw, "/?# \t\r\n"); cut >= 0 {
-		raw = raw[:cut]
-	}
-	if at := strings.LastIndexByte(raw, '@'); at >= 0 {
-		raw = raw[at+1:]
-	}
-	if host, _, err := splitHostPortLoose(raw); err == nil && host != "" {
-		raw = host
-	}
-	raw = strings.Trim(raw, "[]")
-	raw = strings.TrimRight(raw, ".")
-	if !chainHostRe.MatchString(raw) && !chainIPRe.MatchString(raw) {
-		return ""
-	}
-	return raw
-}
-
 func splitHostPortLoose(raw string) (string, string, error) {
 	i := strings.LastIndexByte(raw, ':')
 	if i <= 0 || strings.Contains(raw[:i], ":") || strings.HasPrefix(raw, "[") {
 		return raw, "", nil
 	}
 	return raw[:i], raw[i+1:], nil
-}
-
-func extractFactHost(n *db.Node, texts ...string) string {
-	if n != nil {
-		_, scope := decodePayloadScope(n.Payload)
-		if scope != nil {
-			if h := normalizeChainHost(scope.Host); h != "" {
-				return h
-			}
-		}
-	}
-	for _, text := range texts {
-		if m := chainHostRe.FindString(text); m != "" {
-			if h := normalizeChainHost(m); h != "" {
-				return h
-			}
-		}
-		if m := chainIPRe.FindString(text); m != "" {
-			if h := normalizeChainHost(m); h != "" {
-				return h
-			}
-		}
-	}
-	return ""
 }
 
 func containsChainWord(low string, words ...string) bool {
@@ -147,11 +92,13 @@ func isAlreadyOpenKeyword(openTexts []string, host string, keywords ...string) b
 // rules over verified capabilities, actionable findings and open intents. It never
 // reads or emits credential values, never turns similarity into a merge, and
 // suppresses chains already covered by an open intent.
-func perceiveUnlockedChains(facts, findings, openIntents []*db.Node) []UnlockedChain {
-	return perceiveUnlockedChainsWithAssessments(facts, findings, openIntents, nil)
-}
-
-func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.Node, assessments map[int64]db.FindingAssessment) []UnlockedChain {
+//
+// Entity binding is strict: hosts come only from server-resolved asset anchors
+// (nodeHosts) and, for facts, a consistent observation_scope.host. Free text is
+// never parsed for a host, and a missing, contradictory or ambiguous binding
+// produces a gap instead of a cross-host/cross-actor bridge. Self-reported
+// observation_scope.actor values are not treated as verified identities.
+func perceiveUnlockedChains(facts, findings, openIntents []*db.Node, assessments map[int64]db.FindingAssessment, nodeHosts map[int64][]string) []UnlockedChain {
 	openTexts := make([]string, 0, len(openIntents))
 	for _, in := range openIntents {
 		summ, _, _ := chainText(in)
@@ -174,10 +121,7 @@ func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.No
 		if !ok {
 			continue
 		}
-		summ, detail, evidence := chainText(f)
-		host := extractFactHost(f, cp.Object, cp.Evidence, summ)
-		_ = detail
-		_ = evidence
+		host := strictNodeHost(f, nodeHosts[f.ID])
 		switch strings.ToLower(strings.TrimSpace(cp.Status)) {
 		case "held":
 			if cp.Verified {
@@ -188,7 +132,8 @@ func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.No
 		}
 	}
 
-	// Actionable findings indexed by coarse class and host.
+	// Actionable findings indexed by coarse class and structured host. A finding
+	// without a DB-resolved asset host produces no host-specific chain.
 	type findRef struct {
 		id   int64
 		host string
@@ -206,54 +151,34 @@ func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.No
 		if !findingOpenForAction(fd, assessments) {
 			continue
 		}
+		assessment := findingAssessmentFor(fd, assessments)
+		if len(assessment.Hosts) == 0 {
+			continue
+		}
 		vc, _ := p["vulnclass"].(string)
 		summ, detail, _ := chainText(fd)
 		low := strings.ToLower(vc + " " + summ + " " + detail)
-		host := extractFactHost(fd, vc, summ, detail)
-		if strings.Contains(low, "ssrf") || strings.Contains(low, "server-side request") ||
-			strings.Contains(low, "server side request") {
-			ssrfFindings = append(ssrfFindings, findRef{id: fd.ID, host: host, text: summ})
-		}
-		if containsChainWord(low, "idor", "bola") || strings.Contains(low, "broken object") ||
-			strings.Contains(low, "broken access control") || strings.Contains(low, "access control") {
-			objectFindings = append(objectFindings, findRef{id: fd.ID, host: host, text: summ})
-		}
-	}
-
-	// Distinct actor/holder names per host from verified capabilities/facts.
-	actorHosts := map[string]map[string][]int64{}
-	addActor := func(host, actor string, id int64) {
-		host = normalizeChainHost(host)
-		actor = strings.ToLower(strings.TrimSpace(actor))
-		if host == "" || actor == "" {
-			return
-		}
-		if actorHosts[host] == nil {
-			actorHosts[host] = map[string][]int64{}
-		}
-		if len(actorHosts[host][actor]) < 4 {
-			actorHosts[host][actor] = append(actorHosts[host][actor], id)
-		}
-	}
-	for _, h := range held {
-		addActor(h.host, h.cap.Holder, h.id)
-	}
-	for _, f := range facts {
-		if f == nil {
+		isSSRF := strings.Contains(low, "ssrf") || strings.Contains(low, "server-side request") ||
+			strings.Contains(low, "server side request")
+		isObject := containsChainWord(low, "idor", "bola") || strings.Contains(low, "broken object") ||
+			strings.Contains(low, "broken access control") || strings.Contains(low, "access control")
+		if !isSSRF && !isObject {
 			continue
 		}
-		if _, ok := isCapabilityNode(f); ok {
-			continue
+		seenHost := map[string]bool{}
+		for _, raw := range assessment.Hosts {
+			host := canonicalEntityHost(raw)
+			if host == "" || seenHost[host] {
+				continue
+			}
+			seenHost[host] = true
+			if isSSRF {
+				ssrfFindings = append(ssrfFindings, findRef{id: fd.ID, host: host, text: summ})
+			}
+			if isObject {
+				objectFindings = append(objectFindings, findRef{id: fd.ID, host: host, text: summ})
+			}
 		}
-		if !factNodeIsGain(f) {
-			continue
-		}
-		_, scope := decodePayloadScope(f.Payload)
-		if scope == nil || strings.TrimSpace(scope.Actor) == "" {
-			continue
-		}
-		summ, _, _ := chainText(f)
-		addActor(extractFactHost(f, summ), scope.Actor, f.ID)
 	}
 
 	var chains []UnlockedChain
@@ -268,7 +193,11 @@ func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.No
 		chains = append(chains, c)
 	}
 
-	// Rule 1: capability bridge (verified held -> open required).
+	// Rule 1: capability bridge (verified held -> open required). A bridge is
+	// emitted only when exactly one verified held capability is bound to the
+	// same structured host, holder and action verb; otherwise the missing
+	// binding is surfaced as a gap and the first held capability is never
+	// substituted.
 	for _, r := range required {
 		verb := strings.TrimSpace(r.cap.Verb)
 		obj := strings.TrimSpace(r.cap.Object)
@@ -278,30 +207,55 @@ func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.No
 		if isAlreadyOpenKeyword(openTexts, r.host, verb, obj) {
 			continue
 		}
-		host := r.host
-		var evidence []int64
-		prereq := []string{fmt.Sprintf("required(%s:%s:%s)", chainSafeLabel(r.cap.Holder, 48), chainSafeLabel(verb, 48), chainSafeLabel(obj, 64))}
-		next := fmt.Sprintf("acquire and verify the required capability %q on %q", chainSafeLabel(verb, 48), chainSafeLabel(obj, 64))
-		if len(held) > 0 {
-			h := held[0]
-			if host == "" {
-				host = h.host
+		holder := strings.TrimSpace(r.cap.Holder)
+		var matches []capRef
+		if r.host != "" && holder != "" && verb != "" {
+			for _, h := range held {
+				if h.id == r.id || h.host == "" || h.host != r.host {
+					continue
+				}
+				if !strings.EqualFold(strings.TrimSpace(h.cap.Holder), holder) {
+					continue
+				}
+				if !strings.EqualFold(strings.TrimSpace(h.cap.Verb), verb) {
+					continue
+				}
+				matches = append(matches, h)
 			}
+		}
+		evidence := []int64{r.id}
+		prereq := []string{fmt.Sprintf("required(%s:%s:%s)", chainSafeLabel(r.cap.Holder, 48), chainSafeLabel(verb, 48), chainSafeLabel(obj, 64))}
+		if len(matches) == 1 {
+			h := matches[0]
 			prereq = append([]string{fmt.Sprintf("held_verified(%s:%s:%s)", chainSafeLabel(h.cap.Holder, 48), chainSafeLabel(h.cap.Verb, 48), chainSafeLabel(h.cap.Object, 64))}, prereq...)
-			next = fmt.Sprintf("test whether held capability %q on %q can satisfy required capability %q on %q; only record it as held after verifying evidence",
-				chainSafeLabel(h.cap.Verb, 48), chainSafeLabel(h.cap.Object, 64), chainSafeLabel(verb, 48), chainSafeLabel(obj, 64))
-			evidence = append(evidence, h.id)
+			add(UnlockedChain{
+				RuleID: "capability_bridge", Priority: 95, Host: r.host,
+				Summary:       fmt.Sprintf("required capability %q on %q has one strictly matched held capability on the same host, holder and action", chainSafeLabel(verb, 48), chainSafeLabel(obj, 64)),
+				Prerequisites: prereq,
+				NextStep: fmt.Sprintf("test whether held capability %q on %q can satisfy required capability %q on %q; only record it as held after verifying evidence",
+					chainSafeLabel(h.cap.Verb, 48), chainSafeLabel(h.cap.Object, 64), chainSafeLabel(verb, 48), chainSafeLabel(obj, 64)),
+				EvidenceIDs: append([]int64{h.id}, evidence...), Provenance: provenanceNote,
+			})
+			continue
 		}
-		evidence = append(evidence, r.id)
-		rule := "capability_gap"
-		priority := 70
-		if len(held) > 0 {
-			rule, priority = "capability_bridge", 95
+		missing := "missing_binding(same_host+same_holder+same_verb)"
+		if r.host == "" {
+			missing = "unresolved_host_binding(record a consistent asset anchor or observation_scope.host)"
+		} else if len(matches) > 1 {
+			missing = fmt.Sprintf("ambiguous_held_candidates(%d)", len(matches))
+			for i, h := range matches {
+				if i < 4 {
+					evidence = append(evidence, h.id)
+				}
+			}
 		}
+		prereq = append(prereq, missing)
 		add(UnlockedChain{
-			RuleID: rule, Priority: priority, Host: host,
+			RuleID: "capability_gap", Priority: 70, Host: r.host,
 			Summary:       fmt.Sprintf("required capability %q on %q is not covered by an open intent", chainSafeLabel(verb, 48), chainSafeLabel(obj, 64)),
-			Prerequisites: prereq, NextStep: next, EvidenceIDs: evidence, Provenance: provenanceNote,
+			Prerequisites: prereq,
+			NextStep:      "record a consistent structured host binding and verify a held capability for the same holder and action before treating this as a bridge; do not assume a capability transfers across hosts, holders or actions",
+			EvidenceIDs:   evidence, Provenance: provenanceNote,
 		})
 	}
 
@@ -334,6 +288,9 @@ func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.No
 		ssrfLeads = append(ssrfLeads, ssrfLead{f.id, f.host, f.text})
 	}
 	for _, h := range held {
+		if h.host == "" {
+			continue
+		}
 		low := strings.ToLower(h.cap.Verb + " " + h.cap.Object + " " + h.cap.Evidence)
 		if strings.Contains(low, "ssrf") || strings.Contains(low, "server-side request") {
 			ssrfLeads = append(ssrfLeads, ssrfLead{h.id, h.host, h.cap.Verb})
@@ -352,7 +309,9 @@ func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.No
 		})
 	}
 
-	// Rule 4: object access matrix (BOLA/IDOR finding or >=2 actors on one host).
+	// Rule 4: object access matrix from an actionable object-access finding.
+	// Self-reported observation_scope.actor values are not verified identities,
+	// so they no longer generate a "multiple verified actors" chain.
 	for _, f := range objectFindings {
 		if isAlreadyOpenKeyword(openTexts, f.host, "bola", "idor", "matrix", "cross-actor", "object access") {
 			continue
@@ -363,31 +322,6 @@ func perceiveUnlockedChainsWithAssessments(facts, findings, openIntents []*db.No
 			Prerequisites: []string{"actionable_object_access_finding(" + displayChainHost(f.host) + ")", "second recorded actor/identity"},
 			NextStep:      "enumerate sibling object identifiers on the same route and replay the request with each recorded actor; compare responses with traffic_identity_diff and record a finding only on a verified cross-actor unauthorized success",
 			EvidenceIDs:   []int64{f.id}, Provenance: provenanceNote,
-		})
-	}
-	for host, actors := range actorHosts {
-		if len(actors) < 2 {
-			continue
-		}
-		if isAlreadyOpenKeyword(openTexts, host, "bola", "idor", "matrix", "cross-actor", "object access") {
-			continue
-		}
-		names := make([]string, 0, len(actors))
-		var evidence []int64
-		for actor, ids := range actors {
-			names = append(names, chainSafeLabel(actor, 32))
-			if len(ids) > 0 && len(evidence) < 4 {
-				evidence = append(evidence, ids[0])
-			}
-		}
-		slices.Sort(names)
-		slices.Sort(evidence)
-		add(UnlockedChain{
-			RuleID: "object_access_matrix", Priority: 78, Host: host,
-			Summary:       fmt.Sprintf("%d distinct actors/identities are verified on %s; an object-access matrix has not been opened", len(actors), displayChainHost(host)),
-			Prerequisites: []string{"multiple_verified_actors(" + displayChainHost(host) + "): " + strings.Join(names, ", ")},
-			NextStep:      "test whether one actor can access another actor's object on object-like routes for this host; compare both exchanges with traffic_identity_diff before claiming unauthorized access",
-			EvidenceIDs:   evidence, Provenance: provenanceNote,
 		})
 	}
 

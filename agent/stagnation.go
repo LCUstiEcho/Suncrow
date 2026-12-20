@@ -23,10 +23,13 @@ type stagnationInput struct {
 	Findings           []*db.Node
 	Facts              []*db.Node
 	FindingAssessments map[int64]db.FindingAssessment
-	ActiveIntents      int
-	HasUnlockedChains  bool
-	HasOpenBlindspots  bool
-	OverviewOK         bool
+	// NodeHosts holds the server-resolved structured host set per exploration
+	// node (asset anchors). Free text is never used for host attribution.
+	NodeHosts         map[int64][]string
+	ActiveIntents     int
+	HasUnlockedChains bool
+	HasOpenBlindspots bool
+	OverviewOK        bool
 }
 
 // factNodeIsGain reports whether a fact represents verified progress: a held
@@ -62,44 +65,21 @@ func factNodeIsGain(n *db.Node) bool {
 	}
 }
 
-func extractHostsFromText(texts ...string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, text := range texts {
-		for _, m := range chainHostRe.FindAllString(text, -1) {
-			if h := normalizeChainHost(m); h != "" && !seen[h] {
-				seen[h] = true
-				out = append(out, h)
-			}
-		}
-		for _, m := range chainIPRe.FindAllString(text, -1) {
-			if h := normalizeChainHost(m); h != "" && !seen[h] {
-				seen[h] = true
-				out = append(out, h)
-			}
-		}
-	}
-	return out
-}
-
-func nodeHostSet(n *db.Node) map[string]bool {
+// nodeHostSet returns the structured hosts a node is strictly bound to: the
+// asset anchors resolved by the database plus, for facts, a consistent
+// observation_scope.host. Text that merely mentions another host contributes
+// nothing.
+func nodeHostSet(n *db.Node, anchorHosts map[int64][]string) map[string]bool {
 	out := map[string]bool{}
 	if n == nil {
 		return out
 	}
-	if _, scope := decodePayloadScope(n.Payload); scope != nil {
-		if h := normalizeChainHost(scope.Host); h != "" {
-			out[h] = true
-		}
+	var anchors []string
+	if anchorHosts != nil {
+		anchors = anchorHosts[n.ID]
 	}
-	var p map[string]any
-	if json.Unmarshal(n.Payload, &p) == nil {
-		for _, k := range []string{"summary", "detail", "evidence", "vulnclass"} {
-			s, _ := p[k].(string)
-			for _, h := range extractHostsFromText(s) {
-				out[h] = true
-			}
-		}
+	for _, h := range strictNodeHostSet(n, anchors) {
+		out[h] = true
 	}
 	return out
 }
@@ -118,13 +98,15 @@ func collectStagnationGains(in stagnationInput) []stagnationGain {
 		}
 		hosts := map[string]bool{}
 		for _, host := range assessment.Hosts {
-			hosts[normalizeChainHost(host)] = true
+			if h := canonicalEntityHost(host); h != "" {
+				hosts[h] = true
+			}
 		}
 		gains = append(gains, stagnationGain{ID: f.ID, Hosts: hosts})
 	}
 	for _, f := range in.Facts {
 		if factNodeIsGain(f) {
-			gains = append(gains, stagnationGain{ID: f.ID, Hosts: nodeHostSet(f)})
+			gains = append(gains, stagnationGain{ID: f.ID, Hosts: nodeHostSet(f, in.NodeHosts)})
 		}
 	}
 	return gains
@@ -183,7 +165,7 @@ func detectInfoGainStagnation(in stagnationInput) map[string]any {
 		}
 		d, ok := dirs[fp]
 		if !ok {
-			d = &dir{firstID: n.ID, summary: summ, hosts: nodeHostSet(n)}
+			d = &dir{firstID: n.ID, summary: summ, hosts: nodeHostSet(n, in.NodeHosts)}
 			dirs[fp] = d
 			order = append(order, fp)
 		}
@@ -191,7 +173,7 @@ func detectInfoGainStagnation(in stagnationInput) map[string]any {
 			d.firstID = n.ID
 			d.summary = summ
 		}
-		for h := range nodeHostSet(n) {
+		for h := range nodeHostSet(n, in.NodeHosts) {
 			d.hosts[h] = true
 		}
 		d.repeats++
@@ -240,7 +222,7 @@ func detectInfoGainStagnation(in stagnationInput) map[string]any {
 	// Host-level zero-gain streaks over finished intents (chronological).
 	byHost := map[string][]*db.Node{}
 	for _, n := range in.Done {
-		for h := range nodeHostSet(n) {
+		for h := range nodeHostSet(n, in.NodeHosts) {
 			byHost[h] = append(byHost[h], n)
 		}
 	}
