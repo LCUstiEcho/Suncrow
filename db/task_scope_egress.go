@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"net/netip"
 	"strings"
 )
 
@@ -170,4 +171,50 @@ func (d *DB) TaskEgressGrants(taskID int64) ([]ScopeEgress, error) {
 		}
 	}
 	return out, nil
+}
+
+// ScopeGrantsCoverHost reports whether an operator-approved egress grant
+// covers host. A domain grant covers the domain itself and every subdomain; an
+// IP literal is covered only when it falls inside a granted CIDR/IP entry.
+// It mirrors the sandbox egress allowlist and the target gate's scope grant
+// check, so a read-only traffic tool can never see a host the approved scope
+// does not hold. host is a bare hostname or IP literal (callers strip any port
+// and URL first); casing and a trailing dot are not part of the match, and
+// grants are expected normalized as TaskEgressGrants returns them.
+func ScopeGrantsCoverHost(grants []ScopeEgress, host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+	if h == "" {
+		return false
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		addr = addr.Unmap()
+		for _, g := range grants {
+			if g.Kind != "cidr" {
+				continue
+			}
+			v := strings.TrimSpace(g.Value)
+			if pfx, perr := netip.ParsePrefix(v); perr == nil {
+				if pfx.Contains(addr) {
+					return true
+				}
+				continue
+			}
+			if a, aerr := netip.ParseAddr(v); aerr == nil && a.Unmap() == addr {
+				return true
+			}
+		}
+		return false
+	}
+	for _, g := range grants {
+		if g.Kind != "domain" {
+			continue
+		}
+		v := strings.ToLower(strings.TrimSpace(g.Value))
+		v = strings.TrimSuffix(strings.TrimPrefix(v, "*."), ".")
+		if v != "" && (h == v || strings.HasSuffix(h, "."+v)) {
+			return true
+		}
+	}
+	return false
 }

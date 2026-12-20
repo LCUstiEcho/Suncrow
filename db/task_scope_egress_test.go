@@ -340,3 +340,46 @@ VALUES ($1, $2, 'domain', 'kept.test')`, taskID, otherID); err != nil {
 		t.Fatalf("company-scoped key still collides on the same value: %v", err)
 	}
 }
+
+// TestScopeGrantsCoverHost pins the host matching rule the traffic owner scope
+// gate uses: a domain grant covers the domain itself and its subdomains only,
+// and an IP literal must fall inside a granted CIDR (or equal a single-IP grant).
+func TestScopeGrantsCoverHost(t *testing.T) {
+	grants := []ScopeEgress{
+		{Kind: "domain", Value: "example.com"},
+		{Kind: "domain", Value: "api.example.org"},
+		{Kind: "cidr", Value: "10.0.0.0/24"},
+		{Kind: "cidr", Value: "203.0.113.7"},
+		{Kind: "cidr", Value: "2001:db8::/32"},
+	}
+	cases := []struct {
+		host string
+		want bool
+	}{
+		{"example.com", true},
+		{"EXAMPLE.COM", true},
+		{"example.com.", true},
+		{"www.example.com", true},
+		{"a.b.example.com", true},
+		{"badexample.com", false},
+		{"example.com.evil.test", false},
+		{"example.org", false},
+		{"api.example.org", true},
+		{"10.0.0.7", true},
+		{"10.0.1.7", false},
+		{"203.0.113.7", true},
+		{"203.0.113.8", false},
+		{"2001:db8::1", true},
+		{"2001:db9::1", false},
+		{"", false},
+		{"not a host", false},
+	}
+	for _, tc := range cases {
+		if got := ScopeGrantsCoverHost(grants, tc.host); got != tc.want {
+			t.Errorf("ScopeGrantsCoverHost(%q) = %v, want %v", tc.host, got, tc.want)
+		}
+	}
+	if ScopeGrantsCoverHost(nil, "example.com") {
+		t.Error("no grants must cover nothing")
+	}
+}

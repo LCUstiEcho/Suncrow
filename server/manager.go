@@ -586,6 +586,17 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		}
 		if tr != nil {
 			m.traffic = tr
+			// The traffic analysis tools read hosts only inside the task's
+			// current operator-approved scope. The resolver is read on every
+			// host-scoped call so a revoked or narrowed grant takes effect
+			// immediately, and a failed lookup fails closed.
+			m.traffic.SetTaskHostScopeResolver(func(ctx context.Context, taskID int64, host string) (bool, error) {
+				grants, err := pg.TaskEgressGrants(taskID)
+				if err != nil {
+					return false, err
+				}
+				return pgdb.ScopeGrantsCoverHost(grants, host), nil
+			})
 			m.recordingTask = agent.RegisterRecordingProxyTaskURL(tr.TaskProxyURL)
 			m.reloadRewriteRules() // in place before the proxy accepts a connection
 			m.reloadTamperHooks()  // opt-in behind SUNCROW_TAMPER_HOOKS_ENABLED=1

@@ -182,7 +182,10 @@ func (s *Server) expandDeclaredSignalTargets(grants []db.ScopeEgress, scopeRows 
 		}
 	}
 	for _, row := range scopeRows {
-		if strings.EqualFold(strings.TrimSpace(row.Source), "auto") && !row.ApprovedByOperator {
+		// Only operator-approved rows grant a host to passive analysis.
+		// Agent-written, auto-derived and manual-but-unapproved rows are
+		// coverage proposals, not authorization.
+		if !row.ApprovedByOperator {
 			continue
 		}
 		switch row.Kind {

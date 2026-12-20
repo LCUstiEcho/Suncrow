@@ -576,60 +576,33 @@ func scopeGrantCover(grants []db.ScopeEgress, ct *checkedTarget) bool {
 	if len(grants) == 0 {
 		return false
 	}
-	inCIDR := func(v string, addr netip.Addr) bool {
-		if pfx, err := netip.ParsePrefix(v); err == nil {
-			return pfx.Contains(addr)
-		}
-		if a, err := netip.ParseAddr(v); err == nil {
-			return a.Unmap() == addr
-		}
+	if ct.Kind != TargetCIDR {
+		// A domain matches a granted domain or its parent domain; an IP literal
+		// (the resolver answer is not consulted, the written address is) must
+		// fall inside a granted CIDR. Shared with the traffic analysis owner
+		// scope gate so a read tool and the gate read the same rule.
+		return db.ScopeGrantsCoverHost(grants, ct.Host)
+	}
+	pfx, err := netip.ParsePrefix(ct.Host)
+	if err != nil {
 		return false
 	}
-	switch ct.Kind {
-	case TargetDomain:
-		h := strings.ToLower(strings.TrimSuffix(ct.Host, "."))
-		if h == "" {
-			return false
+	pfx = pfx.Masked()
+	for _, g := range grants {
+		if g.Kind != "cidr" {
+			continue
 		}
-		for _, g := range grants {
-			if g.Kind == "domain" && (h == g.Value || strings.HasSuffix(h, "."+g.Value)) {
-				return true
-			}
-		}
-	case TargetCIDR:
-		pfx, err := netip.ParsePrefix(ct.Host)
+		gp, err := netip.ParsePrefix(g.Value)
 		if err != nil {
-			return false
-		}
-		pfx = pfx.Masked()
-		for _, g := range grants {
-			if g.Kind != "cidr" {
+			a, aerr := netip.ParseAddr(g.Value)
+			if aerr != nil {
 				continue
 			}
-			gp, err := netip.ParsePrefix(g.Value)
-			if err != nil {
-				a, aerr := netip.ParseAddr(g.Value)
-				if aerr != nil {
-					continue
-				}
-				gp = netip.PrefixFrom(a, a.BitLen())
-			}
-			gp = gp.Masked()
-			if gp.Bits() <= pfx.Bits() && gp.Contains(pfx.Addr().Unmap()) {
-				return true
-			}
+			gp = netip.PrefixFrom(a, a.BitLen())
 		}
-	default: // an IP literal; the resolver answer is not consulted, the written address is
-		h := strings.TrimPrefix(strings.TrimSuffix(ct.Host, "]"), "[")
-		addr, err := netip.ParseAddr(h)
-		if err != nil {
-			return false
-		}
-		addr = addr.Unmap()
-		for _, g := range grants {
-			if g.Kind == "cidr" && inCIDR(g.Value, addr) {
-				return true
-			}
+		gp = gp.Masked()
+		if gp.Bits() <= pfx.Bits() && gp.Contains(pfx.Addr().Unmap()) {
+			return true
 		}
 	}
 	return false

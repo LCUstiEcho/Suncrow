@@ -69,6 +69,27 @@ func (t *Traffic) ExchangeExistsForTask(ctx context.Context, taskID int64, id st
 	return true, nil
 }
 
+// ExchangeHostForTask returns the recorded host of an exchange owned by taskID.
+// ok is false when the exchange is missing or attributed to another task (or an
+// unowned one); query errors are returned rather than treated as a miss.
+func (t *Traffic) ExchangeHostForTask(ctx context.Context, taskID int64, id string) (string, bool, error) {
+	if t == nil || t.db == nil {
+		return "", false, errors.New("traffic recording store unavailable")
+	}
+	if taskID <= 0 {
+		return "", false, nil
+	}
+	var host string
+	err := t.db.QueryRowContext(ctx, `SELECT COALESCE(host,'') FROM exchanges WHERE id=? AND task_id=?`, id, strconv.FormatInt(taskID, 10)).Scan(&host)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return host, true, nil
+}
+
 func (t *Traffic) ReadEvidence(ctx context.Context, ids []string, consume func(EvidenceExchange) error) error {
 	if t == nil {
 		return errors.New("traffic recording store unavailable")

@@ -3,6 +3,7 @@ package traffic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +23,20 @@ func callAnalysisTool(t *testing.T, tr *Traffic, name string, ctx context.Contex
 	}
 	t.Fatalf("tool %s not found", name)
 	return false, ""
+}
+
+// allowTrafficHosts installs a test scope resolver that only covers the given
+// hosts per task: a host covers itself and its subdomains.
+func allowTrafficHosts(t *testing.T, tr *Traffic, hosts map[int64][]string) {
+	t.Helper()
+	tr.SetTaskHostScopeResolver(func(_ context.Context, taskID int64, host string) (bool, error) {
+		for _, allowed := range hosts[taskID] {
+			if host == allowed || strings.HasSuffix(host, "."+allowed) {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
 }
 
 func scopeFlowsToTask(t *testing.T, tr *Traffic, taskID int64, marker string) []string {
@@ -156,6 +171,7 @@ func TestAnalysisToolsRequireTaskReadingDomain(t *testing.T) {
 
 func TestAnalysisToolsAreScopedToTask(t *testing.T) {
 	tr, _ := openTraffic(t)
+	allowTrafficHosts(t, tr, map[int64][]string{101: {"scope.example.test"}, 202: {"scope.example.test"}})
 	a, b := seedScopedTraffic(t, tr)
 	ctxA := WithReadTaskIDs(context.Background(), []int64{101})
 	ctxB := WithReadTaskIDs(context.Background(), []int64{202})
@@ -235,6 +251,7 @@ func TestAnalysisToolsAreScopedToTask(t *testing.T) {
 
 func TestPairAnalysisToolsRejectCrossTaskIDs(t *testing.T) {
 	tr, _ := openTraffic(t)
+	allowTrafficHosts(t, tr, map[int64][]string{101: {"scope.example.test"}, 202: {"scope.example.test"}})
 	_, _ = seedScopedTraffic(t, tr)
 	ctxA := WithReadTaskIDs(context.Background(), []int64{101})
 	ctxB := WithReadTaskIDs(context.Background(), []int64{202})
@@ -277,6 +294,96 @@ func TestPairAnalysisToolsRejectCrossTaskIDs(t *testing.T) {
 		isErr, text := callAnalysisTool(t, tr, tc.name, tc.ctx, tc.args)
 		if !isErr || !strings.Contains(text, "not recorded for this task") {
 			t.Fatalf("%s must reject out-of-domain ids: isErr=%v %q", tc.name, isErr, text)
+		}
+	}
+}
+
+func TestAnalysisToolsRequireOwnerScopeHost(t *testing.T) {
+	tr, _ := openTraffic(t)
+	_, _ = seedScopedTraffic(t, tr)
+	blind := exchangesByURLFragment(t, tr, "/task-a/blind")
+	ident := exchangesByURLFragment(t, tr, "/task-a/v1/orders")
+	if len(blind) < 2 || len(ident) < 2 {
+		t.Fatalf("fixture incomplete: blind=%d ident=%d", len(blind), len(ident))
+	}
+	ctxA := WithReadTaskIDs(context.Background(), []int64{101})
+	ctxB := WithReadTaskIDs(context.Background(), []int64{202})
+
+	hostCalls := []struct {
+		name string
+		args string
+	}{
+		{"traffic_surface", `{"host":"scope.example.test"}`},
+		{"traffic_signals", `{"host":"scope.example.test"}`},
+		{"traffic_access_gaps", `{"host":"scope.example.test"}`},
+		{"traffic_object_flow", `{"host":"scope.example.test"}`},
+		{"traffic_ai_surface", `{"host":"scope.example.test"}`},
+	}
+	pairCalls := []struct {
+		name string
+		args string
+	}{
+		{"traffic_blind_diff", `{"baseline_ids":["` + blind[0] + `"],"probe_ids":["` + blind[1] + `"]}`},
+		{"traffic_identity_diff", `{"baseline_id":"` + ident[0] + `","comparison_id":"` + ident[1] + `"}`},
+	}
+	allCalls := append(append([]struct {
+		name string
+		args string
+	}{}, hostCalls...), pairCalls...)
+
+	// Without an installed resolver every analysis tool fails closed.
+	tr.SetTaskHostScopeResolver(nil)
+	for _, tc := range allCalls {
+		isErr, text := callAnalysisTool(t, tr, tc.name, ctxA, tc.args)
+		if !isErr || !strings.Contains(text, "no scope resolver") {
+			t.Fatalf("%s without a scope resolver must fail closed: isErr=%v %q", tc.name, isErr, text)
+		}
+	}
+
+	// A resolver saying "not in scope" refuses every tool, host content or not.
+	tr.SetTaskHostScopeResolver(func(context.Context, int64, string) (bool, error) { return false, nil })
+	for _, tc := range allCalls {
+		isErr, text := callAnalysisTool(t, tr, tc.name, ctxA, tc.args)
+		if !isErr || !strings.Contains(text, "not in the task's current operator-approved scope") {
+			t.Fatalf("%s for an out-of-scope host must be refused: isErr=%v %q", tc.name, isErr, text)
+		}
+	}
+
+	// A resolver failure is an error, never a silent allow.
+	tr.SetTaskHostScopeResolver(func(context.Context, int64, string) (bool, error) {
+		return false, errors.New("scope layer unreachable")
+	})
+	for _, tc := range allCalls {
+		isErr, text := callAnalysisTool(t, tr, tc.name, ctxA, tc.args)
+		if !isErr || !strings.Contains(text, "scope layer unreachable") {
+			t.Fatalf("%s must propagate a scope lookup failure: isErr=%v %q", tc.name, isErr, text)
+		}
+	}
+
+	// The approved host works in every accepted form, and the scope is per task:
+	// task 202 has no approved host even though task 101 does.
+	allowTrafficHosts(t, tr, map[int64][]string{101: {"scope.example.test"}})
+	for _, tc := range allCalls {
+		if isErr, text := callAnalysisTool(t, tr, tc.name, ctxA, tc.args); isErr {
+			t.Fatalf("%s for an approved in-task host refused: %s", tc.name, text)
+		}
+	}
+	for _, form := range []string{"scope.example.test:8443", "http://scope.example.test:8443/path?x=1", "SCOPE.example.test."} {
+		args := `{"host":"` + form + `"}`
+		if isErr, text := callAnalysisTool(t, tr, "traffic_surface", ctxA, args); isErr {
+			t.Fatalf("traffic_surface for approved host %q refused: %s", form, text)
+		}
+	}
+	if isErr, text := callAnalysisTool(t, tr, "traffic_surface", ctxB, `{"host":"scope.example.test"}`); !isErr || !strings.Contains(text, "approved scope") {
+		t.Fatalf("task 202 must not inherit task 101's approved host: isErr=%v %q", isErr, text)
+	}
+
+	// Revoking the host takes effect on the next call with no cache.
+	tr.SetTaskHostScopeResolver(func(context.Context, int64, string) (bool, error) { return false, nil })
+	for _, tc := range allCalls {
+		isErr, text := callAnalysisTool(t, tr, tc.name, ctxA, tc.args)
+		if !isErr || !strings.Contains(text, "approved scope") {
+			t.Fatalf("%s must refuse after the host is revoked: isErr=%v %q", tc.name, isErr, text)
 		}
 	}
 }

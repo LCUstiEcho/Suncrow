@@ -289,6 +289,11 @@ type Traffic struct {
 	// taskAuthKey signs per-task attribution credentials (TaskProxyURL). It is
 	// generated per proxy instance so a client cannot forge another task's id.
 	taskAuthKey []byte
+	// taskHostScope verifies a requested host against the task's current
+	// operator-approved scope. The server installs the database-backed resolver
+	// once at startup; nil fails closed so a standalone Traffic cannot read a
+	// host the task was never granted.
+	taskHostScope atomic.Pointer[TaskHostScopeResolver]
 	// connTasks maps a client connection to the task that authenticated it;
 	// flowTasks keeps that attribution for a flow whose connection goes away
 	// before its exchange is written.
