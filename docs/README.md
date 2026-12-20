@@ -56,6 +56,7 @@ in Chinese.
 | [`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md) | Findings page review: counting and asset model consistency, query and refresh cost, interaction cleanup. | Design / Implemented |
 | [`risk-calendar-review-and-optimization.zh-CN.md`](risk-calendar-review-and-optimization.zh-CN.md) | Risk calendar review and optimization: triage queue, explicit risk–asset–finding links, evidence grade and human-status separation. | Design / Implemented |
 | [`risk-asset-company-review-and-optimization.zh-CN.md`](risk-asset-company-review-and-optimization.zh-CN.md) | Risk / asset / company optimization: unified finding facts, risk triage queue, company decision summary, asset-gap queue, snapshots and structured diffs, change alerts and entry-priority feedback. | Design / Implemented |
+| [`risk-ai-review-design.zh-CN.md`](risk-ai-review-design.zh-CN.md) | Risk AI review design: deterministic rule triage, AI review suggestions and bounded verification, kept separate from evidence grade and human disposition. | Design / Roadmap |
 | [`collection-plugins.zh-CN.md`](collection-plugins.zh-CN.md) | Declarative HTTP JSON collector manifests, Ed25519 signatures, registries, quarantine and revocation. | Guide |
 | [`asset-ingest-hooks.zh-CN.md`](asset-ingest-hooks.zh-CN.md) | Durable outbox delivery, HMAC signing, filters, SSRF guards and retry semantics. | Guide |
 | [`scan-content-sources.zh-CN.md`](scan-content-sources.zh-CN.md) | Signed scan-content sources, update flow and verification rules. | Guide |

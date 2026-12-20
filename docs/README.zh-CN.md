@@ -54,6 +54,7 @@ English: [Documentation index](README.md)
 | [`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md) | 发现页评审：计数与资产口径一致、查询与刷新成本、交互收敛。 | 设计 / 已实施 |
 | [`risk-calendar-review-and-optimization.zh-CN.md`](risk-calendar-review-and-optimization.zh-CN.md) | 风险日历评审与优化：处置队列、显式风险—资产—发现关联、证据等级与人工状态分离。 | 设计 / 已实施 |
 | [`risk-asset-company-review-and-optimization.zh-CN.md`](risk-asset-company-review-and-optimization.zh-CN.md) | 风险 / 资产 / 企业优化：统一发现事实口径、风险处置队列、企业决策摘要、资产缺口队列、快照与结构化差异、变化提醒及入口评分反馈。 | 设计 / 已实施 |
+| [`risk-ai-review-design.zh-CN.md`](risk-ai-review-design.zh-CN.md) | 风险 AI 复核设计：确定性规则降噪、AI 复核建议与受限自动验证；独立于证据等级与人工处置。 | 设计 / 路线图 |
 | [`collection-plugins.zh-CN.md`](collection-plugins.zh-CN.md) | 声明式 HTTP JSON 采集清单、Ed25519 签名、注册源、隔离与撤销。 | 指南 |
 | [`asset-ingest-hooks.zh-CN.md`](asset-ingest-hooks.zh-CN.md) | 持久化 outbox 投递、HMAC 签名、过滤、SSRF 防护与重试语义。 | 指南 |
 | [`scan-content-sources.zh-CN.md`](scan-content-sources.zh-CN.md) | 签名扫描内容源、更新流程与校验规则。 | 指南 |
