@@ -517,8 +517,7 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
               {t("Ranking feedback")}
               {selected.feedback?.active && (
                 <span className="ml-1.5 text-[10px] text-sky-600 dark:text-sky-400">
-                  {feedbackVerdictLabel(selected.feedback.verdict)} ·{" "}
-                  {selected.feedback.adjustment > 0 ? "+" : ""}
+                  {feedbackVerdictLabel(selected.feedback.verdict)} · {selected.feedback.adjustment > 0 ? "+" : ""}
                   {selected.feedback.adjustment}
                 </span>
               )}
@@ -584,7 +583,9 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
               </Button>
             </div>
             <p className="mt-1 text-[10px] text-muted-foreground">
-              {t("Feedback adjusts ranking for its validity window only; the derived score and global weights stay unchanged.")}
+              {t(
+                "Feedback adjusts ranking for its validity window only; the derived score and global weights stay unchanged.",
+              )}
             </p>
             {feedbackError && (
               <div role="alert" className="mt-1 text-destructive text-xs">

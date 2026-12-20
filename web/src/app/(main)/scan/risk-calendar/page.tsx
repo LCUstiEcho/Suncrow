@@ -610,335 +610,341 @@ export default function RiskCalendarPage() {
         <>
           {error ? <Card className="border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-500">{error}</Card> : null}
 
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <KpiCard
-          label={t("Selected day intel")}
-          value={intelMetric(data?.totals.intel)}
-          sub={t("External intelligence activity")}
-          icon={RadarIcon}
-        />
-        <KpiCard
-          label={t("CISA due date passed")}
-          value={kevMetric(data?.cisa_due_passed.count)}
-          sub={
-            data && hasKEVSnapshot
-              ? t("Matched external assets: {count}", { count: data.cisa_due_passed.affected_assets })
-              : "—"
-          }
-          icon={ServerIcon}
-          tone="text-rose-500"
-        />
-        <KpiCard
-          label={t("CISA due within {days} days", { days: data?.due_soon_days ?? 7 })}
-          value={kevMetric(data?.cisa_due_in_7d.count)}
-          sub={
-            data && hasKEVSnapshot
-              ? t("Matched external assets: {count}", { count: data.cisa_due_in_7d.affected_assets })
-              : "—"
-          }
-          icon={ShieldAlertIcon}
-          tone="text-amber-500"
-        />
-        <KpiCard
-          label={t("New findings")}
-          value={findingMetric(data?.totals.findings)}
-          sub={t("Internal findings on the selected day")}
-          icon={BugIcon}
-          tone="text-emerald-500"
-        />
-      </div>
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <KpiCard
+              label={t("Selected day intel")}
+              value={intelMetric(data?.totals.intel)}
+              sub={t("External intelligence activity")}
+              icon={RadarIcon}
+            />
+            <KpiCard
+              label={t("CISA due date passed")}
+              value={kevMetric(data?.cisa_due_passed.count)}
+              sub={
+                data && hasKEVSnapshot
+                  ? t("Matched external assets: {count}", { count: data.cisa_due_passed.affected_assets })
+                  : "—"
+              }
+              icon={ServerIcon}
+              tone="text-rose-500"
+            />
+            <KpiCard
+              label={t("CISA due within {days} days", { days: data?.due_soon_days ?? 7 })}
+              value={kevMetric(data?.cisa_due_in_7d.count)}
+              sub={
+                data && hasKEVSnapshot
+                  ? t("Matched external assets: {count}", { count: data.cisa_due_in_7d.affected_assets })
+                  : "—"
+              }
+              icon={ShieldAlertIcon}
+              tone="text-amber-500"
+            />
+            <KpiCard
+              label={t("New findings")}
+              value={findingMetric(data?.totals.findings)}
+              sub={t("Internal findings on the selected day")}
+              icon={BugIcon}
+              tone="text-emerald-500"
+            />
+          </div>
 
           <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:auto-rows-fr xl:grid-cols-[minmax(0,1fr)_clamp(360px,28vw,560px)]">
-        <Card className="flex min-h-0 flex-col p-0">
-          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-            <div className="min-w-0">
-              <div className="text-sm font-semibold">{monthTitle(month)}</div>
-              <div className="mt-0.5 text-[10px] text-muted-foreground">
-                {t("{count} days", { count: daysInMonth })}
-              </div>
-            </div>
-            <div className="ml-auto flex items-center gap-1">
-              <Button
-                variant="outline"
-                size="icon-sm"
-                aria-label={t("Previous month")}
-                onClick={() => {
-                  const next = shiftMonth(month, -1);
-                  chooseDate(next, `${next}-01`);
-                }}
-              >
-                <ChevronLeftIcon className="size-4" />
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  chooseDate(today.slice(0, 7), today);
-                }}
-              >
-                {t("Today")}
-              </Button>
-              <Button
-                variant="outline"
-                size="icon-sm"
-                aria-label={t("Next month")}
-                onClick={() => {
-                  const next = shiftMonth(month, 1);
-                  chooseDate(next, `${next}-01`);
-                }}
-              >
-                <ChevronRightIcon className="size-4" />
-              </Button>
-            </div>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-auto">
-            <div className="flex h-full min-w-[640px] flex-col">
-              <div className="grid shrink-0 grid-cols-7 border-b bg-muted/20 text-[10px] font-medium text-muted-foreground">
-                {weekdays.map((label) => (
-                  <div key={label} className="px-2 py-1.5">
-                    {label}
+            <Card className="flex min-h-0 flex-col p-0">
+              <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">{monthTitle(month)}</div>
+                  <div className="mt-0.5 text-[10px] text-muted-foreground">
+                    {t("{count} days", { count: daysInMonth })}
                   </div>
-                ))}
+                </div>
+                <div className="ml-auto flex items-center gap-1">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={t("Previous month")}
+                    onClick={() => {
+                      const next = shiftMonth(month, -1);
+                      chooseDate(next, `${next}-01`);
+                    }}
+                  >
+                    <ChevronLeftIcon className="size-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      chooseDate(today.slice(0, 7), today);
+                    }}
+                  >
+                    {t("Today")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={t("Next month")}
+                    onClick={() => {
+                      const next = shiftMonth(month, 1);
+                      chooseDate(next, `${next}-01`);
+                    }}
+                  >
+                    <ChevronRightIcon className="size-4" />
+                  </Button>
+                </div>
               </div>
-              <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-7">
-                {Array.from({ length: cellCount }, (_, index) => {
-                  const dayNumber = index - firstWeekday + 1;
-                  if (dayNumber < 1 || dayNumber > daysInMonth) {
-                    return <div key={`pad-${index}`} className="min-h-[86px] border-l border-t bg-muted/5" />;
-                  }
-                  const key = `${month}-${pad(dayNumber)}`;
-                  const row = byDate.get(key);
-                  const due = upcomingByDate.get(key);
-                  const selected = key === day;
-                  const isToday = key === today;
-                  const future = key > today;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => chooseDate(month, key)}
-                      className={cn(
-                        "relative flex min-h-[86px] flex-col border-l border-t p-1.5 text-left transition-colors hover:bg-muted/30",
-                        row?.affected && "bg-primary/[0.04]",
-                        future && !row?.findings && "text-muted-foreground",
-                        selected && "bg-primary/10 ring-2 ring-inset ring-primary/60",
-                        !selected && isToday && "ring-1 ring-inset ring-primary/35",
-                      )}
-                    >
-                      <div className="flex items-center gap-1">
-                        <span className="text-[11px] font-medium tabular-nums">{dayNumber}</span>
-                        {row?.kev ? <span className="ml-auto size-1.5 rounded-full bg-rose-500" title="KEV" /> : null}
+
+              <div className="min-h-0 flex-1 overflow-auto">
+                <div className="flex h-full min-w-[640px] flex-col">
+                  <div className="grid shrink-0 grid-cols-7 border-b bg-muted/20 text-[10px] font-medium text-muted-foreground">
+                    {weekdays.map((label) => (
+                      <div key={label} className="px-2 py-1.5">
+                        {label}
                       </div>
-                      {row?.intel ? (
-                        <span className="mt-0.5 text-[9px] tabular-nums text-muted-foreground">{row.intel}</span>
-                      ) : null}
-                      {due ? (
-                        <span className="mt-1 w-fit rounded border border-amber-500/30 bg-amber-500/10 px-1 text-[9px] text-amber-500">
-                          {t("KEV")} {due.kev}
-                        </span>
-                      ) : null}
-                      <div className="mt-auto flex items-end justify-between gap-1 pt-1">
-                        <span
+                    ))}
+                  </div>
+                  <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-7">
+                    {Array.from({ length: cellCount }, (_, index) => {
+                      const dayNumber = index - firstWeekday + 1;
+                      if (dayNumber < 1 || dayNumber > daysInMonth) {
+                        return <div key={`pad-${index}`} className="min-h-[86px] border-l border-t bg-muted/5" />;
+                      }
+                      const key = `${month}-${pad(dayNumber)}`;
+                      const row = byDate.get(key);
+                      const due = upcomingByDate.get(key);
+                      const selected = key === day;
+                      const isToday = key === today;
+                      const future = key > today;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => chooseDate(month, key)}
                           className={cn(
-                            "text-[9px] tabular-nums",
-                            row?.affected ? "font-medium text-primary" : "text-muted-foreground/60",
+                            "relative flex min-h-[86px] flex-col border-l border-t p-1.5 text-left transition-colors hover:bg-muted/30",
+                            row?.affected && "bg-primary/[0.04]",
+                            future && !row?.findings && "text-muted-foreground",
+                            selected && "bg-primary/10 ring-2 ring-inset ring-primary/60",
+                            !selected && isToday && "ring-1 ring-inset ring-primary/35",
                           )}
                         >
-                          {row?.affected ? `${t("Assets")} ${row.affected}` : ""}
-                        </span>
-                        {row?.findings ? (
-                          <span className="inline-flex items-center gap-0.5 text-[9px] text-emerald-500">
-                            <BugIcon className="size-2.5" />
-                            {row.findings}
+                          <div className="flex items-center gap-1">
+                            <span className="text-[11px] font-medium tabular-nums">{dayNumber}</span>
+                            {row?.kev ? (
+                              <span className="ml-auto size-1.5 rounded-full bg-rose-500" title="KEV" />
+                            ) : null}
+                          </div>
+                          {row?.intel ? (
+                            <span className="mt-0.5 text-[9px] tabular-nums text-muted-foreground">{row.intel}</span>
+                          ) : null}
+                          {due ? (
+                            <span className="mt-1 w-fit rounded border border-amber-500/30 bg-amber-500/10 px-1 text-[9px] text-amber-500">
+                              {t("KEV")} {due.kev}
+                            </span>
+                          ) : null}
+                          <div className="mt-auto flex items-end justify-between gap-1 pt-1">
+                            <span
+                              className={cn(
+                                "text-[9px] tabular-nums",
+                                row?.affected ? "font-medium text-primary" : "text-muted-foreground/60",
+                              )}
+                            >
+                              {row?.affected ? `${t("Assets")} ${row.affected}` : ""}
+                            </span>
+                            {row?.findings ? (
+                              <span className="inline-flex items-center gap-0.5 text-[9px] text-emerald-500">
+                                <BugIcon className="size-2.5" />
+                                {row.findings}
+                              </span>
+                            ) : null}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-[10px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-sm bg-primary/20" />
+                  {t("External intel")}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-1.5 rounded-full bg-rose-500" />
+                  {t("KEV")}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <BugIcon className="size-3 text-emerald-500" />
+                  {t("Internal finding")}
+                </span>
+                <span className="ml-auto">{t("Click a day to inspect its events")}</span>
+              </div>
+            </Card>
+
+            <Card className="flex min-h-[420px] flex-col overflow-hidden p-0">
+              <div className="border-b px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="rounded-md bg-primary/10 p-1.5 text-primary">
+                    <CalendarDaysIcon className="size-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold">{day}</div>
+                    <div className="text-[10px] text-muted-foreground">{monthTitle(month)}</div>
+                  </div>
+                  <Badge variant="outline" className="ml-auto shrink-0 text-[10px]">
+                    {t("Risk overview")}
+                  </Badge>
+                </div>
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  <DayMetric label={t("External intel")} value={intelMetric(data?.event_total)} />
+                  <DayMetric
+                    label={t("Affected assets")}
+                    value={intelMetric(data?.totals.affected)}
+                    tone="text-primary"
+                  />
+                  <DayMetric label={t("Findings")} value={findingMetric(data?.finding_total)} tone="text-emerald-500" />
+                </div>
+              </div>
+
+              <Tabs
+                value={inspectorTab}
+                onValueChange={(value) => setInspectorTab(value as typeof inspectorTab)}
+                className="flex min-h-0 flex-1 flex-col gap-0"
+              >
+                <div className="border-b p-2">
+                  <TabsList className="grid w-full grid-cols-3">
+                    <TabsTrigger value="external" className="min-w-0 gap-1 px-2 text-xs">
+                      <RadarIcon className="size-3.5" />
+                      <span className="truncate">{t("External intel")}</span>
+                      <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
+                        {intelMetric(data?.event_total)}
+                      </Badge>
+                    </TabsTrigger>
+                    <TabsTrigger value="internal" className="min-w-0 gap-1 px-2 text-xs">
+                      <BugIcon className="size-3.5" />
+                      <span className="truncate">{t("Findings")}</span>
+                      <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
+                        {findingMetric(data?.finding_total)}
+                      </Badge>
+                    </TabsTrigger>
+                    <TabsTrigger value="kev" className="min-w-0 gap-1 px-2 text-xs">
+                      <ShieldAlertIcon className="size-3.5 text-rose-500" />
+                      <span>{t("KEV")}</span>
+                      <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
+                        {data && hasKEVSnapshot ? upcomingTotal : "—"}
+                      </Badge>
+                    </TabsTrigger>
+                  </TabsList>
+                </div>
+
+                <TabsContent
+                  value="external"
+                  className="m-0 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2"
+                >
+                  {loading && !data ? (
+                    <div className="space-y-2 p-2">
+                      <Skeleton className="h-12 w-full" />
+                      <Skeleton className="h-12 w-full" />
+                      <Skeleton className="h-12 w-full" />
+                      <span className="sr-only">{t("Loading risk calendar")}</span>
+                    </div>
+                  ) : (
+                    <>
+                      {data?.events.length ? (
+                        data.events.map((event) => <EventRow key={event.cve_id} event={event} />)
+                      ) : (
+                        <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                          {t("No intel events for this day")}
+                        </div>
+                      )}
+                      {!data?.events.length && !hasIntelSnapshot ? (
+                        <div className="rounded-lg border border-dashed p-3 text-center text-[10px] text-muted-foreground">
+                          {t("No intel data yet. The first sync runs automatically after startup.")}
+                        </div>
+                      ) : null}
+                      {data?.event_has_more ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          disabled={loadingMore === "events"}
+                          onClick={() => void loadMoreEvents()}
+                        >
+                          {t("Load more events ({shown} of {total})", {
+                            shown: data.events.length,
+                            total: data.event_total,
+                          })}
+                        </Button>
+                      ) : null}
+                    </>
+                  )}
+                </TabsContent>
+
+                <TabsContent
+                  value="internal"
+                  className="m-0 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2"
+                >
+                  {loading && !data ? (
+                    <div className="space-y-2 p-2">
+                      <Skeleton className="h-12 w-full" />
+                      <Skeleton className="h-12 w-full" />
+                    </div>
+                  ) : (
+                    <>
+                      {data?.findings.length ? (
+                        data.findings.map((finding) => <FindingRow key={finding.id} finding={finding} />)
+                      ) : (
+                        <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                          {t("No findings for this day")}
+                        </div>
+                      )}
+                      {data?.finding_has_more ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          disabled={loadingMore === "findings"}
+                          onClick={() => void loadMoreFindings()}
+                        >
+                          {t("Load more findings ({shown} of {total})", {
+                            shown: data.findings.length,
+                            total: data.finding_total,
+                          })}
+                        </Button>
+                      ) : null}
+                    </>
+                  )}
+                </TabsContent>
+
+                <TabsContent value="kev" className="m-0 min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+                  <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                    {t("Upcoming CISA due references")}
+                  </div>
+                  {!hasKEVSnapshot ? (
+                    <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                      {t("CISA KEV data has not synced yet")}
+                    </div>
+                  ) : null}
+                  {hasKEVSnapshot && data?.upcoming.length
+                    ? data.upcoming.map((item) => (
+                        <div
+                          key={item.date}
+                          className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] hover:bg-muted/40"
+                        >
+                          <span className="font-mono text-[10px] text-amber-500">{shortDate(item.date)}</span>
+                          <span className="text-muted-foreground">{t("{count} KEV", { count: item.kev })}</span>
+                          <span className="ml-auto text-[10px] text-muted-foreground">
+                            {t("Affected {count} assets", { count: item.affected })}
                           </span>
-                        ) : null}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-[10px] text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2 rounded-sm bg-primary/20" />
-              {t("External intel")}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-1.5 rounded-full bg-rose-500" />
-              {t("KEV")}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <BugIcon className="size-3 text-emerald-500" />
-              {t("Internal finding")}
-            </span>
-            <span className="ml-auto">{t("Click a day to inspect its events")}</span>
-          </div>
-        </Card>
-
-        <Card className="flex min-h-[420px] flex-col overflow-hidden p-0">
-          <div className="border-b px-4 py-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="rounded-md bg-primary/10 p-1.5 text-primary">
-                <CalendarDaysIcon className="size-3.5" />
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold">{day}</div>
-                <div className="text-[10px] text-muted-foreground">{monthTitle(month)}</div>
-              </div>
-              <Badge variant="outline" className="ml-auto shrink-0 text-[10px]">
-                {t("Risk overview")}
-              </Badge>
-            </div>
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              <DayMetric label={t("External intel")} value={intelMetric(data?.event_total)} />
-              <DayMetric label={t("Affected assets")} value={intelMetric(data?.totals.affected)} tone="text-primary" />
-              <DayMetric label={t("Findings")} value={findingMetric(data?.finding_total)} tone="text-emerald-500" />
-            </div>
-          </div>
-
-          <Tabs
-            value={inspectorTab}
-            onValueChange={(value) => setInspectorTab(value as typeof inspectorTab)}
-            className="flex min-h-0 flex-1 flex-col gap-0"
-          >
-            <div className="border-b p-2">
-              <TabsList className="grid w-full grid-cols-3">
-                <TabsTrigger value="external" className="min-w-0 gap-1 px-2 text-xs">
-                  <RadarIcon className="size-3.5" />
-                  <span className="truncate">{t("External intel")}</span>
-                  <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
-                    {intelMetric(data?.event_total)}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="internal" className="min-w-0 gap-1 px-2 text-xs">
-                  <BugIcon className="size-3.5" />
-                  <span className="truncate">{t("Findings")}</span>
-                  <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
-                    {findingMetric(data?.finding_total)}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="kev" className="min-w-0 gap-1 px-2 text-xs">
-                  <ShieldAlertIcon className="size-3.5 text-rose-500" />
-                  <span>{t("KEV")}</span>
-                  <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
-                    {data && hasKEVSnapshot ? upcomingTotal : "—"}
-                  </Badge>
-                </TabsTrigger>
-              </TabsList>
-            </div>
-
-            <TabsContent
-              value="external"
-              className="m-0 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2"
-            >
-              {loading && !data ? (
-                <div className="space-y-2 p-2">
-                  <Skeleton className="h-12 w-full" />
-                  <Skeleton className="h-12 w-full" />
-                  <Skeleton className="h-12 w-full" />
-                  <span className="sr-only">{t("Loading risk calendar")}</span>
-                </div>
-              ) : (
-                <>
-                  {data?.events.length ? (
-                    data.events.map((event) => <EventRow key={event.cve_id} event={event} />)
-                  ) : (
+                        </div>
+                      ))
+                    : null}
+                  {hasKEVSnapshot && !data?.upcoming.length ? (
                     <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
-                      {t("No intel events for this day")}
-                    </div>
-                  )}
-                  {!data?.events.length && !hasIntelSnapshot ? (
-                    <div className="rounded-lg border border-dashed p-3 text-center text-[10px] text-muted-foreground">
-                      {t("No intel data yet. The first sync runs automatically after startup.")}
+                      {t("No CISA due references in the next 14 days")}
                     </div>
                   ) : null}
-                  {data?.event_has_more ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full"
-                      disabled={loadingMore === "events"}
-                      onClick={() => void loadMoreEvents()}
-                    >
-                      {t("Load more events ({shown} of {total})", {
-                        shown: data.events.length,
-                        total: data.event_total,
-                      })}
-                    </Button>
-                  ) : null}
-                </>
-              )}
-            </TabsContent>
-
-            <TabsContent
-              value="internal"
-              className="m-0 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2"
-            >
-              {loading && !data ? (
-                <div className="space-y-2 p-2">
-                  <Skeleton className="h-12 w-full" />
-                  <Skeleton className="h-12 w-full" />
-                </div>
-              ) : (
-                <>
-                  {data?.findings.length ? (
-                    data.findings.map((finding) => <FindingRow key={finding.id} finding={finding} />)
-                  ) : (
-                    <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
-                      {t("No findings for this day")}
-                    </div>
-                  )}
-                  {data?.finding_has_more ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full"
-                      disabled={loadingMore === "findings"}
-                      onClick={() => void loadMoreFindings()}
-                    >
-                      {t("Load more findings ({shown} of {total})", {
-                        shown: data.findings.length,
-                        total: data.finding_total,
-                      })}
-                    </Button>
-                  ) : null}
-                </>
-              )}
-            </TabsContent>
-
-            <TabsContent value="kev" className="m-0 min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-              <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                {t("Upcoming CISA due references")}
-              </div>
-              {!hasKEVSnapshot ? (
-                <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
-                  {t("CISA KEV data has not synced yet")}
-                </div>
-              ) : null}
-              {hasKEVSnapshot && data?.upcoming.length
-                ? data.upcoming.map((item) => (
-                    <div
-                      key={item.date}
-                      className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] hover:bg-muted/40"
-                    >
-                      <span className="font-mono text-[10px] text-amber-500">{shortDate(item.date)}</span>
-                      <span className="text-muted-foreground">{t("{count} KEV", { count: item.kev })}</span>
-                      <span className="ml-auto text-[10px] text-muted-foreground">
-                        {t("Affected {count} assets", { count: item.affected })}
-                      </span>
-                    </div>
-                  ))
-                : null}
-              {hasKEVSnapshot && !data?.upcoming.length ? (
-                <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
-                  {t("No CISA due references in the next 14 days")}
-                </div>
-              ) : null}
-            </TabsContent>
-          </Tabs>
-        </Card>
+                </TabsContent>
+              </Tabs>
+            </Card>
           </div>
         </>
       )}

@@ -280,10 +280,7 @@ export function AssetLinksPanel({
                   {Number.isFinite(relation.confidence) && (
                     <span className="text-[10px] text-muted-foreground tabular-nums">
                       {t("Confidence")}{" "}
-                      {Math.round(
-                        relation.confidence <= 1 ? relation.confidence * 100 : relation.confidence,
-                      )}
-                      %
+                      {Math.round(relation.confidence <= 1 ? relation.confidence * 100 : relation.confidence)}%
                     </span>
                   )}
                   {relation.source_kind && (

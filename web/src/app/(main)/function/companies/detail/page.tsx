@@ -162,58 +162,61 @@ export default function CompanyDetailPage() {
   const [detailsLoading, setDetailsLoading] = React.useState(true);
   const requestSeq = React.useRef(0);
 
-  const loadDetails = React.useCallback(async (seq: number) => {
-    const ownerScope = `company:${id}`;
-    setDetailsLoading(true);
-    const results = await Promise.allSettled([
-      api.assetCounts("", id),
-      api.scanJobs({ company_id: id, limit: 8 }),
-      api.assetPlaneOverview("intranet", ownerScope),
-      api.assetPlaneOverview("cloud", ownerScope),
-      api.assetPlaneItems("cloud", {
-        ownerScope,
-        type: "aad_tenant",
-        limit: 6,
-        facets: false,
-      }),
-      api.companyRiskAssets(id),
-    ]);
-    if (seq !== requestSeq.current) return;
+  const loadDetails = React.useCallback(
+    async (seq: number) => {
+      const ownerScope = `company:${id}`;
+      setDetailsLoading(true);
+      const results = await Promise.allSettled([
+        api.assetCounts("", id),
+        api.scanJobs({ company_id: id, limit: 8 }),
+        api.assetPlaneOverview("intranet", ownerScope),
+        api.assetPlaneOverview("cloud", ownerScope),
+        api.assetPlaneItems("cloud", {
+          ownerScope,
+          type: "aad_tenant",
+          limit: 6,
+          facets: false,
+        }),
+        api.companyRiskAssets(id),
+      ]);
+      if (seq !== requestSeq.current) return;
 
-    const [countsRes, jobsRes, intranetRes, cloudRes, tenantsRes, riskRes] = results;
-    const nextErrors: PlaneErrors = { intranet: null, cloud: null };
-    if (countsRes.status === "fulfilled") setCounts(countsRes.value ?? {});
-    if (jobsRes.status === "fulfilled") setJobs(jobsRes.value.jobs ?? []);
+      const [countsRes, jobsRes, intranetRes, cloudRes, tenantsRes, riskRes] = results;
+      const nextErrors: PlaneErrors = { intranet: null, cloud: null };
+      if (countsRes.status === "fulfilled") setCounts(countsRes.value ?? {});
+      if (jobsRes.status === "fulfilled") setJobs(jobsRes.value.jobs ?? []);
 
-    if (intranetRes.status === "fulfilled") {
-      setIntranet(intranetRes.value);
-    } else {
-      setIntranet(null);
-      nextErrors.intranet = String((intranetRes.reason as Error)?.message ?? intranetRes.reason);
-    }
+      if (intranetRes.status === "fulfilled") {
+        setIntranet(intranetRes.value);
+      } else {
+        setIntranet(null);
+        nextErrors.intranet = String((intranetRes.reason as Error)?.message ?? intranetRes.reason);
+      }
 
-    if (cloudRes.status === "fulfilled") {
-      setCloud(cloudRes.value);
-    } else {
-      setCloud(null);
-      nextErrors.cloud = String((cloudRes.reason as Error)?.message ?? cloudRes.reason);
-    }
+      if (cloudRes.status === "fulfilled") {
+        setCloud(cloudRes.value);
+      } else {
+        setCloud(null);
+        nextErrors.cloud = String((cloudRes.reason as Error)?.message ?? cloudRes.reason);
+      }
 
-    if (tenantsRes.status === "fulfilled") {
-      setTenants(tenantsRes.value.items ?? []);
-      setTenantError(null);
-    } else {
-      setTenants([]);
-      setTenantError(String((tenantsRes.reason as Error)?.message ?? tenantsRes.reason));
-    }
-    if (riskRes.status === "fulfilled") {
-      setRiskAssets(riskRes.value);
-    } else {
-      setRiskAssets(null);
-    }
-    setPlaneErrors(nextErrors);
-    setDetailsLoading(false);
-  }, [id]);
+      if (tenantsRes.status === "fulfilled") {
+        setTenants(tenantsRes.value.items ?? []);
+        setTenantError(null);
+      } else {
+        setTenants([]);
+        setTenantError(String((tenantsRes.reason as Error)?.message ?? tenantsRes.reason));
+      }
+      if (riskRes.status === "fulfilled") {
+        setRiskAssets(riskRes.value);
+      } else {
+        setRiskAssets(null);
+      }
+      setPlaneErrors(nextErrors);
+      setDetailsLoading(false);
+    },
+    [id],
+  );
 
   const load = React.useCallback(async () => {
     if (!Number.isInteger(id) || id <= 0) {
