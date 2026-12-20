@@ -23,7 +23,7 @@
 - 登录除按 IP 限流外，还按规范化用户名做有界渐进退避；连续失败达到阈值后返回 `429` 与 `Retry-After`，成功登录会清除该账号的失败状态。
 - 角色模型的现行口径是三角色，见 4.2、5.1、5.2；本文第 1、13、14 节等标注日期的原始决策记录仍保留当时“两角色”“v1 不提供 viewer”的表述，SSO 章节（第 15 节）也保留了尚未实施阶段的记录，均以本节及第 17–19 节校订结果为准。
 - 2026-12-20 对当前实现再次复核，未发现阻断性 P0；剩余完善项、代码依据和验收标准见第 16 节。
-- 2026-12-20 已实施第 16 节清单：P1-1～P1-6、P2-1～P2-4、P2-5 的二次确认与忙碌态、P2-7 的 `auth.setup` 审计与测试、P2-8 全部落地；P1-7（SSO 与本地密码边界）待产品决策，P2-5 的角色能力变化预览与 P2-6 的 SSO 配置检测/绑定体验保留为后续项。实施明细见第 21 节。
+- 2026-12-20 已实施第 16 节清单：P1-1～P1-6、P2-1～P2-4、P2-5 的二次确认与忙碌态、P2-7 的 `auth.setup` 审计与测试、P2-8 全部落地；P1-7 已决策为「双登录」并落地（本地密码始终是备用入口，SSO 会话同样受强制改密约束，见 21.5）；P2-5 的角色能力变化预览与 P2-6 的 SSO 配置检测/绑定体验保留为后续项。实施明细见第 21 节。
 
 ## 方案摘要
 
@@ -1087,7 +1087,8 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 | 租户 | 单租户优先；可选配置租户 allowlist，默认拒绝其他 `tid` |
 | 账号来源 | 管理员预创建并显式绑定 Microsoft `oid`；不做 JIT 自动开通，不按邮箱/UPN 自动关联 |
 | 角色 | 首版仍由 Suncrow 本地分配；不做 Entra 组到角色的自动同步 |
-| 本地登录 | 保留；`Suncrow` break-glass 始终可用 |
+| 本地登录 | 保留，采用**双登录**（P1-7 决策）：每个账号始终有本地用户名/密码作为备用入口；管理员创建/重置生成临时密码，绑定或解绑 Microsoft 身份都不影响本地密码；`Suncrow` break-glass 始终可用 |
+| 强制改密 | 本地与 SSO 共用账号的 `must_change_password`：管理员创建/重置后，无论通过本地密码还是 Microsoft 登录，会话都先进入改密页（`/profile?required=1`），改密完成前仅允许 `perm.Self` 路由；改密本身走需要当前本地密码的 `POST /api/auth/change-password` |
 | 不做 | SCIM、组同步、访客/多租户自助、JIT、按邮箱自动关联、MFA 策略托管 |
 
 ### 15.4 登录流程
@@ -1097,8 +1098,8 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 3. Microsoft 回调 `GET /api/auth/oidc/microsoft/callback`，服务端校验 `state`，用 `code` 换 token。
 4. 校验 ID Token 的签名（JWKS）、`iss`、`aud`、`exp`、`nonce`、`tid`；`oid` 作为稳定身份，`sub` 只作为该应用的成对标识，不用邮箱/UPN 关联。
 5. 按 `provider_id = microsoft:<tenant>`（tenant 小写）、`subject = oid` 查询 `user_identities`。未绑定时拒绝（`identity_not_linked`）；JIT 未实现，开启 `SUNCROW_OIDC_MICROSOFT_JIT_ENABLED` 只会使 SSO 初始化失败并被禁用。
-6. 检查 `users.disabled_at`；通过后创建 `user_sessions`（SSO 会话固定 24 小时，不提供 remember 选项），签发与本地登录相同的 JWT。
-7. 回调不把 JWT 放 URL。服务端生成 60 秒、单次使用的换票 code（保存在进程内存），重定向到 `/login/sso?code=...`；前端 `POST /api/auth/sso/exchange` 换取 JWT，服务端删除 code。
+6. 检查 `users.disabled_at`；通过后创建 `user_sessions`（SSO 会话固定 24 小时，不提供 remember 选项），签发与本地登录相同的 JWT。SSO 不跳过 `must_change_password`：待改密账号的 SSO 会话同样只允许 `perm.Self` 路由，不能借 SSO 绕过临时密码更换（双登录语义，见 21.5）。
+7. 回调不把 JWT 放 URL。服务端生成 60 秒、单次使用的换票 code（保存在进程内存，同时记录目标账号当时的 `must_change_password`），重定向到 `/login/sso?code=...`；前端 `POST /api/auth/sso/exchange` 换取 JWT（响应含 `token`、`expires_at`、`must_change_password`），服务端删除 code；前端在 `must_change_password=true` 时直接跳转 `/profile?required=1`，否则跳转 `/function/tasks`。
 8. 写 `auth.login` 审计，记录 `method=oidc`、`provider=microsoft`、`actor_user_id`；失败写 `auth.login_failed`（`target=microsoft`，已识别到禁用账号时 actor 为该用户，否则为 `anonymous`），不记录 token。
 
 ### 15.5 安全规则
@@ -1108,6 +1109,7 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 - `state`、`nonce`、PKCE 缺一不可；回调 cookie 短期有效且单次使用。
 - JWKS 按 `kid` 缓存（1 小时）并在遇到未知 `kid` 时强制刷新，支持轮换；只接受 RS256，`iss`/`aud`/`nonce` 必须匹配，`exp` 必填，校验时带 2 分钟 leeway 作为时钟偏差容忍。
 - SSO 账号禁用走同一个 `disabled_at`；禁用后下一次请求/心跳即失效。
+- 双登录边界（P1-7 决策）：身份绑定/解绑只写 `user_identities`，不会清空或禁用本地 `password_hash`；本地登录与 SSO 登录创建的都是同一种 `user_sessions` 会话，角色、禁用、强制改密与审计规则完全一致。目前不提供“仅 SSO、无本地密码”的账号模型，`users.password_hash IS NOT NULL` 的本地账号约束保持不变。
 - `Suncrow` break-glass 不能被 SSO 配置移除或降权；SSO 配置错误不能锁死本地管理员。
 - 首版不做组到角色映射；如果以后做，必须明确“组变更下一次登录生效”还是“实时生效”，不能隐式缓存。
 - JIT 当前未实现且被配置开关明确拒绝；如果以后实现，必须默认 operator、限制租户、写审计。
@@ -1170,7 +1172,7 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 
 ### 16.3 P1：建议优先处理
 
-实施状态（2026-12-20）：P1-1～P1-6 已实现；P1-7 为产品决策项，仍待确认，本次未改动 SSO/本地密码边界。实现明细与验证见第 21 节。
+实施状态（2026-12-20）：P1-1～P1-6 已实现；P1-7 已决策为「双登录」并落地（见 21.5）。实现明细与验证见第 21 节。
 
 | 编号 | 问题 | 代码依据 | 建议与验收 |
 | --- | --- | --- | --- |
@@ -1201,7 +1203,7 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 
 1. 先做 P1-1、P1-6：改善账户设置页自适应与认证失败体验，用户感知最直接。
 2. 再做 P1-2、P1-3、P1-4、P1-5：修详情串数据、临时密码缓存、输入校验和更新/审计一致性的可靠性问题。
-3. 确认 P1-7 的 SSO/本地密码边界后，再决定是否引入 SSO-only 账号模型。
+3. P1-7 已确认「双登录」：不引入 SSO-only 账号模型，本地密码保留为备用入口，SSO 会话同样受 `must_change_password` 约束（见 21.5）。
 4. 最后批量完成 P2 的审计 UI、会话操作体验、统计口径、请求竞态和测试补齐。
 
 上述顺序已于 2026-12-20 按 P1-1～P1-6 → P2 的顺序执行，结果见第 21 节。
@@ -1234,7 +1236,7 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 
 - 第 1、13、14 节是带日期的原始记录，保留当时“两角色”“旧单账号现状”等表述，仅增加提示，不改写历史。
 - 第 13 节末尾“v2/PR6 仍需在开工前确认两点”以及第 15 节“v2 范围”“除非显式开启 JIT”等措辞属于实现前或实现初期的记录；SSO 的实际已实施边界（单租户、预绑定、JIT 配置为 true 会拒绝启动）以顶部“当前实现状态”和 16.2 为准。
-- 第 16.3 / 16.4 的 P1/P2 项是当时仍待处理的实现问题，与角色数量无关；2026-12-20 实施后除 P1-7、P2-5 的角色能力预览、P2-6 与 P2-7 的前端异步测试外均已关闭，见第 21 节。其中 P1-7 的 SSO/本地密码边界仍需产品决策。
+- 第 16.3 / 16.4 的 P1/P2 项是当时仍待处理的实现问题，与角色数量无关；2026-12-20 实施后除 P2-5 的角色能力预览、P2-6 与 P2-7 的前端异步测试外均已关闭，见第 21 节。P1-7 的 SSO/本地密码边界已决策为「双登录」并落地，见 21.5。
 
 ### 17.4 后续维护约定
 
@@ -1354,7 +1356,7 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 | P1-4 | 已实现 | `db/users.go` 新增 `DisplayNameMaxChars=128`、`EmailMaxChars=254`、`validDisplayName`、`validEmail`（`net/mail` 解析且必须是裸地址），`CreateUser`、`UpdateUserProfile`（含管理端更新与 `PATCH /api/auth/me`）统一校验，非法输入返回 `ErrUserInvalid`，handler 映射为 400。 |
 | P1-5 | 已实现 | 新增 `db.AdminUserUpdate` 与 `db.AdminUpdateUser`：事务内 `pg_advisory_xact_lock(userAdminMutationLock)` → `SELECT ... FOR UPDATE` → 自改角色校验（`ErrSelfRoleChange`，优先返回）→ break-glass → 最后一个启用管理员 → 单条 `UPDATE` → 经 `recordUserAudit` 在同一事务写 `user.update`，角色变化追加 `user.role_change`；失败整体回滚且不写审计。`adminUpdateUser` 映射 `ErrUserInvalid`→400、`ErrSelfRoleChange`/`ErrLastAdmin`/`ErrBreakGlassAdmin`→409、用户不存在→404，并记录操作者 ID 与 `remote_addr`。 |
 | P1-6 | 已实现 | 删除 `web/src/lib/auth.ts` 的 `getCurrentUser()`；`AuthProvider` 的 `role` 未加载时为 `null` 并暴露 `error` 与 `refreshMe()`，401 清 token 直接返回，其他失败保留旧身份并展示可重试错误；`useCurrentUser` 返回 `CurrentUser \| null`，移除写死的 `Suncrow / operator` 占位；`AccountMenu` 在无用户时渲染禁用占位头像；`RequirePermission` 错误态提供“重试”并把未知角色显示为“未知”；`/profile` 在无用户且有错误时显示“无法加载账户信息”与重试。 |
-| P1-7 | 待产品决策 | 未改动：管理端创建的用户仍始终有本地临时密码，绑定 Microsoft 身份不移除本地登录，SSO 登录复用同一会话。需先确认「双登录」或「仅 SSO」再实施。 |
+| P1-7 | 已实现（双登录） | 产品决策：保留本地用户名/密码作为备用入口，不引入 SSO-only 账号；绑定/解绑 Microsoft 身份不影响本地密码；SSO 会话同样受 `must_change_password` 约束；`POST /api/auth/sso/exchange` 响应增加 `must_change_password`，前端 SSO 换票页据此直接跳转 `/profile?required=1` 或 `/function/tasks`；`db/users_test.go` 断言绑定身份后本地密码哈希保持不变，`server/oidc_microsoft_test.go` 新增换票响应与 `no-store` 用例。详见 21.5。 |
 | P2-1 | 已实现 | 账户变更面板 `ACTION_FILTERS` 与 `eventMeta` 增加 `user.identity_link` / `user.identity_unlink`（徽标、图标）；`accountAuditDetailText` 输出 `Microsoft identity linked/unlinked: provider · subject`（解绑读取 `before`），并在 `user-management-view.test.mjs` 补断言。 |
 | P2-2 | 已实现 | `/profile` 已登录设备：加载骨架、错误与重试、单个会话与全部设备/其他设备的忙碌态、非当前会话撤销确认、退出全部设备确认与错误处理、toast 反馈，并显示会话创建时间与到期时间。 |
 | P2-3 | 已实现 | 账户变更与登录审计列表角标改为“已加载 {count} 条”；登录审计摘要卡下方注明顶部数字按账户、IP、时间范围聚合且忽略事件类型筛选；用户列表 4 张统计卡保持“当前视图”口径。 |
@@ -1378,8 +1380,20 @@ v2/PR6 仍需在开工前确认两点：Microsoft 账号是“管理员预创建
 
 ### 21.4 仍待处理
 
-- P1-7：SSO 与本地密码边界的产品决策及（如选择仅 SSO）无本地密码账号模型。
 - P2-5：角色变更保存前的能力差异预览。
 - P2-6：SSO 配置检测/测试登录入口、provider 标签与绑定时间展示。
 - P2-7：AuthProvider 401/503、用户页切换竞态、profile 会话撤销的前端异步测试。
 - 第 18～20 节是带日期的历史核对记录，其中“仍待处理”的表述以本节实施结果为准；第 16.3/16.4 表本身保留原始问题描述与验收标准，状态以两节开头的实施状态说明为准。
+
+### 21.5 P1-7 决策落地：双登录（2026-12-20）
+
+决策：**双登录**。本地用户名/密码与 Microsoft Entra ID SSO 是同一账号的两种登录方式，本地密码永久保留为备用入口；不实现“仅 SSO、无本地密码”的账号模型，也不改动 `users.source='local'` 才能带 `password_hash` 的 `users_password_local_only` 约束。
+
+语义与实现：
+
+- 账号生命周期：管理员创建用户仍生成一次性本地临时密码；绑定/解绑 Microsoft 身份只写 `user_identities`，不清空、不禁用本地密码。`Suncrow` break-glass 本地账号继续作为应急入口。
+- 会话与权限：本地密码登录（`newUserSession(..., user.PasswordHash)`）与 SSO 登录（`newUserSession(..., "")`）创建同一种 `user_sessions` 会话，签发同一种 JWT；角色、禁用、会话撤销、强制改密均由服务端按同一套规则裁决，不因登录方式不同而放宽。
+- 强制改密：`must_change_password` 属于账号而非某种登录方式。管理员创建/重置后，首次通过 SSO 登录也会命中 `principal` 的 `must_change_password` 拦截（除 `perm.Self` 外返回 403 `password_change_required`），必须先用管理员发放的临时本地密码完成改密，之后本地与 SSO 两种方式都可正常使用；这避免 SSO 成为绕过临时密码更换的旁路。
+- SSO 换票：`ssoExchange` 增加 `MustChangePassword` 字段，回调生成换票 code 时记录目标用户当时的 `must_change_password`；`POST /api/auth/sso/exchange` 返回 `{token, expires_at, must_change_password}`（继续保持 `Cache-Control: no-store`）；`/login/sso` 前端页据此在待改密时直接跳转 `/profile?required=1`，不再先进入 `/function/tasks` 再由 403 弹回。
+- 测试：`server/oidc_microsoft_test.go` 的 `TestSSOExchangeCodeIsOneTime` 更新签名，新增 `TestAuthSSOExchangeReturnsMustChangePassword` 覆盖换票响应与 `no-store`；`db/users_test.go` 的 `TestUsersStore/identity_is_linked_to_one_user_only` 断言绑定身份后本地 `PasswordHash` 不变。
+- 文档：15.3 范围表、15.4 登录流程、15.5 安全规则、16.3/16.5、17.3 与本记录同步为双登录口径。

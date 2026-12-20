@@ -184,7 +184,7 @@ func TestMicrosoftOIDCStateRoundTripAndTamper(t *testing.T) {
 
 func TestSSOExchangeCodeIsOneTime(t *testing.T) {
 	s := &Server{ssoCodes: map[string]ssoExchange{}}
-	code, err := s.newSSOExchangeCode("token", time.Now().Add(time.Hour))
+	code, err := s.newSSOExchangeCode("token", time.Now().Add(time.Hour), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,6 +194,33 @@ func TestSSOExchangeCodeIsOneTime(t *testing.T) {
 	}
 	if second, ok := s.takeSSOExchangeCode(code); ok {
 		t.Fatalf("exchange code was reusable: %+v", second)
+	}
+}
+
+func TestAuthSSOExchangeReturnsMustChangePassword(t *testing.T) {
+	s := &Server{ssoCodes: map[string]ssoExchange{}}
+	code, err := s.newSSOExchangeCode("token-123", time.Now().Add(time.Hour), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/sso/exchange", strings.NewReader(`{"code":"`+code+`"}`))
+	rec := httptest.NewRecorder()
+	s.authSSOExchange(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Token              string `json:"token"`
+		MustChangePassword bool   `json:"must_change_password"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Token != "token-123" || !out.MustChangePassword {
+		t.Fatalf("exchange response = %+v", out)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q", got)
 	}
 }
 

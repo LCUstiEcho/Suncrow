@@ -40,7 +40,7 @@ export default function MicrosoftSSOPage() {
         const expires = out.expires_at ? new Date(out.expires_at).getTime() : 0;
         const ttl = expires > Date.now() ? Math.floor((expires - Date.now()) / 1000) : 24 * 3600;
         auth.setToken(out.token, ttl);
-        window.location.replace("/function/tasks");
+        window.location.replace(out.must_change_password ? "/profile?required=1" : "/function/tasks");
       })
       .catch(() => {
         if (!cancelled) setError(t("The Microsoft sign-in response is missing or expired."));

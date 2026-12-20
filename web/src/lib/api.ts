@@ -594,7 +594,8 @@ export const api = {
     }),
   initPassword: (password: string, setupToken: string) =>
     post<{ token: string }>("/auth/init", { password, setup_token: setupToken }),
-  exchangeSSO: (code: string) => post<{ token: string; expires_at: string }>("/auth/sso/exchange", { code }),
+  exchangeSSO: (code: string) =>
+    post<{ token: string; expires_at: string; must_change_password: boolean }>("/auth/sso/exchange", { code }),
   changePassword: (oldPassword: string, newPassword: string) =>
     post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
   me: () => get<AuthMe>("/auth/me"),

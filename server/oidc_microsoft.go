@@ -76,8 +76,9 @@ type oidcStateClaims struct {
 }
 
 type ssoExchange struct {
-	Token     string
-	ExpiresAt time.Time
+	Token              string
+	ExpiresAt          time.Time
+	MustChangePassword bool
 }
 
 func microsoftOIDCFromEnv() (*microsoftOIDC, error) {
@@ -582,7 +583,7 @@ func (s *Server) microsoftSSOCallback(w http.ResponseWriter, r *http.Request) {
 		fail("session_failed", user)
 		return
 	}
-	exchangeCode, err := s.newSSOExchangeCode(token, session.ExpiresAt)
+	exchangeCode, err := s.newSSOExchangeCode(token, session.ExpiresAt, user.MustChangePassword)
 	if err != nil {
 		_, _ = pg.RevokeSession(session.ID)
 		fail("exchange_failed", user)
@@ -599,7 +600,7 @@ func (s *Server) microsoftSSOCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login/sso?code="+url.QueryEscape(exchangeCode), http.StatusFound)
 }
 
-func (s *Server) newSSOExchangeCode(token string, expiresAt time.Time) (string, error) {
+func (s *Server) newSSOExchangeCode(token string, expiresAt time.Time, mustChangePassword bool) (string, error) {
 	code, err := randomURLSafe(32)
 	if err != nil {
 		return "", err
@@ -618,7 +619,11 @@ func (s *Server) newSSOExchangeCode(token string, expiresAt time.Time) (string, 
 		s.ssoCodesMu.Unlock()
 		return "", errors.New("too many pending SSO exchanges")
 	}
-	s.ssoCodes[code] = ssoExchange{Token: token, ExpiresAt: now.Add(ssoExchangeTTL)}
+	s.ssoCodes[code] = ssoExchange{
+		Token:              token,
+		ExpiresAt:          now.Add(ssoExchangeTTL),
+		MustChangePassword: mustChangePassword,
+	}
 	s.ssoCodesMu.Unlock()
 	return code, nil
 }
@@ -657,5 +662,9 @@ func (s *Server) authSSOExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"token": item.Token, "expires_at": item.ExpiresAt})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":                item.Token,
+		"expires_at":           item.ExpiresAt,
+		"must_change_password": item.MustChangePassword,
+	})
 }

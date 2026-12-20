@@ -440,6 +440,10 @@ func TestUsersStore(t *testing.T) {
 		if u, err := d.GetUserByIdentity("entra", "00u1"); err != nil || u == nil || u.ID != bob.ID {
 			t.Fatalf("GetUserByIdentity(entra) = %+v, %v", u, err)
 		}
+		// Dual sign-in: linking an SSO identity never removes the local password backup.
+		if u, err := d.GetUserByIdentity("okta", "00u1"); err != nil || u == nil || u.PasswordHash != "h2" {
+			t.Fatalf("linked user lost local password: %+v, %v", u, err)
+		}
 		// Subjects are opaque: no case folding.
 		if u, err := d.GetUserByIdentity("okta", "00U1"); u != nil || err != nil {
 			t.Fatalf("GetUserByIdentity(okta, 00U1) = %+v, %v; want nil, nil", u, err)
