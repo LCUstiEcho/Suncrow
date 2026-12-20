@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -508,4 +509,129 @@ WHERE task_id=$1 AND surface='domain:example.com' AND risk_area='sqli'`, task.ID
 	if uncovered, _, blocked, err := as.CoverageGate(task.ID); err != nil || blocked || uncovered != 0 {
 		t.Fatalf("gate after CIDR evidence and collection waiver = %d, %v, %v", uncovered, blocked, err)
 	}
+}
+
+func TestCoverageGateFailsClosedOnIncompleteOrTruncatedFrontier(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { d.Close() })
+	as := d.Assets()
+
+	t.Run("missing risk areas and scope", func(t *testing.T) {
+		task, err := d.CreateTaskWithOptions("coverage incomplete", "g", TaskCreateOptions{TaskMode: TaskModeCoverage})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cleanupErr(t, "task", d.DeleteTask(task.ID)) })
+		store := d.Exploration(task.ExplorationID)
+
+		gate, err := as.CoverageGateState(task.ID)
+		if err != nil || !gate.Blocked || gate.Uncovered != 0 ||
+			!strings.Contains(gate.Reason, "no goal risk areas") || !strings.Contains(gate.Reason, "scope surfaces") {
+			t.Fatalf("empty coverage frontier gate = %+v, err=%v; want blocked with both reasons", gate, err)
+		}
+		frontier, err := as.CoverageFrontierState(task.ID, 10)
+		if err != nil || !frontier.Incomplete || frontier.Total != 0 || frontier.DesiredTotal != 0 ||
+			!strings.Contains(frontier.IncompleteReason, "no goal risk areas") {
+			t.Fatalf("empty coverage frontier = %+v, err=%v", frontier, err)
+		}
+		if uncovered, _, blocked, err := as.CoverageGate(task.ID); err != nil || !blocked || uncovered != 0 {
+			t.Fatalf("legacy gate on empty coverage task = uncovered %d blocked %v err %v", uncovered, blocked, err)
+		}
+
+		if _, err := store.AddGoal(map[string]any{"text": "test sqli", "vulnclass": "sqli"}, "test"); err != nil {
+			t.Fatal(err)
+		}
+		frontier, err = as.CoverageFrontierState(task.ID, 10)
+		if err != nil || !frontier.Incomplete || !strings.Contains(frontier.IncompleteReason, "scope surfaces") ||
+			strings.Contains(frontier.IncompleteReason, "risk areas") {
+			t.Fatalf("goal without scope frontier = %+v, err=%v", frontier, err)
+		}
+
+		if _, err := as.AddOperatorScope(task.ID, "subdomain", "app.example.com", "approved"); err != nil {
+			t.Fatal(err)
+		}
+		frontier, err = as.CoverageFrontierState(task.ID, 10)
+		if err != nil || frontier.Incomplete || frontier.Truncated || frontier.Total != 1 || frontier.DesiredTotal != 1 {
+			t.Fatalf("configured coverage frontier = %+v, err=%v", frontier, err)
+		}
+		gate, err = as.CoverageGateState(task.ID)
+		if err != nil || !gate.Blocked || gate.Uncovered != 1 || gate.Reason != "" {
+			t.Fatalf("configured coverage gate = %+v, err=%v; want one uncovered cell", gate, err)
+		}
+	})
+
+	t.Run("risk area cap blocks even after all seeded cells are waived", func(t *testing.T) {
+		task, err := d.CreateTaskWithOptions("coverage risk cap", "g", TaskCreateOptions{TaskMode: TaskModeCoverage})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cleanupErr(t, "task", d.DeleteTask(task.ID)) })
+		store := d.Exploration(task.ExplorationID)
+		for i := 0; i < MaxFrontierRiskAreas+1; i++ {
+			if _, err := store.AddGoal(map[string]any{
+				"text": fmt.Sprintf("risk class %d", i), "vulnclass": fmt.Sprintf("riskclass%02d", i),
+			}, "test"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := as.AddOperatorScope(task.ID, "subdomain", "app.example.com", "approved"); err != nil {
+			t.Fatal(err)
+		}
+		frontier, err := as.CoverageFrontierState(task.ID, 200)
+		if err != nil || !frontier.Truncated || !frontier.Incomplete ||
+			frontier.DesiredTotal != MaxFrontierRiskAreas+1 || frontier.Total != MaxFrontierRiskAreas ||
+			!strings.Contains(frontier.IncompleteReason, "risk areas exceed") {
+			t.Fatalf("risk-capped frontier = %+v, err=%v", frontier, err)
+		}
+		if len(frontier.Cells) != MaxFrontierRiskAreas {
+			t.Fatalf("risk-capped cells = %d, want %d", len(frontier.Cells), MaxFrontierRiskAreas)
+		}
+		for _, cell := range frontier.Cells {
+			if n, err := as.WaiveCoverageCell(task.ID, cell.Surface, cell.RiskArea, cell.Actor, "test waiver", "tester"); err != nil || n != 1 {
+				t.Fatalf("waive %s/%s: n=%d err=%v", cell.Surface, cell.RiskArea, n, err)
+			}
+		}
+		gate, err := as.CoverageGateState(task.ID)
+		if err != nil || !gate.Blocked || gate.Uncovered != 0 || !strings.Contains(gate.Reason, "risk areas exceed") {
+			t.Fatalf("truncated frontier gate = %+v, err=%v; want blocked with zero uncovered", gate, err)
+		}
+		if uncovered, _, blocked, err := as.CoverageGate(task.ID); err != nil || !blocked || uncovered != 0 {
+			t.Fatalf("legacy gate on truncated frontier = uncovered %d blocked %v err %v", uncovered, blocked, err)
+		}
+	})
+
+	t.Run("cell cap is surfaced", func(t *testing.T) {
+		task, err := d.CreateTaskWithOptions("coverage cell cap", "g", TaskCreateOptions{TaskMode: TaskModeCoverage})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cleanupErr(t, "task", d.DeleteTask(task.ID)) })
+		store := d.Exploration(task.ExplorationID)
+		for i := 0; i < MaxFrontierRiskAreas; i++ {
+			if _, err := store.AddGoal(map[string]any{
+				"text": fmt.Sprintf("risk class %d", i), "vulnclass": fmt.Sprintf("riskclass%02d", i),
+			}, "test"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const surfaces = 64
+		for i := 0; i < surfaces; i++ {
+			if _, err := as.AddOperatorScope(task.ID, "subdomain", fmt.Sprintf("s%02d.example.com", i), "approved"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		frontier, err := as.CoverageFrontierState(task.ID, 10)
+		if err != nil || !frontier.Truncated || !frontier.Incomplete ||
+			frontier.DesiredTotal != MaxFrontierRiskAreas*surfaces || frontier.DesiredTotal <= MaxFrontierCells ||
+			frontier.Total != MaxFrontierCells || !strings.Contains(frontier.IncompleteReason, "exceed the limit") {
+			t.Fatalf("cell-capped frontier = %+v, err=%v", frontier, err)
+		}
+		gate, err := as.CoverageGateState(task.ID)
+		if err != nil || !gate.Blocked || gate.Uncovered == 0 || !strings.Contains(gate.Reason, "exceed the limit") {
+			t.Fatalf("cell-capped gate = %+v, err=%v", gate, err)
+		}
+	})
 }

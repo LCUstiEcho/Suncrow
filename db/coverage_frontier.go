@@ -92,12 +92,16 @@ type CoverageCell struct {
 
 // CoverageFrontier is the bounded view of one task's coverage state.
 type CoverageFrontier struct {
-	TaskID    int64          `json:"task_id"`
-	Mode      string         `json:"task_mode"`
-	Total     int            `json:"total"`
-	Uncovered int            `json:"uncovered"`
-	ByState   map[string]int `json:"by_state"`
-	Cells     []CoverageCell `json:"cells"`
+	TaskID           int64          `json:"task_id"`
+	Mode             string         `json:"task_mode"`
+	Total            int            `json:"total"`
+	Uncovered        int            `json:"uncovered"`
+	ByState          map[string]int `json:"by_state"`
+	Cells            []CoverageCell `json:"cells"`
+	DesiredTotal     int            `json:"desired_total"`
+	Truncated        bool           `json:"truncated,omitempty"`
+	Incomplete       bool           `json:"incomplete,omitempty"`
+	IncompleteReason string         `json:"incomplete_reason,omitempty"`
 }
 
 // TaskMode returns tasks.task_mode (goal by default).
@@ -287,20 +291,23 @@ var (
 	frontierHostRe = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 )
 
-func frontierRiskAreasTx(tx *sql.Tx, taskID int64) ([]string, error) {
+// frontierRiskAreasTx returns the capped risk areas plus how many distinct
+// normalized risk areas existed before the cap, so callers can surface
+// truncation instead of silently dropping requirements.
+func frontierRiskAreasTx(tx *sql.Tx, taskID int64) ([]string, int, error) {
 	rows, err := tx.Query(`
 SELECT n.payload FROM exploration_nodes n
 JOIN tasks t ON t.exploration_id = n.exploration_id
 WHERE t.id = $1 AND n.kind = 'goal'`, taskID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	seen := map[string]bool{}
 	for rows.Next() {
 		var raw []byte
 		if err := rows.Scan(&raw); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		var p struct {
 			VulnClass string `json:"vulnclass"`
@@ -313,17 +320,74 @@ WHERE t.id = $1 AND n.kind = 'goal'`, taskID)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := make([]string, 0, len(seen))
 	for ra := range seen {
 		out = append(out, ra)
 	}
 	sort.Strings(out)
+	total := len(out)
 	if len(out) > MaxFrontierRiskAreas {
 		out = out[:MaxFrontierRiskAreas]
 	}
-	return out, nil
+	return out, total, nil
+}
+
+// coverageFrontierPlan is the desired frontier implied by the task's current
+// goal risk areas and operator-approved scope, independent of the cells that
+// were actually materialized.
+type coverageFrontierPlan struct {
+	Risks            []string
+	Surfaces         []string
+	RiskAreasTotal   int
+	DroppedRiskAreas int
+	DesiredCells     int
+	Truncated        bool
+	Incomplete       bool
+	IncompleteReason string
+}
+
+func coverageFrontierPlanTx(tx *sql.Tx, taskID int64) (coverageFrontierPlan, error) {
+	var p coverageFrontierPlan
+	risks, totalRisks, err := frontierRiskAreasTx(tx, taskID)
+	if err != nil {
+		return p, err
+	}
+	surfaces, err := frontierSurfacesTx(tx, taskID)
+	if err != nil {
+		return p, err
+	}
+	p.Risks, p.Surfaces = risks, surfaces
+	p.RiskAreasTotal = totalRisks
+	p.DroppedRiskAreas = totalRisks - len(risks)
+	p.DesiredCells = totalRisks * len(surfaces)
+	var reasons []string
+	if totalRisks == 0 {
+		reasons = append(reasons, "no goal risk areas: add a vulnclass to at least one goal node")
+	}
+	if len(surfaces) == 0 {
+		reasons = append(reasons, "no recognizable operator-approved scope surfaces: add and approve a host/domain/CIDR task scope")
+	}
+	if p.DroppedRiskAreas > 0 {
+		reasons = append(reasons, fmt.Sprintf("risk areas exceed the limit of %d (%d dropped)", MaxFrontierRiskAreas, p.DroppedRiskAreas))
+	}
+	if p.DesiredCells > MaxFrontierCells {
+		reasons = append(reasons, fmt.Sprintf("desired cells %d exceed the limit of %d", p.DesiredCells, MaxFrontierCells))
+	}
+	p.Truncated = p.DroppedRiskAreas > 0 || p.DesiredCells > MaxFrontierCells
+	p.Incomplete = len(reasons) > 0
+	p.IncompleteReason = strings.Join(reasons, "; ")
+	return p, nil
+}
+
+func (s *AssetStore) coverageFrontierPlan(taskID int64) (coverageFrontierPlan, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return coverageFrontierPlan{}, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	return coverageFrontierPlanTx(tx, taskID)
 }
 
 func frontierSurfacesTx(tx *sql.Tx, taskID int64) ([]string, error) {
@@ -394,15 +458,11 @@ func reconcileCoverageFrontierTx(tx *sql.Tx, taskID int64) (int, error) {
 	desiredSurfaces := make([]string, 0)
 	desiredRisks := make([]string, 0)
 	if enabled {
-		var err error
-		risks, err = frontierRiskAreasTx(tx, taskID)
+		plan, err := coverageFrontierPlanTx(tx, taskID)
 		if err != nil {
 			return 0, err
 		}
-		surfaces, err = frontierSurfacesTx(tx, taskID)
-		if err != nil {
-			return 0, err
-		}
+		risks, surfaces = plan.Risks, plan.Surfaces
 		for _, surface := range surfaces {
 			for _, risk := range risks {
 				if len(desiredSurfaces) >= MaxFrontierCells {
@@ -620,7 +680,18 @@ func (s *AssetStore) CoverageFrontierState(taskID int64, limit int) (*CoverageFr
 	if limit > 200 {
 		limit = 200
 	}
-	out := &CoverageFrontier{TaskID: taskID, Mode: mode, ByState: map[string]int{}}
+	var plan coverageFrontierPlan
+	if mode == TaskModeCoverage {
+		plan, err = s.coverageFrontierPlan(taskID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	out := &CoverageFrontier{
+		TaskID: taskID, Mode: mode, ByState: map[string]int{},
+		DesiredTotal: plan.DesiredCells, Truncated: plan.Truncated,
+		Incomplete: plan.Incomplete, IncompleteReason: plan.IncompleteReason,
+	}
 	rows, err := s.db.Query(`SELECT state, COUNT(*) FROM coverage_frontier WHERE task_id=$1 AND active=true GROUP BY state`, taskID)
 	if err != nil {
 		return nil, err
@@ -641,6 +712,10 @@ func (s *AssetStore) CoverageFrontierState(taskID int64, limit int) (*CoverageFr
 	}
 	rows.Close()
 	out.Uncovered = out.ByState[FrontierUntested] + out.ByState[FrontierRunning]
+	if mode == TaskModeCoverage && out.Total == 0 && !out.Incomplete {
+		out.Incomplete = true
+		out.IncompleteReason = "no active frontier cells were materialized for the current scope and risk areas"
+	}
 	cellRows, err := s.db.Query(`
 SELECT surface, risk_area, actor, state, reason, updated_by, updated_at
 FROM coverage_frontier WHERE task_id=$1 AND active=true
@@ -661,41 +736,80 @@ LIMIT $2`, taskID, limit)
 	return out, cellRows.Err()
 }
 
-// CoverageGate reports whether coverage-mode completion is blocked by untested
-// or running cells, with a bounded sample so the refusal is actionable.
-func (s *AssetStore) CoverageGate(taskID int64) (uncovered int, sample []CoverageCell, blocked bool, err error) {
+// CoverageGateState is the complete coverage-mode completion gate: uncovered
+// cells (with a bounded sample) or an incomplete/truncated frontier (zero cells
+// or requirements dropped at the risk-area/cell caps) both block completion.
+type CoverageGateState struct {
+	Uncovered int
+	Sample    []CoverageCell
+	Blocked   bool
+	Reason    string
+}
+
+// CoverageGateState evaluates the coverage completion gate for taskID.
+func (s *AssetStore) CoverageGateState(taskID int64) (CoverageGateState, error) {
+	var st CoverageGateState
 	if taskID <= 0 {
-		return 0, nil, false, nil
+		return st, nil
 	}
 	mode, err := s.TaskMode(taskID)
 	if err != nil || mode != TaskModeCoverage {
-		return 0, nil, false, err
+		return st, err
 	}
 	if _, err := s.SeedCoverageFrontier(taskID); err != nil {
-		return 0, nil, false, err
+		return st, err
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM coverage_frontier WHERE task_id=$1 AND active=true AND state IN ('untested','running')`, taskID).Scan(&uncovered); err != nil {
-		return 0, nil, false, err
+	plan, err := s.coverageFrontierPlan(taskID)
+	if err != nil {
+		return st, err
 	}
-	if uncovered == 0 {
-		return 0, nil, false, nil
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM coverage_frontier WHERE task_id=$1 AND active=true AND state IN ('untested','running')`, taskID).Scan(&st.Uncovered); err != nil {
+		return st, err
 	}
+	if st.Uncovered == 0 {
+		var active int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM coverage_frontier WHERE task_id=$1 AND active=true`, taskID).Scan(&active); err != nil {
+			return st, err
+		}
+		if plan.Incomplete {
+			st.Blocked = true
+			st.Reason = plan.IncompleteReason
+		} else if active == 0 {
+			st.Blocked = true
+			st.Reason = "no active frontier cells were materialized for the current scope and risk areas"
+		}
+		return st, nil
+	}
+	st.Blocked = true
+	st.Reason = plan.IncompleteReason
 	rows, err := s.db.Query(`
 SELECT surface, risk_area, actor, state, reason, updated_by, updated_at
 FROM coverage_frontier WHERE task_id=$1 AND active=true AND state IN ('untested','running')
 ORDER BY risk_area, surface, actor LIMIT 8`, taskID)
 	if err != nil {
-		return uncovered, nil, true, err
+		return st, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var c CoverageCell
-		if err := rows.Scan(&c.Surface, &c.RiskArea, &c.Actor, &c.State, &c.Reason, &c.UpdatedBy, &c.UpdatedAt); err != nil {
-			return uncovered, nil, true, err
+		var cell CoverageCell
+		if err := rows.Scan(&cell.Surface, &cell.RiskArea, &cell.Actor, &cell.State, &cell.Reason, &cell.UpdatedBy, &cell.UpdatedAt); err != nil {
+			return st, err
 		}
-		sample = append(sample, c)
+		st.Sample = append(st.Sample, cell)
 	}
-	return uncovered, sample, true, rows.Err()
+	return st, rows.Err()
+}
+
+// CoverageGate reports whether coverage-mode completion is blocked by untested
+// or running cells, with a bounded sample so the refusal is actionable. Blocked
+// is also true when the frontier is incomplete or truncated with no uncovered
+// cells; use CoverageGateState to read that reason.
+func (s *AssetStore) CoverageGate(taskID int64) (uncovered int, sample []CoverageCell, blocked bool, err error) {
+	st, err := s.CoverageGateState(taskID)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	return st.Uncovered, st.Sample, st.Blocked, nil
 }
 
 // WaiveCoverageCell is the operator waiver path: it requires a reason, moves

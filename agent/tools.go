@@ -793,17 +793,26 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 			hasOpenBlindspots = true
 		}
 	}
-	if t.as != nil && t.taskID > 0 && !t.coverageDisabled {
+	if t.as != nil && t.taskID > 0 && (!t.coverageDisabled || t.taskMode == db.TaskModeCoverage) {
 		if frontier, ferr := t.as.CoverageFrontierState(t.taskID, 10); ferr == nil && frontier != nil && frontier.Mode == db.TaskModeCoverage {
-			out["coverage_frontier"] = map[string]any{
-				"task_mode": frontier.Mode,
-				"total":     frontier.Total,
-				"uncovered": frontier.Uncovered,
-				"by_state":  frontier.ByState,
-				"cells":     frontier.Cells,
-				"note":      "coverage mode: prove_goal and goal_met are refused while uncovered cells remain; cover them with record_coverage or ask the operator to waive specific cells with a reason",
+			note := "coverage mode: prove_goal and goal_met are refused while uncovered cells remain; cover them with record_coverage or ask the operator to waive specific cells with a reason"
+			if t.coverageDisabled {
+				note = "coverage mode: the coverage feature is disabled for this task; goal completion stays blocked until coverage is enabled or the task is switched to goal mode"
 			}
-			if frontier.Uncovered > 0 {
+			out["coverage_frontier"] = map[string]any{
+				"task_mode":         frontier.Mode,
+				"total":             frontier.Total,
+				"uncovered":         frontier.Uncovered,
+				"by_state":          frontier.ByState,
+				"cells":             frontier.Cells,
+				"desired_total":     frontier.DesiredTotal,
+				"truncated":         frontier.Truncated,
+				"incomplete":        frontier.Incomplete,
+				"incomplete_reason": frontier.IncompleteReason,
+				"coverage_disabled": t.coverageDisabled,
+				"note":              note,
+			}
+			if frontier.Uncovered > 0 || frontier.Incomplete || t.coverageDisabled {
 				hasOpenBlindspots = true
 			}
 		}

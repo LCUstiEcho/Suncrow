@@ -89,26 +89,50 @@ func (t *ToolSet) recordCoverage() actool.CoreTool {
 // goal-mode task (the default) is unaffected. Operator waivers move cells to
 // waived, which satisfies the gate without erasing their audit history.
 func (t *ToolSet) coverageCompletionBlock() error {
-	if t == nil || t.as == nil || t.taskID <= 0 || t.coverageDisabled {
+	if t == nil || t.as == nil || t.taskID <= 0 {
 		return nil
 	}
-	uncovered, sample, blocked, err := t.as.CoverageGate(t.taskID)
+	if t.coverageDisabled {
+		mode := t.taskMode
+		if mode == "" {
+			var err error
+			mode, err = t.as.TaskMode(t.taskID)
+			if err != nil {
+				return fmt.Errorf("goal completion blocked (fail-closed): cannot determine task mode while the coverage feature is disabled: %w", err)
+			}
+		}
+		if mode == db.TaskModeCoverage {
+			return fmt.Errorf("goal completion blocked: task_mode=coverage but the coverage feature is disabled for this task; enable coverage or switch the task to goal mode before completing")
+		}
+		return nil
+	}
+	gate, err := t.as.CoverageGateState(t.taskID)
 	if err != nil {
 		return fmt.Errorf("goal completion blocked (fail-closed): coverage frontier unavailable: %w", err)
 	}
-	if !blocked || uncovered == 0 {
+	if !gate.Blocked {
 		return nil
 	}
-	parts := make([]string, 0, len(sample))
-	for _, c := range sample {
+	if gate.Uncovered == 0 {
+		reason := gate.Reason
+		if reason == "" {
+			reason = "coverage frontier is incomplete"
+		}
+		return fmt.Errorf("goal completion blocked: coverage frontier is incomplete: %s. Configure operator-approved scope and goal risk areas within the frontier limits, or switch the task out of coverage mode.", reason)
+	}
+	parts := make([]string, 0, len(gate.Sample))
+	for _, c := range gate.Sample {
 		parts = append(parts, fmt.Sprintf("%s @ %s (%s)", c.RiskArea, c.Surface, c.Actor))
 	}
 	more := ""
-	if uncovered > len(sample) {
-		more = fmt.Sprintf(" (+%d more)", uncovered-len(sample))
+	if gate.Uncovered > len(gate.Sample) {
+		more = fmt.Sprintf(" (+%d more)", gate.Uncovered-len(gate.Sample))
+	}
+	if gate.Reason != "" {
+		more += "; additionally the frontier is incomplete: " + gate.Reason
 	}
 	return fmt.Errorf("goal completion blocked: coverage mode has %d uncovered frontier cell(s): %s%s. Record coverage with record_coverage for each surface and risk area, or ask the operator to waive specific cells with a reason via POST /api/tasks/%d/coverage/waiver",
-		uncovered, strings.Join(parts, "; "), more, t.taskID)
+		gate.Uncovered, strings.Join(parts, "; "), more, t.taskID)
 }
 
 func coverageOutcomeClosesCell(outcome string) bool {
