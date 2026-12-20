@@ -35,11 +35,23 @@ func TestProveGoalFindingProofGatePG(t *testing.T) {
 	store := d.Exploration(task.ExplorationID)
 	goalHTTP := addGuardNode(t, store, db.KindGoal, map[string]any{"text": "prove auth bypass on app.p43-proof.example.test"}, "open")
 	goalTCP := addGuardNode(t, store, db.KindGoal, map[string]any{"text": "verify non-HTTP TCP service"}, "open")
+	operatorAcceptGoal(t, store, goalHTTP, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceFinding, VulnClass: "auth_bypass", Host: "app.p43-proof.example.test",
+	})
+	operatorAcceptGoal(t, store, goalTCP, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "redis-service", Host: "redis.p43-proof.example.test",
+	})
 
 	// Planner toolset has both report_finding and prove_goal in PlannerTools().
 	planner := NewToolSet(store, "planner")
 	planner.SetTaskID(task.ID)
 	planner.SetAssetStore(d.Assets(), d.Companies())
+	planner.SetTaskTrafficChecker(func(_ context.Context, got int64, _ string) (bool, error) {
+		return got == task.ID, nil
+	})
+	planner.SetTaskHostScopeChecker(func(_ context.Context, got int64, host string) (bool, error) {
+		return got == task.ID && host == "app.p43-proof.example.test", nil
+	})
 
 	// 1. Planner reports a finding without traffic: saved & visible, but cannot close goalHTTP.
 	repIn, _ := json.Marshal(map[string]any{
@@ -89,15 +101,15 @@ func TestProveGoalFindingProofGatePG(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The exchange is in the capture, so only the host mismatch refuses it.
-	planner.SetTrafficProofChecker(func(_ context.Context, tid string) (bool, error) {
-		return tid == "ex-wrong-host", nil
+	planner.SetTaskTrafficChecker(func(_ context.Context, got int64, tid string) (bool, error) {
+		return got == task.ID && tid == "ex-wrong-host", nil
 	})
 	if isErr, msg := prove(goalHTTP, rec.NodeID); !isErr || !strings.Contains(msg, "does not match any asset") {
 		t.Fatalf("wrong-host finding must be refused: isErr=%v msg=%q", isErr, msg)
 	}
 
 	// 3. Fail-closed when traffic capture verification errors.
-	planner.SetTrafficProofChecker(func(context.Context, string) (bool, error) {
+	planner.SetTaskTrafficChecker(func(context.Context, int64, string) (bool, error) {
 		return false, errors.New("capture index unavailable")
 	})
 	if isErr, msg := prove(goalHTTP, rec.NodeID); !isErr || !strings.Contains(msg, "fail-closed") {
@@ -106,8 +118,8 @@ func TestProveGoalFindingProofGatePG(t *testing.T) {
 
 	// 4. Late bind_finding_traffic with real captured exchange matching asset host -> closes goalHTTP.
 	captured := map[string]bool{"ex-real-match": true}
-	planner.SetTrafficProofChecker(func(_ context.Context, tid string) (bool, error) {
-		return captured[tid], nil
+	planner.SetTaskTrafficChecker(func(_ context.Context, got int64, tid string) (bool, error) {
+		return got == task.ID && captured[tid], nil
 	})
 	err = d.WithEvidenceTx(context.Background(), func(tx *sql.Tx) error {
 		return db.AddFindingTrafficTx(tx, rec.FindingID, []db.PreparedTrafficEvidence{{
@@ -124,17 +136,17 @@ func TestProveGoalFindingProofGatePG(t *testing.T) {
 
 	// 5. Non-HTTP goal closes via a task-scoped observed tool_output fact tied to recorded tool_result activity.
 	tcpIntent := addGuardNode(t, store, db.KindIntent, map[string]any{"text": "probe redis tcp 6379"}, "running")
-	tcpStep, err := store.AppendActivity(db.Activity{NodeID: &tcpIntent, Worker: "worker-1", Kind: "tool_result", Tool: "Bash", Detail: "6379/tcp open redis redis_version:7.2.4"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	tcpStep := appendTrustedScanRecord(t, store, tcpIntent, "nmap -sV -p 6379 10.43.0.9", "6379/tcp open  redis redis_version:7.2.4")
 	nonHTTPFact := addGuardNode(t, store, db.KindFact, map[string]any{
 		"summary":                "nmap confirmed port 6379 open with unauthenticated Redis INFO",
-		"evidence":               "6379/tcp open redis redis_version:7.2.4",
+		"evidence":               "6379/tcp open  redis redis_version:7.2.4",
 		"source":                 "tool_output",
 		"confidence":             "observed",
 		"provenance":             factProvenanceRecorded,
 		"provenance_activity_id": tcpStep,
+		"outcome":                "verified",
+		"test_dimension":         "redis-service",
+		"observation_scope":      map[string]any{"host": "redis.p43-proof.example.test"},
 	}, "confirmed")
 	if isErr, msg := prove(goalTCP, nonHTTPFact); isErr || nodeState(t, store, goalTCP) != "met" || !planner.GoalMet {
 		t.Fatalf("non-HTTP observed tool_output fact should close goalTCP and task: isErr=%v state=%q GoalMet=%v msg=%q",

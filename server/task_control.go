@@ -279,6 +279,9 @@ func (s *Server) applyIntentControl(ctx context.Context, t *Task, iid int64, act
 			t.NotifyCancelled(iid, summary, reason)
 			out.Deleted = &cleanup
 			out.State = "" // node deleted; the frontend removes it from the list via Deleted
+			// A hard delete removes the intent's exclusive fact descendants; any
+			// met goal that was proved by one of them must be re-verified.
+			s.recomputeGoalProofsForTask(context.Background(), t)
 		} else {
 			if _, err := t.Store.SoftDeleteIntent(iid, reason); err != nil {
 				return out, err

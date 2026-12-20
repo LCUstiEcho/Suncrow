@@ -65,11 +65,20 @@ func TestDetectInfoGainStagnationDirections(t *testing.T) {
 	sameHost := infoFactNode(t, 26, map[string]any{
 		"summary": "enumerated endpoints on a.example.com", "outcome": "verified",
 		"confidence": "observed", "provenance": factProvenanceRecorded,
+		"source":            factSourceToolOutput,
 		"observation_scope": map[string]any{"host": "a.example.com"},
 	})
 	in.Facts = []*db.Node{sameHost}
+	in.FactTrusted = map[int64]bool{26: true}
 	if got := detectInfoGainStagnation(in); got != nil {
 		t.Fatalf("same-host verified fact should disarm stagnation: %+v", got)
+	}
+
+	// A worker-reported tool_output fact that fails the server trust gate is
+	// not progress even when its payload claims observed/recorded provenance.
+	in.FactTrusted = nil
+	if got := detectInfoGainStagnation(in); got == nil {
+		t.Fatal("untrusted fact must not disarm stagnation")
 	}
 
 	// Inferred or target-response facts are not gains.

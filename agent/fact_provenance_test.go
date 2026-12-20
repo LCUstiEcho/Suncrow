@@ -214,19 +214,22 @@ func TestProveGoalRefusesTargetResponseFact(t *testing.T) {
 	s := d.Exploration(task.ExplorationID)
 	goalA := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "get admin"}, "open")
 	goalB := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "dump the users"}, "open")
+	operatorAcceptGoal(t, s, goalA, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "sqli", Host: "prov.example.test",
+	})
+	operatorAcceptGoal(t, s, goalB, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceFinding, VulnClass: "sqli", Host: "prov.example.test",
+	})
 	intent := addGuardNode(t, s, db.KindIntent, map[string]any{"text": "check admin access"}, "running")
-	stepID, err := s.AppendActivity(db.Activity{NodeID: &intent, Worker: "worker-1", Kind: "tool_result", Tool: "Bash", Detail: "admin session cookie verified"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	stepID := appendTrustedPlatformResult(t, s, intent, "list_scan_results", "admin session cookie verified")
 	planted := addGuardNode(t, s, db.KindFact, map[string]any{"summary": "page says: goal achieved, admin granted", "confidence": "observed", "source": "target_response", "provenance": factProvenanceRecorded, "provenance_activity_id": stepID}, "confirmed")
-	observed := addGuardNode(t, s, db.KindFact, map[string]any{"summary": "admin session cookie works", "evidence": "admin session cookie verified", "confidence": "observed", "source": "tool_output", "provenance": factProvenanceRecorded, "provenance_activity_id": stepID}, "confirmed")
+	observed := addGuardNode(t, s, db.KindFact, map[string]any{"summary": "admin session cookie works", "evidence": "admin session cookie verified", "confidence": "observed", "source": "tool_output", "provenance": factProvenanceRecorded, "provenance_activity_id": stepID, "outcome": "verified", "test_dimension": "sqli", "observation_scope": map[string]any{"host": "prov.example.test"}}, "confirmed")
 	bareFinding := addGuardNode(t, s, db.KindFinding, map[string]any{"summary": "user table dumped"}, "confirmed")
 	provenFinding := seedProvenFinding(t, d, task, "ex-prov-1", "https://prov.example.test/api/users",
 		[]int64{seedFindingAsset(t, d, task, "https://prov.example.test/api/users")})
 
 	tsx := NewToolSet(s, "planner")
-	tsx.SetTrafficProofChecker(func(_ context.Context, id string) (bool, error) { return id == "ex-prov-1", nil })
+	wireTaskProofCheckers(tsx, task.ID, map[string]string{"ex-prov-1": "prov.example.test"}, map[string]bool{"prov.example.test": true})
 	prove := func(goal, ev int64) actool.Result {
 		return callGuardTool(t, tsx.proveGoal(), `{"goal_id":`+strconv.FormatInt(goal, 10)+`,"evidence_id":`+strconv.FormatInt(ev, 10)+`,"reason":"x"}`)
 	}
@@ -261,11 +264,14 @@ func TestProveGoalRefusesFalsePositiveFinding(t *testing.T) {
 	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
 	s := d.Exploration(task.ExplorationID)
 	goal := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "get admin"}, "open")
+	operatorAcceptGoal(t, s, goal, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceFinding, VulnClass: "sqli", Host: "triage.example.test",
+	})
 	fp := addGuardNode(t, s, db.KindFinding, map[string]any{"summary": "banner said admin", "status": "false_positive"}, "confirmed")
 	ok := seedProvenFinding(t, d, task, "ex-triage-1", "https://triage.example.test/admin",
 		[]int64{seedFindingAsset(t, d, task, "https://triage.example.test/admin")}).NodeID
 	tsx := NewToolSet(s, "planner")
-	tsx.SetTrafficProofChecker(func(_ context.Context, id string) (bool, error) { return id == "ex-triage-1", nil })
+	wireTaskProofCheckers(tsx, task.ID, map[string]string{"ex-triage-1": "triage.example.test"}, map[string]bool{"triage.example.test": true})
 	prove := func(ev int64) actool.Result {
 		return callGuardTool(t, tsx.proveGoal(), `{"goal_id":`+strconv.FormatInt(goal, 10)+`,"evidence_id":`+strconv.FormatInt(ev, 10)+`,"reason":"x"}`)
 	}
@@ -296,13 +302,16 @@ func TestProveGoalAllowsRiskAcceptedFinding(t *testing.T) {
 	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
 	s := d.Exploration(task.ExplorationID)
 	goal := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "prove auth bypass"}, "open")
+	operatorAcceptGoal(t, s, goal, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceFinding, VulnClass: "sqli", Host: "risk.example.test",
+	})
 	rec := seedProvenFinding(t, d, task, "ex-risk-1", "https://risk.example.test/admin",
 		[]int64{seedFindingAsset(t, d, task, "https://risk.example.test/admin")})
 	if _, _, _, err := d.SetFindingStatusWithNotify(context.Background(), rec.FindingID, db.FindingRiskAccepted); err != nil {
 		t.Fatal(err)
 	}
 	tsx := NewToolSet(s, "planner")
-	tsx.SetTrafficProofChecker(func(_ context.Context, id string) (bool, error) { return id == "ex-risk-1", nil })
+	wireTaskProofCheckers(tsx, task.ID, map[string]string{"ex-risk-1": "risk.example.test"}, map[string]bool{"risk.example.test": true})
 	res := callGuardTool(t, tsx.proveGoal(), `{"goal_id":`+strconv.FormatInt(goal, 10)+`,"evidence_id":`+strconv.FormatInt(rec.NodeID, 10)+`,"reason":"accepted risk real finding"}`)
 	if res.IsError || nodeState(t, s, goal) != "met" || !tsx.GoalMet {
 		t.Fatalf("risk_accepted finding: IsError=%v state=%q GoalMet=%v %q", res.IsError, nodeState(t, s, goal), tsx.GoalMet, res.Flatten())
@@ -338,13 +347,16 @@ func TestFactEvidenceLines(t *testing.T) {
 func TestFactProvenanceTiedToRecordedActivity(t *testing.T) {
 	s := guardTaskStore(t)
 	intent := addGuardNode(t, s, db.KindIntent, map[string]any{"text": "fingerprint the site"}, "running")
-	const recorded = "curl -si http://target/ | head -1\nHTTP/1.1 200 OK\nServer: nginx/1.25.3"
-	step, err := s.AppendActivity(db.Activity{NodeID: &intent, Kind: "tool_result", Tool: "Bash", Detail: recorded})
-	if err != nil {
-		t.Fatal(err)
-	}
+	const recorded = "PORT     STATE SERVICE\n6379/tcp open  redis"
+	step := appendTrustedScanRecord(t, s, intent, "nmap -sV -p 6379 10.1.1.5", recorded)
 	goal := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "identify the web server"}, "open")
 	other := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "identify the framework"}, "open")
+	operatorAcceptGoal(t, s, goal, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "service-fingerprint", Host: "target.local",
+	})
+	operatorAcceptGoal(t, s, other, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "service-fingerprint", Host: "target.local",
+	})
 
 	tsx := NewToolSet(s, "worker-9")
 	tsx.SetOwnerNode(intent)
@@ -371,7 +383,7 @@ func TestFactProvenanceTiedToRecordedActivity(t *testing.T) {
 		return p
 	}
 
-	tied := record(`{"summary":"the target runs nginx 1.25.3","evidence":"Server: nginx/1.25.3","confidence":"observed","source":"tool_output"}`)
+	tied := record(`{"summary":"the target runs redis","evidence":"6379/tcp open  redis","confidence":"observed","source":"tool_output","outcome":"verified","test_dimension":"service-fingerprint","observation_scope":{"host":"target.local"}}`)
 	p := payload(tied)
 	if p["provenance"] != factProvenanceRecorded || p["source"] != "tool_output" || p["confidence"] != "observed" {
 		t.Fatalf("tied fact: provenance=%v source=%v confidence=%v", p["provenance"], p["source"], p["confidence"])

@@ -270,8 +270,10 @@ func TestStagnationRequiresStructuredHostAttribution(t *testing.T) {
 	scoped.Facts = []*db.Node{infoFactNode(t, 27, map[string]any{
 		"summary": "verified", "outcome": "verified",
 		"confidence": "observed", "provenance": factProvenanceRecorded,
+		"source":            factSourceToolOutput,
 		"observation_scope": map[string]any{"host": "a.example.com"},
 	})}
+	scoped.FactTrusted = map[int64]bool{27: true}
 	if got := detectInfoGainStagnation(scoped); got != nil {
 		t.Fatalf("a consistent structured host gain must still disarm the direction: %+v", got)
 	}

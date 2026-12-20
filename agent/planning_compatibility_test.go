@@ -62,11 +62,11 @@ func TestPlanningPreservesBudgetSettlement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step, err := s.AppendActivity(db.Activity{Worker: "fixture", Kind: "tool_result", Tool: "fixture_compare", Detail: "fixture A=2, B=3; difference=1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	evidence, err := s.AddNode("fact", map[string]any{"summary": "observed fixture result", "evidence": "fixture A=2, B=3; difference=1", "confidence": "observed", "source": "tool_output", "provenance": factProvenanceRecorded, "provenance_activity_id": step}, 0, "confirmed", "fixture", nil)
+	operatorAcceptGoal(t, s, proofGoal, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "fixture-compare", Host: "fixture.example.test",
+	})
+	step := appendTrustedPlatformResult(t, s, 0, "list_scan_results", "fixture A=2, B=3; difference=1")
+	evidence, err := s.AddNode("fact", map[string]any{"summary": "observed fixture result", "evidence": "fixture A=2, B=3; difference=1", "confidence": "observed", "source": "tool_output", "provenance": factProvenanceRecorded, "provenance_activity_id": step, "outcome": "verified", "test_dimension": "fixture-compare", "observation_scope": map[string]any{"host": "fixture.example.test"}}, 0, "confirmed", "fixture", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

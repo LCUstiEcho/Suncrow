@@ -284,7 +284,10 @@ VALUES($1,$2,$3,$4,$5) ON CONFLICT(finding_id,snapshot_id) DO NOTHING`, findingI
 
 func bumpEvidenceVersionTx(tx *sql.Tx, findingID int64) error {
 	_, err := tx.Exec(`UPDATE findings SET evidence_version=evidence_version+1 WHERE id=$1`, findingID)
-	return err
+	if err != nil {
+		return err
+	}
+	return touchFindingNodeTx(tx, findingID)
 }
 
 func FindingTrafficTx(tx *sql.Tx, findingID int64) (*FindingTraffic, error) {

@@ -204,20 +204,23 @@ func TestProveGoalRequiresObservedFact(t *testing.T) {
 
 	goalA := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "get admin"}, "open")
 	goalB := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "dump the users"}, "open")
+	operatorAcceptGoal(t, s, goalA, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "sqli", Host: "guard.example.test",
+	})
+	operatorAcceptGoal(t, s, goalB, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceFinding, VulnClass: "sqli", Host: "guard.example.test",
+	})
 	intent := addGuardNode(t, s, db.KindIntent, map[string]any{"text": "verify admin access"}, "running")
-	stepID, err := s.AppendActivity(db.Activity{NodeID: &intent, Worker: "worker-1", Kind: "tool_result", Tool: "Bash", Detail: "uid=0(admin) groups=0(admin)"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	stepID := appendTrustedPlatformResult(t, s, intent, "list_scan_results", "uid=0(admin) groups=0(admin)")
 	inferred := addGuardNode(t, s, db.KindFact, map[string]any{"summary": "admin is probably reachable", "confidence": "inferred", "source": "tool_output", "provenance": factProvenanceRecorded, "provenance_activity_id": stepID}, "confirmed")
 	unlabeled := addGuardNode(t, s, db.KindFact, map[string]any{"summary": "admin reachable", "source": "tool_output", "provenance": factProvenanceRecorded, "provenance_activity_id": stepID}, "confirmed")
-	observed := addGuardNode(t, s, db.KindFact, map[string]any{"summary": "logged in as admin", "evidence": "uid=0(admin) groups=0(admin)", "confidence": " Observed ", "source": "tool_output", "provenance": factProvenanceRecorded, "provenance_activity_id": stepID}, "confirmed")
+	observed := addGuardNode(t, s, db.KindFact, map[string]any{"summary": "logged in as admin", "evidence": "uid=0(admin) groups=0(admin)", "confidence": " Observed ", "source": "tool_output", "provenance": factProvenanceRecorded, "provenance_activity_id": stepID, "outcome": "verified", "test_dimension": "sqli", "observation_scope": map[string]any{"host": "guard.example.test"}}, "confirmed")
 	bareFinding := addGuardNode(t, s, db.KindFinding, map[string]any{"summary": "user table dumped"}, "confirmed")
 	provenFinding := seedProvenFinding(t, d, task, "ex-guard-1", "https://guard.example.test/api/users",
 		[]int64{seedFindingAsset(t, d, task, "https://guard.example.test/api/users")})
 
 	tsx := NewToolSet(s, "planner")
-	tsx.SetTrafficProofChecker(func(_ context.Context, id string) (bool, error) { return id == "ex-guard-1", nil })
+	wireTaskProofCheckers(tsx, task.ID, map[string]string{"ex-guard-1": "guard.example.test"}, map[string]bool{"guard.example.test": true})
 	prove := func(goal, ev int64) actool.Result {
 		return callGuardTool(t, tsx.proveGoal(), `{"goal_id":`+strconv.FormatInt(goal, 10)+`,"evidence_id":`+strconv.FormatInt(ev, 10)+`,"reason":"x"}`)
 	}

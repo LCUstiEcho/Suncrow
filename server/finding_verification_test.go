@@ -44,6 +44,22 @@ func verificationFixture(t *testing.T, role string) (*Server, *db.RecordedFindin
 	t.Helper()
 	s, f, req := trafficEvidenceServer(t)
 	seedServerEvidenceFlow(t, s, "a", []byte(verificationBody))
+	// "verified" is claim-level: the bound capture must belong to the task and
+	// its host must match the finding's structured asset.
+	assetID, err := s.m.pg.Assets().UpsertSubdomain(db.UpsertSubdomainReq{Domain: "evidence.local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var taskID int64
+	if err := s.m.pg.QueryRow(`SELECT task_id FROM findings WHERE id=$1`, f.FindingID).Scan(&taskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.m.pg.Exec(`UPDATE findings SET asset_ids=$1::jsonb WHERE id=$2`, fmt.Sprintf("[%d]", assetID), f.FindingID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.m.traffic.DB().Exec(`UPDATE exchanges SET task_id=? WHERE id=?`, strconv.FormatInt(taskID, 10), "a"); err != nil {
+		t.Fatal(err)
+	}
 	if role != "" {
 		base := fmt.Sprintf("/api/exploration/findings/%d/traffic", f.FindingID)
 		w := req("POST", base, fmt.Sprintf(`{"traffic_refs":[{"traffic_id":"a","role":%q}]}`, role))
@@ -126,6 +142,38 @@ func TestVerificationProofPOE3ExactQuoteVerified(t *testing.T) {
 	status, poe, note, _ := storedVerification(t, s, f.FindingID)
 	if status != db.VerificationVerified || poe != 3 || note != "" {
 		t.Fatalf("stored: status=%s poe=%d note=%q", status, poe, note)
+	}
+}
+
+func TestVerificationProofSameHostOtherTaskUnverified(t *testing.T) {
+	s, f, _ := verificationFixture(t, "verification")
+	// Rewriting the capture attribution to another task must revoke proof even
+	// though the quote still appears in the bound body.
+	if _, err := s.m.traffic.DB().Exec(`UPDATE exchanges SET task_id='999999999' WHERE id='a'`); err != nil {
+		t.Fatal(err)
+	}
+	msg, isErr := updateReport(t, s, f.NodeID, `,"poe_level":3,"evidence_quotes":["user admin:  x7"]`)
+	if isErr || !strings.Contains(msg, "claim-level proof not established") {
+		t.Fatalf("unexpected result: err=%v %q", isErr, msg)
+	}
+	status, _, note, _ := storedVerification(t, s, f.FindingID)
+	if status != db.VerificationUnverified || !strings.Contains(note, "claim-level proof not established") {
+		t.Fatalf("stored: status=%s note=%q", status, note)
+	}
+}
+
+func TestVerificationProofWithoutAssetUnverified(t *testing.T) {
+	s, f, _ := verificationFixture(t, "verification")
+	if _, err := s.m.pg.Exec(`UPDATE findings SET asset_ids='[]'::jsonb WHERE id=$1`, f.FindingID); err != nil {
+		t.Fatal(err)
+	}
+	msg, isErr := updateReport(t, s, f.NodeID, `,"poe_level":3,"evidence_quotes":["user admin:  x7"]`)
+	if isErr || !strings.Contains(msg, "claim-level proof not established") {
+		t.Fatalf("unexpected result: err=%v %q", isErr, msg)
+	}
+	status, _, _, _ := storedVerification(t, s, f.FindingID)
+	if status != db.VerificationUnverified {
+		t.Fatalf("stored status=%s, want unverified", status)
 	}
 }
 

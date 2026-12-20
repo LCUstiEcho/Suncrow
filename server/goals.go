@@ -467,7 +467,7 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 			g := strings.TrimSpace(t.Goal)
 			log.Printf("[goals] task %s: no LLM provider configured, seeding raw goal as a single goal", t.ID)
 			origin, _ := t.Store.OriginFactID()
-			id, addErr := t.Store.AddNode(db.KindGoal, map[string]any{"text": g}, 0, "open", "system", nil)
+			id, addErr := t.Store.AddNode(db.KindGoal, map[string]any{"text": g, "requirements_version": 1}, 0, "open", "system", nil)
 			if addErr != nil {
 				return nil, fmt.Errorf("seed raw goal: %w", addErr)
 			}

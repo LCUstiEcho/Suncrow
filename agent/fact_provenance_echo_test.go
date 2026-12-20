@@ -48,7 +48,10 @@ func (e *echoTestIntent) call(tool string, input map[string]string, output strin
 // payload, then tries to prove a fresh goal with it.
 func (e *echoTestIntent) fact(evidence string) (payload map[string]any, proved bool, refusal string) {
 	e.t.Helper()
-	in, _ := json.Marshal(map[string]string{"summary": "caching headers explained", "evidence": evidence, "confidence": "observed", "source": "tool_output"})
+	in, _ := json.Marshal(map[string]any{
+		"summary": "caching headers explained", "evidence": evidence, "confidence": "observed", "source": "tool_output",
+		"outcome": "verified", "test_dimension": "http-cache", "observation_scope": map[string]any{"host": "cache.example.test"},
+	})
 	out := callGuardTool(e.t, e.tsx.recordFact(), string(in)).Flatten()
 	if !strings.HasPrefix(out, "fact recorded: ") {
 		e.t.Fatalf("record_fact: %q", out)
@@ -63,6 +66,9 @@ func (e *echoTestIntent) fact(evidence string) (payload map[string]any, proved b
 	}
 	_ = json.Unmarshal(n.Payload, &payload)
 	goal := addGuardNode(e.t, e.s, db.KindGoal, map[string]any{"text": "explain caching"}, "open")
+	operatorAcceptGoal(e.t, e.s, goal, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "http-cache", Host: "cache.example.test",
+	})
 	res := callGuardTool(e.t, e.tsx.proveGoal(), `{"goal_id":`+strconv.FormatInt(goal, 10)+`,"evidence_id":`+strconv.FormatInt(id, 10)+`,"reason":"x"}`)
 	return payload, !res.IsError && nodeState(e.t, e.s, goal) == "met", res.Flatten()
 }
@@ -116,17 +122,17 @@ func TestFactProvenanceRefusesEchoedToolInput(t *testing.T) {
 // later command repeats.
 func TestFactProvenanceAcceptsToolOutputNotInInput(t *testing.T) {
 	e := newEchoTestIntent(t)
-	grep := e.call("Bash", map[string]string{"command": "grep -i 'server:' /work/headers.txt"}, "Server: nginx/1.25.3 (Ubuntu)\n")
-	p, proved, refusal := e.fact("Server: nginx/1.25.3 (Ubuntu)")
-	if got, _ := p["provenance_activity_id"].(float64); p["provenance"] != factProvenanceRecorded || int64(got) != grep || !proved {
-		t.Fatalf("grep output: provenance=%v activity=%v proved=%v (%s), want recorded on %d and proved", p["provenance"], p["provenance_activity_id"], proved, refusal, grep)
+	scan := e.call("Bash", map[string]string{"command": "nmap -sV -p 443 10.0.0.9"}, "443/tcp open  https\n")
+	p, proved, refusal := e.fact("443/tcp open  https")
+	if got, _ := p["provenance_activity_id"].(float64); p["provenance"] != factProvenanceRecorded || int64(got) != scan || !proved {
+		t.Fatalf("nmap output: provenance=%v activity=%v proved=%v (%s), want recorded on %d and proved", p["provenance"], p["provenance_activity_id"], proved, refusal, scan)
 	}
 
-	scan := e.call("Bash", map[string]string{"command": "redis-cli -h 10.0.0.5 INFO server | head -3"}, "# Server\nredis_version:7.2.4\nredis_mode:standalone_cluster_off")
-	e.call("Bash", map[string]string{"command": "echo 'redis_mode:standalone_cluster_off' >> notes.txt"}, "")
-	e.call("Bash", map[string]string{"command": "cat notes.txt"}, "redis_mode:standalone_cluster_off\n")
-	p, proved, refusal = e.fact("redis_mode:standalone_cluster_off")
-	if got, _ := p["provenance_activity_id"].(float64); p["provenance"] != factProvenanceRecorded || int64(got) != scan || !proved {
-		t.Fatalf("older real output: provenance=%v activity=%v proved=%v (%s), want recorded on %d and proved", p["provenance"], p["provenance_activity_id"], proved, refusal, scan)
+	dig := e.call("Bash", map[string]string{"command": "dig cache.example.test"}, "cache.example.test. 300 IN A 10.0.0.5\n")
+	e.call("Bash", map[string]string{"command": "echo 'cache.example.test. 300 IN A 10.0.0.5' >> notes.txt"}, "")
+	e.call("Bash", map[string]string{"command": "cat notes.txt"}, "cache.example.test. 300 IN A 10.0.0.5\n")
+	p, proved, refusal = e.fact("cache.example.test. 300 IN A 10.0.0.5")
+	if got, _ := p["provenance_activity_id"].(float64); p["provenance"] != factProvenanceRecorded || int64(got) != dig || !proved {
+		t.Fatalf("older real output: provenance=%v activity=%v proved=%v (%s), want recorded on %d and proved", p["provenance"], p["provenance_activity_id"], proved, refusal, dig)
 	}
 }

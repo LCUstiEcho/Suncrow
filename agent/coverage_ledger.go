@@ -271,6 +271,13 @@ func (t *ToolSet) verifyCoverageTestFact(e db.CoverageEntry) error {
 	if !holds {
 		return fmt.Errorf("test fact %d evidence does not quote its recorded tool_result", e.TestFactID)
 	}
+	rec, err := t.ts.RecordedToolResult(payload.ProvenanceActivityID)
+	if err != nil {
+		return fmt.Errorf("cannot classify test fact %d tool result (fail-closed): %w", e.TestFactID, err)
+	}
+	if dec := classifyRecordedToolObservation(rec, quoted); dec.Trust != evidenceTrustedStructured {
+		return fmt.Errorf("test fact %d tool result is not a trusted structured observation: %s", e.TestFactID, dec.Reason)
+	}
 	return nil
 }
 

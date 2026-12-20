@@ -1082,6 +1082,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/tasks/{id}/goals", perm.Operate, s.addGoal)                        // goal management: human-added goal (revives the task)
 	s.handle(mux, "PATCH /api/tasks/{id}/goals/{gid}", perm.Operate, s.editGoal)                // goal management: edit a goal (revives the task)
 	s.handle(mux, "DELETE /api/tasks/{id}/goals/{gid}", perm.Operate, s.deleteGoal)             // goal management: hard-delete a goal (no revival)
+	s.handle(mux, "POST /api/tasks/{id}/goals/{gid}/confirm", perm.Operate, s.confirmGoal)      // operator-only explicit goal confirmation (audited)
 	s.handle(mux, "GET /api/tasks/{id}/constraints", perm.View, s.listConstraints)              // constraint management: list this task's operation constraints
 	s.handle(mux, "POST /api/tasks/{id}/constraints", perm.Operate, s.addConstraint)            // constraint management: add a constraint (planner not notified)
 	s.handle(mux, "PATCH /api/tasks/{id}/constraints/{cid}", perm.Operate, s.editConstraint)    // constraint management: edit a constraint
@@ -3042,6 +3043,7 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 		writeScopeRuntimeUpdateError(w, err)
 		return
 	}
+	s.recomputeGoalProofsForTask(r.Context(), t)
 	writeJSON(w, 200, ts)
 }
 
@@ -3106,6 +3108,7 @@ func (s *Server) taskScopeAddBatch(w http.ResponseWriter, r *http.Request) {
 			writeScopeRuntimeUpdateError(w, fmt.Errorf("%d scope row(s) saved; %w", len(rows), err))
 			return
 		}
+		s.recomputeGoalProofsForTask(r.Context(), t)
 	}
 	writeJSON(w, 200, map[string]any{
 		"rows":   rows,
@@ -3148,6 +3151,7 @@ func (s *Server) taskScopeDelete(w http.ResponseWriter, r *http.Request) {
 		writeScopeRuntimeUpdateError(w, err)
 		return
 	}
+	s.recomputeGoalProofsForTask(r.Context(), t)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -3629,6 +3633,9 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	dto := findingFromDB(f, s.resolveAssetIDs(f.AssetIDs))
 	s.attachFindingCaseID(&dto)
+	// Editing a finding's triage status or vulnerability class can invalidate a
+	// goal that was proved by it; re-verify the task's met goals.
+	s.recomputeGoalProofsForFinding(r.Context(), id)
 	writeJSON(w, 200, dto)
 }
 
@@ -3671,6 +3678,11 @@ func (s *Server) bulkPatchFindingStatus(w http.ResponseWriter, r *http.Request) 
 		}
 		if !res.Found {
 			missing++
+		}
+	}
+	for _, res := range results {
+		if res.Changed {
+			s.recomputeGoalProofsForFinding(r.Context(), res.ID)
 		}
 	}
 	writeJSON(w, 200, map[string]any{"updated": updated, "missing": missing, "results": results})
@@ -3739,6 +3751,10 @@ func (s *Server) deleteFinding(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad finding id")
 		return
 	}
+	var proofTaskID int64
+	if f, ferr := s.m.pg.GetFinding(id); ferr == nil && f != nil && f.TaskID != nil {
+		proofTaskID = *f.TaskID
+	}
 	n, err := s.m.pg.DeleteFinding(id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -3747,6 +3763,11 @@ func (s *Server) deleteFinding(w http.ResponseWriter, r *http.Request) {
 	if n == 0 {
 		writeErr(w, 404, "finding not found")
 		return
+	}
+	if proofTaskID > 0 {
+		if t, ok := s.m.Task(strconv.FormatInt(proofTaskID, 10)); ok {
+			s.recomputeGoalProofsForTask(r.Context(), t)
+		}
 	}
 	writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
 }

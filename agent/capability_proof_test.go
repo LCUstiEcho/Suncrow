@@ -31,10 +31,7 @@ func capabilityProofFixture(t *testing.T, trafficID string) (*db.DB, *db.Task, *
 func trustedOrdersFact(t *testing.T, ts *db.ExplorationStore, assetID int64, host string) int64 {
 	t.Helper()
 	const output = "uid=0(root) gid=0(root) groups=0(root)"
-	stepID, err := ts.AppendActivity(db.Activity{Worker: "worker-1", Kind: "tool_result", Tool: "Bash", Detail: output})
-	if err != nil {
-		t.Fatal(err)
-	}
+	stepID := appendTrustedPlatformResult(t, ts, 0, "list_scan_results", output)
 	id, err := ts.AddNode(db.KindFact, map[string]any{
 		"summary":                "orders endpoint answered as root",
 		"evidence":               output,
@@ -278,6 +275,9 @@ func TestCapabilityProofConsumersShareEffectiveVerdict(t *testing.T) {
 	assetID := seedFindingAsset(t, d, task, "https://cap.example.test/api/orders")
 	factID := trustedOrdersFact(t, ts, assetID, "cap.example.test")
 	goalID := addGuardNode(t, ts, db.KindGoal, map[string]any{"text": "read orders"}, "open")
+	operatorAcceptGoal(t, ts, goalID, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceCapability, Dimension: "sqli", Host: "cap.example.test",
+	})
 
 	record := func(payload map[string]any) int64 {
 		t.Helper()
@@ -342,10 +342,10 @@ func TestCapabilityProofConsumersShareEffectiveVerdict(t *testing.T) {
 		t.Fatal(aerr)
 	}
 	effective := map[int64]bool{legacyID: verdicts[legacyID].Effective, validID: verdicts[validID].Effective}
-	if factNodeIsGain(capabilityNode(t, ts, legacyID), effective) {
+	if factNodeIsGain(capabilityNode(t, ts, legacyID), effective, nil) {
 		t.Fatal("unverified legacy capability must not count as stagnation progress")
 	}
-	if !factNodeIsGain(capabilityNode(t, ts, validID), effective) {
+	if !factNodeIsGain(capabilityNode(t, ts, validID), effective, nil) {
 		t.Fatal("effectively verified capability must still count as stagnation progress")
 	}
 

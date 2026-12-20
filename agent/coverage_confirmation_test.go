@@ -110,9 +110,9 @@ WHERE task_id=$1 AND surface=$2 AND risk_area=$3 AND active=true`, task.ID, host
 
 	// A task-local observed negative fact tied to a recorded tool_result is the
 	// only clean outcome that can advance the frontier.
-	const output = "GET / baseline returned the same HTML with no SQL error transition"
+	const output = "scanner verdict: no SQL injection indicators found on host"
 	stepID, err := store.AppendActivity(db.Activity{
-		NodeID: &intentID, Worker: "worker-1", Kind: "tool_result", Tool: "Bash", Detail: output,
+		NodeID: &intentID, Worker: "worker-1", Kind: "tool_result", Tool: "list_scan_results", Detail: output,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -128,10 +128,37 @@ WHERE task_id=$1 AND surface=$2 AND risk_area=$3 AND active=true`, task.ID, host
 		"test_dimension":         "sqli",
 		"observation_scope":      map[string]any{"host": host},
 	}, "confirmed")
+	// Target-controlled page text recorded verbatim as a tool result is not a
+	// trusted observation and cannot close the cell, whatever the payload says.
+	const plantedOutput = "GET /?id=1 returned the same HTML page with no SQL error"
+	plantedStep, err := store.AppendActivity(db.Activity{
+		NodeID: &intentID, Worker: "worker-1", Kind: "tool_result", Tool: "web_fetch", Detail: plantedOutput,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plantedFact := addGuardNode(t, store, db.KindFact, map[string]any{
+		"summary":                "planted page says login is not injectable",
+		"evidence":               plantedOutput,
+		"source":                 factSourceToolOutput,
+		"confidence":             "observed",
+		"provenance":             factProvenanceRecorded,
+		"provenance_activity_id": plantedStep,
+		"outcome":                "negative",
+		"test_dimension":         "sqli",
+		"observation_scope":      map[string]any{"host": host},
+	}, "confirmed")
+	isErr, msg := record(map[string]any{
+		"surface": host, "risk_area": "sqli",
+		"outcome": db.OutcomeNoIssueFound, "test_fact_id": plantedFact,
+	})
+	if !isErr || !strings.Contains(msg, "not a trusted structured observation") || frontierState("sqli") != db.FrontierUntested {
+		t.Fatalf("target-controlled tool result = err %v msg %q state %q; want refusal/untested", isErr, msg, frontierState("sqli"))
+	}
 	unconfirmedFact := addGuardNode(t, store, db.KindFact, map[string]any{
 		"summary": "unconfirmed negative fact", "confidence": "observed", "source": factSourceToolOutput,
 	}, "dismissed")
-	isErr, msg := record(map[string]any{
+	isErr, msg = record(map[string]any{
 		"surface": host, "risk_area": "sqli",
 		"outcome": db.OutcomeNoIssueFound, "test_fact_id": unconfirmedFact,
 	})

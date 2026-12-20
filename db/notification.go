@@ -665,6 +665,8 @@ func reopenGoalsProvedByNodeTx(ctx context.Context, tx *sql.Tx, nodeID int64) er
 		  AND g.id = e.dst_id
 		  AND g.kind = $3
 		  AND g.state = 'met'
+		  AND COALESCE((g.payload->'operator_confirmation'->>'requirements_version')::int, -1)
+		      <> COALESCE((g.payload->>'requirements_version')::int, 1)
 		  AND NOT EXISTS (
 			SELECT 1
 			FROM exploration_edges pe

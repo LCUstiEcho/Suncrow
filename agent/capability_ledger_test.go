@@ -31,6 +31,9 @@ func TestCapabilityLedgerCreationOverviewStrictRejectionAndUnverifiedGoalBlock(t
 	if err != nil {
 		t.Fatal(err)
 	}
+	operatorAcceptGoal(t, ts, goalID, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceCapability, Dimension: "internal-origin", Host: "prov.example.test",
+	})
 	unverRes := callGuardTool(t, tsx.recordCapability(), `{
 		"status":"held",
 		"holder":"member_session",
@@ -89,10 +92,7 @@ func TestCapabilityLedgerCreationOverviewStrictRejectionAndUnverifiedGoalBlock(t
 	// carrying a matching structured test_dimension verifies the capability.
 	assetID := seedFindingAsset(t, d, task, "https://prov.example.test/api/orders")
 	const output = "uid=0(root) gid=0(root) groups=0(root)"
-	stepID, err := ts.AppendActivity(db.Activity{Worker: "worker-1", Kind: "tool_result", Tool: "Bash", Detail: output})
-	if err != nil {
-		t.Fatal(err)
-	}
+	stepID := appendTrustedPlatformResult(t, ts, 0, "list_scan_results", output)
 	factID, err := ts.AddNode(db.KindFact, map[string]any{
 		"summary":                "orders endpoint answered as root",
 		"evidence":               output,

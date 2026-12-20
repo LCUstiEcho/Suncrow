@@ -319,21 +319,32 @@ func (t *ToolSet) verifyCapabilityTrafficRef(ctx context.Context, trafficID, hos
 	return nil
 }
 
+// untrustedFactError marks a fact that does not satisfy the server-side trust
+// gate, as opposed to a lookup failure that must fail closed as an
+// infrastructure error. Consumers that only need a boolean verdict (stagnation
+// progress) distinguish the two with errors.As.
+type untrustedFactError struct{ msg string }
+
+func (e *untrustedFactError) Error() string { return e.msg }
+
+func untrustedFact(msg string) error { return &untrustedFactError{msg: msg} }
+
 // verifyProvenFact is the shared fact trust gate: a fact can prove a claim only
 // when it was observed, carries verified task-local provenance tied to a
 // recorded activity of this task, never declares the target's own response as
 // its source, and its evidence lines are the recorded lines it quotes
-// (tool_output) or operator_input whose summary stays inside the verified quote.
+// (tool_output) whose tool result is then classified server-side as a trusted
+// structured observation rather than target-controlled text.
 func (t *ToolSet) verifyProvenFact(ctx context.Context, node *db.Node) error {
 	if t == nil || t.ts == nil {
 		return errors.New("exploration store unavailable")
 	}
 	if node == nil || node.Kind != db.KindFact {
-		return errors.New("not a fact node")
+		return untrustedFact("not a fact node")
 	}
 	var fp map[string]any
 	if err := json.Unmarshal(node.Payload, &fp); err != nil {
-		return errors.New("unreadable fact payload")
+		return untrustedFact("unreadable fact payload")
 	}
 	provRaw, _ := fp["provenance"].(string)
 	prov := strings.ToLower(strings.TrimSpace(provRaw))
@@ -344,61 +355,54 @@ func (t *ToolSet) verifyProvenFact(ctx context.Context, node *db.Node) error {
 		if note == "" {
 			note = "its evidence is not tied to a recorded activity"
 		}
-		return fmt.Errorf("is unverified (%s)", note)
+		return untrustedFact(fmt.Sprintf("is unverified (%s)", note))
 	default:
-		return fmt.Errorf("has missing or unverified provenance %q", provRaw)
+		return untrustedFact(fmt.Sprintf("has missing or unverified provenance %q", provRaw))
 	}
 	confidence, _ := fp["confidence"].(string)
 	if strings.ToLower(strings.TrimSpace(confidence)) != "observed" {
 		if confidence == "" {
 			confidence = "none"
 		}
-		return fmt.Errorf("has confidence %q, and only an observed fact proves a claim", confidence)
+		return untrustedFact(fmt.Sprintf("has confidence %q, and only an observed fact proves a claim", confidence))
 	}
 	sourceRaw, _ := fp["source"].(string)
 	source := strings.ToLower(strings.TrimSpace(sourceRaw))
 	if source == factSourceTargetResponse {
-		return fmt.Errorf("has source \"target_response\" (its content comes from the target, which could have planted it), and such a fact never proves a claim")
+		return untrustedFact("has source \"target_response\" (its content comes from the target, which could have planted it), and such a fact never proves a claim")
 	}
-	var wantOperator bool
-	switch {
-	case source == factSourceOperatorInput && prov == factProvenanceOperator:
-		wantOperator = true
-	case source == factSourceToolOutput && prov == factProvenanceRecorded:
-		wantOperator = false
-	default:
-		return fmt.Errorf("has source %q with provenance %q, which cannot prove a claim", sourceRaw, provRaw)
+	if source == factSourceOperatorInput {
+		return untrustedFact("has source \"operator_input\"; matching words inside an operator message is not a structured confirmation, and only an explicit operator goal confirmation (with operator identity and reason) can close a goal")
+	}
+	if source != factSourceToolOutput || prov != factProvenanceRecorded {
+		return untrustedFact(fmt.Sprintf("has source %q with provenance %q, which cannot prove a claim", sourceRaw, provRaw))
 	}
 	var actID int64
 	if rawID, ok := fp["provenance_activity_id"].(float64); ok && rawID > 0 {
 		actID = int64(rawID)
 	}
-	okAct, err := t.ts.ActivityMatchesProvenance(actID, wantOperator)
+	okAct, err := t.ts.ActivityMatchesProvenance(actID, false)
 	if err != nil {
 		return fmt.Errorf("activity verification unavailable (fail-closed): %v", err)
 	}
 	if !okAct {
-		return errors.New("is not backed by a matching recorded activity in this task")
+		return untrustedFact("is not backed by a matching recorded activity in this task")
 	}
-	if !wantOperator {
-		evidenceRaw, _ := fp["evidence"].(string)
-		quoted, fits := factQuotedLines(evidenceRaw)
-		holds, err := t.ts.ToolResultContainsQuotedLines(actID, quoted)
-		if err != nil {
-			return fmt.Errorf("evidence verification unavailable (fail-closed): %v", err)
-		}
-		if !fits || len(quoted) == 0 || !holds {
-			return errors.New("has an evidence line that is not in the tool result it is tied to")
-		}
+	evidenceRaw, _ := fp["evidence"].(string)
+	quoted, fits := factQuotedLines(evidenceRaw)
+	holds, err := t.ts.ToolResultContainsQuotedLines(actID, quoted)
+	if err != nil {
+		return fmt.Errorf("evidence verification unavailable (fail-closed): %v", err)
 	}
-	if source == factSourceOperatorInput {
-		summaryRaw, _ := fp["summary"].(string)
-		evidenceRaw, _ := fp["evidence"].(string)
-		normSummary := normalizeOperatorMatchText(summaryRaw)
-		normEvidence := normalizeOperatorMatchText(evidenceRaw)
-		if normSummary == "" || normEvidence == "" || !strings.Contains(normEvidence, normSummary) {
-			return fmt.Errorf("operator_input summary %q is not contained in its verified operator evidence quote", summaryRaw)
-		}
+	if !fits || len(quoted) == 0 || !holds {
+		return untrustedFact("has an evidence line that is not in the tool result it is tied to")
+	}
+	rec, err := t.ts.RecordedToolResult(actID)
+	if err != nil {
+		return fmt.Errorf("evidence trust classification unavailable (fail-closed): %v", err)
+	}
+	if dec := classifyRecordedToolObservation(rec, quoted); dec.Trust != evidenceTrustedStructured {
+		return untrustedFact(fmt.Sprintf("its tool result is not a trusted structured observation: %s", dec.Reason))
 	}
 	return nil
 }

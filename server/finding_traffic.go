@@ -227,6 +227,9 @@ func (s *Server) editFindingTraffic(w http.ResponseWriter, r *http.Request) {
 		evidenceError(w, err)
 		return
 	}
+	// Removing a binding or changing its role can withdraw the proof a met goal
+	// relied on; re-verify the task's goals against current evidence.
+	s.recomputeGoalProofsForFinding(r.Context(), id)
 	s.getFindingTraffic(w, r)
 }
 

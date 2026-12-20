@@ -29,7 +29,11 @@ type stagnationInput struct {
 	// CapabilityValid carries the shared effective verification verdict per
 	// capability node, recomputed from current task-local evidence. The
 	// persisted payload boolean is never trusted here.
-	CapabilityValid   map[int64]bool
+	CapabilityValid map[int64]bool
+	// FactTrusted carries the server-side trust verdict per observed fact,
+	// resolved from the recorded tool result (and the paired tool input for
+	// shell commands), never from the worker's self-reported fields.
+	FactTrusted       map[int64]bool
 	ActiveIntents     int
 	HasUnlockedChains bool
 	HasOpenBlindspots bool
@@ -37,36 +41,41 @@ type stagnationInput struct {
 }
 
 // factNodeIsGain reports whether a fact represents verified progress: a held
-// verified capability, or an observed fact tied to recorded activity / operator
-// input with a positive outcome. Target-response text, inferred facts and
-// negative/blocked/incomplete outcomes are not gains.
-func factNodeIsGain(n *db.Node, capabilityValid map[int64]bool) bool {
+// verified capability, or an observed fact whose recorded tool result passed
+// the server-side trust classification (FactTrusted). Target-controlled text,
+// unclassified output, inferred facts and negative/blocked/incomplete outcomes
+// are not gains, no matter what source/confidence the worker reported.
+func factNodeIsGain(n *db.Node, capabilityValid map[int64]bool, factTrusted map[int64]bool) bool {
 	if n == nil || n.Kind != db.KindFact {
 		return false
 	}
 	if cp, ok := isCapabilityNode(n); ok {
 		return strings.EqualFold(cp.Status, "held") && capabilityValid[n.ID]
 	}
+	return factTrusted[n.ID]
+}
+
+// factGainCandidate is the cheap payload pre-check before a fact is run through
+// the (database-backed) server trust gate. It never grants progress on its own.
+func factGainCandidate(n *db.Node) bool {
+	if n == nil || n.Kind != db.KindFact {
+		return false
+	}
 	var p map[string]any
 	if json.Unmarshal(n.Payload, &p) != nil {
 		return false
 	}
-	if o, _ := p["outcome"].(string); o != "" && o != "verified" {
+	if o, _ := p["outcome"].(string); o != "" && !strings.EqualFold(strings.TrimSpace(o), "verified") {
 		return false
 	}
-	if s, _ := p["source"].(string); strings.EqualFold(strings.TrimSpace(s), factSourceTargetResponse) {
+	if s, _ := p["source"].(string); !strings.EqualFold(strings.TrimSpace(s), factSourceToolOutput) {
 		return false
 	}
 	if c, _ := p["confidence"].(string); !strings.EqualFold(strings.TrimSpace(c), "observed") {
 		return false
 	}
 	prov, _ := p["provenance"].(string)
-	switch strings.ToLower(strings.TrimSpace(prov)) {
-	case factProvenanceRecorded, factProvenanceOperator:
-		return true
-	default:
-		return false
-	}
+	return strings.EqualFold(strings.TrimSpace(prov), factProvenanceRecorded)
 }
 
 // nodeHostSet returns the structured hosts a node is strictly bound to: the
@@ -109,7 +118,7 @@ func collectStagnationGains(in stagnationInput) []stagnationGain {
 		gains = append(gains, stagnationGain{ID: f.ID, Hosts: hosts})
 	}
 	for _, f := range in.Facts {
-		if factNodeIsGain(f, in.CapabilityValid) {
+		if factNodeIsGain(f, in.CapabilityValid, in.FactTrusted) {
 			gains = append(gains, stagnationGain{ID: f.ID, Hosts: nodeHostSet(f, in.NodeHosts)})
 		}
 	}

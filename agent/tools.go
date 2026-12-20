@@ -637,6 +637,36 @@ func (t *ToolSet) graphOverview() actool.CoreTool {
 // graph_overview tool and the planner's wake-up prompt (which pre-injects it so
 // the model needn't spend a turn calling the tool — every plan round starts with
 // an empty context and always needs this first).
+// assessFactGains resolves which non-capability facts count as verified
+// progress for stagnation. Only facts whose recorded tool result passes the
+// same server-side trust gate used by goal and capability proofs are gains;
+// worker-reported source/confidence alone never is. Infrastructure failures
+// (as opposed to facts that simply fail the gate) are returned so the overview
+// can mark itself incomplete and stop verify_or_close recommendations.
+func (t *ToolSet) assessFactGains(ctx context.Context, facts []*db.Node) (map[int64]bool, error) {
+	trusted := make(map[int64]bool)
+	for _, n := range facts {
+		if n == nil || n.Kind != db.KindFact {
+			continue
+		}
+		if _, isCap := isCapabilityNode(n); isCap {
+			continue
+		}
+		if !factGainCandidate(n) {
+			continue
+		}
+		if err := t.verifyProvenFact(ctx, n); err != nil {
+			var untrusted *untrustedFactError
+			if errors.As(err, &untrusted) {
+				continue
+			}
+			return trusted, err
+		}
+		trusted[n.ID] = true
+	}
+	return trusted, nil
+}
+
 func (t *ToolSet) graphOverviewData() map[string]any {
 	return t.graphOverviewDataFor(context.Background(), true)
 }
@@ -791,6 +821,10 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 			effectiveCaps[id] = true
 		}
 	}
+	factTrusted, factTrustErr := t.assessFactGains(ctx, factNodes)
+	if factTrustErr != nil {
+		slog.Warn("[stagnation] failed to classify fact progress for task summary", "err", factTrustErr)
+	}
 	// findings_total counts findings that are currently open for action. It
 	// excludes dismissed statuses, closed/risk-accepted rows and observations
 	// linked to a proof-valid canonical finding.
@@ -847,7 +881,7 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 			}
 		}
 	}
-	overviewOK := allErr == nil && vulnErr == nil && factErr == nil && findingAssessmentErr == nil && nodeHostErr == nil && capErr == nil &&
+	overviewOK := allErr == nil && vulnErr == nil && factErr == nil && findingAssessmentErr == nil && nodeHostErr == nil && capErr == nil && factTrustErr == nil &&
 		len(all) < 300 && len(vulnNodes) < 1000 && len(factNodes) < 1000
 	activeIntents := len(running) + len(paused)
 	if n, ok := out["frontier_open"].(int); ok {
@@ -858,6 +892,7 @@ func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[s
 		FindingAssessments: findingAssessments,
 		NodeHosts:          nodeHosts,
 		CapabilityValid:    effectiveCaps,
+		FactTrusted:        factTrusted,
 		ActiveIntents:      activeIntents, HasUnlockedChains: len(chains) > 0,
 		HasOpenBlindspots: hasOpenBlindspots, OverviewOK: overviewOK,
 	}); stagnation != nil {
@@ -1863,15 +1898,8 @@ func (t *ToolSet) SetTaskHostScopeChecker(fn func(ctx context.Context, taskID in
 	t.taskHostScopeChecker = fn
 }
 
-// normalizeOperatorMatchText collapses runs of whitespace and lowercases text
-// so prove_goal can verify that an operator_input fact's summary is contained
-// in its verified human-message evidence without extrapolating new claims.
-func normalizeOperatorMatchText(s string) string {
-	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
-}
-
 func (t *ToolSet) proveGoal() actool.CoreTool {
-	return t.writeExpTool("prove_goal", "Call when you judge that a finding/fact proves a goal met: links the evidence node to the goal node and marks the goal met. Evidence must belong to this task (facts or findings from linked tasks cannot close this task's goals). A finding closes a goal ONLY when it has at least one server-verified bound traffic_ref whose host matches the finding's asset (recomputed from current bindings, so a later bind_finding_traffic counts); an unbound finding stays recorded and visible but cannot close a goal. Non-HTTP goals (TCP, DNS, cloud without packets) can close with an observed task-scoped tool_output fact tied to a recorded tool_result activity in this task, or an observed operator_input fact that quotes a human message in this task. Facts with missing, unverified, or legacy provenance fail closed. A finding whose triage status is false_positive, duplicate, or ignored is refused. Any other evidence is refused and the goal stays open.",
+	return t.writeExpTool("prove_goal", "Call when you judge that a finding/fact proves a goal met: links the evidence node to the goal node and marks the goal met atomically. Evidence must belong to this task (facts or findings from linked tasks cannot close this task's goals). The goal must carry a server-checkable acceptance criterion set by the operator (finding: vulnclass + host; observation: structured test_dimension + host; capability: object + host) and the evidence must satisfy exactly that criterion; reason is audit text only and never a substitute for proof. A goal without an acceptance criterion (including model-decomposed goals) cannot be closed by an agent — it stays open until the operator confirms it. A finding closes a goal ONLY when it is proof-valid with a task-scoped proof/verification-role bound traffic_ref on the acceptance host; a fact closes an observation goal ONLY when it passes the trusted structured observation gate (raw HTTP responses, page text, banners and other target-controlled output never qualify) and carries the matching structured host and test_dimension; a capability closes a capability goal only when its effective verification is current. A finding whose triage status is false_positive, duplicate, or ignored is refused. Any other evidence is refused and the goal stays open.",
 		obj(map[string]any{
 			"goal_id":     idp("goal node id"),
 			"evidence_id": idp("id of the finding/fact node that proves it"),
@@ -1900,54 +1928,32 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id must be a fact/finding node of this task (evidence from linked tasks cannot close this task's goals)"), nil
 			}
-			// A capability closes a goal only when the shared effective
-			// verification (recomputed from current task-local evidence, never
-			// the persisted payload boolean) accepts the claim.
-			_, isCap := isCapabilityNode(evidenceNode)
-			if isCap {
-				verdicts, aerr := t.assessCapabilities(ctx, []*db.Node{evidenceNode})
-				if aerr != nil {
-					return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): capability #%d verification unavailable (%v). Goal %d stays open.", ev, aerr, goal)), nil
-				}
-				if verdict := verdicts[evidenceNode.ID]; !verdict.Effective {
-					reason := verdict.reason()
-					if reason == "" {
-						reason = "no valid base proof"
-					}
-					return actool.Errorf(fmt.Sprintf("prove_goal refused: capability #%d is unverified (%s). Goal %d stays open.", ev, reason, goal)), nil
-				}
+			goalMeta, merr := db.GoalPayload(goalNode.Payload)
+			if merr != nil {
+				return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): goal %d payload is unreadable (%v). Goal %d stays open.", goal, merr, goal)), nil
 			}
-			// A fact proves a goal only when it was directly observed AND carries
-			// server-verified task-scoped provenance (#124, F5, #602): missing,
-			// unverified, or retired provenance fails closed and keeps the goal open.
-			if evidenceNode.Kind == db.KindFact && !isCap {
-				if ferr := t.verifyProvenFact(ctx, evidenceNode); ferr != nil {
-					return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): fact %d %v. Goal %d stays open.", ev, ferr, goal)), nil
-				}
+			evVersion, verr := t.ts.NodeContentVersion(evidenceNode.ID)
+			if verr != nil {
+				return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): evidence %d version unavailable (%v). Goal %d stays open.", ev, verr, goal)), nil
 			}
-			if evidenceNode.Kind == db.KindFinding {
-				triage := findingPayloadStatus(evidenceNode)
-				if findingTriageBlocksGoal(triage) {
-					return actool.Errorf(fmt.Sprintf("prove_goal refused: finding %d has status %q, and a false_positive, duplicate, or ignored finding never proves a goal. Goal %d stays open: prove it with a confirmed finding or with an observed fact.", ev, triage, goal)), nil
-				}
-			}
-			// A finding closes a goal only when server-side verification confirms at least
-			// one bound traffic_ref matching the finding's asset host (#124, P4.3).
-			// Lookup errors fail closed; unbound findings remain saved and visible.
-			if evidenceNode.Kind == db.KindFinding {
-				check, err := t.ts.VerifyFindingProofForNode(ctx, evidenceNode.ID, t.trafficProofChecker)
-				if err != nil {
-					return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): finding %d proof verification unavailable (%v). Goal %d stays open.", ev, err, goal)), nil
-				}
-				if !check.Proven {
-					return actool.Errorf(fmt.Sprintf("prove_goal refused: finding %d cannot close goal %d (%s). The finding remains recorded and visible; bind at least one verified traffic_ref matching the finding's asset via bind_finding_traffic, or for non-HTTP goals prove with a fact backed by a recorded operator message. Goal %d stays open.", ev, goal, check.Reason, goal)), nil
-				}
+			// The claim-level gate: valid evidence is not enough; it must satisfy
+			// this goal's operator-authored acceptance criterion (kind, host and
+			// structured vulnclass/dimension). reason is audit text only.
+			if gerr := t.verifyGoalEvidence(ctx, goalNode, evidenceNode); gerr != nil {
+				return actool.Errorf(fmt.Sprintf("prove_goal refused: %v. Goal %d stays open.", gerr, goal)), nil
 			}
 			if err := t.coverageCompletionBlock(); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			_ = t.ts.Link(ev, db.RelProves, goal)
-			_ = t.ts.SetNodeState(goal, "met")
+			// Verification and the goal/edge write are fenced by the goal
+			// requirements version and the evidence node version; both writes
+			// commit atomically or neither does.
+			if err := t.ts.ProveGoalAtomic(goal, ev, goalMeta.RequirementsVersion, evVersion); err != nil {
+				if errors.Is(err, db.ErrGoalProofConflict) {
+					return actool.Errorf(fmt.Sprintf("prove_goal refused: goal %d or evidence %d changed concurrently while it was being verified; re-read them and retry. Goal %d stays open.", goal, ev, goal)), nil
+				}
+				return actool.Errorf(fmt.Sprintf("prove_goal failed: goal %d could not be marked met (%v); no proof edge was written and the goal stays open.", goal, err)), nil
+			}
 			// Each time a goal is marked met, check whether [all goals] of this task are
 			// met; if so, automatically judge the task complete (set GoalMet) — no need to
 			// rely on the model explicitly calling goal_met.
@@ -2545,7 +2551,10 @@ func (t *ToolSet) addOneGoal(it goalItem) (int64, bool, error) {
 			}
 		}
 	}
-	payload := map[string]any{"text": text}
+	// requirements_version lets prove_goal fence its write against a concurrent
+	// operator edit. Acceptance criteria are operator-authored only and are
+	// never set from a model's set_goals call.
+	payload := map[string]any{"text": text, "requirements_version": 1}
 	if vc := strings.TrimSpace(it.VulnClass); vc != "" {
 		payload["vulnclass"] = vc
 	}
@@ -2571,7 +2580,7 @@ func (t *ToolSet) setGoals() actool.CoreTool {
 	return writeTool("set_goals",
 		"Add exploration goals (goals) to [this task]. A goal = a final deliverable/verifiable result, not an attack step or recon action.\n"+
 			"★Batch preferred: put multiple goals in the goals array in a single submission; the returned ids match it in length and order (failed items get id=0, details in errors). For a single goal, omit goals and pass the top-level text.\n"+
-			"vulnclass is optional: the corresponding vulnerability class (e.g. SQLi/IDOR); leave empty for business-logic goals. Whether a goal is met is judged and marked met by the system; this tool only adds.",
+			"vulnclass is optional metadata: the corresponding vulnerability class (e.g. SQLi/IDOR); leave empty for business-logic goals. It is NOT an acceptance criterion: acceptance criteria and completion are decided by the system from operator-authored criteria (or an explicit operator confirmation). This tool only adds; goals added here cannot be closed by prove_goal until the operator sets an acceptance criterion.",
 		obj(map[string]any{
 			"task_id":   str("optional: target task id (required when called from a task-less chat agent such as Auto)"),
 			"goals":     map[string]any{"type": "array", "description": "[Prefer this] array of goals to add, processed in order. Each element: text (required, an independently verifiable final goal) + vulnclass (optional). The returned ids match this array in length and order.", "items": map[string]any{"type": "object"}},

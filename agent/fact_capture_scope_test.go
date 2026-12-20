@@ -15,7 +15,7 @@ import (
 
 func TestRecordFactSharedCaptureDoesNotProveGoalPG(t *testing.T) {
 	const (
-		shared      = "service reports version 2.3"
+		shared      = "6379/tcp open  redis redis_version:2.3"
 		exchangeID  = "fixture-exchange-from-task-a"
 		foreignURL  = "https://shared.example.test/task-a-resource"
 		foreignBody = "unquoted response text from task A"
@@ -31,21 +31,27 @@ func TestRecordFactSharedCaptureDoesNotProveGoalPG(t *testing.T) {
 		}
 		return step
 	}
-	ownStep, err := b.AppendActivity(db.Activity{NodeID: &intentB, Worker: "worker-b", Kind: "tool_result", Tool: "Bash", Detail: shared})
+	ownStep := appendTrustedScanRecord(t, b, intentB, "nmap -p 6379 10.9.9.9", shared)
+	steps, _, err := b.ActivityList(&intentB, 0, 10)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("task B activity: %v", err)
 	}
-	steps, _, err := b.ActivityList(&intentB, 0, 1)
-	if err != nil || len(steps) != 1 || steps[0].ID != ownStep {
-		t.Fatalf("task B activity: %v, err=%v", steps, err)
+	seenStep := false
+	for _, st := range steps {
+		if st.ID == ownStep {
+			seenStep = true
+		}
+	}
+	if !seenStep {
+		t.Fatalf("task B activity list %v does not contain the recorded result %d", steps, ownStep)
 	}
 	worker := NewToolSet(b, "worker-b")
 	worker.SetOwnerNode(intentB)
 	planner := NewToolSet(b, "planner")
 	// Read the stored record, list its compact view, and try to prove a fresh goal.
-	check := func(quote, source, wantSource, wantProv string, wantStep int64, proves bool) map[string]any {
+	check := func(quote, source, wantSource, wantProv, wantConfidence string, wantStep int64, wantState, wantRefusal string) map[string]any {
 		t.Helper()
-		input := fmt.Sprintf(`{"summary":%q,"evidence":%q,"source":%q,"confidence":"observed"}`, quote, quote, source)
+		input := fmt.Sprintf(`{"summary":%q,"evidence":%q,"source":%q,"confidence":"observed","outcome":"verified","test_dimension":"service-version","observation_scope":{"host":"shared.example.test"}}`, quote, quote, source)
 		result := callGuardTool(t, worker.recordFact(), input)
 		factID, err := strconv.ParseInt(strings.TrimPrefix(result.Flatten(), "fact recorded: "), 10, 64)
 		if result.IsError || err != nil {
@@ -87,16 +93,15 @@ func TestRecordFactSharedCaptureDoesNotProveGoalPG(t *testing.T) {
 			}
 		}
 		goal := addGuardNode(t, b, db.KindGoal, map[string]any{"text": quote}, "open")
+		operatorAcceptGoal(t, b, goal, &db.GoalAcceptance{
+			Kind: db.GoalAcceptanceObservation, Dimension: "service-version", Host: "shared.example.test",
+		})
 		proof := callGuardTool(t, planner.proveGoal(), fmt.Sprintf(`{"goal_id":%d,"evidence_id":%d,"reason":"verify the observation"}`, goal, factID))
-		wantState, wantConfidence := "open", "inferred"
-		if proves {
-			wantState, wantConfidence = "met", "observed"
-		}
-		if proof.IsError == proves || nodeState(t, b, goal) != wantState || payload["confidence"] != wantConfidence {
+		if proof.IsError != (wantState != "met") || nodeState(t, b, goal) != wantState || payload["confidence"] != wantConfidence {
 			t.Errorf("%q: prove_goal %q, state %s, confidence %v; want state %s, confidence %s", quote, proof.Flatten(), nodeState(t, b, goal), payload["confidence"], wantState, wantConfidence)
 		}
-		if !proves && !strings.Contains(proof.Flatten(), "unverified") {
-			t.Errorf("expected an unverified-evidence refusal for %q, got %s", quote, proof.Flatten())
+		if wantRefusal != "" && !strings.Contains(proof.Flatten(), wantRefusal) {
+			t.Errorf("expected a %q refusal for %q, got %s", wantRefusal, quote, proof.Flatten())
 		}
 		return payload
 	}
@@ -105,7 +110,7 @@ func TestRecordFactSharedCaptureDoesNotProveGoalPG(t *testing.T) {
 	// stays provenance=recorded_activity tied to ownStep, NEVER gains
 	// captured_traffic or provenance_traffic_id from Task A's shared proxy store.
 	shellFact := func() map[string]any {
-		return check(shared, "tool_output", "tool_output", factProvenanceRecorded, ownStep, true)
+		return check(shared, "tool_output", "tool_output", factProvenanceRecorded, "observed", ownStep, "met", "")
 	}
 	withoutRecorder := shellFact()
 	tr, err := traffic.Open(t.TempDir(), "127.0.0.1:0")
@@ -140,11 +145,11 @@ func TestRecordFactSharedCaptureDoesNotProveGoalPG(t *testing.T) {
 	appendRow(b, otherIntent, "user", "user", declared)
 	appendRow(b, intentB, "worker-b", "user", declared)
 	appendRow(b, intentB, "user", "tool_result", declared)
-	check(declared, "operator_input", "inference", "unverified", 0, false)
+	check(declared, "operator_input", "inference", "unverified", "inferred", 0, "open", "unverified")
 	operatorStep := appendRow(b, intentB, "user", "user", declared)
 	appendRow(b, intentB, "worker-b", "tool_result", declared)
-	check(declared, "operator_input", "operator_input", "operator_input", operatorStep, true)
-	check(declared+"\nextra statement absent from the operator message", "operator_input", "inference", "unverified", 0, false)
+	check(declared, "operator_input", "operator_input", "operator_input", "observed", operatorStep, "open", "operator_input")
+	check(declared+"\nextra statement absent from the operator message", "operator_input", "inference", "unverified", "inferred", 0, "open", "unverified")
 }
 
 // TestProveGoalRefusesLinkedTaskFactPG verifies that prove_goal rejects facts
@@ -203,23 +208,27 @@ func TestProveGoalRefusesLinkedTaskFactPG(t *testing.T) {
 func TestProveGoalFailsClosedWithoutProvenancePG(t *testing.T) {
 	s := guardTaskStore(t)
 	goal := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "verify non-http service"}, "open")
+	operatorAcceptGoal(t, s, goal, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "service-version", Host: "svc.example.test",
+	})
 	planner := NewToolSet(s, "planner")
 
 	cases := []struct {
 		name    string
 		payload map[string]any
+		want    string
 	}{
-		{"missing provenance", map[string]any{"summary": "legacy fact without provenance", "source": "tool_output", "confidence": "observed"}},
-		{"empty provenance", map[string]any{"summary": "empty provenance fact", "source": "tool_output", "confidence": "observed", "provenance": ""}},
-		{"retired captured_traffic", map[string]any{"summary": "retired capture fact", "source": "tool_output", "confidence": "observed", "provenance": "captured_traffic"}},
-		{"missing activity id", map[string]any{"summary": "recorded without activity", "source": "tool_output", "confidence": "observed", "provenance": factProvenanceRecorded}},
-		{"foreign or nonexistent activity id", map[string]any{"summary": "bogus activity ref", "source": "tool_output", "confidence": "observed", "provenance": factProvenanceRecorded, "provenance_activity_id": 999999999}},
+		{"missing provenance", map[string]any{"summary": "legacy fact without provenance", "source": "tool_output", "confidence": "observed"}, "missing or unverified provenance"},
+		{"empty provenance", map[string]any{"summary": "empty provenance fact", "source": "tool_output", "confidence": "observed", "provenance": ""}, "missing or unverified provenance"},
+		{"retired captured_traffic", map[string]any{"summary": "retired capture fact", "source": "tool_output", "confidence": "observed", "provenance": "captured_traffic"}, "missing or unverified provenance"},
+		{"missing activity id", map[string]any{"summary": "recorded without activity", "source": "tool_output", "confidence": "observed", "provenance": factProvenanceRecorded}, "matching recorded activity"},
+		{"foreign or nonexistent activity id", map[string]any{"summary": "bogus activity ref", "source": "tool_output", "confidence": "observed", "provenance": factProvenanceRecorded, "provenance_activity_id": 999999999}, "matching recorded activity"},
 	}
 	for _, tc := range cases {
 		factID := addGuardNode(t, s, db.KindFact, tc.payload, "confirmed")
 		res := callGuardTool(t, planner.proveGoal(), fmt.Sprintf(`{"goal_id":%d,"evidence_id":%d,"reason":"legacy check"}`, goal, factID))
-		if !res.IsError || !strings.Contains(res.Flatten(), "fail-closed") {
-			t.Errorf("%s: want fail-closed refusal, got isErr=%v out=%q", tc.name, res.IsError, res.Flatten())
+		if !res.IsError || !strings.Contains(res.Flatten(), tc.want) {
+			t.Errorf("%s: want refusal containing %q, got isErr=%v out=%q", tc.name, tc.want, res.IsError, res.Flatten())
 		}
 		if st := nodeState(t, s, goal); st != "open" || planner.GoalMet {
 			t.Errorf("%s: goal closed unexpectedly: state=%q GoalMet=%v", tc.name, st, planner.GoalMet)
@@ -241,17 +250,21 @@ func TestProveGoalTaskScopedToolOutputNonHTTPPG(t *testing.T) {
 	}
 	// Real tool_result output from dig DOES satisfy tool_output.
 	const digOut = "internal.example.test. 300 IN A 10.20.30.40"
-	if _, err := s.AppendActivity(db.Activity{NodeID: &intent, Worker: "worker-1", Kind: "tool_result", Tool: "Bash", Detail: digOut}); err != nil {
-		t.Fatal(err)
-	}
+	_ = appendTrustedScanRecord(t, s, intent, "dig AXFR internal.example.test", digOut)
 	worker := NewToolSet(s, "worker-1")
 	worker.SetOwnerNode(intent)
 	planner := NewToolSet(s, "planner")
 
 	goal := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "verify DNS zone transfer"}, "open")
+	operatorAcceptGoal(t, s, goal, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "dns-zone", Host: "internal.example.test",
+	})
+	factInput := func(summary, evidence string) string {
+		return fmt.Sprintf(`{"summary":%q,"evidence":%q,"source":"tool_output","confidence":"observed","outcome":"verified","test_dimension":"dns-zone","observation_scope":{"host":"internal.example.test"}}`, summary, evidence)
+	}
 
 	// 1. Quoting assistant prose (kind=text, not tool_result) is downgraded & refused.
-	r1 := callGuardTool(t, worker.recordFact(), fmt.Sprintf(`{"summary":"AXFR worked","evidence":%q,"source":"tool_output","confidence":"observed"}`, proseOnly))
+	r1 := callGuardTool(t, worker.recordFact(), factInput("AXFR worked", proseOnly))
 	f1, err := strconv.ParseInt(strings.TrimPrefix(r1.Flatten(), "fact recorded: "), 10, 64)
 	if r1.IsError || err != nil {
 		t.Fatalf("record prose fact: %s %v", r1.Flatten(), err)
@@ -261,7 +274,7 @@ func TestProveGoalTaskScopedToolOutputNonHTTPPG(t *testing.T) {
 	}
 
 	// 2. Quoting real tool_result output proves the non-HTTP goal without operator input.
-	r2 := callGuardTool(t, worker.recordFact(), fmt.Sprintf(`{"summary":"AXFR returned internal A record","evidence":%q,"source":"tool_output","confidence":"observed"}`, digOut))
+	r2 := callGuardTool(t, worker.recordFact(), factInput("AXFR returned internal A record", digOut))
 	f2, err := strconv.ParseInt(strings.TrimPrefix(r2.Flatten(), "fact recorded: "), 10, 64)
 	if r2.IsError || err != nil {
 		t.Fatalf("record tool_result fact: %s %v", r2.Flatten(), err)
@@ -271,10 +284,11 @@ func TestProveGoalTaskScopedToolOutputNonHTTPPG(t *testing.T) {
 	}
 }
 
-// TestProveGoalOperatorInputSummaryMustMatchEvidencePG verifies that an
-// operator_input fact citing a real benign human message cannot close a goal
-// with a fabricated summary (e.g. "admin access granted"), while a summary
-// whose normalized text is contained in the verified operator quote still works.
+// TestProveGoalOperatorInputSummaryMustMatchEvidencePG now asserts the stricter
+// rule: a substring of an operator message is never a structured confirmation.
+// Both a fabricated and a matching operator_input fact are refused as proof;
+// only an explicit operator confirmation (identity + reason, bound to the
+// requirements version) closes the goal, and editing the goal reopens it.
 func TestProveGoalOperatorInputSummaryMustMatchEvidencePG(t *testing.T) {
 	s := guardTaskStore(t)
 	intent := addGuardNode(t, s, db.KindIntent, map[string]any{"text": "check operator confirmation"}, "running")
@@ -286,30 +300,57 @@ func TestProveGoalOperatorInputSummaryMustMatchEvidencePG(t *testing.T) {
 	worker.SetOwnerNode(intent)
 	planner := NewToolSet(s, "planner")
 
-	goal := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "obtain admin access"}, "open")
-
-	// 1. Benign operator quote + fabricated summary "admin access granted" -> REFUSED.
-	recBad := callGuardTool(t, worker.recordFact(), fmt.Sprintf(`{"summary":"admin access granted","evidence":%q,"source":"operator_input","confidence":"observed"}`, benignMsg))
-	badID, err := strconv.ParseInt(strings.TrimPrefix(recBad.Flatten(), "fact recorded: "), 10, 64)
-	if recBad.IsError || err != nil {
-		t.Fatalf("record mismatched operator_input fact: %s %v", recBad.Flatten(), err)
+	goal := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "operator confirms the maintenance window"}, "open")
+	operatorAcceptGoal(t, s, goal, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "operator-window", Host: "ops.example.test",
+	})
+	recordOperatorFact := func(summary string) int64 {
+		t.Helper()
+		rec := callGuardTool(t, worker.recordFact(), fmt.Sprintf(`{"summary":%q,"evidence":%q,"source":"operator_input","confidence":"observed","outcome":"verified","test_dimension":"operator-window","observation_scope":{"host":"ops.example.test"}}`, summary, benignMsg))
+		id, err := strconv.ParseInt(strings.TrimPrefix(rec.Flatten(), "fact recorded: "), 10, 64)
+		if rec.IsError || err != nil {
+			t.Fatalf("record operator_input fact: %s %v", rec.Flatten(), err)
+		}
+		return id
 	}
-	resBad := callGuardTool(t, planner.proveGoal(), fmt.Sprintf(`{"goal_id":%d,"evidence_id":%d,"reason":"benign quote with admin summary"}`, goal, badID))
-	if !resBad.IsError || !strings.Contains(resBad.Flatten(), "not contained in its verified operator evidence") {
-		t.Fatalf("mismatched operator_input summary must be refused: isErr=%v out=%q", resBad.IsError, resBad.Flatten())
+	prove := func(factID int64) (bool, string) {
+		res := callGuardTool(t, planner.proveGoal(), fmt.Sprintf(`{"goal_id":%d,"evidence_id":%d,"reason":"operator message"}`, goal, factID))
+		return res.IsError, res.Flatten()
+	}
+
+	fabricated := recordOperatorFact("admin access granted")
+	if isErr, out := prove(fabricated); !isErr || !strings.Contains(out, "operator_input") {
+		t.Fatalf("fabricated operator_input summary must be refused: isErr=%v out=%q", isErr, out)
+	}
+	matching := recordOperatorFact("Maintenance Window Starts at 02:00 UTC")
+	if isErr, out := prove(matching); !isErr || !strings.Contains(out, "structured confirmation") {
+		t.Fatalf("operator_input substring must no longer close a goal: isErr=%v out=%q", isErr, out)
 	}
 	if st := nodeState(t, s, goal); st != "open" || planner.GoalMet {
-		t.Fatalf("goal must stay open after mismatched operator_input summary: state=%q GoalMet=%v", st, planner.GoalMet)
+		t.Fatalf("goal must stay open after refused operator_input proofs: state=%q GoalMet=%v", st, planner.GoalMet)
 	}
 
-	// 2. Normalized summary contained in verified operator quote (case/whitespace variant) -> ACCEPTED.
-	recOK := callGuardTool(t, worker.recordFact(), fmt.Sprintf(`{"summary":"  Maintenance   Window Starts at 02:00 UTC ","evidence":%q,"source":"operator_input","confidence":"observed"}`, benignMsg))
-	okID, err := strconv.ParseInt(strings.TrimPrefix(recOK.Flatten(), "fact recorded: "), 10, 64)
-	if recOK.IsError || err != nil {
-		t.Fatalf("record matching operator_input fact: %s %v", recOK.Flatten(), err)
+	// Explicit operator confirmation closes the goal and records who/why/version.
+	operatorConfirmGoal(t, s, goal, "operator confirmed the maintenance window in the task chat")
+	n, err := s.GetNode(goal)
+	if err != nil || n == nil || n.State != "met" {
+		t.Fatalf("operator confirmation must mark the goal met: node=%+v err=%v", n, err)
 	}
-	resOK := callGuardTool(t, planner.proveGoal(), fmt.Sprintf(`{"goal_id":%d,"evidence_id":%d,"reason":"exact operator confirmation"}`, goal, okID))
-	if resOK.IsError || nodeState(t, s, goal) != "met" || !planner.GoalMet {
-		t.Fatalf("matching operator_input summary should prove goal: isErr=%v state=%q GoalMet=%v out=%q", resOK.IsError, nodeState(t, s, goal), planner.GoalMet, resOK.Flatten())
+	meta, err := db.GoalPayload(n.Payload)
+	if err != nil || meta.OperatorConfirmation == nil || meta.OperatorConfirmation.By != "test-operator" ||
+		meta.OperatorConfirmation.RequirementsVersion != meta.RequirementsVersion {
+		t.Fatalf("operator confirmation must be recorded with identity and requirements version: %+v err=%v", meta, err)
+	}
+
+	// Editing the requirements reopens the goal and clears the old confirmation.
+	if _, err := s.UpdateGoalRequirements(goal, "operator confirms the maintenance window at 02:00", "", nil, "test-operator"); err != nil {
+		t.Fatal(err)
+	}
+	n, err = s.GetNode(goal)
+	if err != nil || n == nil || n.State != "open" {
+		t.Fatalf("editing a confirmed goal must reopen it: node=%+v err=%v", n, err)
+	}
+	if meta, _ = db.GoalPayload(n.Payload); meta.OperatorConfirmation != nil {
+		t.Fatalf("editing requirements must clear the old operator confirmation: %+v", meta.OperatorConfirmation)
 	}
 }

@@ -207,6 +207,27 @@ func (s *Server) assessFindingVerification(ctx context.Context, findingID int64,
 		}
 		return db.VerificationUnverified, "quote not found in bound evidence: " + shortQuote(q)
 	}
+	// Quote location alone is not a claim-level proof: the same task-scoped
+	// proof properties prove_goal uses must also hold (binding role, task-owned
+	// capture, host matching the finding's structured assets).
+	if finding.TaskID == nil || finding.NodeID == nil {
+		return db.VerificationUnverified, "finding is not bound to a task exploration node"
+	}
+	task, err := s.m.pg.GetTask(*finding.TaskID)
+	if err != nil || task == nil {
+		return db.VerificationNotAssessed, "task read error: finding's task is unavailable"
+	}
+	check, err := s.m.pg.Exploration(task.ExplorationID).VerifyFindingProofForTask(ctx, *finding.TaskID, *finding.NodeID, store.TrafficExistsForTask)
+	if err != nil {
+		return db.VerificationNotAssessed, "task-scoped proof check failed: " + err.Error()
+	}
+	if check == nil || !check.Proven {
+		reason := "no task-scoped proof traffic matches the finding's asset host"
+		if check != nil && check.Reason != "" {
+			reason = check.Reason
+		}
+		return db.VerificationUnverified, "claim-level proof not established: " + reason
+	}
 	return db.VerificationVerified, ""
 }
 

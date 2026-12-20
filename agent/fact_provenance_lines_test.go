@@ -40,8 +40,8 @@ func TestFactProvenanceRequiresEveryEvidenceLine(t *testing.T) {
 	}
 
 	e := newEchoTestIntent(t)
-	info := e.call("Bash", map[string]string{"command": "redis-cli INFO server | head -4"}, "# Server\nredis_version:7.2.4\n  redis_mode:standalone\nok\n")
-	p, proved, refusal := e.fact("  redis_version:7.2.4  \n\nredis_mode:standalone\nok")
+	info := e.call("Bash", map[string]string{"command": "nmap -sV -p 6379,6378 10.0.0.5"}, "PORT     STATE SERVICE\n6379/tcp open  redis\n6378/tcp closed redis\n")
+	p, proved, refusal := e.fact("  6379/tcp open  redis  \n\n6378/tcp closed redis")
 	if got, _ := p["provenance_activity_id"].(float64); p["provenance"] != factProvenanceRecorded || int64(got) != info || !proved {
 		t.Fatalf("whole output lines with blank lines and indentation: provenance=%v activity=%v proved=%v (%s), want recorded on %d and proved", p["provenance"], p["provenance_activity_id"], proved, refusal, info)
 	}
@@ -53,6 +53,9 @@ func TestFactProvenanceRequiresEveryEvidenceLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	goal := addGuardNode(t, e.s, db.KindGoal, map[string]any{"text": "explain redis"}, "open")
+	operatorAcceptGoal(t, e.s, goal, &db.GoalAcceptance{
+		Kind: db.GoalAcceptanceObservation, Dimension: "http-cache", Host: "cache.example.test",
+	})
 	res := callGuardTool(t, e.tsx.proveGoal(), `{"goal_id":`+strconv.FormatInt(goal, 10)+`,"evidence_id":`+strconv.FormatInt(stored, 10)+`,"reason":"x"}`)
 	if !res.IsError || nodeState(t, e.s, goal) != "open" || !strings.Contains(res.Flatten(), "is not in the tool result it is tied to") {
 		t.Fatalf("stored fact with free text: want a refusal, got IsError=%v %q", res.IsError, res.Flatten())
