@@ -5,6 +5,8 @@ component diagram and the 10,000-foot view. This document records the code-level
 the execution flow and the trust boundaries that are easy to miss when reading the
 packages in isolation.
 
+![Suncrow component architecture](assets/architecture.png)
+
 ## 1. The two graphs
 
 Suncrow keeps two linked graphs, both in PostgreSQL (`db/schema.sql`):

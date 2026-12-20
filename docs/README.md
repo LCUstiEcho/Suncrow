@@ -35,7 +35,7 @@ in Chinese.
 
 | Document | What it covers | Status |
 | --- | --- | --- |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Code-level map: asset/exploration graphs, package ownership, execution flow and trust boundaries. | Reference |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Component diagram plus the code-level map: asset/exploration graphs, package ownership, execution flow and trust boundaries. | Reference |
 | [`ai-guardrails.zh-CN.md`](ai-guardrails.zh-CN.md) | Deterministic AI guardrails, rule precedence, target gates, approvals and hardening baseline. | Guide / Reference |
 | [`managed-execution-scope-and-audit.md`](managed-execution-scope-and-audit.md) | Managed execution, scope enforcement and access audit design. | Reference |
 | [`SANDBOX.md`](SANDBOX.md) | Docker worker/runner/egress separation, isolation limits and task-network pool behavior. | Guide |

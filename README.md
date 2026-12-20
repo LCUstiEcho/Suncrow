@@ -44,7 +44,9 @@
   <a href="README.md"><strong>English</strong></a> | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-![Suncrow operator overview](screenshots/v2/overview.png)
+[![Suncrow operator overview](screenshots/v2/overview.png)](https://suncrow.vercel.app)
+
+<p align="center"><sub>Click the screenshot to open the interactive mock demo. All demo data is synthetic.</sub></p>
 
 Suncrow is an independently maintained, open-source platform for authorized security testing. It
 keeps the whole engagement loop in one place: map the attack surface, decide what to test, run
@@ -93,6 +95,10 @@ mark carries the same idea: four birds circling one solar core.
 <a id="why-suncrow"></a>
 
 ## Why Suncrow
+
+![Suncrow operator loop: see the surface, plan testing, guard execution, capture evidence, review and deliver](docs/assets/operator-loop.png)
+
+*One console carries an engagement from attack-surface visibility to verifiable delivery, without losing scope, approvals or evidence along the way.*
 
 1. **Evidence first — and proof-gated autonomy.** Findings stay bound to assets, requests and
    responses, traffic captures, command output and retest history, with finding cases and bilingual
@@ -161,9 +167,8 @@ The console is organized around operator work, not backend packages.
 
 ## Product tour
 
-The screenshots below use synthetic demo data. Some were captured before the latest navigation
-regroup; the product map above reflects current `main`. Full-size light/dark comparisons for every
-theme are included in the [theme gallery](#themes).
+> [!IMPORTANT]
+> Every screenshot below uses synthetic demo data only — no real targets, accounts, credentials or business information. Some images predate the latest navigation regroup; the product map above reflects current `main`. Full-size light/dark comparisons for every theme are included in the [theme gallery](#themes).
 
 <p align="center">
   <img src="screenshots/v2/assets-overview.png" alt="Asset overview" width="49%">
@@ -215,24 +220,12 @@ theme are included in the [theme gallery](#themes).
 
 ## Architecture
 
-```text
-Operators · API clients · MCP clients · chat bridges
-                       │
-                       ▼
-        Next.js console + Go control plane
-     (auth, API, SSE, approvals, orchestration, HA leader lock)
-        │                 │                       │
-        ▼                 ▼                       ▼
-  PostgreSQL 16     Runtime and proxy       Scan plane
-  assets (3 planes)  runner ──► worker +    local / remote nodes
-  tasks / evidence        egress proxy     13 pinned engines
-  findings / audit        │                observations / artifacts
-                          ▼
-                    mTLS remote agents
-                    tunnel + worker + pivot
-        │
-        └──► Access plane: WebShell + Sliver server/adapter
-```
+![Suncrow component architecture: operator surfaces enter the Next.js and Go control plane, backed by PostgreSQL and three isolated execution surfaces for runtime and proxy, native scanning, and governed access](docs/assets/architecture.png)
+
+*Read the diagram from the operator edge inward: one control plane coordinates shared state and three isolated execution surfaces, while scope checks, pinned dialing, risk policy, approvals, redaction and audit stay on every path.*
+
+The diagram is the 10,000-foot view. For the goal → finding execution flow, storage model,
+package map and trust boundaries, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 | Component | Responsibility |
 | --- | --- |

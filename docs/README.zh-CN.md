@@ -33,7 +33,7 @@ English: [Documentation index](README.md)
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 代码级地图：资产/探索图、包职责、执行流程与信任边界。 | 参考 |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 组件架构图与代码级地图：资产/探索图、包职责、执行流程与信任边界。 | 参考 |
 | [`ai-guardrails.zh-CN.md`](ai-guardrails.zh-CN.md) | 确定性 AI 护栏、规则优先级、目标门禁、审批与加固基线。 | 指南 / 参考 |
 | [`managed-execution-scope-and-audit.md`](managed-execution-scope-and-audit.md) | 托管执行、范围约束与访问审计设计。 | 参考 |
 | [`SANDBOX.md`](SANDBOX.md) | Docker worker/runner/egress 隔离、隔离边界与任务网段池行为。 | 指南 |

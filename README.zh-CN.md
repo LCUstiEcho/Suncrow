@@ -44,7 +44,9 @@
   <a href="README.md">English</a> | <a href="README.zh-CN.md"><strong>简体中文</strong></a>
 </p>
 
-![Suncrow 总览](screenshots/v2/overview.zh-CN.png)
+[![Suncrow 总览](screenshots/v2/overview.zh-CN.png)](https://suncrow.vercel.app)
+
+<p align="center"><sub>点击截图可打开交互式 Mock 演示；所有演示数据均为合成数据。</sub></p>
 
 Suncrow 是一个独立维护的开源授权安全测试平台。它把完整的工作闭环放进同一个产品：看清攻击面，
 决定测什么，在明确护栏下运行固定版本工具，保留原始请求与响应证据，复核发现，并用同一套范围、
@@ -86,6 +88,10 @@ Suncrow 是一个独立维护的开源授权安全测试平台。它把完整的
 <a id="why-suncrow"></a>
 
 ## 为什么选择 Suncrow
+
+![Suncrow 证据闭环：看见攻击面、编排测试、护栏执行、留存证据、复核交付](docs/assets/operator-loop.zh-CN.png)
+
+*一个控制台贯穿从攻击面可见性到可复核交付的完整流程，每一步都保留范围、审批与证据。*
 
 1. **证据优先，并且让自主性接受证明门禁。** 发现持续绑定资产、请求与响应、流量捕获、命令输出和
    复测历史，支持 finding case 语义归并与中英文详细报告。Agent 目标依据当前任务证据验证：服务端
@@ -149,8 +155,8 @@ Suncrow 基于 [`NOTICE`](NOTICE) 与 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) 记
 
 ## 产品巡览
 
-以下截图使用合成演示数据。部分截图拍摄于最近一次导航重组之前，当前导航以本文“产品地图”与代码为准；
-全部 11 套主题的亮/暗对比见[界面主题](#themes)。
+> [!IMPORTANT]
+> 以下所有截图均使用合成演示数据，不包含真实目标、账号、凭据或业务信息。部分截图拍摄于最近一次导航重组之前，当前导航以本文“产品地图”与代码为准；全部 11 套主题的亮/暗对比见[界面主题](#themes)。
 
 <p align="center">
   <img src="screenshots/v2/assets-overview.zh-CN.png" alt="资产总览" width="49%">
@@ -206,24 +212,12 @@ Suncrow 基于 [`NOTICE`](NOTICE) 与 [`docs/UPSTREAM.md`](docs/UPSTREAM.md) 记
 
 ## 架构
 
-```text
-操作员 · API 客户端 · MCP 客户端 · 聊天桥
-                       │
-                       ▼
-        Next.js 控制台 + Go 控制面
-   （认证、API、SSE、审批、编排、HA leader lock）
-        │                 │                       │
-        ▼                 ▼                       ▼
-  PostgreSQL 16     运行时与代理通道           扫描面
-  资产（三资源域）   runner ──► worker +   本地 / 远程扫描节点
-  任务 / 证据             出站代理          13 个固定版本引擎
-  发现 / 审计              │                观测 / 产物
-                          ▼
-                    mTLS 远程 Agent
-                    tunnel + worker + pivot
-        │
-        └──► 访问面：WebShell + Sliver server/adapter
-```
+![Suncrow 组件架构：操作员入口进入 Next.js 与 Go 控制面，PostgreSQL 承载共享状态与证据，运行时与代理、原生扫描、受控访问三个隔离执行面共享同一套安全边界](docs/assets/architecture.zh-CN.png)
+
+*从操作员入口向内看：一个控制面统一协调共享状态与三个隔离执行面；范围校验、固定拨号、风险策略、审批、脱敏与审计贯穿每条链路。*
+
+这张图给出架构全貌。目标 → 发现的执行链路、存储模型、代码包地图与信任边界详见
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
 | 组件 | 职责 |
 | --- | --- |
