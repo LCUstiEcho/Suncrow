@@ -221,8 +221,10 @@ var assetMergeRegistry = map[string]assetMergeTableSpec{
 	"risk_intel_finding_links": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
 		"asset_ref_id": dropRule("match_id", "finding_id"),
 	}},
-	"risk_intel_match_events": {Strategy: mergeStrategyAudit},
-	"scan_import_items":       {Strategy: mergeStrategyRebind},
+	"risk_intel_match_events":    {Strategy: mergeStrategyAudit},
+	"risk_review_suggestions":    {Strategy: mergeStrategyRebind},
+	"risk_verification_requests": {Strategy: mergeStrategyRebind},
+	"scan_import_items":          {Strategy: mergeStrategyRebind},
 	"task_asset_refs": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
 		"asset_ref_id": dropRule("task_id", "role"),
 	}},

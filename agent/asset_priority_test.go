@@ -160,6 +160,32 @@ func TestScorePriorityEntryWithoutWeaknessStaysInsufficient(t *testing.T) {
 	}
 }
 
+func TestAssetPriorityDoesNotTrustSelfReportedFindingVerification(t *testing.T) {
+	asset := &db.Asset{ID: 11, Type: "service", ServiceType: "http", URL: "https://prio.example.test", Domain: "prio.example.test"}
+	selfReported := db.AssetPriorityFinding{
+		AssetID: asset.ID, FindingID: 1, Name: "SQLi", Severity: "critical",
+		Status: "confirmed", VerificationStatus: "verified", POELevel: 4, ProofVerified: false,
+	}
+	candidate := scorePriorityEntry(asset, asset.URL, []db.AssetPriorityFinding{selfReported}, nil, nil, nil)
+	if candidate.NeedsFindingReview {
+		t.Fatalf("confirmed/verified/poe fields without a server proof must not mark a finding for review: %+v", candidate)
+	}
+	if rating := priorityComponentRating(candidate.ScoreComponents, "weakness"); rating > 3 {
+		t.Fatalf("finding without a server proof must stay capped at rating 3, got %v", rating)
+	}
+
+	proven := selfReported
+	proven.FindingID = 2
+	proven.ProofVerified = true
+	candidate = scorePriorityEntry(asset, asset.URL, []db.AssetPriorityFinding{proven}, nil, nil, nil)
+	if !candidate.NeedsFindingReview {
+		t.Fatalf("server-verified finding must still trigger finding review: %+v", candidate)
+	}
+	if rating := priorityComponentRating(candidate.ScoreComponents, "weakness"); rating <= 3 {
+		t.Fatalf("server-verified finding must keep its full severity rating, got %v", rating)
+	}
+}
+
 func TestScorePriorityServiceEntryWithoutCPE(t *testing.T) {
 	now := time.Now().UTC()
 	asset := &db.Asset{ID: 3, IP: "10.0.0.10", Domain: "service.example.test"}

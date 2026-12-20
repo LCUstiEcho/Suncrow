@@ -245,5 +245,17 @@ func (s *Server) finishRetest(id int64, status, reason string) {
 	if err := s.m.pg.FinishFindingRetest(id, status, reason); err != nil {
 		// Surface failure to the conversation runner rather than inventing a result.
 		log.Printf("[retest %d] finish: %v", id, err)
+		return
 	}
+	if status != "completed" {
+		return
+	}
+	findingID, err := s.m.pg.FindingIDForRetest(context.Background(), id)
+	if err != nil || findingID <= 0 {
+		return
+	}
+	// A completed "fixed" verdict changes the finding status inside the DB
+	// transaction; re-run the shared goal proof gate so met goals keep or lose
+	// completion through the same claim-level rules as every other path.
+	s.recomputeGoalProofsForFinding(context.Background(), findingID)
 }

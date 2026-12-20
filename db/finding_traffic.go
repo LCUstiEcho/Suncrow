@@ -666,6 +666,35 @@ WHERE f.node_id=$1 AND f.task_id=$2 AND t.exploration_id=$3`,
 	return check, nil
 }
 
+// VerifyFindingProofForFinding is the finding-id entry point of
+// VerifyFindingProofForTask for consumers that hold a findings row instead of
+// an exploration node id (for example asset priority scoring). It resolves the
+// node inside the same task and then applies the shared claim-level rules.
+func (s *ExplorationStore) VerifyFindingProofForFinding(
+	ctx context.Context,
+	taskID, findingID int64,
+	exchangeExists func(ctx context.Context, taskID int64, trafficID string) (bool, error),
+) (*FindingProofCheck, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("exploration store is unavailable")
+	}
+	if taskID <= 0 || findingID <= 0 {
+		return &FindingProofCheck{FindingID: findingID, Reason: "task and finding are required"}, nil
+	}
+	var nodeID int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(node_id,0) FROM findings WHERE id=$1 AND task_id=$2`, findingID, taskID).Scan(&nodeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &FindingProofCheck{FindingID: findingID, Reason: "finding does not belong to this task"}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if nodeID <= 0 {
+		return &FindingProofCheck{FindingID: findingID, Reason: "finding has no exploration node in this task"}, nil
+	}
+	return s.VerifyFindingProofForTask(ctx, taskID, nodeID, exchangeExists)
+}
+
 type findingProofFilter struct {
 	roleAllowed func(role string) bool
 	urlAllowed  func(snapHost, rawURL string) bool
@@ -758,21 +787,24 @@ ORDER BY b.position, b.id`, findingID)
 	}
 
 	var assetHosts []string
-	var assetRootDomains []string
 	if len(assetIDs) > 0 {
 		assets, err := s.db.Assets().GetByIDs(assetIDs)
 		if err != nil {
 			return nil, fmt.Errorf("load finding assets: %w", err)
 		}
 		for _, a := range assets {
+			// A root_domain asset names a whole collection, not the host that
+			// was actually tested. Matching it (or any subdomain under it)
+			// would let unrelated traffic prove the finding, so it never
+			// contributes a host to the proof check.
+			if a.Type == "root_domain" {
+				continue
+			}
 			addHost := func(h string) {
 				h = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
 				if h != "" {
 					assetHosts = append(assetHosts, h)
 				}
-			}
-			if a.Type == "root_domain" && strings.TrimSpace(a.Domain) != "" {
-				assetRootDomains = append(assetRootDomains, strings.ToLower(strings.TrimSuffix(strings.TrimSpace(a.Domain), ".")))
 			}
 			addHost(a.Domain)
 			addHost(a.IP)
@@ -786,24 +818,16 @@ ORDER BY b.position, b.id`, findingID)
 			}
 		}
 	}
-	if len(assetHosts) == 0 && len(assetRootDomains) == 0 {
+	if len(assetHosts) == 0 {
 		return &FindingProofCheck{
 			Proven:    false,
 			FindingID: findingID,
-			Reason:    "finding's linked assets have no host to match its bound traffic against",
+			Reason:    "finding's linked assets have no host to match its bound traffic against (a root_domain asset alone is not proof)",
 		}, nil
 	}
 
 	hostMatchesFinding := func(snapHost string) bool {
-		if slices.Contains(assetHosts, snapHost) {
-			return true
-		}
-		for _, rd := range assetRootDomains {
-			if snapHost == rd || strings.HasSuffix(snapHost, "."+rd) {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(assetHosts, snapHost)
 	}
 
 	var matched []string

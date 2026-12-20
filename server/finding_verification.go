@@ -231,6 +231,26 @@ func (s *Server) assessFindingVerification(ctx context.Context, findingID int64,
 	return db.VerificationVerified, ""
 }
 
+// invalidateFindingVerificationOnBindingChange withdraws the persisted
+// "verified" verification status when the traffic bindings that carried it
+// are added, removed or re-roled. The evidence-quote check cannot be replayed
+// without the original quotes, so the finding must be reported again through
+// update_finding_report before it counts as verified. Other states are left
+// untouched.
+func (s *Server) invalidateFindingVerificationOnBindingChange(ctx context.Context, findingID int64) {
+	f, err := s.m.pg.GetFinding(findingID)
+	if err != nil || f == nil {
+		return
+	}
+	if f.VerificationStatus != db.VerificationVerified {
+		return
+	}
+	note := "traffic bindings changed after verification; re-verify with update_finding_report before this finding counts as verified"
+	if err := s.m.pg.SetFindingVerification(findingID, db.VerificationUnverified, f.PoELevel, note); err != nil {
+		log.Printf("[verification] withdraw finding %d verified status after binding change: %v", findingID, err)
+	}
+}
+
 func quoteInBodies(nq string, bodies []boundBody) bool {
 	for _, bb := range bodies {
 		if !bb.nonText && strings.Contains(bb.text, nq) {

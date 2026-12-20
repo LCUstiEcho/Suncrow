@@ -446,13 +446,21 @@ func (s *RiskCalendarStore) UpsertRiskVerificationObservation(ctx context.Contex
 	if err != nil {
 		return 0, err
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
 	var assetRefID, ownerScopeID int64
 	var mode, status string
-	err = s.db.QueryRowContext(ctx, `
+	// Lock the request row so a concurrent cancel/expire cannot commit
+	// between the status check and the observation INSERT.
+	err = tx.QueryRowContext(ctx, `
 SELECT r.asset_ref_id, ref.owner_scope_id, r.mode, r.status
 FROM risk_verification_requests r
 JOIN asset_refs ref ON ref.id = r.asset_ref_id
-WHERE r.id = $1`, requestID).Scan(&assetRefID, &ownerScopeID, &mode, &status)
+WHERE r.id = $1
+FOR UPDATE OF r`, requestID).Scan(&assetRefID, &ownerScopeID, &mode, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrRiskVerificationNotFound
 	}
@@ -464,7 +472,7 @@ WHERE r.id = $1`, requestID).Scan(&assetRefID, &ownerScopeID, &mode, &status)
 	}
 	sourceID := fmt.Sprintf("risk-verification:%d", requestID)
 	var id int64
-	err = s.db.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 INSERT INTO asset_observations
     (owner_scope_id, asset_ref_id, source_kind, source_id, method, confidence, first_seen, last_seen, evidence)
 VALUES ($1,$2,$3,$4,$5,1,now(),now(),$6::jsonb)
@@ -473,7 +481,13 @@ ON CONFLICT (asset_ref_id, source_kind, source_id, method) DO UPDATE SET
     last_seen = now(),
     evidence = EXCLUDED.evidence
 RETURNING id`, ownerScopeID, assetRefID, RiskVerificationSourceKind, sourceID, mode, string(raw)).Scan(&id)
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 type RiskVerificationObservation struct {

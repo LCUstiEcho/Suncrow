@@ -180,6 +180,7 @@ func (s *Server) bindFindingTraffic(w http.ResponseWriter, r *http.Request) {
 		evidenceError(w, err)
 		return
 	}
+	s.invalidateFindingVerificationOnBindingChange(r.Context(), id)
 	writeJSON(w, 200, trafficSummary(out))
 }
 
@@ -226,6 +227,9 @@ func (s *Server) editFindingTraffic(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		evidenceError(w, err)
 		return
+	}
+	if r.Method == http.MethodDelete || (r.Method == http.MethodPatch && body.Role != nil) {
+		s.invalidateFindingVerificationOnBindingChange(r.Context(), id)
 	}
 	// Removing a binding or changing its role can withdraw the proof a met goal
 	// relied on; re-verify the task's goals against current evidence.

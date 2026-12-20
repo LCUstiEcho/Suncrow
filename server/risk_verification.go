@@ -138,6 +138,16 @@ func (s *Server) createRiskVerification(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusConflict, "risk match is not active")
 		return
 	}
+	allowed, _, err := s.riskVerificationAuthorizationDecision(r.Context(), facts[0].CompanyID, facts[0])
+	if err != nil {
+		log.Printf("[risk-verify] authorization check for match %d: %v", matchID, err)
+		writeErr(w, http.StatusInternalServerError, "risk verification authorization check failed")
+		return
+	}
+	if !allowed {
+		writeErr(w, http.StatusForbidden, "target is outside the active company authorization and approved scope")
+		return
+	}
 	var suggestionID *int64
 	if body.SuggestionID > 0 {
 		v := body.SuggestionID
@@ -311,25 +321,62 @@ func riskAutoVerificationChecks(planRaw string) []string {
 }
 
 func (s *Server) riskVerificationAuthorizationAllows(ctx context.Context, companyID int64, facts db.RiskReviewFacts) (bool, error) {
+	allowed, _, err := s.riskVerificationAuthorizationDecision(ctx, companyID, facts)
+	return allowed, err
+}
+
+func (s *Server) riskVerificationAuthorizationDecision(ctx context.Context, companyID int64, facts db.RiskReviewFacts) (bool, string, error) {
 	if companyID <= 0 {
-		return false, nil
+		return false, "company_scope_missing", nil
 	}
 	host := riskReviewHost(facts)
 	if host == "" {
-		return false, nil
+		return false, "target_unresolved", nil
 	}
 	// The effective probe scope is the intersection of the active authorization
 	// snapshot (upper bound) and the operator-approved company_scope, matching
 	// the same rule used by proxy reachability. An empty authorization snapshot
 	// falls back to the approved company_scope, never to "any host".
 	scopes, err := s.m.PG().ProxyNodes().ProbeScope(ctx, companyID)
-	if errors.Is(err, db.ErrProxyAuthorizationMissing) || errors.Is(err, db.ErrProxyScopeEmpty) {
-		return false, nil
+	if errors.Is(err, db.ErrProxyAuthorizationMissing) {
+		return false, "company_authorization_missing", nil
+	}
+	if errors.Is(err, db.ErrProxyScopeEmpty) {
+		return false, "approved_scope_missing", nil
 	}
 	if err != nil {
-		return false, err
+		return false, "authorization_check_failed", err
 	}
-	return db.ProxyScopeAllowsTarget(scopes, host), nil
+	if !db.ProxyScopeAllowsTarget(scopes, host) {
+		return false, "target_outside_approved_scope", nil
+	}
+	return true, "", nil
+}
+
+// riskVerificationExecutionAllowed re-reads the live operator switches and
+// authorization state. The create-time confirmation is not an execution lease:
+// disabling verification, revoking the company window, moving the asset to an
+// unauthorized host, or changing its company binding must stop queued/running
+// work before the next probe.
+func (s *Server) riskVerificationExecutionAllowed(ctx context.Context, req *db.RiskVerificationRequest) (bool, string, error) {
+	if !s.loadRiskReviewConfig().verifyEnabled {
+		return false, "risk_verification_disabled", nil
+	}
+	factsList, err := s.m.PG().RiskCalendar().RiskReviewFacts(ctx, []int64{req.MatchID})
+	if err != nil {
+		return false, "authorization_check_failed", err
+	}
+	if len(factsList) == 0 || !factsList[0].Active {
+		return false, "risk_match_inactive", nil
+	}
+	facts := factsList[0]
+	if facts.AssetRefID != req.AssetRefID {
+		return false, "target_binding_changed", nil
+	}
+	if req.CompanyID > 0 && facts.CompanyID != req.CompanyID {
+		return false, "company_binding_changed", nil
+	}
+	return s.riskVerificationAuthorizationDecision(ctx, facts.CompanyID, facts)
 }
 
 func (s *Server) spawnRiskVerificationTask(ctx context.Context, req *db.RiskVerificationRequest, facts db.RiskReviewFacts, cfg riskReviewConfig) (int64, error) {
@@ -425,6 +472,7 @@ func (s *Server) cancelRiskVerification(w http.ResponseWriter, r *http.Request) 
 		} else if won {
 			go s.reconcileConcurrency()
 		}
+		s.cancelRiskVerifyTask(*current.TaskID)
 	}
 	writeJSON(w, http.StatusOK, req)
 }
@@ -440,20 +488,37 @@ func (s *Server) startRiskVerifyTask(t *Task) {
 	}
 	s.riskVerifyMu.Lock()
 	if s.riskVerifyRunning == nil {
-		s.riskVerifyRunning = map[string]bool{}
+		s.riskVerifyRunning = map[string]context.CancelFunc{}
 	}
-	if s.riskVerifyRunning[t.ID] {
+	if _, running := s.riskVerifyRunning[t.ID]; running {
 		s.riskVerifyMu.Unlock()
 		return
 	}
-	s.riskVerifyRunning[t.ID] = true
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.riskVerifyRunning[t.ID] = cancel
 	s.riskVerifyMu.Unlock()
 	defer func() {
+		cancel()
 		s.riskVerifyMu.Lock()
 		delete(s.riskVerifyRunning, t.ID)
 		s.riskVerifyMu.Unlock()
 	}()
-	s.runRiskVerifyTask(s.ctx, t)
+	s.runRiskVerifyTask(ctx, t)
+}
+
+// cancelRiskVerifyTask aborts the check currently in flight for a restricted
+// verification task. The database and task status stay authoritative: the
+// runner re-reads the request state before it writes any observation.
+func (s *Server) cancelRiskVerifyTask(taskID int64) {
+	if taskID <= 0 {
+		return
+	}
+	s.riskVerifyMu.Lock()
+	cancel := s.riskVerifyRunning[strconv.FormatInt(taskID, 10)]
+	s.riskVerifyMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (s *Server) runRiskVerifyTask(parent context.Context, t *Task) {
@@ -476,6 +541,9 @@ func (s *Server) runRiskVerifyTask(parent context.Context, t *Task) {
 	if req.Status != "queued" && req.Status != "running" {
 		return
 	}
+	if !s.requireRiskVerificationExecutionAllowed(ctx, t, req) {
+		return
+	}
 	target, err := store.GetRiskVerificationTarget(ctx, req.ID)
 	if err != nil {
 		s.failRiskVerifyTask(t, "target_lookup_failed", err.Error())
@@ -495,6 +563,9 @@ func (s *Server) runRiskVerifyTask(parent context.Context, t *Task) {
 		for _, check := range target.Checks {
 			status, err := store.RiskVerificationRequestStatus(ctx, req.ID)
 			if err != nil || status != "running" {
+				return
+			}
+			if !s.requireRiskVerificationExecutionAllowed(ctx, t, req) {
 				return
 			}
 			if check == riskVerifyCheckTLSCert {
@@ -527,7 +598,7 @@ func (s *Server) runRiskVerifyTask(parent context.Context, t *Task) {
 	if _, err := store.UpsertRiskVerificationObservation(ctx, req.ID, map[string]any{
 		"checks": checks, "summary": summary,
 	}); err != nil {
-		if errors.Is(err, db.ErrRiskVerificationState) {
+		if ctx.Err() != nil || errors.Is(err, db.ErrRiskVerificationState) {
 			return
 		}
 		s.failRiskVerifyTask(t, "observation_write_failed", err.Error())
@@ -542,6 +613,21 @@ func (s *Server) runRiskVerifyTask(parent context.Context, t *Task) {
 		go s.reconcileConcurrency()
 	}
 	s.reconcileRiskVerificationRequest(context.Background(), req.ID)
+}
+
+func (s *Server) requireRiskVerificationExecutionAllowed(ctx context.Context, t *Task, req *db.RiskVerificationRequest) bool {
+	allowed, code, err := s.riskVerificationExecutionAllowed(ctx, req)
+	if err == nil && allowed {
+		return true
+	}
+	message := "verification is no longer authorized: " + code
+	if err != nil {
+		message = "verification authorization check failed: " + err.Error()
+	}
+	log.Printf("[risk-verify] task %s request %d stopped: %s", t.ID, req.ID, message)
+	s.failRiskVerifyTask(t, code, message)
+	_ = s.m.PG().RiskCalendar().FailRiskVerificationRequest(context.Background(), req.ID, code, message)
+	return false
 }
 
 func (s *Server) failRiskVerifyTask(t *Task, code, message string) {
@@ -588,7 +674,10 @@ func riskVerifyTargetURL(target *db.RiskVerificationTarget) (string, error) {
 func riskVerifyHTTPClient(host string) *http.Client {
 	dialer := &net.Dialer{Timeout: 8 * time.Second, Control: riskVerifyDialControl}
 	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		// Dial the validated target directly. With an ambient proxy Go hands
+		// the proxy address to DialContext, so Control would check the proxy
+		// instead of the target and the proxy would resolve the hostname.
+		Proxy:                 nil,
 		DialContext:           dialer.DialContext,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // read-only fingerprint of an authorized asset
 		TLSHandshakeTimeout:   8 * time.Second,
@@ -638,22 +727,29 @@ func riskVerifyIPAllowed(ip net.IP) bool {
 	return true
 }
 
-// riskVerifyHostAllowed applies the same address policy before spawning an
-// external read-only tool, which cannot use our dialer control hook.
-func riskVerifyHostAllowed(ctx context.Context, host string) error {
+func riskVerifyResolvedIPs(ctx context.Context, host string) ([]net.IP, error) {
+	host = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(host), "["), "]")
+	if literal := net.ParseIP(host); literal != nil {
+		if !riskVerifyIPAllowed(literal) {
+			return nil, fmt.Errorf("verification target address %s is not allowed", literal.String())
+		}
+		return []net.IP{literal}, nil
+	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(addrs) == 0 {
-		return fmt.Errorf("verification target did not resolve")
+		return nil, fmt.Errorf("verification target did not resolve")
 	}
+	out := make([]net.IP, 0, len(addrs))
 	for _, addr := range addrs {
 		if !riskVerifyIPAllowed(addr.IP) {
-			return fmt.Errorf("verification target address %s is not allowed", addr.IP.String())
+			return nil, fmt.Errorf("verification target address %s is not allowed", addr.IP.String())
 		}
+		out = append(out, addr.IP)
 	}
-	return nil
+	return out, nil
 }
 
 func runRiskVerifyHTTPProbe(ctx context.Context, targetURL string) *riskVerifyProbe {
@@ -998,10 +1094,15 @@ func riskVerifyNucleiOutcome(ctx context.Context, check string, target *db.RiskV
 	if err != nil || parsed.Hostname() == "" {
 		return riskVerifyCheckOutcome(check, "error", map[string]any{"reason": "target_unresolved"})
 	}
-	if err := riskVerifyHostAllowed(ctx, parsed.Hostname()); err != nil {
+	resolved, err := riskVerifyResolvedIPs(ctx, parsed.Hostname())
+	if err != nil {
 		return riskVerifyCheckOutcome(check, "error", map[string]any{
 			"reason": "target_address_not_allowed", "error": riskVerifyErrCategory(&riskVerifyProbe{Err: err}),
 		})
+	}
+	pinnedURL, hostHeader, sni, err := riskVerifyNucleiPinnedTarget(targetURL, resolved[0])
+	if err != nil {
+		return riskVerifyCheckOutcome(check, "error", map[string]any{"reason": "target_unresolved"})
 	}
 	templates := riskVerifyNucleiTemplateFiles(target)
 	if len(templates) == 0 {
@@ -1014,9 +1115,15 @@ func riskVerifyNucleiOutcome(ctx context.Context, check string, target *db.RiskV
 	runCtx, cancel := context.WithTimeout(ctx, riskVerifyPerCheckTimeout)
 	defer cancel()
 	args := []string{
-		"-u", targetURL, "-jsonl", "-silent", "-no-color",
+		"-u", pinnedURL, "-jsonl", "-silent", "-no-color",
 		"-no-interactsh", "-disable-update-check", "-disable-redirects",
 		"-timeout", "10", "-retries", "1", "-rate-limit", "5", "-concurrency", "1",
+	}
+	if net.ParseIP(parsed.Hostname()) == nil {
+		args = append(args, "-H", "Host: "+hostHeader)
+		if sni != "" {
+			args = append(args, "-sni", sni)
+		}
 	}
 	for _, template := range templates {
 		args = append(args, "-t", template)
@@ -1065,6 +1172,32 @@ func riskVerifyNucleiOutcome(ctx context.Context, check string, target *db.RiskV
 		"templates_checked": len(templates),
 		"match_count":       0,
 	})
+}
+
+// riskVerifyNucleiPinnedTarget returns a URL whose host is the already
+// validated IP. Host/SNI stay on the asset hostname so virtual hosting and TLS
+// still work while nuclei cannot resolve the name a second time.
+func riskVerifyNucleiPinnedTarget(targetURL string, ip net.IP) (string, string, string, error) {
+	if ip == nil {
+		return "", "", "", errors.New("verification target resolved to an invalid address")
+	}
+	parsed, err := url.Parse(targetURL)
+	if err != nil || parsed.Hostname() == "" {
+		return "", "", "", errors.New("verification target URL is invalid")
+	}
+	pinned := *parsed
+	if port := parsed.Port(); port != "" {
+		pinned.Host = net.JoinHostPort(ip.String(), port)
+	} else if ip.To4() == nil {
+		pinned.Host = "[" + ip.String() + "]"
+	} else {
+		pinned.Host = ip.String()
+	}
+	sni := ""
+	if parsed.Scheme == "https" {
+		sni = parsed.Hostname()
+	}
+	return pinned.String(), parsed.Host, sni, nil
 }
 
 func buildRiskVerifySummary(checks []db.RiskVerificationCheck) string {
@@ -1135,6 +1268,7 @@ func (s *Server) markRiskVerifyTaskTerminal(taskID int64, status, reason string)
 	} else if won {
 		go s.reconcileConcurrency()
 	}
+	s.cancelRiskVerifyTask(taskID)
 }
 
 func (s *Server) reconcileRiskVerificationRequest(ctx context.Context, requestID int64) {

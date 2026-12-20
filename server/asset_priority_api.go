@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -411,7 +412,22 @@ func (s *Server) refreshTaskPriorityEntries(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, "invalid task id")
 		return
 	}
-	result, err := agent.RecomputePriorityEntries(r.Context(), as, taskID)
+	task, err := s.m.pg.GetTask(taskID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if task == nil {
+		writeErr(w, http.StatusNotFound, "task not found")
+		return
+	}
+	var ts *db.ExplorationStore
+	var checker func(ctx context.Context, taskID int64, trafficID string) (bool, error)
+	if es := s.evidenceStore(); es != nil {
+		ts = s.m.pg.Exploration(task.ExplorationID)
+		checker = es.TrafficExistsForTask
+	}
+	result, err := agent.RecomputePriorityEntries(r.Context(), as, taskID, ts, checker)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

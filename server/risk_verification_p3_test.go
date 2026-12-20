@@ -1,6 +1,9 @@
 package server
 
 import (
+	"context"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -78,6 +81,34 @@ func TestRiskVerifyNucleiTemplateAllowlist(t *testing.T) {
 	}
 }
 
+func TestRiskVerifyNucleiPinnedTarget(t *testing.T) {
+	ip := net.ParseIP("203.0.113.10")
+	pinned, hostHeader, sni, err := riskVerifyNucleiPinnedTarget("https://risk.example:8443/app?q=1", ip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pinned != "https://203.0.113.10:8443/app?q=1" || hostHeader != "risk.example:8443" || sni != "risk.example" {
+		t.Fatalf("https pin=(%q,%q,%q)", pinned, hostHeader, sni)
+	}
+	pinned, hostHeader, sni, err = riskVerifyNucleiPinnedTarget("http://risk.example/app", ip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pinned != "http://203.0.113.10/app" || hostHeader != "risk.example" || sni != "" {
+		t.Fatalf("http pin=(%q,%q,%q)", pinned, hostHeader, sni)
+	}
+	pinned, hostHeader, sni, err = riskVerifyNucleiPinnedTarget("https://[2001:db8::5]/app", net.ParseIP("2001:db8::6"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pinned != "https://[2001:db8::6]/app" || hostHeader != "[2001:db8::5]" || sni != "2001:db8::5" {
+		t.Fatalf("ipv6 pin=(%q,%q,%q)", pinned, hostHeader, sni)
+	}
+	if _, _, _, err := riskVerifyNucleiPinnedTarget("https://risk.example", nil); err == nil {
+		t.Fatal("nil IP must be rejected")
+	}
+}
+
 func TestRiskRuleAutoCloseEligibility(t *testing.T) {
 	if !riskRuleAutoCloseEligible(&riskRuleSuggestion{RuleID: "linked_finding_open", Verdict: "already_covered"}) {
 		t.Fatal("linked_finding_open should be auto-close eligible")
@@ -95,4 +126,31 @@ func TestRiskRuleAutoCloseEligibility(t *testing.T) {
 			t.Fatalf("rule %+v must not be auto-closed", rule)
 		}
 	}
+}
+
+func TestRiskVerifyHTTPClientIgnoresAmbientProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:9")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+	client := riskVerifyHTTPClient("risk.example")
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("unexpected transport type %T", client.Transport)
+	}
+	if tr.Proxy != nil {
+		t.Fatalf("server-side verification must dial the validated target directly, got proxy func")
+	}
+}
+
+func TestCancelRiskVerifyTaskCancelsRunningContext(t *testing.T) {
+	s := &Server{riskVerifyRunning: map[string]context.CancelFunc{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.riskVerifyRunning["42"] = cancel
+	s.cancelRiskVerifyTask(42)
+	select {
+	case <-ctx.Done():
+	default:
+		t.Fatal("cancelling a running verification task must cancel its runner context")
+	}
+	s.cancelRiskVerifyTask(7)
 }

@@ -2,7 +2,7 @@
 
 > 状态：已实施（P0–P3；自动类开关默认关闭，可在系统设置页开启）。落地差异见第 15 节。
 > 日期：2026-12-20。
-> 基线：`main` / `053234b4`（设计基线；文档修订记录见 `git log -- docs/risk-ai-review-design.zh-CN.md`）。
+> 基线：`main` / `675b3aec` + 本轮工作区修复（代码复核基线；原设计基线 `053234b4`；文档修订记录见 `git log -- docs/risk-ai-review-design.zh-CN.md`）。
 > 范围：`/scan/risk-calendar` 处置队列、风险匹配与证据模型、风险情报后台任务、AI 运行时与任务执行。
 > 关联：[`risk-calendar-review-and-optimization.zh-CN.md`](risk-calendar-review-and-optimization.zh-CN.md)、[`risk-asset-company-review-and-optimization.zh-CN.md`](risk-asset-company-review-and-optimization.zh-CN.md)、[`ai-guardrails.zh-CN.md`](ai-guardrails.zh-CN.md)。
 > 修订：2026-12-20 三轮 review。第一、二轮补强了数据最小化、有效建议优先级、并发/超时约束、规则“已覆盖”口径、验证结果单调性、规则/提示词版本升级灰度与匹配失效时的建议生命周期；第三轮补强了 `facts_digest` 与版本解耦、协议级/条目级校验分层、`confirmation_level` 与聚合 observation、验证请求状态机与取消/超时竞态、run 可追溯字段、规则自动关闭 provenance 与重开条件、预算原子计数与 leader 单例约束。
@@ -17,7 +17,7 @@
 
 1. **规则层（确定性，无 LLM）**：用版本化规则把匹配事实转成可解释的初审意见，例如“仅产品名模糊命中 → 需要验证”“已有未关闭的关联发现 → 已被发现覆盖”。
 2. **AI 建议层（只读推理，不落锤）**：批量读取 CVE、匹配原因、资产指纹、关联发现与观测，输出结构化复核建议、缺失证据与可选验证计划；**不修改** `triage_state`、`evidence_level`、`exploitability_state`。
-3. **受控验证层（Agent 执行）**：默认由操作员确认，也可在 P3 自动验证开关开启后由服务端按策略自动发起；针对单个资产创建正常范围受限的验证任务，产出真实观测/复测证据，再由服务端确定性回写证据等级与可利用性；仍然不改人工处置状态。
+3. **受控验证层（服务端专用 runner 执行）**：默认由操作员确认，也可在 P3 自动验证开关开启后由服务端按策略自动发起；针对单个资产创建 `risk_verify` 任务，由服务端确定性只读 runner 产出观测/复测证据并回写证据等级与可利用性；仍然不改人工处置状态。
 4. **人工层保持最终裁量**：采纳建议、关闭、忽略、重开、关联或创建发现，全部以登录用户身份执行并留审计。AI 没有自动关闭或自动忽略的权限；规则自动处置为可选的、默认关闭的、可逆的白名单能力。理想分工是引擎/AI 自动处理大部分条目，人工只处理仍无法确定的条目，并审阅前两层结果。
 
 核心不变量：
@@ -102,10 +102,10 @@
                      │ AI 建议（含可选 verification_plan）
                      ▼
         ┌──────────────────────────┐
-        │ 受控验证请求              │  操作员确认 → 创建单资产范围任务
-        │ risk_verification_requests│  正常调度 / 门禁 / 租约 / 扫描节点
+        │ 受控验证请求              │  操作员确认 / 自动策略（需活动授权与 scope）
+        │ risk_verification_requests│  单资产、服务端专用只读 runner（无 LLM/模型工具）
         └────────────┬─────────────┘
-                     │ 结构化结果 → asset_observations / finding_retests
+                     │ 结构化结果 → asset_observations（另按固定映射回写风险情报证据轴）
                      ▼
         ┌──────────────────────────┐
         │ 服务端证据写回（确定性）  │ actor_kind=agent，引用真实证据对象
@@ -115,13 +115,13 @@
 
 ### 4.1 组件职责
 
-| 组件 | 位置（建议） | 职责 |
+| 组件 | 位置（代码） | 职责 |
 | --- | --- | --- |
 | 规则引擎 | `server/risk_review_rules.go` | 纯函数：输入匹配事实快照，输出规则建议；规则集版本常量 `risk-review-rules-v1`。 |
 | 建议存储 | `db/risk_review.go` + 迁移 `0155_risk_ai_review.sql` | 建议、批次运行、验证请求的持久化；乐观锁、摘要、状态替代。 |
 | AI 复核 Worker | `server/risk_review_ai.go` | 后台消费待复核条目；组装证据包、调用 LLM 池、校验输出、写建议、记录用量；受预算与开关控制。 |
-| 验证编排 | `server/risk_verification*.go` | 验证请求 → 单资产范围任务；监听任务完成；校验结构化结果；写入 observation / retest 并回写证据。 |
-| 验证工具集 | `agent/risk_verify_tools.go`（建议） | 专用只读验证工具：由运行时注入请求上下文，服务端强制目标/白名单/超时，确定性写入 observation 与结果枚举。 |
+| 验证编排 | `server/risk_verification.go` | 验证请求状态机、reaper 与完成钩子（行锁防竞态）；创建单资产 `risk_verify` 任务；汇总结果并回写证据。 |
+| 验证执行器 | `server/risk_verification.go`（`runRiskVerifyTask`） | 服务端专用确定性只读 runner：无 LLM、无模型工具、不分发扫描节点；只执行白名单检查，HTTP/TLS 探测显式直连，`nuclei` 固定已校验 IP 并保留 Host/SNI；任务开始前及每个 check 前复核开关、授权与绑定。 |
 | 风险队列 UI | `web/src/app/(main)/scan/risk-calendar/_components/risk-queue-panel.tsx` | 建议徽标、筛选项、详情卡片、采纳/忽略/重新分析、发起验证弹窗。 |
 | 审计 | `risk_intel_match_events` 扩展 + 现有审计日志 | 记录 `actor_kind`、`suggestion_id`、`task_id`；所有写操作可追责。 |
 
@@ -296,13 +296,13 @@ CREATE INDEX IF NOT EXISTS idx_risk_verification_deadline
 
 | 迁移 | 触发 | 写入 |
 | --- | --- | --- |
-| `queued → running` | 验证任务被创建并被执行器认领 | `task_id`、`started_at` |
-| `queued → cancelled` | 操作员在排队期取消 | `cancel_requested_at`、`cancelled_at`、`cancelled_by`、`error_code='cancelled_by_user'` |
-| `running → cancelled` | 操作员取消运行中的请求；同时请求取消对应任务 | 同上；任务取消确认或请求取消先落库时以先提交者为准 |
-| `running → completed` | 完成钩子确认请求仍为 `running`、存在有效聚合 observation 且 `result`/`confirmation_level` 已由专用工具确定性写入 | `observation_id`、`retest_id`（如有）、`result`、`confirmation_level`、`conclusion_note`、`finished_at` |
-| `queued/running → failed` | reaper 超时（`deadline_exceeded`）；任务取消但非操作员发起本请求取消（`task_cancelled`）；任务失败（`task_failed`）；任务结束但无有效 observation（`no_valid_observation`）；专用工具内部错误（`tool_error`） | `error_code`、`error`、`finished_at`；超时或取消时同步取消对应任务 |
+| `queued → running` | 验证任务创建并绑定到请求 | `task_id`、`started_at` |
+| `queued → cancelled` | 操作员在排队期取消 | `cancel_requested_at`、`cancelled_by`、`error_code='cancelled_by_user'`、`finished_at` |
+| `running → cancelled` | 操作员取消运行中的请求；同时取消对应任务并中止在途 check | 同上；任务取消确认或请求取消先落库时以先提交者为准 |
+| `running → completed` | 完成钩子确认请求仍为 `running`、存在有效聚合 observation 且 `result`/`confirmation_level` 已由服务端 runner 确定性聚合 | `observation_id`、`retest_id`（如有）、`result`、`confirmation_level`、`conclusion_note`、`finished_at` |
+| `queued/running → failed` | reaper 超时（`deadline_exceeded`）；任务被外部取消或失败（`task_failed`）；任务超时（`task_timeout`）；任务结束但无有效 observation（`no_valid_observation`）；服务端 runner 内部错误（`tool_error`） | `error_code`、`error`、`finished_at`；超时或取消时同步取消对应任务 |
 
-终态（`completed` / `failed` / `cancelled`）不可再迁移。reaper、用户取消与任务完成钩子都先对 `risk_verification_requests` 行加 `SELECT ... FOR UPDATE`：仅当请求仍为 `running` 时完成钩子才允许回写；请求已被 reaper 判超时或已被取消时，迟到的任务完成回调直接忽略（不写观察结论、不回写证据、不推进 `revision`），只记日志。由此不存在“超时后证据又落库”或“取消后又被完成覆盖”的竞态。
+终态（`completed` / `failed` / `cancelled`）不可再迁移。reaper、用户取消、任务完成钩子与 runner 的聚合 observation UPSERT 都先对 `risk_verification_requests` 行加 `SELECT ... FOR UPDATE`：仅当请求仍为 `running` 时完成钩子才允许回写；请求已被 reaper 判超时或已被取消时，迟到的任务完成回调直接忽略（不写观察结论、不回写证据、不推进 `revision`），只记日志；runner 写 observation 也必须先确认请求仍是 `queued`/`running`，取消提交后不会落下孤立的 observation。由此不存在“超时后证据又落库”、“取消后又被完成覆盖”或“取消后仍写入 observation”的竞态。
 
 ### 5.4 对既有表的增量
 
@@ -565,28 +565,27 @@ RETURNING calls_used;
 4. `GET /api/scan/risk/matches` 返回的 `review` 即“有效建议”摘要，并额外返回 `rule_review` 供详情对比；筛选分面按有效建议过滤。
 5. AI 失败或未启用不会让已有规则建议消失；采纳/忽略只作用于被操作的那条建议（AI 或规则），并把同源旧建议置为 `superseded`。
 
-## 8. 受控验证层（L2，Agent 执行）
+## 8. 受控验证层（L2，服务端确定性执行）
 
 ### 8.1 交互流程
 
 1. 用户在建议卡片或详情里点击“发起验证”（`perm.Operate`）。
-2. 弹窗展示：CVE、资产（host/URL）、建议检查项（可勾选，只列白名单）、验证模式（默认 `detect_only`；可选 `template_scan` 时只列安全模板分类）、预计使用的扫描节点/工作流与并发。
+2. 弹窗展示：CVE、资产（host/URL）、建议检查项（可勾选，只列白名单）、验证模式（默认 `detect_only`；可选 `template_scan` 时只列安全模板分类）、服务端受限执行方式与并发。
 3. 用户确认后服务端：
-   - 校验资产属于当前企业且存在可解析目标（URL 或 host+port）；
+   - 校验资产属于当前企业、存在可解析目标（URL 或 host+port），并且当前存在活动企业授权窗口、活动授权快照与操作员批准 `company_scope` 的交集覆盖该目标；`confirm_scope=true` 只表示操作员确认，不替代授权；
    - 创建 `risk_verification_requests`（`queued`）；
-   - 用现有任务创建路径创建任务：名称 `风险验证 · CVE-xxxx · <asset>`，目标范围仅包含该资产的主机/URL，携带风险验证标记（以 `risk_verification_requests.task_id` 关联，不依赖模型文本）；
-   - 任务照常经过目标任务门禁、范围校验、调度、租约与扫描节点/执行器选择。
-4. 验证执行体只执行 allowlist 内的非破坏性检查，产出原始观测证据（请求/响应片段、Header、版本 Banner、匹配到的模板 ID 等）。**P2 首版不把验证任务交给带通用 bash / 文件写入 / 任意工具的 Agent**：使用专用只读验证工具集（`risk_verify_http_fingerprint`、`risk_verify_version_probe`、`risk_verify_nuclei_tech` 等，在服务端强制白名单与目标校验），由固定工作流或受限 Agent 编排；工具入参不接受任意 URL 或模板路径。
-   - 验证请求 ID 由运行时作为隐藏上下文注入工具，模型/任务入参不能伪造；
-   - **每个请求只聚合写一条 observation**：`source_kind='risk_verification'`、`source_id='risk-verification:<request_id>'`、`method=<mode>`（`detect_only` 或 `template_scan`，同一请求内恒定），`evidence` 形如 `{"checks":[{"check":"http_fingerprint","outcome":"matched","details":{...}}, ...], "summary":"..."}`。工具在请求收尾时按 `asset_observations` 现有唯一键 `(asset_ref_id, source_kind, source_id, method)` UPSERT 这一行并回填 `observation_id`；同一请求内多项 checks 共享一行，因此不会与唯一键冲突，`observation_id` 始终是单值。
-   - **结果枚举由服务端确定性聚合**：专用工具只写各 check 的结构化 `outcome`（如 `matched_present` / `matched_exploited` / `no_match` / `unreachable` / `blocked` / `error`），`result` 与 `confirmation_level` 由服务端固定聚合函数计算，不读取模型的自由文本结论：
+   - 创建内部任务：名称 `风险验证 · CVE-xxxx · <asset>`，任务只绑定该资产并以 `risk_verification_requests.task_id` 关联。`TaskMode=risk_verify` 不进入 Planner/Worker、不调用模型工具，也不分发扫描节点；它不是通用 Agent 任务，因此不依赖通用 target gate 或扫描节点租约，而由专用执行器的授权门禁约束；
+4. 服务端确定性执行器只执行 allowlist 内的非破坏性检查，产出结构化观测（状态码、Header、标题、版本串、TLS 信息、匹配到的模板 ID 等）。执行器不调用 LLM，也不接受模型给出的目标或模板路径；任务开始前和每个 check 前都重新读取开关、匹配/资产/企业绑定、活动授权窗口和当前有效 scope，任一撤销、收窄或绑定变化即 fail-closed，并把任务与请求置为失败。
+   - 验证请求 ID 只由服务端根据任务反查，不作为模型或任务文本入参；
+   - **每个请求只聚合写一条 observation**：`source_kind='risk_verification'`、`source_id='risk-verification:<request_id>'`、`method=<mode>`（`detect_only` 或 `template_scan`，同一请求内恒定），`evidence` 形如 `{"checks":[{"check":"http_fingerprint","outcome":"matched","details":{...}}, ...], "summary":"..."}`。runner 在请求收尾时按 `asset_observations` 现有唯一键 `(asset_ref_id, source_kind, source_id, method)` UPSERT 这一行并回填 `observation_id`；同一请求内多项 checks 共享一行，因此不会与唯一键冲突，`observation_id` 始终是单值。
+   - **结果枚举由服务端确定性聚合**：服务端 runner 只写各 check 的结构化 `outcome`（如 `matched_present` / `matched_exploited` / `no_match` / `unreachable` / `blocked` / `error`），`result` 与 `confirmation_level` 由服务端固定聚合函数计算，不读取模型的自由文本结论：
      - 任一 check 为 `matched_exploited` → `result='confirmed'`、`confirmation_level='exploited'`（P2 仅允许来自已完成的 `finding_retests` 结论或白名单内明确标记为可利用确认的验证模板；`detect_only` 模式不产生该档）；
      - 否则任一 check 为 `matched_present` → `result='confirmed'`、`confirmation_level='present'`；
      - 否则全部请求的 checks 均已完成且均为 `no_match` → `result='not_reproduced'`；
      - 其余（任一 check 为 `unreachable` / `blocked` / `error`，或部分 check 未执行）→ `result='inconclusive'`。
 5. 任务完成后服务端校验结果并把证据落库：
-   - 完成钩子先对请求行 `SELECT ... FOR UPDATE`，仅当 `status='running'` 时才继续（否则按 5.3 竞态规则忽略迟到回调）；读取第 4 步专用工具已写入的聚合 observation；不存在有效 observation 时请求记 `failed`（`error_code='no_valid_observation'`），不回写证据；
-   - 默认只写 observation；操作员可随后手动把验证结果转 Finding 或关联复测（Agent 不自动创建 Finding，见第 14 节）；存在已完成复测时记录 `retest_id`；
+   - 完成钩子先对请求行 `SELECT ... FOR UPDATE`，仅当 `status='running'` 时才继续（否则按 5.3 竞态规则忽略迟到回调）；读取第 4 步 runner 已写入的聚合 observation；不存在有效 observation 时请求记 `failed`（`error_code='no_valid_observation'`），不回写证据；
+   - 默认写 observation 并通过固定映射回写风险情报的证据/可利用性；操作员可随后手动把验证结果转 Finding 或关联复测（执行器不自动创建 Finding，见第 14 节）；存在已完成复测时记录 `retest_id`；
    - 更新 `risk_verification_requests` 为 `completed`，写入 `result`、`confirmation_level`、`observation_id`、`retest_id`（如有）与 `finished_at`。
 6. 服务端确定性回写证据（`ApplyVerificationEvidence`）：按 8.2 的映射计算目标证据等级与可利用性；`confirmation_level='present'` 以 `reference_kind='component'` + `observation_id` 引用，`confirmation_level='exploited'` 以 `reference_kind='verification'` + `retest_id`（或白名单 exploited 验证模板的 observation）引用，走与 `UpdateEvidence` 相同的引用校验；仅当目标字段与当前值确有不同时才写 `evidence` 事件（`actor_kind='agent'`、`task_id` 记录来源）并推进 `revision`，相同则幂等 no-op（不写事件、不推进 `revision`、不使旧建议过期）。**不修改 `triage_state`**。
 7. 结果返回队列详情：显示验证结论与证据链接，并生成/刷新建议（例如“验证确认 → 建议关联发现/关闭”“未复现 → 建议关闭，由人确认”）。
@@ -600,24 +599,24 @@ RETURNING calls_used;
 | 未复现（`not_reproduced`，探测有效可达且全部 checks 执行但无命中） | 保持原等级不变 | `failed`（仅当当前不是 `verified`） | 引用 observation；不自动关闭 |
 | 无法判定（`inconclusive`，网络不可达/超时/被 WAF 拦截/部分 check 未执行） | 保持原等级不变 | 仅当当前为 `not_tested` 时记为 `inconclusive` | 不自动关闭；不覆盖 `verified` / `failed` |
 
-单调与幂等护栏：证据等级只升不降（`fingerprint_matched < confirmed_present < confirmed_exploited`）；`exploitability_state='verified'` 不会被后续 `not_reproduced` / `inconclusive` 覆盖，除非人工通过 `UpdateEvidence` 显式改判。回写是幂等的：映射出的目标 `evidence_level` 与 `exploitability_state` 均与当前一致时，不写 `evidence` 事件、不推进 `revision`；至少一项变化时才写一条 `evidence` 事件并 `revision+1`（旧建议随之 `stale`）。模型/受限 Agent 负责编排检查与解读响应；结果枚举、`confirmation_level`、落库的证据等级/可利用性由专用工具与服务端规则确定，模型不能直接写三轴。
+单调与幂等护栏：证据等级只升不降（`fingerprint_matched < confirmed_present < confirmed_exploited`）；`exploitability_state='verified'` 不会被后续 `not_reproduced` / `inconclusive` 覆盖，除非人工通过 `UpdateEvidence` 显式改判。回写是幂等的：映射出的目标 `evidence_level` 与 `exploitability_state` 均与当前一致时，不写 `evidence` 事件、不推进 `revision`；至少一项变化时才写一条 `evidence` 事件并 `revision+1`（旧建议随之 `stale`）。检查编排、结果枚举、`confirmation_level` 和三轴映射全部由服务端固定 runner/规则确定，模型不能直接写三轴。
 
 ### 8.3 允许的检查项（服务端白名单）
 
 | check | 说明 | 约束 |
 | --- | --- | --- |
-| `http_fingerprint` | 获取根路径/指定 URL 的响应头、标题、TLS 证书、技术指纹 | 只读 GET/HEAD，重定向次数上限，遵守扫描节点出口策略 |
+| `http_fingerprint` | 获取根路径/指定 URL 的响应头、标题、TLS 证书、技术指纹 | 只读 GET/HEAD，限制重定向上限与同主机，遵守当前企业授权范围和地址策略 |
 | `version_probe` | 读取版本端点、静态资源版本串、已知只读版本接口 | 不发送写请求，不爆破路径（仅允许内置小字典/已有指纹规则） |
-| `nuclei_tech` | 运行固定版本 nuclei 中 `tech` / `version` 类别的检测模板 | 模板白名单由服务端预置并随版本发布；禁止 fuzz/brute-force/exploit 类 |
+| `nuclei_tech` | 运行固定版本 nuclei 中 `tech` / `version` 类别的检测模板 | 模板白名单由服务端预置并随版本发布；禁止 fuzz/brute-force/exploit 类；域名解析并校验后固定到该 IP，Host/SNI 保留原主机名 |
 | `tls_cert` | 读取 TLS 证书/ALPN 信息 | 只读握手 |
 
 禁止：写操作、口令爆破、目录爆破、利用类/回连类模板、高并发压测、扩大目标到子域或同网段。`template_scan` 模式同样必须通过模板白名单，不允许用户自由输入模板路径。
 
-执行约束：验证任务使用独立的受限工具集/工作流（不授予通用命令执行、写文件、访问面或 C2 工具）；单请求超时、单资产并发 1、整单 `deadline_at` 超时由 reaper 取消；所有请求经现有出口代理与范围校验。取消语义以 5.3 请求状态机为准：用户取消请求会同步取消对应任务；任务被外部取消时完成钩子把请求记 `cancelled`（`error_code='task_cancelled'`），且不回写证据。
+执行约束：验证任务使用服务端专用只读 runner（不进入 Planner/Worker，不授予命令执行、写文件、访问面或 C2 工具）；请求内检查串行，单 check 最长 15 秒、整单并发遵守全局上限，整单 `deadline_at` 超时由 reaper 取消。目标地址先按当前有效 scope 校验，网络层再拒绝回环、链路本地、未指定和多播地址；HTTP 探测显式 `Proxy: nil` 直连，TLS 直接握手，二者都不读取环境 `HTTP(S)_PROXY`，避免地址策略只检查代理而漏检最终目标；`nuclei` 只使用已校验的 IP 作为实际目标并保留原 Host/SNI，不接受第二次 DNS 解析。取消语义以 5.3 请求状态机为准：用户取消请求会同步取消对应任务并取消 runner context，正在进行的 check 随之中止；任务被外部取消或超时时，reconciler 将请求记为 `failed`（`task_failed` / `task_timeout`），且不回写证据。
 
 ### 8.4 自动验证（P3，默认关闭）
 
-仅在满足全部条件时可配置“自动发起验证”：`SUNCROW_RISK_VERIFY_AUTO=1`（且 `SUNCROW_RISK_VERIFY=1`）、规则/AI 建议为 `likely_affected` 或 `needs_verification` 且 `recommended_action='verify'`、建议事实摘要仍然新鲜、企业存在活动授权窗口且有效授权范围（活动授权快照与操作员批准的 `company_scope` 的交集）覆盖目标主机、检查项全部在白名单、未超过全局并发上限。同一建议已创建过验证请求后不会重复自动发起；自动验证同样创建正常任务并进入任务列表可见，可由操作员取消；默认关闭，不改变“AI 不直接处置”的边界。
+仅在满足全部条件时可配置“自动发起验证”：`SUNCROW_RISK_VERIFY_AUTO=1`（且 `SUNCROW_RISK_VERIFY=1`）、规则/AI 建议为 `likely_affected` 或 `needs_verification` 且 `recommended_action='verify'`、建议事实摘要仍然新鲜、企业存在活动授权窗口且有效授权范围（活动授权快照与操作员批准的 `company_scope` 的交集）覆盖目标主机、检查项全部在白名单、未超过全局并发上限。同一建议已创建过验证请求后不会重复自动发起；自动请求以 `requested_by=NULL` 标识并只创建 `detect_only`，同样进入任务列表、可由操作员取消。手工创建也必须满足同一实时授权检查，且所有请求在开始前与每个 check 前复核；默认关闭，不改变“AI 不直接处置”的边界。
 
 ## 9. API 设计
 
@@ -634,7 +633,7 @@ RETURNING calls_used;
 | `POST /api/scan/risk/matches/{id}/review/rerun` | Operate | 重新生成该条建议（规则 + AI，如开启） |
 | `POST /api/scan/risk/matches/{id}/review/accept` | Operate | `{suggestion_id, expected_revision, state, reason}`：校验建议属于该 `match_id` 且为 `active`（`superseded` / `dismissed` / 非本匹配建议返回 409/422）；**实时重算** `facts_digest` 与建议行比较，不一致（过期）返回 409 并刷新快照；`expected_revision` 不符返回 409；目标 `state` 与当前 `triage_state` 不同时以**当前用户**身份调用现有处置流转，事件写 `actor_kind='user'`、`suggestion_id`，并把 `triage_source` 置 `human`、清空规则 provenance；目标 `state` 与当前相同（例如已是 `in_review`）时仅把建议置 `accepted`（记录 `decided_by/decided_at`），不调用 `TransitionTriage`、不写 `triage` 事件、不推进 `revision`，响应 `transitioned=false`；状态与建议动作不一致时要求显式确认 |
 | `POST /api/scan/risk/matches/{id}/review/dismiss` | Operate | `{suggestion_id, reason?}`：仅把建议置 `dismissed`，不改匹配状态 |
-| `POST /api/scan/risk/matches/{id}/verification` | Operate | `{suggestion_id?, mode, checks[], confirm_scope: true}`：创建验证请求与任务，返回 `request_id`、`task_id`；支持 `Idempotency-Key`，相同 key 或已存在 `queued`/`running` 请求时幂等返回已有请求 |
+| `POST /api/scan/risk/matches/{id}/verification` | Operate | `{suggestion_id?, mode, checks[], confirm_scope: true}`：创建验证请求与任务，返回 `request_id`、`task_id`；仍须通过当前活动授权窗口与 `ProbeScope ∩ company_scope` 目标校验，否则 403；支持 `Idempotency-Key`，相同 key 或已存在 `queued`/`running` 请求时幂等返回已有请求 |
 | `GET /api/scan/risk/verifications/{id}` | View | 验证请求状态机字段、任务、`result` 与 `confirmation_level`、证据引用（`observation_id` / `retest_id`）、`error_code` 与取消信息 |
 | `POST /api/scan/risk/verifications/{id}/cancel` | Operate | 取消 `queued` / `running` 的验证请求并取消对应任务（按 5.3 状态机，先对请求行加锁；请求已被完成钩子提交为 `completed` 时返回 409；迟到的完成回调被忽略） |
 
@@ -724,7 +723,7 @@ RETURNING calls_used;
 保留与清理（由巡检每日执行，已落地）：
 
 - `superseded` 建议保留 90 天用于排障与回看，由现有清理任务定期删除；`accepted` / `dismissed` 随匹配行保留。
-- `risk_review_runs` 与 `risk_verification_requests` 保留 180 天；验证证据挂在 `asset_observations` / `finding_retests` 上，按证据保留策略保存。
+- `risk_review_runs` 与 `risk_verification_requests` 保留 180 天；到期后删除终态请求行。验证证据仍挂在 `asset_observations`（`source_id='risk-verification:<request_id>'`）/ `finding_retests` 上，匹配事件仍随匹配保留；但请求级明细超过 180 天后不可再直接反查，这与“历史证据不被时间衰减删除”分层处理。
 - `risk_review_daily_usage` 属于额度计数，保留 400 天（覆盖审计与同比对账），不参与 run 的 180 天清理。
 
 ## 12. 实施拆分与验收
@@ -735,7 +734,7 @@ RETURNING calls_used;
 | --- | --- | --- |
 | **P0 规则与建议底座** | 迁移 `0155_risk_ai_review.sql`；`db/risk_review.go`；`server/risk_review_rules.go`（`risk-review-rules-v1`）；规则建议写入、`facts_digest` 计算与 `review_facts_digest` 快照、巡检单例角色、存量 `triage_source` 回填与规则 provenance、API `summary`/`matches` 扩展/`rerun`；队列徽标与详情卡片只读展示；规则自动处置开关（默认关） | 是（不依赖任何 LLM） |
 | **P1 AI 建议** | `server/risk_review_ai.go` 批处理 Worker（leader 单例）、提示词 `risk-review-prompt-v1`、协议级/条目级两层严格 JSON 校验、`risk_review_daily_usage` 原子预算与开关、`review/runs` API（范围/语言/重试/取消可追溯）与进度 UI、采纳/忽略流程（含同状态采纳）、审计事件扩展、六语言文案 | 是 |
-| **P2 受控验证** | `risk_verification_requests` 状态机与 reaper、验证编排、单资产任务创建与完成钩子（行锁防竞态）、allowlist 检查项与固定验证提示/工作流、聚合 observation 与 `confirmation_level`、证据幂等回写、验证弹窗与进度卡片 | 是 |
+| **P2 受控验证** | `risk_verification_requests` 状态机与 reaper、验证编排、单资产 `risk_verify` 任务与完成钩子（行锁防竞态）、allowlist 检查项与服务端确定性 runner、聚合 observation 与 `confirmation_level`、证据幂等回写、验证弹窗与进度卡片 | 是 |
 | **P3 增强（已落地）** | 规则自动处置扩展 `linked_finding_open` 白名单、自动验证策略、100 条合成规则评估集与摘要指标、系统设置页可视化开关、保留期清理、`nuclei_tech` 固定模板执行器 | 否（依赖前序） |
 
 ### 12.2 验收清单
@@ -772,13 +771,13 @@ RETURNING calls_used;
 
 **受控验证（P2）**
 
-- 发起验证必须 `perm.Operate` 且 `confirm_scope=true`；目标只等于该资产主机/URL，无法通过请求参数扩大；checks 不在白名单直接 422。
-- 模型输出包含 `target` 等未声明键时按协议级错误整批拒绝；`checks` 中未授权项被白名单过滤；验证任务只绑定受限验证工具集，不拥有通用 bash / 写文件 / 访问面工具。
-- 验证任务走既有范围、门禁、调度与租约；请求状态机只允许 5.3 定义的迁移，终态不可再迁移。
+- 发起验证必须 `perm.Operate` 且 `confirm_scope=true`；目标只等于该资产主机/URL，无法通过请求参数扩大；还必须通过当前活动授权窗口与已批准 `company_scope` 覆盖校验，否则 403；checks 不在白名单直接 422。
+- 模型输出包含 `target` 等未声明键时按协议级错误整批拒绝；`checks` 中未授权项被白名单过滤；验证任务只运行服务端专用只读 runner，不进入 Planner/Worker，不拥有通用 bash / 写文件 / 访问面工具。
+- 创建时校验当前企业授权与目标范围；任务开始前及每个 check 前重新校验开关、匹配/资产/企业绑定与授权，撤销或绑定变化即失败。专用 runner 不依赖通用 target gate/扫描节点租约；请求状态机只允许 5.3 定义的迁移，终态不可再迁移。
 - 同一 `match_id` 同时只允许一个 `queued`/`running` 验证请求（唯一索引）；相同 `Idempotency-Key` 幂等返回已有请求；超时请求由 reaper 取消任务并置 `failed`（`error_code='deadline_exceeded'`）。
 - 任务完成但无有效聚合 observation → 不改证据、请求记 `failed`（`error_code='no_valid_observation'`）并保留任务日志链接。
 - 取消/超时竞态：请求已被用户取消或 reaper 判超时后，迟到的任务完成回调在行锁内看到非 `running` 状态即忽略，不写观察结论、不回写证据、不推进 `revision`；并发测试覆盖“reaper 先提交”与“完成钩子先提交”两个方向；已 `completed` 的请求取消返回 409。
-- 验证 `result` 与 observation 只能由专用只读工具写入；模型自由文本（即便声称“已验证”）不能改变 `result` / `evidence_level` / `exploitability_state`；无有效 observation 时请求记 `failed`、不回写。
+- 验证 `result` 与 observation 只能由服务端专用 runner 写入；模型自由文本（即便声称“已验证”）不能改变 `result` / `evidence_level` / `exploitability_state`；无有效 observation 时请求记 `failed`、不回写。
 - 聚合 observation：同一请求执行多项 checks 只写一条 `asset_observations`（`source_id='risk-verification:<request_id>'`、`method=mode`），不触发 `(asset_ref_id, source_kind, source_id, method)` 唯一键冲突，`observation_id` 单值；重复收尾 UPSERT 幂等。
 - `result='confirmed'` 必带 `confirmation_level`（数据库 CHECK）：`confirmed/present` → `confirmed_present`（引用 component observation），`confirmed/exploited` → `confirmed_exploited + verified`（引用 retest 或白名单 exploited 模板 observation）；`detect_only` 不产生 `exploited`；聚合函数对 `confirmed/present`、`confirmed/exploited`、`not_reproduced`、`inconclusive` 四个结果档有表驱动单测（含任一 check 失败则整体 `inconclusive`）。
 - `ApplyVerificationEvidence` 引用校验与手工 `UpdateEvidence` 同源，事件 `actor_kind='agent'`、`task_id` 正确，`triage_state` 不变；映射结果与当前证据一致时幂等 no-op（不写事件、不推进 `revision`、不清空/过期旧建议），至少一项变化时写一条 `evidence` 事件并 `revision+1`。
@@ -808,7 +807,7 @@ RETURNING calls_used;
 | 成本与延迟 | 批量聚合、`facts_digest` 缓存跳过、`risk_review_daily_usage` 原子每日上限（跨实例）、按企业灰度、使用现有 LLM 池健康策略 |
 | 建议过期造成误导 | `facts_digest` 判定 `stale`（与版本 `outdated` 分离），事实变化即替代；界面明确标注过期；列表用快照、采纳时实时重算并二次校验 `expected_revision` |
 | 规则自动关闭掩盖风险 | 默认关闭、白名单限定 `linked_finding_resolved` / `linked_finding_open`、只关 `pending_review` 且 `triage_source=''`、记录规则 provenance（`triage_rule_id` / `triage_rule_digest`）；规则不再满足条件才自动重开，人工处置后不再自动覆盖 |
-| 验证越权或破坏性 | 只允许单资产目标、服务端 checks 模板白名单、默认 `detect_only`、正常任务门禁与审计、并发上限与取消 |
+| 验证越权或破坏性 | 只允许单资产目标、服务端 checks/模板白名单、默认 `detect_only`、创建时授权校验、开始前及每个 check 前的实时授权复核、解析地址限制与 nuclei 目标 IP 固定、并发上限与取消 |
 | 模型/翻译混排 | 枚举由前端本地化，理由按请求语言生成，六语言字典同步校验 |
 | 把建议误当结论 | UI 徽标与文案统一“建议”措辞；三轴字段不被建议直接修改；详情明确展示来源与依据 |
 | 数据外发到第三方模型 | 默认脱敏：不发送 URL/IP/资产名/企业名/发现标题/证据正文；提供 `SEND_ASSET_IDENTIFIERS` 显式开关；部署方需确认模型供应商的数据处理条款 |
@@ -821,7 +820,7 @@ RETURNING calls_used;
 ## 14. 待确认项
 
 1. AI 复核默认使用全局 active LLM profile（可再指定专用 profile）是否符合当前部署习惯；若要多企业共用预算，需要按企业配额而非全局上限。
-2. 验证任务对 Finding 的处理：P2 先只写 `asset_observations` 并在确认可利用时由操作员“转发现/关联复测”；是否允许 Agent 自动创建 Finding 需另行评审（本方案默认不允许）。
+2. 验证任务对 Finding 的处理：验证结果写 `asset_observations` 并按固定映射回写风险情报的 `evidence_level` / `exploitability_state`，不自动创建 Finding；确认可利用时由操作员“转发现/关联复测”；是否允许自动创建 Finding 需另行评审（本方案默认不允许）。
 3. ~~`template_scan` 模式是否在 P2 提供~~：P3 已提供，但只允许服务端固定 `nuclei_tech` 白名单模板；仍不接受用户/模型传入模板路径。
 4. `outdated=true` 的旧版本建议是否允许直接采纳：当前设计允许（事实未变，仅提示可重新分析）；若希望“必须用新版本重跑后才能采纳”，只需把 `outdated` 纳入 accept 的拒绝条件（需产品确认）。
 5. 巡检在每日预算内刷新 `outdated` 存量的批次上限与优先级（按企业、CVE 严重度或最早生成时间）尚未定值，实施前确认默认策略。
@@ -838,8 +837,8 @@ RETURNING calls_used;
 
 ### 15.2 与设计文本的实现校准
 
-- **验证执行器**：P2 初版使用服务端受限控制面执行器（`risk_verify` 内部任务模式），不进入通用 planner/worker、不给模型任何工具，也不向扫描节点分发；目标始终由服务端从匹配资产解析，验证任务仍受全局并发、截止时间、取消与任务审计约束。后续如需在远端扫描节点执行，可在保持同一请求/证据契约的前提下替换执行器。
-- **检查项**：启用 `http_fingerprint`、`version_probe`、`nuclei_tech`、`tls_cert`；`nuclei_tech` 只接受服务端固定路径白名单（`/opt/nuclei-templates/http/technologies/...` 中的技术/版本只读模板），禁止用户或模型传入模板路径，执行前拒绝解析到回环/链路本地/多播地址的目标，nuclei 以 `-no-interactsh -disable-update-check -disable-redirects -rate-limit 5 -concurrency 1` 受限方式运行、单次 15 秒超时；`template_scan` 也复用同一白名单，只是请求的聚合 observation method 记为 `template_scan`，且必须包含 `nuclei_tech` 检查。
+- **验证执行器**：P2 初版使用服务端受限控制面执行器（`risk_verify` 内部任务模式），不进入通用 planner/worker、不给模型任何工具，也不向扫描节点分发；目标始终由服务端从匹配资产解析，验证任务仍受全局并发、截止时间、取消与任务审计约束。执行器在开始前及每个 check 前重新读取 `risk_verify_enabled`/环境默认开关、匹配状态、资产与企业绑定、活动企业授权窗口和有效 scope，任一不满足即 fail-closed。HTTP 探测显式 `Proxy: nil` 直连（不读取环境 `HTTP(S)_PROXY`）；用户取消与 reaper 超时会取消 runner context，正在进行的 check 随之中止；聚合 observation 的 UPSERT 在请求行 `FOR UPDATE` 下复核状态，取消后不会再写 observation。后续如需在远端扫描节点执行，可在保持同一请求/证据契约的前提下替换执行器。
+- **检查项**：启用 `http_fingerprint`、`version_probe`、`nuclei_tech`、`tls_cert`；`nuclei_tech` 只接受服务端固定路径白名单（`/opt/nuclei-templates/http/technologies/...` 中的技术/版本只读模板，最多 6 个），禁止用户或模型传入模板路径。域名先解析并拒绝回环/链路本地/多播地址，随后把首个已校验 IP 作为 nuclei 实际 URL 主机，使用 `-H "Host: <原主机>"` 与 HTTPS `-sni <原主机>` 保留虚拟主机/TLS 语义，避免 nuclei 再次 DNS 解析。nuclei 以 `-no-interactsh -disable-update-check -disable-redirects -rate-limit 5 -concurrency 1` 受限方式运行、单次 15 秒超时；`template_scan` 也复用同一白名单，只是请求的聚合 observation method 记为 `template_scan`，且必须包含 `nuclei_tech` 检查。
 - **P3 自动验证边界**：自动请求以 `requested_by=NULL` 标识为系统发起；仅从已保存且事实摘要一致的 `likely_affected` / `needs_verification` 且 `recommended_action='verify'` 建议中选取，AI 建议优先于规则建议；只创建 `detect_only` 单资产请求，每个建议最多自动验证一次，遵守全局并发上限与截止时间。AI 仍不会自动改变处置状态；人工只处理无法确定项并审阅自动复核结果。
 - **后台轻量回写**：规则/摘要巡检在情报同步、发现状态变化、复测结论和风险证据写入后唤醒；其余事实变化由默认 10 分钟巡检兜底。`mode='pending'` 明确限定 `triage_state='pending_review'` 的活动匹配。
 - **数据最小化**：证据包默认只发送 observation/retest 的 `kind`、`id` 与移除 URL/IP/域名后的短摘要；不会发送响应正文、Finding 标题或资产 URL/IP/端口（显式打开资产标识开关时仅额外发送 host）。

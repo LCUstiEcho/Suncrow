@@ -52,11 +52,17 @@ type priorityEntryCandidate struct {
 // RecomputePriorityEntries exposes the deterministic, non-network scoring
 // pass to the task-scoped operator API. All candidate data still comes from
 // the current approved task scope enforced by the DB query.
-func RecomputePriorityEntries(ctx context.Context, assetStore *db.AssetStore, taskID int64) (json.RawMessage, error) {
+func RecomputePriorityEntries(
+	ctx context.Context,
+	assetStore *db.AssetStore,
+	taskID int64,
+	ts *db.ExplorationStore,
+	trafficChecker func(ctx context.Context, taskID int64, trafficID string) (bool, error),
+) (json.RawMessage, error) {
 	if assetStore == nil || taskID <= 0 {
 		return nil, fmt.Errorf("asset store and task context are required")
 	}
-	tool := (&ToolSet{as: assetStore, taskID: taskID}).listPriorityEntries()
+	tool := (&ToolSet{as: assetStore, taskID: taskID, ts: ts, taskTrafficChecker: trafficChecker}).listPriorityEntries()
 	result, err := tool.Call(ctx, json.RawMessage(`{"limit":20}`), nil)
 	if err != nil {
 		return nil, err
@@ -177,6 +183,11 @@ type priorityEvaluationOptions struct {
 	taskScoped      bool
 	refreshByAsset  map[int64]bool
 	rotationByAsset map[int64]bool
+	// findingProof reports whether a finding has a server-verified claim-level
+	// proof in the current task. nil means no verifier is available (for
+	// example the task-independent inventory recompute), in which case no
+	// finding is treated as verified.
+	findingProof func(ctx context.Context, findingID int64) (bool, error)
 }
 
 // evaluatePriorityAssets is the shared scoring path for the task-independent
@@ -207,6 +218,15 @@ func evaluatePriorityAssets(
 	findingRows, err := assetStore.AssetPriorityFindings(ids)
 	if err != nil {
 		return nil, fmt.Errorf("load finding evidence: %w", err)
+	}
+	if options.findingProof != nil {
+		for i := range findingRows {
+			proven, err := options.findingProof(ctx, findingRows[i].FindingID)
+			if err != nil {
+				return nil, fmt.Errorf("verify finding %d proof: %w", findingRows[i].FindingID, err)
+			}
+			findingRows[i].ProofVerified = proven
+		}
 	}
 	findingsByAsset := make(map[int64][]db.AssetPriorityFinding)
 	for _, finding := range findingRows {
@@ -403,7 +423,7 @@ func evaluatePriorityAssets(
 func (t *ToolSet) listPriorityEntries() actool.CoreTool {
 	return readTool(
 		"list_priority_entries",
-		"Return a small, deterministic queue of uncovered assets and active confirmed-finding review targets in this task's operator-approved test scope. Recalculates and stores a derived score snapshot; it does not initiate network activity. Reports priority_band=insufficient_data when evidence coverage is insufficient. Execution tools still recheck scope.",
+		"Return a small, deterministic queue of uncovered assets and server-verified finding review targets in this task's operator-approved test scope. Recalculates and stores a derived score snapshot; it does not initiate network activity. Reports priority_band=insufficient_data when evidence coverage is insufficient. Execution tools still recheck scope.",
 		obj(map[string]any{"limit": intp("Maximum candidates, default 10, max 20.")}),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.as == nil {
@@ -456,11 +476,21 @@ func (t *ToolSet) listPriorityEntries() actool.CoreTool {
 				}
 				assets = scopedAssets
 			}
-			candidates, err := evaluatePriorityAssets(ctx, t.as, assets, labels, priorityEvaluationOptions{
+			opts := priorityEvaluationOptions{
 				taskScoped:      true,
 				refreshByAsset:  refreshByAsset,
 				rotationByAsset: rotationByAsset,
-			})
+			}
+			if t.ts != nil && t.taskTrafficChecker != nil && t.taskID > 0 {
+				opts.findingProof = func(ctx context.Context, findingID int64) (bool, error) {
+					check, err := t.ts.VerifyFindingProofForFinding(ctx, t.taskID, findingID, t.taskTrafficChecker)
+					if err != nil {
+						return false, err
+					}
+					return check != nil && check.Proven, nil
+				}
+			}
+			candidates, err := evaluatePriorityAssets(ctx, t.as, assets, labels, opts)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -598,7 +628,10 @@ func scorePriorityEntry(
 	findingIDs := make([]int64, 0, len(findings))
 	for _, finding := range findings {
 		findingIDs = append(findingIDs, finding.FindingID)
-		verified := finding.Status == "confirmed" || finding.VerificationStatus == "verified" || finding.POELevel >= 3
+		// Only the server-side claim-level proof makes a finding count as
+		// verified here. The triage status, persisted verification_status and
+		// self-reported poe_level are display fields, not a proof verdict.
+		verified := finding.ProofVerified
 		rating := severityRating(finding.Severity)
 		if !verified && rating > 3 {
 			rating = 3
@@ -656,6 +689,7 @@ func scorePriorityEntry(
 			"status":              finding.Status,
 			"verification_status": finding.VerificationStatus,
 			"poe_level":           finding.POELevel,
+			"server_verified":     finding.ProofVerified,
 		})
 	}
 	var weaknessRatingValue any
@@ -693,7 +727,7 @@ func scorePriorityEntry(
 	recalculatePriorityCandidate(&candidate)
 	reason := "Technical profile has missing fields; gather low-impact fingerprints before targeted validation."
 	if needsReview {
-		reason = "An active confirmed or verified finding is linked to this asset; review its evidence before repeating discovery scans."
+		reason = "An active server-verified finding is linked to this asset; review its evidence before repeating discovery scans."
 	} else if candidate.PriorityScore != nil && len(riskEvidence) > 0 {
 		reason = "Current exposure and concrete matched threat intelligence support a preliminary priority score. External CVE intelligence is not proof of exploitability."
 	} else if candidate.PriorityScore != nil {

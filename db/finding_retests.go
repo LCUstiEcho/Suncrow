@@ -173,6 +173,17 @@ func (d *DB) FindingRetestForConversation(ctx context.Context, conversationID in
 	return r, err
 }
 
+// FindingIDForRetest returns the finding a retest row belongs to, or 0 when
+// the retest no longer exists.
+func (d *DB) FindingIDForRetest(ctx context.Context, retestID int64) (int64, error) {
+	var findingID int64
+	err := d.QueryRowContext(ctx, `SELECT finding_id FROM finding_retests WHERE id=$1`, retestID).Scan(&findingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return findingID, err
+}
+
 // FailPendingRetestForConversation seals a conversation's unfinished retest when
 // the runner could not even load it — the retest ID is unknown on that path, so
 // the conversation ID is the only handle. Without it a transient read error

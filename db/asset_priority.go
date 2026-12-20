@@ -113,14 +113,18 @@ FROM asset_entry_scores WHERE score_id=$1`, scoreID, snapshot); err != nil {
 // deterministic entry-priority preview. Evidence text is intentionally left
 // out; the caller can explain a score by finding ID and disposition.
 type AssetPriorityFinding struct {
-	AssetID            int64     `json:"asset_id"`
-	FindingID          int64     `json:"finding_id"`
-	Name               string    `json:"name"`
-	Severity           string    `json:"severity"`
-	Status             string    `json:"status"`
-	VerificationStatus string    `json:"verification_status"`
-	POELevel           int       `json:"poe_level"`
-	CreatedAt          time.Time `json:"created_at"`
+	AssetID            int64  `json:"asset_id"`
+	FindingID          int64  `json:"finding_id"`
+	Name               string `json:"name"`
+	Severity           string `json:"severity"`
+	Status             string `json:"status"`
+	VerificationStatus string `json:"verification_status"`
+	POELevel           int    `json:"poe_level"`
+	// ProofVerified is filled by the caller from the shared task-scoped
+	// finding proof check. Status, verification_status and poe_level are
+	// display fields only and never make a finding count as verified.
+	ProofVerified bool      `json:"server_verified"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 type AssetPriorityScanCandidate struct {
@@ -1191,9 +1195,7 @@ priority_targets AS (
     WHERE ea.asset_id=a.id
   ) OR EXISTS (
     SELECT 1 FROM findings f
-    WHERE (lower(COALESCE(f.status,''))='confirmed'
-           OR lower(COALESCE(f.verification_status,''))='verified' OR f.poe_level >= 3)
-      AND lower(COALESCE(f.status,'')) NOT IN
+    WHERE lower(COALESCE(f.status,'')) NOT IN
           ('resolved','fixed','false_positive','ignored','duplicate','risk_accepted')
       AND (f.asset_ids @> jsonb_build_array(a.id) OR EXISTS (
         SELECT 1 FROM asset_refs ar

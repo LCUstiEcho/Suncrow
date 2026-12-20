@@ -164,7 +164,7 @@ func (t *ToolSet) RecomputeGoalProofs(ctx context.Context) (GoalProofOutcome, er
 	if t == nil || t.ts == nil {
 		return out, nil
 	}
-	goals, err := t.ts.ListByKind(db.KindGoal, 10000)
+	goals, err := t.ts.ListAllByKind(db.KindGoal, 500)
 	if err != nil {
 		return out, err
 	}

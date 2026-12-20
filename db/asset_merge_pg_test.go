@@ -96,6 +96,76 @@ func TestAssetMergeRegistryMatchesLiveGraph(t *testing.T) {
 	}
 }
 
+func TestAssetMergeRebindsRiskReviewRows(t *testing.T) {
+	d, err := Open(scratchDSN(t, "asset_merge_risk_review"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	ctx := context.Background()
+	companyID, scope := mergeTestCompany(t, d, "merge-risk-review")
+	cveID := fmt.Sprintf("CVE-2099-merge-%d", time.Now().UnixNano())
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM risk_intel_cves WHERE cve_id=$1`, cveID) })
+
+	src := assetPlaneTestRef(t, d, scope.ID, AssetPlaneIntranet, "host", "risk-merge-src", "RISK-MERGE-SRC")
+	tgt := assetPlaneTestRef(t, d, scope.ID, AssetPlaneIntranet, "host", "risk-merge-tgt", "RISK-MERGE-TGT")
+	store := d.RiskCalendar()
+	if err := store.UpsertRiskCVE(ctx, RiskCVEWrite{
+		CVEID: cveID, Title: "Synthetic asset merge risk row", Description: "test",
+		Vendor: "Synthetic", Product: "Gateway", Severity: "high", CVSS: 8.8, Source: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var matchID int64
+	if err := d.QueryRow(`
+INSERT INTO risk_intel_matches(cve_id, asset_ref_id, active, match_reasons, matcher_version)
+VALUES ($1,$2,TRUE,ARRAY['cpe_exact_version'],'test-v1')
+RETURNING id`, cveID, src).Scan(&matchID); err != nil {
+		t.Fatal(err)
+	}
+	var suggestionID int64
+	if err := d.QueryRow(`
+INSERT INTO risk_review_suggestions
+    (match_id, cve_id, asset_ref_id, match_revision, facts_digest, source, rule_id,
+     ruleset_version, verdict, confidence, recommended_action, reason_code, reason)
+VALUES ($1,$2,$3,1,'merge-test','rule','exact_version_cpe','test-v1',
+        'likely_affected','medium','verify','exact_version_cpe','merge test')
+RETURNING id`, matchID, cveID, src).Scan(&suggestionID); err != nil {
+		t.Fatal(err)
+	}
+	var requestID int64
+	if err := d.QueryRow(`
+INSERT INTO risk_verification_requests
+    (match_id, asset_ref_id, company_id, suggestion_id, mode, checks)
+VALUES ($1,$2,$3,$4,'detect_only','["http_fingerprint"]'::jsonb)
+RETURNING id`, matchID, src, companyID, suggestionID).Scan(&requestID); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := d.AssetPlanes().Merge(ctx, AssetPlaneIntranet, scope, AssetMergeRequest{
+		SourceRefID: src, TargetRefID: tgt, Reason: "verify risk review rows follow the asset merge",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Target.RefID != tgt {
+		t.Fatalf("merge target=%d want %d", report.Target.RefID, tgt)
+	}
+	var gotMatchRef, gotSuggestionRef, gotRequestRef int64
+	if err := d.QueryRow(`SELECT asset_ref_id FROM risk_intel_matches WHERE id=$1`, matchID).Scan(&gotMatchRef); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT asset_ref_id FROM risk_review_suggestions WHERE id=$1`, suggestionID).Scan(&gotSuggestionRef); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT asset_ref_id FROM risk_verification_requests WHERE id=$1`, requestID).Scan(&gotRequestRef); err != nil {
+		t.Fatal(err)
+	}
+	if gotMatchRef != tgt || gotSuggestionRef != tgt || gotRequestRef != tgt {
+		t.Fatalf("merged refs match=%d suggestion=%d request=%d want=%d", gotMatchRef, gotSuggestionRef, gotRequestRef, tgt)
+	}
+}
+
 func TestAssetMergeDetectPreviewAndMergeHost(t *testing.T) {
 	d, err := Open(scratchDSN(t, "asset_merge_host"))
 	if err != nil {

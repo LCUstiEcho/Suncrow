@@ -239,7 +239,7 @@ type Server struct {
 	triageRunning map[string]bool
 	// riskVerifyRunning guards one in-flight restricted verification run per task.
 	riskVerifyMu      sync.Mutex
-	riskVerifyRunning map[string]bool
+	riskVerifyRunning map[string]context.CancelFunc
 
 	// Cold task archives run through one persistent FIFO worker. The buffered wake
 	// channel coalesces enqueue bursts; the database remains the source of truth.
