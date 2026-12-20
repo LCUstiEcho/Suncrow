@@ -4154,6 +4154,18 @@ type StructuredFilterKey =
   | "cloudEnvironment"
   | "syncStatus";
 
+const PLANE_FACET_ICONS = {
+  join_state: Building2Icon,
+  facet_a: BoxesIcon,
+  facet_b: BoxesIcon,
+  domain: NetworkIcon,
+  tag: TagIcon,
+  source: DatabaseIcon,
+  completeness: TriangleAlertIcon,
+  freshness: Clock3Icon,
+  relation_kind: GitMergeIcon,
+} as const;
+
 function PlaneFacetPanel({
   plane,
   filters,
@@ -4261,21 +4273,40 @@ function PlaneFacetPanel({
       <div className="scrollbar-soft min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-2">
         {!normalizedTerm && <StructuredPlaneFilters plane={plane} filters={filters} onChange={onFiltersChange} />}
         {visibleFacetGroups.length === 0 ? (
-          <p className="px-1 py-8 text-center text-muted-foreground text-xs">
-            {listLoading
-              ? planeText("加载筛选项…", "Loading filters…")
-              : normalizedTerm
-                ? planeText("没有匹配的筛选项", "No matching filter values.")
-                : planeText("暂无筛选项", "No filters yet")}
-          </p>
+          <div className="rounded-lg border border-dashed px-2 py-2">
+            <div className="flex items-center gap-1.5 font-medium text-[11px] text-muted-foreground">
+              {listLoading ? (
+                <LoaderCircleIcon className="size-3 animate-spin" />
+              ) : (
+                <SlidersHorizontalIcon className="size-3" />
+              )}
+              {listLoading
+                ? planeText("加载筛选项…", "Loading filters…")
+                : normalizedTerm
+                  ? planeText("没有匹配的筛选项", "No matching filter values")
+                  : planeText("暂无可选维度", "No filter dimensions yet")}
+            </div>
+            <p className="mt-1 text-[10px] text-muted-foreground/80 leading-relaxed">
+              {listLoading
+                ? planeText("正在汇总当前资产范围…", "Summarizing the current asset scope…")
+                : normalizedTerm
+                  ? planeText("换个关键词试试，或清除筛选搜索。", "Try another term or clear the filter search.")
+                  : planeText(
+                      "接入或同步数据后，可按来源、标签、状态等维度筛选。",
+                      "After data is synced, filter by source, tag, status and more.",
+                    )}
+            </p>
+          </div>
         ) : (
           visibleFacetGroups.map((group) => {
             const expanded = expandedFacets.has(group.key);
             const visibleValues = expanded ? group.values : group.values.slice(0, 8);
+            const FacetIcon = PLANE_FACET_ICONS[group.key as keyof typeof PLANE_FACET_ICONS] ?? TagIcon;
             return (
               <section key={group.key}>
-                <h3 className="flex items-center justify-between gap-2 px-1 pb-1 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
-                  <span className="truncate">{facetTitle(group)}</span>
+                <h3 className="flex items-center gap-1.5 px-1 pb-1 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+                  <FacetIcon className="size-3 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{facetTitle(group)}</span>
                   <span className="font-mono tabular-nums opacity-70">{group.values.length}</span>
                 </h3>
                 <div className="space-y-px">
@@ -4293,14 +4324,17 @@ function PlaneFacetPanel({
                           selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
                         )}
                       >
+                        <ChevronRightIcon
+                          className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
+                        />
                         <span className="min-w-0 flex-1 truncate">{facetValueLabel(group, option.value)}</span>
                         <span
                           className={cn(
-                            "shrink-0 text-[10px] tabular-nums",
+                            "shrink-0 tabular-nums",
                             selected ? "text-primary/70" : "text-muted-foreground",
                           )}
                         >
-                          {option.count}
+                          {option.count.toLocaleString()}
                         </span>
                       </button>
                     );
@@ -4355,90 +4389,103 @@ function StructuredPlaneFilters({
     onChange({ ...filters, [key]: trimmed || undefined });
   };
   const textField = (key: StructuredFilterKey, label: string, placeholder: string) => (
-    <label key={key} className="flex items-center gap-2 text-[11px] text-muted-foreground">
-      <span className="w-14 shrink-0 truncate" title={label}>
+    <label
+      key={key}
+      className="group flex h-8 min-w-0 items-center overflow-hidden rounded-lg border border-border/70 bg-background/50 transition-colors focus-within:border-primary/45 focus-within:bg-background hover:border-border"
+    >
+      <span
+        className="flex h-full w-[68px] shrink-0 items-center border-border/60 border-r px-2 font-medium text-[10px] text-muted-foreground"
+        title={label}
+      >
         {label}
       </span>
       <Input
         value={typeof filters[key] === "string" ? filters[key] : ""}
         onChange={(event) => setText(key, event.target.value)}
         placeholder={placeholder}
-        className="h-7 min-w-0 flex-1 bg-background px-2 text-[11px]"
+        className="h-8 min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 font-mono text-[10px] shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
       />
     </label>
   );
 
   return (
-    <div className="space-y-2 border-b border-border/60 pb-3">
-      <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
-        <span>{planeText("精确筛选", "Exact filters")}</span>
-      </div>
-      <div className="space-y-1.5">
-        {plane === "intranet" ? (
-          <>
-            {textField("operatingSystem", planeText("操作系统", "OS"), "Windows Server 2022")}
-            {textField("hostname", planeText("主机名", "Hostname"), "DC01")}
-            {textField("fqdn", "FQDN", "dc01.corp.test")}
-            {textField("workgroupName", planeText("工作组", "Workgroup"), "WORKGROUP")}
-            {textField("missingFields", planeText("缺失字段", "Missing field"), "owner")}
-            {textField("ip", "IP", "10.0.0.10")}
-          </>
-        ) : (
-          <>
-            {textField("tenantId", planeText("租户 ID", "Tenant ID"), "00000000-…")}
-            {textField("serviceProvider", planeText("服务商", "Provider"), "microsoft")}
-            {textField("cloudEnvironment", planeText("云环境", "Environment"), "global")}
-            <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
-              <span className="w-14 shrink-0">{planeText("同步状态", "Sync")}</span>
-              <NativeSelect
-                size="sm"
-                className="h-7 min-w-0 flex-1"
-                selectClassName="text-[11px]"
-                value={filters.syncStatus ?? ""}
-                onChange={(event) => setText("syncStatus", event.target.value)}
-              >
-                <NativeSelectOption value="">{planeText("全部", "Any")}</NativeSelectOption>
-                <NativeSelectOption value="ready">ready</NativeSelectOption>
-                <NativeSelectOption value="syncing">syncing</NativeSelectOption>
-                <NativeSelectOption value="stale">stale</NativeSelectOption>
-                <NativeSelectOption value="error">error</NativeSelectOption>
-                <NativeSelectOption value="configured_not_synced">configured_not_synced</NativeSelectOption>
-                <NativeSelectOption value="deleted">deleted</NativeSelectOption>
-              </NativeSelect>
-            </label>
-          </>
-        )}
-      </div>
-      <div className="space-y-1 border-border/60 border-t pt-2">
-        <div className="flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground">
-          <WaypointsIcon className="size-3" />
-          {planeText("关联", "Relations")}
+    <div className="space-y-3">
+      <section className="space-y-1">
+        <h3 className="flex items-center gap-1.5 px-1 pb-1 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+          <SlidersHorizontalIcon className="size-3 shrink-0" />
+          <span>{planeText("精确筛选", "Exact filters")}</span>
+        </h3>
+        <div className="space-y-1">
+          {plane === "intranet" ? (
+            <>
+              {textField("operatingSystem", planeText("操作系统", "OS"), "Windows Server 2022")}
+              {textField("hostname", planeText("主机名", "Hostname"), "DC01")}
+              {textField("fqdn", "FQDN", "dc01.corp.test")}
+              {textField("workgroupName", planeText("工作组", "Workgroup"), "WORKGROUP")}
+              {textField("missingFields", planeText("缺失字段", "Missing field"), "owner")}
+              {textField("ip", "IP", "10.0.0.10")}
+            </>
+          ) : (
+            <>
+              {textField("tenantId", planeText("租户 ID", "Tenant ID"), "00000000-…")}
+              {textField("serviceProvider", planeText("服务商", "Provider"), "microsoft")}
+              {textField("cloudEnvironment", planeText("云环境", "Environment"), "global")}
+              <label className="group flex h-8 min-w-0 items-center overflow-hidden rounded-lg border border-border/70 bg-background/50 transition-colors focus-within:border-primary/45 focus-within:bg-background hover:border-border">
+                <span className="flex h-full w-[68px] shrink-0 items-center border-border/60 border-r px-2 font-medium text-[10px] text-muted-foreground">
+                  {planeText("同步状态", "Sync")}
+                </span>
+                <NativeSelect
+                  className="relative h-8 min-w-0 flex-1"
+                  selectClassName="h-8 rounded-none border-0 bg-transparent px-2 pr-7 font-mono text-[10px] shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
+                  value={filters.syncStatus ?? ""}
+                  onChange={(event) => setText("syncStatus", event.target.value)}
+                >
+                  <NativeSelectOption value="">{planeText("全部", "Any")}</NativeSelectOption>
+                  <NativeSelectOption value="ready">ready</NativeSelectOption>
+                  <NativeSelectOption value="syncing">syncing</NativeSelectOption>
+                  <NativeSelectOption value="stale">stale</NativeSelectOption>
+                  <NativeSelectOption value="error">error</NativeSelectOption>
+                  <NativeSelectOption value="configured_not_synced">configured_not_synced</NativeSelectOption>
+                  <NativeSelectOption value="deleted">deleted</NativeSelectOption>
+                </NativeSelect>
+              </label>
+            </>
+          )}
         </div>
-        {(
-          [
-            { value: "true", label: planeText("仅有关联", "Only with relations") },
-            { value: "false", label: planeText("仅无关联", "Only without relations") },
-          ] as const
-        ).map((option) => {
-          const selected = filters.hasRelation === (option.value === "true");
-          return (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={selected}
-              onClick={() => onChange({ ...filters, hasRelation: selected ? undefined : option.value === "true" })}
-              className={cn(
-                "flex w-full items-center rounded-md px-2 py-1 text-left text-xs transition-colors",
-                selected
-                  ? "bg-primary/10 text-foreground"
-                  : "text-muted-foreground hover:bg-background/70 hover:text-foreground",
-              )}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
+      </section>
+      <section className="space-y-1">
+        <h3 className="flex items-center gap-1.5 px-1 pb-1 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+          <WaypointsIcon className="size-3" />
+          <span>{planeText("关联", "Relations")}</span>
+        </h3>
+        <div className="space-y-px">
+          {(
+            [
+              { value: "true", label: planeText("仅有关联", "Only with relations") },
+              { value: "false", label: planeText("仅无关联", "Only without relations") },
+            ] as const
+          ).map((option) => {
+            const selected = filters.hasRelation === (option.value === "true");
+            return (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => onChange({ ...filters, hasRelation: selected ? undefined : option.value === "true" })}
+                className={cn(
+                  "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors",
+                  selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
+                )}
+              >
+                <ChevronRightIcon
+                  className={cn("size-3 shrink-0", selected ? "text-primary" : "text-muted-foreground/50")}
+                />
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
