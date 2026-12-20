@@ -2,7 +2,7 @@
 
 状态：已落地（2026-12）。
 
-Suncrow 提供一个只读的 MCP Streamable HTTP 端点，供外部 Agent、IDE 或自动化客户端查询资产、扫描作业和漏洞。它复用控制台的会话 Bearer Token，不引入第二套匿名接口。
+Suncrow 提供一个只读的 MCP Streamable HTTP 端点，供外部 Agent、IDE 或自动化客户端通过 15 个只读工具查询企业、三资源域资产、采集缺口、扫描作业和漏洞。它复用控制台的会话 Bearer Token，不引入第二套匿名接口。
 
 ## 端点
 
@@ -47,6 +47,10 @@ Token 通过控制台登录接口 `POST /api/auth/login` 获取。当前版本�
 | `suncrow_get_asset_context` | 读取资产深上下文：DNS、证书、HTTP、服务、ASN/RDAP、关系、来源、扫描历史和缺口 |
 | `suncrow_list_asset_families` | 按根域聚合的资产族列表 |
 | `suncrow_get_asset_family` | 单个资产族的根域、子域、服务、端点和关联 IP |
+| `suncrow_asset_plane_overview` | 企业、未归属或全部范围下的内网/云资源域概览：类型计数、加入状态、缺字段、网络作用域、来源健康与能力状态 |
+| `suncrow_search_asset_plane` | 在单个内网/云资源域内检索主机、服务、域、身份、租户、应用与设备，返回稳定 `ref_id` |
+| `suncrow_get_asset_plane_item` | 按 `ref_id` 读取单条内网/云资源的归一摘要、结构化字段、来源观测与跨域关系（不返回凭据与观测证据） |
+| `suncrow_list_collection_gaps` | 查询共享资产采集缺口队列：缺失字段、截图失败或不可用、陈旧资产、来源失败与授权缺口 |
 | `suncrow_list_scan_jobs` | 扫描作业列表和进度 |
 | `suncrow_get_scan_job` | 单个作业、步骤、工作项、观测、候选和 artifact 元数据 |
 | `suncrow_get_scan_diff` | 两个扫描作业之间的新增、变更、消失资产，包含字段级变化，可按变化类型和字段筛选 |

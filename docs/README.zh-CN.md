@@ -40,18 +40,20 @@ English: [Documentation index](README.md)
 | [`vulnerability-traffic-evidence.md`](vulnerability-traffic-evidence.md) | 发现如何绑定多请求流量证据与归档。 | 参考 |
 | [`task-archive-storage.md`](task-archive-storage.md) | 任务归档/恢复的存储模型与生命周期。 | 参考 |
 | [`operator-advisory-review.md`](operator-advisory-review.md) | 已发布漏洞通告的审核清单。 | 参考 |
-| [`pentest-graph-evolution.zh-CN.md`](pentest-graph-evolution.zh-CN.md) | 时序世界模型、证据与路径投影提案。 | 设计 / 路线图 |
+| [`pentest-graph-evolution.zh-CN.md`](pentest-graph-evolution.zh-CN.md) | 时序世界模型、证据与路径投影设计提案；阶段 0 的基础设施与证明门禁已落地。 | 设计 / 路线图（阶段 0 已落地） |
 
 ## 资产
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [`asset-resource-planes-design.zh-CN.md`](asset-resource-planes-design.zh-CN.md) | 外网/内网/云资源域、对象模型、归属与页面设计。 | 设计 / 实现说明 |
-| [`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md) | 外网/内网/云统一导入契约、身份归一、幂等、快照与分阶段落地。 | 设计 / 路线图 |
+| [`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md) | 外网/内网/云统一导入契约、身份归一、幂等、快照与分阶段落地。 | 设计 / 已实施 |
 | [`asset-plane-deepening-design.zh-CN.md`](asset-plane-deepening-design.zh-CN.md) | 资产页下一轮深化：外网排序/详情关联/治理中心，内网截图与检索对齐，云数据源修复。 | 设计 / 已实施 |
 | [`asset-company-optimization-design.zh-CN.md`](asset-company-optimization-design.zh-CN.md) | 资产与企业下一轮优化：风险优先级排序、企业重点资产、三域工具对齐、保存视图、重复合并预演、字段来源、归属与归档、企业分析与 Agent 口径。 | 设计 / 已实施 |
-| [`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md) | 发现页评审：计数与资产口径一致、查询与刷新成本、交互收敛。 | 设计 / 待评审 |
-| [`risk-asset-company-review-and-optimization.zh-CN.md`](risk-asset-company-review-and-optimization.zh-CN.md) | 风险 / 资产 / 企业下一轮总方案：统一发现事实口径、风险情报处置队列、企业决策驾驶舱、资产缺口与规模治理。 | 设计 / 已复审，待实施 |
+| [`asset-entry-prioritization-design.zh-CN.md`](asset-entry-prioritization-design.zh-CN.md) | 资产入口优先级：可解释入口评分、Planner 候选排序、风险情报匹配与人工反馈。 | 设计 / 已实施（预览评分规则） |
+| [`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md) | 发现页评审：计数与资产口径一致、查询与刷新成本、交互收敛。 | 设计 / 已实施 |
+| [`risk-calendar-review-and-optimization.zh-CN.md`](risk-calendar-review-and-optimization.zh-CN.md) | 风险日历评审与优化：处置队列、显式风险—资产—发现关联、证据等级与人工状态分离。 | 设计 / 已实施 |
+| [`risk-asset-company-review-and-optimization.zh-CN.md`](risk-asset-company-review-and-optimization.zh-CN.md) | 风险 / 资产 / 企业优化：统一发现事实口径、风险处置队列、企业决策摘要、资产缺口队列、快照与结构化差异、变化提醒及入口评分反馈。 | 设计 / 已实施 |
 | [`collection-plugins.zh-CN.md`](collection-plugins.zh-CN.md) | 声明式 HTTP JSON 采集清单、Ed25519 签名、注册源、隔离与撤销。 | 指南 |
 | [`asset-ingest-hooks.zh-CN.md`](asset-ingest-hooks.zh-CN.md) | 持久化 outbox 投递、HMAC 签名、过滤、SSRF 防护与重试语义。 | 指南 |
 | [`scan-content-sources.zh-CN.md`](scan-content-sources.zh-CN.md) | 签名扫描内容源、更新流程与校验规则。 | 指南 |
@@ -96,7 +98,7 @@ English: [Documentation index](README.md)
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [`llm-providers.md`](llm-providers.md) · [`llm-providers.zh-CN.md`](llm-providers.zh-CN.md) | 服务商配置档案、连接检查、凭据池与额度行为。 | 指南 |
-| [`mcp-server.zh-CN.md`](mcp-server.zh-CN.md) | 只读 MCP Streamable HTTP 端点、11 个工具、脱敏与审计语义。 | 指南 |
+| [`mcp-server.zh-CN.md`](mcp-server.zh-CN.md) | 只读 MCP Streamable HTTP 端点、15 个工具、脱敏与审计语义。 | 指南 |
 | [`chat-bridge.md`](chat-bridge.md) | 入站聊天机器人桥架构与操作员工作流。 | 指南 |
 | [`chat-mentions-design.zh-CN.md`](chat-mentions-design.zh-CN.md) | 对话 `@` 通用资源引用的种类注册、身份生命周期、一致快照、幂等提交、搜索权限、共享编辑器与草稿、聊天桥边界及主题样式。 | 指南 |
 | [`../sidequestion/README.md`](../sidequestion/README.md) | 在运行中向人工提问，而不中止或破坏当前意图。 | 指南 |
@@ -110,7 +112,7 @@ English: [Documentation index](README.md)
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [`branding.md`](branding.md) · [`branding.zh-CN.md`](branding.zh-CN.md) | Suncrow 标识、favicon 规范与主题预设架构。 | 指南 |
-| [`theme-audit.zh-CN.md`](theme-audit.zh-CN.md) | 11 套主题审查：现状差异、运行时接入缺口、可访问性风险与分阶段优化方案。 | 设计 / 路线图 |
+| [`theme-audit.zh-CN.md`](theme-audit.zh-CN.md) | 11 套主题审查：现状差异、运行时接入缺口、可访问性风险与已落地优化方案。 | 设计 / 已实施 |
 | [`user-management.zh-CN.md`](user-management.zh-CN.md) | 用户、角色、会话、审计、OIDC 身份绑定与安全规则。 | 设计 / 参考 |
 | [`browser-navigation.md`](browser-navigation.md) | 本地开发与嵌入/静态构建的浏览器导航规则。 | 参考 |
 | [`install-video-script.md`](install-video-script.md) | 安装/演示录屏脚本。 | 参考 |
@@ -123,6 +125,7 @@ English: [Documentation index](README.md)
 | [`bubblewrap-backend-plan.md`](bubblewrap-backend-plan.md) | Bubblewrap 执行后端计划，已由 Docker 沙箱取代。 | 历史 |
 | [`sandbox-runtime-evaluation.md`](sandbox-runtime-evaluation.md) | 沙箱运行时对比与决策依据。 | 历史 / 研究 |
 | [`ai-pr-review-technology.md`](ai-pr-review-technology.md) | REA 分析与 AI PR 审核集成提案。 | 提案 |
+| [`artex-benchmark-evaluation.zh-CN.md`](artex-benchmark-evaluation.zh-CN.md) | 对 RuoJi6/ARTEX、BaaRai/ARTEX 与 jiwoochris/artex-global 的提交级评估，提炼 Suncrow 可借鉴的思路。 | 研究 |
 
 ## 组件 README
 

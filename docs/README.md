@@ -42,17 +42,20 @@ in Chinese.
 | [`vulnerability-traffic-evidence.md`](vulnerability-traffic-evidence.md) | How findings stay bound to multi-request traffic evidence and archives. | Reference |
 | [`task-archive-storage.md`](task-archive-storage.md) | Task archive/restore storage model and lifecycle. | Reference |
 | [`operator-advisory-review.md`](operator-advisory-review.md) | Review checklist for published vulnerability advisories. | Reference |
-| [`pentest-graph-evolution.zh-CN.md`](pentest-graph-evolution.zh-CN.md) | Proposal for temporal world models, proof and path projection. | Design / Roadmap |
+| [`pentest-graph-evolution.zh-CN.md`](pentest-graph-evolution.zh-CN.md) | Design proposal for temporal world models, proof and path projection; Stage 0 infrastructure and proof gates are implemented. | Design / Roadmap (Stage 0 implemented) |
 
 ## Assets
 
 | Document | What it covers | Status |
 | --- | --- | --- |
 | [`asset-resource-planes-design.zh-CN.md`](asset-resource-planes-design.zh-CN.md) | External / intranet / cloud resource planes, object model, ownership and page design. | Design / Implementation notes |
-| [`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md) | Unified external / intranet / cloud ingest contract, identity normalization, idempotency, snapshots and phased rollout. | Design / Roadmap |
+| [`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md) | Unified external / intranet / cloud ingest contract, identity normalization, idempotency, snapshots and phased rollout. | Design / Implemented |
 | [`asset-plane-deepening-design.zh-CN.md`](asset-plane-deepening-design.zh-CN.md) | Next asset-page iteration: external sorting, related links and governance center; intranet screenshots and search parity; cloud source fix. | Design / Implemented |
 | [`asset-company-optimization-design.zh-CN.md`](asset-company-optimization-design.zh-CN.md) | Next asset and company iteration: risk-priority sorting, company top-risk assets, three-plane tool parity, saved views, duplicate-merge preview, field provenance, ownership and archive, company analytics and agent query parity. | Design / Implemented |
-| [`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md) | Findings page review: counting and asset model consistency, query and refresh cost, interaction cleanup. | Design / Proposed |
+| [`asset-entry-prioritization-design.zh-CN.md`](asset-entry-prioritization-design.zh-CN.md) | Explainable entry-level asset priority scoring, Planner candidate ordering, risk-intelligence matching and operator feedback. | Design / Implemented (preview scoring) |
+| [`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md) | Findings page review: counting and asset model consistency, query and refresh cost, interaction cleanup. | Design / Implemented |
+| [`risk-calendar-review-and-optimization.zh-CN.md`](risk-calendar-review-and-optimization.zh-CN.md) | Risk calendar review and optimization: triage queue, explicit risk–asset–finding links, evidence grade and human-status separation. | Design / Implemented |
+| [`risk-asset-company-review-and-optimization.zh-CN.md`](risk-asset-company-review-and-optimization.zh-CN.md) | Risk / asset / company optimization: unified finding facts, risk triage queue, company decision summary, asset-gap queue, snapshots and structured diffs, change alerts and entry-priority feedback. | Design / Implemented |
 | [`collection-plugins.zh-CN.md`](collection-plugins.zh-CN.md) | Declarative HTTP JSON collector manifests, Ed25519 signatures, registries, quarantine and revocation. | Guide |
 | [`asset-ingest-hooks.zh-CN.md`](asset-ingest-hooks.zh-CN.md) | Durable outbox delivery, HMAC signing, filters, SSRF guards and retry semantics. | Guide |
 | [`scan-content-sources.zh-CN.md`](scan-content-sources.zh-CN.md) | Signed scan-content sources, update flow and verification rules. | Guide |
@@ -97,7 +100,7 @@ in Chinese.
 | Document | What it covers | Status |
 | --- | --- | --- |
 | [`llm-providers.md`](llm-providers.md) · [`llm-providers.zh-CN.md`](llm-providers.zh-CN.md) | Provider profiles, connection checks, credential pools and quota behavior. | Guide |
-| [`mcp-server.zh-CN.md`](mcp-server.zh-CN.md) | Read-only MCP Streamable HTTP endpoint, 11 tools, redaction and audit semantics. | Guide |
+| [`mcp-server.zh-CN.md`](mcp-server.zh-CN.md) | Read-only MCP Streamable HTTP endpoint, 15 tools, redaction and audit semantics. | Guide |
 | [`chat-bridge.md`](chat-bridge.md) | Inbound chat-bot bridge architecture and operator workflow. | Guide |
 | [`chat-mentions-design.zh-CN.md`](chat-mentions-design.zh-CN.md) | Resource-kind registry, identity lifecycle, consistent snapshots, idempotent submission, scoped search, shared composer and drafts, chat-bridge boundaries, and theme styling for general chat `@` mentions. | Guide |
 | [`../sidequestion/README.md`](../sidequestion/README.md) | Asking a human mid-run without aborting or corrupting the active intent. | Guide |
@@ -111,7 +114,7 @@ in Chinese.
 | Document | What it covers | Status |
 | --- | --- | --- |
 | [`branding.md`](branding.md) · [`branding.zh-CN.md`](branding.zh-CN.md) | Suncrow mark, favicon requirements and theme-preset architecture. | Guide |
-| [`theme-audit.zh-CN.md`](theme-audit.zh-CN.md) | Audit of the 11 presets, runtime theme gaps, accessibility risks and the phased optimization plan. | Design / Roadmap |
+| [`theme-audit.zh-CN.md`](theme-audit.zh-CN.md) | Audit of the 11 presets, runtime theme gaps, accessibility risks and the implemented optimization plan. | Design / Implemented |
 | [`user-management.zh-CN.md`](user-management.zh-CN.md) | Users, roles, sessions, audit, OIDC identity binding and security rules. | Design / Reference |
 | [`browser-navigation.md`](browser-navigation.md) | Browser-navigation rules for local development and embedded/static builds. | Reference |
 | [`install-video-script.md`](install-video-script.md) | Walkthrough script for install/demo recordings. | Reference |
