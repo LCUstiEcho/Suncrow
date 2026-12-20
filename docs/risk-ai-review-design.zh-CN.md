@@ -34,9 +34,9 @@
 
 | 能力 | 现状（代码位置） |
 | --- | --- |
-| 风险情报同步 | 后台每 6 小时同步 CISA KEV / NVD / EPSS，支持手动“立即同步”；匹配器版本 `risk-matcher-v1`。（`server/risk_intel.go`） |
+| 风险情报同步 | 后台每 6 小时同步 CISA KEV / NVD / EPSS，支持手动“立即同步”；匹配器版本 `risk-matcher-v2`。同步状态按匹配器版本分键，升级后自动执行一次全量重算。（`server/risk_intel.go`） |
 | CVE→资产匹配 | 仅针对外网 `assets`（`quality='ok'`）的 `service_product` / `service_version` / `service_cpe` / `technologies` / `app_name` / `web_server` / `service_name`，经 `asset_refs` 映射到资源域引用。（`db/risk_calendar.go:RiskIntelAssets`、`server/risk_intel.go:riskMatchIndex`） |
-| 匹配原因 | `cpe_exact_version`、`cpe_vendor_product_wildcard`、`cpe_product_wildcard`、`product_token_fallback`；产品名回退是模糊匹配，只有在情报带版本约束且兼容时才保留。（`server/risk_intel.go:match`） |
+| 匹配原因 | `cpe_exact_version`、`cpe_vendor_product_wildcard`、`cpe_product_wildcard`、`product_token_fallback`；`product_token_fallback` 为兼容既有事件保留的代码，v2 实际要求完整产品短语或括号别名在同一指纹字段中连续出现，并拒绝 `azure`、`pixel`、`manager`、`microsoft` 等单字泛指词；情报带版本约束时仍需兼容。（`server/risk_intel.go:match`） |
 | 匹配生命周期 | `risk_intel_matches` 有 `active`、`cleared_at`、`match_reasons`、`matcher_version`、`revision`；每次重算只更新变化行，人工状态在重算后保持。（`db/risk_calendar.go:ReplaceRiskCVEMatches`） |
 | 人工处置 | `pending_review → in_review → ignored/closed`，可从 `ignored`/`closed` 重开；乐观锁 `revision`；事件写入 `risk_intel_match_events`（`actor_user_id` 可空）。（`db/risk_triage.go`） |
 | 证据与可利用性 | 证据等级三档 `fingerprint_matched` / `confirmed_present` / `confirmed_exploited`；可利用性 `not_tested` / `inconclusive` / `verified` / `failed`；升级或给出验证结论必须引用 `finding`、已完成且有结论的 `finding_retests`，或 `asset_observations`，并填写理由。（`db/risk_triage.go:UpdateEvidence`、`validateRiskEvidenceReferenceTx`） |
@@ -47,7 +47,7 @@
 ### 1.2 差距
 
 - 没有建议数据的存储、没有批量初审入口；每条匹配都要人从头阅读 CVE 与资产指纹。
-- 模糊匹配（`product_token_fallback`）与精确版本命中（`cpe_exact_version`）在队列里没有区分展示，人工阅读成本高。
+- 产品短语回退（沿用代码 `product_token_fallback`）与精确版本命中（`cpe_exact_version`）在队列里没有区分展示，人工阅读成本高。
 - 人工判断与验证之间缺少闭环：验证结果要手工找 observation/retest id 再填写；验证动作本身也没有从风险项发起的入口。
 - 审计事件没有区分 `user` / `rule` / `agent` 来源，无法承载非人工写回。
 
@@ -482,7 +482,7 @@ RETURNING calls_used;
   }],
   "matches": [{
     "match_id": 123, "asset_ref_id": 456, "match_reasons": ["cpe_exact_version"],
-    "matcher_version": "risk-matcher-v1", "evidence_level": "fingerprint_matched",
+    "matcher_version": "risk-matcher-v2", "evidence_level": "fingerprint_matched",
     "exploitability_state": "not_tested", "triage_state": "pending_review",
     "asset": {
       "plane": "external", "kind": "service",

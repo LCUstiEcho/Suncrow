@@ -87,6 +87,79 @@ func TestRiskMatchIndexRejectsIncompatibleVersion(t *testing.T) {
 	}
 }
 
+func TestRiskMatchIndexRejectsGenericProductWords(t *testing.T) {
+	idx := newRiskMatchIndex([]db.RiskIntelAsset{{
+		ID:   1,
+		Tech: []string{"Google Tag Manager", "Microsoft Advertising", "Azure Front Door", "Facebook Pixel:2.9.444"},
+	}})
+
+	cases := []struct {
+		vendor  string
+		product string
+	}{
+		{"android", "Pixel"},
+		{"microsoft", "Microsoft"},
+		{"cisco", "Catalyst SD-WAN Manager"},
+		{"microsoft", "Azure API Management (APIM)"},
+	}
+	for _, tc := range cases {
+		if matches := idx.match(tc.vendor, tc.product, nil); len(matches) != 0 {
+			t.Fatalf("%s/%s matched unrelated fingerprint fields: %v", tc.vendor, tc.product, matchedAssetIDs(matches))
+		}
+	}
+}
+
+func TestRiskMatchIndexMatchesCompleteProductPhraseAndAlias(t *testing.T) {
+	idx := newRiskMatchIndex([]db.RiskIntelAsset{
+		{ID: 1, Tech: []string{"Cisco Catalyst 9800 Wireless Controller"}},
+		{ID: 2, Tech: []string{"Cisco Catalyst SD-WAN Manager"}},
+		{ID: 3, Tech: []string{"Ivanti CSA"}},
+		{ID: 4, Tech: []string{"Microsoft IIS"}},
+		{ID: 5, Tech: []string{"nginx 1.24.0"}},
+	})
+
+	cases := []struct {
+		name    string
+		vendor  string
+		product string
+		want    []int64
+	}{
+		{"complete phrase", "cisco", "Catalyst SD-WAN Manager", []int64{2}},
+		{"parenthetical alias", "ivanti", "Cloud Services Appliance (CSA)", []int64{3}},
+		{"acronym alias", "microsoft", "Internet Information Services (IIS)", []int64{4}},
+		{"single distinctive product", "", "nginx", []int64{5}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := idx.match(tc.vendor, tc.product, nil)
+			if got := matchedAssetIDs(matches); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("matched assets = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRiskMatchIndexAppliesCPEVersionToProductFallback(t *testing.T) {
+	idx := newRiskMatchIndex([]db.RiskIntelAsset{{
+		ID:      1,
+		Version: "2.4.58",
+		Tech:    []string{"Apache HTTP Server 2.4.58"},
+	}})
+
+	incompatible := idx.match("apache", "Apache HTTP Server", []string{
+		"cpe:2.3:a:apache:http_server:2.4.50:*:*:*:*:*:*:*",
+	})
+	if len(incompatible) != 0 {
+		t.Fatalf("incompatible fallback matched assets: %v", matchedAssetIDs(incompatible))
+	}
+	compatible := idx.match("apache", "Apache HTTP Server", []string{
+		"cpe:2.3:a:apache:http_server:2.4.58:*:*:*:*:*:*:*",
+	})
+	if got := matchedAssetIDs(compatible); !reflect.DeepEqual(got, []int64{1}) {
+		t.Fatalf("compatible fallback matched assets = %v, want [1]", got)
+	}
+}
+
 func matchedAssetIDs(matches []db.RiskIntelMatch) []int64 {
 	ids := make([]int64, 0, len(matches))
 	for _, match := range matches {

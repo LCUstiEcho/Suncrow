@@ -27,7 +27,7 @@ const (
 	riskIntelHTTPTime  = 60 * time.Second
 	nvdPageSize        = 2000
 	epssChunk          = 100
-	riskMatcherVersion = "risk-matcher-v1"
+	riskMatcherVersion = "risk-matcher-v2"
 )
 
 var riskIntelSyncMu sync.Mutex
@@ -149,11 +149,14 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 		}
 	}
 
-	// Once a day, rematch every stored CVE against the current inventory. A
-	// partial window would leave matches produced by an older matcher stale
-	// forever. CVEs that no longer match are replaced with an empty set.
+	// Once a day, or after a matcher upgrade, rematch every stored CVE against
+	// the current inventory. A partial window would leave matches produced by
+	// an older matcher stale forever. CVEs that no longer match are replaced
+	// with an empty set. The state key is versioned so a new matcher triggers
+	// exactly one immediate full pass after deployment.
 	rematched := false
-	if matchAt, _, err := store.SyncState(ctx, "risk-match"); err != nil {
+	matchStateSource := "risk-match:" + riskMatcherVersion
+	if matchAt, _, err := store.SyncState(ctx, matchStateSource); err != nil {
 		record(&matchProblem, "match state: "+err.Error())
 	} else if matchAt.IsZero() || time.Since(matchAt) >= 24*time.Hour {
 		all, err := store.RiskIntelForMatch(ctx)
@@ -201,10 +204,10 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 	setSourceState("risk-intel-epss", epssProblem)
 	if !rematched || matchFailed {
 		if matchProblem != "" {
-			setSourceState("risk-match", matchProblem)
+			setSourceState(matchStateSource, matchProblem)
 		}
 	} else {
-		setSourceState("risk-match", "")
+		setSourceState(matchStateSource, "")
 	}
 
 	msg := strings.Join(problems, "; ")
@@ -484,8 +487,10 @@ type riskAssetRef struct {
 }
 
 type riskMatchIndex struct {
-	byProduct       map[string][]riskAssetRef
-	byVendorProduct map[string][]riskAssetRef
+	cpeByVendorProduct map[string][]riskAssetRef
+	cpeByProduct       map[string][]riskAssetRef
+	fieldByToken       map[string][]riskAssetRef
+	fieldsByRef        map[int64][][]string
 }
 
 type riskCVEMatch struct {
@@ -494,8 +499,225 @@ type riskCVEMatch struct {
 	CPEs    []string
 }
 
+// riskGenericProductTokens are words that show up in marketing/cloud/tech
+// fingerprints but do not identify a single product. Matching them as bare
+// product tokens linked unrelated assets to CVEs (for example "manager" in
+// "Google Tag Manager" matching "Catalyst SD-WAN Manager", or "azure" on a
+// site using Azure Front Door matching "Azure API Management").
+var riskGenericProductTokens = map[string]bool{
+	"advertising": true, "agent": true, "all": true, "amazon": true,
+	"analytics": true, "android": true, "api": true, "app": true,
+	"application": true, "aws": true, "azure": true, "cdn": true,
+	"center": true, "cisco": true, "client": true, "cloud": true,
+	"component": true, "console": true, "control": true, "core": true,
+	"data": true, "database": true, "door": true, "edition": true,
+	"engine": true, "enterprise": true, "facebook": true, "framework": true,
+	"front": true, "gateway": true, "google": true, "ibm": true,
+	"insight": true, "ios": true, "kernel": true, "library": true,
+	"linkedin": true, "linux": true, "macos": true, "management": true,
+	"manager": true, "meta": true, "microsoft": true, "module": true,
+	"network": true, "office": true, "oracle": true, "panel": true,
+	"pixel": true, "platform": true, "plugin": true, "portal": true,
+	"professional": true, "proxy": true, "reddit": true, "server": true,
+	"service": true, "services": true, "software": true, "standard": true,
+	"studio": true, "suite": true, "system": true, "systems": true,
+	"tag": true, "tools": true, "tool": true, "twitter": true,
+	"unix": true, "web": true, "windows": true,
+}
+
+func isNumericToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func riskTokens(s string) []string {
+	key := normKey(s)
+	if key == "" {
+		return nil
+	}
+	return strings.Split(key, "-")
+}
+
+func stripParenthetical(s string) string {
+	var b strings.Builder
+	depth := 0
+	for _, r := range s {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
+func riskParentheticalAliases(s string) []string {
+	var aliases []string
+	var buf strings.Builder
+	depth := 0
+	for _, r := range s {
+		switch r {
+		case '(':
+			if depth > 0 {
+				buf.WriteRune(r)
+			}
+			depth++
+		case ')':
+			if depth == 1 {
+				if alias := normKey(buf.String()); alias != "" {
+					aliases = append(aliases, alias)
+				}
+				buf.Reset()
+			} else if depth > 1 {
+				buf.WriteRune(r)
+			}
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth > 0 {
+				buf.WriteRune(r)
+			}
+		}
+	}
+	return uniqueStrings(aliases)
+}
+
+func riskFieldKeys(s string) []string {
+	full := normKey(s)
+	base := normKey(stripParenthetical(s))
+	keys := make([]string, 0, 2)
+	if full != "" {
+		keys = append(keys, full)
+	}
+	if base != "" && base != full {
+		keys = append(keys, base)
+	}
+	return uniqueStrings(keys)
+}
+
+func riskPhraseIsStrong(key string) bool {
+	tokens := strings.Split(key, "-")
+	if len(tokens) == 0 {
+		return false
+	}
+	hasWord := false
+	for _, tok := range tokens {
+		if tok == "" {
+			return false
+		}
+		if !isNumericToken(tok) {
+			hasWord = true
+		}
+	}
+	if !hasWord {
+		return false
+	}
+	if len(tokens) == 1 {
+		tok := tokens[0]
+		return len([]rune(tok)) >= 2 && !riskGenericProductTokens[tok]
+	}
+	return true
+}
+
+// riskProductPhrases returns only phrase-level fallbacks. Short parenthetical
+// aliases such as APIM, CSA and IIS are included, while single generic words
+// such as azure, pixel, manager and microsoft are rejected before any vendor
+// combination is built.
+func riskProductPhrases(vendor, product string) []string {
+	vendorKey := normKey(vendor)
+	var out []string
+	appendKey := func(key string) {
+		if riskPhraseIsStrong(key) {
+			out = append(out, key)
+		}
+	}
+	for _, key := range riskFieldKeys(product) {
+		if !riskPhraseIsStrong(key) {
+			continue
+		}
+		appendKey(key)
+		if vendorKey == "" {
+			continue
+		}
+		if strings.HasPrefix(key, vendorKey+"-") {
+			appendKey(strings.TrimPrefix(key, vendorKey+"-"))
+		} else if key != vendorKey {
+			appendKey(vendorKey + "-" + key)
+		}
+	}
+	for _, alias := range riskParentheticalAliases(product) {
+		appendKey(alias)
+	}
+	return uniqueStrings(out)
+}
+
+func (idx *riskMatchIndex) refHasPhrase(refID int64, phrase []string) bool {
+	for _, field := range idx.fieldsByRef[refID] {
+		if len(field) < len(phrase) {
+			continue
+		}
+		for start := 0; start <= len(field)-len(phrase); start++ {
+			matched := true
+			for offset := range phrase {
+				if field[start+offset] != phrase[offset] {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (idx *riskMatchIndex) refsForPhrase(phrase string) []riskAssetRef {
+	parts := strings.Split(phrase, "-")
+	if len(parts) == 0 {
+		return nil
+	}
+	var smallest []riskAssetRef
+	for _, part := range parts {
+		refs := idx.fieldByToken[part]
+		if len(refs) == 0 {
+			return nil
+		}
+		if smallest == nil || len(refs) < len(smallest) {
+			smallest = refs
+		}
+	}
+	out := make([]riskAssetRef, 0, len(smallest))
+	for _, ref := range smallest {
+		if idx.refHasPhrase(ref.refID, parts) {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
 func newRiskMatchIndex(assets []db.RiskIntelAsset) *riskMatchIndex {
-	idx := &riskMatchIndex{byProduct: map[string][]riskAssetRef{}, byVendorProduct: map[string][]riskAssetRef{}}
+	idx := &riskMatchIndex{
+		cpeByVendorProduct: map[string][]riskAssetRef{},
+		cpeByProduct:       map[string][]riskAssetRef{},
+		fieldByToken:       map[string][]riskAssetRef{},
+		fieldsByRef:        map[int64][][]string{},
+	}
 	for _, a := range assets {
 		refID := a.RefID
 		if refID <= 0 {
@@ -503,6 +725,7 @@ func newRiskMatchIndex(assets []db.RiskIntelAsset) *riskMatchIndex {
 		}
 		ref := riskAssetRef{id: a.ID, refID: refID, companyID: a.CompanyID, version: normVersion(a.Version)}
 		seenCPE := map[string]bool{}
+		seenCPEProduct := map[string]bool{}
 		for _, cpe := range a.CPEs {
 			vendor, product := cpeVendorProduct(cpe)
 			if product == "" {
@@ -513,21 +736,34 @@ func newRiskMatchIndex(assets []db.RiskIntelAsset) *riskMatchIndex {
 				continue
 			}
 			seenCPE[cpeKey] = true
-			idx.byProduct[product] = append(idx.byProduct[product], ref)
+			if !seenCPEProduct[product] {
+				seenCPEProduct[product] = true
+				idx.cpeByProduct[product] = append(idx.cpeByProduct[product], ref)
+			}
 			if vendor != "" {
-				idx.byVendorProduct[cpeKey] = append(idx.byVendorProduct[cpeKey], ref)
+				idx.cpeByVendorProduct[cpeKey] = append(idx.cpeByVendorProduct[cpeKey], ref)
 			}
 		}
 		products := []string{a.Product, a.AppName, a.WebServer, a.ServiceName}
 		products = append(products, a.Tech...)
 		seenToken := map[string]bool{}
+		seenField := map[string]bool{}
 		for _, p := range products {
-			for _, tok := range productTokens(p) {
-				if seenToken[tok] {
+			tokens := riskTokens(p)
+			if len(tokens) == 0 {
+				continue
+			}
+			signature := strings.Join(tokens, "-")
+			if !seenField[signature] {
+				seenField[signature] = true
+				idx.fieldsByRef[refID] = append(idx.fieldsByRef[refID], tokens)
+			}
+			for _, tok := range tokens {
+				if len([]rune(tok)) < 2 || seenToken[tok] {
 					continue
 				}
 				seenToken[tok] = true
-				idx.byProduct[tok] = append(idx.byProduct[tok], ref)
+				idx.fieldByToken[tok] = append(idx.fieldByToken[tok], ref)
 			}
 		}
 	}
@@ -549,9 +785,9 @@ func (idx *riskMatchIndex) match(vendor, product string, cpes []string) []db.Ris
 		if p == "" {
 			continue
 		}
-		refs := idx.byVendorProduct[v+":"+p]
+		refs := idx.cpeByVendorProduct[v+":"+p]
 		if len(refs) == 0 {
-			refs = idx.byProduct[p]
+			refs = idx.cpeByProduct[p]
 		}
 		version := cpeVersion(cpe)
 		for _, ref := range refs {
@@ -568,30 +804,29 @@ func (idx *riskMatchIndex) match(vendor, product string, cpes []string) []db.Ris
 		}
 	}
 	if len(found) == 0 {
-		// The product-name fallback is fuzzy, so keep the CVE's version
-		// constraint when the feed supplied one. KEV entries use "*" and still
-		// match broadly.
+		// The product-name fallback is phrase based: the product (or its
+		// parenthetical alias) must appear as a complete contiguous phrase in
+		// one asset fingerprint field. Generic single words are never enough,
+		// which prevents "manager" in "Google Tag Manager" from matching
+		// "Catalyst SD-WAN Manager" and "azure" on a CDN from matching every
+		// Azure product. Keep the CVE's version constraint when supplied.
 		var cveVersions []string
 		for _, cpe := range cpes {
 			if v := cpeVersion(cpe); v != "" {
 				cveVersions = append(cveVersions, v)
 			}
 		}
-		for _, tok := range productTokens(product) {
-			refs := idx.byProduct[tok]
-			if len(refs) == 0 {
-				continue
+		versionOK := func(ref riskAssetRef) bool {
+			if len(cveVersions) == 0 || ref.version == "" {
+				return true
 			}
-			if vendor != "" {
-				if strong := idx.byVendorProduct[normKey(vendor)+":"+tok]; len(strong) > 0 {
-					refs = strong
+			return versionMatchesAny(ref.version, cveVersions)
+		}
+		for _, phrase := range riskProductPhrases(vendor, product) {
+			for _, ref := range idx.refsForPhrase(phrase) {
+				if versionOK(ref) {
+					add(ref, "product_token_fallback")
 				}
-			}
-			for _, ref := range refs {
-				if len(cveVersions) > 0 && ref.version != "" && !versionMatchesAny(ref.version, cveVersions) {
-					continue
-				}
-				add(ref, "product_token_fallback")
 			}
 		}
 	}
