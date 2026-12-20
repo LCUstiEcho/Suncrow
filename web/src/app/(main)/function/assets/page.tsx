@@ -151,6 +151,7 @@ import {
 import { AssetFamiliesPanel, FamilyDetailBody, familyKey } from "./_components/asset-families";
 import { AssetGovernanceSheet } from "./_components/asset-governance-sheet";
 import { AssetLinksPanel } from "./_components/asset-links-panel";
+import { AssetListToolbar } from "./_components/asset-list-toolbar";
 import { AssetOverviewPanel } from "./_components/asset-overview";
 import { planeText } from "./_components/asset-plane-i18n";
 import { AssetPlanePanel } from "./_components/asset-plane-panel";
@@ -1398,15 +1399,13 @@ export default function AssetsPage() {
   };
 
   const searchBox = (
-    <div className="w-full min-w-0 max-w-2xl">
-      <AssetDslSearch
-        query={query}
-        onChange={setQuery}
-        loading={loading}
-        error={dslError}
-        count={query.trim() ? total : undefined}
-      />
-    </div>
+    <AssetDslSearch
+      query={query}
+      onChange={setQuery}
+      loading={loading}
+      error={dslError}
+      showStatus={Boolean(dslError)}
+    />
   );
 
   const companyFilter = (
@@ -1578,11 +1577,6 @@ export default function AssetsPage() {
               <InboxIcon className="size-4" />
               {t("Import & governance")}
             </Button>
-            {plane === "external" && (
-              <Badge variant="secondary" className="h-7 px-2.5 font-normal text-xs tabular-nums">
-                {t("{count} assets in total", { count: totalAssets })}
-              </Badge>
-            )}
             <Button variant="outline" size="sm" asChild>
               <Link href="/function/companies">
                 <BuildingIcon className="size-4" />
@@ -1600,19 +1594,6 @@ export default function AssetsPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={exporting || (exportTabForcesCompany && !companyScopeAvailable)}
-                  title={exportTabForcesCompany && !companyScopeAvailable ? t("Select a company first.") : undefined}
-                  onClick={() => {
-                    if (exportTabForcesCompany) setExportScope("company");
-                    setExportOpen(true);
-                  }}
-                >
-                  <DownloadIcon className="size-4" />
-                  {exporting ? t("Exporting…") : t("Export")}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
                   disabled={priorityRefreshing}
                   title={t(
                     "Recalculate asset priorities from stored evidence; no scans or network probes are started.",
@@ -1622,41 +1603,11 @@ export default function AssetsPage() {
                   <SparklesIcon className={cn("size-4", priorityRefreshing && "animate-pulse")} />
                   {priorityRefreshing ? t("Updating…") : t("Update asset priorities")}
                 </Button>
-                <RefreshButton busy={loading} onClick={refresh} />
               </>
             )}
           </>
         }
       />
-
-      {plane === "external" && qualityReport && qualityReport.suspicious > 0 && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-600">
-            <ShieldAlertIcon className="size-4" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="font-medium text-sm">{t("Data quality")}</span>
-              <span className="text-muted-foreground text-xs">
-                {t("Hidden suspicious assets: {count}", { count: qualityReport.suspicious })}
-              </span>
-            </div>
-            <div className="mt-1 flex flex-wrap gap-1">
-              {Object.entries(qualityReport.reasons)
-                .slice(0, 5)
-                .map(([reason, count]) => (
-                  <Badge key={reason} variant="outline" className="border-amber-500/25 bg-background/50 text-[10px]">
-                    {QUALITY_REASON_LABEL[reason] ?? reason}
-                    <span className="ml-1 tabular-nums text-muted-foreground">{count}</span>
-                  </Badge>
-                ))}
-            </div>
-          </div>
-          <Button variant="outline" size="sm" className="border-amber-500/30 bg-background/60" onClick={openQuality}>
-            {t("Review")}
-          </Button>
-        </div>
-      )}
 
       {plane === "external" ? (
         <Tabs value={tab} onValueChange={selectTab} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
@@ -1694,67 +1645,74 @@ export default function AssetsPage() {
             })}
           </div>
 
-          <div className="flex flex-wrap items-start gap-2">
-            {tab !== "overview" && tab !== "families" && searchBox}
-            {tab !== "overview" && tab !== "families" && (
-              <div className="mt-[5px] flex min-w-0 flex-wrap items-center gap-2">
-                <AssetFacetFilter
-                  type={tab}
-                  companyId={companyId}
-                  unassigned={unassignedOnly}
-                  selection={facetSelection}
-                  onChange={setFacetSelection}
-                  risk={riskFilter}
-                  onRiskChange={setRiskFilter}
-                  hasRelation={hasRelationParam}
-                  onHasRelationChange={setHasRelationFilter}
-                />
-                <AssetSortSelect
-                  value={assetSort}
-                  onChange={setAssetSort}
-                  order={assetOrder}
-                  onOrderChange={(next) => setUrlOrder(next)}
-                />
-                <AssetViewsMenu
-                  plane="external"
-                  canOperate={canOperate}
-                  currentQuery={externalViewQuery}
-                  onApply={applyExternalSavedView}
-                  autoApplyDefault={
-                    !manualQuery &&
-                    !facetDSL &&
-                    !priorityBandParam &&
-                    !scoredParam &&
-                    !freshnessParam &&
-                    !relationKindParam &&
-                    !hasRelationParam
-                  }
-                />
-                <AssetColumnConfigMenu
-                  options={externalColumns}
-                  visibleKeys={visibleColumnKeys}
-                  onChange={(keys) => setVisibleColumnsByType((current) => ({ ...current, [tab]: keys }))}
-                />
-                <Button
-                  variant={archivedOnly ? "secondary" : "outline"}
-                  size="sm"
-                  className="h-8 shrink-0"
-                  onClick={() => {
-                    setUrlArchived(archivedOnly ? "" : "1");
-                    dispatch({ type: "selection/cleared" });
-                  }}
-                >
-                  <ArchiveIcon className="size-3.5" />
-                  {archivedOnly ? t("Back to active assets") : t("Archived only")}
-                </Button>
-              </div>
-            )}
-            {tab !== "overview" && tab !== "families" && (
-              <div className="ml-auto mt-[5px] shrink-0 rounded-full border border-border/60 bg-muted/25 px-2.5 py-1 font-medium text-[11px] text-muted-foreground tabular-nums">
-                {t("{count} assets", { count: total })}
-              </div>
-            )}
-          </div>
+          {tab !== "overview" && tab !== "families" && (
+            <AssetListToolbar search={searchBox} count={total}>
+              <AssetFacetFilter
+                type={tab}
+                companyId={companyId}
+                unassigned={unassignedOnly}
+                selection={facetSelection}
+                onChange={setFacetSelection}
+                risk={riskFilter}
+                onRiskChange={setRiskFilter}
+                hasRelation={hasRelationParam}
+                onHasRelationChange={setHasRelationFilter}
+              />
+              <AssetSortSelect
+                value={assetSort}
+                onChange={setAssetSort}
+                order={assetOrder}
+                onOrderChange={(next) => setUrlOrder(next)}
+              />
+              <AssetViewsMenu
+                plane="external"
+                canOperate={canOperate}
+                currentQuery={externalViewQuery}
+                onApply={applyExternalSavedView}
+                autoApplyDefault={
+                  !manualQuery &&
+                  !facetDSL &&
+                  !priorityBandParam &&
+                  !scoredParam &&
+                  !freshnessParam &&
+                  !relationKindParam &&
+                  !hasRelationParam
+                }
+              />
+              <AssetColumnConfigMenu
+                options={externalColumns}
+                visibleKeys={visibleColumnKeys}
+                onChange={(keys) => setVisibleColumnsByType((current) => ({ ...current, [tab]: keys }))}
+              />
+              <Button
+                variant={archivedOnly ? "secondary" : "outline"}
+                size="sm"
+                className="h-8 shrink-0"
+                onClick={() => {
+                  setUrlArchived(archivedOnly ? "" : "1");
+                  dispatch({ type: "selection/cleared" });
+                }}
+              >
+                <ArchiveIcon className="size-3.5" />
+                {archivedOnly ? t("Back to active assets") : t("Archived only")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0"
+                disabled={exporting || (exportTabForcesCompany && !companyScopeAvailable)}
+                title={exportTabForcesCompany && !companyScopeAvailable ? t("Select a company first.") : undefined}
+                onClick={() => {
+                  if (exportTabForcesCompany) setExportScope("company");
+                  setExportOpen(true);
+                }}
+              >
+                <DownloadIcon className="size-3.5" />
+                {exporting ? t("Exporting…") : t("Export")}
+              </Button>
+              <RefreshButton busy={loading} onClick={refresh} className="size-8" />
+            </AssetListToolbar>
+          )}
 
           {tab === "overview" ? (
             <AssetOverviewPanel
@@ -1789,108 +1747,147 @@ export default function AssetsPage() {
               }}
             />
           ) : (
-            <div className="flex min-h-0 min-w-0 flex-1 gap-3">
-              <AssetFacetSidebar
-                type={tab}
-                companyId={companyId}
-                unassigned={unassignedOnly}
-                selection={facetSelection}
-                onChange={setFacetSelection}
-                risk={riskFilter}
-                onRiskChange={setRiskFilter}
-                hasRelation={hasRelationParam}
-                onHasRelationChange={setHasRelationFilter}
-              />
-              <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
-                {selected.size > 0 && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-primary/20 bg-primary/[0.045] px-3 py-1.5"
-                  >
-                    <Badge variant="secondary" className="h-6 px-2 font-medium tabular-nums">
-                      {t("{count} selected", { count: selected.size })}
-                    </Badge>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs text-muted-foreground"
-                      onClick={() => dispatch({ type: "selection/cleared" })}
-                    >
-                      <XIcon className="size-3.5" />
-                      {t("Clear selection")}
-                    </Button>
-                    <div className="ml-auto flex items-center gap-2">
-                      {!archivedOnly && (
-                        <>
-                          <Button
+            <>
+              {qualityReport && qualityReport.suspicious > 0 && (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-600">
+                    <ShieldAlertIcon className="size-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-medium text-sm">{t("Data quality")}</span>
+                      <span className="text-muted-foreground text-xs">
+                        {t("Hidden suspicious assets: {count}", { count: qualityReport.suspicious })}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {Object.entries(qualityReport.reasons)
+                        .slice(0, 5)
+                        .map(([reason, count]) => (
+                          <Badge
+                            key={reason}
                             variant="outline"
-                            size="sm"
-                            disabled={!canOperate || bulkMutating}
-                            onClick={openBulkOwner}
+                            className="border-amber-500/25 bg-background/50 text-[10px]"
                           >
-                            <UserRoundPlusIcon className="size-3.5" />
-                            {t("Change owner")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={!canOperate || bulkMutating}
-                            onClick={() => openBulkTags("add")}
-                          >
-                            <TagIcon className="size-3.5" />
-                            {t("Add tags")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={!canOperate || bulkMutating}
-                            onClick={() => openBulkTags("remove")}
-                          >
-                            <TagIcon className="size-3.5" />
-                            {t("Remove tags")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={bulkEnriching}
-                            onClick={() => void enrichSelected()}
-                          >
-                            <SparklesIcon className="size-3.5" />
-                            {bulkEnriching ? t("Enriching…") : t("Enrich")}
-                          </Button>
-                        </>
-                      )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={!canOperate || archiveBusy}
-                        onClick={() => openArchive(Array.from(selected), !archivedOnly)}
-                      >
-                        {archivedOnly ? (
-                          <ArchiveRestoreIcon className="size-3.5" />
-                        ) : (
-                          <ArchiveIcon className="size-3.5" />
-                        )}
-                        {archivedOnly
-                          ? t("Restore selected ({count})", { count: selected.size })
-                          : t("Archive selected ({count})", { count: selected.size })}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        onClick={() => openDelete(Array.from(selected))}
-                      >
-                        <Trash2Icon className="size-3.5" />
-                        {t("Delete selected ({count})", { count: selected.size })}
-                      </Button>
+                            {QUALITY_REASON_LABEL[reason] ?? reason}
+                            <span className="ml-1 tabular-nums text-muted-foreground">{count}</span>
+                          </Badge>
+                        ))}
                     </div>
                   </div>
-                )}
-                {renderAssetTable(tab)}
-              </TabsContent>
-            </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="border-amber-500/30 bg-background/60"
+                    onClick={openQuality}
+                  >
+                    {t("Review")}
+                  </Button>
+                </div>
+              )}
+              <div className="flex min-h-0 min-w-0 flex-1 gap-3">
+                <AssetFacetSidebar
+                  type={tab}
+                  companyId={companyId}
+                  unassigned={unassignedOnly}
+                  selection={facetSelection}
+                  onChange={setFacetSelection}
+                  risk={riskFilter}
+                  onRiskChange={setRiskFilter}
+                  hasRelation={hasRelationParam}
+                  onHasRelationChange={setHasRelationFilter}
+                />
+                <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col">
+                  {selected.size > 0 && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-primary/20 bg-primary/[0.045] px-3 py-1.5"
+                    >
+                      <Badge variant="secondary" className="h-6 px-2 font-medium tabular-nums">
+                        {t("{count} selected", { count: selected.size })}
+                      </Badge>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs text-muted-foreground"
+                        onClick={() => dispatch({ type: "selection/cleared" })}
+                      >
+                        <XIcon className="size-3.5" />
+                        {t("Clear selection")}
+                      </Button>
+                      <div className="ml-auto flex items-center gap-2">
+                        {!archivedOnly && (
+                          <>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={!canOperate || bulkMutating}
+                              onClick={openBulkOwner}
+                            >
+                              <UserRoundPlusIcon className="size-3.5" />
+                              {t("Change owner")}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={!canOperate || bulkMutating}
+                              onClick={() => openBulkTags("add")}
+                            >
+                              <TagIcon className="size-3.5" />
+                              {t("Add tags")}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={!canOperate || bulkMutating}
+                              onClick={() => openBulkTags("remove")}
+                            >
+                              <TagIcon className="size-3.5" />
+                              {t("Remove tags")}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={bulkEnriching}
+                              onClick={() => void enrichSelected()}
+                            >
+                              <SparklesIcon className="size-3.5" />
+                              {bulkEnriching ? t("Enriching…") : t("Enrich")}
+                            </Button>
+                          </>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={!canOperate || archiveBusy}
+                          onClick={() => openArchive(Array.from(selected), !archivedOnly)}
+                        >
+                          {archivedOnly ? (
+                            <ArchiveRestoreIcon className="size-3.5" />
+                          ) : (
+                            <ArchiveIcon className="size-3.5" />
+                          )}
+                          {archivedOnly
+                            ? t("Restore selected ({count})", { count: selected.size })
+                            : t("Archive selected ({count})", { count: selected.size })}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => openDelete(Array.from(selected))}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                          {t("Delete selected ({count})", { count: selected.size })}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  {renderAssetTable(tab)}
+                </TabsContent>
+              </div>
+            </>
           )}
         </Tabs>
       ) : (

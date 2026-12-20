@@ -17,6 +17,8 @@ import {
   CloudIcon,
   DatabaseIcon,
   DownloadIcon,
+  EyeIcon,
+  EyeOffIcon,
   FileJsonIcon,
   FileSpreadsheetIcon,
   GitMergeIcon,
@@ -35,6 +37,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { RefreshButton } from "@/components/refresh-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -81,6 +85,7 @@ import { AssetArchiveDialog, type AssetArchiveDialogTarget } from "./asset-archi
 import { AssetColumnConfigMenu, resolveVisibleColumnKeys } from "./asset-column-config-menu";
 import { AssetCorrectionDialog } from "./asset-correction-dialog";
 import { AssetLinksPanel } from "./asset-links-panel";
+import { AssetListToolbar } from "./asset-list-toolbar";
 import { planeText } from "./asset-plane-i18n";
 import {
   buildPlaneSummaryCards,
@@ -587,7 +592,8 @@ export function AssetPlanePanel({
   const [page, setPage] = React.useState(0);
   const [pageSize, setPageSize] = React.useState(25);
   const [refreshTick, setRefreshTick] = React.useState(0);
-  const [expandedFacets, setExpandedFacets] = React.useState<Set<string>>(() => new Set());
+  const [filtersCollapsed, setFiltersCollapsed] = React.useState(false);
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
   const [selectedRefId, setSelectedRefId] = React.useState<number | null>(null);
   const [detail, setDetail] = React.useState<AssetPlaneDetail | null>(null);
   const [mergedFromRefId, setMergedFromRefId] = React.useState<number | null>(null);
@@ -646,7 +652,6 @@ export function AssetPlanePanel({
     setFieldProvenanceError("");
     setLinks(null);
     setLinksError("");
-    setExpandedFacets(new Set());
     setVisibleColumnsByType(readPlaneColumnPrefs(plane));
     setUrlArchived("");
     setUrlRef("");
@@ -1524,85 +1529,112 @@ export function AssetPlanePanel({
           />
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className="h-8 gap-1.5 px-3 font-normal text-xs">
-                <planeMeta.icon className="size-3.5 text-muted-foreground" />
-                {planeTypeLabel(plane, effectiveType)}
-                <span className="text-muted-foreground tabular-nums">· {overview?.counts?.[effectiveType] ?? 0}</span>
-              </Badge>
-              {activeFilterCount > 0 && (
-                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs md:hidden" onClick={clearFilters}>
-                  {planeText(`清除筛选 (${activeFilterCount})`, `Clear filters (${activeFilterCount})`)}
-                </Button>
-              )}
-              <div className="ml-auto flex min-w-[260px] flex-1 flex-wrap items-center justify-end gap-2 lg:max-w-5xl">
-                <div className="relative w-full max-w-sm">
-                  <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={queryInput}
-                    onChange={(event) => setQueryInput(event.target.value)}
-                    placeholder={planeMeta.search}
-                    className="h-9 bg-background pl-8 pr-8"
-                    aria-label={planeText("搜索资产", "Search assets")}
-                  />
-                  {queryInput && (
-                    <button
-                      type="button"
-                      onClick={() => setQueryInput("")}
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      aria-label={planeText("清除搜索", "Clear search")}
-                    >
-                      <XIcon className="size-3.5" />
-                    </button>
-                  )}
-                </div>
-                <AssetSortSelect
-                  value={sort}
-                  keys={PLANE_SORT_KEYS}
-                  onChange={(next) => setUrlSort(next)}
-                  order={order}
-                  onOrderChange={(next) => setUrlOrder(next)}
+            <AssetListToolbar
+              search={
+                <AssetDslSearch
+                  query={queryInput}
+                  onChange={setQueryInput}
+                  loading={listLoading}
+                  error=""
+                  placeholder={planeMeta.search}
+                  dsl={false}
+                  showStatus={false}
                 />
-                <AssetViewsMenu
+              }
+              count={total}
+            >
+              <Button
+                variant={activeFilterCount > 0 ? "secondary" : "outline"}
+                size="sm"
+                className="h-8 shrink-0 gap-1.5 xl:hidden"
+                onClick={() => setFiltersOpen(true)}
+              >
+                <SlidersHorizontalIcon className="size-3.5" />
+                {planeText("筛选", "Filters")}
+                {activeFilterCount > 0 && (
+                  <span className="rounded bg-primary/10 px-1.5 text-[10px] text-primary tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </Button>
+              <AssetSortSelect
+                value={sort}
+                keys={PLANE_SORT_KEYS}
+                onChange={(next) => setUrlSort(next)}
+                order={order}
+                onOrderChange={(next) => setUrlOrder(next)}
+              />
+              <AssetViewsMenu
+                plane={plane}
+                canOperate={canOperate}
+                currentQuery={currentViewQuery}
+                onApply={applySavedView}
+                autoApplyDefault={effectiveType !== "overview" && !query.trim() && activeFilterCount === 0}
+              />
+              <AssetColumnConfigMenu
+                options={columns}
+                visibleKeys={visibleColumnKeys}
+                onChange={(keys) => setVisibleColumnsByType((current) => ({ ...current, [effectiveType]: keys }))}
+              />
+              <Button
+                variant={archivedOnly ? "secondary" : "outline"}
+                size="sm"
+                className="h-8 shrink-0"
+                onClick={() => {
+                  setUrlArchived(archivedOnly ? "" : "1");
+                  setSelectedRefs(new Set());
+                  setPage(0);
+                }}
+              >
+                <ArchiveIcon className="size-3.5" />
+                {archivedOnly
+                  ? planeText("返回在用资产", "Back to active assets")
+                  : planeText("仅看已归档", "Archived only")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0"
+                onClick={() => setExportOpen(true)}
+                disabled={total === 0}
+              >
+                <DownloadIcon className="size-3.5" />
+                {planeText("导出", "Export")}
+              </Button>
+              <RefreshButton busy={listLoading || overviewLoading} onClick={refresh} className="size-8" />
+            </AssetListToolbar>
+
+            <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+              <SheetContent
+                side="right"
+                showCloseButton={false}
+                className="w-[86vw]! max-w-[340px]! gap-0 p-0 sm:w-[340px]!"
+              >
+                <SheetHeader className="sr-only">
+                  <SheetTitle>{planeText("筛选资产", "Filter assets")}</SheetTitle>
+                  <SheetDescription>
+                    {planeText(
+                      "筛选条件仅作用于当前资产类型与企业范围。",
+                      "Filters apply to the current asset type and company.",
+                    )}
+                  </SheetDescription>
+                </SheetHeader>
+                <PlaneFacetPanel
                   plane={plane}
-                  canOperate={canOperate}
-                  currentQuery={currentViewQuery}
-                  onApply={applySavedView}
-                  autoApplyDefault={effectiveType !== "overview" && !query.trim() && activeFilterCount === 0}
-                />
-                <AssetColumnConfigMenu
-                  options={columns}
-                  visibleKeys={visibleColumnKeys}
-                  onChange={(keys) => setVisibleColumnsByType((current) => ({ ...current, [effectiveType]: keys }))}
-                />
-                <Button
-                  variant={archivedOnly ? "secondary" : "outline"}
-                  size="sm"
-                  className="h-9 shrink-0"
-                  onClick={() => {
-                    setUrlArchived(archivedOnly ? "" : "1");
-                    setSelectedRefs(new Set());
+                  filters={filters}
+                  facetGroups={facetGroups}
+                  listLoading={listLoading}
+                  activeFilterCount={activeFilterCount}
+                  onFiltersChange={(next) => {
+                    setFilters(next);
                     setPage(0);
                   }}
-                >
-                  <ArchiveIcon className="size-3.5" />
-                  {archivedOnly ? planeText("返回在用", "Back to active") : planeText("已归档", "Archived only")}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-9 shrink-0"
-                  onClick={() => setExportOpen(true)}
-                  disabled={total === 0}
-                >
-                  <DownloadIcon className="size-3.5" />
-                  {planeText("导出", "Export")}
-                </Button>
-                <Button variant="outline" size="sm" className="h-9 shrink-0" onClick={refresh}>
-                  <RefreshCwIcon className={cn("size-3.5", (listLoading || overviewLoading) && "animate-spin")} />
-                </Button>
-              </div>
-            </div>
+                  onToggleFacet={toggleFilter}
+                  onClear={clearFilters}
+                  onClose={() => setFiltersOpen(false)}
+                />
+              </SheetContent>
+            </Sheet>
 
             {selectedRefs.size > 0 && (
               <div
@@ -1717,102 +1749,44 @@ export function AssetPlanePanel({
             </div>
 
             <div className="flex min-h-0 min-w-0 flex-1 gap-3">
-              <aside className="hidden w-52 shrink-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-muted/15 md:flex">
-                <div className="flex items-center justify-between gap-2 border-b px-3 py-2.5">
-                  <span className="flex items-center gap-1.5 font-medium text-xs">
-                    <SlidersHorizontalIcon className="size-3.5 text-muted-foreground" />
+              {filtersCollapsed ? (
+                <aside className="hidden w-10 shrink-0 flex-col items-center gap-2 rounded-xl border bg-card py-2 xl:flex">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 text-muted-foreground"
+                    aria-label={planeText("展开筛选", "Expand filters")}
+                    onClick={() => setFiltersCollapsed(false)}
+                  >
+                    <EyeOffIcon className="size-3.5" />
+                  </Button>
+                  <span className="font-medium text-[10px] text-muted-foreground uppercase tracking-widest [writing-mode:vertical-rl]">
                     {planeText("筛选", "Filters")}
-                    {activeFilterCount > 0 && (
-                      <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
-                        {activeFilterCount}
-                      </Badge>
-                    )}
                   </span>
                   {activeFilterCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={clearFilters}
-                      className="text-[11px] text-muted-foreground hover:text-foreground"
-                    >
-                      {planeText("清除", "Clear")}
-                    </button>
+                    <Badge variant="secondary" className="h-5 px-1 text-[10px] tabular-nums">
+                      {activeFilterCount}
+                    </Badge>
                   )}
-                </div>
-                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
-                  <StructuredPlaneFilters
+                </aside>
+              ) : (
+                <aside className="hidden w-[264px] shrink-0 flex-col overflow-hidden rounded-xl border bg-card xl:flex">
+                  <PlaneFacetPanel
                     plane={plane}
                     filters={filters}
-                    onChange={(next) => {
+                    facetGroups={facetGroups}
+                    listLoading={listLoading}
+                    activeFilterCount={activeFilterCount}
+                    onFiltersChange={(next) => {
                       setFilters(next);
                       setPage(0);
                     }}
+                    onToggleFacet={toggleFilter}
+                    onClear={clearFilters}
+                    onCollapse={() => setFiltersCollapsed(true)}
                   />
-                  {facetGroups.length === 0 ? (
-                    <p className="px-1 py-6 text-center text-muted-foreground text-xs">
-                      {listLoading
-                        ? planeText("加载筛选项…", "Loading filters…")
-                        : planeText("暂无筛选项", "No filters yet")}
-                    </p>
-                  ) : (
-                    facetGroups.map((group) => {
-                      const expanded = expandedFacets.has(group.key);
-                      const visibleValues = expanded ? group.values : group.values.slice(0, 8);
-                      return (
-                        <div key={group.key}>
-                          <div className="mb-1 flex items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
-                            <span className="truncate">{facetTitle(group)}</span>
-                            <span className="font-mono text-[10px] tabular-nums opacity-70">{group.values.length}</span>
-                          </div>
-                          <div className="space-y-0.5">
-                            {visibleValues.map((option) => {
-                              const selected = isFacetSelected(filters, group.key, option.value);
-                              return (
-                                <button
-                                  key={`${group.key}:${option.value}`}
-                                  type="button"
-                                  onClick={() => toggleFilter(facetFilterKey(group.key), option.value)}
-                                  className={cn(
-                                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                                    selected
-                                      ? "bg-primary/10 text-foreground"
-                                      : "text-muted-foreground hover:bg-background/70 hover:text-foreground",
-                                  )}
-                                >
-                                  <span
-                                    className="min-w-0 flex-1 truncate"
-                                    title={facetValueLabel(group, option.value)}
-                                  >
-                                    {facetValueLabel(group, option.value)}
-                                  </span>
-                                  <span className="text-[10px] text-muted-foreground tabular-nums">{option.count}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {group.values.length > 8 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedFacets((current) => {
-                                  const next = new Set(current);
-                                  if (next.has(group.key)) next.delete(group.key);
-                                  else next.add(group.key);
-                                  return next;
-                                })
-                              }
-                              className="mt-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                            >
-                              {expanded
-                                ? planeText("收起", "Show less")
-                                : planeText(`显示全部 (${group.values.length})`, `Show all (${group.values.length})`)}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </aside>
+                </aside>
+              )}
 
               <Card className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden py-0">
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -4180,6 +4154,193 @@ type StructuredFilterKey =
   | "cloudEnvironment"
   | "syncStatus";
 
+function PlaneFacetPanel({
+  plane,
+  filters,
+  facetGroups,
+  listLoading,
+  activeFilterCount,
+  onFiltersChange,
+  onToggleFacet,
+  onClear,
+  onCollapse,
+  onClose,
+}: {
+  plane: AssetPlaneKind;
+  filters: FilterState;
+  facetGroups: AssetPlaneFacetGroup[];
+  listLoading: boolean;
+  activeFilterCount: number;
+  onFiltersChange: (next: FilterState) => void;
+  onToggleFacet: (key: keyof FilterState, value: string) => void;
+  onClear: () => void;
+  onCollapse?: () => void;
+  onClose?: () => void;
+}) {
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [term, setTerm] = React.useState("");
+  const [expandedFacets, setExpandedFacets] = React.useState<Set<string>>(() => new Set());
+  const normalizedTerm = term.trim().toLowerCase();
+  const visibleFacetGroups = React.useMemo(() => {
+    if (!normalizedTerm) return facetGroups;
+    return facetGroups
+      .map((group) => {
+        if (facetTitle(group).toLowerCase().includes(normalizedTerm)) return group;
+        return {
+          ...group,
+          values: group.values.filter((option) =>
+            facetValueLabel(group, option.value).toLowerCase().includes(normalizedTerm),
+          ),
+        };
+      })
+      .filter((group) => group.values.length > 0);
+  }, [facetGroups, normalizedTerm]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 text-muted-foreground"
+          aria-label={planeText("搜索筛选项", "Search filters")}
+          aria-pressed={searchOpen}
+          onClick={() => {
+            setSearchOpen((value) => {
+              if (value) setTerm("");
+              return !value;
+            });
+          }}
+        >
+          <SearchIcon className="size-3.5" />
+        </Button>
+        <span className="min-w-0 flex-1 truncate font-medium text-xs">{planeText("筛选", "Filters")}</span>
+        {activeFilterCount > 0 && (
+          <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
+            {activeFilterCount}
+          </Badge>
+        )}
+        {onCollapse && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground"
+            aria-label={planeText("收起筛选", "Collapse filters")}
+            onClick={onCollapse}
+          >
+            <EyeIcon className="size-3.5" />
+          </Button>
+        )}
+        {onClose && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground"
+            aria-label={planeText("关闭", "Close")}
+            onClick={onClose}
+          >
+            <XIcon className="size-3.5" />
+          </Button>
+        )}
+      </div>
+
+      {searchOpen && (
+        <div className="shrink-0 border-b px-2 py-1.5">
+          <input
+            // biome-ignore lint/a11y/noAutofocus: the field is only rendered after the user asks to search.
+            autoFocus
+            value={term}
+            onChange={(event) => setTerm(event.target.value)}
+            placeholder={planeText("搜索筛选项…", "Search filter values…")}
+            aria-label={planeText("搜索筛选项…", "Search filter values…")}
+            className="h-7 w-full rounded-md border bg-background px-2 text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          />
+        </div>
+      )}
+
+      <div className="scrollbar-soft min-h-0 flex-1 space-y-3 overflow-y-auto px-2 py-2">
+        {!normalizedTerm && <StructuredPlaneFilters plane={plane} filters={filters} onChange={onFiltersChange} />}
+        {visibleFacetGroups.length === 0 ? (
+          <p className="px-1 py-8 text-center text-muted-foreground text-xs">
+            {listLoading
+              ? planeText("加载筛选项…", "Loading filters…")
+              : normalizedTerm
+                ? planeText("没有匹配的筛选项", "No matching filter values.")
+                : planeText("暂无筛选项", "No filters yet")}
+          </p>
+        ) : (
+          visibleFacetGroups.map((group) => {
+            const expanded = expandedFacets.has(group.key);
+            const visibleValues = expanded ? group.values : group.values.slice(0, 8);
+            return (
+              <section key={group.key}>
+                <h3 className="flex items-center justify-between gap-2 px-1 pb-1 font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+                  <span className="truncate">{facetTitle(group)}</span>
+                  <span className="font-mono tabular-nums opacity-70">{group.values.length}</span>
+                </h3>
+                <div className="space-y-px">
+                  {visibleValues.map((option) => {
+                    const selected = isFacetSelected(filters, group.key, option.value);
+                    return (
+                      <button
+                        key={`${group.key}:${option.value}`}
+                        type="button"
+                        aria-pressed={selected}
+                        title={facetValueLabel(group, option.value)}
+                        onClick={() => onToggleFacet(facetFilterKey(group.key), option.value)}
+                        className={cn(
+                          "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors",
+                          selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
+                        )}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{facetValueLabel(group, option.value)}</span>
+                        <span
+                          className={cn(
+                            "shrink-0 text-[10px] tabular-nums",
+                            selected ? "text-primary/70" : "text-muted-foreground",
+                          )}
+                        >
+                          {option.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {group.values.length > 8 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedFacets((current) => {
+                        const next = new Set(current);
+                        if (next.has(group.key)) next.delete(group.key);
+                        else next.add(group.key);
+                        return next;
+                      })
+                    }
+                    className="mt-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    {expanded
+                      ? planeText("收起", "Show less")
+                      : planeText(`显示全部 (${group.values.length})`, `Show all (${group.values.length})`)}
+                  </button>
+                )}
+              </section>
+            );
+          })
+        )}
+      </div>
+
+      {activeFilterCount > 0 && (
+        <div className="shrink-0 border-t px-2 py-1.5">
+          <Button variant="ghost" size="sm" className="h-7 w-full text-xs" onClick={onClear}>
+            {planeText("清除筛选", "Clear filters")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function StructuredPlaneFilters({
   plane,
   filters,
@@ -4211,7 +4372,6 @@ function StructuredPlaneFilters({
     <div className="space-y-2 border-b border-border/60 pb-3">
       <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
         <span>{planeText("精确筛选", "Exact filters")}</span>
-        <span>{plane === "intranet" ? "Intranet" : "Cloud"}</span>
       </div>
       <div className="space-y-1.5">
         {plane === "intranet" ? (
