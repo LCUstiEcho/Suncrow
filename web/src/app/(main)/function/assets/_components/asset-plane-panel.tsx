@@ -53,6 +53,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -166,6 +167,19 @@ function queryBoolean(value: boolean | undefined): "true" | "false" | null {
 const PAGE_SIZES = [25, 50, 100];
 const PLANE_EXPORT_MAX_ROWS = 200000;
 const PLANE_XLSX_MAX_ROWS = 100000;
+const SYNC_STATUS_FILTER_OPTIONS = [
+  { value: "all", label: planeText("全部", "Any"), dot: "bg-muted-foreground/35" },
+  { value: "ready", label: planeText("正常", "Ready"), dot: "bg-emerald-500" },
+  { value: "syncing", label: planeText("同步中", "Syncing"), dot: "bg-sky-500" },
+  { value: "stale", label: planeText("已过期", "Stale"), dot: "bg-amber-500" },
+  { value: "error", label: planeText("异常", "Error"), dot: "bg-rose-500" },
+  {
+    value: "configured_not_synced",
+    label: planeText("待同步", "Not synced"),
+    dot: "bg-amber-500",
+  },
+  { value: "deleted", label: planeText("已删除", "Deleted"), dot: "bg-muted-foreground/45" },
+] as const;
 const PLANE_EXPORT_FORMATS = [
   { value: "xlsx", label: "Excel", icon: TablePropertiesIcon, tone: "text-blue-600", meta: ".xlsx" },
   { value: "csv", label: "CSV", icon: FileSpreadsheetIcon, tone: "text-emerald-600", meta: ".csv" },
@@ -386,8 +400,13 @@ function facetValueLabel(group: AssetPlaneFacetGroup, value: string): string {
     return value === "true" ? planeText("待补全", "Pending fields") : planeText("完整", "Complete");
   }
   if (group.key === "source") return sourceLabel(value);
+  if (group.label === "Sync state") return syncStatusLabel(value);
   if (!value) return planeText("未填写", "Empty");
   return value;
+}
+
+function syncStatusLabel(value: string): string {
+  return SYNC_STATUS_FILTER_OPTIONS.find((option) => option.value !== "all" && option.value === value)?.label ?? value;
 }
 
 function fieldLabel(key: string): string {
@@ -3087,7 +3106,7 @@ function DetailBody({
       <div className="space-y-3 pt-4">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="outline" className={statusTone(item.status)}>
-            {item.status === "active" ? planeText("活跃", "Active") : item.status}
+            {item.status === "active" ? planeText("活跃", "Active") : syncStatusLabel(item.status)}
           </Badge>
           {item.join_state && <Badge variant="outline">{joinStateLabel(item.join_state)}</Badge>}
           {item.scope && (
@@ -4388,6 +4407,11 @@ function StructuredPlaneFilters({
     const trimmed = value.trim();
     onChange({ ...filters, [key]: trimmed || undefined });
   };
+  const selectedSyncStatus = SYNC_STATUS_FILTER_OPTIONS.some(
+    (option) => option.value !== "all" && option.value === filters.syncStatus,
+  )
+    ? (filters.syncStatus ?? "all")
+    : "all";
   const textField = (key: StructuredFilterKey, label: string, placeholder: string) => (
     <label
       key={key}
@@ -4430,25 +4454,34 @@ function StructuredPlaneFilters({
               {textField("tenantId", planeText("租户 ID", "Tenant ID"), "00000000-…")}
               {textField("serviceProvider", planeText("服务商", "Provider"), "microsoft")}
               {textField("cloudEnvironment", planeText("云环境", "Environment"), "global")}
-              <label className="group flex h-8 min-w-0 items-center overflow-hidden rounded-lg border border-border/70 bg-background/50 transition-colors focus-within:border-primary/45 focus-within:bg-background hover:border-border">
+              <div className="group flex h-8 min-w-0 items-center overflow-hidden rounded-lg border border-border/70 bg-background/50 transition-colors focus-within:border-primary/45 focus-within:bg-background hover:border-border">
                 <span className="flex h-full w-[68px] shrink-0 items-center border-border/60 border-r px-2 font-medium text-[10px] text-muted-foreground">
                   {planeText("同步状态", "Sync")}
                 </span>
-                <NativeSelect
-                  className="relative h-8 min-w-0 flex-1"
-                  selectClassName="h-8 rounded-none border-0 bg-transparent px-2 pr-7 font-mono text-[10px] shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
-                  value={filters.syncStatus ?? ""}
-                  onChange={(event) => setText("syncStatus", event.target.value)}
+                <Select
+                  value={selectedSyncStatus}
+                  onValueChange={(value) => setText("syncStatus", value === "all" ? "" : value)}
                 >
-                  <NativeSelectOption value="">{planeText("全部", "Any")}</NativeSelectOption>
-                  <NativeSelectOption value="ready">ready</NativeSelectOption>
-                  <NativeSelectOption value="syncing">syncing</NativeSelectOption>
-                  <NativeSelectOption value="stale">stale</NativeSelectOption>
-                  <NativeSelectOption value="error">error</NativeSelectOption>
-                  <NativeSelectOption value="configured_not_synced">configured_not_synced</NativeSelectOption>
-                  <NativeSelectOption value="deleted">deleted</NativeSelectOption>
-                </NativeSelect>
-              </label>
+                  <SelectTrigger
+                    aria-label={planeText("同步状态", "Sync status")}
+                    className="h-8 w-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 text-[11px] shadow-none hover:bg-muted/30 focus-visible:border-0 focus-visible:ring-0 data-[state=open]:border-0 data-[state=open]:bg-muted/30 data-[state=open]:ring-0 dark:bg-transparent dark:hover:bg-muted/30 [&_svg]:size-3"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="start" sideOffset={4} className="p-1">
+                    {SYNC_STATUS_FILTER_OPTIONS.map((option) => (
+                      <SelectItem
+                        key={option.value}
+                        value={option.value}
+                        className="min-h-7 gap-1.5 py-1 pr-7 pl-2 text-[11px]"
+                      >
+                        <span className={cn("size-1.5 shrink-0 rounded-full", option.dot)} />
+                        <span>{option.label}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </>
           )}
         </div>
