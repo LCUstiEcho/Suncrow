@@ -4427,7 +4427,7 @@ function StructuredPlaneFilters({
         value={typeof filters[key] === "string" ? filters[key] : ""}
         onChange={(event) => setText(key, event.target.value)}
         placeholder={placeholder}
-        className="h-8 min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 font-mono text-[10px] shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
+        className="h-8 min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 font-mono text-[11px] shadow-none focus-visible:border-0 focus-visible:ring-0 md:text-[11px] dark:bg-transparent"
       />
     </label>
   );
