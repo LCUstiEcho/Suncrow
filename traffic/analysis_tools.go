@@ -48,7 +48,11 @@ func (t *Traffic) analysisTools() []actool.CoreTool {
 			if err := json.Unmarshal(in, &a); err != nil {
 				return nil, err
 			}
-			return t.Surface(ctx, a.Host, a.Limit)
+			taskID, err := readTaskID(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return t.SurfaceWithOptions(ctx, SurfaceOptions{TaskID: taskID, Host: a.Host, Limit: a.Limit})
 		})
 
 	signals := trafficJSONTool("traffic_signals",
@@ -70,7 +74,11 @@ func (t *Traffic) analysisTools() []actool.CoreTool {
 			if err := json.Unmarshal(in, &a); err != nil {
 				return nil, err
 			}
-			return t.SignalsWithOptions(ctx, SignalOptions{Host: a.Host, Limit: a.Limit, IncludeSubdomains: a.IncludeSubdomains})
+			taskID, err := readTaskID(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return t.SignalsWithOptions(ctx, SignalOptions{TaskID: taskID, Host: a.Host, Limit: a.Limit, IncludeSubdomains: a.IncludeSubdomains})
 		})
 
 	accessGaps := trafficJSONTool("traffic_access_gaps",
@@ -92,7 +100,11 @@ func (t *Traffic) analysisTools() []actool.CoreTool {
 			if err := json.Unmarshal(in, &a); err != nil {
 				return nil, err
 			}
-			return t.AccessGaps(ctx, SignalOptions{Host: a.Host, Limit: a.Limit, IncludeSubdomains: a.IncludeSubdomains})
+			taskID, err := readTaskID(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return t.AccessGaps(ctx, SignalOptions{TaskID: taskID, Host: a.Host, Limit: a.Limit, IncludeSubdomains: a.IncludeSubdomains})
 		})
 
 	objectFlow := trafficJSONTool("traffic_object_flow",
@@ -112,7 +124,11 @@ func (t *Traffic) analysisTools() []actool.CoreTool {
 			if err := json.Unmarshal(in, &a); err != nil {
 				return nil, err
 			}
-			return t.ObjectFlow(ctx, a.Host, a.Limit)
+			taskID, err := readTaskID(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return t.ObjectFlowWithOptions(ctx, CaptureQuery{TaskID: taskID, Host: a.Host, IncludeSubdomains: true}, a.Limit)
 		})
 
 	aiSurface := trafficJSONTool("traffic_ai_surface",
@@ -132,7 +148,11 @@ func (t *Traffic) analysisTools() []actool.CoreTool {
 			if err := json.Unmarshal(in, &a); err != nil {
 				return nil, err
 			}
-			return t.AISurface(ctx, a.Host, a.Limit)
+			taskID, err := readTaskID(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return t.AISurfaceWithOptions(ctx, CaptureQuery{TaskID: taskID, Host: a.Host, IncludeSubdomains: true}, a.Limit)
 		})
 
 	blindDiff := trafficJSONTool("traffic_blind_diff",
@@ -149,6 +169,10 @@ func (t *Traffic) analysisTools() []actool.CoreTool {
 		}, func(ctx context.Context, in json.RawMessage) (any, error) {
 			var req BlindDiffRequest
 			if err := json.Unmarshal(in, &req); err != nil {
+				return nil, err
+			}
+			ids := append(append(append([]string{}, req.BaselineIDs...), req.ProbeIDs...), req.FalseIDs...)
+			if err := requireScopedExchanges(ctx, t, ids...); err != nil {
 				return nil, err
 			}
 			return t.DiffBlind(ctx, req)
@@ -174,10 +198,38 @@ func (t *Traffic) analysisTools() []actool.CoreTool {
 			if strings.TrimSpace(a.BaselineID) == "" || strings.TrimSpace(a.ComparisonID) == "" {
 				return nil, fmt.Errorf("baseline_id and comparison_id are required")
 			}
+			if err := requireScopedExchanges(ctx, t, a.BaselineID, a.ComparisonID); err != nil {
+				return nil, err
+			}
 			return t.DiffIdentity(ctx, a.BaselineID, a.ComparisonID)
 		})
 
 	return []actool.CoreTool{surface, signals, accessGaps, objectFlow, aiSurface, blindDiff, identityDiff}
+}
+
+// requireScopedExchanges verifies every cited exchange id belongs to the
+// single task in ctx's reading domain before a pair-based tool reads it.
+func requireScopedExchanges(ctx context.Context, t *Traffic, ids ...string) error {
+	taskID, err := readTaskID(ctx)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ok, err := t.ExchangeExistsForTask(ctx, taskID, id)
+		if err != nil {
+			return fmt.Errorf("verify traffic %s: %w", id, err)
+		}
+		if !ok {
+			return fmt.Errorf("traffic %s is not recorded for this task; refusing to read traffic outside the task reading domain", id)
+		}
+	}
+	return nil
 }
 
 // AnalysisToolNames returns the read-only traffic analysis tools that should be

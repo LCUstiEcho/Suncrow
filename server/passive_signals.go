@@ -52,7 +52,7 @@ func (s *Server) taskPassiveTrafficSignals(taskID int64) []agent.PassiveSignalSu
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), slice)
 		rep, err := s.m.traffic.SignalsWithOptions(ctx, traffic.SignalOptions{
-			Host: tgt.Host, IncludeSubdomains: tgt.IncludeSubdomains, Limit: passiveSignalPerHostLimit,
+			TaskID: taskID, Host: tgt.Host, IncludeSubdomains: tgt.IncludeSubdomains, Limit: passiveSignalPerHostLimit,
 		})
 		cancel()
 		if err != nil {

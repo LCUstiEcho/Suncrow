@@ -37,6 +37,7 @@ type AISurfaceEndpoint struct {
 // surfaces for an authorized target host, with generic verification vectors.
 type AISurfaceReport struct {
 	Host           string              `json:"host"`
+	TaskID         int64               `json:"task_id,omitempty"`
 	Scanned        int                 `json:"scanned"`
 	ScanTruncated  bool                `json:"scan_truncated,omitempty"`
 	EndpointCount  int                 `json:"endpoint_count"`
@@ -374,7 +375,7 @@ func (t *Traffic) AISurfaceWithOptions(ctx context.Context, q CaptureQuery, limi
 		truncated = true
 	}
 	return AISurfaceReport{
-		Host: hostName, Scanned: scanned, ScanTruncated: scanTruncated,
+		Host: hostName, TaskID: q.TaskID, Scanned: scanned, ScanTruncated: scanTruncated,
 		EndpointCount: total, Truncated: truncated, Endpoints: endpoints,
 		ObservedModels: sortedSurfaceStrings(observedModels, aiSurfaceMaxModels),
 		ObservedTools:  sortedSurfaceStrings(observedTools, aiSurfaceMaxTools),

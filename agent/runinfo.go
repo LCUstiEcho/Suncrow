@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/traffic"
 )
 
 // RunInfo identifies WHICH run a tool call belongs to. Tool assembly only receives
@@ -36,7 +37,11 @@ type runInfoKey struct{}
 
 // WithRunInfo attaches run attribution to ctx.
 func WithRunInfo(ctx context.Context, ri RunInfo) context.Context {
-	return context.WithValue(ctx, runInfoKey{}, ri)
+	ctx = context.WithValue(ctx, runInfoKey{}, ri)
+	if ri.TaskID > 0 {
+		ctx = traffic.WithReadTaskIDs(ctx, []int64{ri.TaskID})
+	}
+	return ctx
 }
 
 // RunInfoFrom reads the RunInfo (zero value if none attached).
@@ -62,7 +67,8 @@ func WithSourceTasks(ctx context.Context, ids []int64) context.Context {
 	if len(ids) == 0 {
 		return ctx
 	}
-	return context.WithValue(ctx, sourceTasksKey{}, append([]int64(nil), ids...))
+	ctx = context.WithValue(ctx, sourceTasksKey{}, append([]int64(nil), ids...))
+	return traffic.WithReadTaskIDs(ctx, ids)
 }
 
 type sourceTasksKey struct{}

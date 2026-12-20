@@ -96,12 +96,12 @@ func (t *Traffic) scanCaptured(ctx context.Context, q CaptureQuery, fn func(capt
 
 	where := []string{"1=1"}
 	args := make([]any, 0, 10)
-	addArg := func(v any) string {
-		args = append(args, v)
-		return "?" + strconv.Itoa(len(args))
-	}
 	if q.TaskID > 0 {
-		where = append(where, "e.task_id="+addArg(strconv.FormatInt(q.TaskID, 10)))
+		// Plain positional placeholders only: the SELECT list already binds two
+		// substr(...,1,?) arguments, so numbered ?N here would collide with them
+		// and bind the task filter to the wrong parameter.
+		where = append(where, "e.task_id=?")
+		args = append(args, strconv.FormatInt(q.TaskID, 10))
 	}
 	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(q.Host), "."))
 	if host != "" {

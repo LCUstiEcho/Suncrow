@@ -43,6 +43,7 @@ type ObjectFlowCandidate struct {
 // ObjectFlowReport is the bounded, read-only output of Traffic.ObjectFlow.
 type ObjectFlowReport struct {
 	Host             string                `json:"host"`
+	TaskID           int64                 `json:"task_id,omitempty"`
 	Scanned          int                   `json:"scanned"`
 	ScanTruncated    bool                  `json:"scan_truncated,omitempty"`
 	ObservedActors   []string              `json:"observed_actors,omitempty"`
@@ -481,7 +482,7 @@ func (t *Traffic) ObjectFlowWithOptions(ctx context.Context, q CaptureQuery, lim
 		displayHost = net.JoinHostPort(hostName, port)
 	}
 	report := ObjectFlowReport{
-		Host: displayHost, Scanned: scanned, ScanTruncated: truncated,
+		Host: displayHost, TaskID: q.TaskID, Scanned: scanned, ScanTruncated: truncated,
 		ObservedActors: allActors, TrackedObjectIDs: len(produced),
 		CandidateCount: total, Candidates: candidates,
 	}
