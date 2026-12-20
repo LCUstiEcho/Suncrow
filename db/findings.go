@@ -656,33 +656,35 @@ type FindingFilter struct {
 	Status             string // pending | false_positive | ignored | resolved
 	ReportState        string // none | submitted | accepted | rejected | duplicate
 	VerificationStatus string // verified | unverified | blocked | not_assessed | false_positive
+	ActiveRetest       bool   // only findings with a pending or running retest
 	VulnClass          string
 	TaskID             string // task id (in string form; empty/invalid = do not filter by task)
 	Query              string // fuzzy search keyword over name/class/summary/evidence/report body
+	IncludeBodySearch  bool   // opt in to searching evidence/report bodies; default is structured fields only
 	Sort               string // "severity" | "time"
 	// AssetScope is a node key of the asset tree (a:<id> / c:<id> / r:<domain> /
 	// __none__); selecting a node means selecting its whole subtree.
 	// Empty = do not filter by asset.
 	AssetScope string
 	// Company narrows to one company (the sidebar switcher), independent of
-	// AssetScope so the asset tree keeps it. A finding belongs to company C when
-	// one of its live assets has company_id = C, or, when it has no live asset,
-	// when its task has a task_scope row of kind 'company' for C. A finding with
-	// no live asset and no such task scope shows only under "all companies".
+	// AssetScope so the asset tree keeps it. A finding belongs to company C only
+	// when finding_asset_refs points to an asset_ref whose owner scope is C.
+	// Task scope and legacy findings.asset_ids never provide a fallback owner.
 	// A company id that does not exist, or is not a number, matches nothing.
 	// Empty = do not filter by company. An AssetScope of c:<id> means the same.
 	Company string
 
 	// The three below are resolved from AssetScope by applyAssetScope; callers
-	// do not set them.
-	assetIDs  []int64 // all asset ids in the subtree
-	assetNone bool    // only findings with "unlinked assets"
-	assetMiss bool    // the selected node does not exist under the current filter → result is always empty
+	// do not set them. Asset refs are the single cross-plane source of truth;
+	// findings.asset_ids is only a legacy compatibility input kept in sync by
+	// the database trigger.
+	assetRefIDs []int64 // all asset_ref ids in the subtree
+	assetNone   bool    // only findings with no linked asset_ref
+	assetMiss   bool    // the selected node does not exist under the current filter → result is always empty
 
-	// The three below are resolved from Company by resolveCompany.
-	companyID       int64   // > 0 once resolved to an existing company
-	companyAssetIDs []int64 // the assets that company owns
-	companyMiss     bool    // unknown or non-numeric company → result is always empty
+	// The two below are resolved from Company by resolveCompany.
+	companyID   int64 // > 0 once resolved to an existing company
+	companyMiss bool  // unknown or non-numeric company → result is always empty
 
 	// IncludeDuplicates surfaces later observations that point at a canonical
 	// finding. Lists, stats, the asset tree and exports hide them by default so
@@ -724,64 +726,75 @@ func (f FindingFilter) where() (string, []any) {
 		args = append(args, tid)
 		conds = append(conds, fmt.Sprintf("f.task_id = $%d", len(args)))
 	}
-	// Asset filter: asset_ids is a jsonb array; @> ANY(...) can use
-	// idx_findings_asset_ids.
+	// Asset filter: finding_asset_refs is the canonical cross-plane link.
 	switch {
 	case f.assetMiss:
 		conds = append(conds, "FALSE")
 	case f.assetNone:
-		// "Unlinked assets" = asset_ids is empty, or none of the ids inside it
-		// exist in the assets table anymore (the assets were deleted). Both go
-		// into the asset tree's unlinked bucket, and must be matched here too,
-		// otherwise the bucket's count would exceed the rows found after
-		// clicking through.
-		conds = append(conds, `(
-			jsonb_array_length(COALESCE(f.asset_ids, '[]'::jsonb)) = 0
-			OR NOT EXISTS (
-				SELECT 1 FROM jsonb_array_elements_text(f.asset_ids) e(v)
-				JOIN assets a ON a.id = e.v::bigint
-			)
+		// "Unlinked assets" means the unified reference table has no row for
+		// the finding. Legacy-only rows are backfilled by migration 0112 and
+		// kept in sync by trg_findings_asset_refs.
+		conds = append(conds, `NOT EXISTS (
+			SELECT 1 FROM finding_asset_refs far
+			WHERE far.finding_id = f.id
 		)`)
-	case len(f.assetIDs) > 0:
-		args = append(args, assetIDContainments(f.assetIDs))
-		conds = append(conds, fmt.Sprintf("f.asset_ids @> ANY($%d::jsonb[])", len(args)))
+	case len(f.assetRefIDs) > 0:
+		args = append(args, f.assetRefIDs)
+		conds = append(conds, fmt.Sprintf(`EXISTS (
+			SELECT 1 FROM finding_asset_refs far
+			WHERE far.finding_id = f.id
+			  AND far.asset_ref_id = ANY($%d::bigint[])
+		)`, len(args)))
 	}
 	// Company filter, ANDed with the asset filter above.
 	switch {
 	case f.companyMiss:
 		conds = append(conds, "FALSE")
 	case f.companyID > 0:
-		anchored := "FALSE" // a company that owns no asset yet
-		if len(f.companyAssetIDs) > 0 {
-			args = append(args, assetIDContainments(f.companyAssetIDs))
-			anchored = fmt.Sprintf("f.asset_ids @> ANY($%d::jsonb[])", len(args))
-		}
-		// No live asset: attributed through the task's company scope only.
 		args = append(args, f.companyID)
-		conds = append(conds, fmt.Sprintf(`(%s
-			OR ((
-				jsonb_array_length(COALESCE(f.asset_ids, '[]'::jsonb)) = 0
-				OR NOT EXISTS (
-					SELECT 1 FROM jsonb_array_elements_text(f.asset_ids) e(v)
-					JOIN assets a ON a.id = e.v::bigint
-				)
-			) AND EXISTS (
-				SELECT 1 FROM task_scope ts
-				WHERE ts.task_id = f.task_id AND ts.kind = 'company' AND ts.company_id = $%d
-			)))`, anchored, len(args)))
+		conds = append(conds, fmt.Sprintf(`EXISTS (
+			SELECT 1
+			FROM finding_asset_refs far
+			JOIN asset_refs r ON r.id = far.asset_ref_id
+			JOIN asset_owner_scopes s ON s.id = r.owner_scope_id
+			WHERE far.finding_id = f.id
+			  AND s.kind = 'company'
+			  AND s.company_id = $%d
+		)`, len(args)))
 	}
 	if query := strings.TrimSpace(f.Query); query != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query)
 		args = append(args, "%"+escaped+"%")
 		placeholder := fmt.Sprintf("$%d", len(args))
-		conds = append(conds, fmt.Sprintf(`(
+		structured := fmt.Sprintf(`(
 			COALESCE(f.name, '') ILIKE %s ESCAPE '\' OR
 			f.vulnclass ILIKE %s ESCAPE '\' OR
 			f.summary ILIKE %s ESCAPE '\' OR
-			f.evidence ILIKE %s ESCAPE '\' OR
-			COALESCE(f.report, '') ILIKE %s ESCAPE '\' OR
-			COALESCE(f.report_zh, '') ILIKE %s ESCAPE '\'
-		)`, placeholder, placeholder, placeholder, placeholder, placeholder, placeholder))
+			COALESCE(t.description, '') ILIKE %s ESCAPE '\' OR
+			EXISTS (
+				SELECT 1
+				FROM finding_asset_refs far
+				JOIN asset_refs sr ON sr.id = far.asset_ref_id
+				WHERE far.finding_id = f.id
+				  AND (
+				      COALESCE(sr.display_name, '') ILIKE %s ESCAPE '\' OR
+				      COALESCE(sr.ref_key, '') ILIKE %s ESCAPE '\'
+				  )
+			)
+		)`, placeholder, placeholder, placeholder, placeholder, placeholder, placeholder)
+		if f.IncludeBodySearch {
+			structured += fmt.Sprintf(` OR f.evidence ILIKE %s ESCAPE '\' OR
+				COALESCE(f.report, '') ILIKE %s ESCAPE '\' OR
+				COALESCE(f.report_zh, '') ILIKE %s ESCAPE '\'`,
+				placeholder, placeholder, placeholder)
+		}
+		conds = append(conds, "("+structured+")")
+	}
+	if f.ActiveRetest {
+		conds = append(conds, `EXISTS (
+			SELECT 1 FROM finding_retests rt
+			WHERE rt.finding_id = f.id AND rt.status IN ('pending','running')
+		)`)
 	}
 	if len(conds) == 0 {
 		return "", args
@@ -1164,24 +1177,26 @@ type FindingTaskOption struct {
 // FindingStats returns whole-table counts (by severity, pending, and report
 // stage) and the sorted set of distinct vuln classes.
 func (d *DB) FindingStats() (*FindingStats, error) {
-	return d.FindingStatsForCompany("")
+	return d.FindingStatsForFilter(FindingFilter{})
 }
 
-// FindingStatsForCompany is FindingStats narrowed by the Company rule of
-// FindingFilter, so the stat cards count the same findings as the list. Empty
-// company = whole table. A company view leaves out archived (cold) tasks: their
-// aggregates carry no asset or company attribution.
+// FindingStatsForCompany is kept for callers that only narrow by company.
 func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
+	return d.FindingStatsForFilter(FindingFilter{Company: company})
+}
+
+// FindingStatsForFilter computes aggregates with the same filter application
+// as list, grouping, asset-tree and export queries, so stat cards can count the
+// current result set instead of a separately-defined global slice. Archived
+// task aggregates are included only for the completely unfiltered whole-table
+// view (their rows carry no current asset/company attribution).
+func (d *DB) FindingStatsForFilter(filter FindingFilter) (*FindingStats, error) {
 	st := &FindingStats{VulnClasses: []string{}, Tasks: []FindingTaskOption{}}
-	f, err := d.resolveCompany(FindingFilter{Company: company})
+	f, err := d.applyAssetScope(filter)
 	if err != nil {
 		return nil, err
 	}
 	where, args := f.where()
-	and := " WHERE "
-	if where != "" {
-		and = where + " AND "
-	}
 	const from = ` FROM findings f LEFT JOIN tasks t ON f.task_id = t.id`
 	err = d.QueryRow(`SELECT
 		COUNT(*),
@@ -1195,7 +1210,16 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := d.Query(`SELECT DISTINCT f.vulnclass`+from+and+`f.vulnclass <> '' ORDER BY f.vulnclass`, args...)
+	// Facets apply every filter except their own dimension, so selecting one
+	// vulnerability class or task does not make the other options disappear.
+	vf := f
+	vf.VulnClass = ""
+	vwhere, vargs := vf.where()
+	vand := " WHERE "
+	if vwhere != "" {
+		vand = vwhere + " AND "
+	}
+	rows, err := d.Query(`SELECT DISTINCT f.vulnclass`+from+vand+`f.vulnclass <> '' ORDER BY f.vulnclass`, vargs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1214,9 +1238,16 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 	// Task dropdown: tasks that have findings, with description (empty after the
 	// task is deleted; the frontend falls back to the id) and count, the most
 	// recently found first.
-	trows, err := d.Query(`SELECT f.task_id, COALESCE(t.name, ''), COALESCE(t.description, ''), COUNT(*)`+from+and+`f.task_id IS NOT NULL
+	tf := f
+	tf.TaskID = ""
+	twhere, targs := tf.where()
+	taskAnd := " WHERE "
+	if twhere != "" {
+		taskAnd = twhere + " AND "
+	}
+	trows, err := d.Query(`SELECT f.task_id, COALESCE(t.name, ''), COALESCE(t.description, ''), COUNT(*)`+from+taskAnd+`f.task_id IS NOT NULL
 		GROUP BY f.task_id, t.name, t.description
-		ORDER BY MAX(f.created_at) DESC`, args...)
+		ORDER BY MAX(f.created_at) DESC`, targs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1231,7 +1262,7 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 	if err := trows.Err(); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(company) != "" {
+	if f.companyID != 0 || where != "" {
 		return st, nil
 	}
 	archived, err := d.archivedTaskAggregates()

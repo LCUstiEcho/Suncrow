@@ -43,6 +43,7 @@ import type {
   AssetPlaneOverview,
   AssetPlaneRelationStat,
   Company,
+  CompanyDecisionSummary,
   CompanyRiskAssets,
   ScanJob,
   ScopeRow,
@@ -71,6 +72,7 @@ import {
 } from "../../assets/_components/asset-relation-labels";
 import { CompanyAssetAnalyticsSection } from "./_components/company-asset-analytics";
 import { CompanyAssetSnapshotsSection } from "./_components/company-asset-snapshots";
+import { CompanyDecisionSummary as CompanyDecisionSummaryPanel } from "./_components/company-decision-summary";
 import { CompanyRiskAssetsSection } from "./_components/company-risk-assets";
 
 const PLANE_VALUES = ["external", "intranet", "cloud"] as const;
@@ -153,6 +155,7 @@ export default function CompanyDetailPage() {
   const [tenants, setTenants] = React.useState<AssetPlaneItem[]>([]);
   const [tenantError, setTenantError] = React.useState<string | null>(null);
   const [riskAssets, setRiskAssets] = React.useState<CompanyRiskAssets | null>(null);
+  const [decisionSummary, setDecisionSummary] = React.useState<CompanyDecisionSummary | null>(null);
   const [planeErrors, setPlaneErrors] = React.useState<PlaneErrors>({ intranet: null, cloud: null });
   const [sourcesManagerOpen, setSourcesManagerOpen] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
@@ -179,10 +182,11 @@ export default function CompanyDetailPage() {
         facets: false,
       }),
       api.companyRiskAssets(id),
+      api.companySummary(id),
     ]);
     if (seq !== requestSeq.current) return;
 
-    const [companyRes, countsRes, jobsRes, intranetRes, cloudRes, tenantsRes, riskRes] = results;
+    const [companyRes, countsRes, jobsRes, intranetRes, cloudRes, tenantsRes, riskRes, summaryRes] = results;
     if (companyRes.status === "fulfilled") {
       setCompany(companyRes.value.company);
       setScope(companyRes.value.scope ?? []);
@@ -225,6 +229,11 @@ export default function CompanyDetailPage() {
     } else {
       setRiskAssets(null);
     }
+    if (summaryRes.status === "fulfilled") {
+      setDecisionSummary(summaryRes.value);
+    } else {
+      setDecisionSummary(null);
+    }
     setPlaneErrors(nextErrors);
     setLoading(false);
   }, [id]);
@@ -239,6 +248,7 @@ export default function CompanyDetailPage() {
     setTenants([]);
     setTenantError(null);
     setRiskAssets(null);
+    setDecisionSummary(null);
     setPlaneErrors({ intranet: null, cloud: null });
     void load();
     return () => {
@@ -401,9 +411,24 @@ export default function CompanyDetailPage() {
         </CardContent>
       </Card>
 
+      <CompanyDecisionSummaryPanel
+        companyId={company.id}
+        companyName={company.name}
+        summary={decisionSummary}
+        loading={loading}
+        assetHref={assetHref}
+        onOpenSources={() => {
+          if (plane === "external") selectPlane("intranet");
+          setSourcesManagerOpen(true);
+        }}
+      />
+
+      <div id="asset-sources" />
       <CompanyRiskAssetsSection risk={riskAssets} loading={loading} assetHref={assetHref} />
       <CompanyAssetAnalyticsSection companyId={company.id} assetHref={assetHref} />
-      <CompanyAssetSnapshotsSection companyId={company.id} />
+      <div id="asset-snapshots">
+        <CompanyAssetSnapshotsSection companyId={company.id} />
+      </div>
 
       {plane === "external" ? (
         <ExternalPlaneContent counts={counts} scope={scope} jobs={jobs} typeLabel={typeLabel} assetHref={assetHref} />

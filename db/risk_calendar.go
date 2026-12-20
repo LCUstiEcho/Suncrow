@@ -886,18 +886,11 @@ ORDER BY far.finding_id, CASE WHEN r.plane='external' THEN 0 ELSE 1 END, r.id`, 
 func findingCompanyFilter(companyID int64, arg string) string {
 	return fmt.Sprintf(` AND (%s = 0
 		OR EXISTS (
-			SELECT 1 FROM jsonb_array_elements_text(COALESCE(f.asset_ids, '[]'::jsonb)) x
-			JOIN assets a ON a.id = x::bigint
-			WHERE a.company_id = %s)
-		OR EXISTS (
 			SELECT 1 FROM finding_asset_refs far
 			JOIN asset_refs r ON r.id = far.asset_ref_id
 			JOIN asset_owner_scopes s ON s.id = r.owner_scope_id
-			WHERE far.finding_id = f.id AND s.kind = 'company' AND s.company_id = %s)
-		OR EXISTS (
-			SELECT 1 FROM task_scope ts
-			WHERE ts.task_id = f.task_id AND ts.kind = 'company' AND ts.company_id = %s))`,
-		arg, arg, arg, arg)
+			WHERE far.finding_id = f.id AND s.kind = 'company' AND s.company_id = %s))`,
+		arg, arg)
 }
 
 func (s *RiskCalendarStore) assetNames(ctx context.Context, ids []int64) (map[int64]RiskCalendarAsset, error) {

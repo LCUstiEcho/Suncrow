@@ -146,6 +146,8 @@ type Server struct {
 	completionMu sync.Mutex
 
 	readyPG readyCache
+	readCacheMu sync.Mutex
+	readCache   map[string]queryCacheEntry
 
 	// Access Plane P1 execution runtime. Built lazily so servers that never
 	// enable Access do not run a dispatcher.
@@ -1114,6 +1116,12 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/scan/templates", perm.View, s.listScanTemplates)
 	s.handle(mux, "GET /api/scan/risk-calendar", perm.View, s.riskCalendar)
 	s.handle(mux, "POST /api/scan/risk-calendar/sync", perm.Operate, s.syncRiskCalendarNow)
+	s.handle(mux, "GET /api/scan/risk/matches", perm.View, s.listRiskMatches)
+	s.handle(mux, "GET /api/scan/risk/matches/{id}", perm.View, s.getRiskMatch)
+	s.handle(mux, "PATCH /api/scan/risk/matches/{id}/triage", perm.Operate, s.transitionRiskMatchTriage)
+	s.handle(mux, "PATCH /api/scan/risk/matches/{id}/evidence", perm.Operate, s.updateRiskMatchEvidence)
+	s.handle(mux, "POST /api/scan/risk/matches/{id}/links", perm.Operate, s.linkRiskMatchFinding)
+	s.handle(mux, "POST /api/scan/risk/matches/{id}/finding", perm.Operate, s.createFindingFromRiskMatch)
 	s.handle(mux, "GET /api/scan/fingerprints", perm.View, s.listWebFingerprintRules)
 	s.handle(mux, "GET /api/scan/fingerprints/expressions", perm.View, s.listWebFingerprintExpressions)
 	s.handle(mux, "POST /api/scan/fingerprints", perm.Operate, s.createWebFingerprintRule)
@@ -1293,6 +1301,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/assets/batch/archive", perm.Operate, s.batchArchiveExternalAssets)
 	s.handle(mux, "GET /api/assets/favicon", perm.View, s.assetFavicon)
 	s.handle(mux, "GET /api/assets/{id}", perm.View, s.getAsset)
+	s.handle(mux, "GET /api/assets/gaps", perm.View, s.listAssetCollectionGaps)
+	s.handle(mux, "POST /api/assets/gaps/refresh", perm.Operate, s.refreshAssetCollectionGaps)
+	s.handle(mux, "PATCH /api/assets/gaps/{id}", perm.Operate, s.updateAssetCollectionGap)
 	s.handle(mux, "GET /api/assets/{id}/links", perm.View, s.assetLinks)
 	s.handle(mux, "PATCH /api/assets/{id}/tags", perm.Operate, s.updateAssetTags)
 	s.handle(mux, "PATCH /api/assets/{id}/archive", perm.Operate, s.archiveExternalAsset)
@@ -1311,6 +1322,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/companies", perm.View, s.listCompanies)
 	s.handle(mux, "POST /api/companies", perm.SystemAdmin, s.createCompany)
 	s.handle(mux, "GET /api/companies/{id}", perm.View, s.getCompany)
+	s.handle(mux, "GET /api/companies/{id}/summary", perm.View, s.companySummary)
 	s.handle(mux, "GET /api/companies/{id}/risk-assets", perm.View, s.companyRiskAssets)
 	s.handle(mux, "GET /api/companies/{id}/asset-analytics", perm.View, s.companyAssetAnalytics)
 	s.handle(mux, "GET /api/companies/{id}/asset-snapshots", perm.View, s.listCompanyAssetSnapshots)
@@ -1352,6 +1364,11 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/exploration/findings/asset-tree", perm.View, s.findingAssetTree)
 	s.handle(mux, "GET /api/exploration/findings/stats", perm.View, s.findingStats)
 	s.handle(mux, "GET /api/exploration/findings/export", perm.View, s.findingsExport)
+	s.handle(mux, "POST /api/export-jobs/findings", perm.View, s.createFindingExportJob)
+	s.handle(mux, "GET /api/export-jobs/{id}", perm.View, s.getExportJob)
+	s.handle(mux, "GET /api/export-jobs/{id}/download", perm.View, s.downloadExportJob)
+	s.handle(mux, "POST /api/export-jobs/{id}/cancel", perm.Operate, s.cancelExportJob)
+	s.handle(mux, "POST /api/export-jobs/{id}/retry", perm.View, s.retryExportJob)
 	s.registerFindingTraffic(mux)
 	s.handle(mux, "GET /api/exploration/finding-cases/{case_id}", perm.View, s.getFindingCase)
 	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/merge", perm.Operate, s.mergeIntoFindingCase)
@@ -3158,7 +3175,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 			assets := s.resolveFindingAssets(fs)
 			out := make([]FindingDTO, 0, len(fs))
 			for _, f := range fs {
-				out = append(out, findingFromDB(f, assets))
+				out = append(out, findingListFromDB(f, assets))
 			}
 			s.attachFindingCaseIDs(out)
 			writeJSON(w, 200, out)
@@ -3174,7 +3191,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		assets := s.resolveFindingAssets(fs)
 		out := make([]FindingDTO, 0, len(fs))
 		for _, f := range fs {
-			out = append(out, findingFromDB(f, assets))
+			out = append(out, findingListFromDB(f, assets))
 		}
 		s.attachFindingCaseIDs(out)
 		writeJSON(w, 200, map[string]any{"items": out, "total": total, "page": page, "page_size": limit})
@@ -3285,13 +3302,16 @@ func (s *Server) resolveAssetIDs(ids []int64) map[int64]*db.Asset {
 // findingStats serves the whole-table aggregates (stat cards + vuln-class filter)
 // for the paginated Findings page.
 func (s *Server) findingStats(w http.ResponseWriter, r *http.Request) {
-	// company narrows the cards to the sidebar's company, with the list's rule.
-	st, err := s.m.pg.FindingStatsForCompany(r.URL.Query().Get("company"))
+	// Counts and facets use the same filter application as the list, group,
+	// asset-tree and export endpoints.
+	value, err := s.cachedJSONRead(r.Context(), principalFromContext(r), "finding-stats", r.URL.Query(), 15*time.Second, func() (any, error) {
+		return s.m.pg.FindingStatsForFilter(findingFilterFromQuery(r.URL.Query()))
+	})
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, st)
+	writeJSON(w, 200, value)
 }
 
 // getFinding returns one finding by its standalone-table id (DTO finding_id),

@@ -6,11 +6,14 @@ import {
   BuildingIcon,
   ChevronRightIcon,
   CircleDashedIcon,
+  CloudIcon,
   GlobeIcon,
+  HardDriveIcon,
   LayoutTemplateIcon,
   LinkIcon,
   type LucideIcon,
   NetworkIcon,
+  PackageIcon,
   RefreshCwIcon,
   SearchIcon,
   SmartphoneIcon,
@@ -31,6 +34,9 @@ const KIND_ICON: Record<FindingAssetKind, LucideIcon> = {
   app: SmartphoneIcon,
   service: LayoutTemplateIcon,
   endpoint: LinkIcon,
+  intranet: HardDriveIcon,
+  cloud: CloudIcon,
+  asset_ref: PackageIcon,
   none: CircleDashedIcon,
 };
 
@@ -42,6 +48,9 @@ const KIND_LABEL: Record<FindingAssetKind, string> = {
   app: t("App"),
   service: t("Service"),
   endpoint: t("Endpoint"),
+  intranet: t("Intranet"),
+  cloud: t("Cloud"),
+  asset_ref: t("Asset"),
   none: t("Unlinked"),
 };
 
@@ -79,7 +88,10 @@ function hostOf(label: string): string {
 // the host domain/IP is already on the line above — deep nodes are narrow to begin with, and repeating the host would
 // truncate the port and path, which carry the real information. The full value stays in the title and breadcrumbs.
 function shortLabel(node: FindingAssetNode, parent?: FindingAssetNode): string {
+  if (node.kind === "intranet") return t("Intranet");
+  if (node.kind === "cloud") return t("Cloud");
   if (!parent) return node.label;
+  if (parent.kind === node.kind && node.kind === "asset_ref") return node.label;
 
   // Subdomains hang under their root domain: drop the root-domain suffix and keep only their own segment.
   if (node.kind === "subdomain" && node.label.endsWith(`.${parent.label}`)) {

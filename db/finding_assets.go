@@ -1,9 +1,7 @@
 package db
 
 import (
-	"encoding/json"
 	"net"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,8 +21,8 @@ import (
 // ---------------------------------------------------------------------------
 
 // FindingUnassignedAsset is the node key of the "unlinked assets" bucket, and
-// also the filter sentinel for the list API: it matches findings whose
-// asset_ids is empty, or whose referenced assets have been deleted.
+// also the filter sentinel for the list API: it matches findings that have no
+// row in finding_asset_refs.
 const FindingUnassignedAsset = "__none__"
 
 // findingAssetTreeMaxNodes is the node cap returned to the frontend. Beyond it,
@@ -40,9 +38,11 @@ const findingAssetTreeMaxNodes = 3000
 type FindingAssetNode struct {
 	Key       string `json:"key"`
 	Parent    string `json:"parent,omitempty"`
-	Kind      string `json:"kind"` // company|root_domain|subdomain|ip|service|app|endpoint|none
+	Kind      string `json:"kind"` // company|root_domain|subdomain|ip|service|app|endpoint|intranet|cloud|asset_ref|none
 	Label     string `json:"label"`
 	AssetID   int64  `json:"asset_id,omitempty"`
+	RefID     int64  `json:"ref_id,omitempty"`
+	Plane     string `json:"plane,omitempty"`
 	CompanyID int64  `json:"company_id,omitempty"`
 	// Self is the number of findings attached directly to this asset; Total
 	// includes all descendants, deduplicated by finding (a finding attached to
@@ -140,14 +140,14 @@ func scanAssetRows(rows interface {
 type findingAssetHit struct {
 	severity string
 	ts       time.Time
-	assetIDs []int64
+	refIDs   []int64
 }
 
 // BuildFindingAssetTree builds the asset tree under the current filter.
 // AssetScope itself does not participate (otherwise the tree would collapse
 // into a single chain around the selected node).
-// Company does participate: the tree then holds only that company's assets,
-// and its findings with no live asset land in the unlinked bucket.
+// Company does participate through finding_asset_refs -> asset_refs ->
+// asset_owner_scopes. Findings without a unified asset link stay unassigned.
 func (d *DB) BuildFindingAssetTree(f FindingFilter) (*FindingAssetTree, error) {
 	f, err := d.resolveCompany(f)
 	if err != nil {
@@ -162,39 +162,25 @@ func (d *DB) BuildFindingAssetTree(f FindingFilter) (*FindingAssetTree, error) {
 // incomplete.
 func (d *DB) buildFindingAssetTree(f FindingFilter, maxNodes int) (*FindingAssetTree, error) {
 	f.AssetScope = ""
-	f.assetIDs, f.assetNone, f.assetMiss = nil, false, false
+	f.assetRefIDs, f.assetNone, f.assetMiss = nil, false, false
 	where, args := f.where()
 
-	rows, err := d.Query(`SELECT COALESCE(f.severity,''), f.created_at,
-       COALESCE(f.asset_ids::text,'[]')
+	rows, err := d.Query(`SELECT f.id, COALESCE(f.severity,''), f.created_at
 FROM findings f LEFT JOIN tasks t ON f.task_id = t.id`+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	hits := []findingAssetHit{}
-	assetIDs := map[int64]bool{}
-	companyAssets := make(map[int64]bool, len(f.companyAssetIDs))
-	for _, id := range f.companyAssetIDs {
-		companyAssets[id] = true
-	}
+	findingIDs := []int64{}
 	for rows.Next() {
+		var id int64
 		var h findingAssetHit
-		var aidsJSON string
-		if err := rows.Scan(&h.severity, &h.ts, &aidsJSON); err != nil {
+		if err := rows.Scan(&id, &h.severity, &h.ts); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		_ = json.Unmarshal([]byte(aidsJSON), &h.assetIDs)
-		if f.companyID > 0 {
-			// Under a company, a finding hangs only off that company's assets.
-			h.assetIDs = slices.DeleteFunc(h.assetIDs, func(id int64) bool { return !companyAssets[id] })
-		}
-		for _, id := range h.assetIDs {
-			if id > 0 {
-				assetIDs[id] = true
-			}
-		}
 		hits = append(hits, h)
+		findingIDs = append(findingIDs, id)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -203,14 +189,124 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id`+where, args...)
 	rows.Close()
 
 	tree := &FindingAssetTree{Nodes: []FindingAssetNode{}, FindingTotal: len(hits)}
-	byID, err := d.loadFindingAssetRows(assetIDs)
+	if len(findingIDs) == 0 {
+		return tree, nil
+	}
+
+	type findingRefRow struct {
+		findingID int64
+		refID     int64
+		plane     string
+		kind      string
+		localID   int64
+		companyID int64
+		label     string
+	}
+	refRows, err := d.Query(`
+SELECT far.finding_id, r.id, r.plane, r.kind, COALESCE(r.local_id,0),
+       COALESCE(CASE WHEN s.kind='company' THEN s.company_id ELSE 0 END, 0),
+       COALESCE(NULLIF(r.display_name,''), NULLIF(r.ref_key,''), '')
+FROM finding_asset_refs far
+JOIN asset_refs r ON r.id = far.asset_ref_id
+JOIN asset_owner_scopes s ON s.id = r.owner_scope_id
+WHERE far.finding_id = ANY($1::bigint[])
+ORDER BY far.finding_id, r.id`, findingIDs)
+	if err != nil {
+		return nil, err
+	}
+	refsByFinding := map[int64][]int64{}
+	refsByID := map[int64]findingRefRow{}
+	externalAssetIDs := map[int64]bool{}
+	companyIDs := map[int64]bool{}
+	for refRows.Next() {
+		var ref findingRefRow
+		if err := refRows.Scan(&ref.findingID, &ref.refID, &ref.plane, &ref.kind,
+			&ref.localID, &ref.companyID, &ref.label); err != nil {
+			refRows.Close()
+			return nil, err
+		}
+		refsByFinding[ref.findingID] = append(refsByFinding[ref.findingID], ref.refID)
+		refsByID[ref.refID] = ref
+		if ref.companyID > 0 {
+			companyIDs[ref.companyID] = true
+		}
+		if ref.plane == "external" && ref.localID > 0 {
+			externalAssetIDs[ref.localID] = true
+		}
+	}
+	if err := refRows.Err(); err != nil {
+		refRows.Close()
+		return nil, err
+	}
+	refRows.Close()
+	for i, id := range findingIDs {
+		hits[i].refIDs = refsByFinding[id]
+	}
+
+	byID, err := d.loadFindingAssetRows(externalAssetIDs)
 	if err != nil {
 		return nil, err
 	}
 
 	nodes, parentOf := d.assembleFindingAssetNodes(byID)
+	if err := d.ensureFindingCompanyNodes(nodes, companyIDs); err != nil {
+		return nil, err
+	}
 	if err := d.attachCompanyNodes(nodes, parentOf); err != nil {
 		return nil, err
+	}
+
+	refNodeKey := map[int64]string{}
+	for _, ref := range refsByID {
+		if ref.plane == "external" && ref.localID > 0 {
+			if node := nodes[assetKey(ref.localID)]; node != nil {
+				node.RefID = ref.refID
+				node.Plane = ref.plane
+				refNodeKey[ref.refID] = node.Key
+				continue
+			}
+		}
+		groupKey := "p:" + strconv.FormatInt(ref.companyID, 10) + ":" + ref.plane
+		group, ok := nodes[groupKey]
+		if !ok {
+			label := ref.plane
+			switch ref.plane {
+			case "intranet":
+				label = "Intranet"
+			case "cloud":
+				label = "Cloud"
+			case "external":
+				label = "External"
+			}
+			if ref.companyID == 0 {
+				label = "Unassigned · " + label
+			}
+			group = &FindingAssetNode{
+				Key: groupKey, Kind: ref.plane, Label: label,
+				CompanyID: ref.companyID, Plane: ref.plane,
+			}
+			nodes[groupKey] = group
+			if ref.companyID > 0 {
+				if companyNode, ok := nodes[companyKey(ref.companyID)]; ok {
+					group.Parent = companyNode.Key
+					parentOf[groupKey] = companyNode.Key
+				}
+			}
+		}
+		leafKey := "x:" + strconv.FormatInt(ref.refID, 10)
+		leafLabel := strings.TrimSpace(ref.label)
+		if leafLabel == "" {
+			leafLabel = ref.kind
+		}
+		if leafLabel == "" {
+			leafLabel = "Asset #" + strconv.FormatInt(ref.refID, 10)
+		}
+		nodes[leafKey] = &FindingAssetNode{
+			Key: leafKey, Parent: groupKey, Kind: "asset_ref", Label: leafLabel,
+			RefID: ref.refID, Plane: ref.plane, CompanyID: ref.companyID,
+		}
+		parentOf[leafKey] = groupKey
+		refNodeKey[ref.refID] = leafKey
 	}
 
 	// Counting: a finding walks up the ancestor chain of each of its assets,
@@ -221,13 +317,13 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id`+where, args...)
 	touched := map[string]bool{}
 	for _, h := range hits {
 		clear(touched)
-		var direct []*FindingAssetNode
-		for _, id := range h.assetIDs {
-			node := nodes[assetKey(id)]
+		direct := map[string]bool{}
+		for _, refID := range h.refIDs {
+			node := nodes[refNodeKey[refID]]
 			if node == nil {
 				continue
 			}
-			direct = append(direct, node)
+			direct[node.Key] = true
 			for key := node.Key; key != ""; key = parentOf[key] {
 				touched[key] = true
 			}
@@ -237,8 +333,8 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id`+where, args...)
 			unassigned.Self++
 			continue
 		}
-		for _, node := range direct {
-			node.Self++
+		for key := range direct {
+			nodes[key].Self++
 		}
 		for key := range touched {
 			countFinding(nodes[key], h)
@@ -564,6 +660,41 @@ func (d *DB) assembleFindingAssetNodes(byID map[int64]*assetRow) (map[string]*Fi
 // domains / IPs / apps) — the company layer only appears when an asset is
 // actually attributed to a company; unattributed assets stay top-level
 // themselves.
+func (d *DB) ensureFindingCompanyNodes(nodes map[string]*FindingAssetNode, ids map[int64]bool) error {
+	var want []int64
+	for id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := nodes[companyKey(id)]; ok {
+			continue
+		}
+		want = append(want, id)
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	rows, err := d.Query(`SELECT id, COALESCE(name,'') FROM companies WHERE id = ANY($1::bigint[])`, want)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		if name == "" {
+			name = "Company #" + strconv.FormatInt(id, 10)
+		}
+		nodes[companyKey(id)] = &FindingAssetNode{
+			Key: companyKey(id), Kind: "company", Label: name, CompanyID: id,
+		}
+	}
+	return rows.Err()
+}
+
 func (d *DB) attachCompanyNodes(nodes map[string]*FindingAssetNode, parentOf map[string]string) error {
 	want := map[int64]bool{}
 	for _, n := range nodes {
@@ -671,7 +802,7 @@ func truncateFindingAssetTree(tree *FindingAssetTree, maxNodes int) {
 // tree must be built first and then the descendants collected.
 func (d *DB) applyAssetScope(f FindingFilter) (FindingFilter, error) {
 	scope := strings.TrimSpace(f.AssetScope)
-	f.assetIDs, f.assetNone, f.assetMiss = nil, false, false
+	f.assetRefIDs, f.assetNone, f.assetMiss = nil, false, false
 	if !strings.HasPrefix(scope, "c:") {
 		var err error
 		if f, err = d.resolveCompany(f); err != nil {
@@ -720,8 +851,8 @@ func (d *DB) applyAssetScope(f FindingFilter) (FindingFilter, error) {
 	for len(queue) > 0 {
 		key := queue[0]
 		queue = queue[1:]
-		if id := byKey[key].AssetID; id > 0 {
-			f.assetIDs = append(f.assetIDs, id)
+		if id := byKey[key].RefID; id > 0 {
+			f.assetRefIDs = append(f.assetRefIDs, id)
 		}
 		for _, child := range children[key] {
 			if seen[child.Key] {
@@ -731,27 +862,17 @@ func (d *DB) applyAssetScope(f FindingFilter) (FindingFilter, error) {
 			queue = append(queue, child.Key)
 		}
 	}
-	if len(f.assetIDs) == 0 {
+	if len(f.assetRefIDs) == 0 {
 		f.assetMiss = true
 	}
 	return f, nil
 }
 
-// assetIDContainments turns asset ids into the right-hand operand set of a
-// jsonb containment check, used with idx_findings_asset_ids (GIN
-// jsonb_path_ops).
-func assetIDContainments(ids []int64) []string {
-	out := make([]string, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, "["+strconv.FormatInt(id, 10)+"]")
-	}
-	return out
-}
-
-// resolveCompany turns Company into the owning company's id and asset ids.
-// An unknown or non-numeric id sets companyMiss, so the query matches nothing.
+// resolveCompany validates Company and records its id. Ownership is resolved
+// from finding_asset_refs -> asset_refs -> asset_owner_scopes in where(), so
+// task_scope-only findings are never silently presented as company-owned.
 func (d *DB) resolveCompany(f FindingFilter) (FindingFilter, error) {
-	f.companyID, f.companyAssetIDs, f.companyMiss = 0, nil, false
+	f.companyID, f.companyMiss = 0, false
 	raw := strings.TrimSpace(f.Company)
 	if raw == "" {
 		return f, nil
@@ -768,21 +889,6 @@ func (d *DB) resolveCompany(f FindingFilter) (FindingFilter, error) {
 	if !exists {
 		f.companyMiss = true
 		return f, nil
-	}
-	rows, err := d.Query(`SELECT id FROM assets WHERE company_id = $1`, id)
-	if err != nil {
-		return f, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var assetID int64
-		if err := rows.Scan(&assetID); err != nil {
-			return f, err
-		}
-		f.companyAssetIDs = append(f.companyAssetIDs, assetID)
-	}
-	if err := rows.Err(); err != nil {
-		return f, err
 	}
 	f.companyID = id
 	return f, nil

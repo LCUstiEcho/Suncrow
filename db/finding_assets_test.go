@@ -38,6 +38,18 @@ func seedTreeAsset(t *testing.T, d *DB, kind string, cols map[string]any) int64 
 	return id
 }
 
+func seedTreeAssetRef(t *testing.T, d *DB, assetID int64, plane string, scopeID int64, key string) int64 {
+	t.Helper()
+	var id int64
+	if err := d.QueryRow(`
+		INSERT INTO asset_refs(owner_scope_id, plane, kind, ref_key, local_id, display_name)
+		VALUES ($1, $2, 'test_asset', $3, $4, $3)
+		RETURNING id`, scopeID, plane, key, assetID).Scan(&id); err != nil {
+		t.Fatalf("seed %s asset ref: %v", plane, err)
+	}
+	return id
+}
+
 func nodeByKey(tree *FindingAssetTree, key string) *FindingAssetNode {
 	for i := range tree.Nodes {
 		if tree.Nodes[i].Key == key {
@@ -68,6 +80,10 @@ func TestBuildFindingAssetTree(t *testing.T) {
 	const root = "tree-test.example"
 	const sub = "api.tree-test.example"
 	defer cleanupTreeFixtures(d, tk.ID, root)
+	scope, err := d.AssetPlanes().ResolveOwnerScope("unassigned", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rootID := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": root, "root_domain": root})
 	subID := seedTreeAsset(t, d, "subdomain", map[string]any{"domain": sub, "root_domain": root})
 	svcID := seedTreeAsset(t, d, "service", map[string]any{
@@ -76,6 +92,9 @@ func TestBuildFindingAssetTree(t *testing.T) {
 	epID := seedTreeAsset(t, d, "endpoint", map[string]any{
 		"domain": sub, "root_domain": root, "url": "https://" + sub + "/admin", "port": 443, "method": "GET",
 	})
+	for i, assetID := range []int64{rootID, subID, svcID, epID} {
+		seedTreeAssetRef(t, d, assetID, "external", scope.ID, fmt.Sprintf("tree-%d-%d", tk.ID, i))
+	}
 	// Another service under the same domain, with no findings attached — it must
 	// not appear in the tree.
 	seedTreeAsset(t, d, "service", map[string]any{
@@ -92,7 +111,7 @@ func TestBuildFindingAssetTree(t *testing.T) {
 	if _, err := d.AddFinding(tk.ID, 0, "Info", "information disclosure", "low", "s", "e", "w", []int64{svcID}); err != nil {
 		t.Fatal(err)
 	}
-	// The asset row does not exist (deleted asset) → the unlinked bucket.
+	// No asset_ref link exists → the unlinked bucket.
 	if _, err := d.AddFinding(tk.ID, 0, "Misc", "orphan", "medium", "s", "e", "w", []int64{999000111}); err != nil {
 		t.Fatal(err)
 	}
@@ -180,9 +199,16 @@ func TestFindingAssetScopeFilter(t *testing.T) {
 	const sub = "api.scope-test.example"
 	const other = "other-scope-test.example"
 	defer cleanupTreeFixtures(d, tk.ID, root, other)
+	scope, err := d.AssetPlanes().ResolveOwnerScope("unassigned", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rootID := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": root, "root_domain": root})
 	subID := seedTreeAsset(t, d, "subdomain", map[string]any{"domain": sub, "root_domain": root})
 	otherID := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": other, "root_domain": other})
+	for i, assetID := range []int64{rootID, subID, otherID} {
+		seedTreeAssetRef(t, d, assetID, "external", scope.ID, fmt.Sprintf("scope-%d-%d", tk.ID, i))
+	}
 
 	if _, err := d.AddFinding(tk.ID, 0, "A", "on the subdomain", "high", "s", "e", "w", []int64{subID}); err != nil {
 		t.Fatal(err)
@@ -193,10 +219,7 @@ func TestFindingAssetScopeFilter(t *testing.T) {
 	if _, err := d.AddFinding(tk.ID, 0, "C", "without an asset", "high", "s", "e", "w", nil); err != nil {
 		t.Fatal(err)
 	}
-	// A finding pointing at a deleted asset is just as "unlinked" as one with an
-	// empty asset_ids — the tree's bucket takes it in, and the list filter must
-	// find it too; if the two disagree, the number on the bucket ends up larger
-	// than the rows shown after clicking through.
+	// A legacy asset id without a unified asset_ref link is also unlinked.
 	if _, err := d.AddFinding(tk.ID, 0, "D", "asset deleted", "high", "s", "e", "w", []int64{999000333}); err != nil {
 		t.Fatal(err)
 	}
@@ -246,10 +269,9 @@ func TestFindingAssetScopeFilter(t *testing.T) {
 }
 
 // TestFindingCompanyScopeFilter pins the company attribution rule. A finding
-// belongs to company C when one of its live assets has company_id = C. With no
-// live asset (empty asset_ids, or only deleted asset ids) it belongs to C only
-// when its task has a task_scope row of kind 'company' for C. Otherwise it
-// shows under "all companies" only. Unknown and non-numeric ids match nothing.
+// belongs to company C only when one of its finding_asset_refs points to an
+// asset_ref owned by C. Task scope and legacy asset_ids do not provide a
+// fallback. Unknown and non-numeric ids match nothing.
 func TestFindingCompanyScopeFilter(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {
@@ -298,8 +320,19 @@ func TestFindingCompanyScopeFilter(t *testing.T) {
 	t.Cleanup(func() { cleanupTreeFixtures(d, 0, rootA, rootB, rootGone) })
 	assetA := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": rootA, "root_domain": rootA, "company_id": companyA})
 	assetB := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": rootB, "root_domain": rootB, "company_id": companyB})
-	// An asset of company A that is deleted: the finding left on it has no live asset.
-	gone := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": rootGone, "root_domain": rootGone, "company_id": companyA})
+	// An asset of company B that is deleted: the unified ref keeps its ownership.
+	gone := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": rootGone, "root_domain": rootGone, "company_id": companyB})
+	scopeA, err := d.AssetPlanes().ResolveOwnerScope("", companyA, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopeB, err := d.AssetPlanes().ResolveOwnerScope("", companyB, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedTreeAssetRef(t, d, assetA, "external", scopeA.ID, fmt.Sprintf("company-a-%d", stamp))
+	seedTreeAssetRef(t, d, assetB, "external", scopeB.ID, fmt.Sprintf("company-b-%d", stamp))
+	seedTreeAssetRef(t, d, gone, "external", scopeB.ID, fmt.Sprintf("company-gone-%d", stamp))
 
 	add := func(task int64, name string, assets []int64) {
 		t.Helper()
@@ -324,9 +357,9 @@ func TestFindingCompanyScopeFilter(t *testing.T) {
 		want []string
 	}{
 		{"own asset only", FindingFilter{Company: idA}, []string{"a-on-asset"}},
-		{"task-scoped unanchored and deleted asset", FindingFilter{Company: idB}, []string{"b-on-asset", "b-unanchored", "b-deleted-asset"}},
-		{"asset_scope c: matches Company", FindingFilter{AssetScope: companyKey(companyB)}, []string{"b-on-asset", "b-unanchored", "b-deleted-asset"}},
-		{"company without assets", FindingFilter{Company: idE}, []string{"e-unanchored"}},
+		{"own unified refs only", FindingFilter{Company: idB}, []string{"b-on-asset", "b-deleted-asset"}},
+		{"asset_scope c: matches Company", FindingFilter{AssetScope: companyKey(companyB)}, []string{"b-on-asset", "b-deleted-asset"}},
+		{"company without assets", FindingFilter{Company: idE}, nil},
 		{"nonexistent company", FindingFilter{Company: "999000444"}, nil},
 		{"nonexistent company node", FindingFilter{AssetScope: "c:999000444"}, nil},
 		{"non-numeric company", FindingFilter{Company: "abc"}, nil},
@@ -358,14 +391,14 @@ func TestFindingCompanyScopeFilter(t *testing.T) {
 		t.Fatalf("all companies: want the unscoped finding, got %d err=%v", len(items), err)
 	}
 
-	// The asset tree keeps the company: B's tree holds B's asset and the
-	// unlinked bucket (its 2 findings with no live asset), never company A.
+	// The asset tree keeps the company: B's tree holds B's unified refs and
+	// never company A or findings without an asset link.
 	tree, err := d.BuildFindingAssetTree(FindingFilter{Company: idB})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tree.FindingTotal != 3 {
-		t.Fatalf("tree under B: want 3 findings, got %d", tree.FindingTotal)
+	if tree.FindingTotal != 2 {
+		t.Fatalf("tree under B: want 2 findings, got %d", tree.FindingTotal)
 	}
 	keys := map[string]FindingAssetNode{}
 	for _, n := range tree.Nodes {
@@ -380,8 +413,8 @@ func TestFindingCompanyScopeFilter(t *testing.T) {
 	if _, ok := keys[assetKey(assetB)]; !ok {
 		t.Fatalf("tree under B misses its asset: %+v", tree.Nodes)
 	}
-	if n := keys[FindingUnassignedAsset]; n.Total != 2 {
-		t.Fatalf("tree under B: want 2 unlinked findings, got %+v", n)
+	if _, ok := keys[FindingUnassignedAsset]; ok {
+		t.Fatalf("tree under B must not contain unlinked findings: %+v", tree.Nodes)
 	}
 
 	// The stat cards count with the same rule as the list.
@@ -389,10 +422,71 @@ func TestFindingCompanyScopeFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Total != 3 || st.High != 3 || len(st.Tasks) != 1 || st.Tasks[0].ID != taskB {
-		t.Fatalf("stats under B: want 3 high findings of task %d, got %+v", taskB, st)
+	if st.Total != 2 || st.High != 2 || len(st.Tasks) != 1 || st.Tasks[0].ID != taskB {
+		t.Fatalf("stats under B: want 2 high findings of task %d, got %+v", taskB, st)
 	}
 	if st, err := d.FindingStatsForCompany("999000444"); err != nil || st.Total != 0 {
 		t.Fatalf("stats under a nonexistent company: want 0, got %+v err=%v", st, err)
+	}
+}
+
+// A ref-only finding (legacy asset_ids is empty) must be visible through every
+// unified read path across external, intranet and cloud planes.
+func TestFindingRefOnlyCoverageAcrossPlanes(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+
+	stamp := time.Now().UnixNano()
+	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("ref-only-%d", stamp), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Companies().DeleteCompanyWithAssets(companyID, true) //nolint:errcheck
+	tk, err := d.CreateTask("ref-only finding", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.DeleteTask(tk.ID) //nolint:errcheck
+	scope, err := d.AssetPlanes().ResolveOwnerScope("", companyID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fid, err := d.AddFinding(tk.ID, 0, "RefOnly", "linked only through unified refs", "high", "s", "e", "w", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.DeleteFinding(fid) //nolint:errcheck
+	for _, plane := range []string{"external", "intranet", "cloud"} {
+		refID := assetPlaneTestRef(t, d, scope.ID, plane, "test_ref", fmt.Sprintf("ref-only-%s-%d", plane, stamp), fmt.Sprintf("Ref only %s", plane))
+		if _, err := d.Exec(`INSERT INTO finding_asset_refs(finding_id, asset_ref_id, source_kind) VALUES ($1,$2,'test')`, fid, refID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	items, total, err := d.ListFindingsPage(FindingFilter{Company: strconv.FormatInt(companyID, 10)}, 1, 20)
+	if err != nil || total != 1 || len(items) != 1 || items[0].ID != fid {
+		t.Fatalf("company list: total=%d len=%d err=%v", total, len(items), err)
+	}
+	stats, err := d.FindingStatsForFilter(FindingFilter{Company: strconv.FormatInt(companyID, 10), Severity: "high"})
+	if err != nil || stats.Total != 1 || stats.High != 1 {
+		t.Fatalf("filtered stats: %+v err=%v", stats, err)
+	}
+	tree, err := d.BuildFindingAssetTree(FindingFilter{Company: strconv.FormatInt(companyID, 10)})
+	if err != nil || tree.FindingTotal != 1 {
+		t.Fatalf("tree: total=%v err=%v", tree, err)
+	}
+	for _, plane := range []string{"intranet", "cloud"} {
+		scopeKey := "p:" + strconv.FormatInt(companyID, 10) + ":" + plane
+		if node := nodeByKey(tree, scopeKey); node == nil || node.Total != 1 {
+			t.Fatalf("tree missing %s plane node: %+v", plane, tree.Nodes)
+		}
+	}
+	exported, err := d.ListFindingsForExport(FindingFilter{Company: strconv.FormatInt(companyID, 10)}, nil)
+	if err != nil || len(exported) != 1 || exported[0].ID != fid {
+		t.Fatalf("export: len=%d err=%v", len(exported), err)
 	}
 }

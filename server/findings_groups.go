@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/LCUstiEcho/suncrow/db"
@@ -33,10 +34,12 @@ func findingFilterFromQuery(q url.Values) db.FindingFilter {
 		Status:             normFilter(q.Get("status")),
 		ReportState:        normFilter(q.Get("report_state")),
 		VerificationStatus: normFilter(q.Get("verification_status")),
+		ActiveRetest:       q.Get("retest") == "active",
 		VulnClass:          normFilter(q.Get("vulnclass")),
 		// task_id (independent of the task param, which switches to the per-task-node branch): filters the global table by task.
 		TaskID:     normFilter(q.Get("task_id")),
 		Query:      q.Get("q"),
+		IncludeBodySearch: q.Get("include_body") == "1",
 		Sort:       q.Get("sort"),
 		AssetScope: strings.TrimSpace(q.Get("asset_scope")),
 		// company is the sidebar switcher; it also narrows the asset tree.
@@ -49,12 +52,14 @@ func findingFilterFromQuery(q url.Values) db.FindingFilter {
 // findingAssetTree serves the "by asset" view's left-hand tree: every asset that
 // carries at least one matching finding, plus the ancestors needed to place it.
 func (s *Server) findingAssetTree(w http.ResponseWriter, r *http.Request) {
-	tree, err := s.m.pg.BuildFindingAssetTree(findingFilterFromQuery(r.URL.Query()))
+	value, err := s.cachedJSONRead(r.Context(), principalFromContext(r), "finding-asset-tree", r.URL.Query(), 15*time.Second, func() (any, error) {
+		return s.m.pg.BuildFindingAssetTree(findingFilterFromQuery(r.URL.Query()))
+	})
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, tree)
+	writeJSON(w, 200, value)
 }
 
 // findingGroups serves the task-group page used by the global findings view.

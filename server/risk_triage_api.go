@@ -1,0 +1,226 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/LCUstiEcho/suncrow/db"
+)
+
+func riskPrincipalID(s *Server, r *http.Request) *int64 {
+	if p := s.requestPrincipal(r); p != nil && p.User != nil && p.User.ID > 0 {
+		id := p.User.ID
+		return &id
+	}
+	return nil
+}
+
+func riskPathID(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
+	return id, err == nil && id > 0
+}
+
+func riskWriteDBError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, db.ErrRiskMatchNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, db.ErrRiskRevisionConflict):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, db.ErrRiskInvalidTransition), errors.Is(err, db.ErrRiskEvidenceReference), errors.Is(err, db.ErrRiskFindingAssetMismatch):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	default:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	}
+}
+
+func (s *Server) listRiskMatches(w http.ResponseWriter, r *http.Request) {
+	pg := s.m.PG()
+	if pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "postgres is not configured")
+		return
+	}
+	q := r.URL.Query()
+	filter := db.RiskIntelQueueFilter{
+		State:      strings.TrimSpace(q.Get("state")),
+		Evidence:   strings.TrimSpace(q.Get("evidence")),
+		Exploit:    strings.TrimSpace(q.Get("exploitability")),
+		Query:      strings.TrimSpace(q.Get("q")),
+	}
+	if raw := strings.TrimSpace(q.Get("company_id")); raw != "" {
+		value, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || value < 0 {
+			writeErr(w, http.StatusBadRequest, "invalid company_id")
+			return
+		}
+		filter.CompanyID = value
+	}
+	if raw := strings.TrimSpace(q.Get("asset_ref_id")); raw != "" {
+		value, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || value <= 0 {
+			writeErr(w, http.StatusBadRequest, "invalid asset_ref_id")
+			return
+		}
+		filter.AssetRefID = value
+	}
+	filter.Limit, _ = strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+	filter.Offset, _ = strconv.Atoi(strings.TrimSpace(q.Get("offset")))
+	if raw := strings.TrimSpace(q.Get("linked")); raw != "" {
+		var linked bool
+		switch raw {
+		case "1", "true":
+			linked = true
+		case "0", "false":
+			linked = false
+		default:
+			writeErr(w, http.StatusBadRequest, "linked must be true or false")
+			return
+		}
+		filter.Linked = &linked
+	}
+	page, err := pg.RiskCalendar().ListQueue(r.Context(), filter)
+	if err != nil {
+		riskWriteDBError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) getRiskMatch(w http.ResponseWriter, r *http.Request) {
+	pg := s.m.PG()
+	if pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "postgres is not configured")
+		return
+	}
+	id, ok := riskPathID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid risk match id")
+		return
+	}
+	detail, err := pg.RiskCalendar().GetMatch(r.Context(), id)
+	if err != nil {
+		riskWriteDBError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) transitionRiskMatchTriage(w http.ResponseWriter, r *http.Request) {
+	pg := s.m.PG()
+	if pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "postgres is not configured")
+		return
+	}
+	id, ok := riskPathID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid risk match id")
+		return
+	}
+	var body struct {
+		State    string `json:"state"`
+		Reason   string `json:"reason"`
+		Revision int64  `json:"revision"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	match, err := pg.RiskCalendar().TransitionTriage(r.Context(), id, body.Revision, strings.TrimSpace(body.State), body.Reason, riskPrincipalID(s, r))
+	if err != nil {
+		riskWriteDBError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, match)
+}
+
+func (s *Server) updateRiskMatchEvidence(w http.ResponseWriter, r *http.Request) {
+	pg := s.m.PG()
+	if pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "postgres is not configured")
+		return
+	}
+	id, ok := riskPathID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid risk match id")
+		return
+	}
+	var body struct {
+		EvidenceLevel       string `json:"evidence_level"`
+		ExploitabilityState string `json:"exploitability_state"`
+		ReferenceKind       string `json:"reference_kind"`
+		ReferenceID         int64  `json:"reference_id"`
+		Reason              string `json:"reason"`
+		Revision            int64  `json:"revision"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	match, err := pg.RiskCalendar().UpdateEvidence(r.Context(), id, body.Revision, db.RiskIntelEvidenceInput{
+		EvidenceLevel: body.EvidenceLevel, ExploitabilityState: body.ExploitabilityState,
+		ReferenceKind: body.ReferenceKind, ReferenceID: body.ReferenceID, Reason: body.Reason,
+	}, riskPrincipalID(s, r))
+	if err != nil {
+		riskWriteDBError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, match)
+}
+
+func (s *Server) linkRiskMatchFinding(w http.ResponseWriter, r *http.Request) {
+	pg := s.m.PG()
+	if pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "postgres is not configured")
+		return
+	}
+	id, ok := riskPathID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid risk match id")
+		return
+	}
+	var body struct {
+		FindingID      int64  `json:"finding_id"`
+		Note           string `json:"note"`
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	link, err := pg.RiskCalendar().LinkFinding(r.Context(), id, body.FindingID, body.Note, body.IdempotencyKey, riskPrincipalID(s, r))
+	if err != nil {
+		riskWriteDBError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, link)
+}
+
+func (s *Server) createFindingFromRiskMatch(w http.ResponseWriter, r *http.Request) {
+	pg := s.m.PG()
+	if pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "postgres is not configured")
+		return
+	}
+	id, ok := riskPathID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid risk match id")
+		return
+	}
+	var body struct {
+		TaskID         int64  `json:"task_id"`
+		Note           string `json:"note"`
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	link, err := pg.RiskCalendar().CreateFindingFromRisk(r.Context(), id, body.TaskID, body.Note, body.IdempotencyKey, riskPrincipalID(s, r))
+	if err != nil {
+		riskWriteDBError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, link)
+}

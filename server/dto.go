@@ -646,6 +646,20 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 	return d
 }
 
+// findingListFromDB returns the bounded list projection. Long evidence, report
+// bodies, reasoning notes and traffic snapshots stay on the detail endpoint.
+func findingListFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
+	d := findingFromDB(f, assets)
+	d.Evidence = ""
+	d.Report = ""
+	d.ReportZH = ""
+	d.VerificationNote = ""
+	d.Counterevidence = ""
+	d.ConfidenceRationale = ""
+	d.TrafficBindings = nil
+	return d
+}
+
 // ---- Activity (frontend "Activity") ----
 
 type ActivityDTO struct {

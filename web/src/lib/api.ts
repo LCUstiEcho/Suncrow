@@ -31,6 +31,8 @@ import type {
   AssetBatchResult,
   AssetCandidateBatchResult,
   AssetCollection,
+  AssetCollectionGap,
+  AssetCollectionGapPage,
   AssetCollectionBackfillResult,
   AssetCompletion,
   AssetFacets,
@@ -98,6 +100,7 @@ import type {
   CompanyAssetAnalytics,
   CompanyAssetAnalyticsDays,
   CompanyAssetSnapshot,
+  CompanyDecisionSummary,
   CompanyAuthorization,
   CompanyAuthorizationCreate,
   CompanyRiskAssets,
@@ -112,6 +115,7 @@ import type {
   DeleteTaskResult,
   Edge,
   EvidenceBodyPreview,
+  ExportJob,
   ExplorationNodePage,
   ExplorationNodeQuery,
   Finding,
@@ -178,6 +182,12 @@ import type {
   ProxyNodeSummary,
   ProxyProbeResult,
   RiskCalendarResponse,
+  RiskIntelFindingLink,
+  RiskIntelMatchDetail,
+  RiskIntelQueuePage,
+  RiskEvidenceLevel,
+  RiskExploitabilityState,
+  RiskTriageState,
   SandboxPruneResult,
   SandboxStatusResponse,
   SandboxTaskRecreateResponse,
@@ -540,6 +550,7 @@ function findingFilterParams(q: Omit<FindingQuery, "page" | "pageSize">): URLSea
   if (q.status && q.status !== "all") p.set("status", q.status);
   if (q.reportState && q.reportState !== "all") p.set("report_state", q.reportState);
   if (q.verificationStatus && q.verificationStatus !== "all") p.set("verification_status", q.verificationStatus);
+  if (q.retest === "active") p.set("retest", "active");
   if (q.vulnclass && q.vulnclass !== "all") p.set("vulnclass", q.vulnclass);
   if (q.task && q.task !== "all") p.set("task_id", q.task);
   if (q.query?.trim()) p.set("q", q.query.trim());
@@ -1565,6 +1576,40 @@ export const api = {
       owner_scope: targetOwnerScope,
     });
   },
+  assetCollectionGaps: (params: {
+    ownerScope?: string;
+    plane?: string;
+    status?: string;
+    reason?: string;
+    gapCode?: string;
+    limit?: number;
+    offset?: number;
+    includeClosed?: boolean;
+  }) => {
+    const query = new URLSearchParams();
+    if (params.ownerScope) query.set("owner_scope", params.ownerScope);
+    if (params.plane) query.set("plane", params.plane);
+    if (params.status) query.set("status", params.status);
+    if (params.reason) query.set("reason", params.reason);
+    if (params.gapCode) query.set("gap_code", params.gapCode);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    if (params.includeClosed) query.set("include_closed", "1");
+    return get<AssetCollectionGapPage>(`/assets/gaps?${query.toString()}`);
+  },
+  refreshAssetCollectionGaps: (ownerScope: string, plane?: string) => {
+    const query = new URLSearchParams();
+    if (ownerScope) query.set("owner_scope", ownerScope);
+    if (plane) query.set("plane", plane);
+    return post<{ planes: Array<{ plane: string; open: number; closed: number }> }>(
+      `/assets/gaps/refresh?${query.toString()}`,
+      {},
+    );
+  },
+  updateAssetCollectionGap: (
+    id: number,
+    input: { action: "snooze"; reason: string; snoozed_until: string } | { action: "reopen" },
+  ) => patch<AssetCollectionGap>(`/assets/gaps/${id}`, input),
   exportAssets: async (params: {
     format: "csv" | "json" | "xlsx";
     type?: string;
@@ -1703,6 +1748,8 @@ export const api = {
   companyRiskAssets: (id: number, limit = 10) => get<CompanyRiskAssets>(`/companies/${id}/risk-assets?limit=${limit}`),
   companyAssetAnalytics: (id: number, days: CompanyAssetAnalyticsDays = 30) =>
     get<CompanyAssetAnalytics>(`/companies/${id}/asset-analytics?days=${days}`),
+  companySummary: (id: number, days: CompanyAssetAnalyticsDays = 30) =>
+    get<CompanyDecisionSummary>(`/companies/${id}/summary?days=${days}`),
   companyAssetSnapshots: (id: number) =>
     get<{ company_id: number; snapshots: CompanyAssetSnapshot[] }>(`/companies/${id}/asset-snapshots`),
   companyAssetSnapshot: (id: number, snapshotId: number) =>
@@ -1885,8 +1932,11 @@ export const api = {
   // findings and their ancestors, nodes carrying subtree aggregate counts. Not paginated — the tree is a navigation structure, fetched in one go.
   findingAssetTree: (q: Omit<FindingQuery, "page" | "pageSize">) =>
     get<FindingAssetTree>(`/exploration/findings/asset-tree?${findingFilterParams(q).toString()}`),
-  findingStats: (company?: string) =>
-    get<FindingStats>(`/exploration/findings/stats${company ? `?company=${encodeURIComponent(company)}` : ""}`),
+  findingStats: (q: string | Omit<FindingQuery, "page" | "pageSize"> = {}) => {
+    const p = typeof q === "string" ? new URLSearchParams(q ? { company: q } : {}) : findingFilterParams(q);
+    const qs = p.toString();
+    return get<FindingStats>(`/exploration/findings/stats${qs ? `?${qs}` : ""}`);
+  },
   // exportFindings triggers the findings page export and downloads the file. scope=selected
   // sends ids (a finding_id list); scope=filtered sends the current filters (the FindingQuery filter fields); scope=all ignores filters.
   exportFindings: async (opts: {
@@ -1916,6 +1966,40 @@ export const api = {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  },
+  startFindingExport: (opts: {
+    format: "md-single" | "md-zip" | "csv" | "json";
+    scope: "filtered" | "all" | "selected";
+    filters?: Omit<FindingQuery, "page" | "pageSize">;
+    ids?: string[];
+  }) => {
+    const filters = opts.scope === "filtered" && opts.filters ? findingFilterParams(opts.filters).toString() : "";
+    return post<ExportJob>("/export-jobs/findings", {
+      format: opts.format,
+      scope: opts.scope,
+      filters,
+      ids: opts.scope === "selected" ? (opts.ids ?? []).map(Number).filter(Number.isFinite) : [],
+    });
+  },
+  exportJob: (id: number) => get<ExportJob>(`/export-jobs/${id}`),
+  cancelExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/cancel`, {}),
+  retryExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/retry`, {}),
+  downloadExportJob: async (id: number) => {
+    const response = await apiFetch(`/export-jobs/${id}/download`);
+    if (!response.ok) throw new Error(await errorMessage(response, t("Export download failed")));
+    const blob = await response.blob();
+    const disposition = response.headers.get("Content-Disposition") ?? "";
+    const match = /filename="?([^"]+)"?/.exec(disposition);
+    const filename = match?.[1] ?? "findings-export";
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    return filename;
   },
   getFinding: (id: string, contextTaskId?: string) =>
     get<Finding>(
@@ -3501,6 +3585,49 @@ export const api = {
     postDetailed<AccessActionAccepted>(`/access/sessions/${sessionId}/actions`, input, {
       "Idempotency-Key": idempotencyKey,
     }),
+  riskMatches: (
+    params: {
+      companyId?: number | null;
+      assetRefId?: number;
+      state?: string;
+      evidence?: string;
+      exploitability?: string;
+      query?: string;
+      linked?: boolean;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => {
+    const q = new URLSearchParams();
+    if (params.companyId) q.set("company_id", String(params.companyId));
+    if (params.assetRefId) q.set("asset_ref_id", String(params.assetRefId));
+    if (params.state) q.set("state", params.state);
+    if (params.evidence) q.set("evidence", params.evidence);
+    if (params.exploitability) q.set("exploitability", params.exploitability);
+    if (params.query) q.set("q", params.query);
+    if (params.linked !== undefined) q.set("linked", params.linked ? "true" : "false");
+    q.set("limit", String(params.limit ?? 50));
+    q.set("offset", String(params.offset ?? 0));
+    return get<RiskIntelQueuePage>(`/scan/risk/matches?${q.toString()}`);
+  },
+  riskMatch: (id: number) => get<RiskIntelMatchDetail>(`/scan/risk/matches/${id}`),
+  riskMatchTriage: (id: number, input: { state: RiskTriageState; reason: string; revision: number }) =>
+    patch<import("@/lib/types").RiskIntelQueueItem>(`/scan/risk/matches/${id}/triage`, input),
+  riskMatchEvidence: (
+    id: number,
+    input: {
+      evidence_level: RiskEvidenceLevel;
+      exploitability_state: RiskExploitabilityState;
+      reference_kind: string;
+      reference_id: number;
+      reason: string;
+      revision: number;
+    },
+  ) => patch<import("@/lib/types").RiskIntelQueueItem>(`/scan/risk/matches/${id}/evidence`, input),
+  riskMatchLinkFinding: (id: number, input: { finding_id: number; note?: string; idempotency_key?: string }) =>
+    post<RiskIntelFindingLink>(`/scan/risk/matches/${id}/links`, input),
+  riskMatchCreateFinding: (id: number, input: { task_id: number; note?: string; idempotency_key?: string }) =>
+    post<RiskIntelFindingLink>(`/scan/risk/matches/${id}/finding`, input),
   cancelAccessAction: (id: number) => postDetailed<PostexAction>(`/access/actions/${id}/cancel`, {}),
   resolveAccessActionUnknown: (id: number, resolution: "success" | "failed", note: string) =>
     postDetailed<PostexAction>(`/access/actions/${id}/resolve-unknown`, { resolution, note }),

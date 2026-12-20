@@ -34,6 +34,8 @@ import type { RiskCalendarAsset, RiskCalendarEvent, RiskCalendarFinding, RiskCal
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
 
+import { RiskQueuePanel } from "./_components/risk-queue-panel";
+
 function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
@@ -398,6 +400,7 @@ export default function RiskCalendarPage() {
   const [loadingMore, setLoadingMore] = React.useState<"events" | "findings" | "">("");
   const [syncing, setSyncing] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [mode, setMode] = React.useState<"queue" | "calendar">("queue");
   const [inspectorTab, setInspectorTab] = React.useState<"external" | "internal" | "kev">("external");
   const requestSeq = React.useRef(0);
   const selectionTouched = React.useRef(false);
@@ -588,7 +591,24 @@ export default function RiskCalendarPage() {
         ) : null}
       </div>
 
-      {error ? <Card className="border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-500">{error}</Card> : null}
+      <Tabs value={mode} onValueChange={(value) => setMode(value as typeof mode)}>
+        <TabsList>
+          <TabsTrigger value="queue" className="gap-1.5">
+            <ShieldAlertIcon className="size-3.5" />
+            {t("Triage queue")}
+          </TabsTrigger>
+          <TabsTrigger value="calendar" className="gap-1.5">
+            <CalendarDaysIcon className="size-3.5" />
+            {t("Calendar view")}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+
+      {mode === "queue" ? (
+        <RiskQueuePanel companyId={companyId} />
+      ) : (
+        <>
+          {error ? <Card className="border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-500">{error}</Card> : null}
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <KpiCard
@@ -628,7 +648,7 @@ export default function RiskCalendarPage() {
         />
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:auto-rows-fr xl:grid-cols-[minmax(0,1fr)_clamp(360px,28vw,560px)]">
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:auto-rows-fr xl:grid-cols-[minmax(0,1fr)_clamp(360px,28vw,560px)]">
         <Card className="flex min-h-0 flex-col p-0">
           <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
             <div className="min-w-0">
@@ -919,7 +939,9 @@ export default function RiskCalendarPage() {
             </TabsContent>
           </Tabs>
         </Card>
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

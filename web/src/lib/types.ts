@@ -1289,6 +1289,163 @@ export interface CompanyAssetSnapshot {
   summary: CompanyAssetSnapshotSummary;
 }
 
+export interface CompanyRiskMatchSummary {
+  active: number;
+  pending_review: number;
+  in_review: number;
+  ignored: number;
+  closed: number;
+  inactive: number;
+  linked_finding: number;
+}
+
+export interface CompanyFindingRiskSummary {
+  high_critical: number;
+  critical: number;
+  high: number;
+  pending_verification: number;
+  pending_retest: number;
+}
+
+export interface CompanySourceHealthItem {
+  plane: "external" | "intranet" | "cloud";
+  source_kind: string;
+  name: string;
+  configured: boolean;
+  enabled: boolean;
+  status: string;
+  last_attempt_at?: string;
+  last_success_at?: string;
+  next_sync_at?: string;
+  last_error?: string;
+  capability_note?: string;
+}
+
+export interface CompanyDecisionSummary {
+  company_id: number;
+  days: CompanyAssetAnalyticsDays;
+  timezone: string;
+  generated_at: string;
+  data_version: number;
+  pending_risks: {
+    risk_matches: CompanyRiskMatchSummary;
+    findings: CompanyFindingRiskSummary;
+    priority_assets: {
+      total: number;
+      scored: number;
+      critical_high: number;
+      has_scores: boolean;
+    };
+  };
+  coverage: {
+    assets: CompanyAssetPlaneCounts;
+    planes: CompanyAssetAnalytics["coverage"];
+    gap_total: number;
+    stale: CompanyAssetPlaneCounts;
+    unassigned: CompanyAssetPlaneCounts;
+    screenshot_invalid: number;
+    screenshot_pending: number;
+    probe_backoff: number;
+  };
+  source_health: {
+    items: CompanySourceHealthItem[];
+    counts: Record<string, number>;
+    authorizations: {
+      total: number;
+      active: number;
+      expired: number;
+      revoked: number;
+      current: boolean;
+    };
+    scope_rule_count: number;
+    scope_ready: boolean;
+  };
+  recent_changes: {
+    has_baseline: boolean;
+    reason?: string;
+    earlier_snapshot?: string;
+    later_snapshot?: string;
+    asset_delta: CompanyAssetPlaneCounts;
+    gap_delta: CompanyAssetPlaneCounts;
+    priority_delta: AssetPriorityBandCounts["bands"];
+    changed_relations: Array<{
+      relation_kind: string;
+      state: string;
+      before: number;
+      after: number;
+      delta: number;
+    }>;
+    changed_items: Array<{
+      ref_id: number;
+      plane: string;
+      name: string;
+      change_kind: string;
+      missing_before?: string[];
+      missing_after?: string[];
+    }>;
+  };
+}
+
+export type AssetGapStatus = "open" | "snoozed" | "closed";
+export type AssetGapReason =
+  | "not_collected"
+  | "collection_failed"
+  | "source_unsupported"
+  | "source_disabled"
+  | "no_permission"
+  | "expired"
+  | "needs_manual_confirmation";
+
+export interface AssetCollectionGap {
+  id: number;
+  owner_scope_id: number;
+  asset_ref_id?: number;
+  plane: AssetPlaneKind;
+  entity_kind: string;
+  entity_name: string;
+  gap_code: string;
+  template_version: number;
+  missing_fields: string[];
+  reason_category: AssetGapReason;
+  suggested_action: string;
+  priority: number;
+  status: AssetGapStatus;
+  attempt_count: number;
+  last_attempt_at?: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  updated_at: string;
+  snoozed_until?: string;
+  snooze_reason: string;
+  closed_at?: string;
+  close_reason: string;
+}
+
+export interface AssetCollectionGapPage {
+  items: AssetCollectionGap[];
+  total: number;
+  limit: number;
+  offset: number;
+  counts: Record<AssetGapStatus, number>;
+}
+
+export interface ExportJob {
+  id: number;
+  kind: string;
+  format: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  progress: number;
+  stage: string;
+  filename: string;
+  content_type: string;
+  error: string;
+  created_by: string;
+  created_at: string;
+  started_at?: string;
+  heartbeat_at?: string;
+  finished_at?: string;
+}
+
 export interface AssetFamilySummary {
   root_domain: string;
   root_domain_count: number;
@@ -1978,6 +2135,7 @@ export interface FindingQuery {
   status?: "all" | FindingStatus;
   reportState?: "all" | FindingReportState;
   verificationStatus?: "all" | VerificationStatus;
+  retest?: "" | "active";
   vulnclass?: string;
   task?: string; // task id; "all"/empty = no task filter
   query?: string;
@@ -1991,7 +2149,18 @@ export interface FindingQuery {
 }
 
 // ---- Findings by asset (asset view) ----
-export type FindingAssetKind = "company" | "root_domain" | "subdomain" | "ip" | "service" | "app" | "endpoint" | "none";
+export type FindingAssetKind =
+  | "company"
+  | "root_domain"
+  | "subdomain"
+  | "ip"
+  | "service"
+  | "app"
+  | "endpoint"
+  | "intranet"
+  | "cloud"
+  | "asset_ref"
+  | "none";
 
 // FindingAssetNode is one node of the asset tree. keys look like a:<id> (asset), c:<id>
 // (company), r:<domain> (root domain with no asset row), __none__ (no linked asset).
@@ -2001,6 +2170,8 @@ export interface FindingAssetNode {
   kind: FindingAssetKind;
   label: string;
   asset_id?: number;
+  ref_id?: number;
+  plane?: "external" | "intranet" | "cloud";
   company_id?: number;
   self: number; // findings attached directly to this asset
   total: number; // including descendants, deduplicated by finding
@@ -4520,6 +4691,93 @@ export interface RiskCalendarResponse {
   finding_offset: number;
   finding_limit: number;
   finding_has_more: boolean;
+}
+
+export type RiskTriageState = "pending_review" | "in_review" | "ignored" | "closed";
+export type RiskEvidenceLevel = "fingerprint_matched" | "confirmed_present" | "confirmed_exploited";
+export type RiskExploitabilityState = "not_tested" | "inconclusive" | "verified" | "failed";
+
+export interface RiskIntelQueueItem {
+  id: number;
+  cve_id: string;
+  title: string;
+  description: string;
+  vendor: string;
+  product: string;
+  severity: string;
+  cvss: number;
+  epss: number;
+  epss_percentile: number;
+  kev: boolean;
+  kev_due_at?: string;
+  evidence_level: RiskEvidenceLevel;
+  exploitability_state: RiskExploitabilityState;
+  triage_state: RiskTriageState;
+  revision: number;
+  match_reasons: string[];
+  matcher_version: string;
+  active: boolean;
+  first_matched_at: string;
+  last_matched_at: string;
+  cleared_at?: string;
+  triage_updated_at?: string;
+  triage_updated_by?: number;
+  triage_reason: string;
+  asset_ref_id: number;
+  plane: "external" | "intranet" | "cloud";
+  asset_kind: string;
+  asset_name: string;
+  asset_url?: string;
+  asset_ip?: string;
+  asset_port?: number;
+  company_id: number;
+  company_name: string;
+  linked_finding_count: number;
+  archived: boolean;
+}
+
+export interface RiskIntelQueuePage {
+  items: RiskIntelQueueItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  counts: Record<string, number>;
+}
+
+export interface RiskIntelFindingLink {
+  id: number;
+  match_id: number;
+  cve_id: string;
+  asset_ref_id: number;
+  finding_id: number;
+  source: "manual" | "created_from_risk";
+  note: string;
+  created_at: string;
+  finding_name: string;
+  finding_severity: string;
+  finding_status: string;
+}
+
+export interface RiskIntelMatchEvent {
+  id: number;
+  event_kind: "triage" | "evidence" | "finding_link" | "finding_create";
+  from_triage_state?: RiskTriageState;
+  to_triage_state?: RiskTriageState;
+  from_evidence_level?: RiskEvidenceLevel;
+  to_evidence_level?: RiskEvidenceLevel;
+  from_exploitability_state?: RiskExploitabilityState;
+  to_exploitability_state?: RiskExploitabilityState;
+  reference_kind?: string;
+  reference_id?: number;
+  reason: string;
+  actor_user_id?: number;
+  created_at: string;
+}
+
+export interface RiskIntelMatchDetail {
+  match: RiskIntelQueueItem;
+  links: RiskIntelFindingLink[];
+  history: RiskIntelMatchEvent[];
 }
 
 export interface ScanNode {

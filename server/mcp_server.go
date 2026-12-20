@@ -212,6 +212,8 @@ func (s *Server) mcpCallTool(ctx context.Context, principal *Principal, name str
 		return s.mcpSearchAssetPlane(args, principal)
 	case "suncrow_get_asset_plane_item":
 		return s.mcpGetAssetPlaneItem(args, principal)
+	case "suncrow_list_collection_gaps":
+		return s.mcpListCollectionGaps(args)
 	case "suncrow_list_scan_jobs":
 		return s.mcpListScanJobs(args)
 	case "suncrow_get_scan_job":
@@ -753,7 +755,7 @@ func (s *Server) mcpListFindings(args json.RawMessage) (any, error) {
 	assets := s.resolveFindingAssets(fs)
 	items := make([]FindingDTO, 0, len(fs))
 	for _, f := range fs {
-		items = append(items, mcpRedactFinding(findingFromDB(f, assets)))
+		items = append(items, mcpRedactFinding(findingListFromDB(f, assets)))
 	}
 	s.attachFindingCaseIDs(items)
 	return map[string]any{
@@ -762,6 +764,67 @@ func (s *Server) mcpListFindings(args json.RawMessage) (any, error) {
 		"page":      page,
 		"page_size": limit,
 	}, nil
+}
+
+func (s *Server) mcpListCollectionGaps(args json.RawMessage) (any, error) {
+	var in struct {
+		OwnerScope string `json:"owner_scope"`
+		CompanyID  int64  `json:"company_id"`
+		Unassigned bool   `json:"unassigned"`
+		Plane      string `json:"plane"`
+		Status     string `json:"status"`
+		Reason     string `json:"reason"`
+		Limit      int    `json:"limit"`
+		Offset     int    `json:"offset"`
+	}
+	if err := mcpDecodeArgs(args, &in); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	pg := s.mcpPG()
+	if pg == nil {
+		return nil, errors.New("database unavailable")
+	}
+	filter := db.AssetCollectionGapFilter{
+		Plane: in.Plane, Status: in.Status, Reason: in.Reason,
+		Limit: mcpClampInt(in.Limit, 50, 1, 200), Offset: in.Offset,
+	}
+	rawScope := strings.TrimSpace(in.OwnerScope)
+	if rawScope != "" {
+		switch {
+		case rawScope == "unassigned":
+			scope, err := pg.AssetPlanes().ResolveOwnerScope("unassigned", 0, false)
+			if err == nil {
+				filter.OwnerScopeID = scope.ID
+			} else if !errors.Is(err, db.ErrAssetOwnerScopeNotFound) {
+				return nil, err
+			}
+		case strings.HasPrefix(rawScope, "company:"):
+			id, err := strconv.ParseInt(strings.TrimPrefix(rawScope, "company:"), 10, 64)
+			if err != nil || id <= 0 {
+				return nil, errors.New("owner_scope must be all, unassigned or company:<id>")
+			}
+			scope, err := pg.AssetPlanes().ResolveOwnerScope("", id, false)
+			if err == nil {
+				filter.OwnerScopeID = scope.ID
+			} else if !errors.Is(err, db.ErrAssetOwnerScopeNotFound) {
+				return nil, err
+			}
+		case rawScope != "all":
+			return nil, errors.New("owner_scope must be all, unassigned or company:<id>")
+		}
+	} else if in.CompanyID > 0 || in.Unassigned {
+		scope, err := pg.AssetPlanes().ResolveOwnerScope("", in.CompanyID, in.Unassigned)
+		if err == nil {
+			filter.OwnerScopeID = scope.ID
+		} else if !errors.Is(err, db.ErrAssetOwnerScopeNotFound) {
+			return nil, err
+		}
+	}
+	page, err := pg.CollectionGaps().List(context.Background(), filter)
+	if err != nil {
+		return nil, err
+	}
+	return page, nil
 }
 
 func (s *Server) mcpGetFinding(args json.RawMessage) (any, error) {
@@ -1256,6 +1319,20 @@ func mcpToolDefs() []mcpToolDef {
 				"company_id":  mcpInteger("Company id filter."),
 				"unassigned":  mcpBool("Query unassigned resources. Mutually exclusive with company_id."),
 			}, "plane", "ref_id"),
+		},
+		{
+			Name:        "suncrow_list_collection_gaps",
+			Description: "List the shared asset collection gap queue: missing fields, failed or unavailable screenshots, stale assets, source failures and authorization gaps. Supports the same owner scope and filters as the Assets gaps page. Read-only.",
+			InputSchema: mcpObject(map[string]any{
+				"owner_scope": mcpString("Optional owner scope: all|unassigned|company:<id>."),
+				"company_id":  mcpInteger("Company id filter."),
+				"unassigned":  mcpBool("Query the unassigned governance bucket."),
+				"plane":       mcpString("external|intranet|cloud."),
+				"status":      mcpString("open|snoozed|closed. Default excludes closed."),
+				"reason":      mcpString("Reason category filter."),
+				"limit":       mcpInteger("Page size, default 50, max 200."),
+				"offset":      mcpInteger("Pagination offset."),
+			}),
 		},
 		{
 			Name:        "suncrow_list_scan_jobs",
