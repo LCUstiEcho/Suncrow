@@ -180,7 +180,7 @@ func TestPerceiveUnlockedChainsRules(t *testing.T) {
 		11: {"api.example.com"},
 		12: {"api.example.com"},
 	}
-	chains := perceiveUnlockedChains(facts, findings, nil, assessments, nodeHosts)
+	chains := perceiveUnlockedChains(facts, findings, nil, assessments, nodeHosts, map[int64]bool{11: true})
 	if len(chains) == 0 || len(chains) > maxUnlockedChains {
 		t.Fatalf("unexpected chain count: %d", len(chains))
 	}
@@ -202,7 +202,7 @@ func TestPerceiveUnlockedChainsRules(t *testing.T) {
 
 	// An open intent already covering SSRF on that host suppresses the chain.
 	open := []*db.Node{nodeWithSummaryWithKind(99, db.KindIntent, "test SSRF pivot on api.example.com")}
-	suppressed := perceiveUnlockedChains(facts, findings[:1], open, assessments, nodeHosts)
+	suppressed := perceiveUnlockedChains(facts, findings[:1], open, assessments, nodeHosts, map[int64]bool{11: true})
 	for _, c := range suppressed {
 		if c.RuleID == "ssrf_pivot" {
 			t.Fatalf("open intent should suppress ssrf_pivot: %+v", suppressed)
@@ -250,7 +250,7 @@ func TestFindingLifecycleControlsOpenCountsAndChains(t *testing.T) {
 			closedAssessments[node.ID] = assessment
 		}
 	}
-	for _, chain := range perceiveUnlockedChains(nil, closed, nil, closedAssessments, nil) {
+	for _, chain := range perceiveUnlockedChains(nil, closed, nil, closedAssessments, nil, nil) {
 		if chain.RuleID == "ssrf_pivot" || chain.RuleID == "object_access_matrix" {
 			t.Fatalf("closed or duplicate finding generated a lead: %+v", chain)
 		}
@@ -263,7 +263,7 @@ func TestFindingLifecycleControlsOpenCountsAndChains(t *testing.T) {
 		200: findingAssessment(db.FindingPending, false, "api.example.com"),
 	}
 	sawSSRF := false
-	for _, chain := range perceiveUnlockedChains(nil, []*db.Node{openNode}, nil, openAssessments, nil) {
+	for _, chain := range perceiveUnlockedChains(nil, []*db.Node{openNode}, nil, openAssessments, nil, nil) {
 		if chain.RuleID == "ssrf_pivot" {
 			sawSSRF = true
 		}

@@ -130,6 +130,12 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	if c, ok := m.findingRecorder.(TaskTrafficCaptureChecker); ok {
 		tsx.SetTaskTrafficChecker(c.TrafficExistsForTask)
 	}
+	if c, ok := m.findingRecorder.(TaskTrafficHostChecker); ok {
+		tsx.SetTaskTrafficHostChecker(c.TrafficHostForTask)
+	}
+	if c, ok := m.findingRecorder.(TaskHostScopeChecker); ok {
+		tsx.SetTaskHostScopeChecker(c.TaskHostInApprovedScope)
+	}
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
 	}

@@ -28,6 +28,19 @@ type TaskTrafficCaptureChecker interface {
 	TrafficExistsForTask(ctx context.Context, taskID int64, trafficID string) (bool, error)
 }
 
+// TaskTrafficHostChecker is implemented by a FindingRecorder that can report
+// the recorded host of an exchange owned by a specific task. Capability
+// verification uses it to match cited traffic_refs against the claim's host.
+type TaskTrafficHostChecker interface {
+	TrafficHostForTask(ctx context.Context, taskID int64, trafficID string) (string, bool, error)
+}
+
+// TaskHostScopeChecker is implemented by a FindingRecorder that can re-read the
+// task's operator-approved egress scope for one host.
+type TaskHostScopeChecker interface {
+	TaskHostInApprovedScope(ctx context.Context, taskID int64, host string) (bool, error)
+}
+
 func (t *ToolSet) SetFindingRecorder(r FindingRecorder)   { t.findingRecorder = r }
 func (w *Worker) SetFindingRecorder(r FindingRecorder)    { w.findingRecorder = r }
 func (p *Planner) SetFindingRecorder(r FindingRecorder)   { p.findingRecorder = r }

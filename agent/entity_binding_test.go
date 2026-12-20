@@ -73,7 +73,7 @@ func TestUnlockedChainsRequireStrictCapabilityBinding(t *testing.T) {
 			}
 			held := capNode(10, "held", heldSummary, tc.heldHolder, tc.heldVerb, "orders", anchors, tc.heldHost)
 			required := capNode(20, "required", reqSummary, tc.reqHolder, tc.reqVerb, "invoices", anchors, tc.reqHost)
-			chains := perceiveUnlockedChains([]*db.Node{held, required}, nil, nil, nil, anchors)
+			chains := perceiveUnlockedChains([]*db.Node{held, required}, nil, nil, nil, anchors, map[int64]bool{10: true})
 			if got := countChains(chains, "capability_bridge"); got != tc.wantBridge {
 				t.Fatalf("capability_bridge=%d want %d: %+v", got, tc.wantBridge, chains)
 			}
@@ -107,7 +107,7 @@ func TestUnlockedChainsRequireStrictCapabilityBinding(t *testing.T) {
 	held1 := capNode(10, "held", "held 1", "user_a", "read", "orders", anchors, "a.example.com")
 	held2 := capNode(11, "held", "held 2", "user_a", "read", "billing", anchors, "a.example.com")
 	required := capNode(20, "required", "required", "user_a", "read", "invoices", anchors, "a.example.com")
-	chains := perceiveUnlockedChains([]*db.Node{held1, held2, required}, nil, nil, nil, anchors)
+	chains := perceiveUnlockedChains([]*db.Node{held1, held2, required}, nil, nil, nil, anchors, map[int64]bool{10: true, 11: true})
 	if countChains(chains, "capability_bridge") != 0 {
 		t.Fatalf("ambiguous candidates must not bridge: %+v", chains)
 	}
@@ -125,14 +125,14 @@ func TestUnlockedChainsRequireStructuredFindingHost(t *testing.T) {
 
 	hostless := perceiveUnlockedChains(nil, []*db.Node{finding}, nil, map[int64]db.FindingAssessment{
 		30: findingAssessment(db.FindingPending, false),
-	}, nil)
+	}, nil, nil)
 	if len(hostless) != 0 {
 		t.Fatalf("a finding with only a text host must not produce host-specific chains: %+v", hostless)
 	}
 
 	withHost := perceiveUnlockedChains(nil, []*db.Node{finding}, nil, map[int64]db.FindingAssessment{
 		30: findingAssessment(db.FindingPending, false, "a.example.com"),
-	}, nil)
+	}, nil, nil)
 	pivot := chainWithRule(withHost, "ssrf_pivot")
 	if pivot == nil || pivot.Host != "a.example.com" {
 		t.Fatalf("structured finding host must still produce the SSRF lead: %+v", withHost)
@@ -143,7 +143,7 @@ func TestUnlockedChainsRequireStructuredFindingHost(t *testing.T) {
 	})
 	matrix := perceiveUnlockedChains(nil, []*db.Node{idor}, nil, map[int64]db.FindingAssessment{
 		31: findingAssessment(db.FindingPending, false, "a.example.com"),
-	}, nil)
+	}, nil, nil)
 	if chainWithRule(matrix, "object_access_matrix") == nil {
 		t.Fatalf("structured IDOR finding must still produce the object access lead: %+v", matrix)
 	}
@@ -162,7 +162,7 @@ func TestUnlockedChainsIgnoreSelfReportedActor(t *testing.T) {
 			"observation_scope": map[string]any{"host": "a.example.com", "actor": "user_b"},
 		}),
 	}
-	chains := perceiveUnlockedChains(facts, nil, nil, nil, nil)
+	chains := perceiveUnlockedChains(facts, nil, nil, nil, nil, nil)
 	if len(chains) != 0 {
 		t.Fatalf("self-reported actors must not produce a verified-actor chain: %+v", chains)
 	}

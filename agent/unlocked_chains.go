@@ -98,7 +98,7 @@ func isAlreadyOpenKeyword(openTexts []string, host string, keywords ...string) b
 // never parsed for a host, and a missing, contradictory or ambiguous binding
 // produces a gap instead of a cross-host/cross-actor bridge. Self-reported
 // observation_scope.actor values are not treated as verified identities.
-func perceiveUnlockedChains(facts, findings, openIntents []*db.Node, assessments map[int64]db.FindingAssessment, nodeHosts map[int64][]string) []UnlockedChain {
+func perceiveUnlockedChains(facts, findings, openIntents []*db.Node, assessments map[int64]db.FindingAssessment, nodeHosts map[int64][]string, capabilityValid map[int64]bool) []UnlockedChain {
 	openTexts := make([]string, 0, len(openIntents))
 	for _, in := range openIntents {
 		summ, _, _ := chainText(in)
@@ -124,7 +124,9 @@ func perceiveUnlockedChains(facts, findings, openIntents []*db.Node, assessments
 		host := strictNodeHost(f, nodeHosts[f.ID])
 		switch strings.ToLower(strings.TrimSpace(cp.Status)) {
 		case "held":
-			if cp.Verified {
+			// Effective verification is recomputed from current task-local
+			// evidence by the caller; the persisted payload flag is not trusted.
+			if capabilityValid[f.ID] {
 				held = append(held, capRef{id: f.ID, cap: cp, host: host})
 			}
 		case "required":

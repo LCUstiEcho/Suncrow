@@ -25,7 +25,11 @@ type stagnationInput struct {
 	FindingAssessments map[int64]db.FindingAssessment
 	// NodeHosts holds the server-resolved structured host set per exploration
 	// node (asset anchors). Free text is never used for host attribution.
-	NodeHosts         map[int64][]string
+	NodeHosts map[int64][]string
+	// CapabilityValid carries the shared effective verification verdict per
+	// capability node, recomputed from current task-local evidence. The
+	// persisted payload boolean is never trusted here.
+	CapabilityValid   map[int64]bool
 	ActiveIntents     int
 	HasUnlockedChains bool
 	HasOpenBlindspots bool
@@ -36,12 +40,12 @@ type stagnationInput struct {
 // verified capability, or an observed fact tied to recorded activity / operator
 // input with a positive outcome. Target-response text, inferred facts and
 // negative/blocked/incomplete outcomes are not gains.
-func factNodeIsGain(n *db.Node) bool {
+func factNodeIsGain(n *db.Node, capabilityValid map[int64]bool) bool {
 	if n == nil || n.Kind != db.KindFact {
 		return false
 	}
 	if cp, ok := isCapabilityNode(n); ok {
-		return strings.EqualFold(cp.Status, "held") && cp.Verified
+		return strings.EqualFold(cp.Status, "held") && capabilityValid[n.ID]
 	}
 	var p map[string]any
 	if json.Unmarshal(n.Payload, &p) != nil {
@@ -105,7 +109,7 @@ func collectStagnationGains(in stagnationInput) []stagnationGain {
 		gains = append(gains, stagnationGain{ID: f.ID, Hosts: hosts})
 	}
 	for _, f := range in.Facts {
-		if factNodeIsGain(f) {
+		if factNodeIsGain(f, in.CapabilityValid) {
 			gains = append(gains, stagnationGain{ID: f.ID, Hosts: nodeHostSet(f, in.NodeHosts)})
 		}
 	}

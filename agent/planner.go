@@ -619,6 +619,12 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	if c, ok := p.findingRecorder.(TaskTrafficCaptureChecker); ok {
 		tsx.SetTaskTrafficChecker(c.TrafficExistsForTask)
 	}
+	if c, ok := p.findingRecorder.(TaskTrafficHostChecker); ok {
+		tsx.SetTaskTrafficHostChecker(c.TrafficHostForTask)
+	}
+	if c, ok := p.findingRecorder.(TaskHostScopeChecker); ok {
+		tsx.SetTaskHostScopeChecker(c.TaskHostInApprovedScope)
+	}
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
 	}

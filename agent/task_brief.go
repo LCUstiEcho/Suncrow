@@ -105,7 +105,7 @@ func (t *ToolSet) taskBriefData(ctx context.Context) TaskBrief {
 	if openHyp, _ := t.hypothesisOverview(); len(openHyp) > 0 {
 		brief.OpenHypotheses = openHyp
 	}
-	if heldCap, reqCap, _ := t.capabilityOverview(); len(heldCap) > 0 || len(reqCap) > 0 {
+	if heldCap, reqCap, _ := t.capabilityOverview(ctx); len(heldCap) > 0 || len(reqCap) > 0 {
 		if len(heldCap) > 0 {
 			brief.CapabilitiesHeld = heldCap
 		}

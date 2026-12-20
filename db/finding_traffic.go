@@ -592,6 +592,7 @@ FROM findings f WHERE f.node_id IN (`+strings.Join(placeholders, ",")+`)`, args.
 type FindingProofCheck struct {
 	Proven            bool
 	FindingID         int64
+	VulnClass         string
 	MatchedTrafficIDs []string
 	Reason            string
 }
@@ -609,6 +610,57 @@ func (s *ExplorationStore) VerifyFindingProofForNode(
 	exchangeExists func(ctx context.Context, trafficID string) (bool, error),
 ) (*FindingProofCheck, error) {
 	return s.verifyFindingProofForNode(ctx, nodeID, findingProofFilter{}, exchangeExists)
+}
+
+// VerifyFindingProofForTask re-derives whether nodeID is a proof-valid finding
+// of taskID with at least one bound traffic reference whose role is proof or
+// verification and whose exchange belongs to the same task. It is the stricter
+// task-scoped sibling of VerifyFindingProofForNode, shared by capability
+// verification (record_coverage uses the surface-exact
+// VerifyFindingProofForCoverage). binding roles baseline and supporting never
+// count as proof.
+func (s *ExplorationStore) VerifyFindingProofForTask(
+	ctx context.Context,
+	taskID, nodeID int64,
+	exchangeExists func(ctx context.Context, taskID int64, trafficID string) (bool, error),
+) (*FindingProofCheck, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("exploration store is unavailable")
+	}
+	if taskID <= 0 || nodeID <= 0 {
+		return &FindingProofCheck{Reason: "task and finding node are required"}, nil
+	}
+	var vulnClass, status string
+	err := s.db.QueryRowContext(ctx, `
+SELECT COALESCE(f.vulnclass,''), COALESCE(f.status,'pending')
+FROM findings f JOIN tasks t ON t.id=f.task_id
+WHERE f.node_id=$1 AND f.task_id=$2 AND t.exploration_id=$3`,
+		nodeID, taskID, s.expID).Scan(&vulnClass, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &FindingProofCheck{Reason: "finding does not belong to this task"}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !FindingStatusProofValid(status) {
+		return &FindingProofCheck{VulnClass: vulnClass, Reason: fmt.Sprintf("finding status %q is not proof-valid", status)}, nil
+	}
+	if exchangeExists == nil {
+		return nil, errors.New("task traffic capture verification is unavailable")
+	}
+	filter := findingProofFilter{roleAllowed: func(role string) bool {
+		return role == "proof" || role == "verification"
+	}}
+	check, err := s.verifyFindingProofForNode(ctx, nodeID, filter, func(ctx context.Context, trafficID string) (bool, error) {
+		return exchangeExists(ctx, taskID, trafficID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if check != nil {
+		check.VulnClass = vulnClass
+	}
+	return check, nil
 }
 
 type findingProofFilter struct {

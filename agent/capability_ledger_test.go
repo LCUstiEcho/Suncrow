@@ -13,8 +13,16 @@ import (
 )
 
 func TestCapabilityLedgerCreationOverviewStrictRejectionAndUnverifiedGoalBlock(t *testing.T) {
-	ts := guardTaskStore(t)
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	task, err := d.CreateTaskWithOptions("capability ledger", "exercise the capability proof gate", db.TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	ts := d.Exploration(task.ExplorationID)
 	tsx := NewToolSet(ts, "planner")
+	tsx.SetTaskID(task.ID)
 	ResetCapabilityStrictMode()
 	t.Cleanup(ResetCapabilityStrictMode)
 
@@ -50,22 +58,64 @@ func TestCapabilityLedgerCreationOverviewStrictRejectionAndUnverifiedGoalBlock(t
 		t.Fatalf("unverified capability must not satisfy a goal, got: %s", res.Flatten())
 	}
 
-	// 2. Record a verified capability linked to a confirmed fact.
+	// 2. A target_response fact fails the shared fact gate: citing it must
+	// leave the capability unverified instead of trusting the old snapshot.
+	legacyFact := addGuardNode(t, ts, db.KindFact, map[string]any{
+		"summary":    "page claims the certificate is superseded",
+		"source":     factSourceTargetResponse,
+		"confidence": "observed",
+	}, "confirmed")
+	legacyBody, _ := json.Marshal(map[string]any{
+		"status":      "held",
+		"holder":      "member_session",
+		"verb":        "supersede_cert",
+		"object":      "foreign_cert",
+		"evidence":    "page text says the certificate was superseded",
+		"confidence":  "observed",
+		"proving_ids": []int64{legacyFact},
+	})
+	legacyRes := callGuardTool(t, tsx.recordCapability(), string(legacyBody))
+	if legacyRes.IsError {
+		t.Fatalf("record_capability with a target_response fact failed: %s", legacyRes.Flatten())
+	}
+	var legacy struct {
+		Verified bool `json:"verified"`
+	}
+	if err := json.Unmarshal([]byte(legacyRes.Flatten()), &legacy); err != nil || legacy.Verified {
+		t.Fatalf("target_response fact must not verify a capability: %s", legacyRes.Flatten())
+	}
+
+	// 3. A task-local observed fact bound to the same structured host and
+	// carrying a matching structured test_dimension verifies the capability.
+	assetID := seedFindingAsset(t, d, task, "https://prov.example.test/api/orders")
+	const output = "uid=0(root) gid=0(root) groups=0(root)"
+	stepID, err := ts.AppendActivity(db.Activity{Worker: "worker-1", Kind: "tool_result", Tool: "Bash", Detail: output})
+	if err != nil {
+		t.Fatal(err)
+	}
 	factID, err := ts.AddNode(db.KindFact, map[string]any{
-		"summary": "supersedes IDOR retired foreign cert",
-		"source":  "target_response",
-	}, 0, "confirmed", "worker", nil)
+		"summary":                "orders endpoint answered as root",
+		"evidence":               output,
+		"source":                 factSourceToolOutput,
+		"confidence":             "observed",
+		"provenance":             factProvenanceRecorded,
+		"provenance_activity_id": stepID,
+		"outcome":                "verified",
+		"test_dimension":         "sqli",
+		"observation_scope":      map[string]any{"host": "prov.example.test"},
+	}, 0, "confirmed", "worker-1", []int64{assetID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	verBody, _ := json.Marshal(map[string]any{
 		"status":      "held",
 		"holder":      "member_session",
-		"verb":        "supersede_cert",
-		"object":      "foreign_cert",
-		"evidence":    "POST /api/v1/certificates/upload returned proof",
+		"verb":        "read_orders",
+		"object":      "sqli",
+		"evidence":    "recorded tool output shows the orders endpoint answered as root",
 		"confidence":  "observed",
 		"proving_ids": []int64{factID},
+		"asset_ids":   []int64{assetID},
 	})
 	verRes := callGuardTool(t, tsx.recordCapability(), string(verBody))
 	if verRes.IsError {
@@ -76,7 +126,7 @@ func TestCapabilityLedgerCreationOverviewStrictRejectionAndUnverifiedGoalBlock(t
 		Verified bool  `json:"verified"`
 	}
 	if err := json.Unmarshal([]byte(verRes.Flatten()), &ver); err != nil || !ver.Verified {
-		t.Fatalf("expected verified=true with proving_ids, got: %s", verRes.Flatten())
+		t.Fatalf("expected verified=true with a task-local observed fact, got: %s", verRes.Flatten())
 	}
 
 	// Record a required capability so graph_overview shows both held and required.
@@ -95,8 +145,17 @@ func TestCapabilityLedgerCreationOverviewStrictRejectionAndUnverifiedGoalBlock(t
 	ov := tsx.graphOverviewData()
 	held, _ := ov["capabilities_held"].([]map[string]any)
 	req, _ := ov["capabilities_required"].([]map[string]any)
-	if len(held) != 2 || len(req) != 1 {
+	if len(held) != 3 || len(req) != 1 {
 		t.Fatalf("unexpected capability overview: held=%+v req=%+v", ov["capabilities_held"], ov["capabilities_required"])
+	}
+	verifiedHeld := 0
+	for _, m := range held {
+		if m["verified"] == true {
+			verifiedHeld++
+		}
+	}
+	if verifiedHeld != 1 {
+		t.Fatalf("exactly the fact-backed capability must be effectively verified, got: %+v", held)
 	}
 
 	// 3. Shadow mode flags missing gains without rejecting; strict mode rejects missing gains.

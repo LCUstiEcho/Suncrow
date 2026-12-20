@@ -624,6 +624,12 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if c, ok := w.findingRecorder.(TaskTrafficCaptureChecker); ok {
 		tsx.SetTaskTrafficChecker(c.TrafficExistsForTask)
 	}
+	if c, ok := w.findingRecorder.(TaskTrafficHostChecker); ok {
+		tsx.SetTaskTrafficHostChecker(c.TrafficHostForTask)
+	}
+	if c, ok := w.findingRecorder.(TaskHostScopeChecker); ok {
+		tsx.SetTaskHostScopeChecker(c.TaskHostInApprovedScope)
+	}
 	tsx.SetTriageClient(w.triage)
 	tsx.SetTaskID(taskID)
 	tsx.SetStatefulGuard(intercept.StatefulGuardFromContext(ctx))

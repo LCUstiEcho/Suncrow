@@ -219,6 +219,35 @@ func (s *Store) TrafficExistsForTask(ctx context.Context, taskID int64, trafficI
 	return s.Traffic.ExchangeExistsForTask(ctx, taskID, trafficID)
 }
 
+// TrafficHostForTask returns the recorded host of an exchange owned by taskID.
+// ok is false when the exchange is missing or belongs to another task (or none).
+func (s *Store) TrafficHostForTask(ctx context.Context, taskID int64, trafficID string) (string, bool, error) {
+	if s == nil || s.Traffic == nil {
+		return "", false, errors.New("evidence store unavailable")
+	}
+	return s.Traffic.ExchangeHostForTask(ctx, taskID, trafficID)
+}
+
+// TaskHostInApprovedScope re-reads the task's current operator-approved egress
+// grants and reports whether host is covered by them. Capability verification
+// uses it so a cited traffic_ref must still be inside the live scope.
+func (s *Store) TaskHostInApprovedScope(ctx context.Context, taskID int64, host string) (bool, error) {
+	if s == nil || s.DB == nil {
+		return false, errors.New("evidence store unavailable")
+	}
+	if taskID <= 0 || strings.TrimSpace(host) == "" {
+		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	grants, err := s.DB.TaskEgressGrants(taskID)
+	if err != nil {
+		return false, err
+	}
+	return db.ScopeGrantsCoverHost(grants, host), nil
+}
+
 func (s *Store) Record(ctx context.Context, in db.RecordFindingInput, refs []db.TrafficRef) (out *db.RecordedFinding, err error) {
 	err = s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
 		if err := db.LockTaskEvidenceTx(tx, in.TaskID); err != nil {
