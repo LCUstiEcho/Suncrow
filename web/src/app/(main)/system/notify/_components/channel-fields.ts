@@ -171,6 +171,9 @@ export type ChannelForm = {
   onPageChange: boolean;
   onAssetSourceDiff: boolean;
   onAssetSourceFailed: boolean;
+  onRiskChange: boolean;
+  onSourceHealth: boolean;
+  onAssetStale: boolean;
 };
 
 export const emptyForm = (kind: string): ChannelForm => ({
@@ -192,6 +195,9 @@ export const emptyForm = (kind: string): ChannelForm => ({
   onPageChange: false,
   onAssetSourceDiff: false,
   onAssetSourceFailed: false,
+  onRiskChange: false,
+  onSourceHealth: false,
+  onAssetStale: false,
 });
 
 // parseKV parses a "KEY=VALUE per line" textarea.

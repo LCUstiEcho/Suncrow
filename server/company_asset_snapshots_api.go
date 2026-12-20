@@ -134,3 +134,44 @@ func (s *Server) getCompanyAssetSnapshot(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, http.StatusOK, snapshot)
 }
+
+// GET /api/companies/{id}/asset-snapshots/diff?from=<sid>&to=<sid>&limit=200
+func (s *Server) diffCompanyAssetSnapshots(w http.ResponseWriter, r *http.Request) {
+	as, cs, ok := s.companyAssetSnapshotStore(w)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	fromID, fromErr := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("from")), 10, 64)
+	toID, toErr := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("to")), 10, 64)
+	if fromErr != nil || toErr != nil || fromID <= 0 || toID <= 0 || fromID == toID {
+		writeErr(w, http.StatusBadRequest, "from and to must be two different snapshot ids")
+		return
+	}
+	limit := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		parsed, convErr := strconv.Atoi(raw)
+		if convErr != nil || parsed <= 0 {
+			writeErr(w, http.StatusBadRequest, "invalid_limit")
+			return
+		}
+		limit = parsed
+	}
+	if !s.companyExists(w, cs, id) {
+		return
+	}
+	diff, err := as.DiffCompanyAssetSnapshots(r.Context(), id, fromID, toID, limit)
+	if errors.Is(err, db.ErrCompanyAssetSnapshotNotFound) {
+		writeErr(w, http.StatusNotFound, "asset snapshot not found")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, diff)
+}

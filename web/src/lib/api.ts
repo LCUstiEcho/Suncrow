@@ -64,6 +64,7 @@ import type {
   AssetPriorityBusinessImpactHistoryEntry,
   AssetPriorityDecision,
   AssetPriorityEntry,
+  AssetPriorityFeedback,
   AssetPriorityHistoryEntry,
   AssetProvenance,
   AssetQualityReport,
@@ -100,6 +101,7 @@ import type {
   CompanyAssetAnalytics,
   CompanyAssetAnalyticsDays,
   CompanyAssetSnapshot,
+  CompanySnapshotDiff,
   CompanyDecisionSummary,
   CompanyAuthorization,
   CompanyAuthorizationCreate,
@@ -980,6 +982,18 @@ export const api = {
     get<{ entries: AssetPriorityBusinessImpactHistoryEntry[]; count: number }>(
       `/asset-priorities/${scoreId}/business-impact/history?limit=${limit}`,
     ).then((r) => ({ entries: arr(r.entries), count: r.count ?? 0 })),
+  assetPriorityFeedback: (scoreId: number, limit = 20) =>
+    get<{ active: AssetPriorityFeedback | null; history: AssetPriorityFeedback[]; count: number }>(
+      `/asset-priorities/${scoreId}/feedback?limit=${limit}`,
+    ).then((r) => ({ active: r.active ?? null, history: arr(r.history), count: r.count ?? 0 })),
+  setAssetPriorityFeedback: (scoreId: number, verdict: string, reason: string, ttlDays?: number) =>
+    post<{ feedback: AssetPriorityFeedback }>(`/asset-priorities/${scoreId}/feedback`, {
+      verdict,
+      reason,
+      ttl_days: ttlDays ?? 0,
+    }),
+  revokeAssetPriorityFeedback: (feedbackId: number, reason: string) =>
+    post<{ feedback: AssetPriorityFeedback }>(`/asset-priorities/feedback/${feedbackId}/revoke`, { reason }),
 
   // ---- workspace file manager (workDir) ----
   workspaceList: (path = "") => get<WorkspaceListing>(`/workspace/list?path=${encodeURIComponent(path)}`),
@@ -1763,6 +1777,10 @@ export const api = {
     get<{ company_id: number; snapshots: CompanyAssetSnapshot[] }>(`/companies/${id}/asset-snapshots`),
   companyAssetSnapshot: (id: number, snapshotId: number) =>
     get<CompanyAssetSnapshot>(`/companies/${id}/asset-snapshots/${snapshotId}`),
+  companyAssetSnapshotDiff: (id: number, from: number, to: number, limit = 200) =>
+    get<CompanySnapshotDiff>(
+      `/companies/${id}/asset-snapshots/diff?from=${from}&to=${to}&limit=${limit}`,
+    ),
   createCompanyAssetSnapshot: (id: number, note: string) =>
     post<CompanyAssetSnapshot>(`/companies/${id}/asset-snapshots`, { note }),
   exportCompanyAssets: async (id: number, format: "xlsx" | "csv") => {

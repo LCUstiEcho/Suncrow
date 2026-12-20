@@ -1,6 +1,6 @@
 # 发现页 Review 与优化方案：单一口径 · 资产一致 · 规模可用
 
-> 状态：待评审 / 未实施（方案提案）。
+> 状态：已落地（查询、计数与资产树已收口到 `finding_asset_refs` 统一事实；与风险日历共享同一公司口径。实现见 `risk-asset-company-review-and-optimization.zh-CN.md` 的 A1 / B2）。
 > 日期：2026-12-19。
 > 基线：`main` / `2b654afb`（`docs(assets): add asset and company optimization design`）。
 > 范围：`/function/findings` 页面及其列表、分组、统计、资产树、导出、筛选状态和刷新链路。

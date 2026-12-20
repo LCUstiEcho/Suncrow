@@ -82,6 +82,9 @@ function formFromChannel(ch: NotificationChannel): ChannelForm {
     onPageChange: f.on_page_change ?? false,
     onAssetSourceDiff: f.on_asset_source_diff ?? false,
     onAssetSourceFailed: f.on_asset_source_refresh_failed ?? false,
+    onRiskChange: f.on_risk_change ?? false,
+    onSourceHealth: f.on_source_health ?? false,
+    onAssetStale: f.on_asset_stale ?? false,
   };
 }
 

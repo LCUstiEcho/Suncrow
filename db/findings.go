@@ -1262,7 +1262,13 @@ func (d *DB) FindingStatsForFilter(filter FindingFilter) (*FindingStats, error) 
 	if err := trows.Err(); err != nil {
 		return nil, err
 	}
-	if f.companyID != 0 || where != "" {
+	// duplicate_of IS NULL is the default visibility baseline, not a user
+	// filter. Only a genuinely filtered view must exclude cold (archived)
+	// task aggregates, because those carry no current asset/company data.
+	bare := f
+	bare.IncludeDuplicates = true
+	bareWhere, _ := bare.where()
+	if bareWhere != "" {
 		return st, nil
 	}
 	archived, err := d.archivedTaskAggregates()

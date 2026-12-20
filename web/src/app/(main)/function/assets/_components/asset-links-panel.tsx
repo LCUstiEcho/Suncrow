@@ -277,6 +277,25 @@ export function AssetLinksPanel({
                   >
                     {reviewStateLabel(relation.review_state)}
                   </Badge>
+                  {Number.isFinite(relation.confidence) && (
+                    <span className="text-[10px] text-muted-foreground tabular-nums">
+                      {t("Confidence")}{" "}
+                      {Math.round(
+                        relation.confidence <= 1 ? relation.confidence * 100 : relation.confidence,
+                      )}
+                      %
+                    </span>
+                  )}
+                  {relation.source_kind && (
+                    <span className="text-[10px] text-muted-foreground">
+                      {t("Source")}: {relation.source_kind}
+                    </span>
+                  )}
+                  {relation.confirmed_at && (
+                    <span className="text-[10px] text-muted-foreground">
+                      {t("Confirmed at")}: {formatShortDateTime(relation.confirmed_at, { seconds: false })}
+                    </span>
+                  )}
                   {canReview && relation.relation_id > 0 ? (
                     <>
                       <Button
@@ -392,6 +411,38 @@ export function AssetLinksPanel({
           </div>
         )}
       </section>
+
+      {(links.clues ?? []).length > 0 && (
+        <section>
+          <SectionHeading title={t("Next verification leads")} count={links.clues?.length ?? 0} />
+          <p className="mb-1.5 text-[10px] text-muted-foreground">
+            {t("Leads only: derived from confirmed reviews or evidenced relations, not a proven attack path.")}
+          </p>
+          <div className="space-y-1.5">
+            {(links.clues ?? []).map((clue) => (
+              <div
+                key={`${clue.relation_id}:${clue.other_ref_id}`}
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed bg-muted/10 px-2.5 py-1.5 text-[11px]"
+              >
+                <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-[10px]">
+                  {relationKindLabel(clue.relation_kind)}
+                </Badge>
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="text-muted-foreground">{planeLabel(clue.other_plane)}</span>
+                  {" · "}
+                  <span className="font-medium">{clue.other_name || clue.other_kind}</span>
+                </span>
+                <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
+                  {Math.round(clue.confidence <= 1 ? clue.confidence * 100 : clue.confidence)}%
+                </span>
+                <span className="shrink-0 text-[10px] text-muted-foreground">
+                  {clue.basis === "review_confirmed" ? t("Review confirmed") : t("Observed evidence")}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

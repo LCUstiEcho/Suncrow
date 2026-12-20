@@ -142,21 +142,25 @@ var assetMergeRegistry = map[string]assetMergeTableSpec{
 	"ad_acl_entries": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
 		"domain_ref_id": dropRule("object_dn", "trustee_sid", "access_type", "access_mask", "inherited"),
 	}},
-	"ad_domains":                  {Strategy: mergeStrategyObject},
-	"ad_forests":                  {Strategy: mergeStrategyObject},
-	"ad_gpos":                     {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{"domain_ref_id": dropRule("gpo_key")}},
-	"ad_ous":                      {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{"domain_ref_id": dropRule("ou_key")}},
-	"adcs_authorities":            {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{"domain_ref_id": dropRule("authority_key")}},
-	"adcs_templates":              {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{"domain_ref_id": dropRule("template_key")}},
-	"asset_candidates":            {Strategy: mergeStrategyCandidates},
-	"asset_entry_business_impact": {Strategy: mergeStrategySideEffect},
-	"asset_entry_scores":          {Strategy: mergeStrategyEntryScores},
-	"asset_field_claims":          {Strategy: mergeStrategyFieldClaims},
-	"asset_identifiers":           {Strategy: mergeStrategyIdentifiers},
-	"asset_ingest_items":          {Strategy: mergeStrategyRebind},
-	"asset_observations":          {Strategy: mergeStrategyObservations},
-	"asset_relations":             {Strategy: mergeStrategyRelations},
-	"asset_scope_audit":           {Strategy: mergeStrategyAudit},
+	"ad_domains":       {Strategy: mergeStrategyObject},
+	"ad_forests":       {Strategy: mergeStrategyObject},
+	"ad_gpos":          {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{"domain_ref_id": dropRule("gpo_key")}},
+	"ad_ous":           {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{"domain_ref_id": dropRule("ou_key")}},
+	"adcs_authorities": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{"domain_ref_id": dropRule("authority_key")}},
+	"adcs_templates":   {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{"domain_ref_id": dropRule("template_key")}},
+	"asset_candidates": {Strategy: mergeStrategyCandidates},
+	"asset_collection_gaps": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
+		"asset_ref_id": dropRule("plane", "gap_code"),
+	}},
+	"asset_entry_business_impact":   {Strategy: mergeStrategySideEffect},
+	"asset_entry_priority_feedback": {Strategy: mergeStrategySideEffect},
+	"asset_entry_scores":            {Strategy: mergeStrategyEntryScores},
+	"asset_field_claims":            {Strategy: mergeStrategyFieldClaims},
+	"asset_identifiers":             {Strategy: mergeStrategyIdentifiers},
+	"asset_ingest_items":            {Strategy: mergeStrategyRebind},
+	"asset_observations":            {Strategy: mergeStrategyObservations},
+	"asset_relations":               {Strategy: mergeStrategyRelations},
+	"asset_scope_audit":             {Strategy: mergeStrategyAudit},
 	"cloud_app_permission_grants": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
 		"cloud_tenant_ref_id": dropRule("grant_key"),
 	}},
@@ -214,7 +218,11 @@ var assetMergeRegistry = map[string]assetMergeTableSpec{
 	"risk_intel_matches": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
 		"asset_ref_id": dropRule("cve_id"),
 	}},
-	"scan_import_items": {Strategy: mergeStrategyRebind},
+	"risk_intel_finding_links": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
+		"asset_ref_id": dropRule("match_id", "finding_id"),
+	}},
+	"risk_intel_match_events": {Strategy: mergeStrategyAudit},
+	"scan_import_items":       {Strategy: mergeStrategyRebind},
 	"task_asset_refs": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
 		"asset_ref_id": dropRule("task_id", "role"),
 	}},
@@ -742,6 +750,11 @@ func (m *assetMergeRun) mergeRef(srcID, tgtID int64, cascade bool) error {
 		if err := m.rebindColumn(edge, srcID, tgtID); err != nil {
 			return err
 		}
+	}
+	if res, err := m.tx.Exec(`UPDATE risk_intel_match_events SET asset_ref_id=$1 WHERE asset_ref_id=$2`, tgtID, srcID); err != nil {
+		return err
+	} else if n, _ := res.RowsAffected(); n > 0 {
+		m.rep("risk_intel_match_events").Rebound += int(n)
 	}
 	// 2. Children that reference this kind's object table by ref_id.
 	if objectTable != "" {
@@ -1327,6 +1340,9 @@ WHERE asset_ref_id = $1 AND entry_kind = $2 AND entry_key = $3 FOR UPDATE`, tgt,
 			if _, err := m.tx.Exec(`UPDATE asset_entry_scores SET asset_ref_id = $1 WHERE score_id = $2`, tgt, r.scoreID); err != nil {
 				return err
 			}
+			if _, err := m.tx.Exec(`UPDATE asset_entry_priority_feedback SET asset_ref_id = $1 WHERE score_id = $2`, tgt, r.scoreID); err != nil {
+				return err
+			}
 			rep.Rebound++
 			continue
 		}
@@ -1347,6 +1363,12 @@ ON CONFLICT (score_id) DO NOTHING`, winner, loser); err != nil {
 			return err
 		}
 		if _, err := m.tx.Exec(`DELETE FROM asset_entry_business_impact WHERE score_id = $1`, loser); err != nil {
+			return err
+		}
+		if _, err := m.tx.Exec(`UPDATE asset_entry_priority_feedback SET score_id = $1, asset_ref_id = $2 WHERE score_id = $3`, winner, tgt, loser); err != nil {
+			return err
+		}
+		if _, err := m.tx.Exec(`UPDATE asset_entry_priority_feedback SET asset_ref_id = $1 WHERE score_id = $2`, tgt, winner); err != nil {
 			return err
 		}
 		if _, err := m.tx.Exec(`DELETE FROM asset_entry_scores WHERE score_id = $1`, loser); err != nil {

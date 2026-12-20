@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -385,12 +386,16 @@ func TestExternalAssetRefsStayInSync(t *testing.T) {
 	if _, err := d.Exec(`DELETE FROM assets WHERE id=$1`, assetID); err != nil {
 		t.Fatal(err)
 	}
-	var remaining int
-	if err := d.QueryRow(`SELECT count(*) FROM asset_refs WHERE id=$1`, refID).Scan(&remaining); err != nil {
+	var localID sql.NullInt64
+	var archivedAt sql.NullTime
+	if err := d.QueryRow(`SELECT local_id, archived_at FROM asset_refs WHERE id=$1`, refID).Scan(&localID, &archivedAt); err != nil {
 		t.Fatal(err)
 	}
-	if remaining != 0 {
-		t.Fatal("external ref was not removed with its asset")
+	if localID.Valid {
+		t.Fatalf("external ref local_id after asset delete = %d, want NULL", localID.Int64)
+	}
+	if !archivedAt.Valid {
+		t.Fatal("external ref was not archived when its asset was deleted")
 	}
 }
 

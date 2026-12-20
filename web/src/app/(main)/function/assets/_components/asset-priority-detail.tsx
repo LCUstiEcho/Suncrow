@@ -14,6 +14,13 @@ import { formatShortDateTime } from "@/lib/format";
 import type { Asset, AssetPriorityEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+function feedbackVerdictLabel(verdict: string): string {
+  if (verdict === "key") return t("Confirmed key");
+  if (verdict === "false_positive") return t("False positive");
+  if (verdict === "defer") return t("Defer");
+  return verdict;
+}
+
 export function priorityBandClass(band: string): string {
   switch (band) {
     case "critical":
@@ -170,6 +177,11 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
   const [impactRationale, setImpactRationale] = React.useState("");
   const [impactSaving, setImpactSaving] = React.useState(false);
   const [impactError, setImpactError] = React.useState("");
+  const [feedbackVerdict, setFeedbackVerdict] = React.useState("key");
+  const [feedbackTTL, setFeedbackTTL] = React.useState("14");
+  const [feedbackReason, setFeedbackReason] = React.useState("");
+  const [feedbackSaving, setFeedbackSaving] = React.useState(false);
+  const [feedbackError, setFeedbackError] = React.useState("");
   const ratingID = React.useId();
   const rationaleID = React.useId();
 
@@ -216,6 +228,8 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
     setImpactRating(selected?.business_impact ? String(selected.business_impact.rating) : "3");
     setImpactRationale(selected?.business_impact?.rationale ?? "");
     setImpactError("");
+    setFeedbackReason("");
+    setFeedbackError("");
   }, [selected]);
 
   const refreshPriority = async () => {
@@ -249,6 +263,44 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
     }
   };
 
+  const saveFeedback = async () => {
+    if (!selected || feedbackSaving || !feedbackReason.trim()) return;
+    setFeedbackSaving(true);
+    setFeedbackError("");
+    try {
+      await api.setAssetPriorityFeedback(
+        selected.score_id,
+        feedbackVerdict,
+        feedbackReason.trim(),
+        Number(feedbackTTL),
+      );
+      await loadEntries(selected.score_id);
+      toast.success(t("Ranking feedback saved"));
+    } catch (cause) {
+      setFeedbackError(cause instanceof Error ? cause.message : t("Failed to save ranking feedback."));
+    } finally {
+      setFeedbackSaving(false);
+    }
+  };
+
+  const revokeFeedback = async () => {
+    if (!selected?.feedback?.active || feedbackSaving) return;
+    setFeedbackSaving(true);
+    setFeedbackError("");
+    try {
+      await api.revokeAssetPriorityFeedback(
+        selected.feedback.feedback_id,
+        feedbackReason.trim() || "revoked by operator",
+      );
+      await loadEntries(selected.score_id);
+      toast.success(t("Ranking feedback revoked"));
+    } catch (cause) {
+      setFeedbackError(cause instanceof Error ? cause.message : t("Failed to revoke ranking feedback."));
+    } finally {
+      setFeedbackSaving(false);
+    }
+  };
+
   const reasons = selected ? reasonText(selected.reasons) : [];
   const selectedStatus = selected ? priorityStatusNote(selected.score_status) : null;
   const components = selected
@@ -279,6 +331,13 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
         {selected.priority_score != null && (
           <span className="text-[11px] text-muted-foreground">{t("Review order score")}</span>
         )}
+        {selected.effective_score != null &&
+          selected.priority_score != null &&
+          Math.abs(selected.effective_score - selected.priority_score) > 0.01 && (
+            <span className="text-[11px] text-sky-600 dark:text-sky-400">
+              {t("Ranked as {score} with active feedback", { score: Math.round(selected.effective_score) })}
+            </span>
+          )}
       </div>
     );
   } else {
@@ -449,6 +508,87 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
             {impactError && (
               <div role="alert" className="mt-1 text-destructive text-xs">
                 {impactError}
+              </div>
+            )}
+          </details>
+
+          <details className="mt-3 border-border/60 border-t pt-2" open={Boolean(selected.feedback?.active)}>
+            <summary className="cursor-pointer select-none text-muted-foreground text-xs">
+              {t("Ranking feedback")}
+              {selected.feedback?.active && (
+                <span className="ml-1.5 text-[10px] text-sky-600 dark:text-sky-400">
+                  {feedbackVerdictLabel(selected.feedback.verdict)} ·{" "}
+                  {selected.feedback.adjustment > 0 ? "+" : ""}
+                  {selected.feedback.adjustment}
+                </span>
+              )}
+            </summary>
+            {selected.feedback?.active && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+                <span>
+                  {t("Active verdict")}: {feedbackVerdictLabel(selected.feedback.verdict)}
+                </span>
+                <span>{selected.feedback.reason}</span>
+                <span>
+                  {selected.feedback.actor_name} · {formatShortDateTime(selected.feedback.created_at)}
+                </span>
+                <span>
+                  {t("Expires")}: {formatShortDateTime(selected.feedback.expires_at)}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-[10px]"
+                  disabled={feedbackSaving}
+                  onClick={() => void revokeFeedback()}
+                >
+                  {t("Revoke")}
+                </Button>
+              </div>
+            )}
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <label className="grid gap-1">
+                <span className="text-[10px] text-muted-foreground">{t("Verdict")}</span>
+                <NativeSelect value={feedbackVerdict} onChange={(event) => setFeedbackVerdict(event.target.value)}>
+                  <NativeSelectOption value="key">{t("Confirmed key")}</NativeSelectOption>
+                  <NativeSelectOption value="false_positive">{t("False positive")}</NativeSelectOption>
+                  <NativeSelectOption value="defer">{t("Defer")}</NativeSelectOption>
+                </NativeSelect>
+              </label>
+              <label className="grid gap-1">
+                <span className="text-[10px] text-muted-foreground">{t("Valid for")}</span>
+                <NativeSelect value={feedbackTTL} onChange={(event) => setFeedbackTTL(event.target.value)}>
+                  <NativeSelectOption value="7">{t("7 days")}</NativeSelectOption>
+                  <NativeSelectOption value="14">{t("14 days")}</NativeSelectOption>
+                  <NativeSelectOption value="30">{t("30 days")}</NativeSelectOption>
+                  <NativeSelectOption value="90">{t("90 days")}</NativeSelectOption>
+                </NativeSelect>
+              </label>
+              <label className="grid min-w-40 flex-1 gap-1" htmlFor={`${rationaleID}-feedback`}>
+                <span className="text-[10px] text-muted-foreground">{t("Why this verdict")}</span>
+                <input
+                  id={`${rationaleID}-feedback`}
+                  className="h-9 rounded-md border bg-background px-2 text-xs"
+                  maxLength={500}
+                  value={feedbackReason}
+                  onChange={(event) => setFeedbackReason(event.target.value)}
+                />
+              </label>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={feedbackSaving || !feedbackReason.trim()}
+                onClick={() => void saveFeedback()}
+              >
+                {feedbackSaving ? t("Saving…") : t("Save feedback")}
+              </Button>
+            </div>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              {t("Feedback adjusts ranking for its validity window only; the derived score and global weights stay unchanged.")}
+            </p>
+            {feedbackError && (
+              <div role="alert" className="mt-1 text-destructive text-xs">
+                {feedbackError}
               </div>
             )}
           </details>

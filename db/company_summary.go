@@ -105,7 +105,8 @@ type CompanyRecentChanges struct {
 	GapDelta         CompanyAssetPlaneCounts        `json:"gap_delta"`
 	PriorityDelta    AssetPriorityBandBreakdown     `json:"priority_delta"`
 	ChangedRelations []CompanyRelationDelta         `json:"changed_relations"`
-	ChangedItems     []CompanySnapshotChangedEntity `json:"changed_items"`
+	ChangedItems     []CompanySnapshotEntityChange  `json:"changed_items"`
+	ChangeCounts     map[string]int                 `json:"change_counts"`
 }
 
 type CompanyRelationDelta struct {
@@ -183,7 +184,8 @@ func (d *DB) buildCompanyDecisionSummary(ctx context.Context, companyID int64, d
 		},
 		RecentChanges: CompanyRecentChanges{
 			ChangedRelations: []CompanyRelationDelta{},
-			ChangedItems:     []CompanySnapshotChangedEntity{},
+			ChangedItems:     []CompanySnapshotEntityChange{},
+			ChangeCounts:     map[string]int{},
 		},
 	}
 	if err := d.fillCompanyPendingRisks(ctx, out); err != nil {
@@ -550,7 +552,22 @@ func (d *DB) fillCompanyRecentChanges(ctx context.Context, out *CompanyDecisionS
 			RelationKind: key.kind, State: key.state, Before: before, After: 0, Delta: -before,
 		})
 	}
-	changes.ChangedItems = diffSnapshotMissingItems(earlier.Summary.MissingTop, later.Summary.MissingTop)
+	diff, err := d.Assets().DiffCompanyAssetSnapshots(ctx, out.CompanyID, earlier.ID, later.ID, 50)
+	if err != nil {
+		return err
+	}
+	if diff.Available {
+		changes.ChangedItems = diff.Items
+		changes.ChangeCounts = diff.Counts
+	} else {
+		for _, legacy := range diffSnapshotMissingItems(earlier.Summary.MissingTop, later.Summary.MissingTop) {
+			changes.ChangedItems = append(changes.ChangedItems, CompanySnapshotEntityChange{
+				RefID: legacy.RefID, Plane: legacy.Plane, Name: legacy.Name,
+				ChangeKind: legacy.ChangeKind, MissingBefore: legacy.MissingBefore, MissingAfter: legacy.MissingAfter,
+			})
+			changes.ChangeCounts[legacy.ChangeKind]++
+		}
+	}
 	return nil
 }
 

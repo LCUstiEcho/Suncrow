@@ -45,6 +45,13 @@ type Filter struct {
 	// OnAssetSourceFailed opts this channel into external asset-source refresh
 	// failure alerts.
 	OnAssetSourceFailed bool `json:"on_asset_source_refresh_failed"`
+	// OnRiskChange opts this channel into risk triage / evidence transitions.
+	OnRiskChange bool `json:"on_risk_change"`
+	// OnSourceHealth opts this channel into configured collection source
+	// failures, disablement and staleness.
+	OnSourceHealth bool `json:"on_source_health"`
+	// OnAssetStale opts this channel into daily stale-asset summaries.
+	OnAssetStale bool `json:"on_asset_stale"`
 }
 
 // ParseFilter parses a channel's filter configuration.
@@ -121,6 +128,15 @@ func Match(f Filter, s Snapshot) bool {
 	}
 	if s.Kind == EventAssetSourceFailed {
 		return f.OnAssetSourceFailed
+	}
+	if s.Kind == EventRiskStateChanged {
+		return f.OnRiskChange
+	}
+	if s.Kind == EventSourceHealth {
+		return f.OnSourceHealth
+	}
+	if s.Kind == EventAssetStale {
+		return f.OnAssetStale
 	}
 	// Status-change events are only received by channels that explicitly opted
 	// in. Default is off, because the vast majority of users expect "push" to

@@ -26,6 +26,7 @@ var refScopeSyncRegistry = []refScopeSyncTable{
 	{Table: "asset_identifiers", RefColumns: []string{"asset_ref_id"}, UpdatedAt: true},
 	{Table: "asset_field_claims", RefColumns: []string{"asset_ref_id"}, UpdatedAt: true},
 	{Table: "asset_candidates", RefColumns: []string{"resolved_ref_id"}, UpdatedAt: true},
+	{Table: "asset_collection_gaps", RefColumns: []string{"asset_ref_id"}, UpdatedAt: true},
 
 	{Table: "intranet_hosts", RefColumns: []string{"ref_id"}, UpdatedAt: true},
 	{Table: "intranet_host_addresses", RefColumns: []string{"host_ref_id"}, UpdatedAt: true},
@@ -62,11 +63,12 @@ var refScopeSyncRegistry = []refScopeSyncTable{
 // rule inside syncRefOwnerScopeTx, and the remaining tables are per-scope
 // envelopes or sources without a ref key.
 var refScopeNonRefTables = map[string]string{
-	"network_scopes":         "reconciled by reconcileMovedHostNetworkScopesTx",
-	"asset_relations":        "handled by syncRefOwnerScopeTx with cross-scope deletion",
-	"asset_ingest_batches":   "per-scope ingestion envelope without a ref key",
-	"asset_ingest_snapshots": "per-scope ingestion envelope without a ref key",
-	"asset_plane_sources":    "per-scope source configuration without a ref key",
+	"network_scopes":                  "reconciled by reconcileMovedHostNetworkScopesTx",
+	"asset_relations":                 "handled by syncRefOwnerScopeTx with cross-scope deletion",
+	"asset_ingest_batches":            "per-scope ingestion envelope without a ref key",
+	"asset_ingest_snapshots":          "per-scope ingestion envelope without a ref key",
+	"asset_plane_sources":             "per-scope source configuration without a ref key",
+	"company_asset_snapshot_entities": "immutable snapshot facts; ownership is frozen at capture time",
 }
 
 // syncRefOwnerScopeTx rewrites every owner_scope_id row belonging to the moved

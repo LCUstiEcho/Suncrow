@@ -446,6 +446,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
 		s.addSingletonRole("notifier", func(ctx context.Context) { newNotifier(s).Run(ctx) })
 		s.addSingletonRole("llm-quota-monitor", func(ctx context.Context) { newLLMQuotaMonitor(s).Run(ctx) })
+		s.addSingletonRole("company-change-monitor", func(ctx context.Context) { newCompanyChangeMonitor(s).Run(ctx) })
 		// Inbound chat bridges: an operator drives Suncrow from a chat app. Off until a bridge is enabled,
 		// and only allowlisted chats are served; long polling only, so no inbound port is opened.
 		s.chatBridges = newChatBridgeRunner(m.pg)
@@ -1051,6 +1052,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/asset-priorities/{scoreID}/business-impact", perm.View, s.globalAssetPriorityBusinessImpact)
 	s.handle(mux, "PUT /api/asset-priorities/{scoreID}/business-impact", perm.Operate, s.setGlobalAssetPriorityBusinessImpact)
 	s.handle(mux, "GET /api/asset-priorities/{scoreID}/business-impact/history", perm.View, s.globalAssetPriorityBusinessImpactHistory)
+	s.handle(mux, "GET /api/asset-priorities/{scoreID}/feedback", perm.View, s.globalAssetPriorityFeedback)
+	s.handle(mux, "POST /api/asset-priorities/{scoreID}/feedback", perm.Operate, s.setGlobalAssetPriorityFeedback)
+	s.handle(mux, "POST /api/asset-priorities/feedback/{feedbackID}/revoke", perm.Operate, s.revokeAssetPriorityFeedback)
 	s.handle(mux, "GET /api/tasks/{id}/priority-entries", perm.View, s.taskPriorityEntries)
 	s.handle(mux, "GET /api/tasks/{id}/priority-decisions", perm.View, s.taskPriorityDecisions)
 	s.handle(mux, "POST /api/tasks/{id}/priority-entries/refresh", perm.Operate, s.refreshTaskPriorityEntries)
@@ -1330,6 +1334,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/companies/{id}/asset-snapshots", perm.View, s.listCompanyAssetSnapshots)
 	s.handle(mux, "POST /api/companies/{id}/asset-snapshots", perm.Operate, s.createCompanyAssetSnapshot)
 	s.handle(mux, "GET /api/companies/{id}/asset-snapshots/{sid}", perm.View, s.getCompanyAssetSnapshot)
+	s.handle(mux, "GET /api/companies/{id}/asset-snapshots/diff", perm.View, s.diffCompanyAssetSnapshots)
 	s.handle(mux, "GET /api/companies/{id}/assets/export", perm.View, s.exportCompanyAssets)
 	s.handle(mux, "GET /api/companies/{id}/logo", perm.View, s.companyLogo)
 	s.handle(mux, "PUT /api/companies/{id}/logo", perm.SystemAdmin, s.setCompanyLogo)

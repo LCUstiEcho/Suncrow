@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/agent"
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 func parsePriorityCompanyQuery(r *http.Request) (*int64, bool, error) {
@@ -220,6 +221,134 @@ func (s *Server) setGlobalAssetPriorityBusinessImpact(w http.ResponseWriter, r *
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"business_impact": impact})
+}
+
+func parsePriorityScoreID(r *http.Request) (int64, error) {
+	scoreID, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("scoreID")), 10, 64)
+	if err != nil || scoreID <= 0 {
+		return 0, fmt.Errorf("invalid score id")
+	}
+	return scoreID, nil
+}
+
+// globalAssetPriorityFeedback returns the active calibration verdict and the
+// full feedback history for one entry score.
+func (s *Server) globalAssetPriorityFeedback(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	scoreID, err := parsePriorityScoreID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	history, err := as.ListAssetPriorityFeedback(scoreID, 20)
+	if err != nil {
+		if errors.Is(err, db.ErrAssetPriorityFeedbackInvalid) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var active *db.AssetPriorityFeedback
+	for i := range history {
+		if history[i].Active {
+			active = &history[i]
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"active": active, "history": history, "count": len(history)})
+}
+
+// setGlobalAssetPriorityFeedback records an expiring human calibration verdict
+// on one entry score. It changes ranking only; the derived score is untouched.
+func (s *Server) setGlobalAssetPriorityFeedback(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	scoreID, err := parsePriorityScoreID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var body struct {
+		Verdict string `json:"verdict"`
+		Reason  string `json:"reason"`
+		TTLDays int    `json:"ttl_days"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	ttl := time.Duration(body.TTLDays) * 24 * time.Hour
+	if body.TTLDays <= 0 {
+		if strings.TrimSpace(body.Verdict) == db.AssetPriorityVerdictDefer {
+			ttl = 7 * 24 * time.Hour
+		} else {
+			ttl = 14 * 24 * time.Hour
+		}
+	}
+	userID, actorName := s.accessActor(r)
+	var actorID *int64
+	if userID > 0 {
+		actorID = &userID
+	}
+	feedback, err := as.SetAssetPriorityFeedback(scoreID, db.AssetPriorityFeedbackInput{
+		Verdict: body.Verdict, Reason: body.Reason, TTL: ttl, ActorUserID: actorID, ActorName: actorName,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrAssetPriorityFeedbackInvalid):
+			writeErr(w, http.StatusBadRequest, "verdict must be key/false_positive/defer, reason is required and ttl must be 1-180 days")
+		case errors.Is(err, db.ErrAssetPriorityFeedbackNotFound):
+			writeErr(w, http.StatusNotFound, "priority entry not found")
+		default:
+			writeErr(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"feedback": feedback})
+}
+
+// revokeAssetPriorityFeedback ends an active verdict early while keeping it in
+// the audit trail.
+func (s *Server) revokeAssetPriorityFeedback(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	feedbackID, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("feedbackID")), 10, 64)
+	if err != nil || feedbackID <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid feedback id")
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	_, actorName := s.accessActor(r)
+	feedback, err := as.RevokeAssetPriorityFeedback(feedbackID, actorName, body.Reason)
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrAssetPriorityFeedbackInvalid):
+			writeErr(w, http.StatusBadRequest, "a revoke reason is required")
+		case errors.Is(err, db.ErrAssetPriorityFeedbackNotFound):
+			writeErr(w, http.StatusNotFound, "active feedback not found")
+		default:
+			writeErr(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"feedback": feedback})
 }
 
 // taskPriorityEntries returns persisted priority snapshots still visible in

@@ -11,7 +11,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
-import type { CompanyAssetSnapshot, CompanyAssetSnapshotSummary } from "@/lib/types";
+import type {
+  CompanyAssetSnapshot,
+  CompanyAssetSnapshotSummary,
+  CompanySnapshotDiff,
+  CompanySnapshotEntityChange,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { priorityBandLabel } from "../../../assets/_components/asset-priority-detail";
@@ -190,6 +195,98 @@ function snapshotOptionLabel(snapshot: CompanyAssetSnapshot): string {
   return snapshot.note ? `${time} · ${snapshot.note}` : time;
 }
 
+const SNAPSHOT_CHANGE_LABEL: Record<string, string> = {
+  added: t("Added"),
+  removed: t("Disappeared"),
+  owner_changed: t("Ownership changed"),
+  expired: t("Expired"),
+  freshness_restored: t("Fresh again"),
+  coverage_changed: t("Field coverage changed"),
+  risk_changed: t("Risk state changed"),
+  source_changed: t("Source changed"),
+};
+
+function snapshotChangeDetail(item: CompanySnapshotEntityChange): string {
+  switch (item.change_kind) {
+    case "owner_changed":
+      return `${item.before ?? ""} → ${item.after ?? ""}`;
+    case "coverage_changed":
+      return `${(item.missing_before ?? []).join(", ") || "—"} → ${(item.missing_after ?? []).join(", ") || "—"}`;
+    case "risk_changed":
+      return `${item.risk_before || "—"} → ${item.risk_after || "—"}`;
+    case "source_changed":
+      return `${(item.sources_before ?? []).join(", ") || "—"} → ${(item.sources_after ?? []).join(", ") || "—"}`;
+    case "added":
+      return item.missing_after?.length ? item.missing_after.join(", ") : "";
+    case "removed":
+    case "owner_changed_removed":
+      return item.missing_before?.join(", ") ?? "";
+    default:
+      return "";
+  }
+}
+
+function SnapshotEntityDiff({ diff }: { diff: CompanySnapshotDiff }) {
+  if (!diff.available) {
+    return (
+      <p className="rounded-lg border border-dashed px-3 py-3 text-muted-foreground text-xs">
+        {t("This pair includes a legacy snapshot without entity facts; only aggregate metrics can be compared.")}
+      </p>
+    );
+  }
+  const kinds = Object.keys(diff.counts);
+  if (kinds.length === 0) {
+    return (
+      <p className="rounded-lg border border-dashed px-3 py-3 text-muted-foreground text-xs">
+        {t("No entity-level changes between these two snapshots.")}
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {kinds.map((kind) => (
+          <span
+            key={kind}
+            className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-[11px]"
+          >
+            {SNAPSHOT_CHANGE_LABEL[kind] ?? kind}
+            <span className="font-medium tabular-nums">{diff.counts[kind]}</span>
+          </span>
+        ))}
+        {diff.truncated && (
+          <span className="text-muted-foreground text-[11px]">
+            {t("Showing the first {shown} of {total}", { shown: diff.items.length, total: diff.total })}
+          </span>
+        )}
+      </div>
+      <div className="max-h-72 overflow-auto rounded-lg border">
+        <table className="w-full text-xs">
+          <thead className="sticky top-0 border-b bg-muted/60 text-left text-muted-foreground">
+            <tr>
+              <th className="px-3 py-1.5 font-medium">{t("Change")}</th>
+              <th className="px-3 py-1.5 font-medium">{t("Entity")}</th>
+              <th className="px-3 py-1.5 font-medium">{t("Details")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {diff.items.map((item, index) => (
+              <tr key={`${item.ref_id}-${item.change_kind}-${index}`} className="border-b last:border-b-0">
+                <td className="whitespace-nowrap px-3 py-1.5">{SNAPSHOT_CHANGE_LABEL[item.change_kind] ?? item.change_kind}</td>
+                <td className="max-w-56 px-3 py-1.5">
+                  <span className="truncate font-medium">{item.name || `#${item.ref_id}`}</span>
+                  <span className="ml-1.5 text-muted-foreground text-[10px]">{item.plane}</span>
+                </td>
+                <td className="px-3 py-1.5 text-muted-foreground">{snapshotChangeDetail(item)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export function CompanyAssetSnapshotsSection({ companyId }: { companyId: number }) {
   const [snapshots, setSnapshots] = React.useState<CompanyAssetSnapshot[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -200,6 +297,8 @@ export function CompanyAssetSnapshotsSection({ companyId }: { companyId: number 
   const [exporting, setExporting] = React.useState<"xlsx" | "csv" | null>(null);
   const [fromId, setFromId] = React.useState<number | null>(null);
   const [toId, setToId] = React.useState<number | null>(null);
+  const [diff, setDiff] = React.useState<CompanySnapshotDiff | null>(null);
+  const [diffLoading, setDiffLoading] = React.useState(false);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -224,6 +323,29 @@ export function CompanyAssetSnapshotsSection({ companyId }: { companyId: number 
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (!fromId || !toId || fromId === toId) {
+      setDiff(null);
+      return;
+    }
+    let cancelled = false;
+    setDiffLoading(true);
+    api
+      .companyAssetSnapshotDiff(companyId, fromId, toId)
+      .then((result) => {
+        if (!cancelled) setDiff(result);
+      })
+      .catch(() => {
+        if (!cancelled) setDiff(null);
+      })
+      .finally(() => {
+        if (!cancelled) setDiffLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, fromId, toId]);
 
   const submit = async () => {
     if (creating) return;
@@ -333,7 +455,14 @@ export function CompanyAssetSnapshotsSection({ companyId }: { companyId: number 
           </label>
         </div>
         {from && to ? (
-          <SnapshotDiffTable before={from} after={to} />
+          <div className="space-y-3">
+            <SnapshotDiffTable before={from} after={to} />
+            {diffLoading && !diff ? (
+              <Skeleton className="h-24 rounded-lg" />
+            ) : diff ? (
+              <SnapshotEntityDiff diff={diff} />
+            ) : null}
+          </div>
         ) : (
           <p className="py-4 text-center text-muted-foreground text-xs">{t("Select two snapshots to compare.")}</p>
         )}

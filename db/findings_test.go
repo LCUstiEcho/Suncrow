@@ -373,19 +373,20 @@ func TestFindingsPageAndStats(t *testing.T) {
 		t.Fatalf("report not read back: %q", one.Report)
 	}
 	for _, test := range []struct {
-		name  string
-		query string
-		want  int
+		name        string
+		query       string
+		want        int
+		includeBody bool
 	}{
 		{name: "name", query: "Critical Vulnerability Title", want: 1},
 		{name: "summary", query: "summary", want: 6},
-		{name: "evidence", query: "poc", want: 6},
-		{name: "report", query: "Body", want: 1},
+		{name: "evidence", query: "poc", want: 6, includeBody: true},
+		{name: "report", query: "Body", want: 1, includeBody: true},
 		{name: "case insensitive vulnclass", query: strings.ToUpper(vc), want: 6},
 	} {
 		t.Run("query_"+test.name, func(t *testing.T) {
 			matches, searchTotal, searchErr := d.ListFindingsPage(
-				FindingFilter{VulnClass: vc, Query: test.query}, 1, 20,
+				FindingFilter{VulnClass: vc, Query: test.query, IncludeBodySearch: test.includeBody}, 1, 20,
 			)
 			if searchErr != nil || searchTotal != test.want || len(matches) != test.want {
 				t.Fatalf("query %q: len=%d total=%d err=%v, want %d", test.query, len(matches), searchTotal, searchErr, test.want)

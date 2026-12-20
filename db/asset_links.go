@@ -38,7 +38,23 @@ type AssetLinks struct {
 	Findings  []AssetLinkFinding   `json:"findings"`
 	Tasks     []AssetLinkTask      `json:"tasks"`
 	Relations []AssetPlaneRelation `json:"relations"`
+	Clues     []AssetRelationClue  `json:"clues"`
 	Counts    AssetLinkCounts      `json:"counts"`
+}
+
+// AssetRelationClue is a next-step verification lead derived from relations
+// that have evidence or a confirmed review verdict. It is always a lead, never
+// a proven attack path.
+type AssetRelationClue struct {
+	RelationID   int64     `json:"relation_id"`
+	RelationKind string    `json:"relation_kind"`
+	OtherRefID   int64     `json:"other_ref_id"`
+	OtherPlane   string    `json:"other_plane"`
+	OtherKind    string    `json:"other_kind"`
+	OtherName    string    `json:"other_name"`
+	Confidence   float64   `json:"confidence"`
+	Basis        string    `json:"basis"`
+	LastSeen     time.Time `json:"last_seen"`
 }
 
 const assetLinkPreviewLimit = 50
@@ -287,7 +303,46 @@ LIMIT $%d`, counterpartExpr, visiblePred, len(relArgs)), relArgs...)
 	if err := relRows.Err(); err != nil {
 		return nil, err
 	}
+	out.Clues = deriveAssetRelationClues(out.Relations)
 	return out, nil
+}
+
+const assetRelationClueMaxAge = 30 * 24 * time.Hour
+const assetRelationClueMinConfidence = 0.7
+const assetRelationClueLimit = 5
+
+func deriveAssetRelationClues(relations []AssetPlaneRelation) []AssetRelationClue {
+	clues := []AssetRelationClue{}
+	now := time.Now()
+	for _, rel := range relations {
+		if rel.OtherArchived || rel.ReviewState == "rejected" || rel.State == "candidate" {
+			continue
+		}
+		if rel.Confidence < assetRelationClueMinConfidence {
+			continue
+		}
+		if rel.LastSeen.IsZero() || now.Sub(rel.LastSeen) > assetRelationClueMaxAge {
+			continue
+		}
+		basis := ""
+		switch {
+		case rel.ReviewState == "confirmed":
+			basis = "review_confirmed"
+		case len(rel.Evidence) > 0:
+			basis = "observed_with_evidence"
+		default:
+			continue
+		}
+		clues = append(clues, AssetRelationClue{
+			RelationID: rel.RelationID, RelationKind: rel.RelationKind,
+			OtherRefID: rel.OtherRefID, OtherPlane: rel.OtherPlane, OtherKind: rel.OtherKind,
+			OtherName: rel.OtherName, Confidence: rel.Confidence, Basis: basis, LastSeen: rel.LastSeen,
+		})
+		if len(clues) >= assetRelationClueLimit {
+			break
+		}
+	}
+	return clues
 }
 
 func newEmptyAssetLinks() *AssetLinks {
@@ -295,5 +350,6 @@ func newEmptyAssetLinks() *AssetLinks {
 		Findings:  []AssetLinkFinding{},
 		Tasks:     []AssetLinkTask{},
 		Relations: []AssetPlaneRelation{},
+		Clues:     []AssetRelationClue{},
 	}
 }

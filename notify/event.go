@@ -59,6 +59,17 @@ type Snapshot struct {
 	AddedCount        int    `json:"added_count,omitempty"`
 	RemovedCount      int    `json:"removed_count,omitempty"`
 	ChangedCount      int    `json:"changed_count,omitempty"`
+	// Risk triage / evidence transitions.
+	CVEID        string `json:"cve_id,omitempty"`
+	RiskEventID  int64  `json:"risk_event_id,omitempty"`
+	AssetRefID   int64  `json:"asset_ref_id,omitempty"`
+	FromState    string `json:"from_state,omitempty"`
+	ToState      string `json:"to_state,omitempty"`
+	// Collection source health and stale asset summaries.
+	SourceID   int64  `json:"source_id,omitempty"`
+	SourceKind string `json:"source_kind,omitempty"`
+	Plane      string `json:"plane,omitempty"`
+	SourceStat string `json:"source_status,omitempty"`
 }
 
 // Item is a single vulnerability to be pushed, rendered by channels.

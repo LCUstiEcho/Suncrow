@@ -175,6 +175,9 @@ export default function NotifyPage() {
       on_page_change: form.onPageChange,
       on_asset_source_diff: form.onAssetSourceDiff,
       on_asset_source_refresh_failed: form.onAssetSourceFailed,
+      on_risk_change: form.onRiskChange,
+      on_source_health: form.onSourceHealth,
+      on_asset_stale: form.onAssetStale,
     };
   }
 
@@ -722,6 +725,30 @@ export default function NotifyPage() {
                       aria-label={t("Include asset source failure alerts")}
                     />
                     {t("Also push FOFA scheduled refresh failures (realtime mode only)")}
+                  </div>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Switch
+                      checked={form.onRiskChange}
+                      onCheckedChange={(v) => setF({ onRiskChange: v })}
+                      aria-label={t("Include risk state change alerts")}
+                    />
+                    {t("Also push risk triage and evidence transitions (realtime mode only)")}
+                  </div>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Switch
+                      checked={form.onSourceHealth}
+                      onCheckedChange={(v) => setF({ onSourceHealth: v })}
+                      aria-label={t("Include collection source health alerts")}
+                    />
+                    {t("Also push collection source failures and disablement (realtime mode only)")}
+                  </div>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Switch
+                      checked={form.onAssetStale}
+                      onCheckedChange={(v) => setF({ onAssetStale: v })}
+                      aria-label={t("Include stale asset summaries")}
+                    />
+                    {t("Also push a daily stale-asset summary per company and plane (realtime mode only)")}
                   </div>
                 </div>
               </div>

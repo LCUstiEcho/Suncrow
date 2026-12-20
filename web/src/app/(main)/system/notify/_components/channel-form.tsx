@@ -157,6 +157,9 @@ export function FilterSummary({ filter }: { filter: NotificationFilter }) {
   if (filter.on_page_change) parts.push(t("includes page change alerts"));
   if (filter.on_asset_source_diff) parts.push(t("includes asset source diff alerts"));
   if (filter.on_asset_source_refresh_failed) parts.push(t("includes asset source failure alerts"));
+  if (filter.on_risk_change) parts.push(t("includes risk state change alerts"));
+  if (filter.on_source_health) parts.push(t("includes collection source health alerts"));
+  if (filter.on_asset_stale) parts.push(t("includes stale asset summaries"));
   if (parts.length === 0) {
     return <p className="text-muted-foreground text-sm">{t("All vulnerabilities")}</p>;
   }

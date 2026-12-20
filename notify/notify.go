@@ -40,6 +40,9 @@ const (
 	EventPageChanged          = "page_changed"
 	EventAssetSourceDiff      = "asset_source_diff"
 	EventAssetSourceFailed    = "asset_source_refresh_failed"
+	EventRiskStateChanged     = "risk_state_changed"
+	EventSourceHealth         = "asset_source_health"
+	EventAssetStale           = "asset_stale"
 )
 
 // IsRealtimeOnlyEvent reports whether an event kind is an operational alert
@@ -47,7 +50,8 @@ const (
 func IsRealtimeOnlyEvent(kind string) bool {
 	return kind == EventLLMQuotaAlert || kind == EventScanNodeOffline || kind == EventScanNodeHealth ||
 		kind == EventScanJobFinished || kind == EventPageChanged ||
-		kind == EventAssetSourceDiff || kind == EventAssetSourceFailed
+		kind == EventAssetSourceDiff || kind == EventAssetSourceFailed ||
+		kind == EventRiskStateChanged || kind == EventSourceHealth || kind == EventAssetStale
 }
 
 // InitKind is the fallback value for an empty kind in config.

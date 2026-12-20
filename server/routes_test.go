@@ -296,6 +296,7 @@ func TestRepresentativeRouteCapabilities(t *testing.T) {
 		"GET /api/companies/{id}/asset-analytics":              perm.View,
 		"GET /api/companies/{id}/summary":                      perm.View,
 		"GET /api/companies/{id}/asset-snapshots":              perm.View,
+		"GET /api/companies/{id}/asset-snapshots/diff":         perm.View,
 		"POST /api/companies/{id}/asset-snapshots":             perm.Operate,
 		"GET /api/companies/{id}/asset-snapshots/{sid}":        perm.View,
 		"GET /api/companies/{id}/assets/export":                perm.View,

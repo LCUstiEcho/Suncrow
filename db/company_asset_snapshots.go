@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -180,10 +181,25 @@ func (s *AssetStore) CreateCompanyAssetSnapshot(companyID int64, createdBy, note
 		Note:      note,
 		Summary:   summary,
 	}
-	if err := s.db.QueryRow(`
+	entities, err := s.snapshotEntityRows(context.Background(), companyID)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRow(`
 INSERT INTO company_asset_snapshots(company_id, created_by, note, summary_json)
 VALUES ($1, $2, $3, $4::jsonb)
 RETURNING id, created_at`, companyID, createdBy, note, string(raw)).Scan(&out.ID, &out.CreatedAt); err != nil {
+		return nil, err
+	}
+	if err := insertCompanySnapshotEntities(context.Background(), tx, out.ID, companyID, entities); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return out, nil

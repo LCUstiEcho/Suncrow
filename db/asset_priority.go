@@ -285,6 +285,8 @@ type AssetPriorityExplanation struct {
 	ProfileModelVersion string          `json:"profile_model_version"`
 	EvidenceUpdatedAt   *time.Time      `json:"evidence_updated_at"`
 	ScoredAt            time.Time       `json:"scored_at"`
+	Feedback            *AssetPriorityFeedback `json:"feedback,omitempty"`
+	EffectiveScore      *float64               `json:"effective_score,omitempty"`
 }
 
 type AssetPriorityHistoryEntry struct {
@@ -758,14 +760,34 @@ SELECT es.score_id, a.id, COALESCE(NULLIF(a.domain,''), NULLIF(a.ip,''), a.app_n
        es.evidence_updated_at, es.scored_at,
        CASE WHEN bi.score_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object(
            'score_id',bi.score_id,'rating',bi.rating,'rationale',bi.rationale,
-           'actor_name',bi.actor_name,'updated_at',bi.updated_at) END
+           'actor_name',bi.actor_name,'updated_at',bi.updated_at) END,
+       CASE WHEN fb.feedback_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object(
+           'feedback_id',fb.feedback_id,'score_id',fb.score_id,'verdict',fb.verdict,
+           'reason',fb.reason,'actor_name',fb.actor_name,'model_version',fb.model_version,
+           'created_at',fb.created_at,'expires_at',fb.expires_at) END,
+       CASE WHEN es.priority_score IS NULL THEN NULL
+            ELSE LEAST(100, GREATEST(0, es.priority_score + COALESCE(CASE fb.verdict
+                WHEN 'key' THEN 8 WHEN 'false_positive' THEN -15 WHEN 'defer' THEN -25 ELSE 0 END, 0)))
+       END
 FROM asset_entry_scores es
 JOIN asset_refs ar ON ar.id=es.asset_ref_id AND ar.plane='external'
 JOIN assets a ON a.id=ar.local_id
 LEFT JOIN asset_entry_business_impact bi ON bi.score_id=es.score_id
+LEFT JOIN LATERAL (
+    SELECT f.feedback_id, f.score_id, f.verdict, f.reason, f.actor_name, f.model_version,
+           f.created_at, f.expires_at
+    FROM asset_entry_priority_feedback f
+    WHERE f.score_id=es.score_id AND f.revoked_at IS NULL AND f.expires_at > now()
+    ORDER BY f.created_at DESC, f.feedback_id DESC
+    LIMIT 1
+) fb ON true
 WHERE ($1::bigint IS NULL OR a.company_id=$1::bigint)
   AND (NOT $2::boolean OR a.company_id IS NULL)
 ORDER BY (es.evidence_updated_at IS NOT NULL AND es.evidence_updated_at >= now() - interval '30 days') DESC,
+         CASE WHEN es.priority_score IS NULL THEN NULL
+              ELSE LEAST(100, GREATEST(0, es.priority_score + COALESCE(CASE fb.verdict
+                  WHEN 'key' THEN 8 WHEN 'false_positive' THEN -15 WHEN 'defer' THEN -25 ELSE 0 END, 0)))
+         END DESC NULLS LAST,
          es.priority_score DESC NULLS LAST, es.scored_at DESC, es.score_id
 LIMIT $3 OFFSET $4`, companyArg, unassignedOnly, limit, offset)
 	if err != nil {
@@ -775,13 +797,20 @@ LIMIT $3 OFFSET $4`, companyArg, unassignedOnly, limit, offset)
 	out := make([]AssetPriorityExplanation, 0)
 	for rows.Next() {
 		var item AssetPriorityExplanation
+		var feedbackRaw json.RawMessage
+		var effective sql.NullFloat64
 		if err := rows.Scan(&item.ScoreID, &item.AssetID, &item.Label, &item.AssetType,
 			&item.EntryKind, &item.EntryKey, &item.PriorityScore, &item.PriorityBand,
 			&item.Confidence, &item.ProfileCompleteness, &item.ProfileStatus,
 			&item.ScoreStatus, &item.Components, &item.Reasons, &item.MissingData,
 			&item.ModelVersion, &item.ProfileModelVersion, &item.EvidenceUpdatedAt,
-			&item.ScoredAt, &item.BusinessImpact); err != nil {
+			&item.ScoredAt, &item.BusinessImpact, &feedbackRaw, &effective); err != nil {
 			return nil, total, err
+		}
+		item.Feedback = decodeAssetPriorityFeedback(feedbackRaw)
+		if effective.Valid {
+			value := effective.Float64
+			item.EffectiveScore = &value
 		}
 		out = append(out, item)
 	}
@@ -808,11 +837,27 @@ SELECT es.score_id, a.id, COALESCE(NULLIF(a.domain,''), NULLIF(a.ip,''), a.app_n
        es.evidence_updated_at, es.scored_at,
        CASE WHEN bi.score_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object(
            'score_id',bi.score_id,'rating',bi.rating,'rationale',bi.rationale,
-           'actor_name',bi.actor_name,'updated_at',bi.updated_at) END
+           'actor_name',bi.actor_name,'updated_at',bi.updated_at) END,
+       CASE WHEN fb.feedback_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object(
+           'feedback_id',fb.feedback_id,'score_id',fb.score_id,'verdict',fb.verdict,
+           'reason',fb.reason,'actor_name',fb.actor_name,'model_version',fb.model_version,
+           'created_at',fb.created_at,'expires_at',fb.expires_at) END,
+       CASE WHEN es.priority_score IS NULL THEN NULL
+            ELSE LEAST(100, GREATEST(0, es.priority_score + COALESCE(CASE fb.verdict
+                WHEN 'key' THEN 8 WHEN 'false_positive' THEN -15 WHEN 'defer' THEN -25 ELSE 0 END, 0)))
+       END
 FROM asset_entry_scores es
 JOIN asset_refs ar ON ar.id=es.asset_ref_id AND ar.plane='external'
 JOIN assets a ON a.id=ar.local_id
 LEFT JOIN asset_entry_business_impact bi ON bi.score_id=es.score_id
+LEFT JOIN LATERAL (
+    SELECT f.feedback_id, f.score_id, f.verdict, f.reason, f.actor_name, f.model_version,
+           f.created_at, f.expires_at
+    FROM asset_entry_priority_feedback f
+    WHERE f.score_id=es.score_id AND f.revoked_at IS NULL AND f.expires_at > now()
+    ORDER BY f.created_at DESC, f.feedback_id DESC
+    LIMIT 1
+) fb ON true
 WHERE a.id=$1
 ORDER BY (es.priority_score IS NULL), es.priority_score DESC NULLS LAST,
          es.scored_at DESC, es.score_id`, assetID)
@@ -823,13 +868,20 @@ ORDER BY (es.priority_score IS NULL), es.priority_score DESC NULLS LAST,
 	out := make([]AssetPriorityExplanation, 0)
 	for rows.Next() {
 		var item AssetPriorityExplanation
+		var feedbackRaw json.RawMessage
+		var effective sql.NullFloat64
 		if err := rows.Scan(&item.ScoreID, &item.AssetID, &item.Label, &item.AssetType,
 			&item.EntryKind, &item.EntryKey, &item.PriorityScore, &item.PriorityBand,
 			&item.Confidence, &item.ProfileCompleteness, &item.ProfileStatus,
 			&item.ScoreStatus, &item.Components, &item.Reasons, &item.MissingData,
 			&item.ModelVersion, &item.ProfileModelVersion, &item.EvidenceUpdatedAt,
-			&item.ScoredAt, &item.BusinessImpact); err != nil {
+			&item.ScoredAt, &item.BusinessImpact, &feedbackRaw, &effective); err != nil {
 			return nil, err
+		}
+		item.Feedback = decodeAssetPriorityFeedback(feedbackRaw)
+		if effective.Valid {
+			value := effective.Float64
+			item.EffectiveScore = &value
 		}
 		out = append(out, item)
 	}

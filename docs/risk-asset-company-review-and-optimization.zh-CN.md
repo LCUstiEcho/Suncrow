@@ -1,7 +1,7 @@
 # 风险 / 资产 / 企业下一轮优化方案：统一事实 · 处置闭环 · 企业决策
 
-> 状态：方案提案 / 已完成一轮代码复审，尚未实施。
-> 日期：2026-12-20（同日完成复审）。
+> 状态：已实施（A1 / A2 / A3 / B1 / B2 / B3 / C1 / C2 主体落地，逐项状态见 §0.2）。
+> 日期：2026-12-20（同日完成复审与实施）。
 > 基线：`main` / `dd6e5439`。
 > 范围：风险日历、发现页、资产页、企业详情页，以及它们共享的查询、计数、归属和刷新链路。
 > 关联文档：[`asset-resource-planes-design.zh-CN.md`](asset-resource-planes-design.zh-CN.md)、[`asset-ingest-pipeline-design.zh-CN.md`](asset-ingest-pipeline-design.zh-CN.md)、[`asset-company-optimization-design.zh-CN.md`](asset-company-optimization-design.zh-CN.md)、[`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md)、[`risk-calendar-review-and-optimization.zh-CN.md`](risk-calendar-review-and-optimization.zh-CN.md)、[`asset-entry-prioritization-design.zh-CN.md`](asset-entry-prioritization-design.zh-CN.md)。
@@ -33,6 +33,21 @@
 - **M2（风险可处置、企业可决策）**：A2 + A3。风险有队列，企业有首屏结论。
 - **M3（采集可运营、规模可用）**：B1 + B2 + B3。资产缺口能派活，页面在高数据量下不退化。
 - **M4（变化与上下文）**：C1 + C2。为 Agent 和人工分析提供时间变化、跨域关系与更可靠的优先级。
+
+### 0.2 实施状态（2026-12-20）
+
+| 编号 | 状态 | 落地内容 | 主要位置 |
+| --- | --- | --- | --- |
+| A1 | 已落地 | 发现列表 / 分组 / 统计 / 资产树 / 导出统一走 `finding_asset_refs` 与共享 `FindingQuery`；四类计数分开返回；MCP 与页面同源 | `db/findings.go`、`db/finding_assets.go`、`server/findings_groups.go` |
+| A2 | 已落地 | 风险处置队列（开始核对 / 完成 / 忽略 / 关闭 / 重开）、乐观并发、证据等级与人工状态正交、显式风险—资产—发现关联、证据引用真实性校验、已不再命中历史、资产详情关联风险情报 | `db/risk_triage.go`、`server/risk_triage_api.go`、`web/.../risk-queue-panel.tsx`、`web/.../asset-risk-intel.tsx` |
+| A3 | 已落地 | 单一企业摘要接口一次返回四块摘要与公司 / 范围元数据；首屏只发一个请求，其余详情后台加载；无基线显示为未知而非 0 | `db/company_summary.go`、`server/company_summary.go`、`web/.../company-decision-summary.tsx` |
+| B1 | 已落地 | 三域缺口队列、原因分类与建议动作、去重计数、来源缺口 / 不支持能力、`POST /api/asset-gaps/{id}/execute` 复用现有范围授权、去重与尝试记录、缺口行展示最后覆盖者与置信度 | `db/asset_collection_gaps.go`、`server/asset_gaps_api.go`、`web/.../assets/gaps/page.tsx` |
+| B2 | 已落地 | 发现与资产树缓存按 `data_version` 失效；发现 API 列表摘要化；大导出后台任务（进度 / 取消 / 重试 / 下载 / 7 天清理 / 心跳超时回收）；MCP 走同一查询；管理动作不再依赖多组固定轮询 | `db/export_jobs.go`、`server/finding_export_jobs.go`、`server/query_cache.go` |
+| B3 | 已落地 | 导航顺序调整为 风险 → 发现 → 资产 → 企业；四入口通过 `asset_ref_id` 深链互通；企业上下文全局一份 | `web/src/navigation/sidebar/sidebar-items.ts` |
+| C1 | 已落地 | 快照冻结实体级事实并计算结构化差异（新增 / 消失 / 归属变化 / 过期 / 覆盖变化 / 风险变化 / 来源变化）；摘要复用同一 diff；关系展示证据、来源、置信度、确认状态；下一步验证线索明确标注为线索；风险变化、来源健康、资产陈旧可订阅通知（去重、按日聚合、深链） | `db/company_snapshot_diff.go`、`db/migrations/0152_company_snapshot_entities.sql`、`server/company_change_monitor.go`、`notify/*` |
+| C2 | 已落地（部分来源迁移保留） | 入口评分人工校准反馈（确实关键 / 误报 / 暂缓）、有效期、撤销、历史；反馈只影响排序不改基础分与全局权重；FOFA / Hunter 已通过统一采集物化写入来源观测与来源健康，ScopeSentry 已写入来源溯源与镜像引用 | `db/asset_priority_feedback.go`、`db/migrations/0153_asset_entry_priority_feedback.sql`、`server/asset_priority_api.go` |
+
+> 说明：C2 中 ScopeSentry 目前仍使用外部资产兼容 upsert 路径（带 provenance 与 asset_refs 镜像），尚未逐字段迁移为字段主张；其余来源（FOFA / Hunter）已完成统一采集物化。B2 的“资产树按需展开分支”目前采用服务端按版本缓存的整树返回，而非逐分支懒加载，留待有真实大数据量证据时再拆。
 
 ### 0.1 本轮复审新增确认的五项前置事实
 

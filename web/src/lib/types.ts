@@ -366,11 +366,29 @@ export interface AssetPriorityEntry {
   components: unknown;
   reasons: unknown;
   business_impact?: AssetPriorityBusinessImpact | null;
+  feedback?: AssetPriorityFeedback | null;
+  effective_score?: number | null;
   missing_data: unknown;
   model_version: string;
   profile_model_version: string;
   evidence_updated_at?: string | null;
   scored_at: string;
+}
+
+export interface AssetPriorityFeedback {
+  feedback_id: number;
+  score_id: number;
+  verdict: "key" | "false_positive" | "defer" | string;
+  reason: string;
+  actor_name: string;
+  model_version?: string;
+  created_at: string;
+  expires_at: string;
+  revoked_at?: string | null;
+  revoked_by?: string;
+  revoke_reason?: string;
+  active: boolean;
+  adjustment: number;
 }
 
 export interface AssetPriorityHistoryEntry {
@@ -925,7 +943,20 @@ export interface AssetLinks {
   findings: AssetLinkFinding[];
   tasks: AssetLinkTask[];
   relations: AssetPlaneRelation[];
+  clues?: AssetRelationClue[];
   counts: { findings: number; tasks: number; relations: number };
+}
+
+export interface AssetRelationClue {
+  relation_id: number;
+  relation_kind: string;
+  other_ref_id: number;
+  other_plane: string;
+  other_kind: string;
+  other_name: string;
+  confidence: number;
+  basis: "review_confirmed" | "observed_with_evidence" | string;
+  last_seen: string;
 }
 
 export interface AssetIngestCandidate {
@@ -1289,6 +1320,40 @@ export interface CompanyAssetSnapshot {
   summary: CompanyAssetSnapshotSummary;
 }
 
+export interface CompanySnapshotEntityChange {
+  ref_id: number;
+  plane: string;
+  kind?: string;
+  name: string;
+  change_kind: string;
+  before?: string;
+  after?: string;
+  missing_before?: string[];
+  missing_after?: string[];
+  sources_before?: string[];
+  sources_after?: string[];
+  risk_before?: string;
+  risk_after?: string;
+  stale_before?: boolean;
+  stale_after?: boolean;
+  last_seen?: string;
+}
+
+export interface CompanySnapshotDiff {
+  company_id: number;
+  from_snapshot_id: number;
+  to_snapshot_id: number;
+  from_captured_at: string;
+  to_captured_at: string;
+  available: boolean;
+  reason?: string;
+  counts: Record<string, number>;
+  items: CompanySnapshotEntityChange[];
+  total: number;
+  limit: number;
+  truncated?: boolean;
+}
+
 export interface CompanyRiskMatchSummary {
   active: number;
   pending_review: number;
@@ -1377,14 +1442,8 @@ export interface CompanyDecisionSummary {
       after: number;
       delta: number;
     }>;
-    changed_items: Array<{
-      ref_id: number;
-      plane: string;
-      name: string;
-      change_kind: string;
-      missing_before?: string[];
-      missing_after?: string[];
-    }>;
+    changed_items: CompanySnapshotEntityChange[];
+    change_counts?: Record<string, number>;
   };
 }
 
@@ -2923,6 +2982,9 @@ export interface NotificationFilter {
   on_page_change?: boolean; // whether to also receive page content change alerts
   on_asset_source_diff?: boolean; // whether to also receive external asset-source refresh diff alerts
   on_asset_source_refresh_failed?: boolean; // whether to also receive external asset-source refresh failure alerts
+  on_risk_change?: boolean; // whether to also receive risk triage / evidence transitions
+  on_source_health?: boolean; // whether to also receive collection source health alerts
+  on_asset_stale?: boolean; // whether to also receive daily stale asset summaries
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and

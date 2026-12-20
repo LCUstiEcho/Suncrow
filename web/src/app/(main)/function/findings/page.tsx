@@ -14,7 +14,6 @@ import {
   FileUpIcon,
   FilterXIcon,
   InfoIcon,
-  LayersIcon,
   SearchIcon,
   ShieldAlertIcon,
   TriangleAlertIcon,
@@ -115,8 +114,8 @@ export default function FindingsPage() {
   }, [urlView]);
   const view = urlView as FindingView;
   const { filters, flat, asset, grouped, exportDialog, deepen, retest, expandedRow, reports, requests } = state;
-  const { severity, status, reportState, verificationStatus, vulnclass, task, sort, search, query, showDuplicates } =
-    filters;
+  const { severity, status, reportState, verificationStatus, vulnclass, task, sort, search, query } = filters;
+  const showDuplicates = false;
   const { page: flatPage, size: flatPageSize } = state.pagination;
   const { tree: assetTree, scope: assetScope } = asset;
   const { groups, groupTotal, expanded: expandedGroups, findings: groupFindings } = grouped;
@@ -1398,17 +1397,6 @@ export default function FindingsPage() {
               <SelectItem value="time">{t("By time")}</SelectItem>
             </SelectContent>
           </Select>
-
-          <Button
-            variant={showDuplicates ? "secondary" : "ghost"}
-            size="sm"
-            aria-pressed={showDuplicates}
-            onClick={() => dispatch({ type: "filterChanged", patch: { showDuplicates: !showDuplicates } })}
-            title={t("Later observations of an issue are hidden by default")}
-          >
-            <LayersIcon className="size-3.5" aria-hidden="true" />
-            {t("Duplicates")}
-          </Button>
 
           {hasActiveFilters && (
             <Button variant="ghost" size="sm" onClick={clearFilters}>
