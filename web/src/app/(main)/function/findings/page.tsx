@@ -14,10 +14,10 @@ import {
   FileUpIcon,
   FilterXIcon,
   InfoIcon,
+  RotateCcwIcon,
   SearchIcon,
   ShieldAlertIcon,
   TriangleAlertIcon,
-  RotateCcwIcon,
   XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -56,11 +56,11 @@ import { setVisibleInterval } from "@/lib/polling";
 import { statusMeta } from "@/lib/status";
 import type {
   ActiveFindingRetest,
+  ExportJob,
   Finding,
   FindingGroup,
   FindingReportState,
   FindingStatus,
-  ExportJob,
   Severity,
   VerificationStatus,
 } from "@/lib/types";
@@ -291,18 +291,7 @@ export default function FindingsPage() {
         showDuplicates,
       }),
     );
-  }, [
-    preferencesHydrated,
-    reportState,
-    severity,
-    showDuplicates,
-    sort,
-    status,
-    task,
-    verificationStatus,
-    view,
-    vulnclass,
-  ]);
+  }, [preferencesHydrated, reportState, severity, sort, status, task, verificationStatus, view, vulnclass]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the reducer reads the latest search; re-arm on every keystroke.
   React.useEffect(() => {
@@ -384,18 +373,21 @@ export default function FindingsPage() {
     };
   }, [activeExportJobID]);
 
-  const cancelExportJob = React.useCallback(async (job: ExportJob) => {
-    try {
-      const next = await api.cancelExportJob(job.id);
-      setExportJobs((items) => items.map((item) => (item.id === next.id ? next : item)));
-      if (activeExportJobID === job.id) setActiveExportJobID(null);
-      toast.success(t("Export cancelled"));
-    } catch (error) {
-      toast.error(t("Failed to cancel export"), {
-        description: error instanceof Error ? error.message : undefined,
-      });
-    }
-  }, [activeExportJobID]);
+  const cancelExportJob = React.useCallback(
+    async (job: ExportJob) => {
+      try {
+        const next = await api.cancelExportJob(job.id);
+        setExportJobs((items) => items.map((item) => (item.id === next.id ? next : item)));
+        if (activeExportJobID === job.id) setActiveExportJobID(null);
+        toast.success(t("Export cancelled"));
+      } catch (error) {
+        toast.error(t("Failed to cancel export"), {
+          description: error instanceof Error ? error.message : undefined,
+        });
+      }
+    },
+    [activeExportJobID],
+  );
 
   const retryExportJob = React.useCallback(async (job: ExportJob) => {
     try {
@@ -511,7 +503,6 @@ export default function FindingsPage() {
       query,
       reportState,
       severity,
-      showDuplicates,
       sort,
       status,
       task,
@@ -565,7 +556,6 @@ export default function FindingsPage() {
     task,
     query,
     sort,
-    showDuplicates,
     activeRetest,
   ]);
 
@@ -608,7 +598,6 @@ export default function FindingsPage() {
     filterFingerprint,
     reportState,
     severity,
-    showDuplicates,
     activeRetest,
     status,
     verificationStatus,
@@ -661,7 +650,6 @@ export default function FindingsPage() {
     task,
     query,
     sort,
-    showDuplicates,
     activeRetest,
   ]);
 
@@ -707,7 +695,6 @@ export default function FindingsPage() {
       filterFingerprint,
       reportState,
       severity,
-      showDuplicates,
       activeRetest,
       status,
       verificationStatus,

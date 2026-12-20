@@ -37,8 +37,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { t } from "@/i18n";
 import { useQueryState } from "@/hooks/use-query-state";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
@@ -330,12 +330,12 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           <Tabs value={state} onValueChange={(value) => setState(value as RiskTriageState | "all" | "inactive")}>
             <TabsList>
               {STATE_TABS.map((item) => (
-                  <TabsTrigger key={item.value} value={item.value}>
+                <TabsTrigger key={item.value} value={item.value}>
                   {item.label}
-                    {item.value !== "all" ? (
-                      <span className="ml-1 tabular-nums text-muted-foreground">
-                        {counts[item.value] ?? (item.value === "inactive" ? page?.total ?? 0 : 0)}
-                      </span>
+                  {item.value !== "all" ? (
+                    <span className="ml-1 tabular-nums text-muted-foreground">
+                      {counts[item.value] ?? (item.value === "inactive" ? (page?.total ?? 0) : 0)}
+                    </span>
                   ) : null}
                 </TabsTrigger>
               ))}

@@ -17,10 +17,10 @@ import (
 // events. It only reads data: every state change still happens in its own
 // workflow, notifications are a view on top.
 type companyChangeMonitor struct {
-	s          *Server
-	riskCursor int64
+	s           *Server
+	riskCursor  int64
 	initialized bool
-	tick       int
+	tick        int
 }
 
 func newCompanyChangeMonitor(s *Server) *companyChangeMonitor {
@@ -89,11 +89,11 @@ LIMIT 200`, m.riskCursor)
 	defer rows.Close()
 	base := notifyBaseURL(m.s.m.pg)
 	type event struct {
-		id                                    int64
-		cve, kind, fromTriage, toTriage       string
-		fromEvidence, toEvidence, reason      string
-		company, assetName, plane             string
-		assetRefID                            int64
+		id                               int64
+		cve, kind, fromTriage, toTriage  string
+		fromEvidence, toEvidence, reason string
+		company, assetName, plane        string
+		assetRefID                       int64
 	}
 	events := []event{}
 	for rows.Next() {
@@ -169,11 +169,11 @@ WHERE so.company_id IS NOT NULL`)
 	base := notifyBaseURL(m.s.m.pg)
 	day := time.Now().UTC().Format("20060102")
 	type source struct {
-		id                                    int64
-		kind, plane, name, lastError          string
-		enabled                               bool
-		status, company                      string
-		companyID                             int64
+		id                           int64
+		kind, plane, name, lastError string
+		enabled                      bool
+		status, company              string
+		companyID                    int64
 	}
 	sources := []source{}
 	for rows.Next() {
@@ -240,9 +240,9 @@ HAVING count(*) > 0`, db.AssetFreshnessStaleDays)
 	base := notifyBaseURL(m.s.m.pg)
 	day := time.Now().UTC().Format("20060102")
 	type row struct {
-		companyID       int64
-		company, plane  string
-		count           int64
+		companyID      int64
+		company, plane string
+		count          int64
 	}
 	items := []row{}
 	for rows.Next() {

@@ -60,11 +60,11 @@ type Snapshot struct {
 	RemovedCount      int    `json:"removed_count,omitempty"`
 	ChangedCount      int    `json:"changed_count,omitempty"`
 	// Risk triage / evidence transitions.
-	CVEID        string `json:"cve_id,omitempty"`
-	RiskEventID  int64  `json:"risk_event_id,omitempty"`
-	AssetRefID   int64  `json:"asset_ref_id,omitempty"`
-	FromState    string `json:"from_state,omitempty"`
-	ToState      string `json:"to_state,omitempty"`
+	CVEID       string `json:"cve_id,omitempty"`
+	RiskEventID int64  `json:"risk_event_id,omitempty"`
+	AssetRefID  int64  `json:"asset_ref_id,omitempty"`
+	FromState   string `json:"from_state,omitempty"`
+	ToState     string `json:"to_state,omitempty"`
 	// Collection source health and stale asset summaries.
 	SourceID   int64  `json:"source_id,omitempty"`
 	SourceKind string `json:"source_kind,omitempty"`

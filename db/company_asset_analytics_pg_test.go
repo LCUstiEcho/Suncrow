@@ -360,4 +360,3 @@ VALUES ($1,$2,'cov-tenant','Cov Tenant','ready')`, tenantRef, scope.ID); err != 
 		t.Fatalf("cloud last_observed_at = %v, want ~%v", cloud.LastObservedAt, newest)
 	}
 }
-

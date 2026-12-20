@@ -97,16 +97,16 @@ type CompanySourceHealthSummary struct {
 }
 
 type CompanyRecentChanges struct {
-	HasBaseline      bool                           `json:"has_baseline"`
-	Reason           string                         `json:"reason,omitempty"`
-	EarlierSnapshot  *time.Time                     `json:"earlier_snapshot,omitempty"`
-	LaterSnapshot    *time.Time                     `json:"later_snapshot,omitempty"`
-	AssetDelta       CompanyAssetPlaneCounts        `json:"asset_delta"`
-	GapDelta         CompanyAssetPlaneCounts        `json:"gap_delta"`
-	PriorityDelta    AssetPriorityBandBreakdown     `json:"priority_delta"`
-	ChangedRelations []CompanyRelationDelta         `json:"changed_relations"`
-	ChangedItems     []CompanySnapshotEntityChange  `json:"changed_items"`
-	ChangeCounts     map[string]int                 `json:"change_counts"`
+	HasBaseline      bool                          `json:"has_baseline"`
+	Reason           string                        `json:"reason,omitempty"`
+	EarlierSnapshot  *time.Time                    `json:"earlier_snapshot,omitempty"`
+	LaterSnapshot    *time.Time                    `json:"later_snapshot,omitempty"`
+	AssetDelta       CompanyAssetPlaneCounts       `json:"asset_delta"`
+	GapDelta         CompanyAssetPlaneCounts       `json:"gap_delta"`
+	PriorityDelta    AssetPriorityBandBreakdown    `json:"priority_delta"`
+	ChangedRelations []CompanyRelationDelta        `json:"changed_relations"`
+	ChangedItems     []CompanySnapshotEntityChange `json:"changed_items"`
+	ChangeCounts     map[string]int                `json:"change_counts"`
 }
 
 type CompanyRelationDelta struct {

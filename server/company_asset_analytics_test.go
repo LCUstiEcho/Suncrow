@@ -122,4 +122,3 @@ VALUES ('subdomain', $1, $1, $2, 'suspicious') RETURNING id`, "a."+marker+".test
 		t.Fatalf("empty company growth = %+v", empty.Growth)
 	}
 }
-

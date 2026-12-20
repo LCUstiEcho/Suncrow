@@ -86,7 +86,6 @@ import { AssetArchiveDialog, type AssetArchiveDialogTarget } from "./asset-archi
 import { AssetColumnConfigMenu, resolveVisibleColumnKeys } from "./asset-column-config-menu";
 import { AssetCorrectionDialog } from "./asset-correction-dialog";
 import { AssetLinksPanel } from "./asset-links-panel";
-import { AssetRiskIntelSection } from "./asset-risk-intel";
 import { AssetListToolbar } from "./asset-list-toolbar";
 import { planeText } from "./asset-plane-i18n";
 import {
@@ -106,6 +105,7 @@ import {
 } from "./asset-plane-shared";
 import { AssetPlaneSourcesManager } from "./asset-plane-sources-manager";
 import { relationKindLabel } from "./asset-relation-labels";
+import { AssetRiskIntelSection } from "./asset-risk-intel";
 import {
   ALL_ASSET_SORT_KEYS,
   type AssetSortKey,

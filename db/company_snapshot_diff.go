@@ -49,18 +49,18 @@ type CompanySnapshotEntityChange struct {
 
 // CompanySnapshotDiff is the bounded, structured diff of two snapshots.
 type CompanySnapshotDiff struct {
-	CompanyID      int64                          `json:"company_id"`
-	FromSnapshotID int64                          `json:"from_snapshot_id"`
-	ToSnapshotID   int64                          `json:"to_snapshot_id"`
-	FromCapturedAt time.Time                      `json:"from_captured_at"`
-	ToCapturedAt   time.Time                      `json:"to_captured_at"`
-	Available      bool                           `json:"available"`
-	Reason         string                         `json:"reason,omitempty"`
-	Counts         map[string]int                 `json:"counts"`
-	Items          []CompanySnapshotEntityChange  `json:"items"`
-	Total          int                            `json:"total"`
-	Limit          int                            `json:"limit"`
-	Truncated      bool                           `json:"truncated,omitempty"`
+	CompanyID      int64                         `json:"company_id"`
+	FromSnapshotID int64                         `json:"from_snapshot_id"`
+	ToSnapshotID   int64                         `json:"to_snapshot_id"`
+	FromCapturedAt time.Time                     `json:"from_captured_at"`
+	ToCapturedAt   time.Time                     `json:"to_captured_at"`
+	Available      bool                          `json:"available"`
+	Reason         string                        `json:"reason,omitempty"`
+	Counts         map[string]int                `json:"counts"`
+	Items          []CompanySnapshotEntityChange `json:"items"`
+	Total          int                           `json:"total"`
+	Limit          int                           `json:"limit"`
+	Truncated      bool                          `json:"truncated,omitempty"`
 }
 
 const companySnapshotDiffDefaultLimit = 200
@@ -304,7 +304,7 @@ func (s *AssetStore) diffSnapshotEntities(ctx context.Context, companyScopeID in
 		if !sameStringSet(prev.MissingFields, item.MissingFields) {
 			items = append(items, CompanySnapshotEntityChange{
 				RefID: item.RefID, Plane: item.Plane, Kind: item.Kind, Name: item.Name,
-				ChangeKind: "coverage_changed",
+				ChangeKind:    "coverage_changed",
 				MissingBefore: prev.MissingFields, MissingAfter: item.MissingFields,
 				LastSeen: item.LastSeen,
 			})
@@ -332,7 +332,7 @@ func (s *AssetStore) diffSnapshotEntities(ctx context.Context, companyScopeID in
 		if !sameStringSet(prev.Sources, item.Sources) {
 			items = append(items, CompanySnapshotEntityChange{
 				RefID: item.RefID, Plane: item.Plane, Kind: item.Kind, Name: item.Name,
-				ChangeKind: "source_changed",
+				ChangeKind:    "source_changed",
 				SourcesBefore: sortedStrings(prev.Sources), SourcesAfter: sortedStrings(item.Sources),
 				LastSeen: item.LastSeen,
 			})

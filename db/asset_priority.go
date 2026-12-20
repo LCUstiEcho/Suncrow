@@ -265,26 +265,26 @@ ORDER BY asset_id, port, protocol, id`, assetIDs)
 // AssetPriorityExplanation is a persisted score snapshot visible to a task
 // only while its asset remains in that task's current approved scope.
 type AssetPriorityExplanation struct {
-	ScoreID             int64           `json:"score_id"`
-	AssetID             int64           `json:"asset_id"`
-	Label               string          `json:"label,omitempty"`
-	AssetType           string          `json:"asset_type,omitempty"`
-	EntryKind           string          `json:"entry_kind"`
-	EntryKey            string          `json:"entry_key"`
-	PriorityScore       *float64        `json:"priority_score"`
-	PriorityBand        string          `json:"priority_band"`
-	Confidence          *float64        `json:"confidence"`
-	ProfileCompleteness *float64        `json:"profile_completeness"`
-	ProfileStatus       string          `json:"profile_status"`
-	ScoreStatus         string          `json:"score_status"`
-	Components          json.RawMessage `json:"components"`
-	Reasons             json.RawMessage `json:"reasons"`
-	BusinessImpact      json.RawMessage `json:"business_impact"`
-	MissingData         json.RawMessage `json:"missing_data"`
-	ModelVersion        string          `json:"model_version"`
-	ProfileModelVersion string          `json:"profile_model_version"`
-	EvidenceUpdatedAt   *time.Time      `json:"evidence_updated_at"`
-	ScoredAt            time.Time       `json:"scored_at"`
+	ScoreID             int64                  `json:"score_id"`
+	AssetID             int64                  `json:"asset_id"`
+	Label               string                 `json:"label,omitempty"`
+	AssetType           string                 `json:"asset_type,omitempty"`
+	EntryKind           string                 `json:"entry_kind"`
+	EntryKey            string                 `json:"entry_key"`
+	PriorityScore       *float64               `json:"priority_score"`
+	PriorityBand        string                 `json:"priority_band"`
+	Confidence          *float64               `json:"confidence"`
+	ProfileCompleteness *float64               `json:"profile_completeness"`
+	ProfileStatus       string                 `json:"profile_status"`
+	ScoreStatus         string                 `json:"score_status"`
+	Components          json.RawMessage        `json:"components"`
+	Reasons             json.RawMessage        `json:"reasons"`
+	BusinessImpact      json.RawMessage        `json:"business_impact"`
+	MissingData         json.RawMessage        `json:"missing_data"`
+	ModelVersion        string                 `json:"model_version"`
+	ProfileModelVersion string                 `json:"profile_model_version"`
+	EvidenceUpdatedAt   *time.Time             `json:"evidence_updated_at"`
+	ScoredAt            time.Time              `json:"scored_at"`
 	Feedback            *AssetPriorityFeedback `json:"feedback,omitempty"`
 	EffectiveScore      *float64               `json:"effective_score,omitempty"`
 }

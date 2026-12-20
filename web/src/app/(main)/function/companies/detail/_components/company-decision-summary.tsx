@@ -22,14 +22,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { t } from "@/i18n";
-import type { AssetPlane, CompanyDecisionSummary } from "@/lib/types";
+import type { AssetPlane, CompanyDecisionSummary as CompanyDecisionSummaryData } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useCompanyStore } from "@/stores/company/company-store";
 
 type DecisionSummaryProps = {
   companyId: number;
   companyName: string;
-  summary: CompanyDecisionSummary | null;
+  summary: CompanyDecisionSummaryData | null;
   loading: boolean;
   assetHref: (plane: AssetPlane, type?: string) => string;
   onOpenSources: () => void;

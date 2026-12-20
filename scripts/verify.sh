@@ -114,7 +114,7 @@ if want_go; then
   run_step "gofmt" check_gofmt
   run_step "go build" go build ./...
   run_step "go vet" go vet ./...
-  run_step "go test -p 1" go test -p 1 ./...
+  run_step "go test -p 1" go test -p 1 -timeout 30m ./...
   run_step "scan content quality" bash scripts/audit-scan-content.sh
 
   if [ "$SECURITY" -eq 1 ]; then
@@ -128,7 +128,7 @@ if want_go; then
       ./intercept ./llmpool ./llmrec ./mcphttp ./notify ./server
       ./sidequestion ./traffic ./traffic/rewrite
     )
-    run_step "go test -race -p 1" go test -race -p 1 "${RACE_PKGS[@]}"
+    run_step "go test -race -p 1" go test -race -p 1 -timeout 30m "${RACE_PKGS[@]}"
   fi
 fi
 

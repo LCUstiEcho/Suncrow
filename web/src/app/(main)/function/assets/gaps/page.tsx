@@ -10,11 +10,11 @@ import {
   CheckCircle2Icon,
   Clock3Icon,
   FilterIcon,
+  PlayIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   SearchIcon,
   ShieldAlertIcon,
-  PlayIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -212,9 +212,7 @@ export default function AssetCollectionGapsPage() {
       const result = await api.executeAssetCollectionGap(item.id);
       const queued = result.queued?.length ?? 0;
       toast.success(
-        result.action === "plane_source_sync"
-          ? t("Source sync completed")
-          : t("Collection action queued"),
+        result.action === "plane_source_sync" ? t("Source sync completed") : t("Collection action queued"),
         {
           description:
             result.action === "external_enrichment"
@@ -237,7 +235,8 @@ export default function AssetCollectionGapsPage() {
     item.status !== "closed" &&
     ["complete", "rescan", "resync"].includes(item.suggested_action) &&
     ((item.plane === "external" && Boolean(item.asset_ref_id)) || Boolean(item.source_id));
-  const scopeCompanyID = companyID || (ownerScope.startsWith("company:") ? Number(ownerScope.slice("company:".length)) : 0);
+  const scopeCompanyID =
+    companyID || (ownerScope.startsWith("company:") ? Number(ownerScope.slice("company:".length)) : 0);
   const actionHref = (item: AssetCollectionGap) => {
     if (item.suggested_action === "authorize" && scopeCompanyID) {
       return `/proxy/coverage?company=${scopeCompanyID}`;
@@ -262,7 +261,11 @@ export default function AssetCollectionGapsPage() {
         actions={
           <>
             <Button variant="outline" size="sm" asChild>
-              <Link href={ownerScope ? `/function/assets?owner_scope=${encodeURIComponent(ownerScope)}` : "/function/assets"}>
+              <Link
+                href={
+                  ownerScope ? `/function/assets?owner_scope=${encodeURIComponent(ownerScope)}` : "/function/assets"
+                }
+              >
                 <ArrowLeftIcon className="size-4" />
                 {t("Back to assets")}
               </Link>
@@ -280,7 +283,13 @@ export default function AssetCollectionGapsPage() {
           [
             ["open", ShieldAlertIcon, page?.counts.open ?? 0, t("Open"), "text-amber-600 dark:text-amber-400"],
             ["snoozed", Clock3Icon, page?.counts.snoozed ?? 0, t("Snoozed"), "text-sky-600 dark:text-sky-400"],
-            ["closed", CheckCircle2Icon, page?.counts.closed ?? 0, t("Closed"), "text-emerald-600 dark:text-emerald-400"],
+            [
+              "closed",
+              CheckCircle2Icon,
+              page?.counts.closed ?? 0,
+              t("Closed"),
+              "text-emerald-600 dark:text-emerald-400",
+            ],
           ] as const
         ).map(([value, Icon, count, label, tone]) => (
           <Card key={value}>
@@ -353,9 +362,7 @@ export default function AssetCollectionGapsPage() {
             <div className="flex flex-col items-center gap-2 px-4 py-16 text-center">
               <CheckCircle2Icon className="size-7 text-emerald-500/70" />
               <p className="font-medium text-sm">{t("No collection gaps in this view")}</p>
-              <p className="text-muted-foreground text-xs">
-                {t("Try recalculating or clear the current filters.")}
-              </p>
+              <p className="text-muted-foreground text-xs">{t("Try recalculating or clear the current filters.")}</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -379,7 +386,10 @@ export default function AssetCollectionGapsPage() {
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-medium">{item.gap_code.replaceAll("_", " ")}</span>
-                              <Badge variant="outline" className={cn("font-normal text-[10px]", statusTone(item.status))}>
+                              <Badge
+                                variant="outline"
+                                className={cn("font-normal text-[10px]", statusTone(item.status))}
+                              >
                                 {item.status}
                               </Badge>
                             </div>
@@ -467,13 +477,23 @@ export default function AssetCollectionGapsPage() {
                           </Button>
                         )}
                         {item.status === "snoozed" && (
-                          <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => void reopen(item)}>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => void reopen(item)}
+                          >
                             <RotateCcwIcon className="size-3" />
                             {t("Reopen")}
                           </Button>
                         )}
                         {item.status === "closed" && (
-                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => void reopen(item)}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => void reopen(item)}
+                          >
                             <RotateCcwIcon className="size-3" />
                             {t("Reopen")}
                           </Button>

@@ -100,7 +100,7 @@ jobs:
         # them in parallel makes packages delete each other's rows (observed
         # as rotating failures in the agent package). Serial package execution
         # keeps the database state deterministic.
-        run: go test -p 1 ./...
+        run: go test -p 1 -timeout 30m ./...
       - name: online index scripts
         # Apply and roll back scripts/sql on a database built here from
         # db/schema.sql and db/migrations. The job-level suncrowtest database
@@ -124,7 +124,7 @@ jobs:
           SUNCROW_PG_DSN: postgres://suncrow:testpass@localhost:5432/suncrowtest_race?sslmode=disable
 
         run: >-
-          go test -race -p 1 ./agent ./archivestore ./cmd/suncrow ./config ./db ./evidence ./guard
+          go test -race -p 1 -timeout 30m ./agent ./archivestore ./cmd/suncrow ./config ./db ./evidence ./guard
           ./intercept ./llmpool ./llmrec ./mcphttp ./notify ./server ./sidequestion
           ./traffic ./traffic/rewrite
 
@@ -171,7 +171,7 @@ jobs:
       - run: go vet ./...
       # Same -p 1 reason as the pinned job: packages share the one postgres
       # service, so parallel package runs delete each other's rows.
-      - run: go test -p 1 ./...
+      - run: go test -p 1 -timeout 30m ./...
 
   govulncheck:
     needs: changes

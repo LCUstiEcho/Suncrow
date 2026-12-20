@@ -405,7 +405,7 @@ Plan a short maintenance window for either rotation.
 - `./scripts/backup.sh --help` — backup options.
 
 When Postgres is not configured, database-dependent tests skip themselves; that is
-expected. Set `SUNCROW_PG_DSN` to run them. CI uses `go test -p 1 ./...` because test
+expected. Set `SUNCROW_PG_DSN` to run them. CI uses `go test -p 1 -timeout 30m ./...` because test
 packages share a Postgres service and use suffixed per-package databases
 (`SuffixTestDatabase`).
 

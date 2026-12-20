@@ -213,7 +213,7 @@ function snapshotChangeDetail(item: CompanySnapshotEntityChange): string {
     case "coverage_changed":
       return `${(item.missing_before ?? []).join(", ") || "—"} → ${(item.missing_after ?? []).join(", ") || "—"}`;
     case "risk_changed":
-      return `${item.risk_before || "—"} → ${item.risk_after || "—"}`;
+      return `${item.risk_before ?? "—"} → ${item.risk_after ?? "—"}`;
     case "source_changed":
       return `${(item.sources_before ?? []).join(", ") || "—"} → ${(item.sources_after ?? []).join(", ") || "—"}`;
     case "added":
@@ -272,7 +272,9 @@ function SnapshotEntityDiff({ diff }: { diff: CompanySnapshotDiff }) {
           <tbody>
             {diff.items.map((item, index) => (
               <tr key={`${item.ref_id}-${item.change_kind}-${index}`} className="border-b last:border-b-0">
-                <td className="whitespace-nowrap px-3 py-1.5">{SNAPSHOT_CHANGE_LABEL[item.change_kind] ?? item.change_kind}</td>
+                <td className="whitespace-nowrap px-3 py-1.5">
+                  {SNAPSHOT_CHANGE_LABEL[item.change_kind] ?? item.change_kind}
+                </td>
                 <td className="max-w-56 px-3 py-1.5">
                   <span className="truncate font-medium">{item.name || `#${item.ref_id}`}</span>
                   <span className="ml-1.5 text-muted-foreground text-[10px]">{item.plane}</span>
