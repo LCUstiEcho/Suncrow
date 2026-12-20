@@ -19,6 +19,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0284c7?style=flat-square"></a>
   <a href="https://github.com/LCUstiEcho/Suncrow/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/LCUstiEcho/Suncrow/ci.yml?branch=main&style=flat-square"></a>
+  <a href="https://github.com/LCUstiEcho/Suncrow/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/LCUstiEcho/Suncrow?style=flat-square"></a>
   <a href="https://suncrow.vercel.app"><img alt="Live demo on Vercel" src="https://img.shields.io/badge/Live%20demo-Vercel-000000?style=flat-square&logo=vercel&logoColor=white"></a>
   <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-06b6d4?style=flat-square">
   <img alt="Go 1.26.12" src="https://img.shields.io/badge/Go-1.26.12-00ADD8?style=flat-square&logo=go&logoColor=white">
@@ -61,6 +62,27 @@ manage access actions through the same scope, approval and audit model.
 > Suncrow is an offensive-security platform for lawful, authorized testing only. Do not use it
 > against any system, account, network, cloud tenant, directory, or data without explicit
 > authorization. Read [Disclaimer and prohibited use](#disclaimer) before deployment.
+
+<a id="release-highlights"></a>
+
+## Release highlights — v0.1.2
+
+- **Company decision and risk operations.** Company pages now summarize risk composition,
+  coverage, collection gaps and recent change in one decision view, backed by a triage queue
+  that keeps evidence grade separate from human disposition.
+- **Asset snapshots and change review.** Frozen company snapshots, entity-level diffs, relation
+  context and evidence review show exactly what moved between two points in time.
+- **Asset governance at plane scale.** Saved views, scalable facet filters, batch ownership and
+  tagging, CSV/JSON/XLSX export, field provenance and correction, duplicate preview and audited
+  merge work consistently across external, intranet and cloud planes.
+- **Agent goal integrity and account controls.** Goal completion is proof-gated against current
+  task evidence; Entra ID SSO adds diagnostics, role preview and stricter session handling.
+- **Complete localization for the new views.** All six dictionaries were filled in for the
+  company and asset-plane screens, so every supported locale renders without mixed-language
+  labels and validates at 6,226 entries.
+
+See the [changelog](CHANGELOG.md) and [releases](https://github.com/LCUstiEcho/Suncrow/releases)
+for the full list, download artifacts and checksums.
 
 ## The name
 

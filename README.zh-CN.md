@@ -19,6 +19,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="许可证：AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0284c7?style=flat-square"></a>
   <a href="https://github.com/LCUstiEcho/Suncrow/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/LCUstiEcho/Suncrow/ci.yml?branch=main&style=flat-square"></a>
+  <a href="https://github.com/LCUstiEcho/Suncrow/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/LCUstiEcho/Suncrow?style=flat-square"></a>
   <a href="https://suncrow.vercel.app"><img alt="Vercel 在线预览" src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E9%A2%84%E8%A7%88-Vercel-000000?style=flat-square&logo=vercel&logoColor=white"></a>
   <img alt="状态：持续开发" src="https://img.shields.io/badge/status-active%20development-06b6d4?style=flat-square">
   <img alt="Go 1.26.12" src="https://img.shields.io/badge/Go-1.26.12-00ADD8?style=flat-square&logo=go&logoColor=white">
@@ -58,6 +59,24 @@ Suncrow 是一个独立维护的开源授权安全测试平台。它把完整的
 > [!CAUTION]
 > Suncrow 是面向合法、已获授权安全测试的攻防安全平台。未经明确授权，不得用于扫描、访问或测试任何
 > 系统、账号、网络、云租户、目录服务或数据。部署前请完整阅读[免责声明与禁止使用](#disclaimer)。
+
+<a id="release-highlights"></a>
+
+## v0.1.2 版本亮点
+
+- **企业决策与风险运营。** 企业页把风险构成、覆盖度、采集缺口与近期变化收敛到一个决策视图，
+  风险处置队列将证据等级与人工状态分开记录。
+- **资产快照与变化复核。** 企业资产快照、实体级差异、关系上下文与证据复核，准确说明两个时间点
+  之间到底变了什么。
+- **资源域级资产治理。** 保存视图、可扩展的筛选分面、批量归属与打标、CSV/JSON/XLSX 导出、
+  字段来源与纠错、重复预览与带审计的合并，在外网、内网、云三个资源域保持一致体验。
+- **Agent 目标完整性与账号管控。** 目标完成必须由当前任务证据证明；Entra ID SSO 增加诊断、
+  角色预览与更严格的会话处理。
+- **新页面多语言补齐。** 六种语言字典补齐了企业与资产资源域相关文案，各语言均校验为 6,226 条，
+  不再出现中英混排。
+
+完整清单、构建产物与校验和见[更新日志](CHANGELOG.md)与
+[Releases](https://github.com/LCUstiEcho/Suncrow/releases)。
 
 ## 名字的含义
 
