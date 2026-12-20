@@ -19,15 +19,15 @@ var (
 
 // RiskIntelQueueFilter narrows the triage queue. Zero values mean no filter.
 type RiskIntelQueueFilter struct {
-	CompanyID   int64
-	AssetRefID  int64
-	State       string
-	Evidence    string
-	Exploit     string
-	Query       string
-	Linked      *bool
-	Limit       int
-	Offset      int
+	CompanyID  int64
+	AssetRefID int64
+	State      string
+	Evidence   string
+	Exploit    string
+	Query      string
+	Linked     *bool
+	Limit      int
+	Offset     int
 }
 
 // RiskIntelQueueItem is one actionable CVE-to-asset match. Evidence and
@@ -96,25 +96,25 @@ type RiskIntelFindingLink struct {
 }
 
 type RiskIntelMatchEvent struct {
-	ID                    int64  `json:"id"`
-	EventKind             string `json:"event_kind"`
-	FromTriageState       string `json:"from_triage_state,omitempty"`
-	ToTriageState         string `json:"to_triage_state,omitempty"`
-	FromEvidenceLevel     string `json:"from_evidence_level,omitempty"`
-	ToEvidenceLevel       string `json:"to_evidence_level,omitempty"`
-	FromExploitability    string `json:"from_exploitability_state,omitempty"`
-	ToExploitability      string `json:"to_exploitability_state,omitempty"`
-	ReferenceKind         string `json:"reference_kind,omitempty"`
-	ReferenceID           *int64 `json:"reference_id,omitempty"`
-	Reason                string `json:"reason"`
-	ActorUserID           *int64 `json:"actor_user_id,omitempty"`
-	CreatedAt             string `json:"created_at"`
+	ID                 int64  `json:"id"`
+	EventKind          string `json:"event_kind"`
+	FromTriageState    string `json:"from_triage_state,omitempty"`
+	ToTriageState      string `json:"to_triage_state,omitempty"`
+	FromEvidenceLevel  string `json:"from_evidence_level,omitempty"`
+	ToEvidenceLevel    string `json:"to_evidence_level,omitempty"`
+	FromExploitability string `json:"from_exploitability_state,omitempty"`
+	ToExploitability   string `json:"to_exploitability_state,omitempty"`
+	ReferenceKind      string `json:"reference_kind,omitempty"`
+	ReferenceID        *int64 `json:"reference_id,omitempty"`
+	Reason             string `json:"reason"`
+	ActorUserID        *int64 `json:"actor_user_id,omitempty"`
+	CreatedAt          string `json:"created_at"`
 }
 
 type RiskIntelMatchDetail struct {
-	Match   RiskIntelQueueItem      `json:"match"`
-	Links   []RiskIntelFindingLink  `json:"links"`
-	History []RiskIntelMatchEvent   `json:"history"`
+	Match   RiskIntelQueueItem     `json:"match"`
+	Links   []RiskIntelFindingLink `json:"links"`
+	History []RiskIntelMatchEvent  `json:"history"`
 }
 
 type RiskIntelEvidenceInput struct {
@@ -219,7 +219,7 @@ func scanRiskQueueRows(rows *sql.Rows) ([]RiskIntelQueueItem, error) {
 }
 
 func riskQueueWhere(filter RiskIntelQueueFilter, includeState bool) (string, []any) {
-	conds := []string{"m.active"}
+	conds := []string{}
 	args := []any{}
 	add := func(value any, condition string) {
 		args = append(args, value)
@@ -231,7 +231,13 @@ func riskQueueWhere(filter RiskIntelQueueFilter, includeState bool) (string, []a
 	if filter.AssetRefID > 0 {
 		add(filter.AssetRefID, "r.id=$%d")
 	}
-	if includeState && filter.State != "" {
+	inactiveOnly := filter.State == "inactive"
+	if inactiveOnly {
+		conds = append(conds, "NOT m.active")
+	} else {
+		conds = append(conds, "m.active")
+	}
+	if includeState && filter.State != "" && !inactiveOnly {
 		add(filter.State, "m.triage_state=$%d")
 	}
 	if filter.Evidence != "" {
@@ -302,6 +308,9 @@ JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+countWhere+` GROUP BY m.tria
 			return nil, err
 		}
 		page.Counts[state] = count
+	}
+	if filter.State == "inactive" {
+		page.Counts["inactive"] = page.Total
 	}
 	return page, countRows.Err()
 }
@@ -507,6 +516,33 @@ func validateRiskEvidenceReferenceTx(tx *sql.Tx, kind string, referenceID, asset
 		if !ok {
 			return ErrRiskFindingAssetMismatch
 		}
+	case "verification":
+		var ok bool
+		if err := tx.QueryRow(`SELECT EXISTS (
+			SELECT 1
+			FROM finding_retests rt
+			JOIN finding_asset_refs far ON far.finding_id=rt.finding_id
+			WHERE rt.id=$1 AND far.asset_ref_id=$2
+			  AND rt.status='completed' AND rt.verdict <> ''
+		)`, referenceID, assetRefID).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrRiskFindingAssetMismatch
+		}
+	case "component":
+		var ok bool
+		if err := tx.QueryRow(`SELECT EXISTS (
+			SELECT 1 FROM asset_observations
+			WHERE id=$1 AND asset_ref_id=$2
+		)`, referenceID, assetRefID).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrRiskFindingAssetMismatch
+		}
+	default:
+		return ErrRiskEvidenceReference
 	}
 	return nil
 }

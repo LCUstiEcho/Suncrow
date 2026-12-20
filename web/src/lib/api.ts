@@ -1595,21 +1595,29 @@ export const api = {
     if (params.limit !== undefined) query.set("limit", String(params.limit));
     if (params.offset !== undefined) query.set("offset", String(params.offset));
     if (params.includeClosed) query.set("include_closed", "1");
-    return get<AssetCollectionGapPage>(`/assets/gaps?${query.toString()}`);
+    return get<AssetCollectionGapPage>(`/asset-gaps?${query.toString()}`);
   },
   refreshAssetCollectionGaps: (ownerScope: string, plane?: string) => {
     const query = new URLSearchParams();
     if (ownerScope) query.set("owner_scope", ownerScope);
     if (plane) query.set("plane", plane);
     return post<{ planes: Array<{ plane: string; open: number; closed: number }> }>(
-      `/assets/gaps/refresh?${query.toString()}`,
+      `/asset-gaps/refresh?${query.toString()}`,
       {},
     );
   },
+  executeAssetCollectionGap: (id: number) =>
+    post<{
+      action: "external_enrichment" | "plane_source_sync";
+      queued?: string[];
+      skipped?: string[];
+      dropped?: string[];
+      gap: AssetCollectionGap;
+    }>(`/asset-gaps/${id}/execute`, {}),
   updateAssetCollectionGap: (
     id: number,
     input: { action: "snooze"; reason: string; snoozed_until: string } | { action: "reopen" },
-  ) => patch<AssetCollectionGap>(`/assets/gaps/${id}`, input),
+  ) => patch<AssetCollectionGap>(`/asset-gaps/${id}`, input),
   exportAssets: async (params: {
     format: "csv" | "json" | "xlsx";
     type?: string;
@@ -1658,6 +1666,7 @@ export const api = {
     get<{ asset_id: number; provenance: AssetProvenance[] }>(`/assets/${id}/provenance`).then(
       (r) => r?.provenance ?? [],
     ),
+  assetRiskIntel: (id: number) => get<RiskIntelQueuePage>(`/assets/${id}/risk-intel`),
   assetScanHistory: (id: number, limit = 100, offset = 0) =>
     get<{ asset_id: number; observations: AssetScanHistoryItem[]; count: number; total: number }>(
       `/assets/${id}/scan-history?limit=${limit}&offset=${offset}`,
@@ -1982,6 +1991,7 @@ export const api = {
     });
   },
   exportJob: (id: number) => get<ExportJob>(`/export-jobs/${id}`),
+  exportJobs: (limit = 20) => get<{ items: ExportJob[] }>(`/export-jobs?kind=findings&limit=${limit}`),
   cancelExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/cancel`, {}),
   retryExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/retry`, {}),
   downloadExportJob: async (id: number) => {

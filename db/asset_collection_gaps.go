@@ -11,13 +11,13 @@ import (
 )
 
 var (
-	ErrAssetGapNotFound       = errors.New("asset collection gap not found")
-	ErrAssetGapInvalid        = errors.New("invalid asset collection gap request")
-	ErrAssetGapInvalidPlane   = errors.New("invalid asset collection gap plane")
-	ErrAssetGapInvalidReason  = errors.New("invalid asset collection gap reason")
-	ErrAssetGapInvalidStatus  = errors.New("invalid asset collection gap status")
-	ErrAssetGapSnoozeTooLong  = errors.New("asset collection gap snooze exceeds 180 days")
-	ErrAssetGapSnoozeInPast   = errors.New("asset collection gap snooze must end in the future")
+	ErrAssetGapNotFound      = errors.New("asset collection gap not found")
+	ErrAssetGapInvalid       = errors.New("invalid asset collection gap request")
+	ErrAssetGapInvalidPlane  = errors.New("invalid asset collection gap plane")
+	ErrAssetGapInvalidReason = errors.New("invalid asset collection gap reason")
+	ErrAssetGapInvalidStatus = errors.New("invalid asset collection gap status")
+	ErrAssetGapSnoozeTooLong = errors.New("asset collection gap snooze exceeds 180 days")
+	ErrAssetGapSnoozeInPast  = errors.New("asset collection gap snooze must end in the future")
 )
 
 const (
@@ -30,6 +30,7 @@ type AssetCollectionGap struct {
 	ID              int64      `json:"id"`
 	OwnerScopeID    int64      `json:"owner_scope_id"`
 	AssetRefID      *int64     `json:"asset_ref_id,omitempty"`
+	SourceID        *int64     `json:"source_id,omitempty"`
 	Plane           string     `json:"plane"`
 	EntityKind      string     `json:"entity_kind"`
 	EntityName      string     `json:"entity_name"`
@@ -49,6 +50,9 @@ type AssetCollectionGap struct {
 	SnoozeReason    string     `json:"snooze_reason"`
 	ClosedAt        *time.Time `json:"closed_at,omitempty"`
 	CloseReason     string     `json:"close_reason"`
+	CoveredBy       string     `json:"covered_by,omitempty"`
+	Confidence      string     `json:"confidence,omitempty"`
+	CoveredAt       *time.Time `json:"covered_at,omitempty"`
 }
 
 type AssetCollectionGapFilter struct {
@@ -66,10 +70,10 @@ type AssetCollectionGapFilter struct {
 
 type AssetCollectionGapPage struct {
 	Items  []AssetCollectionGap `json:"items"`
-	Total  int                   `json:"total"`
-	Limit  int                   `json:"limit"`
-	Offset int                   `json:"offset"`
-	Counts map[string]int        `json:"counts"`
+	Total  int                  `json:"total"`
+	Limit  int                  `json:"limit"`
+	Offset int                  `json:"offset"`
+	Counts map[string]int       `json:"counts"`
 }
 
 type AssetGapRefreshResult struct {
@@ -92,6 +96,7 @@ func (d *DB) CollectionGaps() *CollectionGapStore {
 type detectedAssetGap struct {
 	OwnerScopeID    int64
 	AssetRefID      *int64
+	SourceID        *int64
 	Plane           string
 	EntityKind      string
 	EntityName      string
@@ -189,15 +194,16 @@ func upsertDetectedGap(ctx context.Context, tx *sql.Tx, gap detectedAssetGap) er
 	}
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO asset_collection_gaps(
-    owner_scope_id, asset_ref_id, plane, entity_kind, entity_name, gap_code,
+    owner_scope_id, asset_ref_id, source_id, plane, entity_kind, entity_name, gap_code,
     template_version, missing_fields, reason_category, suggested_action, priority,
-    status, first_seen_at, last_seen_at, updated_at
+    status, attempt_count, last_attempt_at, first_seen_at, last_seen_at, updated_at
 ) VALUES(
-    $1, $2, $3, $4, $5, $6, $7,
-    ARRAY(SELECT jsonb_array_elements_text($8::jsonb)), $9, $10, $11,
-    'open', now(), now(), now()
+    $1, $2, $3, $4, $5, $6, $7, $8,
+    ARRAY(SELECT jsonb_array_elements_text($9::jsonb)), $10, $11, $12,
+    'open', 1, now(), now(), now(), now()
 )
 ON CONFLICT (plane, owner_scope_id, COALESCE(asset_ref_id, 0), gap_code) DO UPDATE SET
+    source_id=COALESCE(EXCLUDED.source_id, asset_collection_gaps.source_id),
     entity_kind=EXCLUDED.entity_kind,
     entity_name=EXCLUDED.entity_name,
     template_version=GREATEST(asset_collection_gaps.template_version, EXCLUDED.template_version),
@@ -221,8 +227,10 @@ ON CONFLICT (plane, owner_scope_id, COALESCE(asset_ref_id, 0), gap_code) DO UPDA
         ELSE ''
     END,
     closed_at=NULL, close_reason='',
+    attempt_count=asset_collection_gaps.attempt_count + 1,
+    last_attempt_at=now(),
     last_seen_at=now(), updated_at=now()`,
-		gap.OwnerScopeID, gap.AssetRefID, gap.Plane, gap.EntityKind, gap.EntityName,
+		gap.OwnerScopeID, gap.AssetRefID, gap.SourceID, gap.Plane, gap.EntityKind, gap.EntityName,
 		gap.GapCode, gap.TemplateVersion, string(rawFields), gap.Reason, gap.Action, gap.Priority,
 	)
 	return err
@@ -454,7 +462,7 @@ func missingNeedsManualConfirmation(fields []string) bool {
 
 func (s *CollectionGapStore) detectSourceGaps(ctx context.Context, companyID, scopeID int64, plane string) ([]detectedAssetGap, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT src.owner_scope_id, src.source_kind, COALESCE(NULLIF(src.name,''), src.source_kind),
+SELECT src.id, src.owner_scope_id, src.source_kind, COALESCE(NULLIF(src.name,''), src.source_kind),
        src.enabled, src.status, COALESCE(src.last_error,''), src.last_success_at, src.stale_after
 FROM asset_plane_sources src
 JOIN asset_owner_scopes os ON os.id=src.owner_scope_id
@@ -467,30 +475,72 @@ WHERE src.plane=$3
 	defer rows.Close()
 	out := []detectedAssetGap{}
 	for rows.Next() {
+		var sourceID int64
 		var ownerScopeID int64
 		var sourceKind, name, status, lastError string
 		var enabled bool
 		var lastSuccess, staleAfter sql.NullTime
-		if err := rows.Scan(&ownerScopeID, &sourceKind, &name, &enabled, &status, &lastError, &lastSuccess, &staleAfter); err != nil {
+		if err := rows.Scan(&sourceID, &ownerScopeID, &sourceKind, &name, &enabled, &status, &lastError, &lastSuccess, &staleAfter); err != nil {
 			return nil, err
 		}
 		gap := detectedAssetGap{
-			OwnerScopeID: ownerScopeID, Plane: plane, EntityKind: "source", EntityName: name,
+			OwnerScopeID: ownerScopeID, SourceID: &sourceID, Plane: plane, EntityKind: "source", EntityName: name,
 			TemplateVersion: 1, MissingFields: []string{}, Priority: 70,
 		}
 		switch {
 		case !enabled:
-			gap.GapCode, gap.Reason, gap.Action, gap.Priority = "source_disabled", "source_disabled", "resync", 78
+			gap.GapCode, gap.Reason, gap.Action, gap.Priority = fmt.Sprintf("source_disabled:%d", sourceID), "source_disabled", "resync", 78
 		case status == "error" || strings.TrimSpace(lastError) != "":
-			gap.GapCode, gap.Reason, gap.Action, gap.Priority = "source_error", "collection_failed", "resync", 88
+			gap.GapCode, gap.Reason, gap.Action, gap.Priority = fmt.Sprintf("source_error:%d", sourceID), "collection_failed", "resync", 88
 		case !lastSuccess.Valid:
-			gap.GapCode, gap.Reason, gap.Action, gap.Priority = "source_not_synced", "not_collected", "resync", 72
+			gap.GapCode, gap.Reason, gap.Action, gap.Priority = fmt.Sprintf("source_not_synced:%d", sourceID), "not_collected", "resync", 72
 		case staleAfter.Valid && staleAfter.Time.Before(time.Now()):
-			gap.GapCode, gap.Reason, gap.Action, gap.Priority = "source_stale", "expired", "resync", 65
+			gap.GapCode, gap.Reason, gap.Action, gap.Priority = fmt.Sprintf("source_stale:%d", sourceID), "expired", "resync", 65
 		default:
 			continue
 		}
 		out = append(out, gap)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	capabilityGaps, err := s.detectUnsupportedCapabilityGaps(ctx, companyID, scopeID, plane)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, capabilityGaps...), nil
+}
+
+func (s *CollectionGapStore) detectUnsupportedCapabilityGaps(ctx context.Context, companyID, scopeID int64, plane string) ([]detectedAssetGap, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT src.id, src.owner_scope_id, COALESCE(NULLIF(src.name,''), src.source_kind),
+       cap.capability_key, COALESCE(cap.last_error,'')
+FROM asset_plane_capabilities cap
+JOIN asset_plane_sources src ON src.id=cap.source_id
+JOIN asset_owner_scopes os ON os.id=src.owner_scope_id
+WHERE src.plane=$3 AND cap.state='unsupported'
+  AND ($1::bigint=0 OR os.company_id=$1::bigint)
+  AND ($2::bigint=0 OR src.owner_scope_id=$2::bigint)`, companyID, scopeID, plane)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []detectedAssetGap{}
+	for rows.Next() {
+		var sourceID, ownerScopeID int64
+		var name, capabilityKey, detail string
+		if err := rows.Scan(&sourceID, &ownerScopeID, &name, &capabilityKey, &detail); err != nil {
+			return nil, err
+		}
+		out = append(out, detectedAssetGap{
+			OwnerScopeID: ownerScopeID, SourceID: &sourceID, Plane: plane,
+			EntityKind: "source_capability", EntityName: name + " · " + capabilityKey,
+			GapCode:         fmt.Sprintf("source_capability_unsupported:%d:%s", sourceID, capabilityKey),
+			TemplateVersion: 1, MissingFields: []string{capabilityKey},
+			Reason: "source_unsupported", Action: "manual_fix", Priority: 45,
+		})
 	}
 	return out, rows.Err()
 }
@@ -562,43 +612,45 @@ WHERE status='snoozed' AND snoozed_until IS NOT NULL AND snoozed_until <= now()`
 		conds = append(conds, fmt.Sprintf(condition, len(args)))
 	}
 	if filter.OwnerScopeID > 0 {
-		add(filter.OwnerScopeID, "owner_scope_id=$%d")
+		add(filter.OwnerScopeID, "g.owner_scope_id=$%d")
 	}
 	if filter.AssetRefID > 0 {
-		add(filter.AssetRefID, "asset_ref_id=$%d")
+		add(filter.AssetRefID, "g.asset_ref_id=$%d")
 	}
 	if filter.Plane != "" {
-		add(filter.Plane, "plane=$%d")
+		add(filter.Plane, "g.plane=$%d")
 	}
 	if filter.Status != "" {
-		add(filter.Status, "status=$%d")
+		add(filter.Status, "g.status=$%d")
 	} else if !filter.IncludeClosed {
-		conds = append(conds, "(status <> 'closed' OR (status='snoozed' AND snoozed_until <= now()))")
+		conds = append(conds, "(g.status <> 'closed' OR (g.status='snoozed' AND g.snoozed_until <= now()))")
 	}
 	if filter.Reason != "" {
-		add(filter.Reason, "reason_category=$%d")
+		add(filter.Reason, "g.reason_category=$%d")
 	}
 	if filter.GapCode != "" {
-		add(filter.GapCode, "gap_code=$%d")
+		add(filter.GapCode, "g.gap_code=$%d")
 	}
 	if filter.Suggested != "" {
-		add(filter.Suggested, "suggested_action=$%d")
+		add(filter.Suggested, "g.suggested_action=$%d")
 	}
 	where := " WHERE " + strings.Join(conds, " AND ")
-	base := ` FROM asset_collection_gaps` + where
+	from := ` FROM asset_collection_gaps g`
+	base := from + where
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*)`+base, args...).Scan(&total); err != nil {
 		return nil, err
 	}
 	pageArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, owner_scope_id, asset_ref_id, plane, entity_kind, entity_name, gap_code,
-       template_version, COALESCE(array_to_json(missing_fields)::text,'[]'), reason_category,
-       suggested_action, priority, status, attempt_count, last_attempt_at, first_seen_at,
-       last_seen_at, updated_at, snoozed_until, snooze_reason, closed_at, close_reason`+
-		base+fmt.Sprintf(` ORDER BY
-       CASE status WHEN 'open' THEN 0 WHEN 'snoozed' THEN 1 ELSE 2 END,
-       priority DESC, last_seen_at DESC, id DESC
+SELECT g.id, g.owner_scope_id, g.asset_ref_id, g.source_id, g.plane, g.entity_kind, g.entity_name, g.gap_code,
+       g.template_version, COALESCE(array_to_json(g.missing_fields)::text,'[]'), g.reason_category,
+       g.suggested_action, g.priority, g.status, g.attempt_count, g.last_attempt_at, g.first_seen_at,
+       g.last_seen_at, g.updated_at, g.snoozed_until, g.snooze_reason, g.closed_at, g.close_reason,
+       COALESCE(prov.source_kind,''), COALESCE(prov.confidence,''), prov.retrieved_at`+
+		from+gapProvenanceJoin+where+fmt.Sprintf(` ORDER BY
+       CASE g.status WHEN 'open' THEN 0 WHEN 'snoozed' THEN 1 ELSE 2 END,
+       g.priority DESC, g.last_seen_at DESC, g.id DESC
        LIMIT $%d OFFSET $%d`, len(args)+1, len(args)+2), pageArgs...)
 	if err != nil {
 		return nil, err
@@ -609,11 +661,12 @@ SELECT id, owner_scope_id, asset_ref_id, plane, entity_kind, entity_name, gap_co
 		var item AssetCollectionGap
 		var fieldsJSON string
 		if err := rows.Scan(
-			&item.ID, &item.OwnerScopeID, &item.AssetRefID, &item.Plane, &item.EntityKind,
+			&item.ID, &item.OwnerScopeID, &item.AssetRefID, &item.SourceID, &item.Plane, &item.EntityKind,
 			&item.EntityName, &item.GapCode, &item.TemplateVersion, &fieldsJSON,
 			&item.ReasonCategory, &item.SuggestedAction, &item.Priority, &item.Status,
 			&item.AttemptCount, &item.LastAttemptAt, &item.FirstSeenAt, &item.LastSeenAt,
 			&item.UpdatedAt, &item.SnoozedUntil, &item.SnoozeReason, &item.ClosedAt, &item.CloseReason,
+			&item.CoveredBy, &item.Confidence, &item.CoveredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -623,7 +676,7 @@ SELECT id, owner_scope_id, asset_ref_id, plane, entity_kind, entity_name, gap_co
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	countRows, err := s.db.QueryContext(ctx, `SELECT status, count(*)`+base+` GROUP BY status`, args...)
+	countRows, err := s.db.QueryContext(ctx, `SELECT g.status, count(*)`+base+` GROUP BY g.status`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -678,20 +731,38 @@ WHERE id=$1`, id)
 	return s.Get(ctx, id)
 }
 
+// RecordAttempt records an explicit operator-triggered collection action. The
+// queue row remains the same identity; only its attempt history advances.
+func (s *CollectionGapStore) RecordAttempt(ctx context.Context, id int64) (*AssetCollectionGap, error) {
+	result, err := s.db.ExecContext(ctx, `
+UPDATE asset_collection_gaps
+SET attempt_count=attempt_count+1, last_attempt_at=now(), updated_at=now()
+WHERE id=$1 AND status <> 'closed'`, id)
+	if err != nil {
+		return nil, err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return nil, ErrAssetGapNotFound
+	}
+	return s.Get(ctx, id)
+}
+
 func (s *CollectionGapStore) Get(ctx context.Context, id int64) (*AssetCollectionGap, error) {
 	var item AssetCollectionGap
 	var fieldsJSON string
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, owner_scope_id, asset_ref_id, plane, entity_kind, entity_name, gap_code,
-       template_version, COALESCE(array_to_json(missing_fields)::text,'[]'), reason_category,
-       suggested_action, priority, status, attempt_count, last_attempt_at, first_seen_at,
-       last_seen_at, updated_at, snoozed_until, snooze_reason, closed_at, close_reason
-FROM asset_collection_gaps WHERE id=$1`, id).Scan(
-		&item.ID, &item.OwnerScopeID, &item.AssetRefID, &item.Plane, &item.EntityKind,
+SELECT g.id, g.owner_scope_id, g.asset_ref_id, g.source_id, g.plane, g.entity_kind, g.entity_name, g.gap_code,
+       g.template_version, COALESCE(array_to_json(g.missing_fields)::text,'[]'), g.reason_category,
+       g.suggested_action, g.priority, g.status, g.attempt_count, g.last_attempt_at, g.first_seen_at,
+       g.last_seen_at, g.updated_at, g.snoozed_until, g.snooze_reason, g.closed_at, g.close_reason,
+       COALESCE(prov.source_kind,''), COALESCE(prov.confidence,''), prov.retrieved_at
+FROM asset_collection_gaps g`+gapProvenanceJoin+` WHERE g.id=$1`, id).Scan(
+		&item.ID, &item.OwnerScopeID, &item.AssetRefID, &item.SourceID, &item.Plane, &item.EntityKind,
 		&item.EntityName, &item.GapCode, &item.TemplateVersion, &fieldsJSON,
 		&item.ReasonCategory, &item.SuggestedAction, &item.Priority, &item.Status,
 		&item.AttemptCount, &item.LastAttemptAt, &item.FirstSeenAt, &item.LastSeenAt,
 		&item.UpdatedAt, &item.SnoozedUntil, &item.SnoozeReason, &item.ClosedAt, &item.CloseReason,
+		&item.CoveredBy, &item.Confidence, &item.CoveredAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrAssetGapNotFound
@@ -702,3 +773,16 @@ FROM asset_collection_gaps WHERE id=$1`, id).Scan(
 	item.MissingFields = decodeJSONStringArray(fieldsJSON)
 	return &item, nil
 }
+
+// gapProvenanceJoin resolves the most recent field-level source for the
+// external asset behind a gap, so the queue can explain who last wrote data
+// and how confident that source was instead of only saying a field is missing.
+const gapProvenanceJoin = `
+LEFT JOIN LATERAL (
+    SELECT p.source_kind, p.confidence, p.retrieved_at
+    FROM asset_refs r
+    JOIN asset_provenance p ON p.asset_id = r.local_id
+    WHERE r.plane = 'external' AND r.id = g.asset_ref_id AND r.local_id IS NOT NULL
+    ORDER BY p.retrieved_at DESC
+    LIMIT 1
+) prov ON true`

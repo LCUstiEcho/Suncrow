@@ -44,6 +44,23 @@ func writeExportJobError(w http.ResponseWriter, err error) {
 	}
 }
 
+// GET /api/export-jobs?kind=findings&limit=20
+func (s *Server) listExportJobs(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
+	items, err := s.m.pg.ExportJobs().List(
+		r.Context(), exportJobCreatedBy(r), strings.TrimSpace(r.URL.Query().Get("kind")), limit,
+	)
+	if err != nil {
+		writeExportJobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 // POST /api/export-jobs/findings
 func (s *Server) createFindingExportJob(w http.ResponseWriter, r *http.Request) {
 	if s.m.pg == nil {

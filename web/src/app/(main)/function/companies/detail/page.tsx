@@ -159,18 +159,13 @@ export default function CompanyDetailPage() {
   const [planeErrors, setPlaneErrors] = React.useState<PlaneErrors>({ intranet: null, cloud: null });
   const [sourcesManagerOpen, setSourcesManagerOpen] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
+  const [detailsLoading, setDetailsLoading] = React.useState(true);
   const requestSeq = React.useRef(0);
 
-  const load = React.useCallback(async () => {
-    if (!Number.isInteger(id) || id <= 0) {
-      setLoading(false);
-      return;
-    }
-    const seq = ++requestSeq.current;
-    setLoading(true);
+  const loadDetails = React.useCallback(async (seq: number) => {
     const ownerScope = `company:${id}`;
+    setDetailsLoading(true);
     const results = await Promise.allSettled([
-      api.company(id),
       api.assetCounts("", id),
       api.scanJobs({ company_id: id, limit: 8 }),
       api.assetPlaneOverview("intranet", ownerScope),
@@ -182,23 +177,10 @@ export default function CompanyDetailPage() {
         facets: false,
       }),
       api.companyRiskAssets(id),
-      api.companySummary(id),
     ]);
     if (seq !== requestSeq.current) return;
 
-    const [companyRes, countsRes, jobsRes, intranetRes, cloudRes, tenantsRes, riskRes, summaryRes] = results;
-    if (companyRes.status === "fulfilled") {
-      setCompany(companyRes.value.company);
-      setScope(companyRes.value.scope ?? []);
-    } else {
-      setCompany(null);
-      toast.error(
-        t("Failed to load company: {error}", {
-          error: String((companyRes.reason as Error)?.message ?? companyRes.reason),
-        }),
-      );
-    }
-
+    const [countsRes, jobsRes, intranetRes, cloudRes, tenantsRes, riskRes] = results;
     const nextErrors: PlaneErrors = { intranet: null, cloud: null };
     if (countsRes.status === "fulfilled") setCounts(countsRes.value ?? {});
     if (jobsRes.status === "fulfilled") setJobs(jobsRes.value.jobs ?? []);
@@ -229,14 +211,45 @@ export default function CompanyDetailPage() {
     } else {
       setRiskAssets(null);
     }
-    if (summaryRes.status === "fulfilled") {
-      setDecisionSummary(summaryRes.value);
-    } else {
-      setDecisionSummary(null);
-    }
     setPlaneErrors(nextErrors);
-    setLoading(false);
+    setDetailsLoading(false);
   }, [id]);
+
+  const load = React.useCallback(async () => {
+    if (!Number.isInteger(id) || id <= 0) {
+      setLoading(false);
+      setDetailsLoading(false);
+      return;
+    }
+    const seq = ++requestSeq.current;
+    setLoading(true);
+    try {
+      const summary = await api.companySummary(id);
+      if (seq !== requestSeq.current) return;
+      if (summary.company) {
+        setCompany(summary.company);
+        setScope(summary.scope ?? []);
+      } else {
+        setCompany(null);
+        toast.error(t("Failed to load company: {error}", { error: t("Missing company metadata") }));
+      }
+      setDecisionSummary(summary);
+      setLoading(false);
+      if (summary.company) void loadDetails(seq);
+      else setDetailsLoading(false);
+    } catch (error) {
+      if (seq !== requestSeq.current) return;
+      setCompany(null);
+      setDecisionSummary(null);
+      setLoading(false);
+      setDetailsLoading(false);
+      toast.error(
+        t("Failed to load company: {error}", {
+          error: String((error as Error)?.message ?? error),
+        }),
+      );
+    }
+  }, [id, loadDetails]);
 
   React.useEffect(() => {
     setCompany(null);
@@ -250,6 +263,7 @@ export default function CompanyDetailPage() {
     setRiskAssets(null);
     setDecisionSummary(null);
     setPlaneErrors({ intranet: null, cloud: null });
+    setDetailsLoading(true);
     void load();
     return () => {
       requestSeq.current += 1;
@@ -346,7 +360,7 @@ export default function CompanyDetailPage() {
               {planeText("数据源与同步", "Data sources & sync")}
             </Button>
           )}
-          <RefreshButton busy={loading} onClick={() => void load()} />
+          <RefreshButton busy={loading || detailsLoading} onClick={() => void load()} />
           <Button variant="outline" size="sm" asChild>
             <Link href={assetHref(plane)}>
               <NetworkIcon className="size-4" />
@@ -383,12 +397,12 @@ export default function CompanyDetailPage() {
                 <span className="inline-flex items-center gap-1.5">
                   <NetworkIcon className="size-3.5 text-sky-600" />
                   <span className="text-muted-foreground">{planeText("内网", "Intranet")}</span>
-                  <strong className="font-semibold tabular-nums">{planeCountLabel(intranet, loading)}</strong>
+                  <strong className="font-semibold tabular-nums">{planeCountLabel(intranet, detailsLoading)}</strong>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <CloudIcon className="size-3.5 text-violet-600" />
                   <span className="text-muted-foreground">{planeText("云", "Cloud")}</span>
-                  <strong className="font-semibold tabular-nums">{planeCountLabel(cloud, loading)}</strong>
+                  <strong className="font-semibold tabular-nums">{planeCountLabel(cloud, detailsLoading)}</strong>
                 </span>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
@@ -424,7 +438,7 @@ export default function CompanyDetailPage() {
       />
 
       <div id="asset-sources" />
-      <CompanyRiskAssetsSection risk={riskAssets} loading={loading} assetHref={assetHref} />
+      <CompanyRiskAssetsSection risk={riskAssets} loading={detailsLoading} assetHref={assetHref} />
       <CompanyAssetAnalyticsSection companyId={company.id} assetHref={assetHref} />
       <div id="asset-snapshots">
         <CompanyAssetSnapshotsSection companyId={company.id} />
@@ -437,7 +451,7 @@ export default function CompanyDetailPage() {
           plane={plane}
           companyId={company.id}
           overview={plane === "intranet" ? intranet : cloud}
-          loading={loading}
+          loading={detailsLoading}
           error={planeErrors[plane]}
           tenants={tenants}
           tenantError={tenantError}
@@ -447,7 +461,7 @@ export default function CompanyDetailPage() {
       )}
       <RelationOverviewCard
         stats={intranet?.relation_stats ?? cloud?.relation_stats ?? []}
-        loading={loading && !intranet && !cloud}
+        loading={detailsLoading && !intranet && !cloud}
       />
       {plane !== "external" && (
         <AssetPlaneSourcesManager

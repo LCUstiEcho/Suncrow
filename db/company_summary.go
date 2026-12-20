@@ -579,7 +579,7 @@ func diffSnapshotMissingItems(before, after CompanyAssetSnapshotMissingTop) []Co
 		if strings.Join(entry.item.MissingFields, ",") != strings.Join(item.MissingFields, ",") {
 			out = append(out, CompanySnapshotChangedEntity{
 				RefID: item.RefID, Plane: AssetPlaneIntranet, Name: item.Name,
-				ChangeKind: "missing_fields_changed",
+				ChangeKind:    "missing_fields_changed",
 				MissingBefore: entry.item.MissingFields, MissingAfter: item.MissingFields,
 			})
 		}
@@ -597,7 +597,7 @@ func diffSnapshotMissingItems(before, after CompanyAssetSnapshotMissingTop) []Co
 		if strings.Join(entry.item.MissingFields, ",") != strings.Join(item.MissingFields, ",") {
 			out = append(out, CompanySnapshotChangedEntity{
 				RefID: item.RefID, Plane: AssetPlaneCloud, Name: item.Name,
-				ChangeKind: "missing_fields_changed",
+				ChangeKind:    "missing_fields_changed",
 				MissingBefore: entry.item.MissingFields, MissingAfter: item.MissingFields,
 			})
 		}
@@ -611,4 +611,3 @@ func diffSnapshotMissingItems(before, after CompanyAssetSnapshotMissingTop) []Co
 	}
 	return out
 }
-

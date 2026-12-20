@@ -14,6 +14,7 @@ import {
   RotateCcwIcon,
   SearchIcon,
   ShieldAlertIcon,
+  PlayIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -111,6 +112,7 @@ export default function AssetCollectionGapsPage() {
   const [snoozeReason, setSnoozeReason] = React.useState("");
   const [snoozeUntil, setSnoozeUntil] = React.useState(defaultSnoozeValue);
   const [saving, setSaving] = React.useState(false);
+  const [executingID, setExecutingID] = React.useState<number | null>(null);
   const [reloadTick, setReloadTick] = React.useState(0);
 
   const load = React.useCallback(async () => {
@@ -203,7 +205,54 @@ export default function AssetCollectionGapsPage() {
     }
   };
 
+  const execute = async (item: AssetCollectionGap) => {
+    if (executingID !== null) return;
+    setExecutingID(item.id);
+    try {
+      const result = await api.executeAssetCollectionGap(item.id);
+      const queued = result.queued?.length ?? 0;
+      toast.success(
+        result.action === "plane_source_sync"
+          ? t("Source sync completed")
+          : t("Collection action queued"),
+        {
+          description:
+            result.action === "external_enrichment"
+              ? t("{count} collection lanes queued", { count: queued })
+              : undefined,
+        },
+      );
+      setReloadTick((value) => value + 1);
+    } catch (error) {
+      toast.error(t("Collection action could not start"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setExecutingID(null);
+    }
+  };
+
   const items = page?.items ?? [];
+  const canAutoExecute = (item: AssetCollectionGap) =>
+    item.status !== "closed" &&
+    ["complete", "rescan", "resync"].includes(item.suggested_action) &&
+    ((item.plane === "external" && Boolean(item.asset_ref_id)) || Boolean(item.source_id));
+  const scopeCompanyID = companyID || (ownerScope.startsWith("company:") ? Number(ownerScope.slice("company:".length)) : 0);
+  const actionHref = (item: AssetCollectionGap) => {
+    if (item.suggested_action === "authorize" && scopeCompanyID) {
+      return `/proxy/coverage?company=${scopeCompanyID}`;
+    }
+    if (item.asset_ref_id) {
+      const params = new URLSearchParams({
+        owner_scope: ownerScope,
+        plane: item.plane,
+        ref: String(item.asset_ref_id),
+      });
+      return `/function/assets?${params.toString()}`;
+    }
+    const params = new URLSearchParams({ owner_scope: ownerScope, plane: item.plane });
+    return `/function/assets?${params.toString()}`;
+  };
 
   return (
     <div className="space-y-4">
@@ -368,20 +417,35 @@ export default function AssetCollectionGapsPage() {
                             {t("{count} attempts", { count: item.attempt_count })}
                           </div>
                         )}
+                        {item.covered_by && (
+                          <div className="mt-1 text-muted-foreground text-[11px]">
+                            {t("Last covered by {source} · {confidence}", {
+                              source: item.covered_by,
+                              confidence: item.confidence || "unknown",
+                            })}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3 align-top">
-                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" asChild>
-                          <Link
-                            href={
-                              item.asset_ref_id
-                                ? `/function/assets?owner_scope=${encodeURIComponent(ownerScope)}&plane=${item.plane}&ref=${item.asset_ref_id}`
-                                : `/function/assets?owner_scope=${encodeURIComponent(ownerScope)}&plane=${item.plane}`
-                            }
+                        {canAutoExecute(item) ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            disabled={executingID !== null}
+                            onClick={() => void execute(item)}
                           >
+                            <PlayIcon className={cn("size-3", executingID === item.id && "animate-pulse")} />
                             {ACTION_LABEL[item.suggested_action] ?? item.suggested_action}
-                            <ArrowUpRightIcon className="size-3" />
-                          </Link>
-                        </Button>
+                          </Button>
+                        ) : (
+                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" asChild>
+                            <Link href={actionHref(item)}>
+                              {ACTION_LABEL[item.suggested_action] ?? item.suggested_action}
+                              <ArrowUpRightIcon className="size-3" />
+                            </Link>
+                          </Button>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 align-top text-muted-foreground text-xs">
                         {formatShortDateTime(item.last_seen_at)}

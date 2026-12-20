@@ -37,11 +37,11 @@ func findingFilterFromQuery(q url.Values) db.FindingFilter {
 		ActiveRetest:       q.Get("retest") == "active",
 		VulnClass:          normFilter(q.Get("vulnclass")),
 		// task_id (independent of the task param, which switches to the per-task-node branch): filters the global table by task.
-		TaskID:     normFilter(q.Get("task_id")),
-		Query:      q.Get("q"),
+		TaskID:            normFilter(q.Get("task_id")),
+		Query:             q.Get("q"),
 		IncludeBodySearch: q.Get("include_body") == "1",
-		Sort:       q.Get("sort"),
-		AssetScope: strings.TrimSpace(q.Get("asset_scope")),
+		Sort:              q.Get("sort"),
+		AssetScope:        strings.TrimSpace(q.Get("asset_scope")),
 		// company is the sidebar switcher; it also narrows the asset tree.
 		Company: strings.TrimSpace(q.Get("company")),
 		// Duplicate observations are hidden by default so one issue counts once.

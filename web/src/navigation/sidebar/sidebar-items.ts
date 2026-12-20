@@ -95,7 +95,6 @@ export const sidebarItems: NavGroup[] = [
       { id: "overview", title: t("Overview"), url: "/overview", icon: LayoutDashboard },
       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
-      { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
     ],
   },
   {
@@ -103,6 +102,7 @@ export const sidebarItems: NavGroup[] = [
     label: t("Assets"),
     items: [
       { id: "risk-calendar", title: t("Risk"), url: "/scan/risk-calendar", icon: CalendarSearch },
+      { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
       { id: "assets", title: t("Assets"), url: "/function/assets", icon: Network },
       { id: "companies", title: t("Companies"), url: "/function/companies", icon: BuildingIcon },
     ],

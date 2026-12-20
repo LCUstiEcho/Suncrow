@@ -53,4 +53,33 @@ func TestExportJobLifecyclePersistsResultAndSupportsRetry(t *testing.T) {
 	if err != nil || cancelled.Status != "cancelled" {
 		t.Fatalf("cancel retry = %+v / %v", cancelled, err)
 	}
+	listed, err := store.List(ctx, "tester", "findings", 20)
+	if err != nil || len(listed) < 2 {
+		t.Fatalf("list jobs = %+v / %v", listed, err)
+	}
+	for _, item := range listed {
+		if item.ID == job.ID && len(item.Result) != 0 {
+			t.Fatalf("list must not load result bytes: %+v", item)
+		}
+	}
+
+	expired, err := store.Create(ctx, "findings", "csv", []byte(`{"scope":"all"}`), "tester")
+	if err != nil {
+		t.Fatalf("create retention fixture: %v", err)
+	}
+	if err := store.MarkRunning(ctx, expired.ID, 5, "collecting"); err != nil {
+		t.Fatalf("mark retention fixture running: %v", err)
+	}
+	if _, err := store.Succeed(ctx, expired.ID, "old.csv", "text/csv", []byte("old")); err != nil {
+		t.Fatalf("finish retention fixture: %v", err)
+	}
+	if _, err := d.Exec(`UPDATE export_jobs SET finished_at=now()-interval '8 days' WHERE id=$1`, expired.ID); err != nil {
+		t.Fatalf("age retention fixture: %v", err)
+	}
+	if _, err := store.Create(ctx, "findings", "json", []byte(`{"scope":"all"}`), "tester"); err != nil {
+		t.Fatalf("trigger retention cleanup: %v", err)
+	}
+	if _, err := store.Get(ctx, expired.ID, false); !errors.Is(err, ErrExportJobNotFound) {
+		t.Fatalf("expired job still present: %v", err)
+	}
 }

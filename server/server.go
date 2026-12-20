@@ -145,7 +145,7 @@ type Server struct {
 	// wake-up from claiming the same batch concurrently.
 	completionMu sync.Mutex
 
-	readyPG readyCache
+	readyPG     readyCache
 	readCacheMu sync.Mutex
 	readCache   map[string]queryCacheEntry
 
@@ -1301,9 +1301,11 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/assets/batch/archive", perm.Operate, s.batchArchiveExternalAssets)
 	s.handle(mux, "GET /api/assets/favicon", perm.View, s.assetFavicon)
 	s.handle(mux, "GET /api/assets/{id}", perm.View, s.getAsset)
-	s.handle(mux, "GET /api/assets/gaps", perm.View, s.listAssetCollectionGaps)
-	s.handle(mux, "POST /api/assets/gaps/refresh", perm.Operate, s.refreshAssetCollectionGaps)
-	s.handle(mux, "PATCH /api/assets/gaps/{id}", perm.Operate, s.updateAssetCollectionGap)
+	s.handle(mux, "GET /api/assets/{id}/risk-intel", perm.View, s.assetRiskIntel)
+	s.handle(mux, "GET /api/asset-gaps", perm.View, s.listAssetCollectionGaps)
+	s.handle(mux, "POST /api/asset-gaps/refresh", perm.Operate, s.refreshAssetCollectionGaps)
+	s.handle(mux, "POST /api/asset-gaps/{id}/execute", perm.Operate, s.executeAssetCollectionGap)
+	s.handle(mux, "PATCH /api/asset-gaps/{id}", perm.Operate, s.updateAssetCollectionGap)
 	s.handle(mux, "GET /api/assets/{id}/links", perm.View, s.assetLinks)
 	s.handle(mux, "PATCH /api/assets/{id}/tags", perm.Operate, s.updateAssetTags)
 	s.handle(mux, "PATCH /api/assets/{id}/archive", perm.Operate, s.archiveExternalAsset)
@@ -1364,6 +1366,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/exploration/findings/asset-tree", perm.View, s.findingAssetTree)
 	s.handle(mux, "GET /api/exploration/findings/stats", perm.View, s.findingStats)
 	s.handle(mux, "GET /api/exploration/findings/export", perm.View, s.findingsExport)
+	s.handle(mux, "GET /api/export-jobs", perm.View, s.listExportJobs)
 	s.handle(mux, "POST /api/export-jobs/findings", perm.View, s.createFindingExportJob)
 	s.handle(mux, "GET /api/export-jobs/{id}", perm.View, s.getExportJob)
 	s.handle(mux, "GET /api/export-jobs/{id}/download", perm.View, s.downloadExportJob)

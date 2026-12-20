@@ -4,7 +4,15 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/LCUstiEcho/suncrow/db"
 )
+
+type companyDecisionSummaryResponse struct {
+	*db.CompanyDecisionSummary
+	Company *db.Company    `json:"company"`
+	Scope   []db.ScopeRule `json:"scope"`
+}
 
 // GET /api/companies/{id}/summary?days=30
 func (s *Server) companySummary(w http.ResponseWriter, r *http.Request) {
@@ -35,10 +43,23 @@ func (s *Server) companySummary(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "company not found")
 		return
 	}
+	if err := s.companyStore().EnrichCompanyLogo(company); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	scope, err := s.companyStore().GetScope(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	summary, err := s.m.pg.CompanyDecisionSummary(r.Context(), id, days)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, summary)
+	writeJSON(w, http.StatusOK, companyDecisionSummaryResponse{
+		CompanyDecisionSummary: summary,
+		Company:                company,
+		Scope:                  scope,
+	})
 }

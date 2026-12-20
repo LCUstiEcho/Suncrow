@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -44,10 +45,10 @@ func (s *Server) listRiskMatches(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	filter := db.RiskIntelQueueFilter{
-		State:      strings.TrimSpace(q.Get("state")),
-		Evidence:   strings.TrimSpace(q.Get("evidence")),
-		Exploit:    strings.TrimSpace(q.Get("exploitability")),
-		Query:      strings.TrimSpace(q.Get("q")),
+		State:    strings.TrimSpace(q.Get("state")),
+		Evidence: strings.TrimSpace(q.Get("evidence")),
+		Exploit:  strings.TrimSpace(q.Get("exploitability")),
+		Query:    strings.TrimSpace(q.Get("q")),
 	}
 	if raw := strings.TrimSpace(q.Get("company_id")); raw != "" {
 		value, err := strconv.ParseInt(raw, 10, 64)
@@ -81,6 +82,44 @@ func (s *Server) listRiskMatches(w http.ResponseWriter, r *http.Request) {
 		filter.Linked = &linked
 	}
 	page, err := pg.RiskCalendar().ListQueue(r.Context(), filter)
+	if err != nil {
+		riskWriteDBError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// GET /api/assets/{id}/risk-intel exposes the same queue item facts from the
+// asset detail without making operators reverse-search the calendar. External
+// assets are resolved through their unified asset_ref; directory-plane assets
+// use /api/scan/risk/matches?asset_ref_id=... directly.
+func (s *Server) assetRiskIntel(w http.ResponseWriter, r *http.Request) {
+	pg := s.m.PG()
+	if pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "postgres is not configured")
+		return
+	}
+	id, ok := riskPathID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid asset id")
+		return
+	}
+	var refID int64
+	err := pg.QueryRowContext(r.Context(), `
+SELECT id FROM asset_refs
+WHERE plane='external' AND local_id=$1
+ORDER BY archived_at NULLS FIRST, id LIMIT 1`, id).Scan(&refID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusOK, &db.RiskIntelQueuePage{Items: []db.RiskIntelQueueItem{}, Counts: map[string]int{}})
+		return
+	}
+	if err != nil {
+		riskWriteDBError(w, err)
+		return
+	}
+	page, err := pg.RiskCalendar().ListQueue(r.Context(), db.RiskIntelQueueFilter{
+		AssetRefID: refID, Limit: 20,
+	})
 	if err != nil {
 		riskWriteDBError(w, err)
 		return

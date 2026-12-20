@@ -1322,6 +1322,8 @@ export interface CompanySourceHealthItem {
 }
 
 export interface CompanyDecisionSummary {
+  company?: Company;
+  scope?: ScopeRow[];
   company_id: number;
   days: CompanyAssetAnalyticsDays;
   timezone: string;
@@ -1400,7 +1402,8 @@ export interface AssetCollectionGap {
   id: number;
   owner_scope_id: number;
   asset_ref_id?: number;
-  plane: AssetPlaneKind;
+  source_id?: number;
+  plane: "external" | AssetPlaneKind;
   entity_kind: string;
   entity_name: string;
   gap_code: string;
@@ -1419,6 +1422,9 @@ export interface AssetCollectionGap {
   snooze_reason: string;
   closed_at?: string;
   close_reason: string;
+  covered_by?: string;
+  confidence?: string;
+  covered_at?: string;
 }
 
 export interface AssetCollectionGapPage {

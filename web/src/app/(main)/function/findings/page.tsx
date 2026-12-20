@@ -18,6 +18,8 @@ import {
   SearchIcon,
   ShieldAlertIcon,
   TriangleAlertIcon,
+  RotateCcwIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -59,6 +61,7 @@ import type {
   FindingGroup,
   FindingReportState,
   FindingStatus,
+  ExportJob,
   Severity,
   VerificationStatus,
 } from "@/lib/types";
@@ -152,6 +155,9 @@ export default function FindingsPage() {
   const { key: expanded, edit } = expandedRow;
   const saving = requests.save.pending;
   const exporting = requests.export.pending;
+  const [exportJobs, setExportJobs] = React.useState<ExportJob[]>([]);
+  const [exportJobsLoading, setExportJobsLoading] = React.useState(false);
+  const [activeExportJobID, setActiveExportJobID] = React.useState<number | null>(null);
   const deepenFinding = deepen.finding;
   const deepening = requests.deepen.pending;
   const retestFinding = retest.finding;
@@ -323,6 +329,98 @@ export default function FindingsPage() {
     dispatch({ type: "exportOpened" });
   }
 
+  const refreshExportJobs = React.useCallback(async () => {
+    setExportJobsLoading(true);
+    try {
+      const result = await api.exportJobs(20);
+      setExportJobs(result.items ?? []);
+    } catch (error) {
+      toast.error(t("Failed to load export jobs"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setExportJobsLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (exportDialog.open) void refreshExportJobs();
+  }, [exportDialog.open, refreshExportJobs]);
+
+  React.useEffect(() => {
+    if (activeExportJobID === null) return;
+    let cancelled = false;
+    let inFlight = false;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const job = await api.exportJob(activeExportJobID);
+        if (cancelled) return;
+        setExportJobs((items) => [job, ...items.filter((item) => item.id !== job.id)]);
+        if (job.status === "queued" || job.status === "running") return;
+        setActiveExportJobID(null);
+        if (job.status === "succeeded") {
+          await api.downloadExportJob(job.id);
+          toast.success(t("Export ready"), { description: job.filename });
+        } else if (job.status === "failed") {
+          toast.error(t("Export failed"), { description: job.error });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setActiveExportJobID(null);
+          toast.error(t("Export task status unavailable"), {
+            description: error instanceof Error ? error.message : undefined,
+          });
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeExportJobID]);
+
+  const cancelExportJob = React.useCallback(async (job: ExportJob) => {
+    try {
+      const next = await api.cancelExportJob(job.id);
+      setExportJobs((items) => items.map((item) => (item.id === next.id ? next : item)));
+      if (activeExportJobID === job.id) setActiveExportJobID(null);
+      toast.success(t("Export cancelled"));
+    } catch (error) {
+      toast.error(t("Failed to cancel export"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  }, [activeExportJobID]);
+
+  const retryExportJob = React.useCallback(async (job: ExportJob) => {
+    try {
+      const next = await api.retryExportJob(job.id);
+      setExportJobs((items) => [next, ...items.filter((item) => item.id !== next.id)]);
+      setActiveExportJobID(next.id);
+      toast.success(t("Export queued again"));
+    } catch (error) {
+      toast.error(t("Failed to retry export"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  }, []);
+
+  const downloadExportJob = React.useCallback(async (job: ExportJob) => {
+    try {
+      await api.downloadExportJob(job.id);
+    } catch (error) {
+      toast.error(t("Export download failed"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  }, []);
+
   async function doExport() {
     dispatch({ type: "request/started", key: "export" });
     try {
@@ -351,28 +449,17 @@ export default function FindingsPage() {
             ? (stats?.total ?? 0)
             : flat.total;
       if (exportTotal > 500) {
-        const toastID = `finding-export-${Date.now()}`;
-        let job = await api.startFindingExport(options);
-        toast.loading(t("Preparing export"), {
-          id: toastID,
-          description: `${job.progress}% · ${job.stage}`,
+        const job = await api.startFindingExport(options);
+        setExportJobs((items) => [job, ...items.filter((item) => item.id !== job.id)]);
+        setActiveExportJobID(job.id);
+        toast.success(t("Export moved to the background"), {
+          description: t("Progress, cancel, retry and download stay available here."),
         });
-        while (job.status === "queued" || job.status === "running") {
-          await new Promise((resolve) => window.setTimeout(resolve, 1000));
-          job = await api.exportJob(job.id);
-          toast.loading(t("Preparing export"), {
-            id: toastID,
-            description: `${job.progress}% · ${job.stage}`,
-          });
-        }
-        if (job.status !== "succeeded") throw new Error(job.error || t("Export was cancelled"));
-        await api.downloadExportJob(job.id);
-        toast.success(t("Export ready"), { id: toastID, description: job.filename });
       } else {
         await api.exportFindings(options);
         toast.success(t("Export download started"));
+        dispatch({ type: "exportDialogChanged", patch: { open: false } });
       }
-      dispatch({ type: "exportDialogChanged", patch: { open: false } });
     } catch (e) {
       toast.error(t("Export failed: {error}", { error: (e as Error).message }));
     } finally {
@@ -1695,6 +1782,92 @@ export default function FindingsPage() {
                   <RadioGroupItem id="export-format-json" value="json" /> JSON (.json)
                 </label>
               </RadioGroup>
+            </div>
+
+            <div className="flex flex-col gap-2 border-t pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">{t("Recent background exports")}</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={exportJobsLoading}
+                  onClick={() => void refreshExportJobs()}
+                >
+                  {t("Refresh")}
+                </Button>
+              </div>
+              {exportJobs.length === 0 ? (
+                <p className="rounded-md border border-dashed px-3 py-2 text-muted-foreground text-xs">
+                  {t("No background exports yet.")}
+                </p>
+              ) : (
+                <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                  {exportJobs.map((job) => {
+                    const activeJob = job.status === "queued" || job.status === "running";
+                    return (
+                      <div
+                        key={job.id}
+                        className="flex items-center gap-2 rounded-md border bg-muted/15 px-2.5 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium">#{job.id}</span>
+                            <span className="text-muted-foreground">{job.format}</span>
+                            <span className="text-muted-foreground">
+                              {job.status === "queued"
+                                ? t("Queued")
+                                : job.status === "running"
+                                  ? `${job.progress}% · ${job.stage}`
+                                  : job.status === "succeeded"
+                                    ? t("Ready")
+                                    : job.status === "failed"
+                                      ? t("Failed")
+                                      : t("Cancelled")}
+                            </span>
+                          </div>
+                          {job.error ? (
+                            <div className="mt-0.5 truncate text-[10px] text-rose-500" title={job.error}>
+                              {job.error}
+                            </div>
+                          ) : null}
+                        </div>
+                        {activeJob ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 text-[11px]"
+                            onClick={() => void cancelExportJob(job)}
+                          >
+                            <XIcon className="size-3" />
+                            {t("Cancel")}
+                          </Button>
+                        ) : job.status === "succeeded" ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 text-[11px]"
+                            onClick={() => void downloadExportJob(job)}
+                          >
+                            <DownloadIcon className="size-3" />
+                            {t("Download")}
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 text-[11px]"
+                            onClick={() => void retryExportJob(job)}
+                          >
+                            <RotateCcwIcon className="size-3" />
+                            {t("Retry")}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

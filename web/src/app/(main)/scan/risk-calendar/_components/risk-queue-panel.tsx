@@ -72,11 +72,12 @@ const EXPLOIT_LABEL: Record<RiskExploitabilityState, string> = {
   failed: t("Verification failed"),
 };
 
-const STATE_TABS: Array<{ value: RiskTriageState | "all"; label: string }> = [
+const STATE_TABS: Array<{ value: RiskTriageState | "all" | "inactive"; label: string }> = [
   { value: "pending_review", label: t("Pending review") },
   { value: "in_review", label: t("In review") },
   { value: "ignored", label: t("Ignored") },
   { value: "closed", label: t("Closed") },
+  { value: "inactive", label: t("No longer matched") },
   { value: "all", label: t("All") },
 ];
 
@@ -119,6 +120,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     "in_review",
     "ignored",
     "closed",
+    "inactive",
     "all",
   ]);
   const [evidence, setEvidence] = React.useState("all");
@@ -325,13 +327,15 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
 
       <Card className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
         <div className="flex flex-wrap items-center gap-2 border-b p-3">
-          <Tabs value={state} onValueChange={(value) => setState(value as RiskTriageState | "all")}>
+          <Tabs value={state} onValueChange={(value) => setState(value as RiskTriageState | "all" | "inactive")}>
             <TabsList>
               {STATE_TABS.map((item) => (
-                <TabsTrigger key={item.value} value={item.value}>
+                  <TabsTrigger key={item.value} value={item.value}>
                   {item.label}
-                  {item.value !== "all" ? (
-                    <span className="ml-1 tabular-nums text-muted-foreground">{counts[item.value] ?? 0}</span>
+                    {item.value !== "all" ? (
+                      <span className="ml-1 tabular-nums text-muted-foreground">
+                        {counts[item.value] ?? (item.value === "inactive" ? page?.total ?? 0 : 0)}
+                      </span>
                   ) : null}
                 </TabsTrigger>
               ))}
@@ -397,6 +401,11 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                 <button type="button" className="min-w-0 text-left" onClick={() => void openDetail(item.id)}>
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono font-semibold">{item.cve_id}</span>
+                    {!item.active ? (
+                      <Badge variant="outline" className="h-4 px-1 text-[9px] text-muted-foreground">
+                        {t("No longer matched")}
+                      </Badge>
+                    ) : null}
                     {item.kev ? (
                       <Badge variant="outline" className="h-4 border-rose-500/40 px-1 text-[9px] text-rose-500">
                         KEV
@@ -427,7 +436,9 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   {TRIAGE_LABEL[item.triage_state]}
                 </Badge>
                 <div className="flex justify-end gap-1">
-                  {item.triage_state === "pending_review" ? (
+                  {!item.active ? (
+                    <span className="px-1 text-[10px] text-muted-foreground">{t("History only")}</span>
+                  ) : item.triage_state === "pending_review" ? (
                     <Button
                       variant="outline"
                       size="sm"

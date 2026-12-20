@@ -86,6 +86,7 @@ import { AssetArchiveDialog, type AssetArchiveDialogTarget } from "./asset-archi
 import { AssetColumnConfigMenu, resolveVisibleColumnKeys } from "./asset-column-config-menu";
 import { AssetCorrectionDialog } from "./asset-correction-dialog";
 import { AssetLinksPanel } from "./asset-links-panel";
+import { AssetRiskIntelSection } from "./asset-risk-intel";
 import { AssetListToolbar } from "./asset-list-toolbar";
 import { planeText } from "./asset-plane-i18n";
 import {
@@ -3138,6 +3139,7 @@ function DetailBody({
             ))}
           </div>
         )}
+        <AssetRiskIntelSection assetRefId={item.ref_id} />
         <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/15 px-3 py-2">
           <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
             <Building2Icon className="size-3.5 shrink-0 text-muted-foreground" />

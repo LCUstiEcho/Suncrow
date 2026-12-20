@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -41,6 +42,10 @@ func (s *ExportJobStore) Create(ctx context.Context, kind, format string, params
 	if len(params) == 0 {
 		params = []byte(`{}`)
 	}
+	_, _ = s.db.ExecContext(ctx, `
+DELETE FROM export_jobs
+WHERE status IN ('succeeded','failed','cancelled')
+  AND COALESCE(finished_at, created_at) < now() - interval '7 days'`)
 	job := &ExportJob{
 		Kind: kind, Format: format, Params: append([]byte{}, params...), CreatedBy: createdBy,
 	}
@@ -87,6 +92,60 @@ WHERE id=$1 AND status='running'`, id, "worker heartbeat expired; retry the expo
 		job.Error = "worker heartbeat expired; retry the export"
 	}
 	return job, nil
+}
+
+// List returns recent jobs for one creator. Result bytes are deliberately not
+// loaded here; the download endpoint reads them only when the operator asks.
+func (s *ExportJobStore) List(ctx context.Context, createdBy, kind string, limit int) ([]ExportJob, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	conds := []string{"1=1"}
+	args := []any{}
+	add := func(value any, condition string) {
+		args = append(args, value)
+		conds = append(conds, fmt.Sprintf(condition, len(args)))
+	}
+	if createdBy != "" {
+		add(createdBy, "created_by=$%d")
+	}
+	if kind != "" {
+		add(kind, "kind=$%d")
+	}
+	reconcileArgs := append(append([]any{}, args...), "worker heartbeat expired; retry the export")
+	if _, err := s.db.ExecContext(ctx, `
+UPDATE export_jobs SET status='failed', error=$`+fmt.Sprintf("%d", len(reconcileArgs))+`, finished_at=now()
+WHERE `+strings.Join(conds, " AND ")+`
+  AND status='running' AND heartbeat_at IS NOT NULL
+  AND heartbeat_at < now() - interval '2 minutes'`, reconcileArgs...); err != nil {
+		return nil, err
+	}
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, kind, format, status, params, progress, stage, filename, content_type, error,
+       created_by, created_at, started_at, heartbeat_at, finished_at
+FROM export_jobs WHERE `+strings.Join(conds, " AND ")+
+		fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d", len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExportJob{}
+	for rows.Next() {
+		var job ExportJob
+		if err := rows.Scan(
+			&job.ID, &job.Kind, &job.Format, &job.Status, &job.Params, &job.Progress,
+			&job.Stage, &job.Filename, &job.ContentType, &job.Error, &job.CreatedBy,
+			&job.CreatedAt, &job.StartedAt, &job.HeartbeatAt, &job.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, job)
+	}
+	return items, rows.Err()
 }
 
 func (s *ExportJobStore) MarkRunning(ctx context.Context, id int64, progress int, stage string) error {

@@ -157,6 +157,7 @@ import { planeText } from "./_components/asset-plane-i18n";
 import { AssetPlanePanel } from "./_components/asset-plane-panel";
 import { AssetPlaneSwitch } from "./_components/asset-plane-switch";
 import { AssetPriorityCell, AssetPriorityDetail } from "./_components/asset-priority-detail";
+import { AssetRiskIntelSection } from "./_components/asset-risk-intel";
 import { ASSET_SORT_KEYS, type AssetSortKey, AssetSortSelect, defaultSortOrder } from "./_components/asset-sort-select";
 import { type AssetViewQuery, AssetViewsMenu } from "./_components/asset-views-menu";
 import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
@@ -3978,6 +3979,7 @@ function AssetDetailSheet({
                   </section>
                 )}
                 <AssetPriorityDetail asset={asset} onChanged={() => void handlePriorityChanged()} />
+                <AssetRiskIntelSection assetId={asset.id} />
                 {isReservedAssetIP(asset.ip) && (
                   <section className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-2.5">
                     <div className="flex items-center gap-1.5 font-medium text-[11px] text-amber-700 dark:text-amber-400">
