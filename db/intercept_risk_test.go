@@ -82,3 +82,51 @@ func TestInterceptRuleRiskLevelCRUDAndBackfill(t *testing.T) {
 		t.Errorf("seeded rule backfilled to %q, want critical", builtin)
 	}
 }
+
+func TestSeedInterceptRiskLevelsV17(t *testing.T) {
+	d := openTargetDB(t)
+	const installName = "[guardrail] Install from a target path or index"
+	const mcpName = "[guardrail] Destructive MCP tool"
+	t.Cleanup(func() {
+		_, _ = d.Exec(`UPDATE intercept_rules SET risk_level='medium' WHERE name=$1`, installName)
+		_, _ = d.Exec(`UPDATE intercept_rules SET risk_level='critical' WHERE name=$1`, mcpName)
+		_, _ = d.Exec(`DELETE FROM settings WHERE key='intercept_risk_levels_v17'`)
+		_ = d.seedInterceptRiskLevelsV17()
+	})
+	levelOf := func(name string) string {
+		t.Helper()
+		var level string
+		if err := d.QueryRow(`SELECT risk_level FROM intercept_rules WHERE name=$1`, name).Scan(&level); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return level
+	}
+	if _, err := d.Exec(`UPDATE intercept_rules SET risk_level='medium' WHERE name=$1`, installName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE intercept_rules SET risk_level='low' WHERE name=$1`, mcpName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_risk_levels_v17'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedInterceptRiskLevelsV17(); err != nil {
+		t.Fatal(err)
+	}
+	if got := levelOf(installName); got != "high" {
+		t.Errorf("old default level was not corrected: %q", got)
+	}
+	if got := levelOf(mcpName); got != "low" {
+		t.Errorf("operator-set level was overwritten: %q", got)
+	}
+	// Once the seed is marked done, a later change to the row is left alone.
+	if _, err := d.Exec(`UPDATE intercept_rules SET risk_level='medium' WHERE name=$1`, installName); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedInterceptRiskLevelsV17(); err != nil {
+		t.Fatal(err)
+	}
+	if got := levelOf(installName); got != "medium" {
+		t.Errorf("completed seed re-applied to a changed row: %q", got)
+	}
+}

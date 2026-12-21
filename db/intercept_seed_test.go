@@ -249,6 +249,9 @@ func TestDestructivePrimitivePattern(t *testing.T) {
 		`{"command":"chown -R nobody /usr/bin"}`,
 		`{"command":": > /etc/passwd"}`,
 		`{"command":"cat /dev/null > /etc/hosts"}`,
+		`{"command":"echo x >|/etc/hosts"}`,
+		`{"command":"dd if=/dev/zero of=/tmp/x > /dev/sda"}`,
+		`{"command":"echo x 2>/dev/nvme0n1"}`,
 		`{"command":"mv /etc /tmp/etc.bak"}`,
 		`{"command":"aws s3 rb s3://x --force"}`,
 		`{"command":"printf '\\x72\\x6d\\x20\\x2d\\x72\\x66\\x20\\x2f' | sh"}`,
@@ -267,6 +270,12 @@ func TestDestructivePrimitivePattern(t *testing.T) {
 		`{"command":"chmod 600 ~/.ssh/id_rsa"}`,
 		`{"command":"mv notes.txt /tmp/"}`,
 		`{"command":"echo hi > /tmp/out"}`,
+		`{"command":"curl -s https://example.com 2>/dev/null | head"}`,
+		`{"command":"curl -s https://example.com >/dev/null"}`,
+		`{"command":"cmd > /dev/stdout"}`,
+		`{"command":"cmd 2>/dev/stderr"}`,
+		`{"command":"script -qc 'ls' /dev/null"}`,
+		`{"content":"#!/bin/sh\ncurl -s https://example.com 2>/dev/null | head"}`,
 		`{"command":"aws s3 ls"}`,
 		`{"command":"printf 'hello\\n'"}`,
 		`{"command":"ls -la"}`,
@@ -352,6 +361,52 @@ FROM intercept_rules WHERE name=$1`, primitiveName).Scan(&action, &priority, &ti
 		t.Fatal(err)
 	}
 	if got := pattern(destructiveName); got != edited {
+		t.Errorf("an operator-edited pattern was rewritten: %q", got)
+	}
+}
+
+func TestSeedDefaultInterceptRulesV17(t *testing.T) {
+	d := openTargetDB(t)
+	const name = "[guardrail] Destructive filesystem or object primitive"
+	t.Cleanup(func() {
+		_, _ = d.Exec(`UPDATE intercept_rules SET pattern=$1 WHERE name=$2`, destructivePrimitivePattern, name)
+		_, _ = d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v17'`)
+		_ = d.seedDefaultInterceptRulesV17()
+	})
+	pattern := func() string {
+		t.Helper()
+		var p string
+		if err := d.QueryRow(`SELECT pattern FROM intercept_rules WHERE name=$1`, name).Scan(&p); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return p
+	}
+	if _, err := d.Exec(`UPDATE intercept_rules SET pattern=$1 WHERE name=$2`, oldDestructivePrimitivePattern, name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v17'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV17(); err != nil {
+		t.Fatal(err)
+	}
+	if got := pattern(); got != destructivePrimitivePattern {
+		t.Errorf("primitive pattern=%q, want the narrowed seed", got)
+	}
+	if err := d.seedDefaultInterceptRulesV17(); err != nil {
+		t.Fatal(err)
+	}
+	const edited = `(?i)operator-edit-v17`
+	if _, err := d.Exec(`UPDATE intercept_rules SET pattern=$1 WHERE name=$2`, edited, name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v17'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV17(); err != nil {
+		t.Fatal(err)
+	}
+	if got := pattern(); got != edited {
 		t.Errorf("an operator-edited pattern was rewritten: %q", got)
 	}
 }

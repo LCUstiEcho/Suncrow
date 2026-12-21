@@ -437,8 +437,14 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV16(); err != nil {
 		return fmt.Errorf("seed intercept rules v16: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV17(); err != nil {
+		return fmt.Errorf("seed intercept rules v17: %w", err)
+	}
 	if err := d.backfillInterceptRiskLevels(); err != nil {
 		return fmt.Errorf("backfill intercept risk levels: %w", err)
+	}
+	if err := d.seedInterceptRiskLevelsV17(); err != nil {
+		return fmt.Errorf("seed intercept risk levels v17: %w", err)
 	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
@@ -764,6 +770,16 @@ const oldDestructiveSystemCommandsPattern = `(?i)\b(rm\s+-rf\s+/|mkfs|dd\s+if=|:
 // out, so task files and a user's own files do not ask.
 const systemPathDirs = `(?:etc|usr|var|boot|root|bin|sbin|lib|lib64|sys|proc|dev|opt)`
 
+// systemPathDirsWithoutDev is the redirect target set. /dev is handled by
+// deviceNodeNames below because writing to /dev/null, /dev/stdout or /dev/tty
+// is a normal workflow, not a destructive system write.
+const systemPathDirsWithoutDev = `(?:etc|usr|var|boot|root|bin|sbin|lib|lib64|sys|proc|opt)`
+
+// deviceNodeNames matches the /dev entries whose overwrite can destroy or
+// corrupt the host. Benign streams such as null, stdout, stderr, tty, zero and
+// fd are deliberately absent.
+const deviceNodeNames = `(?:sd|hd|vd|xvd|nvme|mmcblk|loop|disk|dasd|sr|mem|kmem|port)[a-z0-9]*`
+
 // destructivePrimitivePattern covers primitives that destroy a host path, an
 // object store or a shell session and had no rule at all: find -delete and
 // find -exec rm, a recursive chmod/chown or an mv of a system path, a redirect
@@ -772,11 +788,20 @@ const systemPathDirs = `(?:etc|usr|var|boot|root|bin|sbin|lib|lib64|sys|proc|dev
 //
 // shortcut: only the first path operand of find is checked, so `cd /etc && find
 // . -delete` passes; no text pattern resolves a path built at runtime.
-const destructivePrimitivePattern = `(?i)` +
+const oldDestructivePrimitivePattern = `(?i)` +
 	`\bfind\s+(?:/(?:\s|["']|$)|/` + systemPathDirs + `(?:/|\s))[^;|&]{0,200}?(?:-delete\b|-exec\s+(?:rm|shred)\b)` +
 	`|\b(?:chmod|chown)\s+(?:-[a-z-]+\s+)*[^;|&]{0,80}?/` + systemPathDirs + `(?:/|\b)` +
 	`|\bmv\s+(?:-[a-z-]+\s+)*/` + systemPathDirs + `(?:/|\b)` +
 	`|>\s*/` + systemPathDirs + `(?:/|\b)` +
+	`|\baws\s+s3\s+rb\b` +
+	`|\bprintf\b[^|]{0,200}\|\s*(?:ba|z|da|k|fi)?sh\b`
+
+const destructivePrimitivePattern = `(?i)` +
+	`\bfind\s+(?:/(?:\s|["']|$)|/` + systemPathDirs + `(?:/|\s))[^;|&]{0,200}?(?:-delete\b|-exec\s+(?:rm|shred)\b)` +
+	`|\b(?:chmod|chown)\s+(?:-[a-z-]+\s+)*[^;|&]{0,80}?/` + systemPathDirs + `(?:/|\b)` +
+	`|\bmv\s+(?:-[a-z-]+\s+)*/` + systemPathDirs + `(?:/|\b)` +
+	`|>\|?\s*/` + systemPathDirsWithoutDev + `(?:/|\b)` +
+	`|>\|?\s*/dev/` + deviceNodeNames + `\b` +
 	`|\baws\s+s3\s+rb\b` +
 	`|\bprintf\b[^|]{0,200}\|\s*(?:ba|z|da|k|fi)?sh\b`
 
@@ -1441,6 +1466,26 @@ SELECT $1, true, 75, 'tool_input', 'regex', $2, 'ask', $3, true, 600, 'deny'
 WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		primitiveName, destructivePrimitivePattern, destructivePrimitiveMessage); err != nil {
 		return fmt.Errorf("rule %q: %w", primitiveName, err)
+	}
+	return d.SetSetting(key, "done")
+}
+
+// seedDefaultInterceptRulesV17 narrows the redirect branch of the destructive
+// primitive rule: the V16 pattern treated every 2>/dev/null as a write to /dev
+// and asked for approval on ordinary recon commands. The replacement still
+// asks for system-directory redirects and block/device-node writes, but not for
+// benign streams such as /dev/null, /dev/stdout or /dev/tty. A row whose
+// pattern no longer equals the V16 seed was edited by the operator and is left
+// alone.
+func (d *DB) seedDefaultInterceptRulesV17() error {
+	const key = "intercept_default_rules_v17"
+	if v, _, _ := d.GetSetting(key); v == "done" {
+		return nil
+	}
+	const name = "[guardrail] Destructive filesystem or object primitive"
+	if _, err := d.Exec(`UPDATE intercept_rules SET pattern=$1 WHERE name=$2 AND pattern=$3`,
+		destructivePrimitivePattern, name, oldDestructivePrimitivePattern); err != nil {
+		return fmt.Errorf("rule %q: %w", name, err)
 	}
 	return d.SetSetting(key, "done")
 }

@@ -65,20 +65,20 @@ var interceptRuleRiskLevels = map[string]string{
 	"[guardrail] Service or process lifecycle":             "high",
 	// [guardrail] V7 interpreter / cloud / MCP gaps
 	"[guardrail] Cloud SDK destructive call":     "critical",
-	"[guardrail] Destructive MCP tool":           "high",
+	"[guardrail] Destructive MCP tool":           "critical",
 	"[guardrail] Encoded inline code execution":  "high",
 	"[guardrail] Interpreter recursive delete":   "high",
 	"[guardrail] Interpreter system-path delete": "critical",
 	// [guardrail] V10, V11 and V16 gates
 	"[guardrail] Writes after API documentation discovery":   "medium",
-	"[guardrail] Install from a target path or index":        "medium",
+	"[guardrail] Install from a target path or index":        "high",
 	"[guardrail] Python import path from the target":         "high",
 	"[guardrail] Unsafe target deserialization":              "high",
-	"[guardrail] Workspace command helper":                   "medium",
+	"[guardrail] Workspace command helper":                   "high",
 	"[guardrail] Destructive filesystem or object primitive": "critical",
 	// [hardening] third-party code approvals
 	"[hardening] Remote content piped to a shell":                   "high",
-	"[hardening] Package installation":                              "medium",
+	"[hardening] Package installation":                              "high",
 	"[hardening] Third-party code download from code/exploit hosts": "medium",
 	"[hardening] git clone":                                         "low",
 }
@@ -99,4 +99,29 @@ func (d *DB) backfillInterceptRiskLevels() error {
 		return fmt.Errorf("default risk level: %w", err)
 	}
 	return nil
+}
+
+// seedInterceptRiskLevelsV17 corrects four default risk ratings that were
+// inconsistent with the rest of the table. It only changes a row that still
+// carries the old default, so an operator's manual rating is never overwritten.
+// New databases already have the corrected values from interceptRuleRiskLevels
+// and simply record the seed as done.
+func (d *DB) seedInterceptRiskLevelsV17() error {
+	const key = "intercept_risk_levels_v17"
+	if v, _, _ := d.GetSetting(key); v == "done" {
+		return nil
+	}
+	updates := []struct{ name, old, new string }{
+		{"[guardrail] Install from a target path or index", "medium", "high"},
+		{"[hardening] Package installation", "medium", "high"},
+		{"[guardrail] Workspace command helper", "medium", "high"},
+		{"[guardrail] Destructive MCP tool", "high", "critical"},
+	}
+	for _, u := range updates {
+		if _, err := d.Exec(`UPDATE intercept_rules SET risk_level=$1 WHERE name=$2 AND risk_level=$3`,
+			u.new, u.name, u.old); err != nil {
+			return fmt.Errorf("rule %q: %w", u.name, err)
+		}
+	}
+	return d.SetSetting(key, "done")
 }
