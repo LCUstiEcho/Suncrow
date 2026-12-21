@@ -110,23 +110,39 @@ func DSN() (dsn, source string, err error) {
 	return config.PostgresDSN()
 }
 
-// SuffixTestDatabase rewrites the SUNCROW_PG_DSN environment variable so its
-// database name carries the given suffix (suncrow -> suncrow_agent). Called from
-// package TestMain functions so every go test package runs against its own
-// database: parallel package processes then cannot contend on the same tables
-// (the under-load deadlock family, #80). No-op when SUNCROW_PG_DSN is unset —
-// config-file and production paths are untouched. Open creates the suffixed
-// database automatically (ensureDatabase).
+// SuffixTestDatabase rewrites SUNCROW_PG_DSN so its database name carries the
+// given suffix (suncrow -> suncrow_agent). Called from package TestMain
+// functions so every go test package runs against its own database: parallel
+// package processes then cannot contend on the same tables (the under-load
+// deadlock family, #80). Open creates the suffixed database automatically
+// (ensureDatabase).
+//
+// The DSN is resolved through config.PostgresDSN when SUNCROW_PG_DSN is unset,
+// so deployments configured via SUNCROW_PG_HOST/USER/PASSWORD/DBNAME (or a
+// config file) are isolated too. Without this, tests ran against the production
+// database whenever the split variables were used, including destructive
+// table-wide resets.
 func SuffixTestDatabase(suffix string) {
 	v := strings.TrimSpace(os.Getenv("SUNCROW_PG_DSN"))
 	if v == "" {
-		return
+		resolved, _, err := config.PostgresDSN()
+		if err != nil {
+			return
+		}
+		v = strings.TrimSpace(resolved)
+		if v == "" {
+			return
+		}
 	}
 	u, err := url.Parse(v)
 	if err != nil || u.Path == "" || u.Path == "/" {
 		return
 	}
-	u.Path = "/" + strings.TrimPrefix(u.Path, "/") + "_" + suffix
+	name := strings.TrimPrefix(u.Path, "/")
+	if strings.HasSuffix(name, "_"+suffix) {
+		return
+	}
+	u.Path = "/" + name + "_" + suffix
 	_ = os.Setenv("SUNCROW_PG_DSN", u.String())
 }
 
