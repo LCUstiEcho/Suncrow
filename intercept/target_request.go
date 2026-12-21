@@ -326,6 +326,10 @@ func (i *Interceptor) openTargetRequest(ctx context.Context, ref db.TargetScopeR
 		AgentName: agentName, ToolName: toolName, ToolInput: input, Reason: dec.Message, Audit: audit,
 	})
 	if err != nil {
+		if limit, ok := pendingLimitReason(err); ok {
+			taskID, _ := taskInfoFromCtx(ctx)
+			i.notePendingLimit(ctx, taskID, agentName, limit)
+		}
 		return nil, err
 	}
 	w := &targetWaiter{target: t, id: id, created: created}

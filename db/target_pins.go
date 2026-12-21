@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -298,34 +299,61 @@ func (d *DB) FindOrCreateTargetRequest(r TargetRequest) (id int64, created bool,
 	}
 	taskID, convID := r.Scope.pendingScope()
 	key := TargetKey(r.Host, r.Port)
-	err = d.QueryRow(`
+	taskKey := ""
+	if taskID != nil {
+		taskKey = *taskID
+	}
+	ctx := context.Background()
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, false, err
+	}
+	defer tx.Rollback()
+	limits, err := pendingLimitsTx(ctx, tx)
+	if err != nil {
+		return 0, false, err
+	}
+	admissionScope := pendingScope{taskID: taskKey, agentName: r.AgentName}
+	if convID != nil {
+		admissionScope.convID = *convID
+	}
+	if err := lockPendingAdmission(ctx, tx, admissionScope, limits); err != nil {
+		return 0, false, err
+	}
+	// The scope lock serializes concurrent requests for the same target. Check
+	// for an existing open row before counting so attaching to it is not
+	// mistaken for creating another queue item.
+	err = tx.QueryRowContext(ctx, `SELECT id FROM intercept_pending
+WHERE COALESCE(task_id,'')=$1 AND COALESCE(conversation_id,0)=$2 AND target_key=$3 AND status='pending'`,
+		taskKey, r.Scope.ConversationID, key).Scan(&id)
+	if err == nil {
+		if err := tx.Commit(); err != nil {
+			return 0, false, err
+		}
+		return id, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	if err := checkPendingAdmissionCounts(ctx, tx, admissionScope, limits); err != nil {
+		return 0, false, err
+	}
+	err = tx.QueryRowContext(ctx, `
 INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, reason, decision_source, audit, target_key,
 	policy_revision, rule_version_id, rule_version)
 VALUES ($1, $2, $3, $4, $5, $6, $7, 'target', $8, $9,
 	(SELECT revision FROM intercept_policy_state WHERE id=1),
 	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version_id FROM intercept_rules WHERE id=$1::bigint) END,
 	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version FROM intercept_rules WHERE id=$1::bigint) END)
-ON CONFLICT (COALESCE(task_id,''), COALESCE(conversation_id,0), target_key)
-    WHERE status = 'pending' AND target_key IS NOT NULL
-DO NOTHING RETURNING id`,
+RETURNING id`,
 		ruleID, convID, taskID, r.AgentName, r.ToolName, raw, r.Reason, firstAudit([]*InterceptAudit{r.Audit}), key).Scan(&id)
-	if err == nil {
-		return id, true, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if err != nil {
 		return 0, false, err
 	}
-	taskKey := ""
-	if taskID != nil {
-		taskKey = *taskID
+	if err := tx.Commit(); err != nil {
+		return 0, false, err
 	}
-	err = d.QueryRow(`SELECT id FROM intercept_pending
-WHERE COALESCE(task_id,'')=$1 AND COALESCE(conversation_id,0)=$2 AND target_key=$3 AND status='pending'`,
-		taskKey, r.Scope.ConversationID, key).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
-	}
-	return id, false, err
+	return id, true, nil
 }
 
 // TargetRequestKey returns the target key of an approval row: "" for a classic

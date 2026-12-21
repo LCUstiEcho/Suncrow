@@ -32,14 +32,28 @@ func (d *DB) CreateInterceptPendingTTL(ctx context.Context, convID int64, taskID
 		taskIDPtr = &taskID
 	}
 	expiresAt := time.Now().Add(ttl)
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	defer tx.Rollback()
+	if err := admitPendingInsert(ctx, tx, pendingScope{taskID: taskID, convID: convID, agentName: agentName}); err != nil {
+		return 0, time.Time{}, err
+	}
 	var id int64
-	err := d.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 INSERT INTO intercept_pending(conversation_id, task_id, agent_name, tool_name,
     tool_input, reason, decision_source, audit, expires_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 RETURNING id`, convIDPtr, taskIDPtr, agentName, toolName, raw, reason,
 		interceptSource(0, reason), firstAudit(audits), expiresAt).Scan(&id)
-	return id, expiresAt, err
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, time.Time{}, err
+	}
+	return id, expiresAt, nil
 }
 
 // ApprovalReconcileResult counts the actions the reconciler moved.
@@ -69,6 +83,11 @@ func (d *DB) CreatePostexApproval(ctx context.Context, actionID, taskID int64, t
 		return 0, time.Time{}, err
 	}
 	defer tx.Rollback()
+	if err := admitPendingInsert(ctx, tx, pendingScope{
+		taskID: fmt.Sprintf("%d", taskID), agentName: "suncrow-access",
+	}); err != nil {
+		return 0, time.Time{}, err
+	}
 	var pendingID int64
 	if err := tx.QueryRowContext(ctx, `
 INSERT INTO intercept_pending(conversation_id, task_id, agent_name, tool_name,

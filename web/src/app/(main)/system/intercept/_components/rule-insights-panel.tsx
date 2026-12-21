@@ -12,18 +12,20 @@ import {
   ShieldQuestionIcon,
   TrendingUpIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { t } from "@/i18n";
+import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type {
   InterceptAutoTuningConfig,
@@ -34,6 +36,8 @@ import type {
   InterceptRuleInsight,
   InterceptRuleInsightRecommendation,
   InterceptRulePreview,
+  InterceptRuntimeControls,
+  InterceptRuntimeControlsResponse,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -107,6 +111,12 @@ export function RuleInsightsPanel({
   const [autoTuning, setAutoTuning] = React.useState<InterceptAutoTuningConfig | null>(null);
   const [posture, setPosture] = React.useState<InterceptPosture | null>(null);
   const [revisions, setRevisions] = React.useState<InterceptRevisionInsight[]>([]);
+  const [runtimeInfo, setRuntimeInfo] = React.useState<InterceptRuntimeControlsResponse | null>(null);
+  const [runtimeOpen, setRuntimeOpen] = React.useState(false);
+  const [runtimeDraft, setRuntimeDraft] = React.useState<InterceptRuntimeControls | null>(null);
+  const [runtimeReason, setRuntimeReason] = React.useState("");
+  const [runtimeSaving, setRuntimeSaving] = React.useState(false);
+  const [runtimeError, setRuntimeError] = React.useState("");
   const [autoSaving, setAutoSaving] = React.useState(false);
   const [autoError, setAutoError] = React.useState("");
   const [loading, setLoading] = React.useState(true);
@@ -129,14 +139,16 @@ export function RuleInsightsPanel({
       api.interceptGetAutoTuning(),
       api.interceptPosture(),
       api.interceptRevisionInsights(Number(days)),
+      api.interceptRuntimeControls(),
     ])
-      .then(([data, cfg, post, rev]) => {
+      .then(([data, cfg, post, rev, runtime]) => {
         if (cancelled) return;
         if (data.status === "fulfilled") setInsights(data.value);
         else setError((data.reason as Error).message);
         if (cfg.status === "fulfilled") setAutoTuning(cfg.value);
         if (post.status === "fulfilled") setPosture(post.value);
         if (rev.status === "fulfilled") setRevisions(rev.value.revisions);
+        if (runtime.status === "fulfilled") setRuntimeInfo(runtime.value);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -157,6 +169,47 @@ export function RuleInsightsPanel({
       setAutoError((e as Error).message);
     } finally {
       setAutoSaving(false);
+    }
+  }
+
+  function openRuntimeControls() {
+    if (!runtimeInfo) return;
+    setRuntimeDraft({ ...runtimeInfo.controls });
+    setRuntimeReason("");
+    setRuntimeError("");
+    setRuntimeOpen(true);
+  }
+
+  async function saveRuntimeControls() {
+    if (!runtimeDraft || !runtimeReason.trim() || runtimeSaving) return;
+    setRuntimeSaving(true);
+    setRuntimeError("");
+    try {
+      const res = await api.interceptSetRuntimeControls(runtimeDraft, runtimeReason.trim());
+      setRuntimeInfo((prev) => (prev ? { ...prev, controls: res.controls } : { controls: res.controls }));
+      if (res.resume_summary) {
+        toast.success(
+          t(
+            "Automatic approvals resumed. While paused: {created} requests, {allowed} allowed manually, {denied} denied, {pending} still pending, {limit} queue blocks.",
+            {
+              created: res.resume_summary.created,
+              allowed: res.resume_summary.allowed,
+              denied: res.resume_summary.denied,
+              pending: res.resume_summary.pending,
+              limit: res.resume_summary.limit_events,
+            },
+          ),
+          { duration: 10000 },
+        );
+      } else {
+        toast.success(t("Runtime guardrail controls updated"));
+      }
+      setRuntimeOpen(false);
+      setReload((value) => value + 1);
+    } catch (e) {
+      setRuntimeError((e as Error).message);
+    } finally {
+      setRuntimeSaving(false);
     }
   }
 
@@ -211,6 +264,9 @@ export function RuleInsightsPanel({
   const activeRules = React.useMemo(() => (insights?.rules ?? []).filter((row) => row.hits > 0), [insights]);
   const ruleByID = React.useMemo(() => new Map(rules.map((rule) => [rule.id, rule])), [rules]);
   const approvalRate = insights?.approval_rate === undefined ? "—" : `${insights.approval_rate.toFixed(1)}%`;
+  const runtimePaused = Boolean(
+    runtimeInfo?.controls.pause_auto_approval || runtimeInfo?.controls.pause_llm_auto_allow,
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -317,6 +373,47 @@ export function RuleInsightsPanel({
               </Select>
             </div>
           </div>
+          {runtimeInfo ? (
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5",
+                runtimePaused ? "border-destructive/40 bg-destructive/5" : "border-border bg-muted/10",
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <ShieldAlertIcon
+                  className={cn("h-3.5 w-3.5 shrink-0", runtimePaused ? "text-destructive" : "text-muted-foreground")}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-medium">
+                    {runtimeInfo.controls.pause_auto_approval
+                      ? t("Automatic approvals are paused")
+                      : runtimeInfo.controls.pause_llm_auto_allow
+                        ? t("LLM auto-allow is paused")
+                        : t("Runtime guardrails active")}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {t("Pending queue {perTask}/task, {global} global, {rate}/min", {
+                      perTask: runtimeInfo.controls.pending_max_per_scope || t("unlimited"),
+                      global: runtimeInfo.controls.pending_max_global || t("unlimited"),
+                      rate: runtimeInfo.controls.pending_rate_per_minute || t("unlimited"),
+                    })}
+                    {runtimeInfo.recent_limit_events?.length
+                      ? ` · ${t("{count} recent limit block(s)", { count: runtimeInfo.recent_limit_events.length })}`
+                      : ""}
+                  </div>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant={runtimePaused ? "destructive" : "outline"}
+                className="h-7 text-xs"
+                onClick={openRuntimeControls}
+              >
+                {t("Runtime controls")}
+              </Button>
+            </div>
+          ) : null}
           {posture ? (
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               <Badge
@@ -505,6 +602,171 @@ export function RuleInsightsPanel({
           )}
         </CardContent>
       </Card>
+
+      <Dialog
+        open={runtimeOpen}
+        onOpenChange={(next) => {
+          if (!runtimeSaving) setRuntimeOpen(next);
+        }}
+      >
+        <DialogContent className="flex max-h-[min(88dvh,44rem)] w-[calc(100%-2rem)] max-w-xl flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
+            <DialogTitle>{t("Runtime guardrail controls")}</DialogTitle>
+            <DialogDescription className="text-xs">
+              {t(
+                "These brakes take effect immediately without editing or disabling any rule. Deterministic deny and manual approval continue to work.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          {runtimeDraft ? (
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
+              <div className="space-y-2">
+                <div className="flex items-start justify-between gap-3 rounded-lg border p-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium">{t("Pause automatic approvals")}</div>
+                    <p className="text-muted-foreground text-xs">
+                      {t("Blocks repeat approvals, timeout auto-allow and every LLM allow verdict until resumed.")}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={runtimeDraft.pause_auto_approval}
+                    onCheckedChange={(checked) => setRuntimeDraft({ ...runtimeDraft, pause_auto_approval: checked })}
+                    aria-label={t("Pause automatic approvals")}
+                  />
+                </div>
+                <div className="flex items-start justify-between gap-3 rounded-lg border p-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium">{t("Block LLM auto-allow only")}</div>
+                    <p className="text-muted-foreground text-xs">
+                      {t(
+                        "Keeps the judge's deny and ask verdicts, but converts its allow verdict into manual approval.",
+                      )}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={runtimeDraft.pause_llm_auto_allow}
+                    onCheckedChange={(checked) => setRuntimeDraft({ ...runtimeDraft, pause_llm_auto_allow: checked })}
+                    aria-label={t("Block LLM auto-allow")}
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="runtime-pending-scope" className="text-xs">
+                    {t("Pending per task")}
+                  </Label>
+                  <Input
+                    id="runtime-pending-scope"
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={runtimeDraft.pending_max_per_scope}
+                    onChange={(event) =>
+                      setRuntimeDraft({
+                        ...runtimeDraft,
+                        pending_max_per_scope: Math.max(0, Number.parseInt(event.target.value, 10) || 0),
+                      })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="runtime-pending-global" className="text-xs">
+                    {t("Pending globally")}
+                  </Label>
+                  <Input
+                    id="runtime-pending-global"
+                    type="number"
+                    min={0}
+                    max={100000}
+                    value={runtimeDraft.pending_max_global}
+                    onChange={(event) =>
+                      setRuntimeDraft({
+                        ...runtimeDraft,
+                        pending_max_global: Math.max(0, Number.parseInt(event.target.value, 10) || 0),
+                      })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="runtime-pending-rate" className="text-xs">
+                    {t("Requests per minute")}
+                  </Label>
+                  <Input
+                    id="runtime-pending-rate"
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={runtimeDraft.pending_rate_per_minute}
+                    onChange={(event) =>
+                      setRuntimeDraft({
+                        ...runtimeDraft,
+                        pending_rate_per_minute: Math.max(0, Number.parseInt(event.target.value, 10) || 0),
+                      })
+                    }
+                  />
+                </div>
+              </div>
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "Use 0 to disable a limit. Requests over a limit are blocked and recorded; they are never auto-approved.",
+                )}
+              </p>
+
+              {runtimeInfo?.recent_limit_events?.length ? (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium">{t("Recent queue protection events")}</div>
+                  <div className="max-h-28 space-y-1 overflow-y-auto rounded-lg border bg-muted/20 p-2">
+                    {runtimeInfo.recent_limit_events.slice(0, 8).map((event) => (
+                      <div key={event.id} className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <Badge variant="destructive" className="h-4 px-1.5 text-[10px]">
+                          {event.kind}
+                        </Badge>
+                        <span className="font-mono">{event.scope}</span>
+                        <span className="text-muted-foreground tabular-nums">
+                          {event.current}/{event.maximum}
+                        </span>
+                        <span className="ml-auto text-muted-foreground">
+                          {new Date(event.created_at).toLocaleString(intlLocale)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="space-y-1.5">
+                <Label htmlFor="runtime-reason" className="text-xs">
+                  {t("Reason for this change")}
+                </Label>
+                <Textarea
+                  id="runtime-reason"
+                  rows={2}
+                  value={runtimeReason}
+                  onChange={(event) => setRuntimeReason(event.target.value)}
+                  placeholder={t("Example: pause automatic approvals while investigating unusual rule hits")}
+                  className="resize-none"
+                />
+              </div>
+              {runtimeError ? <p className="text-destructive text-xs">{runtimeError}</p> : null}
+            </div>
+          ) : null}
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t px-6 py-3">
+            <Button variant="outline" size="sm" disabled={runtimeSaving} onClick={() => setRuntimeOpen(false)}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              size="sm"
+              variant={runtimeDraft?.pause_auto_approval ? "destructive" : "default"}
+              disabled={runtimeSaving || !runtimeDraft || !runtimeReason.trim()}
+              onClick={() => void saveRuntimeControls()}
+            >
+              {runtimeSaving ? <Loader2Icon className="h-3.5 w-3.5 animate-spin" /> : null}
+              {t("Apply controls")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={previewRule !== null}

@@ -293,8 +293,11 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 	}
 	if ask != nil {
 		convID := intercept.ConvIDFromContext(ctx)
-		if !g.interceptor.HandleAsk(ctx, convID, dec, d.tool, d.input) {
-			return g.block(ev.ToolName, systemBlockMessage("manual approval not granted (user rejected or approval timed out)"), cmd)
+		if allowed, reason := g.interceptor.HandleAskDetailed(ctx, convID, dec, d.tool, d.input); !allowed {
+			if reason == "" {
+				reason = "manual approval not granted (user rejected or approval timed out)"
+			}
+			return g.block(ev.ToolName, systemBlockMessage(reason), cmd)
 		}
 	}
 	return hook.Result{}

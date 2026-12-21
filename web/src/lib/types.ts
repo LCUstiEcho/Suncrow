@@ -3512,8 +3512,62 @@ export interface InterceptPosture {
   api_docs_ttl_seconds: number;
   repeat_approval_ttl: number;
   llm_judge_enabled: boolean;
+  pause_auto_approval?: boolean;
+  pause_llm_auto_allow?: boolean;
+  pending_max_per_scope?: number;
+  pending_max_global?: number;
+  pending_rate_per_minute?: number;
   rule_counts: Record<string, number>;
   risk_distribution: Record<string, number>;
+}
+
+export interface InterceptRuntimeControls {
+  pause_auto_approval: boolean;
+  pause_llm_auto_allow: boolean;
+  pending_max_per_scope: number;
+  pending_max_global: number;
+  pending_rate_per_minute: number;
+}
+
+export interface InterceptGuardrailLimitEvent {
+  id: number;
+  created_at: string;
+  kind: "rate" | "scope_queue" | "global_queue" | string;
+  scope: string;
+  current: number;
+  maximum: number;
+}
+
+export interface InterceptRuntimeControlsResponse {
+  controls: InterceptRuntimeControls;
+  recent_limit_events?: InterceptGuardrailLimitEvent[];
+}
+
+export interface InterceptPauseImpact {
+  created: number;
+  allowed: number;
+  denied: number;
+  timeout: number;
+  pending: number;
+  limit_events: number;
+}
+
+export interface InterceptRuntimeControlsUpdateResult {
+  controls: InterceptRuntimeControls;
+  resume_summary?: InterceptPauseImpact;
+}
+
+export interface InterceptGuardrailChange {
+  id: number;
+  created_at: string;
+  category: string;
+  object_key: string;
+  action: string;
+  actor: string;
+  source: string;
+  reason: string;
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
 }
 
 export type InterceptRuleInsightRecommendation = "noisy" | "strict" | "active" | "idle";

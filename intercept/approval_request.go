@@ -25,6 +25,9 @@ func (i *Interceptor) Request(ctx context.Context, convID int64, dec Decision, t
 	audit := auditFor(ctx, dec, input, "pending")
 	pendingID, expiresAt, err := i.db.CreateInterceptPendingTTL(ctx, convID, taskID, agentName, toolName, input, dec.Message, ttl, audit)
 	if err != nil {
+		if limit, ok := pendingLimitReason(err); ok {
+			i.notePendingLimit(ctx, taskID, agentName, limit)
+		}
 		return 0, err
 	}
 	detail, _ := json.Marshal(map[string]any{

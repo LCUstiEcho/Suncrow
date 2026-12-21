@@ -90,12 +90,10 @@ func TestTargetOnlyGuardSkipsRules(t *testing.T) {
 		{"ExecuteExtraTool", `{"tool_name":"mcp__scan__run","params":{"target":"203.0.113.7"}}`},
 	}
 
-	// Control: on the same store-less interceptor the full guard does reach the
-	// rule store and panics, which hook.Registry.PreToolUse recovers fail-closed
-	// into a hook-failure block; that is what makes the unblocked passes below
-	// meaningful.
-	if block, msg, _ := NewWithInterceptor(intercept.New(nil)).Hooks().PreToolUse(context.Background(), calls[0].tool, []byte(calls[0].input)); !block || msg != "a PreToolUse hook failed; the call was blocked" {
-		t.Fatalf("control: the full guard was expected to fail reading the rule store, got block=%v msg=%q", block, msg)
+	// Control: on the same store-less interceptor the full guard reaches the
+	// rule store and fails closed with an explicit unreadable-policy block.
+	if block, msg, _ := NewWithInterceptor(intercept.New(nil)).Hooks().PreToolUse(context.Background(), calls[0].tool, []byte(calls[0].input)); !block || !strings.Contains(msg, "rules could not be loaded") {
+		t.Fatalf("control: the full guard was expected to fail closed, got block=%v msg=%q", block, msg)
 	}
 
 	g := NewTargetOnly(intercept.New(nil))

@@ -2941,6 +2941,17 @@ export const api = {
   interceptGetAutoTuning: () => get<InterceptAutoTuningConfig>("/intercept/auto-tuning"),
   interceptSetAutoTuning: (cfg: InterceptAutoTuningConfig) =>
     put<InterceptAutoTuningConfig>("/intercept/auto-tuning", cfg),
+  interceptRuntimeControls: () =>
+    get<import("@/lib/types").InterceptRuntimeControlsResponse>("/intercept/runtime-controls"),
+  interceptSetRuntimeControls: (controls: import("@/lib/types").InterceptRuntimeControls, reason: string) =>
+    put<import("@/lib/types").InterceptRuntimeControlsUpdateResult>("/intercept/runtime-controls", {
+      ...controls,
+      reason,
+    }),
+  interceptGuardrailChanges: (limit = 50) =>
+    get<{ changes: import("@/lib/types").InterceptGuardrailChange[] }>(`/intercept/changes?limit=${limit}`).then((r) =>
+      arr(r.changes),
+    ),
   interceptPreviewRule: (id: number, pattern: string, days = 30) =>
     post<InterceptRulePreview>(`/intercept/rules/${id}/preview`, { pattern, days }),
   createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/LCUstiEcho/suncrow/db"
 )
 
 const (
@@ -33,14 +35,22 @@ func (i *Interceptor) GetAutoTuningConfig() AutoTuningConfig {
 // SetAutoTuningConfig validates and stores the repeat-approval TTL and clears
 // existing in-memory grants immediately, so a shortened window applies to
 // approvals that were already granted.
-func (i *Interceptor) SetAutoTuningConfig(c AutoTuningConfig) error {
+func (i *Interceptor) SetAutoTuningConfig(c AutoTuningConfig, changes ...db.RuleChange) error {
 	if c.RepeatApprovalTTLSeconds < 0 || c.RepeatApprovalTTLSeconds > MaxRepeatApprovalTTLSeconds {
 		return fmt.Errorf("repeat approval TTL must be between 0 and %d seconds", MaxRepeatApprovalTTLSeconds)
 	}
 	if i.db == nil {
 		return errors.New("intercept rule store is unavailable")
 	}
-	if err := i.db.SetSetting(settingRepeatApprovalTTL, strconv.Itoa(c.RepeatApprovalTTLSeconds)); err != nil {
+	actor, source, reason := "", "", ""
+	if len(changes) > 0 {
+		actor, source, reason = changes[0].Actor, changes[0].Source, changes[0].Reason
+	}
+	if err := i.db.GuardrailConfigChange(context.Background(), db.GuardrailChange{
+		Category: "auto-tuning", ObjectKey: "repeat-approval", Actor: actor, Source: source, Reason: reason,
+	}, map[string]string{
+		settingRepeatApprovalTTL: strconv.Itoa(c.RepeatApprovalTTLSeconds),
+	}); err != nil {
 		return err
 	}
 	i.ClearRepeatApprovals()
@@ -131,6 +141,9 @@ func repeatApprovalKey(taskID string, convID int64, dec Decision, toolName strin
 }
 
 func (i *Interceptor) repeatApprovalCached(taskID string, convID int64, dec Decision, toolName string, input []byte) bool {
+	if i.autoApprovalPaused() {
+		return false
+	}
 	ttl := i.repeatApprovalTTLSeconds()
 	if ttl <= 0 || !repeatCallEligible(dec, toolName, input) {
 		return false
@@ -178,6 +191,9 @@ func (i *Interceptor) tryRepeatApproval(ctx context.Context, convID int64, taskI
 }
 
 func (i *Interceptor) rememberRepeatApproval(taskID string, convID int64, dec Decision, toolName string, input []byte) {
+	if i.autoApprovalPaused() {
+		return
+	}
 	if !repeatCallEligible(dec, toolName, input) {
 		return
 	}

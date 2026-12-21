@@ -243,6 +243,10 @@ type Interceptor struct {
 	// ask rules. Keys expire after the configured TTL.
 	repeatMu   sync.Mutex
 	repeatSeen map[string]time.Time
+	// limitWarn throttles repeated queue/rate warnings so a flooding caller
+	// cannot also flood the activity stream.
+	limitWarnMu sync.Mutex
+	limitWarn   map[string]time.Time
 }
 
 // SetUpstreamProxyCheck installs the function that reports whether an upstream
@@ -313,13 +317,45 @@ func (i *Interceptor) Invalidate() {
 // when either read fails, neither: the callers then fail closed (IsToolEnabled
 // answers true, the matchers deny). The error is logged once per outage.
 func (i *Interceptor) loadLocked() error {
-	rules, err := i.db.ListInterceptRules()
+	if i.db == nil {
+		return errors.New("intercept rule store is unavailable")
+	}
+	var rules []db.InterceptRule
+	var err error
 	var val string
 	var ok bool
-	if err == nil {
+	var rev int64
+	installed := false
+	for range 3 {
+		var before int64
+		before, err = i.db.GetPolicyRevision()
+		if err != nil {
+			break
+		}
+		rules, err = i.db.ListInterceptRules()
+		if err != nil {
+			break
+		}
 		val, ok, err = i.db.GetSetting("intercept_enabled_tools")
+		if err != nil {
+			break
+		}
+		var after int64
+		after, err = i.db.GetPolicyRevision()
+		if err != nil {
+			break
+		}
+		if after != before {
+			continue
+		}
+		rev = after
+		installed = true
+		break
 	}
-	if err != nil {
+	if err != nil || !installed {
+		if err == nil {
+			err = errors.New("guardrail policy kept changing while its cache was loading")
+		}
 		if !i.loadFailed {
 			i.loadFailed = true
 			slog.Error("[intercept] the rule store cannot be read; every tool call is denied until it can", "err", err)
@@ -347,13 +383,46 @@ func (i *Interceptor) loadLocked() error {
 		out = append(out, cr)
 	}
 	i.cached = out
-	if rev, err := i.db.GetPolicyRevision(); err == nil {
-		i.loadedRevision = rev
-	}
+	i.loadedRevision = rev
 
 	// Enabled-tools set from settings, falling back to hard-coded defaults.
 	i.enabledTools = enabledToolsFromSetting(val, ok)
 	return nil
+}
+
+// refreshPolicyCache makes every rule/configuration mutation visible across
+// processes. A failure to confirm the revision is returned to callers, which
+// fail closed instead of evaluating an allow rule from a possibly stale cache.
+func (i *Interceptor) refreshPolicyCache() error {
+	if i == nil || i.db == nil {
+		return nil
+	}
+	i.mu.RLock()
+	loaded := i.cached != nil || i.enabledTools != nil
+	loadedRev := i.loadedRevision
+	i.mu.RUnlock()
+	if !loaded {
+		return nil
+	}
+	current, err := i.db.GetPolicyRevision()
+	if err != nil {
+		return err
+	}
+	if current == loadedRev {
+		return nil
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.cached == nil && i.enabledTools == nil {
+		return nil
+	}
+	if i.loadedRevision != loadedRev {
+		return nil
+	}
+	i.cached = nil
+	i.enabledTools = nil
+	i.loadedRevision = 0
+	return i.loadLocked()
 }
 
 // CachePolicyRevision reports the policy revision the current rule cache was
@@ -393,6 +462,9 @@ func enabledToolsFromSetting(val string, ok bool) map[string]bool {
 }
 
 func (i *Interceptor) rules() ([]compiledRule, error) {
+	if err := i.refreshPolicyCache(); err != nil {
+		return nil, err
+	}
 	i.mu.RLock()
 	if i.cached != nil {
 		out := i.cached
@@ -427,6 +499,9 @@ func (i *Interceptor) HasRuleSource() bool {
 // pattern as rules(). When the set cannot be loaded it answers true for every
 // tool, so the call reaches the rule path, where Match denies it.
 func (i *Interceptor) IsToolEnabled(name string) bool {
+	if err := i.refreshPolicyCache(); err != nil {
+		return true
+	}
 	i.mu.RLock()
 	if i.enabledTools != nil {
 		v := i.enabledTools[name]
@@ -467,12 +542,20 @@ func (i *Interceptor) GetEnabledTools() ([]string, error) {
 
 // SetEnabledTools persists the list of tool names that should enter the intercept
 // rule system, then invalidates the cache so the next call picks up the new list.
-func (i *Interceptor) SetEnabledTools(tools []string) error {
+func (i *Interceptor) SetEnabledTools(tools []string, changes ...db.RuleChange) error {
 	b, err := json.Marshal(tools)
 	if err != nil {
 		return err
 	}
-	if err := i.db.SetSetting("intercept_enabled_tools", string(b)); err != nil {
+	actor, source, reason := "", "", ""
+	if len(changes) > 0 {
+		actor, source, reason = changes[0].Actor, changes[0].Source, changes[0].Reason
+	}
+	if err := i.db.GuardrailConfigChange(context.Background(), db.GuardrailChange{
+		Category: "tool-scope", ObjectKey: "enabled-tools", Actor: actor, Source: source, Reason: reason,
+	}, map[string]string{
+		"intercept_enabled_tools": string(b),
+	}); err != nil {
 		return err
 	}
 	i.Invalidate()
@@ -608,39 +691,29 @@ func (i *Interceptor) GetJudgeConfig() JudgeConfig { return i.judgeConfig() }
 
 // SetJudgeConfig persists the judge configuration. An empty Prompt clears the
 // override (the built-in template is used again).
-func (i *Interceptor) SetJudgeConfig(c JudgeConfig) error {
-	if err := i.db.SetBool(settingJudgeEnabled, c.Enabled); err != nil {
-		return err
-	}
-	// An empty or unknown mode reads back as the default, closed.
-	if err := i.db.SetSetting(settingJudgeMode, c.Mode); err != nil {
-		return err
-	}
-	if err := i.db.SetSetting(settingJudgeProfileID, strconv.FormatInt(c.ProfileID, 10)); err != nil {
-		return err
-	}
+func (i *Interceptor) SetJudgeConfig(c JudgeConfig, changes ...db.RuleChange) error {
 	// Store the prompt only when it differs from the built-in template, so version
 	// updates to DefaultJudgePrompt flow through for users who never customized it.
 	promptToStore := ""
 	if strings.TrimSpace(c.Prompt) != "" && strings.TrimSpace(c.Prompt) != strings.TrimSpace(DefaultJudgePrompt) {
 		promptToStore = c.Prompt
 	}
-	if err := i.db.SetSetting(settingJudgePrompt, promptToStore); err != nil {
-		return err
+	actor, source, reason := "", "", ""
+	if len(changes) > 0 {
+		actor, source, reason = changes[0].Actor, changes[0].Source, changes[0].Reason
 	}
-	if err := i.db.SetSetting(settingJudgeTimeoutSecs, strconv.Itoa(c.TimeoutSeconds)); err != nil {
-		return err
-	}
-	if err := i.db.SetSetting(settingJudgeFailAction, c.FailAction); err != nil {
-		return err
-	}
-	if err := i.db.SetSetting(settingJudgeAskTimeoutSecs, strconv.Itoa(c.AskTimeoutSeconds)); err != nil {
-		return err
-	}
-	if err := i.db.SetSetting(settingJudgeAskTimeoutAction, c.AskTimeoutAction); err != nil {
-		return err
-	}
-	return nil
+	return i.db.GuardrailConfigChange(context.Background(), db.GuardrailChange{
+		Category: "llm-judge", ObjectKey: "fallback-judge", Actor: actor, Source: source, Reason: reason,
+	}, map[string]string{
+		settingJudgeEnabled:          strconv.FormatBool(c.Enabled),
+		settingJudgeMode:             c.Mode,
+		settingJudgeProfileID:        strconv.FormatInt(c.ProfileID, 10),
+		settingJudgePrompt:           promptToStore,
+		settingJudgeTimeoutSecs:      strconv.Itoa(c.TimeoutSeconds),
+		settingJudgeFailAction:       c.FailAction,
+		settingJudgeAskTimeoutSecs:   strconv.Itoa(c.AskTimeoutSeconds),
+		settingJudgeAskTimeoutAction: c.AskTimeoutAction,
+	})
 }
 
 // Judge runs the LLM fallback judge for a tool call that matched no rule. It
@@ -656,7 +729,19 @@ func (i *Interceptor) Judge(ctx context.Context, tool string, arguments json.Raw
 	i.mu.RLock()
 	rv, cp := i.reviewer, i.completer
 	i.mu.RUnlock()
-	return judgeWith(ctx, cfg, rv, cp, tool, arguments)
+	dec, ok := judgeWith(ctx, cfg, rv, cp, tool, arguments)
+	if ok && dec.Action == "allow" && i.llmAutoAllowPaused() {
+		dec.Action = "ask"
+		dec.Message = JudgeReason("ask", "LLM automatic allow is paused by runtime controls; manual approval required")
+		dec.TimeoutEnabled = true
+		dec.TimeoutSeconds = cfg.AskTimeoutSeconds
+		dec.TimeoutAction = "deny"
+		dec.NonDelegable = true
+		if !slices.Contains(dec.Obligations, "runtime_pause") {
+			dec.Obligations = append(dec.Obligations, "runtime_pause")
+		}
+	}
+	return dec, ok
 }
 
 // judgeWith is Judge on a resolved configuration, without the database.
@@ -1175,7 +1260,7 @@ func (i *Interceptor) Log(ctx context.Context, convID int64, dec Decision, toolN
 // pending record is still created (conversation_id = NULL) so the approvals
 // page shows it and the sidebar badge lights up. The worker thread blocks just
 // like in a chat session — the user must visit the approvals page to unblock it.
-func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision, toolName string, input []byte) bool {
+func (i *Interceptor) handleAsk(ctx context.Context, convID int64, dec Decision, toolName string, input []byte) (bool, string) {
 	ruleID := dec.RuleID
 	taskID, agentName := taskInfoFromCtx(ctx)
 	taskEmit := taskEmitFromCtx(ctx)
@@ -1184,7 +1269,7 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	if i.db != nil {
 		rev, err := i.db.GetPolicyRevision()
 		if err != nil {
-			return false
+			return false, "guardrail policy revision is unavailable; execution blocked"
 		}
 		dec.PolicyRevision = rev
 	}
@@ -1198,14 +1283,18 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 		dec.TimeoutAction = "deny"
 	}
 
-	if i.tryRepeatApproval(ctx, convID, taskID, agentName, dec, toolName, input) {
-		return true
+	if !i.autoApprovalPaused() && i.tryRepeatApproval(ctx, convID, taskID, agentName, dec, toolName, input) {
+		return true, ""
 	}
 
 	audit := auditFor(ctx, dec, input, "pending")
 	pendingID, err := i.db.CreateInterceptPending(ruleID, convID, taskID, agentName, toolName, input, dec.Message, audit)
 	if err != nil {
-		return false
+		if limit, ok := pendingLimitReason(err); ok {
+			i.notePendingLimit(ctx, taskID, agentName, limit)
+			return false, limit.Error()
+		}
+		return false, "approval request could not be recorded; execution blocked"
 	}
 
 	i.bindResult(ctx, pendingID, audit)
@@ -1219,7 +1308,7 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 		if allowed && saved.DecidedBy == "human" {
 			i.rememberRepeatApproval(taskID, convID, dec, toolName, input)
 		}
-		return allowed
+		return allowed, ""
 	}
 
 	detail, _ := json.Marshal(map[string]any{
@@ -1249,11 +1338,11 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 			if allowed {
 				i.rememberRepeatApproval(taskID, convID, dec, toolName, input)
 			}
-			return allowed
+			return allowed, ""
 		case <-ctx.Done():
 			_, _ = i.db.ResolveIntercept(pendingID, "denied", "deny", "work cancelled", "system")
 			_ = i.db.CompleteIntercept(pendingID, audit.RunID, audit.ToolUseID, "not_executed", "work cancelled before execution", false)
-			return false
+			return false, ""
 		}
 	}
 
@@ -1268,10 +1357,13 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 		if allowed {
 			i.rememberRepeatApproval(taskID, convID, dec, toolName, input)
 		}
-		return allowed
+		return allowed, ""
 	case <-timer.C:
-		allowed := dec.TimeoutAction == "allow"
+		allowed := dec.TimeoutAction == "allow" && !i.autoApprovalPaused()
 		reason := "approval timed out, applying timeout policy"
+		if dec.TimeoutAction == "allow" && i.autoApprovalPaused() {
+			reason = "approval timed out; automatic allow is paused by runtime controls, denied"
+		}
 		if allowed && !i.timeoutAllowStillValid(dec, toolName, input) {
 			allowed = false
 			reason = "approval timed out; automatic release failed policy re-check, denied"
@@ -1282,17 +1374,19 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 		}
 		resolved, err := i.db.ResolveInterceptTimeout(pendingID, action, reason)
 		if err != nil {
-			return false
+			return false, "approval timeout could not be recorded; execution blocked"
 		}
 		if !resolved {
 			detail, err := i.db.GetInterceptDetail(pendingID)
-			return err == nil && detail != nil && (detail.Status == "allowed" || (detail.Audit != nil && detail.Audit.EffectiveAction == "allow"))
+			allowed := err == nil && detail != nil &&
+				(detail.Status == "allowed" || (detail.Audit != nil && detail.Audit.EffectiveAction == "allow"))
+			return allowed, ""
 		}
-		return allowed
+		return allowed, ""
 	case <-ctx.Done():
 		_, _ = i.db.ResolveIntercept(pendingID, "denied", "deny", "work cancelled", "system")
 		_ = i.db.CompleteIntercept(pendingID, audit.RunID, audit.ToolUseID, "not_executed", "work cancelled before execution", false)
-		return false
+		return false, ""
 	}
 }
 

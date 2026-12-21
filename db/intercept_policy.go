@@ -12,6 +12,7 @@ import (
 // The database trigger stores both on the append-only version snapshot.
 type RuleChange struct {
 	Actor  string
+	Source string
 	Reason string
 }
 

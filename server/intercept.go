@@ -225,18 +225,24 @@ func (s *Server) interceptPosture(w http.ResponseWriter, r *http.Request) {
 	cacheRev := s.m.interceptor.CachePolicyRevision()
 	judge := s.m.interceptor.GetJudgeConfig()
 	tuning := s.m.interceptor.GetAutoTuningConfig()
+	controls := s.m.interceptor.GetRuntimeControls()
 	writeJSON(w, 200, map[string]any{
-		"policy_revision":        rev,
-		"cache_policy_revision":  cacheRev,
-		"cache_drift":            cacheRev != 0 && cacheRev != rev,
-		"sandbox_env":            os.Getenv("SUNCROW_SANDBOX"),
-		"egress_mode_env":        os.Getenv("EGRESS_MODE"),
-		"api_docs_guard_enabled": intercept.APIDocsGuardEnabled(),
-		"api_docs_ttl_seconds":   int(intercept.APIDocsTTL().Seconds()),
-		"repeat_approval_ttl":    tuning.RepeatApprovalTTLSeconds,
-		"llm_judge_enabled":      judge.Enabled,
-		"rule_counts":            counts,
-		"risk_distribution":      byRisk,
+		"policy_revision":         rev,
+		"cache_policy_revision":   cacheRev,
+		"cache_drift":             cacheRev != 0 && cacheRev != rev,
+		"sandbox_env":             os.Getenv("SUNCROW_SANDBOX"),
+		"egress_mode_env":         os.Getenv("EGRESS_MODE"),
+		"api_docs_guard_enabled":  intercept.APIDocsGuardEnabled(),
+		"api_docs_ttl_seconds":    int(intercept.APIDocsTTL().Seconds()),
+		"repeat_approval_ttl":     tuning.RepeatApprovalTTLSeconds,
+		"llm_judge_enabled":       judge.Enabled,
+		"pause_auto_approval":     controls.PauseAutoApproval,
+		"pause_llm_auto_allow":    controls.PauseLLMAutoAllow,
+		"pending_max_per_scope":   controls.PendingMaxPerScope,
+		"pending_max_global":      controls.PendingMaxGlobal,
+		"pending_rate_per_minute": controls.PendingRatePerMinute,
+		"rule_counts":             counts,
+		"risk_distribution":       byRisk,
 	})
 }
 
@@ -250,11 +256,66 @@ func (s *Server) interceptSetAutoTuning(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if err := s.m.interceptor.SetAutoTuningConfig(req); err != nil {
+	if err := s.m.interceptor.SetAutoTuningConfig(req, s.ruleChange(r, "auto-tuning update")); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
 	writeJSON(w, 200, s.m.interceptor.GetAutoTuningConfig())
+}
+
+func (s *Server) interceptGetRuntimeControls(w http.ResponseWriter, r *http.Request) {
+	resp := map[string]any{"controls": s.m.interceptor.GetRuntimeControls()}
+	if pg := s.m.PG(); pg != nil {
+		events, err := pg.ListGuardrailLimitEvents(25)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		resp["recent_limit_events"] = events
+	}
+	writeJSON(w, 200, resp)
+}
+
+func (s *Server) interceptSetRuntimeControls(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		intercept.RuntimeControls
+		Reason string `json:"reason"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	before := s.m.interceptor.GetRuntimeControls()
+	started := s.m.interceptor.PauseStartedAt()
+	controls, err := s.m.interceptor.SetRuntimeControls(req.RuntimeControls, s.ruleChange(r, req.Reason))
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	resp := map[string]any{"controls": controls}
+	if before.PauseAutoApproval && !controls.PauseAutoApproval && !started.IsZero() {
+		if pg := s.m.PG(); pg != nil {
+			impact, err := pg.GuardrailImpactSince(started)
+			if err == nil {
+				resp["resume_summary"] = impact
+			}
+		}
+	}
+	writeJSON(w, 200, resp)
+}
+
+func (s *Server) interceptGuardrailChanges(w http.ResponseWriter, r *http.Request) {
+	pg := s.m.PG()
+	if pg == nil {
+		writeJSON(w, 200, map[string]any{"changes": []db.GuardrailChangeLogRow{}})
+		return
+	}
+	changes, err := pg.ListGuardrailChanges(atoiDefault(r.URL.Query().Get("limit"), 100))
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"changes": changes})
 }
 
 func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
@@ -539,7 +600,7 @@ func (s *Server) interceptRuleRollback(w http.ResponseWriter, r *http.Request) {
 // ruleChange attributes a rule edit to the authenticated operator.
 func (s *Server) ruleChange(r *http.Request, reason string) db.RuleChange {
 	actor := s.approvalActor(r, clientIP(r, s.trustedProxies))
-	return db.RuleChange{Actor: actor.Username, Reason: strings.TrimSpace(reason)}
+	return db.RuleChange{Actor: actor.Username, Source: actor.Source, Reason: strings.TrimSpace(reason)}
 }
 
 // --- pending (ask) ---
@@ -1225,7 +1286,7 @@ func (s *Server) interceptSetToolConfig(w http.ResponseWriter, r *http.Request) 
 	if req.EnabledTools == nil {
 		req.EnabledTools = []string{}
 	}
-	if err := s.m.interceptor.SetEnabledTools(req.EnabledTools); err != nil {
+	if err := s.m.interceptor.SetEnabledTools(req.EnabledTools, s.ruleChange(r, "enabled tools update")); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -1265,7 +1326,7 @@ func (s *Server) interceptSetJudgeConfig(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, "ask_timeout_action must be allow or deny")
 		return
 	}
-	if err := s.m.interceptor.SetJudgeConfig(req); err != nil {
+	if err := s.m.interceptor.SetJudgeConfig(req, s.ruleChange(r, "judge configuration update")); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}

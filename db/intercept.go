@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -184,8 +185,17 @@ func (d *DB) CreateInterceptPending(ruleID, convID int64, taskID, agentName, too
 	if ruleID != 0 {
 		ruleIDPtr = &ruleID
 	}
+	ctx := context.Background()
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if err := admitPendingInsert(ctx, tx, pendingScope{taskID: taskID, convID: convID, agentName: agentName}); err != nil {
+		return 0, err
+	}
 	var id int64
-	err := d.QueryRow(`
+	err = tx.QueryRowContext(ctx, `
 INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, reason, decision_source, audit,
 	policy_revision, rule_version_id, rule_version)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
@@ -194,7 +204,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
 	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version FROM intercept_rules WHERE id=$1::bigint) END)
 RETURNING id`,
 		ruleIDPtr, convIDPtr, taskIDPtr, agentName, toolName, raw, reason, interceptSource(ruleID, reason), firstAudit(audits)).Scan(&id)
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 // DecideInterceptPending updates a pending record's status (allowed/denied/timeout).
