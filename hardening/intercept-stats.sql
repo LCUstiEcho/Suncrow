@@ -24,6 +24,7 @@ per_rule AS (
     LEFT JOIN intercept_pending p
       ON p.rule_id = r.id
      AND p.created_at >= (SELECT since FROM period)
+     AND COALESCE(p.decision_source, '') <> 'repeat'
     GROUP BY r.id, r.name, r.action, r.enabled, r.priority
 )
 SELECT name,
@@ -54,6 +55,7 @@ hits AS (
     SELECT p.*
     FROM intercept_pending p, period w
     WHERE p.created_at >= w.since
+      AND COALESCE(p.decision_source, '') <> 'repeat'
 )
 SELECT count(*) AS hits,
        count(*) FILTER (WHERE status = 'allowed') AS allowed,
@@ -86,6 +88,7 @@ hits AS (
     FROM intercept_pending p, period w
     WHERE p.created_at >= w.since
       AND p.rule_id IN (SELECT id FROM v7)
+      AND COALESCE(p.decision_source, '') <> 'repeat'
 )
 SELECT count(*) AS hits,
        count(*) FILTER (WHERE status = 'allowed') AS allowed,
@@ -105,6 +108,7 @@ prompts AS (
     SELECT p.*
     FROM intercept_pending p, period w
     WHERE p.created_at >= w.since
+      AND COALESCE(p.decision_source, '') <> 'repeat'
       AND (p.target_key IS NOT NULL
            OR (p.rule_id IS NOT NULL AND p.decided_by <> 'rule'))
 )

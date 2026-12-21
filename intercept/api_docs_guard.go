@@ -206,6 +206,7 @@ func apiDocsDecision(r db.InterceptRule) Decision {
 		Action:         "ask",
 		Message:        msg,
 		RuleID:         r.ID,
+		RiskLevel:      r.RiskLevel,
 		TimeoutEnabled: r.TimeoutEnabled,
 		TimeoutSeconds: r.TimeoutSeconds,
 		TimeoutAction:  r.TimeoutAction,

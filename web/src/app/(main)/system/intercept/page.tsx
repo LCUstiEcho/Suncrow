@@ -865,6 +865,7 @@ export default function InterceptPage() {
                 </Badge>
               )}
             </TabsTrigger>
+            <TabsTrigger value="insights">{t("Rule tuning")}</TabsTrigger>
             <TabsTrigger value="assets">
               {t("Asset interception")}
               {assetCount !== null && (
@@ -874,7 +875,6 @@ export default function InterceptPage() {
               )}
             </TabsTrigger>
             <TabsTrigger value="judge">{t("Model config")}</TabsTrigger>
-            <TabsTrigger value="insights">{t("Rule tuning")}</TabsTrigger>
           </TabsList>
           {tab !== "insights" ? (
             <div

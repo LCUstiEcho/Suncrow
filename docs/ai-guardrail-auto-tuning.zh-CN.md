@@ -30,6 +30,7 @@
 
 - `rule_id` 非空（只归属到某条规则）；
 - `decided_by` 不是 `rule` 或 `model`（排除规则自动判定和 LLM 法官判定）；
+- `decision_source` 不是 `repeat`（排除任务内重复批准收敛产生的自动放行，避免抬高人工审批通过率）；
 - 时间窗口支持 7、30、90 天（接口参数 `days`，默认 7，服务端限制 1–90）。
 
 对每条 `ask` 规则统计：
@@ -38,7 +39,8 @@
 - `allowed` / `denied` / `timeout` / `pending`：各处置状态数量；
 - `approval_rate`：`allowed / (allowed + denied + timeout)`，保留 1 位小数；
 - `last_hit`：最近一次人工审批时间；
-- `samples`：最近最多 3 条请求输入摘要（单条压缩空白并截断到 240 字符）。
+- `samples`：最近最多 3 条请求输入摘要（单条压缩空白并截断到 240 字符）；
+- `sample_groups`：按压缩空白后的输入签名（md5）聚类，返回前 3 个高频样本及出现次数，便于区分“同一调用重复触发”和“多种不同请求误报”。
 
 ### 2.2 自动分类
 
@@ -63,17 +65,41 @@
 
 前端 API：`api.interceptInsights(days)`（`web/src/lib/api.ts`）。
 
+相关自动化接口（均要求 `perm.ApprovePolicy`）：
+
+- `GET /api/intercept/auto-tuning`、`PUT /api/intercept/auto-tuning`：读取/设置任务内重复批准 TTL（秒），允许 0 或 1–1800，接口层拒绝越界值；修改后立即清空现有内存授权。
+- `POST /api/intercept/rules/{id}/preview`：body 为 `{"pattern":"...","days":30}`，使用生产规则编译器与匹配器对最近真实请求样本做只读预览，返回 `total / matched / missed / items`；不持久化、不修改规则。`match_target=api_docs` 的状态型门禁规则会被明确拒绝预览，避免误导性的全未命中结果。
+
 ### 2.4 拦截页界面
 
-拦截页新增「规则优化」Tab：
+拦截页四个 Tab 的顺序为：工具调用规则、**规则优化**、资产拦截、模型配置；规则优化紧邻规则列表，便于查看统计后直接处理和编辑规则：
 
 - 顶部显示时间窗口选择（7 / 30 / 90 天）与刷新按钮；
 - 摘要卡片：审批请求数、通过率、高噪声规则数、待处理数；
+- 顶部提供「任务内重复批准」开关及 TTL 选择（关闭 / 10 分钟 / 30 分钟），默认关闭；
 - 表格列：规则（含风险等级徽章）、命中次数、通过率与已决策明细、最近请求样本、优化建议、编辑规则按钮；
+- 最近请求样本显示聚类后的高频签名与 `×N` 次数；
+- 每条有编辑权限的规则提供「预览」按钮：弹窗内编辑候选 pattern，点击「运行预览」后用服务端真实匹配器对比最近样本，显示「仍然匹配 / 不再匹配」与命中统计；「带入编辑器」只把候选内容填进既有规则编辑面板，仍需人工保存，不会直接改规则；
 - 点击「编辑规则」打开现有规则编辑面板，由操作员自行决定是否收窄 pattern 或调整超时；
 - 页面明确提示“自动分析，不会自动放宽规则”。
 
 组件位置：`web/src/app/(main)/system/intercept/_components/rule-insights-panel.tsx`。
+
+### 2.5 任务内重复审批收敛（默认关闭）
+
+- 配置项：`intercept_repeat_approval_ttl_seconds`，0 表示关闭，最大 1800 秒（30 分钟）。
+- 触发前提：人工已在同一任务或同一会话内批准过同一条规则下、规范化后完全一致的调用；只有随后的相同调用可在 TTL 内自动放行。
+- 风险限制：仅 `ask` 且风险等级为 `low` 或 `medium` 的规则生效；高/严重规则、`deny` 规则、无任务/会话作用域的调用、超时放行都不会复用。
+- 作用键包含任务/会话作用域、规则 ID、**规则配置摘要（`ConfigDigest`）**、工具名和规范化输入；规则一旦被编辑，旧授权立即失效。
+- 授权仅保存在进程内存中，重启即失效；开关或 TTL 变更会清空已有授权。
+- 审计：自动放行写入 `intercept_pending`，`status=allowed`、`decision_source=repeat`、`decided_by=auto`，在审批记录中显示为「重复批准」，并从人工审批统计中排除。
+- 失败关闭：若审计记录写入失败，不复用授权，回退到正常人工审批流程。
+
+### 2.6 候选 pattern 预览（只读）
+
+- 候选 pattern 使用与生产相同的 `compileRule` / `ruleMatches` 逻辑判断，不新增独立简化匹配器；正则/argv 语法错误直接返回 400。
+- 样本只取该规则窗口内的人工审批请求（排除 `repeat`、规则和模型自动判定），最多返回 20 条、单条截断 600 字符。
+- 预览结果不会落库；前端只有在当前候选与最近一次预览一致时才允许「带入编辑器」，且编辑器保存仍是独立的人工确认动作。
 
 ## 3. 当前已落地的降噪示例
 
@@ -87,38 +113,40 @@ V17 修复将该规则的重定向分支收窄为：
 
 该修改不改变任何规则动作和优先级，只消除误报。
 
-## 4. 后续迭代路线
+## 4. 迭代状态与后续路线
 
-### P1：更精确的噪声识别
+### 已完成
 
-- 按规范化请求签名聚类，区分“同一命令重复触发”和“多种不同命令误报”；
-- 在样本展示中高亮多次出现的参数/路径片段，帮助判断过宽条件；
+#### P1：更精确的噪声识别
+
+- 已按规范化请求签名聚类，区分“同一命令重复触发”和“多种不同命令误报”，并在样本中显示 `×N` 次数；
 - 将已知误报样本（例如 `/dev/null` 重定向）加入回归测试，防止再次引入；
-- 支持规则级历史趋势（每日命中数、通过率变化），而不是只看单窗口总数。
 
-### P1.5：一键生成收窄建议（需人工确认）
+#### P1.5：候选 pattern 预览（需人工确认）
 
-- 根据样本聚类生成 pattern 修改草案，展示 diff 和命中的正反例；
-- 只提供“预览/应用/忽略”，应用前必须由操作员确认；
-- 对规则编辑行为记录操作人和变更前后摘要，确保可回滚。
+- 已提供候选 pattern 的真实请求预览，显示仍然匹配/不再匹配及命中统计；
+- 「带入编辑器」只回填候选内容，不直接保存；保存仍走既有规则编辑接口与权限校验。
 
-### P2：任务内重复审批收敛（可选、可审计）
+#### P2：任务内重复审批收敛（可选、可审计）
 
-- 仅在同一任务/会话、同一规则、规范化后完全相同的调用上生效；
-- 需操作员先批准过该请求，且 TTL 很短（例如 10–30 分钟）；
-- 只对低/中风险规则启用，默认关闭或由操作员显式开启；
-- 不修改全局规则表，审计记录中标记“重复批准收敛”。
+- 已落地且默认关闭，TTL 可选 10/30 分钟（上限 30 分钟）；
+- 仅在同一任务/会话、同一规则与同一配置摘要、规范化后完全相同的低/中风险 `ask` 调用上生效；
+- 不修改全局规则表，审计记录标记为 `decision_source=repeat` / `decided_by=auto`，写入失败时失败关闭。
 
 该能力属于审批体验优化，不等同于规则自动放宽；高风险和严重规则仍应逐次审批。
 
-### P2：自动巡检与通知
+### 后续可选
+
+#### P2：自动巡检与通知
 
 - 每日/每周自动生成规则噪声报告，按规则输出命中数、通过率、误报样本和趋势；
 - 当一个规则在短时间内触发大量审批且通过率异常高时发出提醒；
-- 结合 `hardening/intercept-stats.sh` 的统计结果做长期对比。
+- 结合 `hardening/intercept-stats.sh` 的统计结果做长期对比；
+- 支持规则级历史趋势（每日命中数、通过率变化），而不是只看单窗口总数。
 
-### P3：基于反馈的规则模板调优
+#### P3：基于反馈的规则模板调优
 
+- 根据样本聚类自动生成 pattern 修改草案，供人工预览和确认（仍需保持“人工保存”红线）；
 - 为常见规则类型建立受控的“收窄模板”（仅修改明确限定的分支）；
 - 任何自动生成的修改都必须经过测试与人工确认；
 - 不对高危/严重规则自动改动，不允许 LLM 直接改写安全规则。
@@ -128,6 +156,8 @@ V17 修复将该规则的重定向分支收窄为：
 - 误报降噪后，同类请求不再产生人工审批（例如 `2>/dev/null` 类的回归测试保持通过）；
 - 高危/严重规则的 `ask`/`deny` 语义保持不变，授权渗透测试能力不下降；
 - 「规则优化」页能准确反映最近窗口内的人工审批，不把规则自动放行或 LLM 法官记录算成人工审批；
+- 任务内重复批准默认关闭，只作用于低/中风险完全一致调用；高/严重规则仍每次审批，审计记录与人工审批可区分；
+- 候选 pattern 预览只读，不直接改写任何规则；保存仍需操作员在规则编辑器中确认；
 - 任何规则变更可追溯到操作员，且可通过历史记录回滚；
 - 前端类型检查、i18n 校验、后端构建与相关单测通过。
 
@@ -137,19 +167,26 @@ V17 修复将该规则的重定向分支收窄为：
 
 - `db/intercept_insights.go`：统计查询、分类逻辑
 - `db/intercept_insights_test.go`：分类与 PostgreSQL 统计测试
-- `server/intercept.go`：`GET /api/intercept/insights`
+- `db/intercept.go`：重复批准审计记录写入
+- `intercept/repeat_approval.go`：任务内重复批准收敛配置与授权逻辑
+- `intercept/repeat_approval_test.go`、`intercept/repeat_approval_pg_test.go`：作用键、配置摘要失效与失败关闭测试
+- `intercept/preview.go`、`intercept/preview_test.go`：候选 pattern 预览匹配器
+- `server/intercept.go`：insights、auto-tuning 与 preview 接口
 - `server/server.go`：路由注册
 - `web/src/app/(main)/system/intercept/_components/rule-insights-panel.tsx`：规则优化面板
 - `web/src/app/(main)/system/intercept/page.tsx`：拦截页 Tab 集成
 - `web/src/lib/api.ts`、`web/src/lib/types.ts`：前端 API 与类型
+- `web/src/components/approval-records.tsx`：重复批准徽章与筛选
 - `web/src/i18n/locales/*.json`：多语言文案
+- `hardening/intercept-stats.sql`：人工审批统计排除 repeat 记录
 
 验证命令（在仓库根目录）：
 
 ```powershell
-D:\LC-CodeStudio\.tools\go\bin\gofmt.exe -w db/intercept_insights.go db/intercept_insights_test.go server/intercept.go server/server.go
+D:\LC-CodeStudio\.tools\go\bin\gofmt.exe -w db/intercept.go db/intercept_insights.go db/intercept_insights_test.go intercept/intercept.go intercept/persistence.go intercept/api_docs_guard.go intercept/repeat_approval.go intercept/repeat_approval_test.go intercept/repeat_approval_pg_test.go intercept/preview.go intercept/preview_test.go server/intercept.go server/server.go
 D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
 D:\LC-CodeStudio\.tools\go\bin\go.exe test ./db -run 'TestClassifyInterceptInsight|TestGetInterceptInsightsPG' -count=1
+D:\LC-CodeStudio\.tools\go\bin\go.exe test ./intercept -run 'TestRepeat|TestPreview' -count=1
 ```
 
 前端验证（在 `web/` 目录）：

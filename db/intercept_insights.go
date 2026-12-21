@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"time"
@@ -11,21 +12,30 @@ import (
 // a rule or the model fallback are excluded: this measures manual approval
 // noise, not automatic rule evaluations.
 type InterceptRuleInsight struct {
-	RuleID         int64      `json:"rule_id"`
-	Name           string     `json:"name"`
-	Action         string     `json:"action"`
-	Enabled        bool       `json:"enabled"`
-	Priority       int        `json:"priority"`
-	RiskLevel      string     `json:"risk_level"`
-	Hits           int        `json:"hits"`
-	Allowed        int        `json:"allowed"`
-	Denied         int        `json:"denied"`
-	Timeout        int        `json:"timeout"`
-	Pending        int        `json:"pending"`
-	ApprovalRate   *float64   `json:"approval_rate,omitempty"`
-	LastHit        *time.Time `json:"last_hit,omitempty"`
-	Recommendation string     `json:"recommendation"`
-	Samples        []string   `json:"samples,omitempty"`
+	RuleID         int64                  `json:"rule_id"`
+	Name           string                 `json:"name"`
+	Action         string                 `json:"action"`
+	Enabled        bool                   `json:"enabled"`
+	Priority       int                    `json:"priority"`
+	RiskLevel      string                 `json:"risk_level"`
+	Hits           int                    `json:"hits"`
+	Allowed        int                    `json:"allowed"`
+	Denied         int                    `json:"denied"`
+	Timeout        int                    `json:"timeout"`
+	Pending        int                    `json:"pending"`
+	ApprovalRate   *float64               `json:"approval_rate,omitempty"`
+	LastHit        *time.Time             `json:"last_hit,omitempty"`
+	Recommendation string                 `json:"recommendation"`
+	Samples        []string               `json:"samples,omitempty"`
+	SampleGroups   []InterceptSampleGroup `json:"sample_groups,omitempty"`
+}
+
+// InterceptSampleGroup is one normalized request signature and how many times
+// it triggered a rule in the selected window.
+type InterceptSampleGroup struct {
+	Signature string `json:"signature"`
+	Sample    string `json:"sample"`
+	Count     int    `json:"count"`
 }
 
 // InterceptInsights is the aggregate response of GET /api/intercept/insights.
@@ -79,6 +89,7 @@ prompts AS (
     WHERE p.created_at >= (SELECT since FROM period)
       AND p.rule_id IS NOT NULL
       AND COALESCE(p.decided_by, '') NOT IN ('rule', 'model')
+      AND COALESCE(p.decision_source, '') <> 'repeat'
 ),
 stats AS (
     SELECT r.id,
@@ -134,10 +145,18 @@ ORDER BY hits DESC, priority DESC, id`, days)
 	if err != nil {
 		return out, err
 	}
+	groups, err := d.interceptInsightSampleGroups(days)
+	if err != nil {
+		return out, err
+	}
 	for i := range out.Rules {
 		out.Rules[i].Samples = samples[out.Rules[i].RuleID]
 		if out.Rules[i].Samples == nil {
 			out.Rules[i].Samples = []string{}
+		}
+		out.Rules[i].SampleGroups = groups[out.Rules[i].RuleID]
+		if out.Rules[i].SampleGroups == nil {
+			out.Rules[i].SampleGroups = []InterceptSampleGroup{}
 		}
 		out.AskRules++
 		out.Hits += out.Rules[i].Hits
@@ -169,6 +188,7 @@ ranked AS (
     WHERE p.created_at >= (SELECT since FROM period)
       AND p.rule_id IS NOT NULL
       AND COALESCE(p.decided_by, '') NOT IN ('rule', 'model')
+      AND COALESCE(p.decision_source, '') <> 'repeat'
 )
 SELECT rule_id, sample
 FROM ranked
@@ -186,6 +206,100 @@ ORDER BY rule_id, rn`, days)
 			return nil, err
 		}
 		out[id] = append(out[id], sample)
+	}
+	return out, rows.Err()
+}
+
+// interceptInsightSampleGroups clusters prompt inputs by normalized text and
+// returns the three most frequent signatures per rule. It distinguishes one
+// repeated command from many different commands hitting an over-broad rule.
+func (d *DB) interceptInsightSampleGroups(days int) (map[int64][]InterceptSampleGroup, error) {
+	rows, err := d.Query(`
+WITH period AS (
+    SELECT now() - make_interval(days => $1::int) AS since
+),
+normalized AS (
+    SELECT p.rule_id,
+           md5(regexp_replace(p.tool_input::text, '[[:space:]]+', ' ', 'g')) AS sig,
+           left(regexp_replace(p.tool_input::text, '[[:space:]]+', ' ', 'g'), 240) AS sample,
+           p.created_at
+    FROM intercept_pending p
+    WHERE p.created_at >= (SELECT since FROM period)
+      AND p.rule_id IS NOT NULL
+      AND COALESCE(p.decided_by, '') NOT IN ('rule', 'model')
+      AND COALESCE(p.decision_source, '') <> 'repeat'
+),
+grouped AS (
+    SELECT rule_id, sig, min(sample) AS sample, count(*) AS n, max(created_at) AS last_seen
+    FROM normalized
+    GROUP BY rule_id, sig
+),
+ranked AS (
+    SELECT rule_id, sig, sample, n,
+           row_number() OVER (PARTITION BY rule_id ORDER BY n DESC, last_seen DESC, sig) AS rn
+    FROM grouped
+)
+SELECT rule_id, sig, sample, n
+FROM ranked
+WHERE rn <= 3
+ORDER BY rule_id, rn`, days)
+	if err != nil {
+		return nil, fmt.Errorf("intercept insight sample groups: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64][]InterceptSampleGroup{}
+	for rows.Next() {
+		var id int64
+		var g InterceptSampleGroup
+		if err := rows.Scan(&id, &g.Signature, &g.Sample, &g.Count); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], g)
+	}
+	return out, rows.Err()
+}
+
+// InterceptPromptSample is one recent raw request that triggered a rule.
+type InterceptPromptSample struct {
+	ToolName string          `json:"tool_name"`
+	Input    json.RawMessage `json:"input"`
+}
+
+// ListInterceptPromptSamples returns recent human-approval prompts for a rule
+// so the tuning preview can test a candidate pattern against real inputs.
+func (d *DB) ListInterceptPromptSamples(ruleID int64, days, limit int) ([]InterceptPromptSample, error) {
+	if days < 1 {
+		days = 30
+	}
+	if days > 90 {
+		days = 90
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	rows, err := d.Query(`
+SELECT p.tool_name, p.tool_input
+FROM intercept_pending p
+WHERE p.rule_id = $1
+  AND p.created_at >= now() - make_interval(days => $2::int)
+  AND COALESCE(p.decided_by, '') NOT IN ('rule', 'model')
+  AND COALESCE(p.decision_source, '') <> 'repeat'
+ORDER BY p.created_at DESC
+LIMIT $3`, ruleID, days, limit)
+	if err != nil {
+		return nil, fmt.Errorf("intercept prompt samples: %w", err)
+	}
+	defer rows.Close()
+	out := []InterceptPromptSample{}
+	for rows.Next() {
+		var s InterceptPromptSample
+		if err := rows.Scan(&s.ToolName, &s.Input); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
 	}
 	return out, rows.Err()
 }

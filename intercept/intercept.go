@@ -238,6 +238,10 @@ type Interceptor struct {
 	// (task|conv, host) whose spec this session read, with the read time.
 	apiDocsMu   sync.Mutex
 	apiDocsSeen map[string]time.Time
+	// repeatSeen holds task/conv-scoped repeat approvals for low/medium-risk
+	// ask rules. Keys expire after the configured TTL.
+	repeatMu   sync.Mutex
+	repeatSeen map[string]time.Time
 }
 
 // SetUpstreamProxyCheck installs the function that reports whether an upstream
@@ -468,6 +472,7 @@ type Decision struct {
 	ConfigDigest     string
 	ProfileID        int64
 	Action           string // "allow" | "deny" | "ask"
+	RiskLevel        string
 	Message          string
 	RuleID           int64
 	TimeoutEnabled   bool
@@ -754,6 +759,7 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 				Action:         r.Action,
 				Message:        msg,
 				RuleID:         r.ID,
+				RiskLevel:      r.RiskLevel,
 				TimeoutEnabled: r.TimeoutEnabled,
 				TimeoutSeconds: r.TimeoutSeconds,
 				TimeoutAction:  r.TimeoutAction,
@@ -828,6 +834,7 @@ func ruleDecisionFor(r compiledRule) Decision {
 		Action:         r.Action,
 		Message:        msg,
 		RuleID:         r.ID,
+		RiskLevel:      r.RiskLevel,
 		TimeoutEnabled: r.TimeoutEnabled,
 		TimeoutSeconds: r.TimeoutSeconds,
 		TimeoutAction:  r.TimeoutAction,
@@ -1130,6 +1137,10 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	taskID, agentName := taskInfoFromCtx(ctx)
 	taskEmit := taskEmitFromCtx(ctx)
 
+	if i.tryRepeatApproval(ctx, convID, taskID, agentName, dec, toolName, input) {
+		return true
+	}
+
 	audit := auditFor(ctx, dec, input, "pending")
 	pendingID, err := i.db.CreateInterceptPending(ruleID, convID, taskID, agentName, toolName, input, dec.Message, audit)
 	if err != nil {
@@ -1143,7 +1154,11 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	// registered. Re-read after registration so that decision cannot be lost;
 	// later decisions will be delivered through ch.
 	if saved, err := i.db.GetInterceptDetail(pendingID); err == nil && saved != nil && saved.Status != "pending" {
-		return saved.Status == "allowed" || (saved.Audit != nil && saved.Audit.EffectiveAction == "allow")
+		allowed := saved.Status == "allowed" || (saved.Audit != nil && saved.Audit.EffectiveAction == "allow")
+		if allowed && saved.DecidedBy == "human" {
+			i.rememberRepeatApproval(taskID, convID, dec, toolName, input)
+		}
+		return allowed
 	}
 
 	detail, _ := json.Marshal(map[string]any{
@@ -1170,6 +1185,9 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 		// No timeout: wait indefinitely until user decides or worker stops.
 		select {
 		case allowed := <-ch:
+			if allowed {
+				i.rememberRepeatApproval(taskID, convID, dec, toolName, input)
+			}
 			return allowed
 		case <-ctx.Done():
 			_, _ = i.db.ResolveIntercept(pendingID, "denied", "deny", "work cancelled", "system")
@@ -1186,6 +1204,9 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	defer timer.Stop()
 	select {
 	case allowed := <-ch:
+		if allowed {
+			i.rememberRepeatApproval(taskID, convID, dec, toolName, input)
+		}
 		return allowed
 	case <-timer.C:
 		allowed := dec.TimeoutAction == "allow"

@@ -151,6 +151,7 @@ const decidedByLabels: Record<string, string> = {
   rule: t("Rule"),
   model: t("Model"),
   system: t("System"),
+  auto: t("Auto"),
 };
 
 // decided_by is shown exactly as stored, so a row always sits under the
@@ -198,6 +199,13 @@ function MatchCell({ row, showReason = true }: { row: InterceptApprovalRow; show
       <Badge variant="outline">
         <BotIcon />
         {t("Model decision")}
+      </Badge>
+    );
+  } else if (source(row) === "repeat") {
+    badge = (
+      <Badge variant="outline">
+        <ShieldCheckIcon />
+        {t("Repeat approval")}
       </Badge>
     );
   } else {
@@ -1263,6 +1271,7 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
                 <SelectItem value="exempt">{t("Exempt target")}</SelectItem>
                 <SelectItem value="model">{t("Model decision")}</SelectItem>
                 <SelectItem value="rule">{t("Rule decision")}</SelectItem>
+                <SelectItem value="repeat">{t("Repeat approval")}</SelectItem>
                 <SelectItem value="unknown">{t("Unknown source")}</SelectItem>
               </SelectGroup>
             </SelectContent>
@@ -1289,6 +1298,7 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
                 <SelectItem value="human">{t("Human")}</SelectItem>
                 <SelectItem value="rule">{t("Rule")}</SelectItem>
                 <SelectItem value="system">{t("System")}</SelectItem>
+                <SelectItem value="auto">{t("Auto")}</SelectItem>
               </SelectGroup>
             </SelectContent>
           </Select>

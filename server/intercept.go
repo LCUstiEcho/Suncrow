@@ -156,6 +156,23 @@ func (s *Server) interceptInsights(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, insights)
 }
 
+func (s *Server) interceptGetAutoTuning(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, s.m.interceptor.GetAutoTuningConfig())
+}
+
+func (s *Server) interceptSetAutoTuning(w http.ResponseWriter, r *http.Request) {
+	var req intercept.AutoTuningConfig
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := s.m.interceptor.SetAutoTuningConfig(req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, s.m.interceptor.GetAutoTuningConfig())
+}
+
 func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -205,6 +222,80 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 	}
 	s.m.interceptor.Invalidate()
 	writeJSON(w, 200, rule)
+}
+
+type interceptPreviewItem struct {
+	ToolName string `json:"tool_name"`
+	Input    string `json:"input"`
+	Matched  bool   `json:"matched"`
+}
+
+func (s *Server) interceptPreviewRule(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeErr(w, 400, "bad rule id")
+		return
+	}
+	var req struct {
+		Pattern string `json:"pattern"`
+		Days    int    `json:"days"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if req.Days < 1 {
+		req.Days = 30
+	}
+	if req.Days > 90 {
+		req.Days = 90
+	}
+	rules, err := pg.ListInterceptRules()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	var rule *db.InterceptRule
+	for i := range rules {
+		if rules[i].ID == id {
+			rule = &rules[i]
+			break
+		}
+	}
+	if rule == nil {
+		writeErr(w, 404, "rule not found")
+		return
+	}
+	matcher, err := intercept.PreviewRulePattern(*rule, req.Pattern)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	samples, err := pg.ListInterceptPromptSamples(rule.ID, req.Days, 20)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	items := make([]interceptPreviewItem, 0, len(samples))
+	matched := 0
+	for _, sample := range samples {
+		hit := matcher(sample.ToolName, sample.Input)
+		if hit {
+			matched++
+		}
+		items = append(items, interceptPreviewItem{
+			ToolName: sample.ToolName,
+			Input:    truncateText(string(sample.Input), 600),
+			Matched:  hit,
+		})
+	}
+	writeJSON(w, 200, map[string]any{
+		"total": len(items), "matched": matched, "missed": len(items) - matched, "items": items,
+	})
 }
 
 func (s *Server) interceptDeleteRule(w http.ResponseWriter, r *http.Request) {
@@ -385,14 +476,14 @@ func interceptFilterParams(q url.Values) (db.InterceptApprovalFilter, error) {
 		return filter, fmt.Errorf("status must be pending, allowed, denied or timeout")
 	}
 	switch filter.DecisionSource {
-	case "", "model", "rule", "target", "grant", "pin", "exempt", "unknown":
+	case "", "model", "rule", "target", "grant", "pin", "exempt", "unknown", "repeat":
 	default:
-		return filter, fmt.Errorf("decision_source must be model, rule, target, grant, pin, exempt or unknown")
+		return filter, fmt.Errorf("decision_source must be model, rule, target, grant, pin, exempt, repeat or unknown")
 	}
 	switch filter.DecidedBy {
-	case "", "human", "rule", "model", "system":
+	case "", "human", "rule", "model", "system", "auto":
 	default:
-		return filter, fmt.Errorf("decided_by must be human, rule, model or system")
+		return filter, fmt.Errorf("decided_by must be human, rule, model, system or auto")
 	}
 	return filter, nil
 }

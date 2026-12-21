@@ -3472,6 +3472,12 @@ export interface InterceptRule {
 
 export type InterceptRuleInsightRecommendation = "noisy" | "strict" | "active" | "idle";
 
+export interface InterceptSampleGroup {
+  signature: string;
+  sample: string;
+  count: number;
+}
+
 export interface InterceptRuleInsight {
   rule_id: number;
   name: string;
@@ -3488,6 +3494,7 @@ export interface InterceptRuleInsight {
   last_hit?: string;
   recommendation: InterceptRuleInsightRecommendation;
   samples?: string[];
+  sample_groups?: InterceptSampleGroup[];
 }
 
 export interface InterceptInsights {
@@ -3501,6 +3508,23 @@ export interface InterceptInsights {
   approval_rate?: number;
   noisy_rules: number;
   rules: InterceptRuleInsight[];
+}
+
+export interface InterceptAutoTuningConfig {
+  repeat_approval_ttl_seconds: number;
+}
+
+export interface InterceptRulePreviewItem {
+  tool_name: string;
+  input: string;
+  matched: boolean;
+}
+
+export interface InterceptRulePreview {
+  total: number;
+  matched: number;
+  missed: number;
+  items: InterceptRulePreviewItem[];
 }
 
 // ---- Asset Intercept Rules (asset interception: global blocklist) ----
@@ -3619,8 +3643,8 @@ export interface JudgeUsage {
 
 export interface InterceptApprovalFilter {
   status?: InterceptPending["status"];
-  decision_source?: "rule" | "model" | "unknown" | "target" | "grant" | "pin" | "exempt";
-  decided_by?: "human" | "rule" | "model" | "system";
+  decision_source?: "rule" | "model" | "unknown" | "target" | "grant" | "pin" | "exempt" | "repeat";
+  decided_by?: "human" | "rule" | "model" | "system" | "auto";
 }
 
 // InterceptApprovalRow enriches InterceptPending with conversation/task and rule context.

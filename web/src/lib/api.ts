@@ -140,10 +140,12 @@ import type {
   IntentAsset,
   InterceptApprovalFilter,
   InterceptApprovalRow,
+  InterceptAutoTuningConfig,
   InterceptDetail,
   InterceptInsights,
   InterceptPending,
   InterceptRule,
+  InterceptRulePreview,
   JudgeConfig,
   JudgeUsage,
   LLMCheckMode,
@@ -2913,6 +2915,11 @@ export const api = {
   // ---- intercept rules ----
   interceptRules: () => get<{ rules: InterceptRule[] }>("/intercept/rules").then((r) => arr(r.rules)),
   interceptInsights: (days = 7) => get<InterceptInsights>(`/intercept/insights?days=${days}`),
+  interceptGetAutoTuning: () => get<InterceptAutoTuningConfig>("/intercept/auto-tuning"),
+  interceptSetAutoTuning: (cfg: InterceptAutoTuningConfig) =>
+    put<InterceptAutoTuningConfig>("/intercept/auto-tuning", cfg),
+  interceptPreviewRule: (id: number, pattern: string, days = 30) =>
+    post<InterceptRulePreview>(`/intercept/rules/${id}/preview`, { pattern, days }),
   createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
     post<InterceptRule>("/intercept/rules", rule),
   updateInterceptRule: (id: number, rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>

@@ -6375,5 +6375,20 @@
   "Recommendation": "优化建议",
   "Strict — keep as is": "严格 — 保持现状",
   "Normal activity": "正常活动",
-  "No recent hits": "近期未命中"
+  "No recent hits": "近期未命中",
+  "Repeat approval": "重复批准",
+  "Repeat approval within task": "任务内重复批准",
+  "When a low/medium-risk ask is approved, an identical call in the same task or session is allowed again within this window. High and critical rules still ask every time.": "低/中风险规则被人工批准后，同一任务或会话内完全相同的调用在此时间窗口内自动放行；高/严重规则仍每次审批。",
+  "10 minutes": "10 分钟",
+  "Preview match": "预览匹配",
+  "Test a candidate pattern against recent requests for this rule. Nothing is saved until you edit the rule.": "用该规则最近的请求测试候选模式。在进入编辑并保存之前，不会修改任何内容。",
+  "Candidate pattern": "候选模式",
+  "Run preview": "运行预览",
+  "{matched} of {total} selected requests still match": "{total} 条样本中有 {matched} 条仍会匹配",
+  "Run preview to compare the candidate pattern with real requests.": "运行预览，与真实请求样本对比。",
+  "No recent requests to test in this window.": "当前时间窗口内没有可测试的最近请求。",
+  "Still matches": "仍然匹配",
+  "No longer matches": "不再匹配",
+  "Preview is unavailable for API documentation rules": "API 文档规则暂不支持预览",
+  "Use in editor": "带入编辑器"
 }

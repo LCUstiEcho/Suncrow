@@ -52,6 +52,9 @@ func TestGetInterceptInsightsPG(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := d.CreateAutoAllowedIntercept(rule.ID, 0, marker, "test", "Bash", []byte(`{"command":"curl -s https://example.com 2>/dev/null"}`), "repeat approval test"); err != nil {
+		t.Fatal(err)
+	}
 	got, err := d.GetInterceptInsights(7)
 	if err != nil {
 		t.Fatal(err)
@@ -71,5 +74,8 @@ func TestGetInterceptInsightsPG(t *testing.T) {
 	}
 	if len(found.Samples) == 0 || found.Samples[0] == "" {
 		t.Fatalf("samples = %#v, want at least one sample", found.Samples)
+	}
+	if len(found.SampleGroups) == 0 || found.SampleGroups[0].Count != 5 {
+		t.Fatalf("sample groups = %#v, want one group with count 5", found.SampleGroups)
 	}
 }

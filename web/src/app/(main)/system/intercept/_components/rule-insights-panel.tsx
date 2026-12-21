@@ -4,7 +4,9 @@ import * as React from "react";
 
 import {
   ActivityIcon,
+  EyeIcon,
   Loader2Icon,
+  PlayIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
   ShieldQuestionIcon,
@@ -15,15 +17,21 @@ import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type {
+  InterceptAutoTuningConfig,
   InterceptInsights,
   InterceptRule,
   InterceptRuleInsight,
   InterceptRuleInsightRecommendation,
+  InterceptRulePreview,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -94,17 +102,28 @@ export function RuleInsightsPanel({
   const [days, setDays] = React.useState("7");
   const [reload, setReload] = React.useState(0);
   const [insights, setInsights] = React.useState<InterceptInsights | null>(null);
+  const [autoTuning, setAutoTuning] = React.useState<InterceptAutoTuningConfig | null>(null);
+  const [autoSaving, setAutoSaving] = React.useState(false);
+  const [autoError, setAutoError] = React.useState("");
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState("");
+  const [previewRule, setPreviewRule] = React.useState<InterceptRule | null>(null);
+  const [previewPattern, setPreviewPattern] = React.useState("");
+  const [previewResult, setPreviewResult] = React.useState<InterceptRulePreview | null>(null);
+  const [previewedPattern, setPreviewedPattern] = React.useState("");
+  const [previewLoading, setPreviewLoading] = React.useState(false);
+  const [previewError, setPreviewError] = React.useState("");
+  const previewSeq = React.useRef(0);
 
   React.useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
-    api
-      .interceptInsights(Number(days))
-      .then((data) => {
-        if (!cancelled) setInsights(data);
+    Promise.all([api.interceptInsights(Number(days)), api.interceptGetAutoTuning()])
+      .then(([data, cfg]) => {
+        if (cancelled) return;
+        setInsights(data);
+        setAutoTuning(cfg);
       })
       .catch((e: Error) => {
         if (!cancelled) setError(e.message);
@@ -116,6 +135,68 @@ export function RuleInsightsPanel({
       cancelled = true;
     };
   }, [days, reload]);
+
+  async function setRepeatTTL(seconds: number) {
+    if (!autoTuning) return;
+    setAutoSaving(true);
+    setAutoError("");
+    try {
+      const next = await api.interceptSetAutoTuning({ repeat_approval_ttl_seconds: seconds });
+      setAutoTuning(next);
+    } catch (e) {
+      setAutoError((e as Error).message);
+    } finally {
+      setAutoSaving(false);
+    }
+  }
+
+  function openPreview(rule: InterceptRule) {
+    previewSeq.current++;
+    setPreviewRule(rule);
+    setPreviewPattern(rule.pattern);
+    setPreviewResult(null);
+    setPreviewedPattern("");
+    setPreviewError("");
+    setPreviewLoading(false);
+  }
+
+  function closePreview() {
+    previewSeq.current++;
+    setPreviewRule(null);
+    setPreviewResult(null);
+    setPreviewError("");
+    setPreviewLoading(false);
+  }
+
+  async function runPreview() {
+    if (!previewRule || !previewPattern.trim()) {
+      setPreviewError(t("Pattern cannot be empty"));
+      return;
+    }
+    const seq = ++previewSeq.current;
+    const pattern = previewPattern;
+    setPreviewLoading(true);
+    setPreviewError("");
+    setPreviewResult(null);
+    try {
+      const result = await api.interceptPreviewRule(previewRule.id, pattern, Number(days));
+      if (seq !== previewSeq.current) return;
+      setPreviewResult(result);
+      setPreviewedPattern(pattern);
+    } catch (e) {
+      if (seq !== previewSeq.current) return;
+      setPreviewError((e as Error).message);
+    } finally {
+      if (seq === previewSeq.current) setPreviewLoading(false);
+    }
+  }
+
+  function usePreviewInEditor() {
+    if (!previewRule || !previewResult || previewedPattern !== previewPattern) return;
+    const nextRule = { ...previewRule, pattern: previewPattern };
+    closePreview();
+    onEdit(nextRule);
+  }
 
   const activeRules = React.useMemo(() => (insights?.rules ?? []).filter((row) => row.hits > 0), [insights]);
   const ruleByID = React.useMemo(() => new Map(rules.map((rule) => [rule.id, rule])), [rules]);
@@ -191,6 +272,41 @@ export function RuleInsightsPanel({
               tone="bg-muted text-muted-foreground"
             />
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-2.5 py-1.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Switch
+                checked={(autoTuning?.repeat_approval_ttl_seconds ?? 0) > 0}
+                disabled={!autoTuning || autoSaving}
+                onCheckedChange={(checked) => void setRepeatTTL(checked ? 600 : 0)}
+                aria-label={t("Repeat approval within task")}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-medium">{t("Repeat approval within task")}</div>
+                <div className="text-[11px] text-muted-foreground">
+                  {t(
+                    "When a low/medium-risk ask is approved, an identical call in the same task or session is allowed again within this window. High and critical rules still ask every time.",
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {autoError ? <span className="text-[11px] text-destructive">{autoError}</span> : null}
+              <Select
+                value={String(autoTuning?.repeat_approval_ttl_seconds ?? 0)}
+                onValueChange={(value) => void setRepeatTTL(Number(value))}
+                disabled={!autoTuning || autoSaving}
+              >
+                <SelectTrigger size="sm" className="w-[108px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="0">{t("Off")}</SelectItem>
+                  <SelectItem value="600">{t("10 minutes")}</SelectItem>
+                  <SelectItem value="1800">{t("30 minutes")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
         </div>
 
         <CardContent className="min-h-0 flex-1 overflow-auto p-0 [&_[data-slot=table-container]]:overflow-visible">
@@ -216,7 +332,7 @@ export function RuleInsightsPanel({
                   <TableHead className="w-[150px]">{t("Approval rate")}</TableHead>
                   <TableHead>{t("Recent requests")}</TableHead>
                   <TableHead className="w-[190px]">{t("Recommendation")}</TableHead>
-                  <TableHead className="w-[92px]" />
+                  <TableHead className="w-[178px]" />
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -248,17 +364,31 @@ export function RuleInsightsPanel({
                         <RateCell row={row} />
                       </TableCell>
                       <TableCell className="max-w-[360px]">
-                        {row.samples?.length ? (
+                        {(row.sample_groups?.length
+                          ? row.sample_groups
+                          : row.samples?.map((sample) => ({ signature: sample, sample, count: 1 }))
+                        )?.length ? (
                           <div className="flex flex-col gap-1">
-                            {row.samples.slice(0, 2).map((sample, index) => (
-                              <code
-                                key={`${row.rule_id}-${index}`}
-                                className="block truncate rounded bg-muted px-1.5 py-0.5 text-[11px]"
-                                title={sample}
-                              >
-                                {sample}
-                              </code>
-                            ))}
+                            {(row.sample_groups?.length
+                              ? row.sample_groups
+                              : (row.samples ?? []).map((sample) => ({ signature: sample, sample, count: 1 }))
+                            )
+                              .slice(0, 2)
+                              .map((group, index) => (
+                                <div key={`${row.rule_id}-${index}`} className="flex min-w-0 items-center gap-1">
+                                  <code
+                                    className="block min-w-0 flex-1 truncate rounded bg-muted px-1.5 py-0.5 text-[11px]"
+                                    title={group.sample}
+                                  >
+                                    {group.sample}
+                                  </code>
+                                  {group.count > 1 ? (
+                                    <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[10px] tabular-nums">
+                                      ×{group.count}
+                                    </Badge>
+                                  ) : null}
+                                </div>
+                              ))}
                           </div>
                         ) : (
                           <span className="text-xs text-muted-foreground">—</span>
@@ -276,15 +406,32 @@ export function RuleInsightsPanel({
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 px-2 text-xs"
-                          disabled={!rule}
-                          onClick={() => rule && onEdit(rule)}
-                        >
-                          {t("Edit rule")}
-                        </Button>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs"
+                            disabled={!rule || rule.match_target === "api_docs"}
+                            title={
+                              rule?.match_target === "api_docs"
+                                ? t("Preview is unavailable for API documentation rules")
+                                : undefined
+                            }
+                            onClick={() => rule && openPreview(rule)}
+                          >
+                            <EyeIcon className="h-3.5 w-3.5" />
+                            {t("Preview")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-xs"
+                            disabled={!rule}
+                            onClick={() => rule && onEdit(rule)}
+                          >
+                            {t("Edit rule")}
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
@@ -294,6 +441,139 @@ export function RuleInsightsPanel({
           )}
         </CardContent>
       </Card>
+
+      <Dialog
+        open={previewRule !== null}
+        onOpenChange={(next) => {
+          if (!next) closePreview();
+        }}
+      >
+        <DialogContent className="flex max-h-[min(88dvh,48rem)] w-[calc(100%-2rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
+            <DialogTitle className="flex items-center gap-2">
+              <EyeIcon className="h-4 w-4" />
+              {t("Preview match")}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {t(
+                "Test a candidate pattern against recent requests for this rule. Nothing is saved until you edit the rule.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          {previewRule ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-6 py-4">
+              <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2">
+                <span className="truncate text-sm font-medium" title={previewRule.name}>
+                  {previewRule.name}
+                </span>
+                <StatusBadge
+                  domain="severity"
+                  value={previewRule.risk_level}
+                  className="w-fit shrink-0 px-1.5 py-0 text-[10px]"
+                />
+                <Badge variant="outline" className="ml-auto h-4 shrink-0 px-1.5 text-[10px] font-normal">
+                  {previewRule.match_type}
+                </Badge>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="rule-preview-pattern" className="text-xs">
+                  {t("Candidate pattern")}
+                </Label>
+                <Textarea
+                  id="rule-preview-pattern"
+                  className="min-h-24 resize-y font-mono text-xs leading-relaxed"
+                  value={previewPattern}
+                  onChange={(e) => {
+                    previewSeq.current++;
+                    setPreviewPattern(e.target.value);
+                    setPreviewResult(null);
+                    setPreviewedPattern("");
+                    setPreviewError("");
+                    setPreviewLoading(false);
+                  }}
+                  spellCheck={false}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  className="h-7 px-2.5 text-xs"
+                  disabled={previewLoading || !previewPattern.trim()}
+                  onClick={() => void runPreview()}
+                >
+                  {previewLoading ? (
+                    <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <PlayIcon className="h-3.5 w-3.5" />
+                  )}
+                  {t("Run preview")}
+                </Button>
+                {previewResult ? (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t("{matched} of {total} selected requests still match", {
+                      matched: previewResult.matched,
+                      total: previewResult.total,
+                    })}
+                  </span>
+                ) : null}
+                {previewError ? <span className="text-xs text-destructive">{previewError}</span> : null}
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
+                {!previewResult ? (
+                  <p className="p-6 text-center text-xs text-muted-foreground">
+                    {t("Run preview to compare the candidate pattern with real requests.")}
+                  </p>
+                ) : previewResult.items.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-muted-foreground">
+                    {t("No recent requests to test in this window.")}
+                  </p>
+                ) : (
+                  <div className="divide-y">
+                    {previewResult.items.map((item, index) => (
+                      <div key={`${item.tool_name}-${index}`} className="space-y-1 px-3 py-2">
+                        <div className="flex items-center gap-2">
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "h-4 shrink-0 px-1.5 text-[10px] font-medium",
+                              item.matched
+                                ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                                : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                            )}
+                          >
+                            {item.matched ? t("Still matches") : t("No longer matches")}
+                          </Badge>
+                          <span className="font-mono text-[11px] text-muted-foreground">{item.tool_name}</span>
+                        </div>
+                        <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded bg-muted/50 px-2 py-1 font-mono text-[11px] leading-relaxed">
+                          {item.input}
+                        </pre>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t px-6 py-3">
+            <Button variant="outline" size="sm" onClick={closePreview}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={!previewResult || previewedPattern !== previewPattern || !previewPattern.trim()}
+              onClick={usePreviewInEditor}
+            >
+              {t("Use in editor")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -6375,5 +6375,20 @@
   "Recommendation": "Đề xuất",
   "Strict — keep as is": "Nghiêm ngặt — giữ nguyên",
   "Normal activity": "Hoạt động bình thường",
-  "No recent hits": "Không kích hoạt gần đây"
+  "No recent hits": "Không kích hoạt gần đây",
+  "Repeat approval": "Phê duyệt lặp lại",
+  "Repeat approval within task": "Phê duyệt lặp lại trong tác vụ",
+  "When a low/medium-risk ask is approved, an identical call in the same task or session is allowed again within this window. High and critical rules still ask every time.": "Sau khi quy tắc rủi ro thấp/trung bình được người duyệt phê duyệt, một lệnh gọi giống hệt trong cùng tác vụ hoặc phiên sẽ được tự động cho phép trong khoảng thời gian này. Quy tắc rủi ro cao/nghiêm trọng vẫn hỏi mỗi lần.",
+  "10 minutes": "10 phút",
+  "Preview match": "Xem trước kết quả khớp",
+  "Test a candidate pattern against recent requests for this rule. Nothing is saved until you edit the rule.": "Kiểm tra mẫu ứng viên với các yêu cầu gần đây của quy tắc này. Không có gì được lưu cho đến khi bạn chỉnh sửa quy tắc.",
+  "Candidate pattern": "Mẫu ứng viên",
+  "Run preview": "Chạy xem trước",
+  "{matched} of {total} selected requests still match": "{matched}/{total} yêu cầu được chọn vẫn khớp",
+  "Run preview to compare the candidate pattern with real requests.": "Chạy xem trước để so sánh mẫu ứng viên với các yêu cầu thực tế.",
+  "No recent requests to test in this window.": "Không có yêu cầu gần đây để kiểm tra trong khoảng thời gian này.",
+  "Still matches": "Vẫn khớp",
+  "No longer matches": "Không còn khớp",
+  "Preview is unavailable for API documentation rules": "Không hỗ trợ xem trước cho quy tắc tài liệu API",
+  "Use in editor": "Đưa vào trình chỉnh sửa"
 }

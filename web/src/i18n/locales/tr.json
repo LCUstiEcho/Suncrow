@@ -6375,5 +6375,20 @@
   "Recommendation": "Öneri",
   "Strict — keep as is": "Katı — olduğu gibi bırakın",
   "Normal activity": "Normal etkinlik",
-  "No recent hits": "Son tetiklenme yok"
+  "No recent hits": "Son tetiklenme yok",
+  "Repeat approval": "Tekrarlanan onay",
+  "Repeat approval within task": "Görev içinde tekrarlanan onay",
+  "When a low/medium-risk ask is approved, an identical call in the same task or session is allowed again within this window. High and critical rules still ask every time.": "Düşük/orta riskli bir kural insan tarafından onaylandıktan sonra aynı görev veya oturumdaki birebir aynı çağrı bu süre boyunca otomatik onaylanır. Yüksek/kritik kurallar her seferinde onay ister.",
+  "10 minutes": "10 dakika",
+  "Preview match": "Eşleşmeyi önizle",
+  "Test a candidate pattern against recent requests for this rule. Nothing is saved until you edit the rule.": "Aday deseni bu kuralın son istekleriyle test edin. Kuralı düzenleyene kadar hiçbir şey kaydedilmez.",
+  "Candidate pattern": "Aday desen",
+  "Run preview": "Önizlemeyi çalıştır",
+  "{matched} of {total} selected requests still match": "Seçilen {total} istekten {matched} tanesi hâlâ eşleşiyor",
+  "Run preview to compare the candidate pattern with real requests.": "Aday deseni gerçek isteklerle karşılaştırmak için önizlemeyi çalıştırın.",
+  "No recent requests to test in this window.": "Bu aralıkta test edilecek son istek yok.",
+  "Still matches": "Hâlâ eşleşiyor",
+  "No longer matches": "Artık eşleşmiyor",
+  "Preview is unavailable for API documentation rules": "API belge kuralları için önizleme kullanılamaz",
+  "Use in editor": "Düzenleyiciye aktar"
 }

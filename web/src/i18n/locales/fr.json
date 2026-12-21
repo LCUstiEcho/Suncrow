@@ -6375,5 +6375,20 @@
   "Recommendation": "Recommandation",
   "Strict — keep as is": "Strict — conserver tel quel",
   "Normal activity": "Activité normale",
-  "No recent hits": "Aucun déclenchement récent"
+  "No recent hits": "Aucun déclenchement récent",
+  "Repeat approval": "Approbation répétée",
+  "Repeat approval within task": "Approbation répétée dans la tâche",
+  "When a low/medium-risk ask is approved, an identical call in the same task or session is allowed again within this window. High and critical rules still ask every time.": "Après l'approbation manuelle d'une règle à risque faible/moyen, un appel identique dans la même tâche ou session est autorisé automatiquement pendant cette durée. Les règles à risque élevé/critique demandent toujours confirmation.",
+  "10 minutes": "10 minutes",
+  "Preview match": "Aperçu de la correspondance",
+  "Test a candidate pattern against recent requests for this rule. Nothing is saved until you edit the rule.": "Testez un motif candidat sur les requêtes récentes de cette règle. Rien n’est enregistré avant que vous ne modifiiez la règle.",
+  "Candidate pattern": "Motif candidat",
+  "Run preview": "Lancer l’aperçu",
+  "{matched} of {total} selected requests still match": "{matched} des {total} requêtes sélectionnées correspondent encore",
+  "Run preview to compare the candidate pattern with real requests.": "Lancez l’aperçu pour comparer le motif candidat aux requêtes réelles.",
+  "No recent requests to test in this window.": "Aucune requête récente à tester dans cette fenêtre.",
+  "Still matches": "Correspond encore",
+  "No longer matches": "Ne correspond plus",
+  "Preview is unavailable for API documentation rules": "L’aperçu n’est pas disponible pour les règles de documentation API",
+  "Use in editor": "Utiliser dans l’éditeur"
 }

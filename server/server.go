@@ -1594,8 +1594,11 @@ func (s *Server) apiRoutes() *apiMux {
 	// interception rule management
 	s.handle(mux, "GET /api/intercept/rules", perm.ApprovePolicy, s.interceptListRules)
 	s.handle(mux, "GET /api/intercept/insights", perm.ApprovePolicy, s.interceptInsights)
+	s.handle(mux, "GET /api/intercept/auto-tuning", perm.ApprovePolicy, s.interceptGetAutoTuning)
+	s.handle(mux, "PUT /api/intercept/auto-tuning", perm.ApprovePolicy, s.interceptSetAutoTuning)
 	s.handle(mux, "POST /api/intercept/rules", perm.ApprovePolicy, s.interceptCreateRule)
 	s.handle(mux, "PUT /api/intercept/rules/{id}", perm.ApprovePolicy, s.interceptUpdateRule)
+	s.handle(mux, "POST /api/intercept/rules/{id}/preview", perm.ApprovePolicy, s.interceptPreviewRule)
 	s.handle(mux, "DELETE /api/intercept/rules/{id}", perm.ApprovePolicy, s.interceptDeleteRule)
 	s.handle(mux, "POST /api/intercept/rules/{id}/toggle", perm.ApprovePolicy, s.interceptToggleRule)
 

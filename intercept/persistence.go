@@ -66,6 +66,7 @@ func persistenceDecision(r compiledRule) Decision {
 		Action:         r.Action,
 		Message:        msg,
 		RuleID:         r.ID,
+		RiskLevel:      r.RiskLevel,
 		TimeoutEnabled: r.TimeoutEnabled,
 		TimeoutSeconds: r.TimeoutSeconds,
 		TimeoutAction:  r.TimeoutAction,
