@@ -2,6 +2,8 @@
 
 本文档记录拦截规则自动分析与降噪的机制、边界和后续迭代方向，供后续优化 AI 护栏时参考。
 
+完整架构评审、跨层闭环设计、数据模型建议和 P0/P1/P2 路线图见 `docs/ai-guardrail-design-and-closed-loop.zh-CN.md`；运行基线与规则清单见 `docs/ai-guardrails.zh-CN.md`。
+
 ## 1. 目标与非目标
 
 ### 目标
