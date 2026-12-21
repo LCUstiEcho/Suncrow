@@ -286,6 +286,9 @@ export function CompanyAuthorizationDialog({
                   onChange={(e) => setReference(e.target.value)}
                   placeholder="SOW-2026-014"
                 />
+                <p className="text-muted-foreground text-[11px]">
+                  {t("e.g. contract, SOW, authorization letter or ticket number")}
+                </p>
               </div>
             </div>
 
