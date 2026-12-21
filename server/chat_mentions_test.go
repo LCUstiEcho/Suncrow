@@ -421,6 +421,8 @@ func TestChatMentionTaskAgentV2AndLegacyCompatibility(t *testing.T) {
 		ctx: ctx, m: m, engine: NewEngine(m),
 		chatBusy: map[string]bool{}, chatCancel: map[string]context.CancelCauseFunc{},
 	}
+	live, unsubscribe := s.engine.Broadcaster().Subscribe(task.ID)
+	defer unsubscribe()
 	refID := chatMentionResourceRefID(t, m.pg, "resource_ref_findings", "finding_id", findingID)
 	body, _ := json.Marshal(map[string]any{
 		"content_version":   db.MentionContentVersion,
@@ -452,6 +454,20 @@ func TestChatMentionTaskAgentV2AndLegacyCompatibility(t *testing.T) {
 	}
 	if sent.MessageUID == "" || sent.Mode != "rule" || len(sent.Mentions) != 1 {
 		t.Fatalf("task chat response = %+v", sent)
+	}
+	var liveUser db.Activity
+	for liveUser.MessageUID != sent.MessageUID {
+		select {
+		case item := <-live:
+			if item.Worker == "mainagent" && item.Kind == "user" && item.MessageUID == sent.MessageUID {
+				liveUser = item
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("task chat user turn was not broadcast live: %+v", liveUser)
+		}
+	}
+	if liveUser.ID == 0 || liveUser.CreatedAt.IsZero() {
+		t.Fatalf("live task user activity missing id/time: %+v", liveUser)
 	}
 	activities, _, err := task.Store.ActivityList(nil, 0, 100)
 	if err != nil {
@@ -519,6 +535,8 @@ func TestChatMentionWorkerDurableClaimAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	live, unsubscribe := s.engine.Broadcaster().Subscribe(task.ID)
+	defer unsubscribe()
 	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
 	t.Cleanup(func() {
 		cancel()
@@ -584,6 +602,21 @@ func TestChatMentionWorkerDurableClaimAndReplay(t *testing.T) {
 	}
 	if receipt.MessageUID == "" || receipt.ContentVersion != db.MentionContentVersion || len(receipt.Mentions) != 1 {
 		t.Fatalf("worker receipt = %+v", receipt)
+	}
+	var liveUser db.Activity
+	for liveUser.MessageUID != receipt.MessageUID {
+		select {
+		case item := <-live:
+			if item.Kind == "user" && item.MessageUID == receipt.MessageUID &&
+				item.NodeID != nil && *item.NodeID == intentID {
+				liveUser = item
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("worker user turn was not broadcast live: %+v", liveUser)
+		}
+	}
+	if liveUser.ID == 0 || liveUser.CreatedAt.IsZero() {
+		t.Fatalf("live worker user activity missing id/time: %+v", liveUser)
 	}
 	select {
 	case req := <-requests:

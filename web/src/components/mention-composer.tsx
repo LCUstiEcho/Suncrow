@@ -829,7 +829,7 @@ function ComposerEditor({
                   className={cn(
                     "w-full overflow-y-auto whitespace-pre-wrap break-words text-sm outline-none [overflow-wrap:anywhere]",
                     inputGroup
-                      ? "min-h-9 max-h-40 flex-1 border-0 bg-transparent px-0 py-2 shadow-none focus-visible:outline-none"
+                      ? "min-h-9 max-h-40 flex-1 border-0 bg-transparent px-2.5 py-2 shadow-none focus-visible:outline-none"
                       : "max-h-40 min-h-10 px-2 py-2",
                     disabled && "cursor-not-allowed opacity-60",
                     className,
@@ -837,7 +837,12 @@ function ComposerEditor({
                 />
               }
               placeholder={
-                <div className="pointer-events-none absolute top-2 left-2 max-w-[calc(100%-1rem)] truncate text-muted-foreground text-sm">
+                <div
+                  className={cn(
+                    "pointer-events-none absolute top-2 max-w-[calc(100%-1rem)] truncate text-muted-foreground text-sm",
+                    inputGroup ? "left-2.5 max-w-[calc(100%-1.25rem)]" : "left-2",
+                  )}
+                >
                   {placeholder}
                 </div>
               }

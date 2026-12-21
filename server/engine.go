@@ -887,19 +887,28 @@ func (e *Engine) emitActivity(t *Task, r db.Activity) db.Activity {
 		} else {
 			notice.Summary += " (not stored)"
 		}
-		if e.bc != nil {
-			e.bc.Publish(t.ID, notice)
-		}
-		e.touch(t.ID)
+		e.publishActivity(t, notice)
 		return r
 	}
 	r.ID = id
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = time.Now()
 	}
-	e.bc.Publish(t.ID, r)
-	e.touch(t.ID)
+	e.publishActivity(t, r)
 	return r
+}
+
+// publishActivity fans out an activity row that is already committed, or an
+// unstored error notice, to live subscribers. Transactional writers call this
+// after their commit succeeds so the sender sees its own record immediately.
+func (e *Engine) publishActivity(t *Task, r db.Activity) {
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = time.Now()
+	}
+	if e.bc != nil {
+		e.bc.Publish(t.ID, r)
+	}
+	e.touch(t.ID)
 }
 
 // appendActivity persists one activity row, retrying briefly on write failure.

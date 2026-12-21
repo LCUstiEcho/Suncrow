@@ -278,16 +278,21 @@ func (s *Server) bridgeText(ctx context.Context, req chatbridge.Request) string 
 		// relay, so a redelivery is silent rather than answering twice.
 		return ""
 	}
+	var humanTurn db.Activity
 	hook := func(tx *sql.Tx, messageUID string, content db.MessageContent, result *db.CommittedMessage) error {
 		visible := visibleTextFromCommitted(content.Parts, result.Mentions)
 		outboxData.PlainText = visible
-		humanTurn := userActivityWithAttachments("mainagent", visible, nil)
+		humanTurn = userActivityWithAttachments("mainagent", visible, nil)
 		humanTurn.MainSeg = &mainSeg
 		humanTurn.MessageUID = messageUID
 		humanTurn.ContentVersion = db.MentionContentVersion
 		humanTurn.Parts = mustMarshalParts(content.Parts)
-		_, err := t.Store.AppendActivityTx(tx, humanTurn)
-		return err
+		id, err := t.Store.AppendActivityTx(tx, humanTurn)
+		if err != nil {
+			return err
+		}
+		humanTurn.ID = id
+		return nil
 	}
 	result, err := s.m.pg.SubmitMessage(ctx, submitIn, hook)
 	if err != nil {
@@ -300,6 +305,7 @@ func (s *Server) bridgeText(ctx context.Context, req chatbridge.Request) string 
 	if !result.Created {
 		return ""
 	}
+	s.engine.publishActivity(t, humanTurn)
 	log.Printf("%s user %s in chat %s sent a message to the main agent of task %s", chatBridgeLogTag(req.Kind), req.UserID, req.ChatID, t.ID)
 	mode, reply, claimed := s.dispatchCommittedOutboxNow(ctx, result.MessageUID, db.PipelineTaskAgent)
 	if !claimed {

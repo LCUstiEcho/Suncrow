@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LCUstiEcho/suncrow/agent"
 	"github.com/LCUstiEcho/suncrow/chatbridge"
@@ -158,9 +159,25 @@ func TestChatBridgeTaskCommands(t *testing.T) {
 	// Plain text goes to the task's main agent: here the rule handler, as no
 	// LLM is configured, so the reply comes back at once. The message is in
 	// the shared main-agent transcript.
+	live, unsubscribe := s.engine.Broadcaster().Subscribe(task.ID)
+	defer unsubscribe()
 	got = runBridgeCommand(t, s, "", "how is it going?")
 	if !strings.Contains(got, "rule mode") {
 		t.Fatalf("text = %q", got)
+	}
+	var liveUser db.Activity
+	for liveUser.Summary != "how is it going?" {
+		select {
+		case item := <-live:
+			if item.Worker == "mainagent" && item.Kind == "user" && item.Summary == "how is it going?" {
+				liveUser = item
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("bridge user turn was not broadcast live: %+v", liveUser)
+		}
+	}
+	if liveUser.ID == 0 || liveUser.CreatedAt.IsZero() {
+		t.Fatalf("live bridge user activity missing id/time: %+v", liveUser)
 	}
 	acts, _, err := task.Store.ActivityList(nil, 0, 200)
 	if err != nil {

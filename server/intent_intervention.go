@@ -156,6 +156,7 @@ func (s *Server) sendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var humanTurn db.Activity
 	hook := func(tx *sql.Tx, messageUID string, content db.MessageContent, result *db.CommittedMessage) error {
 		token, err := t.Store.ClaimPausedIntentTx(r.Context(), tx, iid)
 		if err != nil {
@@ -168,14 +169,18 @@ func (s *Server) sendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 		outboxData.Token = token
 		outboxData.RequestID = requestID
 		outboxData.PlainText = visible
-		humanTurn := userActivityWithAttachments("user", visible, nil)
+		humanTurn = userActivityWithAttachments("user", visible, nil)
 		nodeID := iid
 		humanTurn.NodeID = &nodeID
 		humanTurn.MessageUID = messageUID
 		humanTurn.ContentVersion = db.MentionContentVersion
 		humanTurn.Parts = mustMarshalParts(content.Parts)
-		_, err = t.Store.AppendActivityTx(tx, humanTurn)
-		return err
+		id, appendErr := t.Store.AppendActivityTx(tx, humanTurn)
+		if appendErr != nil {
+			return appendErr
+		}
+		humanTurn.ID = id
+		return nil
 	}
 	result, err := s.m.pg.SubmitMessage(r.Context(), submitIn, hook)
 	if err != nil {
@@ -190,6 +195,7 @@ func (s *Server) sendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 		writeWorkerMessageReceipt(w, http.StatusOK, "replayed", iid, requestID, result)
 		return
 	}
+	s.engine.publishActivity(t, humanTurn)
 	s.wakeMentionDispatcher()
 	_, _, _ = s.dispatchCommittedOutboxNow(r.Context(), result.MessageUID, db.PipelineWorker)
 	writeWorkerMessageReceipt(w, http.StatusOK, "accepted", iid, requestID, result)

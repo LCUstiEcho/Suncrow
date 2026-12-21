@@ -5628,10 +5628,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, errTaskChatBusy.Error())
 		return
 	}
+	var humanTurn db.Activity
 	hook := func(tx *sql.Tx, messageUID string, content db.MessageContent, result *db.CommittedMessage) error {
 		visible := visibleTextFromCommitted(content.Parts, result.Mentions)
 		outboxData.PlainText = visible
-		humanTurn := userActivityWithAttachments("mainagent", visible, normalized.Attachments)
+		humanTurn = userActivityWithAttachments("mainagent", visible, normalized.Attachments)
 		humanTurn.Summary = firstLine(visible, 200)
 		if humanTurn.Summary == "" {
 			humanTurn.Summary = "Message with attachments"
@@ -5640,8 +5641,12 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		humanTurn.MessageUID = messageUID
 		humanTurn.ContentVersion = db.MentionContentVersion
 		humanTurn.Parts = mustMarshalParts(content.Parts)
-		_, err := t.Store.AppendActivityTx(tx, humanTurn)
-		return err
+		id, err := t.Store.AppendActivityTx(tx, humanTurn)
+		if err != nil {
+			return err
+		}
+		humanTurn.ID = id
+		return nil
 	}
 	result, err := s.m.pg.SubmitMessage(r.Context(), submitIn, hook)
 	if err != nil {
@@ -5652,6 +5657,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, mentionMessageResponse{Status: "replayed", CommittedMessage: result})
 		return
 	}
+	// SubmitMessage has committed the transcript row. Broadcast it now so the
+	// sender (and every other live viewer) renders the human turn immediately,
+	// instead of waiting for a history refetch.
+	s.engine.publishActivity(t, humanTurn)
 	mode, reply, claimed := s.dispatchCommittedOutboxNow(r.Context(), result.MessageUID, db.PipelineTaskAgent)
 	if claimed && mode == "rule" {
 		writeJSON(w, 200, mentionMessageResponse{Status: "completed", Mode: "rule", Reply: reply, CommittedMessage: result})
