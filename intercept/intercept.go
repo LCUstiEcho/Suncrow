@@ -1436,7 +1436,9 @@ func (i *Interceptor) pendingPolicyStale(detail *db.InterceptDetail) (bool, erro
 			i.Invalidate()
 		}
 	}
-	if detail.RuleID != nil && *detail.RuleID != 0 {
+	// A target request is about the target; a merged ask rule is incidental and
+	// is re-evaluated through the current blocking policy below.
+	if detail.DecisionSource != "target" && detail.RuleID != nil && *detail.RuleID != 0 {
 		r, err := i.db.GetInterceptRule(*detail.RuleID)
 		if err != nil {
 			return true, nil
