@@ -235,7 +235,7 @@ function RulesOverview({
   const enabledCount = (action: InterceptAction) => t("{count} enabled", { count: stats.byAction[action].enabled });
   const unfiltered = !queryActive && riskFilter === "all";
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
         <RuleStat
           label={t("Total rules")}
@@ -283,30 +283,37 @@ function RulesOverview({
           onClick={() => onAction(actionFilter === "allow" ? "all" : "allow")}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[11px] text-muted-foreground">{t("Risk distribution")}</span>
-        {RULE_RISK_LEVELS.map((level) => {
-          const meta = statusMeta("severity", level);
-          const counts = stats.byRisk[level];
-          const active = !queryActive && riskFilter === level;
-          return (
-            <button
-              key={level}
-              type="button"
-              onClick={() => onRisk(active ? "all" : level)}
-              aria-pressed={active}
-              title={`${meta.label} · ${t("{count} enabled", { count: counts.enabled })}`}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-all hover:brightness-105 focus-visible:outline-none focus-visible:ring-2",
-                toneClasses[meta.tone],
-                active ? "ring-2 ring-foreground/40" : "",
-              )}
-            >
-              {meta.label}
-              <span className="tabular-nums opacity-80">{counts.total}</span>
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="mr-0.5 text-xs font-medium text-muted-foreground">{t("Risk distribution")}</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {RULE_RISK_LEVELS.map((level) => {
+            const meta = statusMeta("severity", level);
+            const counts = stats.byRisk[level];
+            const active = !queryActive && riskFilter === level;
+            return (
+              <button
+                key={level}
+                type="button"
+                onClick={() => onRisk(active ? "all" : level)}
+                aria-pressed={active}
+                title={`${meta.label} · ${t("{count} enabled", { count: counts.enabled })}`}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                  toneClasses[meta.tone],
+                  active ? "ring-2 ring-foreground/40 ring-offset-1 ring-offset-card" : "",
+                )}
+              >
+                <span>{meta.label}</span>
+                <span className="rounded-full bg-foreground/10 px-1.5 py-px text-[10px] font-semibold leading-none tabular-nums">
+                  {counts.total}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <span className="ml-auto whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
+          {t("{count} enabled", { count: stats.enabled })}
+        </span>
       </div>
     </div>
   );
@@ -936,7 +943,7 @@ export default function InterceptPage() {
         >
           <Card className="flex min-h-[18rem] flex-1 flex-col overflow-hidden py-0">
             {!loading ? (
-              <div className="shrink-0 border-b px-3 py-2">
+              <div className="shrink-0 border-b bg-muted/15 px-3 py-3">
                 <RulesOverview
                   stats={stats}
                   actionFilter={actionFilter}
@@ -951,8 +958,8 @@ export default function InterceptPage() {
               </div>
             ) : null}
 
-            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
-              <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2.5">
+              <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={query}
@@ -972,49 +979,58 @@ export default function InterceptPage() {
                   </button>
                 )}
               </div>
-              <Select value={actionFilter} onValueChange={(v) => setActionFilter(v as RuleActionFilter)}>
-                <SelectTrigger size="sm" className="w-[128px] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t("All actions")}</SelectItem>
-                  <SelectItem value="deny">{t("Block")}</SelectItem>
-                  <SelectItem value="ask">{t("Ask")}</SelectItem>
-                  <SelectItem value="allow">{t("Allow")}</SelectItem>
-                </SelectContent>
-              </Select>
-              <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as RuleStatusFilter)}>
-                <SelectTrigger size="sm" className="w-[128px] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t("All statuses")}</SelectItem>
-                  <SelectItem value="enabled">{t("Enabled")}</SelectItem>
-                  <SelectItem value="disabled">{t("Disabled")}</SelectItem>
-                </SelectContent>
-              </Select>
-              <Select value={riskFilter} onValueChange={(v) => setRiskFilter(v as RuleRiskFilter)}>
-                <SelectTrigger size="sm" className="w-[136px] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t("All risk levels")}</SelectItem>
-                  {RULE_RISK_LEVELS.map((level) => (
-                    <SelectItem key={level} value={level}>
-                      {statusMeta("severity", level).label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {t("{shown} of {total} rules", { shown: rows.length, total: rules.length })}
-              </span>
-              {filtersActive && (
-                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={clearFilters}>
-                  <XIcon className="h-3.5 w-3.5" />
-                  {t("Clear filters")}
-                </Button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Select value={actionFilter} onValueChange={(v) => setActionFilter(v as RuleActionFilter)}>
+                  <SelectTrigger className="h-8 w-[128px] text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t("All actions")}</SelectItem>
+                    <SelectItem value="deny">{t("Block")}</SelectItem>
+                    <SelectItem value="ask">{t("Ask")}</SelectItem>
+                    <SelectItem value="allow">{t("Allow")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as RuleStatusFilter)}>
+                  <SelectTrigger className="h-8 w-[128px] text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t("All statuses")}</SelectItem>
+                    <SelectItem value="enabled">{t("Enabled")}</SelectItem>
+                    <SelectItem value="disabled">{t("Disabled")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select value={riskFilter} onValueChange={(v) => setRiskFilter(v as RuleRiskFilter)}>
+                  <SelectTrigger className="h-8 w-[128px] text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t("All risk levels")}</SelectItem>
+                    {RULE_RISK_LEVELS.map((level) => (
+                      <SelectItem key={level} value={level}>
+                        {statusMeta("severity", level).label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="ml-auto flex items-center gap-1.5">
+                <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                  {t("{shown} of {total} rules", { shown: rows.length, total: rules.length })}
+                </span>
+                {filtersActive && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 rounded-lg px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={clearFilters}
+                  >
+                    <XIcon className="h-3.5 w-3.5" />
+                    {t("Clear filters")}
+                  </Button>
+                )}
+              </div>
             </div>
 
             <CardContent className="min-h-0 flex-1 overflow-auto p-0 [&_[data-slot=table-container]]:overflow-visible">
