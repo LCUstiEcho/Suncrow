@@ -321,7 +321,7 @@ export function FindingsTable({
 
   return (
     /* Fixed column widths keep expanded content from stretching the table; narrow screens scroll horizontally inside the table only. */
-    <Table className="min-w-[75rem] table-fixed" containerClassName={containerClassName}>
+    <Table className="min-w-[75rem] table-fixed" containerClassName={cn(containerClassName, "@container")}>
       <TableHeader className="sticky top-0 z-10 bg-card">
         <TableRow>
           <TableHead className="w-8">
@@ -335,9 +335,9 @@ export function FindingsTable({
           <TableHead className="w-20">{t("Severity")}</TableHead>
           <TableHead className="w-[34%]">{t("Vulnerability")}</TableHead>
           <TableHead className="w-[13%]">{t("Asset")}</TableHead>
-          <TableHead className="w-28 text-center">{t("Status")}</TableHead>
-          <TableHead className="w-36 text-center">{t("Report")}</TableHead>
-          <TableHead className="w-[11%]">{t("Task")}</TableHead>
+          <TableHead className="w-26 text-center">{t("Status")}</TableHead>
+          <TableHead className="w-32 text-center">{t("Report")}</TableHead>
+          <TableHead className="w-[14%] @min-[106rem]:w-auto">{t("Task")}</TableHead>
           <TableHead className="w-24">{t("Time")}</TableHead>
           <TableHead className="w-48">{t("Actions")}</TableHead>
         </TableRow>
@@ -444,12 +444,12 @@ export function FindingsTable({
                     <span className="text-muted-foreground">—</span>
                   )}
                 </TableCell>
-                <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
+                <TableCell className="px-1 text-center" onClick={(e) => e.stopPropagation()}>
                   {f.finding_id ? (
                     <Select value={f.status} onValueChange={(v) => onStatusChange(f, v as FindingStatus)}>
                       <SelectTrigger
                         size="sm"
-                        className="mx-auto h-7 w-fit max-w-full justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                        className="mx-auto h-7 w-fit max-w-full justify-center gap-0.5 border-none bg-transparent px-0.5 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
                       >
                         <StatusBadge domain="finding" value={f.status} dot />
                       </SelectTrigger>
@@ -465,7 +465,7 @@ export function FindingsTable({
                     <StatusBadge domain="finding" value={f.status} dot />
                   )}
                 </TableCell>
-                <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
+                <TableCell className="px-1 text-center" onClick={(e) => e.stopPropagation()}>
                   {f.finding_id ? (
                     <Select
                       value={f.report_state ?? "none"}
@@ -473,7 +473,7 @@ export function FindingsTable({
                     >
                       <SelectTrigger
                         size="sm"
-                        className="mx-auto h-7 w-fit max-w-full justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                        className="mx-auto h-7 w-fit max-w-full justify-center gap-0.5 border-none bg-transparent px-0.5 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
                       >
                         <ReportStateBadge state={f.report_state} />
                       </SelectTrigger>
