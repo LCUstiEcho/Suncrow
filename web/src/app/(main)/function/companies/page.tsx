@@ -313,6 +313,7 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
         onOpenChange={setAuthorizationOpen}
         companies={[company]}
         defaultCompany={company.id}
+        context="risk"
         onDone={onSaved}
       />
     </Card>

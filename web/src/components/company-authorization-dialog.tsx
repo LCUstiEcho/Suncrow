@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { RefreshCwIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +18,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -50,12 +49,17 @@ function AuthorizationStatusBadge({ status }: { status: CompanyAuthorization["st
   );
 }
 
+type DurationPreset = "7" | "30" | "90" | "custom";
+
+const DURATION_PRESETS: DurationPreset[] = ["7", "30", "90", "custom"];
+
 export function CompanyAuthorizationDialog({
   open,
   onOpenChange,
   companies,
   defaultCompany,
   startCreating = false,
+  context = "proxy",
   onDone,
 }: {
   open: boolean;
@@ -63,8 +67,16 @@ export function CompanyAuthorizationDialog({
   companies?: Company[];
   defaultCompany?: number;
   startCreating?: boolean;
+  context?: "risk" | "proxy";
   onDone: () => void;
 }) {
+  const isRisk = context === "risk";
+  const durationLabels: Record<DurationPreset, string> = {
+    "7": t("7 days"),
+    "30": t("30 days"),
+    "90": t("90 days"),
+    custom: t("Custom"),
+  };
   const [loadedCompanies, setLoadedCompanies] = React.useState<Company[]>([]);
   const [company, setCompany] = React.useState("");
   const [items, setItems] = React.useState<CompanyAuthorization[]>([]);
@@ -75,12 +87,16 @@ export function CompanyAuthorizationDialog({
   const [reference, setReference] = React.useState("");
   const [startsAt, setStartsAt] = React.useState(() => localInputValue(new Date()));
   const [endsAt, setEndsAt] = React.useState(() => localInputValue(new Date(Date.now() + 30 * 86400 * 1000)));
+  const [duration, setDuration] = React.useState<DurationPreset>("30");
+  const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [documentURL, setDocumentURL] = React.useState("");
   const [domains, setDomains] = React.useState("");
   const [cidrs, setCIDRs] = React.useState("");
 
   const options = companies && companies.length > 0 ? companies : loadedCompanies;
   const firstCompanyID = options[0]?.id ?? 0;
+  const selectedCompany = options.find((item) => String(item.id) === company);
+  const lockCompany = isRisk && Boolean(defaultCompany);
 
   const load = React.useCallback(async (companyID: number) => {
     setLoading(true);
@@ -117,6 +133,15 @@ export function CompanyAuthorizationDialog({
     const selected = defaultCompany ? String(defaultCompany) : firstCompanyID ? String(firstCompanyID) : "";
     setCompany(selected);
     setCreating(startCreating);
+    setReference("");
+    setDocumentURL("");
+    setDomains("");
+    setCIDRs("");
+    setDuration("30");
+    setAdvancedOpen(false);
+    const now = new Date();
+    setStartsAt(localInputValue(now));
+    setEndsAt(localInputValue(new Date(now.getTime() + 30 * 86400 * 1000)));
     if (selected) void load(Number(selected));
   }, [open, defaultCompany, firstCompanyID, startCreating, load]);
 
@@ -124,6 +149,15 @@ export function CompanyAuthorizationDialog({
     setCompany(value);
     setCreating(false);
     if (value) void load(Number(value));
+  }
+
+  function applyDuration(value: DurationPreset) {
+    setDuration(value);
+    if (value === "custom") return;
+    const now = new Date();
+    const days = Number(value);
+    setStartsAt(localInputValue(now));
+    setEndsAt(localInputValue(new Date(now.getTime() + days * 86400 * 1000)));
   }
 
   async function submit(event: React.FormEvent) {
@@ -150,13 +184,17 @@ export function CompanyAuthorizationDialog({
         scope: { domains: splitScopeLines(domains), cidrs: splitScopeLines(cidrs) },
       });
       toast.success(t("Authorization recorded"));
-      setCreating(false);
       setReference("");
       setDocumentURL("");
       setDomains("");
       setCIDRs("");
-      await load(companyID);
       onDone();
+      if (isRisk) {
+        onOpenChange(false);
+        return;
+      }
+      setCreating(false);
+      await load(companyID);
     } catch (err) {
       toast.error(t("Failed to create authorization: {error}", { error: (err as Error).message }));
     } finally {
@@ -187,50 +225,49 @@ export function CompanyAuthorizationDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{t("Company authorizations")}</DialogTitle>
+          <DialogTitle>{isRisk ? t("Risk verification authorization") : t("Company authorizations")}</DialogTitle>
           <DialogDescription>
-            {t(
-              "An active authorization window is required before any active testing (read-only verification, POC validation or scan tasks) can run. An optional scope snapshot can only narrow the approved company scope.",
-            )}
+            {isRisk
+              ? t(
+                  "Risk review does not need authorization. Only read-only and POC verification require an active company authorization window.",
+                )
+              : t(
+                  "An active authorization window is required before any active testing (read-only verification, POC validation or scan tasks) can run. An optional scope snapshot can only narrow the approved company scope.",
+                )}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={company} onValueChange={selectCompany}>
-            <SelectTrigger className="w-56">
-              <SelectValue placeholder={t("Select a company")} />
-            </SelectTrigger>
-            <SelectContent>
-              {options.map((item) => (
-                <SelectItem key={item.id} value={String(item.id)}>
-                  {item.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            size="sm"
-            variant={creating ? "outline" : "default"}
-            onClick={() => setCreating((v) => !v)}
-          >
-            {creating ? t("Cancel") : t("New authorization")}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => company && void load(Number(company))}
-            disabled={loading}
-          >
-            <RefreshCwIcon className="size-4" /> {t("Refresh")}
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {lockCompany ? (
+            <div className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="text-muted-foreground shrink-0">{t("Company")}</span>
+              <span className="truncate font-medium">{selectedCompany?.name ?? `#${company}`}</span>
+            </div>
+          ) : (
+            <Select value={company} onValueChange={selectCompany}>
+              <SelectTrigger className="w-64">
+                <SelectValue placeholder={t("Select a company")} />
+              </SelectTrigger>
+              <SelectContent>
+                {options.map((item) => (
+                  <SelectItem key={item.id} value={String(item.id)}>
+                    {item.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {!creating && (
+            <Button type="button" size="sm" onClick={() => setCreating(true)}>
+              {t("New authorization")}
+            </Button>
+          )}
         </div>
 
         {creating && (
-          <form onSubmit={submit} className="space-y-3 rounded-md border p-3">
+          <form onSubmit={submit} className="space-y-4 rounded-lg border p-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label htmlFor="auth-by">{t("Authorized by")}</Label>
@@ -250,122 +287,155 @@ export function CompanyAuthorizationDialog({
                   placeholder="SOW-2026-014"
                 />
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="auth-start">{t("Starts at")}</Label>
-                <Input
-                  id="auth-start"
-                  type="datetime-local"
-                  value={startsAt}
-                  onChange={(e) => setStartsAt(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="auth-end">{t("Ends at")}</Label>
-                <Input id="auth-end" type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} />
-              </div>
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="auth-url">{t("Document URL (optional)")}</Label>
-              <Input
-                id="auth-url"
-                value={documentURL}
-                onChange={(e) => setDocumentURL(e.target.value)}
-                placeholder="https://…"
-              />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label htmlFor="auth-domains">{t("Scope domains (optional)")}</Label>
-                <Textarea
-                  id="auth-domains"
-                  rows={4}
-                  value={domains}
-                  onChange={(e) => setDomains(e.target.value)}
-                  placeholder={"corp.example\nlab.example"}
-                />
+
+            <div className="space-y-2">
+              <Label>{t("Valid for")}</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {DURATION_PRESETS.map((preset) => (
+                  <Button
+                    key={preset}
+                    type="button"
+                    size="sm"
+                    variant={duration === preset ? "default" : "outline"}
+                    onClick={() => applyDuration(preset)}
+                  >
+                    {durationLabels[preset]}
+                  </Button>
+                ))}
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="auth-cidrs">{t("Scope CIDRs (optional)")}</Label>
-                <Textarea
-                  id="auth-cidrs"
-                  rows={4}
-                  value={cidrs}
-                  onChange={(e) => setCIDRs(e.target.value)}
-                  placeholder={"10.10.0.0/16\n192.168.20.0/24"}
-                />
-              </div>
+              {duration === "custom" ? (
+                <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="auth-start">{t("Starts at")}</Label>
+                    <Input
+                      id="auth-start"
+                      type="datetime-local"
+                      value={startsAt}
+                      onChange={(e) => setStartsAt(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="auth-end">{t("Ends at")}</Label>
+                    <Input
+                      id="auth-end"
+                      type="datetime-local"
+                      value={endsAt}
+                      onChange={(e) => setEndsAt(e.target.value)}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <p className="text-muted-foreground text-xs">
+                  {t("Takes effect immediately and expires at {time}", {
+                    time: new Date(endsAt).toLocaleString(),
+                  })}
+                </p>
+              )}
             </div>
-            <p className="text-muted-foreground text-xs">
-              {t("Leave both scope fields empty to use the whole approved company scope.")}
-            </p>
+
+            <div>
+              <button
+                type="button"
+                className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs"
+                onClick={() => setAdvancedOpen((v) => !v)}
+              >
+                <ChevronDownIcon
+                  className={
+                    advancedOpen ? "size-3.5 rotate-180 transition-transform" : "size-3.5 transition-transform"
+                  }
+                />
+                {t("Advanced options")}
+              </button>
+              {advancedOpen && (
+                <div className="mt-3 space-y-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="auth-url">{t("Document URL (optional)")}</Label>
+                    <Input
+                      id="auth-url"
+                      value={documentURL}
+                      onChange={(e) => setDocumentURL(e.target.value)}
+                      placeholder="https://…"
+                    />
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="auth-domains">{t("Scope domains (optional)")}</Label>
+                      <Textarea
+                        id="auth-domains"
+                        rows={3}
+                        value={domains}
+                        onChange={(e) => setDomains(e.target.value)}
+                        placeholder={"corp.example\nlab.example"}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="auth-cidrs">{t("Scope CIDRs (optional)")}</Label>
+                      <Textarea
+                        id="auth-cidrs"
+                        rows={3}
+                        value={cidrs}
+                        onChange={(e) => setCIDRs(e.target.value)}
+                        placeholder={"10.10.0.0/16\n192.168.20.0/24"}
+                      />
+                    </div>
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    {t("Leave both scope fields empty to use the whole approved company scope.")}
+                  </p>
+                </div>
+              )}
+            </div>
+
             <DialogFooter>
+              {items.length > 0 && (
+                <Button type="button" variant="outline" onClick={() => setCreating(false)} disabled={busy}>
+                  {t("Cancel")}
+                </Button>
+              )}
               <Button type="submit" disabled={busy}>
-                {busy ? t("Saving…") : t("Record authorization")}
+                {busy ? t("Saving…") : t("Confirm authorization")}
               </Button>
             </DialogFooter>
           </form>
         )}
 
-        <div className="overflow-hidden rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("Reference")}</TableHead>
-                <TableHead>{t("Window")}</TableHead>
-                <TableHead>{t("Scope")}</TableHead>
-                <TableHead>{t("Status")}</TableHead>
-                <TableHead className="text-right">{t("Action")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                    {t("Loading…")}
-                  </TableCell>
-                </TableRow>
-              ) : items.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                    {t("No authorizations yet. Create one before binding a task.")}
-                  </TableCell>
-                </TableRow>
-              ) : (
-                items.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell>
-                      <div className="font-medium">{item.authorization_ref}</div>
-                      <div className="text-muted-foreground text-xs">{item.authorized_by}</div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div>{new Date(item.starts_at).toLocaleString()}</div>
-                      <div className="text-muted-foreground">{new Date(item.ends_at).toLocaleString()}</div>
-                    </TableCell>
-                    <TableCell className="text-xs">
+        {items.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-muted-foreground text-xs font-medium">{t("Authorization history")}</div>
+            <div className="divide-y rounded-lg border">
+              {items.map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-medium">{item.authorization_ref}</span>
+                      <AuthorizationStatusBadge status={item.status} />
+                    </div>
+                    <div className="text-muted-foreground truncate text-xs">
+                      {item.authorized_by} · {new Date(item.starts_at).toLocaleDateString()} –{" "}
+                      {new Date(item.ends_at).toLocaleDateString()} ·{" "}
                       {item.scope_entries > 0
                         ? t("{count} snapshot entries", { count: item.scope_entries })
                         : t("Whole company scope")}
-                    </TableCell>
-                    <TableCell>
-                      <AuthorizationStatusBadge status={item.status} />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy || !item.active}
-                        onClick={() => void revoke(item)}
-                      >
-                        {t("Revoke")}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || !item.active}
+                    onClick={() => void revoke(item)}
+                  >
+                    {t("Revoke")}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {loading && items.length === 0 && (
+          <p className="text-muted-foreground py-2 text-center text-xs">{t("Loading…")}</p>
+        )}
       </DialogContent>
     </Dialog>
   );

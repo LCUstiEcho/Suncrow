@@ -2904,6 +2904,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
         onOpenChange={setAuthorizationOpen}
         defaultCompany={companyId ?? undefined}
         startCreating
+        context="risk"
         onDone={reload}
       />
     </div>
