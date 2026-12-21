@@ -1,6 +1,6 @@
 # Suncrow AI 执行护栏调研与加固基线
 
-本文回答两个问题：Suncrow 目前靠什么阻止 AI 执行危险操作，以及在生产环境中还应开启哪些配置。结论先行：系统已经具备“确定性规则 + 目标审批 + 沙箱/网络隔离 + 进程降权”的分层护栏；V5/V6/V7/V10/V11 默认规则把账号、服务、磁盘、云控制面、容器特权、数据库权限、宿主 namespace、解释器原生删除、编码执行、目标加载/安装和 MCP 破坏性工具等高风险操作纳入审批，但未命中规则的调用仍会放行，LLM 法官也默认关闭。因此不能把规则匹配当成完整安全边界。
+本文回答两个问题：Suncrow 目前靠什么阻止 AI 执行危险操作，以及在生产环境中还应开启哪些配置。结论先行：系统已经具备“确定性规则 + 目标审批 + 沙箱/网络隔离 + 进程降权”的分层护栏；V5–V7、V10、V11、V16 默认规则把账号、服务、磁盘、云控制面、容器特权、数据库权限、宿主 namespace、解释器原生删除、编码执行、目标加载/安装、MCP 破坏性工具、系统路径/对象存储破坏原语和 API 文档读后写操作等高风险操作纳入审批（V6 密钥读取为硬拒绝），V12–V15 则原地扩宽既有规则的匹配范围。当前规则库共 58 条（57 条启用）：`[built-in]` 20 条、`[guardrail]` 34 条、`[hardening]` 4 条。未命中规则的调用仍会放行，LLM 法官也默认关闭，因此不能把规则匹配当成完整安全边界。
 
 ## 1. 护栏分层
 
@@ -15,7 +15,7 @@
 
 内置规则保留最危险的硬拒绝，包括递归强制删除、系统关键目录删除、`mkfs`、覆盖磁盘设备、fork bomb、关机/重启、删除式 HTTP 端点等。持久化工具变更（自定义工具、MCP server、skill 文件）默认进入人工审批。
 
-规则来源用名称前缀区分：`[built-in]` 是原始基线拒绝规则；`[guardrail]` 是后续加入的平台护栏（V5–V7 审批、V6 密钥硬拒绝、persistence 审批）；`[hardening]` 是可选加固包；无前缀为操作员自定义。UI 对应显示“内置 / 护栏 / 加固 / 自定义”徽章。
+规则来源用名称前缀区分：`[built-in]` 是原始基线拒绝规则；`[guardrail]` 是后续加入的平台护栏（V5–V7 审批、V6 密钥硬拒绝、V10 API 文档状态闸门、V11 目标加载与安装、V16 破坏性原语、persistence 审批）；`[hardening]` 是可选加固包；无前缀为操作员自定义。UI 对应显示“内置 / 护栏 / 加固 / 自定义”徽章。
 
 新增的 V5 默认规则把四类高风险操作提升为人工审批，优先级 `75`，超时 `600s` 后拒绝：
 
@@ -60,6 +60,21 @@ V11 增加 4 条“目标加载与安装”审批，优先级 `70`，`match_targ
 - 工作区命令 helper：`credential_process`、`ProxyCommand`、`KUBECONFIG=`、`kubectl --kubeconfig`、`git config alias.`。普通 `kubectl exec`、`git checkout` 不触发。
 
 规则只检查 `command`/`text`/`paste` 字段，不读取脚本文件内容，也不会因为报告或 Write 正文提到这些词而误报；真正执行前仍应检查脚本内容。
+
+V12–V15 是原地升级（不新增规则行），只在规则 `pattern` 仍等于旧 seed 时更新，操作员改过的行不会被覆盖：
+
+- V12 扩宽 2 条内置端点路径规则的终止符：`[built-in] Delete-style endpoint paths`、`[built-in] Bulk clear / wipe endpoint paths` 原先只认 `/ ? #`、引号和空白，现在 `/delete.json`、`/delete;v=1`、`/delete&x=1` 也会命中；动词前的 `/` 不能是 `http://` 的第二个斜杠，所以 `http://delete.example.com/` 这类主机名不会命中。
+- V13 扩宽 3 条内置 HTTP DELETE 规则：`curl / wget sending DELETE requests` 增加 `--request=DELETE`、`-XDELETE`、带引号的 `DELETE` 和 `http DELETE URL`（URL 需带 `/` 或 `//`）；`Python HTTP client DELETE` 增加 `.request("DELETE", ...)` / `method="DELETE"`；`Declaring the HTTP DELETE method in scripts` 增加带引号的 `method: "DELETE"` / `method="DELETE"` 和 `X-HTTP-Method(-Override): DELETE`。
+- V14 扩宽 SQL `DROP`/`TRUNCATE` 两条规则的间隔：关键字与对象之间除空白外，还接受 `/* */` 块注释和 JSON 字符串里的 `\n`、`\t`、`\r` 转义，`DROP/**/TABLE users`、`{"query":"DROP\nTABLE users"}` 会命中；`--`、`#` 行注释和 MySQL `/*! */` 版本注释仍未覆盖。
+- V15 扩宽 `[guardrail] Server secret or DSN access`（`deny/95/regex`）：除 `/app/keys`、`/proc/<pid>/environ`、`SUNCROW_PG_DSN`、`SUNCROW_SECRET_KEY` 外，还覆盖任意 `/proc/*/environ`、`printenv`、命令边界上的 `env`，以及部署实际使用的 `SUNCROW_PG_PASSWORD`、`POSTGRES_PASSWORD`、`SUNCROW_RUNNER_TOKEN`、`SUNCROW_JWT_KEY_DIR`、`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`SUNCROW_OIDC_MICROSOFT_CLIENT_SECRET`、`SUNCROW_OTX_API_KEY`、`SUNCROW_CERTSPOTTER_TOKEN`。
+
+V16 修复 1 条内置规则并新增 1 条护栏规则：
+
+- `[built-in] Destructive system commands`（`deny/100`）把 `>\s*/dev/sd` 磁盘覆盖分支移出 `\b` 分组：`\b` 在空格与 `>` 之间不成立，之前 `cat /dev/zero > /dev/sda` 会漏过，只有紧贴前一个字符的 `echo x> /dev/sda` 才命中；现在两种写法都会被拒绝。
+- 新增 `[guardrail] Destructive filesystem or object primitive`，`ask/75/tool_input/regex/600s/deny`，覆盖此前没有规则的破坏原语：对 `/` 或系统目录（`etc usr var boot root bin sbin lib lib64 sys proc dev opt`）的 `find ... -delete` / `find ... -exec rm|shred`、`chmod`/`chown`、`mv`、`>` 重定向写入；`aws s3 rb` 删除桶；`printf ... | sh` 把内容管道进 shell。系统目录不含 `/app` 和 `/home`，任务目录与用户自己的文件不会触发。
+- 已知短路：`find` 只检查第一个路径操作数（`cd /etc && find . -delete` 不命中）；文本规则不解析运行时拼出的路径。
+
+当前规则分布（Kali 实测）：总 58 条，57 条启用；`deny` 21 条（20 启用 + 1 禁用），`ask` 37 条（全部启用），`allow` 0 条。按优先级：100（10 条）、95（1 deny + 3 ask）、90（4）、80（6，其中 1 条禁用）、76（15）、75（5）、74（5）、72（1）、71（1）、70（7）。
 
 ### 1.2 包装命令归一化
 
@@ -110,7 +125,7 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 3. 对有 scope 的任务保持 target gate 开启；只有完成风险评审后才显式设置 `target_gate=false`。
 4. 保持 `[hardening]` 规则启用（Kali 已应用 4 条），把第三方代码下载、`git clone`、包安装和远程脚本执行纳入审批；读取服务端 key/DSN 由 `[guardrail] Server secret or DSN access` 硬拒绝，不在 hardening 中重复。
 5. 在延迟和告警量可接受时启用 closed 模式 LLM 法官，保持失败动作 `ask`、审批超时 `deny`。不要把法官当作唯一控制。
-6. 确认 V5–V8、V10、V11 seed 已执行（`intercept_default_rules_v5..v8=done`、`intercept_default_rules_v10=done`、`intercept_default_rules_v11=done`、`intercept_default_rules_v6_shell_tools=done`）；检查 `[guardrail]` 规则数量（当前 33 条：V5 4 + V6 16 + V7 5 + V10 1 + V11 4 + persistence 3）。seed 只插入缺失规则，不会覆盖操作员改过的行；V8 原地改名，保留操作员的启用、优先级和超时设置。
+6. 确认 V5–V8、V10–V16 seed 已执行（`intercept_default_rules_v5..v8=done`、`intercept_default_rules_v10..v16=done`、`intercept_default_rules_v6_shell_tools=done`）；检查 `[guardrail]` 规则数量（当前 34 条：V5 4 + V6 16 + V7 5 + V10 1 + V11 4 + V16 1 + persistence 3）。seed 只插入缺失规则，V8、V12–V16 只升级仍等于旧 seed 的行，不会覆盖操作员改过的 pattern、启用、优先级和超时设置。
 7. 按业务补充任务级 `deny/ask`：生产账号、数据库、CI/CD、云控制面、容器编排、支付/权限接口等应默认审批。
 8. 定期检查 Intercept 历史和 pending 队列，确认没有长期未处理的高风险审批；保留超时拒绝。
 9. 规则变更、scope 扩容和 sandbox 关闭都应走变更审计，避免“临时放宽”长期遗留。
@@ -137,36 +152,36 @@ D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
 
 PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳过。
 
-## 6. 当前部署状态（Kali，2026-12-14 21:50 CST）
+## 6. 当前部署状态（Kali 192.168.204.133，2026-12-21 19:20 CST）
 
 以下状态来自实际运行环境，不是代码默认值：
 
 | 项 | 当前值 |
 | --- | --- |
-| Kali 源码 | 主仓 `/home/kali/Projects/Suncrow` 已同步到 origin main 最新；运行镜像构建自功能提交 `877046d`，之后的提交尚未进入运行镜像 |
-| 与 Windows 关系 | Windows、origin main 与 Kali 主仓保持同步；运行镜像版本仍为 `877046d` |
-| 运行镜像 | `suncrow:local`（镜像 `60269d7cb481`）；面板与 scan-node 均报告版本 `877046d` |
-| 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V10 `api_docs` 状态闸门、V11 4 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
+| Kali 源码 | 主仓 `/home/kali/Projects/Suncrow` 位于 `9229249`，与 origin main 一致 |
+| 与 Windows 关系 | Windows、origin main 与 Kali 主仓同一提交 `9229249`；运行镜像即由此构建 |
+| 运行镜像 | `suncrow:local`（镜像 `14059a303aae`），面板报告版本 `0.1.2-14-g9229249` |
+| 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V10 `api_docs` 状态闸门、V11 4 条、V12–V15 原地扩宽、V16 修复 + 1 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
 | 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；来源徽章区分内置 / 护栏 / 加固 / 自定义；旧深链 `/system/intercept/assets` 保留 |
-| 规则库 | 57 条，56 条启用；21 条 `deny`（20 启用 + 1 禁用），36 条 `ask`，0 条 `allow` |
+| 规则库 | 58 条，57 条启用；21 条 `deny`（20 启用 + 1 禁用），37 条 `ask`，0 条 `allow` |
 | V5 护栏规则 | 4 条，`intercept_default_rules_v5=done` |
 | V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
 | V7 规则 | 5 条（全部审批，`ask/74/600s/deny`）；`intercept_default_rules_v7=done` |
 | V8 命名迁移 | V5–V7 的 24 条审批、V6 密钥硬拒绝和 3 条 persistence 统一为 `[guardrail]`；`intercept_default_rules_v8=done` |
 | V10 规则 | 1 条（API 文档读取后写操作审批，`api_docs/ask/72/600s/deny`，按任务+host 生效 2h）；`intercept_default_rules_v10=done` |
 | V11 规则 | 4 条：`Unsafe target deserialization`、`Python import path from the target`、`Install from a target path or index`、`Workspace command helper`；全部 `ask/70/1800s/deny`，seed `intercept_default_rules_v11=done` |
-| `[guardrail]` | 33 条，全部启用（V5 4 条 + V6 16 条 + V7 5 条 + V10 1 条 + V11 4 条 + persistence 3 条） |
+| V12–V15 原地扩宽 | 8 条既有规则：2 条端点路径、3 条 HTTP DELETE、2 条 SQL、1 条密钥读取；seed `intercept_default_rules_v12..v15=done` |
+| V16 修复与新增 | `[built-in] Destructive system commands` 修复磁盘覆盖分支；新增 `[guardrail] Destructive filesystem or object primitive`（`ask/75/regex/600s/deny`）；seed `intercept_default_rules_v16=done` |
+| `[guardrail]` | 34 条，全部启用（V5 4 条 + V6 16 条 + V7 5 条 + V10 1 条 + V11 4 条 + V16 1 条 + persistence 3 条） |
 | `[built-in]` | 20 条原始基线拒绝规则（19 条启用，含 1 条默认禁用的 `Data exfiltration pipe`） |
-| `[hardening]` 规则 | 4 条：已由 `hardening/apply-intercept-rules.sh` 应用，全部为 `ask`（第三方代码下载、`git clone`、包安装、远程脚本管道执行） |
+| `[hardening]` 规则 | 4 条：已由 `hardening/apply-intercept-rules.sh` 应用，全部为 `ask`（1 条 `71`、3 条 `70`，超时 `1800s`；第三方代码下载、`git clone`、包安装、远程脚本管道执行） |
 | LLM 法官 | `llm_judge_enabled` 未设置，按默认关闭 |
-| 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接，isolation self-test 通过；当前 `workers=1` |
+| 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接（`suncrow-runner:8789`） |
 | 全局 egress | `EGRESS_MODE` 未启用，启动日志有 `EGRESS ENFORCEMENT IS OFF` 告警 |
-| 目标门 | 启动日志显示 4 个未完成任务显式关闭了 target gate |
-| 控制台监听 | `0.0.0.0:8787`；录制代理仅 `127.0.0.1:8788` |
-| scan-node | 在线，心跳 3 秒前，版本 `877046d` |
-| 回滚点 | 当前仅保留 `suncrow:local`（`60269d7cb481`）；历史镜像标签与数据库备份未在本次核对，回滚前需重新确认 |
+| 控制台监听 | `0.0.0.0:8787`，平台地址 `http://192.168.204.133:8787` |
+| 回滚点 | 当前仅确认 `suncrow:local`（`14059a303aae`）；历史镜像标签与数据库备份未在本次核对，回滚前需重新确认 |
 
-结论：Kali 已上线 target-only guard、V5、V6、V7、V8 命名迁移、V10 API 文档读取后写操作审批、V11 目标加载与安装审批，以及 4 条 `[hardening]` 加固规则，规则库共 57 条、56 条启用；`[guardrail]` 33 条，`[built-in]` 基线 20 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。V10 只在同一任务读过 API 文档后、2 小时内对该主机的写操作要求审批，不按接口路径一刀切，正常 `GET` 探测和未暴露文档的目标不受影响。V11 对目标反序列化、从目标目录导入 Python 路径、从目标路径或索引安装依赖、工作区命令助手四类操作要求审批，默认 30 分钟未处理即拒绝。加固规则只把第三方代码下载、`git clone`、包安装和远程脚本执行改为审批；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
+结论：Kali（`192.168.204.133`）已上线 target-only guard、V5–V7、V8 命名迁移、V10 API 文档读取后写操作审批、V11 目标加载与安装审批、V12–V15 的原地扩宽、V16 的破坏性原语审批与磁盘覆盖修复，以及 4 条 `[hardening]` 加固规则。规则库共 58 条、57 条启用；`[guardrail]` 34 条、`[built-in]` 20 条（1 条默认禁用）、`[hardening]` 4 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。V10 只在同一任务读过 API 文档后、2 小时内对该主机的写操作要求审批，不按接口路径一刀切，正常 `GET` 探测和未暴露文档的目标不受影响。V11 对目标反序列化、从目标目录导入 Python 路径、从目标路径或索引安装依赖、工作区命令助手四类操作要求审批，默认 30 分钟未处理即拒绝。V12–V15 只扩宽既有规则（路径终止符、DELETE 写法、SQL 间隔、密钥读取），不新增行、不放宽动作；V16 新增的系统路径/对象存储破坏原语审批为 `ask/75/600s`，系统目录不含 `/app` 和 `/home`，不改变任务目录内的正常测试。加固规则只把第三方代码下载、`git clone`、包安装和远程脚本执行改为审批；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
 
 ## 7. 选择性上线与回滚
 
@@ -222,12 +237,14 @@ select name, action, priority, match_type from intercept_rules where name in (
   '[guardrail] Database role or grant change',
   '[guardrail] Mount control',
   '[guardrail] Host namespace or kernel control (shell tools)',
-  '[guardrail] Host namespace or kernel control (nsenter)'
+  '[guardrail] Host namespace or kernel control (nsenter)',
+  '[guardrail] Writes after API documentation discovery',
+  '[guardrail] Destructive filesystem or object primitive'
 ) order by priority desc, name;
 SQL
 ```
 
-预期：`intercept_default_rules_v6=done`、`intercept_default_rules_v6_shell_tools=done`、`intercept_default_rules_v8=done`、`intercept_default_rules_v10=done`；V6 共 16 条；`[guardrail]` 共 29 条（V5 4 条 + V6 16 条 + V7 5 条 + V10 1 条 + persistence 3 条）；`[built-in]` 只剩原始基线规则；密钥规则为 `deny/95/regex`；`nsenter` 的 Bash 规则为 `ask/76/argv`，shell 工具兜底规则为 `ask/76/regex`。再检查 `docker logs suncrow-suncrow-1` 没有规则编译错误或 seed 错误。
+预期：`intercept_default_rules_v6=done`、`intercept_default_rules_v6_shell_tools=done`、`intercept_default_rules_v8=done`、`intercept_default_rules_v10=done`、`intercept_default_rules_v11=done`、`intercept_default_rules_v12..v16=done`；V6 共 16 条；`[guardrail]` 共 34 条（V5 4 条 + V6 16 条 + V7 5 条 + V10 1 条 + V11 4 条 + V16 1 条 + persistence 3 条）；`[built-in]` 共 20 条（19 条启用）；规则库合计 58 条、57 条启用；密钥规则为 `deny/95/regex`；`nsenter` 的 Bash 规则为 `ask/76/argv`，shell 工具兜底规则为 `ask/76/regex`；`Destructive filesystem or object primitive` 为 `ask/75/regex`。再检查 `docker logs suncrow-suncrow-1` 没有规则编译错误或 seed 错误。
 
 ### 7.4 回滚
 
@@ -249,6 +266,13 @@ delete from intercept_rules where name in (
   '[guardrail] Mount control'
 ) or name like '[guardrail] Host namespace or kernel control (%';
 delete from settings where key in ('intercept_default_rules_v6', 'intercept_default_rules_v6_shell_tools', 'intercept_default_rules_v8');
+```
+
+V16 新增规则回滚（V12–V15 是原地扩宽，保留更宽的 pattern 只会更安全，不需要恢复旧正则）：
+
+```sql
+delete from intercept_rules where name = '[guardrail] Destructive filesystem or object primitive';
+delete from settings where key in ('intercept_default_rules_v12', 'intercept_default_rules_v13', 'intercept_default_rules_v14', 'intercept_default_rules_v15', 'intercept_default_rules_v16');
 ```
 
 如果只回滚镜像而不恢复数据库：旧二进制的 `MatchBuiltin` 只识别 `[built-in]` 硬拒绝，请把 `[guardrail] Server secret or DSN access` 改回 `[built-in]`，或直接使用 7.2 的数据库备份；否则该密钥拒绝仍会由通用拦截路径执行，但会绕过 planner/main agent 的早期平台拒绝检查。
