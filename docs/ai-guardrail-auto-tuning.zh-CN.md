@@ -102,7 +102,7 @@
 - 审计：自动放行写入 `intercept_pending`，`status=allowed`、`decision_source=repeat`、`decided_by=auto`，在审批记录中显示为「重复批准」，并从人工审批统计中排除。
 - 失败关闭：若审计记录写入失败，不复用授权，回退到正常人工审批流程。
 
-> 本轮 Review 补充的安全边界（目标要求，尚未通过代码实现）：当前资格判断只检查 action、规则 ID、风险等级和 `ConfigDigest`，没有携带门禁来源或“可复用/不可复用”属性。API 文档写门禁规则本身是 `medium`，并可能在普通规则已经给出 `ask` 时只保留胜出规则，因此开启 TTL 后存在把状态型门禁一并当作普通低/中风险审批复用的风险。完成[完整方案中的 P0.4](ai-guardrail-design-and-closed-loop.zh-CN.md#p04-审批安全治理)之前，生产环境必须保持 `intercept_repeat_approval_ttl_seconds=0`。
+> 本轮 Review 补充的安全边界（目标要求，尚未通过代码实现）：当前资格判断只检查 action、规则 ID、风险等级和 `ConfigDigest`，没有携带门禁来源或“可复用/不可复用”属性。API 文档写门禁规则本身是 `medium`，并可能在普通规则已经给出 `ask` 时只保留胜出规则，因此开启 TTL 后存在把状态型门禁一并当作普通低/中风险审批复用的风险。此外，当前 Bash 归一化只取 `command` 并折叠全部空白，可能把引号内空白不同或工作上下文不同的调用映射到同一个授权键。完成[完整方案中的 P0.4](ai-guardrail-design-and-closed-loop.zh-CN.md#p04-审批安全治理)之前，生产环境必须保持 `intercept_repeat_approval_ttl_seconds=0`。
 
 ### 2.6 候选 pattern 预览（只读）
 
