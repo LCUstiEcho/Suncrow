@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CompanyAuthorizationDialog } from "@/components/company-authorization-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -71,6 +72,9 @@ import type {
   RiskReviewSummary,
   RiskReviewVerdict,
   RiskTriageState,
+  RiskValidationJob,
+  RiskVerificationBatchItem,
+  RiskVerificationBatchResponse,
   RiskVerificationRequest,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -228,6 +232,32 @@ const REVIEW_ERROR_LABEL: Record<string, string> = {
   budget_exhausted: t("Daily budget exhausted"),
   partial_failures: t("Partial failures"),
   run_lease_expired: t("Run lease expired"),
+  match_inactive: t("Match is no longer active"),
+  triage_closed: t("Triage is closed or ignored"),
+  plane_unsupported: t("This verification level is not supported on this asset plane"),
+  poc_disabled: t("POC validation is disabled"),
+  template_not_found: t("No CVE template was found"),
+  template_unavailable: t("The scan node had no runnable CVE template"),
+  template_index_unavailable: t("Template index is unavailable"),
+  queue_full: t("Verification queue is full"),
+  risk_verification_disabled: t("Risk verification is disabled"),
+  job_failed: t("Scan job failed"),
+  job_partial: t("Scan job only partially completed"),
+  job_cancelled: t("Scan job was cancelled"),
+  job_create_failed: t("Scan job could not be created"),
+  job_start_failed: t("Scan job could not be started"),
+  scan_node_unavailable: t("Local scan node is unavailable"),
+  profile_unavailable: t("POC workflow profile is unavailable"),
+  verification_create_failed: t("Verification request could not be created"),
+  result_lookup_failed: t("Validation result lookup failed"),
+};
+
+const BATCH_OUTCOME_LABEL: Record<RiskVerificationBatchItem["outcome"], string> = {
+  queued: t("Queued"),
+  reused: t("Reused existing request"),
+  blocked: t("Blocked"),
+  skipped: t("Skipped"),
+  rate_limited: t("Queue limit reached"),
 };
 
 function reviewErrorText(code: string): string {
@@ -247,6 +277,31 @@ function verificationGateMessage(reasonCode: string, count: number): string {
       return t("Automatic verification is active, but its concurrency limit is full.");
     default:
       return t("Automatic verification is waiting for its authorization prerequisites.");
+  }
+}
+
+function authorizationShortTime(value?: string): string {
+  return value ? value.replace("T", " ").slice(0, 16) : "";
+}
+
+function companyAuthorizationNotice(status: NonNullable<RiskReviewSummary["company_authorization"]>): string {
+  switch (status.state) {
+    case "expired":
+      return t("Company authorization expired at {time}. Active verification is paused until it is renewed.", {
+        time: authorizationShortTime(status.ends_at),
+      });
+    case "scheduled":
+      return t("Company authorization starts at {time}. Active verification is unavailable before that.", {
+        time: authorizationShortTime(status.starts_at),
+      });
+    case "revoked":
+      return t(
+        "Company authorization was revoked. Active verification is paused until a new authorization is recorded.",
+      );
+    default:
+      return t(
+        "This company has no active authorization window. Risks can still be reviewed, but read-only and POC verification require one.",
+      );
   }
 }
 
@@ -297,6 +352,17 @@ function verificationSummary(req: RiskVerificationRequest): string {
   if (req.status === "cancelled" && req.error_code)
     return `${VERIFY_STATUS_LABEL.cancelled} · ${reviewErrorText(req.error_code)}`;
   return VERIFY_STATUS_LABEL[req.status];
+}
+
+function validationSummary(job: RiskValidationJob): string {
+  if (job.status === "completed") {
+    const base = VERIFY_RESULT_LABEL[job.result] ?? job.result;
+    return job.confirmation_level ? `${base} · ${VERIFY_CONFIRMATION_LABEL[job.confirmation_level]}` : base;
+  }
+  if ((job.status === "failed" || job.status === "cancelled") && job.error_code) {
+    return `${VERIFY_STATUS_LABEL[job.status]} · ${reviewErrorText(job.error_code)}`;
+  }
+  return VERIFY_STATUS_LABEL[job.status];
 }
 
 function runProcessedCount(run: RiskReviewRun): number {
@@ -389,10 +455,19 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     reason: string;
     transitioned: boolean;
   } | null>(null);
-  const [verifyTarget, setVerifyTarget] = React.useState<RiskReviewSuggestion | null>(null);
+  const [verifyTarget, setVerifyTarget] = React.useState<{ id: number; cve_id: string } | null>(null);
   const [verifyMode, setVerifyMode] = React.useState<"detect_only" | "template_scan">("detect_only");
   const [verifyChecks, setVerifyChecks] = React.useState<string[]>(["http_fingerprint", "version_probe"]);
   const [verifyConfirm, setVerifyConfirm] = React.useState(false);
+  const [selectedIDs, setSelectedIDs] = React.useState<number[]>([]);
+  const [batchLevel, setBatchLevel] = React.useState<"read_only" | "poc" | null>(null);
+  const [batchConfirm, setBatchConfirm] = React.useState(false);
+  const [batchBusy, setBatchBusy] = React.useState(false);
+  const [batchResult, setBatchResult] = React.useState<RiskVerificationBatchResponse | null>(null);
+  const [batchOnlyQueued, setBatchOnlyQueued] = React.useState(false);
+  const [authorizationOpen, setAuthorizationOpen] = React.useState(false);
+  const [pocTarget, setPocTarget] = React.useState<RiskIntelQueueItem | null>(null);
+  const [pocConfirm, setPocConfirm] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [reloadTick, setReloadTick] = React.useState(0);
   const [detail, setDetail] = React.useState<RiskIntelMatchDetail | null>(null);
@@ -456,6 +531,24 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     void load();
     return setVisibleInterval(load, 30_000);
   }, [load, reloadTick]);
+
+  const selectionScope = [
+    companyId,
+    evidence,
+    exploitScore,
+    linked,
+    query,
+    reviewStatus,
+    reviewVerdict,
+    severity,
+    state,
+    strength,
+  ].join("|");
+
+  React.useEffect(() => {
+    void selectionScope;
+    setSelectedIDs([]);
+  }, [selectionScope]);
 
   const openDetail = React.useCallback(async (id: number) => {
     setDetailLoading(true);
@@ -806,13 +899,25 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     }
   };
 
-  const openVerifyDialog = (suggestion: RiskReviewSuggestion, sourceDetail: RiskIntelMatchDetail | null = detail) => {
-    setVerifyTarget(suggestion);
-    setVerifyMode("detect_only");
-    const planChecks = suggestion.verification_plan?.checks ?? [];
+  const openVerifyDialog = (
+    suggestion: RiskReviewSuggestion | null,
+    sourceDetail: RiskIntelMatchDetail | null = detail,
+  ) => {
+    if (!sourceDetail) return;
+    setVerifyTarget({
+      id: suggestion?.id ?? sourceDetail.verification_plan?.suggestion_id ?? 0,
+      cve_id: suggestion?.cve_id ?? sourceDetail.match.cve_id,
+    });
+    const planChecks = suggestion?.verification_plan?.checks ?? sourceDetail.verification_plan?.read_only_checks ?? [];
     const allowed = sourceDetail?.available_checks ?? ["http_fingerprint", "version_probe", "nuclei_tech", "tls_cert"];
     const initial = planChecks.filter((check) => allowed.includes(check));
     setVerifyChecks(initial.length ? initial : ["http_fingerprint", "version_probe"]);
+    setVerifyMode(
+      suggestion?.verification_plan?.checks.includes("nuclei_tech") ||
+        sourceDetail.verification_plan?.mode === "template_scan"
+        ? "template_scan"
+        : "detect_only",
+    );
     setVerifyConfirm(false);
   };
 
@@ -845,7 +950,12 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     try {
       const request = await api.riskMatchVerification(
         detail.match.id,
-        { suggestion_id: verifyTarget.id, mode: verifyMode, checks: verifyChecks, confirm_scope: true },
+        {
+          suggestion_id: verifyTarget.id > 0 ? verifyTarget.id : undefined,
+          mode: verifyMode,
+          checks: verifyChecks,
+          confirm_scope: true,
+        },
         `risk-verify-${detail.match.id}-${Date.now()}`,
       );
       toast.success(t("Verification request #{id} created", { id: request.id }));
@@ -874,6 +984,74 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     }
   };
 
+  const cancelValidation = async (job: RiskValidationJob) => {
+    if (!detail) return;
+    try {
+      await api.riskValidationCancel(job.id);
+      toast.success(t("Verification cancelled"));
+      await openDetail(detail.match.id);
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to cancel verification"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  };
+
+  const submitPOCVerification = async () => {
+    if (!pocTarget || !pocConfirm || saving) return;
+    setSaving(true);
+    try {
+      const job = await api.riskMatchPOCVerification(
+        pocTarget.id,
+        { confirm_scope: true },
+        `risk-poc-${pocTarget.id}-${Date.now()}`,
+      );
+      toast.success(t("POC validation job #{id} queued", { id: job.id }));
+      setPocTarget(null);
+      setPocConfirm(false);
+      if (detail?.match.id === pocTarget.id) await openDetail(pocTarget.id);
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to start POC validation"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitBatchVerification = async () => {
+    if (!batchLevel || !batchConfirm || batchBusy || selectedIDs.length === 0) return;
+    setBatchBusy(true);
+    try {
+      const result = await api.riskVerificationBatch({
+        match_ids: selectedIDs,
+        level: batchLevel,
+        confirm_scope: true,
+        idempotency_key: `risk-batch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+      });
+      setBatchResult(result);
+      setBatchOnlyQueued(false);
+      setBatchLevel(null);
+      setBatchConfirm(false);
+      setSelectedIDs([]);
+      toast.success(
+        t("Batch submitted: {queued} queued, {reused} reused", {
+          queued: result.summary.queued,
+          reused: result.summary.reused,
+        }),
+      );
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to submit batch verification"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   const totalOpen = (counts.pending_review ?? 0) + (counts.in_review ?? 0);
   const activeSuggestions = detail ? detail.review_suggestions.filter((item) => item.status === "active") : [];
   const ruleSuggestion = activeSuggestions.find((item) => item.source === "rule") ?? null;
@@ -883,7 +1061,6 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   );
   const olderSuggestions = detail ? detail.review_suggestions.filter((item) => !currentLayerIds.has(item.id)) : [];
   const weakHiddenCount = strength === "reliable" ? (summary?.match_strength_counts?.weak ?? 0) : 0;
-  const authorizationHref = companyId ? `/proxy/coverage?company=${companyId}` : "/proxy/coverage";
   const verificationGate = summary?.verification_gate;
   const verificationGateBlocked =
     Boolean(summary?.verify_auto) &&
@@ -892,6 +1069,50 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     falsePositiveDetail?.review_suggestions.find(
       (item) => item.status === "active" && !item.stale && item.recommended_action === "verify",
     ) ?? null;
+  const pageItems = page?.items ?? [];
+  const selectedSet = new Set(selectedIDs);
+  const selectedItems = pageItems.filter((item) => selectedSet.has(item.id));
+  const pageSelectable = pageItems.filter(
+    (item) => item.active && (item.triage_state === "pending_review" || item.triage_state === "in_review"),
+  );
+  const allPageSelected = pageSelectable.length > 0 && pageSelectable.every((item) => selectedSet.has(item.id));
+  const somePageSelected = pageSelectable.some((item) => selectedSet.has(item.id));
+  const batchQueuedIDs = new Set(
+    (batchResult?.items ?? []).filter((item) => item.outcome === "queued").map((item) => item.match_id),
+  );
+  const visibleItems = batchOnlyQueued ? pageItems.filter((item) => batchQueuedIDs.has(item.id)) : pageItems;
+  const verificationRecords = detail
+    ? [
+        ...detail.verifications.map((request) => ({
+          key: `read-only-${request.id}`,
+          kind: "read_only" as const,
+          createdAt: request.created_at,
+          request,
+        })),
+        ...(detail.validation_jobs ?? []).map((job) => ({
+          key: `poc-${job.id}`,
+          kind: "poc" as const,
+          createdAt: job.created_at,
+          job,
+        })),
+      ].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+    : [];
+
+  const toggleSelected = (id: number, checked: boolean) => {
+    setSelectedIDs((current) => {
+      if (checked) return current.includes(id) ? current : [...current, id];
+      return current.filter((value) => value !== id);
+    });
+  };
+
+  const toggleSelectPage = (checked: boolean) => {
+    setSelectedIDs((current) => {
+      if (!checked) return current.filter((id) => !pageSelectable.some((item) => item.id === id));
+      const next = new Set(current);
+      for (const item of pageSelectable) next.add(item.id);
+      return Array.from(next);
+    });
+  };
 
   const renderSuggestionActions = (suggestion: RiskReviewSuggestion) => {
     if (!detail || suggestion.stale) return null;
@@ -1036,6 +1257,32 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           </Card>
         ))}
       </div>
+
+      {companyId && summary?.company_authorization ? (
+        summary.company_authorization.state === "active" ? (
+          <div className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
+            <ShieldCheckIcon className="size-3.5" />
+            <span>
+              {t("Authorization valid until {time}", {
+                time: authorizationShortTime(summary.company_authorization.ends_at),
+              })}
+            </span>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[11px] text-amber-700 dark:text-amber-400">
+            <ShieldAlertIcon className="size-3.5 shrink-0" />
+            <span>{companyAuthorizationNotice(summary.company_authorization)}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto h-6 px-2 text-[11px]"
+              onClick={() => setAuthorizationOpen(true)}
+            >
+              {t("Configure authorization")}
+            </Button>
+          </div>
+        )
+      ) : null}
 
       <Card className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
         <div className="flex flex-wrap items-center gap-2 border-b p-3">
@@ -1192,8 +1439,13 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                 <ShieldAlertIcon className="size-3.5 shrink-0" />
                 <span>{verificationGateMessage(verificationGate.reason_code, verificationGate.candidate_count)}</span>
                 {verificationGate.reason_code !== "concurrency_limit" ? (
-                  <Button asChild variant="outline" size="sm" className="ml-auto h-6 px-2 text-[11px]">
-                    <Link href={authorizationHref}>{t("Configure authorization")}</Link>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="ml-auto h-6 px-2 text-[11px]"
+                    onClick={() => setAuthorizationOpen(true)}
+                  >
+                    {t("Configure authorization")}
                   </Button>
                 ) : null}
               </div>
@@ -1273,7 +1525,122 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-[minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_132px] gap-2 border-b bg-muted/20 px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+        {selectedIDs.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 border-b bg-primary/5 px-3 py-2 text-xs">
+            <span className="font-medium">{t("{count} selected", { count: selectedIDs.length })}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-[11px]"
+              onClick={() => {
+                setBatchLevel("read_only");
+                setBatchConfirm(false);
+              }}
+            >
+              <ShieldCheckIcon className="size-3.5" />
+              {t("Batch read-only verification")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-[11px]"
+              disabled={!summary?.poc_enabled || (summary?.poc?.templates_indexed ?? 0) === 0}
+              title={
+                !summary?.poc_enabled
+                  ? t("POC validation is disabled")
+                  : (summary?.poc?.templates_indexed ?? 0) === 0
+                    ? t("Template index is unavailable")
+                    : undefined
+              }
+              onClick={() => {
+                setBatchLevel("poc");
+                setBatchConfirm(false);
+              }}
+            >
+              <BugIcon className="size-3.5" />
+              {t("Batch POC validation")}
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setSelectedIDs([])}>
+              <XIcon className="size-3.5" />
+              {t("Clear selection")}
+            </Button>
+            {summary?.poc && !summary.poc.enabled ? (
+              <span className="text-[10px] text-muted-foreground">{t("POC validation is disabled")}</span>
+            ) : null}
+          </div>
+        ) : null}
+
+        {batchResult ? (
+          <div className="space-y-2 border-b bg-muted/15 px-3 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{t("Batch verification result")}</span>
+              <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                {t("Queued")}: {batchResult.summary.queued}
+              </Badge>
+              <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                {t("Reused")}: {batchResult.summary.reused}
+              </Badge>
+              {batchResult.summary.blocked > 0 ? (
+                <Badge variant="outline" className="h-5 border-rose-500/40 px-1.5 text-[10px] text-rose-500">
+                  {t("Blocked")}: {batchResult.summary.blocked}
+                </Badge>
+              ) : null}
+              {batchResult.summary.skipped > 0 ? (
+                <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                  {t("Skipped")}: {batchResult.summary.skipped}
+                </Badge>
+              ) : null}
+              {batchResult.summary.rate_limited > 0 ? (
+                <Badge variant="outline" className="h-5 border-amber-500/40 px-1.5 text-[10px] text-amber-500">
+                  {t("Queue limit reached")}: {batchResult.summary.rate_limited}
+                </Badge>
+              ) : null}
+              <Button
+                variant={batchOnlyQueued ? "secondary" : "outline"}
+                size="sm"
+                className="ml-auto h-6 px-2 text-[10px]"
+                onClick={() => setBatchOnlyQueued((value) => !value)}
+              >
+                {t("Only items queued in this batch")}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-6"
+                aria-label={t("Close")}
+                onClick={() => {
+                  setBatchResult(null);
+                  setBatchOnlyQueued(false);
+                }}
+              >
+                <XIcon className="size-3.5" />
+              </Button>
+            </div>
+            <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+              {batchResult.items
+                .filter((item) => item.outcome !== "queued")
+                .map((item) => (
+                  <span
+                    key={`${item.kind}-${item.match_id}`}
+                    className="rounded border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                  >
+                    {item.cve_id || `#${item.match_id}`} · {BATCH_OUTCOME_LABEL[item.outcome]}
+                    {item.reason_code ? ` · ${reviewErrorText(item.reason_code)}` : ""}
+                  </span>
+                ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-[28px_minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_132px] gap-2 border-b bg-muted/20 px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+          <span className="flex items-center">
+            <Checkbox
+              checked={allPageSelected ? true : somePageSelected ? "indeterminate" : false}
+              disabled={pageSelectable.length === 0}
+              aria-label={t("Select current page")}
+              onCheckedChange={(checked) => toggleSelectPage(checked === true)}
+            />
+          </span>
           <span>{t("CVE / intelligence")}</span>
           <span>{t("Risk")}</span>
           <span>{t("Affected asset")}</span>
@@ -1289,12 +1656,22 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                 <Skeleton key={i} className="h-14 w-full" />
               ))}
             </div>
-          ) : page?.items.length ? (
-            page.items.map((item) => (
+          ) : visibleItems.length ? (
+            visibleItems.map((item) => (
               <div
                 key={item.id}
-                className="grid grid-cols-[minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_132px] items-center gap-2 border-b px-3 py-2.5 text-xs last:border-b-0 hover:bg-muted/25"
+                className="grid grid-cols-[28px_minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_132px] items-center gap-2 border-b px-3 py-2.5 text-xs last:border-b-0 hover:bg-muted/25"
               >
+                <span className="flex items-center">
+                  <Checkbox
+                    checked={selectedSet.has(item.id)}
+                    disabled={
+                      !item.active || (item.triage_state !== "pending_review" && item.triage_state !== "in_review")
+                    }
+                    aria-label={t("Select {cve}", { cve: item.cve_id })}
+                    onCheckedChange={(checked) => toggleSelected(item.id, checked === true)}
+                  />
+                </span>
                 <button type="button" className="min-w-0 text-left" onClick={() => void openDetail(item.id)}>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono font-semibold">{item.cve_id}</span>
@@ -1376,6 +1753,31 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
                     {EXPLOIT_LABEL[item.exploitability_state]}
                   </div>
+                  {item.verification_kind && item.verification_status ? (
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "mt-0.5 h-4 w-fit gap-1 px-1 text-[9px]",
+                        item.verification_status === "running"
+                          ? "border-sky-500/40 text-sky-500"
+                          : "border-amber-500/40 text-amber-500",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full",
+                          item.verification_status === "running" ? "animate-pulse bg-sky-500" : "bg-amber-500",
+                        )}
+                      />
+                      {item.verification_kind === "poc"
+                        ? item.verification_status === "running"
+                          ? t("POC verifying")
+                          : t("POC queued")
+                        : item.verification_status === "running"
+                          ? t("Verifying")
+                          : t("Queued")}
+                    </Badge>
+                  ) : null}
                 </div>
                 <div className="flex flex-col items-start gap-1">
                   <Badge variant="outline" className={cn("h-5 w-fit px-1.5 text-[9px]", stateTone(item.triage_state))}>
@@ -1455,7 +1857,11 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           ) : (
             <div className="flex h-full min-h-52 flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
               <ShieldAlertIcon className="size-7 opacity-40" />
-              <div>{t("No matches in this queue")}</div>
+              <div>
+                {batchOnlyQueued && (page?.items.length ?? 0) > 0
+                  ? t("No items were queued in this batch")
+                  : t("No matches in this queue")}
+              </div>
               {totalOpen > 0 && state !== "pending_review" ? (
                 <div>{t("{count} matches still await review", { count: totalOpen })}</div>
               ) : null}
@@ -1467,6 +1873,136 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           <span>{t("Human disposition and evidence are independent fields")}</span>
         </div>
       </Card>
+
+      <Dialog
+        open={Boolean(batchLevel)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setBatchLevel(null);
+            setBatchConfirm(false);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>
+              {batchLevel === "poc" ? t("Batch POC validation") : t("Batch read-only verification")}
+            </DialogTitle>
+            <DialogDescription>{t("{count} selected matches", { count: selectedIDs.length })}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border p-2">
+              {selectedItems.map((item) => (
+                <div key={item.id} className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-muted/30">
+                  <span className="font-mono font-medium">{item.cve_id}</span>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{assetLabel(item)}</span>
+                  {batchLevel === "poc" ? (
+                    <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                      {item.plane}
+                    </Badge>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+            <div className="rounded-md border bg-muted/20 p-2.5 text-[11px] text-muted-foreground">
+              {batchLevel === "poc"
+                ? t(
+                    "Each external match gets one isolated scan job using its CVE template. Internal and cloud assets are skipped. POC jobs are never created automatically.",
+                  )
+                : t(
+                    "The server derives checks and targets from each match's normalized verification plan. Clients cannot submit checks or targets.",
+                  )}
+            </div>
+            {summary?.company_authorization && summary.company_authorization.state !== "active" ? (
+              <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-700 dark:text-amber-400">
+                <ShieldAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span>{companyAuthorizationNotice(summary.company_authorization)}</span>
+              </div>
+            ) : null}
+            <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
+              <Checkbox checked={batchConfirm} onCheckedChange={(checked) => setBatchConfirm(checked === true)} />
+              <span className="text-[11px]">
+                {t(
+                  "I confirm these actions only target single matched assets inside the active company authorization and approved scope.",
+                )}
+              </span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBatchLevel(null)}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              onClick={() => void submitBatchVerification()}
+              disabled={!batchConfirm || batchBusy || selectedIDs.length === 0}
+            >
+              {batchBusy ? (
+                <Loader2Icon className="size-4 animate-spin" />
+              ) : batchLevel === "poc" ? (
+                <BugIcon className="size-4" />
+              ) : (
+                <ShieldCheckIcon className="size-4" />
+              )}
+              {batchLevel === "poc" ? t("Queue POC validations") : t("Queue read-only verifications")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(pocTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPocTarget(null);
+            setPocConfirm(false);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <BugIcon className="size-4 text-rose-500" />
+              {t("Escalate to POC validation job")}
+            </DialogTitle>
+            <DialogDescription>
+              {pocTarget?.cve_id}
+              {pocTarget ? ` · ${assetLabel(pocTarget)}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="rounded-md border p-2.5">
+                <div className="text-[10px] text-muted-foreground">{t("Template id")}</div>
+                <div className="mt-0.5 font-mono font-medium">{detail?.verification_plan?.poc_template_id}</div>
+              </div>
+              <div className="rounded-md border p-2.5">
+                <div className="text-[10px] text-muted-foreground">{t("Single target")}</div>
+                <div className="mt-0.5 truncate">{pocTarget?.asset_url || pocTarget?.asset_ip || "—"}</div>
+              </div>
+            </div>
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5 text-[11px] text-muted-foreground">
+              {t(
+                "This creates an explicit scan-plane job with one CVE template. It queues behind the POC concurrency limit and only writes evidence after the job completes.",
+              )}
+            </div>
+            <label className="flex items-start gap-2 rounded-md border px-2.5 py-2">
+              <Checkbox checked={pocConfirm} onCheckedChange={(checked) => setPocConfirm(checked === true)} />
+              <span className="text-[11px]">
+                {t("I confirm this POC validation targets only the single matched authorized external asset.")}
+              </span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPocTarget(null)}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void submitPOCVerification()} disabled={!pocConfirm || saving}>
+              {saving ? <Loader2Icon className="size-4 animate-spin" /> : <BugIcon className="size-4" />}
+              {t("Queue POC validation")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={Boolean(triageTarget)}
@@ -1915,6 +2451,83 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                 </div>
               </Card>
 
+              {detail.verification_plan ? (
+                <Card className="space-y-2.5 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <ShieldCheckIcon className="size-3.5 text-emerald-500" />
+                      {t("Suggested verification plan")}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                        {detail.verification_plan.source === "ai"
+                          ? t("AI layer")
+                          : detail.verification_plan.source === "rule"
+                            ? t("Rule layer")
+                            : t("Default plan")}
+                      </Badge>
+                      <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                        {detail.verification_plan.mode === "template_scan" ? t("Template scan") : t("Detect only")}
+                      </Badge>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {detail.verification_plan.read_only_checks.map((check) => (
+                      <Badge key={check} variant="outline" className="text-[10px]">
+                        {VERIFY_CHECK_LABEL[check] ?? check}
+                      </Badge>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {detail.verify_enabled ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[11px]"
+                        disabled={
+                          !detail.match.active ||
+                          detail.match.triage_state === "ignored" ||
+                          detail.match.triage_state === "closed"
+                        }
+                        onClick={() => openVerifyDialog(null, detail)}
+                      >
+                        <ShieldCheckIcon className="size-3.5" />
+                        {t("Start read-only verification")}
+                      </Button>
+                    ) : null}
+                    {detail.verification_plan.poc_available ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[11px]"
+                        disabled={
+                          !detail.match.active ||
+                          detail.match.plane !== "external" ||
+                          detail.match.triage_state === "ignored" ||
+                          detail.match.triage_state === "closed"
+                        }
+                        onClick={() => {
+                          setPocTarget(detail.match);
+                          setPocConfirm(false);
+                        }}
+                      >
+                        <BugIcon className="size-3.5" />
+                        {t("Escalate to POC validation job")}
+                      </Button>
+                    ) : (
+                      <span className="text-[10px] text-muted-foreground">
+                        {t("POC unavailable")}: {reviewErrorText(detail.verification_plan.poc_unavailable_reason ?? "")}
+                      </span>
+                    )}
+                    {detail.verification_plan.poc_template_id ? (
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        {detail.verification_plan.poc_template_id}
+                      </span>
+                    ) : null}
+                  </div>
+                </Card>
+              ) : null}
+
               <Card className="space-y-3 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
@@ -1990,57 +2603,106 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   )}
                 </div>
 
-                {detail.verifications.length ? (
+                {verificationRecords.length ? (
                   <div className="space-y-1.5 border-t pt-2">
-                    <div className="text-[11px] font-semibold">{t("Verification requests")}</div>
-                    {detail.verifications.map((request) => (
-                      <div
-                        key={request.id}
-                        className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-[11px]"
-                      >
-                        <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
-                          {verificationSummary(request)}
-                        </Badge>
-                        {request.requested_by == null ? (
+                    <div className="text-[11px] font-semibold">{t("Verification records")}</div>
+                    {verificationRecords.map((record) =>
+                      record.kind === "read_only" ? (
+                        <div
+                          key={record.key}
+                          className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-[11px]"
+                        >
                           <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                            {t("Automatic")}
+                            {t("Read-only")}
                           </Badge>
-                        ) : null}
-                        <span className="text-muted-foreground">
-                          {request.mode === "detect_only" ? t("Detect only") : t("Template scan")}
-                        </span>
-                        {request.task_id ? (
-                          <Link
-                            href={`/function/tasks/detail?id=${request.task_id}`}
-                            className="inline-flex items-center gap-1 text-primary hover:underline"
-                          >
-                            {t("Task #{id}", { id: request.task_id })}
-                            <ArrowUpRightIcon className="size-3" />
-                          </Link>
-                        ) : null}
-                        {request.observation_id ? (
+                          <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                            {verificationSummary(record.request)}
+                          </Badge>
+                          {record.request.requested_by == null ? (
+                            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                              {t("Automatic")}
+                            </Badge>
+                          ) : null}
                           <span className="text-muted-foreground">
-                            {t("Observation #{id}", { id: request.observation_id })}
+                            {record.request.mode === "detect_only" ? t("Detect only") : t("Template scan")}
                           </span>
-                        ) : null}
-                        {request.retest_id ? (
-                          <span className="text-muted-foreground">{t("Retest #{id}", { id: request.retest_id })}</span>
-                        ) : null}
-                        {request.conclusion_note ? (
-                          <span className="w-full truncate text-muted-foreground">{request.conclusion_note}</span>
-                        ) : null}
-                        {request.status === "queued" || request.status === "running" ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="ml-auto h-6 px-2 text-[11px]"
-                            onClick={() => void cancelVerification(request)}
-                          >
-                            {t("Cancel")}
-                          </Button>
-                        ) : null}
-                      </div>
-                    ))}
+                          {record.request.task_id ? (
+                            <Link
+                              href={`/function/tasks/detail?id=${record.request.task_id}`}
+                              className="inline-flex items-center gap-1 text-primary hover:underline"
+                            >
+                              {t("Task #{id}", { id: record.request.task_id })}
+                              <ArrowUpRightIcon className="size-3" />
+                            </Link>
+                          ) : null}
+                          {record.request.observation_id ? (
+                            <span className="text-muted-foreground">
+                              {t("Observation #{id}", { id: record.request.observation_id })}
+                            </span>
+                          ) : null}
+                          {record.request.retest_id ? (
+                            <span className="text-muted-foreground">
+                              {t("Retest #{id}", { id: record.request.retest_id })}
+                            </span>
+                          ) : null}
+                          {record.request.conclusion_note ? (
+                            <span className="w-full truncate text-muted-foreground">
+                              {record.request.conclusion_note}
+                            </span>
+                          ) : null}
+                          {record.request.status === "queued" || record.request.status === "running" ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="ml-auto h-6 px-2 text-[11px]"
+                              onClick={() => void cancelVerification(record.request)}
+                            >
+                              {t("Cancel")}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <div
+                          key={record.key}
+                          className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-[11px]"
+                        >
+                          <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                            POC
+                          </Badge>
+                          <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                            {validationSummary(record.job)}
+                          </Badge>
+                          {record.job.requested_by == null ? (
+                            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                              {t("Automatic")}
+                            </Badge>
+                          ) : null}
+                          <span className="font-mono text-[10px] text-muted-foreground">{record.job.template_id}</span>
+                          {record.job.scan_job_id ? (
+                            <Link
+                              href={`/scan/jobs/detail?id=${record.job.scan_job_id}`}
+                              className="inline-flex items-center gap-1 text-primary hover:underline"
+                            >
+                              {t("Scan job #{id}", { id: record.job.scan_job_id })}
+                              <ArrowUpRightIcon className="size-3" />
+                            </Link>
+                          ) : null}
+                          {record.job.conclusion_note ? (
+                            <span className="w-full truncate text-muted-foreground">{record.job.conclusion_note}</span>
+                          ) : null}
+                          {record.job.status === "queued" || record.job.status === "running" ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="ml-auto h-6 px-2 text-[11px]"
+                              onClick={() => void cancelValidation(record.job)}
+                            >
+                              {t("Cancel")}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ),
+                    )}
                   </div>
                 ) : null}
 
@@ -2237,6 +2899,13 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           ) : null}
         </DialogContent>
       </Dialog>
+      <CompanyAuthorizationDialog
+        open={authorizationOpen}
+        onOpenChange={setAuthorizationOpen}
+        defaultCompany={companyId ?? undefined}
+        startCreating
+        onDone={reload}
+      />
     </div>
   );
 }

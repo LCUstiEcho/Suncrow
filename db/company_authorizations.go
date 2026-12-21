@@ -39,6 +39,16 @@ type AuthorizationScope struct {
 	CIDRs   []string `json:"cidrs"`
 }
 
+// CompanyAuthorizationStatus is the compact authorization state surfaced next
+// to risk review and verification. Risk matches never depend on it, but active
+// verification does, so the UI needs a cheap way to explain the prerequisite.
+type CompanyAuthorizationStatus struct {
+	State            string `json:"state"`
+	AuthorizationRef string `json:"authorization_ref,omitempty"`
+	StartsAt         string `json:"starts_at,omitempty"`
+	EndsAt           string `json:"ends_at,omitempty"`
+}
+
 // AllowsHost matches a target host against the stored scope with the same
 // rules as ProxyScopeAllowsTarget. An empty scope inherits the approved
 // company scope, so it covers every host of that company.
@@ -129,6 +139,50 @@ ORDER BY ends_at DESC, id DESC`, companyID)
 	return out, rows.Err()
 }
 
+// Status summarizes the most relevant authorization window for a company. It
+// prefers a currently active window, then the newest window by end time, and
+// classifies the result as active / scheduled / expired / revoked / missing.
+func (s *CompanyAuthorizationStore) Status(ctx context.Context, companyID int64) (CompanyAuthorizationStatus, error) {
+	if companyID <= 0 {
+		return CompanyAuthorizationStatus{State: "missing"}, nil
+	}
+	var (
+		status           string
+		ref              string
+		startsAt, endsAt time.Time
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT status, authorization_ref, starts_at, ends_at
+FROM company_authorizations
+WHERE company_id=$1
+ORDER BY CASE WHEN status='active' AND starts_at<=now() AND ends_at>now() THEN 0 ELSE 1 END,
+         ends_at DESC, id DESC
+LIMIT 1`, companyID).Scan(&status, &ref, &startsAt, &endsAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return CompanyAuthorizationStatus{State: "missing"}, nil
+	}
+	if err != nil {
+		return CompanyAuthorizationStatus{}, err
+	}
+	out := CompanyAuthorizationStatus{
+		AuthorizationRef: ref,
+		StartsAt:         startsAt.UTC().Format(time.RFC3339),
+		EndsAt:           endsAt.UTC().Format(time.RFC3339),
+	}
+	now := time.Now().UTC()
+	switch {
+	case status != "active":
+		out.State = "revoked"
+	case now.Before(startsAt):
+		out.State = "scheduled"
+	case !now.Before(endsAt):
+		out.State = "expired"
+	default:
+		out.State = "active"
+	}
+	return out, nil
+}
+
 // Get returns one authorization, scoped to the company in the URL so a
 // mismatched path cannot read another company's record.
 func (s *CompanyAuthorizationStore) Get(ctx context.Context, companyID, id int64) (*CompanyAuthorization, error) {
@@ -154,6 +208,12 @@ WHERE company_id=$1 AND id=$2`, companyID, id)
 // Create validates and stores one authorization window. The scope snapshot is
 // normalized (wildcards rejected, CIDRs masked, domains lowercased) before it
 // is persisted so ProbeScope and the executor read the same representation.
+func ValidateCompanyAuthorizationCreate(in CompanyAuthorizationCreate) error {
+	probe := in
+	_, _, err := validateCompanyAuthorizationCreate(&probe, time.Now())
+	return err
+}
+
 func (s *CompanyAuthorizationStore) Create(
 	ctx context.Context, companyID int64, in CompanyAuthorizationCreate, actor string,
 ) (*CompanyAuthorization, error) {

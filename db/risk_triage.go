@@ -39,49 +39,54 @@ type RiskIntelQueueFilter struct {
 // RiskIntelQueueItem is one actionable CVE-to-asset match. Evidence and
 // exploitability are deliberately separate from the human triage state.
 type RiskIntelQueueItem struct {
-	ID                  int64            `json:"id"`
-	CVEID               string           `json:"cve_id"`
-	Title               string           `json:"title"`
-	Description         string           `json:"description"`
-	Vendor              string           `json:"vendor"`
-	Product             string           `json:"product"`
-	Severity            string           `json:"severity"`
-	CVSS                float64          `json:"cvss"`
-	EPSS                float64          `json:"epss"`
-	EPSSPercentile      float64          `json:"epss_percentile"`
-	EPSSScored          bool             `json:"epss_scored"`
-	KEV                 bool             `json:"kev"`
-	KEVDueAt            string           `json:"kev_due_at,omitempty"`
-	EvidenceLevel       string           `json:"evidence_level"`
-	ExploitabilityState string           `json:"exploitability_state"`
-	TriageState         string           `json:"triage_state"`
-	Revision            int64            `json:"revision"`
-	MatchReasons        []string         `json:"match_reasons"`
-	MatchStrength       string           `json:"match_strength"`
-	MatcherVersion      string           `json:"matcher_version"`
-	Active              bool             `json:"active"`
-	FirstMatchedAt      string           `json:"first_matched_at"`
-	LastMatchedAt       string           `json:"last_matched_at"`
-	ClearedAt           string           `json:"cleared_at,omitempty"`
-	TriageUpdatedAt     string           `json:"triage_updated_at,omitempty"`
-	TriageUpdatedBy     int64            `json:"triage_updated_by,omitempty"`
-	TriageReason        string           `json:"triage_reason"`
-	TriageSource        string           `json:"triage_source,omitempty"`
-	TriageRuleID        string           `json:"triage_rule_id,omitempty"`
-	AssetRefID          int64            `json:"asset_ref_id"`
-	Plane               string           `json:"plane"`
-	AssetKind           string           `json:"asset_kind"`
-	AssetName           string           `json:"asset_name"`
-	AssetURL            string           `json:"asset_url,omitempty"`
-	AssetIP             string           `json:"asset_ip,omitempty"`
-	AssetPort           int              `json:"asset_port,omitempty"`
-	CompanyID           int64            `json:"company_id"`
-	CompanyName         string           `json:"company_name"`
-	LinkedFindingCount  int              `json:"linked_finding_count"`
-	Archived            bool             `json:"archived"`
-	ReviewDigest        string           `json:"-"`
-	Review              *RiskReviewBrief `json:"review"`
-	RuleReview          *RiskReviewBrief `json:"rule_review,omitempty"`
+	ID                  int64    `json:"id"`
+	CVEID               string   `json:"cve_id"`
+	Title               string   `json:"title"`
+	Description         string   `json:"description"`
+	Vendor              string   `json:"vendor"`
+	Product             string   `json:"product"`
+	Severity            string   `json:"severity"`
+	CVSS                float64  `json:"cvss"`
+	EPSS                float64  `json:"epss"`
+	EPSSPercentile      float64  `json:"epss_percentile"`
+	EPSSScored          bool     `json:"epss_scored"`
+	KEV                 bool     `json:"kev"`
+	KEVDueAt            string   `json:"kev_due_at,omitempty"`
+	EvidenceLevel       string   `json:"evidence_level"`
+	ExploitabilityState string   `json:"exploitability_state"`
+	TriageState         string   `json:"triage_state"`
+	Revision            int64    `json:"revision"`
+	MatchReasons        []string `json:"match_reasons"`
+	MatchStrength       string   `json:"match_strength"`
+	MatcherVersion      string   `json:"matcher_version"`
+	Active              bool     `json:"active"`
+	FirstMatchedAt      string   `json:"first_matched_at"`
+	LastMatchedAt       string   `json:"last_matched_at"`
+	ClearedAt           string   `json:"cleared_at,omitempty"`
+	TriageUpdatedAt     string   `json:"triage_updated_at,omitempty"`
+	TriageUpdatedBy     int64    `json:"triage_updated_by,omitempty"`
+	TriageReason        string   `json:"triage_reason"`
+	TriageSource        string   `json:"triage_source,omitempty"`
+	TriageRuleID        string   `json:"triage_rule_id,omitempty"`
+	AssetRefID          int64    `json:"asset_ref_id"`
+	Plane               string   `json:"plane"`
+	AssetKind           string   `json:"asset_kind"`
+	AssetName           string   `json:"asset_name"`
+	AssetURL            string   `json:"asset_url,omitempty"`
+	AssetIP             string   `json:"asset_ip,omitempty"`
+	AssetPort           int      `json:"asset_port,omitempty"`
+	CompanyID           int64    `json:"company_id"`
+	CompanyName         string   `json:"company_name"`
+	LinkedFindingCount  int      `json:"linked_finding_count"`
+	Archived            bool     `json:"archived"`
+	// VerificationKind/Status describe an in-flight read-only or POC
+	// verification for this match. Empty when nothing is queued or running;
+	// finished outcomes live on evidence_level / exploitability_state.
+	VerificationKind   string           `json:"verification_kind,omitempty"`
+	VerificationStatus string           `json:"verification_status,omitempty"`
+	ReviewDigest       string           `json:"-"`
+	Review             *RiskReviewBrief `json:"review"`
+	RuleReview         *RiskReviewBrief `json:"rule_review,omitempty"`
 }
 
 // RiskIntelQueuePage is the queue response. Counts contains the four active
@@ -129,11 +134,12 @@ type RiskIntelMatchEvent struct {
 }
 
 type RiskIntelMatchDetail struct {
-	Match         RiskIntelQueueItem        `json:"match"`
-	Links         []RiskIntelFindingLink    `json:"links"`
-	History       []RiskIntelMatchEvent     `json:"history"`
-	Suggestions   []RiskReviewSuggestion    `json:"review_suggestions"`
-	Verifications []RiskVerificationRequest `json:"verifications"`
+	Match          RiskIntelQueueItem        `json:"match"`
+	Links          []RiskIntelFindingLink    `json:"links"`
+	History        []RiskIntelMatchEvent     `json:"history"`
+	Suggestions    []RiskReviewSuggestion    `json:"review_suggestions"`
+	Verifications  []RiskVerificationRequest `json:"verifications"`
+	ValidationJobs []RiskValidationJob       `json:"validation_jobs"`
 }
 
 type RiskIntelEvidenceInput struct {
@@ -361,6 +367,9 @@ JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+where, args...).Scan(&page.T
 	if err != nil {
 		return nil, err
 	}
+	if err := s.attachRiskVerificationStates(ctx, page.Items); err != nil {
+		return nil, err
+	}
 	if err := s.attachRiskReviewBriefs(ctx, page.Items); err != nil {
 		return nil, err
 	}
@@ -420,7 +429,7 @@ func (s *RiskCalendarStore) GetMatch(ctx context.Context, id int64) (*RiskIntelM
 		return nil, ErrRiskMatchNotFound
 	}
 	detail := &RiskIntelMatchDetail{Match: items[0], Links: []RiskIntelFindingLink{}, History: []RiskIntelMatchEvent{},
-		Suggestions: []RiskReviewSuggestion{}, Verifications: []RiskVerificationRequest{}}
+		Suggestions: []RiskReviewSuggestion{}, Verifications: []RiskVerificationRequest{}, ValidationJobs: []RiskValidationJob{}}
 	one := []RiskIntelQueueItem{detail.Match}
 	if err := s.attachRiskReviewBriefs(ctx, one); err != nil {
 		return nil, err
@@ -430,6 +439,9 @@ func (s *RiskCalendarStore) GetMatch(ctx context.Context, id int64) (*RiskIntelM
 		return nil, err
 	}
 	if detail.Verifications, err = s.ListRiskVerificationRequestsByMatch(ctx, id, 10); err != nil {
+		return nil, err
+	}
+	if detail.ValidationJobs, err = s.ListRiskValidationJobsByMatch(ctx, id, 10); err != nil {
 		return nil, err
 	}
 	linkRows, err := s.db.QueryContext(ctx, `
@@ -649,6 +661,32 @@ func validateRiskEvidenceReferenceTx(tx *sql.Tx, kind string, referenceID, asset
 		if err := tx.QueryRow(`SELECT EXISTS (
 			SELECT 1 FROM asset_observations
 			WHERE id=$1 AND asset_ref_id=$2
+		)`, referenceID, assetRefID).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrRiskFindingAssetMismatch
+		}
+	case "scan_candidate":
+		var ok bool
+		if err := tx.QueryRow(`SELECT EXISTS (
+			SELECT 1
+			FROM scan_candidates c
+			JOIN risk_validation_jobs v ON v.scan_job_id = c.job_id
+			WHERE c.id=$1 AND v.asset_ref_id=$2
+			  AND v.status='completed' AND v.result='confirmed'
+		)`, referenceID, assetRefID).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return ErrRiskFindingAssetMismatch
+		}
+	case "scan_job":
+		var ok bool
+		if err := tx.QueryRow(`SELECT EXISTS (
+			SELECT 1 FROM risk_validation_jobs v
+			WHERE v.scan_job_id=$1 AND v.asset_ref_id=$2
+			  AND v.status='completed' AND v.result IN ('not_reproduced', 'inconclusive')
 		)`, referenceID, assetRefID).Scan(&ok); err != nil {
 			return err
 		}

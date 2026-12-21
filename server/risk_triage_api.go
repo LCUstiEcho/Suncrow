@@ -29,7 +29,8 @@ func riskWriteDBError(w http.ResponseWriter, err error) {
 	case errors.Is(err, db.ErrRiskMatchNotFound),
 		errors.Is(err, db.ErrRiskReviewSuggestionNotFound),
 		errors.Is(err, db.ErrRiskReviewRunNotFound),
-		errors.Is(err, db.ErrRiskVerificationNotFound):
+		errors.Is(err, db.ErrRiskVerificationNotFound),
+		errors.Is(err, db.ErrRiskValidationNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, db.ErrRiskRevisionConflict),
 		errors.Is(err, db.ErrRiskReviewSuggestionMismatch),
@@ -37,7 +38,9 @@ func riskWriteDBError(w http.ResponseWriter, err error) {
 		errors.Is(err, db.ErrRiskReviewSuggestionStale),
 		errors.Is(err, db.ErrRiskReviewRunState),
 		errors.Is(err, db.ErrRiskVerificationState),
-		errors.Is(err, db.ErrRiskVerificationLimit):
+		errors.Is(err, db.ErrRiskVerificationLimit),
+		errors.Is(err, db.ErrRiskValidationState),
+		errors.Is(err, db.ErrRiskValidationLimit):
 		writeErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, db.ErrRiskReviewInvalidInput):
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
@@ -192,14 +195,33 @@ func (s *Server) getRiskMatch(w http.ResponseWriter, r *http.Request) {
 		riskWriteDBError(w, err)
 		return
 	}
+	cfg := s.loadRiskReviewConfig()
+	facts, err := pg.RiskCalendar().RiskReviewFacts(r.Context(), []int64{id})
+	if err != nil {
+		riskWriteDBError(w, err)
+		return
+	}
+	var plan *RiskVerificationPlanView
+	if len(facts) > 0 {
+		value, err := s.riskVerificationPlanFor(r.Context(), cfg, facts[0])
+		if err != nil {
+			riskWriteDBError(w, err)
+			return
+		}
+		plan = &value
+	}
 	writeJSON(w, http.StatusOK, struct {
 		*db.RiskIntelMatchDetail
-		AvailableChecks []string `json:"available_checks"`
-		VerifyEnabled   bool     `json:"verify_enabled"`
+		AvailableChecks  []string                  `json:"available_checks"`
+		VerifyEnabled    bool                      `json:"verify_enabled"`
+		POCEnabled       bool                      `json:"poc_enabled"`
+		VerificationPlan *RiskVerificationPlanView `json:"verification_plan,omitempty"`
 	}{
 		RiskIntelMatchDetail: detail,
 		AvailableChecks:      riskReviewAllowedChecks,
-		VerifyEnabled:        s.loadRiskReviewConfig().verifyEnabled,
+		VerifyEnabled:        cfg.verifyEnabled,
+		POCEnabled:           cfg.pocEnabled,
+		VerificationPlan:     plan,
 	})
 }
 

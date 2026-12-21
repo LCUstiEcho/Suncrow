@@ -2922,6 +2922,7 @@ export interface Settings {
   risk_rule_auto_apply?: boolean;
   risk_verify_enabled?: boolean;
   risk_verify_auto?: boolean;
+  risk_poc_enabled?: boolean;
   risk_ai_daily_limit?: number;
 }
 
@@ -4874,6 +4875,8 @@ export interface RiskIntelQueueItem {
   company_name: string;
   linked_finding_count: number;
   archived: boolean;
+  verification_kind?: "read_only" | "poc";
+  verification_status?: "queued" | "running";
   review?: RiskReviewBrief | null;
   rule_review?: RiskReviewBrief | null;
 }
@@ -4964,7 +4967,27 @@ export interface RiskReviewSummary {
   rule_auto_apply: boolean;
   verify_enabled: boolean;
   verify_auto: boolean;
+  poc_enabled?: boolean;
   metrics: RiskReviewMetrics;
+  verification_queue?: {
+    queued: number;
+    running: number;
+    capacity: number;
+    queue_limit: number;
+  };
+  poc?: {
+    enabled: boolean;
+    templates_indexed: number;
+    queued: number;
+    running: number;
+    capacity: number;
+  };
+  company_authorization?: {
+    state: "active" | "scheduled" | "expired" | "revoked" | "missing";
+    authorization_ref?: string;
+    starts_at?: string;
+    ends_at?: string;
+  } | null;
   verification_gate: RiskVerificationGate;
 }
 
@@ -5021,6 +5044,67 @@ export interface RiskVerificationRequest {
   finished_at?: string;
 }
 
+export interface RiskVerificationPlanView {
+  source: "ai" | "rule" | "default";
+  suggestion_id?: number;
+  mode: "detect_only" | "template_scan";
+  read_only_checks: string[];
+  poc_available: boolean;
+  poc_template_id?: string;
+  poc_unavailable_reason?: string;
+}
+
+export interface RiskValidationJob {
+  id: number;
+  match_id: number;
+  cve_id: string;
+  asset_ref_id: number;
+  company_id?: number;
+  suggestion_id?: number;
+  scan_job_id?: number;
+  scan_profile_id?: number;
+  template_id: string;
+  requested_by?: number;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  result: "" | "confirmed" | "not_reproduced" | "inconclusive";
+  confirmation_level: "" | "exploited";
+  conclusion_note: string;
+  error_code?: string;
+  error?: string;
+  deadline_at?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface RiskVerificationBatchItem {
+  match_id: number;
+  cve_id?: string;
+  asset_name?: string;
+  outcome: "queued" | "reused" | "blocked" | "skipped" | "rate_limited";
+  kind: "read_only" | "poc";
+  verification_id?: number;
+  validation_id?: number;
+  scan_job_id?: number;
+  mode?: string;
+  checks?: string[];
+  template_id?: string;
+  reason_code?: string;
+  error?: string;
+}
+
+export interface RiskVerificationBatchResponse {
+  summary: {
+    requested: number;
+    queued: number;
+    reused: number;
+    blocked: number;
+    skipped: number;
+    rate_limited: number;
+  };
+  items: RiskVerificationBatchItem[];
+}
+
 export interface RiskIntelQueuePage {
   items: RiskIntelQueueItem[];
   total: number;
@@ -5068,8 +5152,11 @@ export interface RiskIntelMatchDetail {
   history: RiskIntelMatchEvent[];
   review_suggestions: RiskReviewSuggestion[];
   verifications: RiskVerificationRequest[];
+  validation_jobs?: RiskValidationJob[];
   available_checks?: string[];
   verify_enabled?: boolean;
+  poc_enabled?: boolean;
+  verification_plan?: RiskVerificationPlanView;
 }
 
 export interface ScanNode {

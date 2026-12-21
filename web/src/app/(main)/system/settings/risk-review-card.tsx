@@ -21,7 +21,8 @@ type RiskFlagKey =
   | "risk_ai_refresh_outdated"
   | "risk_rule_auto_apply"
   | "risk_verify_enabled"
-  | "risk_verify_auto";
+  | "risk_verify_auto"
+  | "risk_poc_enabled";
 
 export function RiskReviewCard() {
   const [settings, setSettings] = React.useState<Settings | null>(null);
@@ -84,6 +85,7 @@ export function RiskReviewCard() {
   const ready = Boolean(settings);
   const aiEnabled = Boolean(settings?.risk_ai_review_enabled);
   const verifyEnabled = Boolean(settings?.risk_verify_enabled);
+  const pocEnabled = Boolean(settings?.risk_poc_enabled);
 
   const toggleRow = (
     id: string,
@@ -163,6 +165,15 @@ export function RiskReviewCard() {
           "risk_verify_auto",
           verifyEnabled && Boolean(settings?.risk_verify_auto),
           !verifyEnabled,
+        )}
+        {toggleRow(
+          "risk-poc-enabled",
+          t("POC validation jobs"),
+          t(
+            "Enable explicitly triggered nuclei POC jobs for authorized external assets. POC validation never runs automatically and is dispatched through the scan plane.",
+          ),
+          "risk_poc_enabled",
+          pocEnabled,
         )}
         <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2.5">
           <div className="min-w-48 flex-1 space-y-0.5">

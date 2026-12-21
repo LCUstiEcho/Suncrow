@@ -51,7 +51,7 @@
 | R11 | L3 缺少独立开关 | 现有设置只有 `risk_verify_enabled` / `risk_verify_auto`（env `SUNCROW_RISK_VERIFY` / `SUNCROW_RISK_VERIFY_AUTO`） | 新增 `risk_poc_enabled`（env `SUNCROW_RISK_POC`，默认 false）；L3 不受 `verify_auto` 影响（§7.7） |
 | R12 | 内置 `risk-poc-verify` profile 会出现在工作流页 | `scan_profiles` 没有 hidden 概念 | 建议接受它作为「POC 验证」内置工作流（人工也能用）；若不希望暴露，需加 hidden 列（迁移），列为开放问题 |
 | R13 | local 节点不可用时 `StartScanJob` 会报错 | `localNodeAvailable` 返回「local scan node is not registered/disabled」 | 派发失败落 `failed(scan_node_unavailable)`，不让 validation job 卡在 `queued`（§7.3） |
-| R14 | 扫描作业的 `asset_plane` 只有 `external` / `intranet` 两种取值（CHECK `ck_scan_jobs_asset_plane`）；风险匹配却含 `external` / `intranet` / `cloud` | 0036 迁移；`scan.ValidScanAssetPlane` | Phase B 的 L3 只开放 `plane='external'` 的匹配（与自动只读候选口径一致）；内网 / 云 POC 需要 `network_scope` 与代理出口，本阶段批量返回 `skipped(plane_unsupported)`（§5.2、§7.2） |
+| R14 | 扫描作业的 `asset_plane` 只有 `external` / `intranet` 两种取值（CHECK `ck_scan_jobs_asset_plane`）；风险匹配却含 `external` / `intranet` / `cloud` | 0036 迁移；`scan.ValidScanAssetPlane` | Phase B 的 L3 只开放 `plane='external'` 的匹配（与自动只读候选口径一致）；外网 POC 走扫描节点直连，不依赖代理节点；内网 / 云 POC 才需要 `network_scope` 与代理出口，本阶段批量返回 `skipped(plane_unsupported)`（§5.2、§7.2） |
 
 ## 3. 对象与状态
 
@@ -182,7 +182,7 @@ sweep:
   - `params.template_ids = [cve_id]`（新增节点参数 → CLI `-id`）
   - `params.templates` 不显式给（沿用节点默认基线模板目录：`http/cves`、`http/cnvd`、`http/vulnerabilities` 等，配合 `-id` 过滤）
 - 节点改动：`cmd/suncrow-scan-node` 的 nuclei 参数组装支持 `template_ids → -id`（`splitTemplateList`，与 `templates` 同风格），并补单测。
-- Scope 只装一个目标：match 资产解析出的主机（与 `riskReviewHost` 同源），`{urls:[url]}` 或 `{ips:[ip]}`；写 `company_id`。
+- Scope 只装一个目标：match 资产解析出的主机（与 `riskReviewHost` 同源）。有资产 URL 时用 `{urls:[asset_url]}`；没有资产 URL 时按资产 IP + 端口构造唯一 URL（端口未知按 80、`443/8443` 用 `https`），保证 `input=http_url` 的 stage 能生成工作项；写 `company_id`。
 - `asset_plane='external'`（R14）；`target_source='risk_match'`（迁移 `DROP CONSTRAINT IF EXISTS scan_jobs_target_source_check` 后重建，加入 `'risk_match'`，并加进 `scan.ValidTargetSource`）；`target_source_ref={match_id, asset_ref_id, cve_id}`。
 - 节点放置沿用默认 `local_only`。
 - 同一 match 任意时刻最多 1 个活动 validation job（部分唯一索引）。

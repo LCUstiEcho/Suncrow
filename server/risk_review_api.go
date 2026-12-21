@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -86,6 +87,15 @@ func (s *Server) riskReviewSummary(w http.ResponseWriter, r *http.Request) {
 	cfg := s.loadRiskReviewConfig()
 	activeVerifications := summary.Metrics.VerificationsQueued + summary.Metrics.VerificationsRunning
 	gateState, gateReason := riskVerificationGateState(cfg, summary.VerificationGate, activeVerifications)
+	pocQueued, pocRunning := s.riskPOCQueueStats(r.Context())
+	var companyAuthorization *db.CompanyAuthorizationStatus
+	if companyID > 0 {
+		if status, err := pg.Authorizations().Status(r.Context(), companyID); err == nil {
+			companyAuthorization = &status
+		} else {
+			log.Printf("[risk-review] company authorization status: %v", err)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"verdict_counts":  summary.VerdictCounts,
 		"stale":           summary.Stale,
@@ -98,7 +108,22 @@ func (s *Server) riskReviewSummary(w http.ResponseWriter, r *http.Request) {
 		"rule_auto_apply": cfg.ruleAutoApply,
 		"verify_enabled":  cfg.verifyEnabled,
 		"verify_auto":     cfg.verifyAuto,
+		"poc_enabled":     cfg.pocEnabled,
 		"metrics":         summary.Metrics,
+		"verification_queue": map[string]any{
+			"queued":      summary.Metrics.VerificationsQueued,
+			"running":     summary.Metrics.VerificationsRunning,
+			"capacity":    cfg.verifyMaxRunning,
+			"queue_limit": cfg.verifyMaxQueued,
+		},
+		"poc": map[string]any{
+			"enabled":           cfg.pocEnabled,
+			"templates_indexed": riskPOCTemplateIndexedCount(),
+			"queued":            pocQueued,
+			"running":           pocRunning,
+			"capacity":          cfg.pocMaxRunning,
+		},
+		"company_authorization": companyAuthorization,
 		"verification_gate": map[string]any{
 			"state":             gateState,
 			"reason_code":       gateReason,

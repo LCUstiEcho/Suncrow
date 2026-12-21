@@ -317,15 +317,42 @@ func ensureScanSteps(tx *sql.Tx, job *scan.Job) error {
 	if err != nil {
 		return err
 	}
+	riskTemplateIDs := []string{}
+	if job.TargetSource == scan.TargetSourceRiskMatch {
+		var options struct {
+			RiskPOC *struct {
+				CVEID      string `json:"cve_id"`
+				TemplateID string `json:"template_id"`
+			} `json:"risk_poc"`
+		}
+		_ = json.Unmarshal(job.Options, &options)
+		if options.RiskPOC != nil {
+			templateID := strings.TrimSpace(options.RiskPOC.TemplateID)
+			if templateID == "" {
+				templateID = strings.TrimSpace(options.RiskPOC.CVEID)
+			}
+			if templateID != "" {
+				riskTemplateIDs = []string{templateID}
+			}
+		}
+	}
 	ids := map[string]int64{}
 	for i, st := range def.Stages {
+		params := st.Params
+		if st.Engine == "nuclei" && len(riskTemplateIDs) > 0 {
+			params = make(map[string]any, len(st.Params)+1)
+			for key, value := range st.Params {
+				params[key] = value
+			}
+			params["template_ids"] = riskTemplateIDs
+		}
 		var stepID int64
 		cfg, _ := json.Marshal(map[string]any{
 			"definition_id": st.ID,
 			"engine":        st.Engine,
 			"input":         st.Input,
 			"batch_size":    st.BatchSize,
-			"params":        st.Params,
+			"params":        params,
 		})
 		if err := tx.QueryRow(`
 INSERT INTO scan_steps(job_id, stage, ordinal, state, depends_on, config)

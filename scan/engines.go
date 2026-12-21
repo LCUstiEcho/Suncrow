@@ -39,7 +39,7 @@ var Engines = []EngineSpec{
 	// engine container rootfs is read-only, so the node copies the binary into
 	// the writable /work directory and runs it from there.
 	{Engine: "rad", Version: "1.0", Binary: "/work/rad", OutputFormat: "rad-text", Inputs: []string{"url", "http_url"}, OutputSuffix: ".txt", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 1 << 30, MinDiskFreeBytes: 512 << 20},
-	{Engine: "nuclei", Version: "3.3.7", Binary: "nuclei", OutputFormat: "nuclei-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 512 << 20, MinDiskFreeBytes: 512 << 20},
+	{Engine: "nuclei", Version: "3.11.1", Binary: "nuclei", OutputFormat: "nuclei-jsonl", Inputs: []string{"url", "http_url"}, OutputSuffix: ".jsonl", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 512 << 20, MinDiskFreeBytes: 512 << 20},
 	{Engine: "ffuf", Version: "2.3.0", Binary: "ffuf", OutputFormat: "ffuf-json", Inputs: []string{"url"}, OutputSuffix: ".json", NeedsNetwork: true, MinCPUCores: 2, MinMemBytes: 256 << 20, MinDiskFreeBytes: 256 << 20},
 	// rustscan is an optional high-speed TCP port scanner. It uses raw sockets
 	// for its SYN scan, so the node grants only CAP_NET_RAW for this engine. It

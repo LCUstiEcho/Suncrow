@@ -129,9 +129,17 @@ func (s *Server) createCompany(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name  string             `json:"name"`
-		Logo  string             `json:"logo"`
-		Scope companyScopeInputs `json:"scope"`
+		Name          string             `json:"name"`
+		Logo          string             `json:"logo"`
+		Scope         companyScopeInputs `json:"scope"`
+		Authorization *struct {
+			Confirmed        bool                  `json:"confirmed"`
+			AuthorizedBy     string                `json:"authorized_by"`
+			AuthorizationRef string                `json:"authorization_ref"`
+			DurationDays     int                   `json:"duration_days"`
+			DocumentURL      string                `json:"document_url"`
+			Scope            db.AuthorizationScope `json:"scope"`
+		} `json:"authorization"`
 	}
 	if !decodeCompanyMutationRequest(w, r, &req) {
 		return
@@ -144,6 +152,35 @@ func (s *Server) createCompany(w http.ResponseWriter, r *http.Request) {
 	if err := db.ValidateCompanyScopeInputBounds(req.Scope); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	var authorizationCreate *db.CompanyAuthorizationCreate
+	if req.Authorization != nil {
+		if !req.Authorization.Confirmed {
+			writeErr(w, http.StatusBadRequest, "authorization.confirmed must be true")
+			return
+		}
+		days := req.Authorization.DurationDays
+		if days == 0 {
+			days = 30
+		}
+		if days < 1 || days > 365 {
+			writeErr(w, http.StatusBadRequest, "authorization.duration_days must be between 1 and 365")
+			return
+		}
+		startsAt := time.Now().UTC()
+		candidate := db.CompanyAuthorizationCreate{
+			AuthorizedBy:     strings.TrimSpace(req.Authorization.AuthorizedBy),
+			AuthorizationRef: strings.TrimSpace(req.Authorization.AuthorizationRef),
+			StartsAt:         startsAt,
+			EndsAt:           startsAt.Add(time.Duration(days) * 24 * time.Hour),
+			DocumentURL:      strings.TrimSpace(req.Authorization.DocumentURL),
+			Scope:            req.Authorization.Scope,
+		}
+		if err := db.ValidateCompanyAuthorizationCreate(candidate); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		authorizationCreate = &candidate
 	}
 	// Operator API: the rules are an operator decision and may grant egress.
 	id, added, skipped, invalid, scopeErrs, err := cs.CreateCompanyWithScope(req.Name, req.Logo, req.Scope, "api", true)
@@ -169,6 +206,20 @@ func (s *Server) createCompany(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(scopeErrs) > 0 {
 		out["scope_errors"] = scopeErrs
+	}
+	if authorizationCreate != nil {
+		if s.m.PG() == nil {
+			_, _ = cs.DeleteCompanyWithAssets(id, true)
+			writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+			return
+		}
+		authorization, err := s.m.PG().Authorizations().Create(r.Context(), id, *authorizationCreate, s.approver(r))
+		if err != nil {
+			_, _ = cs.DeleteCompanyWithAssets(id, true)
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		out["authorization_id"] = authorization.ID
 	}
 	writeJSON(w, 201, out)
 }

@@ -146,6 +146,25 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 		definition  scan.ProfileDefinition
 	}{
 		{
+			name:        "risk-poc-verify",
+			description: "Controlled single-CVE POC validation for one authorized external asset",
+			definition: scan.ProfileDefinition{
+				Version: 1,
+				Stages: []scan.StageDefinition{
+					{
+						ID: "poc", Stage: "vulnerability", Engine: "nuclei", Input: "http_url", BatchSize: 1,
+						Params: map[string]any{
+							"rate":     5,
+							"threads":  5,
+							"timeout":  10,
+							"retry":    1,
+							"severity": []string{"low", "medium", "high", "critical"},
+						},
+					},
+				},
+			},
+		},
+		{
 			name:        "web-baseline",
 			description: "Discovery -> HTTP probe -> vulnerability candidates",
 			definition: scan.ProfileDefinition{

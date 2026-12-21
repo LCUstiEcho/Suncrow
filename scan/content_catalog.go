@@ -25,8 +25,8 @@ const (
 	secListsDirectoriesSHA256 = "06e1ac7b390c17eb9e0da416d0599c785a1541813daa95b01c676bc92d55185f"
 	subdomainsSmallSHA256     = "fb5a3d819d4b5919d501cbce8d74e7a6249638f2c19cf225de105e8aa7a35eff"
 	directoriesSmallSHA256    = "25b4542aec2c239bbfdf6f5fdc82d2c9445bb32d37e09abc2186c5b9eea637a1"
-	nucleiTemplatesVersion    = "v10.1.0"
-	nucleiTemplatesEntryCount = 9680
+	nucleiTemplatesVersion    = "v10.5.1"
+	nucleiTemplatesEntryCount = 14148
 )
 
 // BuiltinContentCatalog returns the content baked into Dockerfile.scan-engine.

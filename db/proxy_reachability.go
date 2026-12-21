@@ -85,16 +85,18 @@ type proxyOnlineNode struct {
 	Name string
 }
 
-// ProbeScope returns the operator-approved target set currently usable for a
-// company-level reachability probe. An active company_authorizations row is
-// mandatory. A non-empty scope_snapshot is an upper bound intersected with the
-// approved company_scope; an empty snapshot falls back to company_scope alone.
-func (s *ProxyNodeStore) ProbeScope(ctx context.Context, companyID int64) ([]ProxyScopeEntry, error) {
+// CompanyAuthorizedScope returns the operator-approved target set currently
+// usable for a company. An active company_authorizations row is mandatory. A
+// non-empty scope_snapshot is an upper bound intersected with the approved
+// company_scope; an empty snapshot falls back to company_scope alone. Risk
+// verification and proxy reachability probes share this rule; it does not
+// depend on proxy nodes.
+func (d *DB) CompanyAuthorizedScope(ctx context.Context, companyID int64) ([]ProxyScopeEntry, error) {
 	if companyID <= 0 {
 		return nil, ErrProxyAuthorizationMissing
 	}
 	var active int
-	if err := s.db.QueryRowContext(ctx, `
+	if err := d.QueryRowContext(ctx, `
 SELECT count(*)::int FROM company_authorizations
 WHERE company_id=$1 AND status='active'
   AND starts_at <= now() AND ends_at > now()`, companyID).Scan(&active); err != nil {
@@ -104,7 +106,7 @@ WHERE company_id=$1 AND status='active'
 		return nil, ErrProxyAuthorizationMissing
 	}
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := d.QueryContext(ctx, `
 SELECT scope_snapshot FROM company_authorizations
 WHERE company_id=$1 AND status='active'
   AND starts_at <= now() AND ends_at > now()
@@ -140,7 +142,7 @@ ORDER BY ends_at DESC, id DESC`, companyID)
 	_ = rows.Close()
 	sortProxyScopes(snapshotScopes)
 
-	companyRows, err := s.db.QueryContext(ctx, `
+	companyRows, err := d.QueryContext(ctx, `
 SELECT kind, COALESCE(domain,''), COALESCE(net::text,'')
 FROM company_scope
 WHERE company_id=$1 AND approved_by_operator=TRUE
@@ -186,6 +188,12 @@ ORDER BY kind, COALESCE(domain,''), COALESCE(net::text,'')`, companyID)
 		return nil, ErrProxyScopeEmpty
 	}
 	return scopes, nil
+}
+
+// ProbeScope returns the operator-approved target set currently usable for a
+// company-level reachability probe.
+func (s *ProxyNodeStore) ProbeScope(ctx context.Context, companyID int64) ([]ProxyScopeEntry, error) {
+	return s.db.CompanyAuthorizedScope(ctx, companyID)
 }
 
 func parseAuthorizationScope(raw []byte) ([]ProxyScopeEntry, error) {

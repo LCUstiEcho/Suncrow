@@ -49,7 +49,9 @@ type RiskVerificationRequestInput struct {
 	Checks         []string
 	IdempotencyKey string
 	Deadline       time.Time
-	MaxActive      int
+	// MaxQueued bounds the number of queued requests; concurrency is enforced
+	// by the dispatcher when it claims rows.
+	MaxQueued int
 }
 
 type RiskVerificationTaskRef struct {
@@ -125,12 +127,19 @@ func scanRiskVerificationRequest(scanner interface{ Scan(dest ...any) error }) (
 // idempotency keys and an existing queued/running request return the existing
 // row instead of creating a duplicate.
 func (s *RiskCalendarStore) CreateRiskVerificationRequest(ctx context.Context, in RiskVerificationRequestInput) (*RiskVerificationRequest, error) {
+	req, _, err := s.CreateRiskVerificationRequestWithResult(ctx, in)
+	return req, err
+}
+
+// CreateRiskVerificationRequestWithResult distinguishes a newly queued row
+// from idempotent reuse for batch callers.
+func (s *RiskCalendarStore) CreateRiskVerificationRequestWithResult(ctx context.Context, in RiskVerificationRequestInput) (*RiskVerificationRequest, bool, error) {
 	in.Mode = strings.TrimSpace(in.Mode)
 	if in.Mode == "" {
 		in.Mode = "detect_only"
 	}
 	if in.Mode != "detect_only" && in.Mode != "template_scan" {
-		return nil, ErrRiskReviewInvalidInput
+		return nil, false, ErrRiskReviewInvalidInput
 	}
 	in.IdempotencyKey = strings.TrimSpace(in.IdempotencyKey)
 	if in.Checks == nil {
@@ -141,11 +150,11 @@ func (s *RiskCalendarStore) CreateRiskVerificationRequest(ctx context.Context, i
 	}
 	checksRaw, err := json.Marshal(in.Checks)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer tx.Rollback()
 	var cveID string
@@ -159,13 +168,13 @@ JOIN asset_owner_scopes sc ON sc.id = r.owner_scope_id
 WHERE m.id = $1
 FOR UPDATE OF m`, in.MatchID).Scan(&cveID, &assetRefID, &companyID, &active)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrRiskMatchNotFound
+		return nil, false, ErrRiskMatchNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !active {
-		return nil, fmt.Errorf("%w: match is not active", ErrRiskVerificationState)
+		return nil, false, fmt.Errorf("%w: match is not active", ErrRiskVerificationState)
 	}
 	var actor int64
 	if in.RequestedBy != nil {
@@ -177,12 +186,12 @@ WHERE r.idempotency_key = $1 AND COALESCE(r.requested_by, 0) = $2
 ORDER BY r.id DESC LIMIT 1`, in.IdempotencyKey, actor))
 		if err == nil {
 			if err := tx.Commit(); err != nil {
-				return nil, err
+				return nil, false, err
 			}
-			return existing, nil
+			return existing, false, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if in.SuggestionID != nil && *in.SuggestionID > 0 {
@@ -190,16 +199,16 @@ ORDER BY r.id DESC LIMIT 1`, in.IdempotencyKey, actor))
 		var status string
 		err := tx.QueryRowContext(ctx, `SELECT match_id, status FROM risk_review_suggestions WHERE id = $1`, *in.SuggestionID).Scan(&owner, &status)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrRiskReviewSuggestionNotFound
+			return nil, false, ErrRiskReviewSuggestionNotFound
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if owner != in.MatchID {
-			return nil, ErrRiskReviewSuggestionMismatch
+			return nil, false, ErrRiskReviewSuggestionMismatch
 		}
 		if status != "active" {
-			return nil, ErrRiskReviewSuggestionState
+			return nil, false, ErrRiskReviewSuggestionState
 		}
 	}
 	existing, err := scanRiskVerificationRequest(tx.QueryRowContext(ctx, riskVerificationSelect+`
@@ -207,24 +216,24 @@ WHERE r.match_id = $1 AND r.status IN ('queued', 'running')
 ORDER BY r.id DESC LIMIT 1`, in.MatchID))
 	if err == nil {
 		if err := tx.Commit(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return existing, nil
+		return existing, false, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return nil, false, err
 	}
-	if in.MaxActive > 0 {
+	if in.MaxQueued > 0 {
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(7327745011)`); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		var activeCount int
+		var queuedCount int
 		if err := tx.QueryRowContext(ctx, `
-SELECT COUNT(*) FROM risk_verification_requests WHERE status IN ('queued', 'running')`).Scan(&activeCount); err != nil {
-			return nil, err
+SELECT COUNT(*) FROM risk_verification_requests WHERE status = 'queued'`).Scan(&queuedCount); err != nil {
+			return nil, false, err
 		}
-		if activeCount >= in.MaxActive {
-			return nil, ErrRiskVerificationLimit
+		if queuedCount >= in.MaxQueued {
+			return nil, false, ErrRiskVerificationLimit
 		}
 	}
 	var company any
@@ -240,12 +249,16 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,'queued',$9)
 RETURNING id`, in.MatchID, assetRefID, company, in.SuggestionID, in.RequestedBy, in.IdempotencyKey,
 		in.Mode, string(checksRaw), in.Deadline).Scan(&id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return s.GetRiskVerificationRequest(ctx, id)
+	req, err := s.GetRiskVerificationRequest(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	return req, true, nil
 }
 
 func (s *RiskCalendarStore) GetRiskVerificationRequest(ctx context.Context, id int64) (*RiskVerificationRequest, error) {
@@ -751,8 +764,86 @@ WHERE r.task_id = $1 ORDER BY r.id DESC LIMIT 1`, taskID))
 func (s *RiskCalendarStore) CountActiveRiskVerificationRequests(ctx context.Context) (int, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, `
-SELECT COUNT(*) FROM risk_verification_requests WHERE status IN ('queued', 'running')`).Scan(&count)
+SELECT COUNT(*) FROM risk_verification_requests WHERE status = 'running'`).Scan(&count)
 	return count, err
+}
+
+func (s *RiskCalendarStore) CountQueuedRiskVerificationRequests(ctx context.Context) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+SELECT COUNT(*) FROM risk_verification_requests WHERE status = 'queued'`).Scan(&count)
+	return count, err
+}
+
+func (s *RiskCalendarStore) RequeueOrphanedRiskVerificationRequests(ctx context.Context) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `
+UPDATE risk_verification_requests
+SET status = 'queued', started_at = NULL
+WHERE status = 'running' AND task_id IS NULL
+  AND started_at IS NOT NULL AND started_at < now() - interval '1 minute'`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+// ClaimRiskVerificationRequests atomically moves up to limit queued rows to
+// running. SKIP LOCKED makes the transition safe when more than one control
+// plane instance happens to run the dispatcher.
+func (s *RiskCalendarStore) ClaimRiskVerificationRequests(ctx context.Context, limit int) ([]*RiskVerificationRequest, error) {
+	if limit <= 0 {
+		return []*RiskVerificationRequest{}, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `
+WITH picked AS (
+    SELECT id
+    FROM risk_verification_requests
+    WHERE status = 'queued'
+      AND (deadline_at IS NULL OR deadline_at >= now())
+    ORDER BY id
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE risk_verification_requests r
+SET status = 'running', started_at = COALESCE(r.started_at, now())
+FROM picked
+WHERE r.id = picked.id
+RETURNING r.id`, limit)
+	if err != nil {
+		return nil, err
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	out := make([]*RiskVerificationRequest, 0, len(ids))
+	for _, id := range ids {
+		req, err := s.GetRiskVerificationRequest(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, req)
+	}
+	return out, nil
 }
 
 func (s *RiskCalendarStore) RiskVerificationRequestStatus(ctx context.Context, requestID int64) (string, error) {

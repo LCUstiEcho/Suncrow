@@ -194,33 +194,15 @@ func (s *Server) createRiskVerificationInternal(
 	if existing != nil {
 		return existing, false, nil
 	}
-	activeCount, err := store.CountActiveRiskVerificationRequests(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	if activeCount >= cfg.verifyMaxRunning {
-		return nil, false, db.ErrRiskVerificationLimit
-	}
-	req, err := store.CreateRiskVerificationRequest(ctx, db.RiskVerificationRequestInput{
+	req, created, err := store.CreateRiskVerificationRequestWithResult(ctx, db.RiskVerificationRequestInput{
 		MatchID: facts.MatchID, SuggestionID: suggestionID, RequestedBy: requestedBy,
 		Mode: mode, Checks: checks, IdempotencyKey: idempotencyKey,
-		Deadline: time.Now().UTC().Add(cfg.verifyDeadline), MaxActive: cfg.verifyMaxRunning,
+		Deadline: time.Now().UTC().Add(cfg.verifyDeadline), MaxQueued: cfg.verifyMaxQueued,
 	})
 	if err != nil {
 		return nil, false, err
 	}
-	if req.TaskID != nil {
-		return req, false, nil
-	}
-	if _, err := s.spawnRiskVerificationTask(ctx, req, facts, cfg); err != nil {
-		_ = store.FailRiskVerificationRequest(ctx, req.ID, "task_create_failed", err.Error())
-		return nil, false, fmt.Errorf("failed to create verification task: %w", err)
-	}
-	req, err = store.GetRiskVerificationRequest(ctx, req.ID)
-	if err != nil {
-		return nil, false, err
-	}
-	return req, true, nil
+	return req, created, nil
 }
 
 // runRiskAutoVerifications creates bounded, read-only verification requests for
@@ -232,11 +214,11 @@ func (s *Server) runRiskAutoVerifications(ctx context.Context, cfg riskReviewCon
 		return nil
 	}
 	store := s.m.PG().RiskCalendar()
-	activeCount, err := store.CountActiveRiskVerificationRequests(ctx)
+	queuedCount, err := store.CountQueuedRiskVerificationRequests(ctx)
 	if err != nil {
 		return err
 	}
-	if activeCount >= cfg.verifyMaxRunning {
+	if queuedCount >= cfg.verifyMaxQueued {
 		return nil
 	}
 	candidates, err := store.ListRiskAutoVerificationCandidates(ctx, 100)
@@ -247,7 +229,7 @@ func (s *Server) runRiskAutoVerifications(ctx context.Context, cfg riskReviewCon
 		if ctx.Err() != nil {
 			return nil
 		}
-		if activeCount >= cfg.verifyMaxRunning {
+		if queuedCount >= cfg.verifyMaxQueued {
 			break
 		}
 		existing, err := store.GetActiveRiskVerificationRequestByMatch(ctx, candidate.MatchID)
@@ -284,7 +266,7 @@ func (s *Server) runRiskAutoVerifications(ctx context.Context, cfg riskReviewCon
 			continue
 		}
 		if created {
-			activeCount++
+			queuedCount++
 			log.Printf("[risk-review] auto verification request %d created for match %d (suggestion %d, source %s)",
 				req.ID, candidate.MatchID, candidate.SuggestionID, candidate.Source)
 		}
@@ -333,11 +315,12 @@ func (s *Server) riskVerificationAuthorizationDecision(ctx context.Context, comp
 	if host == "" {
 		return false, "target_unresolved", nil
 	}
-	// The effective probe scope is the intersection of the active authorization
-	// snapshot (upper bound) and the operator-approved company_scope, matching
-	// the same rule used by proxy reachability. An empty authorization snapshot
-	// falls back to the approved company_scope, never to "any host".
-	scopes, err := s.m.PG().ProxyNodes().ProbeScope(ctx, companyID)
+	// The effective target scope is the intersection of the active
+	// authorization snapshot (upper bound) and the operator-approved
+	// company_scope. An empty authorization snapshot falls back to the approved
+	// company_scope, never to "any host". This is a company authorization rule
+	// and does not involve proxy nodes.
+	scopes, err := s.m.PG().CompanyAuthorizedScope(ctx, companyID)
 	if errors.Is(err, db.ErrProxyAuthorizationMissing) {
 		return false, "company_authorization_missing", nil
 	}
@@ -1249,13 +1232,46 @@ func (r *riskVerificationReaper) sweep(ctx context.Context) {
 			}
 		}
 	}
+	expiredPOC, err := store.ExpireRiskValidationJobs(ctx)
+	if err != nil {
+		log.Printf("[risk-verify] expire POC: %v", err)
+	} else {
+		for _, ref := range expiredPOC {
+			if ref.ScanJobID > 0 {
+				if err := r.s.m.PG().Scans().CancelScanJob(ref.ScanJobID); err != nil && !errors.Is(err, db.ErrScanJobState) {
+					log.Printf("[risk-verify] cancel expired POC scan job %d: %v", ref.ScanJobID, err)
+				}
+			}
+		}
+	}
 	terminal, err := store.ListRiskVerificationTerminalTasks(ctx)
 	if err != nil {
 		log.Printf("[risk-verify] terminal list: %v", err)
-		return
+	} else {
+		for _, item := range terminal {
+			r.s.reconcileRiskVerificationRequest(ctx, item.RequestID)
+		}
 	}
-	for _, item := range terminal {
-		r.s.reconcileRiskVerificationRequest(ctx, item.RequestID)
+	validationStates, err := store.ListRiskValidationScanStates(ctx)
+	if err != nil {
+		log.Printf("[risk-verify] POC terminal list: %v", err)
+	} else {
+		for _, item := range validationStates {
+			r.s.reconcileRiskValidationJob(ctx, item.ValidationID)
+		}
+	}
+	cfg := r.s.loadRiskReviewConfig()
+	if _, err := store.RequeueOrphanedRiskVerificationRequests(ctx); err != nil {
+		log.Printf("[risk-verify] recover read-only dispatches: %v", err)
+	}
+	if _, err := store.RequeueOrphanedRiskValidationJobs(ctx); err != nil {
+		log.Printf("[risk-verify] recover POC dispatches: %v", err)
+	}
+	if err := r.s.dispatchRiskVerifications(ctx, cfg); err != nil {
+		log.Printf("[risk-verify] dispatch read-only: %v", err)
+	}
+	if err := r.s.dispatchRiskValidationJobs(ctx, cfg); err != nil {
+		log.Printf("[risk-verify] dispatch POC: %v", err)
 	}
 }
 

@@ -17,6 +17,7 @@ const (
 	riskReviewDefaultDailyLimit   = 200
 	riskReviewDefaultSweepTick    = 10 * time.Minute
 	riskReviewVerifyDefaultWindow = 30 * time.Minute
+	riskReviewVerifyDefaultQueue  = 200
 	riskReviewSweepStartupDelay   = 20 * time.Second
 	riskReviewWorkerTick          = 5 * time.Second
 	riskReviewReaperTick          = 30 * time.Second
@@ -29,6 +30,7 @@ const (
 	settingRiskRuleAutoApply     = "risk_rule_auto_apply"
 	settingRiskVerifyEnabled     = "risk_verify_enabled"
 	settingRiskVerifyAuto        = "risk_verify_auto"
+	settingRiskPOCEnabled        = "risk_poc_enabled"
 	settingRiskAIDailyLimit      = "risk_ai_daily_limit"
 )
 
@@ -95,6 +97,9 @@ type riskReviewConfig struct {
 	verifyEnabled    bool
 	verifyAuto       bool
 	verifyMaxRunning int
+	verifyMaxQueued  int
+	pocEnabled       bool
+	pocMaxRunning    int
 	verifyDeadline   time.Duration
 }
 
@@ -111,6 +116,9 @@ func loadRiskReviewConfig() riskReviewConfig {
 		verifyEnabled:    riskEnvTrue("SUNCROW_RISK_VERIFY"),
 		verifyAuto:       riskEnvTrue("SUNCROW_RISK_VERIFY_AUTO"),
 		verifyMaxRunning: riskEnvInt("SUNCROW_RISK_VERIFY_MAX_CONCURRENT", 1, 1, 100),
+		verifyMaxQueued:  riskEnvInt("SUNCROW_RISK_VERIFY_MAX_QUEUE", riskReviewVerifyDefaultQueue, 1, 10000),
+		pocEnabled:       riskEnvTrue("SUNCROW_RISK_POC"),
+		pocMaxRunning:    riskEnvInt("SUNCROW_RISK_POC_MAX_CONCURRENT", 1, 1, 100),
 		verifyDeadline:   riskEnvDuration("SUNCROW_RISK_VERIFY_DEADLINE", riskReviewVerifyDefaultWindow),
 		companies:        map[int64]bool{},
 	}
@@ -147,6 +155,7 @@ func (s *Server) loadRiskReviewConfig() riskReviewConfig {
 	cfg.ruleAutoApply = pg.GetBool(settingRiskRuleAutoApply, cfg.ruleAutoApply)
 	cfg.verifyEnabled = pg.GetBool(settingRiskVerifyEnabled, cfg.verifyEnabled)
 	cfg.verifyAuto = pg.GetBool(settingRiskVerifyAuto, cfg.verifyAuto)
+	cfg.pocEnabled = pg.GetBool(settingRiskPOCEnabled, cfg.pocEnabled)
 	if raw, ok, err := pg.GetSetting(settingRiskAIDailyLimit); err == nil && ok {
 		if value, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && value > 0 && value <= 100000 {
 			cfg.dailyLimit = value

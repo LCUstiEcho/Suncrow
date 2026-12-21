@@ -12,11 +12,13 @@ import {
   NetworkIcon,
   RotateCcwIcon,
   SearchIcon,
+  ShieldCheckIcon,
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CompanyAuthorizationDialog } from "@/components/company-authorization-dialog";
 import { CompanyAvatar } from "@/components/company-avatar";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
@@ -234,6 +236,7 @@ export default function CompaniesPage() {
 function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved: () => void; onDelete: () => void }) {
   const scopes = company.scope ?? [];
   const shown = scopes.slice(0, 7);
+  const [authorizationOpen, setAuthorizationOpen] = React.useState(false);
   return (
     <Card className="flex flex-col gap-4 p-4">
       <div className="flex items-start gap-3">
@@ -289,6 +292,10 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
             {t("View assets")}
           </Link>
         </Button>
+        <Button variant="outline" size="sm" className="h-7" onClick={() => setAuthorizationOpen(true)}>
+          <ShieldCheckIcon className="size-3.5" />
+          {t("Test authorization")}
+        </Button>
         <EditScopeDialog company={company} onSaved={onSaved} />
         <AppendScopeDialog company={company} onSaved={onSaved} />
         <Button
@@ -301,6 +308,13 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
           <Trash2Icon className="size-3.5" />
         </Button>
       </div>
+      <CompanyAuthorizationDialog
+        open={authorizationOpen}
+        onOpenChange={setAuthorizationOpen}
+        companies={[company]}
+        defaultCompany={company.id}
+        onDone={onSaved}
+      />
     </Card>
   );
 }
@@ -525,6 +539,11 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
   const [open, setOpen] = React.useState(false);
   const [name, setName] = React.useState("");
   const [scopeText, setScopeText] = React.useState("");
+  const [authEnabled, setAuthEnabled] = React.useState(true);
+  const [authorizedBy, setAuthorizedBy] = React.useState("");
+  const [authorizationRef, setAuthorizationRef] = React.useState("");
+  const [durationDays, setDurationDays] = React.useState("30");
+  const [authConfirmed, setAuthConfirmed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const parsedScope = React.useMemo(() => parseCompanyScopeText(scopeText), [scopeText]);
 
@@ -532,6 +551,11 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
     if (!open) return;
     setName("");
     setScopeText("");
+    setAuthEnabled(true);
+    setAuthorizedBy("");
+    setAuthorizationRef("");
+    setDurationDays("30");
+    setAuthConfirmed(false);
   }, [open]);
 
   const submit = async () => {
@@ -543,14 +567,44 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
       toast.error(t("Please fix the invalid asset scope"));
       return;
     }
+    const days = Number(durationDays);
+    if (authEnabled) {
+      if (!Number.isInteger(days) || days < 1 || days > 365) {
+        toast.error(t("Authorization duration must be between 1 and 365 days"));
+        return;
+      }
+      if (!authorizedBy.trim() || !authorizationRef.trim()) {
+        toast.error(t("Authorizer and authorization reference are required"));
+        return;
+      }
+      if (!authConfirmed) {
+        toast.error(t("Please confirm you are authorized to test this company"));
+        return;
+      }
+    }
     setBusy(true);
     try {
-      const res = await api.createCompany(name.trim(), parsedScope.rules);
+      const res = await api.createCompany(
+        name.trim(),
+        parsedScope.rules,
+        authEnabled
+          ? {
+              confirmed: true,
+              authorized_by: authorizedBy.trim(),
+              authorization_ref: authorizationRef.trim(),
+              duration_days: days,
+            }
+          : undefined,
+      );
       const added = res.scope_added ?? 0;
       const invalid = res.scope_invalid ?? 0;
-      if (invalid > 0)
+      if (invalid > 0) {
         toast.warning(t("Company created, {added} scopes added; {invalid} invalid lines", { added, invalid }));
-      else toast.success(t("Company created, {added} scopes added", { added }));
+      } else if (res.authorization_id) {
+        toast.success(t("Company created, {added} scopes added, authorization valid for {days} days", { added, days }));
+      } else {
+        toast.success(t("Company created, {added} scopes added", { added }));
+      }
       setOpen(false);
       onSaved();
     } catch (e) {
@@ -601,6 +655,66 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
                 />
               </Field>
               <ScopeTextEditor id="company-scope" value={scopeText} onValueChange={setScopeText} parsed={parsedScope} />
+              <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+                <label className="flex items-start gap-2 text-sm">
+                  <Checkbox
+                    checked={authEnabled}
+                    onCheckedChange={(checked) => setAuthEnabled(checked === true)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium">{t("Register test authorization (default 30 days)")}</span>
+                    <span className="block text-muted-foreground text-xs">
+                      {t(
+                        "Risks stay visible without authorization, but read-only and POC verification need an active window.",
+                      )}
+                    </span>
+                  </span>
+                </label>
+                {authEnabled ? (
+                  <>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field>
+                        <FieldLabel htmlFor="company-auth-by">{t("Authorized by")}</FieldLabel>
+                        <Input
+                          id="company-auth-by"
+                          value={authorizedBy}
+                          onChange={(event) => setAuthorizedBy(event.target.value)}
+                          placeholder="Security lead"
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="company-auth-ref">{t("Authorization reference")}</FieldLabel>
+                        <Input
+                          id="company-auth-ref"
+                          value={authorizationRef}
+                          onChange={(event) => setAuthorizationRef(event.target.value)}
+                          placeholder="SOW-2026-014"
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="company-auth-days">{t("Duration (days)")}</FieldLabel>
+                        <Input
+                          id="company-auth-days"
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={durationDays}
+                          onChange={(event) => setDurationDays(event.target.value)}
+                        />
+                      </Field>
+                    </div>
+                    <label className="flex items-start gap-2 text-xs">
+                      <Checkbox
+                        checked={authConfirmed}
+                        onCheckedChange={(checked) => setAuthConfirmed(checked === true)}
+                        className="mt-0.5"
+                      />
+                      <span>{t("I confirm we are legally authorized to test this company.")}</span>
+                    </label>
+                  </>
+                ) : null}
+              </div>
             </FieldGroup>
           </div>
           <DialogFooter className="mx-0 mb-0 rounded-none px-5 py-3">

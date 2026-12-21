@@ -461,11 +461,11 @@ func insertScanCandidate(tx *sql.Tx, jobID, runID, obsID, companyID int64, engin
 		err = tx.QueryRow(`
 INSERT INTO scan_candidates(
     job_id, run_id, observation_id, engine, severity, title, asset_key, category,
-    state, data, fingerprint, dedup_key)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9::jsonb,$10,$11)
+    state, data, fingerprint, dedup_key, template_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9::jsonb,$10,$11,$12)
 RETURNING id`,
 			jobID, runID, obsID, engine, severity, title, assetKey, category,
-			data, fingerprint, key).Scan(&id)
+			data, fingerprint, key, templateID).Scan(&id)
 		if err == nil {
 			return id, nil
 		}
@@ -482,10 +482,10 @@ RETURNING id`,
 	_, err = tx.Exec(`
 INSERT INTO scan_candidates(
     job_id, run_id, observation_id, engine, severity, title, asset_key, category,
-    state, data, fingerprint, duplicate_of)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9::jsonb,$10,$11)`,
+    state, data, fingerprint, duplicate_of, template_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9::jsonb,$10,$11,$12)`,
 		jobID, runID, obsID, engine, severity, title, assetKey, category,
-		data, fingerprint, canonical)
+		data, fingerprint, canonical, templateID)
 	return canonical, err
 }
 

@@ -1677,6 +1677,9 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 				args = append(args, "-t", strings.Join(templates, ","))
 			}
 		}
+		if templateIDs := splitTemplateList(p["template_ids"]); len(templateIDs) > 0 {
+			args = append(args, "-id", strings.Join(dedupeTemplateIDs(templateIDs), ","))
+		}
 		if sev, ok := p["severity"].([]any); ok && len(sev) > 0 {
 			vals := make([]string, 0, len(sev))
 			for _, v := range sev {
@@ -2209,6 +2212,20 @@ func splitTemplateList(v any) []string {
 		if s := strings.TrimSpace(part); s != "" {
 			out = append(out, s)
 		}
+	}
+	return out
+}
+
+func dedupeTemplateIDs(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, id := range in {
+		key := strings.ToLower(id)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, id)
 	}
 	return out
 }

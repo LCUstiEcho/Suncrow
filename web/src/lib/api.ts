@@ -195,6 +195,8 @@ import type {
   RiskReviewRun,
   RiskReviewSummary,
   RiskTriageState,
+  RiskValidationJob,
+  RiskVerificationBatchResponse,
   RiskVerificationRequest,
   SandboxPruneResult,
   SandboxStatusResponse,
@@ -1798,14 +1800,29 @@ export const api = {
       truncated: r.headers.get("X-Suncrow-Truncated") === "1",
     };
   },
-  createCompany: (name: string, scope: CompanyScopeRule[]) =>
-    post<{ id: number; created: boolean; scope_added?: number; scope_invalid?: number; scope_errors?: string[] }>(
-      "/companies",
-      {
-        name,
-        scope,
-      },
-    ),
+  createCompany: (
+    name: string,
+    scope: CompanyScopeRule[],
+    authorization?: {
+      confirmed: boolean;
+      authorized_by: string;
+      authorization_ref: string;
+      duration_days: number;
+      document_url?: string;
+    },
+  ) =>
+    post<{
+      id: number;
+      created: boolean;
+      authorization_id?: number;
+      scope_added?: number;
+      scope_invalid?: number;
+      scope_errors?: string[];
+    }>("/companies", {
+      name,
+      scope,
+      ...(authorization ? { authorization } : {}),
+    }),
   setCompanyLogo: (id: number, url: string) => put<{ logo_source: string }>(`/companies/${id}/logo`, { url }),
   resetCompanyLogo: (id: number) => put<{ logo_source: string }>(`/companies/${id}/logo`, { reset: true }),
   uploadCompanyLogo: (id: number, file: File) => {
@@ -3726,8 +3743,20 @@ export const api = {
     postDetailed<RiskVerificationRequest>(`/scan/risk/matches/${id}/verification`, input, {
       "Idempotency-Key": idempotencyKey,
     }),
+  riskVerificationBatch: (input: {
+    match_ids: number[];
+    level: "read_only" | "poc";
+    confirm_scope: boolean;
+    idempotency_key?: string;
+  }) => post<RiskVerificationBatchResponse>("/scan/risk/verifications/batch", input),
+  riskMatchPOCVerification: (id: number, input: { confirm_scope: boolean }, idempotencyKey: string) =>
+    postDetailed<RiskValidationJob>(`/scan/risk/matches/${id}/poc-verification`, input, {
+      "Idempotency-Key": idempotencyKey,
+    }),
   riskVerification: (id: number) => get<RiskVerificationRequest>(`/scan/risk/verifications/${id}`),
   riskVerificationCancel: (id: number) => post<RiskVerificationRequest>(`/scan/risk/verifications/${id}/cancel`, {}),
+  riskValidationJob: (id: number) => get<RiskValidationJob>(`/scan/risk/validations/${id}`),
+  riskValidationCancel: (id: number) => post<RiskValidationJob>(`/scan/risk/validations/${id}/cancel`, {}),
   cancelAccessAction: (id: number) => postDetailed<PostexAction>(`/access/actions/${id}/cancel`, {}),
   resolveAccessActionUnknown: (id: number, resolution: "success" | "failed", note: string) =>
     postDetailed<PostexAction>(`/access/actions/${id}/resolve-unknown`, { resolution, note }),

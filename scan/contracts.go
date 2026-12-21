@@ -88,6 +88,7 @@ const (
 	TargetSourceFOFA         = "fofa"
 	TargetSourceScopeSentry  = "scopesentry"
 	TargetSourceAI           = "ai"
+	TargetSourceRiskMatch    = "risk_match"
 )
 
 const (
@@ -629,7 +630,7 @@ func ValidOrigin(v string) bool {
 func ValidTargetSource(v string) bool {
 	switch v {
 	case TargetSourceManual, TargetSourceAssetLibrary, TargetSourceFOFA,
-		TargetSourceScopeSentry, TargetSourceAI:
+		TargetSourceScopeSentry, TargetSourceAI, TargetSourceRiskMatch:
 		return true
 	}
 	return false
@@ -1120,7 +1121,61 @@ func ValidateContentParams(engine string, params map[string]any) error {
 			return fmt.Errorf("%s must be small or balanced, got %q", ParamWordlistProfile, profile)
 		}
 	}
+	if raw, ok := params["template_ids"]; ok && raw != nil {
+		if engine != "nuclei" {
+			return errors.New("template_ids is only supported by nuclei stages")
+		}
+		ids := scalarStringList(raw)
+		if ids == nil {
+			return errors.New("template_ids must be an array of template ids")
+		}
+		if len(ids) == 0 || len(ids) > 100 {
+			return errors.New("template_ids must contain between 1 and 100 ids")
+		}
+		for _, id := range ids {
+			if len(id) == 0 || len(id) > 128 {
+				return errors.New("template_ids contains an invalid template id")
+			}
+			for _, r := range id {
+				if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+					(r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+					return fmt.Errorf("template_ids contains invalid character %q", r)
+				}
+			}
+		}
+	}
 	return nil
+}
+
+func scalarStringList(value any) []string {
+	var raw []string
+	switch v := value.(type) {
+	case string:
+		raw = strings.Split(v, ",")
+	case []any:
+		for _, item := range v {
+			text, ok := item.(string)
+			if !ok {
+				return nil
+			}
+			raw = append(raw, text)
+		}
+	case []string:
+		raw = v
+	default:
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, item := range raw {
+		item = strings.TrimSpace(item)
+		if item == "" || seen[item] {
+			continue
+		}
+		seen[item] = true
+		out = append(out, item)
+	}
+	return out
 }
 
 func contentID(value any) (int64, bool) {

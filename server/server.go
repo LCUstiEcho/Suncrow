@@ -1150,8 +1150,12 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/scan/risk/matches/{id}/review/accept", perm.Operate, s.acceptRiskMatchReview)
 	s.handle(mux, "POST /api/scan/risk/matches/{id}/review/dismiss", perm.Operate, s.dismissRiskMatchReview)
 	s.handle(mux, "POST /api/scan/risk/matches/{id}/verification", perm.Operate, s.createRiskVerification)
+	s.handle(mux, "POST /api/scan/risk/matches/{id}/poc-verification", perm.Operate, s.createRiskPOCVerification)
+	s.handle(mux, "POST /api/scan/risk/verifications/batch", perm.Operate, s.createRiskVerificationBatch)
 	s.handle(mux, "GET /api/scan/risk/verifications/{id}", perm.View, s.getRiskVerification)
 	s.handle(mux, "POST /api/scan/risk/verifications/{id}/cancel", perm.Operate, s.cancelRiskVerification)
+	s.handle(mux, "GET /api/scan/risk/validations/{id}", perm.View, s.getRiskValidationJob)
+	s.handle(mux, "POST /api/scan/risk/validations/{id}/cancel", perm.Operate, s.cancelRiskValidationJob)
 	s.handle(mux, "GET /api/scan/fingerprints", perm.View, s.listWebFingerprintRules)
 	s.handle(mux, "GET /api/scan/fingerprints/expressions", perm.View, s.listWebFingerprintExpressions)
 	s.handle(mux, "POST /api/scan/fingerprints", perm.Operate, s.createWebFingerprintRule)
@@ -4987,6 +4991,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"risk_rule_auto_apply":     riskCfg.ruleAutoApply,
 		"risk_verify_enabled":      riskCfg.verifyEnabled,
 		"risk_verify_auto":         riskCfg.verifyAuto,
+		"risk_poc_enabled":         riskCfg.pocEnabled,
 		"risk_ai_daily_limit":      riskCfg.dailyLimit,
 	}
 }
@@ -5087,6 +5092,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		RiskRuleAutoApply     *bool `json:"risk_rule_auto_apply"`
 		RiskVerifyEnabled     *bool `json:"risk_verify_enabled"`
 		RiskVerifyAuto        *bool `json:"risk_verify_auto"`
+		RiskPOCEnabled        *bool `json:"risk_poc_enabled"`
 		RiskAIDailyLimit      *int  `json:"risk_ai_daily_limit"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -5114,6 +5120,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		settingRiskRuleAutoApply:     req.RiskRuleAutoApply,
 		settingRiskVerifyEnabled:     req.RiskVerifyEnabled,
 		settingRiskVerifyAuto:        req.RiskVerifyAuto,
+		settingRiskPOCEnabled:        req.RiskPOCEnabled,
 	} {
 		if value == nil {
 			continue
