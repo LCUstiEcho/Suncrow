@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -245,9 +246,13 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 		} else if wrapped {
 			docsTool, docsInput = innerTool, innerInput
 		}
-		if docsDec, ok := g.interceptor.APIDocsWriteAsk(ctx, docsTool, docsInput, cmd); ok && dec.Action != "ask" {
-			dec = docsDec
-			d.tool, d.input = docsTool, docsInput
+		if docsDec, ok := g.interceptor.APIDocsWriteAsk(ctx, docsTool, docsInput, cmd); ok {
+			if dec.Action != "ask" || docsDec.Action == "deny" {
+				dec = docsDec
+				d.tool, d.input = docsTool, docsInput
+			} else {
+				dec = mergeAPIDocsObligation(dec, docsDec)
+			}
 		}
 	}
 	if dec.Action == "deny" {
@@ -293,6 +298,26 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 		}
 	}
 	return hook.Result{}
+}
+
+// mergeAPIDocsObligation keeps an ordinary ask decision while recording that
+// the stateful API-docs gate is also unsatisfied. The merged decision can
+// never be delegated to repeat approval or timeout auto-release.
+func mergeAPIDocsObligation(dec, docsDec intercept.Decision) intercept.Decision {
+	if dec.Action == "ask" && docsDec.Action == "ask" {
+		dec.NonDelegable = true
+		dec.Repeatable = false
+		for _, obligation := range docsDec.Obligations {
+			if !slices.Contains(dec.Obligations, obligation) {
+				dec.Obligations = append(dec.Obligations, obligation)
+			}
+		}
+		return dec
+	}
+	if docsDec.Action == "deny" {
+		return docsDec
+	}
+	return dec
 }
 
 // actionRank orders a rule action by how restrictive it is.

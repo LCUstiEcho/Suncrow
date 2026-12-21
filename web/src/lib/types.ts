@@ -3467,8 +3467,53 @@ export interface InterceptRule {
   timeout_enabled: boolean;
   timeout_seconds: number;
   timeout_action: "deny" | "allow";
+  repeatable?: boolean;
+  version?: number;
+  version_id?: number;
+  source?: string;
+  created_by?: string;
+  last_used_at?: string | null;
+  expires_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface InterceptRuleVersion {
+  id: number;
+  rule_id: number;
+  version: number;
+  policy_revision: number;
+  event: string;
+  actor: string;
+  reason: string;
+  snapshot: Partial<InterceptRule>;
+  created_at: string;
+}
+
+export interface InterceptRevisionInsight {
+  policy_revision: number;
+  hits: number;
+  allowed: number;
+  denied: number;
+  timeout: number;
+  pending: number;
+  repeat: number;
+  first_at: string;
+  last_at: string;
+}
+
+export interface InterceptPosture {
+  policy_revision: number;
+  cache_policy_revision: number;
+  cache_drift: boolean;
+  sandbox_env: string;
+  egress_mode_env: string;
+  api_docs_guard_enabled: boolean;
+  api_docs_ttl_seconds: number;
+  repeat_approval_ttl: number;
+  llm_judge_enabled: boolean;
+  rule_counts: Record<string, number>;
+  risk_distribution: Record<string, number>;
 }
 
 export type InterceptRuleInsightRecommendation = "noisy" | "strict" | "active" | "idle";
@@ -3612,6 +3657,9 @@ export interface InterceptBatchDecideResult {
   decided: number;
   failed: number;
   results: { id: number; ok: boolean; error?: string }[];
+  needs_confirmation?: boolean;
+  confirm_digest?: string;
+  high_risk?: unknown[];
 }
 
 // JudgeConfig: global config for model fallback approval (the model decides only when no interception rule matches).

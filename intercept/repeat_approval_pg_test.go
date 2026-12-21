@@ -31,7 +31,11 @@ func TestRepeatApprovalAuditAndConfigDigestPG(t *testing.T) {
 	if err := ic.SetAutoTuningConfig(AutoTuningConfig{RepeatApprovalTTLSeconds: 600}); err != nil {
 		t.Fatal(err)
 	}
-	dec := Decision{Action: "ask", RuleID: rule.ID, RiskLevel: "medium", ConfigDigest: "cfg-a", Message: "ask"}
+	dec := Decision{
+		Action: "ask", RuleID: rule.ID, RiskLevel: "medium", ConfigDigest: "cfg-a",
+		Message: "ask", Repeatable: true, MatchTarget: "tool_input",
+		RuleVersionID: rule.VersionID, RuleVersion: rule.Version,
+	}
 	input := []byte(`{"command":"id"}`)
 	ic.rememberRepeatApproval(marker, 0, dec, "Bash", input)
 	if !ic.tryRepeatApproval(context.Background(), 0, marker, "agent", dec, "Bash", input) {

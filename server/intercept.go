@@ -2,15 +2,22 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/norma/llm"
 	"github.com/LCUstiEcho/suncrow/db"
@@ -156,6 +163,83 @@ func (s *Server) interceptInsights(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, insights)
 }
 
+func (s *Server) interceptRevisionInsights(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	days := atoiDefault(r.URL.Query().Get("days"), 30)
+	items, err := pg.GetInterceptRevisionInsights(days)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"days": days, "revisions": items})
+}
+
+// interceptPosture reports effective guardrail configuration and possible
+// drift between the database revision and this process's rule cache. It is
+// read-only: drift is shown for operators, never auto-repaired.
+func (s *Server) interceptPosture(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	rev, err := pg.GetPolicyRevision()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	rules, err := pg.ListInterceptRules()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	counts := map[string]int{"total": len(rules), "enabled": 0, "deny": 0, "ask": 0, "allow": 0, "always_allow": 0, "expired": 0}
+	byRisk := map[string]int{}
+	now := time.Now()
+	for _, rule := range rules {
+		if rule.Enabled {
+			counts["enabled"]++
+		}
+		switch rule.Action {
+		case "deny":
+			counts["deny"]++
+		case "ask":
+			counts["ask"]++
+		case "allow":
+			counts["allow"]++
+		}
+		if rule.Source == "always-allow" {
+			counts["always_allow"]++
+		}
+		if rule.ExpiresAt != nil && !rule.ExpiresAt.After(now) {
+			counts["expired"]++
+		}
+		level := rule.RiskLevel
+		if level == "" {
+			level = "medium"
+		}
+		byRisk[level]++
+	}
+	cacheRev := s.m.interceptor.CachePolicyRevision()
+	judge := s.m.interceptor.GetJudgeConfig()
+	tuning := s.m.interceptor.GetAutoTuningConfig()
+	writeJSON(w, 200, map[string]any{
+		"policy_revision":        rev,
+		"cache_policy_revision":  cacheRev,
+		"cache_drift":            cacheRev != 0 && cacheRev != rev,
+		"sandbox_env":            os.Getenv("SUNCROW_SANDBOX"),
+		"egress_mode_env":        os.Getenv("EGRESS_MODE"),
+		"api_docs_guard_enabled": intercept.APIDocsGuardEnabled(),
+		"api_docs_ttl_seconds":   int(intercept.APIDocsTTL().Seconds()),
+		"repeat_approval_ttl":    tuning.RepeatApprovalTTLSeconds,
+		"llm_judge_enabled":      judge.Enabled,
+		"rule_counts":            counts,
+		"risk_distribution":      byRisk,
+	})
+}
+
 func (s *Server) interceptGetAutoTuning(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.m.interceptor.GetAutoTuningConfig())
 }
@@ -187,7 +271,7 @@ func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.CreateInterceptRule(req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.RiskLevel, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction)
+	rule, err := pg.CreateInterceptRule(req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.RiskLevel, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction, s.ruleChange(r, req.Reason))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -215,8 +299,12 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.UpdateInterceptRule(id, req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.RiskLevel, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction)
+	rule, err := pg.UpdateInterceptRuleChecked(id, req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.RiskLevel, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction, req.ExpectedVersion, s.ruleChange(r, req.Reason))
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusConflict, "rule changed since it was loaded; refresh and retry")
+			return
+		}
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -308,7 +396,11 @@ func (s *Server) interceptDeleteRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad rule id")
 		return
 	}
-	if err := pg.DeleteInterceptRule(id); err != nil {
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	_ = decode(w, r, &req)
+	if err := pg.DeleteInterceptRule(id, s.ruleChange(r, req.Reason)); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -339,6 +431,115 @@ func (s *Server) interceptToggleRule(w http.ResponseWriter, r *http.Request) {
 	}
 	s.m.interceptor.Invalidate()
 	writeJSON(w, 200, map[string]any{"ok": true, "enabled": req.Enabled})
+}
+
+// interceptSetRuleRepeatable toggles explicit repeat-approval eligibility.
+// Enabling requires a reason and is always audited as its own rule version.
+func (s *Server) interceptSetRuleRepeatable(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeErr(w, 400, "bad rule id")
+		return
+	}
+	var req struct {
+		Repeatable bool   `json:"repeatable"`
+		Reason     string `json:"reason"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if req.Repeatable && strings.TrimSpace(req.Reason) == "" {
+		writeErr(w, 400, "a reason is required when enabling repeat approval")
+		return
+	}
+	rule, err := pg.SetInterceptRuleRepeatable(id, req.Repeatable, s.ruleChange(r, req.Reason))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "rule not found")
+			return
+		}
+		writeErr(w, 500, err.Error())
+		return
+	}
+	s.m.interceptor.Invalidate()
+	writeJSON(w, 200, rule)
+}
+
+func (s *Server) interceptRuleVersions(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeErr(w, 400, "bad rule id")
+		return
+	}
+	limit := atoiDefault(r.URL.Query().Get("limit"), 50)
+	versions, err := pg.ListInterceptRuleVersions(id, limit)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	rev, err := pg.GetPolicyRevision()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"versions": versions, "policy_revision": rev})
+}
+
+// interceptRuleRollback saves a historical snapshot as a new version after
+// checking the expected current version. History is append-only.
+func (s *Server) interceptRuleRollback(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeErr(w, 400, "bad rule id")
+		return
+	}
+	var req struct {
+		VersionID       int64  `json:"version_id"`
+		ExpectedVersion int    `json:"expected_version"`
+		Reason          string `json:"reason"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if req.VersionID <= 0 {
+		writeErr(w, 400, "version_id must be positive")
+		return
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		writeErr(w, 400, "a reason is required to roll back a rule")
+		return
+	}
+	rule, err := pg.RestoreInterceptRuleVersion(id, req.VersionID, req.ExpectedVersion, s.ruleChange(r, req.Reason))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusConflict, "rule or version changed; refresh and retry")
+			return
+		}
+		writeErr(w, 500, err.Error())
+		return
+	}
+	s.m.interceptor.Invalidate()
+	writeJSON(w, 200, rule)
+}
+
+// ruleChange attributes a rule edit to the authenticated operator.
+func (s *Server) ruleChange(r *http.Request, reason string) db.RuleChange {
+	actor := s.approvalActor(r, clientIP(r, s.trustedProxies))
+	return db.RuleChange{Actor: actor.Username, Reason: strings.TrimSpace(reason)}
 }
 
 // --- pending (ask) ---
@@ -562,6 +763,38 @@ type batchDecideResult struct {
 	Error string `json:"error,omitempty"`
 }
 
+type batchHighRiskItem struct {
+	ID        int64  `json:"id"`
+	RuleID    *int64 `json:"rule_id,omitempty"`
+	RuleName  string `json:"rule_name,omitempty"`
+	RiskLevel string `json:"risk_level"`
+	ToolName  string `json:"tool_name"`
+	CallRisk  string `json:"call_risk"`
+}
+
+// batchConfirmationDigest binds a high-risk batch confirmation to the exact
+// requested ids and their current row metadata. Any change to the selection,
+// status, rule version or policy revision invalidates the digest.
+func batchConfirmationDigest(rows []db.InterceptPending, policyRevision int64) string {
+	sorted := append([]db.InterceptPending(nil), rows...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "rev:%d\n", policyRevision)
+	for _, p := range sorted {
+		ruleID := int64(0)
+		if p.RuleID != nil {
+			ruleID = *p.RuleID
+		}
+		versionID := int64(0)
+		if p.RuleVersionID != nil {
+			versionID = *p.RuleVersionID
+		}
+		fmt.Fprintf(&sb, "%d:%s:%d:%d:%s\n", p.ID, p.Status, ruleID, versionID, p.ToolName)
+	}
+	sum := sha256.Sum256([]byte(sb.String()))
+	return hex.EncodeToString(sum[:])
+}
+
 // interceptBatchDecide applies one human decision to several pending requests.
 // Each id goes through the same Interceptor.Decide as the single decide route,
 // with the same approver and address: target pins, the decided_by=human audit
@@ -569,8 +802,9 @@ type batchDecideResult struct {
 // target pin) is reported for that id and does not stop the others.
 func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		IDs      []int64 `json:"ids"`
-		Decision string  `json:"decision"` // "allowed" | "denied"
+		IDs           []int64 `json:"ids"`
+		Decision      string  `json:"decision"` // "allowed" | "denied"
+		ConfirmDigest string  `json:"confirm_digest,omitempty"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -598,6 +832,57 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := s.approvalActor(r, clientIP(r, s.trustedProxies))
 	approver := actor.Username
+	if req.Decision == "allowed" && s.m != nil && s.m.pg != nil {
+		var pendingRows []db.InterceptPending
+		var highRisk []batchHighRiskItem
+		for _, id := range ids {
+			p, err := s.m.pg.GetInterceptPending(id)
+			if err != nil || p == nil || p.Status != "pending" {
+				continue
+			}
+			pendingRows = append(pendingRows, *p)
+			risk := intercept.ScoreRisk(p.ToolName, p.ToolInput)
+			item := batchHighRiskItem{
+				ID: p.ID, RuleID: p.RuleID, ToolName: p.ToolName,
+				RiskLevel: "", CallRisk: risk.Level,
+			}
+			high := risk.Level == "high"
+			if p.RuleID != nil {
+				if rule, err := s.m.pg.GetInterceptRule(*p.RuleID); err == nil && rule != nil {
+					item.RuleName = rule.Name
+					item.RiskLevel = rule.RiskLevel
+					if rule.RiskLevel == "high" || rule.RiskLevel == "critical" {
+						high = true
+					}
+				}
+			}
+			if high {
+				highRisk = append(highRisk, item)
+			}
+		}
+		if len(highRisk) > 0 {
+			rev, err := s.m.pg.GetPolicyRevision()
+			if err != nil {
+				writeErr(w, 500, "could not read guardrail policy revision: "+err.Error())
+				return
+			}
+			digest := batchConfirmationDigest(pendingRows, rev)
+			if req.ConfirmDigest == "" {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"error":              "high-risk approvals require explicit confirmation",
+					"needs_confirmation": true,
+					"confirm_digest":     digest,
+					"policy_revision":    rev,
+					"high_risk":          highRisk,
+				})
+				return
+			}
+			if req.ConfirmDigest != digest {
+				writeErr(w, http.StatusConflict, "pending set or policy changed since confirmation; review the summary again")
+				return
+			}
+		}
+	}
 	results := make([]batchDecideResult, 0, len(ids))
 	decided := 0
 	for _, id := range ids {
@@ -648,9 +933,17 @@ func (s *Server) rejectAccessSelfApproval(pendingID int64, approver string) erro
 // manual rule, so any deny or ask rule that matches the same call wins.
 const alwaysAllowPriority = -1000
 
+// The reserved range is owned by the always-allow endpoint. Manual rules are
+// rejected here so they can never squat on or collide with generated rules.
+const (
+	alwaysAllowReservedMin = -2000
+	alwaysAllowReservedMax = -900
+)
+
 // interceptAlwaysAllow creates an argv allow rule from a pending Bash request.
-// The request body is never read: the command comes from the stored row, so a
-// caller cannot choose what gets allowed. The request itself stays pending.
+// The command always comes from the stored row, so a caller cannot choose what
+// gets allowed. Body fields only select preview, expiry and high-impact
+// confirmation. The request itself stays pending.
 func (s *Server) interceptAlwaysAllow(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -680,6 +973,47 @@ func (s *Server) interceptAlwaysAllow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pattern, _ := json.Marshal(prefix)
+	var opts struct {
+		Preview          bool   `json:"preview"`
+		Confirm          bool   `json:"confirm"`
+		ConfirmPrefix    string `json:"confirm_prefix"`
+		ExpiresInSeconds int64  `json:"expires_in_seconds"`
+	}
+	if r.Body != nil {
+		if err := decode(w, r, &opts); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
+	if opts.ExpiresInSeconds < 0 || opts.ExpiresInSeconds > 30*24*3600 {
+		writeErr(w, 400, "expires_in_seconds must be between 0 and 2592000")
+		return
+	}
+	var expiresAt *time.Time
+	if opts.ExpiresInSeconds > 0 {
+		t := time.Now().Add(time.Duration(opts.ExpiresInSeconds) * time.Second)
+		expiresAt = &t
+	}
+	risk := intercept.ScoreRisk(p.ToolName, p.ToolInput)
+	ruleName := "always-allow: " + strings.Join(prefix, " ")
+	preview := map[string]any{
+		"prefix": prefix, "pattern": string(pattern), "rule_name": ruleName,
+		"priority": alwaysAllowPriority, "source": "always-allow",
+		"call_risk": risk, "high_impact": risk.Level == "high",
+		"expires_at": expiresAt, "scope": "global",
+	}
+	if opts.Preview {
+		writeJSON(w, 200, preview)
+		return
+	}
+	if risk.Level == "high" && (!opts.Confirm || opts.ConfirmPrefix != strings.Join(prefix, " ")) {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":              "high-impact always-allow requires confirm=true and the exact confirm_prefix",
+			"needs_confirmation": true,
+			"preview":            preview,
+		})
+		return
+	}
 	rules, err := pg.ListInterceptRules()
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -689,20 +1023,22 @@ func (s *Server) interceptAlwaysAllow(w http.ResponseWriter, r *http.Request) {
 		if rule.MatchType != "argv" || rule.Action != "allow" || !rule.Enabled || rule.MatchTarget != "tool_input" {
 			continue
 		}
+		if rule.ExpiresAt != nil && !rule.ExpiresAt.After(time.Now()) {
+			continue
+		}
 		if tokens, err := intercept.ParseArgvPattern(rule.Pattern); err == nil && slices.Equal(tokens, prefix) {
 			writeJSON(w, 200, map[string]any{"rule": rule, "created": false})
 			return
 		}
 	}
-	// Timeout fields take the rule form's defaults.
-	rule, err := pg.CreateInterceptRule("always-allow: "+strings.Join(prefix, " "), "tool_input", "argv", string(pattern),
-		"allow", "", "medium", alwaysAllowPriority, true, true, 60, "deny")
+	change := s.ruleChange(r, "always-allow created from pending approval #"+strconv.FormatInt(id, 10))
+	rule, err := pg.CreateAlwaysAllowRule(ruleName, string(pattern), alwaysAllowPriority, change.Actor, expiresAt, change)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
 	s.m.interceptor.Invalidate()
-	writeJSON(w, 200, map[string]any{"rule": rule, "created": true})
+	writeJSON(w, 200, map[string]any{"rule": rule, "created": true, "preview": preview})
 }
 
 // --- target pins (hosts a human approved for one task or one conversation) ---
@@ -931,18 +1267,20 @@ func (s *Server) interceptJudgeUsage(w http.ResponseWriter, r *http.Request) {
 // --- helpers ---
 
 type interceptRuleReq struct {
-	Name           string `json:"name"`
-	Enabled        bool   `json:"enabled"`
-	Priority       int    `json:"priority"`
-	MatchTarget    string `json:"match_target"`
-	MatchType      string `json:"match_type"`
-	Pattern        string `json:"pattern"`
-	Action         string `json:"action"`
-	RiskLevel      string `json:"risk_level"`
-	Message        string `json:"message"`
-	TimeoutEnabled bool   `json:"timeout_enabled"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
-	TimeoutAction  string `json:"timeout_action"`
+	Name            string `json:"name"`
+	Enabled         bool   `json:"enabled"`
+	Priority        int    `json:"priority"`
+	MatchTarget     string `json:"match_target"`
+	MatchType       string `json:"match_type"`
+	Pattern         string `json:"pattern"`
+	Action          string `json:"action"`
+	RiskLevel       string `json:"risk_level"`
+	Message         string `json:"message"`
+	TimeoutEnabled  bool   `json:"timeout_enabled"`
+	TimeoutSeconds  int    `json:"timeout_seconds"`
+	TimeoutAction   string `json:"timeout_action"`
+	ExpectedVersion int    `json:"expected_version"`
+	Reason          string `json:"reason"`
 }
 
 func validateInterceptRuleReq(req interceptRuleReq) error {
@@ -993,6 +1331,17 @@ func validateInterceptRuleReq(req interceptRuleReq) error {
 		if _, err := regexp.Compile(req.Pattern); err != nil {
 			return fmt.Errorf("pattern is not a valid regular expression: %w", err)
 		}
+	}
+	if req.Priority >= alwaysAllowReservedMin && req.Priority <= alwaysAllowReservedMax {
+		return fmt.Errorf("priority %d is reserved for always-allow rules", req.Priority)
+	}
+	level := req.RiskLevel
+	if level == "" {
+		level = "medium"
+	}
+	if req.Action == "ask" && req.TimeoutEnabled && req.TimeoutAction == "allow" &&
+		(level == "high" || level == "critical") {
+		return fmt.Errorf("high/critical risk ask rules cannot use timeout_action=allow")
 	}
 	return nil
 }

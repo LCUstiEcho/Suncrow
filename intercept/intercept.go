@@ -208,14 +208,15 @@ type Completer func(ctx context.Context, profileID int64, system, user string) (
 // Interceptor loads intercept rules from the database and evaluates them on
 // tool calls. It is safe for concurrent use.
 type Interceptor struct {
-	db           *db.DB
-	mu           sync.RWMutex
-	cached       []compiledRule  // sorted by priority DESC; nil means not loaded yet
-	enabledTools map[string]bool // nil means not loaded yet
-	loadFailed   bool            // the last load failed; its error has been logged
-	pending      *pendingManager
-	reviewer     Reviewer  // nil = freeform LLM fallback judge not wired
-	completer    Completer // nil = closed-question judge not wired
+	db             *db.DB
+	mu             sync.RWMutex
+	cached         []compiledRule  // sorted by priority DESC; nil means not loaded yet
+	enabledTools   map[string]bool // nil means not loaded yet
+	loadFailed     bool            // the last load failed; its error has been logged
+	loadedRevision int64           // policy_revision captured when cached was loaded
+	pending        *pendingManager
+	reviewer       Reviewer  // nil = freeform LLM fallback judge not wired
+	completer      Completer // nil = closed-question judge not wired
 	// upstreamProxy reports whether target traffic leaves through an upstream
 	// egress proxy (nil = no). Injected by the server layer.
 	upstreamProxy func() bool
@@ -304,6 +305,7 @@ func (i *Interceptor) Invalidate() {
 	i.mu.Lock()
 	i.cached = nil
 	i.enabledTools = nil
+	i.loadedRevision = 0
 	i.mu.Unlock()
 }
 
@@ -330,6 +332,9 @@ func (i *Interceptor) loadLocked() error {
 		if !r.Enabled {
 			continue
 		}
+		if r.ExpiresAt != nil && !r.ExpiresAt.After(time.Now()) {
+			continue
+		}
 		cr, ok := compileRule(r)
 		if !ok {
 			if r.Action != "deny" && r.Action != "ask" {
@@ -342,10 +347,21 @@ func (i *Interceptor) loadLocked() error {
 		out = append(out, cr)
 	}
 	i.cached = out
+	if rev, err := i.db.GetPolicyRevision(); err == nil {
+		i.loadedRevision = rev
+	}
 
 	// Enabled-tools set from settings, falling back to hard-coded defaults.
 	i.enabledTools = enabledToolsFromSetting(val, ok)
 	return nil
+}
+
+// CachePolicyRevision reports the policy revision the current rule cache was
+// loaded under (0 when no cache is loaded or the revision could not be read).
+func (i *Interceptor) CachePolicyRevision() int64 {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.loadedRevision
 }
 
 // storeUnreadableDecision is what the matchers answer when the rules cannot be
@@ -475,6 +491,16 @@ type Decision struct {
 	RiskLevel        string
 	Message          string
 	RuleID           int64
+	MatchTarget      string
+	Repeatable       bool
+	NonDelegable     bool
+	Obligations      []string
+	CallRiskScore    int
+	CallRiskLevel    string
+	RiskEngineVer    string
+	RuleVersionID    int64
+	RuleVersion      int
+	PolicyRevision   int64
 	TimeoutEnabled   bool
 	TimeoutSeconds   int
 	TimeoutAction    string           // "deny" | "allow"
@@ -759,6 +785,10 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 				Action:         r.Action,
 				Message:        msg,
 				RuleID:         r.ID,
+				MatchTarget:    r.MatchTarget,
+				Repeatable:     r.Repeatable,
+				RuleVersionID:  r.VersionID,
+				RuleVersion:    r.Version,
 				RiskLevel:      r.RiskLevel,
 				TimeoutEnabled: r.TimeoutEnabled,
 				TimeoutSeconds: r.TimeoutSeconds,
@@ -834,6 +864,10 @@ func ruleDecisionFor(r compiledRule) Decision {
 		Action:         r.Action,
 		Message:        msg,
 		RuleID:         r.ID,
+		MatchTarget:    r.MatchTarget,
+		Repeatable:     r.Repeatable,
+		RuleVersionID:  r.VersionID,
+		RuleVersion:    r.Version,
 		RiskLevel:      r.RiskLevel,
 		TimeoutEnabled: r.TimeoutEnabled,
 		TimeoutSeconds: r.TimeoutSeconds,
@@ -850,6 +884,8 @@ func ruleDecisionFor(r compiledRule) Decision {
 // without an operator's approval.
 func possibleArgvDecision(r compiledRule) Decision {
 	d := persistenceDecision(r)
+	d.NonDelegable = true
+	d.Obligations = []string{"argv_possible"}
 	if r.Action == "deny" {
 		d.Action = "ask"
 		d.TimeoutAction = "deny"
@@ -920,9 +956,13 @@ func (i *Interceptor) MatchBuiltin(toolName string, input []byte) (Decision, boo
 		configJSON, _ := json.Marshal(r.InterceptRule)
 		return Decision{
 			RuleName: r.Name, ConfigDigest: digestInput(configJSON),
-			Action:  r.Action,
-			Message: msg,
-			RuleID:  r.ID,
+			Action:        r.Action,
+			Message:       msg,
+			RuleID:        r.ID,
+			MatchTarget:   r.MatchTarget,
+			Repeatable:    r.Repeatable,
+			RuleVersionID: r.VersionID,
+			RuleVersion:   r.Version,
 		}, true
 	}
 	return Decision{}, false
@@ -1121,6 +1161,9 @@ func (i *Interceptor) Log(ctx context.Context, convID int64, dec Decision, toolN
 	id, err := i.db.CreateDecidedIntercept(dec.RuleID, convID, taskID, agentName, toolName, input, status, dec.Message, audit)
 	if err == nil {
 		i.bindResult(ctx, id, audit)
+		if dec.RuleID != 0 {
+			_ = i.db.TouchInterceptRuleLastUsed(dec.RuleID)
+		}
 	}
 }
 
@@ -1136,6 +1179,24 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	ruleID := dec.RuleID
 	taskID, agentName := taskInfoFromCtx(ctx)
 	taskEmit := taskEmitFromCtx(ctx)
+	callRisk := ScoreRisk(toolName, json.RawMessage(input))
+	dec.CallRiskScore, dec.CallRiskLevel, dec.RiskEngineVer = callRisk.Score, callRisk.Level, RiskEngineVersion
+	if i.db != nil {
+		rev, err := i.db.GetPolicyRevision()
+		if err != nil {
+			return false
+		}
+		dec.PolicyRevision = rev
+	}
+	// Timeout auto-release is never available to high/critical rules, calls the
+	// call-level risk engine scores as high, or decisions carrying a
+	// non-delegable obligation. Enforce this again at runtime for rows written
+	// before the form validation existed or changed directly in the database.
+	if dec.Action == "ask" && dec.TimeoutAction == "allow" &&
+		(dec.RiskLevel == "high" || dec.RiskLevel == "critical" ||
+			dec.CallRiskLevel == "high" || dec.NonDelegable || len(dec.Obligations) > 0) {
+		dec.TimeoutAction = "deny"
+	}
 
 	if i.tryRepeatApproval(ctx, convID, taskID, agentName, dec, toolName, input) {
 		return true
@@ -1210,11 +1271,16 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 		return allowed
 	case <-timer.C:
 		allowed := dec.TimeoutAction == "allow"
+		reason := "approval timed out, applying timeout policy"
+		if allowed && !i.timeoutAllowStillValid(dec, toolName, input) {
+			allowed = false
+			reason = "approval timed out; automatic release failed policy re-check, denied"
+		}
 		action := "deny"
 		if allowed {
 			action = "allow"
 		}
-		resolved, err := i.db.ResolveIntercept(pendingID, "timeout", action, "approval timed out, applying timeout policy", "system")
+		resolved, err := i.db.ResolveInterceptTimeout(pendingID, action, reason)
 		if err != nil {
 			return false
 		}
@@ -1230,7 +1296,47 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	}
 }
 
+// timeoutAllowStillValid re-evaluates a timeout auto-release against the
+// current policy. Any rule change since the request was raised, a stricter
+// rule that now matches, a disabled/deleted rule, or an unreadable policy
+// rejects the release instead of executing under stale assumptions.
+func (i *Interceptor) timeoutAllowStillValid(dec Decision, toolName string, input []byte) bool {
+	if i.db == nil || dec.RuleID == 0 {
+		return false
+	}
+	if dec.RiskLevel == "high" || dec.RiskLevel == "critical" || dec.CallRiskLevel == "high" {
+		return false
+	}
+	if dec.NonDelegable || len(dec.Obligations) > 0 {
+		return false
+	}
+	rev, err := i.db.GetPolicyRevision()
+	if err != nil || rev != dec.PolicyRevision {
+		return false
+	}
+	r, err := i.db.GetInterceptRule(dec.RuleID)
+	if err != nil || r == nil || !r.Enabled {
+		return false
+	}
+	if r.VersionID != dec.RuleVersionID || r.Action != "ask" || r.TimeoutAction != "allow" {
+		return false
+	}
+	if r.RiskLevel == "high" || r.RiskLevel == "critical" {
+		return false
+	}
+	current, ok := i.MatchBlocking(toolName, input)
+	if !ok || current.Action == "deny" || current.RuleID != dec.RuleID {
+		return false
+	}
+	return true
+}
+
 var ErrAlreadyDecided = errors.New("approval already decided or does not exist; please refresh the list")
+
+// ErrPolicyChanged means a pending request was raised under an older policy
+// revision or rule version. The stale request is closed as denied and the call
+// must be evaluated again under the current policy.
+var ErrPolicyChanged = errors.New("guardrail policy changed after this approval was requested; the call must be evaluated again")
 
 // ErrTargetAddressBlocked reports an approval of a request raised by name whose
 // name resolved, on approval, to an address an asset block rule refuses. Nothing
@@ -1255,6 +1361,24 @@ func (i *Interceptor) Decide(pendingID int64, allowed bool, approver, remoteAddr
 // DecideWithActor is Decide with the numeric Suncrow user id of the human
 // behind the decision. Older callers keep using Decide above.
 func (i *Interceptor) DecideWithActor(pendingID int64, allowed bool, actor db.ApprovalActor) error {
+	detail, err := i.db.GetInterceptDetail(pendingID)
+	if err != nil {
+		return err
+	}
+	if detail == nil {
+		return ErrAlreadyDecided
+	}
+	if detail.Status != "pending" {
+		return ErrAlreadyDecided
+	}
+	if stale, err := i.pendingPolicyStale(detail); err != nil {
+		return err
+	} else if stale {
+		_, _ = i.db.ResolveIntercept(pendingID, "denied", "deny",
+			"guardrail policy changed after this request was raised; re-evaluation required", "system")
+		i.pending.resolve(pendingID, false)
+		return fmt.Errorf("%w: %w", ErrAlreadyDecided, ErrPolicyChanged)
+	}
 	status := "denied"
 	if allowed {
 		status = "allowed"
@@ -1293,6 +1417,51 @@ func (i *Interceptor) DecideWithActor(pendingID int64, allowed bool, actor db.Ap
 	}
 	i.pending.resolve(pendingID, allowed)
 	return nil
+}
+
+// pendingPolicyStale reports whether the current policy revision or the rule
+// version has diverged from the snapshot recorded when the request was raised.
+func (i *Interceptor) pendingPolicyStale(detail *db.InterceptDetail) (bool, error) {
+	if i.db == nil || detail == nil {
+		return false, nil
+	}
+	// A revision bump is a signal that another process may have changed the
+	// rules; refresh this process's cache before re-evaluating the call.
+	if detail.PolicyRevision != nil {
+		rev, err := i.db.GetPolicyRevision()
+		if err != nil {
+			return true, nil
+		}
+		if rev != *detail.PolicyRevision {
+			i.Invalidate()
+		}
+	}
+	if detail.RuleID != nil && *detail.RuleID != 0 {
+		r, err := i.db.GetInterceptRule(*detail.RuleID)
+		if err != nil {
+			return true, nil
+		}
+		if r == nil {
+			return true, nil
+		}
+		if !r.Enabled {
+			return true, nil
+		}
+		if detail.RuleVersionID != nil && r.VersionID != *detail.RuleVersionID {
+			return true, nil
+		}
+		if detail.RuleVersion != nil && r.Version != *detail.RuleVersion {
+			return true, nil
+		}
+	}
+	current, ok := i.MatchBlocking(detail.ToolName, detail.ToolInput)
+	if ok && current.Action == "deny" {
+		return true, nil
+	}
+	if detail.RuleID != nil && *detail.RuleID != 0 && ok && current.RuleID != *detail.RuleID {
+		return true, nil
+	}
+	return false, nil
 }
 
 // resolveApprovedName resolves the name of a target request the gate raised by

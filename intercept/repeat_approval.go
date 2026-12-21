@@ -71,7 +71,13 @@ func (i *Interceptor) ClearRepeatApprovals() {
 }
 
 func repeatEligible(dec Decision) bool {
-	return dec.Action == "ask" && dec.RuleID != 0 && (dec.RiskLevel == "low" || dec.RiskLevel == "medium")
+	return dec.Action == "ask" &&
+		dec.RuleID != 0 &&
+		dec.Repeatable &&
+		!dec.NonDelegable &&
+		len(dec.Obligations) == 0 &&
+		dec.MatchTarget != APIDocsMatchTarget &&
+		(dec.RiskLevel == "low" || dec.RiskLevel == "medium")
 }
 
 func repeatScope(taskID string, convID int64) string {
@@ -84,22 +90,25 @@ func repeatScope(taskID string, convID int64) string {
 	return ""
 }
 
-// normalizeRepeatInput folds whitespace for Bash commands so trivial spacing
-// differences reuse the same grant. Other tools compare compact JSON.
+// normalizeRepeatInput removes only JSON formatting whitespace outside string
+// values. Shell whitespace is never folded: spaces inside quotes and every
+// other input field are semantically significant for an approval grant.
 func normalizeRepeatInput(toolName string, input []byte) string {
-	if toolName == "Bash" {
-		var in struct {
-			Command string `json:"command"`
-		}
-		if json.Unmarshal(input, &in) == nil && strings.TrimSpace(in.Command) != "" {
-			return strings.Join(strings.Fields(in.Command), " ")
-		}
-	}
 	var buf bytes.Buffer
 	if json.Compact(&buf, input) == nil && buf.Len() > 0 {
 		return buf.String()
 	}
 	return strings.TrimSpace(string(input))
+}
+
+func repeatCallEligible(dec Decision, toolName string, input []byte) bool {
+	if !repeatEligible(dec) || !json.Valid(input) {
+		return false
+	}
+	if dec.CallRiskLevel != "" {
+		return dec.CallRiskLevel != "high"
+	}
+	return ScoreRisk(toolName, json.RawMessage(input)).Level != "high"
 }
 
 func repeatApprovalKey(taskID string, convID int64, dec Decision, toolName string, input []byte) (string, bool) {
@@ -114,13 +123,16 @@ func repeatApprovalKey(taskID string, convID int64, dec Decision, toolName strin
 	if norm == "" {
 		return "", false
 	}
-	sum := sha256.Sum256([]byte(dec.ConfigDigest + "\x00" + toolName + "\x00" + norm))
+	sum := sha256.Sum256([]byte(dec.ConfigDigest + "\x00" +
+		strconv.FormatInt(dec.RuleVersionID, 10) + "\x00" +
+		strconv.FormatInt(dec.PolicyRevision, 10) + "\x00" +
+		toolName + "\x00" + norm))
 	return scope + "\x00" + strconv.FormatInt(dec.RuleID, 10) + "\x00" + hex.EncodeToString(sum[:]), true
 }
 
 func (i *Interceptor) repeatApprovalCached(taskID string, convID int64, dec Decision, toolName string, input []byte) bool {
 	ttl := i.repeatApprovalTTLSeconds()
-	if ttl <= 0 || !repeatEligible(dec) {
+	if ttl <= 0 || !repeatCallEligible(dec, toolName, input) {
 		return false
 	}
 	key, ok := repeatApprovalKey(taskID, convID, dec, toolName, input)
@@ -166,7 +178,7 @@ func (i *Interceptor) tryRepeatApproval(ctx context.Context, convID int64, taskI
 }
 
 func (i *Interceptor) rememberRepeatApproval(taskID string, convID int64, dec Decision, toolName string, input []byte) {
-	if !repeatEligible(dec) {
+	if !repeatCallEligible(dec, toolName, input) {
 		return
 	}
 	ttl := i.repeatApprovalTTLSeconds()

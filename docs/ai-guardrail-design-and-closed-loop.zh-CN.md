@@ -439,3 +439,38 @@ API 文档门禁还存在动作语义问题：规则配置允许 `ask` 或 `deny
 6. 是否存在多实例部署计划；若有，重复批准、API 文档门禁触发状态等进程内状态需要迁移到共享存储或采用可靠亲和路由；
 7. 高危规则放宽是否引入双人复核，取决于团队权限模型和责任边界；
 8. 普通主代理路径是否允许操作员 `allow` 以更高优先级覆盖较低优先级 `deny`。目前 target-only guard 明确忽略 `allow`，普通规则匹配则按优先级选取命中；在统一声明式优先级与模拟器前必须明确该语义。若保留人工例外，只允许显式、可审计的人工规则，自动机制不得产生覆盖 `deny` 的 `allow`。
+
+## 11. 实施进度（2026-12-11）
+
+本轮已开始按 P0 路线落地，后端与数据库迁移先行，前端页面控件随后接入。已落地的能力如下：
+
+### 11.1 P0.4 审批安全（已落地）
+
+- API 文档门禁决策保留 `deny`，不再固定降级为 `ask`；普通 `ask` 与状态型门禁同时命中时合并义务并标记不可委托，重复批准与超时放行均不可逃避；
+- 规则新增显式 `repeatable` 开关（默认关闭）及独立审计接口；重复批准仅适用于显式启用、非不可委托、无未满足义务、low/medium 且调用级 `ScoreRisk != high` 的普通规则；
+- 重复批准指纹覆盖完整 JSON 输入、`cwd` 等上下文字段，不再折叠 Bash 空白；指纹绑定 `rule_version_id`、`policy_revision` 与 `config_digest`，策略或规则版本变化后旧授权自动失效；
+- 决策时写入调用风险分数、等级、`risk_engine_version` 与规则版本/策略修订；超时 `allow` 在计时结束时重新读取策略并在规则版本变化、规则被禁用删除、出现更严格规则或存在未满足义务时拒绝放行，并记录 `decision_source=timeout`；
+- high/critical 规则禁止配置 `timeout_action=allow`（服务端校验 + 运行时兜底）；批量批准 high/critical 集合必须携带服务端计算的集合摘要完成二次确认，集合或策略变化即失效；
+- API 文档门禁触发状态持久化到数据库（按 TTL 清理）；多实例或重启后可读到既有触发状态，数据库不可读时对受影响的写操作回退人工审批；
+- always-allow 规则保留专用优先级区间 `[-2000, -900]`，普通规则不得进入；记录来源、创建人、最近使用时间与可选过期时间，创建前支持预览，高影响命令要求确认前缀；
+- 旧 pending 记录绑定创建时的 `rule_version_id + policy_revision`，策略变化后的陈旧批准返回冲突并关闭为拒绝，需重新评估。
+
+### 11.2 P0.2 / P0.3 版本治理与统计（已落地后端基础）
+
+- 新增 `intercept_policy_state` 单调递增策略修订号与 `intercept_rule_versions` 追加式快照表；数据库触发器覆盖 Web API、seed、hardening、migration 等所有 `intercept_rules` 写路径；
+- 规则记录新增 `version`、`version_id`；编辑支持 `expected_version` 乐观锁，冲突返回 409；新增版本历史查询与“保存为新版本”式回滚 API；
+- `intercept_pending` 记录 `rule_version_id`、`rule_version`、`policy_revision`，支持按策略修订统计命中、允许、拒绝、超时、重复批准与 pending；
+- 新增 `GET /api/intercept/posture`，返回数据库策略修订、当前进程缓存修订与漂移标志、沙箱/egress/法官/重复批准/API 文档门禁状态及规则风险分布。
+
+### 11.3 仍需继续落地
+
+- 拦截页面接入版本历史/回滚、repeatable 开关、策略修订对比和态势漂移卡片（API 与类型已就绪）；
+- 资产 blocklist、工具启用集、法官策略等非 `intercept_rules` 配置纳入同一变更审计；
+- P0.5 运营紧急开关与 pending 速率/队列上限；
+- P1 回归样本库、跨规则模拟器与反馈报告；P2 多实例重复批准共享状态等长期项。
+
+### 11.4 上线注意
+
+- 迁移 `0159`–`0162` 在服务启动时自动执行；`0159` 为既有规则补 `repeatable=false`，`0160` 回填基线版本与 pending 绑定，`0161` 增加 always-allow 元数据并更新版本触发器，`0162` 新建 API 文档门禁状态表；
+- `intercept_repeat_approval_ttl_seconds` 仍保持默认 0；完成前端接入与 Kali 回归验证后再由操作员显式开启；
+- 升级前请先备份数据库，尤其是 `intercept_rules` 与 `intercept_pending`。

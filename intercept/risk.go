@@ -19,6 +19,9 @@ const (
 	riskMediumAt = 30
 	riskHighAt   = 70
 	riskMax      = 100
+	// RiskEngineVersion is recorded with decision-time call risk so later
+	// scoring-rule changes do not rewrite historical explanations.
+	RiskEngineVersion = "call-risk-v1"
 )
 
 func riskLevel(score int) string {

@@ -3,6 +3,7 @@ package intercept
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/url"
 	"os"
 	"regexp"
@@ -124,7 +125,6 @@ func (i *Interceptor) ObserveAPIDocsCall(ctx context.Context, toolName string, i
 	now := time.Now()
 	ttl := APIDocsTTL()
 	i.apiDocsMu.Lock()
-	defer i.apiDocsMu.Unlock()
 	if i.apiDocsSeen == nil {
 		i.apiDocsSeen = map[string]time.Time{}
 	}
@@ -133,12 +133,20 @@ func (i *Interceptor) ObserveAPIDocsCall(ctx context.Context, toolName string, i
 			delete(i.apiDocsSeen, k)
 		}
 	}
+	stored := make([]string, 0, len(armed))
 	for _, h := range armed {
 		h = canonicalHost(h)
 		if h == "" {
 			continue
 		}
 		i.apiDocsSeen[key+"\x00"+h] = now
+		stored = append(stored, h)
+	}
+	i.apiDocsMu.Unlock()
+	if i.db != nil && len(stored) > 0 {
+		if err := i.db.ArmAPIDocsHosts(key, stored, ttl); err != nil {
+			slog.Error("[intercept] failed to persist API-docs gate state", "err", err)
+		}
 	}
 }
 
@@ -163,18 +171,36 @@ func (i *Interceptor) APIDocsWriteAsk(ctx context.Context, toolName string, inpu
 	}
 	now := time.Now()
 	ttl := APIDocsTTL()
-	i.apiDocsMu.Lock()
-	defer i.apiDocsMu.Unlock()
+	canonical := make([]string, 0, len(hosts))
 	for _, h := range hosts {
-		ts, seen := i.apiDocsSeen[key+"\x00"+canonicalHost(h)]
+		if ch := canonicalHost(h); ch != "" {
+			canonical = append(canonical, ch)
+		}
+	}
+	i.apiDocsMu.Lock()
+	for _, h := range canonical {
+		ts, seen := i.apiDocsSeen[key+"\x00"+h]
 		if !seen {
 			continue
 		}
 		if now.Sub(ts) > ttl {
-			delete(i.apiDocsSeen, key+"\x00"+canonicalHost(h))
+			delete(i.apiDocsSeen, key+"\x00"+h)
 			continue
 		}
+		i.apiDocsMu.Unlock()
 		return apiDocsDecision(rule), true
+	}
+	i.apiDocsMu.Unlock()
+	if i.db != nil {
+		armed, err := i.db.APIDocsHostsArmed(key, canonical)
+		if err != nil {
+			// We cannot prove the gate was not armed. Falling through would
+			// treat a read failure as "never triggered"; ask instead.
+			return apiDocsDecision(rule), true
+		}
+		if armed {
+			return apiDocsDecision(rule), true
+		}
 	}
 	return Decision{}, false
 }
@@ -199,13 +225,23 @@ func apiDocsDecision(r db.InterceptRule) Decision {
 	if strings.TrimSpace(msg) == "" {
 		msg = defaultAPIDocsGuardMsg
 	}
+	action := "ask"
+	if r.Action == "deny" {
+		action = "deny"
+	}
 	configJSON, _ := json.Marshal(r)
 	return Decision{
 		RuleName:       r.Name,
 		ConfigDigest:   digestInput(configJSON),
-		Action:         "ask",
+		Action:         action,
 		Message:        msg,
 		RuleID:         r.ID,
+		MatchTarget:    APIDocsMatchTarget,
+		Repeatable:     false,
+		RuleVersionID:  r.VersionID,
+		RuleVersion:    r.Version,
+		NonDelegable:   true,
+		Obligations:    []string{"api_docs"},
 		RiskLevel:      r.RiskLevel,
 		TimeoutEnabled: r.TimeoutEnabled,
 		TimeoutSeconds: r.TimeoutSeconds,

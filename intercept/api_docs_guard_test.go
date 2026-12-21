@@ -4,10 +4,31 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/LCUstiEcho/suncrow/db"
 )
+
+func TestAPIDocsDecisionPreservesConfiguredDeny(t *testing.T) {
+	deny := apiDocsDecision(db.InterceptRule{
+		ID: 9, Name: "docs deny", Action: "deny", RiskLevel: "high",
+		MatchTarget: APIDocsMatchTarget,
+	})
+	if deny.Action != "deny" {
+		t.Fatalf("a deny api_docs rule was downgraded to %q", deny.Action)
+	}
+	if !deny.NonDelegable || !slices.Contains(deny.Obligations, "api_docs") {
+		t.Fatalf("api_docs obligations lost: %+v", deny)
+	}
+	ask := apiDocsDecision(db.InterceptRule{
+		ID: 10, Name: "docs ask", Action: "ask", RiskLevel: "medium",
+		MatchTarget: APIDocsMatchTarget,
+	})
+	if ask.Action != "ask" || ask.Repeatable || !ask.NonDelegable || !slices.Contains(ask.Obligations, "api_docs") {
+		t.Fatalf("api_docs ask must remain non-delegable: %+v", ask)
+	}
+}
 
 func apiDocsTestInterceptor(t *testing.T) *Interceptor {
 	t.Helper()

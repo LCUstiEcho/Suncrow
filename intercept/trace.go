@@ -161,6 +161,9 @@ func auditFor(ctx context.Context, dec Decision, input []byte, status string) *d
 	a.ModelFallback = dec.ModelFallback
 	a.ModelInput, a.ModelInputDigest = dec.ModelInput, dec.ModelInputDigest
 	a.RuleName, a.ConfigDigest, a.ProfileID = dec.RuleName, dec.ConfigDigest, dec.ProfileID
+	a.Obligations = append([]string(nil), dec.Obligations...)
+	a.CallRiskScore, a.CallRiskLevel, a.RiskEngineVersion = dec.CallRiskScore, dec.CallRiskLevel, dec.RiskEngineVer
+	a.RuleVersionID, a.RuleVersion, a.PolicyRevision = dec.RuleVersionID, dec.RuleVersion, dec.PolicyRevision
 	a.JudgeAnswers = dec.JudgeAnswers
 	a.ExecutionStatus = "not_started"
 	if status == "allowed" {

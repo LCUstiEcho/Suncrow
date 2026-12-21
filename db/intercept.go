@@ -10,21 +10,28 @@ import (
 
 // InterceptRule is one row of intercept_rules.
 type InterceptRule struct {
-	ID             int64     `json:"id"`
-	Name           string    `json:"name"`
-	Enabled        bool      `json:"enabled"`
-	Priority       int       `json:"priority"`
-	MatchTarget    string    `json:"match_target"`
-	MatchType      string    `json:"match_type"`
-	Pattern        string    `json:"pattern"`
-	Action         string    `json:"action"`
-	RiskLevel      string    `json:"risk_level"`
-	Message        string    `json:"message"`
-	TimeoutEnabled bool      `json:"timeout_enabled"`
-	TimeoutSeconds int       `json:"timeout_seconds"`
-	TimeoutAction  string    `json:"timeout_action"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID             int64      `json:"id"`
+	Name           string     `json:"name"`
+	Enabled        bool       `json:"enabled"`
+	Priority       int        `json:"priority"`
+	MatchTarget    string     `json:"match_target"`
+	MatchType      string     `json:"match_type"`
+	Pattern        string     `json:"pattern"`
+	Action         string     `json:"action"`
+	RiskLevel      string     `json:"risk_level"`
+	Message        string     `json:"message"`
+	TimeoutEnabled bool       `json:"timeout_enabled"`
+	TimeoutSeconds int        `json:"timeout_seconds"`
+	TimeoutAction  string     `json:"timeout_action"`
+	Repeatable     bool       `json:"repeatable"`
+	Version        int        `json:"version"`
+	VersionID      int64      `json:"version_id"`
+	Source         string     `json:"source,omitempty"`
+	CreatedBy      string     `json:"created_by,omitempty"`
+	LastUsedAt     *time.Time `json:"last_used_at,omitempty"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // InterceptPending is one row of intercept_pending.
@@ -42,17 +49,23 @@ type InterceptPending struct {
 	DecisionSource string          `json:"decision_source"`
 	DecidedBy      string          `json:"decided_by"`
 	Reason         string          `json:"reason"` // rule message or model decision reason (prefixed with ModelReasonPrefix)
+	RuleVersionID  *int64          `json:"rule_version_id,omitempty"`
+	RuleVersion    *int            `json:"rule_version,omitempty"`
+	PolicyRevision *int64          `json:"policy_revision,omitempty"`
 	DecidedAt      *time.Time      `json:"decided_at"`
 	CreatedAt      time.Time       `json:"created_at"`
 }
 
-const interceptRuleCols = `id, name, enabled, priority, match_target, match_type, pattern, action, risk_level, message, timeout_enabled, timeout_seconds, timeout_action, created_at, updated_at`
+const interceptRuleCols = `id, name, enabled, priority, match_target, match_type, pattern, action, risk_level, message, timeout_enabled, timeout_seconds, timeout_action, repeatable, version, version_id, source, created_by, last_used_at, expires_at, created_at, updated_at`
 
 func scanInterceptRule(row interface{ Scan(...any) error }) (InterceptRule, error) {
 	var r InterceptRule
 	err := row.Scan(&r.ID, &r.Name, &r.Enabled, &r.Priority,
 		&r.MatchTarget, &r.MatchType, &r.Pattern, &r.Action, &r.RiskLevel, &r.Message,
 		&r.TimeoutEnabled, &r.TimeoutSeconds, &r.TimeoutAction,
+		&r.Repeatable,
+		&r.Version, &r.VersionID,
+		&r.Source, &r.CreatedBy, &r.LastUsedAt, &r.ExpiresAt,
 		&r.CreatedAt, &r.UpdatedAt)
 	if err == nil && r.RiskLevel == "" {
 		r.RiskLevel = "medium"
@@ -78,45 +91,76 @@ func (d *DB) ListInterceptRules() ([]InterceptRule, error) {
 	return out, rows.Err()
 }
 
-// CreateInterceptRule inserts a new rule.
-func (d *DB) CreateInterceptRule(name, matchTarget, matchType, pattern, action, message, riskLevel string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
+// CreateInterceptRule inserts a new rule. An optional RuleChange attributes the
+// audit snapshot and event without changing callers that need no attribution.
+func (d *DB) CreateInterceptRule(name, matchTarget, matchType, pattern, action, message, riskLevel string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string, changes ...RuleChange) (InterceptRule, error) {
 	if riskLevel == "" {
 		riskLevel = "medium"
 	}
-	row := d.QueryRow(`
+	var out InterceptRule
+	err := d.withRuleChange(changes, func(tx *sql.Tx) error {
+		row := tx.QueryRow(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, risk_level, message, timeout_enabled, timeout_seconds, timeout_action)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING `+interceptRuleCols,
-		name, enabled, priority, matchTarget, matchType, pattern, action, riskLevel, message, timeoutEnabled, timeoutSeconds, timeoutAction)
-	return scanInterceptRule(row)
+			name, enabled, priority, matchTarget, matchType, pattern, action, riskLevel, message, timeoutEnabled, timeoutSeconds, timeoutAction)
+		r, err := scanInterceptRule(row)
+		out = r
+		return err
+	})
+	return out, err
 }
 
 // UpdateInterceptRule replaces all editable fields of an existing rule.
-func (d *DB) UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message, riskLevel string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
+func (d *DB) UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message, riskLevel string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string, changes ...RuleChange) (InterceptRule, error) {
 	if riskLevel == "" {
 		riskLevel = "medium"
 	}
-	row := d.QueryRow(`
+	var out InterceptRule
+	err := d.withRuleChange(changes, func(tx *sql.Tx) error {
+		row := tx.QueryRow(`
 UPDATE intercept_rules
    SET name=$2, enabled=$3, priority=$4, match_target=$5,
        match_type=$6, pattern=$7, action=$8, message=$9,
        risk_level=$10, timeout_enabled=$11, timeout_seconds=$12, timeout_action=$13
 WHERE id=$1
 RETURNING `+interceptRuleCols,
-		id, name, enabled, priority, matchTarget, matchType, pattern, action, message, riskLevel, timeoutEnabled, timeoutSeconds, timeoutAction)
-	return scanInterceptRule(row)
+			id, name, enabled, priority, matchTarget, matchType, pattern, action, message, riskLevel, timeoutEnabled, timeoutSeconds, timeoutAction)
+		r, err := scanInterceptRule(row)
+		out = r
+		return err
+	})
+	return out, err
 }
 
 // DeleteInterceptRule removes a rule.
-func (d *DB) DeleteInterceptRule(id int64) error {
-	_, err := d.Exec(`DELETE FROM intercept_rules WHERE id=$1`, id)
-	return err
+func (d *DB) DeleteInterceptRule(id int64, changes ...RuleChange) error {
+	return d.withRuleChange(changes, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM intercept_rules WHERE id=$1`, id)
+		return err
+	})
 }
 
 // ToggleInterceptRule flips the enabled state of a rule.
-func (d *DB) ToggleInterceptRule(id int64, enabled bool) error {
-	_, err := d.Exec(`UPDATE intercept_rules SET enabled=$2 WHERE id=$1`, id, enabled)
-	return err
+func (d *DB) ToggleInterceptRule(id int64, enabled bool, changes ...RuleChange) error {
+	return d.withRuleChange(changes, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE intercept_rules SET enabled=$2 WHERE id=$1`, id, enabled)
+		return err
+	})
+}
+
+// SetInterceptRuleRepeatable explicitly opts a rule into repeat-approval
+// consideration. Runtime eligibility still checks risk, call context and every
+// non-delegable gate; this flag is necessary but not sufficient.
+func (d *DB) SetInterceptRuleRepeatable(id int64, repeatable bool, changes ...RuleChange) (InterceptRule, error) {
+	var out InterceptRule
+	err := d.withRuleChange(changes, func(tx *sql.Tx) error {
+		row := tx.QueryRow(`UPDATE intercept_rules SET repeatable=$2 WHERE id=$1 RETURNING `+interceptRuleCols, id, repeatable)
+		r, err := scanInterceptRule(row)
+		out = r
+		return err
+	})
+	return out, err
 }
 
 // CreateInterceptPending inserts a pending approval record and returns its ID.
@@ -142,8 +186,13 @@ func (d *DB) CreateInterceptPending(ruleID, convID int64, taskID, agentName, too
 	}
 	var id int64
 	err := d.QueryRow(`
-INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, reason, decision_source, audit)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, reason, decision_source, audit,
+	policy_revision, rule_version_id, rule_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+	(SELECT revision FROM intercept_policy_state WHERE id=1),
+	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version_id FROM intercept_rules WHERE id=$1::bigint) END,
+	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version FROM intercept_rules WHERE id=$1::bigint) END)
+RETURNING id`,
 		ruleIDPtr, convIDPtr, taskIDPtr, agentName, toolName, raw, reason, interceptSource(ruleID, reason), firstAudit(audits)).Scan(&id)
 	return id, err
 }
@@ -184,8 +233,12 @@ func (d *DB) CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, too
 	}
 	var id int64
 	err := d.QueryRow(`
-INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, decision_source, audit, decided_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, $10, $11) RETURNING id`,
+INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, decision_source, audit, decided_by,
+	policy_revision, rule_version_id, rule_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, $10, $11,
+	(SELECT revision FROM intercept_policy_state WHERE id=1),
+	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version_id FROM intercept_rules WHERE id=$1::bigint) END,
+	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version FROM intercept_rules WHERE id=$1::bigint) END) RETURNING id`,
 		ruleIDPtr, convIDPtr, taskIDPtr, agentName, toolName, raw, status, reason, interceptSource(ruleID, reason), firstAudit(audits), decidedBy).Scan(&id)
 	return id, err
 }
@@ -214,17 +267,22 @@ func (d *DB) CreateAutoAllowedIntercept(ruleID, convID int64, taskID, agentName,
 	}
 	var id int64
 	err := d.QueryRow(`
-INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, decision_source, audit, decided_by)
-VALUES ($1, $2, $3, $4, $5, $6, 'allowed', $7, NOW(), 'repeat', $8, 'auto') RETURNING id`,
+INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, decision_source, audit, decided_by,
+	policy_revision, rule_version_id, rule_version)
+VALUES ($1, $2, $3, $4, $5, $6, 'allowed', $7, NOW(), 'repeat', $8, 'auto',
+	(SELECT revision FROM intercept_policy_state WHERE id=1),
+	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version_id FROM intercept_rules WHERE id=$1::bigint) END,
+	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version FROM intercept_rules WHERE id=$1::bigint) END) RETURNING id`,
 		ruleIDPtr, convIDPtr, taskIDPtr, agentName, toolName, raw, reason, firstAudit(audits)).Scan(&id)
 	return id, err
 }
 
-const interceptPendingCols = `id, rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, created_at, decision_source, decided_by`
+const interceptPendingCols = `id, rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, created_at, decision_source, decided_by, rule_version_id, rule_version, policy_revision`
 
 func scanInterceptPending(s interface{ Scan(...any) error }, p *InterceptPending) error {
 	return s.Scan(&p.ID, &p.RuleID, &p.ConversationID, &p.TaskID, &p.AgentName,
-		&p.ToolName, &p.ToolInput, &p.Status, &p.Reason, &p.DecidedAt, &p.CreatedAt, &p.DecisionSource, &p.DecidedBy)
+		&p.ToolName, &p.ToolInput, &p.Status, &p.Reason, &p.DecidedAt, &p.CreatedAt, &p.DecisionSource, &p.DecidedBy,
+		&p.RuleVersionID, &p.RuleVersion, &p.PolicyRevision)
 }
 
 // ListPendingIntercepts returns all unresolved approval requests, newest first.
@@ -270,7 +328,9 @@ func scanInterceptApprovalRow(rows interface{ Scan(...any) error }, r *Intercept
 	return rows.Scan(
 		&r.ID, &r.RuleID, &r.ConversationID, &r.TaskID, &r.AgentName,
 		&r.ToolName, &r.ToolInput, &r.Status, &r.Reason, &r.DecidedAt, &r.CreatedAt,
-		&r.DecisionSource, &r.DecidedBy, &r.ConvTitle, &r.ConvAgentKey, &r.RuleName,
+		&r.DecisionSource, &r.DecidedBy,
+		&r.RuleVersionID, &r.RuleVersion, &r.PolicyRevision,
+		&r.ConvTitle, &r.ConvAgentKey, &r.RuleName,
 	)
 }
 
@@ -300,7 +360,7 @@ const approvalDecisionSource = `COALESCE(NULLIF(ip.decision_source,''), CASE
 // is always the one the decided_by filter matches.
 const approvalRowColumns = `ip.id, ip.rule_id, ip.conversation_id, ip.task_id, ip.agent_name,
        ip.tool_name, ip.tool_input, ip.status, ip.reason, ip.decided_at, ip.created_at, ` + approvalDecisionSource + `,
-       ip.decided_by,
+       ip.decided_by, ip.rule_version_id, ip.rule_version, ip.policy_revision,
        COALESCE(c.title,'') AS conv_title,
        COALESCE(c.agent_key,'') AS conv_agent_key,
        COALESCE(ir.name,'') AS rule_name`

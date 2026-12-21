@@ -1598,6 +1598,8 @@ func (s *Server) apiRoutes() *apiMux {
 	// interception rule management
 	s.handle(mux, "GET /api/intercept/rules", perm.ApprovePolicy, s.interceptListRules)
 	s.handle(mux, "GET /api/intercept/insights", perm.ApprovePolicy, s.interceptInsights)
+	s.handle(mux, "GET /api/intercept/insights/revisions", perm.ApprovePolicy, s.interceptRevisionInsights)
+	s.handle(mux, "GET /api/intercept/posture", perm.ApprovePolicy, s.interceptPosture)
 	s.handle(mux, "GET /api/intercept/auto-tuning", perm.ApprovePolicy, s.interceptGetAutoTuning)
 	s.handle(mux, "PUT /api/intercept/auto-tuning", perm.ApprovePolicy, s.interceptSetAutoTuning)
 	s.handle(mux, "POST /api/intercept/rules", perm.ApprovePolicy, s.interceptCreateRule)
@@ -1605,6 +1607,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/intercept/rules/{id}/preview", perm.ApprovePolicy, s.interceptPreviewRule)
 	s.handle(mux, "DELETE /api/intercept/rules/{id}", perm.ApprovePolicy, s.interceptDeleteRule)
 	s.handle(mux, "POST /api/intercept/rules/{id}/toggle", perm.ApprovePolicy, s.interceptToggleRule)
+	s.handle(mux, "POST /api/intercept/rules/{id}/repeatable", perm.ApprovePolicy, s.interceptSetRuleRepeatable)
+	s.handle(mux, "GET /api/intercept/rules/{id}/versions", perm.ApprovePolicy, s.interceptRuleVersions)
+	s.handle(mux, "POST /api/intercept/rules/{id}/rollback", perm.ApprovePolicy, s.interceptRuleRollback)
 
 	// capture-proxy rewrite rule management (stored and compiled; not applied by the proxy yet)
 	s.handle(mux, "GET /api/traffic/rewrite-rules", perm.SystemAdmin, s.rewriteListRules)

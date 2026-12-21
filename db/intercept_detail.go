@@ -20,30 +20,37 @@ type InterceptContextEntry struct {
 // InterceptAudit is captured at review time. It is deliberately excluded from
 // polling/list responses; old rows have no audit instead of reconstructed data.
 type InterceptAudit struct {
-	RunID            string                  `json:"run_id,omitempty"`
-	ToolUseID        string                  `json:"tool_use_id,omitempty"`
-	Correlation      string                  `json:"correlation"` // exact | ambiguous | unavailable
-	InputDigest      string                  `json:"input_digest"`
-	UserMessage      string                  `json:"user_message"`
-	UserTruncated    bool                    `json:"user_truncated,omitempty"`
-	Context          []InterceptContextEntry `json:"context"`
-	ContextTruncated bool                    `json:"context_truncated,omitempty"`
-	CapturedAt       time.Time               `json:"captured_at"`
-	ModelFallback    bool                    `json:"model_fallback,omitempty"`
-	ModelInput       json.RawMessage         `json:"model_input,omitempty"`
-	ModelInputDigest string                  `json:"model_input_digest,omitempty"`
-	InitialAction    string                  `json:"initial_action"`
-	InitialReason    string                  `json:"initial_reason"`
-	EffectiveAction  string                  `json:"effective_action,omitempty"`
-	DecisionReason   string                  `json:"decision_reason,omitempty"`
-	RuleName         string                  `json:"rule_name,omitempty"`
-	ConfigDigest     string                  `json:"config_digest,omitempty"`
-	ProfileID        int64                   `json:"profile_id,omitempty"`
-	JudgeAnswers     []JudgeAnswer           `json:"judge_answers,omitempty"` // closed-mode judge answers, in question order
-	ExecutionStatus  string                  `json:"execution_status"`
-	Output           string                  `json:"output,omitempty"`
-	OutputTruncated  bool                    `json:"output_truncated,omitempty"`
-	ExecutionEndedAt *time.Time              `json:"execution_ended_at,omitempty"`
+	RunID             string                  `json:"run_id,omitempty"`
+	ToolUseID         string                  `json:"tool_use_id,omitempty"`
+	Correlation       string                  `json:"correlation"` // exact | ambiguous | unavailable
+	InputDigest       string                  `json:"input_digest"`
+	UserMessage       string                  `json:"user_message"`
+	UserTruncated     bool                    `json:"user_truncated,omitempty"`
+	Context           []InterceptContextEntry `json:"context"`
+	ContextTruncated  bool                    `json:"context_truncated,omitempty"`
+	CapturedAt        time.Time               `json:"captured_at"`
+	ModelFallback     bool                    `json:"model_fallback,omitempty"`
+	ModelInput        json.RawMessage         `json:"model_input,omitempty"`
+	ModelInputDigest  string                  `json:"model_input_digest,omitempty"`
+	InitialAction     string                  `json:"initial_action"`
+	InitialReason     string                  `json:"initial_reason"`
+	EffectiveAction   string                  `json:"effective_action,omitempty"`
+	DecisionReason    string                  `json:"decision_reason,omitempty"`
+	RuleName          string                  `json:"rule_name,omitempty"`
+	ConfigDigest      string                  `json:"config_digest,omitempty"`
+	Obligations       []string                `json:"obligations,omitempty"`
+	CallRiskScore     int                     `json:"call_risk_score,omitempty"`
+	CallRiskLevel     string                  `json:"call_risk_level,omitempty"`
+	RiskEngineVersion string                  `json:"risk_engine_version,omitempty"`
+	RuleVersionID     int64                   `json:"rule_version_id,omitempty"`
+	RuleVersion       int                     `json:"rule_version,omitempty"`
+	PolicyRevision    int64                   `json:"policy_revision,omitempty"`
+	ProfileID         int64                   `json:"profile_id,omitempty"`
+	JudgeAnswers      []JudgeAnswer           `json:"judge_answers,omitempty"` // closed-mode judge answers, in question order
+	ExecutionStatus   string                  `json:"execution_status"`
+	Output            string                  `json:"output,omitempty"`
+	OutputTruncated   bool                    `json:"output_truncated,omitempty"`
+	ExecutionEndedAt  *time.Time              `json:"execution_ended_at,omitempty"`
 	// Targets is set on the rows of the target gate only (decision_source = target):
 	// approval requests, blocks, and the first use of an exemption or pin version.
 	Targets []InterceptTarget `json:"targets,omitempty"`
@@ -111,7 +118,8 @@ func (d *DB) GetInterceptDetail(id int64) (*InterceptDetail, error) {
 	err := d.QueryRow(approvalRowSelectWithAudit+` WHERE ip.id=$1`, id).Scan(
 		&out.ID, &out.RuleID, &out.ConversationID, &out.TaskID, &out.AgentName,
 		&out.ToolName, &out.ToolInput, &out.Status, &out.Reason, &out.DecidedAt, &out.CreatedAt,
-		&out.DecisionSource, &out.DecidedBy, &out.ConvTitle, &out.ConvAgentKey, &out.RuleName, &raw,
+		&out.DecisionSource, &out.DecidedBy, &out.RuleVersionID, &out.RuleVersion, &out.PolicyRevision,
+		&out.ConvTitle, &out.ConvAgentKey, &out.RuleName, &raw,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -176,6 +184,35 @@ func (d *DB) ResolveInterceptByActor(id int64, status, action, reason, decidedBy
         CASE WHEN $4='allow' AND audit->>'correlation' IS DISTINCT FROM 'exact'
         THEN '{"execution_status":"unknown"}'::jsonb ELSE '{}'::jsonb END END
         WHERE id=$1 AND status='pending'`, id, status, patch, action, decidedBy, actor.UserID)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// ResolveInterceptTimeout settles a pending request by the configured timeout
+// policy. Unlike a rule or human decision it records decision_source=timeout,
+// so automatic timeout releases stay distinguishable in audit and insights.
+func (d *DB) ResolveInterceptTimeout(id int64, action, reason string) (bool, error) {
+	status := "timeout"
+	execution := "not_executed"
+	if action == "allow" {
+		execution = "awaiting_result"
+	}
+	fields := map[string]any{
+		"effective_action": action, "decision_reason": reason, "execution_status": execution,
+	}
+	patch, err := json.Marshal(fields)
+	if err != nil {
+		return false, err
+	}
+	r, err := d.Exec(`UPDATE intercept_pending SET status=$2, decided_at=NOW(), decided_by='system',
+		decision_source='timeout',
+		audit=CASE WHEN audit IS NULL THEN NULL ELSE audit || $3::jsonb ||
+        CASE WHEN $4='allow' AND audit->>'correlation' IS DISTINCT FROM 'exact'
+        THEN '{"execution_status":"unknown"}'::jsonb ELSE '{}'::jsonb END END
+        WHERE id=$1 AND status='pending'`, id, status, patch, action)
 	if err != nil {
 		return false, err
 	}
