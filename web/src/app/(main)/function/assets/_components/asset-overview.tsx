@@ -13,6 +13,7 @@ import {
   ShieldAlertIcon,
 } from "lucide-react";
 
+import { STAT_TONE_TILE, type StatTone } from "@/components/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -122,14 +123,14 @@ export function AssetOverviewPanel({
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
           icon={BoxesIcon}
-          tone="bg-sky-500/10 text-sky-600"
+          tone="sky"
           label={t("Visible assets")}
           value={overview.total}
           detail={t("+{count} discovered in 7 days", { count: overview.new_last_7_days })}
         />
         <MetricCard
           icon={BuildingIcon}
-          tone="bg-emerald-500/10 text-emerald-600"
+          tone="emerald"
           label={t("Company coverage")}
           value={`${assignedPct}%`}
           detail={t("{assigned} assigned across {companies} companies", {
@@ -139,7 +140,7 @@ export function AssetOverviewPanel({
         />
         <MetricCard
           icon={ActivityIcon}
-          tone="bg-amber-500/10 text-amber-600"
+          tone="amber"
           label={t("Unassigned")}
           value={overview.unassigned}
           detail={t("Review ownership and scope")}
@@ -147,7 +148,7 @@ export function AssetOverviewPanel({
         />
         <MetricCard
           icon={ShieldAlertIcon}
-          tone="bg-rose-500/10 text-rose-600"
+          tone="red"
           label={t("Data quality")}
           value={quality?.suspicious ?? 0}
           detail={t("Hidden suspicious records")}
@@ -533,37 +534,48 @@ function MetricCard({
   onClick,
 }: {
   icon: LucideIcon;
-  tone: string;
+  tone: StatTone;
   label: string;
   value: string | number;
   detail: string;
   onClick?: () => void;
 }) {
-  const content = (
+  const body = (
     <>
-      <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl", tone)}>
+      <span
+        className={cn("grid size-9 shrink-0 place-items-center rounded-lg ring-1 ring-inset", STAT_TONE_TILE[tone])}
+      >
         <Icon className="size-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-muted-foreground text-xs">{label}</span>
-        <span className="mt-0.5 block font-semibold text-2xl tabular-nums leading-none">{value}</span>
-        <span className="mt-1.5 block truncate text-[11px] text-muted-foreground">{detail}</span>
+        <span className="flex items-center justify-between gap-2">
+          <span className="truncate font-medium text-[11px] text-muted-foreground">{label}</span>
+          {onClick && (
+            <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+          )}
+        </span>
+        <span className="mt-1 block font-semibold text-2xl tabular-nums leading-none">{value}</span>
+        <span className="mt-2 block truncate text-[11px] text-muted-foreground">{detail}</span>
       </span>
-      {onClick && <ArrowRightIcon className="size-3.5 self-start text-muted-foreground/50" />}
     </>
   );
+  const cardClass =
+    "flex min-h-[104px] items-center gap-3 rounded-xl bg-card p-4 text-left ring-1 ring-foreground/10 transition-colors";
   if (onClick) {
     return (
       <button
         type="button"
         onClick={onClick}
-        className="flex min-h-28 items-start gap-3 rounded-xl border bg-card p-3 text-left transition-colors hover:border-foreground/20 hover:bg-muted/25"
+        className={cn(
+          cardClass,
+          "group hover:bg-muted/25 hover:ring-foreground/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        )}
       >
-        {content}
+        {body}
       </button>
     );
   }
-  return <div className="flex min-h-28 items-start gap-3 rounded-xl border bg-card p-3">{content}</div>;
+  return <div className={cardClass}>{body}</div>;
 }
 
 function HealthStat({ label, value }: { label: string; value: string }) {

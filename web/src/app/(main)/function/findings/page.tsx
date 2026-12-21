@@ -1131,7 +1131,7 @@ export default function FindingsPage() {
   const statCards = [
     { label: t("Total findings"), value: stats.total, tone: "primary" as const, icon: BugIcon },
     { label: t("Pending"), value: stats.pending, tone: "amber" as const, icon: ClockIcon },
-    { label: t("Submitted"), value: stats.submitted, tone: "amber" as const, icon: FileUpIcon },
+    { label: t("Submitted"), value: stats.submitted, tone: "sky" as const, icon: FileUpIcon },
     { label: t("Accepted"), value: stats.accepted, tone: "emerald" as const, icon: CircleCheckIcon },
     { label: t("Critical"), value: stats.critical, tone: "red" as const, icon: ShieldAlertIcon },
     { label: t("High"), value: stats.high, tone: "red" as const, icon: TriangleAlertIcon },
@@ -1226,7 +1226,7 @@ export default function FindingsPage() {
         }
       />
       <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-8">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 2xl:grid-cols-8">
           {statCards.map((stat) => {
             const StatIcon = stat.icon;
             return (

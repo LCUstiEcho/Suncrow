@@ -2660,15 +2660,15 @@ function SummaryCard({ card, loading, onClick }: { card: PlaneSummaryCard; loadi
     <button
       type="button"
       onClick={onClick}
-      className="group flex min-h-[104px] items-start gap-3 rounded-xl border border-border/70 bg-card p-3 text-left transition-colors hover:border-foreground/20 hover:bg-muted/20"
+      className="group flex min-h-[104px] items-center gap-3 rounded-xl bg-card p-4 text-left ring-1 ring-foreground/10 transition-colors hover:bg-muted/25 hover:ring-foreground/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
-      <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl", card.tone)}>
+      <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg ring-1 ring-inset", card.tone)}>
         <Icon className="size-4" />
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center justify-between gap-2">
-          <span className="text-muted-foreground text-xs">{card.label}</span>
-          <ArrowRightIcon className="size-3.5 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+          <span className="truncate font-medium text-[11px] text-muted-foreground">{card.label}</span>
+          <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
         </span>
         {pending ? (
           <span className="mt-1 block font-semibold text-base text-muted-foreground">{pendingLabel}</span>
