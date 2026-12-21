@@ -2976,6 +2976,12 @@ export const api = {
       body,
     ),
   interceptDeleteRegressionSample: (id: number) => del<{ deleted: number }>(`/intercept/regression-samples/${id}`),
+  interceptSimulate: (toolName: string, input: string) =>
+    post<import("@/lib/types").InterceptSimulationResult>("/intercept/simulate", {
+      tool_name: toolName,
+      input,
+    }),
+  interceptReport: (days = 7) => get<import("@/lib/types").InterceptReport>(`/intercept/report?days=${days}`),
   createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
     post<InterceptRule>("/intercept/rules", rule),
   updateInterceptRule: (id: number, rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>

@@ -35,6 +35,7 @@ import type {
   InterceptPosture,
   InterceptRegressionLabel,
   InterceptRegressionSample,
+  InterceptReport,
   InterceptRevisionInsight,
   InterceptRule,
   InterceptRuleInsight,
@@ -42,6 +43,7 @@ import type {
   InterceptRulePreview,
   InterceptRuntimeControls,
   InterceptRuntimeControlsResponse,
+  InterceptSimulationResult,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -89,6 +91,12 @@ const PREVIEW_CHANGE_TONE = {
   unchanged_matched: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
   unchanged_missed: "border-border bg-muted/50 text-muted-foreground",
 } as const;
+
+const ACTION_BADGE_TONE: Record<string, string> = {
+  allow: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+  ask: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  deny: "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-400",
+};
 
 function InsightStat({
   label,
@@ -165,6 +173,16 @@ export function RuleInsightsPanel({
   const [samplesLoading, setSamplesLoading] = React.useState(false);
   const [sampleSaving, setSampleSaving] = React.useState(false);
   const [sampleError, setSampleError] = React.useState("");
+  const [simOpen, setSimOpen] = React.useState(false);
+  const [simToolName, setSimToolName] = React.useState("Bash");
+  const [simInput, setSimInput] = React.useState("");
+  const [simResult, setSimResult] = React.useState<InterceptSimulationResult | null>(null);
+  const [simLoading, setSimLoading] = React.useState(false);
+  const [simError, setSimError] = React.useState("");
+  const [reportOpen, setReportOpen] = React.useState(false);
+  const [reportLoading, setReportLoading] = React.useState(false);
+  const [reportError, setReportError] = React.useState("");
+  const [report, setReport] = React.useState<InterceptReport | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload intentionally invalidates the request.
   React.useEffect(() => {
@@ -355,6 +373,33 @@ export function RuleInsightsPanel({
     }
   }
 
+  async function runSimulation() {
+    if (simLoading || !simToolName.trim() || !simInput.trim()) return;
+    setSimLoading(true);
+    setSimError("");
+    setSimResult(null);
+    try {
+      setSimResult(await api.interceptSimulate(simToolName.trim(), simInput));
+    } catch (e) {
+      setSimError((e as Error).message);
+    } finally {
+      setSimLoading(false);
+    }
+  }
+
+  async function openReport() {
+    setReportOpen(true);
+    setReportLoading(true);
+    setReportError("");
+    try {
+      setReport(await api.interceptReport(Number(days)));
+    } catch (e) {
+      setReportError((e as Error).message);
+    } finally {
+      setReportLoading(false);
+    }
+  }
+
   const activeRules = React.useMemo(() => (insights?.rules ?? []).filter((row) => row.hits > 0), [insights]);
   const ruleByID = React.useMemo(() => new Map(rules.map((rule) => [rule.id, rule])), [rules]);
   const approvalRate = insights?.approval_rate === undefined ? "—" : `${insights.approval_rate.toFixed(1)}%`;
@@ -375,6 +420,21 @@ export function RuleInsightsPanel({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSimError("");
+                setSimOpen(true);
+              }}
+            >
+              <PlayIcon className="h-3.5 w-3.5" />
+              {t("Simulate")}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void openReport()}>
+              <ActivityIcon className="h-3.5 w-3.5" />
+              {t("Report")}
+            </Button>
             <Select value={days} onValueChange={setDays}>
               <SelectTrigger size="sm" className="w-[104px] text-xs">
                 <SelectValue />
@@ -1236,6 +1296,361 @@ export function RuleInsightsPanel({
               onClick={usePreviewInEditor}
             >
               {t("Use in editor")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={simOpen}
+        onOpenChange={(next) => {
+          if (!simLoading) setSimOpen(next);
+        }}
+      >
+        <DialogContent className="flex max-h-[min(90dvh,52rem)] w-[calc(100%-2rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
+            <DialogTitle className="flex items-center gap-2">
+              <PlayIcon className="h-4 w-4" />
+              {t("Rule simulator")}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {t(
+                "Evaluate a hypothetical tool call against every enabled static rule. Nothing is executed or saved; stateful target/API-docs gates and the LLM judge are listed as notes.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4">
+            <div className="grid gap-3 sm:grid-cols-[150px_1fr]">
+              <div className="space-y-1.5">
+                <Label htmlFor="sim-tool-name" className="text-xs">
+                  {t("Tool name")}
+                </Label>
+                <Input
+                  id="sim-tool-name"
+                  value={simToolName}
+                  onChange={(event) => {
+                    setSimToolName(event.target.value);
+                    setSimResult(null);
+                  }}
+                  className="h-8 text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sim-tool-input" className="text-xs">
+                  {t("Tool input (JSON)")}
+                </Label>
+                <Textarea
+                  id="sim-tool-input"
+                  value={simInput}
+                  onChange={(event) => {
+                    setSimInput(event.target.value);
+                    setSimResult(null);
+                  }}
+                  placeholder={`{"command":"curl -X POST https://example.test/api"}`}
+                  spellCheck={false}
+                  className="min-h-20 resize-y font-mono text-xs leading-relaxed"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                className="h-7 px-2.5 text-xs"
+                disabled={simLoading || !simToolName.trim() || !simInput.trim()}
+                onClick={() => void runSimulation()}
+              >
+                {simLoading ? (
+                  <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <PlayIcon className="h-3.5 w-3.5" />
+                )}
+                {t("Run simulation")}
+              </Button>
+              {simError ? <span className="text-xs text-destructive">{simError}</span> : null}
+            </div>
+
+            {simResult ? (
+              <div className="space-y-3">
+                {!simResult.tool_enabled ? (
+                  <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+                    {t("This tool is not in the intercept enabled-tools set.")}
+                  </p>
+                ) : null}
+
+                <div className="rounded-lg border p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-medium">{t("Final static action")}</span>
+                    {simResult.decision ? (
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "h-5 px-2 text-[11px] font-medium uppercase",
+                          ACTION_BADGE_TONE[simResult.decision.action],
+                        )}
+                      >
+                        {simResult.decision.action}
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="h-5 px-2 text-[11px] font-medium">
+                        {t("No match")}
+                      </Badge>
+                    )}
+                    {simResult.decision ? (
+                      <span className="truncate text-sm font-medium">{simResult.decision.rule_name}</span>
+                    ) : null}
+                  </div>
+                  {simResult.decision?.message ? (
+                    <p className="mt-1 text-xs text-muted-foreground">{simResult.decision.message}</p>
+                  ) : null}
+                  {simResult.decision?.obligations?.length ? (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {simResult.decision.obligations.map((obligation) => (
+                        <Badge key={obligation} variant="secondary" className="h-4 px-1.5 text-[10px]">
+                          {t("Obligation")}: {obligation}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                  {simResult.decision?.repeatable ? (
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      {t(
+                        "Rule is marked repeatable; runtime eligibility also depends on risk, version and runtime brakes.",
+                      )}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <div className="mb-1 text-xs font-medium">
+                    {t("Matched rules ({count})", { count: simResult.matches.length })}
+                  </div>
+                  {simResult.matches.length === 0 ? (
+                    <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                      {t("No enabled static rule matched.")}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {simResult.matches.map((item) => (
+                        <div
+                          key={item.rule_id}
+                          className={cn(
+                            "rounded-lg border p-2.5",
+                            item.effective ? "border-primary/40 bg-primary/5" : "bg-muted/10",
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge
+                              variant="outline"
+                              className={cn("h-4 px-1.5 text-[10px] font-medium", ACTION_BADGE_TONE[item.action])}
+                            >
+                              {item.action}
+                            </Badge>
+                            <StatusBadge
+                              domain="severity"
+                              value={item.risk_level}
+                              className="w-fit px-1.5 py-0 text-[10px]"
+                            />
+                            <span className="truncate text-xs font-medium">{item.name}</span>
+                            <Badge variant="secondary" className="h-4 px-1 text-[10px] tabular-nums">
+                              P{item.priority}
+                            </Badge>
+                            {item.effective ? (
+                              <Badge className="ml-auto h-4 px-1.5 text-[10px]">{t("Effective")}</Badge>
+                            ) : (
+                              <Badge variant="outline" className="ml-auto h-4 px-1.5 text-[10px]">
+                                {t("Shadowed")}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                            <span>
+                              {t("Match")}: {item.match === "possible" ? t("Possible (argv)") : t("Matched")}
+                            </span>
+                            <span>v{item.version}</span>
+                            {item.repeatable ? <span>{t("repeatable")}</span> : null}
+                            {item.timeout_enabled && item.timeout_action === "allow" ? (
+                              <span>{t("timeout allow")}</span>
+                            ) : null}
+                            {item.shadowed && item.shadowed_by ? (
+                              <span>{t("shadowed by {rule}", { rule: item.shadowed_by })}</span>
+                            ) : null}
+                          </div>
+                          {item.reason ? <p className="mt-1 text-[11px] text-muted-foreground">{item.reason}</p> : null}
+                          <code
+                            className="mt-1 block truncate rounded bg-muted px-1.5 py-0.5 text-[10px]"
+                            title={item.pattern}
+                          >
+                            {item.pattern}
+                          </code>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {simResult.notes.length ? (
+                  <div className="space-y-1 rounded-lg border border-dashed p-2.5">
+                    {simResult.notes.map((note) => (
+                      <p key={note} className="text-[11px] text-muted-foreground">
+                        {note}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <p className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">
+                {t(
+                  "Run a simulation to see all matching rules, the final static action, shadowed rules and runtime-gate notes.",
+                )}
+              </p>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end border-t px-6 py-3">
+            <Button variant="outline" size="sm" onClick={() => setSimOpen(false)} disabled={simLoading}>
+              {t("Close")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={reportOpen}
+        onOpenChange={(next) => {
+          if (!next) setReportOpen(false);
+        }}
+      >
+        <DialogContent className="flex max-h-[min(88dvh,42rem)] w-[calc(100%-2rem)] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
+            <DialogTitle className="flex items-center gap-2">
+              <ActivityIcon className="h-4 w-4" />
+              {t("Guardrail report")}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {t(
+                "Noise, approval queue pressure and regression feedback coverage for the selected window. This report never includes raw command text.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+            {reportLoading ? (
+              <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
+                <Loader2Icon className="mr-1.5 h-4 w-4 animate-spin" />
+                {t("Loading…")}
+              </div>
+            ) : reportError ? (
+              <p className="py-6 text-center text-xs text-destructive">{reportError}</p>
+            ) : report ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <InsightStat
+                    label={t("Noisy rules")}
+                    value={String(report.noisy_rules)}
+                    hint={t("{count} days", { count: report.days })}
+                    icon={<TrendingUpIcon className="h-3.5 w-3.5" />}
+                    tone="bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                  />
+                  <InsightStat
+                    label={t("Pending approvals")}
+                    value={String(report.pending_total)}
+                    hint={t("{high} high/critical", { high: report.pending_high_risk })}
+                    icon={<ShieldQuestionIcon className="h-3.5 w-3.5" />}
+                    tone="bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                  />
+                  <InsightStat
+                    label={t("Oldest pending")}
+                    value={
+                      report.pending_oldest_age_seconds < 60
+                        ? `${report.pending_oldest_age_seconds}s`
+                        : report.pending_oldest_age_seconds < 3600
+                          ? `${Math.floor(report.pending_oldest_age_seconds / 60)}m`
+                          : `${(report.pending_oldest_age_seconds / 3600).toFixed(1)}h`
+                    }
+                    hint={t("Approval queue SLA")}
+                    icon={<ShieldAlertIcon className="h-3.5 w-3.5" />}
+                    tone="bg-orange-500/10 text-orange-600 dark:text-orange-400"
+                  />
+                  <InsightStat
+                    label={t("Repeat approvals")}
+                    value={String(report.repeat_approvals)}
+                    hint={t("In the selected window")}
+                    icon={<RefreshCwIcon className="h-3.5 w-3.5" />}
+                    tone="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  />
+                  <InsightStat
+                    label={t("Queue limit blocks")}
+                    value={String(report.limit_events)}
+                    hint={t("Pending admission limits")}
+                    icon={<ShieldAlertIcon className="h-3.5 w-3.5" />}
+                    tone="bg-red-500/10 text-red-600 dark:text-red-400"
+                  />
+                  <InsightStat
+                    label={t("Regression samples")}
+                    value={String(report.regression_samples)}
+                    hint={t("Labeled feedback in the window")}
+                    icon={<FlagIcon className="h-3.5 w-3.5" />}
+                    tone="bg-violet-500/10 text-violet-600 dark:text-violet-400"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium">{t("Top noisy rules")}</div>
+                  {report.top_noisy.length === 0 ? (
+                    <p className="rounded-lg border border-dashed px-3 py-3 text-center text-xs text-muted-foreground">
+                      {t("No noisy rules in this window.")}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {report.top_noisy.map((item) => (
+                        <div key={item.rule_id} className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5">
+                          <StatusBadge
+                            domain="severity"
+                            value={item.risk_level}
+                            className="w-fit shrink-0 px-1.5 py-0 text-[10px]"
+                          />
+                          <span className="min-w-0 flex-1 truncate text-xs">{item.name}</span>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            {t("{hits} hits", { hits: item.hits })}
+                          </span>
+                          {item.approval_rate !== undefined ? (
+                            <span className="text-[11px] font-medium tabular-nums">
+                              {item.approval_rate.toFixed(1)}%
+                            </span>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium">{t("Feedback coverage by label")}</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {REGRESSION_LABELS.map((item) => (
+                      <Badge key={item.value} variant="outline" className="h-5 px-2 text-[11px] font-normal">
+                        {t(item.label)}:{" "}
+                        <span className="ml-1 tabular-nums">{report.regression_by_label[item.value] ?? 0}</span>
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-muted-foreground">
+                  {t(
+                    "A high approval rate is not proof that a rule is safe to relax: confirm with labeled regression samples and the rule simulator before editing.",
+                  )}
+                </p>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end border-t px-6 py-3">
+            <Button variant="outline" size="sm" onClick={() => setReportOpen(false)}>
+              {t("Close")}
             </Button>
           </div>
         </DialogContent>

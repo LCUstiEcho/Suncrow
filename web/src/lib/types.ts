@@ -3683,6 +3683,63 @@ export interface InterceptRulePreview {
   regression: InterceptRegressionEvaluation;
 }
 
+export interface InterceptSimulationMatch {
+  rule_id: number;
+  name: string;
+  action: InterceptAction;
+  risk_level: InterceptRiskLevel;
+  priority: number;
+  match_target: string;
+  match_type: string;
+  pattern: string;
+  match: "matched" | "possible";
+  effective: boolean;
+  shadowed: boolean;
+  shadowed_by?: string;
+  reason?: string;
+  repeatable: boolean;
+  timeout_enabled: boolean;
+  timeout_seconds: number;
+  timeout_action: string;
+  version: number;
+}
+
+export interface InterceptSimulationDecision {
+  rule_id: number;
+  rule_name: string;
+  action: InterceptAction;
+  risk_level: InterceptRiskLevel;
+  message: string;
+  obligations: string[];
+  repeatable: boolean;
+  non_delegable: boolean;
+  timeout_enabled: boolean;
+  timeout_seconds: number;
+  timeout_action: string;
+}
+
+export interface InterceptSimulationResult {
+  tool_name: string;
+  input: string;
+  tool_enabled: boolean;
+  matches: InterceptSimulationMatch[];
+  decision?: InterceptSimulationDecision;
+  notes: string[];
+}
+
+export interface InterceptReport {
+  days: number;
+  noisy_rules: number;
+  top_noisy: InterceptRuleInsight[];
+  pending_total: number;
+  pending_oldest_age_seconds: number;
+  pending_high_risk: number;
+  repeat_approvals: number;
+  limit_events: number;
+  regression_samples: number;
+  regression_by_label: Record<string, number>;
+}
+
 // ---- Asset Intercept Rules (asset interception: global blocklist) ----
 export type AssetInterceptKind =
   | "exact_domain"

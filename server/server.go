@@ -1608,6 +1608,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/intercept/regression-samples", perm.ApprovePolicy, s.interceptListRegressionSamples)
 	s.handle(mux, "POST /api/intercept/regression-samples", perm.ApprovePolicy, s.interceptCreateRegressionSample)
 	s.handle(mux, "DELETE /api/intercept/regression-samples/{id}", perm.ApprovePolicy, s.interceptDeleteRegressionSample)
+	s.handle(mux, "POST /api/intercept/simulate", perm.ApprovePolicy, s.interceptSimulate)
+	s.handle(mux, "GET /api/intercept/report", perm.ApprovePolicy, s.interceptReport)
 	s.handle(mux, "POST /api/intercept/rules", perm.ApprovePolicy, s.interceptCreateRule)
 	s.handle(mux, "PUT /api/intercept/rules/{id}", perm.ApprovePolicy, s.interceptUpdateRule)
 	s.handle(mux, "POST /api/intercept/rules/{id}/preview", perm.ApprovePolicy, s.interceptPreviewRule)

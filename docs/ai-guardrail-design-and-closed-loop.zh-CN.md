@@ -348,7 +348,7 @@ API 文档门禁还存在动作语义问题：规则配置允许 `ask` 或 `deny
 
 ### P1：补齐规则优化闭环
 
-#### P1.1 回归样本库与候选 diff
+#### P1.1 回归样本库与候选 diff（已落地）
 
 - 规则优化页支持将样本标记为应拦截/误报/合法；
 - 候选 pattern 预览展示 old/new diff、仍命中、减少命中、新增命中；
@@ -359,7 +359,14 @@ API 文档门禁还存在动作语义问题：规则配置允许 `ask` 或 `deny
 
 验收：候选 pattern 的改善有历史证据；回归集不通过的候选不能被误标为“优化完成”。
 
-#### P1.2 组合门禁模拟器与决策 trace
+实现说明：
+
+- 新增 `intercept_regression_samples`（迁移 `0164`）与 `GET/POST/DELETE /api/intercept/regression-samples`；样本四类标签：`should_block`、`false_positive`、`legit_allow`、`danger_baseline`；输入在服务端脱敏（Bearer、URL userinfo、常见 password/token/secret 键值）并截断到 4000 字符，默认只保存脱敏表示；
+- 规则优化页每条规则的最近请求旁新增“标记样本”入口，样本对话框可查看/删除该规则样本；`POST` 支持直接携带 `pending_id`，由服务端读取完整存储输入，避免使用客户端截断预览；
+- 预览接口在原有命中明细之外返回 `diff`（old/new 命中、仍命中、减少、增加、仍不命中）与 `regression`（危险基线、应拦截、误报、合法放行统计及阻断原因）；
+- 规则更新接口对 pattern/match_type 变更做服务端回归校验：任一 `danger_baseline` 未被候选匹配，或任一 `should_block` 从命中变为不命中，返回 409 `regression_failed` 且不写入规则；误报/合法放行命中增加作为警告展示；前端在回归不通过时禁用“Use in editor”。
+
+#### P1.2 组合门禁模拟器与决策 trace（静态模拟器已落地）
 
 - 给定工具调用，展示所有命中规则、优先级排序、最终动作、被遮蔽规则以及仍须满足的全部门禁义务；
 - 区分静态规则匹配与需要运行态的目标/状态/api_docs 门禁；
@@ -367,7 +374,14 @@ API 文档门禁还存在动作语义问题：规则配置允许 `ask` 或 `deny
 
 验收：同一调用可以完整解释为什么被拒绝、审批或放行，不需要靠人工猜测。
 
-#### P1.3 反馈分类、报告与异常提醒
+实现说明：
+
+- 新增 `Interceptor.Simulate` 与 `POST /api/intercept/simulate`：按与 `Match` 相同的优先级、`argvPossible` 与 deny 规则选择逻辑列出所有命中的启用静态规则、生效/被遮蔽状态及遮蔽来源、最终静态动作、风险等级、义务与超时配置；
+- 明确区分静态规则与需要运行态的门禁：未命中静态规则时会说明后续可能进入 target/API-docs 门禁、LLM 法官、规划器或默认策略；存在 `api_docs` 规则时提示该门禁依赖任务文档访问状态与请求 URL，不能静态模拟；
+- 规则优化页新增“Simulate”对话框输入工具名与 JSON 输入进行沙盘验证，不执行、不审批、不写库；
+- 审批详情的决策 trace 继续使用 `intercept_pending.audit` 中已记录的规则版本、策略修订、义务、风险分数与执行状态字段；独立 `decision_id` 查看页仍可作为后续增强。
+
+#### P1.3 反馈分类、报告与异常提醒（报告与反馈分类已落地；通知提醒待接入）
 
 - 审批完成后可选记录原因标签；
 - 任何审批记录（包括 allow、deny 和 repeat）都提供“应当拦截/疑似漏检”标记入口；标记只生成待复核样本，不直接新增或修改规则；
@@ -375,6 +389,12 @@ API 文档门禁还存在动作语义问题：规则配置允许 `ask` 或 `deny
 - 复用通知系统，默认不把敏感命令原文放进通知。
 
 验收：操作员能在不逐条翻审批记录的情况下发现高噪声、积压和回退风险；误报与漏检分别统计并可追溯到样本，不能用“审批通过率高”掩盖漏检。
+
+实现说明：
+
+- 反馈分类通过回归样本四类标签落地；任何审批记录都可通过 `POST /api/intercept/regression-samples` 携带 `pending_id` 标记，标记只生成待复核样本，不直接修改规则；
+- 新增 `GET /api/intercept/report?days=` 与规则优化页“Report”对话框：展示噪声规则数量与 Top 5、pending 总数/最老年龄/高危积压、重复批准数、限流阻断数及按标签统计的回归样本覆盖；
+- 通知系统的异常命中/积压主动推送尚未接入，目前为按需查看报告；周报与告警规则将在后续迭代补充。
 
 ### P2：长期架构增强
 
@@ -485,14 +505,22 @@ API 文档门禁还存在动作语义问题：规则配置允许 `ask` 或 `deny
 - `HandleAskDetailed` 在 pending 受限、策略修订不可读、超时写入失败等场景返回安全原因，工具调用侧展示具体阻断原因而不是笼统失败；
 - 新增真实 PostgreSQL 测试 `db/pending_limits_pg_test.go` 与 `intercept/runtime_controls_pg_test.go`，覆盖并发准入、限流阻断、暂停清除重复授权、LLM allow 降级、配置修订与缓存同步/失败降级。
 
-### 11.5 仍需继续落地
+### 11.5 P1 规则优化闭环（已落地部分）
 
-- P1：回归样本库与候选 diff、组合门禁模拟器与决策 trace、反馈分类/报告/异常提醒；
+- 迁移 `0164` 新增 `intercept_regression_samples`；回归样本 API、服务端脱敏与 500 条上限、样本去重；
+- 预览候选 diff 与服务端回归阻断：危险基线/应拦截样本回归返回 409，前端禁用应用；
+- 静态跨规则模拟器 `POST /api/intercept/simulate` 与规则优化页 Simulate 对话框；
+- 运营报告 `GET /api/intercept/report` 与 Report 对话框（噪声 Top5、pending SLA、重复批准、限流阻断、样本覆盖）；
+- 新增真实 PG 测试：`TestInterceptRegressionSamplesPG`、`TestInterceptRegressionAPIGuardPG`、`TestInterceptReportPG`。
+
+### 11.6 仍需继续落地
+
+- P1 剩余：审批记录页的“疑似漏检”标记入口、通知系统周报/积压/回归失败主动提醒、独立 decision trace 页面；
 - P2：多实例重复批准与 API 文档门禁状态共享、声明式规则目录、权限细分（只读/审批/策略编辑/回滚）。
 
-### 11.6 上线注意
+### 11.7 上线注意
 
-- 迁移 `0159`–`0163` 在服务启动时自动执行；`0159` 为既有规则补 `repeatable=false`，`0160` 回填基线版本与 pending 绑定，`0161` 增加 always-allow 元数据并更新版本触发器，`0162` 新建 API 文档门禁状态表，`0163` 新建 `guardrail_change_log`、`guardrail_limit_events` 并写入默认运行态设置；
+- 迁移 `0159`–`0164` 在服务启动时自动执行；`0159` 为既有规则补 `repeatable=false`，`0160` 回填基线版本与 pending 绑定，`0161` 增加 always-allow 元数据并更新版本触发器，`0162` 新建 API 文档门禁状态表，`0163` 新建 `guardrail_change_log`、`guardrail_limit_events` 并写入默认运行态设置，`0164` 新建 `intercept_regression_samples`；
 - `0163` 写入的暂停开关默认全部关闭、限流阈值为 100/1000/120（表示启用，设为 0 才表示关闭）；升级不会自动暂停自动审批，也不会改变任何现有规则；
 - `intercept_repeat_approval_ttl_seconds` 仍保持默认 0；完成前端接入与 Kali 回归验证后再由操作员显式开启；
 - 升级前请先备份数据库，尤其是 `intercept_rules` 与 `intercept_pending`。
