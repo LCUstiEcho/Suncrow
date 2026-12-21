@@ -542,7 +542,6 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
   const [scopeText, setScopeText] = React.useState("");
   const [authEnabled, setAuthEnabled] = React.useState(true);
   const [authorizedBy, setAuthorizedBy] = React.useState("");
-  const [authorizationRef, setAuthorizationRef] = React.useState("");
   const [durationDays, setDurationDays] = React.useState("30");
   const [authConfirmed, setAuthConfirmed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -554,7 +553,6 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
     setScopeText("");
     setAuthEnabled(true);
     setAuthorizedBy("");
-    setAuthorizationRef("");
     setDurationDays("30");
     setAuthConfirmed(false);
   }, [open]);
@@ -574,8 +572,8 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
         toast.error(t("Authorization duration must be between 1 and 365 days"));
         return;
       }
-      if (!authorizedBy.trim() || !authorizationRef.trim()) {
-        toast.error(t("Authorizer and authorization reference are required"));
+      if (!authorizedBy.trim()) {
+        toast.error(t("Authorizer is required"));
         return;
       }
       if (!authConfirmed) {
@@ -592,7 +590,6 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
           ? {
               confirmed: true,
               authorized_by: authorizedBy.trim(),
-              authorization_ref: authorizationRef.trim(),
               duration_days: days,
             }
           : undefined,
@@ -682,15 +679,6 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
                           value={authorizedBy}
                           onChange={(event) => setAuthorizedBy(event.target.value)}
                           placeholder="Security lead"
-                        />
-                      </Field>
-                      <Field>
-                        <FieldLabel htmlFor="company-auth-ref">{t("Authorization reference")}</FieldLabel>
-                        <Input
-                          id="company-auth-ref"
-                          value={authorizationRef}
-                          onChange={(event) => setAuthorizationRef(event.target.value)}
-                          placeholder="SOW-2026-014"
                         />
                       </Field>
                       <Field>

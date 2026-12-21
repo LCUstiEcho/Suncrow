@@ -51,11 +51,21 @@ func TestAuthorizationWindowValidation(t *testing.T) {
 	if _, _, err := validateCompanyAuthorizationCreate(valid(), now); err != nil {
 		t.Fatalf("valid window rejected: %v", err)
 	}
+	withAutoRef := valid()
+	withAutoRef.AuthorizationRef = " "
+	if _, _, err := validateCompanyAuthorizationCreate(withAutoRef, now); err != nil {
+		t.Fatalf("missing reference must be allowed for auto generation: %v", err)
+	}
+	if ref := generateAuthorizationRef(now); !strings.HasPrefix(ref, "AUTH-") || len(ref) > maxAuthorizationRefRunes {
+		t.Fatalf("generated reference = %q", ref)
+	}
 	cases := []struct {
 		name string
 		edit func(*CompanyAuthorizationCreate)
 	}{
-		{"missing ref", func(in *CompanyAuthorizationCreate) { in.AuthorizationRef = " " }},
+		{"too long ref", func(in *CompanyAuthorizationCreate) {
+			in.AuthorizationRef = strings.Repeat("x", maxAuthorizationRefRunes+1)
+		}},
 		{"ends before starts", func(in *CompanyAuthorizationCreate) { in.EndsAt = in.StartsAt }},
 		{"already ended", func(in *CompanyAuthorizationCreate) {
 			in.StartsAt = now.Add(-48 * time.Hour)

@@ -163,8 +163,8 @@ export function CompanyAuthorizationDialog({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const companyID = Number(company);
-    if (!companyID || !authorizedBy.trim() || !reference.trim() || !startsAt || !endsAt) {
-      toast.error(t("Company, authorizer, reference and both times are required"));
+    if (!companyID || !authorizedBy.trim() || !startsAt || !endsAt) {
+      toast.error(t("Company, authorizer and both times are required"));
       return;
     }
     const start = new Date(startsAt);
@@ -268,7 +268,7 @@ export function CompanyAuthorizationDialog({
 
         {creating && (
           <form onSubmit={submit} className="space-y-4 rounded-lg border p-3">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3">
               <div className="space-y-1">
                 <Label htmlFor="auth-by">{t("Authorized by")}</Label>
                 <Input
@@ -277,18 +277,6 @@ export function CompanyAuthorizationDialog({
                   onChange={(e) => setAuthorizedBy(e.target.value)}
                   placeholder="Security lead"
                 />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="auth-ref">{t("Authorization reference")}</Label>
-                <Input
-                  id="auth-ref"
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                  placeholder="SOW-2026-014"
-                />
-                <p className="text-muted-foreground text-[11px]">
-                  {t("e.g. contract, SOW, authorization letter or ticket number")}
-                </p>
               </div>
             </div>
 
@@ -352,6 +340,18 @@ export function CompanyAuthorizationDialog({
               </button>
               {advancedOpen && (
                 <div className="mt-3 space-y-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="auth-ref">{t("Authorization reference (optional)")}</Label>
+                    <Input
+                      id="auth-ref"
+                      value={reference}
+                      onChange={(e) => setReference(e.target.value)}
+                      placeholder="SOW-2026-014"
+                    />
+                    <p className="text-muted-foreground text-[11px]">
+                      {t("Leave blank to auto-generate. e.g. contract, SOW, authorization letter or ticket number")}
+                    </p>
+                  </div>
                   <div className="space-y-1">
                     <Label htmlFor="auth-url">{t("Document URL (optional)")}</Label>
                     <Input

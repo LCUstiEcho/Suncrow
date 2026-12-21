@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -220,9 +222,13 @@ func (s *CompanyAuthorizationStore) Create(
 	if companyID <= 0 {
 		return nil, fmt.Errorf("%w: company_id is required", ErrCompanyAuthorizationInvalid)
 	}
-	scope, raw, err := validateCompanyAuthorizationCreate(&in, time.Now())
+	now := time.Now()
+	scope, raw, err := validateCompanyAuthorizationCreate(&in, now)
 	if err != nil {
 		return nil, err
+	}
+	if in.AuthorizationRef == "" {
+		in.AuthorizationRef = generateAuthorizationRef(now)
 	}
 	if actor = strings.TrimSpace(actor); actor == "" {
 		actor = in.AuthorizedBy
@@ -289,8 +295,8 @@ func validateCompanyAuthorizationCreate(
 	switch {
 	case in.AuthorizedBy == "" || len([]rune(in.AuthorizedBy)) > maxAuthorizationByRunes:
 		return AuthorizationScope{}, nil, fmt.Errorf("%w: authorized_by is required (max %d characters)", ErrCompanyAuthorizationInvalid, maxAuthorizationByRunes)
-	case in.AuthorizationRef == "" || len([]rune(in.AuthorizationRef)) > maxAuthorizationRefRunes:
-		return AuthorizationScope{}, nil, fmt.Errorf("%w: authorization_ref is required (max %d characters)", ErrCompanyAuthorizationInvalid, maxAuthorizationRefRunes)
+	case len([]rune(in.AuthorizationRef)) > maxAuthorizationRefRunes:
+		return AuthorizationScope{}, nil, fmt.Errorf("%w: authorization_ref is too long (max %d characters)", ErrCompanyAuthorizationInvalid, maxAuthorizationRefRunes)
 	case len([]rune(in.DocumentURL)) > maxAuthorizationURLRunes:
 		return AuthorizationScope{}, nil, fmt.Errorf("%w: document_url is too long", ErrCompanyAuthorizationInvalid)
 	case in.StartsAt.IsZero() || in.EndsAt.IsZero():
@@ -307,6 +313,16 @@ func validateCompanyAuthorizationCreate(
 		return AuthorizationScope{}, nil, err
 	}
 	return scope, raw, nil
+}
+
+// generateAuthorizationRef produces an operator-friendly default reference.
+// Callers that have a contract or ticket number can supply their own value.
+func generateAuthorizationRef(now time.Time) string {
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return fmt.Sprintf("AUTH-%s-%d", now.UTC().Format("20060102-150405"), now.UnixNano()%1000000)
+	}
+	return fmt.Sprintf("AUTH-%s-%s", now.UTC().Format("20060102-150405"), strings.ToUpper(hex.EncodeToString(suffix[:])))
 }
 
 // Revoke stops a still-active authorization. Revocation is immediate and

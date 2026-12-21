@@ -1806,7 +1806,7 @@ export const api = {
     authorization?: {
       confirmed: boolean;
       authorized_by: string;
-      authorization_ref: string;
+      authorization_ref?: string;
       duration_days: number;
       document_url?: string;
     },
