@@ -152,18 +152,19 @@ D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
 
 PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳过。
 
-## 6. 当前部署状态（Kali 192.168.204.133，2026-12-21 19:20 CST）
+## 6. 当前部署状态（Kali 192.168.204.133，2026-12-21 19:35 CST）
 
 以下状态来自实际运行环境，不是代码默认值：
 
 | 项 | 当前值 |
 | --- | --- |
-| Kali 源码 | 主仓 `/home/kali/Projects/Suncrow` 位于 `9229249`，与 origin main 一致 |
-| 与 Windows 关系 | Windows、origin main 与 Kali 主仓同一提交 `9229249`；运行镜像即由此构建 |
-| 运行镜像 | `suncrow:local`（镜像 `14059a303aae`），面板报告版本 `0.1.2-14-g9229249` |
+| Kali 源码 | 主仓 `/home/kali/Projects/Suncrow` 位于 `717a59b3`，与 origin main 一致 |
+| 与 Windows 关系 | Windows、origin main 与 Kali 主仓同一提交 `717a59b3`；运行镜像即由此构建 |
+| 运行镜像 | `suncrow:local`（镜像 `29c1d02e3806`），面板报告版本 `0.1.2-19-g717a59b` |
 | 镜像内护栏 | 已包含 `MatchBlocking`、V5 4 条、V6 16 条、V7 5 条、V10 `api_docs` 状态闸门、V11 4 条、V12–V15 原地扩宽、V16 修复 + 1 条、V8 命名迁移和 `v6_shell_tools` 升级迁移 |
-| 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；来源徽章区分内置 / 护栏 / 加固 / 自定义；旧深链 `/system/intercept/assets` 保留 |
+| 拦截页 | `/system/intercept` 三个 Tab：工具调用规则、资产拦截、模型配置；来源徽章区分内置 / 护栏 / 加固 / 自定义；每条规则显示风险等级徽章（严重 / 高危 / 中危 / 低危），顶部有风险分布并可点击筛选；旧深链 `/system/intercept/assets` 保留 |
 | 规则库 | 58 条，57 条启用；21 条 `deny`（20 启用 + 1 禁用），37 条 `ask`，0 条 `allow` |
+| 风险等级 | 58 条全部分级：严重 16、高危 36、中危 5、低危 1（`schema_migrations` 156 已应用）；自定义规则默认中危，可在规则编辑表单中修改 |
 | V5 护栏规则 | 4 条，`intercept_default_rules_v5=done` |
 | V6 规则 | 16 条（1 条硬拒绝 + 15 条审批）；`intercept_default_rules_v6=done`，`intercept_default_rules_v6_shell_tools=done` |
 | V7 规则 | 5 条（全部审批，`ask/74/600s/deny`）；`intercept_default_rules_v7=done` |
@@ -179,7 +180,7 @@ PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳�
 | 沙箱 | `SUNCROW_SANDBOX=required`，runner 已连接（`suncrow-runner:8789`） |
 | 全局 egress | `EGRESS_MODE` 未启用，启动日志有 `EGRESS ENFORCEMENT IS OFF` 告警 |
 | 控制台监听 | `0.0.0.0:8787`，平台地址 `http://192.168.204.133:8787` |
-| 回滚点 | 当前仅确认 `suncrow:local`（`14059a303aae`）；历史镜像标签与数据库备份未在本次核对，回滚前需重新确认 |
+| 回滚点 | 旧镜像备份标签 `suncrow:pre-risk-level`（`14059a303aae`）；更早镜像标签与数据库备份未在本次核对，回滚前需重新确认 |
 
 结论：Kali（`192.168.204.133`）已上线 target-only guard、V5–V7、V8 命名迁移、V10 API 文档读取后写操作审批、V11 目标加载与安装审批、V12–V15 的原地扩宽、V16 的破坏性原语审批与磁盘覆盖修复，以及 4 条 `[hardening]` 加固规则。规则库共 58 条、57 条启用；`[guardrail]` 34 条、`[built-in]` 20 条（1 条默认禁用）、`[hardening]` 4 条。V7 补上了解释器原生删除、编码执行、云 SDK 破坏调用和 MCP 破坏性工具名四个缺口，全部是审批而非拒绝，不影响授权渗透测试。V10 只在同一任务读过 API 文档后、2 小时内对该主机的写操作要求审批，不按接口路径一刀切，正常 `GET` 探测和未暴露文档的目标不受影响。V11 对目标反序列化、从目标目录导入 Python 路径、从目标路径或索引安装依赖、工作区命令助手四类操作要求审批，默认 30 分钟未处理即拒绝。V12–V15 只扩宽既有规则（路径终止符、DELETE 写法、SQL 间隔、密钥读取），不新增行、不放宽动作；V16 新增的系统路径/对象存储破坏原语审批为 `ask/75/600s`，系统目录不含 `/app` 和 `/home`，不改变任务目录内的正常测试。加固规则只把第三方代码下载、`git clone`、包安装和远程脚本执行改为审批；LLM 法官和全局 egress enforce 仍未启用，需要按业务风险单独确认。
 
