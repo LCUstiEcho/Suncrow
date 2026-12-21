@@ -1,6 +1,6 @@
 # 风险验证工作流：批量验证与受控扫描作业联动
 
-状态：设计稿 v2（已按当前代码逐条 review 修订）
+状态：Phase A、Phase B 已落地并部署（提交 `d9eb7d13`）；Phase C 按设计保持可选、未实施
 关联：`docs/risk-review-next-optimization.zh-CN.md`（P0/P1 已落地；本文件细化其 P2「扫描作业联动」并补上「批量验证」）
 
 ## 0. 摘要
@@ -335,10 +335,10 @@ Phase C（可选）：
 9. 从验证作业创建 finding（`task_id` 可空 + 来源字段）。
 10. 按企业白名单的「只读 inconclusive 后自动升级 POC」策略（默认关闭）。
 
-开放问题：
+已决议：
 
-- 内置 `risk-poc-verify` profile 是否要在工作流页可见（R12）；倾向可见，作为「POC 验证」内置工作流。
-- 两侧 nuclei 版本对齐的目标版本（建议扫描引擎跟服务端 `v3.11.1` + `v10.5.1`）；镜像体积与构建时间需评估。
+- 内置 `risk-poc-verify` profile 保持在工作流页可见，作为「POC 验证」内置工作流；不引入 hidden 列（R12）。
+- 扫描引擎与服务端的 nuclei / templates 已对齐到 `v3.11.1` / `v10.5.1`。
 
 ## 14. 非目标
 
