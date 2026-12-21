@@ -1,6 +1,47 @@
 package intercept
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+	"time"
+)
+
+func TestValidateRepeatApprovalTTLBounds(t *testing.T) {
+	for _, seconds := range []int{0, 600, 1800, 3600, 21600, 86400, 604800, MaxRepeatApprovalTTLSeconds} {
+		if err := validateRepeatApprovalTTL(seconds); err != nil {
+			t.Errorf("TTL %d should be accepted: %v", seconds, err)
+		}
+	}
+	for _, seconds := range []int{-1, MaxRepeatApprovalTTLSeconds + 1} {
+		if err := validateRepeatApprovalTTL(seconds); err == nil {
+			t.Errorf("TTL %d should be rejected", seconds)
+		}
+	}
+}
+
+func TestRepeatApprovalEntryCapEvictsEarliestExpiry(t *testing.T) {
+	now := time.Unix(1000, 0)
+	i := Interceptor{repeatSeen: make(map[string]time.Time, maxRepeatApprovalEntries+1)}
+	for n := 0; n < maxRepeatApprovalEntries; n++ {
+		expiry := now.Add(2 * time.Hour)
+		if n == 0 {
+			expiry = now.Add(time.Minute)
+		}
+		i.repeatSeen["key-"+strconv.Itoa(n)] = expiry
+	}
+	i.storeRepeatApproval("new-key", 86400, now)
+	i.repeatMu.Lock()
+	defer i.repeatMu.Unlock()
+	if len(i.repeatSeen) != maxRepeatApprovalEntries {
+		t.Fatalf("repeat grant entries = %d, want %d", len(i.repeatSeen), maxRepeatApprovalEntries)
+	}
+	if _, ok := i.repeatSeen["key-0"]; ok {
+		t.Fatal("earliest-expiring grant should be evicted at the cap")
+	}
+	if _, ok := i.repeatSeen["new-key"]; !ok {
+		t.Fatal("newest grant should remain after eviction")
+	}
+}
 
 func TestRepeatEligible(t *testing.T) {
 	base := Decision{Action: "ask", RuleID: 7, RiskLevel: "medium", ConfigDigest: "cfg", Repeatable: true, MatchTarget: "tool_input"}

@@ -18,7 +18,10 @@ import (
 const (
 	settingRepeatApprovalTTL = "intercept_repeat_approval_ttl_seconds"
 	// MaxRepeatApprovalTTLSeconds caps a task/conv-scoped repeat grant.
-	MaxRepeatApprovalTTLSeconds = 1800
+	MaxRepeatApprovalTTLSeconds = 30 * 24 * 60 * 60
+	// maxRepeatApprovalEntries bounds process memory when long TTLs are used.
+	// Evicting the earliest expiry only falls back to manual approval.
+	maxRepeatApprovalEntries = 10000
 )
 
 // AutoTuningConfig is the operator-visible configuration for safe approval
@@ -36,8 +39,8 @@ func (i *Interceptor) GetAutoTuningConfig() AutoTuningConfig {
 // existing in-memory grants immediately, so a shortened window applies to
 // approvals that were already granted.
 func (i *Interceptor) SetAutoTuningConfig(c AutoTuningConfig, changes ...db.RuleChange) error {
-	if c.RepeatApprovalTTLSeconds < 0 || c.RepeatApprovalTTLSeconds > MaxRepeatApprovalTTLSeconds {
-		return fmt.Errorf("repeat approval TTL must be between 0 and %d seconds", MaxRepeatApprovalTTLSeconds)
+	if err := validateRepeatApprovalTTL(c.RepeatApprovalTTLSeconds); err != nil {
+		return err
 	}
 	if i.db == nil {
 		return errors.New("intercept rule store is unavailable")
@@ -57,6 +60,13 @@ func (i *Interceptor) SetAutoTuningConfig(c AutoTuningConfig, changes ...db.Rule
 	return nil
 }
 
+func validateRepeatApprovalTTL(seconds int) error {
+	if seconds < 0 || seconds > MaxRepeatApprovalTTLSeconds {
+		return fmt.Errorf("repeat approval TTL must be between 0 and %d seconds", MaxRepeatApprovalTTLSeconds)
+	}
+	return nil
+}
+
 func (i *Interceptor) repeatApprovalTTLSeconds() int {
 	if i == nil || i.db == nil {
 		return 0
@@ -70,6 +80,34 @@ func (i *Interceptor) repeatApprovalTTLSeconds() int {
 		return 0
 	}
 	return n
+}
+
+func (i *Interceptor) pruneRepeatApprovalsLocked(now time.Time) {
+	for k, exp := range i.repeatSeen {
+		if !now.Before(exp) {
+			delete(i.repeatSeen, k)
+		}
+	}
+}
+
+func (i *Interceptor) storeRepeatApproval(key string, ttl int, now time.Time) {
+	i.repeatMu.Lock()
+	defer i.repeatMu.Unlock()
+	if i.repeatSeen == nil {
+		i.repeatSeen = map[string]time.Time{}
+	}
+	i.pruneRepeatApprovalsLocked(now)
+	if _, exists := i.repeatSeen[key]; !exists && len(i.repeatSeen) >= maxRepeatApprovalEntries {
+		var oldestKey string
+		var oldestExp time.Time
+		for candidate, exp := range i.repeatSeen {
+			if oldestKey == "" || exp.Before(oldestExp) {
+				oldestKey, oldestExp = candidate, exp
+			}
+		}
+		delete(i.repeatSeen, oldestKey)
+	}
+	i.repeatSeen[key] = now.Add(time.Duration(ttl) * time.Second)
 }
 
 // ClearRepeatApprovals drops every in-memory repeat grant. Used by tests and
@@ -158,11 +196,7 @@ func (i *Interceptor) repeatApprovalCached(taskID string, convID int64, dec Deci
 	if i.repeatSeen == nil {
 		return false
 	}
-	for k, exp := range i.repeatSeen {
-		if !now.Before(exp) {
-			delete(i.repeatSeen, k)
-		}
-	}
+	i.pruneRepeatApprovalsLocked(now)
 	exp, ok := i.repeatSeen[key]
 	return ok && now.Before(exp)
 }
@@ -206,15 +240,5 @@ func (i *Interceptor) rememberRepeatApproval(taskID string, convID int64, dec De
 		return
 	}
 	now := time.Now()
-	i.repeatMu.Lock()
-	defer i.repeatMu.Unlock()
-	if i.repeatSeen == nil {
-		i.repeatSeen = map[string]time.Time{}
-	}
-	for k, exp := range i.repeatSeen {
-		if !now.Before(exp) {
-			delete(i.repeatSeen, k)
-		}
-	}
-	i.repeatSeen[key] = now.Add(time.Duration(ttl) * time.Second)
+	i.storeRepeatApproval(key, ttl, now)
 }

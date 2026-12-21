@@ -53,6 +53,17 @@ const WINDOW_OPTIONS = [
   { value: "90", label: "90 days" },
 ] as const;
 
+const REPEAT_APPROVAL_TTL_OPTIONS = [
+  { value: "0", label: "Off" },
+  { value: "600", label: "10 minutes" },
+  { value: "1800", label: "30 minutes" },
+  { value: "3600", label: "1 hour" },
+  { value: "21600", label: "6 hours" },
+  { value: "86400", label: "24 hours" },
+  { value: "604800", label: "7 days" },
+  { value: "2592000", label: "30 days" },
+] as const;
+
 const RECOMMENDATION_LABEL: Record<InterceptRuleInsightRecommendation, string> = {
   noisy: "High noise — narrow the match",
   strict: "Strict — keep as is",
@@ -516,13 +527,15 @@ export function RuleInsightsPanel({
                 onValueChange={(value) => void setRepeatTTL(Number(value))}
                 disabled={!autoTuning || autoSaving}
               >
-                <SelectTrigger size="sm" className="w-[108px] text-xs">
+                <SelectTrigger size="sm" className="w-[128px] text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="0">{t("Off")}</SelectItem>
-                  <SelectItem value="600">{t("10 minutes")}</SelectItem>
-                  <SelectItem value="1800">{t("30 minutes")}</SelectItem>
+                  {REPEAT_APPROVAL_TTL_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {t(option.label)}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
