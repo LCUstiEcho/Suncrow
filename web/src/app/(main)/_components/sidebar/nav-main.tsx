@@ -272,6 +272,12 @@ function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen }: NavItem
   );
 }
 
+// Count badges sit next to SidebarMenuButton, whose hover/active styles recolor
+// sibling text. Re-assert the badge's own foreground in those states so the
+// number stays readable on the warning pill.
+const NAV_COUNT_BADGE_CLASS =
+  "flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-warning px-1 font-semibold text-[10px] text-warning-foreground leading-none shadow-sm ring-1 ring-warning/30 peer-hover/menu-button:text-warning-foreground peer-data-active/menu-button:text-warning-foreground";
+
 // InterceptPendingBadge polls /api/intercept/pending every 5 s and shows a red
 // count badge when there are unresolved approval requests.
 function InterceptPendingBadge() {
@@ -297,11 +303,7 @@ function InterceptPendingBadge() {
     };
   }, [allowed]);
   if (!allowed || count === 0) return null;
-  return (
-    <SidebarMenuBadge className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-warning px-1 font-semibold text-[10px] text-warning-foreground leading-none shadow-sm ring-1 ring-warning/30">
-      {count > 99 ? "99+" : count}
-    </SidebarMenuBadge>
-  );
+  return <SidebarMenuBadge className={NAV_COUNT_BADGE_CLASS}>{count > 99 ? "99+" : count}</SidebarMenuBadge>;
 }
 
 // ProxyPendingBadge is the same visible-only poll as the intercept badge, but
@@ -329,11 +331,7 @@ function ProxyPendingBadge() {
     };
   }, [allowed]);
   if (!allowed || count === 0) return null;
-  return (
-    <SidebarMenuBadge className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-warning px-1 font-semibold text-[10px] text-warning-foreground leading-none shadow-sm ring-1 ring-warning/30">
-      {count > 99 ? "99+" : count}
-    </SidebarMenuBadge>
-  );
+  return <SidebarMenuBadge className={NAV_COUNT_BADGE_CLASS}>{count > 99 ? "99+" : count}</SidebarMenuBadge>;
 }
 
 function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
