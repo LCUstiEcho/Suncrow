@@ -1018,18 +1018,20 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         {[
-          { key: "pending_review", icon: Clock3Icon, tone: "text-amber-500" },
-          { key: "in_review", icon: EyeIcon, tone: "text-sky-500" },
-          { key: "ignored", icon: BanIcon, tone: "text-muted-foreground" },
-          { key: "closed", icon: CheckCircle2Icon, tone: "text-emerald-500" },
-        ].map(({ key, icon: Icon, tone }) => (
-          <Card key={key} className="flex items-center gap-3 p-3">
-            <span className="rounded-lg bg-muted/50 p-2">
-              <Icon className={cn("size-4", tone)} />
+          { key: "pending_review", icon: Clock3Icon, tile: "bg-warning/10 text-warning ring-warning/20" },
+          { key: "in_review", icon: EyeIcon, tile: "bg-info/10 text-info ring-info/20" },
+          { key: "ignored", icon: BanIcon, tile: "bg-muted text-muted-foreground ring-border" },
+          { key: "closed", icon: CheckCircle2Icon, tile: "bg-success/10 text-success ring-success/20" },
+        ].map(({ key, icon: Icon, tile }) => (
+          <Card key={key} className="flex-row items-center gap-3 p-3">
+            <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset", tile)}>
+              <Icon className="size-4" />
             </span>
-            <div>
-              <div className="text-[11px] text-muted-foreground">{TRIAGE_LABEL[key as RiskTriageState]}</div>
-              <div className="text-xl font-semibold tabular-nums">{counts[key] ?? 0}</div>
+            <div className="min-w-0">
+              <div className="truncate text-[11px] font-medium text-muted-foreground">
+                {TRIAGE_LABEL[key as RiskTriageState]}
+              </div>
+              <div className="mt-1 text-2xl font-semibold leading-none tabular-nums">{counts[key] ?? 0}</div>
             </div>
           </Card>
         ))}
