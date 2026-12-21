@@ -92,7 +92,7 @@ func TestRuntimeControlsPausePG(t *testing.T) {
 		t.Fatal("paused timeout returned before the decision window elapsed")
 	}
 	var reason string
-	if err := d.QueryRow(`SELECT reason FROM intercept_pending WHERE task_id=$1 ORDER BY id DESC LIMIT 1`, marker).Scan(&reason); err != nil {
+	if err := d.QueryRow(`SELECT audit->>'decision_reason' FROM intercept_pending WHERE task_id=$1 ORDER BY id DESC LIMIT 1`, marker).Scan(&reason); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(reason, "automatic allow is paused") {
